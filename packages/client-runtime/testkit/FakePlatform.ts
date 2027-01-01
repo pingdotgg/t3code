@@ -86,6 +86,10 @@ export interface InMemoryStorage {
     vcsRefsClears: number;
   };
   prRoutingPermissions: ReadonlyArray<StoredPullRequestRoutingPermission>;
+  /** For a store that can name a config without reading it. */
+  serverConfigs?:
+    | Pick<Persistence.EnvironmentCacheStore["Service"], "knownServerConfig" | "keepServerConfigs">
+    | undefined;
   beforeProfileGet?:
     | ((connectionId: string) => Effect.Effect<void, ConnectionAttemptError>)
     | undefined;
@@ -481,6 +485,10 @@ export const makeInMemoryStorage = (): InMemoryStorage => {
             }),
           loadServerConfig: (environmentId) =>
             Effect.sync(() => Option.fromNullishOr(serverConfigCache.get(environmentId))),
+          knownServerConfig: (environmentId) =>
+            storage.serverConfigs?.knownServerConfig?.(environmentId) ?? Effect.undefined,
+          keepServerConfigs: (environmentId) =>
+            storage.serverConfigs?.keepServerConfigs?.(environmentId) ?? (() => {}),
           saveServerConfig: (environmentId, config) =>
             Effect.sync(() => {
               counters.serverConfigSaves += 1;

@@ -3,6 +3,8 @@ import * as Layer from "effect/Layer";
 import * as Socket from "effect/socket/Socket";
 import { requireOptionalNativeModule } from "expo";
 
+import { holdMessagesForLaunch } from "../lib/launchPaintGate";
+
 type EventType = "open" | "message" | "error" | "close";
 
 interface NativeEvents {
@@ -51,6 +53,10 @@ export class Connection implements Socket.WebSocketLike {
   readonly #id: number;
   readonly #sockets: Sockets;
   readonly #listeners = new Map<EventType, Array<Listener>>();
+  readonly #messages = holdMessagesForLaunch((event: NativeEvents["message"]) => {
+    if (this.readyState !== Connection.OPEN) return;
+    this.#dispatch("message", { type: "message", data: event.text ?? event.data });
+  });
 
   constructor(
     sockets: Sockets,
@@ -119,17 +125,18 @@ export class Connection implements Socket.WebSocketLike {
   }
 
   handleMessage(event: NativeEvents["message"]): void {
-    if (this.readyState !== Connection.OPEN) return;
-    this.#dispatch("message", { type: "message", data: event.text ?? event.data });
+    this.#messages.receive(event);
   }
 
   handleError(event: NativeEvents["error"]): void {
     if (this.readyState === Connection.CLOSED) return;
+    this.#messages.flush();
     this.#dispatch("error", { type: "error", message: event.message });
   }
 
   handleClose(event: NativeEvents["close"]): void {
     if (this.readyState === Connection.CLOSED) return;
+    this.#messages.flush();
     this.readyState = Connection.CLOSED;
     this.#sockets.unregister(this.#id);
     this.#dispatch("close", {

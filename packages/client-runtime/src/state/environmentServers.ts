@@ -716,6 +716,8 @@ const make = Effect.fn("EnvironmentServers.make")(function* (
       ReadonlyArray<FetchedWorkspaceSnapshot>
     >;
     readonly skillMentions: SubscriptionRef.SubscriptionRef<ReadonlyArray<RetainedSkillMentions>>;
+    /** Reads the saved names once. Only an open thread shows them, so the config does not wait. */
+    readonly restoreSkillMentions: Effect.Effect<void>;
     holders: number;
   }
   const activeFetched = new Map<EnvironmentId, FetchedLists>();
@@ -724,17 +726,28 @@ const make = Effect.fn("EnvironmentServers.make")(function* (
     lookup: (environmentId: EnvironmentId) =>
       Effect.acquireRelease(
         Effect.gen(function* () {
+          const registration = registrationTokens.get(environmentId);
+          const skillMentions = yield* SubscriptionRef.make<ReadonlyArray<RetainedSkillMentions>>(
+            [],
+          );
           const lists: FetchedLists = {
             machineCatalogs: yield* SubscriptionRef.make<ReadonlyArray<FetchedMachineCatalog>>([]),
             workspaceSnapshots: yield* SubscriptionRef.make<
               ReadonlyArray<FetchedWorkspaceSnapshot>
             >([]),
-            skillMentions: yield* SubscriptionRef.make(
-              Option.getOrElse(
-                yield* skillMentionsPersistence.load(environmentId, SKILL_MENTIONS_KEY),
-                (): ReadonlyArray<RetainedSkillMentions> => [],
+            skillMentions,
+            restoreSkillMentions: yield* skillMentionsPersistence
+              .load(environmentId, SKILL_MENTIONS_KEY)
+              .pipe(
+                Effect.flatMap((saved) =>
+                  Option.isSome(saved) && registrationTokens.get(environmentId) === registration
+                    ? SubscriptionRef.set(skillMentions, saved.value)
+                    : Effect.void,
+                ),
+                // A reader that leaves must not end the one read for the others.
+                Effect.uninterruptible,
+                Effect.cached,
               ),
-            ),
             holders: 0,
           };
           activeFetched.set(environmentId, lists);
@@ -883,6 +896,7 @@ const make = Effect.fn("EnvironmentServers.make")(function* (
     const scanned = refreshed?.workspaceSnapshots?.find((snapshot) => snapshot.cwd === reply.cwd);
     // A pending snapshot is rescanned, and its skills can still be incomplete.
     if (scanned === undefined || isProviderWorkspaceSnapshotPending(scanned)) return;
+    yield* lists.restoreSkillMentions;
     const changed = yield* SubscriptionRef.modify(lists.skillMentions, (held) => {
       const next = recordSkillMentions(held, reply.instanceId, scanned);
       return [next === held ? undefined : next, next];
@@ -916,8 +930,8 @@ const make = Effect.fn("EnvironmentServers.make")(function* (
       ),
     skillMentions: (environmentId) =>
       Stream.unwrap(
-        Effect.map(acquireFetched(environmentId), (lists) =>
-          SubscriptionRef.changes(lists.skillMentions),
+        Effect.flatMap(acquireFetched(environmentId), (lists) =>
+          Effect.as(lists.restoreSkillMentions, SubscriptionRef.changes(lists.skillMentions)),
         ),
       ),
     registrationToken,

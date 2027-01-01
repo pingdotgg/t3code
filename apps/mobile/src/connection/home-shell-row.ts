@@ -1,15 +1,20 @@
-import { ORCHESTRATION_CACHE_SCHEMA_VERSION } from "@t3tools/client-runtime/platform";
+import {
+  ORCHESTRATION_CACHE_SCHEMA_VERSION,
+  type Persistence,
+  ShellCacheOrigin,
+} from "@t3tools/client-runtime/platform";
 import type {
   OrchestrationV2ShellSnapshot,
   OrchestrationV2ThreadShell,
 } from "@t3tools/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
+import * as Schema from "effect/Schema";
 
 /**
  * Raise the last digit when the stored form below changes. A row from another version is ignored,
  * and a shell cache this app cannot read must not leave its list rows behind.
  */
-export const HOME_SHELL_VERSION = ORCHESTRATION_CACHE_SCHEMA_VERSION * 100 + 1;
+export const HOME_SHELL_VERSION = ORCHESTRATION_CACHE_SCHEMA_VERSION * 100 + 2;
 
 type Thread = OrchestrationV2ThreadShell;
 type Project = OrchestrationV2ShellSnapshot["projects"][number];
@@ -99,11 +104,11 @@ const PROJECT_FIELDS = fieldsOf<Project>({
 });
 
 /**
- * The shell's list rows, without the large fields that the full shell brings a moment later: pull
- * request links, which that one fills in late too, and open counts, which only search ranks by.
- * Lists keep a row whose other fields are equal, so leaving out more would redraw every row then.
+ * The shell without the large fields that the stored one brings once the launch is over: pull
+ * request links, open counts, which only search ranks by, and archived threads. Everything else is
+ * here with the shell's origin, since a connection resumes from these rows.
  */
-export function writeHomeShell(shell: OrchestrationV2ShellSnapshot): string {
+export function writeHomeShell(shell: Persistence.CachedShellSnapshot): string {
   const threads = shell.threads.map((thread) => {
     const { pullRequests: _pullRequests, opens: _opens, ...row } = thread;
     const stored: Record<string, unknown> = row;
@@ -128,16 +133,19 @@ const isComplete = (row: object, fields: ReadonlyArray<readonly [string, string]
     return type === "nullable" ? value !== undefined : value !== null && typeof value === type;
   });
 
+const isOrigin = Schema.is(ShellCacheOrigin);
+
 /**
  * What `writeHomeShell` stored. It runs before the first screen draws, so in place of a schema it
  * only checks what drawing a row would throw on: that each required field is there with its type,
  * and that times are times. Throws when one is not.
  */
-export function readHomeShell(text: string): OrchestrationV2ShellSnapshot {
-  const shell = JSON.parse(text) as Omit<OrchestrationV2ShellSnapshot, "threads"> & {
+export function readHomeShell(text: string): Persistence.CachedShellSnapshot {
+  const shell = JSON.parse(text) as Omit<Persistence.CachedShellSnapshot, "threads"> & {
     readonly threads: ReadonlyArray<{ -readonly [K in keyof Thread]: Thread[K] }>;
   };
   if (
+    (shell.origin !== undefined && !isOrigin(shell.origin)) ||
     !shell.projects.every((project) => isComplete(project, PROJECT_FIELDS)) ||
     !shell.threads.every((thread) => isComplete(thread, THREAD_FIELDS))
   ) {

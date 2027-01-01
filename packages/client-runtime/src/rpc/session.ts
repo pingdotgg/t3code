@@ -523,18 +523,26 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
   const connect = Effect.fnUntraced(function* (connection: PreparedConnection) {
     const serverConfigInput = serverConfigInputFor(connection.target);
     const sessionWireSubscriptionInput = normalizedSubscriptionInput(serverConfigInput);
-    const cachedConfigFiber = Option.isSome(cacheStore)
-      ? yield* cacheStore.value.loadServerConfig(connection.environmentId).pipe(
-          Effect.map((loaded) =>
-            Option.filter(
-              loaded,
-              (config) => config.environment.environmentId === connection.environmentId,
-            ),
-          ),
-          Effect.catch(() => Effect.succeedNone),
-          Effect.forkScoped({ startImmediately: true }),
-        )
-      : undefined;
+    const configs = Option.getOrUndefined(cacheStore);
+    const keepConfig = configs?.keepServerConfigs?.(connection.environmentId);
+    const knownConfigFiber =
+      configs === undefined
+        ? undefined
+        : yield* Effect.gen(function* () {
+            const known = yield* (
+              configs.knownServerConfig?.(connection.environmentId) ?? Effect.undefined
+            );
+            if (known !== undefined) return known;
+            const config = Option.getOrUndefined(
+              yield* configs.loadServerConfig(connection.environmentId),
+            );
+            return config?.environment.environmentId === connection.environmentId
+              ? { digest: serverConfigDigest(config), load: Effect.succeedSome(config) }
+              : undefined;
+          }).pipe(
+            Effect.orElseSucceed(() => undefined),
+            Effect.forkScoped({ startImmediately: true }),
+          );
     const via = connection.target._tag === "RelayConnectionTarget" ? "relay" : "direct";
     yield* Effect.annotateCurrentSpan({
       "connection.environment.id": connection.environmentId,
@@ -741,7 +749,8 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
     let configRequestedAtMs = yield* Clock.currentTimeMillis;
     const openResolvedServerConfigStream = (
       input: ServerConfigSubscriptionInput,
-      baselineConfig?: ServerConfig,
+      /** The config that `knownConfigDigest` names, read if the host answers that it is unchanged. */
+      knownBaseline?: Effect.Effect<ServerConfig | undefined>,
     ): ServerConfigSubscription => {
       // Expand compact snapshots, keybindings, profiles, and settings first, then resolve
       // provider and check-stamp deltas against this stream's own settings, provider, and
@@ -751,7 +760,7 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
       const subscribeOnce = (
         requestInput: ServerConfigSubscriptionInput,
         canFallbackToFull: boolean,
-        unchangedBaseline: ServerConfig | undefined,
+        unchangedBaseline: Effect.Effect<ServerConfig | undefined> | undefined,
       ): ServerConfigSubscription =>
         Stream.unwrap(
           Effect.sync(() => {
@@ -762,23 +771,27 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
             const resolved = protocolClient[WS_METHODS.subscribeServerConfig](
               withWireSubscriptionDefaults(requestInput),
             ).pipe(
+              Stream.mapEffect((wireEvent): Effect.Effect<ServerConfigStreamEvent> => {
+                if (wireEvent.type !== "snapshotUnchanged" || unchangedBaseline === undefined) {
+                  return Effect.succeed(wireEvent);
+                }
+                return Effect.map(unchangedBaseline, (baseline) =>
+                  baseline === undefined
+                    ? wireEvent
+                    : {
+                        version: 1,
+                        type: "snapshot",
+                        config: expandSnapshotUnchangedConfig(baseline, wireEvent),
+                      },
+                );
+              }),
               Stream.map((wireEvent): ServerConfigStreamEvent | null => {
                 if (wireEvent.type === "snapshotUnchanged") {
-                  if (unchangedBaseline === undefined) {
-                    if (canFallbackToFull) {
-                      needsFullFallback = true;
-                      return null;
-                    }
-                    return wireEvent;
+                  if (canFallbackToFull) {
+                    needsFullFallback = true;
+                    return null;
                   }
-                  const reconstructed = expandSnapshotUnchangedConfig(unchangedBaseline, wireEvent);
-                  wireProviders = reconstructed.providers;
-                  wireSettings = reconstructed.settings;
-                  return {
-                    version: 1 as const,
-                    type: "snapshot" as const,
-                    config: reconstructed,
-                  };
+                  return wireEvent;
                 }
                 const expanded = expandServerConfigStreamEvent(
                   wireEvent,
@@ -874,25 +887,29 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
         resolvedInput.providerStatusDeltas === true ||
           resolvedInput.checkStampDeltas === true ||
           resolvedInput.knownConfigDigest !== undefined,
-        baselineConfig,
+        knownBaseline,
       );
     };
     const serverConfigSource = Stream.unwrap(
       Effect.gen(function* () {
-        const cachedConfig =
-          cachedConfigFiber === undefined
-            ? Option.none<ServerConfig>()
-            : yield* Fiber.join(cachedConfigFiber);
-        const baselineConfig = Option.getOrUndefined(cachedConfig);
+        const known = knownConfigFiber && (yield* Fiber.join(knownConfigFiber));
         configRequestedAtMs = yield* Clock.currentTimeMillis;
-        const initialInput: ServerConfigSubscriptionInput =
-          baselineConfig === undefined
-            ? serverConfigInput
-            : {
-                ...serverConfigInput,
-                knownConfigDigest: serverConfigDigest(baselineConfig),
-              };
-        return openResolvedServerConfigStream(initialInput, baselineConfig);
+        if (known === undefined) return openResolvedServerConfigStream(serverConfigInput);
+        return openResolvedServerConfigStream(
+          { ...serverConfigInput, knownConfigDigest: known.digest },
+          known.load.pipe(
+            Effect.map(Option.getOrUndefined),
+            // The host sends nothing of what the digest stands for, so a config that this app could
+            // not read all of, or another environment's, does not answer for it.
+            Effect.map((config) =>
+              config?.environment.environmentId === connection.environmentId &&
+              serverConfigDigest(config) === known.digest
+                ? config
+                : undefined,
+            ),
+            Effect.orElseSucceed(() => undefined),
+          ),
+        );
       }),
     ).pipe(
       Stream.runForEach((event) =>
@@ -941,6 +958,10 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
               Option.some(next),
             ] as const;
           });
+          const latestConfig = Option.getOrUndefined(buffered)?.replay.projection.config;
+          if (latestConfig?.environment.environmentId === connection.environmentId) {
+            keepConfig?.(latestConfig);
+          }
           // Config subscribers wait for readiness and replay the first snapshot from the ref.
           if (!isInitialConfig && Option.isSome(buffered)) {
             yield* PubSub.publish(serverConfigUpdates, buffered.value);

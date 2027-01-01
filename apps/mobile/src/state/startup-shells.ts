@@ -4,7 +4,7 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Option from "effect/Option";
 import * as Atom from "effect/reactivity/Atom";
 
-import type { HomeShell } from "../connection/environment-cache-store";
+import type { HomeShells } from "../connection/environment-cache-store";
 import { appAtomRegistry } from "./atom-registry";
 
 /** The list rows of the last launch, until each environment's own shell is read. */
@@ -18,21 +18,25 @@ export const startupListSettingsAtom = Atom.make(new Map<EnvironmentId, ThreadLi
   Atom.withLabel("mobile-startup-list-settings"),
 );
 
-export function showStartupShells(shells: ReadonlyMap<EnvironmentId, HomeShell>): void {
+export function showStartupShells(shells: HomeShells): void {
   if (shells.size === 0) return;
   // Together, so that no reader sees the rows without what hides some of them.
   Atom.batch(() => {
     appAtomRegistry.set(
       startupListSettingsAtom,
-      new Map(Array.from(shells, ([id, { settings }]) => [id, settings])),
+      new Map(Array.from(shells).flatMap(([id, home]) => (home ? [[id, home.settings]] : []))),
     );
     appAtomRegistry.set(
       startupShellsAtom,
       new Map(
         // The state each environment's own shell starts in, once it is read.
-        Array.from(shells, ([id, { snapshot }]) => [
+        Array.from(shells, ([id, home]) => [
           id,
-          { ...EMPTY_SHELL_STATE, snapshot: Option.some(snapshot), status: "synchronizing" },
+          {
+            ...EMPTY_SHELL_STATE,
+            snapshot: Option.fromNullishOr(home?.snapshot),
+            status: "synchronizing",
+          },
         ]),
       ),
     );

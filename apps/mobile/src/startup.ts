@@ -11,13 +11,14 @@ import * as SplashScreen from "expo-splash-screen";
 import { AppState, Dimensions, Platform } from "react-native";
 
 import { environmentCatalog } from "./connection/catalog";
-import { readHomeShells } from "./connection/environment-cache-store";
+import { expectHomeShells, readHomeShells } from "./connection/environment-cache-store";
 import { prewarmDpopProofKeyPair } from "./features/cloud/dpop";
 import { relaySessionRestore } from "./features/cloud/relaySessionRestore";
 import {
   disposeOnFoundationReplace,
   type FoundationHotModule,
 } from "./lib/foundation-fast-refresh";
+import { openLaunchPaintGate, shutLaunchPaintGate } from "./lib/launchPaintGate";
 import { whenLaunchSplashHidden } from "./lib/launch-splash";
 import { appAtomRegistry } from "./state/atom-registry";
 import { mobilePreferencesAtom } from "./state/preferences";
@@ -118,6 +119,10 @@ function pauseUpdateGroupsInBackground(): () => void {
   return () => subscription.remove();
 }
 
+shutLaunchPaintGate();
+// Before the mount below, which loads the caches that the home shells stand in for.
+const provideHomeShells = expectHomeShells();
+
 const startupDisposers = [
   pauseUpdateGroupsInBackground(),
   // Mounts the connection catalog and fans out to each enabled environment's cached shell
@@ -128,16 +133,22 @@ const startupDisposers = [
   startRememberedThreadPreopen(),
 ];
 
-whenLaunchSplashHidden(
-  holdUpdateGroupsForLaunch(
-    appAtomRegistry,
-    createFirstListReadAtom({
-      catalogValueAtom: environmentCatalog.catalogValueAtom,
-      cachedRowsAtom: environmentShell.cachedRowsAtom,
-      configCacheReadAtom: serverEnvironment.configCacheReadAtom,
-    }),
-  ),
+const releaseUpdateGroups = holdUpdateGroupsForLaunch(
+  appAtomRegistry,
+  createFirstListReadAtom({
+    catalogValueAtom: environmentCatalog.catalogValueAtom,
+    cachedRowsAtom: environmentShell.cachedRowsAtom,
+    configCacheReadAtom: serverEnvironment.configCacheReadAtom,
+  }),
 );
+whenLaunchSplashHidden(() => {
+  // In a turn of its own, so that the first frame is not behind the redraw. What the hosts sent
+  // meanwhile goes first, and the one redraw then shows it.
+  setTimeout(() => {
+    openLaunchPaintGate();
+    runWhenFibersWait(releaseUpdateGroups);
+  }, 0);
+});
 
 disposeOnFoundationReplace(typeof module === "undefined" ? undefined : module.hot, () => {
   for (const dispose of startupDisposers) dispose();
@@ -169,6 +180,7 @@ export function waitForEarlyStartup(): Promise<void> {
       unsubCatalog = null;
       const environmentIds = [...enabledEnvironmentIds(catalog)];
       if (environmentIds.length === 0) {
+        provideHomeShells(new Map());
         done();
         return;
       }
@@ -181,7 +193,9 @@ export function waitForEarlyStartup(): Promise<void> {
           runWhenFibersWait(() => {
             // Blocks the JS thread, so it runs once the connections have had their turn to send
             // their first requests, and before App's UI graph holds the thread.
-            showStartupShells(readHomeShells(environmentIds));
+            const shells = readHomeShells(environmentIds);
+            provideHomeShells(shells);
+            showStartupShells(shells);
             done();
           }),
         CONNECTION_KICKOFF_YIELD_MS,

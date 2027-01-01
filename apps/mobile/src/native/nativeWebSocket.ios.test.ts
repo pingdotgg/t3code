@@ -5,6 +5,7 @@ import { vi } from "vite-plus/test";
 
 vi.mock("expo", () => ({ requireOptionalNativeModule: () => null }));
 
+import { openLaunchPaintGate, shutLaunchPaintGate } from "../lib/launchPaintGate";
 import * as NativeWebSocket from "./nativeWebSocket.ios";
 
 function setup() {
@@ -67,6 +68,27 @@ describe("NativeWebSocket", () => {
     expect(events.slice(1)).toEqual([
       { type: "close", code: 1001, reason: "going away", wasClean: true },
     ]);
+  });
+
+  it("holds messages for a launch, but not the open, sends or close", () => {
+    const { native, emit, socket, events, id } = setup();
+    shutLaunchPaintGate();
+    try {
+      emit("open", { id });
+      socket.send("request");
+      emit("message", { id, text: "first" });
+      emit("message", { id, text: "second" });
+      expect(native.sendText).toHaveBeenCalledWith(id, "request");
+      expect(events).toEqual([{ type: "open" }]);
+      emit("close", { id, code: 1000, reason: "", wasClean: true });
+      expect(events.slice(1)).toEqual([
+        { type: "message", data: "first" },
+        { type: "message", data: "second" },
+        { type: "close", code: 1000, reason: "", wasClean: true },
+      ]);
+    } finally {
+      openLaunchPaintGate();
+    }
   });
 
   it("closes open sockets and stops listening when disposed", () => {

@@ -23,9 +23,11 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 
 import { compressText } from "../native/textCompression";
 import * as MobileDatabase from "../persistence/mobile-database";
+import { whenLaunchPainted } from "../lib/launchPaintGate";
 import { waitUntilScrollIdle } from "../lib/list-scroll-activity";
 import {
   attachProjectFaviconDatabase,
@@ -95,9 +97,13 @@ const storedHomeRows = new Set<EnvironmentId>();
 
 /** What a list needs before an environment's full shell and config are read. */
 export interface HomeShell {
-  readonly snapshot: OrchestrationV2ShellSnapshot;
+  readonly snapshot: Persistence.CachedShellSnapshot;
   readonly settings: ListSettings;
+  readonly configDigest: string | null;
 }
+
+/** Null for an environment that has no shell stored, which is as good as read. */
+export type HomeShells = ReadonlyMap<EnvironmentId, HomeShell | null>;
 
 /**
  * The list rows each environment's shell had when it was last saved, with the settings that say
@@ -107,12 +113,14 @@ export interface HomeShell {
 export function readHomeShells(
   environmentIds: ReadonlyArray<EnvironmentId>,
   readRows: typeof MobileDatabase.readHomeRowsSync = MobileDatabase.readHomeRowsSync,
-): ReadonlyMap<EnvironmentId, HomeShell> {
-  const shells = new Map<EnvironmentId, HomeShell>();
-  for (const { environmentId, payload, listSettings } of readRows(
+): HomeShells {
+  const { rows, withoutShell } = readRows(
     environmentIds,
     HOME_SHELL_VERSION,
-  )) {
+    SERVER_CONFIG_CACHE_SCHEMA_VERSION,
+  );
+  const shells = new Map<EnvironmentId, HomeShell | null>(withoutShell.map((id) => [id, null]));
+  for (const { environmentId, payload, listSettings, configDigest } of rows) {
     try {
       const [hideTaggedThreads, hiddenThreadTags, threadGroupsEnabled] = JSON.parse(listSettings);
       shells.set(environmentId, {
@@ -122,6 +130,7 @@ export function readHomeShells(
           hiddenThreadTags: hiddenThreadTags ?? undefined,
           threadGroupsEnabled: threadGroupsEnabled ?? undefined,
         }),
+        configDigest,
       });
       storedHomeRows.add(environmentId);
     } catch {
@@ -129,6 +138,29 @@ export function readHomeShells(
     }
   }
   return shells;
+}
+
+/** What startup read. Each stands for what is stored while nothing was written or cleared since. */
+const startupShells = new Map<EnvironmentId, Persistence.CachedShellSnapshot | null>();
+const startupConfigDigests = new Map<EnvironmentId, string>();
+let startupRead: Promise<void> = Promise.resolve();
+
+/**
+ * For a startup that is about to read the home shells: until it hands them to the returned
+ * function, which it always must, the store waits for them in place of reading the full caches.
+ */
+export function expectHomeShells(): (shells: HomeShells) => void {
+  let end = () => {};
+  startupRead = new Promise((resolve) => {
+    end = resolve;
+  });
+  return (shells) => {
+    for (const [environmentId, home] of shells) {
+      startupShells.set(environmentId, home?.snapshot ?? null);
+      if (home?.configDigest) startupConfigDigests.set(environmentId, home.configDigest);
+    }
+    end();
+  };
 }
 
 type CacheOperation = Persistence.ConnectionPersistenceError["operation"];
@@ -183,6 +215,8 @@ function loadDecodedCache<A, B, E>(input: {
 }
 
 export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* (
+  /** Resolves when a launch has drawn its first frame, for reads that it must not wait for. */
+  launchDrawn: () => Promise<void>,
   compress: (text: string) => Promise<string | Uint8Array> = compressText,
 ) {
   const database = yield* MobileDatabase.MobileDatabase;
@@ -193,7 +227,59 @@ export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* (
   const encodeStoredServerConfig = makeStoredServerConfigEncoder();
   const serverConfigs = makeSharedServerConfigs<Persistence.ConnectionPersistenceError>(
     (environmentId) => database.cacheRevision(environmentId, "server-config"),
+    database.clearCount,
   );
+  const startupConfigDigest = (environmentId: EnvironmentId) =>
+    database.cacheRevision(environmentId, "server-config") === 0
+      ? startupConfigDigests.get(environmentId)
+      : undefined;
+  const loadStoredShell = Effect.fnUntraced(function* (environmentId: EnvironmentId) {
+    return yield* loadDecodedCache({
+      database,
+      environmentId,
+      kind: "shell",
+      cacheKey: "snapshot",
+      operation: "load-shell",
+      decode: decodeStoredShellSnapshot,
+      select: (stored, updatedAt) =>
+        stored.environmentId === environmentId
+          ? Option.some({
+              updatedAt,
+              shell:
+                stored.origin === undefined
+                  ? stored.snapshot
+                  : { ...stored.snapshot, origin: stored.origin },
+            })
+          : Option.none(),
+    });
+  });
+  // One machine at a time, so that the list can be scrolled and tapped in between.
+  const fullShellReads = yield* Semaphore.make(1);
+  const loadFullShell = (environmentId: EnvironmentId) =>
+    Effect.promise(launchDrawn).pipe(
+      Effect.andThen(
+        Effect.gen(function* () {
+          yield* yieldToScrollIdle;
+          const loaded = yield* loadStoredShell(environmentId);
+          if (Option.isNone(loaded)) return Option.none<OrchestrationV2ShellSnapshot>();
+          const { loadPullRequests, ...shell }: Persistence.CachedShellSnapshot =
+            loaded.value.shell;
+          if (loadPullRequests === undefined) return Option.some(shell);
+          const links = yield* loadPullRequests;
+          const threads = shell.threads.map((thread) => {
+            const pullRequests = links.get(thread.id);
+            return pullRequests === undefined ? thread : { ...thread, pullRequests };
+          });
+          return Option.some<OrchestrationV2ShellSnapshot>({ ...shell, threads });
+        }).pipe(fullShellReads.withPermit),
+      ),
+      Effect.catch((error) =>
+        Effect.logWarning("Could not read the full environment shell.").pipe(
+          Effect.annotateLogs({ environmentId, cause: String(error) }),
+          Effect.as(Option.none<OrchestrationV2ShellSnapshot>()),
+        ),
+      ),
+    );
   const encodeThreadText = makeStoredThreadSnapshotEncoder({
     format: "compact",
     yieldToHost: yieldToScrollIdle,
@@ -210,7 +296,7 @@ export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* (
   const threadWriteOrder = makeThreadCacheWriteOrder();
   const addHomeRow = Effect.fn("MobileEnvironmentCache.addHomeRow")(function* (
     environmentId: EnvironmentId,
-    snapshot: OrchestrationV2ShellSnapshot,
+    snapshot: Persistence.CachedShellSnapshot,
     updatedAt: number,
   ) {
     yield* Effect.sleep(ADD_HOME_ROW_AFTER);
@@ -222,28 +308,24 @@ export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* (
       updatedAt,
     );
   });
-  return Persistence.EnvironmentCacheStore.of({
+  const store = Persistence.EnvironmentCacheStore.of({
     loadShell: Effect.fn("MobileEnvironmentCache.loadShell")(function* (environmentId) {
-      // The connection asks for it next, so it joins the query for the shells.
+      yield* Effect.promise(() => startupRead);
+      // The connection asks for it next, so it joins the query for the shells. At a launch it is
+      // decoded only after the first frame, and is then there.
       database.readAhead(environmentId, "server-config", "config");
-      const loaded = yield* loadDecodedCache({
-        database,
-        environmentId,
-        kind: "shell",
-        cacheKey: "snapshot",
-        operation: "load-shell",
-        decode: decodeStoredShellSnapshot,
-        select: (stored, updatedAt) =>
-          stored.environmentId === environmentId
-            ? Option.some({
-                updatedAt,
-                shell:
-                  stored.origin === undefined
-                    ? stored.snapshot
-                    : { ...stored.snapshot, origin: stored.origin },
-              })
-            : Option.none(),
-      });
+      const rows = startupShells.get(environmentId);
+      startupShells.delete(environmentId);
+      if (rows !== undefined && database.cacheRevision(environmentId, "shell") === 0) {
+        void projectFaviconDatabaseCache.hydrate();
+        return rows === null
+          ? Option.none<Persistence.CachedShellSnapshot>()
+          : Option.some<Persistence.CachedShellSnapshot>({
+              ...rows,
+              loadFull: loadFullShell(environmentId),
+            });
+      }
+      const loaded = yield* loadStoredShell(environmentId);
       // Icons show as they load; the rows must not wait for them.
       void projectFaviconDatabaseCache.hydrate();
       if (Option.isSome(loaded) && !storedHomeRows.has(environmentId)) {
@@ -281,7 +363,7 @@ export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* (
                 kind: "shell",
                 cacheKey: MobileDatabase.HOME_KEY,
                 schemaVersion: HOME_SHELL_VERSION,
-                payload: writeHomeShell(snapshot),
+                payload: writeHomeShell(origin === undefined ? snapshot : { ...snapshot, origin }),
               },
             ],
             clearsBefore,
@@ -367,20 +449,39 @@ export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* (
         .removeCache(environmentId, "thread", threadId)
         .pipe(Effect.mapError(mapDatabaseError("remove-thread")));
     }),
-    loadServerConfig: Effect.fn("MobileEnvironmentCache.loadServerConfig")((environmentId) =>
-      serverConfigs.load(
-        environmentId,
-        loadDecodedCache({
-          database,
+    loadServerConfig: Effect.fn("MobileEnvironmentCache.loadServerConfig")(
+      function* (environmentId) {
+        yield* Effect.promise(() => startupRead);
+        // The home row has the settings that the first frame needs, and the connection its digest.
+        if (startupConfigDigest(environmentId) !== undefined) {
+          yield* Effect.promise(whenLaunchPainted);
+        }
+        return yield* serverConfigs.load(
           environmentId,
-          kind: "server-config",
-          cacheKey: "config",
-          operation: "load-server-config",
-          decode: (raw) => decodeStoredServerConfig(raw, environmentId),
-          select: (config) => config,
-        }),
-      ),
+          loadDecodedCache({
+            database,
+            environmentId,
+            kind: "server-config",
+            cacheKey: "config",
+            operation: "load-server-config",
+            decode: (raw) => decodeStoredServerConfig(raw, environmentId),
+            select: (config) => config,
+          }),
+        );
+      },
     ),
+    knownServerConfig: Effect.fn("MobileEnvironmentCache.knownServerConfig")(
+      function* (environmentId) {
+        yield* Effect.promise(() => startupRead);
+        const sent = serverConfigs.known(environmentId);
+        if (sent !== undefined) return sent;
+        const digest = startupConfigDigest(environmentId);
+        return digest === undefined
+          ? undefined
+          : { digest, load: store.loadServerConfig(environmentId) };
+      },
+    ),
+    keepServerConfigs: serverConfigs.keep,
     saveServerConfig: Effect.fn("MobileEnvironmentCache.saveServerConfig")(
       function* (environmentId, config) {
         // An environment that is removed flushes its config, which can wait here past the removal.
@@ -458,6 +559,8 @@ export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* (
       );
     }),
   });
+  return store;
 });
 
-export const layer = Layer.effect(Persistence.EnvironmentCacheStore, make());
+export const layer = (launchDrawn: () => Promise<void>) =>
+  Layer.effect(Persistence.EnvironmentCacheStore, make(launchDrawn));

@@ -5,6 +5,9 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
 
+import type { KnownServerConfig } from "./persistence.ts";
+import { carryServerConfigDigest, serverConfigDigest } from "./serverConfigDigest.ts";
+
 /**
  * App start and every connect load the same stored config, so its last decode is reused while the
  * stored text is unchanged. Storage stays authoritative: callers pass the text they just read.
@@ -38,14 +41,35 @@ export function makeServerConfigReuse() {
  * For storage that only this app writes, where `revision` goes up by one when a write or clear of
  * an environment's config is asked for and again when it ends. Readers that ask together share one
  * read, and each reconnect gets that config again without a read until the revision changes.
+ * `clears` goes up when a clear of the environment is asked for.
  */
-export function makeSharedServerConfigs<E>(revision: (environmentId: EnvironmentId) => number) {
+export function makeSharedServerConfigs<E>(
+  revision: (environmentId: EnvironmentId) => number,
+  clears: (environmentId: EnvironmentId) => number,
+) {
   type Found = Option.Option<ServerConfig>;
   const shared = new Map<
     EnvironmentId,
     { readonly revision: number; readonly config: Effect.Effect<Found, E>; value?: ServerConfig }
   >();
+  /** What hosts sent, which storage gets seconds later. */
+  const live = new Map<EnvironmentId, { readonly clears: number; readonly config: ServerConfig }>();
   return {
+    /** See `EnvironmentCacheStore.keepServerConfigs`. */
+    keep: (environmentId: EnvironmentId) => {
+      const before = clears(environmentId);
+      return (config: ServerConfig) => {
+        if (clears(environmentId) === before) live.set(environmentId, { clears: before, config });
+      };
+    },
+    /** The last config a host sent since the environment was last cleared. */
+    known: (environmentId: EnvironmentId): KnownServerConfig | undefined => {
+      const held = live.get(environmentId);
+      if (held === undefined || held.clears !== clears(environmentId)) return undefined;
+      const saved = shared.get(environmentId)?.value;
+      if (saved !== undefined) carryServerConfigDigest(saved, held.config);
+      return { digest: serverConfigDigest(held.config), load: Effect.succeedSome(held.config) };
+    },
     load: Effect.fnUntraced(function* <R>(
       environmentId: EnvironmentId,
       read: Effect.Effect<Found, E, R>,
@@ -96,6 +120,7 @@ export function makeSharedServerConfigs<E>(revision: (environmentId: Environment
     /** For an environment that is signed out or removed. */
     forget: (environmentId: EnvironmentId) => {
       shared.delete(environmentId);
+      live.delete(environmentId);
     },
   };
 }

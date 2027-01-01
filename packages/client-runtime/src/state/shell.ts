@@ -237,12 +237,9 @@ export function createEnvironmentShellAtoms<R, E>(
     cachedRowsAtom: Atom.family((environmentId: EnvironmentId) =>
       Atom.make((get): CachedRows => {
         const state = stateOf(get(sourceAtom(environmentId)));
-        if (state === EMPTY_SHELL_STATE) {
-          // A placeholder comes with the settings that hide its tagged rows.
-          return placeholders !== undefined && get(placeholders).has(environmentId)
-            ? "read"
-            : "unread";
-        }
+        // A placeholder comes with the settings that hide its tagged rows.
+        if (placeholders !== undefined && get(placeholders).has(environmentId)) return "read";
+        if (state === EMPTY_SHELL_STATE) return "unread";
         const threads = Option.getOrUndefined(state.snapshot)?.threads ?? [];
         return threads.some((thread) => (thread.tags?.length ?? 0) > 0) ? "tagged" : "read";
       }).pipe(Atom.withLabel(`environment-shell-cached-rows:${environmentId}`)),

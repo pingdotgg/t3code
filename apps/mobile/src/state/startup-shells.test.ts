@@ -19,6 +19,7 @@ describe("startup shells", () => {
           threads: [],
           archivedThreads: [],
         },
+        configDigest: null,
         settings: { hideTaggedThreads: true, hiddenThreadTags: [], threadGroupsEnabled: false },
       };
       showStartupShells(
