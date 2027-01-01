@@ -181,6 +181,17 @@ export async function declineForSend(
   return declinePendingApprovals(approvals, respond);
 }
 
+export function hasNewLiveApproval(ref: ThreadRef, shown: ReadonlyArray<ThreadPendingApproval>) {
+  const current = appAtomRegistry.get(environmentThreadDetails.pendingRequestsAtom(ref));
+  return (
+    current?.approvals.some(
+      (approval) =>
+        approval.responseCapability === "live" &&
+        !shown.some((entry) => entry.requestId === approval.requestId),
+    ) ?? false
+  );
+}
+
 export function submitUserInput(ref: ThreadRef, request: ThreadPendingUserInput) {
   const answers = buildPendingUserInputAnswers(
     request.questions,

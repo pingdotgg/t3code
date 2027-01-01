@@ -153,7 +153,7 @@ import { appAtomRegistry } from "../../state/registry.ts";
 import { preferencesAtom, savePreferences } from "../../state/preferences.ts";
 import { getNativeVoice } from "../../state/voice.ts";
 import { serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
-import { declineForSend } from "../../state/threadRequests.ts";
+import { declineForSend, hasNewLiveApproval } from "../../state/threadRequests.ts";
 import {
   armLiveActivityForThread,
   clearQueuedEditExitNotice,
@@ -1419,6 +1419,44 @@ export const Composer = memo(function Composer(props: {
       if (failure !== null) setError(failure);
       return;
     }
+    const approvalDraft = approvals.length > 0 ? readComposerDraft(draftKey) : null;
+    const pendingReviews =
+      approvalDraft && appAtomRegistry.get(pendingReviewCommentsAtom(props.threadRef));
+    const redirectChanged = () =>
+      latestDraftKey.current !== draftKey ||
+      readComposerDraft(draftKey) !== approvalDraft ||
+      !attachmentsCurrent() ||
+      appAtomRegistry.get(pendingReviewCommentsAtom(props.threadRef)) !== pendingReviews ||
+      hasNewLiveApproval(props.threadRef, approvals);
+    if (approvalDraft !== null) {
+      // File mentions and assistant quotes can be chips without a separate context record.
+      if (
+        approvals[0]?.supportsFeedback &&
+        (!text ||
+          sending.length > 0 ||
+          records.length > 0 ||
+          sendingReviewCommentIds.size > 0 ||
+          collectAssistantCitations(text).length > 0 ||
+          inlineTokens.current.some((token) => token.type === "mention"))
+      ) {
+        void showAlert(
+          m(msg("Approval feedback")),
+          m(msg("Send approval feedback without attachments or added context.")),
+        );
+        return;
+      }
+      if (approvalDraft.text !== typed) return;
+      const declined = await declineForSend(props.threadRef, approvals, text);
+      if (declined === "responded") {
+        if (readComposerDraft(draftKey) === approvalDraft) {
+          clearDraft();
+          if (latestDraftKey.current === draftKey) editor.current?.blur();
+          void flushComposerDrafts();
+        }
+        return;
+      }
+      if (!declined || redirectChanged()) return;
+    }
     let references: ReadonlyArray<ChatAttachment> = [];
     if (sending.length > 0 && props.onSend === undefined) {
       setUploading(true);
@@ -1428,6 +1466,8 @@ export const Composer = memo(function Composer(props: {
         setError(uploaded.message);
         return;
       }
+      // Another request can arrive while the redirect waits for its uploads.
+      if (approvalDraft !== null && redirectChanged()) return;
       references = uploaded.references;
     }
     const releaseAttachments = takeDraftAttachments(draftKey, environmentId, sending);
@@ -1530,20 +1570,6 @@ export const Composer = memo(function Composer(props: {
         subtitle: "",
       });
       return;
-    }
-    if (approvals.length > 0) {
-      const declined = await declineForSend(props.threadRef, approvals, text);
-      // Feedback answered the request with the text alone, so the attachments stay for later.
-      if (declined === "responded") {
-        release();
-        restoreDraftAttachments(draftKey, environmentId, sending);
-        return;
-      }
-      if (!declined) {
-        release();
-        restoreDraft(text, records, sending);
-        return;
-      }
     }
     // Review comments ride on a send to the thread, after its text, like apps/mobile's draft chips.
     const reviewComments = takeReviewComments(
