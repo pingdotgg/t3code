@@ -221,10 +221,14 @@ describe("environment voice input", () => {
 
   it("sends the recorded audio when its stream drops, and keeps it while the connection is gone", async () => {
     const finishing = deferred<string>();
+    const uploading = deferred<void>();
     const transcribe = vi
       .fn<PreparedVoiceTranscription["transcribe"]>()
       // A stalled host never answers; only the connection says it is gone.
-      .mockReturnValueOnce(new Promise(() => {}))
+      .mockImplementationOnce(() => {
+        uploading.resolve();
+        return new Promise(() => {});
+      })
       .mockResolvedValueOnce("kept text");
     const harness = createHarness({
       retryFailedRecording: true,
@@ -242,7 +246,7 @@ describe("environment voice input", () => {
     harness.controller.connectionChanged();
     expect(harness.controller.currentState.phase).toBe("recording");
     const stopping = harness.controller.stop();
-    await vi.waitFor(() => expect(transcribe).toHaveBeenCalledOnce());
+    await uploading.promise;
     harness.controller.connectionChanged();
     await stopping;
     expect(harness.controller.currentState).toMatchObject({

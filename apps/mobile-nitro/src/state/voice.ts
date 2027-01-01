@@ -220,8 +220,6 @@ function makeEnvironmentTranscriber(
 ) {
   const provider = cloud?.provider;
   const model = cloud?.provider === "openrouter" ? cloud.model : undefined;
-  const mode = voiceM4aMode(connection().descriptor?.capabilities);
-  const useM4a = mode === "decode" || (mode === "passthrough" && provider !== undefined);
   return createEnvironmentTranscriber({
     canSend,
     prepare: async (signal) => {
@@ -253,9 +251,13 @@ function makeEnvironmentTranscriber(
           )
         : "auto";
     },
-    readM4a: useM4a
-      ? async (path) => new Uint8Array(await getNativeVoice().readRecording(path))
-      : undefined,
+    // Read per upload: a restarted host may no longer decode M4A.
+    get readM4a() {
+      const mode = voiceM4aMode(connection().descriptor?.capabilities);
+      return mode === "decode" || (mode === "passthrough" && provider !== undefined)
+        ? async (path: string) => new Uint8Array(await getNativeVoice().readRecording(path))
+        : undefined;
+    },
     decode: async (path) => new Uint8Array(await getNativeVoice().decodeRecording(path)),
     upload: async (pcm, signal) =>
       (
