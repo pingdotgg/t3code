@@ -559,7 +559,9 @@ export function continuedDelegatedTaskId(
   let current = taskId;
   for (const run of child.runs.toSorted((a, b) => a.ordinal - b.ordinal)) {
     const sourceRunId = run.usageLimitContinuationOfRunId;
-    if (sourceRunId === undefined || run.delegatedTaskId === undefined) continue;
+    // A resume a crash cut before it started is sent again as another task.
+    if (sourceRunId === undefined || run.delegatedTaskId === undefined || cancelledBeforeStart(run))
+      continue;
     const followup = child.runs.find(
       ({ delegatedTaskId }) =>
         delegatedTaskId !== undefined &&
