@@ -706,28 +706,27 @@ function SubagentTimelineLink(props: {
         {attention ? (
           <span className="shrink-0 text-xs text-warning-foreground">{attention}</span>
         ) : detail !== null && detail !== props.title && detail !== statusLabel ? (
-          <span
-            className={cn("flex-1 truncate", failed && "text-destructive-foreground")}
-            // A long title leaves room for the result, and a short result takes no more than it needs.
-            style={{ minWidth: `min(40%, ${detail.length + 2}ch)` }}
-          >
-            {detail.includes("/") && !detail.includes(" ") ? (
-              <MiddleTruncate value={detail} showTitle={false} className="flex" />
-            ) : (
-              <ChatMarkdown
-                inline
-                text={sliceThoughtPreviewSource(rawDetail ?? detail)}
-                cwd={undefined}
-                parseRawHtml={false}
-                extensions={{
-                  preview: {
-                    fallback: detail,
-                    maxLength: SUBAGENT_DETAIL_PREVIEW_MAX_LENGTH,
-                    html: "text",
-                  },
-                }}
-              />
-            )}
+          // Not clipped itself, so its automatic minimum is its text, up to this width.
+          <span className="w-2/5 flex-1">
+            <span className={cn("block truncate", failed && "text-destructive-foreground")}>
+              {detail.includes("/") && !detail.includes(" ") ? (
+                <MiddleTruncate value={detail} showTitle={false} className="flex" />
+              ) : (
+                <ChatMarkdown
+                  inline
+                  text={sliceThoughtPreviewSource(rawDetail ?? detail)}
+                  cwd={undefined}
+                  parseRawHtml={false}
+                  extensions={{
+                    preview: {
+                      fallback: detail,
+                      maxLength: SUBAGENT_DETAIL_PREVIEW_MAX_LENGTH,
+                      html: "text",
+                    },
+                  }}
+                />
+              )}
+            </span>
           </span>
         ) : null}
       </span>
