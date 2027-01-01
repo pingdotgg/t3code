@@ -822,19 +822,17 @@ const codeScrollPositions = createPositionMemory<{
   handledRequestId: number | null;
 }>();
 
-function useFileLineReveal(
-  relativePath: string | null,
+function createFileLineReveal(
+  revealStatesByPath: Map<string, FileRevealState>,
+  stateKey: string | null,
   positionKey: string | null,
   revealLine: number | null,
   revealRequestId: number,
   savePosition: FilePreviewPanelProps["savePosition"],
+  onRestore: () => void,
 ): (scroller: "virtualizer" | "codeView", complete?: boolean) => FilePostRender {
-  const [revealStatesByPath] = useState(() => new Map<string, FileRevealState>());
-
   return (scroller, complete) => (fileContainer, instance, phase) => {
-    if (relativePath === null) return;
-
-    const stateKey = positionKey ?? relativePath;
+    if (stateKey === null) return;
     const existingState = revealStatesByPath.get(stateKey);
     const saved =
       existingState?.latestRequestId === revealRequestId
@@ -965,7 +963,10 @@ function useFileLineReveal(
           readerInput.abort();
           clearTimeout(showTimer);
           show();
-          if (state.cancelRestore === cancelRestore) state.cancelRestore = null;
+          if (state.cancelRestore === cancelRestore) {
+            state.cancelRestore = null;
+            requestAnimationFrame(onRestore);
+          }
         };
         const scrollToSavedLine = (savedLine: number) => {
           scrollsLeft -= 1;
@@ -2003,19 +2004,29 @@ function FilePreviewPanelContent({
   const isCopied = hasCopied && copiedPath === previewPath;
   const contentFocusRef = useRef<HTMLDivElement>(null);
   const fileEditorRef = useRef<FileEditor | null>(null);
-  const focusEditorFromContent = () => {
+  const positionKey = useContext(PreviewPositionKey);
+  const stateKey = positionKey ?? relativePath;
+  const [revealStatesByPath] = useState(() => new Map<string, FileRevealState>());
+  const focusEditorFromContent = useStableCallback(() => {
     const editor = fileEditorRef.current;
     const content = contentFocusRef.current;
     if (!editor || content === null || content.ownerDocument.activeElement !== content) return;
     // Without a caret the editor focuses with no selection, so no caret shows and typing
     // lands on whatever the browser selection held.
     const hasCaret = Boolean(editor.getViewState().selections?.length);
+    const state = stateKey === null ? undefined : revealStatesByPath.get(stateKey);
+    // Wait for the restored rows before asking the editor for its first visible line.
+    if (!hasCaret && state?.cancelRestore) return;
+    const useLink =
+      revealLine !== null &&
+      (state?.handledRequestId !== revealRequestId ||
+        state.revealedScrollTop === state.scrollContainer?.scrollTop);
     editor.focus(
       hasCaret
         ? { preventScroll: true }
-        : { preventScroll: true, lineNumber: revealLine ?? "first-visible" },
+        : { preventScroll: true, lineNumber: useLink ? revealLine : "first-visible" },
     );
-  };
+  });
   const handleEditorChange = (editor: FileEditor | null) => {
     fileEditorRef.current = editor;
     focusEditorFromContent();
@@ -2087,13 +2098,14 @@ function FilePreviewPanelContent({
     : downloadFile && previewPath !== null && absolutePath !== null && !rendersOwnSave
       ? () => downloadFile(cwd, absolutePath)
       : null;
-  const positionKey = useContext(PreviewPositionKey);
-  const fileLineReveal = useFileLineReveal(
-    relativePath,
+  const fileLineReveal = createFileLineReveal(
+    revealStatesByPath,
+    stateKey,
     positionKey,
     revealLine,
     revealRequestId,
     savePosition,
+    focusEditorFromContent,
   );
   // Mounting the file read under the workspace mutation id refetches it after each mutation.
   useAtomMount(
