@@ -806,7 +806,7 @@ function spendReport(
   const windowPrompts = prompts.filter((prompt) => prompt.sentAt >= sinceAt);
   const [topPromptFamily] = Array.from(
     // Spend goes by who made the model, so the prompts beside it do too.
-    Map.groupBy(windowPrompts, (prompt) => prompt.model?.family ?? prompt.family),
+    Map.groupBy(windowPrompts, (prompt) => prompt.model?.family ?? "other"),
     ([family, list]) => ({ family, count: list.length }),
   ).sort((a, b) => b.count - a.count);
   const [topSpendFamily] = Array.from(byFamily, ([family, usd]) => ({ family, usd })).sort(
@@ -814,6 +814,8 @@ function spendReport(
   );
   const spendShare = topSpendFamily ? topSpendFamily.usd / totalUsd : 0;
   const contrast =
+    // A missing model leaves only the provider family, which cannot establish the model leader.
+    windowPrompts.every((prompt) => prompt.model !== undefined) &&
     topPromptFamily &&
     topSpendFamily &&
     topPromptFamily.family !== topSpendFamily.family &&
