@@ -1076,6 +1076,8 @@ export const layer: Layer.Layer<
         readonly rootNode: OrchestrationV2ExecutionNode;
         readonly checkpointScope: OrchestrationV2CheckpointScope;
         readonly providerThread: OrchestrationV2ProviderThread;
+        /** Set when the roster in `providerThread` was changed for this write. */
+        readonly loadedFromBackgroundTasks?: OrchestrationV2ProviderThread["pendingBackgroundTasks"];
         readonly attempt: OrchestrationV2RunAttempt;
         readonly shouldFinalizeRun?: () => Effect.Effect<boolean, ProjectionStoreV2Error>;
         readonly hasUnpairedRunInterruptRequest?: () => Effect.Effect<boolean, never>;
@@ -1479,6 +1481,9 @@ export const layer: Layer.Layer<
                 }
               : {}),
             keepStoredContextUsage: true,
+            // An older run can store the end of its background work after this run read the roster.
+            loadedFromBackgroundTasks:
+              input.loadedFromBackgroundTasks ?? input.providerThread.pendingBackgroundTasks ?? [],
           });
           if (!result.committed) {
             if (restoredHandoffEvents.length > 0) {
@@ -3089,6 +3094,7 @@ export const layer: Layer.Layer<
                               }),
                             }
                           : providerThread,
+                      loadedFromBackgroundTasks: providerThread.pendingBackgroundTasks ?? [],
                       attempt: input.attempt,
                       writeIfRunCurrent: {
                         activeAttemptId: input.attempt.id,
