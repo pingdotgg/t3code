@@ -3755,42 +3755,65 @@ layer("GitHubPullRequestApi.layer", (it) => {
     }),
   );
 
-  // A private repository on GitHub Free keeps listing its saved rulesets without enforcing them.
-  it.effect("does not wait for a required check GitHub does not enforce", () =>
-    Effect.gen(function* () {
-      const answer = coreResponse({
-        mergeStateStatus: "CLEAN",
-        baseRef: {
-          compare: null,
-          refUpdateRule: null,
-          rules: branchRules([requiredChecksRule("legacy-ci")]),
-        },
-        commits: { nodes: [{ commit: { statusCheckRollup: null } }] },
-      });
-      mockedExecute.mockReturnValue(Effect.succeed(output(encodeJson(answer))));
-      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
-      const detail = yield* cli.getPullRequestDetail(pullRequestInput);
-      expect(detail.checks).toEqual([]);
-      const refresh = yield* cli.getPullRequestChecks(pullRequestInput);
-      expect(refresh?.checks).toEqual([]);
+  // A private repository on GitHub Free keeps listing its saved rules without enforcing them.
+  it.effect.each([
+    {
+      source: "ruleset",
+      refUpdateRule: null,
+      rules: branchRules([requiredChecksRule("legacy-ci")]),
+    },
+    {
+      source: "branch protection",
+      refUpdateRule: { requiresLinearHistory: false, requiredStatusCheckContexts: ["legacy-ci"] },
+      rules: branchRules([]),
+    },
+  ])(
+    "does not wait for a required check GitHub does not enforce: $source",
+    ({ source, refUpdateRule, rules }) =>
+      Effect.gen(function* () {
+        const answerAt = (headRefOid: string) =>
+          coreResponse({
+            headRefOid,
+            mergeStateStatus: "CLEAN",
+            baseRef: { compare: null, refUpdateRule, rules },
+            commits: { nodes: [{ commit: { statusCheckRollup: null } }] },
+          });
+        const answer = answerAt(source);
+        mockedExecute.mockReturnValue(Effect.succeed(output(encodeJson(answer))));
+        const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+        const detail = yield* cli.getPullRequestDetail(pullRequestInput);
+        expect(detail.checks).toEqual([]);
+        const refresh = yield* cli.getPullRequestChecks(pullRequestInput);
+        expect(refresh?.checks).toEqual([]);
 
-      const linked = {
-        ...answer.data.repository.pullRequest,
-        latestReviews: { nodes: [] },
-        latestOpinionatedReviews: { nodes: [] },
-        stackEntry: null,
-        potentialMergeCommit: null,
-        statusCheckRollup: null,
-      };
-      mockedExecute.mockReturnValueOnce(
-        Effect.succeed(
-          output(encodeJson({ data: { _0_repository: { isPrivate: true, pullRequest: linked } } })),
-        ),
-      );
-      const summary = yield* cli.getPullRequestSummary(pullRequestInput).pipe(Effect.forkChild);
-      yield* TestClock.adjust("10 millis");
-      expect((yield* Fiber.join(summary)).checksState).toBeNull();
-    }),
+        // Without a detail read of the new head, the first read asks GitHub in the background.
+        const pushed = answerAt(`${source} pushed`);
+        const linked = {
+          ...pushed.data.repository.pullRequest,
+          latestReviews: { nodes: [] },
+          latestOpinionatedReviews: { nodes: [] },
+          stackEntry: null,
+          potentialMergeCommit: null,
+          statusCheckRollup: null,
+        };
+        route(
+          [
+            "PullRequestSummaryWithStacks",
+            { data: { _0_repository: { isPrivate: true, pullRequest: linked } } },
+          ],
+          ["PullRequestMergeState", pushed],
+          ["PullRequestChecks", pushed],
+        );
+        const summarize = Effect.gen(function* () {
+          const read = yield* cli.getPullRequestSummary(pullRequestInput).pipe(Effect.forkChild);
+          yield* TestClock.adjust("10 millis");
+          return yield* Fiber.join(read);
+        });
+        expect((yield* summarize).checksState).toBe("pending");
+        expect((yield* summarize).checksState).toBeNull();
+        const refreshed = yield* cli.getPullRequestChecks(pullRequestInput);
+        expect(refreshed?.checks).toEqual([]);
+      }),
   );
 
   it.effect("uses the test merge commit's checks without changing the PR head", () =>

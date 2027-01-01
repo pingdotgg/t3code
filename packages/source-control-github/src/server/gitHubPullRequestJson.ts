@@ -83,7 +83,6 @@ import type {
   PullRequestFileStats,
   PullRequestHeads,
   PullRequestMergeRules,
-  PullRequestMergeState,
   PullRequestRefUpdateRule,
   PullRequestPreview as PullRequestPreviewQuery,
   PullRequestSubject,
@@ -821,14 +820,13 @@ type CheckRules = Partial<PullRequestRefUpdateRule> & {
 function missingRequiredChecks(
   ref: CheckRules | null | undefined,
   reported: ReadonlyArray<CheckFields>,
-  rulesEnforced = true,
 ): ReadonlyArray<CheckFields> {
   const missing = new Set<string>();
   for (const context of ref?.refUpdateRule?.requiredStatusCheckContexts ?? []) {
     const name = trimmed(context);
     if (name !== null) missing.add(name);
   }
-  for (const { parameters } of rulesEnforced ? nodesOf(ref?.rules) : []) {
+  for (const { parameters } of nodesOf(ref?.rules)) {
     if (parameters?.__typename !== "RequiredStatusChecksParameters") continue;
     for (const { context } of parameters.requiredStatusChecks) {
       const name = trimmed(context);
@@ -846,21 +844,6 @@ function missingRequiredChecks(
     unreported: true,
     description: "Waiting for this required check to report a status.",
   }));
-}
-
-/**
- * GitHub lists saved rulesets as active on private repositories whose plan does not enforce them.
- * Only `mergeStateStatus` tells, and it is slow to read, so ask when a missing check depends on it.
- */
-function dependsOnRuleEnforcement(
-  isPrivate: boolean,
-  ref: CheckRules | null | undefined,
-  reported: ReadonlyArray<CheckFields>,
-): boolean {
-  return (
-    isPrivate &&
-    missingRequiredChecks(ref, reported).length > missingRequiredChecks(ref, reported, false).length
-  );
 }
 
 function rollupChecksState(
@@ -1195,7 +1178,7 @@ export interface GitHubPullRequestSummary {
   readonly deletions: number;
   readonly changedFiles: number;
   readonly reviewDecision: PullRequestReviewDecision | null;
-  /** Undefined when confirming an absent check requires another read. */
+  /** Undefined when confirming an absent check requires another page. */
   readonly checksState: PullRequestChecksState | null | undefined;
   readonly mergeability: PullRequestMergeability;
   /** Null means no stack; absent means not requested. */
@@ -1212,10 +1195,16 @@ function checkedMergeCommit<A extends { readonly statusCheckRollup: unknown }>(p
     : null;
 }
 
-function linkedChecksState(pr: LinkedPullRequest, isPrivate: boolean) {
+function linkedChecksState(pr: LinkedPullRequest, mergeableNow: boolean) {
   const source = checkedMergeCommit(pr) ?? pr;
   const rollup = rollupChecksState(rollupStates([source]));
-  if (pr.state !== "OPEN" || pr.baseRef === null || rollup === "failing" || rollup === "pending") {
+  if (
+    mergeableNow ||
+    pr.state !== "OPEN" ||
+    pr.baseRef === null ||
+    rollup === "failing" ||
+    rollup === "pending"
+  ) {
     return rollup;
   }
   if (pr.baseRef.rules?.pageInfo.hasNextPage) return undefined;
@@ -1226,21 +1215,19 @@ function linkedChecksState(pr: LinkedPullRequest, isPrivate: boolean) {
   if (missingRequiredChecks(pr.baseRef, reported).length === 0) return rollup;
   // A rollup without its contexts cannot establish which required checks reported.
   if (source.statusCheckRollup !== null && contexts === undefined) return null;
-  return contexts?.pageInfo.hasNextPage || dependsOnRuleEnforcement(isPrivate, pr.baseRef, reported)
-    ? undefined
-    : "pending";
+  return contexts?.pageInfo.hasNextPage ? undefined : "pending";
 }
 
 export function toPullRequestSummary(
   pr:
     | LinkedPullRequest
     | (PullRequestSummaryFieldsBase & VerdictReviewFields & PullRequestCommitRollup),
-  isPrivate: boolean,
+  mergeableNow = false,
 ): GitHubPullRequestSummary {
   const checksState =
     "commits" in pr
       ? rollupChecksState(commitRollupStates(pr.commits))
-      : linkedChecksState(pr, isPrivate);
+      : linkedChecksState(pr, mergeableNow);
   return {
     number: pr.number,
     title: pr.title,
@@ -1383,9 +1370,13 @@ export function toPullRequestCore(
   const contexts = rollup?.contexts;
   const checksTruncated = all?.truncated ?? contexts?.pageInfo.hasNextPage === true;
   const reported = all?.contexts ?? toCheckContexts(nodesOf(contexts));
+  // GitHub keeps listing saved rules that a private repository's plan does not enforce.
   const missing =
-    pr.state === "OPEN" && "mergeStateStatus" in pr && !checksTruncated
-      ? missingRequiredChecks(pr.baseRef, reported, !IMMEDIATELY_MERGEABLE.has(pr.mergeStateStatus))
+    pr.state === "OPEN" &&
+    "mergeStateStatus" in pr &&
+    !IMMEDIATELY_MERGEABLE.has(pr.mergeStateStatus) &&
+    !checksTruncated
+      ? missingRequiredChecks(pr.baseRef, reported)
       : [];
   const removal = "mergeQueueRemovals" in pr ? nodesOf(pr.mergeQueueRemovals).at(-1) : undefined;
   return {
@@ -1566,42 +1557,20 @@ export interface GitHubPullRequestChecksRead extends Pick<
   | "checks"
   | "workflowRuns"
   | "checksMergeSha"
-> {}
-
-export function checksReadNeedsMergeState({ repository }: PullRequestChecks.Result): boolean {
-  const pr = repository?.pullRequest;
-  const page = toPullRequestCheckContextsPage({ repository });
-  return (
-    repository != null &&
-    pr?.state === "OPEN" &&
-    page !== null &&
-    dependsOnRuleEnforcement(repository.isPrivate, pr.baseRef, page.contexts)
-  );
+> {
+  /** Lists a required check before it is known whether GitHub enforces it. */
+  readonly provisional?: true;
 }
 
 /** Null when one page of checks does not tell the whole story. */
 export function toPullRequestChecksRead(
   result: PullRequestChecks.Result,
-  mergeState?: PullRequestMergeState.Result,
 ): GitHubPullRequestChecksRead | null {
   const pr = result.repository?.pullRequest;
   const page = toPullRequestCheckContextsPage(result);
   if (pr == null || page === null || page.truncated || pr.baseRef?.rules?.pageInfo.hasNextPage)
     return null;
-  const merge = mergeState?.repository?.pullRequest;
-  if (
-    mergeState !== undefined &&
-    (merge?.headRefOid !== page.headSha || merge.baseRefName !== page.baseBranch)
-  )
-    return null;
-  const missing =
-    pr.state === "OPEN"
-      ? missingRequiredChecks(
-          pr.baseRef,
-          page.contexts,
-          merge == null || !IMMEDIATELY_MERGEABLE.has(merge.mergeStateStatus),
-        )
-      : [];
+  const missing = pr.state === "OPEN" ? missingRequiredChecks(pr.baseRef, page.contexts) : [];
   return {
     state: toState(pr),
     headSha: page.headSha,
