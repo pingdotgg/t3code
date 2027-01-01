@@ -186,12 +186,14 @@ import * as SpawnGroup from "./spawnGroup.ts";
 import * as Metrics from "../observability/Metrics.ts";
 import * as HistoryReads from "../diagnostics/HistoryReads.ts";
 import {
+  asksForApprovals,
   interactionModeRank,
   refuseAgentModePick,
   resolveInteractionMode,
   resolveRuntimeMode,
   runtimeModeRank,
   taskPrompt,
+  withNarrowedModeNote,
   withoutAgentModePicks,
 } from "./delegatedTaskModes.ts";
 import {
@@ -3793,15 +3795,21 @@ const make = Effect.gen(function* () {
       if (input.target !== undefined && environmentId !== undefined) {
         yield* requireCapability(callerScope);
         const scope = yield* requireThreadScope(callerScope, "delegate_task");
+        const parent = asksForApprovals(input.runtimeMode)
+          ? yield* loadCallerRecords(scope.thread.threadId, [])
+          : undefined;
         // The task's child runs as an ordinary thread there; this thread keeps the task.
         const { taskId } = yield* remoteDelegation.delegate(scope, {
           ...input,
           ...(title === undefined ? {} : { title }),
           target: { ...input.target, environmentId },
         });
-        return yield* input.mode === "wait"
+        const answer = yield* input.mode === "wait"
           ? awaitTask(scope, taskId, taskId, input.timeoutMs)
           : readTask(scope, taskId, "delegate_task");
+        return parent === undefined
+          ? answer
+          : withNarrowedModeNote(answer, parent.thread.runtimeMode, input.runtimeMode);
       }
       const { scope, parent } = yield* loadThreadCaller(callerScope, "delegate_task");
       const otherProject =
@@ -4021,9 +4029,10 @@ const make = Effect.gen(function* () {
               runId: childRunEvent.event.payload.id,
             });
           }
-          return yield* input.mode === "wait"
+          const answer = yield* input.mode === "wait"
             ? awaitTask(scope, taskId, key, input.timeoutMs, restore)
             : restore(readTask(scope, taskId, "delegate_task"));
+          return withNarrowedModeNote(answer, parent.thread.runtimeMode, input.runtimeMode);
         }),
       );
     }),

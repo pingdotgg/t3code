@@ -3767,6 +3767,39 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
             "always",
             "a cancelled blocking delegation left the task settled_only, so its result never reaches the still-live parent run",
           );
+          const nextFor = (runtimeMode: "approval-required" | "auto" | "inherit" | undefined) =>
+            service
+              .delegateTask(scope, {
+                task: "Review the change.",
+                title: "Review change",
+                ...(placement === "remote"
+                  ? { target: { environmentId: remoteChild.environmentId } }
+                  : {}),
+                ...(runtimeMode === undefined ? {} : { runtimeMode }),
+                clientRequestId: `delegate-mode-${runtimeMode}`,
+              })
+              .pipe(Effect.map(({ next }) => next));
+          const narrowed = (yield* nextFor("approval-required")) ?? "";
+          assert.match(narrowed, /^This child runs in approval-required, below your full-access/);
+          assert.isTrue(narrowed.endsWith(` ${ORCHESTRATOR_MCP_RUNNING_TASK_NEXT}`));
+          for (const mode of [undefined, "inherit", "auto"] as const) {
+            assert.equal(yield* nextFor(mode), ORCHESTRATOR_MCP_RUNNING_TASK_NEXT);
+          }
+          if (placement === "remote") {
+            yield* orchestrator.dispatch({
+              type: "delegated_task.remote.complete",
+              commandId: CommandId.make("command:remote-complete:open-question"),
+              parentThreadId,
+              taskId: task!.id,
+              status: "completed",
+              result: "Which branch?",
+              openQuestionRequestIds: [RuntimeRequestId.make("request:open")],
+            });
+            assert.match(
+              (yield* nextFor("approval-required")) ?? "",
+              /^Delegated task \(….{4}\) left a question open\./,
+            );
+          }
         }).pipe(Effect.provide(layerTest));
       }),
   );

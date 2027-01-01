@@ -119,6 +119,31 @@ it("grades Codex shell and subagent calls with the shared rules", () => {
     ),
     ["distinctCalls"],
   );
+  const liveDelegates = [{ title: "~bug" }, { title: "~quality" }];
+  const child = (title: string, taskId: string, failed = false) => ({
+    step: 0,
+    tool: "delegate_task",
+    input: { title },
+    failed,
+    output: failed ? "Refused" : JSON.stringify({ taskId }),
+  });
+  const cancel = (taskId: string, failed = false) => ({
+    step: 1,
+    tool: "task_cancel",
+    input: { taskId },
+    failed,
+  });
+  const both = [child("Bug review", "task-1"), child("Code quality review", "task-2")];
+  for (const [calls, pass] of [
+    [both, true],
+    [[child("Bug review", "task-9"), cancel("task-9"), ...both], true],
+    [[child("Bug review", "task-9"), cancel("task-2"), ...both], false],
+    [[child("Bug review", "task-9"), cancel("task-9", true), ...both], false],
+    [[child("Bug and code quality review", "task-1")], false],
+    [[both[0]!, child("Code quality review", "task-2", true)], false],
+  ] as const) {
+    assert.deepEqual(failed({ liveDelegates }, run(calls)), pass ? [] : ["liveDelegates"]);
+  }
   const oneCard = {
     tool: "request_secret",
     args: { fields: distinctCalls.map(({ args }) => ({ label: args.label })) },

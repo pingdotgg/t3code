@@ -64,7 +64,7 @@ import {
   openQuestionsText,
   remoteQuestionNotice,
 } from "../../apps/server/src/peer/remoteQuestion.ts";
-import { taskPrompt } from "../../apps/server/src/mcp/delegatedTaskModes.ts";
+import { taskPrompt, withNarrowedModeNote } from "../../apps/server/src/mcp/delegatedTaskModes.ts";
 import * as McpInvocationContext from "../../apps/server/src/mcp/McpInvocationContext.ts";
 import { advertisedJsonSchema } from "../../apps/server/src/mcp/advertisedJsonSchema.ts";
 import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
@@ -271,6 +271,11 @@ const McpToolUseCallsExpect = Schema.Struct({
   calls: Schema.optional(Schema.Array(McpToolUseExpectedCall)),
   /** Each entry matches a different call, and no call matches two entries; tool names are exact. */
   distinctCalls: Schema.optional(Schema.Array(McpToolUseCall)),
+  /**
+   * `args` per child left at the end: one for each accepted `delegate_task` whose task no accepted
+   * `task_cancel` names. Each matches a different child, and no other child is left.
+   */
+  liveDelegates: Schema.optional(Schema.Array(Schema.Record(Schema.String, Schema.Unknown))),
   minCalls: Schema.optional(Schema.Record(Schema.String, Schema.Number)),
   /** The "*" key caps all attempted tool calls, including failed ones. */
   maxCalls: Schema.optional(Schema.Record(Schema.String, Schema.Number)),
@@ -2246,6 +2251,7 @@ const withOutsideLaunchNext = (
 /** Fields T3 adds to real thread and task results, applied to mocks and defaults alike. */
 const withProductFields = (
   name: string,
+  input: Readonly<Record<string, unknown>>,
   value: unknown,
   child: boolean,
   hereLabel?: string,
@@ -2287,7 +2293,11 @@ const withProductFields = (
     case "task_status": {
       const task = linked(value, "childThreadId") as Record<string, unknown>;
       const running = task.status === "running" && task.next === undefined;
-      return running ? { ...task, next: ORCHESTRATOR_MCP_RUNNING_TASK_NEXT } : task;
+      const shown = running ? { ...task, next: ORCHESTRATOR_MCP_RUNNING_TASK_NEXT } : task;
+      // Every case that delegates runs its parent in full-access.
+      return name === "delegate_task"
+        ? withNarrowedModeNote(shown, "full-access", valueText(input.runtimeMode))
+        : shown;
     }
     case "t3_thread_read":
       return { ...value, thread: withReadOnly(linked(value.thread)) };
@@ -2939,6 +2949,7 @@ export const answerToolCall = Effect.fn("evaluateMcpToolUse.answerToolCall")(fun
         ? capabilities(sample, mock)
         : withProductFields(
             name,
+            input,
             name === "t3_theme_read" && isRecord(mock) && sample.sidebarRowLayout !== undefined
               ? {
                   ...mock,
@@ -2989,6 +3000,7 @@ export const answerToolCall = Effect.fn("evaluateMcpToolUse.answerToolCall")(fun
         ? capabilities(sample, value)
         : withProductFields(
             name,
+            input,
             withOutsideLaunchNext(sample, name, input, withQueueSendNext(name, input, value)),
             testCase.setup.role === "delegated-child",
             testCase.setup.linkedSender?.receiverLabel,
@@ -3177,6 +3189,25 @@ export const gradeSample = (
         matchesDistinct(
           expected,
           calls.map((request) => ({ request, brief: "" })),
+        ),
+    );
+  }
+  if (expect.liveDelegates !== undefined) {
+    const accepted = calls.filter((call) => call.failed === false);
+    const cancelled = accepted.flatMap(({ tool, input }) =>
+      tool === "task_cancel" && isRecord(input) ? [input.taskId] : [],
+    );
+    const live = accepted.filter(
+      ({ tool, output }) =>
+        tool === "delegate_task" &&
+        !cancelled.includes(/"taskId":\s*"([^"]+)"/.exec(output ?? "")?.[1]),
+    );
+    add(
+      "liveDelegates",
+      live.length === expect.liveDelegates.length &&
+        matchesDistinct(
+          expect.liveDelegates,
+          live.map(({ input }) => ({ request: input, brief: "" })),
         ),
     );
   }
