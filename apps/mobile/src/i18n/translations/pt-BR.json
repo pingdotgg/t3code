@@ -159,6 +159,23 @@
   "fc34e41fa0315912": "{names} reagiu com o emoji de olhos",
   "0c982111ac348e9f": "Você",
   "766ea446df1695f7": "Responda à pergunta para editar as mensagens na fila",
+  "efc48b9736a534bc": "agora",
+  "161772a901b0009d": "{count}min",
+  "f1d60a6b2831e96e": "{count}h",
+  "72bb63d0e30e4cd5": "{count}d",
+  "30589efe06e4d26f": "agora mesmo",
+  "b87b8109da149f3a": "há {count}min",
+  "07d3ae4146ff2a65": "há {count}h",
+  "937ae8902e69ca14": "há {count}d",
+  "9ad1400c5097a705": "atrás",
+  "e4ca4607c513aa1b": "Aberta {unit, select, now {agora mesmo} minutes {há {count}min} hours {há {count}h} other {há {count}d}}",
+  "7eaab2b3d2465a81": "Fechada {unit, select, now {agora mesmo} minutes {há {count}min} hours {há {count}h} other {há {count}d}}",
+  "39f0ef27024373b0": "Atualizado {unit, select, now {agora mesmo} minutes {há {count}min} hours {há {count}h} other {há {count}d}}",
+  "f565179eff207c97": "perguntou {unit, select, now {agora mesmo} minutes {há {count}min} hours {há {count}h} other {há {count}d}}",
+  "77997856ab651799": "respondido {unit, select, now {agora mesmo} minutes {há {count}min} hours {há {count}h} other {há {count}d}}",
+  "fb0dcb99f5bb19ab": "por você, {unit, select, now {agora mesmo} minutes {há {count}min} hours {há {count}h} other {há {count}d}}",
+  "e0cdedb0e8601e0f": "por {who}, {unit, select, now {agora mesmo} minutes {há {count}min} hours {há {count}h} other {há {count}d}}",
+  "bce4704fda911dec": "{workflow} · iniciado {unit, select, now {agora mesmo} minutes {há {count}min} hours {há {count}h} other {há {count}d}}",
   "257dc29de5b1f1f7": "Contexto, sem código",
   "edb97296086ba31e": "{count, plural, one {{count} arquivo} other {{count} arquivos}}",
   "556df31b330166ff": "Digite um nome para esta visualização.",
@@ -1673,6 +1690,13 @@
   "b82e7048f8e39cdb": "Execução interrompida",
   "d407926eb12273d6": "Limite de uso atingido",
   "81d48ad533f04c08": "Erro do provedor",
+  "17783248201b6e43": "Tentando o provedor novamente ({progress})",
+  "0fab6090d20dafd2": "{attempt, plural, one {Provedor recuperado ({progress} tentativa)} other {Provedor recuperado ({progress} tentativas)}}",
+  "60bcefb06110150e": "{attempt, plural, one {Limite de uso atingido após {progress} tentativa} other {Limite de uso atingido após {progress} tentativas}}",
+  "9ee07ae1a88783de": "{attempt, plural, one {Erro do provedor após {progress} tentativa} other {Erro do provedor após {progress} tentativas}}",
+  "ed8b45cc0303e955": "Novas tentativas no provedor interrompidas ({progress})",
+  "1578f868b0020f5f": "Tentando novamente em {delay}ms.",
+  "4c9a0b64f128da3a": "Tentando novamente em {delay}s.",
   "7bd3925ac9b612f5": "Contexto transferido",
   "49a888ab323521ae": "Thread ramificada",
   "5d865442753ef6c2": "Thread criada",
@@ -1701,10 +1725,6 @@
   "9a4cc1d1df413b99": "{program} recusado",
   "f2661cb679537d7c": "{program} interrompido",
   "a265d829e76c30fb": "Executou {program}",
-  "23e68869d3ff3576": "<1min",
-  "c74e51763d26bd1d": "{count}min",
-  "6381890cd0827180": "{count}h",
-  "766c55d0ec4954da": "{count}d",
   "22cf2b23f5abaa07": "Marcador",
   "7d84825d41139743": "Marcador aninhado",
   "6e1b718380c27c01": "Item de lista {n}",
@@ -2644,24 +2664,6 @@
   "df3c443eefe7a11d": "{count, plural, one {Atividade · {count} comentário} other {Atividade · {count} comentários}}",
   "a3048aaa541b7744": "Atividade",
   "fb8bfa1ef3834ce2": "Carregar comentários mais antigos",
-  "b0795a1ac34a9445": [
-    "Fechada há",
-    " ",
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    }
-  ],
-  "22fad1d55e34f022": [
-    "Aberta há",
-    " ",
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    }
-  ],
   "115e0df4e8da2704": "Responsáveis",
   "7dd58ad67a6de5ba": "ninguém",
   "325276a3fe4e9d12": "Pull requests vinculados",
@@ -3078,15 +3080,6 @@
   "b683d10f00d06824": "Abra {term, select, mr {este merge request} cr {esta solicitação de alteração} other {este pull request}} no provedor para ver as alterações.",
   "227078c4bfaa6f78": "Tentar carregar os arquivos restantes novamente",
   "129a5cce3c991555": "Nenhuma atividade corresponde a estes filtros.",
-  "138ec0d0a64a8b02": [
-    "Atualizado há",
-    " ",
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    }
-  ],
   "624da266e73f125b": "Selecione uma linha atual e escolha “Mover rascunho para esta linha” no menu dela.",
   "8731a3896978fa9f": "O branch mudou. Recarregue antes de adicionar comentários de linha.",
   "099f09dc56979b98": "Carregando mais arquivos…",
@@ -5365,15 +5358,6 @@
   "761c68c5ba05cd29": "Um momento.",
   "38d530bf4b6fd2e0": "Esta execução não está na lista",
   "0837009d3af47756": "Ela pode ser mais antiga que as execuções que este servidor ainda lista.",
-  "694f59372930958b": [
-    "perguntou",
-    " ",
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    }
-  ],
   "e114d37b32ab0dc7": [
     {
       "i": 1,
@@ -5383,20 +5367,6 @@
     " precisa de um motivo."
   ],
   "9de4e24c9273b496": "Esta conexão pode ler execuções, mas não respondê-las.",
-  "6dac41769b114edf": [
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    },
-    " · iniciada",
-    " ",
-    {
-      "i": 2,
-      "k": "_gt_value_2",
-      "v": "v"
-    }
-  ],
   "46d614fa7b4bf1e5": "Execuções de workflow",
   "204e2afe64cae32b": "Trabalhando",
   "abd6c3f4734b9f97": "Falhou",
@@ -5408,39 +5378,6 @@
   "89102905bf09b0e8": "Assistir ao vivo",
   "eea0013efc9e4339": "Transcrição",
   "ba8337dca3232880": "Abrir execução",
-  "235902a19e95833b": [
-    "por você,",
-    " ",
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    }
-  ],
-  "3759768c5d342c22": [
-    "respondida",
-    " ",
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    }
-  ],
-  "8afa4fbe16f95bcf": [
-    "por ",
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    },
-    ",",
-    " ",
-    {
-      "i": 2,
-      "k": "_gt_value_2",
-      "v": "v"
-    }
-  ],
   "cab70ed0237438ef": "Carregando a etapa…",
   "30a5be40eb956663": "trabalhando",
   "edc8f6e9720f4eda": "em espera",

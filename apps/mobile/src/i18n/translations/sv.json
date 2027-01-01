@@ -159,6 +159,23 @@
   "fc34e41fa0315912": "{names} reagerade med ögon-emoji",
   "0c982111ac348e9f": "Du",
   "766ea446df1695f7": "Svara på frågan för att redigera köade meddelanden",
+  "efc48b9736a534bc": "nu",
+  "161772a901b0009d": "{count} min",
+  "f1d60a6b2831e96e": "{count} h",
+  "72bb63d0e30e4cd5": "{count} d",
+  "30589efe06e4d26f": "nyss",
+  "b87b8109da149f3a": "{count} min sedan",
+  "07d3ae4146ff2a65": "{count} h sedan",
+  "937ae8902e69ca14": "{count} d sedan",
+  "9ad1400c5097a705": "sedan",
+  "e4ca4607c513aa1b": "Öppnades {unit, select, now {nyss} minutes {för {count} min sedan} hours {för {count} h sedan} other {för {count} d sedan}}",
+  "7eaab2b3d2465a81": "Stängdes {unit, select, now {nyss} minutes {för {count} min sedan} hours {för {count} h sedan} other {för {count} d sedan}}",
+  "39f0ef27024373b0": "Uppdaterades {unit, select, now {nyss} minutes {för {count} min sedan} hours {för {count} h sedan} other {för {count} d sedan}}",
+  "f565179eff207c97": "frågade {unit, select, now {nyss} minutes {för {count} min sedan} hours {för {count} h sedan} other {för {count} d sedan}}",
+  "77997856ab651799": "besvarades {unit, select, now {nyss} minutes {för {count} min sedan} hours {för {count} h sedan} other {för {count} d sedan}}",
+  "fb0dcb99f5bb19ab": "av dig, {unit, select, now {nyss} minutes {för {count} min sedan} hours {för {count} h sedan} other {för {count} d sedan}}",
+  "e0cdedb0e8601e0f": "av {who}, {unit, select, now {nyss} minutes {för {count} min sedan} hours {för {count} h sedan} other {för {count} d sedan}}",
+  "bce4704fda911dec": "{workflow} · startade {unit, select, now {nyss} minutes {för {count} min sedan} hours {för {count} h sedan} other {för {count} d sedan}}",
   "257dc29de5b1f1f7": "Kontext, ingen kod",
   "edb97296086ba31e": "{count, plural, one {{count} fil} other {{count} filer}}",
   "556df31b330166ff": "Ange ett namn för den här vyn.",
@@ -1673,6 +1690,13 @@
   "b82e7048f8e39cdb": "Körningen avbröts",
   "d407926eb12273d6": "Användningsgränsen har nåtts",
   "81d48ad533f04c08": "Leverantörsfel",
+  "17783248201b6e43": "Försöker igen med leverantören ({progress})",
+  "0fab6090d20dafd2": "{attempt, plural, one {Leverantören återhämtade sig ({progress} försök)} other {Leverantören återhämtade sig ({progress} försök)}}",
+  "60bcefb06110150e": "{attempt, plural, one {Användningsgränsen nåddes efter {progress} försök} other {Användningsgränsen nåddes efter {progress} försök}}",
+  "9ee07ae1a88783de": "{attempt, plural, one {Leverantörsfel efter {progress} försök} other {Leverantörsfel efter {progress} försök}}",
+  "ed8b45cc0303e955": "Nya försök med leverantören stoppades ({progress})",
+  "1578f868b0020f5f": "Försöker igen om {delay} ms.",
+  "4c9a0b64f128da3a": "Försöker igen om {delay} s.",
   "7bd3925ac9b612f5": "Kontext överlämnad",
   "49a888ab323521ae": "Tråden forkades",
   "5d865442753ef6c2": "Tråden skapades",
@@ -1701,10 +1725,6 @@
   "9a4cc1d1df413b99": "Avböjde {program}",
   "f2661cb679537d7c": "Stoppade {program}",
   "a265d829e76c30fb": "Körde {program}",
-  "23e68869d3ff3576": "<1 min",
-  "c74e51763d26bd1d": "{count} min",
-  "6381890cd0827180": "{count} h",
-  "766c55d0ec4954da": "{count} d",
   "22cf2b23f5abaa07": "Punkt",
   "7d84825d41139743": "Nästlad punkt",
   "6e1b718380c27c01": "Listobjekt {n}",
@@ -2644,28 +2664,6 @@
   "df3c443eefe7a11d": "{count, plural, one {Aktivitet · {count} kommentar} other {Aktivitet · {count} kommentarer}}",
   "a3048aaa541b7744": "Aktivitet",
   "fb8bfa1ef3834ce2": "Läs in äldre kommentarer",
-  "b0795a1ac34a9445": [
-    "Stängdes för",
-    " ",
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    },
-    " ",
-    "sedan"
-  ],
-  "22fad1d55e34f022": [
-    "Öppnades för",
-    " ",
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    },
-    " ",
-    "sedan"
-  ],
   "115e0df4e8da2704": "Tilldelade",
   "7dd58ad67a6de5ba": "ingen",
   "325276a3fe4e9d12": "Länkade pull requests",
@@ -3082,17 +3080,6 @@
   "b683d10f00d06824": "Öppna den här {term, select, mr {merge requesten} cr {ändringsbegäran} other {pull requesten}} hos leverantören för att se ändringarna.",
   "227078c4bfaa6f78": "Försök läsa in återstående filer igen",
   "129a5cce3c991555": "Ingen aktivitet matchar de här filtren.",
-  "138ec0d0a64a8b02": [
-    "Uppdaterad för",
-    " ",
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    },
-    " ",
-    "sedan"
-  ],
   "624da266e73f125b": "Välj en aktuell rad och välj sedan ”Flytta utkastet till den här raden” i dess meny.",
   "8731a3896978fa9f": "Grenen har ändrats. Läs in igen innan du lägger till radkommentarer.",
   "099f09dc56979b98": "Läser in fler filer…",
@@ -5371,15 +5358,6 @@
   "761c68c5ba05cd29": "Ett ögonblick.",
   "38d530bf4b6fd2e0": "Den här körningen finns inte i listan",
   "0837009d3af47756": "Den kan vara äldre än de körningar som servern fortfarande listar.",
-  "694f59372930958b": [
-    "frågade",
-    " ",
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    }
-  ],
   "e114d37b32ab0dc7": [
     {
       "i": 1,
@@ -5389,20 +5367,6 @@
     " kräver en anledning."
   ],
   "9de4e24c9273b496": "Den här anslutningen kan läsa körningar men inte svara på dem.",
-  "6dac41769b114edf": [
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    },
-    " · startade",
-    " ",
-    {
-      "i": 2,
-      "k": "_gt_value_2",
-      "v": "v"
-    }
-  ],
   "46d614fa7b4bf1e5": "Arbetsflödeskörningar",
   "204e2afe64cae32b": "Arbetar",
   "abd6c3f4734b9f97": "Misslyckades",
@@ -5414,39 +5378,6 @@
   "89102905bf09b0e8": "Följ live",
   "eea0013efc9e4339": "Transkript",
   "ba8337dca3232880": "Öppna körning",
-  "235902a19e95833b": [
-    "av dig,",
-    " ",
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    }
-  ],
-  "3759768c5d342c22": [
-    "besvarad",
-    " ",
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    }
-  ],
-  "8afa4fbe16f95bcf": [
-    "av ",
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    },
-    ",",
-    " ",
-    {
-      "i": 2,
-      "k": "_gt_value_2",
-      "v": "v"
-    }
-  ],
   "cab70ed0237438ef": "Läser in steget…",
   "30a5be40eb956663": "arbetar",
   "edc8f6e9720f4eda": "sover",

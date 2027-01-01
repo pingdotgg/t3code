@@ -159,6 +159,23 @@
   "fc34e41fa0315912": "{names} a réagi avec l’emoji yeux",
   "0c982111ac348e9f": "Vous",
   "766ea446df1695f7": "Répondez à la question pour modifier les messages en file d’attente",
+  "efc48b9736a534bc": "maintenant",
+  "161772a901b0009d": "{count} min",
+  "f1d60a6b2831e96e": "{count} h",
+  "72bb63d0e30e4cd5": "{count} j",
+  "30589efe06e4d26f": "à l’instant",
+  "b87b8109da149f3a": "il y a {count} min",
+  "07d3ae4146ff2a65": "il y a {count} h",
+  "937ae8902e69ca14": "il y a {count} j",
+  "9ad1400c5097a705": "il y a",
+  "e4ca4607c513aa1b": "Ouvert {unit, select, now {à l’instant} minutes {il y a {count} min} hours {il y a {count} h} other {il y a {count} j}}",
+  "7eaab2b3d2465a81": "Fermé {unit, select, now {à l’instant} minutes {il y a {count} min} hours {il y a {count} h} other {il y a {count} j}}",
+  "39f0ef27024373b0": "Mis à jour {unit, select, now {à l’instant} minutes {il y a {count} min} hours {il y a {count} h} other {il y a {count} j}}",
+  "f565179eff207c97": "demandé {unit, select, now {à l’instant} minutes {il y a {count} min} hours {il y a {count} h} other {il y a {count} j}}",
+  "77997856ab651799": "répondu {unit, select, now {à l’instant} minutes {il y a {count} min} hours {il y a {count} h} other {il y a {count} j}}",
+  "fb0dcb99f5bb19ab": "par vous, {unit, select, now {à l’instant} minutes {il y a {count} min} hours {il y a {count} h} other {il y a {count} j}}",
+  "e0cdedb0e8601e0f": "par {who}, {unit, select, now {à l’instant} minutes {il y a {count} min} hours {il y a {count} h} other {il y a {count} j}}",
+  "bce4704fda911dec": "{workflow} · démarré {unit, select, now {à l’instant} minutes {il y a {count} min} hours {il y a {count} h} other {il y a {count} j}}",
   "257dc29de5b1f1f7": "Contexte, sans code",
   "edb97296086ba31e": "{count, plural, one {{count} fichier} other {{count} fichiers}}",
   "556df31b330166ff": "Saisissez un nom pour cette vue.",
@@ -1673,6 +1690,13 @@
   "b82e7048f8e39cdb": "Exécution interrompue",
   "d407926eb12273d6": "Limite d’utilisation atteinte",
   "81d48ad533f04c08": "Erreur du fournisseur",
+  "17783248201b6e43": "Nouvelle tentative auprès du fournisseur ({progress})",
+  "0fab6090d20dafd2": "{attempt, plural, one {Fournisseur rétabli ({progress} tentative)} other {Fournisseur rétabli ({progress} tentatives)}}",
+  "60bcefb06110150e": "{attempt, plural, one {Limite d’utilisation atteinte après {progress} tentative} other {Limite d’utilisation atteinte après {progress} tentatives}}",
+  "9ee07ae1a88783de": "{attempt, plural, one {Erreur du fournisseur après {progress} tentative} other {Erreur du fournisseur après {progress} tentatives}}",
+  "ed8b45cc0303e955": "Nouvelles tentatives auprès du fournisseur arrêtées ({progress})",
+  "1578f868b0020f5f": "Nouvelle tentative dans {delay} ms.",
+  "4c9a0b64f128da3a": "Nouvelle tentative dans {delay} s.",
   "7bd3925ac9b612f5": "Contexte transféré",
   "49a888ab323521ae": "Fil dupliqué",
   "5d865442753ef6c2": "Fil créé",
@@ -1701,10 +1725,6 @@
   "9a4cc1d1df413b99": "{program} refusé",
   "f2661cb679537d7c": "{program} arrêté",
   "a265d829e76c30fb": "{program} exécuté",
-  "23e68869d3ff3576": "<1 min",
-  "c74e51763d26bd1d": "{count} min",
-  "6381890cd0827180": "{count} h",
-  "766c55d0ec4954da": "{count} j",
   "22cf2b23f5abaa07": "Puce",
   "7d84825d41139743": "Puce imbriquée",
   "6e1b718380c27c01": "Élément de liste {n}",
@@ -2644,24 +2664,6 @@
   "df3c443eefe7a11d": "{count, plural, one {Activité · {count} commentaire} other {Activité · {count} commentaires}}",
   "a3048aaa541b7744": "Activité",
   "fb8bfa1ef3834ce2": "Charger les commentaires plus anciens",
-  "b0795a1ac34a9445": [
-    "Fermé il y a",
-    " ",
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    }
-  ],
-  "22fad1d55e34f022": [
-    "Ouvert il y a",
-    " ",
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    }
-  ],
   "115e0df4e8da2704": "Assignés",
   "7dd58ad67a6de5ba": "personne",
   "325276a3fe4e9d12": "Pull requests associées",
@@ -3078,15 +3080,6 @@
   "b683d10f00d06824": "Ouvrez cette {term, select, mr {merge request} cr {demande de modification} other {pull request}} chez son fournisseur pour voir les modifications.",
   "227078c4bfaa6f78": "Recharger les fichiers restants",
   "129a5cce3c991555": "Aucune activité ne correspond à ces filtres.",
-  "138ec0d0a64a8b02": [
-    "Mis à jour il y a",
-    " ",
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    }
-  ],
   "624da266e73f125b": "Sélectionnez une ligne actuelle, puis choisissez « Déplacer le brouillon sur cette ligne » dans son menu.",
   "8731a3896978fa9f": "La branche a changé. Rechargez avant d’ajouter des commentaires de ligne.",
   "099f09dc56979b98": "Chargement d’autres fichiers…",
@@ -5365,15 +5358,6 @@
   "761c68c5ba05cd29": "Un instant.",
   "38d530bf4b6fd2e0": "Cette exécution n’est pas dans la liste",
   "0837009d3af47756": "Elle est peut-être plus ancienne que les exécutions que ce serveur liste encore.",
-  "694f59372930958b": [
-    "question posée",
-    " ",
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    }
-  ],
   "e114d37b32ab0dc7": [
     {
       "i": 1,
@@ -5383,20 +5367,6 @@
     " nécessite une raison."
   ],
   "9de4e24c9273b496": "Cette connexion peut lire les exécutions, mais pas y répondre.",
-  "6dac41769b114edf": [
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    },
-    " · démarrée",
-    " ",
-    {
-      "i": 2,
-      "k": "_gt_value_2",
-      "v": "v"
-    }
-  ],
   "46d614fa7b4bf1e5": "Exécutions de workflow",
   "204e2afe64cae32b": "En cours",
   "abd6c3f4734b9f97": "Échec",
@@ -5408,39 +5378,6 @@
   "89102905bf09b0e8": "Suivre en direct",
   "eea0013efc9e4339": "Transcription",
   "ba8337dca3232880": "Ouvrir l’exécution",
-  "235902a19e95833b": [
-    "par vous,",
-    " ",
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    }
-  ],
-  "3759768c5d342c22": [
-    "répondue",
-    " ",
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    }
-  ],
-  "8afa4fbe16f95bcf": [
-    "par ",
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    },
-    ",",
-    " ",
-    {
-      "i": 2,
-      "k": "_gt_value_2",
-      "v": "v"
-    }
-  ],
   "cab70ed0237438ef": "Chargement de l’étape…",
   "30a5be40eb956663": "en cours",
   "edc8f6e9720f4eda": "en veille",

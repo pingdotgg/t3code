@@ -159,6 +159,23 @@
   "fc34e41fa0315912": "{names} 用“眼睛”表情做出了回应",
   "0c982111ac348e9f": "你",
   "766ea446df1695f7": "请回答问题后再编辑排队消息",
+  "efc48b9736a534bc": "刚刚",
+  "161772a901b0009d": "{count} 分钟",
+  "f1d60a6b2831e96e": "{count} 小时",
+  "72bb63d0e30e4cd5": "{count} 天",
+  "30589efe06e4d26f": "刚刚",
+  "b87b8109da149f3a": "{count} 分钟前",
+  "07d3ae4146ff2a65": "{count} 小时前",
+  "937ae8902e69ca14": "{count} 天前",
+  "9ad1400c5097a705": "前",
+  "e4ca4607c513aa1b": "{unit, select, now {刚刚打开} minutes {{count} 分钟前打开} hours {{count} 小时前打开} other {{count} 天前打开}}",
+  "7eaab2b3d2465a81": "{unit, select, now {刚刚关闭} minutes {{count} 分钟前关闭} hours {{count} 小时前关闭} other {{count} 天前关闭}}",
+  "39f0ef27024373b0": "{unit, select, now {刚刚更新} minutes {{count} 分钟前更新} hours {{count} 小时前更新} other {{count} 天前更新}}",
+  "f565179eff207c97": "{unit, select, now {刚刚提问} minutes {{count} 分钟前提问} hours {{count} 小时前提问} other {{count} 天前提问}}",
+  "77997856ab651799": "{unit, select, now {刚刚回答} minutes {{count} 分钟前回答} hours {{count} 小时前回答} other {{count} 天前回答}}",
+  "fb0dcb99f5bb19ab": "由你，{unit, select, now {刚刚} minutes {{count} 分钟前} hours {{count} 小时前} other {{count} 天前}}",
+  "e0cdedb0e8601e0f": "由 {who}，{unit, select, now {刚刚} minutes {{count} 分钟前} hours {{count} 小时前} other {{count} 天前}}",
+  "bce4704fda911dec": "{workflow} · {unit, select, now {刚刚开始} minutes {{count} 分钟前开始} hours {{count} 小时前开始} other {{count} 天前开始}}",
   "257dc29de5b1f1f7": "背景说明，无代码",
   "edb97296086ba31e": "{count, plural, other {{count} 个文件}}",
   "556df31b330166ff": "请输入此视图的名称。",
@@ -1674,6 +1691,13 @@
   "b82e7048f8e39cdb": "运行已中断",
   "d407926eb12273d6": "已达到用量上限",
   "81d48ad533f04c08": "提供方错误",
+  "17783248201b6e43": "正在重试提供方（{progress}）",
+  "0fab6090d20dafd2": "{attempt, plural, other {提供方已恢复（{progress} 次重试）}}",
+  "60bcefb06110150e": "{attempt, plural, other {重试 {progress} 次后达到用量限制}}",
+  "9ee07ae1a88783de": "{attempt, plural, other {重试 {progress} 次后提供方出错}}",
+  "ed8b45cc0303e955": "已停止重试提供方（{progress}）",
+  "1578f868b0020f5f": "{delay} 毫秒后重试。",
+  "4c9a0b64f128da3a": "{delay} 秒后重试。",
   "7bd3925ac9b612f5": "上下文已移交",
   "49a888ab323521ae": "会话已分叉",
   "5d865442753ef6c2": "会话已创建",
@@ -1702,10 +1726,6 @@
   "9a4cc1d1df413b99": "已拒绝 {program}",
   "f2661cb679537d7c": "已停止 {program}",
   "a265d829e76c30fb": "已运行 {program}",
-  "23e68869d3ff3576": "<1分钟",
-  "c74e51763d26bd1d": "{count} 分钟",
-  "6381890cd0827180": "{count} 小时",
-  "766c55d0ec4954da": "{count} 天",
   "22cf2b23f5abaa07": "项目符号",
   "7d84825d41139743": "嵌套项目符号",
   "6e1b718380c27c01": "列表项 {n}",
@@ -2647,22 +2667,6 @@
   "df3c443eefe7a11d": "{count, plural, other {活动 · {count} 条评论}}",
   "a3048aaa541b7744": "活动",
   "fb8bfa1ef3834ce2": "加载较早的评论",
-  "b0795a1ac34a9445": [
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    },
-    "前关闭"
-  ],
-  "22fad1d55e34f022": [
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    },
-    "前打开"
-  ],
   "115e0df4e8da2704": "受理人",
   "7dd58ad67a6de5ba": "无",
   "325276a3fe4e9d12": "已关联 PR",
@@ -3079,15 +3083,6 @@
   "b683d10f00d06824": "在提供方上打开此 {term, select, mr {merge request} cr {change request} other {pull request}} 以查看更改。",
   "227078c4bfaa6f78": "重试加载其余文件",
   "129a5cce3c991555": "没有与这些筛选条件匹配的活动。",
-  "138ec0d0a64a8b02": [
-    "更新于 ",
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    },
-    "前"
-  ],
   "624da266e73f125b": "选择一个当前行，然后从其菜单中选择“将草稿移到此行”。",
   "8731a3896978fa9f": "分支已更改。添加行评论前请重新加载。",
   "099f09dc56979b98": "正在加载更多文件…",
@@ -5365,14 +5360,6 @@
   "761c68c5ba05cd29": "请稍候。",
   "38d530bf4b6fd2e0": "此运行不在列表中",
   "0837009d3af47756": "它可能比此服务器仍在列出的运行更早。",
-  "694f59372930958b": [
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    },
-    "提问"
-  ],
   "e114d37b32ab0dc7": [
     {
       "i": 1,
@@ -5382,20 +5369,6 @@
     "需要填写理由。"
   ],
   "9de4e24c9273b496": "此连接可以查看运行，但无法回答。",
-  "6dac41769b114edf": [
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    },
-    " · ",
-    {
-      "i": 2,
-      "k": "_gt_value_2",
-      "v": "v"
-    },
-    "开始"
-  ],
   "46d614fa7b4bf1e5": "工作流运行",
   "204e2afe64cae32b": "运行中",
   "abd6c3f4734b9f97": "失败",
@@ -5407,37 +5380,6 @@
   "89102905bf09b0e8": "实时查看",
   "eea0013efc9e4339": "对话记录",
   "ba8337dca3232880": "打开运行",
-  "235902a19e95833b": [
-    "你，",
-    " ",
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    }
-  ],
-  "3759768c5d342c22": [
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    },
-    "回答"
-  ],
-  "8afa4fbe16f95bcf": [
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    },
-    "，",
-    " ",
-    {
-      "i": 2,
-      "k": "_gt_value_2",
-      "v": "v"
-    }
-  ],
   "cab70ed0237438ef": "正在加载步骤…",
   "30a5be40eb956663": "工作中",
   "edc8f6e9720f4eda": "休眠中",

@@ -159,6 +159,23 @@
   "fc34e41fa0315912": "{names} reacted with eyes emoji",
   "0c982111ac348e9f": "You",
   "766ea446df1695f7": "Answer the question to edit queued messages",
+  "efc48b9736a534bc": "now",
+  "161772a901b0009d": "{count}m",
+  "f1d60a6b2831e96e": "{count}h",
+  "72bb63d0e30e4cd5": "{count}d",
+  "30589efe06e4d26f": "just now",
+  "b87b8109da149f3a": "{count}m ago",
+  "07d3ae4146ff2a65": "{count}h ago",
+  "937ae8902e69ca14": "{count}d ago",
+  "9ad1400c5097a705": "ago",
+  "e4ca4607c513aa1b": "Opened {unit, select, now {just now} minutes {{count}m ago} hours {{count}h ago} other {{count}d ago}}",
+  "7eaab2b3d2465a81": "Closed {unit, select, now {just now} minutes {{count}m ago} hours {{count}h ago} other {{count}d ago}}",
+  "39f0ef27024373b0": "Updated {unit, select, now {just now} minutes {{count}m ago} hours {{count}h ago} other {{count}d ago}}",
+  "f565179eff207c97": "asked {unit, select, now {just now} minutes {{count}m ago} hours {{count}h ago} other {{count}d ago}}",
+  "77997856ab651799": "answered {unit, select, now {just now} minutes {{count}m ago} hours {{count}h ago} other {{count}d ago}}",
+  "fb0dcb99f5bb19ab": "by you, {unit, select, now {just now} minutes {{count}m ago} hours {{count}h ago} other {{count}d ago}}",
+  "e0cdedb0e8601e0f": "by {who}, {unit, select, now {just now} minutes {{count}m ago} hours {{count}h ago} other {{count}d ago}}",
+  "bce4704fda911dec": "{workflow} · started {unit, select, now {just now} minutes {{count}m ago} hours {{count}h ago} other {{count}d ago}}",
   "257dc29de5b1f1f7": "Context, no code",
   "edb97296086ba31e": "{count, plural, one {{count} file} other {{count} files}}",
   "556df31b330166ff": "Enter a name for this view.",
@@ -1673,6 +1690,13 @@
   "b82e7048f8e39cdb": "Run interrupted",
   "d407926eb12273d6": "Usage limit reached",
   "81d48ad533f04c08": "Provider error",
+  "17783248201b6e43": "Retrying provider ({progress})",
+  "0fab6090d20dafd2": "{attempt, plural, one {Provider recovered ({progress} retry)} other {Provider recovered ({progress} retries)}}",
+  "60bcefb06110150e": "{attempt, plural, one {Usage limit reached after {progress} retry} other {Usage limit reached after {progress} retries}}",
+  "9ee07ae1a88783de": "{attempt, plural, one {Provider error after {progress} retry} other {Provider error after {progress} retries}}",
+  "ed8b45cc0303e955": "Provider retry stopped ({progress})",
+  "1578f868b0020f5f": "Retrying in {delay}ms.",
+  "4c9a0b64f128da3a": "Retrying in {delay}s.",
   "7bd3925ac9b612f5": "Context handed off",
   "49a888ab323521ae": "Thread forked",
   "5d865442753ef6c2": "Thread created",
@@ -1701,10 +1725,6 @@
   "9a4cc1d1df413b99": "Declined {program}",
   "f2661cb679537d7c": "Stopped {program}",
   "a265d829e76c30fb": "Ran {program}",
-  "23e68869d3ff3576": "<1m",
-  "c74e51763d26bd1d": "{count}m",
-  "6381890cd0827180": "{count}h",
-  "766c55d0ec4954da": "{count}d",
   "22cf2b23f5abaa07": "Bullet point",
   "7d84825d41139743": "Nested bullet point",
   "6e1b718380c27c01": "List item {n}",
@@ -2644,28 +2664,6 @@
   "df3c443eefe7a11d": "{count, plural, one {Activity · {count} comment} other {Activity · {count} comments}}",
   "a3048aaa541b7744": "Activity",
   "fb8bfa1ef3834ce2": "Load older comments",
-  "b0795a1ac34a9445": [
-    "Closed",
-    " ",
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    },
-    " ",
-    "ago"
-  ],
-  "22fad1d55e34f022": [
-    "Opened",
-    " ",
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    },
-    " ",
-    "ago"
-  ],
   "115e0df4e8da2704": "Assignees",
   "7dd58ad67a6de5ba": "none",
   "325276a3fe4e9d12": "Linked pull requests",
@@ -3082,17 +3080,6 @@
   "b683d10f00d06824": "Open this {term, select, mr {merge request} cr {change request} other {pull request}} on its provider to view the changes.",
   "227078c4bfaa6f78": "Retry loading remaining files",
   "129a5cce3c991555": "No activity matches these filters.",
-  "138ec0d0a64a8b02": [
-    "Updated",
-    " ",
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    },
-    " ",
-    "ago"
-  ],
   "624da266e73f125b": "Select a current line, then choose “Move draft to this line” from its menu.",
   "8731a3896978fa9f": "The branch changed. Reload before adding line comments.",
   "099f09dc56979b98": "Loading more files…",
@@ -5373,15 +5360,6 @@
   "761c68c5ba05cd29": "One moment.",
   "38d530bf4b6fd2e0": "This run is not in the list",
   "0837009d3af47756": "It may be older than the runs this server still lists.",
-  "694f59372930958b": [
-    "asked",
-    " ",
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    }
-  ],
   "e114d37b32ab0dc7": [
     {
       "i": 1,
@@ -5391,20 +5369,6 @@
     " needs a reason."
   ],
   "9de4e24c9273b496": "This connection can read runs but not answer them.",
-  "6dac41769b114edf": [
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    },
-    " · started",
-    " ",
-    {
-      "i": 2,
-      "k": "_gt_value_2",
-      "v": "v"
-    }
-  ],
   "46d614fa7b4bf1e5": "Workflow runs",
   "204e2afe64cae32b": "Working",
   "abd6c3f4734b9f97": "Failed",
@@ -5416,39 +5380,6 @@
   "89102905bf09b0e8": "Watch live",
   "eea0013efc9e4339": "Transcript",
   "ba8337dca3232880": "Open run",
-  "235902a19e95833b": [
-    "by you,",
-    " ",
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    }
-  ],
-  "3759768c5d342c22": [
-    "answered",
-    " ",
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    }
-  ],
-  "8afa4fbe16f95bcf": [
-    "by ",
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    },
-    ",",
-    " ",
-    {
-      "i": 2,
-      "k": "_gt_value_2",
-      "v": "v"
-    }
-  ],
   "cab70ed0237438ef": "Loading the step…",
   "30a5be40eb956663": "working",
   "edc8f6e9720f4eda": "sleeping",

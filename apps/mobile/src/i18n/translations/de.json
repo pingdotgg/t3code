@@ -159,6 +159,23 @@
   "fc34e41fa0315912": "{names} hat mit „Augen“ reagiert",
   "0c982111ac348e9f": "Du",
   "766ea446df1695f7": "Beantworte die Frage, um Nachrichten in der Warteschlange zu bearbeiten",
+  "efc48b9736a534bc": "jetzt",
+  "161772a901b0009d": "{count} Min.",
+  "f1d60a6b2831e96e": "{count} Std.",
+  "72bb63d0e30e4cd5": "{count} T.",
+  "30589efe06e4d26f": "gerade eben",
+  "b87b8109da149f3a": "vor {count} Min.",
+  "07d3ae4146ff2a65": "vor {count} Std.",
+  "937ae8902e69ca14": "vor {count} T.",
+  "9ad1400c5097a705": "her",
+  "e4ca4607c513aa1b": "Geöffnet {unit, select, now {gerade eben} minutes {vor {count} Min.} hours {vor {count} Std.} other {vor {count} T.}}",
+  "7eaab2b3d2465a81": "Geschlossen {unit, select, now {gerade eben} minutes {vor {count} Min.} hours {vor {count} Std.} other {vor {count} T.}}",
+  "39f0ef27024373b0": "Aktualisiert {unit, select, now {gerade eben} minutes {vor {count} Min.} hours {vor {count} Std.} other {vor {count} T.}}",
+  "f565179eff207c97": "gefragt {unit, select, now {gerade eben} minutes {vor {count} Min.} hours {vor {count} Std.} other {vor {count} T.}}",
+  "77997856ab651799": "beantwortet {unit, select, now {gerade eben} minutes {vor {count} Min.} hours {vor {count} Std.} other {vor {count} T.}}",
+  "fb0dcb99f5bb19ab": "von dir, {unit, select, now {gerade eben} minutes {vor {count} Min.} hours {vor {count} Std.} other {vor {count} T.}}",
+  "e0cdedb0e8601e0f": "von {who}, {unit, select, now {gerade eben} minutes {vor {count} Min.} hours {vor {count} Std.} other {vor {count} T.}}",
+  "bce4704fda911dec": "{workflow} · gestartet {unit, select, now {gerade eben} minutes {vor {count} Min.} hours {vor {count} Std.} other {vor {count} T.}}",
   "257dc29de5b1f1f7": "Kontext, kein Code",
   "edb97296086ba31e": "{count, plural, one {{count} Datei} other {{count} Dateien}}",
   "556df31b330166ff": "Gib einen Namen für diese Ansicht ein.",
@@ -1673,6 +1690,13 @@
   "b82e7048f8e39cdb": "Lauf unterbrochen",
   "d407926eb12273d6": "Nutzungslimit erreicht",
   "81d48ad533f04c08": "Anbieterfehler",
+  "17783248201b6e43": "Anbieter wird erneut versucht ({progress})",
+  "0fab6090d20dafd2": "{attempt, plural, one {Anbieter wiederhergestellt ({progress} Versuch)} other {Anbieter wiederhergestellt ({progress} Versuche)}}",
+  "60bcefb06110150e": "{attempt, plural, one {Nutzungslimit nach {progress} Versuch erreicht} other {Nutzungslimit nach {progress} Versuchen erreicht}}",
+  "9ee07ae1a88783de": "{attempt, plural, one {Anbieterfehler nach {progress} Versuch} other {Anbieterfehler nach {progress} Versuchen}}",
+  "ed8b45cc0303e955": "Wiederholung beim Anbieter gestoppt ({progress})",
+  "1578f868b0020f5f": "Neuer Versuch in {delay} ms.",
+  "4c9a0b64f128da3a": "Neuer Versuch in {delay} s.",
   "7bd3925ac9b612f5": "Kontext übergeben",
   "49a888ab323521ae": "Thread geforkt",
   "5d865442753ef6c2": "Thread erstellt",
@@ -1701,10 +1725,6 @@
   "9a4cc1d1df413b99": "{program} abgelehnt",
   "f2661cb679537d7c": "{program} gestoppt",
   "a265d829e76c30fb": "{program} ausgeführt",
-  "23e68869d3ff3576": "<1 Min.",
-  "c74e51763d26bd1d": "{count} Min.",
-  "6381890cd0827180": "{count} Std.",
-  "766c55d0ec4954da": "{count} T.",
   "22cf2b23f5abaa07": "Aufzählungspunkt",
   "7d84825d41139743": "Verschachtelter Aufzählungspunkt",
   "6e1b718380c27c01": "Listenelement {n}",
@@ -2644,28 +2664,6 @@
   "df3c443eefe7a11d": "{count, plural, one {Aktivität · {count} Kommentar} other {Aktivität · {count} Kommentare}}",
   "a3048aaa541b7744": "Aktivität",
   "fb8bfa1ef3834ce2": "Ältere Kommentare laden",
-  "b0795a1ac34a9445": [
-    "Vor",
-    " ",
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    },
-    " ",
-    "geschlossen"
-  ],
-  "22fad1d55e34f022": [
-    "Vor",
-    " ",
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    },
-    " ",
-    "eröffnet"
-  ],
   "115e0df4e8da2704": "Zugewiesene Personen",
   "7dd58ad67a6de5ba": "niemand",
   "325276a3fe4e9d12": "Verknüpfte Pull Requests",
@@ -3082,15 +3080,6 @@
   "b683d10f00d06824": "{term, select, mr {Öffne diesen Merge Request beim Anbieter, um die Änderungen zu sehen.} cr {Öffne diese Änderungsanfrage beim Anbieter, um die Änderungen zu sehen.} other {Öffne diesen Pull Request beim Anbieter, um die Änderungen zu sehen.}}",
   "227078c4bfaa6f78": "Laden der übrigen Dateien wiederholen",
   "129a5cce3c991555": "Keine Aktivität entspricht diesen Filtern.",
-  "138ec0d0a64a8b02": [
-    "Aktualisiert vor",
-    " ",
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    }
-  ],
   "624da266e73f125b": "Wähle eine aktuelle Zeile und dann „Entwurf in diese Zeile verschieben“ in ihrem Menü.",
   "8731a3896978fa9f": "Der Branch hat sich geändert. Lade neu, bevor du Zeilenkommentare hinzufügst.",
   "099f09dc56979b98": "Weitere Dateien werden geladen…",
@@ -5371,15 +5360,6 @@
   "761c68c5ba05cd29": "Einen Moment.",
   "38d530bf4b6fd2e0": "Diese Ausführung steht nicht in der Liste",
   "0837009d3af47756": "Sie ist möglicherweise älter als die Ausführungen, die dieser Server noch auflistet.",
-  "694f59372930958b": [
-    "gefragt",
-    " ",
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    }
-  ],
   "e114d37b32ab0dc7": [
     {
       "i": 1,
@@ -5389,20 +5369,6 @@
     " braucht eine Begründung."
   ],
   "9de4e24c9273b496": "Diese Verbindung kann Ausführungen lesen, aber nicht beantworten.",
-  "6dac41769b114edf": [
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    },
-    " · gestartet",
-    " ",
-    {
-      "i": 2,
-      "k": "_gt_value_2",
-      "v": "v"
-    }
-  ],
   "46d614fa7b4bf1e5": "Workflow-Ausführungen",
   "204e2afe64cae32b": "Arbeitet",
   "abd6c3f4734b9f97": "Fehlgeschlagen",
@@ -5414,39 +5380,6 @@
   "89102905bf09b0e8": "Live ansehen",
   "eea0013efc9e4339": "Transkript",
   "ba8337dca3232880": "Ausführung öffnen",
-  "235902a19e95833b": [
-    "von dir,",
-    " ",
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    }
-  ],
-  "3759768c5d342c22": [
-    "beantwortet",
-    " ",
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    }
-  ],
-  "8afa4fbe16f95bcf": [
-    "von ",
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    },
-    ",",
-    " ",
-    {
-      "i": 2,
-      "k": "_gt_value_2",
-      "v": "v"
-    }
-  ],
   "cab70ed0237438ef": "Schritt wird geladen…",
   "30a5be40eb956663": "arbeitet",
   "edc8f6e9720f4eda": "schläft",

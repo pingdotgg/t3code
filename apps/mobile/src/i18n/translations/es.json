@@ -159,6 +159,23 @@
   "fc34e41fa0315912": "{names} reaccionó con el emoji de ojos",
   "0c982111ac348e9f": "Tú",
   "766ea446df1695f7": "Responde a la pregunta para editar los mensajes en cola",
+  "efc48b9736a534bc": "ahora",
+  "161772a901b0009d": "{count} min",
+  "f1d60a6b2831e96e": "{count} h",
+  "72bb63d0e30e4cd5": "{count} d",
+  "30589efe06e4d26f": "ahora mismo",
+  "b87b8109da149f3a": "hace {count} min",
+  "07d3ae4146ff2a65": "hace {count} h",
+  "937ae8902e69ca14": "hace {count} d",
+  "9ad1400c5097a705": "atrás",
+  "e4ca4607c513aa1b": "Abierto {unit, select, now {ahora mismo} minutes {hace {count} min} hours {hace {count} h} other {hace {count} d}}",
+  "7eaab2b3d2465a81": "Cerrado {unit, select, now {ahora mismo} minutes {hace {count} min} hours {hace {count} h} other {hace {count} d}}",
+  "39f0ef27024373b0": "Actualizado {unit, select, now {ahora mismo} minutes {hace {count} min} hours {hace {count} h} other {hace {count} d}}",
+  "f565179eff207c97": "preguntado {unit, select, now {ahora mismo} minutes {hace {count} min} hours {hace {count} h} other {hace {count} d}}",
+  "77997856ab651799": "respondido {unit, select, now {ahora mismo} minutes {hace {count} min} hours {hace {count} h} other {hace {count} d}}",
+  "fb0dcb99f5bb19ab": "por ti, {unit, select, now {ahora mismo} minutes {hace {count} min} hours {hace {count} h} other {hace {count} d}}",
+  "e0cdedb0e8601e0f": "por {who}, {unit, select, now {ahora mismo} minutes {hace {count} min} hours {hace {count} h} other {hace {count} d}}",
+  "bce4704fda911dec": "{workflow} · iniciado {unit, select, now {ahora mismo} minutes {hace {count} min} hours {hace {count} h} other {hace {count} d}}",
   "257dc29de5b1f1f7": "Contexto, sin código",
   "edb97296086ba31e": "{count, plural, one {{count} archivo} other {{count} archivos}}",
   "556df31b330166ff": "Escribe un nombre para esta vista.",
@@ -1673,6 +1690,13 @@
   "b82e7048f8e39cdb": "Ejecución interrumpida",
   "d407926eb12273d6": "Límite de uso alcanzado",
   "81d48ad533f04c08": "Error del proveedor",
+  "17783248201b6e43": "Reintentando con el proveedor ({progress})",
+  "0fab6090d20dafd2": "{attempt, plural, one {El proveedor se recuperó ({progress} reintento)} other {El proveedor se recuperó ({progress} reintentos)}}",
+  "60bcefb06110150e": "{attempt, plural, one {Límite de uso alcanzado tras {progress} reintento} other {Límite de uso alcanzado tras {progress} reintentos}}",
+  "9ee07ae1a88783de": "{attempt, plural, one {Error del proveedor tras {progress} reintento} other {Error del proveedor tras {progress} reintentos}}",
+  "ed8b45cc0303e955": "Se detuvieron los reintentos con el proveedor ({progress})",
+  "1578f868b0020f5f": "Reintentando en {delay} ms.",
+  "4c9a0b64f128da3a": "Reintentando en {delay} s.",
   "7bd3925ac9b612f5": "Contexto traspasado",
   "49a888ab323521ae": "Hilo bifurcado",
   "5d865442753ef6c2": "Hilo creado",
@@ -1701,10 +1725,6 @@
   "9a4cc1d1df413b99": "Se rechazó {program}",
   "f2661cb679537d7c": "Se detuvo {program}",
   "a265d829e76c30fb": "Se ejecutó {program}",
-  "23e68869d3ff3576": "<1 min",
-  "c74e51763d26bd1d": "{count} min",
-  "6381890cd0827180": "{count} h",
-  "766c55d0ec4954da": "{count} d",
   "22cf2b23f5abaa07": "Viñeta",
   "7d84825d41139743": "Viñeta anidada",
   "6e1b718380c27c01": "Elemento de lista {n}",
@@ -2644,24 +2664,6 @@
   "df3c443eefe7a11d": "{count, plural, one {Actividad · {count} comentario} other {Actividad · {count} comentarios}}",
   "a3048aaa541b7744": "Actividad",
   "fb8bfa1ef3834ce2": "Cargar comentarios anteriores",
-  "b0795a1ac34a9445": [
-    "Cerrada hace",
-    " ",
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    }
-  ],
-  "22fad1d55e34f022": [
-    "Abierta hace",
-    " ",
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    }
-  ],
   "115e0df4e8da2704": "Asignados",
   "7dd58ad67a6de5ba": "nadie",
   "325276a3fe4e9d12": "Pull requests vinculadas",
@@ -3078,15 +3080,6 @@
   "b683d10f00d06824": "Abre esta {term, select, mr {merge request} cr {solicitud de cambios} other {pull request}} en su proveedor para ver los cambios.",
   "227078c4bfaa6f78": "Reintentar la carga de los archivos restantes",
   "129a5cce3c991555": "Ninguna actividad coincide con estos filtros.",
-  "138ec0d0a64a8b02": [
-    "Actualizado hace",
-    " ",
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    }
-  ],
   "624da266e73f125b": "Selecciona una línea actual y elige «Mover el borrador a esta línea» en su menú.",
   "8731a3896978fa9f": "La rama cambió. Recarga antes de añadir comentarios de línea.",
   "099f09dc56979b98": "Cargando más archivos…",
@@ -5364,15 +5357,6 @@
   "761c68c5ba05cd29": "Un momento.",
   "38d530bf4b6fd2e0": "Esta ejecución no está en la lista",
   "0837009d3af47756": "Puede que sea anterior a las ejecuciones que este servidor aún muestra.",
-  "694f59372930958b": [
-    "preguntó",
-    " ",
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    }
-  ],
   "e114d37b32ab0dc7": [
     {
       "i": 1,
@@ -5382,20 +5366,6 @@
     " necesita un motivo."
   ],
   "9de4e24c9273b496": "Esta conexión puede leer ejecuciones, pero no responderlas.",
-  "6dac41769b114edf": [
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    },
-    " · iniciada",
-    " ",
-    {
-      "i": 2,
-      "k": "_gt_value_2",
-      "v": "v"
-    }
-  ],
   "46d614fa7b4bf1e5": "Ejecuciones de flujos de trabajo",
   "204e2afe64cae32b": "Trabajando",
   "abd6c3f4734b9f97": "Falló",
@@ -5407,39 +5377,6 @@
   "89102905bf09b0e8": "Ver en directo",
   "eea0013efc9e4339": "Transcripción",
   "ba8337dca3232880": "Abrir ejecución",
-  "235902a19e95833b": [
-    "por ti,",
-    " ",
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    }
-  ],
-  "3759768c5d342c22": [
-    "respondida",
-    " ",
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    }
-  ],
-  "8afa4fbe16f95bcf": [
-    "por ",
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    },
-    ",",
-    " ",
-    {
-      "i": 2,
-      "k": "_gt_value_2",
-      "v": "v"
-    }
-  ],
   "cab70ed0237438ef": "Cargando el paso…",
   "30a5be40eb956663": "trabajando",
   "edc8f6e9720f4eda": "en espera",
