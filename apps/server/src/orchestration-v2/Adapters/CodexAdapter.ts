@@ -1634,6 +1634,11 @@ interface ActiveCodexTurnContext extends CodexSteerState {
   readonly asyncMessageIds: Set<string>;
   readonly finalAnswerItemIds: Set<string>;
   readonly completedFinalAnswerTexts: Set<string>;
+  readonly completedFinalAnswers: Array<{
+    readonly id: string;
+    readonly text: string;
+    readonly completedAt: DateTime.Utc;
+  }>;
   readonly itemPositions: Map<
     string,
     { readonly ordinal: number; readonly startedAt: DateTime.Utc }
@@ -3647,6 +3652,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             asyncMessageIds: new Set(),
             finalAnswerItemIds: new Set(),
             completedFinalAnswerTexts: new Set(),
+            completedFinalAnswers: [],
             compactionStartUsage: new Map(),
             runningWebSearchItems: new Map(),
             runningFileChangeItems: new Map(),
@@ -4465,6 +4471,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               asyncMessageIds: new Set(),
               finalAnswerItemIds: new Set(),
               completedFinalAnswerTexts: new Set(),
+              completedFinalAnswers: [],
               compactionStartUsage: new Map(),
               runningWebSearchItems: new Map(),
               runningFileChangeItems: new Map(),
@@ -5445,6 +5452,13 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               if (finalAnswerItem && update.completed && !update.discarded && !update.interrupted) {
                 imageTurn(update.turnId).answer = message;
                 context.completedFinalAnswerTexts.add(update.text);
+                if (!context.asyncMessageIds.has(update.itemId)) {
+                  context.completedFinalAnswers.push({
+                    id: update.itemId,
+                    text: update.text,
+                    completedAt: artifacts.turnItem.completedAt ?? artifacts.turnItem.updatedAt,
+                  });
+                }
               }
             }),
         });
@@ -5464,6 +5478,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             delete context.latestAgentMessageId;
             context.finalAnswerItemIds.clear();
             context.completedFinalAnswerTexts.clear();
+            context.completedFinalAnswers.length = 0;
           }
           yield* Effect.forEach(updates, emitProviderEvent, { discard: true });
         });
@@ -6707,11 +6722,36 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               const nativeItemId = `hook-warning:${context.providerTurnId}:${payload.run.id}:${context.itemPositions.size}`;
               yield* emitSystemNotice(context, nativeItemId, hookLabel, warning);
             }
+            const eventName = payload.run.eventName.toLowerCase();
+            const isStopHook =
+              eventName === "stop" || (eventName === "subagentstop" && context.subagent !== null);
+            if (payload.run.status === "blocked" && isStopHook) {
+              // A blocked Stop hook asks the model to revise its reply in the same native turn;
+              // demote the rejected final so only the accepted reply stays prominent while
+              // preserving the rejected text in expanded activity.
+              const rejected = context.completedFinalAnswers.splice(0);
+              if (rejected.length === 0) return;
+              for (const item of rejected) {
+                context.messagePhases.set(item.id, "commentary");
+                context.finalAnswerItemIds.delete(item.id);
+                context.completedFinalAnswerTexts.delete(item.text);
+                const artifacts = yield* buildAgentMessageArtifacts(context, item, true);
+                yield* emitProviderEvent({
+                  type: "turn_item.updated",
+                  driver: CODEX_PROVIDER,
+                  turnItem: {
+                    ...artifacts.turnItem,
+                    completedAt: item.completedAt,
+                  },
+                });
+              }
+              return;
+            }
             if (payload.run.status !== "stopped") return;
             const reason = entryText("stop");
             if (!reason) return;
             context.hookStopReason = `${hookLabel}: ${reason}`;
-          }),
+          }).pipe(turnTerminalizationPermit.withPermits(1)),
         );
 
         yield* client.handleServerNotification("turn/started", (payload) =>
@@ -9339,6 +9379,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             asyncMessageIds: new Set(),
             finalAnswerItemIds: new Set(),
             completedFinalAnswerTexts: new Set(),
+            completedFinalAnswers: [],
             compactionStartUsage: new Map(),
             runningWebSearchItems: new Map(),
             runningFileChangeItems: new Map(),

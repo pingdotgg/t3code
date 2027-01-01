@@ -3314,6 +3314,126 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  // regression: #70962 a final_answer rejected by a blocked Stop hook stayed phase final_answer
+  // beside the accepted correction, and kept later final_answer deltas suppressed.
+  it.effect("demotes a final_answer rejected by a blocked Stop hook to commentary", () =>
+    Effect.gen(function* () {
+      const correctionDeltaSent = yield* Deferred.make<void>();
+      const releaseCorrection = yield* Deferred.make<void>();
+      const stopHookRun = (
+        status: "blocked" | "completed",
+        entries: ReadonlyArray<{ readonly kind: "feedback"; readonly text: string }>,
+      ) => ({
+        id: "stop:0:/workspace/.codex/hooks.json",
+        eventName: "stop",
+        handlerType: "command" as const,
+        executionMode: "sync" as const,
+        scope: "turn" as const,
+        sourcePath: "/workspace/.codex/hooks.json",
+        source: "project" as const,
+        displayOrder: 0,
+        status,
+        statusMessage: null,
+        startedAt: 1_782_622_440,
+        completedAt: 1_782_622_441,
+        durationMs: 12,
+        entries,
+      });
+      const finalItem = (id: string, text: string) => ({
+        type: "agentMessage" as const,
+        id,
+        text,
+        phase: "final_answer" as const,
+        memoryCitation: null,
+      });
+      const { harness, thread } = yield* openCodexHarness({
+        scenario: "codex-stop-hook-rejected-final",
+        client: {
+          onTurnStart: ({ threadId, turnId, controller }) =>
+            Effect.gen(function* () {
+              yield* controller.emitItem({
+                phase: "completed",
+                threadId,
+                turnId,
+                item: finalItem("rejected-final", "First attempt."),
+              });
+              yield* controller.emitNotification("hook/completed", {
+                threadId,
+                turnId,
+                run: stopHookRun("blocked", [
+                  { kind: "feedback", text: "Revise the answer before finishing." },
+                ]),
+              });
+              yield* controller.emitItem({
+                phase: "started",
+                threadId,
+                turnId,
+                item: finalItem("accepted-final", ""),
+              });
+              yield* controller.emitNotification("item/agentMessage/delta", {
+                threadId,
+                turnId,
+                itemId: "accepted-final",
+                delta: "Corrected",
+              });
+              yield* Deferred.succeed(correctionDeltaSent, undefined);
+              yield* Deferred.await(releaseCorrection);
+              yield* controller.emitItem({
+                phase: "completed",
+                threadId,
+                turnId,
+                item: finalItem("accepted-final", "Corrected answer."),
+              });
+              yield* controller.emitNotification("hook/completed", {
+                threadId,
+                turnId,
+                run: stopHookRun("completed", []),
+              });
+              yield* controller.completeTurn({
+                threadId,
+                turnId,
+                status: "completed",
+                items: [
+                  finalItem("rejected-final", "First attempt."),
+                  finalItem("accepted-final", "Corrected answer."),
+                ],
+              });
+            }),
+        },
+      });
+      const turn = yield* thread.startTurn("Reply.");
+      yield* Deferred.await(correctionDeltaSent);
+      yield* TestClock.adjust("50 millis");
+      yield* Deferred.succeed(releaseCorrection, undefined);
+      yield* turn.awaitTerminal();
+      assert.deepEqual(
+        harness
+          .turnItems()
+          .flatMap((item) =>
+            item.type === "assistant_message"
+              ? [[item.nativeItemRef?.nativeId, item.phase, item.status, item.text]]
+              : [],
+          ),
+        [
+          ["rejected-final", "commentary", "completed", "First attempt."],
+          ["accepted-final", "final_answer", "completed", "Corrected answer."],
+        ],
+      );
+      assert.isTrue(
+        harness
+          .events()
+          .some(
+            (event) =>
+              event.type === "turn_item.updated" &&
+              event.turnItem.type === "assistant_message" &&
+              event.turnItem.nativeItemRef?.nativeId === "accepted-final" &&
+              event.turnItem.streaming &&
+              event.turnItem.text === "Corrected",
+          ),
+      );
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   const audioBudget = 50 * 1024 * 1024;
   const mp3 = Buffer.alloc(417);
   mp3.writeUInt32BE(0xfffb9000);
