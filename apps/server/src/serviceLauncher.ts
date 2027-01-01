@@ -74,6 +74,9 @@ const LOCK_ATTEMPTS = 240;
 // Match contracts' SERVER_EXIT_CODE_STATE_DIR_OWNED without depending on Effect.
 const STATE_DIR_OWNED_EXIT_CODE = 78;
 const STATE_DIR_OWNER_POLL_MS = 30_000;
+// Match contracts' DESKTOP_UPDATE_IN_PROGRESS_MARKER_FILE and _TTL_MS without depending on Effect.
+const DESKTOP_UPDATE_MARKER_FILE = "desktop-update-in-progress";
+const DESKTOP_UPDATE_TTL_MS = 60_000;
 
 type TerminalStatus = "committed" | "rolled-back" | "failed";
 type ChildRole = "active" | "trial";
@@ -1557,6 +1560,26 @@ export async function stateDirOwned(baseDir: string): Promise<boolean> {
   return legacyOwnerStartedBeforeRecord(output, recordedAt, platform);
 }
 
+/** Whether the desktop app's updater still asks other servers to leave this T3 home alone. */
+async function desktopUpdateInProgress(baseDir: string): Promise<boolean> {
+  let marker: unknown;
+  try {
+    marker = JSON.parse(
+      await NodeFSP.readFile(NodePath.join(baseDir, "runtime", DESKTOP_UPDATE_MARKER_FILE), "utf8"),
+    );
+  } catch {
+    return false;
+  }
+  if (typeof marker !== "object" || marker === null) return false;
+  const startedAt = "startedAt" in marker ? marker.startedAt : undefined;
+  const expiresAt = "expiresAt" in marker ? marker.expiresAt : undefined;
+  if (typeof startedAt !== "number" || typeof expiresAt !== "number") return false;
+  // oxlint-disable-next-line effecttsgo/global-date -- Standalone launcher has no Effect runtime; the marker holds wall-clock times.
+  const now = Date.now();
+  // A marker from a skewed clock or a crashed update must not hold the home past one lifetime.
+  return startedAt <= now && now < Math.min(expiresAt, startedAt + DESKTOP_UPDATE_TTL_MS);
+}
+
 const stopMarkerPath = (baseDir: string) =>
   NodePath.join(baseDir, "runtime", SERVICE_STOP_MARKER_FILE);
 const restartPendingPath = (baseDir: string) =>
@@ -2287,7 +2310,10 @@ export class Launcher {
       return;
     }
     if (this.#timer === undefined || this.#child !== null) return;
-    const owned = await stateDirOwned(this.#baseDir);
+    // An updating desktop app is closed for longer than two probes and reopens on this home. Its
+    // marker counts as the owner, so the two free probes only start once the marker has expired.
+    const owned =
+      (await stateDirOwned(this.#baseDir)) || (await desktopUpdateInProgress(this.#baseDir));
     // A stop during the probe clears the timer.
     if (this.#timer === undefined) return;
     // A relaunching desktop app frees the home for a few seconds; leave it that gap.

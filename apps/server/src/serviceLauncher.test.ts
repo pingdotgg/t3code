@@ -742,6 +742,15 @@ process.exit(0);
       assert.isFalse(completed);
       // An idle launcher must not make an SSH launch wait for a server it is not starting.
       assert.isFalse(yield* Effect.promise(() => serviceLauncherIsServing(root)));
+      // An update that never reopened the app leaves its marker behind; it must not hold the home.
+      const expiredAt = (yield* TestClock.withLive(Clock.currentTimeMillis)) - 1;
+      yield* fs.writeFileString(
+        path.join(root, "runtime", DESKTOP_UPDATE_IN_PROGRESS_MARKER_FILE),
+        JSON.stringify({
+          startedAt: expiredAt - DESKTOP_UPDATE_IN_PROGRESS_TTL_MS,
+          expiresAt: expiredAt,
+        }),
+      );
       otherOwner.close();
       yield* Effect.promise(() => owned.promise);
       assert.isTrue(yield* Effect.promise(() => serviceLauncherIsServing(root)));
