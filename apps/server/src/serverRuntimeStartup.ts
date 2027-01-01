@@ -9,6 +9,7 @@ import {
   DEFAULT_AUTOMATIC_GIT_FETCH_INTERVAL,
   DEFAULT_SERVER_SETTINGS,
   resolveProviderInstanceEnabled,
+  type ServerSettings as ServerSettingsValue,
 } from "@t3tools/contracts/settings";
 import { replaceHiddenModel } from "@t3tools/shared/listedModels";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
@@ -29,6 +30,7 @@ import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import * as Struct from "effect/Struct";
 
 import * as BackgroundPolicy from "./background/BackgroundPolicy.ts";
@@ -247,12 +249,29 @@ export interface AutoPullPacing {
   readonly roots: Map<
     string,
     {
+      readonly projectId: ProjectId;
       readonly consecutiveFailures: number;
       readonly consecutiveIdle: number;
       readonly retryAtMs: number;
     }
   >;
 }
+
+const isAutoPullEnabled = (settings: ServerSettingsValue, projectId: ProjectId) =>
+  resolveProjectSettings(settings, projectId).settings.defaultAutoPull;
+
+/** A project turned off loses its wait, even when it is back on before the next pass. */
+export const forgetDisabledAutoPulls = (
+  settingsChanges: Stream.Stream<ServerSettingsValue>,
+  roots: AutoPullPacing["roots"],
+) =>
+  Stream.runForEach(settingsChanges, (settings) =>
+    Effect.sync(() => {
+      for (const [root, { projectId }] of roots) {
+        if (!isAutoPullEnabled(settings, projectId)) roots.delete(root);
+      }
+    }),
+  );
 
 export const autoPullProjects = Effect.fn("autoPullProjects")(function* (
   projects: ReadonlyArray<Pick<Project, "id" | "workspaceRoot" | "autoPull" | "archivedAt">>,
@@ -261,30 +280,29 @@ export const autoPullProjects = Effect.fn("autoPullProjects")(function* (
 ) {
   const git = yield* GitVcsDriver.GitVcsDriver;
   const workflow = yield* GitWorkflowService.GitWorkflowService;
-  const workspaceRoots = new Set(
-    projects
-      .filter(
-        (project) =>
-          !project.archivedAt &&
-          resolveProjectSettings(settings, project.id).settings.defaultAutoPull,
-      )
-      .map((project) => project.workspaceRoot),
-  );
-  // A root that sat out a pass (turned off or archived) is checked at once when it returns.
-  for (const root of pacing?.roots.keys() ?? []) {
-    if (!workspaceRoots.has(root)) pacing?.roots.delete(root);
+  const enabledRoots = new Map<string, ProjectId>();
+  for (const { id, workspaceRoot, archivedAt } of projects) {
+    if (!archivedAt && isAutoPullEnabled(settings, id)) enabledRoots.set(workspaceRoot, id);
+    // A project seen archived is checked at once when it returns.
+    else if (pacing?.roots.get(workspaceRoot)?.projectId === id) pacing.roots.delete(workspaceRoot);
   }
   const passStartedAtMs = yield* Clock.currentTimeMillis;
-  const dueRoots = pacing
-    ? [...workspaceRoots].filter(
-        (cwd) => (pacing.roots.get(cwd)?.retryAtMs ?? 0) <= passStartedAtMs,
-      )
-    : workspaceRoots;
+  const dueRoots = [...enabledRoots].filter(
+    ([cwd]) => (pacing?.roots.get(cwd)?.retryAtMs ?? 0) <= passStartedAtMs,
+  );
 
   yield* Effect.forEach(
     dueRoots,
-    (cwd) =>
+    ([cwd, projectId]) =>
       Effect.gen(function* () {
+        const previous = {
+          consecutiveFailures: 0,
+          consecutiveIdle: 0,
+          retryAtMs: 0,
+          ...pacing?.roots.get(cwd),
+          projectId,
+        };
+        pacing?.roots.set(cwd, previous);
         const startedAtMs = yield* Clock.currentTimeMillis;
         // The driver reports a missing or non-Git folder as a successful non-repository status,
         // so it backs off like a failure without being logged as one.
@@ -329,9 +347,8 @@ export const autoPullProjects = Effect.fn("autoPullProjects")(function* (
         }
         const finishedAtMs = yield* Clock.currentTimeMillis;
         const backOff = failure !== undefined || notARepository;
-        const previous = pacing.roots.get(cwd);
-        const consecutiveFailures = backOff ? (previous?.consecutiveFailures ?? 0) + 1 : 0;
-        const consecutiveIdle = backOff || pulled ? 0 : (previous?.consecutiveIdle ?? 0) + 1;
+        const consecutiveFailures = backOff ? previous.consecutiveFailures + 1 : 0;
+        const consecutiveIdle = backOff || pulled ? 0 : previous.consecutiveIdle + 1;
         const nextDelayMs = Math.max(
           Math.min(
             (finishedAtMs - startedAtMs) * AUTO_PULL_DURATION_PACING_FACTOR,
@@ -347,11 +364,15 @@ export const autoPullProjects = Effect.fn("autoPullProjects")(function* (
               )
             : 0,
         );
-        pacing.roots.set(cwd, {
-          consecutiveFailures,
-          consecutiveIdle,
-          retryAtMs: finishedAtMs + nextDelayMs,
-        });
+        // Turned off while this check ran: leave no wait behind.
+        if (pacing.roots.get(cwd) === previous) {
+          pacing.roots.set(cwd, {
+            projectId,
+            consecutiveFailures,
+            consecutiveIdle,
+            retryAtMs: finishedAtMs + nextDelayMs,
+          });
+        }
         if (failure) {
           yield* Effect.logWarning("Automatic project pull failed", {
             cwd,
@@ -730,6 +751,9 @@ const make = Effect.fn("serverRuntimeStartup.make")(function* (options?: Startup
     const automaticFetchInterval = yield* VcsAutomaticFetchInterval;
     const backgroundPolicy = yield* BackgroundPolicy.BackgroundPolicy;
     const autoPullRoots: AutoPullPacing["roots"] = new Map();
+    yield* forkParked(
+      forgetDisabledAutoPulls(yield* serverSettings.subscribeChanges, autoPullRoots),
+    );
     const autoPullEnabledProjects = Effect.gen(function* () {
       const projects = yield* projectStore.listShells();
       const settings = yield* serverSettings.getSettings;

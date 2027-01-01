@@ -886,32 +886,31 @@ it.effect("automatic pull checks unchanged checkouts less often and skips archiv
       interval: Duration.seconds(30),
       roots: new Map(),
     };
-    const pass = (defaultAutoPull = true) =>
-      ServerRuntimeStartup.autoPullProjects(
-        [
-          { id: ProjectId.make("/repo"), workspaceRoot: "/repo" },
-          {
-            id: ProjectId.make("/archived"),
-            workspaceRoot: "/archived",
-            archivedAt: "2026-01-01T00:00:00.000Z",
-          },
-        ],
-        { ...DEFAULT_SERVER_SETTINGS, defaultAutoPull },
-        pacing,
-      ).pipe(Effect.provide([git, workflow]));
+    const pass = ServerRuntimeStartup.autoPullProjects(
+      [
+        { id: ProjectId.make("/repo"), workspaceRoot: "/repo" },
+        {
+          id: ProjectId.make("/archived"),
+          workspaceRoot: "/archived",
+          archivedAt: "2026-01-01T00:00:00.000Z",
+        },
+      ],
+      { ...DEFAULT_SERVER_SETTINGS, defaultAutoPull: true },
+      pacing,
+    ).pipe(Effect.provide([git, workflow]));
     // Runs a pass every 30 s and returns the seconds at which the checkout was checked.
     const checkedWithin = Effect.fnUntraced(function* (seconds: number) {
       const at: number[] = [];
       for (let elapsed = 30; elapsed <= seconds; elapsed += 30) {
         yield* TestClock.adjust(Duration.seconds(30));
         const before = checks;
-        yield* pass();
+        yield* pass;
         if (checks > before) at.push(elapsed);
       }
       return at;
     });
 
-    yield* pass();
+    yield* pass;
     assert.strictEqual(checks, 1);
     // Waits 30, 60, 120 and 240 s, then stays at 5 minutes.
     assert.deepStrictEqual(yield* checkedWithin(1050), [30, 90, 210, 450, 750, 1050]);
@@ -922,12 +921,16 @@ it.effect("automatic pull checks unchanged checkouts less often and skips archiv
     // A pull starts the waits over.
     assert.deepStrictEqual(yield* checkedWithin(120), [30, 60, 120]);
 
-    // Turning automatic pull off and on again checks at once.
-    yield* pass(false);
+    // Turning automatic pull off and on again between two passes checks on the next one.
+    const settings = yield* ServerSettings.ServerSettingsService;
+    const changes = yield* settings.subscribeChanges;
+    yield* settings.updateSettings({ defaultAutoPull: false });
+    yield* settings.updateSettings({ defaultAutoPull: true });
+    yield* ServerRuntimeStartup.forgetDisabledAutoPulls(Stream.take(changes, 2), pacing.roots);
     const before = checks;
-    yield* pass();
+    yield* pass;
     assert.strictEqual(checks, before + 1);
-  }),
+  }).pipe(Effect.provide(ServerSettings.layerTest({ defaultAutoPull: true }))),
 );
 
 it.effect("automatic pull backs off a project folder that is gone or not a repository", () =>
