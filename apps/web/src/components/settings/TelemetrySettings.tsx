@@ -12,6 +12,7 @@ import {
   type TelemetryChangeResult,
   type TelemetryHost,
 } from "~/lib/telemetryFleet.logic";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { TelemetryTier } from "@t3tools/contracts/settings";
 import { T, useGT, useMessages } from "gt-react";
 import { useState, useSyncExternalStore } from "react";
@@ -113,9 +114,14 @@ function useFailedNames() {
  */
 function TelemetryChangeDialog({
   tier,
+  apply,
   onClose,
 }: {
   readonly tier: TelemetryTier;
+  readonly apply: (
+    tier: TelemetryTier,
+    selectedRaises: ReadonlySet<EnvironmentId>,
+  ) => Promise<TelemetryChangeResult>;
   /** Receives the names the change did not reach, or none when it was cancelled. */
   readonly onClose: (failed: ReadonlyArray<string>) => void;
 }) {
@@ -143,8 +149,7 @@ function TelemetryChangeDialog({
     .join(", ");
   const confirm = () => {
     setSaving(true);
-    void telemetryFleet
-      .apply(tier, { selectedRaises: selected })
+    void apply(tier, selected)
       .then((result) => onClose(failedNames(result)))
       .finally(() => setSaving(false));
   };
@@ -207,6 +212,9 @@ function TelemetryChangeDialog({
   );
 }
 
+/** Stands for the Apply everywhere button among the host IDs in the list of mismatches. */
+const APPLY_AGAIN = "apply-again";
+
 /** The telemetry level of this device and the hosts it reaches. */
 export function TelemetrySettings() {
   const gt = useGT();
@@ -233,18 +241,20 @@ export function TelemetrySettings() {
   const [failed, setFailed] = useState<ReadonlyArray<string>>([]);
   const [pendingSaves, setPendingSaves] = useState(0);
 
+  const apply = (next: TelemetryTier, selectedRaises: ReadonlySet<EnvironmentId>) => {
+    setPendingSaves((count) => count + 1);
+    return telemetryFleet
+      .apply(next, { selectedRaises })
+      .finally(() => setPendingSaves((count) => count - 1));
+  };
   const choose = (next: TelemetryTier) => {
     setFailed([]);
     const step = telemetryFleet.changeStep(next);
     if (step === "confirm_off" || step === "review") setConfirming(next);
     else if (step === "apply") {
-      setPendingSaves((count) => count + 1);
-      void telemetryFleet
-        .apply(next, {
-          selectedRaises: new Set(fullTelemetryTargets(hosts).map((host) => host.environmentId)),
-        })
-        .then((result) => setFailed(failedNames(result)))
-        .finally(() => setPendingSaves((count) => count - 1));
+      void apply(next, new Set(fullTelemetryTargets(hosts).map((host) => host.environmentId))).then(
+        (result) => setFailed(failedNames(result)),
+      );
     }
   };
   // Only the computers that are not at this device's level need a line.
@@ -258,16 +268,22 @@ export function TelemetrySettings() {
   // differs, or to this device after a save that failed.
   const canApplyAgain =
     lock === null && tier !== null && telemetryChangeStep(tier, loaded, hosts, unsaved) !== "none";
-  const hasMismatch = differing.length > 0 || canApplyAgain;
-  const [mismatchOnOpen, setMismatchOnOpen] = useState(hasMismatch);
-  if (mismatchOnOpen && !hasMismatch) setMismatchOnOpen(false);
-  // A host reports a change shortly after this device shows it, so a new mismatch waits. One that
-  // was there on opening does not. The key restarts the wait each time the mismatch clears.
-  const showMismatch = useDelayedStatus(
-    hasMismatch ? "mismatch" : "match",
-    hasMismatch ? true : null,
-    mismatchOnOpen ? 0 : undefined,
+  const mismatches: ReadonlyArray<string> = [
+    ...differing.map((host) => host.environmentId),
+    ...(canApplyAgain ? [APPLY_AGAIN] : []),
+  ];
+  const [listed, setListed] = useState(mismatches);
+  const added = mismatches.filter((id) => !listed.includes(id));
+  // A host reports a change only after this device shows it, so a new mismatch is listed once it
+  // outlasts the save, or at once when the save failed. Those already listed stay.
+  const lasted = useDelayedStatus(
+    added.join(" "),
+    added.length > 0 && pendingSaves === 0 ? true : null,
   );
+  const shown =
+    lasted || failed.length > 0 ? mismatches : mismatches.filter((id) => listed.includes(id));
+  if (shown.join(" ") !== listed.join(" ")) setListed(shown);
+  const shownHosts = differing.filter((host) => shown.includes(host.environmentId));
 
   return (
     <SettingsRow
@@ -313,15 +329,15 @@ export function TelemetrySettings() {
         </div>
       }
     >
-      {failed.length > 0 || showMismatch ? (
+      {failed.length > 0 || shown.length > 0 ? (
         <div className="flex flex-col items-start gap-1 pb-2">
           {failed.length > 0 ? (
             <p role="alert" className="text-xs text-destructive">
               {gt`Not changed: ${{ names: failed.join(", ") }}.`}
             </p>
           ) : null}
-          {differing.length > 0 ? <HostList hosts={differing} /> : null}
-          {canApplyAgain ? (
+          {shownHosts.length > 0 ? <HostList hosts={shownHosts} /> : null}
+          {tier !== null && shown.includes(APPLY_AGAIN) ? (
             <Button
               variant="outline"
               size="xs"
@@ -336,6 +352,7 @@ export function TelemetrySettings() {
       {confirming === null ? null : (
         <TelemetryChangeDialog
           tier={confirming}
+          apply={apply}
           onClose={(names) => {
             setConfirming(null);
             setFailed(names);
