@@ -2600,6 +2600,11 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
           listing(yield* capabilitiesWith("open"))[1],
           listing(yield* capabilitiesWith())[1],
         );
+        assert.deepEqual(listing(yield* capabilitiesWith("oc/m10-previous"))[1], {
+          id: opencodeInstanceId,
+          models: ["oc/m10"],
+          omitted: 0,
+        });
         assert.deepEqual(listing(yield* capabilitiesWith("codex gpt 5"))[0], {
           id: codexInstanceId,
           models: ["gpt-5"],
