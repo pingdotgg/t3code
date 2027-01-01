@@ -297,6 +297,7 @@ interface MessagesTimelineProps {
   isWorking: boolean;
   /** The thread is catching up from a cached copy, whose working state may be stale. */
   syncing?: boolean;
+  /** The last read failed, so activity the projection still shows may be over. */
   stale?: boolean;
   runlessWorkActive?: boolean;
   activeTurnStartedAt?: string | null;
