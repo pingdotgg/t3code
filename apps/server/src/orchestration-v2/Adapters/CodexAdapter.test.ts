@@ -76,7 +76,11 @@ import soundWire from "../../provider/testFixtures/codexSoundWire.json" with { t
 import * as ModelManifest from "../../provider/ModelManifest.ts";
 import { resolveProviderCompatibility } from "../../provider/providerCompatibility.ts";
 import * as ProviderReplayHarness from "../../../testkit/ProviderReplayHarness.ts";
-import { CODEX_DEFAULT_INSTANCE_ID, CODEX_DRIVER_KIND } from "./CodexAdapterSupport.ts";
+import {
+  CODEX_DEFAULT_INSTANCE_ID,
+  CODEX_DRIVER_KIND,
+  type CodexShellProxyBypass,
+} from "./CodexAdapterSupport.ts";
 import * as CodexAdapter from "./CodexAdapter.ts";
 import {
   codexRpcError,
@@ -708,6 +712,7 @@ const openCodexHarness = Effect.fn("CodexAdapter.test.openCodexHarness")(functio
     readonly scenario?: string;
     readonly client?: FakeCodexClientOptions;
     readonly windowsShellThreads?: Effect.Effect<ReadonlyArray<string>>;
+    readonly shellProxyBypass?: CodexShellProxyBypass;
     readonly compatibility?: CodexAdapter.CodexAdapterOptions["compatibility"];
     readonly onUsageLimits?: CodexAdapter.CodexAdapterOptions["onUsageLimits"];
     readonly models?: CodexAdapter.CodexAdapterOptions["models"];
@@ -737,11 +742,15 @@ const openCodexHarness = Effect.fn("CodexAdapter.test.openCodexHarness")(functio
     environment: {},
     clientFactory: {
       open: () =>
-        Effect.succeed(
-          options.windowsShellThreads === undefined
-            ? fake.client
-            : { ...fake.client, windowsShellThreads: options.windowsShellThreads },
-        ),
+        Effect.succeed({
+          ...fake.client,
+          ...(options.windowsShellThreads === undefined
+            ? {}
+            : { windowsShellThreads: options.windowsShellThreads }),
+          ...(options.shellProxyBypass === undefined
+            ? {}
+            : { shellProxyBypass: options.shellProxyBypass }),
+        }),
     },
     ...(options.compatibility === undefined ? {} : { compatibility: options.compatibility }),
     ...(options.onUsageLimits === undefined ? {} : { onUsageLimits: options.onUsageLimits }),
@@ -1935,6 +1944,98 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
         const methods = controller.requests().map((request) => request.method);
         assert.isBelow(methods.indexOf("thread/inject_items"), methods.indexOf("turn/start"));
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  const loopback = "127.0.0.1,localhost,::1";
+  it.each<{
+    name: string;
+    platform: NodeJS.Platform;
+    environment: NodeJS.ProcessEnv;
+    windowsExceptions?: string;
+    added: NodeJS.ProcessEnv;
+    restored?: CodexShellProxyBypass;
+  }>([
+    {
+      name: "a macOS system proxy",
+      platform: "darwin",
+      environment: {},
+      added: { NO_PROXY: loopback },
+      restored: { name: "NO_PROXY", value: "", ignoreCase: false },
+    },
+    {
+      name: "a proxy variable with a lowercase list",
+      platform: "linux",
+      environment: { https_proxy: "http://proxy:8080", no_proxy: "internal, LOCALHOST" },
+      added: { no_proxy: "internal, LOCALHOST,127.0.0.1,::1" },
+    },
+    {
+      name: "a wildcard, which does not cover IP addresses",
+      platform: "linux",
+      environment: { HTTP_PROXY: "http://proxy:8080", NO_PROXY: "*" },
+      added: { NO_PROXY: `*,${loopback}` },
+      restored: { name: "NO_PROXY", value: "*", ignoreCase: false },
+    },
+    { name: "no proxy on Linux", platform: "linux", environment: {}, added: {} },
+    {
+      name: "a proxy variable on Windows",
+      platform: "win32",
+      environment: { HTTP_PROXY: "http://proxy:8080" },
+      added: { NO_PROXY: loopback },
+      restored: { name: "NO_PROXY", value: "", ignoreCase: true },
+    },
+    {
+      name: "a Windows system proxy, keeping its exceptions",
+      platform: "win32",
+      environment: {},
+      windowsExceptions: "*.corp.test;<local>",
+      added: { NO_PROXY: `corp.test,<local>,${loopback}` },
+      restored: { name: "NO_PROXY", value: "", ignoreCase: true },
+    },
+    {
+      name: "mixed-case Windows variables",
+      platform: "win32",
+      environment: { Http_Proxy: "http://proxy:8080", No_Proxy: "internal.corp" },
+      added: { No_Proxy: `internal.corp,${loopback}` },
+    },
+    { name: "no proxy on Windows", platform: "win32", environment: {}, added: {} },
+  ])("keeps local MCP requests out of the proxy: $name", (row) => {
+    const launch = CodexAdapter.codexLoopbackProxyBypass(
+      row.environment,
+      row.platform,
+      () => row.windowsExceptions,
+    );
+    assert.deepEqual(launch.environment, { ...row.environment, ...row.added });
+    assert.deepEqual(launch.shellProxyBypass, row.restored);
+  });
+
+  it.effect.each([
+    { policy: undefined, expected: undefined },
+    { policy: { inherit: "all" }, expected: "" },
+    { policy: { set: { no_proxy: "internal" } }, expected: undefined },
+    { policy: { exclude: ["no_*"] }, expected: undefined },
+  ])("restores the shells' proxy bypass unless the config decides it: $policy", (row) =>
+    Effect.gen(function* () {
+      const { controller } = yield* openCodexHarness({
+        shellProxyBypass: { name: "NO_PROXY", value: "", ignoreCase: true },
+        client: {
+          onRequest: (method, _params, _ctrl, fallback) =>
+            method !== "config/read"
+              ? fallback()
+              : row.policy === undefined
+                ? Effect.fail(CodexError.CodexAppServerRequestError.internalError("unreadable"))
+                : Effect.succeed({ config: { shell_environment_policy: row.policy }, origins: {} }),
+        },
+      });
+      const requests = controller.requests();
+      const params = requests.find(({ method }) => method === "thread/start")?.params as {
+        readonly config: Record<string, unknown>;
+      };
+      assert.equal(params.config["shell_environment_policy.set.NO_PROXY"], row.expected);
+      assert.lengthOf(
+        requests.filter(({ method }) => method === "config/read"),
+        1,
+      );
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
   it.effect("adds session MCP servers, stdio thread ids, user MCP servers and skill switches", () =>

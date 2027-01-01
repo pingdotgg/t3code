@@ -142,12 +142,22 @@ export interface CodexAppServerClientOpenInput {
   readonly environment: NodeJS.ProcessEnv;
 }
 
+/** A bypass variable as it was before the launch added the loopback hosts to it. */
+export interface CodexShellProxyBypass {
+  readonly name: string;
+  readonly value: string;
+  /** Windows reads variable names without regard to case. */
+  readonly ignoreCase: boolean;
+}
+
 export interface CodexAppServerClientFactoryShape {
   readonly open: (input: CodexAppServerClientOpenInput) => Effect.Effect<
     CodexClient.CodexAppServerClient["Service"] & {
       readonly windowsShellThreads?: Effect.Effect<ReadonlyArray<string>>;
       /** Remembers the running program's file. The inner effect tells whether it is gone since. */
       readonly watchProgram?: Effect.Effect<Effect.Effect<boolean>>;
+      /** Set when the thread's shells must not see the launch's bypass list. */
+      readonly shellProxyBypass?: CodexShellProxyBypass;
     },
     ProviderAdapter.ProviderAdapterOpenSessionError,
     Scope.Scope
