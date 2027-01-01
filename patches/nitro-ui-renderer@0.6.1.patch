@@ -302,7 +302,7 @@ index a1e022a6178ed7a443aef77c4b223dcad689a020..3031697beaf5bf47e16472785a7ed09c
      guard fontSize.isFinite && fontSize > 0 else {
        throw RuntimeError("fontSize must be a positive, finite number.")
      }
-@@ -116,12 +287,6 @@ final class HybridLabel: HybridLabelSpec {
+@@ -116,12 +287,8 @@ final class HybridLabel: HybridLabelSpec {
          throw RuntimeError("lineHeight must be a positive, finite number.")
        }
      }
@@ -313,9 +313,12 @@ index a1e022a6178ed7a443aef77c4b223dcad689a020..3031697beaf5bf47e16472785a7ed09c
 -    }
 -
      let resolvedFont: UIFont
-     if let font {
+-    if let font {
++    if font == "system:tabular" {
++      resolvedFont = UIFont.monospacedDigitSystemFont(ofSize: fontSize, weight: fontWeight.toUIFontWeight())
++    } else if let font {
        resolvedFont = try AssetFonts.load(name: font, size: fontSize)
-@@ -129,30 +294,16 @@ final class HybridLabel: HybridLabelSpec {
+@@ -129,30 +296,16 @@ final class HybridLabel: HybridLabelSpec {
        let weight = fontWeight.toUIFontWeight()
        resolvedFont = UIFont.systemFont(ofSize: fontSize, weight: weight)
      }
@@ -354,7 +357,7 @@ index a1e022a6178ed7a443aef77c4b223dcad689a020..3031697beaf5bf47e16472785a7ed09c
        let style = TextLine.Style(font: resolvedFont,
                                   color: textColor.cgColor,
                                   alignment: view.paragraphAlignment,
-@@ -160,13 +311,70 @@ final class HybridLabel: HybridLabelSpec {
+@@ -160,13 +313,70 @@ final class HybridLabel: HybridLabelSpec {
                                   lineHeight: lineHeight.map { CGFloat($0) })
        lineStyle = style
        showLine(style: style)
@@ -699,7 +702,7 @@ index ac64704d592b58ccd93892d6ad761c7319eec60f..55d4c5fdfd33196cd4882199507c7b10
    let height: CGFloat
    let contain: Bool
 diff --git a/Sources/NitroUIRenderer/Components/List/HybridListView.swift b/Sources/NitroUIRenderer/Components/List/HybridListView.swift
-index cc7d74d95406bdfcf3ea792f859fa3802947307c..86207f572efa52e786c30ceb7ec085783800d885 100644
+index cc7d74d95406bdfcf3ea792f859fa3802947307c..e4957827989070bf64f9d0b4efef5e2a7c352d9a 100644
 --- a/Sources/NitroUIRenderer/Components/List/HybridListView.swift
 +++ b/Sources/NitroUIRenderer/Components/List/HybridListView.swift
 @@ -13,6 +13,15 @@ final class HybridListView: HybridListViewSpec {
@@ -746,7 +749,7 @@ index cc7d74d95406bdfcf3ea792f859fa3802947307c..86207f572efa52e786c30ceb7ec08578
    }
  
    func setFrame(frame: Frame) throws {
-@@ -160,14 +178,23 @@ final class HybridListView: HybridListViewSpec {
+@@ -160,14 +178,25 @@ final class HybridListView: HybridListViewSpec {
    private func applyPendingUpdates() {
      isApplyScheduled = false
      let collectionView = view.collectionView
@@ -769,7 +772,9 @@ index cc7d74d95406bdfcf3ea792f859fa3802947307c..86207f572efa52e786c30ceb7ec08578
 +        collectionView.updateContentLayout(crossAxisChanged: crossAxisChanged)
 +      }
 +    }
-+    if update != nil || collectionView.frame.size != view.bounds.size {
++    let resizes = collectionView.frame.size != view.bounds.size
++    if resizes { collectionView.pausePrefetchingDuringAnimation() }
++    if update != nil || resizes {
 +      collectionView.holdingPosition(apply)
      } else {
 -      collectionView.updateContentLayout(crossAxisChanged: crossAxisChanged)
@@ -826,7 +831,7 @@ index 7a200d3d72630a7b0c61063fe0391c5630e8ee88..6d091eecbb207aa358b17ccd8c5845a1
    }
  
 diff --git a/Sources/NitroUIRenderer/Components/List/NativeListCollectionView.swift b/Sources/NitroUIRenderer/Components/List/NativeListCollectionView.swift
-index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..8b49dba1f62304a875f373786edc14ef45d025af 100644
+index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..ef6e5b15f334855d40e0fa0a29ab32f37d05b51e 100644
 --- a/Sources/NitroUIRenderer/Components/List/NativeListCollectionView.swift
 +++ b/Sources/NitroUIRenderer/Components/List/NativeListCollectionView.swift
 @@ -1,9 +1,22 @@
@@ -1038,7 +1043,7 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..8b49dba1f62304a875f373786edc14ef
      applyGeneration += 1
      let generation = applyGeneration
      var nativeSnapshot = NSDiffableDataSourceSnapshot<Int, String>()
-@@ -174,30 +212,430 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
+@@ -174,30 +212,461 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
        cellRenderer = renderer
        onApplied = completion
        animated = shouldAnimate
@@ -1170,6 +1175,37 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..8b49dba1f62304a875f373786edc14ef
 +    update()
 +    isUpdating = false
 +    positionBeforeUpdate = nil
++  }
++
++  /// Resizes whose animation is still running.
++  private var animatedResizes = 0 {
++    didSet {
++      let prefetches = animatedResizes == 0
++      if isPrefetchingEnabled != prefetches { isPrefetchingEnabled = prefetches }
++    }
++  }
++  /// Animates along with a resize to tell when it ends. Rows can start animations that never do.
++  private lazy var resizeMarker: UIView = {
++    let marker = UIView()
++    marker.isUserInteractionEnabled = false
++    addSubview(marker)
++    return marker
++  }()
++
++  /// An animated resize fades out the rows it pushes off screen. After the fade, UIKit keeps each cell as
++  /// prefetched for the index it had. A snapshot can have put another type of row there meanwhile, and
++  /// reconfiguring that row then crashes. With prefetching off, UIKit recycles the cells instead.
++  func pausePrefetchingDuringAnimation() {
++    let duration = UIView.inheritedAnimationDuration
++    guard duration > 0 else { return }
++    let marker = resizeMarker
++    animatedResizes += 1
++    UIView.animate(withDuration: duration) {
++      marker.alpha = marker.alpha == 0 ? 1 : 0
++    } completion: { [weak self] _ in
++      // UIKit's own completion for the fade can run after this one.
++      DispatchQueue.main.async { self?.animatedResizes -= 1 }
++    }
 +  }
 +
 +  private struct HeldPosition {
@@ -1479,7 +1515,7 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..8b49dba1f62304a875f373786edc14ef
      layoutIfNeeded()
    }
  
-@@ -205,19 +643,14 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
+@@ -205,19 +674,14 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
      guard bindingCell !== cell else { return }
      let mainAxisChanged = isHorizontal ? size.width != previousSize.width : size.height != previousSize.height
      guard mainAxisChanged else { return }
@@ -1506,7 +1542,7 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..8b49dba1f62304a875f373786edc14ef
      }
    }
  
-@@ -227,9 +660,13 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
+@@ -227,9 +691,13 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
        itemsById = snapshot.itemsById
        indices = snapshot.indices
        renderableIds = Set(snapshot.indices.keys)
@@ -1520,7 +1556,7 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..8b49dba1f62304a875f373786edc14ef
      }
      let completion = onApplied
      onApplied = nil
-@@ -267,14 +704,55 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
+@@ -267,14 +735,55 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
      } else {
        width = width ?? Double(crossAxisSize)
      }
@@ -2890,7 +2926,7 @@ index 00e7b1a433b80bb968d4a06f94c48466a3f9d0bc..0ec49201c51df79bef968f8e6c0409a7
        nativeState.layoutNode.markDirty()
      }
  
-@@ -113,10 +149,23 @@ private constructor(
+@@ -113,10 +149,24 @@ private constructor(
      if (needsFontUpdate) {
        applyFont()
        needsFontUpdate = false
@@ -2913,8 +2949,10 @@ index 00e7b1a433b80bb968d4a06f94c48466a3f9d0bc..0ec49201c51df79bef968f8e6c0409a7
 +
    private fun applyFont() {
      val asset = font
-     if (asset != null) {
-@@ -127,19 +176,14 @@ private constructor(
+-    if (asset != null) {
++    label.fontFeatureSettings = if (asset == "system:tabular") "tnum" else null
++    if (asset != null && asset != "system:tabular") {
+@@ -127,19 +177,14 @@ private constructor(
        label.typeface = Typeface.DEFAULT
        return
      }
@@ -2937,7 +2975,7 @@ index 00e7b1a433b80bb968d4a06f94c48466a3f9d0bc..0ec49201c51df79bef968f8e6c0409a7
  
    private fun updateLineHeight() {
      val height = lineHeight
-@@ -150,7 +194,8 @@ private constructor(
+@@ -150,7 +195,8 @@ private constructor(
      }
      if (heightSpan?.pixels == pixels) return
      heightSpan = pixels?.let(::TextLineHeightSpan)
@@ -2947,7 +2985,7 @@ index 00e7b1a433b80bb968d4a06f94c48466a3f9d0bc..0ec49201c51df79bef968f8e6c0409a7
      nativeState.layoutNode.markDirty()
    }
  
-@@ -166,23 +211,185 @@ private constructor(
+@@ -166,23 +212,185 @@ private constructor(
    }
  
    override var text: String?

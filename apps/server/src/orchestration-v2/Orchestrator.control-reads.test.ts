@@ -2902,6 +2902,7 @@ it.effect("records a new thread and delegates work without reading the parent's 
     const started = yield* projections.getThreadRecords(parentThreadId, ["subagents", "turnItems"]);
     const task = started.subagents[0]!;
     const childThreadId = task.childThreadId!;
+    assert.equal((yield* orchestrator.getThreadShell(childThreadId))?.title, "Do the work");
     assert.equal(
       started.turnItems.find((item) => item.type === "subagent")?.providerTurnId,
       providerTurnId,
@@ -2943,7 +2944,11 @@ it.effect("records a new thread and delegates work without reading the parent's 
         },
       ],
     });
+    const beforeFinish = statements.length;
     yield* orchestrator.recoverDelegatedTasks.pipe(recordStatements);
+    const finishQueries = statements.slice(beforeFinish).map(([query]) => query);
+    assert.isNotEmpty(finishQueries);
+    assert.notMatch(finishQueries.join("\n"), /COUNT\(\*\).*orchestration_v2_projection_messages/);
     const finished = yield* projections.getThreadRecords(parentThreadId, [
       "subagents",
       "nodes",
@@ -2990,14 +2995,11 @@ it.effect("records a new thread and delegates work without reading the parent's 
       [parentRun.id, providerTurnId],
     );
 
-    // SQLite VM steps must stay flat as parent history grows. Exclude the counts that number
-    // the task and its wake, which walk one index.
+    // SQLite VM steps must stay flat as parent history grows.
     const copyPath = "file:/delegated-task-reads?vfs=memdb";
     using copy = new NodeSqlite.DatabaseSync(copyPath);
     yield* sql`VACUUM INTO ${copyPath}`;
-    const reads = statements.filter(
-      ([query]) => /^\s*(SELECT|WITH)\b/.test(query) && !query.includes("COUNT(*)"),
-    );
+    const reads = statements.filter(([query]) => /^\s*(SELECT|WITH)\b/.test(query));
     const readSteps = () =>
       reads.reduce((steps, [query, params]) => {
         const statement = copy.prepare(query);
@@ -4601,6 +4603,67 @@ it.effect("a send to a thread with an unused fork does not read its finished run
         'old-provider-thread', 'completed', '{"obsolete":true}')`;
     const exit = yield* Effect.exit(send("after-fork"));
     assert.isTrue(Exit.isSuccess(exit), String(exit));
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect.each([
+  { title: "Release notes", checks: 0 },
+  { title: "New thread", checks: 1 },
+])("a later send to '$title' does not count its messages", ({ title, checks }) =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const threadId = ThreadId.make("thread:later-send");
+    yield* orchestrator.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make("create-later-send"),
+      threadId,
+      projectId: ProjectId.make("project:later-send"),
+      title,
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      createdBy: "user",
+      creationSource: "web",
+    });
+    const send = (name: string, titleSeed?: string) =>
+      orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make(`send-${name}`),
+        threadId,
+        messageId: MessageId.make(`message:${name}`),
+        text: name,
+        ...(titleSeed === undefined ? {} : { titleSeed }),
+        attachments: [],
+        dispatchMode: { type: "queue_after_active" },
+        createdBy: "user",
+        creationSource: "web",
+      });
+    yield* send("first");
+    const statements: Array<string> = [];
+    yield* send("later", "later").pipe(
+      Effect.provideService(Statement.CurrentTransformer, (statement) => {
+        statements.push(statement.compile()[0]);
+        return Effect.succeed(statement);
+      }),
+    );
+    const onMessages = statements.filter((query) =>
+      query.includes("orchestration_v2_projection_messages"),
+    );
+    assert.isTrue(
+      onMessages.some((query) => query.includes("INSERT INTO")),
+      "the recording must include the send",
+    );
+    assert.deepEqual(
+      onMessages.filter((query) => /COUNT\(/i.test(query)),
+      [],
+    );
+    const emptinessChecks = onMessages.filter((query) => /^\s*SELECT 1\b/.test(query));
+    assert.lengthOf(emptinessChecks, checks);
+    assert.isTrue(emptinessChecks.every((query) => /\bLIMIT 1\s*$/.test(query)));
+    assert.equal((yield* projections.getThread(threadId)).title, title);
   }).pipe(Effect.provide(layerTest)),
 );
 
