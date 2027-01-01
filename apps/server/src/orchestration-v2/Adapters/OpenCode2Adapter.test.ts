@@ -3113,6 +3113,88 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
+  it.effect.each(["running", "failed"] as const)(
+    "[#70341] shows one %s row for a background command that started while the connection was lost",
+    (status) =>
+      Effect.gen(function* () {
+        const command = "sleep 1; echo broken; exit 3";
+        const assistant = (id: string, content: ReadonlyArray<unknown>) => ({
+          id,
+          time: { created: 2 },
+          type: "assistant",
+          agent: "build",
+          model: defaultModel,
+          content,
+          finish: "stop",
+        });
+        const launch = assistant("msg_assistant", [
+          {
+            type: "tool",
+            id: "call-shell",
+            name: "shell",
+            executed: false,
+            state: {
+              status: "completed",
+              input: { command, background: true },
+              content: [{ type: "text", text: "Command moved to the background" }],
+              metadata: { shellID: "sh_1", status: "running" },
+            },
+            time: { created: 2, ran: 2, completed: 2 },
+          },
+        ]);
+        const report = {
+          id: "msg_report",
+          time: { created: 3 },
+          type: "synthetic",
+          text: '<background-result kind="shell" id="sh_1" state="completed">\nbroken\n\nExit code: 3\n</background-result>',
+          metadata: { source: "shell", shellID: "sh_1", state: "completed", exit: 3 },
+        };
+        const { harness, thread } = yield* openResumed(
+          [
+            ...promptSeq("<any>", PROMPT_ID),
+            execStart(),
+            ev("session.tool.input.started", { ...toolOf(SESSION, "call-shell"), name: "shell" }),
+            { type: "runtime_exit", status: "success" },
+            out("event.subscribe"),
+            ...(status === "running"
+              ? [
+                  ...req("shell.list", "<any>", dirResp([shellInfo("sh_1", { command })])),
+                  ...req("shell.get", { id: "sh_1" }, dirResp(shellInfo("sh_1", { command }))),
+                  ...shellOut("", 0),
+                ]
+              : emptyShells),
+            ...activeSeq(),
+            ...msgList(
+              [
+                idleMsg("msg_idle_gap", "succeeded", 4),
+                ...(status === "failed"
+                  ? [assistant("msg_answer", [{ type: "text", text: "It failed." }]), report]
+                  : []),
+                launch,
+                userMsg(PROMPT_ID, "hi"),
+              ],
+              { limit: "50" },
+            ),
+          ],
+          { version: "2.2.1" },
+        );
+        yield* thread.turn("hi");
+        const rows = new Map(
+          harness
+            .eventsOf("turn_item.updated")
+            .flatMap(({ turnItem }) =>
+              turnItem.type === "command_execution"
+                ? [[turnItem.id, { status: turnItem.status, exitCode: turnItem.exitCode }]]
+                : [],
+            ),
+        );
+        assert.deepEqual(
+          [...rows.values()],
+          [{ status, exitCode: status === "failed" ? 3 : undefined }],
+        );
+      }),
+  );
+
   it.effect.each(["report", "stop"] as const)(
     "keeps a background script without a shell alive after its turn until %s",
     (end) =>
