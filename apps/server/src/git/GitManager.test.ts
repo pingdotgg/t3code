@@ -4992,12 +4992,20 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
   it.effect.each([
     { newer: "origin", kind: "github", host: "github.com", upstreamHost: "github.com" },
     { newer: "upstream", kind: "github", host: "github.com", upstreamHost: "github.com" },
+    {
+      newer: "upstream",
+      kind: "github",
+      host: "github.com",
+      upstreamHost: "github.com",
+      // What a worktree started from the fetched origin base records.
+      savedBase: "refs/remotes/origin/main",
+    },
     { newer: "upstream", kind: "gitlab", host: "code.acme.test", upstreamHost: "code.acme.test" },
     // A mirror of the target on another host can hold commits the target does not.
     { newer: "upstream", kind: "github", host: "github.com", upstreamHost: "github.acme.test" },
   ])(
-    "creates a $kind fork PR from $host when $newer on $upstreamHost has the newer main",
-    ({ newer, kind, host, upstreamHost }) =>
+    "creates a $kind fork PR from $host when $newer on $upstreamHost has the newer main (saved base: $savedBase)",
+    ({ newer, kind, host, upstreamHost, savedBase }) =>
       Effect.gen(function* () {
         const repoDir = yield* makeTempDir("t3code-git-manager-");
         yield* initRepo(repoDir);
@@ -5030,6 +5038,13 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
           "feature/fork-only",
           `${newer}/main`,
         ]);
+        if (savedBase) {
+          yield* runGit(repoDir, [
+            "config",
+            "branch.feature/fork-only.t3-merge-base-ref",
+            savedBase,
+          ]);
+        }
         NodeFS.writeFileSync(NodePath.join(repoDir, "fork-only.txt"), "fork only\n");
         yield* runGit(repoDir, ["add", "fork-only.txt"]);
         yield* runGit(repoDir, ["commit", "-m", "Fork-only commit"]);

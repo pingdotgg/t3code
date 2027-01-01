@@ -2991,12 +2991,47 @@ export const make = Effect.gen(function* () {
     });
   });
 
+  // Upstream's copy of a fork's base, when it is the newer one and change requests go there.
+  const newerUpstreamBase = Effect.fn("newerUpstreamBase")(function* (
+    cwd: string,
+    baseBranch: string,
+    originSha: string,
+  ) {
+    const upstream = yield* gitCore
+      .resolveCommit({ cwd, revision: `refs/remotes/upstream/${baseBranch}` })
+      .pipe(Effect.orElseSucceed(() => null));
+    if (upstream === null || upstream.commitSha === originSha) return null;
+    // Either tracking ref may be stale. Only advance the base by fast-forward, and ask the host
+    // for its target only when that would change the range.
+    const isFastForward = yield* gitCore
+      .execute({
+        cwd,
+        operation: "GitManager.forkBase",
+        args: ["merge-base", "--is-ancestor", originSha, upstream.commitSha],
+      })
+      .pipe(Effect.isSuccess);
+    if (!isFastForward) return null;
+    const isTarget = yield* createsInUpstream(cwd).pipe(Effect.orElseSucceed(() => false));
+    return isTarget ? upstream.commitSha : null;
+  });
+
   const resolveBaseRangeRef = Effect.fn("resolveBaseRangeRef")(function* (
     cwd: string,
     baseBranch: string,
     fork: boolean,
   ) {
-    if (baseBranch.startsWith("refs/")) return baseBranch;
+    if (baseBranch.startsWith("refs/")) {
+      // A worktree started from the fetched origin base records that tracking ref.
+      const originPrefix = "refs/remotes/origin/";
+      if (!fork || !baseBranch.startsWith(originPrefix)) return baseBranch;
+      return yield* gitCore.resolveCommit({ cwd, revision: baseBranch }).pipe(
+        Effect.flatMap(({ commitSha }) =>
+          newerUpstreamBase(cwd, baseBranch.slice(originPrefix.length), commitSha),
+        ),
+        Effect.map((newer) => newer ?? baseBranch),
+        Effect.orElseSucceed(() => baseBranch),
+      );
+    }
     const remoteName = yield* gitCore
       .resolvePrimaryRemoteName(cwd)
       .pipe(Effect.orElseSucceed(() => null));
@@ -3005,25 +3040,8 @@ export const make = Effect.gen(function* () {
         .resolveRemoteTrackingCommit({ cwd, refName: baseBranch, fallbackRemoteName: remoteName })
         .pipe(Effect.orElseSucceed(() => null));
       if (fork && remoteName === "origin" && remote?.remoteRefName === `origin/${baseBranch}`) {
-        const upstream = yield* gitCore
-          .resolveCommit({ cwd, revision: `refs/remotes/upstream/${baseBranch}` })
-          .pipe(Effect.orElseSucceed(() => null));
-        // Either tracking ref may be stale. Only advance the base by fast-forward, and ask the
-        // host for its target only when that would change the range.
-        if (
-          upstream !== null &&
-          upstream.commitSha !== remote.commitSha &&
-          (yield* gitCore
-            .execute({
-              cwd,
-              operation: "GitManager.forkBase",
-              args: ["merge-base", "--is-ancestor", remote.commitSha, upstream.commitSha],
-            })
-            .pipe(Effect.isSuccess)) &&
-          (yield* createsInUpstream(cwd).pipe(Effect.orElseSucceed(() => false)))
-        ) {
-          return upstream.commitSha;
-        }
+        const newer = yield* newerUpstreamBase(cwd, baseBranch, remote.commitSha);
+        if (newer !== null) return newer;
       }
       if (remote) return remote.commitSha;
     }
