@@ -18,6 +18,8 @@ import * as GitHubAppSignIn from "./GitHubAppSignIn.ts";
 import * as GitHubCredentials from "./GitHubCredentials.ts";
 import * as GitHubQuota from "./GitHubQuota.ts";
 
+import { routineSpan } from "@t3tools/shared/observability";
+
 const DEFAULT_TIMEOUT = Duration.seconds(30);
 /** GitHub's secondary limits penalize concurrent bursts. */
 const CONCURRENCY = 8;
@@ -391,6 +393,7 @@ export const make = Effect.gen(function* () {
 
   const appCredential: GitHubRequestPolicy["Service"]["appCredential"] = Effect.fn(
     "GitHubRest.appCredential",
+    { attributes: routineSpan },
   )(function* (host) {
     const token = yield* appSignIn.token(normalizeHost(host));
     if (Option.isNone(token)) return Option.none();
@@ -401,7 +404,7 @@ export const make = Effect.gen(function* () {
     });
   });
 
-  const choose = Effect.fn("GitHubRest.credential")(function* (
+  const choose = Effect.fn("GitHubRest.credential", { attributes: routineSpan })(function* (
     host: string,
     personal: boolean,
     explicitRepository: string | null | undefined,

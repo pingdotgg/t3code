@@ -31,6 +31,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Deferred from "effect/Deferred";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import { routineSpan } from "@t3tools/shared/observability";
 import type * as Statement from "effect/sql/Statement";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -1100,6 +1101,7 @@ const layerBase: Layer.Layer<
         >,
     ) {
       yield* Effect.annotateCurrentSpan({
+        ...routineSpan,
         "orchestration_v2.command_id": input.commandId ?? null,
         "orchestration_v2.event_count": input.events.length,
         "orchestration_v2.thread_id": input.events[0]?.threadId ?? null,
@@ -2128,6 +2130,7 @@ const layerBase: Layer.Layer<
 
     const withProviderBatch: EventSinkV2Shape["withProviderBatch"] = Effect.fn(
       "orchestrationV2.EventSink.providerBatch",
+      { attributes: routineSpan },
     )(function* <A, E, R>(effect: Effect.Effect<A, E, R>) {
       if ((yield* CurrentProviderBatch) !== undefined) return yield* effect;
       const batch: ProviderBatchPublication = {

@@ -31,6 +31,7 @@ import * as SqlError from "effect/sql/SqlError";
 import * as Statement from "effect/sql/Statement";
 
 import * as HostProcess from "./HostProcess.ts";
+import { routineSpan } from "./observability.ts";
 
 const ATTR_DB_SYSTEM_NAME = "db.system.name";
 
@@ -417,7 +418,9 @@ const AtomicWrite = Context.Reference<boolean>("@t3tools/shared/nodeSqliteClient
 });
 
 /** Hold one writer reservation across a failed batch and any ordered retries. */
-export const withAtomicBatches = Effect.fn("SqliteClient.withAtomicBatches")(function* <A, E, R>(
+export const withAtomicBatches = Effect.fn("SqliteClient.withAtomicBatches", {
+  attributes: routineSpan,
+})(function* <A, E, R>(
   sql: Client.SqlClient,
   use: (batch: Client.SqlClient["batch"]) => Effect.Effect<A, E, R>,
 ) {
