@@ -274,6 +274,39 @@ it("moves an automatic draft off the preferred machine when it goes offline", as
   expect(store.getComposerDraft(draftId)?.prompt).toBe("Keep this prompt");
 });
 
+it("balances onto a machine that offers the selected model", async () => {
+  const { a, b, draftId, input, store } = setup();
+  store.setDraftThreadContext(draftId, {
+    environmentSelection: "auto",
+    loadBalancedEnvironmentId: null,
+  });
+  store.setModelSelection(draftId, createModelSelection(ProviderInstanceId.make("codex"), "ajax"), {
+    explicit: true,
+  });
+  const provider = input.providersByEnvironment.get(a)![0]!;
+  const offering = (...slugs: string[]): ServerProvider => ({
+    ...provider,
+    models: slugs.map((slug) => ({ slug, name: slug, isCustom: false, capabilities: null })),
+  });
+  await using _screen = await render(
+    <Harness
+      input={{
+        ...input,
+        draftThread: store.getDraftSession(draftId),
+        providersByEnvironment: new Map([
+          [a, [offering("shared", "ajax")]],
+          [b, [offering("shared")]],
+        ]),
+        loadBalancingSettings: { loadBalancingWeights: { [b]: 100 } },
+      }}
+    />,
+  );
+  await vi.waitFor(() =>
+    expect(store.getDraftSession(draftId)?.loadBalancedEnvironmentId).toBeTruthy(),
+  );
+  expect(store.getDraftSession(draftId)?.environmentId).toBe(a);
+});
+
 interface HarnessProps {
   input: Parameters<typeof useDraftEnvironmentRouting>[0];
   onPrepared?: (ready: boolean | "changed" | null) => void;
