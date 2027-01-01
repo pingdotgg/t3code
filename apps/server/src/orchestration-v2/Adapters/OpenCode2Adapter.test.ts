@@ -3389,6 +3389,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           ...reqData("session.get", { sessionID: SESSION }, sessionInfo()),
           ...reqData("job.list", query, [
             { ...job, id: "cm_done" },
+            { ...job, id: "cm_gone" },
             { ...job, id: "cm_running" },
             { ...job, id: "cm_other", sessionID: CHILD },
           ]),
@@ -3412,7 +3413,11 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
               },
             },
           ]),
-          ...msgList([], { type: "synthetic", limit: "100" }),
+          ...req(
+            "message.list",
+            { sessionID: SESSION, order: "desc", limit: "100", type: "synthetic" },
+            { status: 503, body: {} },
+          ),
           ...req("job.cancel", { id: "cm_running" }),
         ],
         { version: "2.3.1", replayGate: gate },
@@ -3436,7 +3441,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       const providerThread = yield* session.resumeThread({ providerThread: unresolved });
       assert.deepEqual(
         providerThread.pendingBackgroundTasks?.map((t) => t.taskId),
-        ["cm_done", "cm_running"],
+        ["cm_done", "cm_gone", "cm_running"],
       );
       yield* session.unloadThread!({ providerThread });
       assert.isTrue(yield* session.hasPendingBackgroundWork!);
@@ -3450,7 +3455,11 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       );
       yield* session.stopTask!({ providerThread, taskId: "cm_running" });
       assert.isFalse(yield* session.hasPendingBackgroundWork!);
-      assert.deepEqual(harness.eventsOf("background_work.lost"), []);
+      // The inbox confirmed cm_done before the history read failed.
+      assert.deepEqual(
+        harness.eventsOf("background_work.lost").flatMap((e) => e.tasks.map((task) => task.taskId)),
+        ["cm_gone"],
+      );
     }),
   );
 
@@ -4470,9 +4479,9 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
   );
 
   // regression: #70622
-  it.effect(
-    "reports background work lost when reconnect gives up after the OpenCode server exits",
-    () =>
+  it.effect.each(["exited", "alive"] as const)(
+    "reports background work lost when reconnect gives up only if the OpenCode server exited: %s",
+    (server) =>
       Effect.gen(function* () {
         const shellId = "sh_lost";
         const scriptId = "cm_lost";
@@ -4503,6 +4512,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           {
             version: "2.2.6",
             replayGate: gate,
+            ...(server === "alive" ? { processExit: Effect.never } : {}),
             beforeLend: Effect.suspend(() =>
               ++borrows === 1 ? Effect.void : Effect.die(new Error("server would not start")),
             ),
@@ -4512,34 +4522,31 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         gate.release("server-gone");
         // Advance past the initial early-end pause and all 4 reconnect retry delays.
         for (let i = 0; i < 6; i++) yield* TestClock.adjust("2 seconds");
-        const lost = yield* harness.awaitEventOf("background_work.lost", () => true);
-        assert.sameMembers(
-          lost.tasks.map((task) => task.taskId),
-          [`attempt:${threadId}:1:call-background`, shellId, scriptId],
-        );
         yield* harness.awaitEventOf(
           "provider_session.updated",
           (e) => e.providerSession.status === "error",
         );
+        const exited = server === "exited";
+        assert.sameMembers(
+          harness
+            .eventsOf("background_work.lost")
+            .flatMap((e) => e.tasks.map((task) => task.taskId)),
+          exited ? [`attempt:${threadId}:1:call-background`, shellId, scriptId] : [],
+        );
         assert.equal(harness.subagents()[0]?.status, "failed");
-        assert.isTrue(
+        assert.equal(
           harness
             .eventsOf("turn_item.updated")
             .some(
               (e) => e.turnItem.type === "command_execution" && e.turnItem.status === "interrupted",
             ),
+          exited,
         );
-        assert.deepEqual(thread.currentProviderThread().pendingBackgroundTasks ?? [], []);
-        const events = harness.events();
-        const lostIndex = events.indexOf(lost);
-        const cleared = events.findIndex(
-          (e, index) =>
-            index > lostIndex &&
-            e.type === "provider_thread.updated" &&
-            e.providerThread.appThreadId === threadId &&
-            e.providerThread.pendingBackgroundTasks?.length === 0,
+        // A command on a server that is still alive stays listed, so a resume finds it again.
+        assert.deepEqual(
+          thread.currentProviderThread().pendingBackgroundTasks?.map((task) => task.taskId),
+          exited ? [] : [shellId],
         );
-        assert.isAbove(cleared, lostIndex);
       }),
   );
 
