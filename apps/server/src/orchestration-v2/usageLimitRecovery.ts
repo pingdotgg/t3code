@@ -96,7 +96,8 @@ export function limitRecoveryCommand(
       : (autoResume && !thread.lineage.workflowStep) ||
         (recovery?.autoResume === true && recovery.runId === thread.refusedContinuationOfRunId);
     const snoozes = (chosen ? limitSnoozeActive(thread) : snooze) && resetMs > nowMs;
-    if (!resumes && !snoozes) return null;
+    // A cancel moves to the wake too, so later sweeps see it without looking for the run it was for.
+    if (!resumes && !snoozes && (!chosen || thread.lineage.workflowStep)) return null;
     return {
       type: "thread.metadata.update",
       commandId: CommandId.make(`${LIMIT_RECOVERY_ARM_ID_PREFIX}${identity}`),

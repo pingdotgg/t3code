@@ -275,7 +275,7 @@ export type ProjectionLimitRecoveryCandidate = Pick<
 > & {
   /** Set when the latest run is a continuation the provider refused with no later reset. */
   readonly refusedContinuationOfRunId?: RunId;
-  /** The run `limitRecovery` names, when only background wakes ran since and the same limit ended them. */
+  /** The run `limitRecovery` names, when the latest run is a background wake that the same limit ended. */
   readonly wakeAfterRunId?: RunId;
 };
 
@@ -7842,32 +7842,40 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
     const refusedContinuation = sql`(
       json_extract(r.payload_json, '$.usageLimitContinuationOfRunId') IS NOT NULL AND NOT ${laterReset}
     )`;
-    // Background wakes hit the limit the user already chose for; a message of theirs is a new attempt.
+    // A background wake hits the limit the user already chose for; a message of theirs that ran since
+    // is a new attempt. Both lookups read one row, however many wakes the limit ended.
     const wakeOfSameLimit = sql`(
       json_extract(t.payload_json, '$.limitRecovery.runId') IS NOT r.run_id
       AND json_extract(t.payload_json, '$.limitRecovery.resetAt') = json_extract(item.payload_json, '$.failure.resetAt')
       AND ${laterReset}
+      -- Mirrors isBufferedProviderNotification.
       AND EXISTS (
-        SELECT 1 FROM orchestration_v2_projection_runs source
+        SELECT 1 FROM orchestration_v2_projection_messages wake
+        WHERE wake.message_id = json_extract(r.payload_json, '$.userMessageId')
+          AND CASE WHEN json_valid(wake.payload_json) THEN
+            json_extract(wake.payload_json, '$.createdBy') = 'agent'
+              AND json_extract(wake.payload_json, '$.creationSource') = 'provider'
+              AND json_extract(wake.payload_json, '$.notification') IS NOT NULL
+              AND json_extract(wake.payload_json, '$.delegatedCompletion') IS NULL
+            ELSE 0 END
+      )
+      AND COALESCE((
+        SELECT COALESCE(authored.status = 'queued' OR authored.ordinal <= source.ordinal, 1)
+        FROM orchestration_v2_projection_runs source
+        LEFT JOIN orchestration_v2_projection_runs authored ON authored.run_id = (
+          -- Spelled as in 184_LatestAuthoredMessageIndex so the partial index serves it.
+          SELECT message.run_id FROM orchestration_v2_projection_messages message
+          WHERE message.thread_id = t.thread_id
+            AND message.role = 'user'
+            AND json_valid(message.payload_json)
+            AND json_extract(message.payload_json, '$.createdBy') = 'user'
+            AND json_extract(message.payload_json, '$.scheduledTaskId') IS NULL
+          ORDER BY message.updated_at DESC, message.message_id DESC
+          LIMIT 1
+        )
         WHERE source.run_id = json_extract(t.payload_json, '$.limitRecovery.runId')
           AND source.thread_id = t.thread_id
-          AND NOT EXISTS (
-            SELECT 1 FROM orchestration_v2_projection_runs later
-            LEFT JOIN orchestration_v2_projection_messages message
-              ON message.message_id = CASE WHEN json_valid(later.payload_json)
-                THEN json_extract(later.payload_json, '$.userMessageId') END
-            WHERE later.thread_id = t.thread_id
-              AND later.ordinal > source.ordinal
-              AND later.status NOT IN ('queued', 'cancelled')
-              -- Mirrors isBufferedProviderNotification.
-              AND NOT COALESCE(CASE WHEN json_valid(message.payload_json) THEN
-                json_extract(message.payload_json, '$.createdBy') = 'agent'
-                  AND json_extract(message.payload_json, '$.creationSource') = 'provider'
-                  AND json_extract(message.payload_json, '$.notification') IS NOT NULL
-                  AND json_extract(message.payload_json, '$.delegatedCompletion') IS NULL
-                END, 0)
-          )
-      )
+      ), 0)
     )`;
     const carriesRecovery = sql`(
       json_extract(t.payload_json, '$.limitRecovery.autoResume') = 1

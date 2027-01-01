@@ -7833,6 +7833,7 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
         const armed = (yield* orchestrator.getThreadProjection(threadId)).thread;
         const recovery = armed.limitRecovery;
         assert.equal(recovery?.runId === wakeRunId && recovery.autoResume, resumes);
+        if (key === "cancelled") assert.equal(recovery?.runId, wakeRunId);
         assert.isNull(armed.snoozedUntil, "the wake brought back a snooze the user ended");
         if (key === "chosen") assert.isTrue(recovery?.explicitResume);
       }),

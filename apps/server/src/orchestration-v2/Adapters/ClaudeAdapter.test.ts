@@ -12715,6 +12715,8 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
 
   it.effect.each([
     { sinceLimit: "nothing", expected: "failed" },
+    // The CLI throttles rate_limit_event, so the blocked response alone can name the window.
+    { sinceLimit: "nothing, no event", expected: "failed" },
     { sinceLimit: "repeated rejection", expected: "failed" },
     { sinceLimit: "another window allowed", expected: "failed" },
     { sinceLimit: "allowed", expected: "completed" },
@@ -12735,8 +12737,19 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
         yield* h.startTurn("Run the build in the background.");
         yield* h.claude.emitAll([
           wakeTaskStarted,
-          rejected,
-          F.assistantError("rate_limit"),
+          ...(sinceLimit === "nothing, no event"
+            ? [
+                F.assistantError("rate_limit", {
+                  apiErrorParams: {
+                    rate_limit_info: {
+                      status: "rejected",
+                      rateLimitType: "five_hour",
+                      resetsAt,
+                    },
+                  },
+                }),
+              ]
+            : [rejected, F.assistantError("rate_limit")]),
           F.result({
             result: "You've hit your 5-hour limit · resets 1:10am (UTC)",
             isError: true,

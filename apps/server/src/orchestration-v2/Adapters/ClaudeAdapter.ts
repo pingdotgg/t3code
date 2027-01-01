@@ -6189,6 +6189,19 @@ function isClaudeNonResettingRateLimit(info: {
   );
 }
 
+function isClaudeOverageAllowed(info: {
+  readonly overageStatus?: string;
+  readonly isUsingOverage?: boolean;
+  readonly overageInUse?: boolean;
+}): boolean {
+  return (
+    info.overageStatus === "allowed" ||
+    info.overageStatus === "allowed_warning" ||
+    info.isUsingOverage === true ||
+    info.overageInUse === true
+  );
+}
+
 function isClaudeCreditsRequiredResult(message: SDKResultMessage): boolean {
   return message.subtype === "success"
     ? message.is_error &&
@@ -14228,6 +14241,27 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           ) {
             liveQuery.usageLimitResets.clear();
           }
+          // The blocked response can be the only frame that names the window.
+          if (
+            message.type === "assistant" &&
+            message.parent_tool_use_id === null &&
+            message.error === "rate_limit" &&
+            !bufferedWakeSources.has(message) &&
+            isClaudeBlockedAssistantRateLimit(message)
+          ) {
+            const info = message.api_error_params.rate_limit_info;
+            const blockedUntil = claudeUsageLimitResetAt(info.resetsAt);
+            if (
+              blockedUntil !== null &&
+              !isClaudeOverageAllowed(info) &&
+              !isClaudeNonResettingRateLimit(info)
+            ) {
+              liveQuery.usageLimitResets.set(
+                typeof info.rateLimitType === "string" ? info.rateLimitType : "unknown",
+                blockedUntil,
+              );
+            }
+          }
           // Update before routing because the idle wake gate reads this.
           if (
             message.type === "system" &&
@@ -14264,11 +14298,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 login,
               );
             }
-            const overageAllowed =
-              rateLimitInfo.overageStatus === "allowed" ||
-              rateLimitInfo.overageStatus === "allowed_warning" ||
-              rateLimitInfo.isUsingOverage === true ||
-              rateLimitInfo.overageInUse === true;
+            const overageAllowed = isClaudeOverageAllowed(rateLimitInfo);
             const blocked =
               rateLimitInfo.status === "rejected" &&
               !overageAllowed &&
@@ -15018,13 +15048,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 message.error === "rate_limit" ? { type: null, resetAt: null } : null;
               if (message.error === "rate_limit" && isClaudeBlockedAssistantRateLimit(message)) {
                 const info = message.api_error_params.rate_limit_info;
-                const overageAllowed =
-                  info.overageStatus === "allowed" ||
-                  info.overageStatus === "allowed_warning" ||
-                  info.isUsingOverage === true ||
-                  info.overageInUse === true;
                 if (isClaudeNonResettingRateLimit(info)) context.latestAssistantRateLimit = null;
-                else if (!overageAllowed) {
+                else if (!isClaudeOverageAllowed(info)) {
                   context.latestAssistantRateLimit = {
                     type: typeof info.rateLimitType === "string" ? info.rateLimitType : "unknown",
                     resetAt: claudeUsageLimitResetAt(info.resetsAt),
