@@ -1443,15 +1443,13 @@ export function createEnvironmentThreadShellAtoms(input: {
     return next;
   }).pipe(Atom.withLabel("environment-moved-copy-keys"));
 
-  // Threads a listed continuation names as its source, whose own copy may not say it departed.
-  // A continuation the lists leave out hides no copy, so that copy keeps its tasks.
+  // Threads a continuation names as its source, whose own copy may not say it departed. What hides
+  // a continuation hides that copy too, except archiving it, which lists the copy again.
   const continuedKeysAtom = Atom.make((get): ReadonlySet<string> => {
     const next = new Set<string>();
     for (const environmentId of enabledEnvironmentIds(get(input.catalogValueAtom))) {
       for (const thread of get(environmentThreadsAtom(environmentId))) {
         if (thread.movedFrom === undefined || thread.archivedAt !== null) continue;
-        const key = threadKey({ environmentId, threadId: thread.id });
-        if (get(hiddenThreadKeysAtom).has(key) || get(movedCopyKeysAtom).has(key)) continue;
         next.add(threadKey(thread.movedFrom));
       }
     }

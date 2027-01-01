@@ -279,12 +279,18 @@ describe("v2 thread shell lists", () => {
     list(a, {});
     list(b, { handoff: departedTo(c), movedFrom: { environmentId: a, threadId: idIn(a) } });
     list(c, { handoff: departedTo(d) });
-    registry.set(snapshotAtom(d), { ...v2ShellSnapshot, threads: [] });
+    // What A delegated has no other place once A is hidden.
+    list(d, {
+      id: ThreadId.make("task"),
+      delegatedFrom: { environmentId: a, threadId: idIn(a), title: "Parent" },
+    });
     registry.set(shellStateAtom(d), { status: "live", removedAt: new Map([[idIn(d), 1]]) });
 
-    expect(registry.get(threads.visibleThreadShellsAtom)).toEqual([]);
-    expect(registry.get(threads.navigationThreadShellsAtom)).toEqual([]);
-    expect(registry.get(threads.threadShellsAtom)).toHaveLength(3);
+    const ids = (atom: typeof threads.threadShellsAtom) =>
+      registry.get(atom).map((thread) => thread.id);
+    expect(ids(threads.visibleThreadShellsAtom)).toEqual(["task"]);
+    expect(ids(threads.navigationThreadShellsAtom)).toEqual(["task"]);
+    expect(registry.get(threads.threadShellsAtom)).toHaveLength(4);
     registry.dispose();
   });
 
