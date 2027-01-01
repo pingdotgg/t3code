@@ -7,6 +7,7 @@ import type {
 import { mSource, msg, plural, part, type Msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
+import { formatUsd } from "./usageFormat.ts";
 import {
   collectExternalUsageLinks as collectExternalUsageLinksWith,
   collectLimitNotices as collectLimitNoticesWith,
@@ -41,6 +42,21 @@ const CURSOR_USAGE_WINDOW_COPY: Readonly<
 
 /** @public */
 export function cursorUsageWindowDetails(id: string, pool: LimitPool, resolve: M = mSource) {
+  if (id === "teamSpend") {
+    const members = pool.windows.find((window) => window.id === id)?.members;
+    // Several logins may share a team. Never sum their budgets.
+    const spend = members?.length === 1 ? members[0]?.window.spend : undefined;
+    const label = resolve(msg("Team spend"));
+    if (!spend) return { id, label, description: undefined };
+    const used = formatUsd(spend.usedCents / 100);
+    const limit = formatUsd(spend.limitCents / 100);
+    const remaining = formatUsd(Math.max(0, spend.limitCents - spend.usedCents) / 100);
+    return {
+      id,
+      label,
+      description: resolve(msg`${{ used }} of ${{ limit }} used · ${{ remaining }} left`),
+    };
+  }
   const details = cursorUsageWindowDetailsBase(id, pool);
   const copy = CURSOR_USAGE_WINDOW_COPY[id];
   if (!details || !copy) return details;
