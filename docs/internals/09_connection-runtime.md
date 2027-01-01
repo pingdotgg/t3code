@@ -1,8 +1,11 @@
 # Connection runtime
 
 - Only the [supervisor](../../packages/client-runtime/src/connection/supervisor.ts) retries transport.
-  Connect a better route before replacing a live one. Probe first on network changes.
-  After suspension a socket can die silently, so a slow probe may race a replacement.
+  Within an attempt, the [driver](../../packages/client-runtime/src/connection/driver.ts) tries a
+  failed route once more, but only while silent routes are still being checked.
+- Connect a better route before replacing a live one. On a network change, probe the live session
+  and dial a replacement beside it at once. After suspension a socket can die silently, so a slow
+  probe races a replacement too. A better route that connects beats one that is still dialing.
 - After a long `tunnel_down`, the retry cap rises only when every route is T3 Connect.
   Discovery wakes such a host. Nothing announces the return of a direct route.
 - Phone timers can stop at backgrounding. Send urgent updates on AppState changes.
