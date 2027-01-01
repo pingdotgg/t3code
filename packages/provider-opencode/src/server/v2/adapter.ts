@@ -2393,6 +2393,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                   taskId,
                   kind: "background_task" as const,
                   description: `Image generation (${job.model})`,
+                  nativeItemId: `${job.turn.scope}${job.toolId}`,
                 },
               ]
             : [],
@@ -5087,6 +5088,13 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     let streamFailure: string | undefined;
     /** While reconnecting: the new stream is open, so nothing OpenCode does from here on is missed. */
     let resubscribed = false;
+    /** The server exited. Stays set until a reconnect succeeds, which can take several attempts. */
+    let serverLost = false;
+    const serverHasExited = Effect.suspend(() =>
+      connection.processExit === undefined
+        ? Effect.succeed(false)
+        : connection.processExit.pipe(Effect.as(true), Effect.raceFirst(Effect.succeed(false))),
+    );
     let reconnected = yield* Deferred.make<void>();
     const emitLost = Effect.fnUntraced(function* (state: ThreadState) {
       const lost = state.lostTasks.splice(0);
@@ -5104,6 +5112,14 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     const failAll = Effect.fnUntraced(function* (message: string) {
       streamFailure = message;
       yield* Deferred.succeed(reconnected, undefined);
+      // Captured first: ending a subagent's turn settles its call. Commands stay on the roster,
+      // which the session's release reports.
+      if (serverLost || (yield* serverHasExited)) {
+        for (const state of threads.values()) {
+          if (state.subagent !== undefined) continue;
+          state.lostTasks.push(...backgroundTasks(state).filter((task) => task.kind !== "command"));
+        }
+      }
       for (const state of threads.values()) {
         const failure = makeProviderFailure({ message, class: "transport_error" });
         yield* finishTurn(state, { status: "failed", failure }, "broken");
@@ -5441,20 +5457,26 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         Effect.gen(function* () {
           if (threads.get(state.sessionId) !== state || state.pendingScriptDiscovery !== discovery)
             return;
-          if (inventory !== undefined) {
+          // Scripts end with their server, so a failed listing cannot keep them running.
+          if (inventory !== undefined || serverLost) {
             const running = new Set(
-              inventory.data
+              (inventory?.data ?? [])
                 .filter((job) => job.sessionID === state.sessionId)
                 .map((job) => job.id),
             );
-            if (discovery !== undefined) {
+            if (inventory !== undefined && discovery !== undefined) {
               delete state.pendingScriptDiscovery;
               for (const id of running) {
                 if (!discovery.has(id)) state.scriptJobs.add(id);
               }
             }
             for (const id of known) {
-              if (!running.has(id)) state.scriptJobs.delete(id);
+              if (running.has(id) || !state.scriptJobs.has(id)) continue;
+              if (serverLost) {
+                const root = rootOf(state);
+                root.lostTasks.push(...backgroundTasks(root).filter((task) => task.taskId === id));
+              }
+              state.scriptJobs.delete(id);
             }
           }
           yield* syncRosterAncestors(state);
@@ -5462,7 +5484,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       );
     });
 
-    const reconcile = Effect.fn("OpenCode2Adapter.reconcile")(function* (serverExited: boolean) {
+    const reconcile = Effect.fn("OpenCode2Adapter.reconcile")(function* () {
       // Read deepest sessions first; subagent turns end before their waiting parents.
       const running = [...threads]
         .filter(([, state]) => state.active !== undefined)
@@ -5509,7 +5531,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           return child === undefined || !(child in active);
         });
         // A server that only dropped its stream still reports a finished subagent to the agent.
-        if (serverExited) {
+        if (serverLost) {
           state.lostTasks.unshift(
             ...roster.filter((task) => lost.some((call) => call.nativeId === task.taskId)),
           );
@@ -5584,10 +5606,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       for (const state of threads.values()) yield* recoverJobs(state);
       yield* lock.withPermit(
         Effect.gen(function* () {
-          for (const state of background) {
-            yield* settleLost(state);
-            yield* emitLost(state);
-          }
+          for (const state of background) yield* settleLost(state);
+          // Backfill can find a lost script on a thread that had no background work.
+          for (const state of threads.values()) yield* emitLost(state);
           // Stopped off the lock this reconcile holds; one still running waits for a Stop.
           for (const thread of new Set([...strays.values()].map(rootOf))) {
             yield* Effect.forkIn(stopStrays(thread), sessionScope);
@@ -5643,12 +5664,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       }).pipe(Effect.onError(() => Scope.close(scope, Exit.void)));
       const previous = currentScope;
       // The owner lends a new process only after the old one's exit resolved, so this never waits.
-      const serverExited =
-        connection.processExit !== undefined &&
-        (yield* connection.processExit.pipe(
-          Effect.as(true),
-          Effect.raceFirst(Effect.succeed(false)),
-        ));
+      const serverExited = yield* serverHasExited;
       connection = next;
       client = next.client;
       if (serverExited) {
@@ -5656,6 +5672,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         listedDirectories.clear();
         discoveryEnds.clear();
         serverExits += 1;
+        serverLost = true;
       }
       nativeGoalSupport = supportsNativeGoals();
       session = {
@@ -5697,8 +5714,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       // An owned process's exit, rather than a read deadline, bounds recovery; the bounded retry
       // below then borrows a restarted server. HTTP waits stay outside the event lock so Stop can still settle.
       yield* next.processExit === undefined
-        ? reconcile(serverExited).pipe(Effect.timeout(RECONCILE_TIMEOUT))
-        : whileAlive(next.processExit, reconcile(serverExited));
+        ? reconcile().pipe(Effect.timeout(RECONCILE_TIMEOUT))
+        : whileAlive(next.processExit, reconcile());
+      serverLost = false;
       // A turn stopped during recovery is not read, so its shells keep their own rows.
       yield* placeRemainingShells([...threads.values()]);
       return stream;

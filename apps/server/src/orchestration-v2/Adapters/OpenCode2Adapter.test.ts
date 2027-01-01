@@ -4260,6 +4260,49 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
+  it.effect("[#70622] reports lost work when reconnecting to the new server takes a retry", () =>
+    Effect.gen(function* () {
+      const jobID = "cm_lost";
+      const attempts = yield* Queue.unbounded<void>();
+      const busy = { status: 503, body: { message: "Recovering" } };
+      const scripts = { sessionID: SESSION, kind: "codemode", status: "running" };
+      const { harness, thread } = yield* openResumed(
+        [
+          ...launchedAndRunning,
+          ...toolOk(
+            "call-script",
+            "execute",
+            { code: "work()", background: true },
+            [{ type: "text", text: "Running" }],
+            { jobID },
+          ),
+          execOk(),
+          { type: "runtime_exit", status: "success" },
+          out("event.subscribe"),
+          ...req("session.active", undefined, busy),
+          ...activeSeq(),
+          ...req("job.list", scripts, busy),
+          ...req("job.list", scripts, busy),
+        ],
+        {
+          beforeResponse: (p) =>
+            p === "/api/session/active"
+              ? Queue.offer(attempts, undefined).pipe(Effect.asVoid)
+              : Effect.void,
+        },
+      );
+      yield* Queue.take(attempts);
+      assert.equal((yield* thread.turn("hi")).terminal.status, "completed");
+      yield* Queue.take(attempts);
+      yield* TestClock.adjust("30 seconds");
+      const lost = yield* harness.awaitEventOf("background_work.lost", () => true);
+      assert.deepEqual(
+        lost.tasks.map((task) => task.taskId),
+        [`attempt:${threadId}:1:call-background`, jobID],
+      );
+    }),
+  );
+
   it.effect("keeps a thread loaded until its recovered command is reported lost", () =>
     Effect.gen(function* () {
       const id = "sh_lost";
