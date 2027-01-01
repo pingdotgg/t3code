@@ -74,6 +74,7 @@ export type CursorWorkerRequest =
       readonly operation: CursorAgentSdkOpenInput["operation"];
       readonly agentId?: string;
       readonly storeCwd?: string;
+      readonly forkFrom?: CursorAgentSdkOpenInput["forkFrom"];
       readonly options: CursorAgentSdkOpenInput["options"];
       readonly threadId: ThreadId;
       readonly providerSessionId: OrchestrationV2ProviderSession["id"];
@@ -141,12 +142,14 @@ export type CursorWorkerRequest =
       readonly id: number;
       readonly type: "rewindAfterRun";
       readonly sessionId: number;
-      readonly runId: string;
+      readonly runId: string | null;
     }
   | {
       readonly id: number;
       readonly type: "closeSession";
       readonly sessionId: number;
+      /** Also deletes the copy a fork made, when the caller gave up before taking it. */
+      readonly discard?: boolean;
     }
   | {
       readonly id: number;

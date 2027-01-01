@@ -229,6 +229,8 @@ export const CursorDriver: ProviderDriver<
                         ),
                       ),
                     (session) => session.close.pipe(Effect.ignore),
+                    // Copying a long conversation takes seconds. Stopping the turn stops the copy.
+                    { interruptible: input.forkFrom !== undefined },
                   ),
                 ),
                 auth.withAccess,

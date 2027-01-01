@@ -30,6 +30,7 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
 import * as CursorSdk from "./CursorSdk.ts";
+import { type CursorForkSource, prepareCursorFork } from "./cursorFork.ts";
 import { makeMcpLeaseCache } from "./mcpLeaseCache.ts";
 import {
   type CursorWebTaskUpdate,
@@ -121,6 +122,8 @@ export interface CursorAgentSdkOpenInput {
   readonly operation: "create" | "resume";
   readonly agentId?: string;
   readonly storeCwd?: string;
+  /** With "create", the new agent starts from a copy of this saved conversation. */
+  readonly forkFrom?: CursorForkSource;
   // Credential callbacks cannot cross the worker boundary.
   readonly options: Omit<AgentOptions, "apiKey"> & { readonly apiKey?: string };
   readonly threadId: ThreadId;
@@ -230,8 +233,12 @@ export interface CursorAgentSdkSession {
   /**
    * Rewinds the conversation to just before the run after `runId`, as `cursor-agent` /rewind does.
    * The open agent keeps its old conversation in memory, so reopen it before the next send.
+   * `null` rewinds a forked agent to the conversation it was copied with, and resolves false
+   * without a change when the agent was created empty.
    */
-  readonly rewindAfterRun?: (runId: string) => Effect.Effect<void, CursorAgentSdkRunnerError>;
+  readonly rewindAfterRun?: (
+    runId: string | null,
+  ) => Effect.Effect<boolean, CursorAgentSdkRunnerError>;
   /** Whether `send` applies `requestContext`. Absent on test doubles and unpatched SDKs. */
   readonly editsRequestContext?: boolean;
   /** False once an out-of-process worker has terminated or started closing; absent on in-process sessions. */
@@ -239,6 +246,8 @@ export interface CursorAgentSdkSession {
   /** Completes once `isAlive` turns false; absent on in-process sessions. */
   readonly ended?: Effect.Effect<void>;
   readonly close: Effect.Effect<void, CursorAgentSdkRunnerError>;
+  /** Closes a session opened from `forkFrom` and deletes its copy, which nobody took. */
+  readonly discard?: Effect.Effect<void>;
 }
 
 export interface CursorAgentSdkTextGenerateInput {
@@ -398,7 +407,7 @@ export type CursorAgentSdkProtocolLogEvent =
       readonly payload: {
         readonly type: "agent.rewind";
         readonly agentId: string;
-        readonly afterRunId: string;
+        readonly afterRunId: string | null;
       };
     }
   | {
@@ -746,7 +755,8 @@ export const makeCursorAgentSdkRunner = Effect.fn("makeCursorAgentSdkRunner")(fu
         catch: (cause) => runnerError(cause, `agent.${input.operation}`),
       });
       if (input.options.local?.sandboxOptions?.enabled === false) {
-        yield* primeCursorSandboxSupport(input.options);
+        // Runs once per process, so a cancelled fork must not cut it short.
+        yield* Effect.uninterruptible(primeCursorSandboxSupport(input.options));
       }
       const protocolLogger = protocolLoggerFor(input);
       const log = (event: CursorAgentSdkProtocolLogEvent) =>
@@ -797,7 +807,38 @@ export const makeCursorAgentSdkRunner = Effect.fn("makeCursorAgentSdkRunner")(fu
         },
       };
 
+      let discardFork: Effect.Effect<void> | undefined;
       const { storePlatform, agent } = yield* Effect.gen(function* () {
+        const forkFrom = input.operation === "create" ? input.forkFrom : undefined;
+        const forkedAgentId =
+          forkFrom === undefined
+            ? undefined
+            : yield* Effect.scoped(
+                Effect.gen(function* () {
+                  const lease =
+                    ownedStoreLease === undefined
+                      ? undefined
+                      : yield* Effect.acquireRelease(
+                          acquireWorkspaceStore(forkFrom.storeCwd, "agent.fork"),
+                          (lease) =>
+                            lease === undefined
+                              ? Effect.void
+                              : releaseWorkspaceStore(forkFrom.storeCwd, lease),
+                        );
+                  const fork = yield* prepareCursorFork({
+                    source: forkFrom,
+                    sourceStore: lease?.store ?? input.options.local?.store,
+                    targetStore: effectiveStore,
+                    targetCwd: storeWorkspace,
+                    name: input.options.name,
+                    createAgentPlatform,
+                    toError: (cause) => runnerError(cause, "agent.fork"),
+                  });
+                  discardFork = fork.discard;
+                  yield* fork.copy;
+                  return fork.agentId;
+                }),
+              );
         const resolvedStorePlatform =
           input.operation === "resume" &&
           storeCwd !== undefined &&
@@ -813,11 +854,13 @@ export const makeCursorAgentSdkRunner = Effect.fn("makeCursorAgentSdkRunner")(fu
             : undefined;
         const openedAgent = yield* Effect.tryPromise({
           try: () =>
-            input.operation === "create"
-              ? Agent.create(effectiveOptions)
-              : resolvedStorePlatform === undefined
-                ? Agent.resume(input.agentId!, effectiveOptions)
-                : resolvedStorePlatform.resumeAgent(input.agentId!, effectiveOptions),
+            forkedAgentId !== undefined
+              ? Agent.resume(forkedAgentId, effectiveOptions)
+              : input.operation === "create"
+                ? Agent.create(effectiveOptions)
+                : resolvedStorePlatform === undefined
+                  ? Agent.resume(input.agentId!, effectiveOptions)
+                  : resolvedStorePlatform.resumeAgent(input.agentId!, effectiveOptions),
           catch: (cause) => runnerError(cause, `agent.${input.operation}`),
         });
         yield* log({
@@ -829,7 +872,9 @@ export const makeCursorAgentSdkRunner = Effect.fn("makeCursorAgentSdkRunner")(fu
           },
         });
         return { storePlatform: resolvedStorePlatform, agent: openedAgent };
-      }).pipe(Effect.onError(() => disposeOwnedStore));
+      }).pipe(
+        Effect.onError(() => (discardFork ?? Effect.void).pipe(Effect.andThen(disposeOwnedStore))),
+      );
       let shellListener: ((event: CursorBackgroundShellEvent) => void) | undefined;
       const mcpLeases = makeMcpLeaseCache();
       const requestContext = bindCursorRequestContext(agent.agentId);
@@ -848,7 +893,7 @@ export const makeCursorAgentSdkRunner = Effect.fn("makeCursorAgentSdkRunner")(fu
           ...(effectiveStore === undefined ? {} : { localStore: effectiveStore }),
         }));
 
-      return {
+      const session = {
         agentId: agent.agentId,
         editsRequestContext: requestContext !== undefined,
         send: Effect.fn("CursorAgentSdkSession.send")(function* (sendInput) {
@@ -1238,14 +1283,15 @@ export const makeCursorAgentSdkRunner = Effect.fn("makeCursorAgentSdkRunner")(fu
                     cursor = page.nextCursor;
                   } while (cursor !== undefined);
                   const kept = runs.find((candidate) => candidate.runId === runId);
-                  if (kept === undefined) {
+                  if (kept === undefined && runId !== null) {
                     throw new Error(`Cursor agent ${agent.agentId} has no run ${runId}.`);
                   }
                   const unwound = runs
-                    .filter((candidate) => candidate.turnNumber > kept.turnNumber)
+                    .filter((candidate) => candidate.turnNumber > (kept?.turnNumber ?? 0))
                     .toSorted((a, b) => a.turnNumber - b.turnNumber)[0];
-                  if (unwound === undefined) return;
+                  if (unwound === undefined) return true;
                   const anchor = unwound.startCheckpointRef?.blobId;
+                  if (anchor === undefined && kept === undefined) return false;
                   if (anchor === undefined) {
                     throw new Error(`Cursor run ${unwound.runId} has no starting checkpoint.`);
                   }
@@ -1268,6 +1314,7 @@ export const makeCursorAgentSdkRunner = Effect.fn("makeCursorAgentSdkRunner")(fu
                   // Checkpoints are content-addressed, so re-saving the anchor's bytes moves the
                   // agent's head back to that exact root, like cursor-agent's latestRootBlobId reset.
                   await checkpointStore.saveCheckpoint(agent.agentId, { toBinary: () => bytes });
+                  return true;
                 },
                 catch: (cause) => runnerError(cause, "agent.rewind"),
               }),
@@ -1299,6 +1346,13 @@ export const makeCursorAgentSdkRunner = Effect.fn("makeCursorAgentSdkRunner")(fu
           Effect.ensuring(disposeOwnedStore),
         ),
       } satisfies CursorAgentSdkSession;
+      if (discardFork === undefined) return session;
+      // The store must still be open when the copy goes.
+      const discard = discardFork.pipe(
+        Effect.ensuring(Effect.ignore(session.close)),
+        Effect.uninterruptible,
+      );
+      return { ...session, discard } satisfies CursorAgentSdkSession;
     }),
     assertComplete: Effect.void,
   });

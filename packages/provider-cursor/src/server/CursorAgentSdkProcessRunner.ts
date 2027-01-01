@@ -834,11 +834,16 @@ export const makeCursorAgentSdkProcessRunner = Effect.fn("makeCursorAgentSdkProc
         const sessionClosedDone = yield* Deferred.make<void>();
         const closeWorkerSession = Effect.suspend(() => {
           sessionClosed = true;
+          // A fork nobody took leaves no copy behind.
+          const discard = input.forkFrom !== undefined && !handedOff;
           return worker
             .drainBackgroundShellStops(sessionId)
             .pipe(
               Effect.andThen(
-                worker.request((id) => ({ id, type: "closeSession", sessionId }), "agent.close"),
+                worker.request(
+                  (id) => ({ id, type: "closeSession", sessionId, discard }),
+                  "agent.close",
+                ),
               ),
               Effect.timeoutOption(WORKER_CLOSE_TIMEOUT),
               Effect.ignore,
@@ -859,6 +864,7 @@ export const makeCursorAgentSdkProcessRunner = Effect.fn("makeCursorAgentSdkProc
               operation: input.operation,
               ...(input.agentId === undefined ? {} : { agentId: input.agentId }),
               ...(input.storeCwd === undefined ? {} : { storeCwd: input.storeCwd }),
+              ...(input.forkFrom === undefined ? {} : { forkFrom: input.forkFrom }),
               options: input.options,
               threadId: input.threadId,
               providerSessionId: input.providerSessionId,
@@ -1219,7 +1225,7 @@ export const makeCursorAgentSdkProcessRunner = Effect.fn("makeCursorAgentSdkProc
                     "agent.rewind",
                   ),
                 ),
-                Effect.asVoid,
+                Effect.map((rewound) => rewound !== false),
               ),
             isAlive: () => !sessionClosed && worker.isAlive(),
             ended: Effect.raceFirst(Deferred.await(sessionClosedDone), worker.ended),
