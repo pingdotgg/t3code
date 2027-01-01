@@ -100,35 +100,44 @@ function openContextMenu(row: HTMLElement) {
 }
 
 describe("FileBrowserPanel", () => {
-  it("dragging a file row carries a composer mention without opening it, and dragend releases it", async () => {
+  it("dragging a file row carries a composer mention without opening it, and dragend restores the selection", async () => {
+    using _listing = withDirectoryListing([...entries, { path: "LICENSE", kind: "file" }]);
     const onOpenFile = vi.fn();
-    await using _screen = await render(
+    const renderPanel = (selectedPath: string | null = null) => (
       <FileBrowserPanel
         environmentId={EnvironmentId.make("env-files")}
         cwd="/repo"
         projectName="repo"
-        selectedPath={null}
+        selectedPath={selectedPath}
         selectedPathRevealId={0}
         onOpenFile={onOpenFile}
         workspaceMutationId={null}
-      />,
+      />
     );
+    await using screen = await render(renderPanel());
     await vi.waitFor(() => expect(findTreeRow("README.md")).not.toBeNull());
     const row = findTreeRow("README.md")!;
+    const selectedRow = findTreeRow("LICENSE")!;
+    selectedRow.click();
+    await vi.waitFor(() => expect(selectedRow.getAttribute("aria-selected")).toBe("true"));
+    await screen.rerender(renderPanel("LICENSE"));
+    onOpenFile.mockClear();
 
     const dataTransfer = new DataTransfer();
     row.dispatchEvent(
       new DragEvent("dragstart", { bubbles: true, cancelable: true, composed: true, dataTransfer }),
     );
     // The tree selects the row the drag picked up; mid-drag that must not open it.
-    row.click();
     await vi.waitFor(() => expect(row.getAttribute("aria-selected")).toBe("true"));
 
     expect(dataTransfer.getData(COMPOSER_MENTION_DRAG_TYPE)).toContain("README.md");
     expect(onOpenFile).not.toHaveBeenCalled();
 
+    await screen.rerender(renderPanel("LICENSE"));
     row.dispatchEvent(new DragEvent("dragend", { bubbles: true, composed: true, dataTransfer }));
     await vi.waitFor(() => expect(row.getAttribute("aria-selected")).not.toBe("true"));
+    expect(selectedRow.getAttribute("aria-selected")).toBe("true");
+    expect(onOpenFile).not.toHaveBeenCalled();
 
     row.click();
     await vi.waitFor(() => expect(onOpenFile).toHaveBeenCalledTimes(1));
@@ -182,6 +191,11 @@ describe("FileBrowserPanel", () => {
       new DragEvent("dragstart", { bubbles: true, cancelable: true, composed: true, dataTransfer }),
     );
     expect(dataTransfer.getData(COMPOSER_MENTION_DRAG_TYPE)).toBe("[notes.txt](./~/notes.txt)");
+
+    // The tree cancels drags during a search, so no dragend follows; clicks must still open files.
+    onOpenFile.mockClear();
+    row.click();
+    await vi.waitFor(() => expect(onOpenFile).toHaveBeenCalledWith("./~/notes.txt", "preview"));
   });
 
   it("Cmd/Ctrl+F focuses the file search on a non-Latin keyboard layout", async () => {

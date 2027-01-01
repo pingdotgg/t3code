@@ -1,8 +1,9 @@
+import { appLinkIcon } from "@t3tools/client-runtime/app-links";
 import { projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
 import type { ProviderMentionSkill } from "@t3tools/client-runtime/providerSkills";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { msg, T, useGT, useMessages } from "gt-react";
-import { resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
+import { resolveLiteralFilePath } from "@t3tools/shared/fileLinks";
 import { clientHostEnvironmentAtom } from "../state/clientHostEnvironment";
 import { buildFileLinkParentSuffixByPath, fileLinkLabel } from "@t3tools/shared/fileLinks";
 import {
@@ -224,7 +225,12 @@ import { PullRequestLinkPreview } from "./pullRequest/PullRequestLinkPreview";
 import { IssueLinkPreview, IssueLinkPreviewFallback } from "./issue/IssueLinkPreview";
 import { MarkdownCodeBlock, SuspenseShikiCodeBlock } from "./chat/MarkdownCodeBlock";
 import { MarkdownFindContext } from "./chat/markdownFindContext";
-import { createMarkdownRenderer, type MarkdownParseOptions } from "./chat/markdownRenderer";
+import {
+  authoredMarkdownLinkSource,
+  createMarkdownRenderer,
+  recordMarkdownLinkSources,
+  type MarkdownParseOptions,
+} from "./chat/markdownRenderer";
 import type { MarkdownExtensions } from "../markdown/wordsHast";
 import {
   type MarkdownIslandOptions,
@@ -266,6 +272,7 @@ import {
   extractFenceTitle,
   extractPreCodeMeta,
   isClosedCodeFence,
+  isPlainTextFence,
   nodeToPlainText,
 } from "./chat/MarkdownCodeBlock.logic";
 import { reportMarkdownActionFailure } from "./chat/markdownActionFailure";
@@ -479,7 +486,7 @@ function markdownServerConfigFields(config: ServerConfig | null, serverBrowser: 
     pullRequestsEnabled: config !== null,
     issuesEnabled: config?.environment.capabilities.issues === true,
     serverBrowser,
-    isMacOS: config?.environment.platform.os === "darwin",
+    hostOS: config?.environment.platform.os,
     windowsDrivePaths: config?.environment.capabilities.windowsDrivePaths,
     homeDirectory: config?.homeDirectory,
     availableEditors: config?.availableEditors ?? NO_MARKDOWN_EDITORS,
@@ -498,7 +505,7 @@ function markdownServerConfigFieldsEqual(
     previous.pullRequestsEnabled === next.pullRequestsEnabled &&
     previous.issuesEnabled === next.issuesEnabled &&
     previous.serverBrowser === next.serverBrowser &&
-    previous.isMacOS === next.isMacOS &&
+    previous.hostOS === next.hostOS &&
     previous.windowsDrivePaths === next.windowsDrivePaths &&
     previous.homeDirectory === next.homeDirectory &&
     previous.revealInFileManager === next.revealInFileManager &&
@@ -725,32 +732,33 @@ function treeFileLinkSourcesKey(tree: HastRoot, base: MarkdownLinkBase): string 
   return JSON.stringify([[...hrefs], [...spans]]);
 }
 
-function resolveFileLinkSources(
-  key: string,
+/** The folder suffixes that tell files with one name apart, as a string that compares by value. */
+function fileLinkParentSuffixesKey(
+  sourcesKey: string,
   cwd: string | undefined,
   imageBaseDir: string | undefined,
   homeDirectory: string | undefined,
   windowsDrivePaths: boolean | undefined,
-) {
-  const [hrefs, spans] = JSON.parse(key) as [string[], string[]];
-  const markdownFileLinkMetaByHref = new Map<string, MarkdownFileLinkMeta>();
-  for (const href of hrefs) {
-    const meta = resolveMarkdownFileLinkMeta(href, cwd, imageBaseDir ?? cwd, homeDirectory);
-    if (meta) markdownFileLinkMetaByHref.set(href, meta);
-  }
-  const inlineCodeFileLinkMetaByText = new Map<string, MarkdownFileLinkMeta>();
-  for (const span of spans) {
-    const meta = resolveInlineCodeFileLinkMeta(span, cwd, imageBaseDir ?? cwd, homeDirectory);
-    if (meta) inlineCodeFileLinkMetaByText.set(span, meta);
-  }
-  const fileLinkParentSuffixByPath = buildFileLinkParentSuffixByPath([
-    ...[...markdownFileLinkMetaByHref.values()].map((meta) => meta.filePath),
-    // Inline `C:\x` that MarkdownCode keeps as code is not a chip, so it takes no part in naming.
-    ...[...inlineCodeFileLinkMetaByText.values()].flatMap((meta) =>
-      windowsDrivePaths === false && isWindowsDrivePath(meta.filePath) ? [] : [meta.filePath],
+): string {
+  const [hrefs, spans] = JSON.parse(sourcesKey) as [string[], string[]];
+  const suffixes = buildFileLinkParentSuffixByPath([
+    ...hrefs.flatMap(
+      (href) =>
+        resolveMarkdownFileLinkMeta(href, cwd, imageBaseDir ?? cwd, homeDirectory)?.filePath ?? [],
     ),
+    // Inline `C:\x` that MarkdownCode keeps as code is not a chip, so it takes no part in naming.
+    ...spans.flatMap((span) => {
+      const meta = resolveInlineCodeFileLinkMeta(span, cwd, imageBaseDir ?? cwd, homeDirectory);
+      return !meta || (windowsDrivePaths === false && isWindowsDrivePath(meta.filePath))
+        ? []
+        : [meta.filePath];
+    }),
   ]);
-  return { markdownFileLinkMetaByHref, inlineCodeFileLinkMetaByText, fileLinkParentSuffixByPath };
+  return JSON.stringify([...suffixes]);
+}
+
+function parseFileLinkParentSuffixes(key: string): ReadonlyMap<string, string> {
+  return new Map(JSON.parse(key) as Array<[string, string]>);
 }
 
 function useChatMarkdownState(
@@ -919,7 +927,7 @@ function useChatMarkdownState(
     issuesEnabled,
     availableEditors,
     revealInFileManager,
-    isMacOS,
+    hostOS,
     serverBrowser,
     windowsDrivePaths,
     homeDirectory,
@@ -1019,15 +1027,16 @@ function useChatMarkdownState(
   // Subscribe so hydrated settings apply before the anchor synchronously decides whether to intercept _blank.
   const linkTargetPreference = useClientSettings((settings) => settings.browserLinkTarget);
   const mathEnabled = useClientSettings((settings) => settings.mathRenderingEnabled);
-  // Keyed by the file links found, not the text, so streamed text that adds none keeps the
-  // renderer context, and every block reading it, unchanged.
-  // A template literal marks the key as a string, so the compiler memoizes the maps on its value.
+  // Keyed by the suffixes, not the text or its links, so streamed text keeps the renderer context,
+  // and every block reading it, unchanged until a second file with the same name appears.
+  // A template literal marks a key as a string, so the compiler memoizes on its value.
   const fileLinksKey = sourceControlContent
     ? EMPTY_PREFIX_FILE_LINK_SOURCES.key
     : // oxlint-disable-next-line typescript/no-unnecessary-template-expression -- Keep the key a primitive for React Compiler.
       `${tree ? treeFileLinkSourcesKey(tree, { cwd, dir: imageBaseDir ?? cwd, homeDirectory, windowsDrivePaths }) : fileLinkSourcesKey(text, cwd, imageBaseDir, homeDirectory, resolvedStreamingBlocks)}`;
-  const { markdownFileLinkMetaByHref, inlineCodeFileLinkMetaByText, fileLinkParentSuffixByPath } =
-    resolveFileLinkSources(fileLinksKey, cwd, imageBaseDir, homeDirectory, windowsDrivePaths);
+  // oxlint-disable-next-line typescript/no-unnecessary-template-expression -- Keep the key a primitive for React Compiler.
+  const parentSuffixesKey = `${fileLinkParentSuffixesKey(fileLinksKey, cwd, imageBaseDir, homeDirectory, windowsDrivePaths)}`;
+  const fileLinkParentSuffixByPath = parseFileLinkParentSuffixes(parentSuffixesKey);
   const resolveThreadPullRequest = (
     href: string,
   ): (ThreadPullRequestKey & { readonly url: string }) | null => {
@@ -1261,7 +1270,8 @@ function useChatMarkdownState(
         cwd,
         findWorkspaceMatch: () => findWorkspaceFileMatch(fileLinkMeta),
       });
-    const isAppBundle = isMacOS && fileLinkMeta.filePath.endsWith(".app");
+    const appIcon = appLinkIcon(fileLinkMeta.filePath, hostOS);
+    const isAppBundle = hostOS === "darwin" && fileLinkMeta.filePath.endsWith(".app");
     const canOpenApp =
       environmentId !== null &&
       isAppBundle &&
@@ -1286,11 +1296,11 @@ function useChatMarkdownState(
         href={fileLinkMeta.targetPath}
         targetPath={fileLinkMeta.targetPath}
         iconPath={
-          isAppBundle && cwd
+          appIcon && cwd
             ? resolveWorkspaceFilePath(fileLinkMeta.filePath, cwd)
             : fileLinkMeta.filePath
         }
-        isAppBundle={isAppBundle}
+        appIcon={appIcon}
         workspaceRelativePath={fileLinkMeta.workspaceRelativePath}
         panelPath={isAppBundle ? null : panelPath}
         label={fileLinkLabel(
@@ -1321,7 +1331,7 @@ function useChatMarkdownState(
               : undefined
         }
         resolveDragPath={async () =>
-          resolvePathLinkTarget((await resolveHostPath()).absolutePath, cwd ?? "")
+          resolveLiteralFilePath((await resolveHostPath()).absolutePath, cwd ?? "")
         }
         resolveCopyPaths={async () =>
           markdownFileCopyPaths(fileLinkMeta, await resolveHostPath(), cwd)
@@ -1386,13 +1396,11 @@ function useChatMarkdownState(
     imageBaseDir,
     mediaSizes,
     workspaceMutationId,
-    inlineCodeFileLinkMetaByText,
     inline,
     mathEnabled,
     isStreaming,
     previewMarkdownFences,
     linkTargetPreference,
-    markdownFileLinkMetaByHref,
     onTaskListChange,
     onUseArtifactTemplate,
     onRunShellCommand,
@@ -1432,6 +1440,8 @@ const ChatMarkdownRendererContext = React.createContext<
 
 // Isolate streamed source text from the renderer context; only offset-based renderers need it.
 const ChatMarkdownTextContext = React.createContext("");
+// Bumps only when a reused pre-parsed tree (e.g. FileMarkdownPreview) updates authored link syntax.
+const ChatMarkdownLinkRevisionContext = React.createContext(0);
 
 // A quote card is a block. These say nothing else shares its paragraph or list item on that side.
 const LIST_MARKER = String.raw`(?:[-*+]|\d+[.)])[ \t]+`;
@@ -1474,16 +1484,18 @@ function MarkdownCode({
     cwd,
     homeDirectory,
     imageBaseDir,
-    inlineCodeFileLinkMetaByText,
     fileLinkChip,
     sourceControlContent,
     windowsDrivePaths,
   } = use(ChatMarkdownRendererContext);
   if (!sourceControlContent && node?.properties?.dataInlineCode != null) {
     const codeText = nodeToPlainText(children);
-    const fileLinkMeta =
-      inlineCodeFileLinkMetaByText.get(codeText.trim()) ??
-      resolveInlineCodeFileLinkMeta(codeText, cwd, imageBaseDir ?? cwd, homeDirectory);
+    const fileLinkMeta = resolveInlineCodeFileLinkMeta(
+      codeText.trim(),
+      cwd,
+      imageBaseDir ?? cwd,
+      homeDirectory,
+    );
     // Code is linked by its shape alone. On a host that cannot open drive paths, `C:\x` names a
     // file on another machine, so it stays code instead of a chip that opens nothing.
     if (
@@ -1628,7 +1640,6 @@ const CHAT_MARKDOWN_COMPONENTS = {
       environmentId,
       homeDirectory,
       imageBaseDir,
-      markdownFileLinkMetaByHref,
       sourceControlContent,
       threadRef,
       openMarkdownMedia,
@@ -1652,8 +1663,11 @@ const CHAT_MARKDOWN_COMPONENTS = {
       renderContextReference,
       windowsDrivePaths,
     } = use(ChatMarkdownRendererContext);
-    const text = use(ChatMarkdownTextContext);
     const citation = href ? parseAssistantCitationHref(href) : null;
+    const contextReference = href ? parseComposerContextHref(href) : null;
+    // Only these embeds depend on the text around them. Reading it for every link would render
+    // each one again, and scan the whole message, on every streamed update.
+    const text = citation || contextReference ? use(ChatMarkdownTextContext) : "";
     const before = node?.position?.start.offset;
     const after = node?.position?.end.offset;
     // Functions, as most links are not cards and `text` can be long.
@@ -1682,7 +1696,6 @@ const CHAT_MARKDOWN_COMPONENTS = {
         <span>{label ?? gt`Thread`}</span>
       );
     }
-    const contextReference = href ? parseComposerContextHref(href) : null;
     if (contextReference) {
       const label = hastPlainTextDeep(node) || contextReference.contextId;
       return renderContextReference ? (
@@ -1720,8 +1733,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
       return children;
     const fileLinkMeta =
       !sourceControlContent && normalizedHref
-        ? (markdownFileLinkMetaByHref.get(normalizedHref) ??
-          resolveMarkdownFileLinkMeta(normalizedHref, cwd, imageBaseDir ?? cwd, homeDirectory))
+        ? resolveMarkdownFileLinkMeta(normalizedHref, cwd, imageBaseDir ?? cwd, homeDirectory)
         : null;
     if (!fileLinkMeta) {
       const faviconHost = resolveExternalWebLinkHost(href);
@@ -2018,9 +2030,8 @@ const CHAT_MARKDOWN_COMPONENTS = {
     }
 
     const label = nodeToPlainText(children);
-    const start = node?.position?.start.offset;
-    const end = node?.position?.end.offset;
-    const source = start !== undefined && end !== undefined ? text.slice(start, end) : "";
+    use(ChatMarkdownLinkRevisionContext);
+    const source = authoredMarkdownLinkSource(node);
     const copyMarkdown =
       source.startsWith("[") && source.includes("](")
         ? source
@@ -2308,9 +2319,15 @@ const CHAT_MARKDOWN_COMPONENTS = {
       >
         <Suspense
           fallback={
-            <pre {...props} className="invisible" aria-hidden>
-              {children}
-            </pre>
+            // Plain text looks the same once highlighted. While streaming, the highlighted block
+            // fades in, so showing this first would flash.
+            !isStreaming && isPlainTextFence(language) ? (
+              <pre {...props}>{children}</pre>
+            ) : (
+              <pre {...props} className="invisible" aria-hidden>
+                {children}
+              </pre>
+            )
           }
         >
           <SuspenseShikiCodeBlock
@@ -2503,7 +2520,6 @@ function markdownIslandOptions(state: ChatMarkdownComponentState): MarkdownIslan
     headingLevelOffset,
     homeDirectory,
     imageBaseDir,
-    inlineCodeFileLinkMetaByText,
     onTaskListChange,
     skills,
     sourceControlContent,
@@ -2511,7 +2527,6 @@ function markdownIslandOptions(state: ChatMarkdownComponentState): MarkdownIslan
   const options: MarkdownIslandOptions = {
     components: CHAT_MARKDOWN_COMPONENTS,
     variant: String(headingLevelOffset),
-    // The inline code map only holds spans the resolver below accepts, so it cannot change an island.
     islandInputs: [
       skills,
       sourceControlContent,
@@ -2536,11 +2551,9 @@ function markdownIslandOptions(state: ChatMarkdownComponentState): MarkdownIslan
           return node.properties.type === "checkbox" && onTaskListChange !== undefined;
         case "code": {
           if (sourceControlContent || node.properties.dataInlineCode == null) return false;
-          const codeText = hastPlainTextDeep(node);
+          const codeText = hastPlainTextDeep(node).trim();
           return (
-            (inlineCodeFileLinkMetaByText.get(codeText.trim()) ??
-              resolveInlineCodeFileLinkMeta(codeText, cwd, imageBaseDir ?? cwd, homeDirectory)) !=
-            null
+            resolveInlineCodeFileLinkMeta(codeText, cwd, imageBaseDir ?? cwd, homeDirectory) != null
           );
         }
         case "p":
@@ -2598,8 +2611,14 @@ const MarkdownSource = memo(function MarkdownSource({
   const entry = render.parse(text, offset);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Caching during render would make React Compiler rebuild the element when `cache` flips.
   useEffect(() => {
-    if (cache) render.remember(entry);
-  }, [render, entry, cache]);
+    if (cache) {
+      render.remember(entry);
+      render.release(entry);
+      return;
+    }
+    render.retain(text, offset, entry);
+    return () => render.release(entry);
+  }, [render, entry, cache, text, offset]);
   const islandState = use(ChatMarkdownRendererContext);
   return (
     <ChatMarkdownTextContext value={text}>
@@ -2704,9 +2723,12 @@ function ChatMarkdown({
           streamingBlocks.tail.includes("★ Insight")
         : text.includes("★ Insight")),
   });
+  const linkRevision = tree ? recordMarkdownLinkSources(tree, text) : 0;
   const sources = tree ? (
     <ChatMarkdownTextContext value={text}>
-      {renderHastWithIslands(tree, markdownIslandOptions(componentState))}
+      <ChatMarkdownLinkRevisionContext value={linkRevision}>
+        {renderHastWithIslands(tree, markdownIslandOptions(componentState))}
+      </ChatMarkdownLinkRevisionContext>
     </ChatMarkdownTextContext>
   ) : streamingBlocks === null ? (
     [

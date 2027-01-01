@@ -28,6 +28,7 @@ import { useFormattingLocale, useMessages } from "../../i18n/messages.ts";
 import { useElapsedClock } from "../../lib/useSecondClock.ts";
 import { serverEnvironment } from "../../state/server.ts";
 import { environmentThreadShells, projectAtomOrNone } from "../../state/threads.ts";
+import { TABULAR_FONT } from "../../ui/fonts.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { type Theme, useTheme } from "../../ui/theme.ts";
 import { ProviderIcon, ProviderInstanceIcon } from "../modelPicker/ProviderIcon.tsx";
@@ -58,6 +59,8 @@ const HALO_LAYOUT = {
 
 export function toneColor(theme: Theme, tone: SubagentRowTone): string {
   switch (tone) {
+    case "needsYou":
+      return theme.warningForeground;
     case "working":
       return theme.working;
     case "completed":
@@ -89,6 +92,7 @@ export function SubagentStatusDot(props: { readonly tone: SubagentRowTone }) {
 
 /** One segment of a row's metadata line. `shrink` lets it truncate when the line runs out of room. */
 export function MetaText(props: {
+  readonly tabular?: boolean;
   readonly children: string;
   readonly color?: string;
   readonly medium?: boolean;
@@ -98,6 +102,7 @@ export function MetaText(props: {
   return (
     <Text
       fontSize={13}
+      {...(props.tabular ? { font: TABULAR_FONT } : {})}
       fontWeight={props.medium === true ? "medium" : "regular"}
       color={props.color ?? theme.muted}
       numberOfLines={1}
@@ -151,7 +156,7 @@ function LiveMetaElapsed(props: {
   return elapsedMs === null ? null : (
     <>
       <MetaSeparator />
-      <MetaText>{formatLiveDuration(elapsedMs, m, locale)}</MetaText>
+      <MetaText tabular>{formatLiveDuration(elapsedMs, m, locale)}</MetaText>
     </>
   );
 }
@@ -281,6 +286,8 @@ export interface HoistedSubagentMetadataContext {
   readonly parentShell: OrchestrationV2ThreadShell | null;
   readonly childShell: OrchestrationV2ThreadShell | null;
   readonly projectsById: ReadonlyMap<ProjectId, OrchestrationProjectShell>;
+  /** The screen names the model once, for all its rows. The segments then bring their separator. */
+  readonly modelNamedOnce?: boolean;
 }
 
 /** Provider, model and workspace, as segments of a metadata line the caller lays out. */
@@ -300,6 +307,7 @@ export function SubagentMetadataSegments(props: {
     childProject: hoisted.childShell
       ? (hoisted.projectsById.get(hoisted.childShell.projectId) ?? null)
       : null,
+    modelNamedOnce: hoisted.modelNamedOnce === true,
   };
   // A linked environment's task runs a provider of that environment, outside the screen's lookup.
   return subagent.remoteChild === undefined ? (
@@ -368,6 +376,7 @@ function ResolvedSubagentMetadataSegments(props: {
   readonly child: OrchestrationV2ThreadShell | undefined;
   readonly parentProject: OrchestrationProjectShell | null;
   readonly childProject: OrchestrationProjectShell | null;
+  readonly modelNamedOnce?: boolean;
 }) {
   const { subagent, subagentProvider, parent, child, parentProject, childProject } = props;
   const theme = useTheme();
@@ -390,10 +399,19 @@ function ResolvedSubagentMetadataSegments(props: {
   const effort = formatSubagentEffort({ modelSlug, modelSelection: selection, provider });
   return (
     <>
-      <SubagentProviderSegment
-        provider={subagentProvider}
-        labels={[modelLabel, ...(effort ? [effort] : [])]}
-      />
+      {props.modelNamedOnce ? (
+        effort ? (
+          <>
+            <MetaSeparator />
+            <MetaText shrink>{effort}</MetaText>
+          </>
+        ) : null
+      ) : (
+        <SubagentProviderSegment
+          provider={subagentProvider}
+          labels={[modelLabel, ...(effort ? [effort] : [])]}
+        />
+      )}
       {workspace.map(({ label, value }) => (
         <View key={label} layout={SEGMENT_LAYOUT}>
           <MetaSeparator />

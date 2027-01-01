@@ -7,6 +7,7 @@ import {
   type OrchestrationV2ThreadFamily,
   type OrchestrationV2ThreadShell,
   isListedThreadLineage,
+  isOrchestrationV2WorkActive,
   isProviderNativeSubagentThread,
 } from "@t3tools/contracts/orchestrationV2";
 import { requestOutlivesRun } from "@t3tools/shared/agentAwareness";
@@ -18,14 +19,17 @@ import * as Atom from "effect/reactivity/Atom";
 import { sameData, sameDataIgnoring } from "./sameData.ts";
 import { getShellArrayReplacementIndex } from "./shellReducer.ts";
 
-import type { EnvironmentThreadShell, PendingSubagentRequest } from "./models.ts";
+import type { EnvironmentThreadShell, PendingSubagentRequest, ThreadStructure } from "./models.ts";
 import {
   delegatedChildIsWorking,
   presentThreadShell,
+  resolveThreadWorkingStartedAt,
   shellRuntime,
   threadFollowsConnection,
   threadRuntimeIsActive,
 } from "./models.ts";
+import type { CaptainWorker, ListedCaptain } from "./captain.ts";
+import { threadFamilyRead } from "./threadFamilies.ts";
 import { createListedThreadGroupsCache } from "./threadGroups.ts";
 import { hasUnseenPermissionDenial } from "./threadSettled.ts";
 import { hiddenThreadKeys, NO_HIDDEN_THREADS } from "./threadTagFilter.ts";
@@ -85,8 +89,8 @@ export function isShownUnderParent(
 }
 
 /**
- * Keys of the copies that moved threads left behind, where this client also lists the thread
- * they continue as. The two are one conversation, so lists show only where it continues. A copy
+ * Keys of the copies that moved threads left behind, where this client also lists a thread
+ * they continue as. They are one conversation, so lists show only where it continues. A copy
  * whose continuation the client cannot list stays, and opening it follows the move, unless
  * `movedCopyKeysAtom` dropped it because the continuation was archived or deleted.
  */
@@ -120,7 +124,8 @@ export function movedThreadCopyKeys(
     ),
   );
   for (const copy of departed) {
-    if (listed.has(copy.continuesAs)) copies.add(copy.key);
+    // After a second move, the latest thread names a middle copy this client may not have.
+    if (listed.has(copy.continuesAs) || copies.has(copy.continuesAs)) copies.add(copy.key);
   }
   return copies;
 }
@@ -203,14 +208,21 @@ const atOrAfter = (at: DateTime.Utc | null | undefined, since: DateTime.Utc) =>
 
 // The server wakes an idle parent for its child's question in a later commit, and again when a
 // blocking wait on the child ends, unless the user stopped it. Until a run requested after the
-// question ends, or a stop after it, the coordinator is still about to answer.
+// question ends, or a stop after it, the coordinator is still about to answer. A captain takes
+// every wake into the turn it is in, so the end of that turn settles it too.
 const wakeIsPending = (parent: OrchestrationV2ThreadShell, askedAt: DateTime.Utc) =>
   parent.status === "queued" ||
   !(
     atOrAfter(parent.latestRunRequestedAt, askedAt) ||
-    ((parent.status === "interrupted" || parent.status === "cancelled") &&
+    ((parent.status === "interrupted" || parent.status === "cancelled" || parent.captain != null) &&
       atOrAfter(parent.latestRunCompletedAt, askedAt))
   );
+
+/** Whether `parent` is still about to answer a question its child asked at `askedAt`. */
+export const isAnsweringChildQuestion = (
+  parent: OrchestrationV2ThreadShell,
+  askedAt: DateTime.Utc,
+): boolean => isChildRunLive(parent) || wakeIsPending(parent, askedAt);
 
 const rolledUpRequest = (
   thread: OrchestrationV2ThreadShell,
@@ -226,6 +238,12 @@ function sideChatRequest(thread: OrchestrationV2ThreadShell): PendingSubagentReq
   if (thread.lineage.sideChat !== true) return null;
   return requestOf(thread) ?? (waitsOnUser(thread) ? "user_input" : null);
 }
+
+/** A question its agent asked without waiting stays open, and answerable, after the run ends. */
+const hasOpenQuestion = (thread: OrchestrationV2ThreadShell) =>
+  (thread.lineage.relationshipToParent === "subagent" || thread.delegatedFrom !== undefined) &&
+  thread.pendingRuntimeRequest?.kind === "user_input" &&
+  thread.pendingRuntimeRequest.blocking === false;
 
 const asksParent = (thread: OrchestrationV2ThreadShell) =>
   subagentRequest(thread) !== null || sideChatRequest(thread) !== null;
@@ -271,9 +289,11 @@ export function pendingSubagentRequestsByThread(
       continue;
     }
     if (child.lineage.relationshipToParent !== "subagent") continue;
-    const request = rolledUpRequest(child, subagentRequest(child));
+    const own = subagentRequest(child);
+    if (parentId === null || (own === null && !hasOpenQuestion(child))) continue;
+    const parent = threadOf(parentId);
+    const request = rolledUpRequest(child, own ?? (parent?.captain ? "user_input" : null));
     if (request === null) continue;
-    const parent = parentId === null ? undefined : threadOf(parentId);
     const askedAt = child.pendingRuntimeRequest?.createdAt;
     if (
       request === "user_input" &&
@@ -521,10 +541,15 @@ export function createEnvironmentThreadShellAtoms(input: {
     environmentId: EnvironmentId,
     threadId: ThreadId,
   ) => Atom.Atom<AsyncResult.AsyncResult<OrchestrationV2ThreadFamily, unknown>>;
+  readonly subagentsSourceAtom?: (
+    ref: ScopedThreadRef,
+  ) => Atom.Atom<Pick<ThreadStructure, "subagents"> | null>;
   /** Tags whose threads display lists leave out; null while the filter is off. */
   readonly hiddenThreadTagsAtom: (
     environmentId: EnvironmentId,
   ) => Atom.Atom<ReadonlyArray<string> | null>;
+  /** For a host that lists cached threads before it reads every config: true until it has. */
+  readonly hiddenThreadTagsUnreadAtom?: (environmentId: EnvironmentId) => Atom.Atom<boolean>;
   /** The environment's Thread groups setting. While off, its threads read as having no group. */
   readonly threadGroupsEnabledAtom: (environmentId: EnvironmentId) => Atom.Atom<boolean>;
 }) {
@@ -996,13 +1021,6 @@ export function createEnvironmentThreadShellAtoms(input: {
     }).pipe(Atom.withLabel(`environment-thread-workspace:${key}`));
   });
 
-  const hasChildThreadInputsAtom = Atom.make((get) => {
-    for (const environmentId of enabledEnvironmentIds(get(input.catalogValueAtom))) {
-      if (get(environmentThreadsAtom(environmentId)).some(asksParent)) return true;
-    }
-    return false;
-  }).pipe(Atom.withLabel("environment-has-child-thread-inputs"));
-
   const childrenByParentKeyAtom = Atom.make((get) => {
     const children = new Map<
       string,
@@ -1037,52 +1055,104 @@ export function createEnvironmentThreadShellAtoms(input: {
   // Child approvals and questions are hidden with their sidebar rows. Read their
   // shell summaries, without subscribing to every child transcript. A task
   // delegated to a linked environment is a child too, with its own subagents.
-  const childThreadInputsAtomFamily = Atom.family((key: string) => {
-    let previous: ReadonlyArray<EnvironmentThreadShell> = [];
-    return Atom.make((get) => {
-      if (!get(hasChildThreadInputsAtom)) {
-        if (previous.length !== 0) previous = [];
-        return previous;
+  const makeAskingThreadsFamily = (
+    label: string,
+    asks: (thread: OrchestrationV2ThreadShell) => boolean,
+  ) => {
+    const anyAsksAtom = Atom.make((get) => {
+      for (const environmentId of enabledEnvironmentIds(get(input.catalogValueAtom))) {
+        if (get(environmentThreadsAtom(environmentId)).some(asks)) return true;
       }
-      const children = get(childrenByParentKeyAtom);
-      const seen = new Set<string>([key]);
-      const pending = [key];
-      const next: EnvironmentThreadShell[] = [];
-      for (const parent of pending) {
-        for (const { environmentId, thread } of children.get(parent) ?? []) {
-          const childKey = threadKey({ environmentId, threadId: thread.id });
-          if (seen.has(childKey)) continue;
-          seen.add(childKey);
-          pending.push(childKey);
-          if (asksParent(thread)) {
-            next.push(
-              scopedThread(
-                environmentId,
-                thread,
-                get(pendingSubagentRequestsAtom(environmentId)),
-                get(input.connectionPhaseAtom(environmentId)),
-              ),
-            );
+      return false;
+    }).pipe(Atom.withLabel(`environment-has-${label}`));
+    return Atom.family((key: string) => {
+      let previous: ReadonlyArray<EnvironmentThreadShell> = [];
+      return Atom.make((get) => {
+        if (!get(anyAsksAtom)) {
+          if (previous.length !== 0) previous = [];
+          return previous;
+        }
+        const children = get(childrenByParentKeyAtom);
+        const seen = new Set<string>([key]);
+        const pending = [key];
+        const next: EnvironmentThreadShell[] = [];
+        for (const parent of pending) {
+          for (const { environmentId, thread } of children.get(parent) ?? []) {
+            const childKey = threadKey({ environmentId, threadId: thread.id });
+            if (seen.has(childKey)) continue;
+            seen.add(childKey);
+            pending.push(childKey);
+            if (asks(thread)) {
+              next.push(
+                scopedThread(
+                  environmentId,
+                  thread,
+                  get(pendingSubagentRequestsAtom(environmentId)),
+                  get(input.connectionPhaseAtom(environmentId)),
+                ),
+              );
+            }
           }
         }
+        // Indicators read only ids, titles and the request, so other shell
+        // updates keep the old array.
+        if (
+          previous.length === next.length &&
+          previous.every(
+            (thread, index) =>
+              thread.environmentId === next[index]?.environmentId &&
+              thread.id === next[index]?.id &&
+              thread.title === next[index]?.title &&
+              thread.source.pendingRuntimeRequest?.id ===
+                next[index]?.source.pendingRuntimeRequest?.id &&
+              thread.source.activityRunStatus === next[index]?.source.activityRunStatus &&
+              thread.hasPendingApprovals === next[index]?.hasPendingApprovals,
+          )
+        ) {
+          return previous;
+        }
+        previous = next;
+        return next;
+      }).pipe(Atom.withLabel(`environment-${label}:${key}`));
+    });
+  };
+  const childThreadInputsAtomFamily = makeAskingThreadsFamily("child-thread-inputs", asksParent);
+  // A captain's user sees no child thread, so a question that outlived its run counts as well.
+  const captainThreadInputsAtomFamily = makeAskingThreadsFamily(
+    "captain-thread-inputs",
+    (thread) => asksParent(thread) || hasOpenQuestion(thread),
+  );
+
+  const captainWorkersAtomFamily = Atom.family((key: string) => {
+    let previous: ReadonlyArray<CaptainWorker> = [];
+    return Atom.make((get) => {
+      const next: CaptainWorker[] = [];
+      for (const { environmentId, thread } of get(childrenByParentKeyAtom).get(key) ?? []) {
+        if (
+          thread.lineage.sideChat === true ||
+          thread.archivedAt !== null ||
+          !delegatedChildIsWorking(thread) ||
+          // Its last known state can be old news.
+          get(input.connectionPhaseAtom(environmentId)) !== "connected"
+        ) {
+          continue;
+        }
+        const shell = scopedThread(
+          environmentId,
+          thread,
+          get(pendingSubagentRequestsAtom(environmentId)),
+          "connected",
+        );
+        next.push({
+          environmentId,
+          threadId: thread.id,
+          since: resolveThreadWorkingStartedAt(shell),
+        });
       }
-      // Indicators read only ids, titles and the request kind, so other shell
-      // updates keep the old array.
-      if (
-        previous.length === next.length &&
-        previous.every(
-          (thread, index) =>
-            thread.environmentId === next[index]?.environmentId &&
-            thread.id === next[index]?.id &&
-            thread.title === next[index]?.title &&
-            thread.hasPendingApprovals === next[index]?.hasPendingApprovals,
-        )
-      ) {
-        return previous;
-      }
+      if (sameData(previous, next)) return previous;
       previous = next;
       return next;
-    }).pipe(Atom.withLabel(`environment-child-thread-inputs:${key}`));
+    }).pipe(Atom.withLabel(`captain-workers:${key}`));
   });
 
   // A parent's side chats. Rows read only ids, titles and whether one needs the user, so
@@ -1223,6 +1293,27 @@ export function createEnvironmentThreadShellAtoms(input: {
     return next;
   }).pipe(Atom.withLabel("environment-hidden-thread-keys"));
 
+  // Navigation also leaves out what an unread config could hide. hiddenThreadKeysAtom does not: an
+  // open thread or notification closes when it is hidden, and these may turn out to be visible.
+  const unlistedThreadKeysAtom = Atom.make((get) => {
+    const unread = input.hiddenThreadTagsUnreadAtom;
+    const environments = Array.from(
+      enabledEnvironmentIds(get(input.catalogValueAtom)),
+      (environmentId) => ({
+        environmentId,
+        unread: unread !== undefined && get(unread(environmentId)),
+      }),
+    );
+    if (!environments.some((environment) => environment.unread)) return get(hiddenThreadKeysAtom);
+    return hiddenThreadKeys(
+      environments.map(({ environmentId, unread }) => ({
+        environmentId,
+        threads: get(environmentThreadsAtom(environmentId)),
+        hiddenTags: unread ? "unread" : get(input.hiddenThreadTagsAtom(environmentId)),
+      })),
+    );
+  }).pipe(Atom.withLabel("environment-unlisted-thread-keys"));
+
   // A copy whose continuation is listed is left to `movedThreadCopyKeys`, which honours scopes.
   // Shells leave out older settled threads, so a missing continuation hides its copy only while
   // the destination is live and either removed it this generation or reads its family without
@@ -1245,21 +1336,42 @@ export function createEnvironmentThreadShellAtoms(input: {
   const movedCopyKeysAtom = Atom.make((get) => {
     const next = new Set<string>();
     const enabled = new Set(enabledEnvironmentIds(get(input.catalogValueAtom)));
+    const moved: Array<{
+      readonly environmentId: EnvironmentId;
+      readonly thread: OrchestrationV2ThreadShell;
+    }> = [];
     for (const environmentId of enabled) {
       for (const thread of get(environmentThreadsAtom(environmentId))) {
         const handoff = thread.handoff;
+        if (handoff?.state !== "departed" && thread.movedFrom === undefined) continue;
+        moved.push({ environmentId, thread });
         if (
           handoff?.state === "departed" &&
           enabled.has(handoff.environmentId) &&
           !get(environmentThreadIndexAtom(handoff.environmentId)).has(handoff.threadId) &&
-          get(
-            continuationGoneAtom(
-              threadKey({ environmentId: handoff.environmentId, threadId: handoff.threadId }),
-            ),
-          )
+          get(continuationGoneAtom(threadKey(handoff)))
         ) {
           next.add(threadKey({ environmentId, threadId: thread.id }));
         }
+      }
+    }
+    if (next.size > 0) {
+      const earlierCopies = new Map<string, string[]>();
+      const link = (key: string, earlier: string) => {
+        const copies = earlierCopies.get(key);
+        if (copies === undefined) earlierCopies.set(key, [earlier]);
+        else copies.push(earlier);
+      };
+      for (const { environmentId, thread } of moved) {
+        const { handoff, movedFrom } = thread;
+        const key = threadKey({ environmentId, threadId: thread.id });
+        // Either end may lack its half: a stale source has no `handoff`, an older server no `movedFrom`.
+        if (movedFrom !== undefined) link(key, threadKey(movedFrom));
+        if (handoff?.state === "departed") link(threadKey(handoff), key);
+      }
+      // A Set's iteration also visits keys added during it, so this walks back through every move.
+      for (const key of next) {
+        for (const earlier of earlierCopies.get(key) ?? []) next.add(earlier);
       }
     }
     if (
@@ -1335,7 +1447,7 @@ export function createEnvironmentThreadShellAtoms(input: {
   const liveNavigationThreadShellsAtom = Atom.make((get): ReadonlyArray<EnvironmentThreadShell> => {
     const next: EnvironmentThreadShell[] = [];
     const underParent = get(delegatedUnderParentAtom);
-    const hidden = get(hiddenThreadKeysAtom);
+    const hidden = get(unlistedThreadKeysAtom);
     const liveDestinationCopies = get(movedCopyKeysAtom);
     const remote = get(remoteWorkAtom);
     for (const environmentId of enabledEnvironmentIds(get(input.catalogValueAtom))) {
@@ -1379,6 +1491,32 @@ export function createEnvironmentThreadShellAtoms(input: {
   const readListedGroups = createListedThreadGroupsCache();
   const listedThreadGroupsAtom = Atom.make((get) =>
     readListedGroups(get(navigationThreadShellsAtom)),
+  );
+
+  /** Every captain in the lists, the newest first. Their activity changes neither names nor order. */
+  const listedCaptainsAtom = Atom.make((get): ReadonlyArray<ListedCaptain> => {
+    const captains = get(navigationThreadShellsAtom).filter(
+      (thread) =>
+        thread.captain != null &&
+        thread.archivedAt === null &&
+        thread.settledOverride !== "settled",
+    );
+    return captains
+      .sort((left, right) => right.createdAt.localeCompare(left.createdAt))
+      .map(({ environmentId, id, title }) => ({ environmentId, id, title }));
+  }).pipe(
+    Atom.withEquality(
+      (left: ReadonlyArray<ListedCaptain>, right: ReadonlyArray<ListedCaptain>) =>
+        left.length === right.length &&
+        left.every((captain, index) => {
+          const other = right[index]!;
+          return (
+            captain.id === other.id &&
+            captain.environmentId === other.environmentId &&
+            captain.title === other.title
+          );
+        }),
+    ),
   );
 
   // Quiet subagent children grouped by parent thread; suppresses streaming ticks on running subagents.
@@ -1435,7 +1573,39 @@ export function createEnvironmentThreadShellAtoms(input: {
     );
   });
 
+  const removalsAtom = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make((get) => get(input.shellStateAtom(environmentId)).removedAt),
+  );
+
+  // A replacement family can lag parent detail. Remember only children already known to be
+  // missing, so new children that finished offline can show before the family catches up.
+  const excludedSubagentIds = Atom.family((key: string) => {
+    const ref = parseThreadKey(key);
+    return Atom.make((get): ReadonlySet<ThreadId> | null => {
+      if (!input.subagentsSourceAtom || get(environmentRemovedAtom(ref.environmentId))) return null;
+      const read = threadFamilyRead(get(input.threadFamilyAtom(ref.environmentId, ref.threadId)));
+      const previous = Option.getOrNull(get.self<ReadonlySet<ThreadId> | null>());
+      const removals = read === "settled" ? null : get(removalsAtom(ref.environmentId));
+      const source = get(input.subagentsSourceAtom(ref));
+      if (!source?.subagents.length) return read === "settled" ? null : previous;
+      const present = new Set(get(descendantSubagentsAtomFamily(key)).map((shell) => shell.id));
+      const excluded = new Set<ThreadId>();
+      for (const { childThreadId, status } of source.subagents) {
+        if (
+          childThreadId !== null &&
+          (removals === null || removals.has(childThreadId) || previous?.has(childThreadId)) &&
+          !present.has(childThreadId) &&
+          !isOrchestrationV2WorkActive(status)
+        ) {
+          excluded.add(childThreadId);
+        }
+      }
+      return excluded.size > 0 ? excluded : null;
+    }).pipe(Atom.setIdleTTL(0));
+  });
+
   return {
+    excludedSubagentIdsAtom: (ref: ScopedThreadRef) => excludedSubagentIds(threadKey(ref)),
     environmentThreadsAtom,
     environmentThreadIndexAtom,
     environmentThreadRefsAtom,
@@ -1449,6 +1619,7 @@ export function createEnvironmentThreadShellAtoms(input: {
     liveNavigationThreadShellsAtom,
     navigationThreadShellsAtom,
     listedThreadGroupsAtom,
+    listedCaptainsAtom,
     delegatedUnderParentAtom,
     pendingSubagentRequestsAtom,
     threadShellsForProjectRefsAtom: (refs: ReadonlyArray<ScopedProjectRef>) =>
@@ -1457,6 +1628,10 @@ export function createEnvironmentThreadShellAtoms(input: {
     quietThreadShellAtom: (ref: ScopedThreadRef) => quietThreadShellAtomFamily(threadKey(ref)),
     threadWorkspaceAtom: (ref: ScopedThreadRef) => threadWorkspaceAtomFamily(threadKey(ref)),
     childThreadInputsAtom: (ref: ScopedThreadRef) => childThreadInputsAtomFamily(threadKey(ref)),
+    /** The threads a captain runs that ask for something, also when their own run is over. */
+    captainThreadInputsAtom: (ref: ScopedThreadRef) =>
+      captainThreadInputsAtomFamily(threadKey(ref)),
+    captainWorkersAtom: (ref: ScopedThreadRef) => captainWorkersAtomFamily(threadKey(ref)),
     descendantSubagentsAtom: (ref: ScopedThreadRef) =>
       descendantSubagentsAtomFamily(threadKey(ref)),
     sideChatsAtom: (ref: ScopedThreadRef) => sideChatsAtomFamily(threadKey(ref)),

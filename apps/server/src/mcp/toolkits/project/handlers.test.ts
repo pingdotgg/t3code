@@ -59,12 +59,16 @@ const clientLaunchHarness = (input: {
   readonly linked?: boolean;
   readonly defaultRuntimeMode?: RuntimeMode;
   readonly defaultThreadEnvMode?: "local" | "worktree";
+  readonly newWorktreesStartFromOrigin?: boolean;
   readonly fallbackModel?: ModelSelection;
   readonly providers?: readonly ServerProvider[];
   /** Where Settings saves a project's model; the legacy project field stays null. */
   readonly overrideModel?: ModelSelection;
+  readonly overrideThreadEnvMode?: "local" | "worktree";
   /** The environment's default model, for a project without its own, turned off in the model list. */
   readonly hiddenEnvironmentModel?: ModelSelection;
+  /** Neither the project nor the environment has a saved default model. */
+  readonly noDefaultModel?: true;
   readonly defaultAutoPull?: boolean;
   readonly launched: Array<ThreadLaunch.ThreadLaunchInput>;
   readonly workspaceRoot?: string;
@@ -84,7 +88,9 @@ const clientLaunchHarness = (input: {
     model: "claude-opus",
   };
   const projectDefaultModel =
-    input.overrideModel === undefined && input.hiddenEnvironmentModel === undefined
+    input.overrideModel === undefined &&
+    input.hiddenEnvironmentModel === undefined &&
+    input.noDefaultModel === undefined
       ? modelSelection
       : null;
   const workspaceRoot = input.workspaceRoot ?? "/projects/client-target";
@@ -119,12 +125,22 @@ const clientLaunchHarness = (input: {
       ...(input.defaultThreadEnvMode === undefined
         ? {}
         : { defaultThreadEnvMode: input.defaultThreadEnvMode }),
-      ...(input.overrideModel === undefined
+      ...(input.newWorktreesStartFromOrigin === undefined
+        ? {}
+        : { newWorktreesStartFromOrigin: input.newWorktreesStartFromOrigin }),
+      ...(input.overrideModel === undefined && input.overrideThreadEnvMode === undefined
         ? {}
         : {
             projectSettingsFolded: true,
             projectSettingsOverrides: {
-              [projectId]: { defaultModelSelection: input.overrideModel },
+              [projectId]: {
+                ...(input.overrideModel === undefined
+                  ? {}
+                  : { defaultModelSelection: input.overrideModel }),
+                ...(input.overrideThreadEnvMode === undefined
+                  ? {}
+                  : { defaultThreadEnvMode: input.overrideThreadEnvMode }),
+              },
             },
           }),
     },
@@ -209,15 +225,39 @@ const clientLaunchHarness = (input: {
           const launchedThreadId = launch.threadId ?? ThreadId.make("thread:launched");
           return Effect.succeed({
             threadId: launchedThreadId,
-            projection: idleThreadProjection({
-              ...liveThreadShell(launchedThreadId, {
-                runtimeMode: launch.runtimeMode,
-                interactionMode: launch.interactionMode,
+            projection: {
+              ...idleThreadProjection({
+                ...liveThreadShell(launchedThreadId, {
+                  runtimeMode: launch.runtimeMode,
+                  interactionMode: launch.interactionMode,
+                }),
+                projectId: launch.projectId,
+                title: launch.title,
+                modelSelection: launch.modelSelection ?? modelSelection,
               }),
-              projectId: launch.projectId,
-              title: launch.title,
-              modelSelection: launch.modelSelection ?? modelSelection,
-            }),
+              runs:
+                launch.initialMessage === undefined
+                  ? []
+                  : [
+                      {
+                        id: RunId.make(`run:${launchedThreadId}`),
+                        threadId: launchedThreadId,
+                        ordinal: 1,
+                        providerInstanceId: modelSelection.instanceId,
+                        modelSelection: launch.modelSelection ?? modelSelection,
+                        providerThreadId: null,
+                        userMessageId: launch.initialMessage.messageId!,
+                        rootNodeId: null,
+                        activeAttemptId: null,
+                        status: "starting",
+                        requestedAt: DateTime.makeUnsafe(0),
+                        startedAt: null,
+                        completedAt: null,
+                        checkpointId: null,
+                        contextHandoffId: null,
+                      },
+                    ],
+            },
             resumed: false,
           });
         },
@@ -546,6 +586,39 @@ it.effect("launches a review only with PR access and a recognized URL", () =>
   ),
 );
 
+it.effect("a launch refusing a sent attachment says how to prepare a fresh upload", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
+      const { projectId, modelSelection, call } = yield* clientLaunchHarness({
+        runtimeModeCeiling: "full-access",
+        launched,
+      });
+      const result = yield* call("t3_thread_launch", {
+        projectId,
+        modelSelection,
+        title: "Reuse",
+        message: "Look at this",
+        attachments: [
+          {
+            type: "image",
+            id: "thread-source-c4d0134a-3f9e-4384-bcc1-74a09c5eadc7",
+            name: "shot.png",
+            mimeType: "image/png",
+            sizeBytes: 68,
+          },
+        ],
+      });
+
+      expect(launched).toHaveLength(0);
+      expect(result.at(-1)?.result).toMatchObject({
+        code: "invalid_request",
+        message: expect.stringContaining("t3_attachment_prepare_upload"),
+      });
+    }),
+  ),
+);
+
 it.effect("a worker launched by a thread starts with that thread's tool overrides", () =>
   Effect.scoped(
     Effect.gen(function* () {
@@ -569,9 +642,17 @@ it.effect("a worker launched by a thread starts with that thread's tool override
           toolOverrides,
         },
       });
-      yield* call("t3_thread_launch", { projectId, title: "Worker", modelSelection });
+      const result = yield* call("t3_thread_launch", {
+        projectId,
+        title: "Worker",
+        modelSelection,
+        message: "Fix the bug",
+      });
 
       expect(launched[0]?.toolOverrides).toEqual(toolOverrides);
+      // T3 can wake a thread, so only callers outside one are told to wait.
+      expect(result.at(-1)?.result).toMatchObject({ runId: expect.any(String) });
+      expect(result.at(-1)?.result).not.toHaveProperty("next");
     }),
   ),
 );
@@ -788,8 +869,12 @@ it.effect("a launch retried with the same clientRequestId replays the first one"
           ...(clientRequestId === undefined ? {} : { clientRequestId }),
         });
 
-      yield* launch("fix-1");
-      yield* launch("fix-1");
+      const first = (yield* launch("fix-1")).at(-1)?.result;
+      const retried = (yield* launch("fix-1")).at(-1)?.result;
+      const { threadId, runId, next } = first as Record<string, string>;
+      // No thread hears that the run ended, so a retry that recovers a lost reply says how to wait too.
+      expect(next).toContain(JSON.stringify({ threadId, runId, untilDelegatedWorkSettled: true }));
+      expect(retried).toEqual(first);
       yield* launch("fix-2");
       yield* launch(undefined);
       yield* launch(undefined);
@@ -801,6 +886,9 @@ it.effect("a launch retried with the same clientRequestId replays the first one"
       expect(ids[2]).not.toEqual(ids[0]);
       // Without a key every launch is new.
       expect(ids[3]).not.toEqual(ids[4]);
+
+      const idle = (yield* call("t3_thread_launch", { title: "Idle", projectId })).at(-1)?.result;
+      expect(idle).not.toHaveProperty("next");
     }),
   ),
 );
@@ -967,12 +1055,18 @@ it.effect("a launch that omits its workspace follows the new-threads-in-a-worktr
         runtimeModeCeiling: "auto",
         launched,
         workspaceRoot: repo,
-        ...(source === "setting" ? { defaultThreadEnvMode: "worktree" as const } : {}),
+        ...(source === "setting"
+          ? { defaultThreadEnvMode: "worktree" as const, newWorktreesStartFromOrigin: false }
+          : {}),
       });
       const git = yield* GitVcsDriver.GitVcsDriver.pipe(Effect.provideContext(built));
       for (const args of [
         ["init", "-b", branch],
         ["-c", "user.email=t@t", "-c", "user.name=t", "commit", "--allow-empty", "-m", "init"],
+        ["branch", "main"],
+        ["remote", "add", "origin", repo],
+        ["update-ref", "refs/remotes/origin/main", "main"],
+        ["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main"],
       ]) {
         yield* git.execute({ operation: "test.setupRepo", cwd: repo, args });
       }
@@ -981,7 +1075,13 @@ it.effect("a launch that omits its workspace follows the new-threads-in-a-worktr
           `${repo}/t3.json`,
           JSON.stringify({ defaultThreadEnvMode: "worktree" }),
         );
-      for (const workspaceStrategy of [undefined, { type: "root" as const }]) {
+      for (const workspaceStrategy of [
+        undefined,
+        { type: "root" as const },
+        { type: "worktree" as const, startFromOrigin: true },
+        { type: "worktree" as const, startFromOrigin: false },
+        { type: "worktree" as const },
+      ]) {
         yield* call("t3_thread_launch", {
           title: "Fix",
           projectId,
@@ -992,7 +1092,13 @@ it.effect("a launch that omits its workspace follows the new-threads-in-a-worktr
       expect(
         launched.map((launch) => launch.workspaceStrategy),
         source,
-      ).toMatchObject([{ type: "worktree", baseRef: branch }, { type: "root" }]);
+      ).toMatchObject([
+        { type: "worktree", baseRef: branch },
+        { type: "root" },
+        { type: "worktree", baseRef: "origin/main" },
+        { type: "worktree", baseRef: "main" },
+        { type: "worktree", baseRef: source === "setting" ? "main" : "origin/main" },
+      ]);
     }
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
@@ -1155,6 +1261,43 @@ it.effect("a client's launch passes over a hidden environment default", () =>
   ),
 );
 
+it.effect("a client's launch without a saved default starts on the provider's default model", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const launched: ThreadLaunch.ThreadLaunchInput[] = [];
+      const instanceId = ProviderInstanceId.make("claudeAgent");
+      const { projectId, call } = yield* clientLaunchHarness({
+        runtimeModeCeiling: "full-access",
+        launched,
+        noDefaultModel: true,
+        providers: [
+          {
+            instanceId,
+            driver: ProviderDriverKind.make("claudeAgent"),
+            enabled: true,
+            installed: true,
+            status: "ready",
+            version: null,
+            auth: { status: "authenticated" },
+            checkedAt: "2026-01-01T00:00:00Z",
+            models: ["claude-opus", "claude-sonnet"].map((slug) => ({
+              slug,
+              name: slug,
+              isCustom: false,
+              isDefault: slug === "claude-sonnet",
+              capabilities: null,
+            })),
+            slashCommands: [],
+            skills: [],
+          },
+        ],
+      });
+      yield* call("t3_thread_launch", { projectId, title: "No saved default" });
+      expect(launched[0]?.modelSelection).toEqual({ instanceId, model: "claude-sonnet" });
+    }),
+  ),
+);
+
 it.effect("an agent cannot delete the built-in scratch project, even with force", () =>
   Effect.scoped(
     Effect.gen(function* () {
@@ -1179,18 +1322,24 @@ it.effect("an agent cannot delete the built-in scratch project, even with force"
   ),
 );
 
-it.effect("a project read reports the automatic pull that Settings applies", () =>
+it.effect("a project read reports the workspace and automatic pull saved in Settings", () =>
   Effect.scoped(
     Effect.gen(function* () {
       const { projectId, call } = yield* clientLaunchHarness({
         runtimeModeCeiling: "full-access",
+        defaultThreadEnvMode: "local",
+        overrideThreadEnvMode: "worktree",
         defaultAutoPull: true,
         launched: [],
       });
 
       const result = yield* call("t3_project_read", { projectId });
 
-      expect(result.at(-1)?.result).toMatchObject({ id: projectId, autoPull: true });
+      expect(result.at(-1)?.result).toMatchObject({
+        id: projectId,
+        defaultThreadEnvMode: "worktree",
+        autoPull: true,
+      });
     }),
   ),
 );
