@@ -255,6 +255,15 @@ export function isClearComposerCommand(text: string): boolean {
   return /^\/clear\s*$/i.test(text.trim());
 }
 
+/**
+ * `/captain [prompt]` as the whole message: the thread becomes a captain, or starts as one, and
+ * the prompt is sent to it.
+ */
+export function parseCaptainCommand(text: string): { prompt: string } | null {
+  const match = /^\/captain(?=\s|$)([\s\S]*)$/i.exec(text.trim());
+  return match ? { prompt: trimMessageText(match[1] ?? "") } : null;
+}
+
 export function isForkComposerCommand(text: string): boolean {
   return text.trim().toLowerCase() === "/fork";
 }

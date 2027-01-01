@@ -35,6 +35,7 @@ export type ComposerSlashCommand =
   | "clear"
   | "fork"
   | "settle"
+  | "captain"
   | "wrapped";
 export type ComposerSubmissionIntent = "foreground" | "background" | "next" | "alternate";
 
