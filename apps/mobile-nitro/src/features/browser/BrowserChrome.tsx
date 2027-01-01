@@ -104,7 +104,8 @@ function BrowserBar(
           <TextInput
             // A new page resets what the field shows; typing keeps its draft until then.
             key={props.url}
-            multiline
+            // Android reports Return from a single line too; a long address would wrap out of the field.
+            multiline={Platform.OS !== "android"}
             defaultValue={props.url}
             placeholder={m(msg("Enter a URL"))}
             // Return submits instead of adding a line; pasted line breaks are stripped.
