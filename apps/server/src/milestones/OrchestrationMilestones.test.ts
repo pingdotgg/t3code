@@ -10,7 +10,10 @@ import {
   RuntimeRequestId,
   ThreadId,
 } from "@t3tools/contracts/baseSchemas";
-import type { ThreadGuestMessage } from "@t3tools/contracts/guestShare";
+import {
+  GUEST_RESOLVED_MESSAGE_LIMIT,
+  type ThreadGuestMessage,
+} from "@t3tools/contracts/guestShare";
 import type {
   OrchestrationV2AppThread,
   OrchestrationV2DomainEvent,
@@ -21,10 +24,12 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Layer from "effect/Layer";
+import * as Result from "effect/Result";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as EffectOutbox from "../orchestration-v2/EffectOutbox.ts";
+import { decideGuestMessageSend } from "../orchestration-v2/GuestShareDecider.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
@@ -200,7 +205,7 @@ it.effect("tells each thread transition once, with its lineage", () =>
         | "thread.guest-share-updated"
         | "thread.archived"
         | "thread.deleted" = "thread.guest-share-updated",
-    ): OrchestrationV2DomainEvent => {
+    ) => {
       const payload: OrchestrationV2AppThread = {
         ...parent,
         guestShare:
@@ -215,8 +220,20 @@ it.effect("tells each thread transition once, with its lineage", () =>
                 messages,
               },
       };
-      return { ...base(id, parentThreadId), type, payload };
+      return { ...base(id, parentThreadId), type, payload } satisfies OrchestrationV2DomainEvent;
     };
+    // The owner dismissed a full history of newer requests before sending the oldest one.
+    const oldest = guestMessage("guest:one", "pending");
+    const guestAsked = shared("event:guest-asked", [
+      oldest,
+      ...Array.from({ length: GUEST_RESOLVED_MESSAGE_LIMIT }, (_, i) =>
+        guestMessage(`guest:later-${i}`, "dismissed"),
+      ),
+    ]);
+    const afterSend = Result.getOrThrow(
+      decideGuestMessageSend({ thread: guestAsked.payload, guestMessageId: oldest.id, now }),
+    ).thread.guestShare!.messages;
+    assert.lengthOf(afterSend, GUEST_RESOLVED_MESSAGE_LIMIT);
     const wake = {
       ...base("event:wake", parentThreadId),
       type: "message.updated",
@@ -258,12 +275,9 @@ it.effect("tells each thread transition once, with its lineage", () =>
       ended("event:child-failed", childRun, "failed"),
       request("event:asked", "pending"),
       request("event:answered", "resolved"),
-      shared("event:guest-asked", [guestMessage("guest:one", "pending")]),
-      shared("event:guest-sent", [guestMessage("guest:one", "sent")]),
-      shared("event:guest-asked-again", [
-        guestMessage("guest:one", "sent"),
-        guestMessage("guest:two", "pending"),
-      ]),
+      guestAsked,
+      shared("event:guest-sent", afterSend),
+      shared("event:guest-asked-again", [...afterSend, guestMessage("guest:two", "pending")]),
       shared("event:guest-closed", null),
       // Archiving clears the share; deleting keeps it on the final snapshot. Both end the link.
       shared("event:guest-asked-before-archive", [guestMessage("guest:three", "pending")]),
