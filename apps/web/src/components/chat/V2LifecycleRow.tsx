@@ -706,7 +706,9 @@ function SubagentTimelineLink(props: {
         {attention ? (
           <span className="shrink-0 text-xs text-warning-foreground">{attention}</span>
         ) : detail !== null && detail !== props.title && detail !== statusLabel ? (
-          <span className={cn("min-w-0 flex-1 truncate", failed && "text-destructive-foreground")}>
+          <span
+            className={cn("min-w-2/5 flex-1 truncate", failed && "text-destructive-foreground")}
+          >
             {detail.includes("/") && !detail.includes(" ") ? (
               <MiddleTruncate value={detail} showTitle={false} className="flex" />
             ) : (
