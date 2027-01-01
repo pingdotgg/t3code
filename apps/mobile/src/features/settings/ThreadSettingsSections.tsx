@@ -2,11 +2,6 @@ import {
   draftSessionPrewarmDescription,
   backgroundCompactionDescription,
 } from "@t3tools/client-runtime/contract-labels";
-import {
-  hiddenSettingInUse,
-  hiddenSettingsTitle,
-  hiddenSettingsVisible,
-} from "@t3tools/client-runtime/hidden-settings";
 import { T, useGT, useMessages } from "gt-react-native";
 import { Button } from "../../components/ui/Button";
 import { Notice } from "../../components/ui/Notice";
@@ -19,7 +14,7 @@ import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScroll
 import { useAtomValue } from "@effect/atom-react";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import type { ComponentProps } from "react";
-import { Platform, View } from "react-native";
+import { View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { settingSwitch } from "@t3tools/client-runtime/scoped-switch";
@@ -36,7 +31,6 @@ import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { planAutoSettleSettingsSync, type AutoSettleSettings } from "./autoSettleSettingsSync";
 import { useSettingsEnvironmentFilter } from "./settings-environment-filter";
-import { useHiddenSettingsState } from "./useHiddenSettings";
 import { managedSettingReason, resolveMobileSettingsTargets } from "./settings-scoped-server";
 
 export function SettingsLabsRouteScreen() {
@@ -45,7 +39,6 @@ export function SettingsLabsRouteScreen() {
   const insets = useSafeAreaInsets();
   const savePreferences = useAtomCommand(saveMobilePreferences);
   const preferences = useAtomValue(mobilePreferencesAtom);
-  const hiddenSettings = useHiddenSettingsState();
   const { environments } = useEnvironments();
   const connected = environments.some(
     (environment) =>
@@ -75,46 +68,19 @@ export function SettingsLabsRouteScreen() {
             onDismiss={() => void savePreferences({ labsWarningAccepted: true })}
           />
         )}
-        {/* First, so opening Labs with the search phrase shows it without scrolling. */}
-        {hiddenSettingsVisible(hiddenSettings) ? (
-          <View className="gap-3">
-            <SettingsSection title={m(hiddenSettingsTitle)}>
-              <SettingsSwitchRow
-                icon="text.bubble"
-                label={gt`Fold background updates`}
-                value={hiddenSettings.foldBackgroundUpdates}
-                onValueChange={(value) => void savePreferences({ foldBackgroundUpdates: value })}
-              />
-            </SettingsSection>
-            <Text className="px-2 text-sm text-foreground-muted">
-              {gt`Fold short subagent and pull request updates once a newer reply replaces them. Expand the work duration to see them again.`}
-            </Text>
-            {hiddenSettingInUse(hiddenSettings) ? null : (
-              <Button
-                label={gt`Hide again`}
-                tone="secondary"
-                onPress={() => void savePreferences({ hiddenSettingsUnlocked: false })}
-              />
-            )}
-          </View>
-        ) : null}
         <MachineBetaSection
           title={gt`Thread groups`}
           icon="square.grid.2x2"
           capability="threadGroups"
           setting="threadGroupsEnabled"
-          description={
-            Platform.OS === "ios"
-              ? gt`Long-press a thread. Choose More → Add to group, or More → Group if already grouped. Forks and agent-started threads join automatically. Subagents stay separate.`
-              : gt`Long-press a thread. Under More (then Organize if shown), choose Add to group or Move to group. Forks and agent-started threads join automatically. Subagents stay separate.`
-          }
+          description={gt`Group related threads together by long-pressing any thread.`}
         />
         <MachineBetaSection
           title={gt`Delete old tool calls`}
           icon="trash"
           capability="deleteOldToolCalls"
           setting="deleteOldToolCalls"
-          description={gt`Permanently delete tool calls and reasoning after a subagent is idle for 2 days or another thread for 30 days, and long tool input and output from before a compaction after 2 days. Messages and answers stay. Runs only when the database is over 1 GiB.`}
+          description={gt`Permanently delete outdated tool calls from old threads.`}
         />
         <MachineBetaSection
           title={gt`Pre-warm draft sessions`}
@@ -133,6 +99,19 @@ export function SettingsLabsRouteScreen() {
             {gt`Connect an environment to try its betas.`}
           </Text>
         )}
+        <View className="gap-3">
+          <SettingsSection title={gt`REALLY EARLY BE WARNED`}>
+            <SettingsSwitchRow
+              icon="text.bubble"
+              label={gt`Fold background updates`}
+              value={preferences.value.foldBackgroundUpdates === true}
+              onValueChange={(value) => void savePreferences({ foldBackgroundUpdates: value })}
+            />
+          </SettingsSection>
+          <Text className="px-2 text-sm text-foreground-muted">
+            {gt`Collapse short subagent and PR updates once a newer reply arrives.`}
+          </Text>
+        </View>
       </ScrollView>
     </SettingsScreen>
   );
@@ -363,7 +342,7 @@ export function SidebarSettings() {
         />
       </SettingsSection>
       <Text className="px-2 text-sm text-foreground-muted">
-        {gt`Group sidebar threads into project folders. Pinned threads stay on top, and Snoozed and Settled stay below the folders.`}
+        {gt`Organize threads into project folders, similar to ${{ claudeCode: "Claude Code" }} and ${{ codex: "Codex" }}.`}
       </Text>
     </View>
   );

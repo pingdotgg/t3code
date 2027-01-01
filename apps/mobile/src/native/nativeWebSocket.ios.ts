@@ -3,6 +3,9 @@ import * as Layer from "effect/Layer";
 import * as Socket from "effect/socket/Socket";
 import { requireOptionalNativeModule } from "expo";
 
+import { holdMessagesForLaunch } from "../lib/launchPaintGate";
+import { runEach } from "@t3tools/client-runtime/platform";
+
 type EventType = "open" | "message" | "error" | "close";
 
 interface NativeEvents {
@@ -19,6 +22,11 @@ interface NativeEvents {
 
 export interface NativeModule {
   connect(url: string, protocols: ReadonlyArray<string>): number;
+  connectWithHeaders?(
+    url: string,
+    protocols: ReadonlyArray<string>,
+    headers: Readonly<Record<string, string>>,
+  ): number;
   sendText(id: number, text: string): void;
   sendBinary(id: number, bytes: Uint8Array): void;
   close(id: number, code: number, reason: string): void;
@@ -46,14 +54,29 @@ export class Connection implements Socket.WebSocketLike {
   readonly #id: number;
   readonly #sockets: Sockets;
   readonly #listeners = new Map<EventType, Array<Listener>>();
+  readonly #messages = holdMessagesForLaunch((event: NativeEvents["message"]) => {
+    if (this.readyState === Connection.CLOSED) return;
+    this.#dispatch("message", { type: "message", data: event.text ?? event.data });
+  });
 
-  constructor(sockets: Sockets, url: string, protocols?: string | ReadonlyArray<string>) {
+  constructor(
+    sockets: Sockets,
+    url: string,
+    protocols?: string | ReadonlyArray<string>,
+    headers?: Readonly<Record<string, string>>,
+  ) {
     this.url = url;
     this.#sockets = sockets;
-    this.#id = sockets.native.connect(
-      url,
-      protocols === undefined ? [] : typeof protocols === "string" ? [protocols] : protocols,
-    );
+    const protocolList =
+      protocols === undefined ? [] : typeof protocols === "string" ? [protocols] : protocols;
+    if (headers !== undefined && Object.keys(headers).length > 0) {
+      if (typeof sockets.native.connectWithHeaders !== "function") {
+        throw new TypeError("WebSocket headers are not supported by this native build");
+      }
+      this.#id = sockets.native.connectWithHeaders(url, protocolList, { ...headers });
+    } else {
+      this.#id = sockets.native.connect(url, protocolList);
+    }
     sockets.register(this.#id, this);
   }
 
@@ -92,6 +115,9 @@ export class Connection implements Socket.WebSocketLike {
 
   close(code = 1000, reason = ""): void {
     if (this.readyState >= Connection.CLOSING) return;
+    // They came while it was open. Handling one can close it, too.
+    this.#messages.flush();
+    if (this.readyState >= Connection.CLOSING) return;
     this.readyState = Connection.CLOSING;
     this.#sockets.native.close(this.#id, code, reason);
   }
@@ -103,17 +129,20 @@ export class Connection implements Socket.WebSocketLike {
   }
 
   handleMessage(event: NativeEvents["message"]): void {
+    // Checked as it arrives: one that was held since before a local close is still delivered.
     if (this.readyState !== Connection.OPEN) return;
-    this.#dispatch("message", { type: "message", data: event.text ?? event.data });
+    this.#messages.receive(event);
   }
 
   handleError(event: NativeEvents["error"]): void {
     if (this.readyState === Connection.CLOSED) return;
+    this.#messages.flush();
     this.#dispatch("error", { type: "error", message: event.message });
   }
 
   handleClose(event: NativeEvents["close"]): void {
     if (this.readyState === Connection.CLOSED) return;
+    this.#messages.flush();
     this.readyState = Connection.CLOSED;
     this.#sockets.unregister(this.#id);
     this.#dispatch("close", {
@@ -131,7 +160,7 @@ export class Connection implements Socket.WebSocketLike {
       type,
       entries.filter((entry) => !entry.once),
     );
-    for (const entry of entries) entry.listener(event);
+    runEach(entries, (entry) => entry.listener(event));
   }
 }
 
@@ -177,16 +206,18 @@ function layerFromModule(native: NativeModule): Layer.Layer<Socket.WebSocketCons
         (sockets) => Effect.sync(() => sockets.dispose()),
       ),
       (sockets) => (url, options) => {
-        if (options !== undefined && typeof options !== "string" && !Array.isArray(options)) {
-          throw new TypeError("WebSocket client options are not supported by the native WebSocket");
+        if (options === undefined || typeof options === "string" || Array.isArray(options)) {
+          return new Connection(sockets, url, options);
         }
-        return new Connection(sockets, url, options);
+        return new Connection(sockets, url, options.protocols, options.headers);
       },
     ),
   );
 }
 
 const native = requireOptionalNativeModule<NativeModule>("T3WebSocket");
+
+export const supportsHeaders = typeof native?.connectWithHeaders === "function";
 
 // A dev client built before this module shipped still has SocketRocket.
 export const layer: Layer.Layer<Socket.WebSocketConstructor> =

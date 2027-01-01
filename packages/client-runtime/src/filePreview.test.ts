@@ -6,7 +6,34 @@ import * as Schema from "effect/Schema";
 import { regionAnnotation, regionBox, regionCommentRecord } from "./regionComment.ts";
 import { describe, expect, it } from "vite-plus/test";
 import { FILE_TEXT_PREVIEW_MAX_BYTES } from "@t3tools/shared/filePreview";
-import { readFilePreviewResponse } from "./filePreview.ts";
+import {
+  advanceSourceContentsRevision,
+  decodeUndeclaredUtf8Html,
+  readFilePreviewResponse,
+} from "./filePreview.ts";
+
+describe("decodeUndeclaredUtf8Html", () => {
+  const encode = (text: string) => new TextEncoder().encode(text);
+
+  it.each([
+    ["a comment", '<!-- legacy\n<meta charset="windows-1252">\n--><p>caffè</p>'],
+    ["a description", '<meta name="description" content="Use charset=windows-1252"><p>caffè</p>'],
+  ])("ignores a charset in %s", (_, html) => {
+    expect(decodeUndeclaredUtf8Html(encode(html))).toBe(html);
+  });
+
+  it.each([
+    ["after a comment", '<!-- legacy --><meta charset="windows-1252">'],
+    ["after a title with comment syntax", '<title>What <!-- means</title><meta charset="big5">'],
+    ["after a stray quote", '<html lang="en""><head><meta charset="big5">'],
+    [
+      "in a legacy Content-Type",
+      '<meta http-equiv="content&#45;type" content="text/html; charset=big5">',
+    ],
+  ])("keeps a declaration %s", (_, html) => {
+    expect(decodeUndeclaredUtf8Html(encode(html))).toBeNull();
+  });
+});
 
 describe("readFilePreviewResponse", () => {
   it("supports native AbortSignal implementations without throwIfAborted", async () => {
@@ -61,4 +88,17 @@ it("keeps the clipped region and file reference when a long comment reaches the 
   expect(record.comment).toMatch(
     /\[top-left \(510, 0\), size 290×265 in 800×600 viewport, scroll 0, 400\]$/,
   );
+});
+
+describe("advanceSourceContentsRevision", () => {
+  it("advances revision on same-length edits and reverts, keeping reference on identical refreshes", () => {
+    const initial = { contents: "const a = 1;", revision: 0 };
+    const edited = advanceSourceContentsRevision(initial, "const b = 2;");
+    const reverted = advanceSourceContentsRevision(edited, "const a = 1;");
+
+    expect(edited.contents.length).toBe(initial.contents.length);
+    expect(edited.revision).toBe(1);
+    expect(reverted.revision).toBe(2);
+    expect(advanceSourceContentsRevision(reverted, "const a = 1;")).toBe(reverted);
+  });
 });

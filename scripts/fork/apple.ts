@@ -200,6 +200,28 @@ const compile = Effect.fn("release.compileAppleHelpers")(function* (
     );
   }
   yield* run(
+    "clang",
+    [
+      "-std=c11",
+      "-O2",
+      "-target",
+      `${cpu}-apple-macos${deployment}`,
+      "-isysroot",
+      sdk.root,
+      "-fuse-ld=lld",
+      "native/mac-modifier-pair/main.c",
+      "-framework",
+      "ApplicationServices",
+      "-framework",
+      "CoreFoundation",
+      "-framework",
+      "CoreGraphics",
+      "-o",
+      path.join(work, "t3-mac-modifier-pair"),
+    ],
+    options,
+  );
+  yield* run(
     "cargo",
     [
       "build",
@@ -335,7 +357,14 @@ export const prepareApple = Effect.fn("release.prepareApple")(function* (input: 
     }
   }
   const output = yield* fs.makeTempDirectory({ directory, prefix: `macos-helpers-${arch}-` });
-  const names = hasIsland ? [...helpers, "ak-notch-island"] : helpers;
+  const hasModifierPair = explicit
+    ? yield* fs.exists(path.join(explicit, "t3-mac-modifier-pair"))
+    : hasIsland;
+  const names = [
+    ...helpers,
+    ...(hasIsland ? ["ak-notch-island"] : []),
+    ...(hasModifierPair ? ["t3-mac-modifier-pair"] : []),
+  ];
   if (!hasIsland) {
     yield* Effect.logWarning(
       "Legacy macOS helpers omit the notch island. Supply a macOS SDK or include ak-notch-island in the helper directory to enable it.",

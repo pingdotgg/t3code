@@ -122,12 +122,21 @@ export const buildDesktop = Effect.fn("release.buildDesktop")(function* (input: 
   );
   const island = path.join(path.dirname(input.resourceMonitor), "ak-notch-island");
   const hasIsland = mac && (yield* fs.exists(island));
+  const modifierPair = path.join(path.dirname(input.resourceMonitor), "t3-mac-modifier-pair");
+  const hasModifierPair = mac && (yield* fs.exists(modifierPair));
   if (mac) {
     yield* fs.makeDirectory(path.join(resources, "apple-speech"));
     yield* fs.copyFile(
       path.join(path.dirname(input.resourceMonitor), "t3-apple-speech"),
       path.join(resources, "apple-speech/t3-apple-speech"),
     );
+    if (hasModifierPair) {
+      yield* fs.makeDirectory(path.join(resources, "mac-modifier-pair"));
+      yield* fs.copyFile(
+        modifierPair,
+        path.join(resources, "mac-modifier-pair/t3-mac-modifier-pair"),
+      );
+    }
     if (hasIsland) {
       yield* fs.makeDirectory(path.join(resources, "notch-island"));
       yield* fs.copyFile(island, path.join(resources, "notch-island/ak-notch-island"));
@@ -176,6 +185,7 @@ export const buildDesktop = Effect.fn("release.buildDesktop")(function* (input: 
       "Resources/app.asar",
       "Resources/apple-speech/t3-apple-speech",
       ...(hasIsland ? ["Resources/notch-island/ak-notch-island"] : []),
+      ...(hasModifierPair ? ["Resources/mac-modifier-pair/t3-mac-modifier-pair"] : []),
       "Resources/resource-monitor/t3-resource-monitor",
     ]) {
       yield* fs.stat(path.join(contents, member));

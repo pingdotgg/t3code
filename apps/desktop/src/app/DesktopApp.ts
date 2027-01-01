@@ -501,6 +501,7 @@ const scopedProgram = Effect.scoped(
     yield* Effect.annotateLogsScoped({ scope: "desktop", runId });
     yield* Effect.annotateCurrentSpan({ scope: "desktop", runId });
 
+    const lifecycle = yield* DesktopLifecycle.DesktopLifecycle;
     const shutdown = yield* DesktopShutdown.DesktopShutdown;
     const rendererHistory = yield* DesktopRendererHistory.DesktopRendererHistory;
     const serverExposure = yield* DesktopServerExposure.DesktopServerExposure;
@@ -516,6 +517,8 @@ const scopedProgram = Effect.scoped(
     );
 
     yield* startup;
+    // Until here a signal interrupts startup, which could not observe a shutdown request.
+    yield* lifecycle.takeOverSignals;
     yield* shutdown.awaitRequest;
   }),
 );

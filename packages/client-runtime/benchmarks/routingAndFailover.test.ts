@@ -16,9 +16,12 @@ interface RoutingBenchmarkMetric {
 }
 
 const ROUTING_CEILINGS = {
-  "failover-lan-to-tailnet-ms": 4_000,
-  // The relay should take over while the silent tailnet probe still has time left.
-  "failover-tailnet-to-relay-ms": 2_000,
+  // A network change dials a replacement at once, so neither waits for the old socket's probe
+  // (3s on a LAN, 15s on a tailnet). The relay also waits out the tailnet's 500ms head start.
+  "failover-lan-to-tailnet-ms": 700,
+  "failover-tailnet-to-relay-ms": 1_200,
+  // Saved order waits for a silent route's full check before moving on.
+  "failover-lan-to-tailnet-saved-ms": 4_000,
   "failover-tailnet-to-relay-saved-ms": 4_000,
   "recover-relay-to-tailnet-ms": 5_500,
   "failover-open-sockets": 1,
@@ -729,8 +732,15 @@ describe("client multi-route failover, anti-flapping & connection hygiene benchm
           id: "failover-lan-to-tailnet-ms",
           label: "LAN -> Tailnet failover time on blackhole + network-changed",
           unit: "ms",
-          observed: Math.max(tier3.lanToTailnetMs, saved.lanToTailnetMs),
+          observed: tier3.lanToTailnetMs,
           ceiling: ROUTING_CEILINGS["failover-lan-to-tailnet-ms"],
+        },
+        {
+          id: "failover-lan-to-tailnet-saved-ms",
+          label: "LAN -> Tailnet failover time in saved order",
+          unit: "ms",
+          observed: saved.lanToTailnetMs,
+          ceiling: ROUTING_CEILINGS["failover-lan-to-tailnet-saved-ms"],
         },
         {
           id: "failover-tailnet-to-relay-ms",
@@ -741,7 +751,7 @@ describe("client multi-route failover, anti-flapping & connection hygiene benchm
         },
         {
           id: "failover-tailnet-to-relay-saved-ms",
-          label: "Tailnet -> Relay failover time in saved order (Android)",
+          label: "Tailnet -> Relay failover time in saved order",
           unit: "ms",
           observed: saved.tailnetToRelayMs,
           ceiling: ROUTING_CEILINGS["failover-tailnet-to-relay-saved-ms"],

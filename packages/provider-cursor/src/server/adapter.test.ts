@@ -503,6 +503,106 @@ describe("CursorAdapter", () => {
     }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
   );
 
+  it.effect(
+    "counts usage across reconnects and stops, and follows context size and compaction",
+    () =>
+      Effect.gen(function* () {
+        const usage = (inputTokens: number) => ({
+          inputTokens,
+          outputTokens: 10,
+          cacheReadTokens: 0,
+          cacheWriteTokens: 0,
+        });
+        const call = (inputTokens: number): InteractionUpdate => ({
+          type: "model-call-completed",
+          modelCallId: "native-model-call",
+          usage: usage(inputTokens),
+        });
+        const compaction: ReadonlyArray<InteractionUpdate> = [
+          { type: "summary-started" },
+          { type: "summary-completed" },
+        ];
+        const runs: ReadonlyArray<ReadonlyArray<CursorAgentSdk.CursorAgentSdkUpdate>> = [
+          [
+            call(100_000),
+            { type: "connection-state", state: "reconnecting", attempt: 1 },
+            { type: "connection-state", state: "connected" },
+            call(150_000),
+            ...compaction,
+            call(20_000),
+            // The total leaves out the call before the reconnect and adds the compaction's own.
+            { type: "turn-ended", usage: usage(320_000) },
+            call(30_000),
+          ],
+          compaction,
+          compaction,
+        ];
+        let checkpoint = { usedTokens: 30_010, maxTokens: 200_000 };
+        const { harness, thread } = yield* openCursorHarness({
+          readContextUsage: Effect.sync(() => checkpoint),
+          onSend: ({ emitDelta, agentId, runId, sendIndex }) =>
+            Effect.succeed({
+              agentId,
+              runId,
+              wait: Effect.forEach(runs[sendIndex - 1]!, emitDelta).pipe(
+                Effect.as(cursorRunResult(sendIndex === 1 ? "cancelled" : "finished")),
+              ),
+              cancel: Effect.void,
+            }),
+        });
+        const ended = (attemptId: RunAttemptId) =>
+          harness.providerTurns().find((turn) => turn.runAttemptId === attemptId);
+        const sizes = (turn: { readonly runId: RunId; readonly threadId: ThreadId }) =>
+          harness
+            .turnItems(turn)
+            .flatMap((item) =>
+              item.type === "compaction"
+                ? [[item.status, item.beforeTokenCount, item.afterTokenCount]]
+                : [],
+            );
+
+        const { turn } = yield* thread.turn("hi");
+        assert.deepInclude(
+          harness.turnItems(turn).find((item) => item.type === "error"),
+          { status: "completed", title: "Provider recovered" },
+        );
+        assert.deepEqual(sizes(turn), [["completed", 150_010, 20_010]]);
+        assert.deepEqual(
+          harness
+            .eventsOf("provider_turn.updated")
+            .flatMap(({ providerTurn }) =>
+              providerTurn.status === "running" && providerTurn.tokenUsage !== undefined
+                ? [[providerTurn.tokenUsage.usedTokens, providerTurn.tokenUsage.maxTokens]]
+                : [],
+            ),
+          [100_010, 150_010, 20_010, 30_010].map((used) => [used, 200_000]),
+        );
+        assert.deepInclude(ended(turn.attemptId)?.turnTokenUsage, {
+          usageStatus: "partial",
+          inputTokens: 100_000 + 320_000 + 30_000,
+          outputTokens: 30,
+        });
+
+        // /compact makes no later model call, so the checkpoint gives the new size unless stale.
+        const compact = Effect.fnUntraced(function* () {
+          const providerThread = {
+            ...thread.currentProviderThread(),
+            contextUsage: { usedTokens: 30_010, maxTokens: 200_000 },
+          };
+          const compacted = yield* thread.compact(undefined, { providerThread });
+          yield* compacted.awaitTerminal();
+          return compacted;
+        });
+        const stale = yield* compact();
+        assert.deepEqual(sizes(stale), [["completed", 30_010, undefined]]);
+        assert.isUndefined(ended(stale.attemptId)?.tokenUsage);
+        checkpoint = { usedTokens: 12_000, maxTokens: 200_000 };
+        const fresh = yield* compact();
+        assert.deepEqual(sizes(fresh), [["completed", 30_010, 12_000]]);
+        assert.equal(ended(fresh.attemptId)?.tokenUsage?.usedTokens, 12_000);
+      }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
+  );
+
   it.effect("fails standalone SDK transport diagnostics and compacts with SDK summarize", () =>
     Effect.gen(function* () {
       const summarizeRequests: Array<boolean> = [];
@@ -550,19 +650,22 @@ describe("CursorAdapter", () => {
         agentId: "native-cursor-dropped",
         runCheckpointed: (runId) =>
           Effect.succeed(runId !== undefined && checkpointedRuns.has(runId)),
-        onSend: ({ agentId, runId }) =>
+        onSend: ({ emitDelta, agentId, runId }) =>
           Effect.succeed({
             agentId,
             runId,
             cancel: Effect.void,
-            wait: Effect.succeed(
-              cursorRunResult("error", {
-                id: runId,
-                error: {
-                  message:
-                    'AI Model Not Found Invalid parameters for registry model: "gemini-4-neon"',
-                },
-              }),
+            // Cursor can compact the conversation before it saves the run's prompt.
+            wait: Effect.suspend(() => emitDelta({ type: "summary-completed" })).pipe(
+              Effect.as(
+                cursorRunResult("error", {
+                  id: runId,
+                  error: {
+                    message:
+                      'AI Model Not Found Invalid parameters for registry model: "gemini-4-neon"',
+                  },
+                }),
+              ),
             ),
           }),
       });
@@ -1785,6 +1888,10 @@ describe("CursorAdapter", () => {
         );
         yield* endShell("7", { stopped: true });
         assert.deepStrictEqual(yield* nextThreadUpdate(), { tasks: [], sessionScoped: true });
+        // The server can still list the shells when the live session is resumed.
+        assert.lengthOf(providerThread.pendingBackgroundTasks ?? [], 2);
+        const resumed = yield* harness.session.resumeThread({ providerThread });
+        assert.deepStrictEqual(resumed.pendingBackgroundTasks, []);
 
         yield* turn.interrupt({
           providerTurnId: terminal.providerTurnId,
@@ -1995,6 +2102,18 @@ describe("CursorAdapter", () => {
       ),
       "secret-cursor-mcp-token",
     );
+  });
+
+  it("keeps the agent from switching modes, whichever mode it opens in", () => {
+    for (const interactionMode of ["default", "plan"] as const) {
+      const options = makeCursorAgentOptions({
+        modelSelection: { instanceId: CURSOR_INSTANCE, model: "composer-2.5" },
+        runtimePolicy: { runtimeMode: "full-access", interactionMode, cwd: "/workspace" },
+        threadId: ThreadId.make("cursor-mode-lock"),
+        platform: "linux",
+      });
+      assert.include(options.disallowedTools ?? [], "switchMode");
+    }
   });
 
   it("loads project settings only when runtime policy permits unrestricted execution", () => {

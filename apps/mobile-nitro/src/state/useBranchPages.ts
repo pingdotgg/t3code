@@ -1,5 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
-import { mergeBranchRefPages, type VcsRefTarget } from "@t3tools/client-runtime/state/vcs";
+import {
+  appendBranchPageCursor,
+  summarizeBranchRefPages,
+  type VcsRefTarget,
+} from "@t3tools/client-runtime/state/vcs";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
@@ -39,31 +43,32 @@ export function useBranchPages({
             }),
           )
         : [];
-    return { pages, resultsAtom: Atom.make((get) => pages.map((page) => get(page))) };
+    return {
+      pages,
+      resultsAtom: Atom.make((get) => summarizeBranchRefPages(pages.map((page) => get(page)))),
+    };
   }, [cursors, cwd, environmentId, query, refKind]);
-  const results = useAtomValue(resultsAtom);
+  const { results, data, failed, loadingInitial, loadingMore } = useAtomValue(resultsAtom);
   const connection = useAtomValue(
     workspaceConnections.environmentsAtom,
     (environments) =>
       environments.find((entry) => entry.environmentId === environmentId)?.connectionState,
   );
   const offline = connection !== "connected" && connection !== "connecting";
-  const values = results.flatMap((result) => AsyncResult.getOrElse(result, () => []));
   const failedIndex = results.findIndex(AsyncResult.isFailure);
-  const failure = results[failedIndex];
   const error =
-    failure?._tag === "Failure"
-      ? formatQueryError(failure.cause, m)
+    failed !== undefined
+      ? formatQueryError(failed.cause, m)
       : offline && results.length > 0
         ? m(msg("The environment is not connected."))
         : null;
-  const loading = error === null && values.length < results.length;
-  const cursor = loading || error ? null : (values.at(-1)?.nextCursor ?? null);
-  const refs = mergeBranchRefPages(values);
+  const loading = error === null && (loadingInitial || loadingMore);
+  const cursor = loading || error ? null : (data?.nextCursor ?? null);
+  const refs = data?.refs ?? [];
   return {
     // Older hosts ignore refKind.
     branches: refKind === "local" ? refs.filter((ref) => !ref.isRemote) : refs,
-    loaded: values.length > 0,
+    loaded: data !== null,
     loading,
     error,
     retry: () => {
@@ -75,7 +80,7 @@ export function useBranchPages({
       if (cursor === null) return;
       setPagination((current) => {
         const loaded = current.key === key ? current.cursors : FIRST_PAGE;
-        return loaded.includes(cursor) ? current : { key, cursors: [...loaded, cursor] };
+        return { key, cursors: appendBranchPageCursor(loaded, cursor) };
       });
     },
   };

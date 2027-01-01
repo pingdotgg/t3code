@@ -32,6 +32,7 @@ import {
   buildThreadFeed,
   createWorkRowCopyCoordinator,
   formatItemCopyText,
+  formatLiveThoughtPreview,
   resolveWorkRowCopyText,
   workEntryRowLabel,
   workRowCommandLabel,
@@ -3424,7 +3425,8 @@ it.each([false, true])(
 
 it("caps live thought previews while preserving reasoning detail", () => {
   const at = "2026-06-20T00:00:02.000Z";
-  const text = "Considering the pending approval\n".repeat(100);
+  const text = "Considering the pending approval\n".repeat(500);
+  expect(formatLiveThoughtPreview(" ".repeat(10_000) + text)).toBe(formatLiveThoughtPreview(text));
   const thought: OrchestrationV2TurnItem = {
     ...base("long-thought", at, 1),
     type: "reasoning",

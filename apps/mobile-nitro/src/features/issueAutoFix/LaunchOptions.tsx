@@ -160,7 +160,7 @@ export function LaunchOptions({
                           key={d.id}
                           title={d.label}
                           value={getProviderOptionCurrentValue(d, value) === true}
-                          onChange={(next) => select(withOption(value, d.id, next))}
+                          onChange={(next) => select(withOption(current, value, d.id, next))}
                         />
                       ) : (
                         <Picker
@@ -172,7 +172,7 @@ export function LaunchOptions({
                             title: choice.label,
                             selected: choice.id === getProviderOptionCurrentValue(d, value),
                           }))}
-                          onSelect={(next) => select(withOption(value, d.id, next))}
+                          onSelect={(next) => select(withOption(current, value, d.id, next))}
                         />
                       ),
                     )}

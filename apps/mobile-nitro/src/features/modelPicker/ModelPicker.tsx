@@ -197,12 +197,14 @@ export function applyThreadModelPick(ref: ThreadRef, next: ModelSelection) {
 export function restoreModelPick(
   { selection: pick, driver, capabilities }: ModelOption,
   stored: ModelSelection | null,
+  current?: ModelSelection | null,
 ) {
   const remembered = withRememberedModelOptions(readPreferences().modelOptionMemory, pick);
   return normalizeSelectionOptions(
     stored ? withStoredModelOptions(remembered, stored) : remembered,
     driver,
     capabilities,
+    current,
   );
 }
 
@@ -919,7 +921,14 @@ function ModelPickerContent() {
         if (!isDraftTarget(target) && isQueuedRunEditSaving(target)) return;
         if (key !== current?.key) {
           applySelection(
-            isDraftTarget(target) ? option.selection : restoreModelPick(option, threadPicks.stored),
+            isDraftTarget(target)
+              ? normalizeSelectionOptions(
+                  option.selection,
+                  option.driver,
+                  option.capabilities,
+                  selection,
+                )
+              : restoreModelPick(option, threadPicks.stored, selection),
           );
         }
         uikit().dismissSheet();
@@ -953,7 +962,7 @@ function ModelPickerContent() {
         });
       },
       setOption: (id, value) => {
-        if (selection) applySelection(withOption(selection, id, value));
+        if (selection) applySelection(withOption(current, selection, id, value));
       },
       setRuntimeMode: (mode) => {
         if (target === null) return;

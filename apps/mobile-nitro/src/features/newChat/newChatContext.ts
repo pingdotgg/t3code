@@ -175,7 +175,9 @@ export function useNewChatContext(draft: NewChatDraft) {
       : NO_RESULT,
   );
   const branchList = AsyncResult.getOrElse(branchesResult, () => null);
-  const isGitRepo = status?.isRepo ?? branchList?.isRepo ?? false;
+  const knownIsGitRepo = isScratchDraft ? false : (status?.isRepo ?? branchList?.isRepo ?? null);
+  // Unread refs count as a repository so a worktree draft does not turn local.
+  const isGitRepo = knownIsGitRepo ?? true;
   const currentBranch = isGitRepo
     ? resolveCheckoutBranch(
         status,
@@ -187,13 +189,14 @@ export function useNewChatContext(draft: NewChatDraft) {
     ? (branchList?.refs.find((branch) => branch.isDefault)?.name ?? null)
     : null;
   const repositories = useWorktreeRepositoryChoices(isScratchDraft ? null : project);
-  // A non-Git project folder can still start a worktree of each tracked repository.
-  const canWorktree = !isScratchDraft && (isGitRepo || repositories.tracksGitRepositories);
   const defaultWorkspaceMode = useAtomValue(
     project === null
       ? NO_PROJECT_WORKSPACE_MODE
       : defaultWorkspaceModeAtom(project.environmentId)(project.id),
   );
+  // A non-Git project folder can still start a worktree of each tracked repository.
+  const canWorktree =
+    project !== null && !isScratchDraft && (isGitRepo || repositories.tracksGitRepositories);
   const workspaceMode = canWorktree ? (draft.workspaceMode ?? defaultWorkspaceMode) : "local";
   // Live status already identifies the checkout. Only an automatic worktree base needs the full list.
   const needsDefault =
@@ -227,6 +230,7 @@ export function useNewChatContext(draft: NewChatDraft) {
     branchList,
     status,
     needsBranches,
+    knownIsGitRepo,
     isGitRepo,
     currentBranch,
     defaultBranch,

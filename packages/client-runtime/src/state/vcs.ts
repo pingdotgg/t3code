@@ -8,6 +8,7 @@ import type {
 } from "@t3tools/contracts/git";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 import type { ServerConfig } from "@t3tools/contracts/server";
+import * as Cause from "effect/Cause";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -132,6 +133,8 @@ const commitVcsRefsRefresh = Effect.fn("CachedVcsRefsState.commitRefresh")(funct
   );
 });
 
+type VcsListRefsFailure = EnvironmentRpcFailure<typeof WS_METHODS.vcsListRefs>;
+
 /**
  * Filtered or paginated lists intentionally stay live-only: treating a
  * partial result as a complete offline list would make branch selection
@@ -140,10 +143,11 @@ const commitVcsRefsRefresh = Effect.fn("CachedVcsRefsState.commitRefresh")(funct
 export const makeCachedVcsRefsChanges = Effect.fn("CachedVcsRefsState.makeChanges")(function* (
   input: VcsListRefsInput,
   expectedRevision?: number,
-  get?: Atom.AtomContext,
+  registry?: AtomRegistry.AtomRegistry,
   persistedCacheReadable = true,
+  onRefreshFailure?: (error: VcsListRefsFailure) => Effect.Effect<void>,
+  beforeCachedRefresh: Effect.Effect<void> = Effect.void,
 ) {
-  const registry = get?.registry;
   const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
   const cache = yield* Persistence.EnvironmentCacheStore;
   const environmentId = supervisor.target.environmentId;
@@ -164,6 +168,7 @@ export const makeCachedVcsRefsChanges = Effect.fn("CachedVcsRefsState.makeChange
         )
       : Option.none<VcsListRefsResult>();
   const refresh = Effect.fn("CachedVcsRefsState.refresh")(function* () {
+    if (Option.isSome(cached)) yield* beforeCachedRefresh;
     const revisionAtom = serverRefsRevisionAtom(
       `${environmentId.length}:${environmentId}${input.cwd}`,
     );
@@ -219,21 +224,16 @@ export const makeCachedVcsRefsChanges = Effect.fn("CachedVcsRefsState.makeChange
             refresh().pipe(
               // Session removal can precede switchMap cancelling this refresh.
               Effect.catchTags({ EnvironmentRpcUnavailableError: () => Effect.never }),
-              Effect.tapError((error) => {
-                // Keep the stream subscribed for the retry, but let the picker show what went wrong.
-                get?.setSelf(
-                  AsyncResult.failWithPrevious<VcsListRefsResult, typeof error>(error, {
-                    previous: get.self(),
-                  }),
-                );
-                return Effect.logWarning("Could not refresh Git refs.").pipe(
+              Effect.tapError((error) =>
+                Effect.logWarning("Could not refresh Git refs.").pipe(
                   Effect.annotateLogs({
                     environmentId,
                     cwd: input.cwd,
                     ...safeErrorLogAttributes(error),
                   }),
-                );
-              }),
+                  Effect.andThen(onRefreshFailure?.(error) ?? Effect.void),
+                ),
+              ),
             ),
           ).pipe(
             Stream.retry(VCS_REFS_RETRY_SCHEDULE),
@@ -249,6 +249,32 @@ export const makeCachedVcsRefsChanges = Effect.fn("CachedVcsRefsState.makeChange
 
   return Stream.concat(cachedRefs, refreshedRefs);
 });
+
+function cachedVcsRefsChanges(
+  environmentId: EnvironmentId,
+  input: VcsListRefsInput,
+  expectedRevision: number,
+  persistedCacheReadable: boolean,
+  onRefreshFailure: ((error: VcsListRefsFailure) => Effect.Effect<void>) | undefined,
+  beforeCachedRefresh: Effect.Effect<void> | undefined,
+) {
+  return followStreamInEnvironment(
+    environmentId,
+    Stream.unwrap(
+      Effect.gen(function* () {
+        const registry = yield* AtomRegistry.AtomRegistry;
+        return yield* makeCachedVcsRefsChanges(
+          input,
+          expectedRevision,
+          registry,
+          persistedCacheReadable,
+          onRefreshFailure,
+          beforeCachedRefresh,
+        );
+      }),
+    ),
+  );
+}
 
 // A background fetch moves refs without any client command, so lists already open reload on it.
 const reloadRefsWhenRevisionMoves =
@@ -277,6 +303,10 @@ export function createVcsEnvironmentAtoms<R, E>(
     EnvironmentRegistry | Persistence.EnvironmentCacheStore | VcsStatuses.VcsStatuses | R,
     E
   >,
+  options?: {
+    /** Holds back a refresh of refs that already show from the cache. */
+    readonly beforeCachedRefresh?: Effect.Effect<void>;
+  },
 ) {
   /**
    * One flat family on purpose: families hold entries via WeakRef, so a nested
@@ -288,11 +318,22 @@ export function createVcsEnvironmentAtoms<R, E>(
     return runtime
       .atom<VcsListRefsResult, EnvironmentRpcFailure<typeof WS_METHODS.vcsListRefs>>((get) => {
         const state = get(vcsRefsCacheStateAtom({ environmentId }));
-        return followStreamInEnvironment(
+        return cachedVcsRefsChanges(
           environmentId,
-          Stream.unwrap(
-            makeCachedVcsRefsChanges(input, state.revision, get, state.persistedCacheReadable),
-          ),
+          input,
+          state.revision,
+          state.persistedCacheReadable,
+          // Stream.retry catches typed errors forever, so surface each failure on the atom while retrying.
+          (error) =>
+            Effect.sync(() =>
+              get.setSelf(
+                AsyncResult.failureWithPrevious(Cause.fail(error), {
+                  previous:
+                    get.self<AsyncResult.AsyncResult<VcsListRefsResult, VcsListRefsFailure>>(),
+                }),
+              ),
+            ),
+          options?.beforeCachedRefresh,
         );
       })
       .pipe(

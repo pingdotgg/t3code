@@ -52,6 +52,7 @@ import { enumerateDays, enumerateHourStarts } from "@t3tools/shared/usageFormat"
 import { formatUsageContractMismatch, usageSourceMessages } from "@t3tools/shared/usageFormatCopy";
 import { Button } from "../ui/button";
 import { ProjectPinButton } from "../ProjectPinButton";
+import { isLayerOpenAboveAppModal } from "../chat/composerFocusRedirect";
 import {
   Menu,
   MenuCheckboxItem,
@@ -236,9 +237,8 @@ export function UsagePage() {
   const limitsDetail = preferences.limitsDetail ?? "detailed";
   const limitsView = preferences.limits ?? DEFAULT_LIMITS_VIEW;
   const updatePreferences = (patch: Partial<UsagePagePreferences>) => {
-    const nextPreferences = { ...preferences, ...patch };
-    setPreferences(nextPreferences);
-    saveUsagePagePreferences(nextPreferences);
+    setPreferences((current) => ({ ...current, ...patch }));
+    saveUsagePagePreferences(patch);
   };
   const selectWindow = (days: number) => {
     if (!isUsageWindowDays(days)) return;
@@ -288,6 +288,7 @@ export function UsagePage() {
       return;
 
     const command = resolveUsageShortcut(event, keybindings);
+    if (isLayerOpenAboveAppModal()) return;
     if (pinned !== null && usageEscapeCloses(event)) {
       event.preventDefault();
       event.stopPropagation();
@@ -310,7 +311,7 @@ export function UsagePage() {
       (command !== null || usageShortcutBlocked(event.target)
         ? undefined
         : steppedMetric(event, metric));
-    if (!nextMetric && !periodOption) return;
+    if (!nextMetric && (!periodOption || showingLimits)) return;
 
     event.preventDefault();
     event.stopPropagation();

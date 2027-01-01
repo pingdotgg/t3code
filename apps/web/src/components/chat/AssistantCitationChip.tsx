@@ -406,6 +406,18 @@ export function AssistantCitationChip({
           onOpenChange={(open, eventDetails) => {
             if (
               !open &&
+              eventDetails.reason === "escape-key" &&
+              (eventDetails.event.repeat ||
+                eventDetails.event.metaKey ||
+                eventDetails.event.ctrlKey ||
+                eventDetails.event.altKey ||
+                eventDetails.event.shiftKey)
+            ) {
+              eventDetails.cancel();
+              return;
+            }
+            if (
+              !open &&
               (isVoiceCancelConfirmationOpen() || !settleDraftOnClose(eventDetails.reason))
             ) {
               eventDetails.cancel();

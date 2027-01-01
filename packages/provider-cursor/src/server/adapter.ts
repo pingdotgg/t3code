@@ -27,6 +27,7 @@ import {
   type OrchestrationV2PlanArtifact,
   type OrchestrationV2PlanStep,
   type OrchestrationV2ProviderFailure,
+  type OrchestrationV2ProviderRetry,
   type OrchestrationV2ProviderSession,
   type OrchestrationV2ProviderThread,
   type OrchestrationV2ProviderTurn,
@@ -77,7 +78,10 @@ import { cursorWorkspaceMcpServers } from "./workspaceMcpServers.ts";
 import { t3OrchestrationPrompt } from "@t3tools/provider-core/server/orchestrationInstructions";
 import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
-import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
+import {
+  makeProviderFailure,
+  makeProviderRetryTurnItem,
+} from "@t3tools/provider-core/server/failure";
 import { turnScopedSelectionTransition } from "@t3tools/provider-core/server/selectionTransition";
 import {
   isProviderNativeImageAttachment,
@@ -90,6 +94,7 @@ import {
   subagentThreadTitle,
 } from "@t3tools/provider-core/server/subagentProjection";
 import * as CursorAgentSdk from "./CursorAgentSdk.ts";
+import { CursorRunUsage } from "./runUsage.ts";
 import { isCursorSdkError } from "./sdk.ts";
 export { cursorSdkModelSelection } from "./sdkModel.ts";
 
@@ -271,6 +276,9 @@ export function makeCursorAgentOptions(input: {
     model: cursorSdkModelSelection(input.modelSelection, input.models, input.sdkModels),
     name: `T3 Code ${input.threadId}`,
     mode: input.runtimePolicy.interactionMode === "plan" ? "plan" : "agent",
+    // The SDK approves the agent's own mode switches and reports none of them, so only T3 sets
+    // the mode. The SDK keeps this per open agent, while T3 can change the mode on any turn.
+    disallowedTools: ["switchMode"],
     ...(input.apiKey === undefined ? {} : { apiKey: input.apiKey }),
     local: {
       ...(input.runtimePolicy.cwd === null ? {} : { cwd: input.runtimePolicy.cwd }),
@@ -1014,8 +1022,16 @@ interface ActiveCursorTurn {
   /** T3 is cancelling the run because it kept repeating a finished answer. */
   repeatStopped: boolean;
   readonly session: CursorAgentSdk.CursorAgentSdkSession;
-  /** What Cursor billed for this run, summed over its turn-ended updates. */
-  usage: CursorTurnUsage | undefined;
+  readonly usage: CursorRunUsage;
+  /** The conversation's last measured size. */
+  contextTokens: number | undefined;
+  contextWindow: number | undefined;
+  /** The compaction in progress, or the finished one still waiting for the size after it. */
+  compaction: Extract<OrchestrationV2TurnItem, { type: "compaction" }> | undefined;
+  /** The dropped connection Cursor is retrying. */
+  reconnect:
+    | { readonly startedAt: DateTime.Utc; readonly retry: OrchestrationV2ProviderRetry }
+    | undefined;
 }
 
 // When the stream drops before turn-ended, Cursor's SDK resumes the finished turn from its
@@ -1025,7 +1041,10 @@ interface ActiveCursorTurn {
 const MAX_CURSOR_ANSWER_PASSES = 2;
 
 /** Tracks passes over a finished answer; true once an update starts one pass too many. */
-function startsRepeatedCursorAnswer(context: ActiveCursorTurn, update: InteractionUpdate): boolean {
+function startsRepeatedCursorAnswer(
+  context: ActiveCursorTurn,
+  update: CursorAgentSdk.CursorAgentSdkUpdate,
+): boolean {
   switch (update.type) {
     case "step-started":
       context.stepAnswered = false;
@@ -1059,8 +1078,6 @@ function startsRepeatedCursorAnswer(context: ActiveCursorTurn, update: Interacti
   }
 }
 
-type CursorTurnUsage = NonNullable<Extract<InteractionUpdate, { type: "turn-ended" }>["usage"]>;
-
 const CURSOR_BACKGROUND_WAIT_INSTRUCTIONS =
   'To wait for a background shell you started (tests, a build), call `t3_background_wait` with `taskIds: ["<shellId or pid>"]` (as strings) before you end your turn. It returns at once, and T3 wakes you when the shell exits. If it ends only after the user acts, such as approving a sign-in link you sent, also pass `needsUserAction: true`. Do not mark work you leave running, or PRs.';
 
@@ -1080,24 +1097,6 @@ function cursorBackgroundShellDetail(exit: {
   const header = `Background command completed${exitCode}: ${command}`;
   return exit.outputPath === undefined ? header : `${header}\n\nOutput: ${exit.outputPath}`;
 }
-
-const addCursorTurnUsage = (
-  total: CursorTurnUsage | undefined,
-  usage: CursorTurnUsage,
-): CursorTurnUsage => {
-  if (total === undefined) return usage;
-  const reasoningTokens =
-    total.reasoningTokens === undefined && usage.reasoningTokens === undefined
-      ? undefined
-      : (total.reasoningTokens ?? 0) + (usage.reasoningTokens ?? 0);
-  return {
-    inputTokens: total.inputTokens + usage.inputTokens,
-    outputTokens: total.outputTokens + usage.outputTokens,
-    cacheReadTokens: total.cacheReadTokens + usage.cacheReadTokens,
-    cacheWriteTokens: total.cacheWriteTokens + usage.cacheWriteTokens,
-    ...(reasoningTokens === undefined ? {} : { reasoningTokens }),
-  };
-};
 
 interface CursorLiveAgent {
   readonly nativeThreadId: string;
@@ -2606,18 +2605,152 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
           );
         });
 
+        const readCheckpointUsage = (context: ActiveCursorTurn) =>
+          (context.session.readContextUsage ?? Effect.undefined).pipe(
+            Effect.catch((cause) =>
+              Effect.logWarning("orchestration-v2.cursor-context-usage-unavailable", {
+                providerTurnId: context.providerTurnId,
+                cause,
+              }).pipe(Effect.as(undefined)),
+            ),
+          );
+
+        const emitCompaction = Effect.fnUntraced(function* (
+          context: ActiveCursorTurn,
+          status: "running" | "completed" | "failed" | "interrupted" | "cancelled",
+          afterTokenCount?: number,
+        ) {
+          const now = yield* DateTime.now;
+          if (context.compaction === undefined) {
+            const nativeItemId = `compaction:${context.run.runId}:${context.itemOrdinals.size}`;
+            context.compaction = {
+              id: idAllocator.derive.turnItemFromProviderItem({
+                driver: CursorAgentSdk.CURSOR_PROVIDER,
+                nativeItemId,
+              }),
+              threadId: context.input.threadId,
+              runId: context.input.runId,
+              nodeId: context.input.rootNodeId,
+              providerThreadId: context.input.providerThread.id,
+              providerTurnId: context.providerTurnId,
+              nativeItemRef: {
+                driver: CursorAgentSdk.CURSOR_PROVIDER,
+                nativeId: nativeItemId,
+                strength: "weak",
+              },
+              parentItemId: null,
+              ordinal: yield* resolveItemOrdinal(context, nativeItemId),
+              status: "running",
+              title: null,
+              startedAt: now,
+              completedAt: null,
+              updatedAt: now,
+              type: "compaction",
+              driver: CursorAgentSdk.CURSOR_PROVIDER,
+              ...(context.contextTokens === undefined
+                ? {}
+                : { beforeTokenCount: context.contextTokens }),
+            };
+          }
+          const item = context.compaction;
+          const updated = {
+            ...item,
+            status,
+            completedAt: status === "running" ? null : (item.completedAt ?? now),
+            updatedAt: now,
+            ...(afterTokenCount === undefined ? {} : { afterTokenCount }),
+          };
+          context.compaction =
+            status === "running" || (status === "completed" && afterTokenCount === undefined)
+              ? updated
+              : undefined;
+          yield* emitProviderEvent({
+            type: "turn_item.updated",
+            driver: CursorAgentSdk.CURSOR_PROVIDER,
+            turnItem: updated,
+          });
+        });
+
+        const publishContextUsage = Effect.fnUntraced(function* (
+          context: ActiveCursorTurn,
+          usage: Extract<InteractionUpdate, { type: "model-call-completed" }>["usage"],
+        ) {
+          // Cursor counts the latest call's prompt plus its answer.
+          const usedTokens = usage.inputTokens + usage.outputTokens;
+          context.contextTokens = usedTokens;
+          if (context.compaction?.status === "completed") {
+            yield* emitCompaction(context, "completed", usedTokens);
+          }
+          // Models without a context option learn their window from the first checkpoint.
+          context.contextWindow ??= (yield* readCheckpointUsage(context))?.maxTokens;
+          if (context.finalized) return;
+          yield* emitProviderEvent({
+            type: "provider_turn.updated",
+            driver: CursorAgentSdk.CURSOR_PROVIDER,
+            providerTurn: providerTurnPayload({
+              context,
+              status: "running",
+              completedAt: null,
+              tokenUsage: {
+                usedTokens,
+                ...(context.contextWindow === undefined
+                  ? {}
+                  : { maxTokens: context.contextWindow }),
+                updatedAt: DateTime.formatIso(yield* DateTime.now),
+              },
+            }),
+          });
+        });
+
+        const emitReconnect = Effect.fnUntraced(function* (
+          context: ActiveCursorTurn,
+          status: Parameters<typeof makeProviderRetryTurnItem>[0]["status"],
+        ) {
+          if (context.reconnect === undefined) return;
+          const { startedAt, retry } = context.reconnect;
+          if (status !== "running") context.reconnect = undefined;
+          yield* emitProviderEvent({
+            type: "turn_item.updated",
+            driver: CursorAgentSdk.CURSOR_PROVIDER,
+            turnItem: makeProviderRetryTurnItem({
+              driver: CursorAgentSdk.CURSOR_PROVIDER,
+              threadId: context.input.threadId,
+              runId: context.input.runId,
+              nodeId: context.input.rootNodeId,
+              providerThreadId: context.input.providerThread.id,
+              providerTurnId: context.providerTurnId,
+              // The turn's failure row, which a failure that follows takes over.
+              itemOrdinal: yield* resolveItemOrdinal(
+                context,
+                `terminal-failure:${context.providerTurnId}`,
+              ),
+              failure: makeProviderFailure({
+                class: "transport_error",
+                message: "The connection to Grok Build was interrupted.",
+              }),
+              retry,
+              status,
+              startedAt,
+              updatedAt: yield* DateTime.now,
+            }),
+          });
+        });
+
         const handleInteractionUpdate = Effect.fnUntraced(function* (
           context: ActiveCursorTurn,
-          update: InteractionUpdate,
+          update: CursorAgentSdk.CursorAgentSdkUpdate,
         ) {
           if (context.finalized) {
             return;
           }
+          if (update.type === "model-call-completed") {
+            context.usage.modelCallCompleted(update.usage);
+          } else if (update.type === "connection-state" && update.state === "reconnecting") {
+            context.usage.requestEnded();
+          }
           if (update.type === "turn-ended") {
             context.turnEnded = true;
-            if (update.usage !== undefined) {
-              context.usage = addCursorTurnUsage(context.usage, update.usage);
-            }
+            context.usage.requestEnded(update.usage);
           } else if (
             update.type === "step-started" ||
             update.type === "user-message-appended" ||
@@ -2679,7 +2812,30 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
               yield* completeAssistant(context);
               yield* completeReasoning(context);
               return;
+            case "model-call-completed":
+              yield* publishContextUsage(context, update.usage);
+              return;
+            case "connection-state":
+              if (update.state === "connected") {
+                yield* emitReconnect(context, "completed");
+                return;
+              }
+              context.reconnect = {
+                startedAt: context.reconnect?.startedAt ?? (yield* DateTime.now),
+                retry: { attempt: update.attempt, maxAttempts: null, retryDelayMs: null },
+              };
+              yield* emitReconnect(context, "running");
+              return;
+            case "summary-started":
+              yield* completeAssistant(context);
+              yield* completeReasoning(context);
+              if (context.compaction?.status === "running") return;
+              context.compaction = undefined;
+              yield* emitCompaction(context, "running");
+              return;
             case "summary-completed":
+              if (context.compaction?.status === "completed") context.compaction = undefined;
+              yield* emitCompaction(context, update.failed === true ? "failed" : "completed");
               if (update.failed !== true) {
                 context.compacted = true;
                 yield* Ref.set(told, {
@@ -2738,6 +2894,17 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
           }
         });
 
+        const billedUsage = (
+          context: ActiveCursorTurn,
+          status: OrchestrationV2ProviderTurn["status"],
+        ) => {
+          const turnTokenUsage = context.usage.toTurnTokenUsage(
+            status === "completed",
+            context.subagents.size > 0,
+          );
+          return turnTokenUsage === undefined ? {} : { turnTokenUsage };
+        };
+
         const providerTurnPayload = (input: {
           readonly context: ActiveCursorTurn;
           readonly status: OrchestrationV2ProviderTurn["status"];
@@ -2760,23 +2927,7 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
           completedAt: input.completedAt,
           ...(input.tokenUsage === undefined ? {} : { tokenUsage: input.tokenUsage }),
           ...(input.promptDropped === true ? { promptDropped: true as const } : {}),
-          ...(input.completedAt === null || input.context.usage === undefined
-            ? {}
-            : {
-                turnTokenUsage: {
-                  usageScope: "main_agent",
-                  usageStatus: input.status === "completed" ? "complete" : "partial",
-                  // Cursor's inputTokens already include cache reads and writes.
-                  inputTokens: input.context.usage.inputTokens,
-                  cachedInputTokens: input.context.usage.cacheReadTokens,
-                  cacheCreationTokens: input.context.usage.cacheWriteTokens,
-                  outputTokens: input.context.usage.outputTokens,
-                  ...(input.context.usage.reasoningTokens === undefined
-                    ? {}
-                    : { reasoningTokens: input.context.usage.reasoningTokens }),
-                  hasSubagents: input.context.subagents.size > 0,
-                },
-              }),
+          ...(input.completedAt === null ? {} : billedUsage(input.context, input.status)),
         });
 
         const finalizeTurn = Effect.fnUntraced(function* (input: {
@@ -2814,21 +2965,27 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
           }
           yield* completeReasoning(input.context);
           yield* completeAssistant(input.context);
-          // The turn's billed totals count every step; only the checkpoint knows the context fill.
-          const contextUsage = yield* (
-            input.context.session.readContextUsage ?? Effect.undefined
-          ).pipe(
-            Effect.catch((cause) =>
-              Effect.logWarning("orchestration-v2.cursor-context-usage-unavailable", {
-                providerTurnId: input.context.providerTurnId,
-                cause,
-              }).pipe(Effect.as(undefined)),
-            ),
-          );
+          const { compaction, reconnect } = input.context;
+          if (compaction?.status === "running") {
+            yield* emitCompaction(
+              input.context,
+              input.status === "completed" ? "interrupted" : input.status,
+            );
+          }
+          if (input.status !== "failed") yield* emitReconnect(input.context, input.status);
+          // The turn's billed totals count every step; the checkpoint knows the final context fill.
+          let contextUsage = yield* readCheckpointUsage(input.context);
+          if (compaction?.status === "completed" && contextUsage !== undefined) {
+            // Cursor sometimes leaves the size from before the compaction on the checkpoint.
+            if (contextUsage.usedTokens === compaction.beforeTokenCount) {
+              contextUsage = undefined;
+            } else {
+              yield* emitCompaction(input.context, "completed", contextUsage.usedTokens);
+            }
+          }
           // Cursor only keeps a run in conversation history once it saves its first checkpoint.
           const promptDropped =
             (input.status === "failed" || input.status === "cancelled") &&
-            !input.context.compacted &&
             input.context.prompt !== undefined &&
             !(yield* (
               input.context.session.runCheckpointed?.(input.context.run.runId) ??
@@ -2877,6 +3034,9 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
                   ),
                   status: input.status,
                   failure: input.failure ?? makeProviderFailure({ class: "provider_error" }),
+                  ...(reconnect === undefined
+                    ? {}
+                    : { retry: reconnect.retry, retryStartedAt: reconnect.startedAt }),
                   threadDisposition,
                   ...(promptDropped ? { promptDropped: true as const } : {}),
                 }
@@ -3270,7 +3430,7 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
                 providerThreadId: turnInput.providerThread.id,
               });
             }
-            const pendingUpdates: Array<InteractionUpdate> = [];
+            const pendingUpdates: Array<CursorAgentSdk.CursorAgentSdkUpdate> = [];
             let context: ActiveCursorTurn | null = null;
             let starting = true;
             // The message depends on which servers run, so a retry without blocked servers rebuilds it.
@@ -3451,7 +3611,15 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
               answerPasses: 0,
               repeatStopped: false,
               session: agent.session,
-              usage: undefined,
+              usage: new CursorRunUsage(),
+              contextTokens: turnInput.providerThread.contextUsage?.usedTokens,
+              // The thread's last window may belong to the model it used before.
+              contextWindow: cursorContextWindowTokens(
+                turnInput.modelSelection,
+                adapterOptions.getModels?.() ?? [],
+              ),
+              compaction: undefined,
+              reconnect: undefined,
             };
             yield* Ref.set(activeTurn, context);
             latestRunId = turnInput.runId;
@@ -3674,8 +3842,14 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
                 reportLaunch: true,
               });
               const now = yield* DateTime.now;
+              // Every shell change is published, so a thread not published yet has none.
+              const published = yield* Ref.get(publishedProviderThread);
               return {
                 ...threadInput.providerThread,
+                pendingBackgroundTasks:
+                  published?.id === threadInput.providerThread.id
+                    ? published.pendingBackgroundTasks
+                    : [],
                 nativeMetadata: {
                   ...threadInput.providerThread.nativeMetadata,
                   cursorStoreCwd: opened.storeCwd,

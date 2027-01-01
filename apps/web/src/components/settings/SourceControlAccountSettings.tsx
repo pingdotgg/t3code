@@ -31,7 +31,7 @@ import {
   type SourceControlDefinition,
   type SourceControlHostCredentials,
 } from "@t3tools/client-runtime/source-control-clients";
-import { redactedPlaceholder } from "./RedactedSensitiveText";
+import { redactedPlaceholder, type RevealControl } from "./RedactedSensitiveText";
 
 /** Sentinel select value for "follow the CLI's active login"; logins never contain spaces. */
 const ACTIVE_ACCOUNT = "active cli account";
@@ -246,12 +246,15 @@ export function SourceControlAccountSettings({
   definition,
   credentials,
   auth,
+  accountReveal,
   onSaved,
 }: {
   readonly environmentId: EnvironmentId;
   readonly definition: SourceControlDefinition;
   readonly credentials: SourceControlHostCredentials;
   readonly auth: SourceControlProviderAuth;
+  /** The account named above these settings; the eye button covers it as well. */
+  readonly accountReveal: RevealControl;
   readonly onSaved: () => void;
 }) {
   const gt = useGT();
@@ -265,6 +268,7 @@ export function SourceControlAccountSettings({
   });
   const [saving, setSaving] = useState(false);
   const [revealed, setRevealed] = useState(false);
+  const anyRevealed = revealed || accountReveal.revealed;
 
   const writable = useAtomValue(serverEnvironment.updateSettings.permissionAtom(environmentId));
   const projects = useAtomValue(environmentProjects.projectsAtom);
@@ -316,11 +320,16 @@ export function SourceControlAccountSettings({
         <Button
           size="icon-xs"
           variant="ghost-muted"
-          onClick={() => setRevealed((current) => !current)}
-          aria-label={revealed ? gt`Hide ${{ label }} accounts` : gt`Reveal ${{ label }} accounts`}
-          aria-pressed={revealed}
+          onClick={() => {
+            setRevealed(!anyRevealed);
+            accountReveal.onRevealedChange(!anyRevealed);
+          }}
+          aria-label={
+            anyRevealed ? gt`Hide ${{ label }} accounts` : gt`Reveal ${{ label }} accounts`
+          }
+          aria-pressed={anyRevealed}
         >
-          {revealed ? <EyeOffIcon /> : <EyeIcon />}
+          {anyRevealed ? <EyeOffIcon /> : <EyeIcon />}
         </Button>
       </div>
       {groups.map((entry) => {
