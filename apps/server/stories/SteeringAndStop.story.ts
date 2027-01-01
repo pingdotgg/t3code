@@ -249,7 +249,26 @@ describe("Spec: Steering & Completion Races", () => {
     );
   });
 
-  it.effect("[#70902] Stop marks a steer the provider refused as cancelled and says so", () => {
+  it.effect.each([
+    {
+      steer: "the provider refused",
+      outcome: (t1: Parameters<typeof Provider.turnCompleted>[0]) => [
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.fail(Provider.steerTurn, Provider.steerError("turn already completed")),
+      ],
+    },
+    {
+      steer: "the provider refused after reporting the turn interrupted",
+      outcome: (t1: Parameters<typeof Provider.turnCompleted>[0]) => [
+        Story.emit(Provider.turnInterrupted(t1)),
+        Story.fail(Provider.steerTurn, Provider.steerError("turn already interrupted")),
+      ],
+    },
+    {
+      steer: "the provider never answered",
+      outcome: () => [Story.advance("2 seconds")],
+    },
+  ])("[#70902] Stop marks a steer $steer as cancelled and says so", ({ outcome }) => {
     const t1 = Thread.ref("stop-refused-steer-visible");
     return story(
       Story.runningTurn(t1, "first"),
@@ -258,8 +277,7 @@ describe("Spec: Steering & Completion Races", () => {
       Story.when(Thread.stop(t1)),
       Story.call(Provider.interruptTurn, { threadId: t1 }),
       Story.succeed(Provider.interruptTurn),
-      Story.emit(Provider.turnCompleted(t1)),
-      Story.fail(Provider.steerTurn, Provider.steerError("turn already completed")),
+      ...outcome(t1),
       Story.runs(t1, ["interrupted"]),
       Story.projection(t1, (p) => {
         const steer = p.turnItems.find(

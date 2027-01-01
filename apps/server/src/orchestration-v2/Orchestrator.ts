@@ -4782,6 +4782,70 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     Effect.orElseSucceed(() => false),
   );
 
+  const stoppedSteerEvents = (
+    run: OrchestrationV2Run,
+    item: Extract<OrchestrationV2TurnItem, { readonly type: "user_message" }>,
+    now: DateTime.Utc,
+  ) => {
+    const base = {
+      type: "turn-item.updated" as const,
+      threadId: run.threadId,
+      runId: run.id,
+      ...(item.nodeId === null ? {} : { nodeId: item.nodeId }),
+      providerInstanceId: run.providerInstanceId,
+      occurredAt: now,
+    };
+    return [
+      {
+        ...base,
+        payload: { ...item, status: "cancelled" as const, completedAt: now, updatedAt: now },
+      },
+      {
+        ...base,
+        payload: {
+          id: idAllocator.derive.runSignalTurnItem({
+            runId: run.id,
+            signal: `unread-steer:${item.messageId}`,
+          }),
+          threadId: run.threadId,
+          runId: run.id,
+          nodeId: item.nodeId,
+          providerThreadId: item.providerThreadId ?? null,
+          providerTurnId: item.providerTurnId ?? null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: item.ordinal,
+          type: "system_notice" as const,
+          status: "completed" as const,
+          title: "Steer delivery not confirmed",
+          message: `The agent did not confirm reading your steer before Stop. It may not have been delivered. Resend it if needed: "${item.text}"`,
+          startedAt: now,
+          completedAt: now,
+          updatedAt: now,
+        },
+      },
+    ];
+  };
+
+  const loadRunSteers = Effect.fn("Orchestrator.loadRunSteers")(function* (
+    command: OrchestrationV2ServerCommand,
+    run: OrchestrationV2Run,
+  ) {
+    const { turnItems } = yield* projectionStore
+      .getThreadRecords(run.threadId, ["turnItems"], {
+        turnItemTypes: ["user_message"],
+        turnItemRunIds: [run.id],
+        turnItemStatuses: ["pending", "completed"],
+      })
+      .pipe(mapDispatchError(command));
+    return turnItems.flatMap((item) =>
+      item.type === "user_message" &&
+      (item.inputIntent === "steer" || item.inputIntent === "promoted_queued_to_steer")
+        ? [item]
+        : [],
+    );
+  });
+
   const requeueUnreadSteers = Effect.fn("Orchestrator.requeueUnreadSteers")(function* (
     threadId: ThreadId,
     runIds?: ReadonlyArray<RunId>,
@@ -4849,47 +4913,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         item.type === "user_message" &&
         (yield* projectionStore.hasRunInterruptRequest(threadId, run.id))
       ) {
-        const now = yield* DateTime.now;
-        yield* writeSystemEvents([
-          {
-            type: "turn-item.updated",
-            threadId,
-            runId: run.id,
-            ...(item.nodeId === null ? {} : { nodeId: item.nodeId }),
-            providerInstanceId: run.providerInstanceId,
-            occurredAt: now,
-            payload: { ...item, status: "cancelled" as const, completedAt: now, updatedAt: now },
-          },
-          {
-            type: "turn-item.updated",
-            threadId,
-            runId: run.id,
-            ...(item.nodeId === null ? {} : { nodeId: item.nodeId }),
-            providerInstanceId: run.providerInstanceId,
-            occurredAt: now,
-            payload: {
-              id: idAllocator.derive.runSignalTurnItem({
-                runId: run.id,
-                signal: `unread-steer:${message.id}`,
-              }),
-              threadId,
-              runId: run.id,
-              nodeId: item.nodeId,
-              providerThreadId: item.providerThreadId ?? null,
-              providerTurnId: item.providerTurnId ?? null,
-              nativeItemRef: null,
-              parentItemId: null,
-              ordinal: item.ordinal,
-              type: "system_notice" as const,
-              status: "completed" as const,
-              title: "Steer delivery not confirmed",
-              message: `The agent did not confirm reading your steer before Stop. It may not have been delivered. Resend it if needed: "${message.text}"`,
-              startedAt: now,
-              completedAt: now,
-              updatedAt: now,
-            },
-          },
-        ]);
+        yield* writeSystemEvents(stoppedSteerEvents(run, item, yield* DateTime.now));
         continue;
       }
       // The message's first steer effect recorded which runs were queued before it was sent.
@@ -9512,6 +9536,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         projection.thread.deletedAt !== null ||
         (stoppedFollowUp && !launchNotice)
       ) {
+        if (source !== undefined && stoppedFollowUp && !launchNotice) {
+          const steers = yield* loadRunSteers(command, source);
+          const steer = steers.find((item) => item.messageId === command.messageId);
+          if (steer !== undefined) {
+            yield* Effect.forEach(
+              stoppedSteerEvents(source, steer, yield* DateTime.now),
+              emit(events, command),
+              { discard: true },
+            );
+          }
+        }
         yield* emit(
           events,
           command,
@@ -17049,6 +17084,28 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           },
         } satisfies PendingOrchestrationEffectV2,
       ]);
+    }
+    const unsettledSteers = yield* effectOutbox
+      .listUnsettledSteerEffectIds(run.threadId)
+      .pipe(mapDispatchError(input.command));
+    if (unsettledSteers.length > 0) {
+      for (const steer of yield* loadRunSteers(input.command, run)) {
+        // requeueUnreadSteers settles a pending steer. A later completion time is the provider's
+        // own report that it read the steer.
+        if (
+          steer.completedAt === null ||
+          steer.startedAt === null ||
+          !DateTime.Equivalence(steer.completedAt, steer.startedAt)
+        )
+          continue;
+        const unsettled = yield* effectOutbox
+          .listUnsettledSteerEffectIds(run.threadId, steer.messageId)
+          .pipe(mapDispatchError(input.command));
+        if (unsettled.length === 0) continue;
+        yield* Effect.forEach(stoppedSteerEvents(run, steer, input.now), emitEvent, {
+          discard: true,
+        });
+      }
     }
     // A provider that never sent a terminal event may never answer its steers either.
     // Retire them with the interrupted run so its checkpoint and the next send can start.
