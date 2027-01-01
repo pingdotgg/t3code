@@ -26,6 +26,7 @@ import {
 import {
   ORCHESTRATION_V2_WS_METHODS,
   type OrchestrationV2ProviderThread,
+  type OrchestrationV2Run,
   type OrchestrationV2ThreadLaunchInput,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
@@ -732,6 +733,30 @@ it("a rejected send leaves the timeline when a new draft was typed meanwhile", a
   expect(editor.element().textContent).toContain("Next draft");
 });
 
+function loadQueuedMessage(run: OrchestrationV2Run, text: string) {
+  pushThreadEvent({
+    type: "message.updated",
+    id: EventId.make(`message-${run.userMessageId}`),
+    threadId: run.threadId,
+    runId: run.id,
+    occurredAt: run.requestedAt,
+    payload: {
+      id: run.userMessageId,
+      threadId: run.threadId,
+      runId: run.id,
+      nodeId: null,
+      role: "user",
+      createdBy: "user",
+      creationSource: "web",
+      text,
+      attachments: [],
+      streaming: false,
+      createdAt: run.requestedAt,
+      updatedAt: run.requestedAt,
+    },
+  });
+}
+
 it("keeps the composer draft when a steer leaves the queue before editing can start", async () => {
   const history = threadWithHistory("late-steer-edit", 1);
   const running = {
@@ -769,7 +794,11 @@ it("keeps the composer draft when a steer leaves the queue before editing can st
   // The fourth row is normally collapsed. Its actions must stay visible until handoff.
   const row = page.getByRole("listitem", { name: "Queued message 4 of 4, not sent" });
   await expect.element(row).toHaveTextContent("Pending");
-  await row.getByRole("button", { name: "Edit queued message" }).click();
+  const edit = row.getByRole("button", { name: "Edit queued message" });
+  await expect.element(edit).toBeDisabled();
+  loadQueuedMessage(steer, "Change the scope");
+  await expect.element(edit).toBeEnabled();
+  await edit.click();
   await vi.waitFor(() =>
     expect(dispatchedCommands()).toContainEqual(
       expect.objectContaining({
@@ -810,9 +839,12 @@ it("a send leaves a queued message alone that was opened for an edit before it e
   const draftKey = scopedThreadKey(scopeThreadRef(ENVIRONMENT_ID, thread.id));
   addPreparingComposerImages(draftKey, [image]);
   await userEvent.keyboard("{Enter}");
-  await userEvent.click(page.getByLabelText("Edit queued message"));
-  // The placeholder of a queued run whose message is not loaded.
-  await expect.element(editor).toHaveTextContent("Queued message");
+  const edit = page.getByLabelText("Edit queued message");
+  await expect.element(edit).toBeDisabled();
+  loadQueuedMessage(queuedRun, "Follow up on the report");
+  await expect.element(edit).toBeEnabled();
+  await userEvent.click(edit);
+  await expect.element(editor).toHaveTextContent("Follow up on the report");
   removePreparingComposerImages(draftKey, new Set([image.id]));
   await vi.waitFor(() =>
     expect(dispatchedCommands().map((command) => command.type)).toContain("message.dispatch"),
@@ -823,7 +855,7 @@ it("a send leaves a queued message alone that was opened for an edit before it e
   await userEvent.keyboard("{Enter}");
   await vi.waitFor(() =>
     expect(dispatchedCommands()).toContainEqual(
-      expect.objectContaining({ type: "queued-run.edit", text: "Queued message" }),
+      expect.objectContaining({ type: "queued-run.edit", text: "Follow up on the report" }),
     ),
   );
 });

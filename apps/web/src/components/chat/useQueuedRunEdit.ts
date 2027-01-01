@@ -101,7 +101,6 @@ import {
   queuedRunEdits,
   type EditingQueuedRun,
 } from "./queuedMessageEdit";
-import type { EditQueuedRunRequest } from "./QueuedRunsControl";
 import type { QueuedMessageStashMove } from "./useComposerStash";
 
 interface QueuedRunEditContent {
@@ -221,6 +220,9 @@ async function submitQueuedRunEdit(input: {
       input: {
         threadId: editing.threadId,
         runId: editing.runId,
+        ...(editing.expectedSteerRevision !== undefined
+          ? { expectedSteerRevision: editing.expectedSteerRevision }
+          : {}),
         text: restoreAttachmentOnlyBootstrapPrompt(editText, uploads.length > 0),
         ...(input.modelSelection ? { modelSelection: input.modelSelection } : {}),
         edit: {
@@ -239,7 +241,10 @@ async function submitQueuedRunEdit(input: {
         },
       },
     });
-    return result._tag === "Failure" ? m(msg("Could not save the edited queued message.")) : null;
+    return result._tag === "Failure"
+      ? (errorDisplayMessage(squashAtomCommandFailure(result), m) ??
+          m(msg("Could not save the edited queued message.")))
+      : null;
   } catch (error) {
     return thrownErrorMessage(error, m) ?? m(msg("Could not save the edited queued message."));
   }
@@ -275,7 +280,9 @@ export function useQueuedRunEdit(input: {
   } = input;
   const editQueuedRunCommand = useEditQueuedRunCommand();
   const sendQueuedRun = useSendQueuedRun();
-  const cancelQueuedRun = useAtomCommand(threadEnvironment.cancelQueuedRun);
+  const cancelQueuedRun = useAtomCommand(threadEnvironment.cancelQueuedRun, {
+    reportFailure: false,
+  });
   const holdQueuedSteer = useAtomCommand(threadEnvironment.holdQueuedSteer, {
     reportFailure: false,
   });
@@ -358,9 +365,13 @@ export function useQueuedRunEdit(input: {
   const isSaveInFlight = () => editKey in appAtomRegistry.get(queuedRunEdits.savingAtom);
 
   // `resume` reopens an edit whose draft outlived it, keeping what the draft holds.
-  const openEdit = (request: EditQueuedRunRequest, resume: boolean) => {
-    if (activeThreadId === null || isSaveInFlight()) return;
-    const target = queuedRunEditDraftId(routeThreadRef, request.runId);
+  const openEdit = (runId: RunId, resume: boolean, projection = serverProjection) => {
+    if (activeThreadId === null || isSaveInFlight() || !projection) return;
+    const run = projection.runs.find((candidate) => candidate.id === runId);
+    if (!run || (!resume && run.status !== "queued")) return;
+    const message = projection.messages.find((candidate) => candidate.id === run.userMessageId);
+    if (!message || message.context?.guest !== undefined) return;
+    const target = queuedRunEditDraftId(routeThreadRef, runId);
     const savedDraft = useComposerDraftStore.getState().getComposerDraft(target);
     // Another mount of the thread, or a StrictMode replay, may have reopened or settled it already.
     if (
@@ -369,23 +380,28 @@ export function useQueuedRunEdit(input: {
     )
       return;
     // Only Save or Cancel ends an edit; opening another would drop what was typed.
-    if (editing !== null && editing.runId !== request.runId) return;
-    const sentText = stripAttachmentOnlyBootstrapPrompt(request.text);
-    const message = serverProjection?.messages.find((message) => message.id === request.messageId);
-    const context = message?.context;
+    if (editing !== null && editing.runId !== runId) return;
+    const expectedSteerRevision = resume
+      ? savedDraft?.queuedSteerRevision
+      : run.pendingSteer?.revision;
+    const sentText = stripAttachmentOnlyBootstrapPrompt(message.text);
+    const context = message.context;
     const referenced = new Set(collectInlineContextIds(sentText));
     const hydrated = hydrateQueuedEditContext({ threadId: activeThreadId, sentText, context });
-    const run = serverProjection?.runs.find((run) => run.id === request.runId);
-    const followsThreadSelection = message?.followsThreadSelection === true;
+    const followsThreadSelection = message.followsThreadSelection === true;
     const originalModelSelection = followsThreadSelection
-      ? serverProjection?.thread.modelSelection
-      : run?.modelSelection;
+      ? projection.thread.modelSelection
+      : run.modelSelection;
     if (!resume) {
       const store = useComposerDraftStore.getState();
       store.clearComposerContent(target);
       store.clearDraftThread(target);
-      store.setPrompt(target, hydrated.text);
-      if (run && !followsThreadSelection)
+      store.setPrompt(
+        target,
+        hydrated.text,
+        expectedSteerRevision ? { queuedSteerRevision: expectedSteerRevision } : undefined,
+      );
+      if (!followsThreadSelection)
         store.setModelSelection(target, run.modelSelection, {
           explicit: true,
           replaceOptions: true,
@@ -407,8 +423,8 @@ export function useQueuedRunEdit(input: {
     const savedChipIds = resume ? new Set(collectInlineContextIds(savedDraft?.prompt ?? "")) : null;
     const existingAttachments =
       savedChipIds === null
-        ? request.attachments
-        : request.attachments.filter((attachment) => {
+        ? message.attachments
+        : message.attachments.filter((attachment) => {
             if (!isQueuedFileAttachment(attachment)) return true;
             const chips = attachmentContextIdsForRecord(context, attachment).filter((contextId) =>
               referenced.has(contextId),
@@ -420,12 +436,13 @@ export function useQueuedRunEdit(input: {
       editKey,
       {
         threadId: activeThreadId,
-        runId: request.runId,
-        messageId: request.messageId,
+        runId,
+        messageId: message.id,
+        ...(expectedSteerRevision ? { expectedSteerRevision } : {}),
         originalText,
         followsThreadSelection,
         ...(originalModelSelection ? { originalModelSelection } : {}),
-        originalAttachments: request.attachments,
+        originalAttachments: message.attachments,
         existingAttachments,
         context,
         originalReplyContextId: hydrated.reply?.contextId,
@@ -488,22 +505,30 @@ export function useQueuedRunEdit(input: {
     );
     if (!resume) focusComposerSoon();
   };
-  const openHeldEdit = useStableCallback((request: EditQueuedRunRequest, revision: CommandId) => {
+  const openHeldEdit = useStableCallback((runId: RunId, revision: CommandId) => {
     // Another client may have removed or saved the message while the hold was in flight.
-    const run = serverProjection?.runs.find((candidate) => candidate.id === request.runId);
+    const latest = appAtomRegistry.get(
+      environmentThreadDetails.quietThreadAtom(routeThreadRef),
+    )?.projection;
+    const run = latest?.runs.find((candidate) => candidate.id === runId);
     if (
       run?.status === "queued" &&
       run.pendingSteer?.revision === revision &&
       openQuestionCount === 0 &&
       editing === null
     )
-      openEdit(request, false);
+      openEdit(runId, false, latest);
   });
-  const beginEdit = useStableCallback(async (request: EditQueuedRunRequest) => {
-    const run = serverProjection?.runs.find((candidate) => candidate.id === request.runId);
-    if (!serverProjection || run?.status !== "queued") return;
+  const beginEdit = useStableCallback(async (runId: RunId) => {
+    const run = serverProjection?.runs.find((candidate) => candidate.id === runId);
+    if (
+      !serverProjection ||
+      run?.status !== "queued" ||
+      !serverProjection.messages.some((message) => message.id === run.userMessageId)
+    )
+      return;
     if (!isPendingSteer(run, resolveActiveThreadRun(serverProjection))) {
-      openEdit(request, false);
+      openEdit(runId, false);
       return;
     }
     // An unread provider receipt alone never grants an edit. The server has to stop delivery first.
@@ -531,9 +556,9 @@ export function useQueuedRunEdit(input: {
       return;
     }
     if (currentRouteThreadKeyRef.current === editKey)
-      openHeldEdit(request, run.pendingSteer.revision);
+      openHeldEdit(runId, run.pendingSteer.revision);
   });
-  const resumeEdit = useStableCallback((request: EditQueuedRunRequest) => openEdit(request, true));
+  const resumeEdit = useStableCallback((runId: RunId) => openEdit(runId, true));
 
   // The open edit lives in memory but its draft is saved, so after a reload or crash only the
   // draft is left. Reopen its edit; a run that left the queue meanwhile settles it as usual.
@@ -560,12 +585,7 @@ export function useQueuedRunEdit(input: {
   useEffect(() => {
     if (savedEditRun === undefined || savedEditMessage === undefined) return;
     if (activeThreadId === null || resumeBlocked) return;
-    resumeEdit({
-      runId: savedEditRun.id,
-      messageId: savedEditMessage.id,
-      text: savedEditMessage.text,
-      attachments: savedEditMessage.attachments,
-    });
+    resumeEdit(savedEditRun.id);
   }, [savedEditRun, savedEditMessage, activeThreadId, resumeBlocked, resumeEdit]);
 
   const cancelEdit = useStableCallback(() => {
@@ -582,16 +602,27 @@ export function useQueuedRunEdit(input: {
       move.unstash();
       return false;
     }
-    const { threadId, runId } = editing;
+    const { threadId, runId, expectedSteerRevision } = editing;
     const draftBeforeCancel = useComposerDraftStore.getState().getComposerDraft(draftTarget);
-    const result = await cancelQueuedRun({ environmentId, input: { threadId, runId } });
+    const result = await cancelQueuedRun({
+      environmentId,
+      input: {
+        threadId,
+        runId,
+        ...(expectedSteerRevision !== undefined ? { expectedSteerRevision } : {}),
+      },
+    });
     if (result._tag !== "Success") {
       move.unstash();
       finishRemoval(false);
       toastManager.add({
         type: "error",
         title: m(msg("Could not move the queued message to the stash")),
-        description: m(msg("The message is still queued.")),
+        description:
+          errorDisplayMessage(squashAtomCommandFailure(result), m) ??
+          (expectedSteerRevision
+            ? m(msg("An error occurred."))
+            : m(msg("The message is still queued."))),
       });
       return false;
     }

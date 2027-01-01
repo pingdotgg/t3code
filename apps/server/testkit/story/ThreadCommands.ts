@@ -111,6 +111,7 @@ const delegatedTask = (
   );
 
 interface SendOptions {
+  readonly commandId?: CommandId;
   readonly attachments?: ReadonlyArray<ChatAttachment>;
   readonly modelSelection?: ModelSelection;
   readonly createdBy?: "user" | "agent";
@@ -139,7 +140,7 @@ const dispatchMessage = (
   options: SendOptions,
 ): Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }> => ({
   type: "message.dispatch",
-  commandId: ctx.nextCommandId(prefix),
+  commandId: options.commandId ?? ctx.nextCommandId(prefix),
   threadId,
   messageId: ctx.nextMessageId(prefix),
   text,
@@ -428,6 +429,7 @@ export const Thread = {
     indexOrRunId: number | RunId,
     input: {
       readonly text: string;
+      readonly expectedSteerRevision?: CommandId;
       readonly modelSelection?: ModelSelection;
       readonly attachments?: ReadonlyArray<ChatAttachment>;
     },
@@ -436,33 +438,47 @@ export const Thread = {
     label: `queued-run.edit (${String(indexOrRunId)})`,
     threadId,
     build: Effect.fn("Story.Thread.editQueued")(function* (ctx, tid) {
+      const projection = yield* projectionOf(ctx.orchestrator, tid);
       const runId = yield* orFail(
-        queuedRunId(yield* projectionOf(ctx.orchestrator, tid), indexOrRunId),
+        queuedRunId(projection, indexOrRunId),
         `Thread.editQueued: no queued run ${String(indexOrRunId)} on ${tid}`,
       );
+      const revision =
+        input.expectedSteerRevision ??
+        projection.runs.find((run) => run.id === runId)?.pendingSteer?.revision;
       return {
         type: "queued-run.edit" as const,
         commandId: ctx.nextCommandId("edit-queued"),
         threadId: tid,
         runId,
         text: input.text,
+        ...(revision === undefined ? {} : { expectedSteerRevision: revision }),
         ...(input.modelSelection === undefined ? {} : { modelSelection: input.modelSelection }),
         ...(input.attachments === undefined ? {} : { attachments: [...input.attachments] }),
       };
     }),
   }),
 
-  cancelQueued: (threadId: ThreadId, indexOrRunId: number | RunId = 0): CommandBuilder => ({
+  cancelQueued: (
+    threadId: ThreadId,
+    indexOrRunId: number | RunId = 0,
+    expectedSteerRevision?: CommandId,
+  ): CommandBuilder => ({
     _tag: "CommandBuilder",
     label: `queued-run.cancel (${String(indexOrRunId)})`,
     threadId,
     build: Effect.fn("Story.Thread.cancelQueued")(function* (ctx, tid) {
+      const projection = yield* projectionOf(ctx.orchestrator, tid);
       const runId = yield* orFail(
-        queuedRunId(yield* projectionOf(ctx.orchestrator, tid), indexOrRunId),
+        queuedRunId(projection, indexOrRunId),
         `Thread.cancelQueued: no queued run ${String(indexOrRunId)} on ${tid}`,
       );
+      const revision =
+        expectedSteerRevision ??
+        projection.runs.find((run) => run.id === runId)?.pendingSteer?.revision;
       return {
         type: "queued-run.cancel" as const,
+        ...(revision === undefined ? {} : { expectedSteerRevision: revision }),
         commandId: ctx.nextCommandId("cancel-queued"),
         threadId: tid,
         runId,

@@ -6,6 +6,7 @@ import {
   OrchestrationV2DispatchCommandError,
 } from "@t3tools/contracts/orchestrationV2";
 import * as Cause from "effect/Cause";
+import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import type * as Atom from "effect/reactivity/Atom";
@@ -17,7 +18,7 @@ import { page } from "vite-plus/test/browser";
 const state = vi.hoisted(() => ({
   threadState: null as unknown as Atom.Writable<AsyncResult.AsyncResult<EnvironmentThreadState>>,
   workflow: null as unknown,
-  command: vi.fn<() => Promise<unknown>>(),
+  command: vi.fn<(value: unknown) => Promise<unknown>>(),
 }));
 
 vi.mock(import("@t3tools/client-runtime/state/thread-workflows"), async (importOriginal) => ({
@@ -233,6 +234,41 @@ it("keeps the send shortcut without sending while editing the first queued messa
   await expect.element(moveDown).not.toBeInTheDocument();
 });
 
+it("waits for the queued message before keyboard editing and removes the displayed revision", async () => {
+  setup();
+  const revision = CommandId.make("shown");
+  const run = { id: RunId.make("queued"), userMessageId: "message", pendingSteer: { revision } };
+  const entry = { run, text: "Queued message", attachments: [] };
+  state.workflow = { queuedRuns: [entry] };
+  const ref = createRef<QueuedRunsControlHandle>();
+  const onEditQueuedRun = vi.fn();
+  const props = { ...baseProps, ref, onEditQueuedRun };
+  await using screen = await renderQueue(props);
+  const edit = page.getByRole("button", { name: "Edit queued message" });
+  await expect.element(edit).toBeDisabled();
+  expect(ref.current?.editLatest(false)).toBe(false);
+  expect(onEditQueuedRun).not.toHaveBeenCalled();
+  const message = {
+    id: run.userMessageId,
+    text: "Ready",
+    attachments: [],
+    createdAt: DateTime.makeUnsafe(0),
+  };
+  state.workflow = { queuedRuns: [{ ...entry, text: message.text, message }] };
+  await screen.rerender(<QueuedRunsControl key="hydrated" {...props} />);
+  await expect.element(edit).toBeEnabled();
+  await act(() => {
+    expect(ref.current?.editLatest(false)).toBe(true);
+  });
+  expect(onEditQueuedRun).toHaveBeenCalledWith(run.id);
+  await page.getByRole("button", { name: "Remove queued message" }).click();
+  expect(state.command).toHaveBeenCalledWith(
+    expect.objectContaining({
+      input: { threadId: props.threadId, runId: run.id, expectedSteerRevision: revision },
+    }),
+  );
+});
+
 it("keeps a blocked skill confirmation available and blocks edits during the send", async () => {
   setup();
   state.workflow = {
@@ -241,6 +277,12 @@ it("keeps a blocked skill confirmation available and blocks edits during the sen
     queuedRuns: [
       {
         run: { id: "run:queued", userMessageId: "message:queued" },
+        message: {
+          id: "message:queued",
+          text: "$review",
+          attachments: [],
+          createdAt: DateTime.makeUnsafe(0),
+        },
         text: "$review",
         attachments: [],
       },

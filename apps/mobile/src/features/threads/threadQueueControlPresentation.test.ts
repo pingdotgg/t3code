@@ -1,8 +1,27 @@
+import { CommandId, EnvironmentId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { describe, expect, it } from "vite-plus/test";
 
-import { resolveThreadQueueRowControls } from "./threadQueueControlPresentation";
+import {
+  buildCancelQueuedRunCommand,
+  resolveThreadQueueRowControls,
+} from "./threadQueueControlPresentation";
 
 describe("threadQueueControlPresentation", () => {
+  it("removes only the steer revision shown in the queue", () => {
+    const target = {
+      environmentId: EnvironmentId.make("remote"),
+      threadId: ThreadId.make("thread"),
+      runId: RunId.make("queued"),
+    };
+    const expectedSteerRevision = CommandId.make("displayed");
+    expect(buildCancelQueuedRunCommand({ ...target, expectedSteerRevision }).input).toEqual({
+      runId: target.runId,
+      threadId: target.threadId,
+      expectedSteerRevision,
+    });
+    expect(buildCancelQueuedRunCommand(target).input).not.toHaveProperty("expectedSteerRevision");
+  });
+
   it.each([
     { busy: false, isEditing: false, expected: true },
     { busy: true, isEditing: false, expected: false },

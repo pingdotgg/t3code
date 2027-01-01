@@ -209,12 +209,13 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
   const act = async (runId: RunId, action: QueueAction) => {
     if (!canOperate || busyRef.current) return;
     const index = queuedRuns.findIndex(({ run }) => run.id === runId);
-    let entry = queuedRuns[index];
-    if (entry === undefined) return;
+    const row = queuedRuns[index];
+    if (row === undefined) return;
     if (action === "edit") {
       if (editBlockedReason !== null || isSavingEdit || isQueuedRunEditSaving(threadKey)) return;
-      if (isPendingSteer(entry.run, workflow?.activeRun ?? null)) {
-        const { revision } = entry.run.pendingSteer;
+      if (editing !== null || row.message === undefined || row.context?.guest !== undefined) return;
+      if (isPendingSteer(row.run, workflow?.activeRun ?? null)) {
+        const { revision } = row.run.pendingSteer;
         busyRef.current = true;
         setBusyRunId(runId);
         const result = await hold({
@@ -233,28 +234,32 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
           return;
         }
         if (!navigation.isFocused()) return;
-        entry = appAtomRegistry
-          .get(environmentThreadDetails.queueWorkflowAtom(target))
-          ?.queuedRuns.find(({ run }) => run.id === runId);
-        const requests = appAtomRegistry.get(environmentThreadDetails.pendingRequestsAtom(target));
-        if (
-          entry?.run.pendingSteer?.revision !== revision ||
-          (requests?.userInputs.length ?? 0) > 0
-        )
-          return;
       }
+      const entry = appAtomRegistry
+        .get(environmentThreadDetails.queueWorkflowAtom(target))
+        ?.queuedRuns.find(({ run }) => run.id === runId);
+      const requests = appAtomRegistry.get(environmentThreadDetails.pendingRequestsAtom(target));
+      if (
+        entry?.message === undefined ||
+        entry.context?.guest !== undefined ||
+        entry.run.pendingSteer?.revision !== row.run.pendingSteer?.revision ||
+        (requests?.userInputs.length ?? 0) > 0
+      )
+        return;
+      const expectedSteerRevision = entry.run.pendingSteer?.revision;
       void Haptics.selectionAsync();
       beginQueuedRunEdit(
         threadKey,
         {
           runId,
-          messageId: entry.messageId,
-          originalText: entry.text,
-          modelSelection: entry.message?.followsThreadSelection
+          ...(expectedSteerRevision === undefined ? {} : { expectedSteerRevision }),
+          messageId: entry.message.id,
+          originalText: entry.message.text,
+          modelSelection: entry.message.followsThreadSelection
             ? (appAtomRegistry.get(environmentThreadDetails.quietThreadAtom(target))?.projection
                 .thread.modelSelection ?? entry.run.modelSelection)
             : entry.run.modelSelection,
-          followsThreadSelection: entry.message?.followsThreadSelection === true,
+          followsThreadSelection: entry.message.followsThreadSelection === true,
           existingAttachments: entry.attachments,
           ...(entry.context ? { context: entry.context } : {}),
         },
@@ -283,7 +288,13 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
             input: { threadId: target.threadId, runId, beforeRunId },
           })
         : action === "remove"
-          ? await cancel(buildCancelQueuedRunCommand({ ...target, runId }))
+          ? await cancel(
+              buildCancelQueuedRunCommand({
+                ...target,
+                runId,
+                expectedSteerRevision: row.run.pendingSteer?.revision,
+              }),
+            )
           : workflow?.canSendNow
             ? await resume({ ...target, input: { threadId: target.threadId, runId } })
             : workflow?.activeRun && workflow.canPromoteToSteer
@@ -408,7 +419,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
             !stopBlocksPromotion &&
             (!startsOwnTurn || workflow?.promoteSkipsCompaction === true),
           canSendNow: !workspaceMissing && workflow?.canSendNow === true,
-          editBlocked: editBlockedReason !== null,
+          editBlocked: message === undefined || editBlockedReason !== null,
           isEditing: editing?.runId === run.id,
           isSavingEdit,
           isGuestMessage: context?.guest !== undefined,

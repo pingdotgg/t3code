@@ -157,14 +157,19 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
   const act = async (runId: RunId, action: QueueAction) => {
     if (!canOperate || resuming || busyRunId !== null) return;
     const index = queuedRuns.findIndex(({ run }) => run.id === runId);
-    let entry = queuedRuns[index];
-    if (entry === undefined) return;
+    const row = queuedRuns[index];
+    if (row === undefined) return;
     if (action === "edit") {
       // The row already being edited still leads back to the composer.
       const blocked = editing?.runId === runId ? openQuestionCount > 0 : editBlockedReason !== null;
       if (blocked || savingEdit || isQueuedRunEditSaving(target)) return;
-      if (isPendingSteer(entry.run, workflow?.activeRun ?? null)) {
-        const { revision } = entry.run.pendingSteer;
+      if (editing?.runId === runId) {
+        uikit().dismissSheet();
+        return;
+      }
+      if (row.message === undefined || row.context?.guest !== undefined) return;
+      if (isPendingSteer(row.run, workflow?.activeRun ?? null)) {
+        const { revision } = row.run.pendingSteer;
         setBusyRunId(runId);
         const result = await runAtomCommand(appAtomRegistry, threadEnvironment.holdQueuedSteer, {
           environmentId: target.environmentId,
@@ -181,21 +186,24 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
           return;
         }
         if (appAtomRegistry.get(targetAtom) !== target) return;
-        entry = appAtomRegistry
-          .get(environmentThreadDetails.queueWorkflowAtom(target))
-          ?.queuedRuns.find(({ run }) => run.id === runId);
-        const requests = appAtomRegistry.get(environmentThreadDetails.pendingRequestsAtom(target));
-        if (
-          entry?.run.pendingSteer?.revision !== revision ||
-          (requests?.userInputs.length ?? 0) > 0
-        )
-          return;
       }
+      const entry = appAtomRegistry
+        .get(environmentThreadDetails.queueWorkflowAtom(target))
+        ?.queuedRuns.find(({ run }) => run.id === runId);
+      const requests = appAtomRegistry.get(environmentThreadDetails.pendingRequestsAtom(target));
+      if (
+        entry?.message === undefined ||
+        entry.context?.guest !== undefined ||
+        entry.run.pendingSteer?.revision !== row.run.pendingSteer?.revision ||
+        (requests?.userInputs.length ?? 0) > 0
+      )
+        return;
+      const expectedSteerRevision = entry.run.pendingSteer?.revision;
       const thread = appAtomRegistry.get(environmentThreadDetails.quietThreadAtom(target));
-      const followsThreadSelection = entry.message?.followsThreadSelection === true;
+      const followsThreadSelection = entry.message.followsThreadSelection === true;
       const originalText = restoreTrailingTokenSpace(
         withoutVoiceReferences(
-          stripAttachmentOnlyBootstrapPrompt(entry.text),
+          stripAttachmentOnlyBootstrapPrompt(entry.message.text),
           entry.context,
           entry.attachments,
         ),
@@ -208,7 +216,8 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
       );
       beginQueuedRunEdit(target, {
         runId,
-        messageId: entry.messageId,
+        ...(expectedSteerRevision === undefined ? {} : { expectedSteerRevision }),
+        messageId: entry.message.id,
         originalText,
         existingAttachments: entry.attachments,
         context: entry.context,
@@ -229,7 +238,7 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
       beforeRunId !== undefined
         ? await reorderQueuedRun(target, runId, beforeRunId)
         : action === "remove"
-          ? await removeQueuedRun(target, runId)
+          ? await removeQueuedRun(target, runId, row.run.pendingSteer?.revision)
           : await sendQueuedRunNow(target, runId);
     setBusyRunId(null);
     if (result?._tag === "Failure" && !isAtomCommandInterrupted(result)) {
@@ -336,6 +345,7 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
           !busy &&
           !savingEdit &&
           !isEditing &&
+          message !== undefined &&
           context?.guest === undefined &&
           editBlockedReason === null;
         const presentation = message ? resolveUserMessagePresentation(message) : null;

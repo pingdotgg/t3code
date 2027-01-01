@@ -4202,12 +4202,14 @@ export const OrchestrationV2Command = Schema.Union([
   }),
   Schema.Struct({
     type: Schema.Literal("queued-run.cancel"),
+    expectedSteerRevision: Schema.optional(CommandId),
     commandId: CommandId,
     threadId: ThreadId,
     runId: RunId,
   }),
   Schema.Struct({
     type: Schema.Literal("queued-run.edit"),
+    expectedSteerRevision: Schema.optional(CommandId),
     modelSelection: Schema.optional(ModelSelection),
     context: Schema.optional(OrchestrationMessageContext),
     commandId: CommandId,

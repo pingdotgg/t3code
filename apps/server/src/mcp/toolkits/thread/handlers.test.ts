@@ -164,6 +164,25 @@ it.effect("t3_queue edit keeps the context a person attached to the waiting mess
       return messages.find((message) => message.id === "waiting")!.text;
     });
 
+    // A pending steer that fell back to the ordinary queue lost its revision.
+    // Neither stale mutation may silently target the ordinary row.
+    for (const action of ["edit", "cancel"] as const) {
+      yield* toolkit
+        .handle("t3_queue", {
+          action,
+          threadId,
+          queuedRunId,
+          text: "stale",
+          expectedSteerRevision: CommandId.make("old-steer"),
+        })
+        .pipe(Stream.unwrap, Stream.runDrain);
+    }
+    const afterConflict = yield* orchestrator.getThreadProjection(threadId);
+    expect(afterConflict.runs.find((run) => run.id === queuedRunId)?.status).toBe("queued");
+    expect(afterConflict.messages.find((message) => message.id === "waiting")?.text).toContain(
+      "Fix",
+    );
+
     // The machine is a word of the old sentence, so it stays out.
     expect(yield* edit("Run the tests")).toBe(`Run the tests\n\n${build} ${tests}`);
     expect(yield* edit(`Fix ${tests} first`)).toBe(`Fix ${tests} first\n\n${build}`);

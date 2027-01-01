@@ -320,6 +320,7 @@ export interface HoldQueuedSteerInput extends ThreadCommandInput {
 }
 
 export interface CancelQueuedRunInput extends ThreadCommandInput {
+  readonly expectedSteerRevision?: CommandId;
   readonly runId: RunId;
 }
 
@@ -333,6 +334,7 @@ export interface RetryWorkspacePreparationInput extends ThreadCommandInput {
 }
 
 export interface EditQueuedRunInput extends ThreadCommandInput {
+  readonly expectedSteerRevision?: CommandId;
   readonly modelSelection?: ModelSelection;
   readonly runId: RunId;
   readonly text: string;
@@ -1442,6 +1444,9 @@ export const cancelQueuedRun = Effect.fn("EnvironmentCommands.cancelQueuedRun")(
 ) {
   return yield* dispatch({
     type: "queued-run.cancel",
+    ...(input.expectedSteerRevision === undefined
+      ? {}
+      : { expectedSteerRevision: input.expectedSteerRevision }),
     commandId: yield* allocateCommandId(input),
     threadId: input.threadId,
     runId: input.runId,
@@ -1480,6 +1485,9 @@ export const editQueuedRun = Effect.fn("EnvironmentCommands.editQueuedRun")(func
       : yield* persistAttachments(input.threadId, input.edit.messageId, input.edit.attachments);
   return yield* dispatch({
     type: "queued-run.edit",
+    ...(input.expectedSteerRevision === undefined
+      ? {}
+      : { expectedSteerRevision: input.expectedSteerRevision }),
     commandId: yield* allocateCommandId(input),
     threadId: input.threadId,
     runId: input.runId,

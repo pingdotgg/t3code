@@ -71,6 +71,8 @@ import {
   interruptThreadTurn,
   promoteQueuedRun,
   revertThreadCheckpoint,
+  cancelQueuedRun,
+  editQueuedRun,
   resumeThreadQueue,
   startThreadTurn,
   stopThreadSession,
@@ -176,6 +178,30 @@ const makeSupervisor = Effect.fn("TestEnvironmentCommands.makeSupervisor")(funct
 });
 
 describe("V2 environment commands", () => {
+  it.effect("sends the observed pending steer revision on save and removal", () =>
+    Effect.gen(function* () {
+      const commands: OrchestrationV2Command[] = [];
+      const supervisor = yield* makeSupervisor({ commands, projects: [] });
+      const observed = {
+        threadId: ThreadId.make("thread-1"),
+        runId: RunId.make("pending"),
+        expectedSteerRevision: CommandId.make("observed"),
+      };
+      const edit = { ...observed, commandId: CommandId.make("save"), text: "edited" };
+      const cancel = { ...observed, commandId: CommandId.make("remove") };
+      yield* editQueuedRun(edit).pipe(
+        Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+      );
+      yield* cancelQueuedRun(cancel).pipe(
+        Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+      );
+      expect(commands).toEqual([
+        { type: "queued-run.edit", ...edit },
+        { type: "queued-run.cancel", ...cancel },
+      ]);
+    }).pipe(Effect.provide(layerTestRandom)),
+  );
+
   it.effect("distinguishes sending a selected queued message from resuming queue order", () =>
     Effect.gen(function* () {
       const commands: OrchestrationV2Command[] = [];

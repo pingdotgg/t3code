@@ -8749,9 +8749,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
       const instanceChanged =
         input.projection.thread.providerInstanceId !== input.modelSelection.instanceId;
-      // Only a user's steer carries the picker's selection; the adapter applies it to the live turn.
+      const userSteer = input.delegatedCompletion === undefined && input.notification === undefined;
+      // A timer targets the running model. It must not reapply a stale picker selection
+      // to either the thread or the live provider session.
       const steerCarriesSelection =
-        input.delegatedCompletion === undefined && input.notification === undefined;
+        userSteer &&
+        !(input.command.type === "queued-message.promote-to-steer" && input.command.unattended);
       if (
         steerCarriesSelection &&
         (instanceChanged ||
@@ -8771,11 +8774,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         });
       }
       // User steers unblock a waiting `request_secret` call; background wakes and scheduled runs leave the card open.
-      if (
-        steerCarriesSelection &&
-        input.createdBy === "user" &&
-        input.scheduledTaskId === undefined
-      ) {
+      if (userSteer && input.createdBy === "user" && input.scheduledTaskId === undefined) {
         yield* dismissPendingSecretRequests({
           command: input.command,
           events: input.events,
@@ -10511,7 +10510,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const incomingMessage = { ...command, delegatedCompletion };
     // A message that names no model runs on the thread's pick when it starts, not a copy from now.
     const followsThreadSelection =
-      pendingSteer === undefined &&
       command.modelSelection === undefined &&
       (command.scheduledTaskId !== undefined ||
         (shouldQueue &&
@@ -15270,8 +15268,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
     const now = yield* DateTime.now;
     const emitEvent = emit(events, command);
-    // A scheduled delivery steers on the thread's current pick, so /goal must suit that provider.
-    const modelSelection = queuedRunModelSelection(projection, queuedRun);
+    // An automatic steer targets the original turn's model. If that turn finishes
+    // first, an unpinned follow-up instead starts on the thread's current pick.
+    const modelSelection =
+      command.unattended && queuedRun.pendingSteer
+        ? queuedRun.modelSelection
+        : queuedRunModelSelection(projection, queuedRun);
     const parsedGoalCommand = parseGoalCommand(queuedMessage);
     const goalCommand =
       parsedGoalCommand === null ||
@@ -15669,6 +15671,27 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
   });
 
+  // Compare inside the thread lock, including a revision disappearing after a
+  // save falls back to the ordinary queue. Only ordinary rows omit the revision.
+  const requireQueuedRevision = (
+    command: Extract<OrchestrationV2Command, { type: "queued-run.edit" | "queued-run.cancel" }>,
+    run: OrchestrationV2Run | undefined,
+  ) => {
+    if (run?.status === "queued" && run.pendingSteer?.revision === command.expectedSteerRevision) {
+      return Effect.succeed(run);
+    }
+    return Effect.fail(
+      new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause:
+          run?.status === "queued"
+            ? "This queued message has changed. Review it before trying again."
+            : `Run ${command.runId} is not queued.`,
+      }),
+    );
+  };
+
   const dispatchQueuedRunCancel = Effect.fn("Orchestrator.dispatchQueuedRunCancel")(function* (
     command: Extract<OrchestrationV2Command, { readonly type: "queued-run.cancel" }>,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
@@ -15677,20 +15700,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   ) {
     const {
       thread: currentThread,
-      runs: [queuedRun],
+      runs: [currentRun],
       messages,
     } = yield* loadProjectionForCommand(command, ["runs", "messages"], {
       runIds: [command.runId],
       messageRunIds: [command.runId],
       messageRoles: ["user"],
     });
-    if (queuedRun === undefined || queuedRun.status !== "queued") {
-      return yield* new OrchestratorDispatchError({
-        commandId: command.commandId,
-        commandType: command.type,
-        cause: `Run ${command.runId} is not queued.`,
-      });
-    }
+    const queuedRun = yield* requireQueuedRevision(command, currentRun);
     const queuedMessage = messages.find((candidate) => candidate.id === queuedRun.userMessageId);
     const parentRunIds =
       queuedMessage?.delegatedCompletion === undefined
@@ -15813,15 +15830,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
     }
     const {
-      runs: [queuedRun],
+      runs: [currentRun],
     } = yield* loadProjectionForCommand(command, ["runs"], { runIds: [command.runId] });
-    if (queuedRun === undefined || queuedRun.status !== "queued") {
-      return yield* new OrchestratorDispatchError({
-        commandId: command.commandId,
-        commandType: command.type,
-        cause: `Run ${command.runId} is not queued.`,
-      });
-    }
+    const queuedRun = yield* requireQueuedRevision(command, currentRun);
     const projection = yield* loadProjectionForCommand(command, ["messages", "turnItems"], {
       messageIds: [queuedRun.userMessageId],
       messageRoles: ["user"],
@@ -17161,7 +17172,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         );
         continue;
       }
-      if (run.queueHeld === true && run.pendingSteer === undefined) continue;
+      // An open editor already holds the run. Keep its revision through Stop so
+      // Resume cannot release the original and Save can check the stopped target.
+      if (run.queueHeld && (!run.pendingSteer || run.pendingSteer.editing)) continue;
       yield* emitEvent({
         type: "run.updated",
         threadId: thread.id,

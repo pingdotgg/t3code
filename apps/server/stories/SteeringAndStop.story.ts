@@ -64,6 +64,69 @@ describe("Spec: Steering & Completion Races", () => {
     );
   });
 
+  it.effect("a stale editor cannot overwrite or remove a newer pending steer", () => {
+    const thread = Thread.ref("stale-editor");
+    const revision = CommandId.make("original-steer");
+    return story(
+      Story.runningTurn(thread, "first"),
+      Story.when(
+        Thread.send(thread, "original", {
+          commandId: revision,
+          deliveryIntent: "steer",
+          stageSteer: true,
+        }),
+      ),
+      Story.when(Thread.holdLatestSteer(thread, revision)),
+      Story.when(Thread.editQueued(thread, 0, { text: "saved", expectedSteerRevision: revision })),
+      Story.when(Thread.editQueued(thread, 0, { text: "stale", expectedSteerRevision: revision })),
+      Story.rejected("OrchestratorCommandRejectedError", /has changed/),
+      Story.when(Thread.cancelQueued(thread, 0, revision)),
+      Story.rejected("OrchestratorDispatchError", /has changed/),
+      Story.advance("5 seconds"),
+      Story.call(Provider.steerTurn, { threadId: thread, text: "saved" }),
+      Story.succeed(Provider.steerTurn),
+      Story.emit(Provider.turnCompleted(thread)),
+    );
+  });
+
+  it.effect("promoting a pending steer preserves a newer model pick", () => {
+    const thread = Thread.ref("steer-model");
+    const picked = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.5" };
+    return story(
+      Story.runningTurn(thread, "first"),
+      Story.when(composerSteer(thread, "update")),
+      Story.when(Thread.setModel(thread, picked)),
+      Story.call(Provider.applyModelSelection, { threadId: thread, model: picked.model }),
+      Story.succeed(Provider.applyModelSelection),
+      Story.advance("5 seconds"),
+      Story.call(Provider.steerTurn, { threadId: thread, text: "update" }),
+      Story.succeed(Provider.steerTurn),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.projection(thread, (projection) => {
+        assert.deepEqual(projection.thread.modelSelection, picked);
+      }),
+    );
+  });
+
+  it.effect("Stop then Resume keeps a pending steer held until the edit is saved", () => {
+    const thread = Thread.ref("resume-before-save");
+    return story(
+      Story.runningTurn(thread, "first"),
+      Story.when(composerSteer(thread, "original")),
+      Story.when(Thread.holdLatestSteer(thread)),
+      Story.when(Thread.stop(thread)),
+      Story.call(Provider.interruptTurn, { threadId: thread }),
+      Story.succeed(Provider.interruptTurn),
+      Story.emit(Provider.turnInterrupted(thread)),
+      Story.when(Thread.resumeQueue(thread)),
+      Story.advance("6 seconds"),
+      Story.runs(thread, ["interrupted", "queued:held"]),
+      Story.when(Thread.editQueued(thread, 0, { text: "edited" })),
+      Story.when(Thread.resumeQueue(thread)),
+      Story.turnStarts(thread, "edited"),
+    );
+  });
+
   it.effect("a pending steer held for editing stays put when another message is queued", () => {
     const thread = Thread.ref("hold-only-steer");
     return story(
@@ -113,11 +176,19 @@ describe("Spec: Steering & Completion Races", () => {
 
   it.effect("a pending steer becomes one follow-up if the target finishes first", () => {
     const thread = Thread.ref("finish-before-steer");
+    const picked = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.5" };
     return story(
       Story.runningTurn(thread, "first"),
       Story.when(composerSteer(thread, "follow up")),
+      Story.when(Thread.setModel(thread, picked)),
+      Story.call(Provider.applyModelSelection, { threadId: thread, model: picked.model }),
+      Story.succeed(Provider.applyModelSelection),
       Story.emit(Provider.turnCompleted(thread)),
       Story.turnStarts(thread, "follow up"),
+      Story.projection(thread, ({ runs, thread }) => {
+        assert.deepEqual(thread.modelSelection, picked);
+        assert.deepEqual(runs[1]?.modelSelection, picked);
+      }),
       Story.advance("6 seconds"),
       Story.emit(Provider.turnCompleted(thread)),
       Story.runs(thread, ["completed", "completed"]),

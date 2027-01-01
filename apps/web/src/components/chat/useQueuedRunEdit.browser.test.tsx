@@ -1,6 +1,8 @@
+import * as Cause from "effect/Cause";
 import type { ThreadStructure } from "@t3tools/client-runtime/state/shell";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
+  CommandId,
   EnvironmentId,
   MessageId,
   RunId,
@@ -51,6 +53,13 @@ interface RunStatus {
   readonly modelSelection?: { readonly instanceId: ProviderInstanceId; readonly model: string };
   readonly activeAttemptId?: string;
   readonly userMessageId?: MessageId;
+  readonly pendingSteer?: {
+    readonly revision: CommandId;
+    readonly editing?: true;
+    readonly targetRunId?: RunId;
+    readonly targetAttemptId?: string;
+  };
+  readonly queueHeld?: boolean;
 }
 
 const mocks = await vi.hoisted(async () => {
@@ -61,6 +70,9 @@ const mocks = await vi.hoisted(async () => {
     promoteCommand: {},
     cancelQueuedRun: vi.fn<(value: unknown) => Promise<{ readonly _tag: "Success" | "Failure" }>>(),
     cancelCommand: {},
+    holdCommand: {},
+    holdSteer: vi.fn<(value: unknown) => Promise<{ readonly _tag: "Success" }>>(),
+    latestMessages: [] as ReadonlyArray<unknown>,
     // The projection's runs per thread, written by each test to stand in for the server.
     threadRuns: Atom.family((_key: string) =>
       Atom.make<ReadonlyArray<RunStatus> | null>(null).pipe(Atom.keepAlive),
@@ -74,7 +86,9 @@ vi.mock("../../state/use-atom-command", () => ({
       ? mocks.promoteQueuedRun
       : command === mocks.cancelCommand
         ? mocks.cancelQueuedRun
-        : mocks.editQueuedRun,
+        : command === mocks.holdCommand
+          ? mocks.holdSteer
+          : mocks.editQueuedRun,
 }));
 
 vi.mock("../../hooks/useSettings", () => ({
@@ -92,6 +106,7 @@ vi.mock("../../state/threads", async () => {
       editQueuedRun: {},
       promoteQueuedRun: mocks.promoteCommand,
       cancelQueuedRun: mocks.cancelCommand,
+      holdQueuedSteer: mocks.holdCommand,
     },
     environmentThreadDetails: {
       statusAtom: () => Atom.make("ready"),
@@ -104,7 +119,7 @@ vi.mock("../../state/threads", async () => {
             projection: {
               thread: { id: ref.threadId, activeProviderThreadId: null },
               runs,
-              messages: [],
+              messages: mocks.latestMessages,
               turnItems: [],
               providerThreads: [],
               providerSessions: [
@@ -135,6 +150,11 @@ const THREAD_B: ScopedThreadRef = { environmentId: ENV, threadId: ThreadId.make(
 const THREAD_C: ScopedThreadRef = { environmentId: ENV, threadId: ThreadId.make("thread-c") };
 const THREAD_D: ScopedThreadRef = { environmentId: ENV, threadId: ThreadId.make("thread-d") };
 const RUN = RunId.make("run-1");
+const RUN_2 = RunId.make("run-2");
+const SECOND_MESSAGE = { id: MessageId.make("message-2"), text: "second", attachments: [] };
+const ACTIVE = { id: RunId.make("active"), status: "running", activeAttemptId: "attempt" };
+type SteerFixture = { readonly revision: CommandId; readonly held: boolean };
+const ORIGINAL_MESSAGE = { id: MessageId.make("message-1"), text: "original", attachments: [] };
 
 type HookResult = ReturnType<typeof useQueuedRunEdit>;
 
@@ -165,6 +185,7 @@ function Harness(props: {
   readonly hookRef: RefObject<HookResult | null>;
   readonly messages: ReadonlyArray<unknown>;
   readonly composer?: ComposerRefs | undefined;
+  readonly steer?: SteerFixture | undefined;
 }) {
   const threadKey = scopedThreadKey(props.threadRef);
   const currentRouteThreadKeyRef = useRef<string | null>(threadKey);
@@ -186,8 +207,21 @@ function Harness(props: {
           id: RUN,
           status: props.runStatus,
           modelSelection: savedContent("").modelSelection,
-          userMessageId: MessageId.make("message-1"),
+          userMessageId: ORIGINAL_MESSAGE.id,
+          ...(props.steer
+            ? {
+                queueHeld: props.steer.held,
+                pendingSteer: {
+                  revision: props.steer.revision,
+                  targetRunId: ACTIVE.id,
+                  targetAttemptId: ACTIVE.activeAttemptId,
+                  ...(props.steer.held ? { editing: true as const } : {}),
+                },
+              }
+            : {}),
         },
+        { id: RUN_2, status: "queued", userMessageId: SECOND_MESSAGE.id },
+        ...(props.steer ? [ACTIVE] : []),
       ],
       props.messages,
     ),
@@ -227,8 +261,9 @@ function view(
   threadRef: ScopedThreadRef,
   runStatus: string,
   hook: { current: HookResult | null },
-  messages: ReadonlyArray<unknown> = [],
+  messages: ReadonlyArray<unknown> = [ORIGINAL_MESSAGE, SECOND_MESSAGE],
   composer?: ComposerRefs,
+  steer?: SteerFixture,
 ) {
   return (
     <AppAtomRegistryProvider>
@@ -238,6 +273,7 @@ function view(
         hookRef={hook}
         messages={messages}
         composer={composer}
+        steer={steer}
       />
     </AppAtomRegistryProvider>
   );
@@ -247,6 +283,8 @@ function setup() {
   mocks.editQueuedRun.mockReset();
   mocks.promoteQueuedRun.mockReset();
   mocks.cancelQueuedRun.mockReset();
+  mocks.holdSteer.mockReset();
+  mocks.latestMessages = [];
   useAttachmentUploadStore.setState({ uploadsByImageId: {} });
   useComposerDraftStore.setState({ draftsByThreadKey: {}, draftThreadsByThreadKey: {} });
   setRuns(THREAD_A, "queued");
@@ -260,14 +298,7 @@ function requireHook(hook: { current: HookResult | null }): HookResult {
 }
 
 async function beginChangedEdit(hook: { current: HookResult | null }) {
-  await act(() =>
-    requireHook(hook).beginEdit({
-      runId: RUN,
-      messageId: MessageId.make("message-1"),
-      text: "original",
-      attachments: [],
-    }),
-  );
+  await act(() => requireHook(hook).beginEdit(RUN));
   await act(() =>
     useComposerDraftStore.getState().setPrompt(requireHook(hook).draftTarget, "changed"),
   );
@@ -289,6 +320,82 @@ const promptOf = (ref: ComposerThreadTarget) =>
   useComposerDraftStore.getState().getComposerDraft(ref)?.prompt ?? "";
 
 describe("useQueuedRunEdit", () => {
+  it("opens the latest message and attachments only after the server holds a steer", async () => {
+    const { hook } = setup();
+    const revision = CommandId.make("pending");
+    const image = {
+      type: "image",
+      id: ChatAttachmentId.make("fresh-image"),
+      name: "fresh.png",
+      mimeType: "image/png",
+      sizeBytes: 10,
+    };
+    mocks.holdSteer.mockImplementation(async () => {
+      mocks.latestMessages = [{ ...ORIGINAL_MESSAGE, text: "fresh", attachments: [image] }];
+      appAtomRegistry.set(mocks.threadRuns(runsKey(THREAD_A)), [
+        {
+          id: RUN,
+          status: "queued",
+          userMessageId: ORIGINAL_MESSAGE.id,
+          modelSelection: savedContent("").modelSelection,
+          pendingSteer: { revision, editing: true },
+          queueHeld: true,
+        },
+      ]);
+      return { _tag: "Success" };
+    });
+    await using _screen = await render(
+      view(THREAD_A, "queued", hook, undefined, undefined, { revision, held: false }),
+    );
+    await act(() => requireHook(hook).beginEdit(RUN));
+    expect(mocks.holdSteer).toHaveBeenCalledOnce();
+    expect(promptOf(requireHook(hook).draftTarget)).toBe("fresh");
+    expect(requireHook(hook).editingAttachments?.map(({ attachment }) => attachment)).toEqual([
+      image,
+    ]);
+    await act(() => requireHook(hook).cancelEdit());
+  });
+
+  it.each([false, true])(
+    "keeps the opened revision for Save and Stash after another device edits (reload: %s)",
+    async (reload) => {
+      const { hook } = setup();
+      const rejected = {
+        _tag: "Failure" as const,
+        cause: Cause.fail(new Error("This queued message has changed.")),
+      };
+      mocks.editQueuedRun.mockResolvedValue(rejected);
+      mocks.cancelQueuedRun.mockResolvedValue(rejected);
+      const first = CommandId.make("first");
+      const held = (revision: CommandId) =>
+        view(THREAD_A, "queued", hook, undefined, undefined, { revision, held: true });
+      const second = CommandId.make("second");
+      if (reload) {
+        useComposerDraftStore.getState().setPrompt(queuedRunEditDraftId(THREAD_A, RUN), "changed", {
+          queuedSteerRevision: first,
+        });
+      }
+      await using screen = await render(held(reload ? second : first));
+      if (!reload) {
+        await beginChangedEdit(hook);
+        await screen.rerender(held(second));
+      }
+      const input = expect.objectContaining({ expectedSteerRevision: first });
+      const onError = vi.fn();
+      await act(() => requireHook(hook).saveEdit(savedContent("changed"), onError));
+      expect(onError).toHaveBeenCalledWith(THREAD_A.threadId, "This queued message has changed.");
+      expect(mocks.editQueuedRun).toHaveBeenCalledWith(expect.objectContaining({ input }));
+      const move = { unstash: vi.fn(), clearComposer: vi.fn() };
+      await act(async () => {
+        expect(await requireHook(hook).removeEditedRun(move)).toBe(false);
+      });
+      expect(mocks.cancelQueuedRun).toHaveBeenCalledWith(expect.objectContaining({ input }));
+      expect(move.unstash).toHaveBeenCalledOnce();
+      expect(promptOf(requireHook(hook).draftTarget)).toBe("changed");
+      await act(() => requireHook(hook).cancelEdit());
+    },
+  );
+
   it("clears the prompt and resets the cursor after a successful queued edit", async () => {
     const { hook } = setup();
     mocks.editQueuedRun.mockResolvedValue({ _tag: "Success" });
@@ -299,7 +406,7 @@ describe("useQueuedRunEdit", () => {
         current: { focusAtEnd: vi.fn(), resetCursorState } as unknown as ChatComposerHandle,
       },
     };
-    await using _screen = await render(view(THREAD_A, "queued", hook, [], composer));
+    await using _screen = await render(view(THREAD_A, "queued", hook, undefined, composer));
     await beginChangedEdit(hook);
     const setThreadError = vi.fn();
     await act(() => requireHook(hook).saveEdit(savedContent("changed"), setThreadError));
@@ -325,7 +432,6 @@ describe("useQueuedRunEdit", () => {
     async (prefix) => {
       const { hook } = setup();
       mocks.editQueuedRun.mockResolvedValue({ _tag: "Success" });
-      await using screen = await render(view(THREAD_A, "queued", hook));
       using toast = vi.spyOn(toastManager, "add");
       const attachments = [
         {
@@ -336,13 +442,13 @@ describe("useQueuedRunEdit", () => {
           sizeBytes: 10,
         },
       ];
-      const request = {
-        runId: RUN,
-        messageId: MessageId.make("message-1"),
+      const message = {
+        id: ORIGINAL_MESSAGE.id,
         text: prefix + ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
         attachments,
       };
-      await act(() => requireHook(hook).beginEdit(request));
+      await using screen = await render(view(THREAD_A, "queued", hook, [message]));
+      await act(() => requireHook(hook).beginEdit(RUN));
       expect(
         useComposerDraftStore.getState().getComposerDraft(requireHook(hook).draftTarget)?.prompt ??
           "",
@@ -359,7 +465,7 @@ describe("useQueuedRunEdit", () => {
       expect(toast).not.toHaveBeenCalled();
       expect(requireHook(hook).isEditing).toBe(false);
       await act(() => setRuns(THREAD_A, "queued"));
-      await act(() => requireHook(hook).beginEdit(request));
+      await act(() => requireHook(hook).beginEdit(RUN));
       const update = screen.getByRole("button", { name: "Update queued message" });
       await expect.element(update).toBeEnabled();
       await update.click();
@@ -440,7 +546,7 @@ describe("useQueuedRunEdit", () => {
         promptRef: { current: "changed" },
         composerRef: { current: null },
       };
-      await using _screen = await render(view(THREAD_A, "queued", hook, [], composer));
+      await using _screen = await render(view(THREAD_A, "queued", hook, undefined, composer));
       await beginChangedEdit(hook);
       const editTarget = requireHook(hook).draftTarget;
       const move = { unstash: vi.fn(), clearComposer: vi.fn() };
@@ -469,7 +575,8 @@ describe("useQueuedRunEdit", () => {
       if (typed) {
         await act(() => useComposerDraftStore.getState().setPrompt(editTarget, "newer"));
       }
-      await act(() => settleCancel({ _tag: result }));
+      const reply = { _tag: result, cause: Cause.fail(null) };
+      await act(() => settleCancel(reply));
 
       expect(await removal).toBe(moved);
       expect(move.unstash).toHaveBeenCalledTimes(moved ? 0 : 1);
@@ -544,18 +651,12 @@ describe("useQueuedRunEdit", () => {
       {
         id: messageId,
         text,
+        attachments: [removedImage, keptFile],
         context: { version: 1, records: [kept, removed, removedImageRecord, keptFileRecord] },
       },
     ];
     await using _screen = await render(view(THREAD_A, "queued", hook, messages));
-    await act(() =>
-      requireHook(hook).beginEdit({
-        runId: RUN,
-        messageId,
-        text,
-        attachments: [removedImage, keptFile],
-      }),
-    );
+    await act(() => requireHook(hook).beginEdit(RUN));
     const target = requireHook(hook).draftTarget;
     await act(() => {
       useComposerDraftStore.getState().setThreadContexts(target, [kept]);
@@ -675,11 +776,11 @@ describe("useQueuedRunEdit", () => {
       .join(" ")} please fix`;
     const records = [terminal, comment, screenshotRecord, annotation, element, reply];
     await using _screen = await render(
-      view(THREAD_A, "queued", hook, [{ id: messageId, text, context: { version: 1, records } }]),
+      view(THREAD_A, "queued", hook, [
+        { id: messageId, text, attachments: [screenshot], context: { version: 1, records } },
+      ]),
     );
-    await act(() =>
-      requireHook(hook).beginEdit({ runId: RUN, messageId, text, attachments: [screenshot] }),
-    );
+    await act(() => requireHook(hook).beginEdit(RUN));
     const target = requireHook(hook).draftTarget;
     await act(() => {
       const store = useComposerDraftStore.getState();
@@ -722,14 +823,7 @@ describe("useQueuedRunEdit", () => {
     await beginChangedEdit(hook);
     const { draftTarget } = requireHook(hook);
 
-    await act(() =>
-      requireHook(hook).beginEdit({
-        runId: RUN_2,
-        messageId: MessageId.make("message-2"),
-        text: "second",
-        attachments: [],
-      }),
-    );
+    await act(() => requireHook(hook).beginEdit(RUN_2));
 
     expect(requireHook(hook).editingRunId).toBe(RUN);
     expect(promptOf(draftTarget)).toBe("changed");
@@ -794,7 +888,6 @@ describe("useQueuedRunEdit", () => {
     },
   );
 
-  const RUN_2 = RunId.make("run-2");
   type MidSave = {
     readonly hook: { current: HookResult | null };
     readonly screen: Awaited<ReturnType<typeof render>>;
@@ -841,15 +934,7 @@ describe("useQueuedRunEdit", () => {
       editingRunId: null,
       threadPrompt: "",
       errors: [null],
-      act: ({ hook }: MidSave) =>
-        act(() =>
-          requireHook(hook).beginEdit({
-            runId: RUN_2,
-            messageId: MessageId.make("message-2"),
-            text: "second",
-            attachments: [],
-          }),
-        ),
+      act: ({ hook }: MidSave) => act(() => requireHook(hook).beginEdit(RUN_2)),
     },
     {
       during: "the user types more and the run starts",
@@ -881,7 +966,8 @@ describe("useQueuedRunEdit", () => {
     await vi.waitFor(() => expect(mocks.editQueuedRun).toHaveBeenCalledOnce());
     // The server applied the edit; the projection or the user moves on before its acknowledgement.
     await scenario.act({ hook, screen });
-    finishSave({ _tag: scenario.reply ?? "Success" });
+    const reply = { _tag: scenario.reply ?? ("Success" as const), cause: Cause.fail(null) };
+    finishSave(reply);
     await act(() => saved);
 
     expect(setThreadError.mock.calls).toEqual(
@@ -898,9 +984,7 @@ it.each([false, true])(
     const { hook } = setup();
     mocks.editQueuedRun.mockResolvedValue({ _tag: "Success" });
     await using _screen = await render(
-      view(THREAD_A, "queued", hook, [
-        { id: MessageId.make("message-1"), followsThreadSelection: true },
-      ]),
+      view(THREAD_A, "queued", hook, [{ ...ORIGINAL_MESSAGE, followsThreadSelection: true }]),
     );
     await beginChangedEdit(hook);
     const selection = { instanceId: ProviderInstanceId.make("codex"), model: "chosen-model" };

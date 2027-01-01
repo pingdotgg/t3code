@@ -20,7 +20,7 @@ import {
   replaceComposerContextReferences,
 } from "@t3tools/shared/composerContextReferences";
 import { composerFileLinksToPlainText } from "@t3tools/shared/composerInlineTokens";
-import type { EnvironmentId, MessageId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { CommandId, EnvironmentId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ChatAttachment as ContractChatAttachment } from "@t3tools/contracts/chatAttachment";
 import type { KeybindingShortcut } from "@t3tools/contracts/keybindings";
 import { parseGoalCommand } from "@t3tools/contracts/orchestrationV2";
@@ -67,13 +67,6 @@ import { TimelineRowTimestamp } from "./TimelineRowParts";
 import { FoldedMessageHeader, useScheduledTaskTitle } from "./TimelineUserMessageRow";
 import { buildExpandedImagePreview, type ExpandedImagePreview } from "./ExpandedImagePreview";
 
-export interface EditQueuedRunRequest {
-  readonly runId: RunId;
-  readonly messageId: MessageId;
-  readonly text: string;
-  readonly attachments: ReadonlyArray<ContractChatAttachment>;
-}
-
 // A longer queue shows its first messages and a button that shows the rest.
 const QUEUE_VISIBLE_ROWS = 3;
 export interface QueuedRunsControlHandle {
@@ -112,7 +105,7 @@ export function QueuedRunsControl({
   readonly workspaceMissing?: boolean;
   /** Set while something else holds the composer, such as an open question or another edit. */
   readonly editBlockedReason: string | null;
-  readonly onEditQueuedRun: (request: EditQueuedRunRequest) => void;
+  readonly onEditQueuedRun: (runId: RunId) => void;
   readonly onCancelEdit: () => void;
   readonly timestampFormat: TimestampFormat;
   readonly onOpenThread: (threadId: ThreadId, environmentId?: EnvironmentId) => void;
@@ -165,7 +158,7 @@ export function QueuedRunsControl({
       key: run.id,
       message,
       runId: run.id,
-      messageId: run.userMessageId,
+      steerRevision: run.pendingSteer?.revision,
       steerStatus:
         run.pendingSteer?.editing && run.queueHeld
           ? gt`Paused`
@@ -177,7 +170,7 @@ export function QueuedRunsControl({
       serverIndex,
       text,
       // A guest's message keeps the guest's words; the owner can cancel it, not rewrite it.
-      editable: context?.guest === undefined,
+      editable: message !== undefined && context?.guest === undefined,
       attachments,
       thumbnails: attachments.filter(isImageAttachment).map<ChatImageAttachment>((attachment) => {
         const previewUrl = queuedImageUrlById.get(attachment.id);
@@ -193,13 +186,13 @@ export function QueuedRunsControl({
       key: message.id,
       message: undefined,
       runId: null,
-      messageId: null,
+      steerRevision: undefined,
       steerStatus: null,
       startsOwnTurn: false,
       stopBlocksPromotion: false,
       serverIndex: null,
       text: message.text,
-      editable: true,
+      editable: false,
       attachments: [] as ReadonlyArray<ContractChatAttachment>,
       thumbnails: (message.attachments ?? []).filter(isImageAttachment),
       pending: true,
@@ -234,7 +227,7 @@ export function QueuedRunsControl({
       const latest = queued.at(-1);
       if (
         !props.canOperateThread ||
-        !latest ||
+        !latest?.message ||
         latest.context?.guest !== undefined ||
         props.editingRunId !== null ||
         props.isSavingEdit === true ||
@@ -245,12 +238,7 @@ export function QueuedRunsControl({
       }
       if (!repeat) {
         setShowAll(true);
-        props.onEditQueuedRun({
-          runId: latest.run.id,
-          messageId: latest.run.userMessageId,
-          text: latest.text,
-          attachments: latest.attachments,
-        });
+        props.onEditQueuedRun(latest.run.id);
       }
       return true;
     },
@@ -270,11 +258,15 @@ export function QueuedRunsControl({
     }
   };
 
-  const remove = async (runId: RunId) => {
+  const remove = async (runId: RunId, expectedSteerRevision: CommandId | undefined) => {
     setBusyRunId(runId);
     const result = await cancel({
       environmentId: props.environmentId,
-      input: { threadId: props.threadId, runId },
+      input: {
+        threadId: props.threadId,
+        runId,
+        ...(expectedSteerRevision !== undefined ? { expectedSteerRevision } : {}),
+      },
     });
     finishAction(result);
   };
@@ -499,14 +491,8 @@ export function QueuedRunsControl({
                           props.editBlockedReason !== null
                         }
                         onClick={() => {
-                          if (item.runId !== null && item.messageId !== null) {
-                            props.onEditQueuedRun({
-                              runId: item.runId,
-                              messageId: item.messageId,
-                              text: item.text,
-                              attachments: item.attachments,
-                            });
-                          }
+                          if (item.runId !== null && item.editable)
+                            props.onEditQueuedRun(item.runId);
                         }}
                       >
                         <PencilIcon />
@@ -522,7 +508,7 @@ export function QueuedRunsControl({
                             !props.canOperateThread || item.runId === null || busyRunId !== null
                           }
                           onClick={() => {
-                            if (item.runId !== null) void remove(item.runId);
+                            if (item.runId !== null) void remove(item.runId, item.steerRevision);
                           }}
                         />
                       }

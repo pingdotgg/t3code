@@ -4115,6 +4115,7 @@ const make = Effect.gen(function* () {
           yield* threadManagement
             .dispatch({
               type: "queued-run.cancel",
+              ...(run.pendingSteer ? { expectedSteerRevision: run.pendingSteer.revision } : {}),
               commandId: stableCommandId({
                 scope,
                 requestKey: key,

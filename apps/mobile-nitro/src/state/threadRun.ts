@@ -19,6 +19,7 @@ import {
 } from "@t3tools/client-runtime/state/thread-execution";
 import { runStopRequested } from "@t3tools/client-runtime/state/thread-workflows";
 import {
+  type CommandId,
   type EnvironmentId,
   type RunId,
   type ThreadId,
@@ -247,10 +248,14 @@ export function sendQueuedRunNow(ref: ThreadRef, runId: RunId) {
   return Promise.resolve(null);
 }
 
-export function removeQueuedRun(ref: ThreadRef, runId: RunId) {
+export function removeQueuedRun(ref: ThreadRef, runId: RunId, expectedSteerRevision?: CommandId) {
   return runAtomCommand(appAtomRegistry, threadEnvironment.cancelQueuedRun, {
     environmentId: ref.environmentId,
-    input: { threadId: ref.threadId, runId },
+    input: {
+      threadId: ref.threadId,
+      runId,
+      ...(expectedSteerRevision === undefined ? {} : { expectedSteerRevision }),
+    },
   });
 }
 
@@ -262,6 +267,7 @@ export function reorderQueuedRun(ref: ThreadRef, runId: RunId, beforeRunId: RunI
 }
 
 export interface QueuedRunEdit {
+  readonly expectedSteerRevision?: CommandId;
   readonly runId: RunId;
   readonly messageId: MessageId;
   readonly originalText: string;
@@ -605,6 +611,9 @@ export async function saveQueuedRunEdit(
     input: {
       threadId: ref.threadId,
       runId: edit.runId,
+      ...(edit.expectedSteerRevision === undefined
+        ? {}
+        : { expectedSteerRevision: edit.expectedSteerRevision }),
       text: restoreAttachmentOnlyBootstrapPrompt(trimMessageText(text), attachments.length > 0),
       ...(modelSelection ? { modelSelection } : {}),
       edit: {

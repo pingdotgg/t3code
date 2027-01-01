@@ -55,7 +55,11 @@ export function queueEntry(
   const run = projection.runs.find((run) => run.id === runId && run.status === "queued");
   const message = projection.messages.find((message) => message.id === run?.userMessageId);
   if (run === undefined || message === undefined) return undefined;
-  return { queuedRunId: run.id, ...cutQueuedText(message.text, limit) };
+  return {
+    queuedRunId: run.id,
+    ...(run.pendingSteer ? { expectedSteerRevision: run.pendingSteer.revision } : {}),
+    ...cutQueuedText(message.text, limit),
+  };
 }
 const dispatch = Effect.fn("mcp.dispatchThreadCommand")(function* (
   threadId: ThreadId | undefined,
@@ -499,6 +503,10 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
     writesThread((input) =>
       Effect.gen(function* () {
         const runId = yield* required(input.queuedRunId, "queuedRunId");
+        const revision =
+          input.expectedSteerRevision === undefined
+            ? {}
+            : { expectedSteerRevision: input.expectedSteerRevision };
         switch (input.action) {
           case "edit": {
             const text = yield* required(input.text, "text");
@@ -506,6 +514,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
             // An agent must not turn a person's queued message into a provider sign-out.
             const command = yield* ThreadMessageIntake.withQueuedAttachmentsOnSignOutText({
               type: "queued-run.edit",
+              ...revision,
               commandId: yield* newCommandId(),
               threadId: projection.thread.id,
               runId,
@@ -568,6 +577,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
             return yield* dispatch(input.threadId, (common) => ({
               ...common,
               type: "queued-run.cancel",
+              ...revision,
               runId,
             }));
         }
