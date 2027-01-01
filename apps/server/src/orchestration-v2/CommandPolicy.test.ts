@@ -16,7 +16,6 @@ import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Effect from "effect/Effect";
 
 import { ClaudeProviderCapabilities } from "./Adapters/ClaudeAdapter.ts";
-import { CursorProviderCapabilities } from "@t3tools/provider-cursor/testing";
 import * as CommandPolicy from "./CommandPolicy.ts";
 import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
 
@@ -267,15 +266,22 @@ it.each(["/compact"])("queues a steer sent while %s runs", (text) => {
 const layer = it.layer(CommandPolicy.layer);
 
 layer("CommandPolicyV2", (it) => {
-  it.effect("falls back to portable context when Cursor cannot fork natively", () =>
+  it.effect("falls back to portable context when the provider cannot fork natively", () =>
     Effect.gen(function* () {
       const policy = yield* CommandPolicy.CommandPolicyV2;
 
       const result = yield* policy.decideForkExecution({
         commandId,
         threadId,
-        providerInstanceId: ProviderInstanceId.make("cursor"),
-        capabilities: CursorProviderCapabilities,
+        providerInstanceId: ProviderInstanceId.make("custom-instance"),
+        capabilities: {
+          ...CodexProviderCapabilities,
+          threads: {
+            ...CodexProviderCapabilities.threads,
+            canForkThread: false,
+            canForkFromTurn: false,
+          },
+        },
         sameProvider: true,
         hasStrongNativeSource: true,
         hasNativeTurnBoundary: false,

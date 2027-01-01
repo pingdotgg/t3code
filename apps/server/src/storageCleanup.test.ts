@@ -2099,6 +2099,7 @@ describe("subagent worktree ownership", () => {
   it.effect.each([
     "child",
     "grandchild",
+    "other-project",
     "immediate",
     "active-parent",
     "recent-settle",
@@ -2121,6 +2122,7 @@ describe("subagent worktree ownership", () => {
         worktreeSettledAfterDays: scenario === "immediate" ? 0 : 8,
       });
       const root = shell({
+        ...(scenario === "other-project" ? { projectId: ProjectId.make("project-2") } : {}),
         settledAt:
           scenario === "active-parent"
             ? null
@@ -2168,7 +2170,7 @@ describe("subagent worktree ownership", () => {
       });
       fixture.setThreads([child, middle, root]);
       const report = yield* fixture.service.runNow;
-      const removed = ["child", "grandchild", "immediate"].includes(scenario);
+      const removed = ["child", "grandchild", "other-project", "immediate"].includes(scenario);
       expect(yield* fixture.fs.exists(fixture.worktree)).toBe(!removed);
       expect(report.entries[0]).toMatchObject({
         threadId: child.id,
