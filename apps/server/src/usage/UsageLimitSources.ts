@@ -286,6 +286,7 @@ export const make = Effect.gen(function* () {
       const entries = Object.entries(settings?.usageLimitSources ?? {}).filter(
         ([, config]) => config.enabled,
       );
+      if (settings) api.pruneHubs(entries.map(([, config]) => config.url));
       const previous = yield* Ref.get(stateRef);
       const now = DateTime.toEpochMillis(yield* DateTime.now);
       const snapshots = yield* Effect.forEach(
@@ -335,7 +336,13 @@ export const make = Effect.gen(function* () {
     // A redemption changes the reading, so a refused re-read must not bring back the one before it.
     const snapshot = yield* readSource(input.sourceId, config);
     const previous = yield* Ref.get(stateRef);
-    yield* publish(previous.map((source) => (source.id === input.sourceId ? snapshot : source)));
+    yield* publish(
+      previous.flatMap((source) => {
+        if (source.id !== input.sourceId) return [source];
+        const siblings = source.accounts.filter((account) => account.id !== input.accountId);
+        return keepLastGoodReadings([{ ...source, accounts: siblings }], [snapshot]);
+      }),
+    );
     return result;
   }, refreshLock.withPermits(1));
 

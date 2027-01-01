@@ -882,3 +882,79 @@ it.effect(
     });
   },
 );
+
+it.effect("keeps cooling accounts' bars, except a redeemed one, until the hub is removed", () => {
+  const hubId = UsageLimitSourceId.make("hub");
+  const hubConfig = {
+    kind: "cliproxy" as const,
+    url: "http://hub.test:8317",
+    managementKey: "management-secret",
+    enabled: true,
+  };
+  let rateLimited = false;
+  const usageReads: Array<string> = [];
+  const upstream = (call: { auth_index: string; url: string }) => {
+    if (call.url.endsWith("/consume")) return { status_code: 200, body: '{"code":"reset"}' };
+    if (!call.url.endsWith("/usage")) return { status_code: 200, body: '{"credits":[]}' };
+    usageReads.push(call.auth_index);
+    return rateLimited
+      ? { status_code: 429, header: { "Retry-After": ["3600"] }, body: "" }
+      : { status_code: 200, body: '{"rate_limit":{"primary_window":{"used_percent":42}}}' };
+  };
+  const client = HttpClient.make((request) =>
+    Effect.sync(() => {
+      const body =
+        request.body._tag === "Uint8Array"
+          ? JSON.parse(new TextDecoder().decode(request.body.body))
+          : undefined;
+      return HttpClientResponse.fromWeb(
+        request,
+        Response.json(
+          request.url.endsWith("/api-call")
+            ? upstream(body)
+            : {
+                files: ["a", "b"].map((id) => ({
+                  id,
+                  auth_index: id,
+                  provider: "codex",
+                  email: `${id}@example.com`,
+                })),
+              },
+        ),
+      );
+    }),
+  );
+  return Effect.gen(function* () {
+    const settings = yield* ServerSettings.ServerSettingsService;
+    const sources = yield* UsageLimitSources.make;
+    const waitForSources = (count: number) =>
+      sources.streamChanges.pipe(
+        Stream.filter((rows) => rows.length === count),
+        Stream.runHead,
+      );
+    const usedPercents = sources.current.pipe(
+      Effect.map((rows) =>
+        rows[0]?.accounts.map((account) => account.usageLimits.windows[0]?.usedPercent),
+      ),
+    );
+    yield* waitForSources(1);
+    expect(yield* usedPercents).toEqual([42, 42]);
+
+    rateLimited = true;
+    yield* sources.refresh;
+    expect(yield* usedPercents).toEqual([42, 42]);
+    yield* sources.consumeResetCredit({ sourceId: hubId, accountId: "a", creditId: "credit" });
+    expect(yield* usedPercents).toEqual([undefined, 42]);
+    // Redeeming ends only that account's cooldown.
+    expect(usageReads.toSorted()).toEqual(["a", "a", "a", "b", "b"]);
+
+    rateLimited = false;
+    yield* settings.updateSettings({
+      usageLimitSources: { [hubId]: { ...hubConfig, enabled: false } },
+    });
+    yield* waitForSources(0);
+    yield* settings.updateSettings({ usageLimitSources: { [hubId]: hubConfig } });
+    yield* waitForSources(1);
+    expect(yield* usedPercents).toEqual([42, 42]);
+  }).pipe(Effect.provide(layerUsageTestEnv({ usageLimitSources: { [hubId]: hubConfig } }, client)));
+});

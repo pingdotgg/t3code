@@ -42,6 +42,10 @@ const AuthFile = Schema.Struct({
   provider: Schema.String,
   email: Schema.optional(Schema.String),
   disabled: Schema.optional(Schema.Boolean),
+  status: Schema.optional(Schema.NullOr(Schema.String)),
+  status_message: Schema.optional(Schema.NullOr(Schema.String)),
+  last_refresh: Schema.optional(Schema.NullOr(Schema.Union([Schema.String, Schema.Number]))),
+  modtime: Schema.optional(Schema.NullOr(Schema.Union([Schema.String, Schema.Number]))),
   id_token: Schema.optional(
     Schema.Struct({
       chatgpt_account_id: Schema.optional(Schema.String),
@@ -54,7 +58,11 @@ const AuthFiles = Schema.Struct({ files: Schema.Array(AuthFile) });
 const AuthFileModels = Schema.Struct({
   models: Schema.Array(Schema.Struct({ id: Schema.String })),
 });
-const ApiResponse = Schema.Struct({ status_code: Schema.Number, body: Schema.String });
+const ApiResponse = Schema.Struct({
+  status_code: Schema.Number,
+  header: Schema.optional(Schema.NullOr(Schema.Record(Schema.String, Schema.Unknown))),
+  body: Schema.String,
+});
 const isResetDelay = Schema.is(Schema.Int.check(Schema.isGreaterThan(0)));
 const CodexWindow = Schema.Struct({
   used_percent: Schema.Number,
@@ -192,6 +200,51 @@ function grokUsageResponseToLimits(response: typeof GrokUsageResponse.Type, chec
 
 const decodeGrokUsage = Schema.decodeUnknownEffect(Schema.fromJsonString(GrokUsageResponse));
 const isUsageLimitSourceError = Schema.is(UsageLimitSourceError);
+
+const MINUTE_MS = 60_000;
+
+/** The provider's own refusal of a hub request, as opposed to a failure of the hub. */
+class UpstreamRefusal extends UsageLimitSourceError.extend<UpstreamRefusal>("UpstreamRefusal")({
+  status: Schema.Number,
+  retryAt: Schema.optional(Schema.Number),
+}) {}
+const isUpstreamRefusal = Schema.is(UpstreamRefusal);
+
+interface AccountBackoff {
+  readonly account: AuthFile;
+  readonly refusal: UpstreamRefusal;
+  readonly attempts: number;
+  readonly until: number;
+}
+
+/** A rate limit follows the login; a 401 also ends once the hub refreshes the credential. */
+const backoffApplies = ({ account: before, refusal }: AccountBackoff, account: AuthFile) =>
+  before.auth_index === account.auth_index &&
+  before.email === account.email &&
+  before.id_token?.chatgpt_account_id === account.id_token?.chatgpt_account_id &&
+  (refusal.status !== 401 ||
+    (before.last_refresh === account.last_refresh && before.modtime === account.modtime));
+
+function backoffUntil(refusal: UpstreamRefusal, attempts: number, now: number) {
+  if (refusal.status === 401) return now + 60 * MINUTE_MS;
+  return refusal.retryAt ?? now + Math.min(10 * 2 ** (attempts - 1), 60) * MINUTE_MS;
+}
+
+/** Undefined unless `Retry-After` names a future time, as seconds or an HTTP date. */
+function parseRetryAt(header: typeof ApiResponse.Type.header, now: number) {
+  const value = Object.entries(header ?? {}).find(
+    ([name]) => name.toLowerCase() === "retry-after",
+  )?.[1];
+  const text = String(Array.isArray(value) ? value[0] : value).trim();
+  const at = /^\d+$/.test(text) ? now + Number(text) * 1000 : Date.parse(text);
+  return at > now ? Math.min(at, now + 120 * MINUTE_MS) : undefined;
+}
+
+// Hubs also report quota and request errors as `error`. A message missed here costs one 401.
+const AUTH_ERROR_MESSAGE =
+  /unauthori[sz]ed|unauthenticated|invalid[_ ]grant|\bre-?auth|auth(?:entication)?[_ ](?:failed|error)|(?:http|status|code)[\s:=]+401\b|(?:token|credentials?|api[_ ]key)[_ ](?:(?:is|has|have|was|been|already)[_ ])*(?:invalid|expired|revoked|reused|rejected|used)|(?:invalid|expired|revoked|reused)[_ ](?:(?:authentication|auth|oauth|refresh|access)[_ ])?(?:token|credentials?|api[_ ]key)\b/i;
+const needsReauth = (account: AuthFile) =>
+  account.status === "error" && AUTH_ERROR_MESSAGE.test(account.status_message ?? "");
 
 // Hub responses can contain credentials; expose only failure kind, HTTP status or Node code.
 const describeManagementFailure = (error: unknown) => {
@@ -424,6 +477,11 @@ const HUB_PROVIDERS = new Map<string, HubProvider>([
 export const makeCliproxyApi = Effect.gen(function* () {
   const client = yield* HttpClient.HttpClient;
   const digest = yield* Digest.Digest;
+  const backoffsByHub = new Map<string, Map<string, AccountBackoff>>();
+
+  const pruneHubs = (urls: ReadonlyArray<string>) => {
+    for (const url of backoffsByHub.keys()) if (!urls.includes(url)) backoffsByHub.delete(url);
+  };
 
   const management = Effect.fn("CliproxyApi.management")(function* (
     hub: CliproxyHub,
@@ -445,8 +503,12 @@ export const makeCliproxyApi = Effect.gen(function* () {
     const response = yield* client
       .execute(body === undefined ? request : request.pipe(HttpClientRequest.bodyJsonUnsafe(body)))
       .pipe(
-        Effect.flatMap(HttpClientResponse.filterStatusOk),
-        Effect.flatMap((response) => response.json),
+        Effect.flatMap((response) =>
+          // A provider's rate limit can also arrive as the hub's own status.
+          path === "api-call" && response.status === 429
+            ? Effect.succeed({ status_code: 429, header: response.headers, body: "" })
+            : Effect.flatMap(HttpClientResponse.filterStatusOk(response), (ok) => ok.json),
+        ),
         Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
         Effect.timeout("15 seconds"),
         Effect.mapError(
@@ -492,7 +554,9 @@ export const makeCliproxyApi = Effect.gen(function* () {
     });
     const response = yield* decodeApiResponse(raw);
     if (response.status_code < 200 || response.status_code >= 300) {
-      return yield* new UsageLimitSourceError({
+      return yield* new UpstreamRefusal({
+        status: response.status_code,
+        retryAt: parseRetryAt(response.header, yield* Clock.currentTimeMillis),
         detail:
           response.status_code === 429
             ? rateLimitDetail
@@ -506,33 +570,53 @@ export const makeCliproxyApi = Effect.gen(function* () {
     hub: CliproxyHub,
     account: AuthFile,
     provider: HubProvider,
+    backoffs: Map<string, AccountBackoff>,
   ) {
-    const checkedAt = DateTime.formatIso(yield* DateTime.now);
+    const now = yield* Clock.currentTimeMillis;
+    const checkedAt = DateTime.formatIso(DateTime.makeUnsafe(now));
+    const unavailable = (message: string) => ({
+      id: account.id,
+      driver: provider.driver,
+      ...listedIdentity(account),
+      usageLimits: makeUnavailableUsageLimits({ checkedAt, reason: "probeFailed", message }),
+    });
+    if (needsReauth(account)) {
+      return unavailable(
+        "The hub's login for this account is no longer valid. Sign in again there.",
+      );
+    }
+    const backoff = backoffs.get(account.id);
+    if (backoff && now < backoff.until) return unavailable(backoff.refusal.detail);
     const call: HubCall = (url, data) =>
       apiCall(
         hub,
         account,
         provider.header(account),
         url,
-        "The provider is rate-limiting usage checks for this account. T3 Code retries on the next refresh.",
+        "The provider is rate-limiting usage checks for this account. T3 Code retries after a cooldown.",
         data,
       );
-    const reading = yield* provider.read({ account, call, checkedAt }).pipe(
-      Effect.catch((error) =>
-        Effect.succeed({
-          ...listedIdentity(account),
-          usageLimits: makeUnavailableUsageLimits({
-            checkedAt,
-            reason: "probeFailed",
+    return yield* provider.read({ account, call, checkedAt }).pipe(
+      Effect.map((reading) => {
+        backoffs.delete(account.id);
+        return { id: account.id, driver: provider.driver, ...reading };
+      }),
+      Effect.catch((error) => {
+        if (isUpstreamRefusal(error) && (error.status === 401 || error.status === 429)) {
+          const attempts = (backoff?.attempts ?? 0) + 1;
+          const until = backoffUntil(error, attempts, now);
+          backoffs.set(account.id, { account, refusal: error, attempts, until });
+        }
+        return Effect.succeed(
+          unavailable(
             // Source-error details are already credential-free (status codes only).
-            message: isUsageLimitSourceError(error)
+            isUsageLimitSourceError(error)
               ? error.detail
               : "The hub could not read this account's usage.",
-          }),
-        }),
-      ),
+          ),
+        );
+      }),
     );
-    return { id: account.id, driver: provider.driver, ...reading };
   });
 
   const readAccounts = Effect.fn("CliproxyApi.readAccounts")(function* (
@@ -555,6 +639,12 @@ export const makeCliproxyApi = Effect.gen(function* () {
       const provider = HUB_PROVIDERS.get(account.provider);
       return provider && !account.disabled ? [{ account, provider }] : [];
     });
+    const backoffs = backoffsByHub.get(hub.url) ?? new Map<string, AccountBackoff>();
+    backoffsByHub.set(hub.url, backoffs);
+    for (const [id, backoff] of backoffs) {
+      const listed = readable.find(({ account }) => account.id === id);
+      if (!listed || !backoffApplies(backoff, listed.account)) backoffs.delete(id);
+    }
     const unreadProviders = [
       ...new Set(
         accounts.flatMap((account) =>
@@ -568,9 +658,11 @@ export const makeCliproxyApi = Effect.gen(function* () {
     // short deadline; a slow lookup must not push a refresh past its budget.
     const [readings, models] = yield* Effect.all(
       [
-        Effect.forEach(readable, ({ account, provider }) => readAccount(hub, account, provider), {
-          concurrency: 16,
-        }),
+        Effect.forEach(
+          readable,
+          ({ account, provider }) => readAccount(hub, account, provider, backoffs),
+          { concurrency: 16 },
+        ),
         Effect.forEach(
           readable,
           ({ account }) =>
@@ -628,6 +720,7 @@ export const makeCliproxyApi = Effect.gen(function* () {
         } as const
       )[response.code];
       if (outcome !== "reset" && outcome !== "alreadyRedeemed") return { outcome };
+      backoffsByHub.get(hub.url)?.delete(account.id);
       const cleared = yield* management(hub, "reset-quota", {
         auth_index: account.auth_index,
       }).pipe(Effect.result);
@@ -651,5 +744,5 @@ export const makeCliproxyApi = Effect.gen(function* () {
       ),
     );
   });
-  return { readAccounts, consume };
+  return { readAccounts, consume, pruneHubs };
 });

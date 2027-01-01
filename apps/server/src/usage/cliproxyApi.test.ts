@@ -57,10 +57,16 @@ function fixture(
       provider: string;
       email?: string;
       disabled?: boolean;
+      status?: string;
+      status_message?: string | null;
+      last_refresh?: string;
       project_id?: string;
       id_token?: { chatgpt_account_id: string; plan_type?: string; chatgpt_plan_type?: string };
     }>;
-    upstream?: (request: RequestBody) => { status: number; body: unknown; delayMs?: number };
+    /** A `Response` is the hub's own answer rather than one it relays. */
+    upstream?: (
+      request: RequestBody,
+    ) => { status: number; header?: unknown; body: unknown; delayMs?: number } | Response;
     cooldownStatus?: number;
     models?: (name: string) => Response;
   } = {},
@@ -118,15 +124,24 @@ function fixture(
                 },
               },
       };
+      if (upstream instanceof Response) return HttpClientResponse.fromWeb(request, upstream);
       if (upstream.delayMs) yield* Effect.sleep(upstream.delayMs);
       return HttpClientResponse.fromWeb(
         request,
-        Response.json({ status_code: upstream.status, body: encodeJson(upstream.body) }),
+        Response.json({
+          status_code: upstream.status,
+          header: upstream.header,
+          body: encodeJson(upstream.body),
+        }),
       );
     }),
   );
   return {
     requests,
+    calls: (authIndex: string) =>
+      requests.filter(
+        ({ path, body }) => path.endsWith("/api-call") && body?.auth_index === authIndex,
+      ).length,
     api: makeCliproxyApi.pipe(
       Effect.provideService(HttpClient.HttpClient, http),
       Effect.provide(NodeCrypto.layer),
@@ -407,6 +422,125 @@ describe("CLIProxyAPI built-in management API", () => {
         unreadProviders: ["antigravity", "kimi-ai"],
       });
       expect(test.requests.every((request) => request.path.endsWith("/auth-files"))).toBe(true);
+    }),
+  );
+
+  const NOW = Date.parse("2026-12-29T06:00:00Z");
+  const claude = (id: string) => ({ id: `${id}.json`, auth_index: id, provider: "claude" });
+  const claudeUsage = { status: 200, body: { five_hour: { utilization: 40, resets_at: null } } };
+  const rateLimited = (header?: unknown) => ({ status: 429, header, body: {} });
+
+  it.effect.each([
+    { name: "seconds", reply: () => rateLimited({ "retry-after": ["1800"] }), minutes: 30 },
+    {
+      name: "an HTTP date",
+      reply: () => rateLimited({ "Retry-After": ["Tue, 29 Dec 2026 06:30:00 GMT"] }),
+      minutes: 30,
+    },
+    { name: "a long wait", reply: () => rateLimited({ "Retry-After": ["86400"] }), minutes: 120 },
+    {
+      name: "the hub's own 429",
+      reply: () => new Response("", { status: 429, headers: { "Retry-After": "1800" } }),
+      minutes: 30,
+    },
+  ])("waits out a 429 with $name", ({ reply, minutes }) =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(NOW);
+      const test = fixture({ accounts: [claude("a")], upstream: reply });
+      const api = yield* test.api;
+      yield* api.readAccounts(config);
+      yield* TestClock.adjust(minutes * 60_000 - 1);
+      yield* api.readAccounts(config);
+      expect(test.calls("a")).toBe(1);
+      yield* TestClock.adjust(1);
+      yield* api.readAccounts(config);
+      expect(test.calls("a")).toBe(2);
+    }),
+  );
+
+  it.effect("grows the wait per account until its login changes", () =>
+    Effect.gen(function* () {
+      const hubAccounts = [claude("a"), accounts[1]!];
+      const test = fixture({
+        accounts: hubAccounts,
+        upstream: ({ auth_index, url }) =>
+          auth_index === "a" || url?.endsWith("rate-limit-reset-credits")
+            ? rateLimited()
+            : auth_index === "b"
+              ? { status: 200, body: { rate_limit: { primary_window: { used_percent: 15 } } } }
+              : claudeUsage,
+      });
+      const api = yield* test.api;
+      for (const [index, minutes] of [10, 20, 40, 60, 60].entries()) {
+        yield* api.readAccounts(config);
+        yield* TestClock.adjust(minutes * 60_000 - 1);
+        const { accounts: result } = yield* api.readAccounts(config);
+        expect(test.calls("a")).toBe(index + 1);
+        // A rate-limited credit lookup does not hold back the usage read beside it.
+        expect(result[1]?.usageLimits.windows[0]?.usedPercent).toBe(15);
+        expect(test.calls("b")).toBe((index + 1) * 4);
+        yield* TestClock.adjust(1);
+      }
+      yield* api.readAccounts(config);
+      hubAccounts[0] = { ...claude("a"), auth_index: "a2" };
+      const { accounts: result } = yield* api.readAccounts(config);
+      expect(result[0]?.usageLimits.windows[0]?.usedPercent).toBe(40);
+    }),
+  );
+
+  it.effect("skips logins the hub reports as invalid, but not other hub errors", () =>
+    Effect.gen(function* () {
+      const failed = (id: string, status_message: string | null) => ({
+        ...claude(id),
+        status: "error",
+        status_message,
+      });
+      const test = fixture({
+        accounts: [
+          failed("invalid", "unauthorized (refresh token invalid) do-not-publish"),
+          failed("reused", '{"code":"refresh_token_reused"}'),
+          failed("revoked", "Your authentication token has been revoked."),
+          failed("quota", "quota exhausted"),
+          failed("request", "invalid max_tokens value"),
+          failed("unexplained", null),
+        ],
+        upstream: () => claudeUsage,
+      });
+      const { accounts: result } = yield* (yield* test.api).readAccounts(config);
+      expect(result.map(({ usageLimits }) => usageLimits.unavailable === undefined)).toEqual([
+        false,
+        false,
+        false,
+        true,
+        true,
+        true,
+      ]);
+      expect(["invalid", "reused", "revoked"].map(test.calls)).toEqual([0, 0, 0]);
+      expect(encodeJson(result)).not.toContain("do-not-publish");
+    }),
+  );
+
+  it.effect("holds a 401 for an hour, or until the hub refreshes the login", () =>
+    Effect.gen(function* () {
+      const hubAccounts = [
+        { ...claude("refreshed"), last_refresh: "2026-12-28T00:00:00Z" },
+        claude("unchanged"),
+      ];
+      const test = fixture({
+        accounts: hubAccounts,
+        upstream: () => ({ status: 401, body: {} }),
+      });
+      const api = yield* test.api;
+      yield* api.readAccounts(config);
+      yield* TestClock.adjust(60 * 60_000 - 1);
+      yield* api.readAccounts(config);
+      expect(["refreshed", "unchanged"].map(test.calls)).toEqual([1, 1]);
+      hubAccounts[0] = { ...claude("refreshed"), last_refresh: "2026-12-29T00:00:00Z" };
+      yield* api.readAccounts(config);
+      expect(["refreshed", "unchanged"].map(test.calls)).toEqual([2, 1]);
+      yield* TestClock.adjust(1);
+      yield* api.readAccounts(config);
+      expect(["refreshed", "unchanged"].map(test.calls)).toEqual([2, 2]);
     }),
   );
 });
