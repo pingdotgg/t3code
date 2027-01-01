@@ -2,6 +2,9 @@ import { useEnvironmentSymbol } from "../../state/environmentSymbol.ts";
 import {
   T3_TOOLS_TITLE,
   alwaysAllowedCount,
+  AUTO_SETTLE_DAYS_RANGE,
+  AUTO_SETTLE_DEFAULT_DAYS,
+  parseAutoSettleDays,
   projectToolApprovals,
   revokeToolApprovalWrites,
   supportsSharedSettingsSync,
@@ -29,7 +32,6 @@ import {
   type ServerSettings,
   type ServerSettingsPatch,
   codexMcpToolApprovalKey,
-  DEFAULT_SERVER_SETTINGS,
   MAX_SIDEBAR_AUTO_SETTLE_AFTER_DAYS,
   MIN_SIDEBAR_AUTO_SETTLE_AFTER_DAYS,
   PROJECT_SCOPED_SERVER_SETTING_KEYS,
@@ -219,8 +221,6 @@ const SUBMODULE_CHOICES: ReadonlyArray<Choice<WorktreeSubmodules | null>> = [
     description: msg("Leave submodules empty for a setup script."),
   },
 ];
-
-const AUTO_SETTLE_DEFAULT_DAYS = DEFAULT_SERVER_SETTINGS.sidebarAutoSettleAfterDays ?? 7;
 
 /** "last" reuses the method last picked on the device. */
 const MERGE_METHOD_CHOICES: ReadonlyArray<{
@@ -816,7 +816,26 @@ export function ServerSettingsScreen() {
                     disabled: disabledFor("sidebarAutoSettleAfterDays"),
                   }}
                   saving={false}
-                  onChange={(on) => write({ sidebarAutoSettleAfterDays: on ? afterDays : null })}
+                  onChange={async (on) => {
+                    if (!on) {
+                      write({ sidebarAutoSettleAfterDays: null });
+                      return;
+                    }
+                    const title = m(msg("Days before auto-settle"));
+                    const draft = await prompt({
+                      title,
+                      message: AUTO_SETTLE_DAYS_RANGE,
+                      initialValue: String(afterDays),
+                      confirmText: m(msg("Save")),
+                    });
+                    if (draft === undefined) return;
+                    const days = parseAutoSettleDays(draft);
+                    if (days === null) {
+                      alert(title, AUTO_SETTLE_DAYS_RANGE);
+                      return;
+                    }
+                    write({ sidebarAutoSettleAfterDays: days });
+                  }}
                 />
                 {settlesInactive ? (
                   <View

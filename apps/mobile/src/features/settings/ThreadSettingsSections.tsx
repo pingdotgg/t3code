@@ -1,10 +1,11 @@
 import { backgroundCompactionDescription } from "@t3tools/client-runtime/contract-labels";
 import { T, useGT, useMessages } from "gt-react-native";
+import * as Dialog from "../../components/ui/Dialog";
 import { Button } from "../../components/ui/Button";
 import { Notice } from "../../components/ui/Notice";
 import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
-import { type ServerSettingsPatch, DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
+import type { ServerSettingsPatch } from "@t3tools/contracts/settings";
 import { useEnvironmentsWithScope } from "../../state/session";
 import { AutoSettleDaysField } from "./components/AutoSettleDaysField";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
@@ -15,7 +16,12 @@ import { View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { settingSwitch } from "@t3tools/client-runtime/scoped-switch";
-import { supportsSharedSettingsSync } from "@t3tools/client-runtime/state/shared-settings";
+import {
+  AUTO_SETTLE_DAYS_RANGE,
+  AUTO_SETTLE_DEFAULT_DAYS,
+  parseAutoSettleDays,
+  supportsSharedSettingsSync,
+} from "@t3tools/client-runtime/state/shared-settings";
 import { AppText as Text } from "../../components/ui/AppText";
 import { ScopedSwitchRow } from "../../components/ui/ScopedSwitchRow";
 import { useEnvironments } from "../../state/environments";
@@ -107,8 +113,6 @@ export function SettingsLabsRouteScreen() {
     </SettingsScreen>
   );
 }
-
-const AUTO_SETTLE_DEFAULT_DAYS = DEFAULT_SERVER_SETTINGS.sidebarAutoSettleAfterDays ?? 7;
 
 /**
  * Usage-limit and auto-settle rows. The Threads page owns their writes, so they share its queue
@@ -248,7 +252,27 @@ export function AutoSettleSettingsRows(props: {
             disabled: disabledFor("sidebarAutoSettleAfterDays"),
           }}
           saving={false}
-          onChange={(on) => writeToAll({ sidebarAutoSettleAfterDays: on ? afterDays : null })}
+          onChange={(on) => {
+            if (!on) {
+              writeToAll({ sidebarAutoSettleAfterDays: null });
+              return;
+            }
+            const title = gt`Days before auto-settle`;
+            void Dialog.prompt({
+              title,
+              message: AUTO_SETTLE_DAYS_RANGE,
+              initialValue: String(afterDays),
+              confirmText: gt`Save`,
+              onConfirm: (draft) => {
+                const days = parseAutoSettleDays(draft);
+                if (days === null) {
+                  Dialog.alert(title, AUTO_SETTLE_DAYS_RANGE);
+                  return;
+                }
+                writeToAll({ sidebarAutoSettleAfterDays: days });
+              },
+            });
+          }}
         />
         {settlesInactive ? (
           <View className="min-h-14 flex-row items-center gap-3 px-4 py-3">
