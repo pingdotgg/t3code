@@ -421,6 +421,45 @@ describe("policy checks", () => {
         if (Result.isFailure(result)) {
           expect(result.failure.reason).toBe("not-found");
         }
+
+        // Fast PR failure must return immediately and interrupt a stalled policy read.
+        const policiesStarted = yield* Deferred.make<void>();
+        let policyInterrupted = false;
+        const providerInterrupt = yield* make.pipe(
+          Effect.provide(
+            Layer.mock(AzureDevOpsPullRequestCli.AzureDevOpsPullRequestCli)({
+              canParallelizePolicyRead: () => Effect.succeed(true),
+              getPullRequest: () =>
+                Deferred.await(policiesStarted).pipe(
+                  Effect.andThen(
+                    Effect.fail(
+                      new AzureDevOpsCli.AzureDevOpsPullRequestNotFoundError({
+                        operation: "execute",
+                        command: "az",
+                        cwd: "/w",
+                        argumentCount: 3,
+                      }),
+                    ),
+                  ),
+                ),
+              readPolicyPages: () =>
+                Deferred.succeed(policiesStarted, undefined).pipe(
+                  Effect.andThen(Effect.never),
+                  Effect.onInterrupt(() =>
+                    Effect.sync(() => {
+                      policyInterrupted = true;
+                    }),
+                  ),
+                ),
+            }),
+          ),
+        );
+        const fastErr = yield* Effect.result(providerInterrupt.getChangeRequestChecks!(REPOSITORY));
+        expect(Result.isFailure(fastErr)).toBe(true);
+        if (Result.isFailure(fastErr)) {
+          expect(fastErr.failure.reason).toBe("not-found");
+        }
+        expect(policyInterrupted).toBe(true);
       }),
   );
 });

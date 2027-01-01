@@ -446,22 +446,19 @@ export const make = Effect.gen(function* () {
             ? true
             : yield* canParallelizePolicyRead({ cwd: input.cwd, number: input.number }));
         if (canParallelize && readPolicyPages !== undefined) {
-          const [pullRequestResult, policiesResult] = yield* Effect.all(
+          // Keep `readPullRequest` in the error channel so a PR failure wins and interrupts policies immediately.
+          const [pullRequest, policiesResult] = yield* Effect.all(
             [
-              Effect.result(readPullRequest(input)),
+              readPullRequest(input),
               Effect.result(readPolicyPages({ cwd: input.cwd, number: input.number })),
             ],
             { concurrency: 2 },
           );
-          // Preserve sequential precedence: a missing/failed PR always beats a policy failure.
-          if (Result.isFailure(pullRequestResult)) {
-            return yield* pullRequestResult.failure;
-          }
           if (Result.isFailure(policiesResult)) {
             return yield* policiesResult.failure;
           }
-          const { checks } = yield* policiesResult.success(pullRequestResult.success.isDraft);
-          return { state: pullRequestResult.success.state, checks };
+          const { checks } = yield* policiesResult.success(pullRequest.isDraft);
+          return { state: pullRequest.state, checks };
         }
         const pullRequest = yield* readPullRequest(input);
         const { checks } = yield* readPolicies(input, pullRequest);

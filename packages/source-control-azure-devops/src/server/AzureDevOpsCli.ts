@@ -660,7 +660,7 @@ export const make = Effect.gen(function* () {
   const invocation = yield* azureCliInvocation();
   const maybeHttpClient = yield* Effect.serviceOption(HttpClient.HttpClient);
 
-  const readRemoteUrlFresh = (cwd: string) =>
+  const readRemoteUrlFresh = (cwd: string, timeoutMs?: number) =>
     process
       .run({
         operation: "AzureDevOpsCli.resolveScope",
@@ -675,7 +675,7 @@ export const make = Effect.gen(function* () {
           GIT_OBJECT_DIRECTORY: undefined,
           GIT_ALTERNATE_OBJECT_DIRECTORIES: undefined,
         },
-        timeoutMs: AZ_TIMEOUT_MS,
+        timeoutMs: timeoutMs ?? AZ_TIMEOUT_MS,
         maxOutputBytes: 64 * 1024,
         allowNonZeroExit: true,
       })
@@ -688,7 +688,7 @@ export const make = Effect.gen(function* () {
         Effect.orElseSucceed(() => null),
       );
 
-  const remoteUrlCache = yield* Cache.makeWith(readRemoteUrlFresh, {
+  const remoteUrlCache = yield* Cache.makeWith((cwd: string) => readRemoteUrlFresh(cwd), {
     capacity: SCOPE_CACHE_CAPACITY,
     timeToLive: Exit.match({
       onSuccess: (url) => (url !== null ? SCOPE_CACHE_TTL : Duration.zero),
@@ -700,16 +700,26 @@ export const make = Effect.gen(function* () {
   // an explicit `remoteUrl` is supplied) so subsequent reads cannot reuse a stale organization.
   const resolveScopeRemoteUrl = (
     cwd: string,
-    options: { readonly explicitRemoteUrl?: string; readonly useCache: boolean },
+    options: {
+      readonly explicitRemoteUrl?: string;
+      readonly useCache: boolean;
+      readonly timeoutMs?: number;
+    },
   ) => {
     if (!options.useCache) {
       const invalidate = Cache.invalidate(remoteUrlCache, cwd);
       return options.explicitRemoteUrl !== undefined
         ? invalidate.pipe(Effect.as(options.explicitRemoteUrl))
-        : invalidate.pipe(Effect.andThen(readRemoteUrlFresh(cwd)));
+        : invalidate.pipe(Effect.andThen(readRemoteUrlFresh(cwd, options.timeoutMs)));
     }
     if (options.explicitRemoteUrl !== undefined) return Effect.succeed(options.explicitRemoteUrl);
-    return Cache.get(remoteUrlCache, cwd);
+    const cached = Cache.get(remoteUrlCache, cwd);
+    return options.timeoutMs === undefined
+      ? cached
+      : cached.pipe(
+          Effect.timeoutOption(options.timeoutMs),
+          Effect.map(Option.getOrElse(() => null)),
+        );
   };
 
   const restClient = Option.isSome(maybeHttpClient)
@@ -929,6 +939,7 @@ export const make = Effect.gen(function* () {
         const remoteUrl = yield* resolveScopeRemoteUrl(input.cwd, {
           ...(input.remoteUrl === undefined ? {} : { explicitRemoteUrl: input.remoteUrl }),
           useCache: input.batchable === true,
+          ...(input.timeoutMs === undefined ? {} : { timeoutMs: input.timeoutMs }),
         });
         if (remoteUrl !== null) args = scopeAzureCliArgs(args, remoteUrl);
       }

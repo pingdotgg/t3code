@@ -1056,4 +1056,77 @@ describe("makeAzureDevOpsRestClient", () => {
         expect(queuedTokens).toBe(2);
       }),
   );
+
+  it.effect(
+    "refreshes a queued request's token when invalidateToken fires while waiting for an HTTP permit",
+    () =>
+      Effect.gen(function* () {
+        const releaseBusy = yield* Deferred.make<void>();
+        const allTenStarted = yield* Deferred.make<void>();
+        let activeBusy = 0;
+        const authByPr = new Map<string, string | undefined>();
+        const http = HttpClient.make((request) => {
+          const id = /\/pullrequests\/(\d+)/u.exec(request.url)?.[1] ?? "";
+          authByPr.set(id, request.headers.authorization);
+          if (id === "99") {
+            return Effect.succeed(
+              HttpClientResponse.fromWeb(
+                request,
+                new Response(JSON.stringify({ pullRequestId: 99 }), {
+                  status: 200,
+                  headers: { "content-type": "application/json" },
+                }),
+              ),
+            );
+          }
+          activeBusy += 1;
+          return (
+            activeBusy === 10 ? Deferred.succeed(allTenStarted, undefined) : Effect.void
+          ).pipe(
+            Effect.andThen(Deferred.await(releaseBusy)),
+            Effect.as(
+              HttpClientResponse.fromWeb(
+                request,
+                new Response(JSON.stringify({ pullRequestId: Number(id) }), {
+                  status: 200,
+                  headers: { "content-type": "application/json" },
+                }),
+              ),
+            ),
+          );
+        });
+        let accountTokens = 0;
+        const rest = yield* makeAzureDevOpsRestClient({
+          httpClient: http,
+          fetchEntraTokenJson: Effect.gen(function* () {
+            accountTokens += 1;
+            const nowSec = Math.floor((yield* Clock.currentTimeMillis) / 1000);
+            return JSON.stringify({
+              accessToken: accountTokens === 1 ? "account-A" : "account-B",
+              expires_on: nowSec + 3600,
+            });
+          }),
+          readEnvPat: Effect.succeed(null),
+        });
+
+        const busyFibers = yield* Effect.forEach(
+          [1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
+          (id) => rest.tryRead({ args: showArgs(id) }),
+          { concurrency: "unbounded" },
+        ).pipe(Effect.forkChild({ startImmediately: true }));
+        yield* Deferred.await(allTenStarted);
+
+        const queued = yield* rest
+          .tryRead({ args: showArgs(99) })
+          .pipe(Effect.forkChild({ startImmediately: true }));
+        yield* Effect.yieldNow;
+        // Switch accounts while PR 99 is queued on the semaphore.
+        rest.invalidateToken();
+        yield* Deferred.succeed(releaseBusy, undefined);
+        yield* Fiber.join(busyFibers);
+        const out = yield* Fiber.join(queued);
+        expect(out?.stdout).toBe('{"pullRequestId":99}');
+        expect(authByPr.get("99")).toBe("Bearer account-B");
+      }),
+  );
 });

@@ -631,6 +631,7 @@ export const makeAzureDevOpsRestClient = Effect.fnUntraced(function* (deps: {
   let cachedToken: {
     readonly token: string;
     readonly generation: number;
+    readonly epoch: number;
     readonly expiresAtMs: number;
     readonly refreshAtMs: number;
     readonly configDir: string;
@@ -715,7 +716,9 @@ export const makeAzureDevOpsRestClient = Effect.fnUntraced(function* (deps: {
           return {
             token: cachedToken.token,
             generation: cachedToken.generation,
+            epoch: cachedToken.epoch,
             expiresAtMs: cachedToken.expiresAtMs,
+            configDir: cachedToken.configDir,
           };
         }
         if (
@@ -772,13 +775,20 @@ export const makeAzureDevOpsRestClient = Effect.fnUntraced(function* (deps: {
         cachedToken = {
           token: parsed.accessToken,
           generation,
+          epoch: epochBeforeFetch,
           expiresAtMs: expiresMs,
           refreshAtMs,
           configDir,
         };
         tokenFailureBackoffUntilMs = 0;
         lastFailedRefreshGeneration = -1;
-        return { token: parsed.accessToken, generation, expiresAtMs: expiresMs };
+        return {
+          token: parsed.accessToken,
+          generation,
+          epoch: epochBeforeFetch,
+          expiresAtMs: expiresMs,
+          configDir,
+        };
       }),
     );
 
@@ -787,16 +797,25 @@ export const makeAzureDevOpsRestClient = Effect.fnUntraced(function* (deps: {
     readonly authHeader: string;
     readonly timeoutMs: number;
     readonly maxBodyBytes: number;
-    readonly tokenExpiresAtMs?: number;
+    readonly tokenValidation?: {
+      readonly expiresAtMs: number;
+      readonly epoch: number;
+      readonly configDir: string;
+    };
   }) =>
     requestSlots.withPermits(1)(
       Effect.uninterruptibleMask((restore) =>
         Effect.gen(function* () {
-          if (
-            input.tokenExpiresAtMs !== undefined &&
-            (yield* Clock.currentTimeMillis) >= input.tokenExpiresAtMs
-          ) {
-            return "expired-before-send" as const;
+          if (input.tokenValidation !== undefined) {
+            const nowBeforeSend = yield* Clock.currentTimeMillis;
+            const currentConfigDir = yield* readConfigDir.pipe(Effect.orElseSucceed(() => ""));
+            if (
+              nowBeforeSend >= input.tokenValidation.expiresAtMs ||
+              invalidationEpoch !== input.tokenValidation.epoch ||
+              currentConfigDir !== input.tokenValidation.configDir
+            ) {
+              return "stale-before-send" as const;
+            }
           }
           const fiber = yield* Effect.forkDetach(
             Effect.scoped(
@@ -898,7 +917,13 @@ export const makeAzureDevOpsRestClient = Effect.fnUntraced(function* (deps: {
       const timeoutMs = Math.min(input.timeoutMs ?? REST_TIMEOUT_MS, REST_TIMEOUT_MS);
 
       let usedEntra:
-        | { readonly token: string; readonly generation: number; readonly expiresAtMs: number }
+        | {
+            readonly token: string;
+            readonly generation: number;
+            readonly epoch: number;
+            readonly expiresAtMs: number;
+            readonly configDir: string;
+          }
         | undefined;
       let authHeader: string;
       if (hasPat) {
@@ -910,16 +935,22 @@ export const makeAzureDevOpsRestClient = Effect.fnUntraced(function* (deps: {
         authHeader = `Bearer ${acquired.token}`;
       }
 
+      const validationFor = (entra: NonNullable<typeof usedEntra>) => ({
+        expiresAtMs: entra.expiresAtMs,
+        epoch: entra.epoch,
+        configDir: entra.configDir,
+      });
+
       let response = yield* executeHttpGet({
         url,
         authHeader,
         timeoutMs,
         maxBodyBytes,
-        ...(usedEntra === undefined ? {} : { tokenExpiresAtMs: usedEntra.expiresAtMs }),
+        ...(usedEntra === undefined ? {} : { tokenValidation: validationFor(usedEntra) }),
       });
 
-      // If the token expired while queued for an HTTP permit, refresh once before sending.
-      if (response === "expired-before-send" && usedEntra !== undefined) {
+      // If the token expired or was invalidated while queued for an HTTP permit, refresh once before sending.
+      if (response === "stale-before-send" && usedEntra !== undefined) {
         const refreshed = yield* acquireEntraToken(usedEntra.generation);
         if (refreshed === null) return null;
         usedEntra = refreshed;
@@ -928,10 +959,10 @@ export const makeAzureDevOpsRestClient = Effect.fnUntraced(function* (deps: {
           authHeader: `Bearer ${refreshed.token}`,
           timeoutMs,
           maxBodyBytes,
-          tokenExpiresAtMs: refreshed.expiresAtMs,
+          tokenValidation: validationFor(refreshed),
         });
       }
-      if (response === null || response === "expired-before-send") return null;
+      if (response === null || response === "stale-before-send") return null;
 
       // On 401 with an Entra token, refresh once single-flight in case the token was revoked early.
       if (response.status === 401 && usedEntra !== undefined) {
@@ -942,9 +973,9 @@ export const makeAzureDevOpsRestClient = Effect.fnUntraced(function* (deps: {
             authHeader: `Bearer ${refreshed.token}`,
             timeoutMs,
             maxBodyBytes,
-            tokenExpiresAtMs: refreshed.expiresAtMs,
+            tokenValidation: validationFor(refreshed),
           });
-          if (response === null || response === "expired-before-send") return null;
+          if (response === null || response === "stale-before-send") return null;
         }
       }
 

@@ -910,4 +910,46 @@ describe("AzureDevOpsCli batching, scope caching, and REST fast path", () => {
         }).pipe(Effect.provide(AzureDevOpsCli.layer.pipe(Layer.provide(support))));
       }),
   );
+
+  it.effect(
+    "applies caller timeoutMs to git remote scope resolution on both cached and fresh paths",
+    () =>
+      Effect.gen(function* () {
+        const gitTimeouts: Array<number | undefined> = [];
+        const support = Layer.mergeAll(
+          TestSourceControlHost.layer({
+            process: {
+              run: (input) => {
+                if (input.command === "git") {
+                  gitTimeouts.push(input.timeoutMs);
+                  return Effect.never;
+                }
+                return Effect.succeed(processOutput("{}"));
+              },
+            },
+          }),
+          NodeServices.layer,
+          Layer.succeed(HostProcess.Platform, "linux"),
+          Layer.succeed(AzureCliInstallLocation, () => undefined),
+        );
+
+        yield* Effect.gen(function* () {
+          const az = yield* AzureDevOpsCli.AzureDevOpsCli;
+          // Cached batchable read with short timeout must not wait 120s for a stalled git remote lookup.
+          const fiber = yield* az
+            .execute({
+              cwd: "/repo",
+              batchable: true,
+              timeoutMs: 50,
+              args: ["repos", "pr", "show", "--detect", "true", "--id", "1", "--output", "json"],
+            })
+            .pipe(Effect.forkChild({ startImmediately: true }));
+          yield* TestClock.adjust("55 millis");
+          const out = yield* Fiber.join(fiber);
+          expect(out.stdout).toBe("{}");
+        }).pipe(Effect.provide(AzureDevOpsCli.layer.pipe(Layer.provide(support))));
+
+        expect(gitTimeouts).toHaveLength(1);
+      }),
+  );
 });
