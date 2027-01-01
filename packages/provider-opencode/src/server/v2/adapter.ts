@@ -231,6 +231,8 @@ interface ActiveTurn {
   stopRequests: number;
   /** Set while a user's Stop ends this turn: the shells and scripts it already tried to stop. */
   stoppedJobs: Set<string> | undefined;
+  /** Its run ended without reading on for background work, so later results go to the session. */
+  runStoppedReading?: boolean;
   /** Tools whose permission was still unanswered when Stop was pressed, so they never ran. */
   stoppedAwaitingApproval: Set<string> | undefined;
   unsent: boolean;
@@ -326,6 +328,8 @@ interface ThreadState {
   readonly lostTasks: Array<OrchestrationV2PendingBackgroundTask>;
   /** Present until a resume inventory succeeds. Reports received meanwhile outrank a stale list. */
   pendingScriptDiscovery?: Set<string>;
+  /** Script listings a Stop still waits for. The next turn starts after them, so they never find its scripts. */
+  readonly stopListings: Set<Deferred.Deferred<void>>;
   readonly imageJobs: Map<
     string,
     {
@@ -1315,6 +1319,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       reports: new Map(),
       leftovers: new Set(),
       stoppedChildren: new Set(),
+      stopListings: new Set(),
       strandedSteers: new Set(),
       externalPrompts: new Map(),
       mcp: undefined,
@@ -2681,18 +2686,19 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     /** Without `stop` the caller holds the event lock. With it, only recording the result takes the lock. */
     const recordStop = <A, E>(
       stop: BackgroundStop | undefined,
-      record: (turnEnded: boolean) => Effect.Effect<A, E>,
+      record: (toSession: boolean) => Effect.Effect<A, E>,
     ) =>
       stop === undefined
         ? record(false)
         : lock.withPermit(
             Effect.suspend(() => {
-              // An interrupted run stops reading events, so what ends after it goes to the session.
-              const turnEnded = stop.turn !== undefined && stop.state.active !== stop.turn;
-              if (turnEnded && stop.state.active === undefined) {
-                stop.state.sessionScopedBackground = true;
+              const toSession = stop.turn?.runStoppedReading === true;
+              if (toSession) {
+                for (const session of sessionsOf(stop.state)) {
+                  if (session.active === undefined) session.sessionScopedBackground = true;
+                }
               }
-              return record(turnEnded);
+              return record(toSession);
             }),
           );
 
@@ -2742,7 +2748,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       );
       yield* recordStop(
         stop,
-        Effect.fnUntraced(function* (turnEnded) {
+        Effect.fnUntraced(function* (toSession) {
           shell.stopping = false;
           if (shells.get(id) !== shell || !shell.running) return;
           const ended = Exit.isSuccess(removal)
@@ -2753,7 +2759,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             return yield* removal;
           }
           shell.running = false;
-          yield* emitShell(id, ended.status, ended.exit, turnEnded ? shell : undefined);
+          yield* emitShell(id, ended.status, ended.exit, toSession ? shell : undefined);
           shells.delete(id);
           shellInfo.delete(id);
           yield* syncRosterAncestors(shell.state);
@@ -3513,6 +3519,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         (terminal.status === "failed" || terminal.status === "interrupted") &&
         !endsBackground &&
         runningCalls(state).some((call) => call.background);
+      turn.runStoppedReading = terminal.status === "interrupted" && !childTurnsContinue;
       const base = {
         type: "turn.terminal" as const,
         driver,
@@ -6867,8 +6874,12 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       );
     });
 
-    /** Runs `stops` at once. Those that outlast the grace go on without holding up the agent's own Stop. */
+    /**
+     * Runs `stops` at once. Those that outlast the grace go on without holding up `turn`'s interrupt.
+     * With no turn to interrupt it waits for all: the server then settles whatever no longer runs.
+     */
     const stopWithinGrace = Effect.fnUntraced(function* <A, E>(
+      turn: ActiveTurn | undefined,
       stops: ReadonlyArray<Effect.Effect<A, E>>,
     ) {
       if (stops.length === 0) return;
@@ -6880,19 +6891,27 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           discard: true,
         },
       ).pipe(Effect.forkIn(sessionScope, { startImmediately: true }));
-      yield* Fiber.await(fiber).pipe(Effect.timeoutOption(BACKGROUND_STOP_GRACE));
+      const ended = Fiber.await(fiber);
+      yield* turn === undefined ? ended : Effect.timeoutOption(ended, BACKGROUND_STOP_GRACE);
     });
 
     // Part of one Stop's span, like the other stops it starts.
     const stopScripts = Effect.fnUntraced(function* (caller: ThreadState, stop: BackgroundStop) {
       const stoppedJobs = stop.turn?.stoppedJobs;
-      const { lastRunOrdinal } = stop.state.providerThread;
-      const known = new Set(caller.scriptJobs);
-      for (const id of known) stoppedJobs?.add(id);
-      if (caller.pendingScriptDiscovery !== undefined) yield* recoverScripts(caller, stop);
-      // The listing does not say when a script started, so after a new turn began it may be that turn's.
-      const sameTurn = stop.state.providerThread.lastRunOrdinal === lastRunOrdinal;
-      const ids = [...caller.scriptJobs].filter((id) => sameTurn || known.has(id));
+      for (const id of caller.scriptJobs) stoppedJobs?.add(id);
+      if (caller.pendingScriptDiscovery !== undefined) {
+        const listed = yield* Deferred.make<void>();
+        stop.state.stopListings.add(listed);
+        yield* recoverScripts(caller, stop).pipe(
+          Effect.ensuring(
+            Effect.suspend(() => {
+              stop.state.stopListings.delete(listed);
+              return Deferred.succeed(listed, undefined);
+            }),
+          ),
+        );
+      }
+      const ids = [...caller.scriptJobs];
       for (const id of ids) stoppedJobs?.add(id);
       yield* Effect.forEach(
         ids,
@@ -6912,6 +6931,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       );
       for (const id of runningShells) stoppedJobs?.add(id);
       yield* stopWithinGrace(
+        turn,
         runningShells.flatMap((id) =>
           shells.get(id)?.stopping === true ? [] : [stopShell(id, stop)],
         ),
@@ -6922,7 +6942,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       );
       for (const call of calls) call.stopped = true;
       const callers = sessionsOf(state);
-      yield* stopWithinGrace(callers.map((caller) => stopScripts(caller, stop)));
+      yield* stopWithinGrace(
+        turn,
+        callers.map((caller) => stopScripts(caller, stop)),
+      );
       // Ended subagent calls can run again to answer their own background reports.
       const followUps = callers.filter(
         (caller) =>
@@ -6956,7 +6979,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           }),
         );
       });
-      yield* stopWithinGrace([
+      yield* stopWithinGrace(turn, [
         ...(calls.length === 0 ? [] : [stopCalls]),
         ...followUps.map((followUp) =>
           client.session
@@ -6985,7 +7008,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           }
         }),
       );
-      yield* stopWithinGrace([stopStrays(state)]);
+      yield* stopWithinGrace(turn, [stopStrays(state)]);
     });
 
     const listSkills = (location: { readonly directory: string }) =>
@@ -7448,6 +7471,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                   reason: "previous_turn_active",
                 });
               }
+              yield* Effect.forEach([...state.stopListings], Deferred.await, { discard: true });
               if (isContinuation(turnInput)) return yield* runWake(state, turnInput);
               const afterUnsettled = state.unsettled;
               let stillStopping = false;
@@ -7764,10 +7788,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           const turn = state.active;
           // User Stop must end background children and their report execution; steering leaves them running.
           if (interruptInput.requestRuntimeRestart === true) {
-            if (turn?.providerTurn.id === interruptInput.providerTurnId) {
-              turn.stoppedJobs ??= new Set();
-            }
-            yield* stopBackground(state, turn);
+            const stopped =
+              turn?.providerTurn.id === interruptInput.providerTurnId ? turn : undefined;
+            if (stopped !== undefined) stopped.stoppedJobs ??= new Set();
+            yield* stopBackground(state, stopped);
           }
           if (turn === undefined || turn.providerTurn.id !== interruptInput.providerTurnId) {
             return;

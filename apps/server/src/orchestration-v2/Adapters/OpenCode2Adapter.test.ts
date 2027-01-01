@@ -2281,11 +2281,84 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
   );
 
   // regression: #70643
-  it.effect("ends the turn while a command's stop is unanswered and records its late answer", () =>
+  it.effect.each(["agent", "subagent", "agent with a silent subagent"] as const)(
+    "ends the turn while a command's stop is unanswered and records its late answer (owner=%s)",
+    (owner) =>
+      Effect.gen(function* () {
+        const id = "sh_slow";
+        const sid = owner === "subagent" ? CHILD : SESSION;
+        const silentChild = owner === "agent with a silent subagent";
+        const answer = yield* Deferred.make<void>();
+        const { harness, thread } = yield* openResumed(
+          [
+            ...(owner === "agent" ? [...promptSeq(), execStart()] : launchedAndRunning),
+            ...toolOk(
+              `call-${id}`,
+              "shell",
+              { command: "sleep 600", background: true },
+              [{ type: "text", text: "Launched" }],
+              { shellID: id },
+              false,
+              sid,
+            ),
+            ...shellOut("", 0),
+            ...shellOut("", 0),
+            ...(owner === "subagent" ? interruptSeq(CHILD) : []),
+            ...interruptSeq(),
+            execInt(),
+            ...req("shell.remove", { id, "location[directory]": WORK }, null),
+          ],
+          {
+            beforeRequest: (path) =>
+              path === `/api/shell/${id}`
+                ? Deferred.await(answer)
+                : silentChild && path === `/api/session/${CHILD}/interrupt`
+                  ? Effect.never
+                  : Effect.void,
+          },
+        );
+        const turn = yield* thread.startTurn("hi");
+        const launched = yield* harness.awaitEventOf(
+          "provider_thread.updated",
+          (e) =>
+            e.providerThread.nativeThreadRef?.nativeId === sid &&
+            e.providerThread.pendingBackgroundTasks?.some((task) => task.taskId === id) === true,
+        );
+        const stopping = yield* turn
+          .interrupt({ requestRuntimeRestart: true })
+          .pipe(Effect.forkScoped);
+        yield* TestClock.adjust("1 second");
+        if (silentChild) yield* TestClock.adjust("1 second");
+        const terminal = yield* turn.awaitTerminal();
+        assert.equal(terminal.status, "interrupted");
+        assert.equal(terminal.childTurnsContinue === true, silentChild);
+        yield* Fiber.join(stopping);
+        const seen = new Set(harness.events());
+        yield* Deferred.succeed(answer, undefined);
+        const roster = yield* harness.awaitEventOf(
+          "provider_thread.updated",
+          (e) =>
+            !seen.has(e) &&
+            e.providerThread.id === launched.providerThread.id &&
+            e.providerThread.pendingBackgroundTasks?.every((task) => task.taskId !== id) === true,
+        );
+        // Only a run that waits for a subagent still reads events; otherwise the session must.
+        assert.equal(roster.sessionScoped === true, !silentChild);
+        const row = harness
+          .eventsOf("turn_item.updated")
+          .findLast((e) => e.turnItem.type === "command_execution");
+        assert.equal(row?.turnItem.status, "interrupted");
+        if (owner !== "subagent") assert.equal(row?.sessionScoped === true, !silentChild);
+      }),
+  );
+
+  // regression: #70643
+  it.effect("waits for a slow command when Stop is pressed again after the turn ended", () =>
     Effect.gen(function* () {
       const id = "sh_slow";
       const answer = yield* Deferred.make<void>();
-      const { harness, thread } = yield* openResumed(
+      let withheld = false;
+      const { harness, thread, session } = yield* openResumed(
         [
           ...promptSeq(),
           execStart(),
@@ -2298,13 +2371,15 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           ),
           ...shellOut("", 0),
           ...shellOut("", 0),
+          ...req("shell.remove", { id }, { status: 500, body: {} }),
           ...interruptSeq(),
           execInt(),
-          ...req("shell.remove", { id, "location[directory]": WORK }, null),
+          ...shellOut("", 0),
+          ...req("shell.remove", { id }),
         ],
         {
           beforeRequest: (path) =>
-            path === `/api/shell/${id}` ? Deferred.await(answer) : Effect.void,
+            withheld && path === `/api/shell/${id}` ? Deferred.await(answer) : Effect.void,
         },
       );
       const turn = yield* thread.startTurn("hi");
@@ -2312,25 +2387,20 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         "provider_thread.updated",
         (e) => e.providerThread.pendingBackgroundTasks?.length === 1,
       );
+      yield* turn.interrupt({ requestRuntimeRestart: true });
+      assert.equal((yield* turn.awaitTerminal()).status, "interrupted");
+      withheld = true;
       const stopping = yield* turn
         .interrupt({ requestRuntimeRestart: true })
         .pipe(Effect.forkScoped);
       yield* TestClock.adjust("1 second");
-      assert.equal((yield* turn.awaitTerminal()).status, "interrupted");
-      yield* Fiber.join(stopping);
-      const seen = new Set(harness.events());
+      assert.isUndefined(stopping.pollUnsafe());
       yield* Deferred.succeed(answer, undefined);
-      const roster = yield* harness.awaitEventOf(
-        "provider_thread.updated",
-        (e) => !seen.has(e) && e.providerThread.pendingBackgroundTasks?.length === 0,
+      yield* Fiber.join(stopping);
+      const isTaskRunning = yield* session.backgroundTaskProbeAfterStop!(
+        thread.currentProviderThread(),
       );
-      // The interrupted run no longer reads events, so both must reach the session.
-      assert.isTrue(roster.sessionScoped);
-      const row = harness
-        .eventsOf("turn_item.updated")
-        .findLast((e) => e.turnItem.type === "command_execution");
-      assert.equal(row?.turnItem.status, "interrupted");
-      assert.isTrue(row?.sessionScoped);
+      assert.isFalse(isTaskRunning(id));
     }),
   );
 
@@ -3495,7 +3565,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
 
   // regression: #70643
   it.effect.each([false, true])(
-    "stops a script listed after Stop ended the turn (new turn began=%s)",
+    "stops a script listed after Stop ended the turn (next turn waiting=%s)",
     (newTurn) =>
       Effect.gen(function* () {
         const query = { sessionID: SESSION, kind: "codemode", status: "running" };
@@ -3508,11 +3578,11 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
             execStart(),
             ...interruptSeq(),
             execInt(),
-            ...(newTurn ? [...promptSeq(), execStart()] : []),
             ...reqData("job.list", query, [
               { kind: "codemode", sessionID: SESSION, status: "running", id: "cm_running" },
             ]),
-            ...(newTurn ? [execOk()] : req("job.cancel", { id: "cm_running" })),
+            ...req("job.cancel", { id: "cm_running" }),
+            ...(newTurn ? [...promptSeq(), execStart(), execOk()] : []),
           ],
           {
             version: "2.3.1",
@@ -3535,24 +3605,21 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         yield* TestClock.adjust("1 second");
         assert.equal((yield* turn.awaitTerminal()).status, "interrupted");
         yield* Fiber.join(stopping);
-        const next = newTurn ? yield* thread.startTurn("next") : undefined;
-        yield* next?.awaitStarted() ?? Effect.void;
+        const next = newTurn ? yield* thread.startTurn("next").pipe(Effect.forkScoped) : undefined;
+        // Gives the next turn its chance to start before the list is released.
+        yield* TestClock.adjust("1 second");
         const seen = new Set(harness.events());
         yield* Deferred.succeed(listed, undefined);
         const roster = yield* harness.awaitEventOf(
           "provider_thread.updated",
-          (e) =>
-            !seen.has(e) &&
-            (newTurn
-              ? e.providerThread.pendingBackgroundTasks?.[0]?.taskId === "cm_running"
-              : e.pendingBackgroundWork === false),
+          (e) => !seen.has(e) && e.pendingBackgroundWork === false,
         );
-        if (next !== undefined) {
-          assert.equal((yield* next.awaitTerminal()).status, "completed");
-          return;
-        }
         assert.deepEqual(roster.providerThread.pendingBackgroundTasks, []);
-        assert.isTrue(roster.sessionScoped);
+        if (next === undefined) assert.isTrue(roster.sessionScoped);
+        else {
+          const nextTurn = yield* Fiber.join(next);
+          assert.equal((yield* nextTurn.awaitTerminal()).status, "completed");
+        }
       }),
   );
 
