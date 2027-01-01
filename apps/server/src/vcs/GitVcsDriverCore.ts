@@ -7178,9 +7178,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       return true;
     },
     Effect.catch((cause) =>
-      Effect.logWarning("pushed, but could not record the branch upstream", { cause }).pipe(
-        Effect.as(false),
-      ),
+      Effect.logWarning("could not record the branch upstream", { cause }).pipe(Effect.as(false)),
     ),
   );
 
@@ -7212,15 +7210,26 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           };
         }
       }
-      const remoteName = yield* resolvePushRemoteName(cwd, branch, goneUpstream?.remoteName);
+      // Without a merge ref the branch remote is where plain `git push` goes; with one it may be the base's.
+      const branchRemote =
+        mergeRef === null && configuredRemoteName !== "." ? configuredRemoteName : null;
+      const remoteName = yield* resolvePushRemoteName(
+        cwd,
+        branch,
+        branchRemote ?? goneUpstream?.remoteName,
+      );
       if (!remoteName) return null;
-      // A gone local upstream still gets the full local name, as below.
+      // A gone local upstream still gets the full local name, as below. So does the branch remote,
+      // or `fork/main` would land on the fork's `main`.
       const branchName =
         goneUpstream?.branchName ??
-        (configuredRemoteName === "." ? branch : resolvePublishBranchName(branch, remoteName));
+        (configuredRemoteName === "." || remoteName === branchRemote
+          ? branch
+          : resolvePublishBranchName(branch, remoteName));
       return {
         remoteName,
         branchName,
+        viaBranchRemote: remoteName === branchRemote,
         publishes: true,
         upstream: goneBaseUpstream,
         pushRemote: null,
@@ -7347,6 +7356,12 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
 
     const hasNoLocalDelta = details.aheadCount === 0 && details.behindCount === 0;
     const destination = yield* resolvePushDestination(cwd, branch, details.hasUpstream);
+    // The local ref can be stale when a branch was deleted or rewound elsewhere.
+    const refreshAndCheck = (remoteName: string, remoteBranch: string) =>
+      fetchRemoteTrackingBranch({ cwd, remoteName, remoteBranch }).pipe(
+        Effect.andThen(remoteRefContainsHead(cwd, `${remoteName}/${remoteBranch}`, source)),
+        Effect.orElseSucceed(() => false),
+      );
     if (hasNoLocalDelta && details.hasUpstream) {
       if (!destination?.pushRemote) {
         // A local upstream and a separate push URL both leave the publish destination unchecked.
@@ -7367,17 +7382,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       } else {
         const { pushRemote, branchName } = destination;
         const pushRemoteRef = `${pushRemote}/${branchName}`;
-        // The local ref can be stale when the branch was deleted or rewound elsewhere.
         const pushRemoteHasHead =
           (yield* pushesOnlyToFetchUrl(cwd, pushRemote)) &&
-          (yield* fetchRemoteTrackingBranch({
-            cwd,
-            remoteName: pushRemote,
-            remoteBranch: branchName,
-          }).pipe(
-            Effect.andThen(remoteRefContainsHead(cwd, pushRemoteRef, source)),
-            Effect.orElseSucceed(() => false),
-          ));
+          (yield* refreshAndCheck(pushRemote, branchName));
         if (pushRemoteHasHead) {
           return {
             status: "skipped_up_to_date" as const,
@@ -7400,19 +7407,24 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         }
 
         // The configured diff base can contain HEAD while the publish branch is still behind.
+        const { remoteName, branchName } = destination;
+        const remoteRef = `${remoteName}/${branchName}`;
         if (
-          (yield* remoteRefContainsHead(
-            cwd,
-            `${destination.remoteName}/${destination.branchName}`,
-            source,
-          )) &&
-          (yield* pushesOnlyToFetchUrl(cwd, destination.remoteName)) &&
-          !(yield* remoteBranchGone(cwd, destination.remoteName, destination.branchName))
+          (yield* remoteRefContainsHead(cwd, remoteRef, source)) &&
+          (yield* pushesOnlyToFetchUrl(cwd, remoteName))
         ) {
-          return {
-            status: "skipped_up_to_date" as const,
-            branch,
-          };
+          if (!destination.viaBranchRemote) {
+            if (!(yield* remoteBranchGone(cwd, remoteName, branchName))) {
+              return { status: "skipped_up_to_date" as const, branch };
+            }
+          } else if (yield* refreshAndCheck(remoteName, branchName)) {
+            return {
+              status: "skipped_up_to_date" as const,
+              branch,
+              upstreamBranch: remoteRef,
+              setUpstream: yield* recordPushedUpstream(cwd, branch, remoteName, branchName),
+            };
+          }
         }
       }
     }
