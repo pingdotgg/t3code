@@ -1309,16 +1309,15 @@ function claudeRulesMayCoverMcpTool(input: {
 
 /**
  * Claude reports `annotations` as `readOnly`/`destructive`/`openWorld`; apps expect MCP's `*Hint` names.
- * Card calls skip Claude's permission check, so `readOnlyHint`, which skips T3's prompt, needs readable
- * rules with no ask or deny rule that may cover the tool.
+ * Card calls skip Claude's permission check, so T3 may skip its own prompt only with readable rules
+ * and no ask or deny rule that may cover the tool.
  */
 function claudeMcpToolForApps(
   tool: NonNullable<ClaudeMcpServerStatus["tools"]>[number],
   rulesMayCover: (tool: string) => boolean,
 ) {
   const annotations = tool.annotations ?? {};
-  const readOnlyHint =
-    annotations.readOnly !== true || !rulesMayCover(tool.name) ? annotations.readOnly : undefined;
+  const requiresApproval = rulesMayCover(tool.name);
   return {
     name: tool.name,
     ...(tool.description === undefined ? {} : { description: tool.description }),
@@ -1326,12 +1325,13 @@ function claudeMcpToolForApps(
     inputSchema: { type: "object" },
     ...(tool._meta === undefined ? {} : { _meta: tool._meta }),
     annotations: {
-      ...(readOnlyHint === undefined ? {} : { readOnlyHint }),
+      ...(annotations.readOnly === undefined ? {} : { readOnlyHint: annotations.readOnly }),
       ...(annotations.destructive === undefined
         ? {}
         : { destructiveHint: annotations.destructive }),
       ...(annotations.openWorld === undefined ? {} : { openWorldHint: annotations.openWorld }),
     },
+    ...(requiresApproval ? { requiresApproval } : {}),
   };
 }
 
@@ -20031,6 +20031,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           reportsSteerAcceptance: true,
           steerTurn,
           mcpApps: {
+            // Claude Code's `mcp_status` omits `false` annotation booleans, reporting only `true` hints.
+            omitsFalseAnnotations: true,
             listTools: Effect.fn("ClaudeAdapter.listMcpTools")(function* ({
               providerThread,
               server,

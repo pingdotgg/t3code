@@ -201,9 +201,11 @@ const reason = <A, R>(effect: Effect.Effect<A, McpAppRequestError, R>) =>
   );
 
 describe("McpAppRequests", () => {
-  const makeMcpApps = () => {
+  const appOnly = { ui: { visibility: ["app"] } };
+  const makeMcpApps = (options?: { readonly omitsFalseAnnotations?: boolean }) => {
     const calls: Array<{ server: string; tool: string }> = [];
     const mcpApps: ProviderAdapter.ProviderAdapterMcpApps = {
+      ...(options?.omitsFalseAnnotations ? { omitsFalseAnnotations: true } : {}),
       listTools: () =>
         Effect.succeed([
           { name: "refresh", inputSchema: { type: "object" }, annotations: { readOnlyHint: true } },
@@ -212,6 +214,50 @@ describe("McpAppRequests", () => {
             inputSchema: { type: "object" },
             _meta: { ui: { visibility: ["model"] } },
           },
+          {
+            name: "save_view_state",
+            inputSchema: { type: "object" },
+            _meta: appOnly,
+            annotations: { destructiveHint: false, openWorldHint: false },
+          },
+          {
+            name: "save_default_open_world",
+            inputSchema: { type: "object" },
+            _meta: appOnly,
+            annotations: { destructiveHint: false },
+          },
+          {
+            name: "save_unannotated",
+            inputSchema: { type: "object" },
+            _meta: appOnly,
+            annotations: {},
+          },
+          {
+            name: "delete_view",
+            inputSchema: { type: "object" },
+            _meta: appOnly,
+            annotations: { destructiveHint: true },
+          },
+          {
+            name: "open_world_view",
+            inputSchema: { type: "object" },
+            _meta: appOnly,
+            annotations: { destructiveHint: false, openWorldHint: true },
+          },
+          {
+            name: "ruled_view_state",
+            inputSchema: { type: "object" },
+            _meta: appOnly,
+            annotations: { destructiveHint: false, openWorldHint: false },
+            requiresApproval: true,
+          },
+          {
+            name: "shared_write",
+            inputSchema: { type: "object" },
+            _meta: { ui: { visibility: ["app", "model"] } },
+            annotations: { destructiveHint: false, openWorldHint: false },
+          },
+          { name: "send_email", inputSchema: { type: "object" } },
         ]),
       callTool: (input) =>
         Effect.sync(() => {
@@ -247,6 +293,36 @@ describe("McpAppRequests", () => {
       });
     }).pipe(Effect.provide(makeLayer({ mcpApps })));
   });
+
+  it.effect(
+    "asks before app calls with side effects but not for non-destructive app-only tools",
+    () =>
+      Effect.gen(function* () {
+        const check = (omitsFalseAnnotations: boolean) => {
+          const { mcpApps } = makeMcpApps({ omitsFalseAnnotations });
+          return Effect.gen(function* () {
+            yield* seedAppThread();
+            const requests = yield* McpAppRequests.McpAppRequests;
+            const skipsApproval = (name: string) =>
+              requests
+                .toolInfo({ threadId, itemId, name })
+                .pipe(Effect.map((info) => info.readOnly));
+            assert.isTrue(yield* skipsApproval("save_view_state"));
+            assert.equal(yield* skipsApproval("save_default_open_world"), omitsFalseAnnotations);
+            assert.equal(yield* skipsApproval("save_unannotated"), omitsFalseAnnotations);
+            assert.isFalse(yield* skipsApproval("delete_view"));
+            assert.isFalse(yield* skipsApproval("open_world_view"));
+            assert.isFalse(yield* skipsApproval("ruled_view_state"));
+            assert.isFalse(yield* skipsApproval("shared_write"));
+            assert.isFalse(yield* skipsApproval("send_email"));
+            const ruled = yield* requests.toolInfo({ threadId, itemId, name: "ruled_view_state" });
+            assert.notProperty(ruled.tool, "requiresApproval");
+          }).pipe(Effect.provide(makeLayer({ mcpApps })));
+        };
+        yield* check(false);
+        yield* check(true);
+      }),
+  );
 
   it.effect("refuses tools hidden from apps or missing from the server", () => {
     const { calls, mcpApps } = makeMcpApps();
