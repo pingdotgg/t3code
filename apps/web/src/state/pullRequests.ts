@@ -151,14 +151,25 @@ export function pullRequestObservationReference(
   return host === null || reference.host !== undefined ? reference : { ...reference, host };
 }
 
+const summaryKeys = new WeakMap<
+  PullRequestRef,
+  { readonly environmentId: EnvironmentId; readonly key: string }
+>();
+
+// Every list change asks for each row's key, and canonicalizing the repository costs far more
+// than the rest of that read.
 function pullRequestSummaryKey(environmentId: EnvironmentId, reference: PullRequestRef): string {
-  return JSON.stringify([
+  const known = summaryKeys.get(reference);
+  if (known?.environmentId === environmentId) return known.key;
+  const key = JSON.stringify([
     environmentId,
     reference.projectId,
     reference.host === undefined
       ? [reference.repository.toLowerCase(), reference.number]
       : threadPullRequestKeyOf({ ...reference, host: reference.host }),
   ]);
+  summaryKeys.set(reference, { environmentId, key });
+  return key;
 }
 
 function checkoutObservationKey(
