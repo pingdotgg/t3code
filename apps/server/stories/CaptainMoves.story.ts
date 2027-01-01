@@ -5,11 +5,11 @@ import * as Effect from "effect/Effect";
 
 import { Provider, Story, Thread, type Steps } from "../testkit/story/Story.ts";
 
-describe("Spec: what a working lead hears of moved threads", () => {
+describe("Spec: what a working captain hears of moved threads", () => {
   const make = Story.make({
-    name: "lead-moves",
-    settings: { leadsEnabled: true },
-    leadReactor: true,
+    name: "captain-moves",
+    settings: { captainsEnabled: true },
+    captainReactor: true,
     providers: { codex: { driver: "codex", reportsSteerAcceptance: true } },
   });
   /** As on a real machine, every look at the clock is a little later than the one before. */
@@ -26,13 +26,13 @@ describe("Spec: what a working lead hears of moved threads", () => {
         currentTimeNanos: Effect.sync(nanos),
       });
     });
-  const lead = Thread.ref("lead");
+  const captain = Thread.ref("captain");
   const login = Thread.ref("login");
   const docs = Thread.ref("docs");
   const payments = Thread.ref("payments");
 
   const sent = (id: string, text: string) =>
-    Provider.turnItem(lead, {
+    Provider.turnItem(captain, {
       type: "dynamic_tool",
       id,
       status: "completed",
@@ -45,36 +45,36 @@ describe("Spec: what a working lead hears of moved threads", () => {
     ...Story.runningTurn(thread, `work on ${thread}`),
     Story.emit(Provider.turnCompleted(thread)),
   ];
-  const busyLead = [
-    Story.when(Thread.create(lead, { lead: true })),
-    Story.when(Thread.send(lead, "ship the release")),
-    Story.turnStarts(lead),
+  const busyCaptain = [
+    Story.when(Thread.create(captain, { captain: true })),
+    Story.when(Thread.send(captain, "ship the release")),
+    Story.turnStarts(captain),
     Story.emit(sent("ready", "On it.")),
   ];
   const give = (thread: ThreadId) => [
-    Story.when(Thread.moveToLead(thread, lead)),
+    Story.when(Thread.moveToCaptain(thread, captain)),
     Story.advance("3 seconds"),
     ...reactorRuns,
   ];
-  const turnEnds = [Story.emit(Provider.turnCompleted(lead)), ...reactorRuns];
+  const turnEnds = [Story.emit(Provider.turnCompleted(captain)), ...reactorRuns];
   const turnsStarted = (expected: number) => [
-    Story.projection(lead, ({ runs }) =>
+    Story.projection(captain, ({ runs }) =>
       assert.strictEqual(
         runs.filter((run) => run.status !== "queued" && run.status !== "cancelled").length,
         expected,
       ),
     ),
-    // A dropped wake must not hide the lead's answer.
-    Story.shell(lead, ({ status }) => assert.strictEqual(status, "completed")),
+    // A dropped wake must not hide the captain's answer.
+    Story.shell(captain, ({ status }) => assert.strictEqual(status, "completed")),
   ];
 
   it.effect("one turn tells it about threads given one after the other", () =>
     story(
       ...[login, docs, payments].flatMap(idleThread),
-      ...busyLead,
+      ...busyCaptain,
       ...[login, docs, payments].flatMap(give),
       ...turnEnds,
-      Story.turnStarts(lead, /assigned these threads[\s\S]*login[\s\S]*docs[\s\S]*payments/),
+      Story.turnStarts(captain, /assigned these threads[\s\S]*login[\s\S]*docs[\s\S]*payments/),
       Story.emit(sent("told", "I have all three.")),
       ...turnEnds,
       ...turnsStarted(2),
@@ -84,9 +84,9 @@ describe("Spec: what a working lead hears of moved threads", () => {
   it.effect("an undone move starts no turn", () =>
     story(
       ...idleThread(login),
-      ...busyLead,
+      ...busyCaptain,
       ...give(login),
-      Story.when(Thread.removeFromLead(login)),
+      Story.when(Thread.removeFromCaptain(login)),
       Story.advance("3 seconds"),
       ...reactorRuns,
       ...turnEnds,
@@ -97,15 +97,15 @@ describe("Spec: what a working lead hears of moved threads", () => {
   it.effect("a move the user's own message already brought starts no turn", () =>
     story(
       ...idleThread(login),
-      ...busyLead,
+      ...busyCaptain,
       ...give(login),
-      Story.when(Thread.queue(lead, "take care of the login thread")),
+      Story.when(Thread.queue(captain, "take care of the login thread")),
       Story.call(Provider.steerTurn, {
-        threadId: lead,
+        threadId: captain,
         text: /^take care of the login thread[\s\S]*assigned these threads[\s\S]*login/,
       }),
       Story.succeed(Provider.steerTurn),
-      Story.emit(Provider.steerUpdated(lead, { status: "completed" })),
+      Story.emit(Provider.steerUpdated(captain, { status: "completed" })),
       Story.emit(sent("told", "I have it.")),
       ...turnEnds,
       ...turnsStarted(1),
@@ -115,14 +115,14 @@ describe("Spec: what a working lead hears of moved threads", () => {
   it.effect("a thread given while it reads about another gets its own turn", () =>
     story(
       ...[login, docs].flatMap(idleThread),
-      ...busyLead,
+      ...busyCaptain,
       ...give(login),
       ...turnEnds,
-      Story.turnStarts(lead, /assigned these threads[\s\S]*login/),
+      Story.turnStarts(captain, /assigned these threads[\s\S]*login/),
       ...give(docs),
       Story.emit(sent("one", "I have the login thread.")),
       ...turnEnds,
-      Story.turnStarts(lead, /assigned these threads[\s\S]*docs/),
+      Story.turnStarts(captain, /assigned these threads[\s\S]*docs/),
       Story.emit(sent("two", "And the docs.")),
       ...turnEnds,
       ...turnsStarted(3),

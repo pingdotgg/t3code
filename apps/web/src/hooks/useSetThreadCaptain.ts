@@ -11,25 +11,25 @@ import { threadEnvironment } from "../state/threads";
 import { useAtomCommand } from "../state/use-atom-command";
 
 /**
- * Makes a thread a lead, or an ordinary thread again, and says why when the server refuses.
+ * Makes a thread a captain, or an ordinary thread again, and says why when the server refuses.
  * Resolves to whether it did.
  */
-export function useSetThreadLead() {
+export function useSetThreadCaptain() {
   const m = useMessages();
-  const setLead = useAtomCommand(threadEnvironment.setLead, { reportFailure: false });
-  return async (threadRef: ScopedThreadRef, lead: boolean) => {
-    const result = await setLead({
+  const setCaptain = useAtomCommand(threadEnvironment.setCaptain, { reportFailure: false });
+  return async (threadRef: ScopedThreadRef, captain: boolean) => {
+    const result = await setCaptain({
       environmentId: threadRef.environmentId,
-      input: { threadId: threadRef.threadId, lead },
+      input: { threadId: threadRef.threadId, captain },
     });
     if (result._tag !== "Failure") return true;
     if (isAtomCommandInterrupted(result)) return false;
     toastManager.add(
       stackedThreadToast({
         type: "error",
-        title: lead
-          ? m(msg("Could not make this thread a lead"))
-          : m(msg("Could not turn this lead back into a thread")),
+        title: captain
+          ? m(msg("Could not make this thread a captain"))
+          : m(msg("Could not turn this captain back into a thread")),
         description:
           thrownErrorMessage(squashAtomCommandFailure(result), m) ?? m(msg("An error occurred.")),
       }),

@@ -16,7 +16,7 @@ import {
 } from "@t3tools/contracts/relay";
 import {
   type SubagentRequestAwareness,
-  leadMayAnswer,
+  captainMayAnswer,
   projectThreadAwarenessV2,
   subagentQuestion,
   subagentUserWait,
@@ -477,7 +477,7 @@ export function resolveAgentAwarenessRelayActiveThreadIds(input: {
   return input.threads
     .filter((thread) => {
       // Publishing a waiting subagent republishes its top-level thread. So does a question, which a
-      // lead may have left to the user.
+      // captain may have left to the user.
       if (subagentUserWait(thread) !== null || subagentQuestion(thread) !== null) return true;
       const project = projectById.get(thread.projectId);
       if (!project) {
@@ -1147,14 +1147,14 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
   const waitingUser = Effect.fnUntraced(function* (thread: AgentAwarenessThread | null) {
     if (thread === null || thread.archivedAt !== null) return null;
     const wait = subagentUserWait(thread);
-    if (wait !== null) return { ...wait, withLead: false };
+    if (wait !== null) return { ...wait, withCaptain: false };
     const question = subagentQuestion(thread);
     const { parentThreadId } = thread.lineage;
     if (question === null || parentThreadId === null) return null;
     const parent = yield* readAwarenessThread(parentThreadId);
-    if (parent?.lead == null) return null;
-    const withLead = leadMayAnswer(parent, question.createdAt);
-    return { id: question.id, waitsForInput: true, withLead };
+    if (parent?.captain == null) return null;
+    const withCaptain = captainMayAnswer(parent, question.createdAt);
+    return { id: question.id, waitsForInput: true, withCaptain };
   });
 
   const findTopLevelThreadId = Effect.fnUntraced(function* (child: AgentAwarenessThread) {
@@ -1186,7 +1186,7 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
       return;
     }
     const topLevelThreadId = yield* findTopLevelThreadId(threadShell);
-    // A move to or from a lead gives a waiting thread another top.
+    // A move to or from a captain gives a waiting thread another top.
     if (previous !== undefined && previous.topLevelThreadId !== topLevelThreadId) {
       subagentRequests.delete(threadId);
       yield* enqueueTopLevelPublish(previous.topLevelThreadId);
@@ -1208,9 +1208,9 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
         subagentRequests.delete(childId);
         continue;
       }
-      // The end of the lead's turn publishes it again. What it left to the user once stays theirs
+      // The end of the captain's turn publishes it again. What it left to the user once stays theirs
       // until the server restarts.
-      if (wait.withLead && entry.alert?.requestId !== wait.id) continue;
+      if (wait.withCaptain && entry.alert?.requestId !== wait.id) continue;
       // The newest wait is the one to announce.
       if (pending === null || DateTime.isGreaterThan(child.updatedAt, pending.updatedAt)) {
         pending = {

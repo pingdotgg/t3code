@@ -7,7 +7,7 @@ export interface ThreadUndoClaim {
 }
 
 type UndoNotice = {
-  readonly action: "Settled" | "Snoozed" | "Unpinned" | "MovedToLead" | "RemovedFromLead";
+  readonly action: "Settled" | "Snoozed" | "Unpinned" | "MovedToCaptain" | "RemovedFromCaptain";
   readonly count?: number;
   readonly sequence?: number;
   readonly claim: ThreadUndoClaim;

@@ -1,11 +1,11 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
-  leadRequestRow,
-  leadRequestText,
-  isLeadsOwn,
-  pickLeadRequest,
-  type LeadRequest,
-} from "@t3tools/client-runtime/state/lead";
+  captainRequestRow,
+  captainRequestText,
+  isCaptainsOwn,
+  pickCaptainRequest,
+  type CaptainRequest,
+} from "@t3tools/client-runtime/state/captain";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { useGT, useMessages } from "gt-react-native";
@@ -21,7 +21,11 @@ import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { useEnvironmentScope } from "../../state/session";
-import { leadRequestsAtom, shownLeadRequestAtom, threadEnvironment } from "../../state/threads";
+import {
+  captainRequestsAtom,
+  shownCaptainRequestAtom,
+  threadEnvironment,
+} from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useThreadRequests } from "../../state/use-selected-thread-requests";
 import { ChildApproval } from "./ChildThreadApprovals";
@@ -33,7 +37,7 @@ import { useOpenLinkedThread } from "./useOpenLinkedThread";
 type InputFocusChange = (focused: boolean) => void;
 
 function QuestionBody(props: {
-  readonly request: Extract<LeadRequest, { readonly kind: "question" }>;
+  readonly request: Extract<CaptainRequest, { readonly kind: "question" }>;
   readonly maxHeight: DerivedValue<number>;
   readonly staleNote: string;
   readonly onInputFocusChange: InputFocusChange;
@@ -65,7 +69,7 @@ function QuestionBody(props: {
 }
 
 function RequestBody(props: {
-  readonly request: LeadRequest;
+  readonly request: CaptainRequest;
   readonly maxHeight: DerivedValue<number>;
   readonly iconColor: ColorValue;
   readonly onInputFocusChange: InputFocusChange;
@@ -73,7 +77,7 @@ function RequestBody(props: {
   const gt = useGT();
   const m = useMessages();
   const { iconColor } = props;
-  const staleNote = gt`Its session ended before you answered. Ask the lead to pick it up again.`;
+  const staleNote = gt`Its session ended before you answered. Ask the captain to pick it up again.`;
   const { request } = props;
   const { environmentId, id: threadId } = request.thread;
   if (request.kind === "question") {
@@ -96,19 +100,19 @@ function RequestBody(props: {
       ) : request.kind === "secret" ? (
         <SecretRequestCard
           environmentId={environmentId}
-          projectedItem={leadRequestRow(request)}
+          projectedItem={captainRequestRow(request)}
           iconColor={iconColor}
         />
       ) : request.kind === "link" ? (
         <LinkRequestCard
           environmentId={environmentId}
-          projectedItem={leadRequestRow(request)}
+          projectedItem={captainRequestRow(request)}
           iconColor={iconColor}
         />
       ) : (
         <View className="rounded-[20px] border border-border bg-card-alt p-4">
           <QuestionText
-            markdown={leadRequestText(request, m)}
+            markdown={captainRequestText(request, m)}
             environmentId={environmentId}
             threadId={threadId}
             workspaceRoot={request.thread.worktreePath}
@@ -151,7 +155,7 @@ function HeaderButton(props: {
 function DismissQuestion({
   request,
 }: {
-  readonly request: Extract<LeadRequest, { readonly kind: "question" }>;
+  readonly request: Extract<CaptainRequest, { readonly kind: "question" }>;
 }) {
   const gt = useGT();
   const { environmentId, id: threadId } = request.thread;
@@ -175,10 +179,10 @@ function DismissQuestion({
 }
 
 /**
- * Everything a lead's threads need from the user, one at a time above its composer, so nobody
+ * Everything a captain's threads need from the user, one at a time above its composer, so nobody
  * has to open a thread to unblock it.
  */
-export function LeadRequests(props: {
+export function CaptainRequests(props: {
   readonly threadRef: ScopedThreadRef;
   readonly maxHeight: DerivedValue<number>;
   readonly iconColor: ColorValue;
@@ -187,17 +191,17 @@ export function LeadRequests(props: {
   const gt = useGT();
   const openThread = useOpenLinkedThread();
   const { maxHeight } = props;
-  const requests = useAtomValue(leadRequestsAtom(props.threadRef));
+  const requests = useAtomValue(captainRequestsAtom(props.threadRef));
   // The composer keeps its place below the card, and part of the chat stays readable above it.
   const cardMaxHeight = useDerivedValue(() => Math.max(160, maxHeight.value - 140));
   const heightStyle = useAnimatedStyle(() => ({ maxHeight: cardMaxHeight.value }));
-  const { index, request, folded } = useAtomValue(shownLeadRequestAtom(props.threadRef));
+  const { index, request, folded } = useAtomValue(shownCaptainRequestAtom(props.threadRef));
   if (request === undefined) return null;
   const { environmentId, id } = request.thread;
-  const own = isLeadsOwn(request, props.threadRef);
-  const title = own ? gt`Lead` : request.thread.title;
+  const own = isCaptainsOwn(request, props.threadRef);
+  const title = own ? gt`Captain` : request.thread.title;
   const pick = (next: number, fold = false) =>
-    pickLeadRequest(appAtomRegistry, props.threadRef, requests[next]!.key, fold);
+    pickCaptainRequest(appAtomRegistry, props.threadRef, requests[next]!.key, fold);
   return (
     <View className="mx-3.5 mt-1 mb-2">
       <View className="min-h-9 flex-row items-center">

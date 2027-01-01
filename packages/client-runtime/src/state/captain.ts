@@ -1,16 +1,16 @@
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import {
-  awaitsLeadReply,
+  awaitsCaptainReply,
   isListedThreadLineage,
   isProviderNativeSubagentThread,
   type OrchestrationV2ProjectedTurnItem,
   type OrchestrationV2ThreadShell,
-  type ThreadLead,
+  type ThreadCaptain,
 } from "@t3tools/contracts/orchestrationV2";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import { resolveT3McpToolDefinition } from "@t3tools/shared/t3McpToolPresentation";
-import { LEAD_ROLE_ITEM_PREFIX, sentMessageFromToolItem } from "@t3tools/shared/toolOutput";
+import { CAPTAIN_ROLE_ITEM_PREFIX, sentMessageFromToolItem } from "@t3tools/shared/toolOutput";
 import * as DateTime from "effect/DateTime";
 import * as Atom from "effect/reactivity/Atom";
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
@@ -37,25 +37,25 @@ import type { ThreadSubagentOverviewRow } from "./threadSubagents.ts";
 
 /**
  * What a thread's menus offer: true to end the role, false to take it, undefined for neither. A
- * lead can always go back, also after Labs turns the feature off.
+ * captain can always go back, also after Labs turns the feature off.
  */
-export const leadMenuState = (
-  thread: Pick<EnvironmentThreadShell, "lead" | "lineage" | "delegatedFrom">,
-  leadsEnabled: boolean,
+export const captainMenuState = (
+  thread: Pick<EnvironmentThreadShell, "captain" | "lineage" | "delegatedFrom">,
+  captainsEnabled: boolean,
 ): boolean | undefined =>
-  thread.lead
+  thread.captain
     ? true
-    : leadsEnabled && isListedThreadLineage(thread.lineage) && thread.delegatedFrom == null
+    : captainsEnabled && isListedThreadLineage(thread.lineage) && thread.delegatedFrom == null
       ? false
       : undefined;
 
-export type ListedLead = Pick<EnvironmentThreadShell, "environmentId" | "id" | "title">;
+export type ListedCaptain = Pick<EnvironmentThreadShell, "environmentId" | "id" | "title">;
 
 type MovableThread = Pick<
   EnvironmentThreadShell,
   | "id"
   | "environmentId"
-  | "lead"
+  | "captain"
   | "lineage"
   | "delegatedFrom"
   | "workflowRun"
@@ -64,14 +64,14 @@ type MovableThread = Pick<
 >;
 
 /**
- * The leads that can take over all of these threads. The server checks the same rules. Leads
+ * The captains that can take over all of these threads. The server checks the same rules. Captains
  * among the threads stay where they are: the open thread joins a selection, and it can be one.
  */
-export function leadsFor(
+export function captainsFor(
   threads: ReadonlyArray<MovableThread>,
-  leads: ReadonlyArray<ListedLead>,
-): ReadonlyArray<ListedLead> {
-  const moving = threads.filter((thread) => thread.lead == null);
+  captains: ReadonlyArray<ListedCaptain>,
+): ReadonlyArray<ListedCaptain> {
+  const moving = threads.filter((thread) => thread.captain == null);
   const [first] = moving;
   const movable = moving.every(
     (thread) =>
@@ -83,45 +83,45 @@ export function leadsFor(
       thread.archivedAt === null,
   );
   return first !== undefined && movable
-    ? leads.filter((lead) => lead.environmentId === first.environmentId)
+    ? captains.filter((captain) => captain.environmentId === first.environmentId)
     : [];
 }
 
 /**
- * The menu entry that moves threads to a lead, null with none to move to. With one lead the
+ * The menu entry that moves threads to a captain, null with none to move to. With one captain the
  * entry names it and is the move.
  */
-export function leadMoveMenu(leads: ReadonlyArray<ListedLead>, resolve: M) {
-  const choices = leads.map(({ id, title }) => ({ id: `lead:${id}` as const, title }));
+export function captainMoveMenu(captains: ReadonlyArray<ListedCaptain>, resolve: M) {
+  const choices = captains.map(({ id, title }) => ({ id: `captain:${id}` as const, title }));
   const [first] = choices;
   if (first === undefined) return null;
   const single = choices.length === 1;
   return {
-    id: single ? first.id : ("leads" as const),
+    id: single ? first.id : ("captains" as const),
     title: single
-      ? resolve(msg`Move to ${{ lead: leads[0]!.title }}`)
-      : resolve(msg("Move to lead")),
+      ? resolve(msg`Move to ${{ captain: captains[0]!.title }}`)
+      : resolve(msg("Move to captain")),
     choices: single ? [] : choices,
   };
 }
 
-/** The lead a menu entry of `leadMoveMenu` names. It can be gone since the menu opened. */
-export const leadOfMenu = (action: string, leads: ReadonlyArray<ListedLead>) =>
-  leads.find(({ id }) => action === `lead:${id}`);
+/** The captain a menu entry of `captainMoveMenu` names. It can be gone since the menu opened. */
+export const captainOfMenu = (action: string, captains: ReadonlyArray<ListedCaptain>) =>
+  captains.find(({ id }) => action === `captain:${id}`);
 
-/** Whether this lead can give the thread back: one it runs itself, not one of a thread it runs. */
-export const canRemoveFromLead = (
+/** Whether this captain can give the thread back: one it runs itself, not one of a thread it runs. */
+export const canRemoveFromCaptain = (
   thread: Pick<OrchestrationV2ThreadShell, "lineage" | "creationSource">,
-  leadThreadId: ThreadId,
+  captainThreadId: ThreadId,
 ): boolean =>
   thread.lineage.relationshipToParent === "subagent" &&
-  thread.lineage.parentThreadId === leadThreadId &&
+  thread.lineage.parentThreadId === captainThreadId &&
   thread.lineage.workflowStep !== true &&
   !isProviderNativeSubagentThread(thread);
 
 type Row = OrchestrationV2ProjectedTurnItem;
 
-/** Cards only the user can answer, failures, and the user's own Stop: T3 shows these, not the lead. */
+/** Cards only the user can answer, failures, and the user's own Stop: T3 shows these, not the captain. */
 const SHOWN_TYPES: ReadonlySet<Row["item"]["type"]> = new Set([
   "error",
   "feedback_request",
@@ -131,7 +131,7 @@ const SHOWN_TYPES: ReadonlySet<Row["item"]["type"]> = new Set([
   "secret_request",
 ]);
 
-function isShownByLead({ item }: Row, promotedAtMs: number): boolean {
+function isShownByCaptain({ item }: Row, promotedAtMs: number): boolean {
   if (DateTime.toEpochMillis(item.startedAt ?? item.updatedAt) < promotedAtMs) return true;
   switch (item.type) {
     case "user_message":
@@ -139,8 +139,8 @@ function isShownByLead({ item }: Row, promotedAtMs: number): boolean {
     case "dynamic_tool":
       return item.status === "completed" && sentMessageFromToolItem(item) !== undefined;
     case "system_notice":
-      // A move that was undone before the lead heard of it leaves a cancelled marker.
-      return item.id.startsWith(LEAD_ROLE_ITEM_PREFIX) && item.status !== "cancelled";
+      // A move that was undone before the captain heard of it leaves a cancelled marker.
+      return item.id.startsWith(CAPTAIN_ROLE_ITEM_PREFIX) && item.status !== "cancelled";
     // A lost session is handed to the same model again, which changes nothing for the user.
     case "handoff":
       return (
@@ -159,39 +159,39 @@ const selected = new WeakMap<
 >();
 
 /**
- * The conversation a lead's user sees: everything from before the promotion, then only what the
- * user wrote and what the lead sent with `message_user`.
+ * The conversation a captain's user sees: everything from before the promotion, then only what the
+ * user wrote and what the captain sent with `message_user`.
  */
-export function selectLeadConversation(
+export function selectCaptainConversation(
   rows: ReadonlyArray<Row>,
-  lead: ThreadLead | null | undefined,
+  captain: ThreadCaptain | null | undefined,
 ): ReadonlyArray<Row> {
-  if (lead == null) return rows;
+  if (captain == null) return rows;
   const previous = selected.get(rows);
-  if (previous?.promotedAt === lead.promotedAt) return previous.shown;
-  const promotedAtMs = Date.parse(lead.promotedAt);
-  const shown = rows.filter((row) => isShownByLead(row, promotedAtMs));
-  selected.set(rows, { promotedAt: lead.promotedAt, shown });
+  if (previous?.promotedAt === captain.promotedAt) return previous.shown;
+  const promotedAtMs = Date.parse(captain.promotedAt);
+  const shown = rows.filter((row) => isShownByCaptain(row, promotedAtMs));
+  selected.set(rows, { promotedAt: captain.promotedAt, shown });
   return shown;
 }
 
 /**
  * Whether the user's last message still has no answer below it. One from before the promotion
- * was not the lead's to answer, so the marker of a role change ends the search too. Schedules
+ * was not the captain's to answer, so the marker of a role change ends the search too. Schedules
  * and commands such as /compact want no answer.
  */
 function awaitsReply(shown: ReadonlyArray<Row>): boolean {
   const last = shown.findLast(
     ({ item }) =>
-      (item.type === "user_message" && awaitsLeadReply(item)) ||
+      (item.type === "user_message" && awaitsCaptainReply(item)) ||
       item.type === "dynamic_tool" ||
-      (item.type === "system_notice" && item.leadThread === undefined),
+      (item.type === "system_notice" && item.captainThread === undefined),
   );
   return last?.item.type === "user_message";
 }
 
-/** What the lead is doing to its threads: its last step since anyone spoke. Null for other work. */
-function leadActivity(rows: ReadonlyArray<Row>, resolve: M): string | null {
+/** What the captain is doing to its threads: its last step since anyone spoke. Null for other work. */
+function captainActivity(rows: ReadonlyArray<Row>, resolve: M): string | null {
   // Markers of what happened to its threads belong to no turn and can land in the middle of one.
   const runId = rows.findLast(({ item }) => item.type !== "system_notice")?.item.runId;
   for (let index = rows.length - 1; index >= 0; index -= 1) {
@@ -229,7 +229,7 @@ function leadActivity(rows: ReadonlyArray<Row>, resolve: M): string | null {
   return null;
 }
 
-export type LeadStatus =
+export type CaptainStatus =
   /** In a turn. No label while it only writes its reply. */
   | { readonly kind: "working"; readonly label: string | null }
   /** Its turn is over, but threads it started are at work or need the user. */
@@ -238,42 +238,42 @@ export type LeadStatus =
   | { readonly kind: "unanswered" };
 
 /**
- * What stands below a lead's conversation. Its work is hidden, so this is all that says it is
+ * What stands below a captain's conversation. Its work is hidden, so this is all that says it is
  * still busy, from the user's message until the last thread is done.
  */
-export function leadStatus(
+export function captainStatus(
   input: {
     readonly rows: ReadonlyArray<Row>;
     readonly shown: ReadonlyArray<Row>;
     /** The user's message is on its way and not in `rows` yet. */
     readonly sending: boolean;
     readonly working: boolean;
-    readonly counts: LeadCounts;
+    readonly counts: CaptainCounts;
   },
   resolve: M,
-): LeadStatus | null {
+): CaptainStatus | null {
   const awaiting = input.sending || awaitsReply(input.shown);
   if (input.working) {
-    const activity = input.sending ? null : leadActivity(input.rows, resolve);
+    const activity = input.sending ? null : captainActivity(input.rows, resolve);
     return { kind: "working", label: activity ?? (awaiting ? null : resolve(msg("Working"))) };
   }
   if (awaiting) return { kind: "unanswered" };
-  const label = leadCountsText(input.counts, resolve);
+  const label = captainCountsText(input.counts, resolve);
   return label === null
     ? null
     : { kind: "threads", label, needsYou: input.counts.asks || input.counts.needsYou > 0 };
 }
 
 /** The status in words, for clients that show a line of text and for screen readers. */
-export function leadStatusText(status: LeadStatus, resolve: M): string {
+export function captainStatusText(status: CaptainStatus, resolve: M): string {
   if (status.kind === "unanswered") {
-    return resolve(msg("The lead stopped without answering."));
+    return resolve(msg("The captain stopped without answering."));
   }
   return status.label ?? resolve(msg("Writing a reply"));
 }
 
-/** How long a lead may take to settle its thread's question before the user is asked. */
-const LEAD_ANSWER_MS = 30_000;
+/** How long a captain may take to settle its thread's question before the user is asked. */
+const CAPTAIN_ANSWER_MS = 30_000;
 
 type RequestOf<Kind extends string, Detail> = {
   readonly kind: Kind;
@@ -281,8 +281,8 @@ type RequestOf<Kind extends string, Detail> = {
   readonly thread: EnvironmentThreadShell;
 } & Detail;
 
-/** Something only the user can settle, asked by a thread the lead runs. */
-export type LeadRequest =
+/** Something only the user can settle, asked by a thread the captain runs. */
+export type CaptainRequest =
   | RequestOf<"approval", { readonly approval: ThreadPendingApproval }>
   | RequestOf<"question", { readonly question: ThreadPendingUserInput }>
   | RequestOf<"secret", { readonly item: SecretRequestItem }>
@@ -290,17 +290,17 @@ export type LeadRequest =
   /** The thread waits for the user to do something elsewhere, such as finish a sign-in. */
   | RequestOf<"action", { readonly text: string | null }>;
 
-/** A question the lead asked without waiting has its card among its threads' requests. */
+/** A question the captain asked without waiting has its card among its threads' requests. */
 const isOwnQuestion = (question: ThreadPendingUserInput) => question.responseMode === "message";
 
-/** The questions of a lead that take its composer's place: those its turn waits for. */
+/** The questions of a captain that take its composer's place: those its turn waits for. */
 export const composerQuestions = <Question extends ThreadPendingUserInput>(
   questions: ReadonlyArray<Question>,
 ): Question[] => questions.filter((question) => !isOwnQuestion(question));
 
-/** Whether the lead itself, not one of its threads, asks this. */
-export const isLeadsOwn = (request: LeadRequest, lead: ScopedThreadRef) =>
-  request.thread.id === lead.threadId && request.thread.environmentId === lead.environmentId;
+/** Whether the captain itself, not one of its threads, asks this. */
+export const isCaptainsOwn = (request: CaptainRequest, captain: ScopedThreadRef) =>
+  request.thread.id === captain.threadId && request.thread.environmentId === captain.environmentId;
 
 const isSameThread = (left: EnvironmentThreadShell, right: EnvironmentThreadShell) =>
   left.id === right.id && left.environmentId === right.environmentId;
@@ -309,12 +309,12 @@ const sameItems = <T>(left: ReadonlyArray<T>, right: ReadonlyArray<T>) =>
   left.length === right.length && left.every((item, index) => item === right[index]);
 
 /**
- * What a lead's threads need from the user, for its chat, its list and its sidebar card alike.
- * The lead gets the first go at a thread's question. A thread that reached the user stays with
+ * What a captain's threads need from the user, for its chat, its list and its sidebar card alike.
+ * The captain gets the first go at a thread's question. A thread that reached the user stays with
  * them until it needs nothing, so a card never leaves while they answer it.
  */
-export function createLeadRequestAtoms(input: {
-  readonly leadThreadInputsAtom: (
+export function createCaptainRequestAtoms(input: {
+  readonly captainThreadInputsAtom: (
     ref: ScopedThreadRef,
   ) => Atom.Atom<ReadonlyArray<EnvironmentThreadShell>>;
   readonly threadShellAtom: (ref: ScopedThreadRef) => Atom.Atom<EnvironmentThreadShell | null>;
@@ -329,7 +329,7 @@ export function createLeadRequestAtoms(input: {
     let previous: ReadonlyArray<EnvironmentThreadShell> = [];
     return Atom.make((get) => {
       let nextChangeMs = Number.POSITIVE_INFINITY;
-      const asking = get(input.leadThreadInputsAtom(parseThreadKey(key))).filter((child) => {
+      const asking = get(input.captainThreadInputsAtom(parseThreadKey(key))).filter((child) => {
         const { environmentId, delegatedFrom } = child;
         const request = child.source.pendingRuntimeRequest;
         if (request === null || request.kind !== "user_input" || request.userOnly === true) {
@@ -340,7 +340,7 @@ export function createLeadRequestAtoms(input: {
         const threadId = child.lineage.parentThreadId;
         const parentRef = delegatedFrom ?? (threadId === null ? null : { environmentId, threadId });
         const parent = parentRef === null ? null : get(input.threadShellAtom(parentRef));
-        const askAtMs = DateTime.toEpochMillis(request.createdAt) + LEAD_ANSWER_MS;
+        const askAtMs = DateTime.toEpochMillis(request.createdAt) + CAPTAIN_ANSWER_MS;
         if (
           // oxlint-disable-next-line effecttsgo/global-date -- atom read functions are synchronous
           askAtMs > Date.now() &&
@@ -363,33 +363,33 @@ export function createLeadRequestAtoms(input: {
       if (sameItems(previous, next)) return previous;
       previous = next;
       return next;
-    }).pipe(Atom.withLabel(`lead-request-threads:${key}`));
+    }).pipe(Atom.withLabel(`captain-request-threads:${key}`));
   });
 
   const requestsFamily = Atom.family((key: string) => {
-    let previous: ReadonlyArray<LeadRequest> = [];
+    let previous: ReadonlyArray<CaptainRequest> = [];
     return Atom.make((get) => {
-      const leadRef = parseThreadKey(key);
-      const lead = get(input.threadShellAtom(leadRef));
-      const leadRequests = get(input.pendingRequestsAtom(leadRef));
+      const captainRef = parseThreadKey(key);
+      const captain = get(input.threadShellAtom(captainRef));
+      const captainRequests = get(input.pendingRequestsAtom(captainRef));
       const own =
-        lead === null
+        captain === null
           ? []
-          : leadRequests === null
-            ? previous.filter((request) => isLeadsOwn(request, leadRef))
-            : leadRequests.userInputs.filter(isOwnQuestion).map((question) => ({
+          : captainRequests === null
+            ? previous.filter((request) => isCaptainsOwn(request, captainRef))
+            : captainRequests.userInputs.filter(isOwnQuestion).map((question) => ({
                 kind: "question" as const,
                 key: `${key}:${question.requestId}`,
-                thread: lead,
+                thread: captain,
                 question,
               }));
       // Only threads that ask for something need a detail subscription.
-      const asked = get(threadsFamily(key)).flatMap((thread): ReadonlyArray<LeadRequest> => {
+      const asked = get(threadsFamily(key)).flatMap((thread): ReadonlyArray<CaptainRequest> => {
         const ref = { environmentId: thread.environmentId, threadId: thread.id };
         const of = (id: string) => ({ key: `${threadKey(ref)}:${id}`, thread });
         const pending = get(input.pendingRequestsAtom(ref));
         const structure = get(input.quietThreadAtom(ref))?.projection;
-        const requests: ReadonlyArray<LeadRequest> = [
+        const requests: ReadonlyArray<CaptainRequest> = [
           ...(pending?.approvals ?? []).map((approval) => ({
             kind: "approval" as const,
             ...of(approval.requestId),
@@ -402,7 +402,7 @@ export function createLeadRequestAtoms(input: {
           })),
           ...(thread.source.pendingRuntimeRequest?.userOnly !== true
             ? []
-            : (structure?.turnItems ?? []).flatMap((item): ReadonlyArray<LeadRequest> =>
+            : (structure?.turnItems ?? []).flatMap((item): ReadonlyArray<CaptainRequest> =>
                 item.status !== "waiting"
                   ? []
                   : item.type === "secret_request"
@@ -435,15 +435,15 @@ export function createLeadRequestAtoms(input: {
       if (sameItems(previous, reused)) return previous;
       previous = reused;
       return reused;
-    }).pipe(Atom.withLabel(`lead-requests:${key}`));
+    }).pipe(Atom.withLabel(`captain-requests:${key}`));
   });
 
   const shownFamily = Atom.family((key: string) => {
-    let applied: PickedLeadRequest | undefined;
-    let shown: ShownLeadRequest = { index: 0, request: undefined, folded: false };
+    let applied: PickedCaptainRequest | undefined;
+    let shown: ShownCaptainRequest = { index: 0, request: undefined, folded: false };
     return Atom.make((get) => {
       const requests = get(requestsFamily(key));
-      const picked = get(pickedLeadRequestsAtom)[key];
+      const picked = get(pickedCaptainRequestsAtom)[key];
       let requestKey = shown.request?.key;
       let { folded } = shown;
       if (picked !== undefined && picked !== applied) {
@@ -470,54 +470,53 @@ export function createLeadRequestAtoms(input: {
         shown = { index, request, folded };
       }
       return shown;
-    }).pipe(Atom.withLabel(`lead-shown-request:${key}`));
+    }).pipe(Atom.withLabel(`captain-shown-request:${key}`));
   });
 
   return {
     /** The request the card shows. It stays until it is settled or the user picks another. */
-    shownLeadRequestAtom: (ref: ScopedThreadRef) => shownFamily(threadKey(ref)),
+    shownCaptainRequestAtom: (ref: ScopedThreadRef) => shownFamily(threadKey(ref)),
     /** The threads that need the user now. Reads only their summaries. */
-    leadRequestThreadsAtom: (ref: ScopedThreadRef) => threadsFamily(threadKey(ref)),
+    captainRequestThreadsAtom: (ref: ScopedThreadRef) => threadsFamily(threadKey(ref)),
     /** Everything those threads ask, in full. */
-    leadRequestsAtom: (ref: ScopedThreadRef) => requestsFamily(threadKey(ref)),
+    captainRequestsAtom: (ref: ScopedThreadRef) => requestsFamily(threadKey(ref)),
   };
 }
 
-interface PickedLeadRequest {
+interface PickedCaptainRequest {
   readonly key: string;
   readonly folded: boolean;
 }
 
-interface ShownLeadRequest {
+interface ShownCaptainRequest {
   readonly index: number;
-  readonly request: LeadRequest | undefined;
+  readonly request: CaptainRequest | undefined;
   readonly folded: boolean;
 }
 
-const requestThreadKey = ({ thread }: LeadRequest) =>
+const requestThreadKey = ({ thread }: CaptainRequest) =>
   threadKey({ environmentId: thread.environmentId, threadId: thread.id });
 
-/** What the user last did with each lead's card: its first request shows until they pick one. */
-const pickedLeadRequestsAtom = Atom.make<Readonly<Record<string, PickedLeadRequest>>>({}).pipe(
-  Atom.keepAlive,
-  Atom.withLabel("lead-picked-requests"),
-);
+/** What the user last did with each captain's card: its first request shows until they pick one. */
+const pickedCaptainRequestsAtom = Atom.make<Readonly<Record<string, PickedCaptainRequest>>>(
+  {},
+).pipe(Atom.keepAlive, Atom.withLabel("captain-picked-requests"));
 
-export const pickLeadRequest = (
+export const pickCaptainRequest = (
   registry: Pick<AtomRegistry.AtomRegistry, "update">,
-  lead: ScopedThreadRef,
+  captain: ScopedThreadRef,
   /** The key of a request, or of a thread for the first thing it asks. */
   key: string,
   folded = false,
 ) =>
-  registry.update(pickedLeadRequestsAtom, (picked) => ({
+  registry.update(pickedCaptainRequestsAtom, (picked) => ({
     ...picked,
-    [threadKey(lead)]: { key, folded },
+    [threadKey(captain)]: { key, folded },
   }));
 
 /** A secret or link request as the timeline item its card is drawn from. */
-export const leadRequestRow = (
-  request: Extract<LeadRequest, { readonly kind: "secret" | "link" }>,
+export const captainRequestRow = (
+  request: Extract<CaptainRequest, { readonly kind: "secret" | "link" }>,
 ): Row => ({
   position: 0,
   visibility: "local",
@@ -526,8 +525,8 @@ export const leadRequestRow = (
   item: request.item,
 });
 
-/** The lead that runs a thread, directly or through one of its threads. Null for other threads. */
-export function createRunningLeadAtom(input: {
+/** The captain that runs a thread, directly or through one of its threads. Null for other threads. */
+export function createRunningCaptainAtom(input: {
   readonly threadShellAtom: (ref: ScopedThreadRef) => Atom.Atom<EnvironmentThreadShell | null>;
 }) {
   const family = Atom.family((key: string) =>
@@ -549,21 +548,21 @@ export function createRunningLeadAtom(input: {
         // The top of the tree still answers when a thread between it and this one is gone.
         for (const up of [parent, { environmentId, threadId: lineage.rootThreadId }]) {
           const shell = get(input.threadShellAtom(up));
-          if (shell?.lead) return shell;
+          if (shell?.captain) return shell;
         }
         ref = parent;
       }
       return null;
-    }).pipe(Atom.withLabel(`running-lead:${key}`)),
+    }).pipe(Atom.withLabel(`running-captain:${key}`)),
   );
   return (ref: ScopedThreadRef) => family(threadKey(ref));
 }
 
 /** The request a thread's row stands for: the first one it has. */
-export function leadRequestsByThread(
-  requests: ReadonlyArray<LeadRequest>,
-): ReadonlyMap<string, LeadRequest> {
-  const byThread = new Map<string, LeadRequest>();
+export function captainRequestsByThread(
+  requests: ReadonlyArray<CaptainRequest>,
+): ReadonlyMap<string, CaptainRequest> {
+  const byThread = new Map<string, CaptainRequest>();
   for (const request of requests) {
     const key = requestThreadKey(request);
     if (!byThread.has(key)) byThread.set(key, request);
@@ -572,7 +571,7 @@ export function leadRequestsByThread(
 }
 
 /** The key of the thread a row stands for, which may run in a linked environment. */
-export function leadRowThreadKey(
+export function captainRowThreadKey(
   row: Pick<ThreadSubagentOverviewRow, "childThreadId" | "subagent" | "rawSubagent">,
   environmentId: EnvironmentId,
 ): string | null {
@@ -585,8 +584,8 @@ export function leadRowThreadKey(
     : threadKey({ environmentId: remote.environmentId, threadId: remote.threadId });
 }
 
-/** What a request asks, for the one line its thread has in the lead's list. */
-export function leadRequestText(request: LeadRequest, resolve: M): string {
+/** What a request asks, for the one line its thread has in the captain's list. */
+export function captainRequestText(request: CaptainRequest, resolve: M): string {
   switch (request.kind) {
     case "approval":
       return request.approval.detail || request.approval.reason || request.approval.requestKind;
@@ -604,7 +603,7 @@ export function leadRequestText(request: LeadRequest, resolve: M): string {
   }
 }
 
-function sameRequest(left: LeadRequest, right: LeadRequest): boolean {
+function sameRequest(left: CaptainRequest, right: CaptainRequest): boolean {
   if (
     left.key !== right.key ||
     left.thread.title !== right.thread.title ||
@@ -625,8 +624,8 @@ function sameRequest(left: LeadRequest, right: LeadRequest): boolean {
   }
 }
 
-export interface LeadCounts {
-  /** The lead itself asks something. */
+export interface CaptainCounts {
+  /** The captain itself asks something. */
   readonly asks: boolean;
   /** Threads that need the user. */
   readonly needsYou: number;
@@ -634,24 +633,25 @@ export interface LeadCounts {
 }
 
 /** A thread that waits for the user is still running, so it is taken out of the working ones. */
-export function leadCounts(
-  lead: Pick<EnvironmentThreadShell, "id" | "runningSubagentCount" | "hasPendingUserInput">,
+export function captainCounts(
+  captain: Pick<EnvironmentThreadShell, "id" | "runningSubagentCount" | "hasPendingUserInput">,
   needsYou: ReadonlyArray<EnvironmentThreadShell>,
-): LeadCounts {
+): CaptainCounts {
   const held = needsYou.filter(
     (thread) =>
-      (thread.lineage.parentThreadId === lead.id || thread.delegatedFrom?.threadId === lead.id) &&
+      (thread.lineage.parentThreadId === captain.id ||
+        thread.delegatedFrom?.threadId === captain.id) &&
       thread.source.activityRunStatus != null,
   ).length;
   return {
-    asks: lead.hasPendingUserInput,
+    asks: captain.hasPendingUserInput,
     needsYou: needsYou.length,
-    working: Math.max(0, (lead.runningSubagentCount ?? 0) - held),
+    working: Math.max(0, (captain.runningSubagentCount ?? 0) - held),
   };
 }
 
 /** The same words in the sidebar and the chat: "Needs your answer · 1 thread needs you · 2 working". */
-export function leadCountsText(counts: LeadCounts, resolve: M): string | null {
+export function captainCountsText(counts: CaptainCounts, resolve: M): string | null {
   const needs: string[] = [];
   if (counts.asks) needs.push(resolve(msg("Needs your answer")));
   if (counts.needsYou > 0) {
@@ -690,22 +690,22 @@ export function leadCountsText(counts: LeadCounts, resolve: M): string | null {
   return needs.join(" · ");
 }
 
-/** A thread a lead has at work. */
-export interface LeadWorker extends ScopedThreadRef {
+/** A thread a captain has at work. */
+export interface CaptainWorker extends ScopedThreadRef {
   readonly since: string | null;
 }
 
-export interface LeadWork {
+export interface CaptainWork {
   /** When the oldest of its threads at work started. */
   readonly since: string | null;
   readonly any: boolean;
 }
 
-/** What a lead's row says of its threads at work. One that waits for the user is not. */
-export function leadWork(
-  workers: ReadonlyArray<LeadWorker>,
+/** What a captain's row says of its threads at work. One that waits for the user is not. */
+export function captainWork(
+  workers: ReadonlyArray<CaptainWorker>,
   needsYou: ReadonlyArray<EnvironmentThreadShell>,
-): LeadWork {
+): CaptainWork {
   const waiting = threadKeys(needsYou);
   const working = workers.filter((worker) => !waiting.has(threadKey(worker)));
   const starts = working.flatMap(({ since }) => (since === null ? [] : [since])).sort();
@@ -713,44 +713,44 @@ export function leadWork(
 }
 
 /**
- * A lead between turns still works through its threads, so its row reads Working. Its next turn
+ * A captain between turns still works through its threads, so its row reads Working. Its next turn
  * counts from the user's request, so the time between turns does too.
  */
-export function leadRowStatus(
+export function captainRowStatus(
   status: ThreadListStatus,
-  lead: Pick<EnvironmentThreadShell, "latestRun" | "latestUserMessageAt" | "runtime">,
-  work: LeadWork,
+  captain: Pick<EnvironmentThreadShell, "latestRun" | "latestUserMessageAt" | "runtime">,
+  work: CaptainWork,
 ): { readonly status: ThreadListStatus; readonly workingSince: string | null } {
   const own = status === "working" || status === "preparing";
   if (!own && !(work.any && (status === "waiting" || status === "ready"))) {
     return { status, workingSince: null };
   }
-  const turnEnd = lead.latestRun?.completedAt;
-  // Work that began after the lead's last turn is not from that request.
+  const turnEnd = captain.latestRun?.completedAt;
+  // Work that began after the captain's last turn is not from that request.
   const requested =
     turnEnd != null && work.since !== null && work.since <= turnEnd
-      ? lead.latestUserMessageAt
+      ? captain.latestUserMessageAt
       : null;
-  const starts = [own ? resolveThreadWorkingStartedAt(lead) : requested, work.since];
+  const starts = [own ? resolveThreadWorkingStartedAt(captain) : requested, work.since];
   const [workingSince = null] = starts.filter((start) => start !== null).sort();
   return { status: own ? status : "working", workingSince };
 }
 
-/** The line under a lead's title on a phone: its own words, else what its threads are doing. */
-export function leadRowLine(
-  lead: Parameters<typeof leadCounts>[0] & Pick<EnvironmentThreadShell, "lead">,
+/** The line under a captain's title on a phone: its own words, else what its threads are doing. */
+export function captainRowLine(
+  captain: Parameters<typeof captainCounts>[0] & Pick<EnvironmentThreadShell, "captain">,
   needsYou: ReadonlyArray<EnvironmentThreadShell>,
   resolve: M,
 ): { readonly text: string; readonly working: number } | null {
-  if (!lead.lead) return null;
-  const counts = leadCounts(lead, needsYou);
-  const { status } = lead.lead;
+  if (!captain.captain) return null;
+  const counts = captainCounts(captain, needsYou);
+  const { status } = captain.captain;
   if (status !== undefined) return { text: status, working: counts.working };
-  const text = leadCountsText(counts, resolve);
+  const text = captainCountsText(counts, resolve);
   return text === null ? null : { text, working: 0 };
 }
 
-export const LEAD_THREAD_GROUPS = [
+export const CAPTAIN_THREAD_GROUPS = [
   "needsYou",
   "working",
   "waiting",
@@ -758,45 +758,45 @@ export const LEAD_THREAD_GROUPS = [
   "done",
   "stopped",
 ] as const;
-export type LeadThreadGroup = (typeof LEAD_THREAD_GROUPS)[number];
+export type CaptainThreadGroup = (typeof CAPTAIN_THREAD_GROUPS)[number];
 
 const threadKeys = (threads: ReadonlyArray<EnvironmentThreadShell>): ReadonlySet<string> =>
   new Set(threads.map(({ environmentId, id }) => threadKey({ environmentId, threadId: id })));
 
-function leadThreadGroup(
+function captainThreadGroup(
   row: ThreadSubagentOverviewRow,
   needsYou: ReadonlySet<string>,
   environmentId: EnvironmentId,
-): LeadThreadGroup {
-  const key = leadRowThreadKey(row, environmentId);
+): CaptainThreadGroup {
+  const key = captainRowThreadKey(row, environmentId);
   if (key !== null && needsYou.has(key)) return "needsYou";
-  // The lead recovers from a failure, so it is not the user's to settle.
+  // The captain recovers from a failure, so it is not the user's to settle.
   if (row.status === "failed") return "failed";
   if (row.status === "pending" || row.status === "waiting") return "waiting";
   if (row.active) return "working";
   return row.status === "completed" ? "done" : "stopped";
 }
 
-/** Sorts a lead's threads by what the user should know about them first. */
-export function groupLeadThreads(
+/** Sorts a captain's threads by what the user should know about them first. */
+export function groupCaptainThreads(
   rows: ReadonlyArray<ThreadSubagentOverviewRow>,
   requestThreads: ReadonlyArray<EnvironmentThreadShell>,
   environmentId: EnvironmentId,
-): ReadonlyMap<LeadThreadGroup, ReadonlyArray<ThreadSubagentOverviewRow>> {
+): ReadonlyMap<CaptainThreadGroup, ReadonlyArray<ThreadSubagentOverviewRow>> {
   const needsYou = threadKeys(requestThreads);
-  const groups = new Map<LeadThreadGroup, ThreadSubagentOverviewRow[]>();
-  for (const group of LEAD_THREAD_GROUPS) groups.set(group, []);
-  for (const row of rows) groups.get(leadThreadGroup(row, needsYou, environmentId))!.push(row);
+  const groups = new Map<CaptainThreadGroup, ThreadSubagentOverviewRow[]>();
+  for (const group of CAPTAIN_THREAD_GROUPS) groups.set(group, []);
+  for (const row of rows) groups.get(captainThreadGroup(row, needsYou, environmentId))!.push(row);
   // The order their cards have.
   const order = [...needsYou];
   const place = (row: ThreadSubagentOverviewRow) =>
-    order.indexOf(leadRowThreadKey(row, environmentId)!);
+    order.indexOf(captainRowThreadKey(row, environmentId)!);
   groups.get("needsYou")!.sort((a, b) => place(a) - place(b));
   return groups;
 }
 
 /** The same rows in the order of the groups, each still above the rows of its own threads. */
-export function orderLeadRows(
+export function orderCaptainRows(
   rows: ReadonlyArray<ThreadSubagentOverviewRow>,
   requestThreads: ReadonlyArray<EnvironmentThreadShell>,
   environmentId: EnvironmentId,
@@ -804,7 +804,7 @@ export function orderLeadRows(
   const needsYou = threadKeys(requestThreads);
   const trees: { readonly rows: ThreadSubagentOverviewRow[]; rank: number }[] = [];
   for (const row of rows) {
-    const rank = LEAD_THREAD_GROUPS.indexOf(leadThreadGroup(row, needsYou, environmentId));
+    const rank = CAPTAIN_THREAD_GROUPS.indexOf(captainThreadGroup(row, needsYou, environmentId));
     const tree = trees.at(-1);
     if (row.depth === 0 || tree === undefined) {
       trees.push({ rows: [row], rank });
@@ -816,20 +816,20 @@ export function orderLeadRows(
   return trees.sort((a, b) => a.rank - b.rank).flatMap((tree) => tree.rows);
 }
 
-export interface LeadThreadModel {
+export interface CaptainThreadModel {
   readonly label: string;
   /** Undefined while its machine's providers are unknown. */
   readonly provider: ServerProvider | undefined;
 }
 
-/** The model a lead's thread runs on, by the name its picker has. */
-export function leadThreadModel(
+/** The model a captain's thread runs on, by the name its picker has. */
+export function captainThreadModel(
   row: Pick<ThreadSubagentOverviewRow, "childShell" | "subagent" | "rawSubagent">,
   providersOf: (
     remoteEnvironmentId: EnvironmentId | undefined,
   ) => ReadonlyArray<ServerProvider> | undefined,
   resolve: M,
-): LeadThreadModel | null {
+): CaptainThreadModel | null {
   const { childShell, subagent } = row;
   const selection = childShell?.modelSelection ?? subagent?.modelSelection;
   const instanceId = selection?.instanceId ?? subagent?.providerInstanceId;
@@ -843,10 +843,10 @@ export function leadThreadModel(
   return modelSlug === null ? null : { label: modelLabel, provider };
 }
 
-/** The model all of a lead's threads run on, to name once instead of on every row. */
-export function sharedLeadModel(
-  models: ReadonlyArray<LeadThreadModel | null>,
-): LeadThreadModel | null {
+/** The model all of a captain's threads run on, to name once instead of on every row. */
+export function sharedCaptainModel(
+  models: ReadonlyArray<CaptainThreadModel | null>,
+): CaptainThreadModel | null {
   const [first = null] = models;
   if (first === null) return null;
   return models.every(
@@ -857,13 +857,13 @@ export function sharedLeadModel(
 }
 
 /**
- * A lead as its row should be read: what its threads need from the user outranks its own work,
+ * A captain as its row should be read: what its threads need from the user outranks its own work,
  * also after it went back to work.
  */
-export function withLeadRequests<
+export function withCaptainRequests<
   Thread extends Pick<EnvironmentThreadShell, "pendingSubagentRequest">,
->(lead: Thread, requestThreads: ReadonlyArray<EnvironmentThreadShell>): Thread {
-  if (requestThreads.length === 0 || lead.pendingSubagentRequest != null) return lead;
+>(captain: Thread, requestThreads: ReadonlyArray<EnvironmentThreadShell>): Thread {
+  if (requestThreads.length === 0 || captain.pendingSubagentRequest != null) return captain;
   const approval = requestThreads.some((thread) => thread.hasPendingApprovals);
-  return { ...lead, pendingSubagentRequest: approval ? "approval" : "user_input" };
+  return { ...captain, pendingSubagentRequest: approval ? "approval" : "user_input" };
 }

@@ -26,8 +26,8 @@ type UndoOptions = {
     | "Unpinned"
     | "Archived"
     | "Discarded"
-    | "MovedToLead"
-    | "RemovedFromLead";
+    | "MovedToCaptain"
+    | "RemovedFromCaptain";
   undo: () => Promise<UndoResult>;
   failureTitle: string;
   claim: ReturnType<typeof ThreadUndo.begin>;
@@ -75,22 +75,22 @@ const SUMMARY = {
         other: part`${{ count }} threads`,
       },
     )}`,
-  MovedToLead: ({ count }: { count: number }) =>
+  MovedToCaptain: ({ count }: { count: number }) =>
     msg`Moved ${plural(
       { count },
       {
         one: part`${{ count }} thread`,
         other: part`${{ count }} threads`,
       },
-    )} to the lead`,
-  RemovedFromLead: ({ count }: { count: number }) =>
+    )} to the captain`,
+  RemovedFromCaptain: ({ count }: { count: number }) =>
     msg`Removed ${plural(
       { count },
       {
         one: part`${{ count }} thread`,
         other: part`${{ count }} threads`,
       },
-    )} from the lead`,
+    )} from the captain`,
   Discarded: ({ count }: { count: number }) =>
     msg`Discarded ${plural(
       { count },
@@ -135,8 +135,8 @@ const UNDONE = {
       },
     )}`,
   // Moving back is a move of its own.
-  MovedToLead: SUMMARY.RemovedFromLead,
-  RemovedFromLead: SUMMARY.MovedToLead,
+  MovedToCaptain: SUMMARY.RemovedFromCaptain,
+  RemovedFromCaptain: SUMMARY.MovedToCaptain,
   Discarded: ({ count }: { count: number }) =>
     msg`Undid discard of ${plural(
       { count },

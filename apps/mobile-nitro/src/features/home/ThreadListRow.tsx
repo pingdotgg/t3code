@@ -85,7 +85,7 @@ import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment } from "../../state/server.ts";
 import { environmentServerConfigsAtom, useNowAfter } from "../../state/threadList.ts";
 import {
-  leadRequestThreadsAtom,
+  captainRequestThreadsAtom,
   environmentThreadShells,
   warmThread,
 } from "../../state/threads.ts";
@@ -111,17 +111,17 @@ import {
   removeThreadFromGroup,
 } from "./threadGroupActions.ts";
 import {
-  leadMenuState,
-  leadMoveMenu,
-  leadOfMenu,
-  leadRowLine,
-  leadRowStatus,
-  leadsFor,
-  leadWork,
-  type LeadWorker,
-  withLeadRequests,
-} from "@t3tools/client-runtime/state/lead";
-import { moveThreadToLead, setThreadLead } from "../thread/threadLeadActions.ts";
+  captainMenuState,
+  captainMoveMenu,
+  captainOfMenu,
+  captainRowLine,
+  captainRowStatus,
+  captainsFor,
+  captainWork,
+  type CaptainWorker,
+  withCaptainRequests,
+} from "@t3tools/client-runtime/state/captain";
+import { moveThreadToCaptain, setThreadCaptain } from "../thread/threadCaptainActions.ts";
 import { threadPrBadge } from "./threadPrBadge.ts";
 import { rememberActiveThreadSearch } from "./threadSearchHistory.ts";
 import {
@@ -296,8 +296,8 @@ const SUB_ROW_FLUSH_LAYOUT = {
 };
 const SEARCH_INSET_LAYOUT = { marginTop: 4, paddingLeft: TITLE_INSET } as const;
 const SEARCH_FLUSH_LAYOUT = { marginTop: 4, paddingLeft: 0 } as const;
-const LEAD_INSET_LAYOUT = { ...SEARCH_INSET_LAYOUT, flexDirection: "row", gap: 8 } as const;
-const LEAD_FLUSH_LAYOUT = { ...SEARCH_FLUSH_LAYOUT, flexDirection: "row", gap: 8 } as const;
+const CAPTAIN_INSET_LAYOUT = { ...SEARCH_INSET_LAYOUT, flexDirection: "row", gap: 8 } as const;
+const CAPTAIN_FLUSH_LAYOUT = { ...SEARCH_FLUSH_LAYOUT, flexDirection: "row", gap: 8 } as const;
 const PROVIDER_NAME_LAYOUT = { marginLeft: 6, maxWidth: 140 } as const;
 const DIVIDER_LAYOUT = { height: 1, marginLeft: 20 } as const;
 const SELECTION_WRAP_LAYOUT = {
@@ -600,13 +600,13 @@ function preloadRowIcons(theme: Theme, tone: ThreadRowTone) {
 
 const NO_THREADS: ReadonlyArray<EnvironmentThreadShell> = [];
 const NO_REQUEST_THREADS_ATOM = Atom.make(NO_THREADS);
-const NO_LEAD_WORKERS: ReadonlyArray<LeadWorker> = [];
-const NO_LEAD_WORKERS_ATOM = Atom.make(NO_LEAD_WORKERS);
+const NO_CAPTAIN_WORKERS: ReadonlyArray<CaptainWorker> = [];
+const NO_CAPTAIN_WORKERS_ATOM = Atom.make(NO_CAPTAIN_WORKERS);
 
 type StatusThread = Parameters<typeof resolveThreadListRowStatus>[0] &
   Pick<
     EnvironmentThreadShell,
-    "lead" | "goal" | "latestUserMessageAt" | "runtime" | "titleRegeneration"
+    "captain" | "goal" | "latestUserMessageAt" | "runtime" | "titleRegeneration"
   >;
 
 /** What a card shows of its thread's state; the list row and the Thread rows preview share it. */
@@ -617,20 +617,20 @@ function threadCardStatus(
     selected,
     syncing = false,
     multiSelected,
-    leadNeeds = NO_THREADS,
-    leadWorkers = NO_LEAD_WORKERS,
+    captainNeeds = NO_THREADS,
+    captainWorkers = NO_CAPTAIN_WORKERS,
   }: CardContext,
 ) {
-  const ownStatus = resolveThreadListRowStatus(withLeadRequests(thread, leadNeeds));
-  const { status, workingSince } = thread.lead
-    ? leadRowStatus(ownStatus, thread, leadWork(leadWorkers, leadNeeds))
+  const ownStatus = resolveThreadListRowStatus(withCaptainRequests(thread, captainNeeds));
+  const { status, workingSince } = thread.captain
+    ? captainRowStatus(ownStatus, thread, captainWork(captainWorkers, captainNeeds))
     : { status: ownStatus, workingSince: null };
   const isUnread = status === "ready" && threadHasUnseenCompletion(thread);
   const showsWoke = status === "ready" && wokeAt !== null;
   const busy = status === "preparing" || status === "working" || status === "waiting";
-  // A lead's line is there to be read while its threads work.
+  // A captain's line is there to be read while its threads work.
   const recede =
-    !thread.lead &&
+    !thread.captain &&
     shouldRecedeThreadListRow({
       status,
       isUnread,
@@ -660,7 +660,7 @@ function threadCardStatus(
       !syncing &&
       thread.titleRegeneration == null,
     // The card dims while its thread is busy.
-    fade: busy && !selected && !thread.lead,
+    fade: busy && !selected && !thread.captain,
     // Busy rows already fade, and rows that ask for something stay clear.
     syncDimmed: syncing && status === "ready",
   };
@@ -785,10 +785,10 @@ type CardContext = Pick<
   | "syncing"
 > & {
   readonly multiSelected?: boolean;
-  /** The threads a lead runs that need the user. */
-  readonly leadNeeds?: ReadonlyArray<EnvironmentThreadShell>;
-  /** The threads a lead has at work. */
-  readonly leadWorkers?: ReadonlyArray<LeadWorker>;
+  /** The threads a captain runs that need the user. */
+  readonly captainNeeds?: ReadonlyArray<EnvironmentThreadShell>;
+  /** The threads a captain has at work. */
+  readonly captainWorkers?: ReadonlyArray<CaptainWorker>;
 };
 
 type ThreadPrBadge = NonNullable<ReturnType<typeof threadPrBadge>>;
@@ -841,13 +841,13 @@ function threadCardProvider(thread: EnvironmentThreadShell, context: CardContext
 
 const SLIM_ISSUES_TOKEN = { id: "issues", form: null, key: "issues" } as const;
 
-function renderLeadLine(
+function renderCaptainLine(
   { thread, context }: Pick<ThreadCardProps, "thread" | "context">,
-  layout: typeof LEAD_FLUSH_LAYOUT | typeof LEAD_INSET_LAYOUT,
+  layout: typeof CAPTAIN_FLUSH_LAYOUT | typeof CAPTAIN_INSET_LAYOUT,
   tone: ThreadRowTone,
   m: MessageResolver,
 ) {
-  const line = leadRowLine(thread, context.leadNeeds ?? NO_THREADS, m);
+  const line = captainRowLine(thread, context.captainNeeds ?? NO_THREADS, m);
   if (line === null) return null;
   return (
     <View layout={layout}>
@@ -976,8 +976,8 @@ export function threadCardLines(props: ThreadCardProps, theme: Theme, m: Message
         environmentLabel: context.environmentLabel,
         environmentMachine: context.machine,
         agents: provider,
-        // A lead's own line counts its threads.
-        subagents: thread.lead ? 0 : (thread.runningSubagentCount ?? 0),
+        // A captain's own line counts its threads.
+        subagents: thread.captain ? 0 : (thread.runningSubagentCount ?? 0),
         timeLabel: props.timeLabel,
       }}
       status={
@@ -1041,7 +1041,7 @@ export function threadCardLines(props: ThreadCardProps, theme: Theme, m: Message
       error={threadCardError(thread, card.status, theme, tone)}
       belowTitle={
         context.searchMatch === undefined ? (
-          renderLeadLine(props, LEAD_FLUSH_LAYOUT, tone, m)
+          renderCaptainLine(props, CAPTAIN_FLUSH_LAYOUT, tone, m)
         ) : (
           <View layout={SEARCH_FLUSH_LAYOUT}>
             <SearchMatchExcerpt
@@ -1206,7 +1206,12 @@ function defaultThreadCard(
         </View>
       </View>
       {context.searchMatch === undefined ? (
-        renderLeadLine(props, project === null ? LEAD_FLUSH_LAYOUT : LEAD_INSET_LAYOUT, tone, m)
+        renderCaptainLine(
+          props,
+          project === null ? CAPTAIN_FLUSH_LAYOUT : CAPTAIN_INSET_LAYOUT,
+          tone,
+          m,
+        )
       ) : (
         <View layout={project === null ? SEARCH_FLUSH_LAYOUT : SEARCH_INSET_LAYOUT}>
           <SearchMatchExcerpt
@@ -1372,20 +1377,22 @@ function ThreadListRowView(props: ThreadRowData) {
   const splitRole = useSplitRole();
   const { item } = props;
   const { thread, variant } = item.item;
-  const leadNeeds = useAtomValue(
-    thread.lead
-      ? leadRequestThreadsAtom({ environmentId: thread.environmentId, threadId: thread.id })
+  const captainNeeds = useAtomValue(
+    thread.captain
+      ? captainRequestThreadsAtom({ environmentId: thread.environmentId, threadId: thread.id })
       : NO_REQUEST_THREADS_ATOM,
   );
-  const leadWorkers = useAtomValue(
-    thread.lead
-      ? environmentThreadShells.leadWorkersAtom({
+  const captainWorkers = useAtomValue(
+    thread.captain
+      ? environmentThreadShells.captainWorkersAtom({
           environmentId: thread.environmentId,
           threadId: thread.id,
         })
-      : NO_LEAD_WORKERS_ATOM,
+      : NO_CAPTAIN_WORKERS_ATOM,
   );
-  const context = thread.lead ? { ...props.context, leadNeeds, leadWorkers } : props.context;
+  const context = thread.captain
+    ? { ...props.context, captainNeeds, captainWorkers }
+    : props.context;
   const snoozedRow = item.item.snoozed;
   const project = context.project;
   const canOperate = context.canOperate;
@@ -1503,11 +1510,11 @@ function ThreadListRowView(props: ThreadRowData) {
       case "mark-unread":
         Actions.markThreadUnread(thread);
         return;
-      case "make-lead":
-      case "end-lead":
-        void setThreadLead(
+      case "make-captain":
+      case "end-captain":
+        void setThreadCaptain(
           { environmentId: thread.environmentId, threadId: thread.id },
-          id === "make-lead",
+          id === "make-captain",
         );
         return;
       case "share-guest":
@@ -1558,11 +1565,14 @@ function ThreadListRowView(props: ThreadRowData) {
           snoozedUntil === undefined ? false : Actions.snoozeThread(thread, snoozedUntil),
         );
     }
-    const lead = leadOfMenu(id, appAtomRegistry.get(environmentThreadShells.listedLeadsAtom));
-    if (lead) {
-      void moveThreadToLead(
+    const captain = captainOfMenu(
+      id,
+      appAtomRegistry.get(environmentThreadShells.listedCaptainsAtom),
+    );
+    if (captain) {
+      void moveThreadToCaptain(
         { environmentId: thread.environmentId, threadId: thread.id },
-        { to: lead.id },
+        { to: captain.id },
       );
       return;
     }
@@ -1639,11 +1649,14 @@ function ThreadListRowView(props: ThreadRowData) {
         project?.isScratch === true &&
         config?.environment.capabilities.threadProjectFromScratch === true,
       canGroupThreads,
-      lead: leadMenuState(thread, config?.settings.leadsEnabled === true),
-      leadMove:
-        canOperate && config?.settings.leadsEnabled === true
-          ? leadMoveMenu(
-              leadsFor([thread], appAtomRegistry.get(environmentThreadShells.listedLeadsAtom)),
+      captain: captainMenuState(thread, config?.settings.captainsEnabled === true),
+      captainMove:
+        canOperate && config?.settings.captainsEnabled === true
+          ? captainMoveMenu(
+              captainsFor(
+                [thread],
+                appAtomRegistry.get(environmentThreadShells.listedCaptainsAtom),
+              ),
               m,
             )
           : null,
@@ -2130,8 +2143,8 @@ function threadRowMenu(input: {
   readonly canTurnIntoProject: boolean;
   readonly canGroupThreads: boolean;
   /** True offers ending the role, false offers taking it. */
-  readonly lead: boolean | undefined;
-  readonly leadMove: ReturnType<typeof leadMoveMenu>;
+  readonly captain: boolean | undefined;
+  readonly captainMove: ReturnType<typeof captainMoveMenu>;
   readonly threadGroups: ReadonlyArray<ThreadGroup>;
   readonly resolve: MessageResolver;
 }): MenuEntry[] {
@@ -2224,22 +2237,24 @@ function threadRowMenu(input: {
           },
         ]
       : []),
-    ...(input.leadMove === null
+    ...(input.captainMove === null
       ? []
       : [
           {
-            id: input.leadMove.id,
-            title: input.leadMove.title,
+            id: input.captainMove.id,
+            title: input.captainMove.title,
             image: "square.stack.3d.up",
-            ...(input.leadMove.choices.length === 0 ? {} : { subactions: input.leadMove.choices }),
+            ...(input.captainMove.choices.length === 0
+              ? {}
+              : { subactions: input.captainMove.choices }),
           },
         ]),
-    ...(input.lead === undefined
+    ...(input.captain === undefined
       ? []
       : [
           {
-            id: input.lead ? "end-lead" : "make-lead",
-            title: input.lead ? m(msg("Stop being lead")) : m(msg("Make lead")),
+            id: input.captain ? "end-captain" : "make-captain",
+            title: input.captain ? m(msg("Stop being captain")) : m(msg("Make captain")),
             image: "square.stack.3d.up",
           },
         ]),

@@ -1862,20 +1862,20 @@ it.effect("starts no agent whose role cannot be read", () =>
         return { threadId, providerSessionId, modelSelection, runtimePolicy };
       });
       const shared = yield* manager.open(yield* create("shared"));
-      const lead = yield* create("lead");
+      const captain = yield* create("captain");
 
       yield* Ref.set(threadsUnreadable, true);
-      const opened = yield* manager.open(lead).pipe(Effect.flip);
+      const opened = yield* manager.open(captain).pipe(Effect.flip);
       assert.equal(opened._tag, "ProviderSessionOpenError");
       assert.equal((yield* Ref.get(state)).openCount, 1);
       const attached = yield* shared
-        .ensureThread({ threadId: lead.threadId, modelSelection, runtimePolicy })
+        .ensureThread({ threadId: captain.threadId, modelSelection, runtimePolicy })
         .pipe(Effect.flip);
       assert.equal(attached._tag, "ProviderAdapterEnsureThreadError");
-      assert.isUndefined(yield* mcpSessions.read(lead.threadId));
+      assert.isUndefined(yield* mcpSessions.read(captain.threadId));
 
       yield* Ref.set(threadsUnreadable, false);
-      yield* manager.open(lead);
+      yield* manager.open(captain);
       assert.equal((yield* Ref.get(state)).openCount, 2);
     }).pipe(Effect.provide(layerTest({ state, idleTimeoutMs: 60_000, threadsUnreadable })));
   }),

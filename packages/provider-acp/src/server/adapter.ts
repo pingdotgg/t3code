@@ -12352,10 +12352,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         ) {
           const mcpSession = yield* mcpSessions.read(turnInput.threadId);
           const toolExposure = mcpToolExposureMode(flavor.deferMcpTools);
-          const lead = McpProviderSession.isLeadSession(mcpSession);
+          const captain = McpProviderSession.isCaptainSession(mcpSession);
           const instructionState = {
             interactionMode: turnInput.runtimePolicy.interactionMode,
-            hasT3Mcp: mcpSession !== undefined && !lead,
+            hasT3Mcp: mcpSession !== undefined && !captain,
             hasDeviceTools: mcpSession?.capabilities?.has("device") === true,
             hasBrowserTools: mcpSession?.capabilities?.has("preview") === true,
             ...(toolExposure === undefined ? {} : { toolExposure }),
@@ -12430,7 +12430,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               thoughtLevel?.type === "select" ? thoughtLevel.currentValue : undefined,
             runtimePolicy: turnInput.runtimePolicy,
             pullRequestLinking:
-              !lead &&
+              !captain &&
               (sessionSetup === null ||
                 flavor.sessionCarriesPullRequestLinking?.(sessionSetup.initializeResult) !== true),
           });

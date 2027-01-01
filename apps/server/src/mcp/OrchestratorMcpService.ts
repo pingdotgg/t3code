@@ -130,7 +130,7 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 
-import { originalTaskId } from "../orchestration-v2/lead.ts";
+import { originalTaskId } from "../orchestration-v2/captain.ts";
 import * as ServerConfig from "../config.ts";
 import { withVisibleDel } from "../orchestration-v2/ContextHandoffDelivery.ts";
 import * as ContextHandoffService from "../orchestration-v2/ContextHandoffService.ts";

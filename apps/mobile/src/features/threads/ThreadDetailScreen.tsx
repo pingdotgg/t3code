@@ -2,15 +2,15 @@ import { leadingBoundary } from "@t3tools/client-runtime/composer-editor/inline-
 import { ChildThreadApprovals } from "./ChildThreadApprovals";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
 import {
-  leadCounts,
-  type LeadCounts,
-  leadMenuState,
-  canRemoveFromLead,
-  leadStatus,
-  leadStatusText,
+  captainCounts,
+  type CaptainCounts,
+  captainMenuState,
+  canRemoveFromCaptain,
+  captainStatus,
+  captainStatusText,
   composerQuestions,
-  selectLeadConversation,
-} from "@t3tools/client-runtime/state/lead";
+  selectCaptainConversation,
+} from "@t3tools/client-runtime/state/captain";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { FORK_UNAVAILABLE } from "@t3tools/client-runtime/state/composer-dispatch";
 import { watchShownPage } from "./threadForkNavigation";
@@ -205,10 +205,10 @@ import {
   threadComposerErrorsAtom,
 } from "../../state/thread-composer-error";
 import {
-  leadRequestThreadsAtom,
+  captainRequestThreadsAtom,
   environmentThreadDetails,
   environmentThreadShells,
-  runningLeadAtom,
+  runningCaptainAtom,
   threadActiveAgentCountAtom,
   threadEnvironment,
 } from "../../state/threads";
@@ -243,12 +243,12 @@ import {
 import { PendingApprovalCard } from "./PendingApprovalCard";
 import { ComposerErrorNotice } from "./ComposerErrorNotice";
 import { ManagedRuntimeModeNotice } from "./ManagedRuntimeModeNotice";
-import { LeadDraftNotice } from "./LeadDraftNotice";
-import { LeadRequests } from "./LeadRequests";
-import { LeadUndoToast } from "./LeadUndoToast";
-import { LeadWorkerBar } from "./LeadWorkerBar";
+import { CaptainDraftNotice } from "./CaptainDraftNotice";
+import { CaptainRequests } from "./CaptainRequests";
+import { CaptainUndoToast } from "./CaptainUndoToast";
+import { CaptainWorkerBar } from "./CaptainWorkerBar";
 import { FreshSessionNotice } from "./FreshSessionNotice";
-import { moveThreadToLead, setThreadLead } from "./threadLeadActions";
+import { moveThreadToCaptain, setThreadCaptain } from "./threadCaptainActions";
 import { ComposerFeedback } from "./ComposerFeedback";
 import { ComposerUsageLimits } from "./ComposerUsageLimits";
 import { PendingUserInputCard } from "./PendingUserInputCard";
@@ -513,7 +513,7 @@ const NO_WORKFLOW_AGENTS_ATOM = Atom.make(undefined);
 const NO_RUN_STOP_ATOM = Atom.make<RunStopPresentation | null>(null).pipe(
   Atom.withLabel("mobile-thread-run-stop:empty"),
 );
-const NO_RUNNING_LEAD_ATOM = Atom.make<EnvironmentThreadShell | null>(null);
+const NO_RUNNING_CAPTAIN_ATOM = Atom.make<EnvironmentThreadShell | null>(null);
 const NO_REQUEST_THREADS_ATOM = Atom.make<ReadonlyArray<EnvironmentThreadShell>>([]);
 const NOT_CATCHING_UP_ATOM = Atom.make(false).pipe(
   Atom.withLabel("mobile-thread-catching-up:empty"),
@@ -538,11 +538,11 @@ const selectHasCompactableMessage = (rows: ReadonlyArray<ThreadStructureVisibleT
 function ThreadTimelineFeed(
   props: Omit<ComponentProps<typeof ThreadFeed>, "feed"> & {
     readonly pendingCreationMessage: QueuedThreadMessage | null;
-    readonly leadWorking: boolean;
-    readonly leadCounts: LeadCounts;
+    readonly captainWorking: boolean;
+    readonly captainCounts: CaptainCounts;
   },
 ) {
-  const { pendingCreationMessage, leadWorking, leadCounts: counts, ...feedProps } = props;
+  const { pendingCreationMessage, captainWorking, captainCounts: counts, ...feedProps } = props;
   const resolve = useMessages();
   const locale = useLocale();
   const timelineVisibleTurnItems = useTimelineVisibleTurnItems(feedProps.detailRef);
@@ -565,8 +565,8 @@ function ThreadTimelineFeed(
     !projectedMessages?.some((message) => message.id === pendingCreationMessage.messageId)
       ? [pendingThreadCreationMessage(pendingCreationMessage)]
       : [];
-  const lead = structure?.projection.thread.lead ?? null;
-  const shownTurnItems = selectLeadConversation(timelineVisibleTurnItems, lead);
+  const captain = structure?.projection.thread.captain ?? null;
+  const shownTurnItems = selectCaptainConversation(timelineVisibleTurnItems, captain);
   const baseFeed = buildThreadFeed(shownTurnItems, {
     anchoredMessages: pendingCreation,
     attempts: structure?.projection.attempts,
@@ -600,13 +600,13 @@ function ThreadTimelineFeed(
     ),
     mergeBackPending,
   };
-  if (lead === null) return <ThreadFeed {...threadFeedProps} />;
-  const status = leadStatus(
+  if (captain === null) return <ThreadFeed {...threadFeedProps} />;
+  const status = captainStatus(
     {
       rows: timelineVisibleTurnItems,
       shown: shownTurnItems,
-      sending: pendingAcknowledgments.length > 0 && leadWorking,
-      working: leadWorking,
+      sending: pendingAcknowledgments.length > 0 && captainWorking,
+      working: captainWorking,
       counts,
     },
     resolve,
@@ -623,14 +623,14 @@ function ThreadTimelineFeed(
           ? []
           : [
               {
-                key: "lead",
+                key: "captain",
                 icon:
                   status.kind === "unanswered"
                     ? ("exclamationmark.circle" as const)
                     : status.kind === "threads" && status.needsYou
                       ? ("questionmark.circle.fill" as const)
                       : ("circle.dashed" as const),
-                label: leadStatusText(status, resolve),
+                label: captainStatusText(status, resolve),
                 active: status.kind === "working",
                 attention: status.kind === "threads" && status.needsYou,
                 ...(feedProps.onOpenAgents ? { onOpen: feedProps.onOpenAgents } : {}),
@@ -787,15 +787,15 @@ function ThreadDetailBody(
   const defaultComposerEditorRef = useRef<ComposerEditorHandle>(null);
   const composerEditorRef = props.draftMode?.editorRef ?? defaultComposerEditorRef;
   const isProviderSubagent = isProviderNativeSubagentThread(props.selectedThread.source);
-  const runningLead = useAtomValue(
+  const runningCaptain = useAtomValue(
     props.selectedThreadDetailRef === null
-      ? NO_RUNNING_LEAD_ATOM
-      : runningLeadAtom(props.selectedThreadDetailRef),
+      ? NO_RUNNING_CAPTAIN_ATOM
+      : runningCaptainAtom(props.selectedThreadDetailRef),
   );
-  const isLead = props.selectedThread.lead != null;
-  const leadRequestThreads = useAtomValue(
-    isLead && props.selectedThreadDetailRef !== null
-      ? leadRequestThreadsAtom(props.selectedThreadDetailRef)
+  const isCaptain = props.selectedThread.captain != null;
+  const captainRequestThreads = useAtomValue(
+    isCaptain && props.selectedThreadDetailRef !== null
+      ? captainRequestThreadsAtom(props.selectedThreadDetailRef)
       : NO_REQUEST_THREADS_ATOM,
   );
   const editingRunId = props.queuedRunEdit?.runId ?? null;
@@ -1165,8 +1165,8 @@ function ThreadDetailBody(
       return null;
     }
     const childInput = childThreadInputs[0];
-    // A lead's card above the composer already shows what its threads ask.
-    if (childInput && !isLead && contentPresentationKind === "ready") {
+    // A captain's card above the composer already shows what its threads ask.
+    if (childInput && !isCaptain && contentPresentationKind === "ready") {
       return {
         kind: "child-input",
         label: childThreadInputsTitle(childThreadInputs, messages),
@@ -1318,21 +1318,22 @@ function ThreadDetailBody(
       environmentThreadDetails.pendingRequestsAtom(props.selectedThreadDetailRef),
     );
     const questions = pending?.userInputs ?? [];
-    const blocking = props.selectedThread.lead ? composerQuestions(questions) : questions;
+    const blocking = props.selectedThread.captain ? composerQuestions(questions) : questions;
     if (pending?.approvals.length || blocking.length) return;
     if (!target) Dialog.alert(messages(FORK_UNAVAILABLE));
     else if (consumeCommand()) fork(target);
   };
-  const leadsEnabled = props.serverConfig?.settings.leadsEnabled === true;
-  const leadDraftKey = props.draftMode && leadsEnabled ? (props.composerDraftKey ?? null) : null;
-  const startsAsLead = useComposerDraftSettings(leadDraftKey).lead === true;
-  const becomeLead =
-    leadDraftKey !== null
-      ? startsAsLead
+  const captainsEnabled = props.serverConfig?.settings.captainsEnabled === true;
+  const captainDraftKey =
+    props.draftMode && captainsEnabled ? (props.composerDraftKey ?? null) : null;
+  const startsAsCaptain = useComposerDraftSettings(captainDraftKey).captain === true;
+  const becomeCaptain =
+    captainDraftKey !== null
+      ? startsAsCaptain
         ? undefined
-        : () => updateComposerDraftSettings(leadDraftKey, { lead: true })
-      : canRunThreadCommand && leadMenuState(props.selectedThread, leadsEnabled) === false
-        ? () => void setThreadLead(props.selectedThread, true, messages)
+        : () => updateComposerDraftSettings(captainDraftKey, { captain: true })
+      : canRunThreadCommand && captainMenuState(props.selectedThread, captainsEnabled) === false
+        ? () => void setThreadCaptain(props.selectedThread, true, messages)
         : undefined;
   const freshSessionAvailable =
     canRunThreadCommand &&
@@ -2081,8 +2082,8 @@ function ThreadDetailBody(
                     <ThreadTimelineFeed
                       {...feedProps}
                       pendingCreationMessage={props.pendingCreationMessage ?? null}
-                      leadWorking={props.activeThreadBusy || props.activeWorkStartedAt !== null}
-                      leadCounts={leadCounts(props.selectedThread, leadRequestThreads)}
+                      captainWorking={props.activeThreadBusy || props.activeWorkStartedAt !== null}
+                      captainCounts={captainCounts(props.selectedThread, captainRequestThreads)}
                     />
                   )}
                 </McpServerIconsProvider>
@@ -2235,15 +2236,15 @@ function ThreadDetailBody(
                       thread={props.selectedThread}
                       environmentId={props.environmentId}
                     />
-                    {!isLead ? (
+                    {!isCaptain ? (
                       <ChildThreadApprovals
                         threadRef={props.selectedThreadDetailRef}
                         maxHeight={pendingUserInputMaxHeight}
                       />
                     ) : props.selectedThreadDetailRef !== null &&
                       props.activePendingUserInput === null ? (
-                      // The lead's own question takes the composer's place, so its threads' wait.
-                      <LeadRequests
+                      // The captain's own question takes the composer's place, so its threads' wait.
+                      <CaptainRequests
                         threadRef={props.selectedThreadDetailRef}
                         maxHeight={pendingUserInputMaxHeight}
                         iconColor={themeVariables["--color-icon-subtle"]}
@@ -2277,8 +2278,8 @@ function ThreadDetailBody(
                     {freshSessionAvailable ? (
                       <FreshSessionNotice threadKey={selectedThreadKey} />
                     ) : null}
-                    {leadDraftKey !== null && startsAsLead ? (
-                      <LeadDraftNotice draftKey={leadDraftKey} />
+                    {captainDraftKey !== null && startsAsCaptain ? (
+                      <CaptainDraftNotice draftKey={captainDraftKey} />
                     ) : null}
                     {props.canOperateThread ? (
                       <ManagedRuntimeModeNotice
@@ -2448,28 +2449,28 @@ function ThreadDetailBody(
                     </View>
                   ) : (
                     <>
-                      {runningLead !== null ? (
+                      {runningCaptain !== null ? (
                         <View
                           className="self-center"
                           style={{ width: "100%", maxWidth: contentMaxWidth }}
                         >
-                          <LeadWorkerBar
-                            leadTitle={runningLead.title}
+                          <CaptainWorkerBar
+                            captainTitle={runningCaptain.title}
                             onRemove={
                               props.canOperateThread &&
-                              canRemoveFromLead(props.selectedThread.source, runningLead.id)
+                              canRemoveFromCaptain(props.selectedThread.source, runningCaptain.id)
                                 ? () =>
-                                    void moveThreadToLead(
+                                    void moveThreadToCaptain(
                                       props.selectedThread,
-                                      { from: runningLead.id },
+                                      { from: runningCaptain.id },
                                       messages,
                                     )
                                 : undefined
                             }
-                            onOpenLead={() =>
+                            onOpenCaptain={() =>
                               openLinkedThread({
-                                environmentId: String(runningLead.environmentId),
-                                threadId: String(runningLead.id),
+                                environmentId: String(runningCaptain.environmentId),
+                                threadId: String(runningCaptain.id),
                               })
                             }
                           />
@@ -2511,7 +2512,7 @@ function ThreadDetailBody(
                               onFreshSession: () => setFreshSessionPending(selectedThreadKey, true),
                             }
                           : {})}
-                        onBecomeLead={becomeLead}
+                        onBecomeCaptain={becomeCaptain}
                         offersSideChat={props.offersSideChat && canRunThreadCommand}
                         serverConfig={props.serverConfig}
                         queueCount={props.selectedThreadQueueCount}
@@ -2587,7 +2588,7 @@ function ThreadDetailBody(
           {...(canClearGoal ? { onClear: () => void runGoalCommand("/goal clear") } : {})}
         />
       ) : null}
-      <LeadUndoToast bottom={composerOverlapHeight + 12} besideList={isSplitLayout} />
+      <CaptainUndoToast bottom={composerOverlapHeight + 12} besideList={isSplitLayout} />
     </View>
   );
 }

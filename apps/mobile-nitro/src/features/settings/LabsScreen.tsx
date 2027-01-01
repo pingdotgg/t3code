@@ -39,7 +39,7 @@ interface LabsEnvironment {
 type MachineBetaSetting =
   | "deleteOldToolCalls"
   | "threadGroupsEnabled"
-  | "leadsEnabled"
+  | "captainsEnabled"
   | "backgroundCompactionEnabled";
 
 const updateSettings = (environmentId: EnvironmentId, patch: ServerSettingsPatch) =>
@@ -138,8 +138,8 @@ function HiddenSettingsSection(props: { readonly environments: ReadonlyArray<Lab
   const preferences = useAtomValue(preferencesAtom);
   const hiddenSettings = useHiddenSettingsState();
   if (!hiddenSettingsVisible(hiddenSettings)) return null;
-  const leads = props.environments.filter(
-    (entry) => entry.config.environment.capabilities.leads === true,
+  const captains = props.environments.filter(
+    (entry) => entry.config.environment.capabilities.captains === true,
   );
   return (
     <>
@@ -160,13 +160,17 @@ function HiddenSettingsSection(props: { readonly environments: ReadonlyArray<Lab
           />
         )}
       </GroupedSection>
-      {leads.length === 0 ? null : (
+      {captains.length === 0 ? null : (
         <GroupedSection
-          title={`${m(hiddenSettingsTitle)}: ${m(msg("T3 Leads"))}`}
+          title={`${m(hiddenSettingsTitle)}: ${m(msg("T3 Captains"))}`}
           footer={m(msg("Let one thread run your other threads for you."))}
         >
-          {leads.map((entry) => (
-            <MachineBetaRow key={entry.environmentId} environment={entry} setting="leadsEnabled" />
+          {captains.map((entry) => (
+            <MachineBetaRow
+              key={entry.environmentId}
+              environment={entry}
+              setting="captainsEnabled"
+            />
           ))}
         </GroupedSection>
       )}

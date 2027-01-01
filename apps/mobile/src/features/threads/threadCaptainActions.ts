@@ -14,24 +14,24 @@ import { appAtomRegistry } from "../../state/atom-registry";
 import { threadEnvironment } from "../../state/threads";
 import { showThreadUndoNotice } from "../home/thread-undo-notice";
 
-/** Makes a thread a lead, or an ordinary thread again. Resolves to whether it did. */
-export async function setThreadLead(
+/** Makes a thread a captain, or an ordinary thread again. Resolves to whether it did. */
+export async function setThreadCaptain(
   thread: Pick<EnvironmentThreadShell, "environmentId" | "id">,
-  lead: boolean,
+  captain: boolean,
   m: M,
 ): Promise<boolean> {
   const result = await runAtomCommand(
     appAtomRegistry,
-    threadEnvironment.setLead,
-    { environmentId: thread.environmentId, input: { threadId: thread.id, lead } },
+    threadEnvironment.setCaptain,
+    { environmentId: thread.environmentId, input: { threadId: thread.id, captain } },
     { reportFailure: false },
   );
   if (result._tag === "Success") return true;
   if (!isAtomCommandInterrupted(result)) {
     Dialog.alert(
-      lead
-        ? m(msg("Could not make this thread a lead"))
-        : m(msg("Could not turn this lead back into a thread")),
+      captain
+        ? m(msg("Could not make this thread a captain"))
+        : m(msg("Could not turn this captain back into a thread")),
       errorDisplayMessage(squashAtomCommandFailure(result), m) ??
         m(msg("Check the connection and try again.")),
     );
@@ -41,19 +41,19 @@ export async function setThreadLead(
 
 type Move = { readonly to: ThreadId } | { readonly from: ThreadId };
 
-/** Moves a thread to a lead, or takes it back from the one that runs it. Both can be undone. */
-export async function moveThreadToLead(
+/** Moves a thread to a captain, or takes it back from the one that runs it. Both can be undone. */
+export async function moveThreadToCaptain(
   thread: Pick<EnvironmentThreadShell, "environmentId" | "id">,
   move: Move,
   m: M,
 ): Promise<void> {
   const moves = "to" in move;
   const sequence = ThreadUndo.nextSequence();
-  const claim = ThreadUndo.begin("lead", `${thread.environmentId}:${thread.id}`);
+  const claim = ThreadUndo.begin("captain", `${thread.environmentId}:${thread.id}`);
   const send = async (direction: Move) => {
     const result = await runAtomCommand(
       appAtomRegistry,
-      threadEnvironment.assignLead,
+      threadEnvironment.assignCaptain,
       { environmentId: thread.environmentId, input: { threadId: thread.id, move: direction } },
       { reportFailure: false },
     );
@@ -61,8 +61,8 @@ export async function moveThreadToLead(
     if (!isAtomCommandInterrupted(result)) {
       Dialog.alert(
         "from" in direction
-          ? m(msg("Could not remove the thread from the lead"))
-          : m(msg("Could not move the thread to the lead")),
+          ? m(msg("Could not remove the thread from the captain"))
+          : m(msg("Could not move the thread to the captain")),
         errorDisplayMessage(squashAtomCommandFailure(result), m) ??
           m(msg("Check the connection and try again.")),
       );
@@ -74,7 +74,7 @@ export async function moveThreadToLead(
     return;
   }
   showThreadUndoNotice({
-    action: moves ? "MovedToLead" : "RemovedFromLead",
+    action: moves ? "MovedToCaptain" : "RemovedFromCaptain",
     sequence,
     claim,
     undo: async () => void (await send(moves ? { from: move.to } : { to: move.from })),

@@ -1,33 +1,33 @@
-import { leadStatusText, type LeadStatus } from "@t3tools/client-runtime/state/lead";
+import { captainStatusText, type CaptainStatus } from "@t3tools/client-runtime/state/captain";
 import { T, useMessages } from "gt-react";
 import { CircleDashedIcon, CircleHelpIcon } from "lucide-react";
 
 import { observeVisibleAnimation } from "~/lib/visibleAnimation";
 import { InlineButton } from "../ui/button";
 
-/** The last line of a lead's chat while anything is still going on, or went wrong. */
-export function LeadStatusLine(props: {
-  readonly status: LeadStatus;
+/** The last line of a captain's chat while anything is still going on, or went wrong. */
+export function CaptainStatusLine(props: {
+  readonly status: CaptainStatus;
   readonly onShowActivity: () => void;
 }) {
   const m = useMessages();
   const { status } = props;
   return (
     <div
-      data-lead-status={status.kind}
+      data-captain-status={status.kind}
       className="mx-auto flex h-10 w-full max-w-(--chat-content-max-width) items-start px-1 pt-1 text-xs text-muted-foreground"
     >
       {status.kind === "working" ? (
         <span
           role="status"
-          aria-label={leadStatusText(status, m)}
+          aria-label={captainStatusText(status, m)}
           className="flex h-4 items-center gap-2"
         >
           <span ref={observeVisibleAnimation} aria-hidden className="flex gap-1.5">
             {[0, 1, 2].map((dot) => (
               <span
                 key={dot}
-                // A lead can work for hours: few repaints, and none while nobody looks.
+                // A captain can work for hours: few repaints, and none while nobody looks.
                 className="size-1.5 rounded-full bg-muted-foreground/60 [animation-play-state:var(--visible-animation-state,paused)]! [animation-timing-function:steps(6)]! motion-safe:animate-pulse"
                 style={{ animationDelay: `${dot * 160}ms` }}
               />
@@ -46,7 +46,7 @@ export function LeadStatusLine(props: {
         </span>
       ) : (
         <span className="flex items-center gap-1.5">
-          {leadStatusText(status, m)}
+          {captainStatusText(status, m)}
           <InlineButton onClick={props.onShowActivity}>
             <T>Show its activity</T>
           </InlineButton>

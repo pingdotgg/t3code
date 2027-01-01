@@ -68,7 +68,7 @@ import { isUnreachableFolder } from "../workspace/WorkspacePaths.ts";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import {
   EMPTY_MCP_PROVIDER_SESSION_TOOLS,
-  isLeadSession,
+  isCaptainSession,
   type McpProviderSessionConfig,
   type McpProviderSessionTools,
 } from "@t3tools/provider-core/server/mcpSession";
@@ -85,7 +85,7 @@ import { readLoginShellVariables } from "../os-jank.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { threadPullRequestsOf } from "../sourceControl/threadPullRequests.ts";
 import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
-import { originalTaskId } from "./lead.ts";
+import { originalTaskId } from "./captain.ts";
 import * as AgentPullRequestEnds from "./AgentPullRequestEnds.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
@@ -707,8 +707,8 @@ export const layerWithOptions = (
             const settings = yield* serverSettings.value.getSettings;
             settingsRead = settings;
             const thread = yield* projectionStore.getThread(threadId);
-            // Its threads use the user's servers; a lead only runs them. What is off stays off.
-            if (thread.lead != null) {
+            // Its threads use the user's servers; a captain only runs them. What is off stays off.
+            if (thread.captain != null) {
               const off = resolveAgentTools(settings, thread.projectId, thread.toolOverrides);
               return {
                 mcpProject: undefined,
@@ -944,7 +944,8 @@ export const layerWithOptions = (
             const settings = yield* serverSettings.value.getSettings.pipe(
               Effect.orElseSucceed(() => undefined),
             );
-            if (!mcpGatewayEnabled || settings === undefined || thread.lead != null) return session;
+            if (!mcpGatewayEnabled || settings === undefined || thread.captain != null)
+              return session;
             const configured = resolveAgentTools(settings, thread.projectId, thread.toolOverrides);
             // Compare before shell expansion and OAuth routing so unchanged turns do neither.
             if (configured.fingerprint === fingerprint) return session;
@@ -999,18 +1000,18 @@ export const layerWithOptions = (
             ]);
             if (browserToolsAvailable) capabilities.add("preview");
             if (deviceToolsAvailable) capabilities.add("device");
-            const { subagent, lead } = yield* Effect.gen(function* () {
-              const { lead, lineage } = yield* projectionStore.getThread(threadId);
+            const { subagent, captain } = yield* Effect.gen(function* () {
+              const { captain, lineage } = yield* projectionStore.getThread(threadId);
               const parentId =
                 lineage.relationshipToParent === "subagent" ? lineage.parentThreadId : null;
               return {
-                // A lead's threads see their work through, as threads of the user do.
+                // A captain's threads see their work through, as threads of the user do.
                 subagent:
-                  parentId !== null && (yield* projectionStore.getThread(parentId)).lead == null,
-                lead: lead != null,
+                  parentId !== null && (yield* projectionStore.getThread(parentId)).captain == null,
+                captain: captain != null,
               };
             }).pipe(
-              // A failed read must not hand a lead every tool.
+              // A failed read must not hand a captain every tool.
               Effect.catch((cause) =>
                 Effect.flatMap(mcpSessions.read(threadId), (last) =>
                   last === undefined && cause._tag !== "ProjectionStoreThreadNotFoundError"
@@ -1021,15 +1022,15 @@ export const layerWithOptions = (
                       })
                     : Effect.succeed({
                         subagent: last?.subagent === true,
-                        lead: isLeadSession(last),
+                        captain: isCaptainSession(last),
                       }),
                 ),
               ),
             );
-            if (lead) capabilities.add("lead");
+            if (captain) capabilities.add("captain");
             const backgroundWait = yield* registry.get(providerInstanceId).pipe(
               Effect.flatMap((adapter) => adapter.getCapabilities()),
-              Effect.map((adapter) => !lead && adapter.tools.supportsBackgroundWait === true),
+              Effect.map((adapter) => !captain && adapter.tools.supportsBackgroundWait === true),
               Effect.option,
             );
             if (Option.getOrElse(backgroundWait, () => false)) {
@@ -1061,7 +1062,7 @@ export const layerWithOptions = (
                   resolved.capabilities.has("background-wait") === backgroundWait.value) &&
                 // A credential issued while the lineage read failed is replaced once it works.
                 (resolved.thread.subagent === true) === subagent &&
-                resolved.capabilities.has("lead") === lead
+                resolved.capabilities.has("captain") === captain
               ) {
                 // The credential stays; the user's tools are re-read on
                 // every prepare so a reopened process picks up an edit. Routing reads the
@@ -2908,7 +2909,7 @@ export const layerWithOptions = (
           // Follow-up tasks name their run; the initial task is the node the child forked from.
           const taskId = runs.at(-1)?.delegatedTaskId ?? originalTaskId(thread);
           const parentThreadId = thread.lineage.parentThreadId;
-          // A thread the user moved to a lead stays theirs.
+          // A thread the user moved to a captain stays theirs.
           if (parentThreadId === null || taskId === undefined || thread.takenOver != null) {
             return undefined;
           }
@@ -3479,7 +3480,7 @@ export const layerWithOptions = (
                 Effect.flatMap((mode) =>
                   runtime.startTurn({
                     ...input,
-                    agentFeedback: input.appThread.lead == null ? mode : "off",
+                    agentFeedback: input.appThread.captain == null ? mode : "off",
                   }),
                 ),
                 turnMetrics("send", input.modelSelection.model),

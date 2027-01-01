@@ -39,7 +39,7 @@ export function useThreadFind({
   serverSkills = false,
   providerInstanceId = null,
   skills = EMPTY_SKILLS,
-  skipLeadWork = false,
+  skipCaptainWork = false,
 }: {
   thread: ScopedThreadRef | null;
   enabled: boolean;
@@ -47,7 +47,7 @@ export function useThreadFind({
   serverSkills?: boolean;
   providerInstanceId?: ProviderInstanceId | null;
   skills?: readonly InlineSkill[];
-  skipLeadWork?: boolean;
+  skipCaptainWork?: boolean;
 }) {
   const skillsKey = serverSkills
     ? skills.map(({ name, displayName }) => `${name}\0${displayName ?? ""}`).join("\n")
@@ -69,7 +69,7 @@ export function useThreadFind({
   const theme = useRenderedAppearance();
   const stepped = state.localSelection;
   const viewChanged =
-    stepped !== null && (stepped.theme !== theme || stepped.skipLeadWork !== skipLeadWork);
+    stepped !== null && (stepped.theme !== theme || stepped.skipCaptainWork !== skipCaptainWork);
   const requestId = viewChanged ? state.navigationId : state.requestId;
   const restart =
     viewChanged && stepped.navigationId > state.requestId
@@ -89,7 +89,7 @@ export function useThreadFind({
     providerInstanceId,
     progressive,
     theme,
-    skipLeadWork,
+    skipCaptainWork,
   );
   const status: "loading" | "error" | null = remote.error
     ? "error"
@@ -101,7 +101,7 @@ export function useThreadFind({
     remote.data,
     remote.navigationId,
     theme,
-    skipLeadWork,
+    skipCaptainWork,
   );
   const count = remote.data?.totalMatches ?? 0;
   const activeIndex = localSelection?.activeIndex ?? remote.data?.activeIndex ?? 0;
@@ -139,7 +139,7 @@ export function useThreadFind({
         remote.data,
         remote.navigationId,
         theme,
-        skipLeadWork,
+        skipCaptainWork,
       );
       const pending = previous.navigationId !== (local?.navigationId ?? remote.navigationId);
       const selected = local?.match ?? remote.data?.match;
@@ -171,7 +171,7 @@ export function useThreadFind({
           navigationId: nextNavigationId,
           localSelection: {
             theme,
-            skipLeadWork,
+            skipCaptainWork,
             base: remote.data,
             baseNavigationId: remote.navigationId,
             activeIndex: nextIndex,
@@ -321,10 +321,10 @@ function rebaseLocalSelection(
   data: OrchestrationV2SearchThreadResult | null,
   navigationId: number,
   theme: ThemeAppearance,
-  skipLeadWork: boolean,
+  skipCaptainWork: boolean,
 ) {
   if (!selection || !data || selection.theme !== theme) return null;
-  if (selection.skipLeadWork !== skipLeadWork) return null;
+  if (selection.skipCaptainWork !== skipCaptainWork) return null;
   if (selection.base === data && selection.baseNavigationId === navigationId) return selection;
   if (navigationId >= selection.navigationId) return null;
   const entry = data.navigation?.find((entry) => entry.entryId === selection.match.entryId);
@@ -344,7 +344,7 @@ function useServerResults(
   providerInstanceId: ProviderInstanceId | null,
   progressive: boolean,
   theme: ThemeAppearance,
-  skipLeadWork: boolean,
+  skipCaptainWork: boolean,
 ) {
   const answerLabel = noneSelectedLabel(useMessages());
   const skillLabels = serverSkills
@@ -368,7 +368,7 @@ function useServerResults(
             serverSkills,
             providerInstanceId,
             noneSelectedLabel: answerLabel,
-            skipLeadWork,
+            skipCaptainWork,
           }),
         }
       : null;
@@ -391,7 +391,7 @@ function useServerResults(
         serverSkills ? providerInstanceId : skillLabels,
         theme,
         answerLabel,
-        skipLeadWork,
+        skipCaptainWork,
       ])
     : null;
   const [previous, setPrevious] = useState({

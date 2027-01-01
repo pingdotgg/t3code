@@ -1,19 +1,19 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
-  LEAD_THREAD_GROUPS,
-  leadRequestsByThread,
-  leadRequestText,
-  leadRowThreadKey,
-  leadThreadModel,
-  canRemoveFromLead,
-  groupLeadThreads,
-  pickLeadRequest,
-  sharedLeadModel,
-  type LeadRequest,
-  type LeadThreadGroup,
-  type LeadThreadModel,
-} from "@t3tools/client-runtime/state/lead";
+  CAPTAIN_THREAD_GROUPS,
+  captainRequestsByThread,
+  captainRequestText,
+  captainRowThreadKey,
+  captainThreadModel,
+  canRemoveFromCaptain,
+  groupCaptainThreads,
+  pickCaptainRequest,
+  sharedCaptainModel,
+  type CaptainRequest,
+  type CaptainThreadGroup,
+  type CaptainThreadModel,
+} from "@t3tools/client-runtime/state/captain";
 import { formatSubagentDisplayTitle } from "@t3tools/client-runtime/state/subagent-display";
 import { promptTitle } from "@t3tools/client-runtime/state/subagentRuntime";
 import {
@@ -43,8 +43,8 @@ import {
 } from "lucide-react";
 import { useState, type ComponentType, type ReactNode } from "react";
 
-import { useLeadActivityStore } from "~/leadActivityStore";
-import { useMoveToLead } from "~/hooks/useMoveToLead";
+import { useCaptainActivityStore } from "~/captainActivityStore";
+import { useMoveToCaptain } from "~/hooks/useMoveToCaptain";
 import { useSideThreadTrigger } from "~/hooks/useSideThreadTrigger";
 import { useOpenPrLink } from "~/lib/openPullRequestLink";
 import { openSideThread } from "~/lib/sideChatPane";
@@ -61,8 +61,8 @@ import { useLinkedThreadOpener } from "~/state/linkedThreadView";
 import { useEnvironmentScope } from "~/state/session";
 import {
   environmentThreadShells,
-  leadRequestsAtom,
-  leadRequestThreadsAtom,
+  captainRequestsAtom,
+  captainRequestThreadsAtom,
   threadEnvironment,
   threadFamilies,
 } from "~/state/threads";
@@ -81,7 +81,7 @@ import { Spinner } from "../ui/spinner";
 import { toastManager } from "../ui/toast";
 import { AgentElapsed } from "./AgentElapsed";
 import { useOwnerWindow } from "~/lib/ownerWindow";
-import { focusLeadRequest } from "./LeadRequests";
+import { focusCaptainRequest } from "./CaptainRequests";
 import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
 import { THREAD_DETAILS_PANEL_ROW_CLASS } from "./threadDetailsPanelStyles";
 import { toSubagentElapsedInput } from "./threadSubagentsPanel.logic";
@@ -92,7 +92,7 @@ const GROUP_PREVIEW = 8;
 const SEARCH_FROM = 8;
 
 const GROUP_ICON: Record<
-  LeadThreadGroup,
+  CaptainThreadGroup,
   { icon: ComponentType<{ className?: string; "aria-hidden"?: boolean }>; className: string }
 > = {
   needsYou: { icon: CircleHelpFilledIcon, className: "text-warning" },
@@ -110,7 +110,7 @@ const rowTitle = (row: ThreadSubagentOverviewRow) =>
 
 /** What a row says of its thread's time; null when its group says it all. */
 function rowState(
-  group: LeadThreadGroup,
+  group: CaptainThreadGroup,
   row: ThreadSubagentOverviewRow,
   environmentId: ScopedThreadRef["environmentId"],
 ): ReactNode {
@@ -140,7 +140,7 @@ function rowState(
   }
 }
 
-function ModelName({ model: { label, provider } }: { readonly model: LeadThreadModel }) {
+function ModelName({ model: { label, provider } }: { readonly model: CaptainThreadModel }) {
   return (
     <span className="inline-flex min-w-0 items-center gap-1 text-xs font-normal text-muted-foreground">
       {provider === undefined ? null : (
@@ -158,18 +158,18 @@ function ModelName({ model: { label, provider } }: { readonly model: LeadThreadM
 }
 
 /**
- * The pull request a thread works on. Opens beside the lead, so review needs no other thread.
+ * The pull request a thread works on. Opens beside the captain, so review needs no other thread.
  * A button cannot hold another, so it lies over the row, on the line below the title.
  */
 function RowPullRequest({
   link,
-  leadRef,
+  captainRef,
 }: {
   link: ThreadPullRequestLink;
-  leadRef: ScopedThreadRef;
+  captainRef: ScopedThreadRef;
 }) {
   const m = useMessages();
-  const openLink = useOpenPrLink(leadRef);
+  const openLink = useOpenPrLink(captainRef);
   const state = resolvePullRequestState(
     { state: link.snapshot?.state ?? "open", isDraft: link.snapshot?.isDraft ?? false },
     m,
@@ -179,7 +179,7 @@ function RowPullRequest({
       <state.Icon aria-hidden className={cn("size-3.5 shrink-0", state.toneClassName)} />
       <InlineButton
         aria-label={`#${link.number} ${state.label}`}
-        onClick={(event) => openLink(event, link.url, leadRef)}
+        onClick={(event) => openLink(event, link.url, captainRef)}
       >
         #{link.number}
       </InlineButton>
@@ -188,10 +188,10 @@ function RowPullRequest({
 }
 
 /** A row's click: its request in the chat when it has one, else its thread beside the chat. */
-function LeadThreadButton(props: {
+function CaptainThreadButton(props: {
   readonly row: ThreadSubagentOverviewRow;
   readonly title: string;
-  readonly leadRef: ScopedThreadRef;
+  readonly captainRef: ScopedThreadRef;
   readonly onShowRequest: (() => void) | undefined;
   readonly onOpen: (threadId: ThreadId, intent: SideThreadOpenIntent) => void;
   readonly onRemove: (() => void) | undefined;
@@ -202,7 +202,7 @@ function LeadThreadButton(props: {
   const { row, onRemove, onShowRequest } = props;
   const { childThreadId } = row;
   const remote = useLinkedThreadOpener(
-    props.leadRef,
+    props.captainRef,
     childThreadId === null ? (row.rawSubagent ?? row.subagent)?.remoteChild : undefined,
     props.title,
   );
@@ -210,13 +210,13 @@ function LeadThreadButton(props: {
     childThreadId !== null
       ? (intent: SideThreadOpenIntent) => props.onOpen(childThreadId, intent)
       : remote
-        ? // A plain click keeps the lead's chat on screen here too.
+        ? // A plain click keeps the captain's chat on screen here too.
           (intent: SideThreadOpenIntent) => remote.open(intent === "primary" ? "panel" : intent)
         : null;
   return (
     <button
       type="button"
-      data-lead-thread={childThreadId ?? row.key}
+      data-captain-thread={childThreadId ?? row.key}
       disabled={openThread === null && onShowRequest === undefined}
       {...sideThreadTrigger(
         (intent) => {
@@ -224,7 +224,7 @@ function LeadThreadButton(props: {
             onShowRequest();
           } else openThread?.(intent);
         },
-        { extra: onRemove && { label: gt`Remove from lead`, run: onRemove } },
+        { extra: onRemove && { label: gt`Remove from captain`, run: onRemove } },
       )}
       className={cn(
         "flex cursor-pointer items-center outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:cursor-default",
@@ -238,11 +238,11 @@ function LeadThreadButton(props: {
 }
 
 /**
- * A lead's thread details: the threads it runs, those that need the user first. The user talks
- * to the lead, so a row says how its thread is doing. One that needs them brings up its request
+ * A captain's thread details: the threads it runs, those that need the user first. The user talks
+ * to the captain, so a row says how its thread is doing. One that needs them brings up its request
  * in the chat; the rest open beside it.
  */
-export function LeadThreadsPanel({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
+export function CaptainThreadsPanel({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
   const gt = useGT();
   const m = useMessages();
   const navigate = useNavigate();
@@ -259,17 +259,17 @@ export function LeadThreadsPanel({ threadRef }: { readonly threadRef: ScopedThre
   const providersByEnvironment = useEnvironmentProvidersIgnoringCheckedAt();
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const stopThread = useAtomCommand(threadEnvironment.interruptTurn, { reportFailure: false });
-  const moveToLead = useMoveToLead();
+  const moveToCaptain = useMoveToCaptain();
   const threadKey = scopedThreadKey(threadRef);
-  const activityShown = useLeadActivityStore((state) => state.shown.has(threadKey));
+  const activityShown = useCaptainActivityStore((state) => state.shown.has(threadKey));
   const [stopping, setStopping] = useState(false);
   const [query, setQuery] = useState<string | null>(null);
-  const [toggled, setToggled] = useState<ReadonlySet<LeadThreadGroup>>(() => new Set());
-  const [full, setFull] = useState<ReadonlySet<LeadThreadGroup>>(() => new Set());
+  const [toggled, setToggled] = useState<ReadonlySet<CaptainThreadGroup>>(() => new Set());
+  const [full, setFull] = useState<ReadonlySet<CaptainThreadGroup>>(() => new Set());
 
-  const requests = useAtomValue(leadRequestsAtom(threadRef));
-  const requestThreads = useAtomValue(leadRequestThreadsAtom(threadRef));
-  const requestByThread = leadRequestsByThread(requests);
+  const requests = useAtomValue(captainRequestsAtom(threadRef));
+  const requestThreads = useAtomValue(captainRequestThreadsAtom(threadRef));
+  const requestByThread = captainRequestsByThread(requests);
 
   const { rows } = deriveThreadSubagentsOverview({
     currentThreadId: threadId,
@@ -283,12 +283,12 @@ export function LeadThreadsPanel({ threadRef }: { readonly threadRef: ScopedThre
   const models = new Map(
     rows.map((row) => [
       row.key,
-      leadThreadModel(row, (remote) => providersByEnvironment.get(remote ?? environmentId), m),
+      captainThreadModel(row, (remote) => providersByEnvironment.get(remote ?? environmentId), m),
     ]),
   );
-  const sharedModel = sharedLeadModel([...models.values()]);
+  const sharedModel = sharedCaptainModel([...models.values()]);
   const folded = foldSearchQuery(query ?? "");
-  const groups = groupLeadThreads(
+  const groups = groupCaptainThreads(
     folded === "" ? rows : rows.filter((row) => foldSearchQuery(rowTitle(row)).includes(folded)),
     requestThreads,
     environmentId,
@@ -302,7 +302,7 @@ export function LeadThreadsPanel({ threadRef }: { readonly threadRef: ScopedThre
   const anyLive = (["needsYou", "working", "waiting"] as const).some(
     (group) => groups.get(group)!.length > 0,
   );
-  const toggle = (setter: typeof setToggled, group: LeadThreadGroup) =>
+  const toggle = (setter: typeof setToggled, group: CaptainThreadGroup) =>
     setter((current) => {
       const next = new Set(current);
       if (!next.delete(group)) next.add(group);
@@ -320,25 +320,25 @@ export function LeadThreadsPanel({ threadRef }: { readonly threadRef: ScopedThre
     openSideThread({
       threadRef: scopeThreadRef(environmentId, childThreadId),
       panelRef: threadRef,
-      // A plain click keeps the lead's chat on screen, whatever subagents do elsewhere.
+      // A plain click keeps the captain's chat on screen, whatever subagents do elsewhere.
       intent: intent === "primary" ? "panel" : intent === "alternate" ? "main" : intent,
       navigate: (ref) =>
         void navigate({ to: "/$environmentId/$threadId", params: buildThreadRouteParams(ref) }),
     });
 
-  /** Undefined for a row the lead cannot give back, such as a thread one of its threads runs. */
+  /** Undefined for a row the captain cannot give back, such as a thread one of its threads runs. */
   const removal = ({ childShell }: ThreadSubagentOverviewRow) =>
-    canOperate && childShell !== null && canRemoveFromLead(childShell, threadId)
-      ? () => moveToLead([scopeThreadRef(environmentId, childShell.id)], { from: threadId })
+    canOperate && childShell !== null && canRemoveFromCaptain(childShell, threadId)
+      ? () => moveToCaptain([scopeThreadRef(environmentId, childShell.id)], { from: threadId })
       : undefined;
 
-  const showRequest = (request: LeadRequest) => {
-    pickLeadRequest(appAtomRegistry, threadRef, request.key);
-    focusLeadRequest(view.document);
+  const showRequest = (request: CaptainRequest) => {
+    pickCaptainRequest(appAtomRegistry, threadRef, request.key);
+    focusCaptainRequest(view.document);
   };
 
   return (
-    <div data-testid="lead-threads" className="pb-1.5">
+    <div data-testid="captain-threads" className="pb-1.5">
       <div className="flex min-h-10 items-center gap-0.5 ps-4.5 pe-2 pt-1.5">
         <div className="flex min-w-0 flex-1 items-center gap-2">
           <h3 className="shrink-0 text-sm font-semibold text-foreground tabular-nums">
@@ -373,14 +373,14 @@ export function LeadThreadsPanel({ threadRef }: { readonly threadRef: ScopedThre
             <Button
               variant="ghost-muted"
               size="icon-xs"
-              aria-label={activityShown ? gt`Hide lead activity` : gt`Show lead activity`}
+              aria-label={activityShown ? gt`Hide captain activity` : gt`Show captain activity`}
               aria-pressed={activityShown}
-              onClick={() => useLeadActivityStore.getState().setShown(threadKey, !activityShown)}
+              onClick={() => useCaptainActivityStore.getState().setShown(threadKey, !activityShown)}
             >
               {activityShown ? <EyeOffIcon /> : <EyeIcon />}
             </Button>
           }
-          label={activityShown ? gt`Hide lead activity` : gt`Show lead activity`}
+          label={activityShown ? gt`Hide captain activity` : gt`Show captain activity`}
         />
         {canOperate && busy ? (
           <SharedTooltipTrigger
@@ -395,7 +395,7 @@ export function LeadThreadsPanel({ threadRef }: { readonly threadRef: ScopedThre
                 {stopping ? <Spinner size="xs" /> : <SquareIcon className="fill-current" />}
               </Button>
             }
-            label={gt`Stop the lead and all its threads`}
+            label={gt`Stop the captain and all its threads`}
           />
         ) : null}
       </div>
@@ -424,16 +424,16 @@ export function LeadThreadsPanel({ threadRef }: { readonly threadRef: ScopedThre
             </Button>
           ) : (
             <T>
-              Threads the lead starts show up here. To hand it one of yours, drag the thread onto
-              the lead in the sidebar.
+              Threads the captain starts show up here. To hand it one of yours, drag the thread onto
+              the captain in the sidebar.
             </T>
           )}
         </p>
       ) : null}
-      {LEAD_THREAD_GROUPS.map((group) => {
+      {CAPTAIN_THREAD_GROUPS.map((group) => {
         const members = groups.get(group)!;
         if (members.length === 0) return null;
-        // Beside live work, what is over starts folded: the lead handles failures. A search opens all it finds.
+        // Beside live work, what is over starts folded: the captain handles failures. A search opens all it finds.
         const isOver = group === "done" || group === "stopped";
         const startsOpen = !anyLive || !(isOver || group === "failed");
         const isOpen = folded !== "" || startsOpen !== toggled.has(group);
@@ -444,7 +444,7 @@ export function LeadThreadsPanel({ threadRef }: { readonly threadRef: ScopedThre
               type="button"
               aria-expanded={isOpen}
               onClick={() => toggle(setToggled, group)}
-              className="group/lead-group flex h-7 w-full cursor-pointer items-center gap-1.5 rounded-lg px-2.5 text-left text-2xs font-medium text-muted-foreground outline-none select-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+              className="group/captain-group flex h-7 w-full cursor-pointer items-center gap-1.5 rounded-lg px-2.5 text-left text-2xs font-medium text-muted-foreground outline-none select-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
             >
               {group === "needsYou" ? (
                 <T context="group of threads that wait for the user">Needs you</T>
@@ -465,7 +465,7 @@ export function LeadThreadsPanel({ threadRef }: { readonly threadRef: ScopedThre
                 className={cn(
                   "ms-auto size-3.5 transition-transform motion-reduce:transition-none",
                   isOpen
-                    ? "rotate-90 opacity-0 group-hover/lead-group:opacity-100 group-focus-visible/lead-group:opacity-100"
+                    ? "rotate-90 opacity-0 group-hover/captain-group:opacity-100 group-focus-visible/captain-group:opacity-100"
                     : "rtl:rotate-180",
                 )}
               />
@@ -482,20 +482,20 @@ export function LeadThreadsPanel({ threadRef }: { readonly threadRef: ScopedThre
                   );
                   const request =
                     group === "needsYou"
-                      ? requestByThread.get(leadRowThreadKey(row, environmentId) ?? "")
+                      ? requestByThread.get(captainRowThreadKey(row, environmentId) ?? "")
                       : undefined;
                   const detail =
                     request !== undefined
-                      ? leadRequestText(request, m)
+                      ? captainRequestText(request, m)
                       : group === "failed"
                         ? row.childShell?.lastError
                         : undefined;
                   return (
                     <li key={row.key} className="relative">
-                      <LeadThreadButton
+                      <CaptainThreadButton
                         row={row}
                         title={title}
-                        leadRef={threadRef}
+                        captainRef={threadRef}
                         onShowRequest={request && (() => showRequest(request))}
                         onOpen={open}
                         onRemove={removal(row)}
@@ -532,8 +532,8 @@ export function LeadThreadsPanel({ threadRef }: { readonly threadRef: ScopedThre
                             </span>
                           ) : null}
                         </span>
-                      </LeadThreadButton>
-                      {link === null ? null : <RowPullRequest link={link} leadRef={threadRef} />}
+                      </CaptainThreadButton>
+                      {link === null ? null : <RowPullRequest link={link} captainRef={threadRef} />}
                     </li>
                   );
                 })}
@@ -551,7 +551,7 @@ export function LeadThreadsPanel({ threadRef }: { readonly threadRef: ScopedThre
           </section>
         );
       })}
-      {folded !== "" && LEAD_THREAD_GROUPS.every((group) => groups.get(group)!.length === 0) ? (
+      {folded !== "" && CAPTAIN_THREAD_GROUPS.every((group) => groups.get(group)!.length === 0) ? (
         <p className="px-4.5 pb-3 text-xs text-muted-foreground">
           <T>No thread matches.</T>
         </p>

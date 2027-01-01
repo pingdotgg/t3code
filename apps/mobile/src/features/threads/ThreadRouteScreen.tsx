@@ -1447,7 +1447,7 @@ function ThreadRouteContent(
           branch: null,
           worktreePath: null,
           startFromOrigin: false,
-          ...(selectedThread.lead ? { lead: true } : {}),
+          ...(selectedThread.captain ? { captain: true } : {}),
         },
         m,
       ),
@@ -1597,7 +1597,7 @@ function ThreadRouteContent(
   if (hasSubagents && !props.inspectorPresentation) {
     activityItems.push({
       id: "thread-agents",
-      title: selectedThread?.lead ? gt`Threads` : gt`Agents`,
+      title: selectedThread?.captain ? gt`Threads` : gt`Agents`,
       icon: "person.2",
       onPress: handleOpenAgentsInspector,
     });

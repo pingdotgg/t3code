@@ -85,7 +85,7 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
-import { isRunBy } from "./lead.ts";
+import { isRunBy } from "./captain.ts";
 import * as CommandOutputHub from "./CommandOutputHub.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import { providerTurnCapabilities } from "./CommandPolicy.ts";
@@ -619,15 +619,15 @@ export interface ThreadManagementServiceShape {
     boolean,
     Orchestrator.OrchestratorV2Error | ThreadManagementProviderInstanceDisabledError
   >;
-  /** Asks a lead's user something its turn does not wait for. */
-  readonly askLeadUser: (input: {
+  /** Asks a captain's user something its turn does not wait for. */
+  readonly askCaptainUser: (input: {
     readonly threadId: ThreadId;
     readonly commandId: CommandId;
     readonly question: string;
     readonly choices: ReadonlyArray<string>;
   }) => Effect.Effect<void, Orchestrator.OrchestratorV2Error>;
-  /** Shows the user where a lead's work stands, on its card in the thread lists. */
-  readonly setLeadStatus: (input: {
+  /** Shows the user where a captain's work stands, on its card in the thread lists. */
+  readonly setCaptainStatus: (input: {
     readonly threadId: ThreadId;
     readonly commandId: CommandId;
     readonly status: string;
@@ -1324,9 +1324,9 @@ const make = Effect.gen(function* () {
   });
 
   /** Untraced: the lookup is part of its caller's span. */
-  const activeLeadRun = Effect.fnUntraced(function* (
+  const activeCaptainRun = Effect.fnUntraced(function* (
     input: { readonly threadId: ThreadId; readonly commandId: CommandId },
-    commandType: "lead_question.record" | "lead_status.record",
+    commandType: "captain_question.record" | "captain_status.record",
   ) {
     const run = latestActiveRun(
       yield* orchestrator.getThreadRecords(input.threadId, ["runs"], {
@@ -1337,22 +1337,22 @@ const make = Effect.gen(function* () {
     return yield* new Orchestrator.OrchestratorDispatchError({
       commandId: input.commandId,
       commandType,
-      cause: "The lead has no active turn.",
+      cause: "The captain has no active turn.",
     });
   });
 
-  const askLeadUser: ThreadManagementServiceShape["askLeadUser"] = Effect.fn(
-    "ThreadManagementService.askLeadUser",
+  const askCaptainUser: ThreadManagementServiceShape["askCaptainUser"] = Effect.fn(
+    "ThreadManagementService.askCaptainUser",
   )(function* (input) {
-    const type = "lead_question.record";
-    yield* orchestrator.dispatch({ type, runId: yield* activeLeadRun(input, type), ...input });
+    const type = "captain_question.record";
+    yield* orchestrator.dispatch({ type, runId: yield* activeCaptainRun(input, type), ...input });
   });
 
-  const setLeadStatus: ThreadManagementServiceShape["setLeadStatus"] = Effect.fn(
-    "ThreadManagementService.setLeadStatus",
+  const setCaptainStatus: ThreadManagementServiceShape["setCaptainStatus"] = Effect.fn(
+    "ThreadManagementService.setCaptainStatus",
   )(function* (input) {
-    const type = "lead_status.record";
-    yield* orchestrator.dispatch({ type, runId: yield* activeLeadRun(input, type), ...input });
+    const type = "captain_status.record";
+    yield* orchestrator.dispatch({ type, runId: yield* activeCaptainRun(input, type), ...input });
   });
 
   const submitRunOutput: ThreadManagementServiceShape["submitRunOutput"] = Effect.fn(
@@ -2474,12 +2474,12 @@ const make = Effect.gen(function* () {
                 reason: FORCE_STOP_REASON,
               });
         // A run that had ended with work left in the background stays completed, so nothing else
-        // takes back what a lead said about that work.
+        // takes back what a captain said about that work.
         const shell = yield* orchestrator.getThreadShell(input.threadId);
-        if (shell?.lead?.status !== undefined) {
+        if (shell?.captain?.status !== undefined) {
           yield* orchestrator
             .dispatch({
-              type: "lead_status.record",
+              type: "captain_status.record",
               commandId: CommandId.make(`${commandId}:status`),
               threadId: input.threadId,
               runId: run.id,
@@ -2862,7 +2862,7 @@ const make = Effect.gen(function* () {
         : [],
     );
     // Those that work for it now. Its records also name threads the user took back, and none that
-    // was idle when a lead took it over.
+    // was idle when a captain took it over.
     for (const threadId of yield* orchestrator.listAppOwnedChildThreadIds(input.threadId)) {
       if (idleChildThreadIds.has(threadId) && !activeChildThreadIds.has(threadId)) continue;
       yield* Effect.gen(function* () {
@@ -3111,8 +3111,8 @@ const make = Effect.gen(function* () {
     listProjectThreads,
     sendToThread,
     steerQueuedRun,
-    askLeadUser,
-    setLeadStatus,
+    askCaptainUser,
+    setCaptainStatus,
     submitRunOutput,
     assertProviderInstanceEnabled,
     isProviderInstanceEnabledForProject,

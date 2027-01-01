@@ -100,7 +100,7 @@ import { WorkflowOpeningBlock } from "./WorkflowOpeningBlock";
 import { useTallEnoughToFold } from "./useTallEnoughToFold";
 import { TimelineRowCtx, TimelineRowActivityCtx, type TimelineRow } from "./timelineRowContext";
 import {
-  LeadTimelineContext,
+  CaptainTimelineContext,
   MESSAGE_HEADING_LEVEL,
   MessageAuthorHeading,
   OwnerMessageAuthorContext,
@@ -1449,7 +1449,7 @@ const ACTIONS_REVEAL_CLASS_NAME =
 
 function UserMessageDeliveryMarker({ row }: { row: Extract<TimelineRow, { kind: "message" }> }) {
   const gt = useGT();
-  const isLead = use(LeadTimelineContext);
+  const isCaptain = use(CaptainTimelineContext);
   const intent = row.message.inputIntent;
   const delivery = resolveUserMessageDelivery({
     intent,
@@ -1467,8 +1467,8 @@ function UserMessageDeliveryMarker({ row }: { row: Extract<TimelineRow, { kind: 
   ) : cancelled ? (
     <span className="text-destructive">{gt({ context: "steer status" })`Cancelled`}</span>
   ) : null;
-  // A lead takes every message at once, so how one reached it is not worth a label.
-  if (!delivery.isSteer || (isLead && problem === null)) {
+  // A captain takes every message at once, so how one reached it is not worth a label.
+  if (!delivery.isSteer || (isCaptain && problem === null)) {
     return problem === null ? null : <div className={className}>{problem}</div>;
   }
   return (

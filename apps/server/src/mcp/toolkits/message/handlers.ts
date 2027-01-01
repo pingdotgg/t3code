@@ -23,13 +23,13 @@ const unreadFromUser = Effect.fn("MessageToolkit.unreadFromUser")(function* (thr
 });
 
 /** Untraced: a check at the start of each tool call, which has the span. */
-const requireLead = Effect.fnUntraced(function* () {
+const requireCaptain = Effect.fnUntraced(function* () {
   const scope = yield* McpInvocationContext.McpInvocationContext;
   const { thread } = yield* McpInvocationContext.requireThreadScope(scope, "This tool");
-  if (scope.capabilities.has("lead")) return thread;
+  if (scope.capabilities.has("captain")) return thread;
   return yield* new OrchestratorMcpFailure({
     code: "capability_denied",
-    message: "This thread is not a lead. Reply normally; the user sees your regular messages.",
+    message: "This thread is not a captain. Reply normally; the user sees your regular messages.",
   });
 });
 
@@ -45,8 +45,8 @@ const makeHandlers = Effect.sync(() => {
     ),
     message_user: McpToolAccess.actsAsCaller((input) =>
       Effect.gen(function* () {
-        const thread = yield* requireLead();
-        // A failed read must not keep the lead from speaking.
+        const thread = yield* requireCaptain();
+        // A failed read must not keep the captain from speaking.
         const unread = yield* unreadFromUser(thread.threadId).pipe(Effect.orElseSucceed(() => []));
         const seen = returned.get(thread.threadId);
         const fresh = unread.filter((item) => !seen?.has(item.messageId));
@@ -68,7 +68,7 @@ const makeHandlers = Effect.sync(() => {
         }
         const threads = yield* ThreadManagementService.ThreadManagementService;
         yield* threads
-          .askLeadUser({
+          .askCaptainUser({
             threadId: thread.threadId,
             commandId: yield* newCommandId(),
             question: input.question.text,
@@ -84,10 +84,10 @@ const makeHandlers = Effect.sync(() => {
     ),
     user_status_update: McpToolAccess.actsAsCaller((input) =>
       Effect.gen(function* () {
-        const thread = yield* requireLead();
+        const thread = yield* requireCaptain();
         const threads = yield* ThreadManagementService.ThreadManagementService;
         yield* threads
-          .setLeadStatus({
+          .setCaptainStatus({
             threadId: thread.threadId,
             commandId: yield* newCommandId(),
             status: input.status.replace(/\s+/g, " "),

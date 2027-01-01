@@ -76,7 +76,7 @@ import {
 } from "../telemetry/ProviderDimensions.ts";
 import { advertisedJsonSchema, linkOnlyParameters } from "./advertisedJsonSchema.ts";
 import * as McpClientInput from "./McpClientInput.ts";
-import { LEAD_TOOL_REFUSAL, LEAD_TOOLS } from "./leadTools.ts";
+import { CAPTAIN_TOOL_REFUSAL, CAPTAIN_TOOLS } from "./captainTools.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as McpToolAccess from "./McpToolAccess.ts";
 import * as McpToolExposure from "./McpToolExposure.ts";
@@ -2150,25 +2150,27 @@ const registerToolCall = Effect.fn("McpHttpServer.registerToolCall")(function* (
   });
 });
 
-const isLead = Effect.map(
+const isCaptain = Effect.map(
   Effect.serviceOption(McpInvocationContext.McpInvocationContext),
-  Option.exists((scope) => scope.capabilities.has("lead")),
+  Option.exists((scope) => scope.capabilities.has("captain")),
 );
 
-/** A thread that became a lead can still name a tool from its earlier turns. */
-const layerLeadCalls = McpServer.middleware()(
+/** A thread that became a captain can still name a tool from its earlier turns. */
+const layerCaptainCalls = McpServer.middleware()(
   (effect, { method, target }) =>
-    method !== "tools/call" || LEAD_TOOLS.has(target)
+    method !== "tools/call" || CAPTAIN_TOOLS.has(target)
       ? effect
-      : Effect.flatMap(isLead, (lead) =>
-          lead ? Effect.fail(new McpSchema.InvalidParams({ message: LEAD_TOOL_REFUSAL })) : effect,
+      : Effect.flatMap(isCaptain, (captain) =>
+          captain
+            ? Effect.fail(new McpSchema.InvalidParams({ message: CAPTAIN_TOOL_REFUSAL }))
+            : effect,
         ),
   { global: true },
 );
 
 /**
  * A provider session sending `MCP_TOOL_EXPOSURE_HEADER` (`deferred` or `deferred-proxy`)
- * lists only its core set (plus any tools dynamically loaded in `deferred` mode). A lead lists
+ * lists only its core set (plus any tools dynamically loaded in `deferred` mode). A captain lists
  * its own short set, however its client loads tools.
  * Calls are never gated, and every other client lists everything except `tool_search`/`tool_call`.
  */
@@ -2187,8 +2189,8 @@ const layerDeferredListing = McpServer.visibility(
       ) {
         return false;
       }
-      if (Option.exists(scope, ({ capabilities }) => capabilities.has("lead"))) {
-        return LEAD_TOOLS.has(target);
+      if (Option.exists(scope, ({ capabilities }) => capabilities.has("captain"))) {
+        return CAPTAIN_TOOLS.has(target);
       }
       const mode = parseMcpToolExposureMode(headers[MCP_TOOL_EXPOSURE_HEADER]);
       if (mode === undefined || providerSessionId === undefined) {
@@ -2205,7 +2207,7 @@ export const layerToolSearch = Layer.mergeAll(
   servedToolkitRegistration(ToolSearchToolkit, ToolSearchHandlers.layer),
   Layer.effectDiscard(registerToolCall()),
   layerDeferredListing,
-  layerLeadCalls,
+  layerCaptainCalls,
 ).pipe(Layer.provide(layerToolExposure));
 
 /**

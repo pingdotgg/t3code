@@ -896,8 +896,8 @@ export function NewTaskFlowProvider(
           ? { startFromOrigin: true }
           : {}),
         ...(mode === "worktree" ? worktreeCreation(workspaceSelection.repositories) : {}),
-        ...(draft.lead && selectedEnvironmentServerConfig?.settings.leadsEnabled
-          ? { lead: true }
+        ...(draft.captain && selectedEnvironmentServerConfig?.settings.captainsEnabled
+          ? { captain: true }
           : {}),
         ...(draft.group ? { group: draft.group } : {}),
       },

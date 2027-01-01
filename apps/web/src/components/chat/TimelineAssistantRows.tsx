@@ -41,7 +41,7 @@ import { TimelineRowCtx, TimelineRowActivityCtx, type TimelineRow } from "./time
 import {
   MESSAGE_HEADING_LEVEL,
   MessageAuthorHeading,
-  LeadTimelineContext,
+  CaptainTimelineContext,
 } from "./TimelineRowParts";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
@@ -172,7 +172,7 @@ export function SentMessageTimelineRow({
   row: Extract<TimelineRow, { kind: "sent-message" }>;
 }) {
   const ctx = use(TimelineRowCtx);
-  const isReply = use(LeadTimelineContext);
+  const isReply = use(CaptainTimelineContext);
 
   return (
     <div className={cn("min-w-0 px-1 py-0.5", isReply && "group/assistant pb-2.5")}>

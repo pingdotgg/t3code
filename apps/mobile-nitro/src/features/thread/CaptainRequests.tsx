@@ -1,11 +1,11 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
-  leadRequestRow,
-  leadRequestText,
-  isLeadsOwn,
-  pickLeadRequest,
-  type LeadRequest,
-} from "@t3tools/client-runtime/state/lead";
+  captainRequestRow,
+  captainRequestText,
+  isCaptainsOwn,
+  pickCaptainRequest,
+  type CaptainRequest,
+} from "@t3tools/client-runtime/state/captain";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { msg } from "gt-i18n";
@@ -15,7 +15,7 @@ import { useMessages } from "../../i18n/messages.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { useEnvironmentScope } from "../../state/server.ts";
 import { dismissUserInput, respondingRequestsAtom } from "../../state/threadRequests.ts";
-import { leadRequestsAtom, shownLeadRequestAtom } from "../../state/threads.ts";
+import { captainRequestsAtom, shownCaptainRequestAtom } from "../../state/threads.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
@@ -27,13 +27,13 @@ import { Card, PendingApprovalCard, PendingUserInputCard } from "./RequestCards.
 
 const NOOP_SELECT = () => {};
 
-function RequestBody({ request }: { readonly request: LeadRequest }) {
+function RequestBody({ request }: { readonly request: CaptainRequest }) {
   const m = useMessages();
   const { environmentId, id: threadId } = request.thread;
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const threadRef = { environmentId, threadId };
   const staleNote = m(
-    msg("Its session ended before you answered. Ask the lead to pick it up again."),
+    msg("Its session ended before you answered. Ask the captain to pick it up again."),
   );
   switch (request.kind) {
     case "question":
@@ -59,16 +59,19 @@ function RequestBody({ request }: { readonly request: LeadRequest }) {
       );
     case "secret":
       return (
-        <SecretRequestCard environmentId={environmentId} projectedItem={leadRequestRow(request)} />
+        <SecretRequestCard
+          environmentId={environmentId}
+          projectedItem={captainRequestRow(request)}
+        />
       );
     case "link":
       return (
-        <LinkRequestCard environmentId={environmentId} projectedItem={leadRequestRow(request)} />
+        <LinkRequestCard environmentId={environmentId} projectedItem={captainRequestRow(request)} />
       );
     case "action":
       return (
         <Card>
-          <MessageMarkdown threadRef={threadRef} text={leadRequestText(request, m)} />
+          <MessageMarkdown threadRef={threadRef} text={captainRequestText(request, m)} />
         </Card>
       );
   }
@@ -96,23 +99,23 @@ function HeaderButton(props: {
   );
 }
 
-/** apps/mobile's LeadRequests: what a lead's threads need from the user, one at a time. */
-export function LeadRequests(props: {
+/** apps/mobile's CaptainRequests: what a captain's threads need from the user, one at a time. */
+export function CaptainRequests(props: {
   readonly threadRef: ScopedThreadRef;
   readonly onOpenThread: (threadRef: ScopedThreadRef, title: string) => void;
 }) {
   const theme = useTheme();
   const m = useMessages();
-  const requests = useAtomValue(leadRequestsAtom(props.threadRef));
+  const requests = useAtomValue(captainRequestsAtom(props.threadRef));
   const inFlight = useAtomValue(respondingRequestsAtom);
-  const { index, request, folded } = useAtomValue(shownLeadRequestAtom(props.threadRef));
+  const { index, request, folded } = useAtomValue(shownCaptainRequestAtom(props.threadRef));
   if (request === undefined) return null;
   const { environmentId, id: threadId } = request.thread;
-  const own = isLeadsOwn(request, props.threadRef);
-  const title = own ? m(msg("Lead")) : request.thread.title;
+  const own = isCaptainsOwn(request, props.threadRef);
+  const title = own ? m(msg("Captain")) : request.thread.title;
   const responding = request.kind === "question" && inFlight[request.question.requestId] === true;
   const pick = (next: number, fold = false) =>
-    pickLeadRequest(appAtomRegistry, props.threadRef, requests[next]!.key, fold);
+    pickCaptainRequest(appAtomRegistry, props.threadRef, requests[next]!.key, fold);
   return (
     <View layout={{ gap: 4 }}>
       <View layout={{ flexDirection: "row", alignItems: "center", minHeight: 36, paddingLeft: 4 }}>

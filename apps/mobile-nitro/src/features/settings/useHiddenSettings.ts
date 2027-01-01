@@ -10,9 +10,9 @@ export function useHiddenSettingsState(): HiddenSettingsState {
   return {
     hiddenSettingsUnlocked,
     foldBackgroundUpdates,
-    leadsEnabled: [...presentations.values()].some(
+    captainsEnabled: [...presentations.values()].some(
       ({ connection, serverConfig }) =>
-        connection.phase === "connected" && serverConfig?.settings.leadsEnabled === true,
+        connection.phase === "connected" && serverConfig?.settings.captainsEnabled === true,
     ),
   };
 }

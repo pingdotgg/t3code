@@ -17,7 +17,7 @@ export interface T3CodeToolAvailability {
   readonly nativeSubagents?: boolean;
   readonly homeWidgets?: boolean;
   /** Its brief comes with its messages, so it gets none of the general sections. */
-  readonly lead?: boolean;
+  readonly captain?: boolean;
 }
 
 const normalizeAvailability = (
@@ -47,12 +47,12 @@ export function buildCodexAdditionalContext(
   toolsAvailable: boolean | T3CodeToolAvailability = true,
 ): Record<string, V2AdditionalContextEntry> {
   const availability = normalizeAvailability(toolsAvailable);
-  const lead = availability.lead === true;
-  const tools = lead ? "" : toolInstructions(availability);
+  const captain = availability.captain === true;
+  const tools = captain ? "" : toolInstructions(availability);
   // Split values to fit per-entry caps; number keys because Codex emits them in key order.
   return {
     ...Object.fromEntries(
-      (lead
+      (captain
         ? []
         : t3CodeOrchestrationSections(availability.nativeSubagents, {
             themeRouting: true,
@@ -68,7 +68,7 @@ export function buildCodexAdditionalContext(
       value: buildRuntimeInstructions({
         harness: "Codex",
         ...runtime,
-        pullRequestLinking: !lead,
+        pullRequestLinking: !captain,
       }),
     },
     ...(tools ? { t3_code_tools: { kind: "application", value: tools } } : {}),

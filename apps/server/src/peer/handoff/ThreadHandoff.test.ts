@@ -987,18 +987,18 @@ it.live("a thread moves with the conversation it shows, across forks and rewinds
       });
       yield* rewind(yield* send(forkId, "REWOUND_IN_FORK"));
 
-      const asked = yield* send(threadId, "TO_LEAD");
+      const asked = yield* send(threadId, "TO_CAPTAIN");
       const source = yield* a.orchestrator.getThreadProjection(threadId);
       const hidden = source.turnItems.findLast((item) => item.type === "assistant_message")!;
       const promoted = {
         ...source.thread,
-        lead: { promotedAt: DateTime.formatIso(asked.requestedAt) },
+        captain: { promotedAt: DateTime.formatIso(asked.requestedAt) },
       };
       yield* a.sink.write({
         events: [
           {
             type: "thread.metadata-updated",
-            id: EventId.make("event:lead"),
+            id: EventId.make("event:captain"),
             threadId,
             occurredAt: asked.requestedAt,
             payload: promoted,
@@ -1014,8 +1014,8 @@ it.live("a thread moves with the conversation it shows, across forks and rewinds
               ordinal: hidden.ordinal + 1,
               type: "dynamic_tool",
               toolName: "mcp__t3-code__message_user",
-              input: { message: "SENT_BY_LEAD" },
-              output: { sentMessage: "SENT_BY_LEAD" },
+              input: { message: "SENT_BY_CAPTAIN" },
+              output: { sentMessage: "SENT_BY_CAPTAIN" },
             },
           },
         ],
@@ -1031,12 +1031,12 @@ it.live("a thread moves with the conversation it shows, across forks and rewinds
         "user: IN_FORK",
         reply,
       ]);
-      // A lead's own text stays hidden. What it sent the user moves.
+      // A captain's own text stays hidden. What it sent the user moves.
       expect(yield* moved(threadId)).toEqual([
         "user: BEFORE_FORK",
         reply,
-        "user: TO_LEAD",
-        "assistant: SENT_BY_LEAD",
+        "user: TO_CAPTAIN",
+        "assistant: SENT_BY_CAPTAIN",
       ]);
     }),
   ).pipe(Effect.provide(layerTestHost)),

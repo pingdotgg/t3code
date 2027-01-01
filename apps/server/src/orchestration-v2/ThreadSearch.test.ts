@@ -339,9 +339,9 @@ it.layer(layerTest)("ThreadSearch", (it) => {
 
       const both = ThreadId.make("thread:both");
       const assistantOnly = ThreadId.make("thread:assistant");
-      const lead = ThreadId.make("thread:lead");
-      const leadCreated = thread(lead, project);
-      assert(leadCreated.type === "thread.created");
+      const captain = ThreadId.make("thread:captain");
+      const captainCreated = thread(captain, project);
+      assert(captainCreated.type === "thread.created");
       const events: ReadonlyArray<OrchestrationV2DomainEvent> = [
         thread(both, project),
         message(both, "both-assistant", "assistant", "needle from the answer", { minute: 3 }),
@@ -357,23 +357,23 @@ it.layer(layerTest)("ThreadSearch", (it) => {
         message(ThreadId.make("thread:archived"), "archived", "user", "needle archived"),
         thread(ThreadId.make("thread:deleted"), project, { deletedAt: at(1) }),
         message(ThreadId.make("thread:deleted"), "deleted", "user", "needle deleted"),
-        // A lead's user sees only what it sent, so its other text stays out.
+        // A captain's user sees only what it sent, so its other text stays out.
         {
-          ...leadCreated,
+          ...captainCreated,
           payload: {
-            ...leadCreated.payload,
-            lead: { promotedAt: DateTime.formatIso(at(0)) },
+            ...captainCreated.payload,
+            captain: { promotedAt: DateTime.formatIso(at(0)) },
           },
         },
-        message(lead, "lead-hidden", "assistant", "needle nobody saw", { minute: 4 }),
+        message(captain, "captain-hidden", "assistant", "needle nobody saw", { minute: 4 }),
         {
-          id: EventId.make("item:lead-sent"),
+          id: EventId.make("item:captain-sent"),
           type: "turn-item.updated",
-          threadId: lead,
+          threadId: captain,
           occurredAt: at(3),
           payload: {
-            id: TurnItemId.make("lead-sent"),
-            threadId: lead,
+            id: TurnItemId.make("captain-sent"),
+            threadId: captain,
             runId: null,
             nodeId: null,
             providerThreadId: null,
@@ -405,7 +405,7 @@ it.layer(layerTest)("ThreadSearch", (it) => {
         [
           [assistantOnly, "assistant", "needle in an answer", "assistant-only"],
           [both, "user", "newer needle question", "both-user-new"],
-          [lead, "assistant", "needle for the user", "lead-sent"],
+          [captain, "assistant", "needle for the user", "captain-sent"],
         ],
       );
       assert.lengthOf((yield* search.search({ query: "needle", limit: 1 })).matches, 1);

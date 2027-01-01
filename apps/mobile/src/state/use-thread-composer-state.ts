@@ -110,13 +110,13 @@ import {
   useComposerDraft,
   useComposerDraftSettings,
 } from "./use-composer-drafts";
-import { leadMenuState } from "@t3tools/client-runtime/state/lead";
+import { captainMenuState } from "@t3tools/client-runtime/state/captain";
 import {
   isClearComposerCommand,
-  parseLeadCommand,
+  parseCaptainCommand,
   parseSideChatCommand,
 } from "@t3tools/shared/composerTrigger";
-import { setThreadLead } from "../features/threads/threadLeadActions";
+import { setThreadCaptain } from "../features/threads/threadCaptainActions";
 import { orchestrationV2WorktreePending } from "@t3tools/shared/orchestrationV2ThreadError";
 import {
   compactionBlocksSteering,
@@ -315,7 +315,7 @@ export function useThreadComposerState(input: {
   const [isSavingQueuedEdit, setIsSavingQueuedEdit] = useState(false);
   const savingQueuedEditRef = useRef(false);
   const startingSideChatRef = useRef(false);
-  const becomingLeadRef = useRef(false);
+  const becomingCaptainRef = useRef(false);
 
   const selectedThreadKey = selectedThreadShell
     ? scopedThreadKey(selectedThreadShell.environmentId, selectedThreadShell.id)
@@ -723,24 +723,24 @@ export function useThreadComposerState(input: {
     const draft = getComposerDraftSnapshot(threadKey);
     if (appAtomRegistry.get(composerContextImportsAtom)[threadKey]) return null;
     const thread = selectedThreadShell;
-    const leadCommand = beforeDispatch === undefined ? parseLeadCommand(draft.text) : null;
+    const captainCommand = beforeDispatch === undefined ? parseCaptainCommand(draft.text) : null;
     if (
-      leadCommand &&
-      leadMenuState(
+      captainCommand &&
+      captainMenuState(
         thread,
-        selectedEnvironmentRuntime?.serverConfig?.settings.leadsEnabled === true,
+        selectedEnvironmentRuntime?.serverConfig?.settings.captainsEnabled === true,
       ) === false
     ) {
-      if (becomingLeadRef.current) return null;
-      becomingLeadRef.current = true;
-      const became = await setThreadLead(thread, true, resolve);
-      becomingLeadRef.current = false;
+      if (becomingCaptainRef.current) return null;
+      becomingCaptainRef.current = true;
+      const became = await setThreadCaptain(thread, true, resolve);
+      becomingCaptainRef.current = false;
       const current = getComposerDraftSnapshot(threadKey);
       if (!became || current.text !== draft.text || current.attachments !== draft.attachments) {
         return null;
       }
       // The role is set, so only the words after the command are left to send, now or on a retry.
-      setComposerDraftText(threadKey, leadCommand.prompt);
+      setComposerDraftText(threadKey, captainCommand.prompt);
       return onSendMessage(followUpOverride, beforeDispatch, onWillEnqueue);
     }
     const text = trimMessageText(draft.text);

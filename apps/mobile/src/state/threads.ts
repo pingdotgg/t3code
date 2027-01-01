@@ -1,4 +1,7 @@
-import { createLeadRequestAtoms, createRunningLeadAtom } from "@t3tools/client-runtime/state/lead";
+import {
+  createCaptainRequestAtoms,
+  createRunningCaptainAtom,
+} from "@t3tools/client-runtime/state/captain";
 import { createChildThreadApprovalsAtom } from "@t3tools/client-runtime/state/thread-requests";
 import { useAtomMount } from "@effect/atom-react";
 import {
@@ -151,15 +154,15 @@ const steadyNavigationShells = createEnvironmentThreadShellAtoms({
 export const steadyNavigationThreadShellsAtom = steadyNavigationShells.navigationThreadShellsAtom;
 /** Search lists read the live rows, so a match that arrives while searching shows. */
 export const searchThreadShellsAtom = environmentThreadShells.liveNavigationThreadShellsAtom;
-export const { leadRequestThreadsAtom, leadRequestsAtom, shownLeadRequestAtom } =
-  createLeadRequestAtoms({
-    leadThreadInputsAtom: environmentThreadShells.leadThreadInputsAtom,
+export const { captainRequestThreadsAtom, captainRequestsAtom, shownCaptainRequestAtom } =
+  createCaptainRequestAtoms({
+    captainThreadInputsAtom: environmentThreadShells.captainThreadInputsAtom,
     threadShellAtom: environmentThreadShells.threadShellAtom,
     pendingRequestsAtom: environmentThreadDetails.pendingRequestsAtom,
     quietThreadAtom: environmentThreadDetails.quietThreadAtom,
     assistantMessageTextAtom: environmentThreadDetails.assistantMessageTextAtom,
   });
-export const runningLeadAtom = createRunningLeadAtom({
+export const runningCaptainAtom = createRunningCaptainAtom({
   threadShellAtom: environmentThreadShells.quietThreadShellAtom,
 });
 export const childThreadApprovalsAtom = createChildThreadApprovalsAtom({

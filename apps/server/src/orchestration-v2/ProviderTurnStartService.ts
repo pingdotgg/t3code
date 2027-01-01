@@ -78,12 +78,12 @@ import * as DelegateLaunches from "./DelegateLaunches.ts";
 import * as EventSink from "./EventSink.ts";
 import {
   markMovesTold,
-  leadBrief,
+  captainBrief,
   readCompactedAt,
   readUntoldMoves,
-  withLeadNote,
+  withCaptainNote,
   withUntoldMoves,
-} from "./lead.ts";
+} from "./captain.ts";
 import { withMessageReferences } from "./NotificationMailbox.ts";
 import {
   backgroundCompactionApplyReason,
@@ -2414,28 +2414,28 @@ export const layer: Layer.Layer<
           ? `${askedText}\n\n${SNOOZED_WAKE_NOTE}`
           : askedText;
       const untoldMoves =
-        projection.thread.lead == null || plainText
+        projection.thread.captain == null || plainText
           ? []
           : yield* readUntoldMoves(projectionStore, threadId);
       const notedText =
-        projection.thread.lead == null || plainText
+        projection.thread.captain == null || plainText
           ? wokenText
           : withUntoldMoves(
-              withLeadNote(
+              withCaptainNote(
                 manualResume && wokenText === "" ? RESUME_PROMPT : wokenText,
                 providerMessage,
               ),
               untoldMoves,
             );
       const compactedAt =
-        projection.thread.lead == null
+        projection.thread.captain == null
           ? null
           : yield* readCompactedAt(projectionStore, threadId, providerThread.id);
       const briefedAt = yield* DateTime.now;
       const briefFor = (target: Pick<OrchestrationV2ProviderThread, "id" | "nativeThreadRef">) =>
         slashCommand
           ? ""
-          : leadBrief(
+          : captainBrief(
               projection.thread,
               projection.attempts.flatMap((source) => {
                 const heardIn = projection.runs.find((candidate) => candidate.id === source.runId);
@@ -3797,9 +3797,11 @@ export const layer: Layer.Layer<
             (hasFullSummary || isForkHistoryOfRewoundRun(handoff)) && !deliveredToTarget(handoff),
         );
       };
-      // A native resume sends no text, so it cannot tell a lead what it has yet to hear.
+      // A native resume sends no text, so it cannot tell a captain what it has yet to hear.
       const resumesUntold =
-        manualResume && projection.thread.lead != null && (untoldMoves.length > 0 || brief !== "");
+        manualResume &&
+        projection.thread.captain != null &&
+        (untoldMoves.length > 0 || brief !== "");
       const carriesPendingContext =
         resumesUntold ||
         effectiveHandoffs.length > 0 ||
@@ -3942,7 +3944,7 @@ export const layer: Layer.Layer<
           nodeId: rootNode.id,
           providerInstanceId: run.providerInstanceId,
           occurredAt: now,
-          // The thread can have moved to a lead since this start read its run.
+          // The thread can have moved to a captain since this start read its run.
           payload: Struct.omit(runningRun, ["delegatedTaskId"]),
         },
         {
@@ -4430,7 +4432,7 @@ export const layer: Layer.Layer<
           events.length === 0 ? Effect.void : eventSink.write({ events }),
         ),
         Effect.catchCause((cause) =>
-          Effect.logWarning("Could not record what a lead was told", { threadId, cause }),
+          Effect.logWarning("Could not record what a captain was told", { threadId, cause }),
         ),
       );
       // Read last, so a steer edited or cancelled during startup is not sent as it was.

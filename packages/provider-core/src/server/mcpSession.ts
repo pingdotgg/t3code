@@ -99,12 +99,12 @@ export interface McpProviderSessionConfig {
 }
 
 /**
- * A lead only talks and coordinates. Its brief is all it hears from T3 Code, so adapters leave
+ * A captain only talks and coordinates. Its brief is all it hears from T3 Code, so adapters leave
  * the general instructions out, and the agent's own tools too where the provider can.
  */
-export const isLeadSession = (
+export const isCaptainSession = (
   session: Pick<McpProviderSessionConfig, "capabilities"> | undefined,
-): boolean => session?.capabilities?.has("lead") === true;
+): boolean => session?.capabilities?.has("captain") === true;
 
 export function withAgentDeviceEnvironment(
   base: NodeJS.ProcessEnv,

@@ -22,7 +22,7 @@ import * as Stream from "effect/Stream";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
 import * as EventSink from "./EventSink.ts";
-import { markMovesTold, readUntoldMoves, withLeadNote, withUntoldMoves } from "./lead.ts";
+import { markMovesTold, readUntoldMoves, withCaptainNote, withUntoldMoves } from "./captain.ts";
 import { isLaunchCompletion, withMessageReferences } from "./NotificationMailbox.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
@@ -444,13 +444,13 @@ export const layer: Layer.Layer<
               records: message.context?.records ?? [],
             }),
           );
-          const { lead } = yield* projections.getThread(input.threadId);
+          const { captain } = yield* projections.getThread(input.threadId);
           const untoldMoves =
-            lead == null ? [] : yield* readUntoldMoves(projections, input.threadId);
-          const leadText =
-            lead == null
+            captain == null ? [] : yield* readUntoldMoves(projections, input.threadId);
+          const captainText =
+            captain == null
               ? steerText
-              : withUntoldMoves(withLeadNote(steerText, storedMessage), untoldMoves);
+              : withUntoldMoves(withCaptainNote(steerText, storedMessage), untoldMoves);
           yield* loaded.session.value
             .steerTurn({
               threadId: input.threadId,
@@ -464,7 +464,7 @@ export const layer: Layer.Layer<
               ...(isLaunchCompletion(storedMessage) ? { requeuedIfUnread: true } : {}),
               message: {
                 messageId: message.id,
-                text: leadText,
+                text: captainText,
                 attachments: message.attachments,
                 createdBy: message.createdBy,
                 creationSource: message.creationSource,
@@ -517,7 +517,7 @@ export const layer: Layer.Layer<
               events.length === 0 ? Effect.void : eventSink.write({ events }),
             ),
             Effect.catchCause((cause) =>
-              Effect.logWarning("Could not record what a lead was told", {
+              Effect.logWarning("Could not record what a captain was told", {
                 threadId: input.threadId,
                 cause,
               }),

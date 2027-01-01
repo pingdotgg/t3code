@@ -189,12 +189,12 @@ export interface SetThreadGroupInput extends ThreadCommandInput {
   readonly expectedGroup?: ThreadGroup | null;
 }
 
-export interface SetThreadLeadInput extends ThreadCommandInput {
-  readonly lead: boolean;
+export interface SetThreadCaptainInput extends ThreadCommandInput {
+  readonly captain: boolean;
 }
 
-export interface AssignThreadLeadInput extends ThreadCommandInput {
-  /** The lead to move it to, or the one to take it back from. */
+export interface AssignThreadCaptainInput extends ThreadCommandInput {
+  /** The captain to move it to, or the one to take it back from. */
   readonly move: { readonly to: ThreadId } | { readonly from: ThreadId };
 }
 
@@ -210,8 +210,8 @@ interface StartThreadBootstrap {
     readonly createdAt: string;
     /** The group the new thread starts in. */
     readonly group?: ThreadGroup;
-    /** Starts the new thread as a lead. */
-    readonly lead?: boolean;
+    /** Starts the new thread as a captain. */
+    readonly captain?: boolean;
   };
   /**
    * Avoids a round trip to fetch thread metadata when preparing a worktree for a loaded thread.
@@ -992,27 +992,27 @@ export const setThreadGroup = Effect.fn("EnvironmentCommands.setThreadGroup")(fu
   });
 });
 
-export const setThreadLead = Effect.fn("EnvironmentCommands.setThreadLead")(function* (
-  input: SetThreadLeadInput,
+export const setThreadCaptain = Effect.fn("EnvironmentCommands.setThreadCaptain")(function* (
+  input: SetThreadCaptainInput,
 ) {
   return yield* dispatch({
-    type: "thread.lead.set",
+    type: "thread.captain.set",
     commandId: yield* allocateCommandId(input),
     threadId: input.threadId,
-    lead: input.lead,
+    captain: input.captain,
   });
 });
 
-export const assignThreadLead = Effect.fn("EnvironmentCommands.assignThreadLead")(function* (
-  input: AssignThreadLeadInput,
+export const assignThreadCaptain = Effect.fn("EnvironmentCommands.assignThreadCaptain")(function* (
+  input: AssignThreadCaptainInput,
 ) {
   return yield* dispatch({
-    type: "thread.lead.assign",
+    type: "thread.captain.assign",
     commandId: yield* allocateCommandId(input),
     threadId: input.threadId,
     ...("to" in input.move
-      ? { leadThreadId: input.move.to }
-      : { leadThreadId: null, expectedLeadThreadId: input.move.from }),
+      ? { captainThreadId: input.move.to }
+      : { captainThreadId: null, expectedCaptainThreadId: input.move.from }),
   });
 });
 
@@ -1089,7 +1089,7 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
       interactionMode: input.interactionMode,
       workspaceStrategy,
       ...(bootstrap?.group === undefined ? {} : { group: bootstrap.group }),
-      ...(bootstrap?.lead === true ? { lead: true } : {}),
+      ...(bootstrap?.captain === true ? { captain: true } : {}),
       initialMessage: {
         messageId: input.message.messageId,
         text: input.message.text,

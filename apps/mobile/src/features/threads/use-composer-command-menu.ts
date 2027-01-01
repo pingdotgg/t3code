@@ -156,7 +156,7 @@ export function buildComposerSlashCommandItems(
     readonly offersUsageLimits?: boolean;
     /** T3's `/clear` replaces the provider's, which would clear a session T3 still treats as live. */
     readonly offersFreshSession?: boolean;
-    readonly offersLead?: boolean;
+    readonly offersCaptain?: boolean;
     readonly offersFork?: boolean;
     readonly offersSideChat?: boolean;
     readonly offersSecret?: boolean;
@@ -233,13 +233,13 @@ export function buildComposerSlashCommandItems(
       description: resolve(msg("Start a fresh session")),
     });
   }
-  if (input.offersLead && "lead".includes(query)) {
+  if (input.offersCaptain && "captain".includes(query)) {
     items.push({
-      id: "cmd:lead",
+      id: "cmd:captain",
       type: "slash-command",
-      command: "lead",
-      label: "/lead",
-      description: resolve(msg("Make this thread a lead that runs other threads")),
+      command: "captain",
+      label: "/captain",
+      description: resolve(msg("Make this thread a captain that runs other threads")),
     });
   }
   for (const command of input.selectedProviderStatus?.slashCommands ?? []) {
@@ -359,7 +359,7 @@ export function useComposerCommandMenu({
   modelOptions,
   modelProviders,
   onFreshSession,
-  onBecomeLead,
+  onBecomeCaptain,
   onForkLatest,
   offersSideChat = false,
   onAddSecret,
@@ -392,8 +392,8 @@ export function useComposerCommandMenu({
   readonly modelProviders?: ReadonlyArray<ServerProvider>;
   /** Arms a fresh session for the next message; absent where `/clear` is unavailable. */
   readonly onFreshSession?: () => void;
-  /** Makes this thread or draft a lead; absent where `/lead` is unavailable. */
-  readonly onBecomeLead?: (() => void) | undefined;
+  /** Makes this thread or draft a captain; absent where `/captain` is unavailable. */
+  readonly onBecomeCaptain?: (() => void) | undefined;
   readonly onForkLatest?: ForkLatest | undefined;
   readonly offersSideChat?: boolean;
   /** `/secret` opens the add-secret sheet, which inserts where the command was typed. */
@@ -542,7 +542,7 @@ export function useComposerCommandMenu({
           offersUsageLimits,
           offersFork: onForkLatest !== undefined,
           offersFreshSession: onFreshSession !== undefined,
-          offersLead: onBecomeLead !== undefined,
+          offersCaptain: onBecomeCaptain !== undefined,
           offersSideChat,
           offersSecret: onAddSecret !== undefined,
           offersWrapped: onOpenWrapped !== undefined,
@@ -977,9 +977,9 @@ export function useComposerCommandMenu({
       onFreshSession();
       return;
     }
-    if (item.type === "slash-command" && item.command === "lead" && onBecomeLead) {
+    if (item.type === "slash-command" && item.command === "captain" && onBecomeCaptain) {
       clearTrigger();
-      onBecomeLead();
+      onBecomeCaptain();
       return;
     }
     if (

@@ -121,8 +121,8 @@ export function createNewThreadHandler(router: AnyRouter) {
        * never the project's ordinary draft, and an ordinary call never opens or changes it.
        */
       group?: ThreadGroup;
-      /** The draft starts as a lead when sent. An ordinary call opens an ordinary draft. */
-      lead?: boolean;
+      /** The draft starts as a captain when sent. An ordinary call opens an ordinary draft. */
+      captain?: boolean;
     },
   ): Promise<{ draftId: DraftId; threadId: ThreadId } | null> => {
     const projects = readProjects();
@@ -152,9 +152,9 @@ export function createNewThreadHandler(router: AnyRouter) {
       if (hasContent(draftId)) return;
       setPrompt(draftId, options.prompt);
     };
-    const seedLead = (draftId: DraftId, alreadyOpen: boolean) => {
-      if (alreadyOpen && options?.lead === undefined) return;
-      setDraftThreadContext(draftId, { lead: options?.lead === true });
+    const seedCaptain = (draftId: DraftId, alreadyOpen: boolean) => {
+      if (alreadyOpen && options?.captain === undefined) return;
+      setDraftThreadContext(draftId, { captain: options?.captain === true });
     };
     const currentRouteTarget = getCurrentRouteTarget();
     const carrySourceShell =
@@ -375,7 +375,7 @@ export function createNewThreadHandler(router: AnyRouter) {
           threadId: emptyStoredDraftThread.threadId,
         };
         seedPrompt(emptyStoredDraftThread.draftId);
-        seedLead(emptyStoredDraftThread.draftId, isDraftAlreadyOpen);
+        seedCaptain(emptyStoredDraftThread.draftId, isDraftAlreadyOpen);
         applyProjectFile?.(emptyStoredDraftThread.draftId);
         const routeTargetAfterWrites = getCurrentRouteTarget();
         if (
@@ -419,7 +419,7 @@ export function createNewThreadHandler(router: AnyRouter) {
         ...pickExplicitWorkspaceOptions(options),
       });
       seedPrompt(currentRouteTarget.draftId);
-      seedLead(currentRouteTarget.draftId, true);
+      seedCaptain(currentRouteTarget.draftId, true);
       return Promise.resolve({
         draftId: currentRouteTarget.draftId,
         threadId: latestActiveDraftThread.threadId,
@@ -453,7 +453,7 @@ export function createNewThreadHandler(router: AnyRouter) {
         setModelSelection(draftId, modelSelectionOverride, { replaceOptions: true });
       }
       seedPrompt(draftId);
-      seedLead(draftId, false);
+      seedCaptain(draftId, false);
       defaultEnvMode?.applyProjectFile(draftId);
       await router.navigate({
         to: "/draft/$draftId",

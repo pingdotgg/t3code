@@ -1576,24 +1576,24 @@ function OpenCommandPaletteDialog(props: {
     if (
       activeProjectTitle &&
       contextualProjectRef !== null &&
-      serverConfigs.get(contextualProjectRef.environmentId)?.settings.leadsEnabled
+      serverConfigs.get(contextualProjectRef.environmentId)?.settings.captainsEnabled
     ) {
       actionItems.push({
         kind: "action",
-        value: "action:new-lead",
-        searchTerms: ["new lead", "orchestrate", "delegate", "agents", "threads"],
+        value: "action:new-captain",
+        searchTerms: ["new captain", "orchestrate", "delegate", "agents", "threads"],
         title: (
           <T>
-            New lead in{" "}
+            New captain in{" "}
             <bdi className="font-semibold">
               <Var>{activeProjectTitle}</Var>
             </bdi>
           </T>
         ),
-        searchTitle: gt`New lead in ${{ project: activeProjectTitle }}`,
+        searchTitle: gt`New captain in ${{ project: activeProjectTitle }}`,
         icon: <ShipWheelIcon className={ITEM_ICON_CLASS} />,
         run: async () => {
-          await handleNewThread(readNewThreadProjectRef(contextualProjectRef), { lead: true });
+          await handleNewThread(readNewThreadProjectRef(contextualProjectRef), { captain: true });
         },
       });
     }

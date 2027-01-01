@@ -118,17 +118,20 @@ export function subagentQuestion(
 }
 
 /**
- * Whether a lead can still answer what its thread asked at `askedAt`. It is told to leave open
+ * Whether a captain can still answer what its thread asked at `askedAt`. It is told to leave open
  * what only the user can decide, so the end of a turn after the question makes it the user's.
  */
-export const leadMayAnswer = (
-  lead: Pick<OrchestrationV2ThreadShell, "activityRunStatus" | "latestRunCompletedAt" | "status">,
+export const captainMayAnswer = (
+  captain: Pick<
+    OrchestrationV2ThreadShell,
+    "activityRunStatus" | "latestRunCompletedAt" | "status"
+  >,
   askedAt: DateTime.Utc,
 ): boolean =>
-  lead.activityRunStatus != null ||
-  lead.status === "queued" ||
-  lead.latestRunCompletedAt == null ||
-  DateTime.isLessThan(lead.latestRunCompletedAt, askedAt);
+  captain.activityRunStatus != null ||
+  captain.status === "queued" ||
+  captain.latestRunCompletedAt == null ||
+  DateTime.isLessThan(captain.latestRunCompletedAt, askedAt);
 
 export interface AgentAwarenessState {
   readonly environmentId: EnvironmentId;

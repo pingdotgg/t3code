@@ -182,7 +182,7 @@ export type PartitionableThread = Pick<
   | "environmentId"
   | "handoff"
   | "group"
-  | "lead"
+  | "captain"
   | "hasActionableProposedPlan"
   | "hasPendingApprovals"
   | "hasPendingUserInput"
@@ -251,17 +251,17 @@ export interface ThreadListPartition<T> {
   readonly nextSnoozeWakeAt: string | null;
 }
 
-/** A lead in a group brings the group along, so its members stay under their heading. */
-const leadsFirst = <T extends PartitionableThread>(
+/** A captain in a group brings the group along, so its members stay under their heading. */
+const captainsFirst = <T extends PartitionableThread>(
   threads: readonly T[],
   showsGroups: boolean,
 ): readonly T[] => {
-  const leads = threads.filter((thread) => thread.lead);
-  if (leads.length === 0) return threads;
-  const groupIds = new Set(showsGroups ? leads.flatMap(({ group }) => group?.id ?? []) : []);
-  const goesFirst = (thread: T) =>
-    Boolean(thread.lead) || (thread.group != null && groupIds.has(thread.group.id));
-  return [...threads.filter(goesFirst), ...threads.filter((thread) => !goesFirst(thread))];
+  const captains = threads.filter((thread) => thread.captain);
+  if (captains.length === 0) return threads;
+  const groupIds = new Set(showsGroups ? captains.flatMap(({ group }) => group?.id ?? []) : []);
+  const leads = (thread: T) =>
+    Boolean(thread.captain) || (thread.group != null && groupIds.has(thread.group.id));
+  return [...threads.filter(leads), ...threads.filter((thread) => !leads(thread))];
 };
 
 export function partitionThreadList<T extends PartitionableThread>(
@@ -311,8 +311,8 @@ export function partitionThreadList<T extends PartitionableThread>(
         !isPinned &&
         workingShelfEnabled &&
         !thread.group &&
-        // A lead is always at work, and its row is where the user finds everything it runs.
-        !thread.lead &&
+        // A captain is always at work, and its row is where the user finds everything it runs.
+        !thread.captain &&
         checkWorking(thread),
     });
     pushToSection(ownSection, thread, pinned, active, working, snoozed, settled);
@@ -332,7 +332,7 @@ export function partitionThreadList<T extends PartitionableThread>(
               sortActiveThreadsByOrderKey(active, undefined, visibleThreads)),
         true,
       );
-  const activeThreads = leadsFirst(sortedActiveThreads, !input.sortActiveBySend);
+  const activeThreads = captainsFirst(sortedActiveThreads, !input.sortActiveBySend);
   const workingThreads = adjacentGroupMembers(sortWorkingThreadsBySend(working), true);
   const snoozedByWake = sortSnoozedThreads(snoozed);
   const snoozedThreads = adjacentGroupMembers(snoozedByWake, true);
