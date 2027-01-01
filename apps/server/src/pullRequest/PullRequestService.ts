@@ -150,26 +150,32 @@ const MERGED_DETAIL_CACHE_TTL = Duration.minutes(10);
 const detailTimeToLive = (state: PullRequestState | undefined) =>
   state === "merged" ? MERGED_DETAIL_CACHE_TTL : DETAIL_CACHE_TTL;
 const CHECKS_CACHE_TTL = Duration.seconds(15);
-// A merged pull request cannot change again, and one closed this long ago is rarely reopened;
-// a refresh, a write, or a turn clears or moves past the cached entry.
-const CLOSED_FINAL_AFTER_MS = 24 * 60 * 60 * 1_000;
-const isFinal = (
-  detail: { readonly state: PullRequestState; readonly closedAt?: string | null | undefined },
+// Ended pull requests rarely change, and a turn, write or refresh drops them sooner. These still
+// expire because hosts answer failed sub-reads with fallbacks, and a closed one can be reopened.
+const SETTLED_MERGED_CACHE_TTL = Duration.hours(6);
+const SETTLED_CLOSED_CACHE_TTL = Duration.hours(1);
+const CLOSED_FINAL_AFTER_MS = Duration.toMillis(Duration.hours(24));
+const closedLongAgo = (
+  value: { readonly state: PullRequestState; readonly closedAt?: string | null | undefined },
   nowMs: number,
 ) =>
-  detail.state === "merged" ||
-  (detail.state === "closed" &&
-    detail.closedAt != null &&
-    nowMs - Date.parse(detail.closedAt) >= CLOSED_FINAL_AFTER_MS);
-const checksSettled = (value: PullRequestChecks, finalClosed: boolean) =>
-  (value.state === "merged" || (value.state === "closed" && finalClosed)) &&
-  (value.workflowApprovalsRequired ?? 0) === 0 &&
-  value.checks.every(
-    (check) =>
-      check.placeholder !== true &&
-      check.status !== "pending" &&
-      check.status !== "action-required",
-  );
+  value.state === "closed" &&
+  value.closedAt != null &&
+  nowMs - Date.parse(value.closedAt) >= CLOSED_FINAL_AFTER_MS;
+/** Undefined while the pull request or its checks can still be expected to change. */
+const settledTimeToLive = (value: PullRequestChecks, closedIsFinal: boolean) => {
+  if (value.state === "open" || (value.state === "closed" && !closedIsFinal)) return undefined;
+  const settled =
+    (value.workflowApprovalsRequired ?? 0) === 0 &&
+    value.checks.every(
+      (check) =>
+        check.placeholder !== true &&
+        check.status !== "pending" &&
+        check.status !== "action-required",
+    );
+  if (!settled) return undefined;
+  return value.state === "merged" ? SETTLED_MERGED_CACHE_TTL : SETTLED_CLOSED_CACHE_TTL;
+};
 const REPORTED_STATE_DEDUPE_MS = 5 * 60 * 1_000;
 const DIFF_CACHE_TTL = Duration.seconds(60);
 const EVERY_READ_SCOPE = "all";
@@ -184,8 +190,8 @@ const isPullRequestProviderError = Schema.is(PullRequestProviderError);
 const LIST_CACHE_CAPACITY = 64;
 const LIST_STATS_CACHE_CAPACITY = 32;
 const DETAIL_CACHE_CAPACITY = 128;
-// Ended pull requests stay cached, so these hold every one a busy project keeps linked.
-const DETAIL_AND_CHECKS_CACHE_CAPACITY = 512;
+// Detail and checks are read for every linked pull request shown, which can be hundreds.
+const LINKED_READ_CACHE_CAPACITY = 512;
 const DIFF_CACHE_CAPACITY = 128;
 // Each holder stays within this UTF-16 patch budget as well as its entry-count bound.
 const DIFF_CACHE_PATCH_BUDGET_BYTES = 32 * 1024 * 1024;
@@ -215,7 +221,7 @@ const routingCredential = Context.Reference<{
 } | null>("t3/PullRequestService/routingCredential", { defaultValue: () => null });
 const credentialNamespace = Symbol("pullRequestCredentialNamespace");
 const checksAskedAt = Symbol("pullRequestChecksAskedAt");
-const checksFinal = Symbol("pullRequestChecksFinal");
+const checksClosedLongAgo = Symbol("pullRequestChecksClosedLongAgo");
 const refillFailed = Symbol("pullRequestListRefillFailed");
 type CredentialRef = PullRequestRef & { readonly [credentialNamespace]?: string };
 
@@ -3693,8 +3699,8 @@ const make = Effect.gen(function* () {
     };
     return { peek: (key: string) => held.get(key)?.value, read, record, serveHeld };
   };
-  const lastGoodSummary = makeLastGoodRead<PullRequestSummary>(DETAIL_AND_CHECKS_CACHE_CAPACITY);
-  const lastGoodDetail = makeLastGoodRead<PullRequestDetail>(DETAIL_AND_CHECKS_CACHE_CAPACITY);
+  const lastGoodSummary = makeLastGoodRead<PullRequestSummary>(LINKED_READ_CACHE_CAPACITY);
+  const lastGoodDetail = makeLastGoodRead<PullRequestDetail>(LINKED_READ_CACHE_CAPACITY);
 
   // A shared monotonic counter prevents evicted scopes reusing epochs held by old entries.
   let epochCounter = 0;
@@ -4102,7 +4108,7 @@ const make = Effect.gen(function* () {
   type HeldChecks = PullRequestChecks & {
     readonly observedAt: number;
     readonly [checksAskedAt]?: number;
-    readonly [checksFinal]?: boolean;
+    readonly [checksClosedLongAgo]?: boolean;
   };
   type ChecksRead = Effect.Effect<HeldChecks, PullRequestError>;
   // GitHub's detail includes the same checks, so a read of them waits for a detail read that runs
@@ -4125,7 +4131,7 @@ const make = Effect.gen(function* () {
         checks,
         observedAt,
         [checksAskedAt]: askedAt,
-        ...(isFinal(detail.value.value, askedAt) ? { [checksFinal]: true } : {}),
+        ...(closedLongAgo(detail.value.value, askedAt) ? { [checksClosedLongAgo]: true } : {}),
         ...(workflowApprovalsRequired === undefined ? {} : { workflowApprovalsRequired }),
       };
     });
@@ -4162,16 +4168,19 @@ const make = Effect.gen(function* () {
       );
     },
     {
-      capacity: DETAIL_AND_CHECKS_CACHE_CAPACITY,
+      capacity: LINKED_READ_CACHE_CAPACITY,
       // Expire from the read's start so checks seeded from a slow detail read keep their age.
       timeToLive: (exit, key) => {
         if (!Exit.isSuccess(exit)) return Duration.zero;
         if (exit.value === null) return CHECKS_CACHE_TTL;
         const nowMs = clock.currentTimeMillisUnsafe();
         const known = lastGoodDetail.peek(key) ?? lastGoodSummary.peek(key);
-        const finalClosed =
-          exit.value[checksFinal] === true || (known !== undefined && isFinal(known, nowMs));
-        if (checksSettled(exit.value, finalClosed)) return Duration.infinity;
+        const settled = settledTimeToLive(
+          exit.value,
+          exit.value[checksClosedLongAgo] === true ||
+            (known !== undefined && closedLongAgo(known, nowMs)),
+        );
+        if (settled !== undefined) return settled;
         return Duration.millis(
           Math.max(
             0,
@@ -4215,6 +4224,15 @@ const make = Effect.gen(function* () {
       return detailUncached(ref).pipe(
         Effect.tap(
           Effect.fn("PullRequestService.recordDetailStats")(function* (value: PullRequestDetail) {
+            // Checks held from before a reopen would otherwise outlive it by up to an hour.
+            const heldChecks = yield* Cache.getSuccess(checksCache, key);
+            if (
+              value.state !== "closed" &&
+              Option.isSome(heldChecks) &&
+              heldChecks.value?.state === "closed"
+            ) {
+              yield* Cache.invalidate(checksCache, key);
+            }
             // GitHub and Azure detail include the same checks; the checks TTL counts from their observation.
             // Azure detail answers a failed policy read with no checks, which must not be cached.
             if (
@@ -4227,7 +4245,9 @@ const make = Effect.gen(function* () {
                 state: value.state,
                 checks: value.checks,
                 observedAt: value.observedAt,
-                ...(isFinal(value, clock.currentTimeMillisUnsafe()) ? { [checksFinal]: true } : {}),
+                ...(closedLongAgo(value, clock.currentTimeMillisUnsafe())
+                  ? { [checksClosedLongAgo]: true }
+                  : {}),
                 ...(value.workflowApprovalsRequired === undefined
                   ? {}
                   : { workflowApprovalsRequired: value.workflowApprovalsRequired }),
@@ -4250,13 +4270,15 @@ const make = Effect.gen(function* () {
       );
     },
     {
-      capacity: DETAIL_AND_CHECKS_CACHE_CAPACITY,
+      capacity: LINKED_READ_CACHE_CAPACITY,
       timeToLive: (exit) => {
         if (!Exit.isSuccess(exit)) return Duration.zero;
-        const final = isFinal(exit.value, clock.currentTimeMillisUnsafe());
-        return final && checksSettled(exit.value, final)
-          ? Duration.infinity
-          : detailTimeToLive(exit.value.state);
+        return (
+          settledTimeToLive(
+            exit.value,
+            closedLongAgo(exit.value, clock.currentTimeMillisUnsafe()),
+          ) ?? detailTimeToLive(exit.value.state)
+        );
       },
     },
   );
@@ -5420,13 +5442,7 @@ const make = Effect.gen(function* () {
     notifyLinkedThreadsChanged,
     refreshAfterTurn,
     detail: credentialCached(detail),
-    checks: credentialCached((input) =>
-      Cache.get(checksCache, refCacheKey(input)).pipe(
-        Effect.tap((value) =>
-          value?.state === "merged" ? Effect.sync(() => noteMerged(input)) : Effect.void,
-        ),
-      ),
-    ),
+    checks: credentialCached((input) => Cache.get(checksCache, refCacheKey(input))),
     pollsChecks: (kind) =>
       registry
         .loaded()

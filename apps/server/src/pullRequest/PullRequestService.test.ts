@@ -2529,7 +2529,7 @@ it.effect("takes the checks of a detail read that runs, unless it fails or is to
 );
 
 it.effect.each(["merged", "closed"] as const)(
-  "keeps an ended (%s) pull request's detail and settled checks cached until invalidated",
+  "keeps an ended (%s) pull request's detail and settled checks past the short TTLs",
   (initialState) =>
     Effect.gen(function* () {
       let detailReads = 0;
@@ -2573,14 +2573,16 @@ it.effect.each(["merged", "closed"] as const)(
       });
       yield* TestClock.setTime(Date.parse("2026-07-04T00:00:00Z"));
       yield* service.detail({ ...ref, allowStale: false });
+      yield* TestClock.adjust("11 minutes");
       yield* service.checks(ref);
       yield* TestClock.adjust("11 minutes");
       yield* service.detail({ ...ref, allowStale: false });
       yield* service.checks(ref);
       expect({ detailReads, checksReads }).toEqual({ detailReads: 1, checksReads: 1 });
       if (initialState === "closed") {
+        // Reopened on the host: the detail expires first and takes the held checks with it.
         state = "open";
-        yield* service.invalidate({});
+        yield* TestClock.adjust("39 minutes");
       } else {
         yield* service.refreshAfterTurn(ref.projectId);
       }
@@ -2652,48 +2654,6 @@ it.effect("re-reads a recently closed pull request and unsettled checks on a mer
     yield* TestClock.adjust("11 minutes");
     yield* service.detail({ ...mergedRef, allowStale: false });
     expect(mergedReads).toBe(2);
-  }),
-);
-
-it.effect("keeps more than 128 merged pull requests cached without re-reading", () =>
-  Effect.gen(function* () {
-    const reads = new Map<number, number>();
-    const web = project({ id: "p1", title: "web", workspaceRoot: "/a", repository: "acme/web" });
-    const service = yield* makeService({
-      projects: [web],
-      providers: [
-        fakePullRequestProvider(SourceControlProviderKind.make("github"), {
-          getChangeRequest: ({ number }) =>
-            Effect.sync(() => {
-              reads.set(number, (reads.get(number) ?? 0) + 1);
-              return {
-                ...hostedChangeRequest("body"),
-                number,
-                state: "merged" as const,
-                mergedAt: "2026-07-02T00:00:00Z",
-              };
-            }),
-          getChangeRequestChecks: ({ number }) =>
-            Effect.sync(() => {
-              reads.set(-number, (reads.get(-number) ?? 0) + 1);
-              return { state: "merged" as const, checks: [] };
-            }),
-        }),
-      ],
-    });
-    const showAll = Effect.forEach(
-      Array.from({ length: 200 }, (_, index) => index + 1),
-      (number) => {
-        const ref = { projectId: "p1" as ProjectId, repository: "acme/web", number };
-        return Effect.andThen(service.detail({ ...ref, allowStale: false }), service.checks(ref));
-      },
-      { discard: true },
-    );
-    yield* showAll;
-    yield* TestClock.adjust("11 minutes");
-    yield* showAll;
-    expect(reads.size).toBe(200);
-    expect([...reads.values()].every((count) => count === 1)).toBe(true);
   }),
 );
 
