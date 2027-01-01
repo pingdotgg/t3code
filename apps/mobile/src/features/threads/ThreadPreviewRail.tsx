@@ -92,7 +92,7 @@ export function useThreadPreviewsEnabled() {
 function PreviewButton({ item }: { readonly item: ThreadListPreview }) {
   const m = useMessages();
   const { heading, title, selected, row, hint } = item;
-  const activity = useThreadRowStatus(row?.thread);
+  const activity = useThreadRowStatus(row?.thread, row?.wokeAt ?? null);
   const badge = activity?.statusEntry;
   return (
     <Pressable

@@ -566,6 +566,11 @@ const DONE_STATUS: StatusEntry = {
   icon: "checkmark.circle.fill",
   color: (theme) => theme.done,
 };
+const WOKE_STATUS: StatusEntry = {
+  label: msg({ context: "thread came back from snooze" })`Woke`,
+  icon: "alarm.fill",
+  color: (theme) => theme.working,
+};
 
 const preloadedTones = new WeakSet<ThreadRowTone>();
 
@@ -575,12 +580,11 @@ function preloadRowIcons(theme: Theme, tone: ThreadRowTone) {
   preloadedTones.add(tone);
   const attention = tone.status ?? theme.warningForeground;
   preloadIcons([
-    ...[...Object.values(STATUS_BY_STATUS), GOAL_STATUS, DONE_STATUS].map((entry) => ({
+    ...[...Object.values(STATUS_BY_STATUS), GOAL_STATUS, DONE_STATUS, WOKE_STATUS].map((entry) => ({
       name: entry.icon,
       size: 13,
       color: tone.status ?? entry.color(theme),
     })),
-    { name: "alarm.fill", size: 13, color: tone.status ?? theme.working },
     { name: "alarm", size: 12, color: tone.status === null ? theme.working : tone.muted },
     { name: "exclamationmark.triangle", size: 11, color: attention },
     { name: "tray.and.arrow.up", size: 12, color: tone.muted },
@@ -653,8 +657,9 @@ export function threadCardStatus(
   return {
     status,
     showsWoke,
-    entry:
-      status === "working" && thread.goal?.status === "active"
+    entry: showsWoke
+      ? WOKE_STATUS
+      : status === "working" && thread.goal?.status === "active"
         ? GOAL_STATUS
         : // A completion read from rows that are still checking in can be old news.
           (STATUS_BY_STATUS[status] ?? (isUnread && !syncing ? DONE_STATUS : undefined)),
@@ -945,8 +950,7 @@ export function threadCardLines(props: ThreadCardProps, theme: Theme, m: Message
   const hostPressure = live?.hostPressure ?? null;
   const project = context.project;
   const tone = props.tone ?? themeRowStyles(theme).screenTone;
-  const statusColor =
-    tone.status ?? (card.showsWoke ? theme.working : (card.entry?.color(theme) ?? tone.time));
+  const statusColor = tone.status ?? card.entry?.color(theme) ?? tone.time;
   return (
     <ThreadRowLines
       layout={
@@ -993,7 +997,7 @@ export function threadCardLines(props: ThreadCardProps, theme: Theme, m: Message
         timeLabel: props.timeLabel,
       }}
       status={
-        card.showsWoke || card.entry !== undefined ? (
+        card.entry ? (
           <Pressable
             isUserInteractionEnabled={card.showsWoke && live !== undefined}
             onPress={() => {
@@ -1001,12 +1005,7 @@ export function threadCardLines(props: ThreadCardProps, theme: Theme, m: Message
             }}
             layout={ROW_CENTER_LAYOUT}
           >
-            <Icon
-              name={card.showsWoke ? "alarm.fill" : card.entry!.icon}
-              size={13}
-              color={statusColor}
-              opacity={fadeOpacity}
-            />
+            <Icon name={card.entry.icon} size={13} color={statusColor} opacity={fadeOpacity} />
             <Text
               fontSize={13}
               fontWeight="bold"
@@ -1014,9 +1013,7 @@ export function threadCardLines(props: ThreadCardProps, theme: Theme, m: Message
               layout={MARGIN_LEFT_4_LAYOUT}
               style={fadeStyle}
             >
-              {card.showsWoke
-                ? m(msg({ context: "thread came back from snooze" })`Woke`)
-                : m(card.entry!.label)}
+              {m(card.entry.label)}
             </Text>
             {card.showsTimer ? (
               <View layout={MARGIN_LEFT_4_LAYOUT}>
@@ -1080,9 +1077,8 @@ function renderStatusControl(input: {
   readonly onAcknowledgeWoke: () => void;
 }) {
   const { card, theme, tone, m } = input;
-  const hasStatus = card.showsWoke || card.entry !== undefined;
-  const color =
-    tone.status ?? (card.showsWoke ? theme.working : (card.entry?.color(theme) ?? tone.time));
+  const hasStatus = card.entry !== undefined;
+  const color = tone.status ?? card.entry?.color(theme) ?? tone.time;
   const fadeOpacity = card.fade ? FADE_OPACITY : 1;
   const fadeStyle = card.fade ? OPACITY_DIM_STYLE : OPACITY_FULL_STYLE;
   return (
@@ -1094,7 +1090,7 @@ function renderStatusControl(input: {
       layout={ROW_CENTER_LAYOUT}
     >
       <Icon
-        name={card.showsWoke ? "alarm.fill" : (card.entry?.icon ?? "")}
+        name={card.entry?.icon ?? ""}
         size={hasStatus ? 13 : 0}
         color={color}
         opacity={fadeOpacity}
@@ -1106,11 +1102,7 @@ function renderStatusControl(input: {
         layout={hasStatus ? MARGIN_LEFT_4_LAYOUT : undefined}
         style={fadeStyle}
       >
-        {card.showsWoke
-          ? m(msg({ context: "thread came back from snooze" })`Woke`)
-          : card.entry === undefined
-            ? input.timeLabel
-            : m(card.entry.label)}
+        {card.entry ? m(card.entry.label) : input.timeLabel}
       </Text>
       {card.showsTimer ? (
         <View layout={MARGIN_LEFT_4_LAYOUT}>
