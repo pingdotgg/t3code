@@ -55,13 +55,16 @@ export function resolveEnvironmentNameEdit({
   proposedText,
   replacement,
   afterCaret,
+  selectionBefore,
 }: {
   readonly text: string;
   readonly proposedText: string;
   /** What the edit inserts, where the platform reports it. */
-  readonly replacement?: string;
-  /** How much of `proposedText` follows the caret, where the platform reports that instead. */
+  readonly replacement?: string | null;
+  /** How much of `proposedText` follows the caret. */
   readonly afterCaret?: number;
+  /** Last reported selection in `text`, before the change event. */
+  readonly selectionBefore?: { readonly start: number; readonly end: number } | null;
 }): string {
   const proposedLength = proposedText.trim().length;
   if (proposedLength <= ENVIRONMENT_NAME_MAX_LENGTH || proposedLength <= text.trim().length) {
@@ -74,14 +77,23 @@ export function resolveEnvironmentNameEdit({
   // is kept, so none of the name is lost.
   if (afterCaret !== undefined) {
     end = Math.max(end, text.length - afterCaret);
-  } else if (replacement !== undefined) {
+  } else if (replacement) {
     while (end < text.length && !proposedText.slice(0, end + added).endsWith(replacement)) end += 1;
   }
+  // The replacement can start with the same emoji it replaces, then add a modifier.
+  const editStart =
+    replacement && proposedText.endsWith(replacement, end + added)
+      ? end + added - replacement.length
+      : selectionBefore?.end === end
+        ? selectionBefore.start
+        : undefined;
   // Different emoji can share a surrogate, so both ends of the edit move out to whole graphemes.
   while (sliceCodeUnits(text, end).length !== end) end += 1;
   let start = 0;
-  while (start < end && text[start] === proposedText[start]) start += 1;
+  while (start < (editStart ?? end) && text[start] === proposedText[start]) start += 1;
   start = sliceCodeUnits(text, start).length;
+  // Without a range, only protect whole shared graphemes unless this was a pure insertion.
+  if (editStart === undefined && start < end) start = sliceCodeUnits(proposedText, start).length;
 
   const suffix = text.slice(end);
   const leadingSpace = proposedText.length - proposedText.trimStart().length;

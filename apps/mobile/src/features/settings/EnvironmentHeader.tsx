@@ -150,6 +150,7 @@ function NameField(props: {
   const gt = useGT();
   const draft = environmentDraftAtom(props.environmentId, "name");
   const [name, setName] = useAtom(draft);
+  const beforeEdit = useRef<{ start: number; end: number } | null>(null);
   return (
     <AppTextInput
       autoFocus
@@ -159,12 +160,17 @@ function NameField(props: {
       placeholder={gt`Machine name`}
       editable={!props.saving}
       returnKeyType="done"
+      onSelectionChange={({ nativeEvent }) => {
+        beforeEdit.current = nativeEvent.selection;
+      }}
       onChange={({ nativeEvent: { text: proposedText, selection } }) => {
+        const selectionBefore = beforeEdit.current;
+        beforeEdit.current = null;
         // Edits can arrive faster than renders, so the text before this one is the atom's.
         const text = appAtomRegistry.get(draft);
         if (text === null) return;
         const hint = selection && { afterCaret: proposedText.length - selection.end };
-        setName(resolveEnvironmentNameEdit({ text, proposedText, ...hint }));
+        setName(resolveEnvironmentNameEdit({ text, proposedText, selectionBefore, ...hint }));
       }}
       onSubmitEditing={props.onSubmit}
       className={cn(

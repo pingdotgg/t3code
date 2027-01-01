@@ -31,6 +31,19 @@ describe("resolveEnvironmentNameEdit", () => {
     expect(resolveEnvironmentNameEdit({ text, proposedText })).toBe(expected);
   });
 
+  it("keeps a shared emoji base only when it was outside the selection", () => {
+    const prefix = a(61);
+    const edit = { text: `${prefix}👍X`, proposedText: `${prefix}👍🏽` };
+    expect(resolveEnvironmentNameEdit({ ...edit, replacement: "👍🏽" })).toBe(prefix);
+    expect(resolveEnvironmentNameEdit({ ...edit, replacement: "🏽" })).toBe(`${prefix}👍`);
+    const replaceFrom = (start: number) =>
+      resolveEnvironmentNameEdit({ ...edit, afterCaret: 0, selectionBefore: { start, end: 64 } });
+    expect(replaceFrom(61)).toBe(prefix);
+    expect(replaceFrom(63)).toBe(`${prefix}👍`);
+    expect(resolveEnvironmentNameEdit(edit)).toBe(prefix);
+    expect(resolveEnvironmentNameEdit({ ...edit, text: `${prefix}👍` })).toBe(`${prefix}👍`);
+  });
+
   it("keeps the name around a paste that repeats part of it", () => {
     const x = (length: number) => "x".repeat(length);
     const before = { text: "prod", proposedText: `prod-${x(60)}prod` };
