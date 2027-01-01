@@ -1,16 +1,28 @@
 // oxlint-disable effecttsgo/global-timers -- Bound session-bus registration at a native callback boundary.
-import { Message, MessageType, NameFlag, RequestNameReply, sessionBus } from "dbus-next";
+import type * as NodeNet from "node:net";
+import {
+  Message,
+  MessageType,
+  NameFlag,
+  RequestNameReply,
+  sessionBus,
+  type MessageBus,
+} from "dbus-next";
 
 import {
   NIRI_CAPTURE_INTERFACE as INTERFACE,
   NIRI_CAPTURE_PATH as PATH,
 } from "./linuxCaptureSession.ts";
 
+type BusWithStream = MessageBus & {
+  readonly _connection?: { readonly stream?: NodeNet.Socket };
+};
+
 export async function startNiriCaptureShortcut(
   appId: string,
   onCapture: () => void,
   onFailure: () => void,
-  bus = sessionBus(),
+  bus: BusWithStream = sessionBus(),
 ): Promise<() => void> {
   let closed = false;
   const close = () => {
@@ -19,11 +31,14 @@ export async function startNiriCaptureShortcut(
     bus.disconnect();
   };
   const failure = new Promise<never>((_, reject) => {
-    bus.on("error", (error: Error) => {
+    const fail = (error: Error) => {
       reject(error);
       if (!closed) onFailure();
       close();
-    });
+    };
+    bus.on("error", fail);
+    // dbus-next does not forward an ordinary socket close to the bus.
+    bus._connection?.stream?.once("end", () => fail(new Error("The session bus disconnected.")));
   });
   void failure.catch(() => undefined);
   bus.addMethodHandler((message: Message) => {
