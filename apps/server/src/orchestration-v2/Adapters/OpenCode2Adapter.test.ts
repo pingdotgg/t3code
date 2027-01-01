@@ -4519,9 +4519,14 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
-  it.effect("waits between reconnects when each new event stream ends at once", () =>
+  const reconnectsOf = (harness: AdapterHarness.AdapterHarness) =>
+    harness
+      .eventsOf("provider_session.updated")
+      .filter((e) => e.providerSession.startupPhase === "connecting");
+
+  it.effect("waits longer before each reconnect while new event streams end at once", () =>
     Effect.gen(function* () {
-      const { thread } = yield* openResumed([
+      const { harness, thread } = yield* openResumed([
         ...promptSeq(),
         ...Array.from({ length: 4 }, () => [
           ...reconnected({ [SESSION]: { type: "running" } }),
@@ -4529,18 +4534,53 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         ]).flat(),
         execOk(),
       ]);
+      const start = DateTime.toEpochMillis(yield* DateTime.now);
       const turn = yield* thread.startTurn("hi");
-      const ended = yield* turn.awaitTerminal().pipe(Effect.forkScoped);
-      const settled = Fiber.join(ended).pipe(
-        Effect.timeoutOption("500 millis"),
-        TestClock.withLive,
-      );
-      // The test clock stands still, so the turn ends only if no reconnect waits.
-      assert.isTrue(Option.isNone(yield* settled), "four streams reopened with no time passing");
-      for (let i = 0; i < 4 && Option.isNone(yield* settled); i += 1) {
-        yield* TestClock.adjust("30 seconds");
+      for (const [lost, seconds] of [
+        [2, 2],
+        [3, 4],
+        [4, 8],
+      ] as const) {
+        yield* harness.awaitEventOf(
+          "provider_session.updated",
+          () => reconnectsOf(harness).length >= lost,
+        );
+        yield* TestClock.adjust(Duration.seconds(seconds));
       }
-      assert.equal((yield* Fiber.join(ended)).status, "completed");
+      assert.equal((yield* turn.awaitTerminal()).status, "completed");
+      assert.deepEqual(
+        reconnectsOf(harness).map(
+          (e) => DateTime.toEpochMillis(e.providerSession.updatedAt) - start,
+        ),
+        [0, 0, 2000, 6000],
+      );
+    }),
+  );
+
+  it.effect("reconnects at once for a message sent while it waits to reconnect", () =>
+    Effect.gen(function* () {
+      const { harness, thread } = yield* openResumed(
+        [
+          ...Array.from({ length: 2 }, () => [
+            { type: "runtime_exit" as const, status: "success" as const },
+            out("event.subscribe"),
+          ]).flat(),
+          ...reqData(
+            "session.get",
+            { sessionID: SESSION },
+            sessionInfo({ permissions: externalT3Rules }),
+          ),
+          ...promptSeq(),
+          execOk(),
+        ],
+        { external: true },
+      );
+      yield* harness.awaitEventOf(
+        "provider_session.updated",
+        () => reconnectsOf(harness).length === 2,
+      );
+      // The test clock stands still, so only the message can end the wait.
+      assert.equal((yield* thread.turn("hi")).terminal.status, "completed");
     }),
   );
 

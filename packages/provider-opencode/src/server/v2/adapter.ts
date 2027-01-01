@@ -823,7 +823,6 @@ const RECONNECT_ATTEMPTS = 5;
 const RECONNECT_DELAY = Duration.seconds(2);
 const RECONCILE_TIMEOUT = "15 seconds";
 const RECONNECT_WAIT = "30 seconds";
-// Leaves a prompt held for RECONNECT_WAIT time for the recovery reads that follow the delay.
 const MAX_REOPEN_DELAY = Duration.seconds(15);
 const RECOVERY_BACKOFF = Schedule.exponential(RECONNECT_DELAY).pipe(
   Schedule.modifyDelay(({ duration }) =>
@@ -5106,6 +5105,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     /** While reconnecting: the new stream is open, so nothing OpenCode does from here on is missed. */
     let resubscribed = false;
     let reconnected = yield* Deferred.make<void>();
+    /** A new turn needs the stream, so it ends the pause before a reconnect. */
+    let turnWaiting = yield* Deferred.make<void>();
     const emitLost = Effect.fnUntraced(function* (state: ThreadState) {
       const lost = state.lostTasks.splice(0);
       if (lost.length === 0) return;
@@ -5764,6 +5765,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         Effect.timed,
         Effect.flatMap(([lasted]) =>
           Effect.gen(function* () {
+            turnWaiting = yield* Deferred.make<void>();
             streamFailure = "The OpenCode event stream was lost. Reconnecting.";
             resubscribed = false;
             yield* lock.withPermit(
@@ -5781,7 +5783,12 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               : Duration.zero;
             // Failures may contain URLs or response text; annotate only the tag and keep details in cause.
             const next = yield* (
-              Duration.isZero(delay) ? reconnect : Effect.delay(reconnect, delay)
+              Duration.isZero(delay)
+                ? reconnect
+                : Deferred.await(turnWaiting).pipe(
+                    Effect.timeoutOption(delay),
+                    Effect.andThen(reconnect),
+                  )
             ).pipe(
               Effect.tapCause((cause) =>
                 Effect.logWarning(
@@ -7319,6 +7326,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           // Waited out before the session's gate, so a rollback or fork is not
           // held behind a reconnect.
           if (streamFailure !== undefined) {
+            yield* Deferred.succeed(turnWaiting, undefined);
             yield* Deferred.await(reconnected).pipe(Effect.timeout(RECONNECT_WAIT), Effect.ignore);
           }
           // Before the turn is announced: Stop can cancel a start only until then.
