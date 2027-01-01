@@ -24,18 +24,18 @@ export function settingsHelperBounds(
 ): Electron.Rectangle {
   const sidebarWidth = 216;
   const inset = 16;
-  // Keep the Add button in the permission pane clear.
-  const width = useAddButton
-    ? sidebarWidth - inset
-    : Math.min(560, settings.width - sidebarWidth - inset * 2);
+  const height = 140;
+  const y = Math.round(settings.y + settings.height - height - inset);
+  // Stay over the sidebar so the Add button below the permission list is never covered.
+  if (useAddButton) {
+    return { x: Math.round(settings.x + inset / 2), y, width: sidebarWidth - inset, height };
+  }
+  const width = Math.min(560, settings.width - sidebarWidth - inset * 2);
   return {
-    x: Math.round(
-      settings.x +
-        (useAddButton ? inset / 2 : sidebarWidth + (settings.width - sidebarWidth - width) / 2),
-    ),
-    y: Math.round(settings.y + settings.height - 140 - inset),
+    x: Math.round(settings.x + sidebarWidth + (settings.width - sidebarWidth - width) / 2),
+    y,
     width: Math.round(width),
-    height: 140,
+    height,
   };
 }
 

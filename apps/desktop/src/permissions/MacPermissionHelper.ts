@@ -121,7 +121,7 @@ export class MacPermissionHelper {
     const onMessage = (event: Electron.IpcMainEvent, action: unknown) => {
       if (event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame)
         return;
-      if (action === "drag" && !useAddButton) {
+      if (action === "drag") {
         try {
           window.webContents.startDrag({ file: bundle, icon });
         } catch {
