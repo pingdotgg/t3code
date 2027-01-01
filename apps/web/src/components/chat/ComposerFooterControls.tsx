@@ -306,7 +306,7 @@ export function ComposerModelPicker({
   | "onInstanceModelChange"
   | "modelOptionsByInstance"
   | "environmentId"
-  | "otherMachines"
+  | "machines"
   | "onClosed"
 > & {
   readonly environmentId: EnvironmentId;
@@ -330,17 +330,18 @@ export function ComposerModelPicker({
   // Other machines' models are merged only while the list shows, its closing fade included.
   const [listShown, setListShown] = useState(false);
   if (pickerProps.open && !listShown) setListShown(true);
-  const otherMachines = listShown
-    ? machines.filter((machine) => machine.environmentId !== environmentId)
-    : NO_AUTO_BALANCE_MACHINES;
+  const listedMachines =
+    listShown && machines.some((machine) => machine.environmentId !== environmentId)
+      ? machines
+      : NO_AUTO_BALANCE_MACHINES;
   const { entries: instanceEntries, optionsByInstance: modelOptionsByInstance } =
-    otherMachines.length === 0
+    listedMachines.length === 0
       ? { entries: environmentEntries, optionsByInstance: environmentOptions }
       : mergeMachineModels({
           environmentId,
           entries: environmentEntries,
           optionsByInstance: environmentOptions,
-          machines,
+          machines: listedMachines,
           hiddenModels: (instanceId) => modelPreferences?.[instanceId]?.hiddenModels ?? [],
         });
   const toggleModel = (instanceId: ProviderInstanceId, model: string) => {
@@ -401,7 +402,7 @@ export function ComposerModelPicker({
     <ProviderModelPicker
       {...pickerProps}
       environmentId={environmentId}
-      otherMachines={otherMachines}
+      machines={listedMachines}
       onClosed={() => setListShown(false)}
       instanceEntries={instanceEntries}
       modelOptionsByInstance={modelOptionsByInstance}

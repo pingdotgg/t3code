@@ -104,6 +104,9 @@ export const CODEX_PROVIDER = readyProvider(CODEX, "codex", [
   { slug: "gpt-5.4", name: "GPT-5.4" },
   { slug: "gpt-5.5", name: "GPT-5.5" },
 ]);
+export const OPENCODE_PROVIDER = readyProvider("opencode", "opencode", [
+  { slug: "opencode/big-pickle", name: "Big Pickle" },
+]);
 export const CLAUDE_PROVIDER = {
   ...readyProvider("claudeAgent", "claudeAgent", [
     { slug: "claude-opus-4-6", name: "Claude Opus 4.6" },
@@ -117,11 +120,12 @@ const makeServerConfig = (
   supportsIssues = false,
   settings: Record<string, unknown> = {},
   scratchWorkspaceRoot?: string,
+  capabilities: Record<string, unknown> = {},
 ): ServerConfig => ({
   ...decodeServerConfig({
     environment: {
       ...descriptor,
-      capabilities: { ...descriptor.capabilities, issues: supportsIssues },
+      capabilities: { ...descriptor.capabilities, issues: supportsIssues, ...capabilities },
     },
     auth,
     cwd: "/workspace/render",
@@ -631,6 +635,7 @@ export function installFakeEnvironment(
     readonly holdCommand?: (command: OrchestrationV2Command) => boolean;
     readonly providers?: ReadonlyArray<unknown>;
     readonly settings?: Record<string, unknown>;
+    readonly capabilities?: Record<string, unknown>;
     readonly scratchWorkspaceRoot?: string;
     /** Groups the project with its copy on another machine. */
     readonly repositoryIdentity?: OrchestrationProjectShell["repositoryIdentity"];
@@ -643,6 +648,7 @@ export function installFakeEnvironment(
       fixtures.some((thread) => (thread.issues?.length ?? 0) > 0),
       options?.settings,
       options?.scratchWorkspaceRoot,
+      options?.capabilities,
     ),
     keybindings: options?.keybindings ?? DEFAULT_RESOLVED_KEYBINDINGS,
   };

@@ -105,7 +105,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
   environmentId: EnvironmentId | null;
   workspaceCwd?: string | null;
   /** Machines whose models are listed too, so their project folders are scanned as well. */
-  otherMachines?: ReadonlyArray<AutoBalanceMachine>;
+  machines?: ReadonlyArray<AutoBalanceMachine>;
   activeInstanceId: ProviderInstanceId;
   model: string;
   selectedModels?: ReadonlyArray<{ instanceId: ProviderInstanceId; model: string }>;
@@ -415,7 +415,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
       environmentId={props.environmentId}
       // Reading the workspace refresh atom can start a scan even before effects mount.
       workspaceCwd={preparing ? null : (props.workspaceCwd ?? null)}
-      {...(!preparing && props.otherMachines ? { otherMachines: props.otherMachines } : {})}
+      {...(!preparing && props.machines ? { machines: props.machines } : {})}
       activeInstanceId={activeInstanceId}
       model={props.model}
       {...(props.selectedModels !== undefined ? { selectedModels: props.selectedModels } : {})}

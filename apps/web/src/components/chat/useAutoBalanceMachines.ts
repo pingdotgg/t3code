@@ -4,6 +4,7 @@ import {
   type MachineModels,
 } from "@t3tools/client-runtime/load-balancing";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { getProviderClient } from "@t3tools/client-runtime/provider-clients";
 import { resolveProvidersForCwd } from "@t3tools/client-runtime/providerSkills";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -107,16 +108,20 @@ export function useAutoBalanceMachines(input: {
     });
 }
 
-/** The project folders to scan for models that only a project's own provider config lists. */
+/**
+ * The project folders to scan for models that only a project's own provider config lists, for
+ * these instances or, with null, for every instance.
+ */
 export function workspaceScanTargets(
   machines: ReadonlyArray<AutoBalanceMachine>,
-  instanceIds: ReadonlyArray<ProviderInstanceEntry["instanceId"]>,
+  instanceIds: ReadonlyArray<ProviderInstanceEntry["instanceId"]> | null,
 ): WorkspaceScanTarget[] {
   return machines.flatMap(({ environmentId, workspaceRoot, instances }) =>
     workspaceRoot === null
       ? []
-      : instances.flatMap(({ entry: { instanceId } }) =>
-          instanceIds.includes(instanceId)
+      : instances.flatMap(({ entry: { instanceId, driverKind } }) =>
+          getProviderClient(driverKind)?.projectModels &&
+          (instanceIds === null || instanceIds.includes(instanceId))
             ? [{ environmentId, instanceId, cwd: workspaceRoot }]
             : [],
         ),

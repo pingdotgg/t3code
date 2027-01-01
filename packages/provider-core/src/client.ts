@@ -54,6 +54,8 @@ export interface ProviderClientDefinition {
   readonly acpRegistryAgentIds?: ReadonlyArray<string>;
   /** `true` when a command sharing a skill's name runs natively, so composers offer it over the skill. */
   readonly nativeCommandsShadowSkills?: boolean;
+  /** `true` when a project's own files can add models, so its folder is scanned to find them all. */
+  readonly projectModels?: boolean;
 }
 
 export function defineProviderClient<const Definition extends ProviderClientDefinition>(

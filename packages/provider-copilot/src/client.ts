@@ -8,6 +8,7 @@ export const copilotClient = defineProviderClient({
   label: "GitHub Copilot",
   acpRegistryAgentIds: ["github-copilot-cli"],
   settingsSchema: CopilotSettings,
+  projectModels: true,
   signInKey: {
     name: "COPILOT_GITHUB_TOKEN",
     label: "GitHub token",

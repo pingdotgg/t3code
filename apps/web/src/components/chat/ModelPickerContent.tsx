@@ -362,7 +362,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   environmentId: EnvironmentId | null;
   /** Keeps the open provider tab's catalog fresh for this directory. */
   workspaceCwd?: string | null;
-  otherMachines?: ReadonlyArray<AutoBalanceMachine>;
+  machines?: ReadonlyArray<AutoBalanceMachine>;
   activeInstanceId: ProviderInstanceId;
   model: string;
   selectedModels?: ReadonlyArray<{ instanceId: ProviderInstanceId; model: string }>;
@@ -488,11 +488,15 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     gitCwd: props.workspaceCwd ?? null,
     instanceId: selectedInstanceId === "favorites" ? undefined : selectedInstanceId,
   });
-  // The composer scans the active instance here; nothing else does on the other machines.
-  const otherModelsScanning = useWorkspaceSnapshotScans(
-    workspaceScanTargets(props.otherMachines ?? NO_AUTO_BALANCE_MACHINES, [
-      selectedInstanceId === "favorites" ? props.activeInstanceId : selectedInstanceId,
-    ]),
+  const isSearching = searchQuery.trim().length > 0;
+  // A search covers every instance, so it also looks in the project folders no tab has opened.
+  const machineModelsScanning = useWorkspaceSnapshotScans(
+    workspaceScanTargets(
+      props.machines ?? NO_AUTO_BALANCE_MACHINES,
+      isSearching
+        ? null
+        : [selectedInstanceId === "favorites" ? props.activeInstanceId : selectedInstanceId],
+    ),
   );
   const favoritesSet = new Set(favorites.map((fav) => providerModelKey(fav.provider, fav.model)));
   const [expandedLegacyInstances, setExpandedLegacyInstances] = useState(
@@ -667,7 +671,6 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     ),
   );
   const isLocked = lockedProvider !== null;
-  const isSearching = searchQuery.trim().length > 0;
   // Fit the tallest tab so switching tabs never resizes the popup and moves the rail under the cursor.
   const tallestTabUnits = (() => {
     if (props.docked) return 0;
@@ -1311,7 +1314,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
               emptyLabel={
                 selectedInstanceId === "favorites" && !isSearching
                   ? gt`No favorites yet`
-                  : workspaceModelsScanning || otherModelsScanning
+                  : workspaceModelsScanning || machineModelsScanning
                     ? gt`Searching project models...`
                     : gt`No models found`
               }

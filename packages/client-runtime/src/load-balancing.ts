@@ -46,13 +46,14 @@ export function environmentsOfferingModels(
     machines
       .filter(({ instances }) =>
         selections.every(({ instanceId, model }) =>
-          instances.some(({ entry, options }) => {
+          instances.some((instance) => {
+            const { entry } = instance;
             if (
               entry.instanceId !== instanceId ||
               (drivers.get(instanceId) ?? entry.driverKind) !== entry.driverKind
             )
               return false;
-            const resolved = resolveSelectableModel(entry.driverKind, model, options);
+            const resolved = resolveSelectableModel(entry.driverKind, model, instance.options);
             return exact ? resolved === model : resolved !== null;
           }),
         ),

@@ -89,6 +89,7 @@ import {
   CLAUDE_PROVIDER,
   CODEX_PROVIDER,
   ENVIRONMENT_ID,
+  OPENCODE_PROVIDER,
   PROJECT_ID,
   answerRpc,
   dispatchedCommands,
@@ -319,18 +320,40 @@ it("reports a first send that stopped because the user left, and keeps the draft
   await expect.element(page.getByText("Message not sent")).not.toBeInTheDocument();
 });
 
+const SHARED_REPOSITORY = {
+  canonicalKey: "github.com/render/render",
+  locator: {
+    source: "git-remote",
+    remoteName: "origin",
+    remoteUrl: "https://github.com/render/render",
+  },
+} as const;
+
+/** Connects a second machine, which serves the same projects as the first. */
+async function registerMachine(other: EnvironmentId) {
+  const connectionId = "bearer:other";
+  await runAtomCommand(
+    appAtomRegistry,
+    environmentCatalog.register,
+    new BearerConnectionRegistration({
+      target: new BearerConnectionTarget({ environmentId: other, label: "Other", connectionId }),
+      profile: new BearerConnectionProfile({
+        connectionId,
+        environmentId: other,
+        label: "Other",
+        httpBaseUrl: "http://other.test",
+        wsBaseUrl: "ws://other.test",
+      }),
+      credential: new BearerConnectionCredential({ token: "token" }),
+    }),
+  );
+}
+
 it("a waiting send follows Auto balance to another machine, but not a project switch", async () => {
   const other = EnvironmentId.make("environment-render-other");
   using _environment = installFakeEnvironment([], {
     extraProjects: [{ id: ProjectId.make("project-docs"), title: "docs" }],
-    repositoryIdentity: {
-      canonicalKey: "github.com/render/render",
-      locator: {
-        source: "git-remote",
-        remoteName: "origin",
-        remoteUrl: "https://github.com/render/render",
-      },
-    },
+    repositoryIdentity: SHARED_REPOSITORY,
   });
   let busy = other;
   let reading: Promise<unknown> = Promise.resolve();
@@ -368,22 +391,7 @@ it("a waiting send follows Auto balance to another machine, but not a project sw
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
     loadBalancingEnabled: true,
   });
-  const connectionId = "bearer:other";
-  await runAtomCommand(
-    appAtomRegistry,
-    environmentCatalog.register,
-    new BearerConnectionRegistration({
-      target: new BearerConnectionTarget({ environmentId: other, label: "Other", connectionId }),
-      profile: new BearerConnectionProfile({
-        connectionId,
-        environmentId: other,
-        label: "Other",
-        httpBaseUrl: "http://other.test",
-        wsBaseUrl: "ws://other.test",
-      }),
-      credential: new BearerConnectionCredential({ token: "token" }),
-    }),
-  );
+  await registerMachine(other);
   const draft = () => useComposerDraftStore.getState().getDraftSession(draftId);
   await vi.waitFor(() => expect(draft()?.loadBalancedEnvironmentId).toBe(ENVIRONMENT_ID));
   const editor = page.getByTestId("composer-editor");
@@ -442,6 +450,83 @@ it("a waiting send follows Auto balance to another machine, but not a project sw
     await expect.element(changedNotice).toBeVisible();
     expect(launchedOn).toEqual([other]);
   }
+});
+
+it("a model search finds what another machine's project folder adds for a provider not shown", async () => {
+  const other = EnvironmentId.make("environment-render-other");
+  using _environment = installFakeEnvironment([], {
+    providers: [CODEX_PROVIDER, OPENCODE_PROVIDER],
+    settings: { providerInstances: { opencode: { driver: "opencode", enabled: true } } },
+    capabilities: { providerWorkspaceSnapshotsOnDemand: true },
+    repositoryIdentity: SHARED_REPOSITORY,
+  });
+  using _resources = answerRpc(WS_METHODS.serverGetHostResources, (_input, environmentId) =>
+    Effect.succeed({
+      sampledAt: 0,
+      cpuUtilization: environmentId === other ? 0.9 : 0.1,
+      cpuCount: 8,
+      availableMemoryBytes: 8_000,
+      totalMemoryBytes: 16_000,
+    }),
+  );
+  const scanned: string[] = [];
+  using _refresh = answerRpc(
+    WS_METHODS.serverRefreshProviders,
+    (input: { readonly instanceId?: string; readonly cwd?: string }, environmentId) => {
+      if (!input.cwd || input.instanceId !== "opencode") return Effect.never;
+      scanned.push(environmentId);
+      const models = OPENCODE_PROVIDER.models;
+      const snapshot = {
+        cwd: input.cwd,
+        checkedAt: "2100-01-01T00:00:00.000Z",
+        slashCommands: [],
+        skills: [],
+        ...(environmentId === other
+          ? { models: [...models, { ...models[0]!, slug: "uni/ajax", name: "Ajax" }] }
+          : {}),
+      };
+      return Effect.succeed({
+        providers: [
+          {
+            ...OPENCODE_PROVIDER,
+            models: [],
+            slashCommands: [],
+            skills: [],
+            workspaceSnapshots: [snapshot],
+          },
+        ],
+      });
+    },
+  );
+  const draftId = DraftId.make("draft-search-machines");
+  useComposerDraftStore
+    .getState()
+    .setProjectDraftThreadId(scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID), draftId, {
+      threadId: ThreadId.make("thread-search-machines"),
+      envMode: "local",
+      workspaceExplicit: true,
+    });
+  await using cleanup = new AsyncDisposableStack();
+  cleanup.defer(async () => {
+    await runAtomCommand(appAtomRegistry, environmentCatalog.remove, other);
+  });
+  await using _app = await openApp(`/draft/${draftId}`);
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+    loadBalancingEnabled: true,
+  });
+  await registerMachine(other);
+  const draft = () => useComposerDraftStore.getState().getDraftSession(draftId);
+  await vi.waitFor(() => expect(draft()?.loadBalancedEnvironmentId).toBe(ENVIRONMENT_ID));
+  await userEvent.click(page.getByRole("button", { name: /GPT-5\.4/ }));
+  const search = page.getByPlaceholder("Search models...");
+  await expect.element(search).toBeVisible();
+  expect(scanned).toEqual([]);
+  await search.fill("Ajax");
+  await vi.waitFor(() => expect(scanned).toContain(other));
+  await userEvent.click(page.getByRole("option", { name: /Ajax/ }));
+  await vi.waitFor(() => expect(draft()?.environmentId).toBe(other));
 });
 
 it.each(["image only", "text with an image"] as const)(
