@@ -792,18 +792,43 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
       break;
     }
     case "project-favicon": {
-      const workspaceRoot = yield* WorkspacePaths.projectFileProbe(
+      const absoluteOverride =
+        input.projectCheckout !== "pending" &&
+        input.projectFaviconPath !== undefined &&
+        path.isAbsolute(input.projectFaviconPath)
+          ? input.projectFaviconPath
+          : null;
+      const existingRoot = yield* WorkspacePaths.projectFileProbe(
         input.resource.cwd,
         workspacePaths.normalizeWorkspaceRoot(input.resource.cwd),
       ).pipe(
-        Effect.mapError(
-          (cause) =>
-            new AssetWorkspaceRootNormalizationError({
+        Effect.catch((cause) =>
+          Effect.gen(function* () {
+            // An icon outside the project stays valid after the project folder moves.
+            const overrideFile =
+              absoluteOverride === null
+                ? null
+                : yield* WorkspacePaths.projectFileProbe(
+                    absoluteOverride,
+                    resolveCanonicalFile(absoluteOverride),
+                  ).pipe(
+                    Effect.mapError(
+                      (inspectionCause) =>
+                        new AssetProjectFaviconInspectionError({
+                          resource: input.resource,
+                          cause: inspectionCause,
+                        }),
+                    ),
+                  );
+            if (overrideFile !== null) return null;
+            return yield* new AssetWorkspaceRootNormalizationError({
               resource: input.resource,
               cause,
-            }),
+            });
+          }),
         ),
       );
+      const workspaceRoot = existingRoot ?? input.resource.cwd;
       const faviconResolver = yield* ProjectFaviconResolver.ProjectFaviconResolver;
       // A lookup in a half-cloned checkout would cache a miss that outlives the clone.
       // Once it lands, a miss cached before (by enrichment) is stale too.
@@ -811,17 +836,19 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
       const faviconPath =
         input.projectCheckout === "pending"
           ? null
-          : yield* faviconResolver
-              .resolvePath(workspaceRoot, input.projectFaviconPath ?? undefined)
-              .pipe(
-                Effect.mapError(
-                  (cause) =>
-                    new AssetProjectFaviconResolutionError({
-                      resource: input.resource,
-                      cause,
-                    }),
-                ),
-              );
+          : existingRoot === null
+            ? absoluteOverride
+            : yield* faviconResolver
+                .resolvePath(workspaceRoot, input.projectFaviconPath ?? undefined)
+                .pipe(
+                  Effect.mapError(
+                    (cause) =>
+                      new AssetProjectFaviconResolutionError({
+                        resource: input.resource,
+                        cause,
+                      }),
+                  ),
+                );
       const isExternalOverride =
         faviconPath !== null &&
         input.projectFaviconPath !== undefined &&

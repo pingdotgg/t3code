@@ -97,7 +97,6 @@ it.layer(layerTest)("ProjectFaviconResolverLive", (it) => {
 
         const resolved = yield* resolver.resolvePath(cwd);
 
-        expect(resolved).not.toBeNull();
         expect(resolved).toBe(path.join(cwd, "brand", "mark.svg"));
       }),
     );
@@ -215,7 +214,6 @@ it.layer(layerTest)("ProjectFaviconResolverLive", (it) => {
 
         const resolved = yield* resolver.resolvePath(cwd);
 
-        expect(resolved).not.toBeNull();
         expect(resolved).toBe((yield* Path.Path).join(cwd, "public", "brand", "logo.svg"));
 
         // A cached icon whose `public` folder became a file falls back instead of failing.
@@ -374,7 +372,6 @@ export const Head = () => <head>{/* <link rel="icon" href="/old.svg" /> */}</hea
 
         const resolved = yield* resolver.resolvePath(cwd);
 
-        expect(resolved).not.toBeNull();
         expect(resolved).toBe((yield* Path.Path).join(cwd, "public", "brand", "logo.svg"));
       }),
     );

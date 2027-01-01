@@ -193,9 +193,11 @@ const make = Effect.gen(function* () {
     if (Option.isNone(gateway) || Option.isNone(oauth) || gatewayDenial !== undefined) {
       return undefined;
     }
-    const projection = yield* threadManagement.getThreadRecords(input.threadId, [
-      "providerThreads",
-    ]);
+    const projection = yield* threadManagement.getThreadRecords(
+      input.threadId,
+      ["providerThreads"],
+      { providerThreadIds: [input.providerThreadId] },
+    );
     const providerThread = projection.providerThreads.find(
       (candidate) => candidate.id === input.providerThreadId,
     );
@@ -235,9 +237,11 @@ const make = Effect.gen(function* () {
    */
   const reopenThroughGateway = Effect.fn("McpSignIn.reopenThroughGateway")(
     function* (input: ProviderMcpSignInStartInput) {
-      const projection = yield* threadManagement.getThreadRecords(input.threadId, [
-        "providerThreads",
-      ]);
+      const projection = yield* threadManagement.getThreadRecords(
+        input.threadId,
+        ["providerThreads"],
+        { providerThreadIds: [input.providerThreadId] },
+      );
       const providerSessionId = projection.providerThreads.find(
         (candidate) => candidate.id === input.providerThreadId,
       )?.providerSessionId;
@@ -299,9 +303,11 @@ const make = Effect.gen(function* () {
     fail(server, "The agent session has ended. Send a message, then sign in again.");
 
   const resolve = Effect.fn("McpSignIn.resolve")(function* (input: ProviderMcpSignInStartInput) {
-    const projection = yield* threadManagement.getThreadRecords(input.threadId, [
-      "providerThreads",
-    ]);
+    const projection = yield* threadManagement.getThreadRecords(
+      input.threadId,
+      ["providerThreads"],
+      { providerThreadIds: [input.providerThreadId] },
+    );
     const providerThread = projection.providerThreads.find(
       (candidate) => candidate.id === input.providerThreadId,
     );
@@ -374,9 +380,11 @@ const make = Effect.gen(function* () {
   const routeCurrent = Effect.fn("McpSignIn.routeCurrent")(
     function* (input: ProviderMcpSignInStartInput) {
       if (Option.isNone(gateway) || Option.isNone(settings)) return false;
-      const projection = yield* threadManagement.getThreadRecords(input.threadId, [
-        "providerThreads",
-      ]);
+      const projection = yield* threadManagement.getThreadRecords(
+        input.threadId,
+        ["providerThreads"],
+        { providerThreadIds: [input.providerThreadId] },
+      );
       const providerThread = projection.providerThreads.find(
         (candidate) => candidate.id === input.providerThreadId,
       );

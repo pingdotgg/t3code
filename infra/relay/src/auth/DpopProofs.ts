@@ -46,17 +46,35 @@ export class DpopProofRejected extends Schema.TaggedError<DpopProofRejected>()(
   }
 }
 
+interface DpopProofInput {
+  readonly proof: string | undefined;
+  readonly method: string;
+  readonly url: string;
+  readonly expectedThumbprint?: string;
+  readonly expectedAccessToken?: string;
+  readonly now: DateTime.DateTime;
+}
+
+/** A proof that passed every check except whether it was used before. */
+export interface VerifiedDpopProof {
+  readonly thumbprint: string;
+  readonly jti: string;
+  readonly iat: number;
+  readonly expiresAt: DateTime.DateTime;
+}
+
 export class DpopProofReplay extends Context.Service<
   DpopProofReplay,
   {
-    readonly verifyAndConsume: (input: {
-      readonly proof: string | undefined;
-      readonly method: string;
-      readonly url: string;
-      readonly expectedThumbprint?: string;
-      readonly expectedAccessToken?: string;
-      readonly now: DateTime.DateTime;
-    }) => Effect.Effect<string, DpopProofRejected | DpopProofReplayPersistenceError>;
+    /** Leaves the proof unspent: the caller must `spend` it before returning anything it guards. */
+    readonly verify: (input: DpopProofInput) => Effect.Effect<VerifiedDpopProof, DpopProofRejected>;
+    /** Fails when the proof was already spent, or expired since it was verified. */
+    readonly spend: (
+      proof: VerifiedDpopProof,
+    ) => Effect.Effect<void, DpopProofRejected | DpopProofReplayPersistenceError>;
+    readonly verifyAndConsume: (
+      input: DpopProofInput,
+    ) => Effect.Effect<string, DpopProofRejected | DpopProofReplayPersistenceError>;
     readonly consume: (input: {
       readonly thumbprint: string;
       readonly jti: string;
@@ -108,61 +126,75 @@ const make = Effect.gen(function* () {
     },
   );
 
-  const verifyAndConsume: DpopProofReplay["Service"]["verifyAndConsume"] = Effect.fn(
-    "relay.dpop_proofs.verify_and_consume",
-  )(function* (input) {
-    yield* Effect.annotateCurrentSpan({
-      "relay.dpop.method": input.method,
-      "relay.dpop.expected_thumbprint_present": input.expectedThumbprint !== undefined,
-      "relay.dpop.expected_access_token_present": input.expectedAccessToken !== undefined,
-    });
-    const result = verifyDpopProof({
-      proof: input.proof,
-      method: input.method,
-      url: input.url,
-      nowEpochSeconds: Math.floor(input.now.epochMilliseconds / 1_000),
-      ...(input.expectedThumbprint ? { expectedThumbprint: input.expectedThumbprint } : {}),
-      ...(input.expectedAccessToken ? { expectedAccessToken: input.expectedAccessToken } : {}),
-    });
-    if (!result.ok) {
-      yield* Effect.logWarning("relay dpop proof rejected", {
-        code: result.code,
-        reason: result.reason,
+  const verify: DpopProofReplay["Service"]["verify"] = Effect.fn("relay.dpop_proofs.verify")(
+    function* (input) {
+      yield* Effect.annotateCurrentSpan({
+        "relay.dpop.method": input.method,
+        "relay.dpop.expected_thumbprint_present": input.expectedThumbprint !== undefined,
+        "relay.dpop.expected_access_token_present": input.expectedAccessToken !== undefined,
+      });
+      const result = verifyDpopProof({
+        proof: input.proof,
         method: input.method,
         url: input.url,
-        expectedThumbprintPresent: input.expectedThumbprint !== undefined,
-        expectedAccessTokenPresent: input.expectedAccessToken !== undefined,
+        nowEpochSeconds: Math.floor(input.now.epochMilliseconds / 1_000),
+        ...(input.expectedThumbprint ? { expectedThumbprint: input.expectedThumbprint } : {}),
+        ...(input.expectedAccessToken ? { expectedAccessToken: input.expectedAccessToken } : {}),
       });
-      return yield* new DpopProofRejected({
-        code: result.code,
+      if (!result.ok) {
+        yield* Effect.logWarning("relay dpop proof rejected", {
+          code: result.code,
+          reason: result.reason,
+          method: input.method,
+          url: input.url,
+          expectedThumbprintPresent: input.expectedThumbprint !== undefined,
+          expectedAccessTokenPresent: input.expectedAccessToken !== undefined,
+        });
+        return yield* new DpopProofRejected({
+          code: result.code,
+        });
+      }
+      if (result.jti.length > MAX_PROOF_JTI_LENGTH) {
+        return yield* new DpopProofRejected({ code: "invalid_proof" });
+      }
+      yield* Effect.annotateCurrentSpan({
+        "relay.dpop.thumbprint": result.thumbprint,
+        "relay.dpop.iat": result.iat,
       });
-    }
-    if (result.jti.length > MAX_PROOF_JTI_LENGTH) {
-      return yield* new DpopProofRejected({ code: "invalid_proof" });
-    }
-    const consumed = yield* consume({
-      thumbprint: result.thumbprint,
-      jti: result.jti,
-      iat: result.iat,
-      // The time check floors the clock to seconds, so the proof passes until the
-      // end of second `iat + DPOP_MAX_CLOCK_SKEW_SECONDS`.
-      expiresAt: DateTime.makeUnsafe((result.iat + DPOP_MAX_CLOCK_SKEW_SECONDS + 1) * 1_000),
-    });
-    if (!consumed) {
-      yield* Effect.logWarning("relay dpop proof replay rejected", {
+      return {
         thumbprint: result.thumbprint,
         jti: result.jti,
         iat: result.iat,
+        // The time check floors the clock to seconds, so the proof passes until the
+        // end of second `iat + DPOP_MAX_CLOCK_SKEW_SECONDS`.
+        expiresAt: DateTime.makeUnsafe((result.iat + DPOP_MAX_CLOCK_SKEW_SECONDS + 1) * 1_000),
+      };
+    },
+  );
+
+  const spend: DpopProofReplay["Service"]["spend"] = Effect.fn("relay.dpop_proofs.spend")(
+    function* (proof) {
+      if (DateTime.isGreaterThanOrEqualTo(yield* DateTime.now, proof.expiresAt)) {
+        return yield* new DpopProofRejected({ code: "time_window" });
+      }
+      if (yield* consume(proof)) return;
+      yield* Effect.logWarning("relay dpop proof replay rejected", {
+        thumbprint: proof.thumbprint,
+        jti: proof.jti,
+        iat: proof.iat,
       });
       return yield* new DpopProofRejected({
         code: "replayed",
       });
-    }
-    yield* Effect.annotateCurrentSpan({
-      "relay.dpop.thumbprint": result.thumbprint,
-      "relay.dpop.iat": result.iat,
-    });
-    return result.thumbprint;
+    },
+  );
+
+  const verifyAndConsume: DpopProofReplay["Service"]["verifyAndConsume"] = Effect.fn(
+    "relay.dpop_proofs.verify_and_consume",
+  )(function* (input) {
+    const proof = yield* verify(input);
+    yield* spend(proof);
+    return proof.thumbprint;
   });
 
   const pruneExpired: DpopProofReplay["Service"]["pruneExpired"] = Effect.gen(function* () {
@@ -186,6 +218,8 @@ const make = Effect.gen(function* () {
   }).pipe(Effect.withSpan("relay.dpop_proofs.prune_expired"));
 
   return DpopProofReplay.of({
+    verify,
+    spend,
     verifyAndConsume,
     consume,
     pruneExpired,
