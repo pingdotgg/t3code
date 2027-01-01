@@ -449,6 +449,27 @@ describe("ScheduledTasksSettings", () => {
     expect(state.upsert.mock.lastCall?.[1].input).toMatchObject({ title: "New title", schedule });
   });
 
+  it("keeps the opening name typed again after another client renamed the task", async () => {
+    setupEffortTask();
+    const opened = { ...state.tasks[0]!, title: "Daily summary" };
+    state.tasks = [opened];
+    await using _screen = await render(<ScheduledTasksSettings taskId={task.id} />);
+    const name = page.getByRole("textbox", { name: "Name" });
+    await userEvent.fill(name, "Team summary");
+    const live = { ...opened, title: "Morning report" };
+    await act(() => {
+      state.tasks = [live];
+    });
+    await userEvent.fill(name, "Daily summary");
+    // Any task's run sends the whole list again.
+    await act(() => {
+      state.tasks = [{ ...live }];
+    });
+    await page.getByRole("button", { name: "Save task" }).click();
+    await vi.waitFor(() => expect(state.upsert).toHaveBeenCalledOnce());
+    expect(state.upsert.mock.lastCall?.[1].input).toMatchObject({ title: "Daily summary" });
+  });
+
   it("shows loading instead of disconnected while a machine's config is pending", async () => {
     setup();
     state.connected = false;
