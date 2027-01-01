@@ -118,6 +118,11 @@ export const makeThreadTriageOutbox = Effect.fn("ThreadTriageOutbox.make")(funct
     thread: ScopedThreadRef,
     effect: Effect.Effect<A, E, R>,
   ) => Effect.Effect<A, E, R>;
+  /**
+   * Waits until the environment takes commands. Its shell can be live before that: an opening
+   * socket sends rows first.
+   */
+  readonly awaitCommands: (environmentId: EnvironmentId) => Effect.Effect<void>;
   /** Sends the action under its command id, which the server answers only once. */
   readonly send: (entry: PendingThreadTriage) => Effect.Effect<unknown, SendError>;
   /** The host's rows for the thread's family, for a thread the shell left out as older settled. */
@@ -172,6 +177,9 @@ export const makeThreadTriageOutbox = Effect.fn("ThreadTriageOutbox.make")(funct
   const replayOnce = Effect.fnUntraced(function* (environmentId: EnvironmentId) {
     const pending = yield* read;
     replayed.set(environmentId, new Set(pending.map((entry) => entry.commandId)));
+    if (!pending.some((entry) => entry.environmentId === environmentId)) return false;
+    // The shell status does not change again when the socket starts to take commands.
+    yield* input.awaitCommands(environmentId);
     for (const entry of pending) {
       if (entry.environmentId !== environmentId) continue;
       const find = (rows: OrchestrationV2ThreadFamily | null | undefined) =>

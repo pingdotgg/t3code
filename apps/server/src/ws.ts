@@ -163,6 +163,8 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
+import * as Result from "effect/Result";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
@@ -1847,6 +1849,13 @@ const ShellHost = Context.Reference<Effect.Effect<ShellHostIdentity> | undefined
   },
 );
 
+const SHELL_REST_MAX_RETRY_DELAY = Duration.seconds(30);
+const shellRestBackoff = Schedule.exponential("1 second").pipe(
+  Schedule.modifyDelay(({ duration }) =>
+    Effect.succeed(Duration.min(duration, SHELL_REST_MAX_RETRY_DELAY)),
+  ),
+);
+
 export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subscribeShell")(
   function* (
     input: {
@@ -2114,27 +2123,51 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
     const currentThenLive = (
       headSequence: number,
       bootstrap: ReadonlyArray<OrchestrationV2ShellBootstrap>,
-    ) =>
-      Stream.concat(
+    ) => {
+      const loadRest = Effect.gen(function* () {
+        const [activeSubagentIds, loaded] = yield* Effect.all(
+          [
+            threadManagement.listActiveSubagentThreadIds(),
+            loadProjectMetadataSnapshot(headSequence),
+          ],
+          { concurrency: "unbounded" },
+        );
+        // Live events may have added subagents created meanwhile.
+        for (const threadId of activeSubagentIds) subagentThreadIds.add(threadId);
+        return resumedIdentityItems(loaded);
+      }).pipe(
+        Effect.tapError((cause) =>
+          Effect.logWarning("Could not read what a current shell may lack", { cause }),
+        ),
+      );
+      return Stream.concat(
         rpcInitialItems([...bootstrap, ...completionItems()]),
         Stream.unwrap(
           Effect.gen(function* () {
-            const [activeSubagentIds, loaded] = yield* Effect.all(
-              [
-                threadManagement.listActiveSubagentThreadIds(),
-                loadProjectMetadataSnapshot(headSequence),
-              ],
-              { concurrency: "unbounded" },
+            const rest = yield* Effect.result(loadRest);
+            if (Result.isSuccess(rest)) {
+              return composeShellStreamWithEnrichment({
+                initial: rest.success,
+                tail: liveFrom(headSequence),
+                enrichment: enrichmentRefreshes,
+              });
+            }
+            // The marker told the client it is synchronized, which resets its backoff: failing now
+            // would have it resubscribe several times a second. Live rows need neither read.
+            const retried = loadRest.pipe(
+              // oxlint-disable-next-line t3code/no-unbounded-retry -- ends with the subscription, which cannot report the failure; the backoff is capped
+              Effect.retry(shellRestBackoff),
+              Effect.delay("1 second"),
             );
-            subagentThreadIds = new Set(activeSubagentIds);
             return composeShellStreamWithEnrichment({
-              initial: resumedIdentityItems(loaded),
+              initial: Stream.empty,
               tail: liveFrom(headSequence),
-              enrichment: enrichmentRefreshes,
+              enrichment: Stream.concat(Stream.unwrap(retried), enrichmentRefreshes),
             });
           }),
         ),
       );
+    };
 
     const catchUpThenLive = Effect.fn("ws.orchestrationV2.shellCatchUpThenLive")(function* (
       headSequence: number,

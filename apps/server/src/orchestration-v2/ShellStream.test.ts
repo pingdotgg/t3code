@@ -13,6 +13,7 @@ import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -384,48 +385,112 @@ describe("guardShellChains", () => {
 });
 
 describe("loadSubscriberShellSnapshot", () => {
-  it.effect("shares one read between clients until an event commits or it ages out", () =>
-    Effect.gen(function* () {
-      const sql = yield* SqlClient.SqlClient;
-      let head = 4;
-      let reads = 0;
-      const load = (omitIdleSubagents = true) =>
-        loadSubscriberShellSnapshot({
-          sql,
-          listShellIndex: Effect.succeed([]),
-          readThreads: () =>
-            Effect.sync(() => {
-              reads += 1;
-              return Effect.succeed({
-                schemaVersion: 1,
-                snapshotSequence: 0,
-                threads: [],
-                archivedThreads: [],
-              });
-            }),
-          listProjects: Effect.succeed([]),
-          latestSequence: Effect.sync(() => head),
-          options: { omitIdleSubagents, omitOlderSettled: false },
+  const settled = (index: number, overrides: Partial<OrchestrationV2ThreadShell> = {}) => {
+    const id = ThreadId.make(`settled-${index}`);
+    return shellFixture({
+      id,
+      projectId: ProjectId.make("project-a"),
+      lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: id },
+      status: "completed",
+      activityRunStatus: null,
+      settledOverride: "settled",
+      settledAt: DateTime.makeUnsafe(-index * 1_000),
+      pendingRuntimeRequest: null,
+      pendingBackgroundTasks: [],
+      ...overrides,
+    });
+  };
+  const source = (
+    sql: SqlClient.SqlClient,
+    options: {
+      readonly threads?: () => ReadonlyArray<OrchestrationV2ThreadShell>;
+      readonly onRead: Effect.Effect<void>;
+      readonly head?: () => number;
+      readonly omitIdleSubagents?: boolean;
+    },
+  ) => {
+    const threads = options.threads ?? (() => []);
+    return loadSubscriberShellSnapshot({
+      sql,
+      listShellIndex: Effect.sync(() =>
+        threads().map((thread) => ({
+          ...thread,
+          pinnedAt: null,
+          snoozedUntil: thread.snoozedUntil ?? null,
+          mayBeLive: false,
+          hasRemoteTasks: false,
+        })),
+      ),
+      readThreads: (threadIds) =>
+        options.onRead.pipe(
+          Effect.as(
+            Effect.sync(() => ({
+              schemaVersion: 1,
+              snapshotSequence: 0,
+              threads: threads().filter((thread) => threadIds?.includes(thread.id) ?? true),
+              archivedThreads: [],
+            })),
+          ),
+        ),
+      listProjects: Effect.succeed([]),
+      latestSequence: Effect.sync(options.head ?? (() => 4)),
+      options: { omitIdleSubagents: options.omitIdleSubagents ?? true, omitOlderSettled: true },
+    });
+  };
+
+  it.effect(
+    "clients that wait for the same read share it, and none gets one from before it asked",
+    () =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const firstReads = yield* Deferred.make<void>();
+        const release = yield* Deferred.make<void>();
+        let head = 4;
+        let reads = 0;
+        const load = source(sql, {
+          head: () => head,
+          onRead: Effect.gen(function* () {
+            reads += 1;
+            yield* Deferred.succeed(firstReads, undefined);
+            yield* Deferred.await(release);
+          }),
         });
 
-      const [first, second] = yield* Effect.all([load(), load()], { concurrency: "unbounded" });
-      expect(reads).toBe(1);
-      expect(second.snapshot).toBe(first.snapshot);
-      // Each subscriber filters by the subagents it has seen.
-      first.subagentThreadIds.add("seen-by-first");
-      expect(second.subagentThreadIds.size).toBe(0);
-      expect((yield* load()).subagentThreadIds.size).toBe(0);
+        const first = yield* Effect.forkChild(load, { startImmediately: true });
+        yield* Deferred.await(firstReads);
+        const later = yield* Effect.forEach([1, 2, 3], () =>
+          Effect.forkChild(load, { startImmediately: true }),
+        );
+        // A client that leaves must not take the read away from the others.
+        const leaver = yield* Effect.forkChild(load, { startImmediately: true });
+        yield* Fiber.interrupt(leaver);
+        yield* Deferred.succeed(release, undefined);
+        expect((yield* Fiber.join(first)).snapshot.snapshotSequence).toBe(4);
+        const [second, third, fourth] = yield* Effect.forEach(later, Fiber.join);
+        expect(reads).toBe(2);
+        expect(third!.snapshot).toBe(second!.snapshot);
+        expect(fourth!.snapshot).toBe(second!.snapshot);
+        // Each subscriber filters by the subagents it has seen.
+        second!.subagentThreadIds.add("seen-by-second");
+        expect(third!.subagentThreadIds.size).toBe(0);
 
-      yield* load(false);
-      expect(reads).toBe(2);
-      head = 5;
-      expect((yield* load()).snapshot.snapshotSequence).toBe(5);
-      expect(reads).toBe(3);
+        head = 5;
+        expect((yield* load).snapshot.snapshotSequence).toBe(5);
+        expect(reads).toBe(3);
+      }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+  );
 
-      // Maintenance rewrites rows without an event, so an unchanged head stops counting.
-      yield* TestClock.adjust("5 seconds");
-      yield* load();
-      expect(reads).toBe(4);
+  it.effect("trims by the time of each request, at an unchanged sequence", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const threads = [
+        ...Array.from({ length: 25 }, (_, index) => settled(index)),
+        settled(25, { snoozedUntil: DateTime.makeUnsafe(1_000) }),
+      ];
+      const load = source(sql, { threads: () => threads, onRead: Effect.void });
+      expect((yield* load).snapshot.threads).toHaveLength(26);
+      yield* TestClock.adjust("1 second");
+      expect((yield* load).snapshot.threads).toHaveLength(25);
     }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
   );
 });

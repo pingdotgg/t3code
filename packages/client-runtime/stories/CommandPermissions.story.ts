@@ -225,6 +225,24 @@ describe("Spec: Command Permissions and Scope Enforcement", () => {
     );
   });
 
+  // A socket that replaces a live one goes straight to its readers, the shell among them.
+  it.effect(
+    "waits for a shell subscription that starts just after the permissions are read",
+    () => {
+      const box = Shell.bootstrapBox("env-permissions-late-shell");
+      const granted = [AuthOrchestrationOperateScope];
+      return Story.make({ name: "permissions-before-shell", hosts: [box] })(
+        Commands.connect(box),
+        Commands.startSession(box),
+        Story.settle(),
+        Shell.open(box),
+        Shell.acceptSub(box),
+        Shell.pushBootstrap(box, { permissions: granted }),
+        Commands.expectSession(box, { permissions: granted, requests: 0 }),
+      );
+    },
+  );
+
   it.effect("suspends authorize while initial /api/auth/session is still in flight", () => {
     const target = Commands.host("target", { label: "Target Host" });
 

@@ -16,6 +16,7 @@ import {
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
+import * as TestClock from "effect/testing/TestClock";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -236,10 +237,11 @@ const makeHarness = Effect.fn("TestThreadCommands.makeHarness")(function* (optio
   registry.mount(visibleAtom);
   const pendingSyncAtom = commands.pendingSyncAtom(ENVIRONMENT_ID);
   registry.mount(pendingSyncAtom);
+  const connectSession = SubscriptionRef.set(session, liveSession);
+  const setShellStatus = (status: EnvironmentShellStatus) =>
+    Effect.sync(() => registry.set(statusAtom(ENVIRONMENT_ID), status));
   const reconnect = (status: EnvironmentShellStatus = "live") =>
-    SubscriptionRef.set(session, liveSession).pipe(
-      Effect.andThen(Effect.sync(() => registry.set(statusAtom(ENVIRONMENT_ID), status))),
-    );
+    connectSession.pipe(Effect.andThen(setShellStatus(status)));
   return {
     registry,
     commands,
@@ -248,6 +250,8 @@ const makeHarness = Effect.fn("TestThreadCommands.makeHarness")(function* (optio
     history,
     visibleAtom,
     pendingSyncAtom,
+    connectSession,
+    setShellStatus,
     reconnect,
     store,
     requests,
@@ -777,6 +781,38 @@ describe("settle and snooze while the environment is offline", () => {
       yield* Deferred.succeed(request.reply, { sequence: 2 });
       yield* nothingPending(h);
     }),
+  );
+
+  // The shell can go live on a socket's bootstrap, before the socket takes commands.
+  it.effect.each([
+    { action: "settle", queuedWhile: "cached" },
+    { action: "snooze", queuedWhile: "cached" },
+    { action: "settle", queuedWhile: "live" },
+  ] as const)(
+    "sends a $action queued while the shell is $queuedWhile once the socket takes commands",
+    ({ action, queuedWhile }) =>
+      Effect.gen(function* () {
+        const h = yield* makeHarness({ connected: false });
+        if (queuedWhile === "live") yield* h.setShellStatus("live");
+        yield* Effect.exit(
+          action === "settle"
+            ? h.commands.settle.run(h.registry, target)
+            : h.commands.snooze.run(h.registry, snooze),
+        );
+        const [entry] = yield* queued(h);
+        yield* h.setShellStatus("live");
+        yield* TestClock.adjust("60 seconds");
+        expect(yield* Queue.size(h.requests)).toBe(0);
+
+        yield* h.connectSession;
+        const request = yield* Queue.take(h.requests);
+        expect(request.command).toMatchObject({
+          type: `thread.${action}`,
+          commandId: entry!.commandId,
+        });
+        yield* Deferred.succeed(request.reply, { sequence: 2 });
+        yield* nothingPending(h);
+      }),
   );
 
   it.effect("a live tab sends a settle another tab queued offline", () =>

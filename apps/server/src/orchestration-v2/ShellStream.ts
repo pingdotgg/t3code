@@ -550,57 +550,46 @@ const readSubscriberShellSnapshot = Effect.fn("ShellStream.readSubscriberShellSn
   };
 });
 
-// Every client of a restarted server asks at once. An unchanged head does not vouch for the rows
-// any longer than this: maintenance rewrites some without an event, and snoozes run out.
-const SHARED_SNAPSHOT_TIME_TO_LIVE = "5 seconds";
-
-interface SharedShellSnapshot {
-  readonly lock: Semaphore.Semaphore;
-  held?: Effect.Success<ReturnType<typeof readSubscriberShellSnapshot>>;
+/**
+ * One read for the clients that asked before it began, as all do when a server restarts. They never
+ * join a running one, which may miss the event that made `guardShellChains` ask, or reuse a finished
+ * one: a snooze can end without an event.
+ */
+interface SharedShellRead {
+  loaded?: Effect.Success<ReturnType<typeof readSubscriberShellSnapshot>>;
 }
 
-// Each database's latest snapshot per set of omissions.
-const sharedSnapshots = new WeakMap<SqlClient.SqlClient, Map<string, SharedShellSnapshot>>();
+interface ShellReadQueue {
+  readonly lock: Semaphore.Semaphore;
+  /** The read that has not begun, which a new client joins. */
+  next?: SharedShellRead;
+}
 
-function sharedSnapshotFor(sql: SqlClient.SqlClient, options: ShellSubscriberOptions) {
-  let byOmissions = sharedSnapshots.get(sql);
-  if (byOmissions === undefined) sharedSnapshots.set(sql, (byOmissions = new Map()));
+// Per database and set of omissions.
+const shellReadQueues = new WeakMap<SqlClient.SqlClient, Map<string, ShellReadQueue>>();
+
+function shellReadQueue(sql: SqlClient.SqlClient, options: ShellSubscriberOptions) {
+  let byOmissions = shellReadQueues.get(sql);
+  if (byOmissions === undefined) shellReadQueues.set(sql, (byOmissions = new Map()));
   const key = `${options.omitIdleSubagents}:${options.omitOlderSettled}`;
-  let shared = byOmissions.get(key);
-  if (shared === undefined) {
-    byOmissions.set(key, (shared = { lock: Semaphore.makeUnsafe(1) }));
-  }
-  return shared;
+  let queue = byOmissions.get(key);
+  if (queue === undefined) byOmissions.set(key, (queue = { lock: Semaphore.makeUnsafe(1) }));
+  return queue;
 }
 
 /**
  * A subscriber's active shell snapshot, read like `loadShellSnapshotParts`. With an opt-in, the
- * store's index decides which shells to read, so threads the trims drop are never built. Clients
- * that ask together share one read while no event has been committed since.
+ * store's index decides which shells to read, so threads the trims drop are never built.
  */
 export const loadSubscriberShellSnapshot = Effect.fn("ShellStream.loadSubscriberShellSnapshot")(
   function* <E1, E2, E3, E4, E5>(input: SubscriberShellSource<E1, E2, E3, E4, E5>) {
-    const shared = sharedSnapshotFor(input.sql, input.options);
-    const { snapshot, subagentThreadIds } = yield* shared.lock.withPermit(
+    const queue = shellReadQueue(input.sql, input.options);
+    const shared = (queue.next ??= {});
+    const { snapshot, subagentThreadIds } = yield* queue.lock.withPermit(
       Effect.gen(function* () {
-        const held = shared.held;
-        if (
-          held !== undefined &&
-          held.snapshot.snapshotSequence === (yield* input.latestSequence)
-        ) {
-          return held;
-        }
-        const loaded = yield* readSubscriberShellSnapshot(input);
-        shared.held = loaded;
-        yield* Effect.sleep(SHARED_SNAPSHOT_TIME_TO_LIVE).pipe(
-          Effect.andThen(
-            Effect.sync(() => {
-              if (shared.held === loaded) delete shared.held;
-            }),
-          ),
-          Effect.forkDetach,
-        );
-        return loaded;
+        if (shared.loaded !== undefined) return shared.loaded;
+        if (queue.next === shared) delete queue.next;
+        return (shared.loaded = yield* readSubscriberShellSnapshot(input));
       }),
     );
     // Each subscriber adds the subagents it sees created.

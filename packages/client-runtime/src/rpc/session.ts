@@ -306,7 +306,8 @@ export interface RpcSessionBootstrap {
   readonly httpAuthorization: PreparedConnection["httpAuthorization"];
   /** Marks that a shell subscription is about to ask. */
   readonly request: Effect.Effect<void>;
-  readonly requested: Effect.Effect<boolean>;
+  /** Completes once one has asked. Without a shell subscription none does. */
+  readonly requested: Effect.Effect<void>;
   readonly receive: (bootstrap: OrchestrationV2ShellBootstrap) => Effect.Effect<void>;
   /** Fails when another environment answered. Stays pending on a server that sends none. */
   readonly received: Effect.Effect<OrchestrationV2ShellBootstrap, ConnectionAttemptError>;
@@ -320,13 +321,15 @@ export const makeRpcSessionBootstrap = Effect.fnUntraced(function* ({
   "environmentId" | "httpAuthorization"
 >): Effect.fn.Return<RpcSessionBootstrap> {
   const received = yield* Deferred.make<OrchestrationV2ShellBootstrap, ConnectionAttemptError>();
+  const requested = yield* Deferred.make<void>();
   let requestedAtMs: number | undefined;
   return {
     httpAuthorization,
-    request: Effect.map(Clock.currentTimeMillis, (now) => {
-      requestedAtMs = now;
+    request: Effect.gen(function* () {
+      requestedAtMs = yield* Clock.currentTimeMillis;
+      yield* Deferred.succeed(requested, undefined);
     }),
-    requested: Effect.sync(() => requestedAtMs !== undefined),
+    requested: Deferred.await(requested),
     receive: Effect.fnUntraced(function* (bootstrap) {
       if (bootstrap.environmentId !== environmentId) {
         yield* Deferred.fail(

@@ -281,6 +281,17 @@ export const Commands = {
       state.host(hostRef).setSessionOverride(exactGrant(scopes));
     }),
 
+  /** Starts reading the session without waiting for it. */
+  startSession: (hostRef: HostRef): StoryStep =>
+    step(`start reading the session on ${hostRef.environmentId}`, (state, ctx) => {
+      mountOnce(
+        state,
+        ctx,
+        `session:${hostRef.environmentId}`,
+        ctx.runtime.sessions.sessionStateAtom(hostRef.environmentId),
+      );
+    }),
+
   /** Waits for the session to grant exactly `permissions`, having asked over HTTP `requests` times. */
   expectSession: (
     hostRef: HostRef,

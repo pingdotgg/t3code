@@ -27,6 +27,7 @@ import type {
   ThreadTriageOutboxStorageError,
 } from "../platform/threadTriageOutboxStore.ts";
 import { request } from "../rpc/client.ts";
+import { transportSessionChanges } from "./environmentSessions.ts";
 import * as EnvironmentShells from "./environmentShells.ts";
 import { type ShellCommandDispatch, shellCommandHistoryInvalidated } from "./environmentShells.ts";
 import {
@@ -266,6 +267,13 @@ const make = Effect.gen(function* () {
   const outbox = yield* makeThreadTriageOutbox({
     shells,
     runInLane: serial,
+    awaitCommands: (environmentId) =>
+      transportSessionChanges(environmentId).pipe(
+        Stream.filter(Option.isSome),
+        Stream.runHead,
+        Effect.provideService(EnvironmentRegistry.EnvironmentRegistry, registry),
+        Effect.asVoid,
+      ),
     send: ({ environmentId, threadId, commandId, action }) => {
       const thread = { environmentId, threadId };
       const [update, operation] =

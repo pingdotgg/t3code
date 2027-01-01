@@ -101,6 +101,9 @@ const sameHttpAuthorization = (
   return false;
 };
 
+// The shell usually asks while the socket opens. On a socket that replaced a live one, or while it
+// still reads its cache, it asks just after the session is up.
+const SESSION_BOOTSTRAP_REQUEST_GRACE = "250 millis";
 // The answer usually came while the socket opened. A host too busy to send it may yet answer HTTP.
 const SESSION_BOOTSTRAP_TIMEOUT = "1 second";
 
@@ -116,7 +119,9 @@ const bootstrapSessionState = Effect.fnUntraced(function* (
     bootstrap === undefined ||
     prepared.descriptor?.capabilities.shellBootstrap !== true ||
     !sameHttpAuthorization(bootstrap.httpAuthorization, prepared.httpAuthorization) ||
-    !(yield* bootstrap.requested)
+    Option.isNone(
+      yield* bootstrap.requested.pipe(Effect.timeoutOption(SESSION_BOOTSTRAP_REQUEST_GRACE)),
+    )
   ) {
     return Option.none<AuthSessionState>();
   }

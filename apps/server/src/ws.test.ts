@@ -109,6 +109,7 @@ import * as TestClock from "effect/testing/TestClock";
 import * as Headers from "effect/http/Headers";
 import * as HttpRouter from "effect/http/HttpRouter";
 import * as HttpServer from "effect/http/HttpServer";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Ws from "./ws.ts";
 import type * as Rpc from "effect/rpc/Rpc";
@@ -3930,6 +3931,80 @@ it.effect(
       ]);
       // A client that cannot decode the item never asks for it.
       assert.deepEqual(yield* run({ afterSequence: head }), [[marker]]);
+    }).pipe(Effect.scoped, Effect.provide(ReplayTestLayer)),
+);
+
+// A failure after the marker would reset the client's backoff each time it resubscribed.
+it.effect(
+  "a shell at the head stays up while its metadata cannot be read, and catches up after",
+  () =>
+    Effect.gen(function* () {
+      const store = yield* OrchestrationEventStore.OrchestrationEventStore;
+      const head = yield* store.latestApplicationSequence;
+      const changes = yield* PubSub.unbounded<ProjectEnrichment.ProjectEnrichmentChange>();
+      const liveAfter: Array<number | undefined> = [];
+      const attempts: Array<number> = [];
+      let broken = true;
+      const items = yield* Queue.unbounded<OrchestrationV2ShellStreamItem["kind"]>();
+      const subscription = yield* subscribeOrchestrationV2Shell({
+        afterSequence: head,
+        requestCompletionMarker: true,
+      }).pipe(
+        Effect.flatMap(Stream.runForEach((item) => Queue.offer(items, item.kind))),
+        Effect.provideService(OrchestrationEventStore.OrchestrationEventStore, {
+          ...store,
+          streamProjectedApplicationEvents: (input) => {
+            liveAfter.push(input.afterSequence);
+            return Stream.never;
+          },
+        }),
+        provideServiceOverride(ThreadManagement.ThreadManagementService, {
+          listActiveSubagentThreadIds: () => Effect.succeed([]),
+        }),
+        provideServiceOverride(ProjectStore.ProjectStoreV2, {
+          listShells: () =>
+            Effect.gen(function* () {
+              attempts.push(yield* Clock.currentTimeMillis);
+              if (broken) {
+                return yield* new ProjectStore.ProjectStoreV2Error({
+                  operation: "list",
+                  cause: "disk I/O error",
+                });
+              }
+              return [
+                makeTestProjectShell({
+                  id: ProjectId.make("project:metadata"),
+                  title: "Metadata",
+                  workspaceRoot: "/tmp/metadata",
+                  createdAt: "2026-12-31T00:00:00.000Z",
+                  updatedAt: "2026-12-31T00:00:00.000Z",
+                }),
+              ];
+            }),
+        }),
+        provideServiceOverride(ProjectEnrichment.ProjectEnrichmentService, {
+          subscribeChanges: PubSub.subscribe(changes),
+          getAvailable: () =>
+            Effect.succeed({
+              repositoryIdentity: null,
+              faviconPath: null,
+              repositoryIdentityResolved: true,
+            }),
+        }),
+        Effect.forkChild,
+      );
+      assert.equal(yield* Queue.take(items), "synchronized");
+      yield* TestClock.adjust("4 seconds");
+      assert.isUndefined(subscription.pollUnsafe());
+      assert.deepEqual(liveAfter, [head]);
+      assert.deepEqual(attempts, [0, 1_000, 2_000, 4_000]);
+
+      broken = false;
+      yield* TestClock.adjust("4 seconds");
+      assert.equal(yield* Queue.take(items), "snapshot");
+      yield* TestClock.adjust("1 minute");
+      assert.lengthOf(attempts, 5);
+      assert.isUndefined(subscription.pollUnsafe());
     }).pipe(Effect.scoped, Effect.provide(ReplayTestLayer)),
 );
 
