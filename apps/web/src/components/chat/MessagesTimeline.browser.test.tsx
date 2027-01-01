@@ -2918,6 +2918,38 @@ describe("MessagesTimeline reopened thread", () => {
   });
 });
 
+it("opens the clicked live thought when its group also has a tool call", async () => {
+  const runId = RunId.make("run-1");
+  await using screen = await renderTimeline(
+    [
+      message("Check the repository", { runId }),
+      work("command", {
+        runId,
+        label: "Ran command",
+        tone: "tool",
+        itemType: "command_execution",
+        command: "git status",
+        toolLifecycleStatus: "completed",
+      }),
+      work("thought", {
+        runId,
+        label: "Thinking",
+        tone: "thinking",
+        itemType: "reasoning",
+        detail: "Checking the repository state.\n\nThe second paragraph has the finding.",
+        toolLifecycleStatus: "inProgress",
+      }),
+    ],
+    { isWorking: true, runningRunId: runId },
+  );
+
+  await click(screen.button(/Checking the repository state/));
+
+  await expect
+    .element(screen.getByText("The second paragraph has the finding.", { exact: true }))
+    .toBeVisible();
+});
+
 describe("compact reasoning math", () => {
   it.each([
     [
