@@ -15726,18 +15726,18 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       const counts = yield* sql<{ readonly count: number }>`SELECT COUNT(*) AS count ${others}`;
       const count = counts[0]?.count ?? 0;
       if (count === 0 || !listFailures) return { count, failedThreadIds: [] };
-      // Few threads have a failed run, and only those look up the run their shell presents.
+      // Few threads have a failed run. CASE keeps SQLite from looking up every other thread's
+      // presented run first, which takes hundreds of milliseconds for thousands of threads.
       const failed = yield* sql<{ readonly thread_id: string }>`
         SELECT t.thread_id ${others}
-          AND EXISTS (
+          AND CASE WHEN EXISTS (
             SELECT 1 FROM orchestration_v2_projection_runs r
               INDEXED BY orchestration_v2_projection_runs_thread_status_idx
             WHERE r.thread_id = t.thread_id AND r.status = 'failed'
-          )
-          AND (
+          ) THEN (
             SELECT presented.status FROM orchestration_v2_projection_runs presented
             WHERE presented.run_id = ${presentedShellRunId(sql.literal("t.thread_id"))}
-          ) = 'failed'
+          ) END = 'failed'
       `;
       return { count, failedThreadIds: failed.map((row) => ThreadId.make(row.thread_id)) };
     }, Effect.mapError(shellSnapshotReadError));
