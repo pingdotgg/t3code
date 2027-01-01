@@ -1616,6 +1616,15 @@ function textFromUnknown(value: unknown): string | undefined {
   return undefined;
 }
 
+/** A failed call's terminal output, with the call's own error below it unless it is already there. */
+function withCommandError(output: string, error: string): string {
+  const comparable = (text: string) => text.replace(/\r\n?/g, "\n").trim();
+  if (comparable(output).includes(comparable(error))) return output;
+  const separator = output === "" || output.endsWith("\n") ? "" : "\n";
+  const limit = Math.max(output.length, MAX_AGENT_TERMINAL_OUTPUT_CHARS);
+  return `${output}${separator}${error}`.slice(0, limit);
+}
+
 function commandExitCode(value: unknown): number | undefined {
   const record = unknownRecord(value);
   for (const key of ["exitCode", "exit_code", "code"]) {
@@ -2180,6 +2189,10 @@ interface ActiveAcpTurn {
   readonly stoppedAwaitingApprovalToolCallIds: Set<string>;
   readonly toolUpdatesSkipped: Map<string, number>;
   readonly toolStartedAt: Map<string, DateTime.Utc>;
+  /** What failed calls said themselves, exactly as received. */
+  readonly commandErrors: Map<string, string>;
+  /** Calls whose terminal output replaced their own result. */
+  readonly terminalOutputToolCallIds: Set<string>;
   /** Running command rows. `streaming` ones hold output the stored row does not have yet. */
   readonly liveCommandRows: Map<string, "stored" | "streaming">;
   /** Characters of tool output that arrived since the tool's row was stored; see `holdsOutput`. */
@@ -7443,6 +7456,15 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               ),
             });
           }
+          const commandError =
+            turnItem.status === "failed" &&
+            context.terminalOutputToolCallIds.has(toolCall.toolCallId)
+              ? context.commandErrors.get(toolCall.toolCallId)
+              : undefined;
+          if (turnItem.type === "command_execution" && commandError?.trim()) {
+            const output = withCommandError(turnItem.output ?? "", commandError);
+            turnItem = { ...turnItem, output };
+          }
           yield* emitProviderEvent({ type: "turn_item.updated", driver, turnItem });
           if (
             turnItem.type === "command_execution" &&
@@ -8165,6 +8187,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             const existing = context.tools.get(toolCallId);
             // It ended in an earlier turn, which has its row; its output is no longer held.
             if (existing === undefined && before?.exitStatus !== undefined) continue;
+            context.terminalOutputToolCallIds.add(toolCallId);
             if (
               !context.finalized &&
               chunk !== undefined &&
@@ -8783,6 +8806,11 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     : undefined;
               // A diff chunk names files the call changes; the tracked call keeps them for policy.
               const chunkPaths = acpChangedPathsOfToolCall({ content: [update.content] });
+              const error = context.commandErrors.get(update.toolCallId);
+              if (error !== undefined) {
+                const piece = textFromUnknown(update.content) ?? "";
+                context.commandErrors.set(update.toolCallId, error + piece);
+              }
               const namesPaths = chunkPaths === "unknown" || chunkPaths.length > 0;
               if (text !== undefined || namesPaths) {
                 const stored: AcpToolCallState = context.tools.get(update.toolCallId) ?? {
@@ -8851,6 +8879,20 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               break;
             }
             default: {
+              if (
+                update.sessionUpdate === "tool_call" ||
+                update.sessionUpdate === "tool_call_update"
+              ) {
+                const { toolCallId, status, rawOutput, content } = update;
+                const known = context.commandErrors.get(toolCallId);
+                if (rawOutput !== undefined) context.terminalOutputToolCallIds.delete(toolCallId);
+                if (status === undefined ? known === undefined : status !== "failed") {
+                  context.commandErrors.delete(toolCallId);
+                } else if (!context.interrupted) {
+                  const error = textFromUnknown(rawOutput) || textFromUnknown(content);
+                  context.commandErrors.set(toolCallId, error || known || "");
+                }
+              }
               const parsed = parseSessionUpdateEvent(notification);
               for (const event of parsed.events) {
                 if (event._tag === "ToolCallUpdated") {
@@ -13238,6 +13280,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               stoppedAwaitingApprovalToolCallIds: new Set(),
               toolUpdatesSkipped: new Map(),
               toolStartedAt: new Map(),
+              commandErrors: new Map(),
+              terminalOutputToolCallIds: new Set(),
               liveCommandRows: new Map(),
               heldOutput: new Map(),
               subagents: new Map(),

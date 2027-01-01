@@ -3332,6 +3332,69 @@ describe("AcpAdapter", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("keeps a failed command's own error when its terminal reports after it", () =>
+    Effect.gen(function* () {
+      const fail = (id: string, fields: Record<string, unknown>) =>
+        u.tcu(id, { status: "failed", ...fields });
+      const text = (value: string) => ({
+        content: [{ type: "content", content: { type: "text", text: value } }],
+      });
+      const denied = { rawOutput: { exitCode: 1, stderr: "make: denied\n" } };
+      const print = (id: string, value = "building\n") => u.termChunk(id, value);
+      const exit = (id: string) => u.term(id, { exitStatus: { exitCode: 1 } });
+      const cases: ReadonlyArray<
+        readonly [string, (id: string) => ReadonlyArray<EffectAcpSchema.SessionUpdate>]
+      > = [
+        [
+          "building\nlate\nmake: denied\n",
+          (id) => [fail(id, denied), print(id, "late\n"), exit(id)],
+        ],
+        ["building\nmake: denied", (id) => [fail(id, text("make: denied")), exit(id)]],
+        [
+          "building\nmake: denied\n",
+          (id) => [fail(id, text("make: den")), u.tcc(id, "ied\n"), exit(id)],
+        ],
+        // The terminal has the error, so its output stays as it is.
+        [
+          "building\nmake: denied\r\n",
+          (id) => [fail(id, denied), print(id, "make: denied\r\n"), exit(id)],
+        ],
+        ["building\n", (id) => [u.tcu(id, { status: "cancelled", ...denied }), exit(id)]],
+        ["make: denied\n", (id) => [exit(id), fail(id, denied)]],
+      ];
+      const acp = yield* openAcpHarness({
+        runtime: {
+          onPrompt: (_p, _o, ctrl) =>
+            emit(
+              ctrl,
+              ...cases.flatMap(([, updates], index) => {
+                const id = `case-${index}`;
+                return [
+                  u.tc(id, "Run", "execute", "in_progress", {
+                    rawInput: { command: "make" },
+                    content: [{ type: "terminal", terminalId: id }],
+                  }),
+                  print(id),
+                  ...updates(id),
+                ];
+              }),
+            ).pipe(Effect.as(END_TURN)),
+        },
+      });
+      yield* acp.thread.turn("run");
+      const outputs = cases.map((_, index) => {
+        const row = acp
+          .items()
+          .findLast((item) => item.nativeItemRef?.nativeId === `case-${index}`);
+        return row?.type === "command_execution" ? row.output : row?.type;
+      });
+      assert.deepEqual(
+        outputs,
+        cases.map(([output]) => output),
+      );
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("keeps all the text of an agent message sent in one long chunk", () =>
     Effect.gen(function* () {
       const answer = `${"Line of a long answer.\n".repeat(3_000)}THE END`;
