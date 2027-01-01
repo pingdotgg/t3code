@@ -15,9 +15,13 @@ import type {
   OrchestrationV2Subagent,
 } from "@t3tools/contracts/orchestrationV2";
 import {
+  MAX_DELEGATION_CLAIMS_RELEASED,
   OrchestratorMcpCapabilitiesInput,
   OrchestratorMcpCapabilitiesResult,
+  OrchestratorMcpDelegationClaimsInput,
+  OrchestratorMcpDelegationClaimsResult,
   OrchestratorMcpFailure,
+  type OrchestratorMcpDelegationClaim,
   type OrchestratorMcpDelegateTaskInput,
   type OrchestratorMcpTaskCancelResult,
   type OrchestratorMcpThreadRun,
@@ -26,6 +30,7 @@ import {
   type OrchestratorMcpThreadTimelineItem,
 } from "@t3tools/contracts/orchestratorMcp";
 import { type ProviderInstanceId, ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import * as Arr from "effect/Array";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -43,7 +48,9 @@ import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { projectsWithRepository } from "@t3tools/shared/repositoryProjects";
 
 import * as ToolFailures from "../mcp/ToolFailures.ts";
-import type * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
+import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
+import { assertSameLink } from "../mcp/linkOrigin.ts";
+import { assertTargetWithinLimits, unavailable } from "../mcp/threadAccess.ts";
 import { type ProjectListRow, ProjectToolkit } from "../mcp/toolkits/project/tools.ts";
 import {
   providerOptionDescriptors,
@@ -53,6 +60,8 @@ import {
   withoutAgentModePicks,
 } from "../mcp/delegatedTaskModes.ts";
 import { followUpOwnerRun } from "../orchestration-v2/CommandPolicy.ts";
+import { DispatchModeLimit } from "../orchestration-v2/DispatchModeLimit.ts";
+import { hasReleasableDelegationClaim } from "../orchestration-v2/remoteDelegatedTask.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
@@ -67,6 +76,7 @@ import {
   remoteQuestionPrefix,
 } from "./remoteQuestion.ts";
 import * as PeerLinks from "./PeerLinks.ts";
+import * as PeerMcpClient from "./PeerMcpClient.ts";
 
 /** How long one follow of a remote task waits on its thread there before checking again. */
 const FOLLOW_WAIT_MS = 10 * 60 * 1_000;
@@ -88,12 +98,35 @@ export const FollowRetrySchedule = Context.Reference<Schedule.Schedule<unknown>>
   },
 );
 
+/** A task is recorded just after its launch, so a claim this new may still get its record. */
+const CLAIM_MIN_AGE_MS = 60 * 60 * 1_000;
+/** How the recovery of false claims retries what it could not finish; tests step it by hand. */
+export const ClaimRecoveryRetrySchedule = Context.Reference<Schedule.Schedule<unknown>>(
+  "t3/peer/RemoteDelegation/ClaimRecoveryRetrySchedule",
+  {
+    defaultValue: () =>
+      Schedule.exponential(Duration.minutes(5)).pipe(
+        Schedule.modifyDelay(({ duration }) =>
+          Effect.succeed(Duration.min(duration, Duration.hours(1))),
+        ),
+      ),
+  },
+);
+
 type ThreadScope = McpInvocationContext.McpThreadInvocationScope;
 
 /** `orchestrator_capabilities` there. Its toolkit imports this module, so it is described here. */
 const RemoteCapabilitiesTool = Tool.make("orchestrator_capabilities", {
   parameters: OrchestratorMcpCapabilitiesInput,
   success: OrchestratorMcpCapabilitiesResult,
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+});
+
+/** `t3_thread_delegation_claims` there, described here for the same reason. */
+const RemoteDelegationClaimsTool = Tool.make("t3_thread_delegation_claims", {
+  parameters: OrchestratorMcpDelegationClaimsInput,
+  success: OrchestratorMcpDelegationClaimsResult,
   failure: OrchestratorMcpFailure,
   failureMode: "return",
 });
@@ -151,8 +184,18 @@ export class RemoteDelegation extends Context.Service<
       task: OrchestrationV2Subagent,
     ) => Effect.Effect<OrchestratorMcpThreadRun["status"] | null>;
     /**
+     * Lists the threads here that claim a parent in `parentEnvironmentId` and that `scope` may
+     * change, or releases those of them `release` names.
+     */
+    readonly delegationClaims: (
+      scope: McpInvocationContext.McpInvocationScope,
+      input: OrchestratorMcpDelegationClaimsInput,
+    ) => Effect.Effect<OrchestratorMcpDelegationClaimsResult, OrchestratorMcpFailure>;
+    /**
      * Follows every open remote task until it ends, including after a
      * restart, and a finished one again when a Stop here owes it a stop there.
+     * Also releases, once per environment, threads that claim a parent here
+     * which has no task for them.
      */
     readonly start: () => Effect.Effect<void, never, Scope.Scope>;
   }
@@ -175,6 +218,7 @@ const isFinal = (error: OrchestratorMcpFailure) =>
 
 const make = Effect.gen(function* () {
   const followRetry = yield* FollowRetrySchedule;
+  const claimRecoveryRetry = yield* ClaimRecoveryRetrySchedule;
   const forwarding = yield* PeerForwarding.PeerForwarding;
   const links = yield* PeerLinks.PeerLinks;
   const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
@@ -1440,9 +1484,171 @@ const make = Effect.gen(function* () {
     Effect.orElseSucceed(() => null),
   );
 
+  /** This environment itself, so a recovery is held to the link's access and no thread's modes. */
+  const recoveryScope: McpInvocationContext.McpInvocationScope = {
+    environmentId: hereId,
+    requestNamespace: "delegation-recovery",
+    thread: undefined,
+    client: { sessionId: "delegation-recovery", label: "T3 Code", access: "full-access" },
+    capabilities: new Set(["orchestration"]),
+    issuedAt: 0,
+  };
+
+  /** Without a `scope`, this server's own recovery, which no caller's limits hold. */
+  const claimsHere = Effect.fn("RemoteDelegation.delegationClaims")(function* (
+    { parentEnvironmentId, release }: OrchestratorMcpDelegationClaimsInput,
+    scope?: McpInvocationContext.McpInvocationScope,
+  ) {
+    const limits = scope && McpInvocationContext.clientModeCeiling(scope.client);
+    const now = DateTime.toEpochMillis(yield* DateTime.now);
+    const claims: Array<OrchestratorMcpDelegationClaim> = [];
+    const recentClaims: Array<OrchestratorMcpDelegationClaim> = [];
+    const claimed = yield* projections
+      .listThreadsDelegatedFrom(parentEnvironmentId)
+      .pipe(Effect.mapError(unavailable));
+    for (const thread of claimed) {
+      if (thread.delegatedFrom == null || !hasReleasableDelegationClaim(thread)) continue;
+      const claim = { threadId: thread.id, parentThreadId: thread.delegatedFrom.threadId };
+      if (
+        release !== undefined &&
+        !release.some(
+          (asked) =>
+            asked.threadId === claim.threadId && asked.parentThreadId === claim.parentThreadId,
+        )
+      )
+        continue;
+      if (
+        scope !== undefined &&
+        limits !== undefined &&
+        !(yield* Effect.isSuccess(
+          assertSameLink({ scope, caller: undefined }, thread).pipe(
+            Effect.andThen(assertTargetWithinLimits(limits, thread, scope.client)),
+          ),
+        ))
+      )
+        continue;
+      if (now - DateTime.toEpochMillis(thread.createdAt) < CLAIM_MIN_AGE_MS) {
+        if (release === undefined) recentClaims.push(claim);
+        continue;
+      }
+      if (release !== undefined) {
+        const released = yield* threads
+          .dispatch({
+            type: "thread.delegated-from.release",
+            commandId: CommandId.make(`command:delegation-recovery:${yield* random.uuidV4()}`),
+            environmentId: parentEnvironmentId,
+            ...claim,
+            sameEnvironment: parentEnvironmentId === hereId,
+          })
+          .pipe(Effect.provideService(DispatchModeLimit, limits), Effect.mapError(unavailable));
+        if (released.storedEvents.length === 0) continue;
+      }
+      claims.push(claim);
+    }
+    return { claims, recentClaims };
+  });
+  const delegationClaims: RemoteDelegation["Service"]["delegationClaims"] = (scope, input) =>
+    claimsHere(input, scope);
+
+  /**
+   * Before agents were kept from setting `delegatedFrom`, a launch could claim a parent that has
+   * no task for it, which hid the thread. Releases such claims in `environmentId`, once. False
+   * when it has to look again later.
+   */
+  const recoverClaimsIn = Effect.fn("RemoteDelegation.recoverClaimsIn")(function* (
+    environmentId: EnvironmentId,
+  ) {
+    if (yield* projections.hasRecoveredDelegationClaims(environmentId)) return true;
+    const local = environmentId === hereId;
+    if (!local) {
+      const link = yield* links.get(environmentId);
+      if (Option.isNone(link) || link.value.access === "read-only") return false;
+      // An older peer has neither the tool nor a way to answer it without renewing the link.
+      const peer = yield* links.resolve(environmentId);
+      if (peer.capabilities.delegationClaims !== true) return false;
+    }
+    const call = (release?: ReadonlyArray<OrchestratorMcpDelegationClaim>) => {
+      const input = {
+        parentEnvironmentId: hereId,
+        ...(release === undefined ? {} : { release }),
+      };
+      return local
+        ? claimsHere(input)
+        : forwarding
+            .call(recoveryScope, RemoteDelegationClaimsTool, environmentId, input)
+            // Nobody used the link for this, so an idle one still expires on time.
+            .pipe(Effect.provideService(PeerMcpClient.KeepLinkExpiry, true));
+    };
+    // Listed before the records are read, so a task recorded meanwhile keeps its thread.
+    const { claims, recentClaims } = yield* call();
+    const recent = new Set(recentClaims.map((claim) => claim.threadId));
+    const unrecorded: Array<OrchestratorMcpDelegationClaim> = [];
+    let deferred = false;
+    for (const [parentThreadId, claimed] of Map.groupBy(
+      [...claims, ...recentClaims],
+      (claim) => claim.parentThreadId,
+    )) {
+      const recorded = yield* projections.findRecordedRemoteChildren(
+        parentThreadId,
+        claimed.map((claim) => claim.threadId),
+      );
+      if (recorded === null) continue;
+      for (const claim of claimed) {
+        if (recorded.has(claim.threadId)) continue;
+        if (recent.has(claim.threadId)) deferred = true;
+        else unrecorded.push(claim);
+      }
+    }
+    let released = 0;
+    for (const batch of Arr.chunksOf(unrecorded, MAX_DELEGATION_CLAIMS_RELEASED)) {
+      released += (yield* call(batch)).claims.length;
+    }
+    if (released > 0) {
+      yield* Effect.logInfo("Released threads whose claimed parent had no task for them", {
+        environmentId,
+        released,
+      });
+    }
+    if (deferred) return false;
+    yield* projections.markDelegationClaimsRecovered(environmentId);
+    return true;
+  });
+
+  const retryRecoveryLater = <E>(effect: Effect.Effect<boolean, E>) =>
+    effect.pipe(
+      Effect.catchCause((cause) =>
+        Cause.hasInterruptsOnly(cause)
+          ? Effect.interrupt
+          : Effect.logDebug("Delegation claim recovery will retry later", { cause }).pipe(
+              Effect.as(false),
+            ),
+      ),
+    );
+
+  const recoverClaims = retryRecoveryLater(
+    Effect.gen(function* () {
+      const linked = links.disabled === undefined ? yield* links.names : [];
+      const done = yield* Effect.forEach(
+        [hereId, ...linked.map((link) => link.environmentId)],
+        (environmentId) =>
+          retryRecoveryLater(recoverClaimsIn(environmentId).pipe(Effect.timeout("10 minutes"))),
+        { concurrency: 4 },
+      );
+      return done.every(Boolean);
+    }),
+  ).pipe(
+    Effect.filterOrFail(
+      (done) => done,
+      () => "unfinished" as const,
+    ),
+    Effect.retry(claimRecoveryRetry),
+    Effect.ignore,
+  );
+
   const start: RemoteDelegation["Service"]["start"] = () =>
     forkParked(
       Effect.gen(function* () {
+        yield* Effect.forkIn(recoverClaims, followers);
         // A finished task's follower has ended, so a Stop here that owes its
         // thread there a stop starts it again. Started before the scan below;
         // a Stop that slips between the two stays owed for the next start.
@@ -1492,7 +1698,7 @@ const make = Effect.gen(function* () {
       }).pipe(Effect.ignoreCause({ log: true })),
     );
 
-  return RemoteDelegation.of({ delegate, followUp, cancel, runStatus, start });
+  return RemoteDelegation.of({ delegate, followUp, cancel, runStatus, delegationClaims, start });
 });
 
 /** A defect, logged, as a failure, so a retry covers it. */
