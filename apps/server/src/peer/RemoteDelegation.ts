@@ -44,6 +44,7 @@ import * as Schedule from "effect/Schedule";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as Tool from "effect/ai/Tool";
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { withExecutedModelNote } from "@t3tools/provider-core/server/subagentProjection";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { projectsWithRepository } from "@t3tools/shared/repositoryProjects";
@@ -430,6 +431,17 @@ const make = Effect.gen(function* () {
       const key = input.clientRequestId ?? (yield* random.uuidV4());
       const task = taskPrompt(input);
       const title = input.title ?? parent.thread.title;
+      const commandId = CommandId.make(
+        `command:mcp:${encodeURIComponent(scope.requestNamespace)}:remote-delegate:${encodeURIComponent(key)}`,
+      );
+      if (input.clientRequestId !== undefined) {
+        // Checked before the launch: another environment has not seen this key and would start the task.
+        const { task: accepted } = yield* readTask(
+          scope.thread.threadId,
+          IdAllocator.derive.delegatedTaskNode({ commandId }),
+        ).pipe(Effect.mapError(() => unavailable()));
+        if (accepted !== undefined && accepted.prompt !== task) return yield* taskReplayConflict();
+      }
       const launched = yield* forwarding
         .call(scope, ProjectToolkit.tools.t3_thread_launch, target.environmentId, {
           projectId,
@@ -469,9 +481,6 @@ const make = Effect.gen(function* () {
       const link = yield* links.get(target.environmentId).pipe(
         Effect.map(Option.getOrUndefined),
         Effect.orElseSucceed(() => undefined),
-      );
-      const commandId = CommandId.make(
-        `command:mcp:${encodeURIComponent(scope.requestNamespace)}:remote-delegate:${encodeURIComponent(key)}`,
       );
       const remoteChild: OrchestrationV2RemoteTaskChild = {
         environmentId: target.environmentId,
@@ -522,12 +531,6 @@ const make = Effect.gen(function* () {
       const taskEvent = recorded.storedEvents.find(
         (stored) => stored.event.type === "subagent.updated",
       );
-      if (
-        recorded.replayed &&
-        taskEvent?.event.type === "subagent.updated" &&
-        taskEvent.event.payload.prompt !== task
-      )
-        return yield* taskReplayConflict();
       const taskId =
         taskEvent?.event.type === "subagent.updated"
           ? taskEvent.event.payload.id

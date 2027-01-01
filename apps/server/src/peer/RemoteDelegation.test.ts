@@ -1352,6 +1352,8 @@ it.effect("a task delegated to the box wakes the laptop's parent when it ends th
       });
       expect(changed.isError).toBe(true);
       expect(JSON.stringify(changed.content)).toContain("different task");
+      // Refused before the launch, so no environment starts the other task.
+      expect(yield* Ref.get(thread.message)).toBe("Run the full suite on the box.");
 
       // Its provider there has not started the turn yet.
       yield* Ref.set(thread.status, "starting");
