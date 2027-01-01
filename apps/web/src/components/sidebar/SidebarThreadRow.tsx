@@ -71,6 +71,7 @@ import {
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from "react";
+import { flushSync } from "react-dom";
 import { msg, T, useGT, useMessages, Var, plural, part, n } from "gt-react";
 
 import type { MessageResolver } from "../../i18n/messages";
@@ -995,25 +996,26 @@ function ThreadRenameInput(props: {
   onCancel: () => void;
   className?: string | undefined;
 }) {
-  // Enter and Escape blur the input before it unmounts; that blur must not commit again.
+  // Enter and Escape blur the input as it unmounts; that blur must not commit again.
   const settledRef = useRef(false);
   const gt = useGT();
   // In the narrow sidebar sheet, removing a focused input moves focus to the sheet, not the row.
-  const closeRename = (input: HTMLInputElement) => {
+  // The row shows its details card on focus only once the rename has closed, so close it first.
+  const closeRename = (input: HTMLInputElement, close: () => void) => {
     settledRef.current = true;
-    input.closest<HTMLElement>("[data-sidebar-row]")?.focus({ preventScroll: true });
+    const row = input.closest<HTMLElement>("[data-sidebar-row]");
+    flushSync(close);
+    row?.focus({ preventScroll: true });
   };
   const handleKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
     event.stopPropagation();
     if (event.nativeEvent.isComposing || event.keyCode === 229) return;
     if (event.key === "Enter") {
       event.preventDefault();
-      closeRename(event.currentTarget);
-      props.onCommit();
+      closeRename(event.currentTarget, props.onCommit);
     } else if (event.key === "Escape") {
       event.preventDefault();
-      closeRename(event.currentTarget);
-      props.onCancel();
+      closeRename(event.currentTarget, props.onCancel);
     }
   };
   return (
