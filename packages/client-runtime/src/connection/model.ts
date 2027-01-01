@@ -1,6 +1,7 @@
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ExecutionEnvironmentDescriptor } from "@t3tools/contracts/environment";
 import { RelayEnvironmentEndpointFailure } from "@t3tools/contracts/relay";
+import type * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
 import { MarkedText } from "../errors/translatable.ts";
@@ -155,6 +156,8 @@ export type PreparedHttpAuthorization =
   | {
       readonly _tag: "Bearer";
       readonly token: string;
+      /** The desktop host can replace its session while the original socket is still open. */
+      readonly currentToken?: Effect.Effect<string, ConnectionAttemptError>;
     }
   | {
       readonly _tag: "Dpop";

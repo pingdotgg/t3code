@@ -72,7 +72,11 @@ const buildEnvironmentAuthHeaders = Effect.fn("environmentHttpAuth.buildEnvironm
       return {};
     }
     if (authorization._tag === "Bearer") {
-      return { authorization: `Bearer ${authorization.token}` };
+      const token =
+        authorization.currentToken === undefined
+          ? authorization.token
+          : yield* authorization.currentToken.pipe(Effect.mapError(authFetchError));
+      return { authorization: `Bearer ${token}` };
     }
     if (Option.isNone(signer)) {
       return yield* new RemoteEnvironmentAuthFetchError({
@@ -118,6 +122,12 @@ export const executeAuthenticatedEnvironmentHttpRequest = <
         withRelayClientTracing,
       )
     : executeEnvironmentRequest(input).pipe(Effect.withSpan(ENVIRONMENT_REQUEST_SPAN));
+
+const authFetchError = (cause: unknown) =>
+  new RemoteEnvironmentAuthFetchError({
+    ...translatableMessage(msg("Could not authorize the environment request.")),
+    cause,
+  });
 
 const HTTP_ORIGIN_REPORT_TIMEOUT_MS = 5_000;
 
@@ -249,11 +259,6 @@ const executeEnvironmentRequest = Effect.fnUntraced(function* <
             cause: input.prepared.target._tag,
           });
         }
-        const authFetchError = (cause: unknown) =>
-          new RemoteEnvironmentAuthFetchError({
-            ...translatableMessage(msg("Could not authorize the environment request.")),
-            cause,
-          });
         const direct = authorization.directConnection;
         if (direct !== undefined) {
           authorization = yield* remote.value
