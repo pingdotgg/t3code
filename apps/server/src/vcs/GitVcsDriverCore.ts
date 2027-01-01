@@ -168,6 +168,8 @@ const OUTPUT_TRUNCATED_MARKER = "\n\n[truncated]";
 // `git worktree add` that reads it in between stops before it makes anything or runs a hook.
 const STOPPED_AT_UNFINISHED_WORKTREE =
   /^(?:Preparing worktree [^\n]*\n)?fatal: failed to read (?:[^\n]*\/)?worktrees\/[^/\n]+\/commondir: [^\n]*\n?$/;
+const MISSING_PROMISOR_OBJECT =
+  /^fatal: could not fetch ([0-9a-f]{40}(?:[0-9a-f]{24})?) from promisor remote\r?$/m;
 const PREPARED_COMMIT_PATCH_MAX_OUTPUT_BYTES = 49_000;
 const RANGE_COMMIT_SUMMARY_MAX_OUTPUT_BYTES = 19_000;
 const RANGE_DIFF_SUMMARY_MAX_OUTPUT_BYTES = 19_000;
@@ -385,8 +387,9 @@ interface ExecuteGitOptions {
   writesSharedConfig?: boolean | undefined;
   pushes?: boolean | undefined;
   raisesOomScore?: boolean | undefined;
-  // Runs once more when it failed and printed only this. For a failure that changed nothing.
-  runsAgainAfter?: RegExp | undefined;
+  retryAfterFailure?: (
+    result: GitVcsDriver.ExecuteGitResult,
+  ) => Effect.Effect<boolean, GitCommandError>;
 }
 
 function parseBranchAb(value: string): { ahead: number; behind: number } {
@@ -1194,6 +1197,15 @@ function isHttpTransferFailure(stderr: string): boolean {
         line.trim(),
       ),
     );
+}
+
+function isInterruptedObjectFetch(stderr: string): boolean {
+  return (
+    isHttpTransferFailure(stderr) ||
+    /^(?:error: RPC failed; HTTP (?:408|500|502|503|504)\b|fatal: early EOF\b|fetch-pack: unexpected disconnect\b)/m.test(
+      stderr,
+    )
+  );
 }
 
 // Covers an SSH connection the other side dropped, not a refused connection, key or host key.
@@ -2333,12 +2345,19 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       ...(options.pushes ? { pushes: true } : {}),
       ...(options.raisesOomScore ? { raisesOomScore: true } : {}),
     });
-    return run.pipe(
-      Effect.filterOrElse(
-        ({ exitCode, stdout, stderr }) =>
-          exitCode === 0 || options.runsAgainAfter?.test(stdout + stderr) !== true,
-        () => Effect.delay(run, "50 millis"),
-      ),
+    const retryAfterFailure = options.retryAfterFailure;
+    const execution = retryAfterFailure
+      ? run.pipe(
+          Effect.filterOrElse(
+            (result) => result.exitCode === 0,
+            (result) =>
+              retryAfterFailure(result).pipe(
+                Effect.flatMap((retry) => (retry ? run : Effect.succeed(result))),
+              ),
+          ),
+        )
+      : run;
+    return execution.pipe(
       Effect.flatMap((result) => {
         const allowed =
           typeof options.allowNonZeroExit === "function"
@@ -11576,6 +11595,150 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   });
   const earlyWorktrees = new Map<string, ReturnType<typeof makeEarlyWorktree>>();
 
+  const fetchMissingWorktreeObjects = Effect.fn("GitVcsDriver.fetchMissingWorktreeObjects")(
+    function* (
+      cwd: string,
+      ref: string,
+      failedObject: string,
+      progress: GitVcsDriver.CreateWorktreeProgress["onCheckoutProgress"],
+    ) {
+      // Multiple filters leave the source ambiguous. A tree filter could hide more missing objects.
+      const config = yield* executeGit(
+        "GitVcsDriver.createWorktree.partialClone",
+        cwd,
+        ["config", "--get-regexp", "^remote\\..+\\.partialclonefilter$"],
+        { allowNonZeroExit: true },
+      );
+      const remote = /^remote\.(\S+)\.partialclonefilter blob:none$/.exec(
+        config.stdout.trim(),
+      )?.[1];
+      if (config.exitCode !== 0 || !remote || config.stdoutTruncated) return false;
+      const objects = yield* executeGit(
+        "GitVcsDriver.createWorktree.missingObjects",
+        cwd,
+        [
+          "rev-list",
+          "--objects",
+          "--no-object-names",
+          "--no-walk",
+          "--missing=print",
+          "--end-of-options",
+          `${ref === "-" ? "@{-1}" : ref}^{commit}`,
+        ],
+        {
+          env: { GIT_NO_LAZY_FETCH: "1" },
+          allowNonZeroExit: true,
+          maxOutputBytes: REF_SNAPSHOT_MAX_OUTPUT_BYTES,
+          appendTruncationMarker: true,
+        },
+      );
+      if (objects.exitCode !== 0 || objects.stdoutTruncated) return false;
+      const missing = Array.from(
+        objects.stdout.matchAll(/^\?([0-9a-f]{40}(?:[0-9a-f]{24})?)\r?$/gm),
+        (match) => match[1]!,
+      );
+      if (!missing.includes(failedObject)) return false;
+
+      const commonDir = yield* readGitCommonDir(cwd);
+      if (!commonDir) return false;
+      const objectsPath = path.join(commonDir, "objects");
+      const operation = "GitVcsDriver.createWorktree.fetchObjects";
+      const objectDirectoryError = (cause: PlatformError.PlatformError) =>
+        new GitCommandError({
+          operation,
+          command: "git fetch",
+          cwd,
+          detail: "Git could not store the downloaded worktree files.",
+          cause,
+        });
+      // Only this recovery writes here. A timeout can leave a partial pack behind.
+      // makeTempDirectoryScoped dies when removal fails, which would discard a finished download.
+      const privateObjects = yield* Effect.acquireRelease(
+        fileSystem
+          .makeTempDirectory({ directory: objectsPath, prefix: "tmp_objdir-t3code-" })
+          .pipe(Effect.mapError(objectDirectoryError)),
+        (directory) =>
+          fileSystem
+            .remove(directory, { recursive: true, force: true })
+            .pipe(
+              Effect.catchCause((cause) =>
+                Effect.logWarning("Could not remove a worktree download's object directory", cause),
+              ),
+            ),
+      );
+      const directories = yield* runGitStdout(operation, cwd, ["count-objects", "-v"]);
+      const env = {
+        ...(yield* upstreamRefreshEnvironment),
+        ...privateObjectDirectoryEnv(privateObjects, objectsPath, directories),
+        GIT_HTTP_LOW_SPEED_LIMIT: FETCH_REMOTE_LOW_SPEED_BYTES_PER_SECOND,
+        GIT_HTTP_LOW_SPEED_TIME: FETCH_REMOTE_LOW_SPEED_SECONDS,
+      };
+      const args = [
+        "-c",
+        "fetch.negotiationAlgorithm=noop",
+        "fetch",
+        "--no-tags",
+        "--no-prune",
+        "--no-write-fetch-head",
+        "--no-recurse-submodules",
+        "--no-auto-maintenance",
+        "--filter=blob:none",
+        "--refmap=",
+        "--stdin",
+        "--",
+        remote,
+      ];
+      const batchLimit = 128;
+      let size = batchLimit;
+      let failures = 0;
+      for (let completed = 0; completed < missing.length;) {
+        const batch = missing.slice(completed, completed + size);
+        const result = yield* executeGitWithStableDiagnostics(operation, cwd, args, {
+          env,
+          stdin: batch.join("\n") + "\n",
+          allowNonZeroExit: true,
+          // Handle the deadline here so a stalled batch can retry at a smaller size.
+          timeoutMs: null,
+        }).pipe(Effect.timeoutOption(FETCH_REMOTE_TIMEOUT_MS), Effect.map(Option.getOrUndefined));
+        if (result?.exitCode !== 0) {
+          const stderr = result?.stderr ?? "";
+          const detail = fetchFailureDetail(stderr);
+          if (!detail && (!result || isInterruptedObjectFetch(stderr)) && failures < 3) {
+            size = Math.max(1, Math.ceil(batch.length / 2));
+            yield* Effect.sleep(250 * 2 ** failures);
+            failures++;
+            continue;
+          }
+          const reason = classifyGitFailure(stderr);
+          return yield* new GitCommandError({
+            ...gitCommandContext({ operation, cwd, args }),
+            ...(reason === null ? {} : { reason }),
+            detail:
+              detail ??
+              "Git could not finish downloading the worktree files. Retry to fetch the remaining files.",
+            ...(result ? { exitCode: result.exitCode } : {}),
+          });
+        }
+        yield* adoptPrivateObjects(privateObjects, objectsPath).pipe(
+          Effect.mapError(objectDirectoryError),
+        );
+        completed += batch.length;
+        // A single large blob should not leave every following batch at one file.
+        if (failures === 0) size = Math.min(batchLimit, size * 2);
+        failures = 0;
+        if (progress) {
+          yield* progress({
+            completed,
+            total: missing.length,
+            percent: Math.floor((50 * completed) / missing.length),
+          });
+        }
+      }
+      return true;
+    },
+    Effect.scoped,
+  );
+
   const createWorktree = Effect.fn("createWorktree")(function* (
     input: VcsCreateWorktreeInput,
     options: GitVcsDriver.CreateWorktreeOptions | undefined,
@@ -11662,6 +11825,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     const checkoutRef = newRefName ?? input.refName;
     const progress = options?.progress;
     const onCheckoutProgress = progress?.onCheckoutProgress;
+    // During recovery, downloads and writing the checkout each account for half the progress.
+    let fetchedObjects = false;
     const checkoutProgressOptions: ExecuteGitOptions = onCheckoutProgress
       ? {
           // Git only prints checkout progress when stderr is a tty or the
@@ -11670,7 +11835,12 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           progress: {
             onStderrLine: (line) => {
               const parsed = parseGitCheckoutProgressLine(line);
-              return parsed ? onCheckoutProgress(parsed) : Effect.void;
+              if (!parsed) return Effect.void;
+              return onCheckoutProgress(
+                fetchedObjects
+                  ? { ...parsed, percent: 50 + Math.floor(parsed.percent / 2) }
+                  : parsed,
+              );
             },
           },
         }
@@ -11782,7 +11952,32 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           ],
           {
             fallbackErrorDetail: "git worktree add failed",
-            runsAgainAfter: STOPPED_AT_UNFINISHED_WORKTREE,
+            retryAfterFailure: Effect.fn("GitVcsDriver.createWorktree.retryAfterFailure")(
+              function* ({ stdout, stderr }: GitVcsDriver.ExecuteGitResult) {
+                if (STOPPED_AT_UNFINISHED_WORKTREE.test(stdout + stderr)) {
+                  yield* Effect.sleep("50 millis");
+                  return true;
+                }
+                const failedObject = MISSING_PROMISOR_OBJECT.exec(stderr)?.[1];
+                // A failed post-checkout hook leaves the worktree in place and must never run twice.
+                if (
+                  !failedObject ||
+                  sparsePatterns !== null ||
+                  !isInterruptedObjectFetch(stderr) ||
+                  fetchFailureDetail(stderr) !== undefined ||
+                  (yield* fileSystem.exists(worktreePath).pipe(Effect.orElseSucceed(() => true)))
+                ) {
+                  return false;
+                }
+                fetchedObjects = yield* fetchMissingWorktreeObjects(
+                  input.cwd,
+                  checkoutRef,
+                  failedObject,
+                  onCheckoutProgress,
+                );
+                return fetchedObjects;
+              },
+            ),
             // Large checkouts and post-checkout hooks can legitimately run for many
             // minutes; a fixed deadline kills them and leaves an orphaned worktree.
             timeoutMs: null,

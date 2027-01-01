@@ -9399,6 +9399,130 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       }),
     );
 
+    it.effect.each(["recovered", "authentication", "exhausted"] as const)(
+      "handles an interrupted partial clone checkout (%s)",
+      (outcome) =>
+        Effect.gen(function* () {
+          const remote = yield* makeTmpDir();
+          const { initialBranch } = yield* initRepoWithCommit(remote);
+          yield* git(remote, ["config", "uploadpack.allowFilter", "true"]);
+          yield* git(remote, ["config", "uploadpack.allowAnySHA1InWant", "true"]);
+          if (outcome === "recovered") {
+            for (let i = 0; i < 130; i++) yield* writeTextFile(remote, `file-${i}`, `${i}`);
+            yield* git(remote, ["add", "."]);
+            yield* git(remote, ["commit", "-m", "more than one batch"]);
+          }
+          const cwd = yield* makeTmpDir();
+          yield* git(cwd, [
+            "clone",
+            "--no-local",
+            "--no-checkout",
+            "--filter=blob:none",
+            "--origin",
+            "source+backup",
+            remote,
+            ".",
+          ]);
+          const blob = yield* git(remote, ["rev-parse", "HEAD:README.md"]);
+          const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+          const interrupted =
+            "error: RPC failed; HTTP 408 curl 22 The requested URL returned error: 408\n";
+          const batchStarted = yield* Deferred.make<string>();
+          let adds = 0;
+          let fetches = 0;
+          const spawner = ChildProcessSpawner.make((command) => {
+            if (ChildProcess.isStandardCommand(command)) {
+              const args = command.args.map(String);
+              if (args.includes("worktree") && args.includes("add") && !args.includes("-h")) {
+                adds++;
+                if (adds === 1) {
+                  return Effect.succeed(
+                    makeFailedHandle(
+                      interrupted + `fatal: could not fetch ${blob} from promisor remote\n`,
+                    ),
+                  );
+                }
+                // The second checkout must be able to finish offline.
+                return delegate.spawn(ChildProcess.setEnv(command, { GIT_ALLOW_PROTOCOL: "" }));
+              }
+              if (args.includes("fetch")) {
+                fetches++;
+                if (outcome === "authentication") {
+                  return Effect.succeed(
+                    makeFailedHandle(
+                      "fatal: Authentication failed for 'https://secret@example.com'",
+                    ),
+                  );
+                }
+                if (outcome === "exhausted") {
+                  const objects = command.options.env?.GIT_OBJECT_DIRECTORY;
+                  return Deferred.succeed(
+                    batchStarted,
+                    typeof objects === "string" ? objects : "",
+                  ).pipe(Effect.andThen(Effect.never));
+                }
+                if (fetches === 1) {
+                  return Effect.succeed(makeFailedHandle(interrupted));
+                }
+              }
+            }
+            return delegate.spawn(command);
+          });
+          const driver = yield* makeGitVcsDriverCore().pipe(
+            Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+            Effect.provide(layerServerConfig),
+          );
+          const path = yield* Path.Path;
+          const worktreePath = path.join(yield* makeTmpDir("git-worktrees-"), "recovered");
+          const downloaded: number[] = [];
+          const create = driver.createWorktree(
+            {
+              cwd,
+              path: worktreePath,
+              refName: initialBranch,
+              newRefName: "t3/recovered",
+            },
+            {
+              progress: {
+                onCheckoutProgress: ({ completed, percent }) =>
+                  Effect.sync(() => {
+                    if (percent <= 50) downloaded.push(completed);
+                  }),
+              },
+            },
+          );
+          if (outcome !== "recovered") {
+            const fs = yield* FileSystem.FileSystem;
+            const failed = yield* Effect.flip(create).pipe(Effect.forkChild);
+            let privateObjects: string | undefined;
+            if (outcome === "exhausted") {
+              privateObjects = yield* Deferred.await(batchStarted);
+              assert.isNotEmpty(privateObjects);
+              yield* writeTextFile(privateObjects, "pack/tmp_pack_interrupted", "incomplete");
+              // Stop at the last deadline so the clock does not time out real Git cleanup.
+              yield* TestClock.adjust(4 * 300_000 + 250 + 500 + 1_000);
+            }
+            const failure = yield* Fiber.join(failed);
+            if (privateObjects) assert.isFalse(yield* fs.exists(privateObjects));
+            assert.equal(adds, 1);
+            assert.equal(fetches, outcome === "authentication" ? 1 : 4);
+            assert.notInclude(failure.message, "secret");
+            assert.include(
+              failure.detail,
+              outcome === "authentication" ? "authenticate" : "remaining files",
+            );
+            assert.equal(yield* git(cwd, ["branch", "--list", "t3/recovered"]), "");
+            return;
+          }
+          yield* TestClock.withLive(create);
+          assert.equal(adds, 2);
+          assert.equal(fetches, 4);
+          assert.deepStrictEqual(downloaded.slice(0, 3), [64, 128, 131]);
+          assert.equal(yield* git(worktreePath, ["status", "--porcelain"]), "");
+          assert.equal(yield* git(worktreePath, ["rev-parse", "HEAD:README.md"]), blob);
+        }),
+    );
+
     it.effect("creates a worktree while Git is still writing the files of another one", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();
