@@ -11,6 +11,7 @@ import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
@@ -789,10 +790,16 @@ export const make = Effect.gen(function* () {
     Effect.repeat({ until: (connected) => connected }),
   );
 
-  const restartOnRouteChange = Effect.fnUntraced(function* (connector: ActiveConnector) {
+  const restartOnRouteChange = Effect.fnUntraced(function* (
+    connector: ActiveConnector,
+    previousRoute: string,
+  ) {
     // A pinned-client upgrade can restore the old connector on spawn failure. Wait for that
     // decision and only restart the connector that observed the change if it still owns the tunnel.
-    if ((yield* Ref.get(activeRef)) !== connector) return;
+    if (shutdownSignalReceived || (yield* Ref.get(activeRef)) !== connector) return;
+    // The route can revert or disappear while the client upgrade holds the permit.
+    const route = yield* readRouteSource;
+    if (shutdownSignalReceived || route === null || route === previousRoute) return;
     yield* Effect.logWarning("Host route to the tunnel edge changed; restarting the relay client", {
       pid: Number(connector.child.pid),
       tunnelId: connector.config.tunnelId,
@@ -804,15 +811,20 @@ export const make = Effect.gen(function* () {
   }, reconcileSemaphore.withPermits(1));
 
   // Readiness polling runs for the connector lifetime; keep this loop untraced.
-  const watchConnectorReadiness = Effect.fnUntraced(function* (connector: ActiveConnector) {
-    // The route cloudflared probed its path on; a VPN may come up before the first check.
-    let routeSource = yield* readRouteSource;
-    const readyUrl = `http://${yield* Deferred.await(connector.metricsAddress)}/ready`;
+  const watchConnectorReadiness = Effect.fnUntraced(function* (
+    connector: ActiveConnector,
+    initialRoute: Fiber.Fiber<string | null>,
+  ) {
+    let routeSource = yield* Fiber.join(initialRoute);
+    // Bound the wait for a missing metrics address by the same timeout as the request.
+    const requestReadiness = Deferred.await(connector.metricsAddress).pipe(
+      Effect.flatMap((address) => httpClient.get("http://" + address + "/ready")),
+    );
     let notReadyChecks = 0;
     let lastReady: boolean | null = null;
     while (true) {
       yield* Effect.sleep(CONNECTOR_READINESS_INTERVAL);
-      const status = yield* httpClient.get(readyUrl).pipe(
+      const status = yield* requestReadiness.pipe(
         Effect.map((response) => response.status),
         Effect.scoped,
         Effect.withTracerEnabled(false),
@@ -822,8 +834,12 @@ export const make = Effect.gen(function* () {
       const currentRouteSource = yield* readRouteSource;
       // Keep the last known route across offline gaps and failed restarts.
       routeSource ??= currentRouteSource;
-      if (currentRouteSource !== null && currentRouteSource !== routeSource) {
-        yield* restartOnRouteChange(connector);
+      if (
+        routeSource !== null &&
+        currentRouteSource !== null &&
+        currentRouteSource !== routeSource
+      ) {
+        yield* restartOnRouteChange(connector, routeSource);
         continue;
       }
       if (Option.isNone(status)) continue;
@@ -1224,6 +1240,15 @@ export const make = Effect.gen(function* () {
           "status" in child
             ? Effect.void
             : Effect.gen(function* () {
+                // Start the probe while the child starts. Recording the PID can take longer
+                // than the initial QUIC path measurement.
+                const initialRoute = yield* Effect.forkIn(
+                  restore(readRouteSource),
+                  connectorScope,
+                  {
+                    startImmediately: true,
+                  },
+                );
                 forgetRelayClient = yield* relayClientLedger.track(Number(child.pid));
                 const connector = {
                   child,
@@ -1256,7 +1281,10 @@ export const make = Effect.gen(function* () {
                   restore(watchConnectorRegistration(connector)),
                   connectorScope,
                 );
-                yield* Effect.forkIn(restore(watchConnectorReadiness(connector)), connectorScope);
+                yield* Effect.forkIn(
+                  restore(watchConnectorReadiness(connector, initialRoute)),
+                  connectorScope,
+                );
               }),
         ),
       ),

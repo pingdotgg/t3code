@@ -484,6 +484,123 @@ describe("CloudManagedEndpointRuntime", () => {
     Effect.succeed(HttpClientResponse.fromWeb(request, Response.json({ readyConnections: 4 }))),
   );
 
+  it.effect("notices a VPN connected while the relay client PID is being recorded", () =>
+    Effect.gen(function* () {
+      let source = "192.0.2.1";
+      const fixture = yield* makeTransportSpawner();
+      const tracking = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      const ledger = Layer.succeed(
+        RelayClientLedger.RelayClientLedger,
+        RelayClientLedger.RelayClientLedger.of({
+          track: () =>
+            Deferred.succeed(tracking, undefined).pipe(
+              Effect.andThen(Deferred.await(release)),
+              Effect.as(Effect.void),
+            ),
+        }),
+      );
+      const deps = runtimeDependencies(fixture.spawner, layerRelayClientAvailable, readyClient);
+      const context = yield* Layer.build(
+        ManagedEndpointRuntime.layer.pipe(Layer.provide(Layer.merge(deps, ledger))),
+      ).pipe(
+        Effect.provideService(
+          ManagedEndpointRuntime.TunnelEdgeRouteSource,
+          Effect.sync(() => source),
+        ),
+      );
+      const runtime = Context.get(context, ManagedEndpointRuntime.CloudManagedEndpointRuntime);
+      const starting = yield* runtime.applyConfig(tunnelConfig).pipe(Effect.forkChild);
+      yield* Deferred.await(tracking);
+      expect(yield* Queue.take(fixture.started)).toBe(0);
+      yield* fixture.emit(0, metricsAndRegistration);
+      source = "192.0.2.2";
+      yield* Deferred.succeed(release, undefined);
+      yield* Fiber.join(starting);
+      yield* Stream.runHead(runtime.tunnelConnected);
+      yield* TestClock.adjust(Duration.seconds(30));
+      expect(fixture.killed).toContain(800);
+      expect(yield* Queue.take(fixture.started)).toBe(1);
+      yield* runtime.applyConfig(null);
+    }),
+  );
+
+  it.effect("keeps checking the route if the metrics address never arrives", () =>
+    Effect.gen(function* () {
+      let source = "192.0.2.1";
+      const fixture = yield* makeTransportSpawner();
+      const runtime = yield* buildCloudManagedEndpointRuntime(fixture.spawner).pipe(
+        Effect.provideService(
+          ManagedEndpointRuntime.TunnelEdgeRouteSource,
+          Effect.sync(() => source),
+        ),
+      );
+      yield* runtime.applyConfig(tunnelConfig);
+      expect(yield* Queue.take(fixture.started)).toBe(0);
+      yield* fixture.emit(0, "INF Registered tunnel connection connIndex=0 protocol=quic\n");
+      yield* Stream.runHead(runtime.tunnelConnected);
+      source = "192.0.2.2";
+      yield* TestClock.adjust(Duration.seconds(36));
+      expect(fixture.killed).toContain(800);
+      expect(yield* Queue.take(fixture.started)).toBe(1);
+      yield* runtime.applyConfig(null);
+    }),
+  );
+
+  it.effect.each([
+    { label: "reverted", latest: "192.0.2.1", starts: 1 },
+    { label: "offline", latest: null, starts: 1 },
+    { label: "changed", latest: "192.0.2.2", starts: 2 },
+    { label: "moved again", latest: "192.0.2.3", starts: 2 },
+  ] as const)("rechecks a queued route change when the route is $label", ({ latest, starts }) =>
+    Effect.gen(function* () {
+      let source: string | null = "192.0.2.1";
+      const fixture = yield* makeTransportSpawner();
+      const runtime = yield* buildCloudManagedEndpointRuntime(
+        fixture.spawner,
+        layerRelayClientAvailable,
+        readyClient,
+      ).pipe(
+        Effect.provideService(
+          ManagedEndpointRuntime.TunnelEdgeRouteSource,
+          Effect.sync(() => source),
+        ),
+      );
+      yield* runtime.applyConfig(tunnelConfig);
+      expect(yield* Queue.take(fixture.started)).toBe(0);
+      yield* fixture.emit(0, metricsAndRegistration);
+      yield* Stream.runHead(runtime.tunnelConnected);
+      // Hold the same permit used by a relay upgrade until after the readiness check.
+      const release = yield* Deferred.make<void>();
+      const held = yield* Deferred.make<void>();
+      const other = yield* runtime
+        .restartConnector(
+          800,
+          Deferred.succeed(held, undefined).pipe(
+            Effect.andThen(Deferred.await(release)),
+            Effect.as(false),
+          ),
+        )
+        .pipe(Effect.forkChild);
+      yield* Deferred.await(held);
+      source = "192.0.2.2";
+      yield* TestClock.adjust(Duration.seconds(30));
+      expect(fixture.killed).toEqual([]);
+      source = latest;
+      yield* Deferred.succeed(release, undefined);
+      expect(yield* Fiber.join(other)).toBe(false);
+      yield* TestClock.adjust(Duration.seconds(1));
+      if (starts === 1) {
+        expect(fixture.killed).toEqual([]);
+        source = "192.0.2.2";
+        yield* TestClock.adjust(Duration.seconds(30));
+      }
+      expect(fixture.killed).toContain(800);
+      expect(yield* Queue.take(fixture.started)).toBe(1);
+      yield* runtime.applyConfig(null);
+    }),
+  );
+
   it.effect("restarts a ready tunnel after a route change, including across offline gaps", () =>
     Effect.gen(function* () {
       for (const beforeVpn of [[], [null, "192.168.1.20", null]]) {
