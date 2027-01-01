@@ -12,7 +12,7 @@ describe("classifyChangedFile", () => {
     ["auto-imports.d.ts", "generated"],
     ["lib/router.gr.dart", "generated"],
     ["lib/l10n/app_localizations_zh.dart", "generated"],
-    ["lib/l10n/app_localizations_fil.dart", "generated"],
+    ["lib/l10n/app_localizations_haw.dart", "generated"],
     ["lib/google/cloud/speech/v1/cloud_speech_pb.rb", "generated"],
     ["proto/user_pb2_grpc.pyi", "generated"],
     ["lib/models/user.freezed.dart", "generated"],

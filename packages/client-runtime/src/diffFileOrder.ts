@@ -1,13 +1,9 @@
-import { classifyChangedFile } from "@t3tools/shared/changedFileKind";
+import { type ChangedFileKind, classifyChangedFiles } from "@t3tools/shared/changedFileKind";
 
 /** Source files, then tests, then generated files. */
-function reviewTier(
-  path: string,
-  someChangedPath: (test: (path: string) => boolean) => boolean,
-): number {
+function reviewTier(path: string, kind: ChangedFileKind): number {
   // Build output and snapshots go last even when the breakdown counts them as code or test fixtures.
   if (/(?:^|\/)(?:__snapshots__|dist|build|vendor)\/|\.snap$/u.test(path)) return 2;
-  const kind = classifyChangedFile(path, someChangedPath);
   if (kind === "generated") return 2;
   return kind === "tests" || kind === "mocks" ? 1 : 0;
 }
@@ -35,11 +31,9 @@ export function orderDiffFilesForReview<F>(
   files: ReadonlyArray<F>,
   pathOf: (file: F) => string,
 ): ReadonlyArray<F> {
-  const someChangedPath = (test: (path: string) => boolean) =>
-    files.some((file) => test(pathOf(file)));
-  const ranked = files.map((file) => {
-    const path = pathOf(file);
-    return { file, path, tier: reviewTier(path, someChangedPath) };
+  const ranked: Array<{ file: F; path: string; tier: number }> = [];
+  classifyChangedFiles(files, pathOf, (file, path, kind) => {
+    ranked.push({ file, path, tier: reviewTier(path, kind) });
   });
   ranked.sort((left, right) => left.tier - right.tier || left.path.localeCompare(right.path));
   return groupByDirectory(
