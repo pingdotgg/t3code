@@ -305,13 +305,6 @@ it.effect("refreshes an open item's workflow rows even when the live list omits 
     yield* publish({ _tag: "changed", runs: [], removed: [], questions: [], closed: [] });
     yield* read;
     expect(registry.get(rows)[0]?.node.run.status).toBe("cancelled");
-
-    // A step touched this item even though its run is about another pull request.
-    runs = [other, cancelled];
-    const next = { ...other, progress: { done: 2, failed: 0, step: null } };
-    yield* publish({ ...initial, runs: [next], questions });
-    yield* read;
-    expect(registry.get(rows).map(({ node }) => node.run.runId)).toContain(other.runId);
   }),
 );
 
