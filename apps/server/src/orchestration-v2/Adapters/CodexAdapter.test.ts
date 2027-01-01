@@ -4122,6 +4122,47 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  // regression: #27018 a deleted thread's MCP servers kept its worktree in use on Windows
+  it.effect("ends a deleted thread's processes and keeps restoring it until Codex lets it", () =>
+    Effect.gen(function* () {
+      let refusals = 5;
+      let archived = false;
+      const { harness, thread, controller } = yield* openCodexHarness({
+        scenario: "codex-end-processes",
+        client: {
+          onRequest: (method, _params, _ctrl, fallback) => {
+            if (method === "thread/archive") {
+              archived = true;
+              return Effect.succeed({});
+            }
+            if (method === "thread/unarchive") {
+              if (refusals-- > 0) return Effect.fail(codexRpcError(method, -32603, "busy"));
+              archived = false;
+              return Effect.succeed({});
+            }
+            return fallback();
+          },
+        },
+      });
+      yield* thread.turn("Finish.");
+      const count = (method: string) =>
+        controller.requests().filter((request) => request.method === method).length;
+      const unload = harness.session.unloadThread!({
+        providerThread: thread.currentProviderThread(),
+        endProcesses: true,
+      });
+      yield* unload;
+      // The effect that deletes a thread can run again.
+      yield* unload;
+      assert.isTrue(archived);
+      // Each wait starts when the refusal before it arrives.
+      for (const _ of Array.from({ length: 5 })) yield* TestClock.adjust("1 minute");
+      assert.equal(count("thread/archive"), 1);
+      assert.equal(count("thread/unarchive"), 6);
+      assert.isFalse(archived);
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   // regression: #60618 one thread's slow resume held every other thread's rename and turn/start
   it.effect("sends renames made during another thread's resume once it ends", () =>
     Effect.gen(function* () {

@@ -129,6 +129,7 @@ import * as Cause from "effect/Cause";
 import * as Digest from "effect/crypto/Digest";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
@@ -3093,6 +3094,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         >();
         // Codex answers thread/archive for an archived thread with "no rollout found".
         const archivedThreads = new Set<string>();
+        // Archived only to end their processes (see `endNativeThreadProcesses`), so each is owed a
+        // thread/unarchive whatever happens to its load or to the request that archived it.
+        const owedUnarchive = new Set<string>();
         // Codex allocates the native ID after start/fork, too late to put it in the environment.
         let loadSequence = 0;
         const withListenerOwner = (
@@ -9602,6 +9606,75 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           },
         );
 
+        /**
+         * Codex keeps an unsubscribed thread's MCP servers running, in the thread's folder, for
+         * half an hour. thread/archive is its only request that ends them at once, so the thread
+         * is archived and then unarchived. Both run in the session's scope: a caller that gives
+         * up must not leave the user's conversation archived. False when Codex refused to archive.
+         */
+        const endNativeThreadProcesses = Effect.fn("CodexAdapter.endNativeThreadProcesses")(
+          function* (nativeThreadId: string) {
+            const archived = yield* Deferred.make<boolean>();
+            owedUnarchive.add(nativeThreadId);
+            // Suspended so that each retry sends the request again.
+            const unarchive = Effect.suspend(() =>
+              client.raw.request("thread/unarchive", { threadId: nativeThreadId }),
+            );
+            yield* client.request("thread/archive", { threadId: nativeThreadId }).pipe(
+              Effect.as(true),
+              Effect.orElseSucceed(() => false),
+              Effect.tap((done) =>
+                Effect.sync(() => {
+                  if (!done) {
+                    owedUnarchive.delete(nativeThreadId);
+                    return;
+                  }
+                  // Archive unloads inline and sends no thread/closed.
+                  loadedConfig.delete(nativeThreadId);
+                  endMcpStartupLoad(nativeThreadId);
+                }),
+              ),
+              Effect.tap((done) => Deferred.succeed(archived, done)),
+              Effect.flatMap((done) =>
+                done
+                  ? unarchive.pipe(
+                      // A resume unarchives it too, and Codex then has nothing left to restore.
+                      Effect.catchIf(
+                        (cause) =>
+                          cause._tag === "CodexAppServerRequestError" &&
+                          /\bno archived rollout found\b/i.test(cause.errorMessage),
+                        () => Effect.void,
+                      ),
+                      Effect.retry({
+                        schedule: Schedule.exponential("1 second").pipe(
+                          Schedule.modifyDelay(({ duration }) =>
+                            Effect.succeed(Duration.min(duration, Duration.minutes(1))),
+                          ),
+                        ),
+                        times: 60,
+                      }),
+                      Effect.ensuring(Effect.sync(() => owedUnarchive.delete(nativeThreadId))),
+                      Effect.catch((cause) =>
+                        Effect.logWarning(
+                          "Could not unarchive a Codex thread that was archived to end its processes",
+                          { nativeThreadId, cause },
+                        ),
+                      ),
+                    )
+                  : Effect.void,
+              ),
+              Effect.forkIn(scope),
+            );
+            const done = yield* Deferred.await(archived);
+            const closing = threadClosings.get(nativeThreadId);
+            if (done && closing !== undefined) {
+              threadClosings.delete(nativeThreadId);
+              yield* Deferred.succeed(closing, undefined);
+            }
+            return done;
+          },
+        );
+
         // Once sent, turn/start needs its own RPC deadline so a late answer still has an owner.
         const retryStopped = toProtocolError("Codex retry stopped before turn/start.");
         const retryExpired = () =>
@@ -10870,7 +10943,14 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 }
                 loadedConfig.delete(nativeThreadId);
                 endMcpStartupLoad(nativeThreadId);
-              } else {
+              } else if (
+                unloadInput.endProcesses !== true ||
+                // Nothing runs for a thread that is not loaded, and one archived for good stays so.
+                !(loadedConfig.has(nativeThreadId) || threadClosings.has(nativeThreadId)) ||
+                archivedThreads.has(nativeThreadId) ||
+                owedUnarchive.has(nativeThreadId) ||
+                !(yield* endNativeThreadProcesses(nativeThreadId))
+              ) {
                 const closing = yield* unsubscribeNativeThread(nativeThreadId);
                 if (unloadInput.awaitClosed === true) yield* Deferred.await(closing);
               }

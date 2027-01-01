@@ -343,6 +343,8 @@ export interface ProviderSessionManagerV2Shape {
     readonly threadId: ThreadId;
     readonly detail?: string;
     readonly revokeMcpCredential?: boolean;
+    /** See `unloadThread` in ProviderAdapter.ts. Only Windows keeps a folder a process is in. */
+    readonly endProcesses?: boolean;
     readonly handoffProviderThread?: OrchestrationV2ProviderThread;
   }) => Effect.Effect<void, ProviderSessionManagerV2Error>;
   /**
@@ -2902,9 +2904,11 @@ export const layerWithOptions = (
         readonly providerThreads: ReadonlyArray<OrchestrationV2ProviderThread>;
         /** Unloading kills background terminals, so a handoff keeps a busy child loaded. */
         readonly keepWithPendingWork: boolean;
+        readonly endProcesses?: boolean;
       }) {
         const unloadThread = input.unloadThread;
         if (unloadThread === undefined) return;
+        const endProcesses = input.endProcesses === true && (yield* HostProcess.isWindows);
         const key = sessionKey(input.providerSessionId);
         for (const providerThread of input.providerThreads) {
           if (providerThread.nativeThreadRef === null) continue;
@@ -2934,9 +2938,11 @@ export const layerWithOptions = (
               // Every parent detach walks every child it ever had; an archived one is done.
               if (archive && entry.runtime.isThreadArchived?.(providerThread) === true) return;
               const unload = (archiveThread: boolean) =>
-                unloadThread({ providerThread, archive: archiveThread }).pipe(
-                  Effect.timeout(UNLOAD_THREAD_TIMEOUT_MS),
-                );
+                unloadThread({
+                  providerThread,
+                  archive: archiveThread,
+                  ...(endProcesses ? { endProcesses } : {}),
+                }).pipe(Effect.timeout(UNLOAD_THREAD_TIMEOUT_MS));
               yield* unload(archive).pipe(
                 Effect.catch((cause) =>
                   archive
@@ -4815,6 +4821,7 @@ export const layerWithOptions = (
                   (providerThread) => providerThread.id !== handoff?.id,
                 ),
                 keepWithPendingWork: handoff !== undefined,
+                ...(input.endProcesses === true ? { endProcesses: true } : {}),
               });
             }
             yield* scheduleIdleRelease(input.providerSessionId);
