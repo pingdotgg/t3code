@@ -1,3 +1,4 @@
+import { formatDiffCount } from "@t3tools/client-runtime/diff-count";
 import type { PullRequestActor } from "@t3tools/contracts/pullRequest";
 import { Children, Fragment, isValidElement, memo, type ReactNode } from "react";
 import { type ColorValue, Text, View } from "nitro-ui-renderer";
@@ -200,11 +201,6 @@ export function SkeletonBar(props: {
 }
 
 const DIFF_STATS_LAYOUT = { flexDirection: "row" as const, gap: 4 };
-function formatCount(value: number, locale: string): string {
-  return value < 1000 && value > -1000
-    ? String(value)
-    : new Intl.NumberFormat(locale).format(value);
-}
 
 export const DiffStats = memo(function DiffStats(props: {
   readonly additions: number;
@@ -215,10 +211,10 @@ export const DiffStats = memo(function DiffStats(props: {
   return (
     <View layout={DIFF_STATS_LAYOUT}>
       <Text fontSize={12} fontWeight="medium" color={diffColors.added}>
-        {`+${formatCount(props.additions, locale)}`}
+        {`+${formatDiffCount(props.additions, locale)}`}
       </Text>
       <Text fontSize={12} fontWeight="medium" color={diffColors.removed}>
-        {`−${formatCount(props.deletions, locale)}`}
+        {`−${formatDiffCount(props.deletions, locale)}`}
       </Text>
     </View>
   );

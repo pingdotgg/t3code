@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { formatDiffCount } from "@t3tools/client-runtime/diff-count";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg, plural, part } from "gt-i18n";
 import { createContext, useContext, useEffect, useMemo, useState } from "react";
@@ -12,7 +13,7 @@ import {
   View,
 } from "nitro-ui-renderer";
 
-import { useMessages } from "../../i18n/messages.ts";
+import { useFormattingLocale, useMessages } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { usePullRefresh } from "../../lib/usePullRefresh.ts";
 import { pullRequests } from "../../state/forge.ts";
@@ -63,6 +64,7 @@ function fileDirectory(path: string) {
 function FileRow(props: Rows["file"]) {
   const theme = useTheme();
   const diffColors = useDiffCountColors();
+  const locale = useFormattingLocale();
   const m = useMessages();
   const actions = useContext(ActionsContext);
   const { file } = props;
@@ -102,12 +104,12 @@ function FileRow(props: Rows["file"]) {
         fontSize={13}
         fontWeight="semibold"
         color={diffColors.added}
-      >{`+${file.additions}`}</Text>
+      >{`+${formatDiffCount(file.additions, locale)}`}</Text>
       <Text
         fontSize={13}
         fontWeight="semibold"
         color={diffColors.removed}
-      >{`−${file.deletions}`}</Text>
+      >{`−${formatDiffCount(file.deletions, locale)}`}</Text>
       {props.viewed ? <Icon name="checkmark.circle.fill" size={17} color={theme.online} /> : null}
       <Icon name="chevron.right" size={12} color={theme.tertiary} />
     </Pressable>
@@ -192,6 +194,7 @@ export interface PullRequestFilesInspector {
 export function PullRequestFilesScreen(props?: { readonly inspector?: PullRequestFilesInspector }) {
   const theme = useTheme();
   const m = useMessages();
+  const locale = useFormattingLocale();
   const insets = useSafeArea("left", "right");
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const routeParams = useRoute().params as DetailRoutes["PullRequestFiles"];
@@ -272,7 +275,7 @@ export function PullRequestFilesScreen(props?: { readonly inspector?: PullReques
       m(
         msg`${plural({ count: parsed.fileCount }, { one: part`${{ count: parsed.fileCount }} file`, other: part`${{ count: parsed.fileCount }} files` })}`,
       ),
-      `+${parsed.additions} −${parsed.deletions}`,
+      `+${formatDiffCount(parsed.additions, locale)} −${formatDiffCount(parsed.deletions, locale)}`,
       viewed.supported
         ? m(
             msg`${plural({ count: viewedCount }, { one: part`${{ count: viewedCount }} viewed`, other: part`${{ count: viewedCount }} viewed` })}`,
@@ -319,6 +322,7 @@ export function PullRequestFilesScreen(props?: { readonly inspector?: PullReques
     rows,
     viewed,
     m,
+    locale,
   ]);
 
   return (

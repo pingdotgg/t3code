@@ -1,3 +1,4 @@
+import { formatDiffCount } from "@t3tools/client-runtime/diff-count";
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { AnimatedLegendList } from "@legendapp/list/reanimated";
@@ -348,7 +349,7 @@ function ChangeBreakdownLine(props: {
       return additions === 0 && deletions === 0
         ? []
         : [
-            `${m(BREAKDOWN_LABELS[kind])} +${additions.toLocaleString(locale)} −${deletions.toLocaleString(locale)}`,
+            `${m(BREAKDOWN_LABELS[kind])} +${formatDiffCount(additions, locale)} −${formatDiffCount(deletions, locale)}`,
           ];
     },
   );

@@ -7,6 +7,7 @@ import { useAppearanceCodeSurface } from "../settings/appearance/useAppearanceCo
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { useNativeReviewDiffHighlighting } from "./useNativeReviewDiffHighlighting";
 import { buildNativeReviewTokensResetKey } from "./reviewDiffBridgeKeys";
+import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { useUniwindTheme } from "../../lib/useUniwindTheme";
 
 export function useNativeReviewDiffBridge(input: {
@@ -30,6 +31,7 @@ export function useNativeReviewDiffBridge(input: {
     viewedFileIds,
   } = input;
   const { nativeReviewDiffStyle } = useAppearanceCodeSurface();
+  const numberLocale = useFormattingLocale();
   const { themeAppearance: scheme, themeId } = useAppearancePreferences();
   const appTheme = useUniwindTheme();
   const [surfaceGeneration, setSurfaceGeneration] = useState(0);
@@ -53,7 +55,7 @@ export function useNativeReviewDiffBridge(input: {
     [collapsedCommentIds],
   );
   const themeJson = useMemo(() => JSON.stringify(theme), [theme]);
-  const styleJson = JSON.stringify(nativeReviewDiffStyle);
+  const styleJson = JSON.stringify({ ...nativeReviewDiffStyle, numberLocale });
   const tokensResetKey = useMemo(
     () =>
       `${buildNativeReviewTokensResetKey({

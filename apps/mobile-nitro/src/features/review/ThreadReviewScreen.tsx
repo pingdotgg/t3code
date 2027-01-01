@@ -27,13 +27,14 @@ import {
   getSelectedReviewCommentLines,
 } from "@t3tools/shared/reviewCommentFormat";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
+import { formatDiffCount } from "@t3tools/client-runtime/diff-count";
 import { msg, plural, part } from "gt-i18n";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Platform } from "nitro-ui-core";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 
-import { useLocale, useMessages } from "../../i18n/messages.ts";
+import { useFormattingLocale, useLocale, useMessages } from "../../i18n/messages.ts";
 import { usePullRefresh } from "../../lib/usePullRefresh.ts";
 import {
   SplitInspector,
@@ -128,6 +129,7 @@ export interface ThreadReviewInspectorProps {
 export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewInspectorProps }) {
   const m = useMessages();
   const locale = useLocale();
+  const formattingLocale = useFormattingLocale();
   const theme = useTheme();
   const insets = useSafeArea("left", "right");
   const selectionBarBottom = useFloatingBottom(12);
@@ -473,7 +475,7 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
     void chooseOption(
       m(msg("Jump to file")),
       data.files.map((file) => ({
-        title: `${file.path}  +${file.additions} −${file.deletions}`,
+        title: `${file.path}  +${formatDiffCount(file.additions, formattingLocale)} −${formatDiffCount(file.deletions, formattingLocale)}`,
         selected: viewed.has(file.id),
       })),
     ).then((index) => {

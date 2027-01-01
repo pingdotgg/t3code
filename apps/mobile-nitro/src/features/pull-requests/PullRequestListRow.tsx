@@ -1,3 +1,4 @@
+import { formatDiffCount } from "@t3tools/client-runtime/diff-count";
 import { memo } from "react";
 import { Text, View } from "nitro-ui-renderer";
 
@@ -39,12 +40,6 @@ const STACK_ROW_LAYOUT = {
   marginLeft: 6,
 };
 
-function formatCount(value: number, locale: string): string {
-  return value < 1000 && value > -1000
-    ? String(value)
-    : new Intl.NumberFormat(locale).format(value);
-}
-
 /** apps/mobile's compact diff stats: each side only when it changed something. */
 const DiffStats = memo(function DiffStats(props: {
   readonly additions: number;
@@ -57,7 +52,7 @@ const DiffStats = memo(function DiffStats(props: {
   return (
     <View layout={hasAdd || hasDel ? DIFF_STATS_LAYOUT : COLLAPSED_LAYOUT}>
       <Text fontSize={11} fontWeight="medium" color={diffColors.added}>
-        {hasAdd ? `+${formatCount(props.additions, locale)}` : ""}
+        {hasAdd ? `+${formatDiffCount(props.additions, locale)}` : ""}
       </Text>
       <Text
         fontSize={11}
@@ -65,7 +60,7 @@ const DiffStats = memo(function DiffStats(props: {
         color={diffColors.removed}
         layout={hasAdd && hasDel ? MARGIN_LEFT_8_LAYOUT : undefined}
       >
-        {hasDel ? `−${formatCount(props.deletions, locale)}` : ""}
+        {hasDel ? `−${formatDiffCount(props.deletions, locale)}` : ""}
       </Text>
     </View>
   );

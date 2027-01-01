@@ -10,6 +10,7 @@ import type {
   PullRequestReviewDecision,
   PullRequestState,
 } from "@t3tools/contracts/pullRequest";
+import { formatDiffCount } from "@t3tools/client-runtime/diff-count";
 import {
   CircleCheckIcon,
   CircleDashedIcon,
@@ -589,7 +590,7 @@ export function PullRequestDiffStat({
 }) {
   const gt = useGT();
   const locale = useFormattingLocale();
-  const formatLineCount = formatCount ?? new Intl.NumberFormat(locale).format;
+  const formatLineCount = formatCount ?? ((count: number) => formatDiffCount(count, locale));
   if (additions === 0 && deletions === 0) {
     return null;
   }

@@ -1,4 +1,5 @@
 import { fileBasename } from "@t3tools/shared/path";
+import { formatDiffCount } from "@t3tools/client-runtime/diff-count";
 import { msg, part, plural } from "gt-i18n";
 import {
   createContext,
@@ -18,7 +19,7 @@ import {
   View,
 } from "nitro-ui-renderer";
 
-import { useMessages } from "../../i18n/messages.ts";
+import { useFormattingLocale, useMessages } from "../../i18n/messages.ts";
 import { fileIconName, Icon } from "../../ui/Icon.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
@@ -47,6 +48,7 @@ const SelectFileContext = createContext<(fileId: string) => void>(() => {});
 function ChangedFileRow(props: Rows["file"]) {
   const theme = useTheme();
   const diffColors = useDiffCountColors();
+  const locale = useFormattingLocale();
   const selectFile = useContext(SelectFileContext);
   const { file } = props;
   const dir = file.path.includes("/") ? file.path.slice(0, file.path.lastIndexOf("/")) : "";
@@ -91,12 +93,12 @@ function ChangedFileRow(props: Rows["file"]) {
           fontSize={12}
           fontWeight="semibold"
           color={diffColors.added}
-        >{`+${file.additions}`}</Text>
+        >{`+${formatDiffCount(file.additions, locale)}`}</Text>
         <Text
           fontSize={12}
           fontWeight="semibold"
           color={diffColors.removed}
-        >{`−${file.deletions}`}</Text>
+        >{`−${formatDiffCount(file.deletions, locale)}`}</Text>
         {props.viewed ? <Icon name="checkmark.circle.fill" size={16} color={theme.online} /> : null}
       </Pressable>
     </View>

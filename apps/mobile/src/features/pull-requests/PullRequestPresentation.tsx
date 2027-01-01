@@ -1,3 +1,4 @@
+import { formatDiffCount } from "@t3tools/client-runtime/diff-count";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import type { ChangeRequestTerminology } from "@t3tools/client-runtime/source-control-clients";
 import type { PullRequestActor } from "@t3tools/contracts/pullRequest";
@@ -95,7 +96,7 @@ export function PullRequestDiffStats(props: {
           className={cn(textSize, "font-t3-medium tabular-nums text-adaptive-emerald-600-400")}
           style={diffColors && { color: diffColors.addText }}
         >
-          +{props.additions.toLocaleString(locale)}
+          +{formatDiffCount(props.additions, locale)}
         </Text>
       ) : null}
       {!props.compact || props.deletions > 0 ? (
@@ -103,7 +104,7 @@ export function PullRequestDiffStats(props: {
           className={cn(textSize, "font-t3-medium tabular-nums text-danger-foreground")}
           style={diffColors && { color: diffColors.deleteText }}
         >
-          −{props.deletions.toLocaleString(locale)}
+          −{formatDiffCount(props.deletions, locale)}
         </Text>
       ) : null}
     </View>

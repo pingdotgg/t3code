@@ -11,6 +11,7 @@ import { formatDiffCount } from "@t3tools/client-runtime/diff-count";
 
 import { SymbolView } from "../../../components/ui/AppSymbol";
 import { AppText as Text, AppTextInput as TextInput } from "../../../components/ui/AppText";
+import { useFormattingLocale } from "../../../i18n/formattingLocale";
 import { cn } from "../../../lib/cn";
 import { useDiffColorOverrides } from "../../diffs/useDiffColorOverrides";
 import { useEnvironmentQuery } from "../../../state/query";
@@ -48,6 +49,7 @@ export function GitCommitSheet(props: GitCommitSheetProps) {
   const repository = gitRepositoryTargetFromRoute(props.route.params);
   const gt = useGT();
   const diffColors = useDiffColorOverrides();
+  const locale = useFormattingLocale();
   const navigation = useNavigation();
   const { selectedThread } = useThreadSelection();
   const threadWorktree = useSelectedThreadWorktree();
@@ -244,8 +246,8 @@ export function GitCommitSheet(props: GitCommitSheetProps) {
               <Text className="text-xs text-foreground-muted">
                 <T>
                   <Var>{selectedFiles.length}</Var> of <Var>{allFiles.length}</Var> selected · +
-                  <Var>{formatDiffCount(selectedInsertions)}</Var> −
-                  <Var>{formatDiffCount(selectedDeletions)}</Var>
+                  <Var>{formatDiffCount(selectedInsertions, locale)}</Var> −
+                  <Var>{formatDiffCount(selectedDeletions, locale)}</Var>
                 </T>
               </Text>
             ) : null}
@@ -350,13 +352,13 @@ export function GitCommitSheet(props: GitCommitSheetProps) {
                     className="text-xs text-adaptive-emerald-700-300"
                     style={diffColors && { color: diffColors.addText }}
                   >
-                    +{formatDiffCount(file.insertions)}
+                    +{formatDiffCount(file.insertions, locale)}
                   </Text>
                   <Text
                     className="text-xs text-adaptive-rose-700-300"
                     style={diffColors && { color: diffColors.deleteText }}
                   >
-                    −{formatDiffCount(file.deletions)}
+                    −{formatDiffCount(file.deletions, locale)}
                   </Text>
                 </View>
               </Pressable>

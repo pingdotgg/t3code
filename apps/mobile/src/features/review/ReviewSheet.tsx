@@ -21,6 +21,7 @@ import {
 import { Pressable, ScrollView, type NativeSyntheticEvent, StyleSheet, View } from "react-native";
 import { RefreshControl } from "../../components/ui/RefreshControl";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { useReduceMotionEnabled } from "../../lib/appState";
 import { useContentTopInset, useSheetContentBottomInset } from "../../components/ui/useBarInset";
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
@@ -381,6 +382,7 @@ const ReviewFileNavigatorRow = function ReviewFileNavigatorRow(props: {
 }) {
   const { file, selected, onSelectFile } = props;
   const diffColors = useDiffColorOverrides();
+  const locale = useFormattingLocale();
   const handlePress = () => {
     onSelectFile(selected ? null : file.id);
   };
@@ -404,7 +406,7 @@ const ReviewFileNavigatorRow = function ReviewFileNavigatorRow(props: {
               className="text-2xs font-t3-bold text-adaptive-emerald-700-300"
               style={diffColors && { color: diffColors.addText }}
             >
-              +{formatDiffCount(file.additions)}
+              +{formatDiffCount(file.additions, locale)}
             </Text>
           ) : null}
           {file.deletions > 0 ? (
@@ -412,7 +414,7 @@ const ReviewFileNavigatorRow = function ReviewFileNavigatorRow(props: {
               className="text-2xs font-t3-bold text-adaptive-rose-700-300"
               style={diffColors && { color: diffColors.deleteText }}
             >
-              −{formatDiffCount(file.deletions)}
+              −{formatDiffCount(file.deletions, locale)}
             </Text>
           ) : null}
         </View>

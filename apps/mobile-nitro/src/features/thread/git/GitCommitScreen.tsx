@@ -7,7 +7,7 @@ import { useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import { Text, TextInput, View } from "nitro-ui-renderer";
 
-import { useMessages } from "../../../i18n/messages.ts";
+import { useFormattingLocale, useMessages } from "../../../i18n/messages.ts";
 import type { DetailRoutes } from "../../../routes.ts";
 import { formatQueryError } from "../../../state/forge.ts";
 import { useOptionalAtomValue } from "../../../state/optionalAtom.ts";
@@ -40,6 +40,7 @@ const retainedDraftsAtom = Atom.make<ReadonlyMap<string, RetainedCommitDraft>>(n
 export function GitCommitScreen() {
   const theme = useTheme();
   const diffColors = useDiffCountColors();
+  const locale = useFormattingLocale();
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const params = useRoute().params as DetailRoutes["GitCommit"];
@@ -232,7 +233,7 @@ export function GitCommitScreen() {
               {hasCurrentFiles ? (
                 <Text fontSize={12} color={theme.secondary}>
                   {m(
-                    msg`${{ selected: selected.length }} of ${{ total: files.length }} selected · +${{ insertions: formatDiffCount(insertions) }} −${{ deletions: formatDiffCount(deletions) }}`,
+                    msg`${{ selected: selected.length }} of ${{ total: files.length }} selected · +${{ insertions: formatDiffCount(insertions, locale) }} −${{ deletions: formatDiffCount(deletions, locale) }}`,
                   )}
                 </Text>
               ) : null}
@@ -300,10 +301,10 @@ export function GitCommitScreen() {
                     trailing={
                       <View layout={{ flexDirection: "row", gap: 6 }}>
                         <Text fontSize={12} color={diffColors.added}>
-                          {`+${formatDiffCount(file.insertions)}`}
+                          {`+${formatDiffCount(file.insertions, locale)}`}
                         </Text>
                         <Text fontSize={12} color={diffColors.removed}>
-                          {`−${formatDiffCount(file.deletions)}`}
+                          {`−${formatDiffCount(file.deletions, locale)}`}
                         </Text>
                       </View>
                     }

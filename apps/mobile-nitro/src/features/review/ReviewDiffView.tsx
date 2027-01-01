@@ -2,6 +2,7 @@ import { T3ReviewDiffView } from "app-t3reviewdiff";
 import { type Ref, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
 import { registerView, type SharedViewProps, viewPropsSetters } from "nitro-ui-renderer";
 
+import { useFormattingLocale } from "../../i18n/messages.ts";
 import { resolveCodeSurfaceMetrics } from "../../state/preferences.logic.ts";
 import { useAppearanceTypography } from "../../ui/fonts.ts";
 import { useNativeReviewDiffTheme } from "./useDiffColors.ts";
@@ -134,6 +135,7 @@ export function ReviewDiffView(
 ) {
   const theme = useTheme();
   const typography = useAppearanceTypography();
+  const numberLocale = useFormattingLocale();
   const codeMetrics = resolveCodeSurfaceMetrics(typography.appearance.codeFontSize);
   const dark = theme.appearance === "dark";
   const insets = useSafeArea("top");
@@ -167,10 +169,11 @@ export function ReviewDiffView(
     const digitsWidth = Math.ceil(lineNumberDigits * style.lineNumberFontSize * 0.62);
     return JSON.stringify({
       ...style,
+      numberLocale,
       gutterWidth: Math.max(style.gutterWidth, digitsWidth + style.codePadding + 2),
       ...(props.source === true ? { changeBarWidth: 0 } : {}),
     });
-  }, [props.wordWrap, props.source, typography, lineNumberDigits]);
+  }, [props.wordWrap, props.source, typography, lineNumberDigits, numberLocale]);
   const refreshable = props.onPullToRefresh !== undefined;
   const scheme = dark ? "dark" : "light";
   const collapsedFileIdsKey = props.collapsedFileIds.join("\n");

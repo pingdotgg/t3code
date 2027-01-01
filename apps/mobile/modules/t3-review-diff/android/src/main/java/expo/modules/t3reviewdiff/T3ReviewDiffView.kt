@@ -684,7 +684,8 @@ internal data class DiffStyle(
   val fileHeaderSubtextFontWeight: String,
   val codeFontFamily: String,
   val uiFontFamily: String,
-  val uiBoldFontFamily: String
+  val uiBoldFontFamily: String,
+  val numberLocale: String
 ) {
   companion object {
     fun defaults(density: Float): DiffStyle = DiffStyle(
@@ -710,6 +711,7 @@ internal data class DiffStyle(
       codeFontFamily = "monospace",
       uiFontFamily = "sans-serif",
       uiBoldFontFamily = "sans-serif",
+      numberLocale = "",
     )
 
     fun fromJson(value: String, fallback: DiffStyle, density: Float): DiffStyle = try {
@@ -769,6 +771,7 @@ internal data class DiffStyle(
         codeFontFamily = json.optString("codeFontFamily", fallback.codeFontFamily),
         uiFontFamily = json.optString("uiFontFamily", fallback.uiFontFamily),
         uiBoldFontFamily = json.optString("uiBoldFontFamily", fallback.uiBoldFontFamily),
+        numberLocale = json.optString("numberLocale", fallback.numberLocale),
       )
     } catch (_: Exception) {
       fallback
@@ -884,7 +887,7 @@ private class DiffCanvasView(context: Context) : View(context) {
   var style: DiffStyle = DiffStyle.defaults(density)
     set(value) {
       field = value
-      headerCounts.clear()
+      headerCounts.setLocale(value.numberLocale)
       commentLayouts.clear()
       drawing.applyFonts(value)
       rebuildOffsets()
