@@ -4989,20 +4989,36 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       }),
   );
 
-  it.effect("creates a fork PR from origin into the upstream remote the provider targets", () =>
+  it.effect.each(["origin", "upstream"])("creates a fork PR when %s has the newer main", (newer) =>
     Effect.gen(function* () {
       const repoDir = yield* makeTempDir("t3code-git-manager-");
       yield* initRepo(repoDir);
       const forkDir = yield* createBareRemote();
       yield* runGit(repoDir, ["remote", "add", "origin", forkDir]);
-      yield* runGit(repoDir, [
-        "remote",
-        "add",
+      const upstreamDir = yield* createBareRemote();
+      yield* runGit(repoDir, ["remote", "add", "upstream", upstreamDir]);
+      yield* runGit(repoDir, ["push", "origin", "main"]);
+      yield* runGit(repoDir, ["push", "upstream", "main"]);
+      NodeFS.writeFileSync(NodePath.join(repoDir, "upstream.txt"), "already merged\n");
+      yield* runGit(repoDir, ["add", "upstream.txt"]);
+      yield* runGit(repoDir, ["commit", "-m", "Upstream change"]);
+      // The server-side merge advances upstream. Only the fetched remote is current locally.
+      yield* runGit(repoDir, ["push", upstreamDir, "main"]);
+      if (newer === "origin") yield* runGit(repoDir, ["push", forkDir, "main"]);
+      yield* runGit(repoDir, ["fetch", newer]);
+      yield* configureVisibleRemoteUrlWithLocalRewrite(
+        repoDir,
         "upstream",
         "git@github.com:pingdotgg/codething-mvp.git",
+        upstreamDir,
+      );
+      yield* runGit(repoDir, [
+        "checkout",
+        "--no-track",
+        "-b",
+        "feature/fork-only",
+        `${newer}/main`,
       ]);
-      yield* runGit(repoDir, ["config", "remote.upstream.gh-resolved", "base"]);
-      yield* runGit(repoDir, ["checkout", "-b", "feature/fork-only"]);
       NodeFS.writeFileSync(NodePath.join(repoDir, "fork-only.txt"), "fork only\n");
       yield* runGit(repoDir, ["add", "fork-only.txt"]);
       yield* runGit(repoDir, ["commit", "-m", "Fork-only commit"]);
@@ -5015,7 +5031,14 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       );
 
       const { service, calls } = createFakeSourceControlProvider({ prListSequence: [[], []] });
+      const generated: TextGeneration.PrContentGenerationInput[] = [];
       const { manager } = yield* makeManager({
+        textGeneration: {
+          generatePrContent: (input) => {
+            generated.push(input);
+            return Effect.succeed({ title: "Fork PR", body: "Feature body" });
+          },
+        },
         sourceControlProvider: {
           ...service,
           createsChangeRequestsIn: ({ repository }) =>
@@ -5025,6 +5048,9 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       const result = yield* runStackedAction(manager, { cwd: repoDir, action: "create_pr" });
 
       expect(result.pr.status).toBe("created");
+      expect(generated[0]?.commitSummary).toContain("Fork-only commit");
+      expect(generated[0]?.commitSummary).not.toContain("Upstream change");
+      expect(generated[0]?.diffPatch).not.toContain("upstream.txt");
       expect(created(calls)).toEqual([
         { baseRefName: "main", headSelector: "octocat:feature/fork-only" },
       ]);

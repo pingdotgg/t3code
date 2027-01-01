@@ -2138,20 +2138,23 @@ export const make = Effect.gen(function* () {
     cwd: string,
     remoteName: string,
     remote: { readonly remoteUrl: string | null; readonly repositoryNameWithOwner: string | null },
+    localOnly = false,
   ) {
     const provider =
       remote.remoteUrl === null ? null : sourceControlDefinitions.recognizeRemote(remote.remoteUrl);
+    if (localOnly && provider?.kind !== "github") return false;
     if (remote.remoteUrl === null || provider === null) return true;
     const context = { provider, remoteName, remoteUrl: remote.remoteUrl };
     const handle = yield* sourceControlProviders
       .resolveHandle({ cwd, context })
       .pipe(Effect.orElseSucceed(() => null));
     const createsChangeRequestsIn = handle?.provider.createsChangeRequestsIn;
-    if (createsChangeRequestsIn === undefined) return true;
+    if (createsChangeRequestsIn === undefined) return !localOnly;
     return yield* createsChangeRequestsIn({
       cwd,
       context: handle?.context ?? context,
       repository: remote.repositoryNameWithOwner,
+      localOnly,
     });
   });
 
@@ -2957,6 +2960,7 @@ export const make = Effect.gen(function* () {
   const resolveBaseRangeRef = Effect.fn("resolveBaseRangeRef")(function* (
     cwd: string,
     baseBranch: string,
+    fork: boolean,
   ) {
     if (baseBranch.startsWith("refs/")) return baseBranch;
     const remoteName = yield* gitCore
@@ -2966,6 +2970,16 @@ export const make = Effect.gen(function* () {
       const remote = yield* gitCore
         .resolveRemoteTrackingCommit({ cwd, refName: baseBranch, fallbackRemoteName: remoteName })
         .pipe(Effect.orElseSucceed(() => null));
+      if (fork && remoteName === "origin" && remote?.remoteRefName === `origin/${baseBranch}`) {
+        const upstream = yield* resolveRemoteRepositoryContext(cwd, "upstream");
+        if (yield* targetsRemote(cwd, "upstream", upstream, true)) {
+          // Either tracking ref may be stale. Only advance the base by fast-forward.
+          const ref = `refs/remotes/upstream/${baseBranch}`;
+          const args = ["merge-base", "--is-ancestor", remote.commitSha, ref];
+          const check = gitCore.execute({ cwd, operation: "GitManager.forkBase", args });
+          if (yield* Effect.isSuccess(check)) return ref;
+        }
+      }
       if (remote) return remote.commitSha;
     }
     // Without a tracking ref, Git resolves a short name to a tag before a local branch.
@@ -3256,6 +3270,7 @@ export const make = Effect.gen(function* () {
       readonly provider: SourceControlProvider.SourceControlProvider["Service"];
       readonly baseBranch: string;
       readonly baseRef: string;
+      readonly fork: boolean;
       readonly headBranch: string;
     }) => Effect.Effect<{ readonly title: string; readonly body: string }, E>,
     expectedBranch?: string,
@@ -3349,6 +3364,7 @@ export const make = Effect.gen(function* () {
       baseBranch,
       baseRef,
       headBranch: headContext.headBranch,
+      fork: headContext.isCrossRepository && provider.kind === "github",
     });
     const bodyFile = path.join(
       tempDir,
@@ -3459,7 +3475,7 @@ export const make = Effect.gen(function* () {
       pushRemoteRef,
       undefined,
       false,
-      ({ provider, baseBranch, baseRef, headBranch }) =>
+      ({ provider, baseBranch, baseRef, headBranch, fork }) =>
         Effect.gen(function* () {
           const terms = sourceControlDefinitions.get(provider.kind).changeRequest;
           yield* emit({
@@ -3467,7 +3483,7 @@ export const make = Effect.gen(function* () {
             phase: "pr",
             label: `Generating ${terms.shortLabel} content...`,
           });
-          const baseRangeRef = yield* resolveBaseRangeRef(cwd, baseRef);
+          const baseRangeRef = yield* resolveBaseRangeRef(cwd, baseRef, fork);
           const { rangeContext, policy, changeRequestTemplate, thread } = yield* Effect.all(
             {
               rangeContext: gitCore.readRangeContext(cwd, baseRangeRef),
