@@ -162,6 +162,9 @@ export function HostedBrowserWebview(props: {
   });
 
   const setWebviewRef = (node: HTMLElement | null) => {
+    // Removing the page that has focus leaves Chromium without a focused frame, and a click in the
+    // next page does not set one: its keys would go to the app.
+    if (node === null) webviewRef.current?.blur();
     webviewRef.current = node as ElectronWebview | null;
   };
 
