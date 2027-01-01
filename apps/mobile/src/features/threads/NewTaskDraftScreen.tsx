@@ -39,7 +39,7 @@ import {
 } from "@react-navigation/native";
 import { useEffect, useRef, useState } from "react";
 import { cn } from "../../lib/cn";
-import { Platform, Pressable, useWindowDimensions, View } from "react-native";
+import { Platform, Pressable, View } from "react-native";
 import { KeyboardController, KeyboardStickyView } from "react-native-keyboard-controller";
 
 import { ComposerEditor, type ComposerEditorHandle } from "../../components/ComposerEditor";
@@ -113,9 +113,6 @@ import { mobilePreferencesAtom } from "../../state/preferences";
 
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
 
-// The first accessibility text size. The pickers no longer share one row, nor does a full-height
-// editor leave them room above the keyboard.
-const LARGE_TEXT_SCALE = 1.5;
 const NO_CONNECTION_PHASE_ATOM = Atom.make(undefined);
 const HEADING_PROJECT_SLOT = "\uE000";
 
@@ -202,8 +199,6 @@ export function NewTaskDraftScreen(props: {
 }) {
   const gt = useGT();
   const m = useMessages();
-  const hasLargeText = useWindowDimensions().fontScale >= LARGE_TEXT_SCALE;
-  const [headingHeight, setHeadingHeight] = useState<number | null>(null);
   const [creationMetadata] = useState(makeTurnCommandMetadata);
   const projects = useProjects();
   const flow = useNewTaskFlow();
@@ -933,12 +928,16 @@ export function NewTaskDraftScreen(props: {
       {shareUnavailableNotice}
     </View>
   );
-  const heroViewport = (headerInset: number, layout: ReturnType<typeof draftHeadingLayout>) => (
+  const heroViewport = (
+    headerInset: number,
+    layout: ReturnType<typeof draftHeadingLayout>,
+    onHeadingHeightChange: (height: number | null) => void,
+  ) => (
     <DraftHeadingViewport
       headerInset={headerInset}
       layout={layout}
       keyboardDismissMode={Platform.OS === "ios" ? "interactive" : "on-drag"}
-      onHeadingHeightChange={setHeadingHeight}
+      onHeadingHeightChange={onHeadingHeightChange}
     >
       {hero}
     </DraftHeadingViewport>
@@ -947,57 +946,63 @@ export function NewTaskDraftScreen(props: {
   const contextProjectLabel = flow.isScratchDraft
     ? gt`No project`
     : (selectedProjectLabel ?? selectedProject.title);
-  const contextControls = (
-    <View className={cn("flex-row items-center gap-x-1 px-2", hasLargeText && "flex-wrap")}>
-      <View className="min-w-0 shrink">
-        <ComposerInlineControl
-          growsWithText
-          accessibilityHint={gt`Opens the project picker`}
-          accessibilityLabel={gt`Project: ${{ project: contextProjectLabel }}`}
-          chevronDirection="right"
-          disabled={isComposerInteractionLocked}
-          icon="folder"
-          label={contextProjectLabel}
-          maxWidth="100%"
-          onPress={chooseProject}
-        />
+  const contextControls = (hasLargeText: boolean) => (
+    <>
+      <View className={cn("flex-row items-center gap-x-1 px-2", hasLargeText && "flex-wrap")}>
+        <View className="min-w-0 shrink">
+          <ComposerInlineControl
+            growsWithText
+            accessibilityHint={gt`Opens the project picker`}
+            accessibilityLabel={gt`Project: ${{ project: contextProjectLabel }}`}
+            chevronDirection="right"
+            disabled={isComposerInteractionLocked}
+            icon="folder"
+            label={contextProjectLabel}
+            maxWidth="100%"
+            onPress={chooseProject}
+          />
+        </View>
+        <View className="min-w-0 shrink">
+          <ComposerInlineControl
+            growsWithText
+            accessibilityLabel={
+              machineLocked
+                ? showsOffline
+                  ? gt`${{ label: selectedEnvironmentLabel }}, ${{ status: gt({ context: "connection status" })`Offline` }}`
+                  : environmentConnected
+                    ? gt`${{ label: selectedEnvironmentLabel }}, ${{ status: gt({ context: "connection status" })`Connected` }}`
+                    : undefined
+                : showsOffline
+                  ? gt`Choose environment, ${{ label: selectedEnvironmentLabel }}, Offline`
+                  : environmentConnected
+                    ? gt`Choose environment, ${{ label: selectedEnvironmentLabel }}, Connected`
+                    : undefined
+            }
+            chevronDirection="right"
+            disabled={isComposerInteractionLocked}
+            renderIcon={(size) => (
+              <EnvironmentMachineSymbol
+                kind={resolveEnvironmentMachineKind(selectedEnvironmentServerConfig)}
+                size={size}
+                tintColorClassName="accent-icon-muted"
+              />
+            )}
+            label={selectedEnvironmentLabel}
+            maxWidth="100%"
+            static={machineLocked}
+            showChevron={!machineLocked}
+            onPress={() => openContextPicker("NewTaskEnvironment")}
+            suffix={
+              showsOffline ? <ConnectionStatusDot state="error" pulse={false} size={6} /> : null
+            }
+          />
+        </View>
       </View>
-      <View className="min-w-0 shrink">
-        <ComposerInlineControl
-          growsWithText
-          accessibilityLabel={
-            machineLocked
-              ? showsOffline
-                ? gt`${{ label: selectedEnvironmentLabel }}, ${{ status: gt({ context: "connection status" })`Offline` }}`
-                : environmentConnected
-                  ? gt`${{ label: selectedEnvironmentLabel }}, ${{ status: gt({ context: "connection status" })`Connected` }}`
-                  : undefined
-              : showsOffline
-                ? gt`Choose environment, ${{ label: selectedEnvironmentLabel }}, Offline`
-                : environmentConnected
-                  ? gt`Choose environment, ${{ label: selectedEnvironmentLabel }}, Connected`
-                  : undefined
-          }
-          chevronDirection="right"
-          disabled={isComposerInteractionLocked}
-          renderIcon={(size) => (
-            <EnvironmentMachineSymbol
-              kind={resolveEnvironmentMachineKind(selectedEnvironmentServerConfig)}
-              size={size}
-              tintColorClassName="accent-icon-muted"
-            />
-          )}
-          label={selectedEnvironmentLabel}
-          maxWidth="100%"
-          static={machineLocked}
-          showChevron={!machineLocked}
-          onPress={() => openContextPicker("NewTaskEnvironment")}
-          suffix={
-            showsOffline ? <ConnectionStatusDot state="error" pulse={false} size={6} /> : null
-          }
-        />
+      <View className="items-start gap-1 px-4">
+        {groupNote}
+        {shareUnavailableNotice}
       </View>
-    </View>
+    </>
   );
 
   const startsNewWorktree = flow.workspaceMode === "worktree";
@@ -1160,8 +1165,6 @@ export function NewTaskDraftScreen(props: {
           content: heroViewport,
           controls: draftControls,
           pickers: contextControls,
-          headingHeight,
-          hasLargeText,
           editorRef: promptInputRef,
           sendBlockedReason: setupBlockReason,
           interactionLocked: isComposerInteractionLocked,

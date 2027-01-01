@@ -1,20 +1,23 @@
-import type { ReactNode } from "react";
+import { useRef, type ReactNode } from "react";
 import { View } from "react-native";
 
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import { NativeScrollEdgeEffectsContext } from "../../native/NativeScrollViewMarker";
-import { DEFAULT_HEADING_HEIGHT, type draftHeadingLayout } from "./draft-heading-layout";
+import type { draftHeadingLayout } from "./draft-heading-layout";
 
 /** Stays mounted while it does not fit, so the heading is measured again when the text size changes. */
 export function DraftHeadingViewport(props: {
   readonly headerInset: number;
   readonly layout: ReturnType<typeof draftHeadingLayout>;
   readonly keyboardDismissMode: "interactive" | "on-drag";
-  /** Null for a heading that fits anyway, so opening at ordinary text sizes renders once. */
+  /** Null while the heading has room, so that opening with room for it renders nothing again. */
   readonly onHeadingHeightChange: (height: number | null) => void;
   readonly children: ReactNode;
 }) {
-  const { isTall, isVisible, bottomInset, paddingTop, paddingBottom } = props.layout;
+  const { isTall, isVisible, roomyHeight, bottomInset, paddingTop, paddingBottom } = props.layout;
+  const headingHeight = useRef(0);
+  const reportHeight = () =>
+    props.onHeadingHeightChange(headingHeight.current > roomyHeight ? headingHeight.current : null);
   if (!isTall) return null;
   // The nested scroll view does not receive UIKit's automatic navigation inset in split columns.
   return (
@@ -26,6 +29,7 @@ export function DraftHeadingViewport(props: {
         importantForAccessibility={isVisible ? "auto" : "no-hide-descendants"}
         pointerEvents={isVisible ? "auto" : "none"}
         collapsable={false}
+        onLayout={reportHeight}
         style={{
           position: "absolute",
           top: props.headerInset,
@@ -52,8 +56,8 @@ export function DraftHeadingViewport(props: {
           <View
             className="items-center self-stretch"
             onLayout={(event) => {
-              const { height } = event.nativeEvent.layout;
-              props.onHeadingHeightChange(height > DEFAULT_HEADING_HEIGHT ? height : null);
+              headingHeight.current = event.nativeEvent.layout.height;
+              reportHeight();
             }}
           >
             {props.children}

@@ -17,7 +17,7 @@ import { msg, part, select } from "gt-i18n";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { Platform } from "nitro-ui-core";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
-import { Text, useRootContext, View } from "nitro-ui-renderer";
+import { Text, View } from "nitro-ui-renderer";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { useIsFocused } from "../../lib/screenState.ts";
@@ -77,8 +77,6 @@ const HEADING_PROJECT_SLOT = "\uE000";
 // The hero sits a third of the way down the space above the composer, like apps/mobile; measured
 // against it, the composer's own top margin adds a little to the third.
 const HERO_RISE = 0.37;
-// Shorter than the phones without a home button, whose keyboard leaves the hero its room.
-const SHORT_SCREEN_HEIGHT = 750;
 
 /** apps/mobile's ComposerInlineControl: a quiet icon-and-label control above the draft. */
 function InlineControl(props: {
@@ -150,17 +148,13 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const [submitting, setSubmitting] = useState(false);
   const [openingScratch, setOpeningScratch] = useState(false);
-  // The keyboard leaves no room for the hero on a short screen or on the Duo (folded, or unfolded in
-  // landscape), so its pickers move above the draft like apps/mobile. Taller screens keep the hero;
-  // the keyboard's height is not known here.
+  // The Duo's keyboard (folded, or unfolded in landscape) leaves no room for the hero, so its pickers move above the draft
+  // like apps/mobile. Taller screens keep the hero; the keyboard's height is not known here.
   const [focused, setFocused] = useState(false);
   const posture = useIOSChromePosture();
-  const controller = useRootContext();
-  const [onShortScreen, setOnShortScreen] = useState(false);
   // A sent draft keeps this layout until the thread replaces it, so the hero never returns.
   const editing =
-    (focused || submitting) &&
-    (posture === "duo-folded" || posture === "duo-unfolded-landscape" || onShortScreen);
+    (focused || submitting) && (posture === "duo-folded" || posture === "duo-unfolded-landscape");
   const pendingScratchRef = useRef<AbortController | null>(null);
   useEffect(() => {
     const cancel = () => {
@@ -681,10 +675,7 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
           bottomInset={bottomInset}
           placeholder={m(msg("Ask anything"))}
           accessory={accessory}
-          onFocusChange={(next) => {
-            setFocused(next);
-            if (next) setOnShortScreen(controller.view.getFrame().height < SHORT_SCREEN_HEIGHT);
-          }}
+          onFocusChange={setFocused}
           onEdit={prepareWorktree}
           onSend={send}
         />
