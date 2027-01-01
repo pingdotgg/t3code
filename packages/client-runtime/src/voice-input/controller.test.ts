@@ -221,6 +221,7 @@ describe("environment voice input", () => {
 
   it("sends the recorded audio when its stream drops, and keeps it while the connection is gone", async () => {
     const finishing = deferred<string>();
+    const finish = vi.fn(() => finishing.promise);
     const uploading = deferred<void>();
     const transcribe = vi
       .fn<PreparedVoiceTranscription["transcribe"]>()
@@ -236,7 +237,7 @@ describe("environment voice input", () => {
         prepare: async () => ({
           ...preparedTranscription(transcribe),
           streaming: {
-            finish: () => finishing.promise,
+            finish,
             cancel: () => finishing.reject(new Error("cancelled")),
           },
         }),
@@ -257,6 +258,8 @@ describe("environment voice input", () => {
     await harness.controller.start();
     expect(harness.commits[0]?.text).toBe("hello kept text");
     expect(harness.recorder.record).toHaveBeenCalledOnce();
+    // Finishing the failed stream again would copy the whole recording again.
+    expect(finish).toHaveBeenCalledOnce();
   });
 
   it("commits the raw transcript once when cleanup is skipped", async () => {
