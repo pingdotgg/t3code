@@ -157,7 +157,7 @@ it.effect.each([
     );
     const server = Context.get(services, HttpServer.HttpServer);
     const auth = Context.get(services, EnvironmentAuth.EnvironmentAuth);
-    const { ticket } = yield* issueMediaTicket(auth, scopes);
+    const { sessionId, ticket } = yield* issueMediaTicket(auth, scopes);
     const origin = HttpServer.formatAddress(server.address).replace(/^http/, "ws");
     const resource = `/api/preview-stream/ws?threadId=thread&tabId=tab&wsTicket=${ticket}${interactive ? "" : "&interactive=false"}`;
     const received = Promise.withResolvers<void>();
@@ -197,6 +197,7 @@ it.effect.each([
       {
         threadId: "thread",
         tabId: "tab",
+        sessionId,
         maxWidth: 1280,
         maxHeight: 800,
         quality: 70,
@@ -612,7 +613,7 @@ it.effect("pauses, resumes and resizes frame streaming over the wire for read-on
     );
     const server = Context.get(services, HttpServer.HttpServer);
     const auth = Context.get(services, EnvironmentAuth.EnvironmentAuth);
-    const { ticket } = yield* issueMediaTicket(auth, [AuthOrchestrationReadScope]);
+    const { sessionId, ticket } = yield* issueMediaTicket(auth, [AuthOrchestrationReadScope]);
     const origin = HttpServer.formatAddress(server.address).replace(/^http/, "ws");
     const receivedFrames: number[] = [];
     const receivedControl: string[] = [];
@@ -651,6 +652,7 @@ it.effect("pauses, resumes and resizes frame streaming over the wire for read-on
       {
         threadId: "thread",
         tabId: "tab",
+        sessionId,
         maxWidth: 1280,
         maxHeight: 800,
         quality: 70,

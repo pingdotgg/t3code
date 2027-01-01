@@ -116,6 +116,7 @@ const makeHandler = Effect.fnUntraced(function* (browser: ServerBrowser.ServerBr
         .attachViewer({
           threadId,
           tabId,
+          sessionId: session.sessionId,
           canOperate,
           maxWidth: intParam(params, "maxWidth", 1280, MAX_FRAME_WIDTH),
           maxHeight: intParam(params, "maxHeight", 800, MAX_FRAME_HEIGHT),
@@ -373,7 +374,7 @@ const UPLOAD_MAX_FILES = 20;
 // The request span already covers this upload route.
 const receiveUpload = Effect.fnUntraced(
   function* (browser: ServerBrowser.ServerBrowser["Service"], params: URLSearchParams) {
-    yield* authenticateMediaRequest(AuthPreviewOperateScope);
+    const session = yield* authenticateMediaRequest(AuthPreviewOperateScope);
     const request = yield* HttpServerRequest.HttpServerRequest;
     const fs = yield* FileSystem.FileSystem;
     const parts = yield* request.multipart.pipe(
@@ -403,6 +404,7 @@ const receiveUpload = Effect.fnUntraced(
     const answered = yield* browser.answerFileChooser({
       threadId: params.get("threadId") ?? "",
       tabId: params.get("tabId") ?? "",
+      sessionId: session.sessionId,
       chooserId: params.get("chooser") ?? "",
       files,
     });
