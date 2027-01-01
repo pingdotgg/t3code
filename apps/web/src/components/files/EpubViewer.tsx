@@ -33,8 +33,9 @@ type Book = Extract<OfficeWorkerResult, { type: "epub" }>;
 type PageResponse = Extract<OfficeWorkerResult, { type: "epub-page" }>;
 
 function goToAnchor(doc: Document, anchor: string | undefined) {
-  if (anchor) (doc.getElementById(anchor) ?? doc.getElementsByName(anchor)[0])?.scrollIntoView();
-  else doc.defaultView?.scrollTo(0, 0);
+  const target = anchor && (doc.getElementById(anchor) ?? doc.getElementsByName(anchor)[0]);
+  if (target) target.scrollIntoView();
+  else if (!anchor || anchor.toLowerCase() === "top") doc.defaultView?.scrollTo(0, 0);
 }
 
 function ReadingFrame(props: {
