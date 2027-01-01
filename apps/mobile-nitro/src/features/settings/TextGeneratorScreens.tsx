@@ -31,6 +31,7 @@ import {
   textGeneratorHost,
   textGeneratorLock,
   textGeneratorLogo,
+  textGeneratorModelCells,
   textGeneratorModelRows,
   textGeneratorModelsKey,
   textGeneratorView,
@@ -508,10 +509,7 @@ export function TextGeneratorModelsScreen() {
   const { generatorKey } = useRoute().params as SettingsRoutes["TextGeneratorModels"];
   const { environments } = useProviderAccounts();
   const generator = buildTextGeneratorRows(environments, m).find(({ key }) => key === generatorKey);
-  const cells = (generator?.cells ?? []).filter(
-    ({ environment, id, config }) =>
-      environment.online && config.enabled && textGeneratorConnectionLock(environment, id) === null,
-  );
+  const { cells, lock } = textGeneratorModelCells(generator?.cells ?? []);
   const results = useAtomValue(
     generatorModels.catalogAtom(
       JSON.stringify(
@@ -540,7 +538,7 @@ export function TextGeneratorModelsScreen() {
   const empty = loading
     ? m(msg("Loading…"))
     : cells.length === 0
-      ? m(msg("Connect an environment that has this text generator turned on."))
+      ? m(lock ?? msg("Connect an environment that has this text generator turned on."))
       : query.trim() !== ""
         ? m(msg("No models match"))
         : problem === null

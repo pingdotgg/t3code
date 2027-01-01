@@ -7,6 +7,7 @@ import {
   textGeneratorAdding,
   textGeneratorConnectionLock,
   textGeneratorLock,
+  textGeneratorModelCells,
 } from "./textGenerators.ts";
 
 describe("nextTextGeneratorId", () => {
@@ -45,5 +46,25 @@ describe("textGeneratorConnectionLock", () => {
     expect(textGeneratorAdding([environment(false), environment(true)]).canAdd).toBe(true);
     // Switching one off and removing it only save settings.
     expect(textGeneratorLock(environment(false))).toBeNull();
+  });
+});
+
+describe("textGeneratorModelCells", () => {
+  const cell = (online: boolean, canWriteSettings: boolean, enabled = true) =>
+    ({
+      environment: { canManage: true, canWriteSettings, online, config: null },
+      id: "openai",
+      config: { enabled },
+    }) as unknown as Parameters<typeof textGeneratorModelCells>[0][number];
+
+  it("says that settings access is missing only when that is what hides every model", () => {
+    const locked = cell(true, false);
+    const lock = textGeneratorConnectionLock(locked.environment);
+    expect(textGeneratorModelCells([cell(false, true), locked])).toEqual({ cells: [], lock });
+    const listed = cell(true, true);
+    expect(textGeneratorModelCells([locked, listed])).toEqual({ cells: [listed], lock: null });
+    for (const other of [cell(false, false), cell(true, false, false)]) {
+      expect(textGeneratorModelCells([other])).toEqual({ cells: [], lock: null });
+    }
   });
 });

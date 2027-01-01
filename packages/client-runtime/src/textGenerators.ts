@@ -676,6 +676,18 @@ export interface TextGeneratorModelRow {
   readonly where: string | Msg | null;
 }
 
+/** The cells whose models can be listed, and what to say when only settings access is missing. */
+export function textGeneratorModelCells(cells: ReadonlyArray<TextGeneratorCell>) {
+  const running = cells.filter(({ environment, config }) => environment.online && config.enabled);
+  const lockOf = ({ environment, id }: TextGeneratorCell) =>
+    textGeneratorConnectionLock(environment, id);
+  const listable = running.filter((cell) => lockOf(cell) === null);
+  return {
+    cells: listable,
+    lock: listable.length === 0 && running[0] !== undefined ? lockOf(running[0]) : null,
+  };
+}
+
 /** The models of a generator, each once, and what kept a list from loading. */
 export function textGeneratorModelRows(
   cells: ReadonlyArray<TextGeneratorCell>,
