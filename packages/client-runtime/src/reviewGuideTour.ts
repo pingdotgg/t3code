@@ -13,17 +13,32 @@ import { quoteGitPatchPath } from "@t3tools/shared/gitPatchPath";
 import { mSource, msg, plural, part } from "gt-i18n";
 import type { M } from "gt-i18n";
 
+/** The read error of a guide whose run cannot be followed because its environment dropped. */
+export const REVIEW_GUIDE_DISCONNECTED = msg("The environment is not connected.");
+
 /** The saved guide, whether one is being written, and whether it predates the current head. */
 export function reviewGuideState(
   data: PullRequestReviewGuideResult | null,
-  readError: string | null = null,
-  starting = false,
+  {
+    readError = null,
+    starting = false,
+    connected = true,
+  }: {
+    readonly readError?: string | null;
+    readonly starting?: boolean;
+    readonly connected?: boolean;
+  } = {},
 ) {
   const guide = data?.guide ?? null;
+  const lastRunning = data?.run?._tag === "Running";
   return {
     guide,
     // A failed read retains the last run. A pending local write still counts as progress.
-    running: starting || (readError === null && data?.run?._tag === "Running"),
+    running: starting || (lastRunning && connected && readError === null),
+    // Follows the last known run, so polling recovers after a failed read.
+    polling: connected && (starting || lastRunning),
+    // A disconnected query answers with its saved result instead of an error.
+    disconnected: lastRunning && !connected && !starting,
     stale: guide !== null && data?.currentHeadSha != null && guide.headSha !== data.currentHeadSha,
     failure:
       data?.run?._tag === "Failed" && data.run.headSha === data.currentHeadSha

@@ -47,10 +47,12 @@ const threeStopGuide: PullRequestReviewGuide = {
 const writer = {
   isPending: false,
   error: null,
+  disconnected: false,
   data: { guide: threeStopGuide, run: null, currentHeadSha: "head" },
   running: false,
   canWrite: false,
   write: async () => {},
+  refresh: () => {},
 };
 
 const getShortcutContext = () => ({

@@ -26,7 +26,8 @@ export function GuideNoticeCard(props: {
   const m = useMessages();
   const theme = useTheme();
   const { notice } = props;
-  const failed = notice.kind === "failed" || notice.kind === "unavailable";
+  const failed =
+    notice.kind === "failed" || notice.kind === "unavailable" || notice.kind === "disconnected";
   const busy = notice.kind === "loading" || notice.kind === "writing";
   return (
     <View

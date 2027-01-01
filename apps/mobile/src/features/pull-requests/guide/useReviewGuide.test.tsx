@@ -170,7 +170,14 @@ it("preserves the polling deadline across rerenders and stops polling on blur or
   act(() => vi.advanceTimersByTime(5_000));
   expect(mocks.query.refresh).toHaveBeenCalledTimes(5);
 
-  mocks.query = { ...mocks.query, isPending: false, data: { run: { _tag: "Completed" } } };
+  mocks.query = { ...mocks.query, error: "timed out" };
+  screen.render();
+  expect(screen.current.running).toBe(false);
+  expect(mocks.query.refresh).toHaveBeenCalledTimes(5);
+  act(() => vi.advanceTimersByTime(5_000));
+  expect(mocks.query.refresh).toHaveBeenCalledTimes(6);
+
+  mocks.query = { ...mocks.query, error: null, data: { run: { _tag: "Completed" } } };
   screen.render();
   const refreshesOnCompletion = mocks.query.refresh.mock.calls.length;
   act(() => vi.advanceTimersByTime(10_000));

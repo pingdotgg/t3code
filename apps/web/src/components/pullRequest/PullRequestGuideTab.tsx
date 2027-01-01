@@ -58,7 +58,7 @@ export function PullRequestGuideTab({
   onTourShown?: (() => void) | undefined;
 }) {
   const gt = useGT();
-  const { data, error, isPending, running, canWrite, write } = writer;
+  const { data, error, disconnected, isPending, running, canWrite, write, refresh } = writer;
   const reviewKey = pullRequestReviewKey(reference);
   const pending = usePendingReviewComments(reference);
   const addComment = usePullRequestReviewStore((store) => store.addComment);
@@ -112,7 +112,16 @@ export function PullRequestGuideTab({
       </Button>
     ) : null;
 
+  // A disconnected guide reads again by itself once the connection returns.
+  const retryButton = (size: "sm" | "xs") =>
+    disconnected ? null : (
+      <Button size={size} variant="outline" onClick={refresh}>
+        {gt`Try again`}
+      </Button>
+    );
+
   if (guide === null) {
+    const lostRun = error !== null && runState?._tag === "Running" && !running;
     if (isPending && data === null) {
       return (
         <div
@@ -133,9 +142,11 @@ export function PullRequestGuideTab({
         <p className="text-sm font-medium text-foreground">
           {running
             ? gt`Writing a review guide`
-            : failure === null
-              ? gt`No review guide yet`
-              : gt`Could not write a review guide`}
+            : lostRun
+              ? gt`Could not refresh guide`
+              : failure === null
+                ? gt`No review guide yet`
+                : gt`Could not write a review guide`}
         </p>
         <p className="max-w-md text-xs text-muted-foreground">
           {running ? (
@@ -151,19 +162,26 @@ export function PullRequestGuideTab({
             </T>
           )}
         </p>
-        {writeButton(failure === null ? gt`Write guide` : gt`Try again`, "sm")}
+        {lostRun
+          ? retryButton("sm")
+          : writeButton(failure === null ? gt`Write guide` : gt`Try again`, "sm")}
         {failure === null || running ? null : <FailureDetails detail={failure} />}
       </div>
     );
   }
 
   const banner =
-    stale || failure !== null || running ? (
+    stale || failure !== null || error !== null || running ? (
       <Alert variant={running ? "info" : "warning"}>
         {running ? <Spinner /> : <TriangleAlertIcon />}
         <AlertDescription>
           {running ? (
             gt`Rewriting this guide. You will be told when the new one is ready.`
+          ) : failure === null && error !== null ? (
+            <>
+              <p>{gt`Could not refresh guide`}</p>
+              <p>{error}</p>
+            </>
           ) : failure === null ? (
             gt`Written before the latest push.`
           ) : (
@@ -178,7 +196,13 @@ export function PullRequestGuideTab({
             </>
           )}
         </AlertDescription>
-        {!running && canWrite ? <AlertAction>{writeButton(gt`Rewrite`, "xs")}</AlertAction> : null}
+        {running ? null : failure === null && error !== null ? (
+          disconnected ? null : (
+            <AlertAction>{retryButton("xs")}</AlertAction>
+          )
+        ) : canWrite ? (
+          <AlertAction>{writeButton(gt`Rewrite`, "xs")}</AlertAction>
+        ) : null}
       </Alert>
     ) : null;
 

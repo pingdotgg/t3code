@@ -909,7 +909,7 @@ export function PullRequestScreen() {
   const term = changeRequestTerm(identity?.provider);
 
   const { data: guideData, canWrite: canWriteGuide, running: guideRunning } = guide;
-  const { startError: guideStartError, error: guideError } = guide;
+  const { startError: guideStartError, error: guideError, disconnected } = guide;
   const guideRows = useMemo(
     () =>
       guideListItems(
@@ -919,10 +919,11 @@ export function PullRequestScreen() {
           running: guideRunning,
           startError: guideStartError,
           error: guideError,
+          disconnected,
         },
         m,
       ),
-    [guideData, canWriteGuide, guideRunning, guideStartError, guideError, m],
+    [guideData, canWriteGuide, guideRunning, guideStartError, guideError, disconnected, m],
   );
 
   const [rows] = useState(() => new ListDataSource<Rows>({ isContentEqualByType: rowContent }));

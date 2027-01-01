@@ -1,11 +1,15 @@
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { PullRequestRef } from "@t3tools/contracts/pullRequest";
-import { reviewGuideState } from "@t3tools/client-runtime/review-guide-tour";
+import {
+  REVIEW_GUIDE_DISCONNECTED,
+  reviewGuideState,
+} from "@t3tools/client-runtime/review-guide-tour";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { useAtomValue } from "@effect/atom-react";
 import { useMessages, msg } from "gt-react";
 import { useState } from "react";
 
+import { useEnvironmentConnected } from "~/state/environments";
 import { pullRequestEnvironment } from "~/state/pullRequests";
 import { useEnvironmentQuery } from "~/state/query";
 import { useAtomCommand } from "~/state/use-atom-command";
@@ -26,9 +30,10 @@ export function useReviewGuideWriter({
   title: string | null;
 }) {
   const m = useMessages();
-  const { data, error, isPending } = useEnvironmentQuery(
+  const { data, error, isPending, refresh } = useEnvironmentQuery(
     enabled ? pullRequestEnvironment.reviewGuide({ environmentId, input: reference }) : null,
   );
+  const connected = useEnvironmentConnected(environmentId);
   const canWrite = useAtomValue(
     pullRequestEnvironment.generateReviewGuide.permissionAtom(environmentId),
   );
@@ -36,7 +41,11 @@ export function useReviewGuideWriter({
     reportFailure: false,
   });
   const [starting, setStarting] = useState(false);
-  const { running } = reviewGuideState(data, error, starting);
+  const { running, disconnected } = reviewGuideState(data, {
+    readError: error,
+    starting,
+    connected,
+  });
 
   // A run reported by the server is watched where its answer lands (state/pullRequests.ts).
   const write = async () => {
@@ -65,5 +74,14 @@ export function useReviewGuideWriter({
     }
   };
 
-  return { data, error, isPending, running, canWrite: enabled && canWrite, write };
+  return {
+    data,
+    error: disconnected ? m(REVIEW_GUIDE_DISCONNECTED) : error,
+    disconnected,
+    isPending,
+    running,
+    canWrite: enabled && canWrite,
+    write,
+    refresh,
+  };
 }
