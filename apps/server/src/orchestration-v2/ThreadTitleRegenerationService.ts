@@ -60,15 +60,28 @@ const isTextGenerationError = Schema.is(TextGenerationError);
 const isProjectionStoreThreadNotFoundError = Schema.is(ProjectionStoreThreadNotFoundError);
 // An auth, permission or quota refusal fails the same way on every attempt.
 const PROVIDER_REFUSAL = /\b(?:40[13]|forbidden|unauthori[sz]ed|quota|usage limit)\b/iu;
+// So does a rejected model. Codex echoes the user's message above its error, and these are
+// ordinary words in a coding request, so only the last line is matched.
+const MODEL_REFUSAL =
+  /\b(?:(?:unsupported|unknown|invalid) model|couldn't find that model|issue with the selected model|selected model is not available|not_found_error|HTTP 404|model[_ ]not[_ ]found|model(?: \S{1,120})? (?:is not supported|not found|does not exist))\b/iu;
+
+function lastLine(output: string): string {
+  const trimmed = output.trimEnd();
+  return trimmed.slice(trimmed.lastIndexOf("\n") + 1).trimStart();
+}
 
 const isRetryableFailure = (error: unknown) =>
-  !(isTextGenerationError(error) && PROVIDER_REFUSAL.test(error.detail));
+  !(
+    isTextGenerationError(error) &&
+    (error.modelRejected === true ||
+      PROVIDER_REFUSAL.test(error.detail) ||
+      MODEL_REFUSAL.test(lastLine(error.detail)))
+  );
 
 function failureMessage(cause: Cause.Cause<unknown>): string {
   const error = Cause.squash(cause);
-  const output = isTextGenerationError(error) ? error.detail.trimEnd() : "";
-  if (output.length === 0) return "Title generation failed.";
-  const detail = output.slice(output.lastIndexOf("\n") + 1).trimStart();
+  const detail = isTextGenerationError(error) ? lastLine(error.detail) : "";
+  if (detail.length === 0) return "Title generation failed.";
   if (detail.length <= MAX_FAILURE_MESSAGE_LENGTH) return detail;
   return `${graphemePrefix(detail, MAX_FAILURE_MESSAGE_LENGTH - 1)}…`;
 }

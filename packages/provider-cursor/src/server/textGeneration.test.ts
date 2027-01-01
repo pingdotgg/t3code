@@ -12,6 +12,7 @@ import { createModelSelection } from "@t3tools/shared/model";
 import { beforeEach, vi } from "vite-plus/test";
 
 import { makeCursorTextGeneration } from "./textGeneration.ts";
+import { CursorAgentSdkRunnerError } from "./CursorAgentSdk.ts";
 import * as CursorSdk from "./CursorSdk.ts";
 
 const cursorSdkMock = vi.hoisted(() => ({
@@ -330,6 +331,38 @@ describe("CursorTextGeneration", () => {
       expect(textGenerate).toHaveBeenCalledOnce();
       expect(cursorSdkMock.create).not.toHaveBeenCalled();
       expect(cursorSdkMock.storeOpen).not.toHaveBeenCalled();
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("reports a model the SDK refuses as a rejected model", () =>
+    Effect.gen(function* () {
+      const generation = yield* makeCursorTextGeneration(
+        cursorSettings,
+        { CURSOR_API_KEY: "test-cursor-key" },
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        {
+          open: () => Effect.die("unused"),
+          assertComplete: Effect.void,
+          textGenerate: () =>
+            Effect.fail(
+              new CursorAgentSdkRunnerError({
+                method: "textGenerate.create",
+                cause: new Error("Cannot use this model: removed-model. Available models: default"),
+              }),
+            ),
+        },
+      );
+      const error = yield* generation
+        .generateThreadTitle({
+          cwd: process.cwd(),
+          message: "Generate a title",
+          modelSelection: { instanceId: ProviderInstanceId.make("cursor"), model: "removed-model" },
+        })
+        .pipe(Effect.flip);
+      expect(error.modelRejected).toBe(true);
     }).pipe(Effect.provide(layerTest)),
   );
 });

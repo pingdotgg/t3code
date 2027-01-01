@@ -228,6 +228,9 @@ const program = Effect.gen(function* () {
   const loadReplayIntervalMs = yield* Config.Number("T3_ACP_LOAD_REPLAY_INTERVAL_MS").pipe(
     Config.withDefault(0),
   );
+  const rejectModel = yield* Config.String("T3_ACP_REJECT_MODEL").pipe(
+    Config.withDefault(undefined),
+  );
   const agent = yield* EffectAcpAgent.AcpAgent;
   const nativeCancelRequested = yield* Deferred.make<void>();
   const nativeCancelRelease = yield* Deferred.make<void>();
@@ -522,7 +525,10 @@ const program = Effect.gen(function* () {
   );
 
   yield* agent.handleSetSessionConfigOption((request) =>
-    Effect.sync(() => {
+    Effect.gen(function* () {
+      if (request.configId === "model" && request.value === rejectModel) {
+        return yield* AcpError.AcpRequestError.invalidParams(`Unknown model ID: ${rejectModel}`);
+      }
       if (request.configId === "mode" && typeof request.value === "string") {
         currentModeId = request.value;
       }

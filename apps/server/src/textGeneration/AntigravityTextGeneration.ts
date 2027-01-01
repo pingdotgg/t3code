@@ -226,6 +226,7 @@ export const makeAntigravityTextGeneration = Effect.fn("makeAntigravityTextGener
                 new TextGenerationError({
                   operation,
                   detail: "Could not select the Antigravity model for text generation.",
+                  modelRejected: cause._tag === "AcpRequestError" && cause.code === -32602,
                   cause,
                 }),
             });
