@@ -4,6 +4,11 @@ import * as NodeBuffer from "node:buffer";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 
+import {
+  FetchCredentialHelper,
+  type GitCredentialHelper,
+  type GitCredentialLookupError,
+} from "@t3tools/source-control-core/server/SourceControlProvider";
 import * as Arr from "effect/Array";
 import * as Cache from "effect/Cache";
 import * as Cause from "effect/Cause";
@@ -384,6 +389,7 @@ interface ExecuteGitOptions {
   progress?: GitVcsDriver.ExecuteGitProgress | undefined;
   writesSharedConfig?: boolean | undefined;
   pushes?: boolean | undefined;
+  implicitRemote?: string | null | undefined;
   raisesOomScore?: boolean | undefined;
   // Runs once more when it failed and printed only this. For a failure that changed nothing.
   runsAgainAfter?: RegExp | undefined;
@@ -2024,6 +2030,201 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     });
   });
 
+  // The source control drivers themselves depend on Git, so the registry connects them
+  // after both services have been built. The registration lives only as long as the registry.
+  const credentialHelper = yield* Ref.make<
+    Effect.Effect<GitCredentialHelper | undefined, GitCredentialLookupError>
+  >(Effect.undefined);
+  const registerCredentialHelper: GitVcsDriver.GitVcsDriver["Service"]["registerCredentialHelper"] =
+    (resolve) =>
+      Effect.acquireRelease(Ref.getAndSet(credentialHelper, resolve), (previous) =>
+        Ref.set(credentialHelper, previous),
+      ).pipe(Effect.asVoid);
+
+  const checkPushAuthentication = Effect.fnUntraced(function* (
+    input: GitVcsDriver.ExecuteGitInput,
+    prefix: readonly string[],
+    urls: readonly string[],
+  ) {
+    const stop = (detail: string) =>
+      new GitCommandError({
+        ...gitCommandContext(input),
+        reason: "authentication_failed",
+        detail,
+      });
+    const inspect = (args: string[], stdin?: string) =>
+      executeRaw({
+        operation: "GitVcsDriver.checkPushAuthentication",
+        cwd: input.cwd,
+        args: [...prefix, ...args],
+        allowNonZeroExit: true,
+        ...(input.env === undefined ? {} : { env: input.env }),
+        ...(stdin === undefined ? {} : { stdin }),
+      });
+    // Git sends every extraHeader, but --get-urlmatch alone only reports the last one.
+    // Ask for names only so even a rejected push never reads header secrets into T3.
+    const headers = yield* inspect([
+      "config",
+      "--null",
+      "--name-only",
+      "--get-regexp",
+      "^http(\\..*)?\\.extraheader$",
+      "^[[:space:]]*[Aa][Uu][Tt][Hh][Oo][Rr][Ii][Zz][Aa][Tt][Ii][Oo][Nn][[:space:]]*:",
+    ]);
+    const unreadable = "Could not check Git's HTTP authorization headers. Nothing was pushed.";
+    if (headers.stdoutTruncated || (headers.exitCode !== 0 && headers.exitCode !== 1))
+      return yield* stop(unreadable);
+    if (headers.exitCode === 0) {
+      const conflict =
+        "Git has an Authorization header for this destination. Remove it before pushing with the selected account.";
+      const keys = headers.stdout.split("\0").filter(Boolean);
+      if (keys.includes("http.extraheader")) return yield* stop(conflict);
+      // Let Git match the URL scopes, including path prefixes, usernames and wildcards.
+      const scopes = keys
+        .map(
+          (key) =>
+            `[http ${JSON.stringify(key.slice("http.".length, -".extraheader".length))}]\nextraHeader = configured\n`,
+        )
+        .join("");
+      for (const url of urls) {
+        const match = yield* inspect(
+          ["config", "--file", "-", "--get-urlmatch", "http.extraHeader", url],
+          scopes,
+        );
+        if (match.exitCode === 0) return yield* stop(conflict);
+        if (match.exitCode !== 1) return yield* stop(unreadable);
+      }
+    }
+
+    // Before Git 2.46, libcurl can use netrc before Git ever consults the selected helper.
+    const env = { ...(yield* HostProcess.Environment), ...input.env };
+    const home = env.HOME || (yield* HostProcess.HomeDirectory);
+    const files = hostPlatform === "win32" ? [".netrc", "_netrc"] : [".netrc"];
+    for (const file of files) {
+      if (
+        !(yield* fileSystem
+          .exists(path.resolve(input.cwd, home, file))
+          .pipe(Effect.orElseSucceed(() => true)))
+      )
+        continue;
+      const version = yield* inspect(["version"]);
+      if (version.exitCode !== 0 || !gitVersionAtLeast(version.stdout, 46)) {
+        return yield* stop(
+          "Git 2.46 or newer is required to push with the selected account when a .netrc file is present.",
+        );
+      }
+      break;
+    }
+  });
+
+  const remoteCredentials = Effect.fnUntraced(function* (input: GitVcsDriver.ExecuteGitInput) {
+    const { args, cwd } = input;
+    let offset = 0;
+    while (args[offset] === "-c" || args[offset] === "--git-dir") offset += 2;
+    const command = args[offset];
+    const push = command === "push";
+    if (command === "ls-remote" && args[offset + 1] === "--get-url") return [];
+    if (
+      !push &&
+      command !== "fetch" &&
+      command !== "pull" &&
+      command !== "ls-remote" &&
+      !(command === "remote" && args[offset + 1] === "set-head" && args[offset + 2] === "--auto")
+    )
+      return [];
+    const separator = args.indexOf("--", offset);
+    const remote = separator < 0 ? input.implicitRemote : args[separator + 1];
+    if (!remote || remote === ".") return [];
+    const scoped = push ? undefined : yield* FetchCredentialHelper;
+    const lookupFailed = (cause?: GitCredentialLookupError) =>
+      new GitCommandError({
+        ...gitCommandContext(input),
+        reason: "authentication_failed",
+        detail: `Could not get a token for the configured account${cause?.account ? ` ${cause.account}` : ""}. Nothing was pushed.`,
+        cause,
+      });
+    const helper =
+      scoped ??
+      (yield* Effect.flatten(Ref.get(credentialHelper)).pipe(
+        Effect.catch((cause) => (push ? Effect.fail(lookupFailed(cause)) : Effect.undefined)),
+      ));
+    if (!helper) return [];
+
+    // Already inside the Git process permit. Ask Git to expand insteadOf and pushInsteadOf
+    // in this same checkout without queuing for another permit.
+    const inspectRemote = (options: readonly string[]) =>
+      executeRaw({
+        operation: "GitVcsDriver.remoteCredentials",
+        cwd,
+        args: [...args.slice(0, offset), ...options, "--", remote],
+        allowNonZeroExit: true,
+        env: { ...input.env, LC_ALL: "C" },
+      }).pipe(Effect.orElseSucceed(() => null));
+    // ls-remote --get-url expands direct URLs and named remotes without contacting the server.
+    const named = yield* inspectRemote(
+      push ? ["remote", "get-url", "--push", "--all"] : ["ls-remote", "--get-url"],
+    );
+    // Exit 2 means this isn't a named remote. A direct push destination still honors
+    // pushInsteadOf, which "remote show -n" expands without contacting the server.
+    const direct = push && named?.exitCode === 2;
+    const result = direct ? yield* inspectRemote(["remote", "show", "-n"]) : named;
+    if (!result || result.exitCode !== 0 || result.stdoutTruncated) {
+      if (push) return yield* lookupFailed();
+      return [];
+    }
+    const urls = direct
+      ? Array.from(result.stdout.matchAll(/^  Push +URL: (.+)$/gm), (match) => match[1]!)
+      : result.stdout.trimEnd().split(/\r?\n/);
+    if (direct && urls.length !== 1) return yield* lookupFailed();
+    // Git hands this command's configuration on to the pushes it starts in submodules.
+    const pushesSubmodules = executeRaw({
+      operation: "GitVcsDriver.remoteCredentials",
+      cwd,
+      args: [
+        ...args.slice(0, offset),
+        "config",
+        "--get-regexp",
+        "^(push\\.recursesubmodules|submodule\\.recurse)$",
+      ],
+      allowNonZeroExit: true,
+      ...(input.env === undefined ? {} : { env: input.env }),
+    }).pipe(
+      Effect.map(({ stdout }) =>
+        stdout
+          .split(/\r?\n/)
+          .some((line) => line !== "" && !/ (?:no|false|off|0|check)$/i.test(line)),
+      ),
+      Effect.orElseSucceed(() => true),
+    );
+    const credentials = [];
+    const selectedPushUrls: string[] = [];
+    const targets = new Set(urls);
+    for (const url of targets) {
+      const login = yield* helper(url, push).pipe(
+        Effect.catch((cause) => (push ? Effect.fail(lookupFailed(cause)) : Effect.succeed(null))),
+      );
+      if (!login) continue;
+      if (push) selectedPushUrls.push(url);
+      // GitHub redirects a renamed repository, and Git then asks for a login at the new path,
+      // which must not be answered by another account. Several push URLs or submodules can need
+      // several logins, so there the redirect is refused instead.
+      const sharesHost = push && targets.size === 1 && !(yield* pushesSubmodules);
+      if (sharesHost) credentials.push({ url: new URL(url).origin, login, push });
+      if (!push && login.redirectUrls) {
+        for (const alias of login.redirectUrls) credentials.push({ url: alias, login, push });
+      }
+      credentials.push({
+        url,
+        login,
+        push,
+        pushTarget: push ? { refuseRedirect: !sharesHost } : undefined,
+      });
+    }
+    if (selectedPushUrls.length > 0)
+      yield* checkPushAuthentication(input, args.slice(0, offset), selectedPushUrls);
+    return credentials;
+  });
+
   const executeRaw: GitVcsDriver.GitVcsDriver["Service"]["execute"] = Effect.fnUntraced(
     function* (input) {
       const commandInput = {
@@ -2035,7 +2236,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       // A hook can print more than the cap, which must not stop a push.
       const appendTruncationMarker = input.appendTruncationMarker ?? input.pushes ?? false;
 
-      const runGitCommand = Effect.fn("runGitCommand")(function* () {
+      const runGitCommand = Effect.fn("runGitCommand")(function* (
+        useOverride = true,
+      ): Effect.fn.Return<GitVcsDriver.ExecuteGitResult, GitCommandError, Scope.Scope> {
         // With allowNonZeroExit the caller classifies the failure, so it watches the hook itself.
         const prePush =
           input.pushes && !input.allowNonZeroExit ? watchPrePushHook(input.progress) : null;
@@ -2064,6 +2267,44 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           ...trace2Monitor.env,
         };
         const serverEnv = { ...baseEnv, ...serverGitConfigEnv(baseEnv, hostPlatform) };
+        let missingCredentials: Map<string, string | null> | undefined;
+        if (useOverride) {
+          for (const credential of yield* remoteCredentials(input)) {
+            const key = `credential.${credential.url}.helper`;
+            if (credential.pushTarget) {
+              const scope = `http.${credential.url}`;
+              // Supply the selected login before libcurl has a chance to read .netrc.
+              Object.assign(
+                serverEnv,
+                gitConfigEnv(serverEnv, `${scope}.emptyAuth`, "false", hostPlatform),
+              );
+              Object.assign(
+                serverEnv,
+                gitConfigEnv(serverEnv, `${scope}.proactiveAuth`, "basic", hostPlatform),
+              );
+              if (credential.pushTarget.refuseRedirect) {
+                Object.assign(
+                  serverEnv,
+                  gitConfigEnv(serverEnv, `${scope}.followRedirects`, "false", hostPlatform),
+                );
+              }
+            }
+            // Clear inherited helpers first so the active login cannot answer ahead of the override.
+            Object.assign(serverEnv, gitConfigEnv(serverEnv, key, "", hostPlatform));
+            Object.assign(
+              serverEnv,
+              gitConfigEnv(serverEnv, key, credential.login.command, hostPlatform),
+            );
+            // Git asks the next helper only when the first returned no credential. Stop before
+            // prompting and retry with Git's own helpers only in that case, never on a refusal.
+            // Never replay a push, which may already have published to another push URL.
+            const marker = yield* random.uuidV4();
+            missingCredentials ??= new Map();
+            missingCredentials.set(marker, credential.push ? credential.login.account : null);
+            const fallback = `!f() { test "$1" = get || return 0; echo ${marker} >&2; echo quit=true; }; f`;
+            Object.assign(serverEnv, gitConfigEnv(serverEnv, key, fallback, hostPlatform));
+          }
+        }
         const limits = yield* hookLimits(input);
         // Git reads these from the environment since 2.31, well before it had configured hooks.
         const env = { ...serverEnv };
@@ -2194,6 +2435,19 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           { concurrency: "unbounded" },
         ).pipe(Effect.map(([stdout, stderr, exitCode]) => [stdout, stderr, exitCode] as const));
         yield* trace2Monitor.flush;
+        if (exitCode !== 0 && missingCredentials) {
+          for (const line of stderr.text.split(/\r?\n/)) {
+            const account = missingCredentials.get(line);
+            if (account === undefined) continue;
+            if (account === null) return yield* runGitCommand(false);
+            return yield* new GitCommandError({
+              ...gitCommandContext(commandInput),
+              reason: "authentication_failed",
+              detail: `Could not get a token for the configured account ${account}.`,
+              exitCode,
+            });
+          }
+        }
 
         if (!input.allowNonZeroExit && exitCode !== 0) {
           const detail = prePush?.failedDetail() ?? null;
@@ -2331,6 +2585,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       ...(progress ? { progress } : {}),
       ...(options.writesSharedConfig ? { writesSharedConfig: true } : {}),
       ...(options.pushes ? { pushes: true } : {}),
+      ...(options.implicitRemote ? { implicitRemote: options.implicitRemote } : {}),
       ...(options.raisesOomScore ? { raisesOomScore: true } : {}),
     });
     return run.pipe(
@@ -7526,6 +7781,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       });
     }
     yield* executeGitWithStableDiagnostics("GitVcsDriver.pushCurrentBranch.push", cwd, ["push"], {
+      implicitRemote:
+        (yield* resolveConfiguredPushRemoteName(cwd, branch)) ??
+        (yield* readConfigValue(cwd, `branch.${branch}.remote`)),
       timeoutMs: null,
       pushes: true,
     });
@@ -7627,7 +7885,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       "GitVcsDriver.pullCurrentBranch.pull",
       cwd,
       args,
-      options,
+      { ...options, implicitRemote: remote },
     );
     if (result.exitCode !== 0 && isRefLockFailure(result.stderr)) {
       const [remote, mergeRefs, currentBranch, currentSha] = yield* Effect.all([
@@ -13349,6 +13607,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
 
   // Forwarders retain the underlying Git operation spans.
   return GitVcsDriver.GitVcsDriver.of({
+    registerCredentialHelper,
     execute,
     status,
     readCurrentBranch: Effect.fnUntraced(function* (cwd) {

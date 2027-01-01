@@ -10,7 +10,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import { SecretProviderId } from "@t3tools/contracts/secretReference";
 import { DEFAULT_SERVER_SETTINGS, SecretProviderKind } from "@t3tools/contracts/settings";
-import { VcsProcessTimeoutError } from "@t3tools/contracts/vcs";
+import { VcsProcessSpawnError, VcsProcessTimeoutError } from "@t3tools/contracts/vcs";
 import type * as SourceControlHost from "@t3tools/source-control-core/server/SourceControlHost";
 import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
 import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
@@ -42,7 +42,13 @@ function harness(
   signedOut: ReadonlyArray<string> = [],
   tokens: Record<string, string> = {},
   activeLogin: string | null = "personal",
-  tokenFailure?: "timeout" | "--hostname" | "--user",
+  tokenFailure?:
+    | "timeout"
+    | "keyring"
+    | "--hostname"
+    | "--user"
+    | "active-timeout"
+    | "active-failure",
   loginAtDefaultLookup = activeLogin,
 ) {
   const calls: Array<ReadonlyArray<string>> = [];
@@ -57,6 +63,13 @@ function harness(
           stdoutTruncated: false,
           stderrTruncated: false,
         };
+      }
+      if (tokenFailure === "keyring" && input.args.includes("--user")) {
+        return TestSourceControlHost.processOutput("", {
+          exitCode: ChildProcessSpawner.ExitCode(1),
+          // gh 2.102 says the same of a keyring it cannot read and a login it never had.
+          stderr: `no oauth token found for github.com account ${input.args.at(-1)}\n`,
+        });
       }
       if (tokenFailure && input.args.includes(tokenFailure)) {
         expect(input.allowNonZeroExit).toBe(true);
@@ -107,8 +120,20 @@ function harness(
         stderrTruncated: false,
       };
     });
-  const run: typeof answer = (input) =>
-    tokenFailure === "timeout" && input.args[0] === "auth"
+  const run: typeof answer = (input) => {
+    const active = input.args[0] === "auth" && !input.args.includes("--user");
+    if (active && tokenFailure === "active-failure") {
+      return Effect.fail(
+        new VcsProcessSpawnError({
+          operation: input.operation,
+          command: "gh",
+          cwd: "/",
+          cause: new Error("spawn failed"),
+        }),
+      );
+    }
+    return (tokenFailure === "timeout" && input.args[0] === "auth") ||
+      (active && tokenFailure === "active-timeout")
       ? Effect.sync(() => calls.push(input.args)).pipe(
           Effect.andThen(
             new VcsProcessTimeoutError({
@@ -120,6 +145,7 @@ function harness(
           ),
         )
       : answer(input);
+  };
   const layer = GitHubCredentials.layer.pipe(
     Layer.provideMerge(
       TestSourceControlHost.layer({
@@ -185,6 +211,7 @@ describe("GitHubCredentials", () => {
       const picked = yield* credentials.get("github.com");
       expect(Redacted.value(picked.token)).toBe("token-for-work");
       expect(picked.account).toBe("work");
+      expect(picked.namedLogin).toBe(true);
       const hint = GitHubCredentials.credentialAccessHint(picked);
       expect(hint).toContain("the gh account work for github.com");
       expect(hint).not.toContain(Redacted.value(picked.token));
@@ -252,22 +279,26 @@ describe("GitHubCredentials", () => {
     }).pipe(Effect.provide(layer));
   });
 
-  it.effect("uses the active login when gh rejects --user for a repository rule", () => {
-    const { layer } = harness(
-      { "github.com": { repositories: { "acme/web": "work" } } },
-      [],
-      {},
-      "personal",
-      "--user",
-    );
-    return Effect.gen(function* () {
-      const credentials = yield* GitHubCredentials.GitHubCredentials;
-      const credential = yield* credentials.get("github.com", "acme/web");
-      expect(Redacted.value(credential.token)).toBe("active-token");
-      expect(credential.account).toBe("personal");
-      expect(credential.ruled).toBeUndefined();
-    }).pipe(Effect.provide(layer));
-  });
+  it.effect.each(["personal", "work"])(
+    "keeps Git credentials when gh rejects --user and %s is active",
+    (active) => {
+      const { layer } = harness(
+        { "github.com": { repositories: { "acme/web": "work" } } },
+        [],
+        {},
+        active,
+        "--user",
+      );
+      return Effect.gen(function* () {
+        const credentials = yield* GitHubCredentials.GitHubCredentials;
+        const credential = yield* credentials.get("github.com", "acme/web");
+        expect(Redacted.value(credential.token)).toBe("active-token");
+        expect(credential.account).toBe(active);
+        expect(credential.namedLogin).toBeUndefined();
+        expect(credential.ruled === true).toBe(active === "work");
+      }).pipe(Effect.provide(layer));
+    },
+  );
 
   it.effect("falls back to the active login when the pinned one is no longer signed in", () => {
     const { layer, calls } = harness({ "github.com": { account: "gone" } }, ["gone"]);
@@ -319,14 +350,59 @@ describe("GitHubCredentials", () => {
     },
   );
 
+  it.effect("names the login it passed over when gh cannot read its token", () => {
+    const { layer } = harness(
+      { "github.com": { repositories: { "acme/web": "work" } } },
+      [],
+      {},
+      "personal",
+      "keyring",
+    );
+    return Effect.gen(function* () {
+      const credentials = yield* GitHubCredentials.GitHubCredentials;
+      const credential = yield* credentials.get("github.com", "acme/web");
+      expect(credential.account).toBe("personal");
+      expect(credential.passedOver).toBe("work");
+      expect((yield* credentials.get("github.com", "other/web")).passedOver).toBeUndefined();
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect.each(["active-timeout", "active-failure"] as const)(
+    "keeps the first selected login when the active fallback fails (%s)",
+    (failure) => {
+      const { layer } = harness(
+        { "github.com": { account: "personal", repositories: { "acme/web": "work" } } },
+        ["work", "personal"],
+        {},
+        "active",
+        failure,
+      );
+      return Effect.gen(function* () {
+        const credentials = yield* GitHubCredentials.GitHubCredentials;
+        const error = yield* Effect.flip(credentials.get("github.com", "acme/web"));
+        expect(error).toMatchObject({
+          _tag: failure === "active-timeout" ? "GitHubCliTimeoutError" : "GitHubCliFailedError",
+          account: "work",
+        });
+      }).pipe(Effect.provide(layer));
+    },
+  );
+
   it.effect("remembers a gh that timed out, so the next readers do not each wait on it", () => {
-    const { layer, calls } = harness({}, [], {}, "personal", "timeout");
+    const { layer, calls } = harness(
+      { "github.com": { account: "work" } },
+      [],
+      {},
+      "personal",
+      "timeout",
+    );
     const tokenRuns = () => calls.filter((args) => args[0] === "auth").length;
     return Effect.gen(function* () {
       const credentials = yield* GitHubCredentials.GitHubCredentials;
       for (let i = 0; i < 3; i++) {
         const error = yield* Effect.flip(credentials.get("github.com"));
         expect(error._tag).toBe("GitHubCliTimeoutError");
+        if (error._tag === "GitHubCliTimeoutError") expect(error.account).toBe("work");
       }
       expect(tokenRuns()).toBe(1);
 

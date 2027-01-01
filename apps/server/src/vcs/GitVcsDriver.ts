@@ -55,6 +55,10 @@ import {
   VcsUnsupportedOperationError,
   type VcsError,
 } from "@t3tools/contracts/vcs";
+import type {
+  GitCredentialHelper,
+  GitCredentialLookupError,
+} from "@t3tools/source-control-core/server/SourceControlProvider";
 import { isMissingExecutable } from "@t3tools/source-control-core/server/discovery";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { quoteGitPatchPath, unquoteGitPatchPath } from "@t3tools/shared/gitPatchPath";
@@ -101,6 +105,8 @@ export interface ExecuteGitInput {
   readonly writesSharedConfig?: boolean;
   /** A push: the one command `RepositoryHooks` "approved-push" lets run the repository's hooks. */
   readonly pushes?: boolean;
+  /** For commands that let Git infer the remote from branch configuration. */
+  readonly implicitRemote?: string;
   /** Background work the server could skip: on Linux the OOM killer takes it before agents. */
   readonly raisesOomScore?: boolean;
 }
@@ -468,6 +474,9 @@ export interface SavedWorktreeHead {
 export class GitVcsDriver extends Context.Service<
   GitVcsDriver,
   {
+    readonly registerCredentialHelper: (
+      resolve: Effect.Effect<GitCredentialHelper | undefined, GitCredentialLookupError>,
+    ) => Effect.Effect<void, never, Scope.Scope>;
     readonly execute: (input: ExecuteGitInput) => Effect.Effect<ExecuteGitResult, GitCommandError>;
     readonly status: (input: VcsStatusInput) => Effect.Effect<VcsStatusResult, GitCommandError>;
     readonly readNonDefaultBranch: (cwd: string) => Effect.Effect<string | null, GitCommandError>;

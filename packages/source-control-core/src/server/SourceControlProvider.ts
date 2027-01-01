@@ -1,4 +1,5 @@
 import * as Context from "effect/Context";
+import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
 import type * as Option from "effect/Option";
 import { trimAsciiWhitespace } from "@t3tools/contracts/baseSchemas";
@@ -134,10 +135,49 @@ export function repositoryPathFromRemoteUrl(url: string | null): string | null {
   return path.length > 0 ? path : null;
 }
 
+/** Only match the exact HTTPS destination. Leave embedded passwords to Git. */
+export function httpsCredentialRepository(url: string, host: string): string | null {
+  const match =
+    /^https:\/\/(?:[\w.-]+@)?([\w.-]+)(?::443)?\/([\w-]+\/[\w.-]+?)(?:\.git)?\/?$/i.exec(url);
+  const repository = match?.[2]?.toLowerCase();
+  return match?.[1]?.toLowerCase() === host && repository && !/\/\.{1,2}$/.test(repository)
+    ? repository
+    : null;
+}
+
 export interface CreatedChangeRequest extends ChangeRequest {
   /** Whether the base is the repository's default branch; absent when the reply does not say. */
   readonly intoDefaultBranch?: boolean;
 }
+
+export class GitCredentialLookupError extends Schema.TaggedError<GitCredentialLookupError>()(
+  "GitCredentialLookupError",
+  { cause: Schema.optional(Schema.Defect()), account: Schema.optional(Schema.String) },
+) {}
+
+export interface ChangeRequestLookup {
+  readonly cwd: string;
+  readonly context?: SourceControlProviderContext;
+  readonly reference: string;
+}
+
+/** A command-scoped login for an effective Git URL. Never contains a token. */
+interface GitCredential {
+  readonly command: string;
+  readonly account: string;
+  /** Other exact URLs of the same repository after a rename, known before Git follows a redirect. */
+  readonly redirectUrls?: readonly string[];
+}
+
+export type GitCredentialHelper = (
+  url: string,
+  push?: boolean,
+) => Effect.Effect<GitCredential | null, GitCredentialLookupError>;
+
+export const FetchCredentialHelper = Context.Reference<GitCredentialHelper | undefined>(
+  "t3/sourceControl/FetchCredentialHelper",
+  { defaultValue: () => undefined },
+);
 
 /**
  * Identifies one branch lookup. A provider may hand what `createsChangeRequestsIn` read from git to
@@ -152,6 +192,12 @@ export class SourceControlProvider extends Context.Service<
   SourceControlProvider,
   {
     readonly kind: SourceControlProviderKind;
+    readonly gitCredentialHelper?: GitCredentialHelper;
+    /** Keep fork reads and fetches under the account that can see the change request. */
+    readonly withChangeRequestCheckout?: <A, E, R>(
+      input: ChangeRequestLookup,
+      checkout: (request: ChangeRequest) => Effect.Effect<A, E, R>,
+    ) => Effect.Effect<A, E | SourceControlProviderError, R>;
     /** The caller verifies owners, so hosts may drop unsupported `owner:branch` selectors. */
     readonly headBranchProbe?: (input: {
       readonly headSelectors: ReadonlyArray<string>;
@@ -242,11 +288,9 @@ export class SourceControlProvider extends Context.Service<
        */
       readonly repository?: string;
     }) => Effect.Effect<ReadonlyArray<ChangeRequest>, SourceControlProviderError>;
-    readonly getChangeRequest: (input: {
-      readonly cwd: string;
-      readonly context?: SourceControlProviderContext;
-      readonly reference: string;
-    }) => Effect.Effect<ChangeRequest, SourceControlProviderError>;
+    readonly getChangeRequest: (
+      input: ChangeRequestLookup,
+    ) => Effect.Effect<ChangeRequest, SourceControlProviderError>;
     /** Returns the change request as the host's reply describes it, or void when the reply lacks it. */
     readonly createChangeRequest: (input: {
       readonly cwd: string;

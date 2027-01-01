@@ -28,6 +28,7 @@ import {
   type ChangeRequest,
 } from "@t3tools/contracts/sourceControl";
 // oxlint-disable effecttsgo/node-builtin-import -- builds real git repositories on disk with synchronous writes and git child processes
+import * as NodeHttp from "node:http";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeChildProcess from "node:child_process";
@@ -60,6 +61,8 @@ import {
   decodeJsonReply,
 } from "@t3tools/provider-core/server/textGenerationOperations";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
+import { gitVersionAtLeast } from "../vcs/GitVcsDriverCore.ts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
 import * as VcsProjectConfig from "../vcs/VcsProjectConfig.ts";
@@ -69,9 +72,11 @@ import {
   withWorkspaceLease,
   withTurnStartLease,
 } from "../workspace/workspaceLease.ts";
-import type {
-  SourceControlProvider,
-  SourceControlRefSelector,
+import {
+  FetchCredentialHelper,
+  GitCredentialLookupError,
+  type SourceControlProvider,
+  type SourceControlRefSelector,
 } from "@t3tools/source-control-core/server/SourceControlProvider";
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 import * as SourceControlProviderRegistry from "../sourceControl/SourceControlProviderRegistry.ts";
@@ -5605,6 +5610,401 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       ])).stdout.trim();
       expect(upstream).toBe("origin/feature/no-pull-ref");
     }),
+  );
+
+  const authenticatedRemote = Effect.fnUntraced(function* (accepted: string) {
+    const cwd = yield* makeTempDir("t3code-git-manager-");
+    yield* initRepo(cwd);
+    const head = (yield* runGit(cwd, ["rev-parse", "HEAD"])).stdout.trim();
+    const authenticatedPushes: string[] = [];
+    const pushRequests: Array<{ alternate: boolean; proxy: string | string[] | undefined }> = [];
+    const submoduleLogins: string[] = [];
+    // Dumb HTTP only needs to advertise refs because the checkout already has the commit.
+    const server = NodeHttp.createServer((request, response) => {
+      const path = request.url ?? "";
+      if (path.startsWith("/old/")) {
+        response.writeHead(301, { Location: path.replace("/old/", "/acme/") }).end();
+        return;
+      }
+      if (path.startsWith("/renamed/")) {
+        response.writeHead(301, { Location: path.replace("/renamed/", "/fork/") }).end();
+        return;
+      }
+      const authorization = request.headers.authorization;
+      if (path.startsWith("/dep/") && authorization !== undefined) {
+        submoduleLogins.push(atob(authorization.slice("Basic ".length)).split(":")[0]!);
+        response.writeHead(403).end();
+        return;
+      }
+      const push = path.startsWith("/fork/web.git/");
+      if (push)
+        pushRequests.push({
+          alternate: authorization === "Basic " + btoa("alternate:secret"),
+          proxy: request.headers["x-test-proxy"],
+        });
+      const login = push ? "publisher" : accepted;
+      if (request.headers.authorization !== "Basic " + btoa(login + ":secret")) {
+        response.writeHead(401, { "WWW-Authenticate": 'Basic realm="test"' }).end();
+        return;
+      }
+      if (push) {
+        authenticatedPushes.push(path);
+        // Advertise the existing commit so a real push authenticates without uploading a pack.
+        const packet = (line: string) => (line.length + 4).toString(16).padStart(4, "0") + line;
+        response.setHeader("Content-Type", "application/x-git-receive-pack-advertisement");
+        response.end(
+          packet("# service=git-receive-pack\n") +
+            "0000" +
+            packet(`${head} refs/heads/main\0report-status\n`) +
+            "0000",
+        );
+        return;
+      }
+      response.end(
+        path.endsWith("/HEAD")
+          ? "ref: refs/heads/feature\n"
+          : `${head}\trefs/heads/feature\n${head}\trefs/pull/81/head\n`,
+      );
+    });
+    yield* Effect.addFinalizer(() => Effect.promise(() => server[Symbol.asyncDispose]()));
+    yield* Effect.promise(
+      () =>
+        new Promise<void>((resolve, reject) => {
+          server.once("error", reject);
+          server.listen(0, "127.0.0.1", resolve);
+        }),
+    );
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("Missing HTTP address");
+    const url = `http://127.0.0.1:${address.port}/acme/web.git`;
+    yield* runGit(cwd, ["remote", "add", "origin", url]);
+    const helper = (account: string) => ({
+      account,
+      command: `!f() { echo username=${account}; echo password=secret; }; f`,
+    });
+    yield* runGit(cwd, ["config", "credential.helper", ""]);
+    yield* runGit(cwd, ["config", "--add", "credential.helper", helper("personal").command]);
+    return { cwd, url, helper, head, authenticatedPushes, submoduleLogins, pushRequests };
+  });
+
+  it.effect(
+    "uses the remote login for worktrees, fetch and pull, and the push URL's login for push",
+    () =>
+      Effect.gen(function* () {
+        const { cwd, url, helper, head, authenticatedPushes } = yield* authenticatedRemote("work");
+        const git = yield* GitVcsDriver.GitVcsDriver;
+        const pushUrl = url.replace("/acme/", "/fork/");
+        yield* runGit(cwd, ["remote", "set-url", "--push", "origin", pushUrl]);
+        yield* git.registerCredentialHelper(
+          Effect.succeed((target) =>
+            Effect.succeed(
+              target === url ? helper("work") : target === pushUrl ? helper("publisher") : null,
+            ),
+          ),
+        );
+        const base = yield* git.fetchWorktreeBaseCommit({ cwd, refName: "origin/feature" });
+        expect(base?.commitSha).toBe(head);
+        const worktree = yield* git.createWorktree({
+          cwd,
+          refName: "origin/feature",
+          newRefName: "local",
+          path: null,
+        });
+        expect((yield* runGit(worktree.worktree.path, ["rev-parse", "HEAD"])).stdout.trim()).toBe(
+          head,
+        );
+        yield* git.fetchRemote({ cwd, remoteName: "origin" });
+        yield* runGit(cwd, ["branch", "--set-upstream-to=origin/feature", "main"]);
+        yield* git.pullCurrentBranch(cwd);
+        yield* runGit(cwd, ["update-ref", "-d", "refs/remotes/origin/feature"]);
+        yield* git
+          .statusDetails(cwd)
+          .pipe(Effect.provideService(GitVcsDriver.AwaitStatusFetch, true));
+        expect((yield* runGit(cwd, ["rev-parse", "origin/feature"])).stdout.trim()).toBe(head);
+        yield* git.pushCurrentBranch(cwd, "main", { remoteName: "origin" });
+        expect(authenticatedPushes).toContain("/fork/web.git/info/refs?service=git-receive-pack");
+        expect((yield* runGit(cwd, ["config", "--get", "credential.helper"])).stdout.trim()).toBe(
+          helper("personal").command,
+        );
+      }),
+  );
+
+  it.effect("pulls with the selected login for direct and rewritten branch URLs", () =>
+    Effect.gen(function* () {
+      const { cwd, url, helper } = yield* authenticatedRemote("work");
+      const git = yield* GitVcsDriver.GitVcsDriver;
+      yield* git.registerCredentialHelper(
+        Effect.succeed((target) => Effect.succeed(target === url ? helper("work") : null)),
+      );
+      yield* runGit(cwd, ["config", "branch.main.merge", "refs/heads/feature"]);
+      yield* runGit(cwd, ["config", `url.${url}.insteadOf`, "test:web"]);
+      for (const remote of [url, "test:web"]) {
+        yield* runGit(cwd, ["config", "branch.main.remote", remote]);
+        expect((yield* git.pullCurrentBranch(cwd)).status).toBe("skipped_up_to_date");
+      }
+    }),
+  );
+
+  it.effect(
+    "pushes to a direct path and authenticates a direct URL after pushInsteadOf rewrites it",
+    () =>
+      Effect.gen(function* () {
+        const { cwd, url, helper, head, authenticatedPushes } = yield* authenticatedRemote("work");
+        const git = yield* GitVcsDriver.GitVcsDriver;
+        const destination = yield* createBareRemote();
+        const pushUrl = url.replace("/acme/", "/fork/");
+        yield* git.registerCredentialHelper(
+          Effect.succeed((target) =>
+            Effect.succeed(target === pushUrl ? helper("publisher") : null),
+          ),
+        );
+        yield* runGit(cwd, ["config", "remote.pushDefault", destination]);
+        yield* git.pushCurrentBranch(cwd, "main");
+        expect(
+          (yield* runGit(destination, [
+            "--git-dir=.",
+            "rev-parse",
+            "refs/heads/main",
+          ])).stdout.trim(),
+        ).toBe(head);
+
+        yield* runGit(cwd, ["config", `url.${pushUrl}.pushInsteadOf`, url]);
+        expect(authenticatedPushes).toHaveLength(0);
+        yield* git.pushCurrentBranch(cwd, "main", { remoteName: url });
+        expect(authenticatedPushes).toContain("/fork/web.git/info/refs?service=git-receive-pack");
+      }),
+  );
+
+  it.effect("stops a selected push before inherited Authorization headers reach the remote", () =>
+    Effect.gen(function* () {
+      const { cwd, url, helper, pushRequests } = yield* authenticatedRemote("work");
+      const git = yield* GitVcsDriver.GitVcsDriver;
+      const pushUrl = url.replace("/acme/", "/fork/");
+      yield* runGit(cwd, ["remote", "set-url", "--push", "origin", pushUrl]);
+      yield* git.registerCredentialHelper(
+        Effect.succeed(() => Effect.succeed(helper("publisher"))),
+      );
+      const header = "aUtHoRiZaTiOn: Basic " + btoa("alternate:secret");
+      const push = git.pushCurrentBranch(cwd, "main", { remoteName: "origin" });
+      for (const key of ["http.extraHeader", `http.${pushUrl}.extraHeader`]) {
+        yield* runGit(cwd, ["config", "--add", key, header]);
+        yield* runGit(cwd, ["config", "--add", key, "X-Test-Proxy: needed"]);
+        const error = yield* Effect.flip(push);
+        expect(pushRequests).toHaveLength(0);
+        expect(error.detail).toContain("Authorization");
+        expect(error.detail).not.toContain(header);
+        yield* runGit(cwd, ["config", "--unset-all", key]);
+      }
+      yield* runGit(cwd, ["config", `http.${url}.extraHeader`, header]);
+      yield* runGit(cwd, ["config", "http.extraHeader", "X-Test-Proxy: needed"]);
+      yield* push;
+      expect(pushRequests.at(-1)?.proxy).toBe("needed");
+    }),
+  );
+
+  it.effect("never sends a netrc login in place of the selected push login", () =>
+    Effect.gen(function* () {
+      const { cwd, url, helper, pushRequests, authenticatedPushes } =
+        yield* authenticatedRemote("work");
+      const home = yield* makeTempDir("t3-netrc-");
+      yield* (yield* FileSystem.FileSystem).writeFileString(
+        NodePath.join(home, ".netrc"),
+        "machine 127.0.0.1 login alternate password secret\n",
+        { mode: 0o600 },
+      );
+      const git = yield* GitVcsDriver.GitVcsDriver;
+      yield* runGit(cwd, [
+        "remote",
+        "set-url",
+        "--push",
+        "origin",
+        url.replace("/acme/", "/fork/"),
+      ]);
+      yield* git.registerCredentialHelper(
+        Effect.succeed(() => Effect.succeed(helper("publisher"))),
+      );
+      const push = git.pushCurrentBranch(cwd, "main", { remoteName: "origin" }).pipe(
+        Effect.provideService(HostProcess.Environment, {
+          ...(yield* HostProcess.Environment),
+          HOME: home,
+        }),
+      );
+      if (gitVersionAtLeast((yield* runGit(cwd, ["version"])).stdout, 46)) {
+        yield* push;
+        expect(authenticatedPushes).toHaveLength(1);
+        expect(pushRequests.some((request) => request.alternate)).toBe(false);
+      } else {
+        expect((yield* Effect.flip(push)).detail).toContain(".netrc");
+        expect(pushRequests).toHaveLength(0);
+      }
+    }),
+  );
+
+  it.effect("never lets Git's own login answer a push that a renamed repository redirects", () =>
+    Effect.gen(function* () {
+      const { cwd, url, helper, authenticatedPushes } = yield* authenticatedRemote("work");
+      const git = yield* GitVcsDriver.GitVcsDriver;
+      const renamed = url.replace("/acme/", "/renamed/");
+      yield* git.registerCredentialHelper(
+        Effect.succeed((target) => Effect.succeed(target === renamed ? helper("publisher") : null)),
+      );
+      yield* runGit(cwd, ["remote", "set-url", "--push", "origin", renamed]);
+      yield* git.pushCurrentBranch(cwd, "main", { remoteName: "origin" });
+      expect(authenticatedPushes).toHaveLength(1);
+
+      // Several push URLs can need several logins, so there the redirect itself is refused.
+      yield* runGit(cwd, [
+        "config",
+        "--replace-all",
+        "credential.helper",
+        helper("publisher").command,
+      ]);
+      const other = yield* createBareRemote();
+      yield* runGit(cwd, ["remote", "set-url", "--add", "--push", "origin", other]);
+      yield* Effect.flip(git.pushCurrentBranch(cwd, "main", { remoteName: "origin" }));
+      expect(authenticatedPushes).toHaveLength(1);
+    }),
+  );
+
+  it.effect("does not lend a repository's login to the submodules its push includes", () =>
+    Effect.gen(function* () {
+      const { cwd, url, helper, authenticatedPushes, submoduleLogins } =
+        yield* authenticatedRemote("work");
+      const git = yield* GitVcsDriver.GitVcsDriver;
+      const source = yield* makeTempDir("t3code-git-manager-");
+      yield* initRepo(source);
+      yield* runGit(cwd, ["-c", "protocol.file.allow=always", "submodule", "add", source, "dep"]);
+      const dep = NodePath.join(cwd, "dep");
+      yield* runGit(dep, ["remote", "set-url", "origin", url.replace("/acme/web", "/dep/dep")]);
+      yield* runGit(dep, ["config", "credential.helper", helper("personal").command]);
+      yield* runGit(dep, ["config", "user.email", "test@example.com"]);
+      yield* runGit(dep, ["config", "user.name", "Test"]);
+      yield* runGit(dep, ["commit", "--allow-empty", "-m", "Change"]);
+      yield* runGit(cwd, ["add", "."]);
+      yield* runGit(cwd, ["commit", "-m", "Add submodule"]);
+      yield* runGit(cwd, ["config", "push.recurseSubmodules", "on-demand"]);
+      yield* git.registerCredentialHelper(
+        Effect.succeed((target) =>
+          Effect.succeed(target.includes("/dep/") ? null : helper("publisher")),
+        ),
+      );
+      const pushUrl = url.replace("/acme/", "/fork/");
+      yield* runGit(cwd, ["remote", "set-url", "--push", "origin", pushUrl]);
+      yield* Effect.flip(git.pushCurrentBranch(cwd, "main", { remoteName: "origin" }));
+      expect(new Set(submoduleLogins)).toEqual(new Set(["personal"]));
+
+      // Without the login on the whole host, a renamed parent's redirect has to be refused.
+      yield* runGit(cwd, ["reset", "--hard", "HEAD~1"]);
+      yield* runGit(cwd, [
+        "config",
+        "--replace-all",
+        "credential.helper",
+        helper("publisher").command,
+      ]);
+      const renamed = url.replace("/acme/", "/renamed/");
+      yield* runGit(cwd, ["remote", "set-url", "--push", "origin", renamed]);
+      const before = authenticatedPushes.length;
+      yield* Effect.flip(git.pushCurrentBranch(cwd, "main", { remoteName: "origin" }));
+      expect(authenticatedPushes).toHaveLength(before);
+    }),
+  );
+
+  it.effect(
+    "aborts a push when the selected login lookup fails even if native Git could publish",
+    () =>
+      Effect.gen(function* () {
+        const { cwd, url, helper, authenticatedPushes } = yield* authenticatedRemote("work");
+        const git = yield* GitVcsDriver.GitVcsDriver;
+        yield* runGit(cwd, [
+          "remote",
+          "set-url",
+          "--push",
+          "origin",
+          url.replace("/acme/", "/fork/"),
+        ]);
+        yield* runGit(cwd, [
+          "config",
+          "--replace-all",
+          "credential.helper",
+          helper("publisher").command,
+        ]);
+        const failure = new GitCredentialLookupError({ account: "work" });
+        yield* git.registerCredentialHelper(Effect.succeed(() => Effect.fail(failure)));
+        const error = yield* Effect.flip(
+          git.pushCurrentBranch(cwd, "main", { remoteName: "origin" }),
+        );
+        expect(error.reason).toBe("authentication_failed");
+        expect(error.detail).toContain("Nothing was pushed");
+        expect(error.detail).toContain("work");
+        expect(error.cause).toBe(failure);
+        yield* git.registerCredentialHelper(
+          Effect.succeed(() => Effect.succeed({ account: "work", command: "!exit 1" })),
+        );
+        const missing = yield* Effect.flip(
+          git.pushCurrentBranch(cwd, "main", { remoteName: "origin" }),
+        );
+        expect(missing.reason).toBe("authentication_failed");
+        expect(missing.detail).toContain("work");
+        expect(authenticatedPushes).toHaveLength(0);
+      }),
+  );
+
+  it.effect.each(["selected", "renamed", "missing", "refused"] as const)(
+    "prefers the PR login and falls back only if its lookup fails (%s)",
+    (login) =>
+      Effect.gen(function* () {
+        const { cwd, url, helper } = yield* authenticatedRemote(
+          login === "selected" || login === "renamed" ? "work" : "personal",
+        );
+        const origin = login === "renamed" ? url.replace("/acme/", "/old/") : url;
+        if (origin !== url) yield* runGit(cwd, ["remote", "set-url", "origin", origin]);
+        const selected = {
+          ...helper("work"),
+          ...(login === "missing" ? { command: "!exit 1" } : {}),
+          ...(login === "renamed" ? { redirectUrls: [url.slice(0, -4), url] } : {}),
+        };
+        const { service } = createFakeSourceControlProvider({
+          pullRequest: {
+            number: 81,
+            title: "PR",
+            url: "https://github.com/acme/web/pull/81",
+            baseRefName: "main",
+            headRefName: "feature",
+            state: "open",
+          },
+        });
+        const { manager } = yield* makeManager({
+          sourceControlProvider: {
+            ...service,
+            withChangeRequestCheckout: (lookup, checkout) =>
+              Effect.provideService(
+                service.getChangeRequest(lookup).pipe(Effect.flatMap(checkout)),
+                FetchCredentialHelper,
+                (target) => Effect.succeed(target === origin ? selected : null),
+              ),
+          },
+        });
+        const prepare = preparePullRequestThread(manager, {
+          cwd,
+          reference: "81",
+          mode: "worktree",
+        });
+        if (login === "refused") {
+          expect((yield* Effect.flip(prepare))._tag).toBe("GitPullRequestMaterializationError");
+          return;
+        }
+        const result = yield* prepare;
+        expect(
+          (yield* runGit(result.worktreePath!, [
+            "rev-parse",
+            "--abbrev-ref",
+            "@{upstream}",
+          ])).stdout.trim(),
+        ).toBe("origin/feature");
+        expect((yield* runGit(cwd, ["config", "--get", "credential.helper"])).stdout.trim()).toBe(
+          helper("personal").command,
+        );
+      }),
   );
 
   it.effect("preserves fork upstream tracking when preparing a worktree PR thread", () =>

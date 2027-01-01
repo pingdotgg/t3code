@@ -23,6 +23,12 @@ import {
   type SourceControlProviderDiscoverySpec,
   type UnknownRemoteVerdict,
 } from "@t3tools/source-control-core/server/discovery";
+import {
+  HostCredentialSettings,
+  hostAccountsFor,
+  readSourceControlHostSettings,
+} from "@t3tools/source-control-core/shared/definition";
+import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as SourceControlHost from "@t3tools/source-control-core/server/SourceControlHost";
 
 import * as ServerConfig from "../config.ts";
@@ -224,6 +230,15 @@ function bindProviderContext(
         context: input.context ?? context,
       });
     }),
+    ...(provider.withChangeRequestCheckout === undefined
+      ? {}
+      : {
+          withChangeRequestCheckout: (input, checkout) =>
+            provider.withChangeRequestCheckout!(
+              { ...input, context: input.context ?? context },
+              checkout,
+            ),
+        }),
     createChangeRequest: Effect.fnUntraced(function* (input) {
       return yield* provider.createChangeRequest({
         ...input,
@@ -432,6 +447,36 @@ export const makeWithProviders = Effect.fn("makeSourceControlProviderRegistryWit
 
 const make = Effect.gen(function* () {
   const drivers = yield* BuiltInDrivers.SourceControlDrivers;
+  const git = yield* GitVcsDriver.GitVcsDriver;
+  const settings = yield* ServerSettings.ServerSettingsService;
+  const hosts = sourceControlDefinitions.definitions.filter(
+    (definition) => definition.credentials?.accountRules,
+  );
+  yield* git.registerCredentialHelper(
+    settings.getSettings.pipe(
+      Effect.map(({ sourceControlHosts }) => {
+        for (const { kind, publicHost } of hosts) {
+          if (!publicHost || !sourceControlHosts[kind]) continue;
+          const choice = readSourceControlHostSettings(
+            HostCredentialSettings,
+            sourceControlHosts[kind],
+          ).hosts[publicHost];
+          if (!choice?.enabled || !(choice.account || choice.owners || choice.repositories))
+            continue;
+          return Effect.fnUntraced(function* (url: string, push?: boolean) {
+            const repository = SourceControlProvider.httpsCredentialRepository(url, publicHost);
+            if (!repository || !hostAccountsFor(choice, repository).length) return null;
+            const provider = (yield* drivers.get(kind))?.sourceControl;
+            return provider?.gitCredentialHelper
+              ? yield* provider.gitCredentialHelper(url, push)
+              : null;
+          });
+        }
+        return undefined;
+      }),
+      Effect.mapError((cause) => new SourceControlProvider.GitCredentialLookupError({ cause })),
+    ),
+  );
   return yield* makeRegistry({
     get: (kind) =>
       drivers.get(kind).pipe(Effect.map((instance) => instance?.sourceControl ?? null)),

@@ -1,5 +1,6 @@
 import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { SpawnExecutableResolution } from "@t3tools/shared/shell";
 import { assert, describe, it } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Effect from "effect/Effect";
@@ -15,6 +16,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as TestClock from "effect/testing/TestClock";
 import {
   BranchLookup,
+  FetchCredentialHelper,
   userFacingSourceControlDetail,
 } from "@t3tools/source-control-core/server/SourceControlProvider";
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
@@ -159,12 +161,8 @@ function harness(input: {
   readonly remotes: string;
   readonly api?: Partial<GitHubRest.GitHubRest["Service"]>;
   readonly graphql?: GraphQlRespond;
-  readonly credential?: (
-    host: string,
-  ) => Effect.Effect<
-    GitHubCredentials.GitHubCredential,
-    GitHubCredentials.GitHubCredentialUnavailableError
-  >;
+  readonly credential?: GitHubCredentials.GitHubCredentials["Service"]["get"];
+  readonly appToken?: string;
   readonly localBranches?: ReadonlyArray<string>;
   readonly resolved?: string;
   readonly gitFailure?: unknown;
@@ -242,12 +240,21 @@ function harness(input: {
         }),
         GitHubQuota.layer,
         SourceControlRateLimit.layer,
-        appSignedOut,
+        input.appToken
+          ? Layer.mock(GitHubAppSignIn.GitHubAppSignIn)({
+              enabled: true,
+              token: () => Effect.succeedSome(input.appToken!),
+              invalidate: () => Effect.void,
+            })
+          : appSignedOut,
       ),
     ),
   );
   const layer = Layer.mergeAll(
     host,
+    Layer.succeed(SpawnExecutableResolution, (command) =>
+      command === "gh.exe" ? "C:\\Program Files\\GitHub CLI\\gh.exe" : undefined,
+    ),
     appSignedOut,
     Layer.mock(GitHubRest.GitHubRest)({
       withRepositoryAccount: (_input, effect) => effect,
@@ -790,6 +797,242 @@ describe("GitHubSourceControlProvider writes", () => {
 });
 
 describe("GitHubSourceControlProvider.checkoutChangeRequest", () => {
+  it.effect.each(["", "unix:path=/tmp/real-bus"])(
+    "uses the base login for private fork fetches with session bus %s",
+    (address) => {
+      const fork = "https://github.com/Someone/Web.git";
+      const { layer } = harness({
+        remotes: fork,
+        graphql: () => ({ pullRequest: node(42, "feature", "someone") }),
+        credential: (host, repository) =>
+          Effect.succeed({
+            host,
+            source: "gh",
+            namedLogin: true,
+            account: repository === "acme/web" ? "work" : "personal",
+            token: Redacted.make("private-token"),
+            fingerprint: "fp",
+          }),
+      });
+      return Effect.gen(function* () {
+        const policy = yield* GitHubRequestPolicy.GitHubRequestPolicy;
+        const gh = yield* GitHubSourceControlProvider.make.pipe(
+          Effect.provide(
+            Layer.mock(GitHubRest.GitHubRest)({
+              withRepositoryAccount: policy.withRepositoryAccount,
+              credential: policy.credential,
+            }),
+          ),
+        );
+        const selected = yield* gh.withChangeRequestCheckout!(
+          { cwd: "/repo", reference: "https://github.com/acme/web/pull/42" },
+          () =>
+            Effect.gen(function* () {
+              const helper = yield* FetchCredentialHelper;
+              assert.ok(helper);
+              assert.isNull(yield* helper("https://github.com/unrelated/web.git"));
+              return yield* helper(fork);
+            }),
+        );
+        assert.include(selected?.command, "'__github-git-credential' 'work'");
+        assert.include((yield* gh.gitCredentialHelper!(fork))?.command, "'personal'");
+        for (const authority of ["github.com", "user@github.com", "github.com:443"]) {
+          assert.include(
+            (yield* gh.gitCredentialHelper!(`https://${authority}/ACME/Web.git`))?.command,
+            "'work'",
+          );
+        }
+        assert.isNull(yield* gh.gitCredentialHelper!("https://github.com:8443/acme/web.git"));
+        assert.isNull(yield* gh.gitCredentialHelper!("https://user:pass@github.com/acme/web.git"));
+        assert.isNull(yield* gh.gitCredentialHelper!("git@github.com:acme/web.git"));
+        assert.isNull(
+          yield* gh.gitCredentialHelper!("https://github.com@elsewhere.example/acme/web.git"),
+        );
+        assert.strictEqual(
+          selected?.command.includes("DBUS_SESSION_BUS_ADDRESS=disabled:"),
+          address === "",
+        );
+        assert.notInclude(selected?.command, "private-token");
+        assert.isUndefined(yield* FetchCredentialHelper);
+      }).pipe(
+        Effect.provideService(HostProcess.Platform, "linux"),
+        Effect.provideService(HostProcess.UserId, 1000),
+        Effect.provideService(HostProcess.Environment, { DBUS_SESSION_BUS_ADDRESS: address }),
+        Effect.provideService(
+          FileSystem.FileSystem,
+          FileSystem.makeNoop({
+            exists: () => Effect.succeed(false),
+            readFileString: () => Effect.succeed(""),
+          }),
+        ),
+        Effect.provide(layer),
+      );
+    },
+  );
+
+  it.effect(
+    "keeps the original remote's login for a renamed repository, its canonical URL and fork",
+    () => {
+      const original = "https://github.com/acme/old.git";
+      const { layer } = harness({
+        remotes: remotesOutput(["origin", original]),
+        graphql: () => ({ pullRequest: node(42, "feature", "someone") }),
+        credential: (host, repository) =>
+          Effect.succeed({
+            host,
+            source: "gh",
+            namedLogin: true,
+            ruled: true,
+            account: repository === "acme/old" ? "work" : "personal",
+            token: Redacted.make("fake-token"),
+            fingerprint: "fp",
+          }),
+      });
+      return Effect.gen(function* () {
+        const policy = yield* GitHubRequestPolicy.GitHubRequestPolicy;
+        const gh = yield* GitHubSourceControlProvider.make.pipe(
+          Effect.provide(
+            Layer.mock(GitHubRest.GitHubRest)({
+              withRepositoryAccount: policy.withRepositoryAccount,
+              credential: policy.credential,
+            }),
+          ),
+        );
+        yield* gh.withChangeRequestCheckout!({ cwd: "/repo", reference: "42" }, (request) =>
+          Effect.gen(function* () {
+            assert.strictEqual(request.url, "https://github.com/acme/web/pull/42");
+            assert.strictEqual(
+              (yield* GitHubRequestPolicy.GitHubCredentialRepository)?.held?.account,
+              "work",
+            );
+            const helper = yield* FetchCredentialHelper;
+            assert.ok(helper);
+            for (const url of [
+              original,
+              "https://github.com/acme/web",
+              "https://github.com/someone/web.git",
+            ]) {
+              const login = yield* helper(url);
+              assert.strictEqual(login?.account, "work");
+              assert.deepStrictEqual(
+                login?.redirectUrls,
+                url === original
+                  ? ["https://github.com/acme/web", "https://github.com/acme/web.git"]
+                  : undefined,
+              );
+            }
+          }),
+        );
+      }).pipe(Effect.provide(layer));
+    },
+  );
+
+  it.effect("pins gh.exe and the Git login while the app handles API requests", () => {
+    const { layer } = harness({
+      remotes: "",
+      appToken: "app-token",
+      credential: (host) =>
+        Effect.succeed({
+          host,
+          source: "gh",
+          namedLogin: true,
+          account: "work",
+          token: Redacted.make("private-token"),
+          fingerprint: "fp",
+        }),
+    });
+    return Effect.gen(function* () {
+      const policy = yield* GitHubRequestPolicy.GitHubRequestPolicy;
+      assert.strictEqual(
+        (yield* policy.credential("github.com", { repository: "acme/web" })).source,
+        "app",
+      );
+      const gh = yield* GitHubSourceControlProvider.make.pipe(
+        Effect.provide(Layer.mock(GitHubRest.GitHubRest)({ credential: policy.credential })),
+      );
+      const helper = gh.gitCredentialHelper!("https://github.com/acme/web.git");
+      assert.include(
+        (yield* helper)?.command,
+        "'__github-git-credential' 'work' 'C:\\Program Files\\GitHub CLI\\gh.exe'",
+      );
+      for (const unsafe of [
+        undefined,
+        "gh.exe",
+        ".\\gh.exe",
+        "C:gh.exe",
+        "\\gh.exe",
+        "C:\\bin\\gh.cmd",
+      ]) {
+        const error = yield* helper.pipe(
+          Effect.provideService(SpawnExecutableResolution, () => unsafe),
+          Effect.flip,
+        );
+        assert.strictEqual(error.account, "work");
+      }
+    }).pipe(Effect.provide(layer), Effect.provideService(HostProcess.Platform, "win32"));
+  });
+
+  it.effect("stops a push, but not a fetch, when gh passed over the chosen login", () => {
+    const web = "https://github.com/acme/web.git";
+    const { layer } = harness({
+      remotes: "",
+      credential: (host, repository) =>
+        repository === "acme/none"
+          ? Effect.fail(new GitHubCredentials.GitHubNotSignedInError({ host, account: "work" }))
+          : Effect.succeed({
+              host,
+              source: "gh",
+              // The host's own account answered for acme/web, and the active login for the rest.
+              ...(repository === "acme/web" ? { namedLogin: true } : {}),
+              account: "personal",
+              // An old gh cannot select a login, so nothing was passed over.
+              ...(repository === "acme/old-gh" ? {} : { passedOver: "work" }),
+              token: Redacted.make("private-token"),
+              fingerprint: "fp",
+            }),
+    });
+    return Effect.gen(function* () {
+      const policy = yield* GitHubRequestPolicy.GitHubRequestPolicy;
+      const gh = yield* GitHubSourceControlProvider.make.pipe(
+        Effect.provide(Layer.mock(GitHubRest.GitHubRest)({ credential: policy.credential })),
+      );
+      for (const name of ["web", "active", "none"]) {
+        const url = `https://github.com/acme/${name}.git`;
+        const error = yield* Effect.flip(gh.gitCredentialHelper!(url, true));
+        assert.strictEqual(error.account, "work");
+      }
+      assert.isNull(yield* gh.gitCredentialHelper!("https://github.com/acme/old-gh.git", true));
+      assert.include((yield* gh.gitCredentialHelper!(web))?.command, "'personal'");
+      assert.isNull(yield* gh.gitCredentialHelper!("https://github.com/acme/active.git"));
+      assert.isNull(yield* gh.gitCredentialHelper!("https://github.com/acme/none.git"));
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("reports transient credential failures but leaves older gh installations to Git", () =>
+    Effect.gen(function* () {
+      const gh = yield* makeProvider({
+        credential: (host, options) => {
+          const login = { host, account: "work", cause: new Error("lookup failed") };
+          if (options?.repository === "acme/web")
+            return Effect.fail(
+              new GitHubCredentials.GitHubCliTimeoutError({ ...login, timeoutMs: 10000 }),
+            );
+          if (options?.repository === "acme/api")
+            return Effect.fail(new GitHubCredentials.GitHubCliFailedError(login));
+          return Effect.fail(new GitHubCredentials.GitHubCliOutdatedError({ host }));
+        },
+      });
+      for (const name of ["web", "api"]) {
+        const failure = yield* Effect.flip(
+          gh.gitCredentialHelper!(`https://github.com/acme/${name}.git`, true),
+        );
+        assert.strictEqual(failure._tag, "GitCredentialLookupError");
+        assert.strictEqual(failure.account, "work");
+      }
+      assert.isNull(yield* gh.gitCredentialHelper!("https://github.com/acme/other.git"));
+    }),
+  );
+
   it.effect("refuses a fork checkout when the base's default branch cannot be read", () => {
     const { layer, git } = harness({
       remotes: remotesOutput(["origin", "git@github.com:acme/web.git"]),
