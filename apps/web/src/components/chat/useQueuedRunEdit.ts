@@ -50,6 +50,7 @@ import {
   useComposerDraftStore,
   type ComposerFileAttachment,
   type ComposerImageAttachment,
+  type ComposerThreadDraftState,
   type ComposerThreadTarget,
 } from "../../composerDraftStore";
 import { useStableCallback } from "../../hooks/useStableCallback";
@@ -99,6 +100,11 @@ import {
   type EditingQueuedRun,
 } from "./queuedMessageEdit";
 import type { QueuedMessageStashMove } from "./useComposerStash";
+
+// An empty edit can still own a server hold. Its revision isn't sendable content.
+function hasSavedEdit(draft: ComposerThreadDraftState | null | undefined) {
+  return draft?.queuedSteerRevision !== undefined || composerDraftHasUserContent(draft);
+}
 
 interface QueuedRunEditContent {
   readonly modelSelection: ModelSelection;
@@ -378,11 +384,7 @@ export function useQueuedRunEdit(input: {
     const target = queuedRunEditDraftId(routeThreadRef, runId);
     const savedDraft = useComposerDraftStore.getState().getComposerDraft(target);
     // Another mount of the thread, or a StrictMode replay, may have reopened or settled it already.
-    if (
-      resume &&
-      (queuedRunEdits.get(editKey) !== null || !composerDraftHasUserContent(savedDraft))
-    )
-      return;
+    if (resume && (queuedRunEdits.get(editKey) !== null || !hasSavedEdit(savedDraft))) return;
     // Only Save or Cancel ends an edit; opening another would drop what was typed.
     if (editing !== null && editing.runId !== runId) return;
     const expectedSteerRevision = resume
@@ -590,9 +592,8 @@ export function useQueuedRunEdit(input: {
     storedEdit === null
       ? serverProjection?.runs.find(
           (run) =>
-            composerDraftHasUserContent(
-              store.draftsByThreadKey[queuedRunEditDraftId(routeThreadRef, run.id)],
-            ) && findMessage(run) !== undefined,
+            hasSavedEdit(store.draftsByThreadKey[queuedRunEditDraftId(routeThreadRef, run.id)]) &&
+            findMessage(run) !== undefined,
         )
       : undefined,
   );

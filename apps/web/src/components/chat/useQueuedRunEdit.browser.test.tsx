@@ -399,7 +399,7 @@ describe("useQueuedRunEdit", () => {
         view(THREAD_A, "queued", hook, undefined, undefined, { revision, held: true });
       const second = CommandId.make("second");
       if (reload) {
-        useComposerDraftStore.getState().setPrompt(queuedRunEditDraftId(THREAD_A, RUN), "changed", {
+        useComposerDraftStore.getState().setPrompt(queuedRunEditDraftId(THREAD_A, RUN), "", {
           queuedSteerRevision: first,
         });
       }
@@ -415,6 +415,11 @@ describe("useQueuedRunEdit", () => {
           }),
         );
         await screen.rerender(held(second));
+      } else {
+        expect(requireHook(hook).editingRunId).toBe(RUN);
+        await act(() =>
+          useComposerDraftStore.getState().setPrompt(requireHook(hook).draftTarget, "changed"),
+        );
       }
       const input = expect.objectContaining({ expectedSteerRevision: first });
       const onError = vi.fn();
@@ -429,6 +434,11 @@ describe("useQueuedRunEdit", () => {
       expect(move.unstash).toHaveBeenCalledOnce();
       expect(promptOf(requireHook(hook).draftTarget)).toBe("changed");
       await act(() => requireHook(hook).cancelEdit());
+      expect(mocks.holdSteer).toHaveBeenCalledWith(
+        expect.objectContaining({
+          input: expect.objectContaining({ revision: first, release: true }),
+        }),
+      );
     },
   );
 

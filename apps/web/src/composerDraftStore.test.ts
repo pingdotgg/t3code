@@ -88,6 +88,7 @@ import {
   subscribeMovedComposerDrafts,
   type ComposerFileAttachment,
   type ComposerImageAttachment,
+  composerDraftHasUserContent,
   composerFileNeedsReattach,
   hydrateImagesFromPersisted,
   partializeComposerDraftStoreState,
@@ -1108,17 +1109,18 @@ describe("composerDraftStore project draft thread mapping", () => {
     resetComposerDraftStore();
   });
 
-  it("keeps the opened steer revision through a rewrite and reload, but not a move to a normal draft", () => {
+  it("keeps a cleared steer edit through reload without making it sendable or moving its revision", () => {
     const store = useComposerDraftStore.getState();
     const thread = scopeThreadRef(TEST_ENVIRONMENT_ID, threadId);
     const target = queuedRunEditDraftId(thread, "run:edit");
     const revision = CommandId.make("steer:original");
     store.setPrompt(target, "first", { queuedSteerRevision: revision });
     store.setPrompt(target, "");
-    store.setPrompt(target, "rewritten");
     const persisted = partializeComposerDraftStoreState(useComposerDraftStore.getState());
     const hydrated = useComposerDraftStore.persist.getOptions().merge!(persisted, store);
     expect(hydrated.draftsByThreadKey[target]?.queuedSteerRevision).toBe(revision);
+    expect(composerDraftHasUserContent(hydrated.draftsByThreadKey[target])).toBe(false);
+    store.setPrompt(target, "rewritten");
     store.moveComposerContent(target, thread);
     expect(store.getComposerDraft(thread)?.prompt).toBe("rewritten");
     expect(store.getComposerDraft(thread)?.queuedSteerRevision).toBeUndefined();

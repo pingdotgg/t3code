@@ -2471,9 +2471,13 @@ function normalizePersistedDraftsByThreadId(
       activeProvider = modelSelection?.instanceId ?? null;
     }
 
+    const queuedSteerRevision = isCommandId(draftCandidate.queuedSteerRevision)
+      ? draftCandidate.queuedSteerRevision
+      : undefined;
     const hasModelData =
       Object.keys(modelSelectionByProvider).length > 0 || activeProvider !== null;
     if (
+      queuedSteerRevision === undefined &&
       promptCandidate.length === 0 &&
       attachments.length === 0 &&
       files.length === 0 &&
@@ -2503,10 +2507,7 @@ function normalizePersistedDraftsByThreadId(
             })();
     nextDraftsByThreadKey[normalizedThreadKey] = {
       prompt,
-      ...(draftCandidate.queuedSteerRevision !== undefined &&
-      isCommandId(draftCandidate.queuedSteerRevision)
-        ? { queuedSteerRevision: draftCandidate.queuedSteerRevision }
-        : {}),
+      ...(queuedSteerRevision !== undefined ? { queuedSteerRevision } : {}),
       attachments,
       ...(files.length > 0 ? { files } : {}),
       ...(terminalContexts.length > 0 ? { terminalContexts } : {}),
@@ -2646,6 +2647,7 @@ export function partializeComposerDraftStoreState(
     const hasModelData =
       Object.keys(draft.modelSelectionByProvider).length > 0 || draft.activeProvider !== null;
     if (
+      draft.queuedSteerRevision === undefined &&
       draft.prompt.length === 0 &&
       attachments.length === 0 &&
       draft.files.length === 0 &&
