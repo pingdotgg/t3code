@@ -193,6 +193,7 @@ function SecretRequestCard(props: {
             : "minus"
       }
       label={`${textDirectionIsolate(item.label)}${item.label}${POP_DIRECTIONAL_ISOLATE} · ${display.label}`}
+      wrap={display.kind === "pending-elsewhere"}
     />
   );
 }

@@ -80,10 +80,11 @@ export function Eyebrow(props: { readonly children: string }) {
   );
 }
 
-/** An answered request: a glyph and its outcome. */
+/** An answered request: a glyph and its one-line outcome, or the whole sentence with `wrap`. */
 export function RequestOutcome(props: {
   readonly icon: string;
   readonly label: string;
+  readonly wrap?: boolean;
   readonly onPress?: () => void;
 }) {
   const theme = useTheme();
@@ -99,7 +100,12 @@ export function RequestOutcome(props: {
       }}
     >
       <Icon name={props.icon} size={13} color={theme.iconSubtle} />
-      <Text fontSize={14} color={theme.muted} layout={{ flex: 1 }}>
+      <Text
+        fontSize={14}
+        color={theme.muted}
+        numberOfLines={props.wrap ? 0 : 2}
+        layout={{ flex: 1 }}
+      >
         {props.label}
       </Text>
     </View>

@@ -205,8 +205,8 @@ const PENDING_DISPLAY: SecretRequestDisplay = { kind: "pending" };
 
 /**
  * `visibility` is the projected row's: a request inherited from another
- * thread (a fork) can only be answered where it was asked. `denied` is for a device paired
- * without the access an answer needs.
+ * thread (a fork) can only be answered where it was asked. `denied` is for a
+ * device paired without the access an answer needs.
  */
 export function secretRequestDisplay(
   item: Pick<SecretRequestItem, "secretStatus">,
