@@ -644,6 +644,7 @@ export function createReadAloudController(
     const pendingMath = prepareMath(markdown);
     const pendingEmoji = prepareReadAloudEmoji(markdown);
     if (pendingMath instanceof Promise || pendingEmoji) {
+      // Cancelling this retry must not report the previous failure again.
       if (state.id === id && state.status === "error") state = { id: null, status: "idle" };
       publishPreparation();
     }
