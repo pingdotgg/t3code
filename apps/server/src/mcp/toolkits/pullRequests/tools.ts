@@ -504,6 +504,12 @@ const UnwatchPullRequestInput = Schema.Struct({
 
 const WatchPullRequestInput = Schema.Struct({
   ...UnwatchPullRequestInput.fields,
+  wakeOnBehind: Schema.optional(
+    Schema.Boolean.annotate({
+      description:
+        "Wake when the branch falls behind its base, even without conflicts. Off by default. Omit to keep the current setting.",
+    }),
+  ),
   until: Schema.optional(
     PullRequestWatchUntil.annotate({
       description:

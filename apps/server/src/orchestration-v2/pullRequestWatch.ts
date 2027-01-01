@@ -41,6 +41,7 @@ export type PullRequestWatchChange =
   | { readonly kind: "remarks"; readonly remarks: ReadonlyArray<PullRequestComment> }
   | { readonly kind: "no-checks"; readonly minutes: number }
   | { readonly kind: "conflicting" }
+  | { readonly kind: "behind" }
   | { readonly kind: "needs-rebase" }
   | { readonly kind: "merge-queue-removed"; readonly reason: string | null };
 
@@ -243,6 +244,7 @@ export function evaluatePullRequestWatch(
     | "mergeability"
     | "viewer"
     | "author"
+    | "baseComparison"
     | "rebaseRequired"
     | "mergeQueueRemoval"
   >,
@@ -492,6 +494,18 @@ export function evaluatePullRequestWatch(
   if (detail.mergeability === "conflicting" && !toldConflict) {
     changes.push({ kind: "conflicting" });
   }
+  const toldBehind = !headMoved && watch.behind === true;
+  const behind =
+    detail.baseComparison === "behind" || (toldBehind && detail.baseComparison !== "up-to-date");
+  if (
+    watch.wakeOnBehind &&
+    behind &&
+    !toldBehind &&
+    detail.mergeability !== "conflicting" &&
+    !detail.rebaseRequired
+  ) {
+    changes.push({ kind: "behind" });
+  }
   const toldRebase = !headMoved && watch.rebaseRequired === true;
   if (detail.rebaseRequired === true && !toldRebase) {
     changes.push({ kind: "needs-rebase" });
@@ -549,6 +563,7 @@ export function evaluatePullRequestWatch(
       checksAwaitedSince,
       checksPending,
       ...(checksExpected && { checksExpected }),
+      ...(watch.wakeOnBehind && { wakeOnBehind: true, ...(behind && { behind: true as const }) }),
       ...(watch.until !== undefined && { until: watch.until }),
     },
     exhausted: commentsOnly && wakes >= PULL_REQUEST_WATCH_WAKE_LIMIT,
@@ -741,6 +756,8 @@ function changeLines(
       return [
         `- No checks have reported${context.commit} after ${change.minutes} minutes. None may be configured to run on this change.`,
       ];
+    case "behind":
+      return [`- The branch is behind ${context.baseBranch}.`];
     case "needs-rebase":
       return [`- The branch requires a rebase onto ${context.baseBranch}.`];
     case "conflicting":
@@ -760,6 +777,7 @@ const SUMMARY: Record<PullRequestWatchChange["kind"], string> = {
   remarks: "new comments",
   "no-checks": "no checks reported",
   conflicting: "merge conflict",
+  behind: "behind base branch",
   "needs-rebase": "rebase required",
   "merge-queue-removed": "removed from merge queue",
 };

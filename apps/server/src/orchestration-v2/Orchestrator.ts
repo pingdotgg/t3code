@@ -1310,11 +1310,12 @@ function syncedPullRequestWatch(
 ): ThreadPullRequestWatch | undefined {
   if (command.watch === null) return undefined;
   // Only the agent sets these, so a read in flight keeps what the watch has now.
-  const watch = withUntil(
+  const watch = withWatchOptions(
     existing?.requestedAt === undefined
       ? command.watch
       : { ...command.watch, requestedAt: existing.requestedAt },
     existing?.until ?? "checks",
+    existing?.wakeOnBehind ?? false,
   );
   // A push cleared the answer while this read was in flight, so its answer is the old head's.
   if (command.checksPendingBefore === undefined || existing?.checksPending !== undefined) {
@@ -1323,14 +1324,19 @@ function syncedPullRequestWatch(
   return withoutChecksAnswer(watch);
 }
 
-function withUntil(
+function withWatchOptions(
   watch: ThreadPullRequestWatch,
-  until: PullRequestWatchUntil | undefined,
+  until: PullRequestWatchUntil = watch.until ?? "checks",
+  wakeOnBehind: boolean = watch.wakeOnBehind ?? false,
 ): ThreadPullRequestWatch {
-  if (until === undefined || until === (watch.until ?? "checks")) return watch;
-  if (until === "merged") return { ...watch, until };
-  const { until: _checks, ...rest } = watch;
-  return rest;
+  if (until === (watch.until ?? "checks") && wakeOnBehind === (watch.wakeOnBehind ?? false))
+    return watch;
+  const { until: _until, wakeOnBehind: _wake, behind, ...rest } = watch;
+  return {
+    ...rest,
+    ...(until === "merged" && { until }),
+    ...(wakeOnBehind && { wakeOnBehind, behind }),
+  };
 }
 
 const withoutChecksAnswer = (
@@ -7663,7 +7669,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 : existing.watch
               : !command.watching
                 ? undefined
-                : withUntil(
+                : withWatchOptions(
                     (existing.watch && { ...existing.watch, requestedAt: startedAt }) ?? {
                       startedAt,
                       headSha: null,
@@ -7716,6 +7722,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                       wakes: 0,
                     },
                     command.until,
+                    command.wakeOnBehind,
                   );
           if (watch === existing.watch && links === linked) return thread;
           const final =

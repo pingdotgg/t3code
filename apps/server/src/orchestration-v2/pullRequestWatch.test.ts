@@ -194,6 +194,22 @@ describe("evaluatePullRequestWatch", () => {
     }
   });
 
+  it("only wakes opted-in watches once per observed stretch behind the base", () => {
+    const behind = detail({ baseComparison: "behind" });
+    const read = (state: ThreadPullRequestWatch, value = behind) =>
+      evaluatePullRequestWatch(state, value, []);
+    assert.deepEqual(read(watch()).changes, []);
+    const first = read(watch({ wakeOnBehind: true }));
+    assert.deepEqual(first.changes, [{ kind: "behind" }]);
+    const unknown = read(first.next, detail({ baseComparison: "unknown" }));
+    assert.deepEqual(read(unknown.next).changes, []);
+    const caughtUp = read(first.next, detail({ baseComparison: "up-to-date" }));
+    assert.deepEqual(read(caughtUp.next).changes, [{ kind: "behind" }]);
+    assert.deepEqual(read(first.next, { ...behind, headSha: "bbbbbbbbbb" }).changes, [
+      { kind: "behind" },
+    ]);
+  });
+
   it("baselines existing failures but reports an existing conflict and rebase once", () => {
     const broken = detail({
       checks: [check("lint", "failure"), check("test", "pending")],
