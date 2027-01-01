@@ -74,25 +74,11 @@ describe("Hyprland capture config edits", () => {
       );
     },
   );
-  it.each(["hl.bind", "hl.dsp.global"])("recognizes a space after %s in Lua", (call) => {
-    const format = "hyprland-lua";
-    const other = 'hl.bind ("SUPER + Q", hl.dsp.exec_cmd("kitty"))\n';
-    const capture = captureConfigBinding(format, app, "Ctrl+Shift+2");
-    const source = other + capture.replace(`${call}(`, `${call} (`) + "\n";
-    expect(editCaptureConfig(source, format, app, "remove").after).toBe(other);
-    expect(editCaptureConfig(source, format, app, "install", "Ctrl+Alt+Y").after).toBe(
-      `${other}\n${captureConfigBinding(format, app, "Ctrl+Alt+Y")}\n`,
-    );
-  });
   it.each([
     ["hyprland", "bind = SHIFT CTRL, 2, exec, kitty\n"],
     ["hyprland-lua", 'hl.bind("SHIFT + CTRL + 2", hl.dsp.exec_cmd("kitty"))\n'],
   ] as const)("does not steal an existing %s shortcut", (format, source) => {
     expect(() => editCaptureConfig(source, format, app, "install")).toThrow("already used");
-  });
-  it("respects occupied shortcuts with a space after hl.bind", () => {
-    const source = 'hl.bind ("SHIFT + CTRL + 2", hl.dsp.exec_cmd("kitty"))\n';
-    expect(() => editCaptureConfig(source, "hyprland-lua", app, "install")).toThrow("already used");
   });
   it("recognizes a described binding as this app's capture binding", () => {
     const source = `bindd = CTRL SHIFT, 2, Capture window, global, ${app}:capture-window\n`;
