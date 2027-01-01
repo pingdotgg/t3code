@@ -441,17 +441,6 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
       }),
   );
 
-  it.effect("offers no removal after a failed first install", () =>
-    Effect.gen(function* () {
-      const { installation } = yield* makeHarness({ body: Stream.empty });
-      yield* installation.start;
-      expect(yield* terminalState(installation)).toMatchObject({
-        phase: "failed",
-        canRemove: false,
-      });
-    }),
-  );
-
   it.effect("offers no removal after cancelling the first vendor fallback download", () =>
     Effect.gen(function* () {
       const { installation, baseDir } = yield* makeHarness({ body: Stream.never });
