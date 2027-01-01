@@ -6,7 +6,9 @@ import {
   keepsSavedValue,
   newVariableDraft,
   PROJECT_AGENTS_NOTE,
-  STARTUP_HINT,
+  STARTUP_OPTIONS,
+  startupOption,
+  startupPatch,
   STARTUP_LABEL,
   transportHasStoredSecrets,
   VARIABLE_REFERENCE_HINT,
@@ -142,6 +144,7 @@ function McpServerForm({ editor }: { readonly editor: Editor }) {
   };
 
   const http = draft.kind === "http";
+  const startup = startupOption(draft);
   const problemIn = (section: FormSection) =>
     problem !== undefined && draftProblemSection(problem) === section
       ? m(draftProblemCopy(problem))
@@ -315,12 +318,13 @@ function McpServerForm({ editor }: { readonly editor: Editor }) {
           />
         </GroupedSection>
         {http ? null : (
-          <GroupedSection key="startup" footer={m(STARTUP_HINT)}>
-            <ToggleRow
-              title={m(STARTUP_LABEL)}
-              value={draft.eager}
+          <GroupedSection key="startup" footer={m(startup.description)}>
+            <ChoiceMenuRow
+              label={m(STARTUP_LABEL)}
+              options={STARTUP_OPTIONS}
+              selected={startup.id}
               disabled={fixed || !canSetStartup}
-              onChange={(eager) => update({ eager })}
+              onSelect={(id) => update(startupPatch(id))}
             />
           </GroupedSection>
         )}

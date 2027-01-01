@@ -53,8 +53,8 @@ export interface McpServerDraft {
   readonly savedArgs?: ReadonlyArray<string>;
   /** Starts with every session, not on first use. Command servers only. */
   readonly eager: boolean;
-  /** `eager` as an edit opened. A save sends it only when changed, so newer choices stay. */
-  readonly openedEager?: boolean;
+  readonly releaseAfterDiscovery: boolean;
+  readonly openedStartup?: (typeof STARTUP_OPTIONS)[number]["id"];
   readonly url: string;
   readonly variables: ReadonlyArray<McpVariableDraft>;
   /** A client registered with the server's sign-in, for servers that don't register one. */
@@ -102,7 +102,7 @@ export function initialDraft(
     case "edit": {
       const eager =
         settings !== null && mcpServerStartsEagerly(settings, mode.projectId, mode.name);
-      return { ...draftOf(mode.name, mode.config.transport), eager, openedEager: eager };
+      return withOpeningStartup(draftOf(mode.name, mode.config.transport), eager);
     }
     case "import":
       return draftOf(mode.name, mode.server.transport);
@@ -124,10 +124,43 @@ export const transportHasStoredSecrets = (transport: McpServerTransport): boolea
   ) ||
   (transport.type === "http" && transport.oauth?.clientSecret?.valueRedacted === true);
 
-export const STARTUP_LABEL = msg("Start with every session");
-export const STARTUP_HINT = msg(
-  "Agents otherwise start it when they first use one of its tools. Turn this on for a server that watches files or opens a port.",
-);
+export const STARTUP_LABEL = msg("Startup behavior");
+export const STARTUP_OPTIONS = [
+  {
+    id: "eager",
+    title: msg("Start with every session"),
+    description: msg("Use for servers that watch files or open a port."),
+  },
+  {
+    id: "lazy",
+    title: msg("On demand (default)"),
+    description: msg("Start when an agent needs the tool list or calls a tool."),
+  },
+  {
+    id: "release",
+    title: msg("Save memory"),
+    description: msg(
+      "Stop after saving the tool list. The first tool call restarts the server and may take longer.",
+    ),
+  },
+] as const;
+
+export const startupOption = (draft: McpServerDraft) =>
+  draft.eager
+    ? STARTUP_OPTIONS[0]
+    : draft.releaseAfterDiscovery
+      ? STARTUP_OPTIONS[2]
+      : STARTUP_OPTIONS[1];
+
+export function withOpeningStartup(draft: McpServerDraft, eager: boolean): McpServerDraft {
+  const opened = { ...draft, eager };
+  return { ...opened, openedStartup: startupOption(opened).id };
+}
+
+export const startupPatch = (id: (typeof STARTUP_OPTIONS)[number]["id"]) => ({
+  eager: id === "eager",
+  releaseAfterDiscovery: id === "release",
+});
 
 /** The names a draft can't take: every server's on the environment, except the one being edited. */
 export function takenServerNames(
@@ -154,6 +187,7 @@ export function draftOf(name: string, transport?: McpServerTransport): McpServer
     args: transport?.type === "stdio" ? transport.args.map((arg) => newArgumentRow(arg)) : [],
     ...(transport?.type === "stdio" ? { savedArgs: transport.args } : {}),
     eager: false,
+    releaseAfterDiscovery: transport?.type === "stdio" && transport.releaseAfterDiscovery === true,
     url: transport?.type === "http" ? transport.url : "",
     variables,
     oauth: oauthDraftOf(transport?.type === "http" ? transport.oauth : undefined),
@@ -361,6 +395,7 @@ export function draftConfig(
           type: "stdio",
           command: draft.command.trim(),
           args: argumentsOf(draft),
+          ...(draft.releaseAfterDiscovery ? { releaseAfterDiscovery: true } : {}),
           env: variables,
         }
       : {
@@ -401,18 +436,21 @@ export async function saveServerDraft(
   readonly result: AtomCommandResult<unknown, unknown> | null;
 }> {
   const name = draft.name.trim();
+  const previous = mode.kind === "edit" ? mode.config.transport : undefined;
+  const setsStartup =
+    canSetStartup && draft.kind === "stdio" && startupOption(draft).id !== draft.openedStartup;
   // An import is off only when every agent that names it has it switched off.
   const config = draftConfig(
-    draft,
+    !setsStartup && previous?.type === "stdio"
+      ? { ...draft, releaseAfterDiscovery: previous.releaseAfterDiscovery === true }
+      : draft,
     mode.kind === "edit"
       ? mode.config
       : mode.kind === "import"
         ? { enabled: mode.server.sources.some((source) => source.disabled !== true) }
         : undefined,
   );
-  const setsStartup = canSetStartup && draft.kind === "stdio" && draft.eager !== draft.openedEager;
   const projectId = mode.kind === "edit" ? mode.projectId : undefined;
-  const previous = mode.kind === "edit" ? mode.config.transport : undefined;
   if (
     previous?.type === "http" &&
     (config.transport.type !== "http" || config.transport.url !== previous.url)

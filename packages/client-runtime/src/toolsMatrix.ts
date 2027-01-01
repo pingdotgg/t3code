@@ -46,6 +46,7 @@ import {
   saveServerDraft,
   siblingServers,
   transportHasStoredSecrets,
+  withOpeningStartup,
 } from "./mcpServerForm.ts";
 import type { AtomCommandResult } from "./state/runtime.ts";
 import { type createServerEnvironmentAtoms, writeAgentMcpServerOff } from "./state/server.ts";
@@ -616,7 +617,12 @@ const definitionKey = (transport: McpServerTransport) => {
       .sort(([left], [right]) => left.localeCompare(right));
   return JSON.stringify(
     transport.type === "stdio"
-      ? [transport.command, transport.args, variables(transport.env)]
+      ? [
+          transport.command,
+          transport.args,
+          variables(transport.env),
+          transport.releaseAfterDiscovery === true,
+        ]
       : [
           transport.url,
           variables(transport.headers),
@@ -1140,6 +1146,7 @@ export type ToolFormChoice = EnvironmentFormChoice<ToolsEnvironment, McpServerDr
 /** Whether two drafts save the same server. */
 export const sameServerDraft = (left: McpServerDraft, right: McpServerDraft) =>
   left.name.trim() === right.name.trim() &&
+  left.eager === right.eager &&
   JSON.stringify(draftConfig(left)) === JSON.stringify(draftConfig(right));
 
 /**
@@ -1230,7 +1237,7 @@ export function toolFormDraft(
   const draft = drafts[0] ?? initialDraft(mode, null);
   if (mode.kind !== "edit") return draft;
   const eager = drafts.length > 0 && drafts.every((entry) => entry.eager);
-  return { ...draft, eager, openedEager: eager };
+  return withOpeningStartup(draft, eager);
 }
 
 /** The names a draft can't take on any of the chosen environments. */

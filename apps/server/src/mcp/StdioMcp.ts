@@ -245,6 +245,8 @@ export const makeStdioRoute = Effect.fn("McpGateway.makeStdioRoute")(function* <
     // A change notification invalidates the previous request until Claude asks again.
     const pending = new Map<string, Message | undefined>();
     let calls = 0;
+    let discoveryOnly = server.transport.releaseAfterDiscovery === true;
+    let discoverySaved = false;
     let closed = false;
     const writes = yield* Semaphore.make(1);
     let learning = save;
@@ -256,13 +258,17 @@ export const makeStdioRoute = Effect.fn("McpGateway.makeStdioRoute")(function* <
       );
     };
     const snapshot = Effect.gen(function* () {
+      discoverySaved = false;
       if (closed || pending.size || !learning) return;
       const value = Option.getOrUndefined(parseCatalog({ handshake, stateless, pages }));
       if (!value) return yield* forget;
       const complete = unrefreshed.size === 0;
       const saved = yield* Effect.isSuccess(learning(value, complete));
       if (saved && complete) unrefreshed = new Set(Object.keys(pages));
-      if (saved && !closed && !pending.size) latest = value;
+      if (saved && !closed && !pending.size) {
+        latest = value;
+        discoverySaved = !!value.pages[pageKey({ method: "tools/list" })]?.result;
+      }
     });
     // Claude can request templates without requesting resources, or skip advertised lists.
     // Serialize the snapshots so a slow earlier write cannot replace a later one.
@@ -297,6 +303,12 @@ export const makeStdioRoute = Effect.fn("McpGateway.makeStdioRoute")(function* <
     );
     let subscription: Message | undefined;
     let live: ReturnType<typeof connectStdio> | undefined;
+    const finishCall = () => {
+      calls--;
+      if (discoveryOnly && discoverySaved && calls === 0 && !pending.size && !closed) {
+        live?.close();
+      }
+    };
     let ready: Promise<typeof live> | undefined;
     let listeners = 0;
     let listened = false;
@@ -315,6 +327,7 @@ export const makeStdioRoute = Effect.fn("McpGateway.makeStdioRoute")(function* <
     };
     const push = (event: Message) => {
       if (closed) return;
+      if (event.id !== undefined) discoveryOnly = false;
       const list =
         event.method?.startsWith("notifications/") && event.method.endsWith("/list_changed")
           ? event.method.slice("notifications/".length, -"_changed".length)
@@ -343,6 +356,7 @@ export const makeStdioRoute = Effect.fn("McpGateway.makeStdioRoute")(function* <
     };
     // All concurrent requests share one bounded handshake. The caller owns the tool deadline.
     const start = (init: Message) => {
+      discoverySaved = false;
       let connection: Connection | undefined;
       const seen = rests;
       return Effect.tryPromise({
@@ -385,11 +399,7 @@ export const makeStdioRoute = Effect.fn("McpGateway.makeStdioRoute")(function* <
               }).pipe(
                 Effect.flatMap((response) => record(request, response)),
                 Effect.ignore,
-                Effect.ensuring(
-                  Effect.sync(() => {
-                    calls--;
-                  }),
-                ),
+                Effect.ensuring(Effect.sync(finishCall)),
                 Effect.forkDetach,
               );
             }
@@ -552,6 +562,7 @@ export const makeStdioRoute = Effect.fn("McpGateway.makeStdioRoute")(function* <
           ),
         );
       }
+      if (!message.method || !lists.has(message.method)) discoveryOnly = false;
       const page = latest?.pages[pageKey(message)];
       if (page && (!live || live.closed)) {
         if (refresh && learning) pending.set(message.method, message);
@@ -601,7 +612,7 @@ export const makeStdioRoute = Effect.fn("McpGateway.makeStdioRoute")(function* <
       }).pipe(
         Effect.ensuring(
           Effect.sync(() => {
-            calls--;
+            finishCall();
             if (waiting.get(message.id) === message) waiting.delete(message.id);
           }),
         ),

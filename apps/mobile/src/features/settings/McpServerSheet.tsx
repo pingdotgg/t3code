@@ -9,7 +9,9 @@ import {
   PROJECT_AGENTS_NOTE,
   takenServerNames,
   VARIABLE_REFERENCE_HINT,
-  STARTUP_HINT,
+  STARTUP_OPTIONS,
+  startupOption,
+  startupPatch,
   STARTUP_LABEL,
   transportHasStoredSecrets,
   type McpServerDraft,
@@ -146,6 +148,7 @@ export function McpServerSheet(props: {
   };
 
   const http = draft.kind === "http";
+  const startup = startupOption(draft);
   const problemIn = (section: FormSection) =>
     problem !== undefined && draftProblemSection(problem) === section
       ? m(draftProblemCopy(problem))
@@ -376,13 +379,16 @@ export function McpServerSheet(props: {
           </ListSection>
         </View>
         {http ? null : (
-          <ListSection footer={m(STARTUP_HINT)}>
-            <ListToggleRow
-              label={m(STARTUP_LABEL)}
-              value={draft.eager}
-              disabled={fixed || !canSetStartup}
-              onValueChange={(eager) => update({ eager })}
-            />
+          <ListSection title={m(STARTUP_LABEL)} footer={m(startup.description)} separated>
+            {STARTUP_OPTIONS.map(({ id, title }) => (
+              <ListChoiceRow
+                key={id}
+                label={m(title)}
+                selected={startup.id === id}
+                disabled={fixed || !canSetStartup}
+                onPress={() => update(startupPatch(id))}
+              />
+            ))}
           </ListSection>
         )}
         {http ? (

@@ -115,6 +115,7 @@ const mcpServerFields = <Value extends Schema.Top>(value: Value) =>
     command: Schema.optionalKey(TrimmedNonEmptyString),
     args: Schema.optionalKey(Schema.Array(Schema.String)),
     eager: Schema.optionalKey(Schema.Boolean),
+    releaseAfterDiscovery: Schema.optionalKey(Schema.Boolean),
     env: Schema.optionalKey(Schema.Record(TrimmedNonEmptyString, value)),
     url: Schema.optionalKey(TrimmedNonEmptyString),
     headers: Schema.optionalKey(Schema.Record(TrimmedNonEmptyString, value)),
@@ -146,7 +147,7 @@ const McpServersReadTool = Tool.make("t3_mcp_servers_read", {
 const McpServerUpdateTool = Tool.make("t3_mcp_server_update", {
   ...mcpShared,
   description:
-    "Add, replace or remove (`server: null`) an environment MCP server. Live full-access or default caller only. `command` (+ `args`, `env`) or `url` (+ `headers`, `oauth` for a client the user registered, as Google's need). `eager`: start `command` with every session, not on first use (watchers, ports). A secret is `${ENV_VAR}`, `{ secretRef, prefix? }` from `request_secret`, or `{ stored: true }` to keep one. With `projectId`, that project's; `{ enabled }` alone switches the environment's there.",
+    "Add or replace an MCP server, or delete with `server: null`. Live default/full-access only. `command` + `args`, `env` or `url` + `headers`, `oauth` (registered client). `eager` starts every session. `releaseAfterDiscovery` stops after caching tools. Secrets: `${ENV_VAR}`, `request_secret`'s `{ secretRef, prefix? }` or `{ stored: true }` to keep. `projectId` scopes edits. `{ enabled }` toggles an inherited server there.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     projectId: Schema.optional(ProjectId),
