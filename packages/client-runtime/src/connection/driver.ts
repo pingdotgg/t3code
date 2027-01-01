@@ -9,6 +9,7 @@ import * as Option from "effect/Option";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Result from "effect/Result";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
@@ -756,7 +757,7 @@ export const make = Effect.gen(function* () {
     const savedAnswered = Fiber.join(saved).pipe(
       Effect.asVoid,
       Effect.catch((error) => (isFromRightServer(error) ? Effect.void : Effect.never)),
-      Effect.as(Option.none<ConnectionRoute>()),
+      Effect.as(Option.none<never>()),
     );
     const moved = yield* Effect.raceFirst(
       savedAnswered,
@@ -769,33 +770,33 @@ export const make = Effect.gen(function* () {
     if (Option.isNone(moved))
       return yield* openRoute(reportProgress, network, route, Fiber.join(saved));
 
-    // The saved address may only be slow, so it is given up once the other one has connected.
+    // The saved address may only be slow, so it still wins if it answers before the other one has
+    // connected, and gets its turn if the other one fails.
     const movedScope = yield* Scope.fork(yield* Scope.Scope);
-    return yield* openRoute(
+    const opened = yield* openRoute(
       reportProgress,
       network,
       moved.value,
       resolver.prepare(routeEntry(entry, moved.value)),
     ).pipe(
       Scope.provide(movedScope),
-      Effect.tap(() => Fiber.interrupt(saved)),
-      Effect.catch(
-        Effect.fnUntraced(function* (error) {
-          yield* Scope.close(movedScope, Exit.fail(error));
-          yield* reportProgress({ stage: "preparing", target: route.target });
-          // After a network change the address may be another machine's, so it is checked again.
-          const again = Deferred.isDoneUnsafe(network) ? prepare : Fiber.join(saved);
-          return yield* openRoute(
-            reportProgress,
-            network,
-            route,
-            again.pipe(
-              Effect.mapError((savedError) => (isFromRightServer(savedError) ? savedError : error)),
-            ),
-          );
-        }),
+      Effect.asSome,
+      Effect.raceFirst(savedAnswered),
+      Effect.result,
+    );
+    if (Result.isSuccess(opened) && Option.isSome(opened.success)) {
+      yield* Fiber.interrupt(saved);
+      return opened.success.value;
+    }
+    yield* Scope.close(movedScope, Exit.void);
+    yield* reportProgress({ stage: "preparing", target: route.target });
+    const prepareSaved = Fiber.join(saved).pipe(
+      // A silent address explains less than what the server on the other port said.
+      Effect.mapError((error) =>
+        Result.isFailure(opened) && !isFromRightServer(error) ? opened.failure : error,
       ),
     );
+    return yield* openRoute(reportProgress, network, route, prepareSaved);
   });
 
   const connect = Effect.fn("ConnectionDriver.connect")(function* (
