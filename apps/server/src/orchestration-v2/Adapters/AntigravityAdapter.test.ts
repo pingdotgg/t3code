@@ -792,11 +792,14 @@ describe("AntigravityAdapter compaction", () => {
         );
 
         yield* thread.turn("/goal Count to 3");
+        const goals = harness
+          .eventsOf("provider_thread.updated")
+          .flatMap((e) => (e.providerThread.goal !== undefined ? [e.providerThread.goal] : []));
+        const startedAt = goals[0]?.startedAt;
+        assert.equal(startedAt !== undefined, nativeGoals);
         assert.deepEqual(
-          harness
-            .eventsOf("provider_thread.updated")
-            .flatMap((e) => (e.providerThread.goal !== undefined ? [e.providerThread.goal] : [])),
-          nativeGoals ? [{ objective: "Count to 3", status: "active" }, null] : [],
+          goals,
+          nativeGoals ? [{ objective: "Count to 3", status: "active", startedAt }, null] : [],
         );
       }).pipe(Effect.provide(layerSession)),
   );
