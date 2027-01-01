@@ -46,6 +46,7 @@ import {
   saveServerDraft,
   siblingServers,
   transportHasStoredSecrets,
+  withOpeningStartup,
 } from "./mcpServerForm.ts";
 import type { AtomCommandResult } from "./state/runtime.ts";
 import { type createServerEnvironmentAtoms, writeAgentMcpServerOff } from "./state/server.ts";
@@ -1236,7 +1237,7 @@ export function toolFormDraft(
   const draft = drafts[0] ?? initialDraft(mode, null);
   if (mode.kind !== "edit") return draft;
   const eager = drafts.length > 0 && drafts.every((entry) => entry.eager);
-  return { ...draft, eager, openedEager: eager };
+  return withOpeningStartup(draft, eager);
 }
 
 /** The names a draft can't take on any of the chosen environments. */

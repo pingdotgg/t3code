@@ -54,8 +54,7 @@ export interface McpServerDraft {
   /** Starts with every session, not on first use. Command servers only. */
   readonly eager: boolean;
   readonly releaseAfterDiscovery: boolean;
-  /** `eager` as an edit opened. A save sends it only when changed, so newer choices stay. */
-  readonly openedEager?: boolean;
+  readonly openedStartup?: (typeof STARTUP_OPTIONS)[number]["id"];
   readonly url: string;
   readonly variables: ReadonlyArray<McpVariableDraft>;
   /** A client registered with the server's sign-in, for servers that don't register one. */
@@ -103,7 +102,7 @@ export function initialDraft(
     case "edit": {
       const eager =
         settings !== null && mcpServerStartsEagerly(settings, mode.projectId, mode.name);
-      return { ...draftOf(mode.name, mode.config.transport), eager, openedEager: eager };
+      return withOpeningStartup(draftOf(mode.name, mode.config.transport), eager);
     }
     case "import":
       return draftOf(mode.name, mode.server.transport);
@@ -152,6 +151,11 @@ export const startupOption = (draft: McpServerDraft) =>
     : draft.releaseAfterDiscovery
       ? STARTUP_OPTIONS[2]
       : STARTUP_OPTIONS[1];
+
+export function withOpeningStartup(draft: McpServerDraft, eager: boolean): McpServerDraft {
+  const opened = { ...draft, eager };
+  return { ...opened, openedStartup: startupOption(opened).id };
+}
 
 export const startupPatch = (id: (typeof STARTUP_OPTIONS)[number]["id"]) => ({
   eager: id === "eager",
@@ -432,9 +436,14 @@ export async function saveServerDraft(
   readonly result: AtomCommandResult<unknown, unknown> | null;
 }> {
   const name = draft.name.trim();
+  const previous = mode.kind === "edit" ? mode.config.transport : undefined;
+  const setsStartup =
+    canSetStartup && draft.kind === "stdio" && startupOption(draft).id !== draft.openedStartup;
   // An import is off only when every agent that names it has it switched off.
   const config = draftConfig(
-    draft,
+    !setsStartup && previous?.type === "stdio"
+      ? { ...draft, releaseAfterDiscovery: previous.releaseAfterDiscovery === true }
+      : draft,
     mode.kind === "edit"
       ? mode.config
       : mode.kind === "import"
@@ -442,14 +451,6 @@ export async function saveServerDraft(
         : undefined,
   );
   const projectId = mode.kind === "edit" ? mode.projectId : undefined;
-  const previous = mode.kind === "edit" ? mode.config.transport : undefined;
-  const setsStartup =
-    canSetStartup &&
-    draft.kind === "stdio" &&
-    (draft.eager !== draft.openedEager ||
-      (draft.releaseAfterDiscovery &&
-        previous?.type === "stdio" &&
-        !previous.releaseAfterDiscovery));
   if (
     previous?.type === "http" &&
     (config.transport.type !== "http" || config.transport.url !== previous.url)

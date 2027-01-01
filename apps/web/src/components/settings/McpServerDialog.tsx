@@ -18,7 +18,7 @@ import {
   type McpServerFormMode,
   type McpVariableDraft,
 } from "@t3tools/client-runtime/mcp-server-form";
-import { canSetMcpStartup } from "@t3tools/client-runtime/tools-settings";
+import { canSetMcpStartup, configOf } from "@t3tools/client-runtime/tools-settings";
 import type { AgentMcpServer, McpServerConfig } from "@t3tools/contracts/agentTools";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { useAtomValue } from "@effect/atom-react";
@@ -134,21 +134,28 @@ function McpServerForm({
   const submit = async () => {
     setAttempted(true);
     if (removed || draftProblem(draft, taken) !== undefined) return;
+    const current = (name: string) =>
+      configOf(
+        siblingServers(
+          appAtomRegistry.get(serverEnvironment.settingsValueAtom(environmentId)),
+          mode,
+        ),
+        name,
+      );
+    const latest = mode.kind === "edit" ? current(mode.name) : undefined;
+    if (mode.kind === "edit" && !latest) return setRemoved(true);
     setSaving(true);
     setFailure(null);
-    const { name, config, result } = await saveServerDraft(mode, draft, {
-      signOut: (input) => signOut({ environmentId, input }),
-      save: (patch) => save({ environmentId, input: { patch } }),
-      hasServer: (server) =>
-        Object.hasOwn(
-          siblingServers(
-            appAtomRegistry.get(serverEnvironment.settingsValueAtom(environmentId)),
-            mode,
-          ),
-          server,
-        ),
-      canSetStartup,
-    });
+    const { name, config, result } = await saveServerDraft(
+      mode.kind === "edit" && latest ? { ...mode, config: latest } : mode,
+      draft,
+      {
+        signOut: (input) => signOut({ environmentId, input }),
+        save: (patch) => save({ environmentId, input: { patch } }),
+        hasServer: (server) => current(server) !== undefined,
+        canSetStartup,
+      },
+    );
     setSaving(false);
     if (result === null) {
       setRemoved(true);

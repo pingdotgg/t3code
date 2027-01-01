@@ -232,5 +232,31 @@ describe("MCP server form", () => {
     await saveServerDraft(own, { ...ownDraft, eager: true }, { ...commands, canSetStartup: false });
     const kept = { setProjectMcpServer: { projectId, name: "files", server: mode.config } };
     expect(patches).toEqual([kept, kept]);
+
+    const release = {
+      ...mode,
+      config: {
+        ...mode.config,
+        transport: { ...mode.config.transport, releaseAfterDiscovery: true },
+      },
+    };
+    for (const [opened, current] of [
+      [release, mode],
+      [mode, release],
+    ] as const) {
+      patches.length = 0;
+      const edited = { ...initialDraft(opened, DEFAULT_SERVER_SETTINGS), command: "updated" };
+      await saveServerDraft(current, edited, { ...commands, canSetStartup: true });
+      expect(patches).toEqual([
+        {
+          mcpServers: {
+            files: {
+              enabled: true,
+              transport: { ...current.config.transport, command: "updated" },
+            },
+          },
+        },
+      ]);
+    }
   });
 });
