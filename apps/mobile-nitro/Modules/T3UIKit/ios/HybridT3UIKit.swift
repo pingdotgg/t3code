@@ -78,7 +78,7 @@ final class HybridT3UIKit: HybridT3UIKitSpec {
   func setComposeFabShown(shown: Bool) throws {}
 
   // The navigation chrome is Android's. iOS takes only the text input colors from the config:
-  // Nitro UI's TextInput has no color props, and a search field's caret is the system tint.
+  // every Nitro UI TextInput without its own color, and the search field's caret.
   // The RN app tints search with its navigation tint, so that caret has its own color.
   func setAndroidNavigationStyle(style: String) throws {
     guard let json = try? JSONSerialization.jsonObject(with: Data(style.utf8)) as? [String: Any]

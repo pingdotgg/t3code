@@ -61,6 +61,10 @@ function BrowserBar(
   const dark = isDarkThemeColor(props.surface);
   const ink = dark ? "#ffffff" : "#000000";
   const scheme = dark ? "dark" : "light";
+  const theme = useTheme();
+  // The app's input colors suit a page of the theme's own shade.
+  const inputColor =
+    props.pageColor && theme.appearance !== scheme ? themeColorWithAlpha(ink, 0.85) : undefined;
   return (
     <View
       layout={{
@@ -107,6 +111,7 @@ function BrowserBar(
             multiline
             defaultValue={props.url}
             placeholder={m(msg("Enter a URL"))}
+            color={inputColor}
             // Return submits instead of adding a line; pasted line breaks are stripped.
             onBeforeTextChange={(edit) => {
               const result = resolveBrowserAddressEdit(edit);

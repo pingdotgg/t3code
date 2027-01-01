@@ -1562,7 +1562,7 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
     }
   }
 
-  // Nitro UI's TextInput takes no color props, so the theme's colors ride on the chrome config.
+  // The theme's colors for every TextInput without its own color ride on the chrome config.
   // A bundle that predates them leaves the inputs on the Activity theme.
   private fun applyTextInputColors(config: String) {
     fun color(json: JSONObject, key: String): Int? =
