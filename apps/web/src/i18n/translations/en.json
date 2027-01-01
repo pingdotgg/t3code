@@ -1186,8 +1186,6 @@
       }
     ]
   ],
-  "435de8cfdaf4f8f6": [["total", "plural", { "one": [["live"], " of ", ["total"], " agent working"], "other": [["live"], " of ", ["total"], " agents working"] }]],
-  "fdef871fce25764a": [["count", "plural", { "one": [["count"], " agent done"], "other": [["count"], " agents done"] }]],
   "7ac271fd763812bc": "Queued message",
   "45fefda8ed839d5d": "Could not synchronize the thread.",
   "da591440b6b0d949": "Could not load earlier activity.",
@@ -3758,6 +3756,8 @@
   "d9fa5c9ce5143da4": ["T3 Code uses the name ", ["name"], " for the provider itself. Choose another one for this account."],
   "d6e51caf0bf1df54": "Saved",
   "964bf1f1730cb384": [["provider"], " isn't installed"],
+  "3ec291a05872d6fc": "Hold phone alerts while you're at your computer",
+  "cfeaffbcbdad649a": "A finished turn waits up to two minutes, and reading it first skips the alert. Approvals, questions and failures alert right away.",
   "32fc030f2962f0cf": "Connect to this server to check releases.",
   "14cba9a2080ebbc9": "This server does not support registry lookups. Update it before switching tracks.",
   "5d381e48fec89417": "Could not check this environment's npm registry. Check the connection and registry settings.",
@@ -8495,7 +8495,6 @@
   "5614b3a1b5f5225f": "Permanently delete outdated tool calls from old threads.",
   "eaa192350a5a77de": "Fast worktree checkout",
   "5d4bc25be26e6736": "Delete old tool calls",
-  "55be8820dd368b5b": "Hide again",
   "438623164fe8ee89": "These are EXPERIMENTAL features.",
   "4ce090096269a1dc": "Things here can break, change and disappear at any point",
   "c883c4e2a030429c": "The selected machines use different agent feedback modes.",
@@ -10899,6 +10898,7 @@
   "f1c5283ef348ebb4": "thread timeout activity sidebar",
   "06fc34ffaa476b64": "notification sound alert completion input approval desktop",
   "0aa70bdc67e51816": "notification sound quiet completion finished approval input failure",
+  "9323375520089c56": "mobile push notification delay quiet mute read active desk away",
   "e53926e46882fb86": "notification toast popup completion input approval failure",
   "6cb68f069d92ec24": "Telemetry",
   "5d54f2709400fd46": "privacy analytics usage data tracking opt out diagnostics crash reports off minimal full",
