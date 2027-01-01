@@ -1,3 +1,5 @@
+import * as NodeUtil from "node:util";
+
 import { GitCommandError } from "@t3tools/contracts/git";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
@@ -198,6 +200,30 @@ const runRemovalWorker = Effect.fn("WorktreeRemoval.runRemovalWorker")(function*
     ).trim() || `exited with code ${exitCode}`
   );
 }, Effect.scoped);
+
+/**
+ * Why `removeWorktreeContents` failed, built only from what is recognized in its output: its own
+ * refusals, or a system error's code, operation and path. Anything else stays in the cause.
+ */
+const removalFailureReason = (output: string) => {
+  const refused =
+    /^Error: '(.+)' is (a mount point|on another filesystem|still there after deleting it)$/m.exec(
+      output,
+    );
+  if (refused) return `'${refused[1]}' is ${refused[2]}`;
+  const stranded = /^Error: could not put back the files moved to '(.+)'$/m.exec(output);
+  if (stranded) return `could not put back the files moved to '${stranded[1]}'`;
+  const kept = /^Error: kept what was written to .+; the older copies are in '(.+)'$/m.exec(output);
+  if (kept) return `files were written during the removal; the older copies are in '${kept[1]}'`;
+  // `EACCES: permission denied, rename 'from' -> 'to'`, or `EACCES, Permission denied: 'path'`
+  // from rmSync. `to` is left out: it is gone once the files are back.
+  const failed =
+    /^Error: (E[A-Z0-9]+)(?:: [^']+, ([a-z]+) '(.+?)'(?: -> '.*')?|, [^']+: '(.+)')$/m.exec(output);
+  if (!failed) return undefined;
+  const [, code, operation = "rm", source, removed] = failed;
+  const known = [...NodeUtil.getSystemErrorMap().values()].find(([name]) => name === code);
+  return known && `${code}: ${known[1]}, ${operation} '${source ?? removed}'`;
+};
 
 export class RebuildableFoldersRemovalError extends Schema.TaggedError<RebuildableFoldersRemovalError>()(
   "RebuildableFoldersRemovalError",
@@ -449,8 +475,7 @@ export const removeLinkedWorktree = Effect.fn("WorktreeRemoval.removeLinkedWorkt
     Effect.catchDefect((cause) => Effect.fail(failedToDelete(cause))),
   );
   if (folderFailure !== undefined) {
-    // A failed move also names where the files were headed, which is gone once they are back.
-    const reason = /^\w*Error: (.+?)(?: -> '.*)?$/m.exec(folderFailure)?.[1];
+    const reason = removalFailureReason(folderFailure);
     return yield* refuse(
       `failed to delete '${worktreePath}'${reason === undefined ? "" : `: ${reason}`}`,
       folderFailure,

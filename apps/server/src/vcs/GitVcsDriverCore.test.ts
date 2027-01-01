@@ -10244,7 +10244,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           if (Result.isFailure(result))
             assert.match(
               result.failure.message,
-              /failed to delete '.+': EACCES: permission denied/,
+              /failed to delete '.+': EACCES: permission denied, rename '.+\/build\/out\.txt'$/,
             );
           assert.deepEqual(NodeFS.readdirSync(worktreePath).toSorted(), before);
           assert.deepEqual(
