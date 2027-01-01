@@ -482,10 +482,14 @@ function OpenCommandPaletteDialog(props: {
   const viewGeneration = useRef(0);
   const setQuery = (query: string) => dispatchSearch({ type: "query", query });
   const lazyQuery = useDeferredValue(query);
+  // A paste can overtake the deferred clear. Keep the old results out until the text catches up.
+  const [clearing, setClearing] = useState(false);
+  const waitingAfterClear = lazyQuery !== query && (clearing || query.trim() === "");
+  if (clearing !== waitingAfterClear) setClearing(waitingAfterClear);
   // Enter and numbered shortcuts apply the typed text at once, so they never run a row that older
   // text left on screen.
   const [enteredSearch, setEnteredSearch] = useState<typeof searchState | null>(null);
-  const deferredQuery = enteredSearch === searchState ? query : lazyQuery;
+  const deferredQuery = enteredSearch === searchState ? query : waitingAfterClear ? "" : lazyQuery;
   const isActionsOnly = deferredQuery.startsWith(">");
   const [highlight] = useState(createPaletteHighlight);
   const [hasSelectedText, setHasSelectedText] = useState(false);
