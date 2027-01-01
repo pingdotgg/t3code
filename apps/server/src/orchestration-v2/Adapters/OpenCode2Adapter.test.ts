@@ -3113,9 +3113,13 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
-  it.effect.each(["running", "failed"] as const)(
-    "[#70341] shows one %s row for a background command that started while the connection was lost",
-    (status) =>
+  it.effect.each([
+    { status: "running", server: "still has" },
+    { status: "failed", server: "still has" },
+    { status: "failed", server: "forgot" },
+  ] as const)(
+    "[#70341] shows one $status row for a background command that started while the connection was lost and OpenCode $server",
+    ({ status, server }) =>
       Effect.gen(function* () {
         const command = "sleep 1; echo broken; exit 3";
         const assistant = (id: string, content: ReadonlyArray<unknown>) => ({
@@ -3175,6 +3179,28 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
               ],
               { limit: "50" },
             ),
+            ...(server === "forgot"
+              ? [
+                  ...req(
+                    "shell.get",
+                    { id: "sh_1" },
+                    {
+                      status: 404,
+                      body: { _tag: "ShellNotFoundError", id: "sh_1", message: "Not found" },
+                    },
+                  ),
+                  ...reqData("session.get", { sessionID: SESSION }, sessionInfo()),
+                ]
+              : status === "failed"
+                ? [
+                    ...req(
+                      "shell.get",
+                      { id: "sh_1" },
+                      dirResp(shellInfo("sh_1", { command, status: "exited", exit: 3 })),
+                    ),
+                    ...shellOut("broken\n", 7),
+                  ]
+                : []),
           ],
           { version: "2.2.1" },
         );

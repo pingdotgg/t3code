@@ -716,6 +716,49 @@ const endedShellStatus = (shell: {
 }): EndedShell["status"] =>
   shell.status === "killed" ? "interrupted" : shell.exit === 0 ? "completed" : "failed";
 
+const endedShell = (
+  info: { readonly status: string; readonly exit?: number | undefined },
+  directory: string,
+): EndedShell => ({
+  directory,
+  status: endedShellStatus(info),
+  ...(info.exit === undefined ? {} : { exit: info.exit }),
+});
+
+/** How a shell's completion report says it ended. */
+const reportedShellEnd = (
+  metadata: Readonly<Record<string, unknown>> | undefined,
+  directory: string,
+): EndedShell => {
+  const outcome = reportOutcome(stringField(metadata, "state"));
+  const exit = metadata?.["exit"];
+  // OpenCode reports a nonzero exit, a signal and a timeout as "completed".
+  const status =
+    outcome === "cancelled"
+      ? "interrupted"
+      : outcome === "failed" ||
+          openCodeCommandFailed("shell", metadata) ||
+          stringField(metadata, "signal") !== undefined
+        ? "failed"
+        : "completed";
+  return {
+    directory,
+    status,
+    ...(typeof exit === "number" ? { exit } : {}),
+    ...(status === "completed" && typeof exit !== "number" ? { provisional: true } : {}),
+  };
+};
+
+/** A shell tool result that only acknowledges the launch names a shell but no end. */
+const launchedShellId = (metadata: unknown) => {
+  const result = metadata as Readonly<Record<string, unknown>> | undefined;
+  return result?.["exit"] === undefined &&
+    result?.["signal"] === undefined &&
+    result?.["timeout"] !== true
+    ? stringField(result, "shellID")
+    : undefined;
+};
+
 const subagentOutput = (text: string) =>
   /^<subagent\b[^>]*>\n?([\s\S]*?)\n?<\/subagent>$/.exec(text.trim())?.[1] ?? text;
 
@@ -1326,6 +1369,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         recoveredRunId?: RunId | null;
         published?: boolean;
         outputPublished?: boolean;
+        /** Found before history named the call that launched it, so it has no row yet. */
+        unplaced?: true;
+        /** How an unplaced shell ended. */
+        ended?: EndedShell | undefined;
       }
     >();
     type TrackedShell = NonNullable<ReturnType<typeof shells.get>>;
@@ -2618,6 +2665,30 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       yield* syncRosterAncestors(shell.state);
     });
 
+    /** Shows a recovered shell on its call's row, or on its own when history named no call. */
+    const placeShell = Effect.fnUntraced(function* (id: string, shell: TrackedShell) {
+      const { ended } = shell;
+      delete shell.unplaced;
+      shell.running = ended === undefined;
+      yield* emitShell(id, ended?.status ?? "running", ended?.exit);
+      if (ended === undefined) return yield* emitShellOutputDelta(id, shell.output, true);
+      shells.delete(id);
+      shellInfo.delete(id);
+      endedShells.delete(id);
+      if (ended.provisional === true) rememberBounded(settledShells, id, shell);
+    });
+
+    const placeRemainingShells = Effect.fnUntraced(
+      function* (states: ReadonlyArray<ThreadState>) {
+        for (const [id, shell] of shells) {
+          if (shell.unplaced !== true || !states.includes(shell.state)) continue;
+          yield* placeShell(id, shell);
+          yield* syncRosterAncestors(shell.state);
+        }
+      },
+      (effect) => lock.withPermit(effect),
+    );
+
     const recoverShells = Effect.fn("OpenCode2Adapter.recoverShells")(
       function* (state: ThreadState) {
         if (compareSemverVersions(connection.version, "2.2.1") < 0) return;
@@ -2693,6 +2764,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               running: true,
               output: "",
               cursor: 0,
+              // The running turn's history, read next, names the call.
+              ...(owner.active === undefined ? {} : { unplaced: true }),
             });
           }
         }
@@ -2707,8 +2780,12 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               const lost = backgroundTasks(root).find((task) => task.taskId === id);
               shellInfo.delete(id);
               shell.running = false;
-              yield* emitShell(id, "interrupted");
-              shells.delete(id);
+              if (shell.unplaced === true) {
+                shell.ended = { status: "interrupted", directory: shell.directory };
+              } else {
+                yield* emitShell(id, "interrupted");
+                shells.delete(id);
+              }
               if (shell.serverExited === true && lost !== undefined) {
                 // A new session first sees a recovered shell on the turn that resumed it.
                 const runId = shell.recoveredRunId ?? null;
@@ -2721,7 +2798,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             const fromStart = shell.cursor === 0;
             const delta = yield* readShellDelta(id, info.status !== "running");
             shell.running = info.status === "running";
-            if (!shell.running) {
+            if (shell.unplaced === true) {
+              if (!shell.running) shell.ended = endedShell(info, shell.directory);
+            } else if (!shell.running) {
               if (shellInfo.has(id)) shellInfo.set(id, { ...info, directory: shell.directory });
               yield* emitShell(id, endedShellStatus(info), info.exit);
               shells.delete(id);
@@ -2733,7 +2812,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           }).pipe(
             Effect.catch((cause) =>
               Effect.logWarning("Could not recover an OpenCode shell.", cause).pipe(
-                Effect.andThen(shell.published === true ? Effect.void : emitShell(id, "running")),
+                Effect.andThen(
+                  shell.published === true || shell.unplaced === true
+                    ? Effect.void
+                    : emitShell(id, "running"),
+                ),
               ),
             ),
           );
@@ -2749,6 +2832,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                   if (
                     shell.running &&
                     shell.published !== true &&
+                    shell.unplaced !== true &&
                     sessionsOf(state).includes(shell.state)
                   )
                     yield* emitShell(id, "running");
@@ -4249,35 +4333,14 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           },
         });
         if (id === undefined) return;
-        const outcome = reportOutcome(stringField(payload.metadata, "state"));
-        const rawExit = payload.metadata?.["exit"];
-        const exit = typeof rawExit === "number" ? rawExit : undefined;
-        // OpenCode reports a nonzero exit, a signal and a timeout as "completed".
-        const status =
-          outcome === "cancelled"
-            ? "interrupted"
-            : outcome === "failed" ||
-                openCodeCommandFailed("shell", payload.metadata) ||
-                stringField(payload.metadata, "signal") !== undefined
-              ? "failed"
-              : "completed";
-        const provisional = status === "completed" && exit === undefined;
+        const known = shellInfo.get(id);
+        const directory = known?.directory ?? state.directory;
+        const reported = reportedShellEnd(payload.metadata, directory);
         if (shell === undefined) {
-          const known = shellInfo.get(id);
-          const directory = known?.directory ?? state.directory;
           const settled: EndedShell =
             known !== undefined && known.status !== "running"
-              ? {
-                  directory,
-                  status: endedShellStatus(known),
-                  ...(known.exit === undefined ? {} : { exit: known.exit }),
-                }
-              : {
-                  directory,
-                  status,
-                  ...(exit === undefined ? {} : { exit }),
-                  ...(provisional ? { provisional } : {}),
-                };
+              ? endedShell(known, directory)
+              : reported;
           // A held launch can outlive the bounded map.
           heldLaunch(state, id)?.ended.set(id, settled);
           rememberBounded(endedShells, id, settled);
@@ -4286,8 +4349,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           if (shell?.running === true) {
             yield* readShellOutput(id, true).pipe(Effect.ignore({ log: true }));
             shell.running = false;
-            yield* emitShell(id, status, exit);
-            if (provisional) rememberBounded(settledShells, id, shell);
+            yield* emitShell(id, reported.status, reported.exit);
+            if (reported.provisional) rememberBounded(settledShells, id, shell);
           }
           shells.delete(id);
           shellInfo.delete(id);
@@ -4988,6 +5051,60 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       yield* setSessionStatus("error", message);
       yield* Queue.end(events);
     });
+    /** Tracks a launch the stream missed. False leaves the call to its own result. */
+    const recoverLaunch = Effect.fnUntraced(function* (
+      state: ThreadState,
+      turn: ActiveTurn,
+      toolId: string,
+      tool: { name: string; input: Record<string, unknown> },
+      id: string,
+      report: Readonly<Record<string, unknown>> | undefined,
+    ) {
+      const tracked = shells.get(id);
+      if (tracked !== undefined && tracked.unplaced !== true) return false;
+      if (report === undefined && compareSemverVersions(connection.version, "2.2.1") < 0)
+        return false;
+      const startedIn = shellInfo.get(id)?.directory;
+      const shell: TrackedShell = tracked ?? {
+        state,
+        directory: startedIn ?? state.directory,
+        directoryUnconfirmed: startedIn === undefined && state.directoryInvalidation !== undefined,
+        command: stringField(tool.input, "command") ?? "Shell command",
+        running: true,
+        output: "",
+        cursor: 0,
+      };
+      shell.turn = turn;
+      shell.toolId = toolId;
+      shell.tool = tool;
+      shells.set(id, shell);
+      if (shell.ended === undefined && (tracked === undefined || report !== undefined)) {
+        const reported =
+          report === undefined ? undefined : reportedShellEnd(report, shell.directory);
+        shell.ended = yield* lookupShell(id, shell).pipe(
+          Effect.map((info) =>
+            info.status === "running" ? undefined : endedShell(info, shell.directory),
+          ),
+          Effect.tap((ended) => readShellDelta(id, ended !== undefined)),
+          // A restarted server forgets its shells, but the report stays in history.
+          Effect.catchTags({
+            ShellNotFoundError: () =>
+              Effect.succeed(
+                reported ?? { status: "interrupted" as const, directory: shell.directory },
+              ),
+          }),
+          Effect.catch((cause) =>
+            Effect.logWarning("Could not look up an OpenCode shell.", cause).pipe(
+              Effect.as(reported),
+            ),
+          ),
+        );
+      }
+      yield* placeShell(id, shell);
+      yield* syncRosterAncestors(state);
+      return true;
+    });
+
     const backfill = Effect.fnUntraced(function* (sessionId: string, state: ThreadState) {
       const turn = state.active;
       if (turn === undefined) return undefined;
@@ -5045,6 +5162,17 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               ),
           );
           let answered = lastShown !== undefined;
+          const shellReports = new Map(
+            recent.flatMap((message) => {
+              if (
+                message.type !== "synthetic" ||
+                stringField(message.metadata, "source") !== "shell"
+              )
+                return [];
+              const id = stringField(message.metadata, "shellID");
+              return id === undefined ? [] : [[id, message.metadata] as const];
+            }),
+          );
           // Settled items predate the gap, so skipping one restores what it and later items had set.
           const { answer, closingText } = turn;
           const skipSettled = () => {
@@ -5126,6 +5254,21 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                   moved.awaited = true;
                   yield* syncRosterAncestors(state);
                 }
+                // History completes a background launch at once, whatever its command does.
+                const launched =
+                  tool.name === "shell" ? launchedShellId(part.state.metadata) : undefined;
+                if (
+                  launched !== undefined &&
+                  (yield* recoverLaunch(
+                    state,
+                    turn,
+                    part.id,
+                    tool,
+                    launched,
+                    shellReports.get(launched),
+                  ))
+                )
+                  continue;
                 yield* emitTool(state, turn, part.id, "completed", {
                   output: textOf(part.state.content),
                   files: part.state.content.flatMap((content) =>
@@ -5293,6 +5436,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         if (turn === undefined) continue;
         turn.missedEvents = true;
         const ended = yield* backfill(sessionId, state);
+        yield* placeRemainingShells([state]);
         if (ended?.outcome === "missing") {
           delete active[Session.ID.make(sessionId)];
           busy.delete(sessionId);
@@ -5454,6 +5598,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       yield* next.processExit === undefined
         ? reconcile(serverExited).pipe(Effect.timeout(RECONCILE_TIMEOUT))
         : whileAlive(next.processExit, reconcile(serverExited));
+      // A turn stopped during recovery is not read, so its shells keep their own rows.
+      yield* placeRemainingShells([...threads.values()]);
       return stream;
     }).pipe(
       // Borrows and process exits stay bounded; only a live owned process is waited on above.
@@ -5519,6 +5665,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               Effect.ensuring(setStartupPhase(undefined)),
             );
             if (next._tag === "None") {
+              yield* placeRemainingShells([...threads.values()]);
               return yield* lock.withPermit(
                 failAll("The OpenCode event stream was lost and could not reconnect."),
               );
@@ -5548,7 +5695,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       const snapshots = yield* lock.withPermit(
         Effect.sync(() =>
           [...shells]
-            .filter(([, shell]) => shell.running)
+            .filter(([, shell]) => shell.running && shell.unplaced !== true)
             .map(([id, shell]) => ({
               id,
               shell,
