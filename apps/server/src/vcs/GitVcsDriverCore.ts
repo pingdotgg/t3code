@@ -12815,7 +12815,10 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   const pruneWorktrees: GitVcsDriver.GitVcsDriver["Service"]["pruneWorktrees"] = Effect.fn(
     "pruneWorktrees",
   )(function* (input) {
-    const requested = path.resolve(input.cwd, input.path);
+    // Git records the physical parent. A symlink in place of the checkout itself must stay put.
+    const worktree = path.resolve(input.cwd, input.path);
+    const parent = yield* resolvePhysicalCwd(path.dirname(worktree));
+    const requested = parent === null ? worktree : path.join(parent, path.basename(worktree));
     const forget = Effect.fnUntraced(function* (target: string) {
       // Git skips its status check for missing folders, including ones moved outside Git.
       // Their index can hold staged content that exists in neither HEAD nor the moved files.
