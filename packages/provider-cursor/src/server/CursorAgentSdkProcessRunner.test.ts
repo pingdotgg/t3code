@@ -12,6 +12,7 @@ import * as Path from "effect/Path";
 import * as Redacted from "effect/Redacted";
 
 import * as CursorAgentSdk from "./CursorAgentSdk.ts";
+import { cursorLimitKind } from "./limitFailure.ts";
 import * as CursorAgentSdkProcessRunner from "./CursorAgentSdkProcessRunner.ts";
 import {
   deserializeRunResult,
@@ -243,7 +244,7 @@ describe("CursorAgentSdkWorkerProtocol", () => {
         error: rateErr,
       } as never),
     );
-    assert.isTrue(CursorAgentSdk.isCursorUsageLimitError(restoredResult.error));
+    assert.equal(cursorLimitKind(restoredResult.error), "usage");
     assert.equal(restoredResult.error?.message, "Quota exceeded");
 
     const abortInner = Object.assign(new Error("aborted"), { name: "AbortError" });
@@ -489,7 +490,7 @@ describe("CursorAgentSdkProcessRunner", () => {
           stateRoot: "/tmp",
         });
         assert.equal(textResult.status, "error");
-        assert.isTrue(CursorAgentSdk.isCursorUsageLimitError(textResult.error));
+        assert.equal(cursorLimitKind(textResult.error), "usage");
         assert.isTrue(textGenUnregistered);
       }),
     ).pipe(Effect.provide(NodeServices.layer)),
