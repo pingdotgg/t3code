@@ -23,6 +23,7 @@ import {
   runtimeModeDenial,
 } from "./runtimeModeConfig";
 import { isLocalEnvironmentDisabled } from "../../localEnvironment";
+import { useIsClientHostEnvironment } from "../../state/clientHostEnvironment";
 import { usePrimaryEnvironmentId } from "../../state/environments";
 import { useRightPanelStore } from "~/rightPanelStore";
 import {
@@ -4173,9 +4174,17 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       // Only "remote" or not matters here; WSL conversion is decided when a folder is picked.
       primaryRunsInWsl: false,
     }) !== "remote";
+  // A saved loopback URL can forward to another Mac. Only the desktop host can show our picker.
+  const isClientHost = useIsClientHostEnvironment(prepareComputerUse ? environmentId : null);
+  const canRequestComputerUse =
+    window.desktopBridge !== undefined &&
+    !localEnvironmentDisabledAtMount &&
+    isClientHost &&
+    acceptsComposerText &&
+    !activePendingUserInput;
   // This is an editable request, never a grant. Only the local macOS picker can share a window.
   const requestComputerUse = useStableCallback((control: boolean) => {
-    if (!prepareComputerUse?.()) return;
+    if (!canRequestComputerUse || !prepareComputerUse?.()) return;
     insertComposerTextAtEndStable(
       control
         ? "Use computer_use to request control of the Mac window I choose. "
@@ -5168,11 +5177,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       <ComposerAttachButton
         onOpenPicker={() => composerAttachInputRef.current?.click()}
         onPickFolder={canPickLocalFolder ? pickComposerFolderStable : undefined}
-        onComputerUse={
-          prepareComputerUse && canPickLocalFolder && acceptsComposerText && !activePendingUserInput
-            ? requestComputerUse
-            : undefined
-        }
+        onComputerUse={canRequestComputerUse ? requestComputerUse : undefined}
         onAddSecret={
           canStorePastedSecrets && !requiresSelections ? () => openAddSecret() : undefined
         }
