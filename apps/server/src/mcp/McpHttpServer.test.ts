@@ -2171,17 +2171,22 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
     Effect.gen(function* () {
       const registryContext = yield* Layer.build(layerSessionRegistry);
       const registry = Context.get(registryContext, McpSessionRegistry.McpSessionRegistry);
-      const issueFor = (name: string) =>
+      const issueFor = (
+        name: string,
+        access: ReadonlyArray<"preview" | "device"> = ["preview", "device"],
+      ) =>
         registry
           .issue({
             threadId: ThreadId.make(`thread-${name}`),
             providerInstanceId: ProviderInstanceId.make("copilot"),
-            capabilities: new Set(["orchestration", "device"]),
+            capabilities: new Set(["orchestration", ...access]),
           })
           .pipe(Effect.map((issued) => issued.config.authorizationHeader.slice("Bearer ".length)));
       const deferringToken = yield* issueFor("deferringToken");
       const proxyToken = yield* issueFor("proxyToken");
       const otherToken = yield* issueFor("otherToken");
+      const noAccessToken = yield* issueFor("noAccessToken", []);
+      const browserOnlyToken = yield* issueFor("browserOnlyToken", ["preview"]);
       const tool = (name: string, description: string) =>
         Tool.make(name, {
           description,
@@ -2329,6 +2334,7 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
                   .sort(),
               ),
             ),
+            listedRaw: rpcRaw("tools/list", {}),
             callRaw: (name: string, args: object) =>
               rpcRaw("tools/call", { name, arguments: args }),
             call: (name: string, args: object) =>
@@ -2489,6 +2495,30 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
         "schedule_task",
         "small_budget_tool",
       ]);
+
+      // regression: #17202 browser and device tools were offered with agent access off.
+      const ungated = [
+        "delegate_task",
+        "oversized_budget_tool",
+        "schedule_task",
+        "small_budget_tool",
+      ];
+      const noAccess = yield* session(noAccessToken);
+      expect(yield* noAccess.listed).toEqual(ungated);
+      const browserOnly = yield* session(browserOnlyToken);
+      expect(yield* browserOnly.listed).toEqual([...ungated, "preview_open"].sort());
+      const noAccessProxy = yield* session(noAccessToken, "deferred-proxy");
+      // Descriptions of the tools it does list must not send it searching for them either.
+      expect(yield* noAccessProxy.listedRaw).not.toMatch(/preview_\*|device_\*/u);
+      for (const query of ["preview_open", "device_list"]) {
+        expect(
+          (yield* noAccessProxy.call("tool_search", { query })).result?.structuredContent,
+        ).toEqual({ tools: [] });
+      }
+      // A direct call still gets the refusal that names the setting, not "tool not found".
+      const refused = yield* noAccess.call("device_list", {});
+      expect(refused.result?.isError).toBe(true);
+      expect(refused.result?.content?.[0]?.text).toContain("Agent device access is turned off");
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
