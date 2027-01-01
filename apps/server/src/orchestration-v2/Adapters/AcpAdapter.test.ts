@@ -3625,6 +3625,31 @@ describe("AcpAdapter", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("[#70637] reports its agent process gone once the session has closed", () =>
+    Effect.gen(function* () {
+      const scope = yield* Scope.make();
+      const { harness } = yield* openAcpHarness({
+        instanceId: ProviderInstanceId.make("acp-process-exit"),
+        threadId: ThreadId.make("thread-acp-process-exit"),
+      }).pipe(Effect.provideService(Scope.Scope, scope));
+      const exited = (harness.session.processExit ?? Effect.never).pipe(
+        Effect.as(true),
+        Effect.raceFirst(Effect.succeed(false)),
+      );
+      assert.isFalse(yield* exited);
+      yield* Scope.close(scope, Exit.void);
+      assert.isTrue(yield* exited);
+
+      // The release settles a process-bound flavor's work, and its process can be shared.
+      const processBound = yield* openAcpHarness({
+        instanceId: ProviderInstanceId.make("acp-process-bound"),
+        threadId: ThreadId.make("thread-acp-process-bound"),
+        flavor: { backgroundTasksEndWithProcess: true },
+      });
+      assert.isUndefined(processBound.harness.session.processExit);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("creates a fresh ACP identity when recovering an exhausted target", () =>
     Effect.gen(function* () {
       let newCalls = 0;
@@ -3909,6 +3934,8 @@ describe("AcpAdapter", () => {
     { label: "keeps a parked worker's running render alive", work: "render" },
     { label: "keeps a working worker with no open tool alive", work: "worker" },
     { label: "recycles a finished prompt with no native swarm work", work: "none" },
+    { label: "fails a blank reply", work: "blank" },
+    { label: "completes a blank reply after a T3 tool", work: "blank after a T3 tool" },
   ] as const)("verifying a finished silent reply $label", ({ work }) =>
     Effect.gen(function* () {
       let activity: AcpPromptBackgroundActivity | undefined =
@@ -3919,10 +3946,36 @@ describe("AcpAdapter", () => {
             : undefined;
       const acp = yield* openInactivityHarness({
         unsettledReplyVerifyGrace: "10 seconds",
-        watchPromptOutcome: () => Effect.succeed(() => Effect.succeed("completed" as const)),
+        watchPromptOutcome: () =>
+          Effect.succeed(() =>
+            Effect.succeed(
+              work === "blank" || work === "blank after a T3 tool"
+                ? {
+                    blankReply: true as const,
+                    failure: {
+                      class: "provider_error",
+                      message: "No answer.",
+                      code: null,
+                      retryable: true,
+                    } as const,
+                    threadDisposition: "reusable" as const,
+                  }
+                : ("completed" as const),
+            ),
+          ),
         readPromptBackgroundActivity: () => Effect.sync(() => activity),
       });
       const t1 = yield* acp.thread.startTurn("turn 1");
+      if (work === "blank after a T3 tool") {
+        yield* emit(
+          acp.controller(),
+          u.tcu("t3-tool", {
+            title: "Run mcp_t3-code_watch_pull_request",
+            status: "completed",
+            rawInput: { ServerName: "t3-code", ToolName: "watch_pull_request" },
+          }),
+        );
+      }
       yield* emit(acp.controller(), u.msg("Done."), {
         sessionUpdate: "usage_update",
         used: 9000,
@@ -3930,8 +3983,8 @@ describe("AcpAdapter", () => {
       });
       if (work === "worker") activity = { holdsDeadline: false, progressTokens: ["worker:40:1"] };
       yield* TestClock.adjust("10 seconds");
-      if (work === "none") {
-        assert.equal((yield* t1.awaitTerminal()).status, "completed");
+      if (work !== "render" && work !== "worker") {
+        assert.equal((yield* t1.awaitTerminal()).status, work === "blank" ? "failed" : "completed");
         return;
       }
       assert.isTrue(yield* acp.nextTurnRejected());

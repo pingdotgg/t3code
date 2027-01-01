@@ -80,7 +80,12 @@ rl.on("line", (line) => {
       return;
     }
     if (mode === "approval") {
-      send({ type: "toolApproval", sendId: req.id, approvalId: 1, request: { kind: "delete", path: req.toolApproval ? "/a" : "/unexpected" } });
+      send({ type: "toolApproval", sendId: req.id, approvalId: 1, request: { kind: "delete", path: req.toolApproval && req.questions ? "/a" : "/unexpected" } });
+      return;
+    }
+    if (req.controlGoal) {
+      send({ type: "delta", sendId: req.id, update: { type: "text-delta", text: "late" } });
+      send({ type: "goal", sendId: req.id, goal: { id: "g", objective: "Ship it", status: "active" }, continuing: true });
       return;
     }
     send({ type: "delta", sendId: req.id, update: { type: "text-delta", text: "late" } });
@@ -108,8 +113,19 @@ rl.on("line", (line) => {
   }
   if (req.type === "answerToolApproval") {
     send({ type: "response", id: req.id, ok: true, result: null });
-    send({ type: "delta", sendId: req.sendId, update: { type: "text-delta", text: req.decision.kind } });
-    send({ type: "toolApproval", sendId: req.sendId, approvalId: 2, request: { kind: "delete", path: "/b" } });
+    send({ type: "delta", sendId: req.sendId, update: { type: "text-delta", text: req.decision.text ?? req.decision.kind } });
+    const question = (approvalId, text) => send({ type: "toolApproval", sendId: req.sendId, approvalId, request: { kind: "question", args: { text } } });
+    if (req.approvalId === 1) question(2, "answered");
+    else {
+      question(3, "withdrawn");
+      send({ type: "withdrawToolApproval", sendId: req.sendId, approvalId: 3 });
+      send({ type: "toolApproval", sendId: req.sendId, approvalId: 4, request: { kind: "delete", path: "/b" } });
+    }
+    return;
+  }
+  if (req.type === "answerGoal") {
+    send({ type: "response", id: req.id, ok: true, result: null });
+    send({ type: "runDone", sendId: req.sendId, ok: true, result: { id: "run-worker-1", status: "finished", result: req.proceed ? "continued" : "early-late" } });
     return;
   }
   if (req.type === "confirmPrompt") {
@@ -180,6 +196,7 @@ rl.on("line", (line) => {
         ok: true,
         result: {
           id: "run-tg-1",
+          result: JSON.stringify(req.images ?? null),
           requestId: "req-tg-1",
           status: "error",
           model: { id: "default" },
@@ -350,6 +367,11 @@ describe("CursorAgentSdkProcessRunner", () => {
                 }
                 receivedDeltas.push(text);
               }),
+            onGoal: (goal, continuing) =>
+              Effect.sync(() => {
+                receivedDeltas.push(`goal:${goal?.objective}`);
+                return !continuing;
+              }),
           });
           assert.equal(run.runId, "run-worker-1");
           assert.deepEqual(startupPhases, ["prompt ready", "plugins"]);
@@ -361,7 +383,7 @@ describe("CursorAgentSdkProcessRunner", () => {
           const result = yield* run.wait;
           assert.equal(result.status, "finished");
           assert.equal(result.result, "early-late");
-          assert.deepEqual(receivedDeltas, ["early-", "late"]);
+          assert.deepEqual(receivedDeltas, ["early-", "late", "goal:Ship it"]);
 
           const [messagesA, messagesB] = yield* Effect.all(
             [session.listMessages, session.listMessages],
@@ -389,7 +411,7 @@ describe("CursorAgentSdkProcessRunner", () => {
       ).pipe(Effect.provide(NodeServices.layer)),
   );
 
-  it.live("carries tool approvals across IPC and withdraws them when the worker exits", () =>
+  it.live("carries approvals and questions across IPC and withdraws them with the run", () =>
     Effect.scoped(
       Effect.gen(function* () {
         const scriptPath = yield* writeFakeWorker;
@@ -405,6 +427,7 @@ describe("CursorAgentSdkProcessRunner", () => {
         const seen: Array<string> = [];
         const waiting = yield* Deferred.make<void>();
         const withdrawn = yield* Deferred.make<void>();
+        const questionWithdrawn = yield* Deferred.make<void>();
         const session = yield* runner.open(openInput);
         const run = yield* session.send({
           message: "hi",
@@ -423,9 +446,16 @@ describe("CursorAgentSdkProcessRunner", () => {
                     Effect.onInterrupt(() => Deferred.succeed(withdrawn, undefined)),
                   );
             }),
+          onQuestion: ({ args }) =>
+            args.text === "answered"
+              ? Effect.succeed({ kind: "question" as const, text: "answered" })
+              : Effect.never.pipe(
+                  Effect.onInterrupt(() => Deferred.succeed(questionWithdrawn, undefined)),
+                ),
         });
         yield* Deferred.await(waiting);
-        assert.deepEqual(seen, ["early-", "/a", "approved", "/b"]);
+        assert.isTrue(yield* Deferred.isDone(questionWithdrawn));
+        assert.deepEqual(seen, ["early-", "/a", "approved", "answered", "/b"]);
         // The fake worker exits on a steer in this mode.
         yield* Effect.exit(run.steer!("exit"));
         yield* Deferred.await(withdrawn);
@@ -539,14 +569,17 @@ describe("CursorAgentSdkProcessRunner", () => {
           }),
           protocolLoggerFor: () => undefined,
         });
+        const images = [{ data: "aGk=", mimeType: "image/png" }];
         const textResult = yield* textGenRunner.textGenerate!({
           prompt: "title",
+          images,
           apiKey: "key",
           model: { id: "default" },
           cwd: "/tmp",
           stateRoot: "/tmp",
         });
         assert.equal(textResult.status, "error");
+        assert.equal(textResult.result, JSON.stringify(images));
         assert.equal(cursorLimitKind(textResult.error), "usage");
         assert.isTrue(textGenUnregistered);
       }),

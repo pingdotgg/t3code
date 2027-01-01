@@ -1,9 +1,16 @@
 import type { SDKJsonValue } from "@cursor/sdk";
 
+import { disabledCursorSkillsMarker, hideDisabledCursorSkills } from "./disabledSkills.ts";
+import { type CursorProjectRulesLoader, loadCursorProjectRules } from "./projectRules.ts";
+
 /** Changes to the context Cursor's SDK sends with one run. Plain data, so it crosses to the worker. */
 export interface CursorRequestContextEdits {
   /** T3's instructions, kept as a rule so they outlive compaction. */
   readonly instructions?: string;
+  /** Names of the skills the user switched off. */
+  readonly disabledSkills?: ReadonlyArray<string>;
+  /** Adds the workspace's rule files when the agent was opened without `"project"` settings. */
+  readonly projectRules?: boolean;
 }
 
 interface CursorRule {
@@ -14,13 +21,14 @@ interface CursorRule {
 /** The `RequestContext` protobuf message Cursor builds a conversation's opening context from. */
 interface CursorRequestContext {
   rules: Array<CursorRule>;
+  agentSkills: Array<CursorRule>;
   readonly getType: () => {
     readonly fromJson: (json: SDKJsonValue) => CursorRequestContext;
   };
 }
 
 /** Edits, in place, a private copy of each request context one agent's run builds. */
-type CursorRequestContextHook = (context: CursorRequestContext) => void;
+type CursorRequestContextHook = (context: CursorRequestContext) => Promise<void>;
 
 interface RequestContextResult {
   readonly result:
@@ -49,9 +57,11 @@ interface Resources {
 // subagent it runs locally, the patch calls the entry for the agent's id with that run's executors.
 const REQUEST_CONTEXT_HOOKS = Symbol.for("@cursor/sdk.requestContext");
 
+type RunHook = (resources: Resources, loadProjectRules?: CursorProjectRulesLoader) => void;
+
 function requestContextHooks() {
   const hooks: unknown = Reflect.get(globalThis, REQUEST_CONTEXT_HOOKS);
-  return hooks instanceof Map ? (hooks as Map<string, (resources: Resources) => void>) : undefined;
+  return hooks instanceof Map ? (hooks as Map<string, RunHook>) : undefined;
 }
 
 function hookRequestContext(resources: Resources, hook: CursorRequestContextHook) {
@@ -63,7 +73,7 @@ function hookRequestContext(resources: Resources, hook: CursorRequestContextHook
         if (result.result.case !== "success") return result;
         const edited = result.clone();
         if (edited.result.case === "success" && edited.result.value.requestContext !== undefined) {
-          hook(edited.result.value.requestContext);
+          await hook(edited.result.value.requestContext);
         }
         return edited;
       },
@@ -77,8 +87,16 @@ function addCursorRule(context: CursorRequestContext, rule: SDKJsonValue) {
   context.rules.push(...context.getType().fromJson({ rules: [rule] }).rules);
 }
 
-function editsHook({ instructions }: CursorRequestContextEdits): CursorRequestContextHook {
-  return (context) => {
+function editsHook(
+  { instructions, disabledSkills, projectRules }: CursorRequestContextEdits,
+  loadProjectRules: CursorProjectRulesLoader | undefined,
+): CursorRequestContextHook {
+  // Starts now, while the SDK prepares the run.
+  const addProjectRules = loadCursorProjectRules(
+    projectRules === true ? loadProjectRules : undefined,
+  );
+  return async (context) => {
+    (await addProjectRules)(context);
     if (instructions !== undefined) {
       // Cursor rereads ordinary rules only after a compaction. It rereads saved user rules on
       // every turn, so changed instructions and older conversations pick them up at once.
@@ -90,6 +108,10 @@ function editsHook({ instructions }: CursorRequestContextEdits): CursorRequestCo
         isSavedUserRule: true,
       });
     }
+    if (disabledSkills !== undefined && disabledSkills.length > 0) {
+      await hideDisabledCursorSkills(context, disabledSkills);
+      addCursorRule(context, disabledCursorSkillsMarker(disabledSkills));
+    }
   };
 }
 
@@ -100,7 +122,7 @@ function editsHook({ instructions }: CursorRequestContextEdits): CursorRequestCo
 export function bindCursorRequestContext(agentId: string) {
   const hooks = requestContextHooks();
   if (hooks === undefined) return undefined;
-  let bound: ((resources: Resources) => void) | undefined;
+  let bound: RunHook | undefined;
   const release = () => {
     if (bound !== undefined && hooks.get(agentId) === bound) hooks.delete(agentId);
     bound = undefined;
@@ -110,8 +132,8 @@ export function bindCursorRequestContext(agentId: string) {
       hooks.delete(agentId);
       bound = undefined;
       if (edits === undefined) return;
-      const hook = editsHook(edits);
-      bound = (resources) => hookRequestContext(resources, hook);
+      bound = (resources, loadProjectRules) =>
+        hookRequestContext(resources, editsHook(edits, loadProjectRules));
       hooks.set(agentId, bound);
     },
     release,
