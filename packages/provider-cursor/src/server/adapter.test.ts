@@ -3565,6 +3565,45 @@ describe("CursorAdapterV2", () => {
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
+  it.live("starts no run with the real SDK until the prepared prompt is confirmed", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const home = yield* fileSystem.makeTempDirectoryScoped({ prefix: "cursor-prompt-ready-" });
+      const backend = yield* fakeCursorBackend;
+      yield* scopedProcessEnv({
+        HOME: home,
+        USERPROFILE: home,
+        CURSOR_CONFIG_DIR: path.join(home, ".cursor"),
+      });
+      const runner = yield* CursorAgentSdk.makeCursorAgentSdkRunner(() => undefined).pipe(
+        Effect.provide(CursorSdk.layer),
+      );
+      const threadId = ThreadId.make("cursor-prompt-ready");
+      const session = yield* Effect.acquireRelease(
+        runner.open({
+          operation: "create",
+          options: makeCursorAgentOptions({
+            apiKey: "synthetic-cursor-api-key",
+            modelSelection: { instanceId: ProviderInstanceId.make("cursor"), model: "composer-2" },
+            runtimePolicy: { runtimeMode: "full-access", interactionMode: "default", cwd: home },
+            threadId,
+            platform: "linux",
+          }),
+          threadId,
+          providerSessionId: ProviderSessionId.make("cursor-prompt-ready"),
+        }),
+        (opened) => Effect.ignore(opened.close),
+      );
+      const offer = yield* tryPromptOffer({
+        startTurn: (onPromptReady) => session.send({ message: "hi", onPromptReady }),
+        sentPrompts: () => backend.runs.started,
+      });
+      yield* Deferred.await(backend.requestContext);
+      assert.deepEqual({ ...offer, sent: backend.runs.started }, PROMPT_OFFERED_FIRST);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
   it("maps runtime modes to the SDK sandbox and auto-review controls", () => {
     const base = {
       interactionMode: "default" as const,
@@ -4769,6 +4808,7 @@ const fakeCursorBackend = Effect.gen(function* () {
     Buffer.concat([Buffer.from([0x08, 0x01]), protoField(15, Buffer.from("ctx")), protoField(10)]),
   );
   const models = ["composer-2"];
+  const runs = { started: 0 };
   const runFrame = Buffer.alloc(5 + requestContextExec.length);
   runFrame.writeUInt32BE(requestContextExec.length, 1);
   requestContextExec.copy(runFrame, 5);
@@ -4797,6 +4837,7 @@ const fakeCursorBackend = Effect.gen(function* () {
           );
           return;
         case "/agent.v1.AgentService/RunSSE":
+          runs.started += 1;
           response.writeHead(200, { "content-type": "application/connect+proto" });
           response.write(runFrame);
           return;
@@ -4833,7 +4874,7 @@ const fakeCursorBackend = Effect.gen(function* () {
         server.close(() => resume(Effect.void));
       }),
   );
-  return { requestContext, models };
+  return { requestContext, models, runs };
 });
 
 function protoVarint(value: number): Buffer {

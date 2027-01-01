@@ -48,11 +48,21 @@ const makeCursorRunner = (options: FakeCursorRunnerOptions) => {
         listMessages: Effect.succeed([]),
         close: Effect.void,
         send: (input) =>
-          options.onSend({
-            emitDelta: (update) => input.onDelta?.(update).pipe(Effect.ignore) ?? Effect.void,
-            agentId,
-            runId: `native-cursor-run-${++sends}`,
-          }),
+          (input.onPromptReady ?? Effect.void).pipe(
+            Effect.mapError(
+              (cause) =>
+                new CursorAgentSdk.CursorAgentSdkRunnerError({ method: "run.start", cause }),
+            ),
+            Effect.andThen(
+              Effect.suspend(() =>
+                options.onSend({
+                  emitDelta: (update) => input.onDelta?.(update).pipe(Effect.ignore) ?? Effect.void,
+                  agentId,
+                  runId: `native-cursor-run-${++sends}`,
+                }),
+              ),
+            ),
+          ),
       }),
     ),
   });
