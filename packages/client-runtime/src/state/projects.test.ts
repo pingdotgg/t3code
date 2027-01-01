@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  adaptBrowseQueryForEnvironment,
   hasUnrepresentableProjectPathWhitespace,
   inferProjectTitleFromPath,
   resolveFolderPickerInitialPath,
@@ -70,5 +71,162 @@ describe("resolveFolderPickerInitialPath", () => {
         platform: "Linux",
       }),
     ).toBe("/workspace/demo ");
+  });
+});
+
+describe("adaptBrowseQueryForEnvironment", () => {
+  it("swaps an untouched source default directory to the target default", () => {
+    expect(
+      adaptBrowseQueryForEnvironment({
+        query: "/workspace/",
+        sourcePlatform: "Linux",
+        targetPlatform: "Linux",
+        sourceInitialQuery: "/workspace/",
+        targetInitialQuery: "/remote/",
+        targetCwd: null,
+      }),
+    ).toBe("/remote/");
+  });
+
+  it("preserves user-typed POSIX paths across POSIX targets", () => {
+    for (const query of ["/", "~/", "/workspace/foo"]) {
+      expect(
+        adaptBrowseQueryForEnvironment({
+          query,
+          sourcePlatform: "Linux",
+          targetPlatform: "Darwin",
+          sourceInitialQuery: "/workspace/",
+          targetInitialQuery: "/remote/",
+          targetCwd: null,
+        }),
+        query,
+      ).toBe(query);
+    }
+  });
+
+  it("falls back across incompatible Windows and POSIX absolute paths", () => {
+    for (const query of ["/", "/Users/me/"]) {
+      expect(
+        adaptBrowseQueryForEnvironment({
+          query,
+          sourcePlatform: "Linux",
+          targetPlatform: "Win32",
+          targetInitialQuery: "C:\\dev\\",
+          targetCwd: null,
+        }),
+        query,
+      ).toBe("C:\\dev\\");
+    }
+    for (const query of ["C:\\dev\\", "D:", "\\\\srv\\share\\"]) {
+      expect(
+        adaptBrowseQueryForEnvironment({
+          query,
+          sourcePlatform: "Win32",
+          targetPlatform: "Linux",
+          targetInitialQuery: "/remote/",
+          targetCwd: null,
+        }),
+        query,
+      ).toBe("/remote/");
+    }
+  });
+
+  it("keeps forward-slash UNC paths on Windows and avoids collapsing them on Linux", () => {
+    expect(
+      adaptBrowseQueryForEnvironment({
+        query: "//srv/share/repo/",
+        sourcePlatform: "Linux",
+        targetPlatform: "Win32",
+        targetInitialQuery: "C:\\dev\\",
+        targetCwd: null,
+      }),
+    ).toBe("//srv/share/repo/");
+    expect(
+      adaptBrowseQueryForEnvironment({
+        query: "//srv/share/repo/",
+        sourcePlatform: "Win32",
+        targetPlatform: "Linux",
+        targetInitialQuery: "/remote/",
+        targetCwd: null,
+      }),
+    ).toBe("/remote/");
+  });
+
+  it("handles relative paths based on target cwd and source platform", () => {
+    expect(
+      adaptBrowseQueryForEnvironment({
+        query: "./app/",
+        sourcePlatform: "Linux",
+        targetPlatform: "Linux",
+        targetInitialQuery: "/remote/",
+        targetCwd: null,
+      }),
+    ).toBe("/remote/");
+    expect(
+      adaptBrowseQueryForEnvironment({
+        query: "./app/",
+        sourcePlatform: "Linux",
+        targetPlatform: "Linux",
+        targetInitialQuery: "/remote/",
+        targetCwd: "/work",
+      }),
+    ).toBe("./app/");
+    expect(
+      adaptBrowseQueryForEnvironment({
+        query: ".\\app\\",
+        sourcePlatform: "Win32",
+        targetPlatform: "Linux",
+        targetInitialQuery: "/remote/",
+        targetCwd: "/work",
+      }),
+    ).toBe("./app/");
+    expect(
+      adaptBrowseQueryForEnvironment({
+        query: ".\\app\\",
+        sourcePlatform: "Linux",
+        targetPlatform: "Linux",
+        targetInitialQuery: "/remote/",
+        targetCwd: "/work",
+      }),
+    ).toBe(".\\app\\");
+    expect(
+      adaptBrowseQueryForEnvironment({
+        query: "./app\\sub",
+        sourcePlatform: "Win32",
+        targetPlatform: "Linux",
+        targetInitialQuery: "/remote/",
+        targetCwd: "/work",
+      }),
+    ).toBe("./app/sub");
+    expect(
+      adaptBrowseQueryForEnvironment({
+        query: "./app\\sub",
+        sourcePlatform: "Linux",
+        targetPlatform: "Linux",
+        targetInitialQuery: "/remote/",
+        targetCwd: "/work",
+      }),
+    ).toBe("./app\\sub");
+  });
+
+  it("normalizes Windows home-relative slashes and rejects invalid relative defaults", () => {
+    expect(
+      adaptBrowseQueryForEnvironment({
+        query: "~/app\\sub",
+        sourcePlatform: "Win32",
+        targetPlatform: "Linux",
+        targetInitialQuery: "/remote/",
+        targetCwd: null,
+      }),
+    ).toBe("~/app/sub");
+    expect(
+      adaptBrowseQueryForEnvironment({
+        query: "C:\\dev\\",
+        sourcePlatform: "Win32",
+        targetPlatform: "Linux",
+        targetInitialQuery: "./rel/",
+        targetCwd: null,
+      }),
+    ).toBe("~/");
   });
 });

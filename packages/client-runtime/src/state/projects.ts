@@ -98,6 +98,67 @@ export function isUnsupportedWindowsProjectPath(value: string, platform: string)
   return isWindowsAbsolutePath(value) && !isWindowsPlatform(platform);
 }
 
+/**
+ * Adapts the current filesystem browse query when switching target environments so cross-OS
+ * paths, untouched source defaults, and relative paths without a target cwd fall back cleanly.
+ */
+export function adaptBrowseQueryForEnvironment(input: {
+  readonly query: string;
+  readonly sourcePlatform: string;
+  readonly targetPlatform: string;
+  readonly sourceInitialQuery?: string | undefined;
+  readonly targetInitialQuery: string;
+  readonly targetCwd: string | null;
+}): string {
+  const sourceIsWindows = isWindowsPlatform(input.sourcePlatform);
+  const targetIsWindows = isWindowsPlatform(input.targetPlatform);
+  const trimmedInitial = input.targetInitialQuery.trim();
+  const fallback =
+    trimmedInitial.length > 0 &&
+    isFilesystemBrowseQuery(trimmedInitial, input.targetPlatform) &&
+    !isUnsupportedWindowsProjectPath(trimmedInitial, input.targetPlatform) &&
+    !(isExplicitRelativePath(trimmedInitial) && input.targetCwd === null)
+      ? input.targetInitialQuery
+      : "~/";
+  const trimmed = input.query.trim();
+  if (trimmed.length === 0) {
+    return fallback;
+  }
+  if (
+    input.sourceInitialQuery !== undefined &&
+    input.sourceInitialQuery.length > 0 &&
+    input.query === input.sourceInitialQuery
+  ) {
+    return fallback;
+  }
+
+  let result: string;
+  if (isExplicitRelativePath(trimmed)) {
+    if (input.targetCwd === null) {
+      result = fallback;
+    } else if (sourceIsWindows && !targetIsWindows && trimmed.includes("\\")) {
+      result = input.query.replaceAll("\\", "/");
+    } else {
+      result = input.query;
+    }
+  } else if (trimmed.startsWith("~/")) {
+    result =
+      sourceIsWindows && !targetIsWindows && trimmed.includes("\\")
+        ? input.query.replaceAll("\\", "/")
+        : input.query;
+  } else if (/^\/\/(?!\/)/.test(trimmed)) {
+    result = sourceIsWindows && !targetIsWindows ? fallback : input.query;
+  } else if (isWindowsAbsolutePath(trimmed) || /^[a-zA-Z]:/.test(trimmed)) {
+    result = targetIsWindows ? input.query : fallback;
+  } else if (trimmed.startsWith("/")) {
+    result = targetIsWindows ? fallback : input.query;
+  } else {
+    result = fallback;
+  }
+
+  return isFilesystemBrowseQuery(result.trim(), input.targetPlatform) ? result : fallback;
+}
+
 /** Unlike a project root, the folder a native picker opens in keeps whitespace at the end of its name. */
 export function resolveFolderPickerInitialPath(input: {
   readonly browseDirectoryPath: string;

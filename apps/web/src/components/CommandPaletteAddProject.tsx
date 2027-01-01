@@ -6,13 +6,17 @@ import {
   sourceControlClients,
   sourceControlProviderName,
 } from "@t3tools/client-runtime/source-control-clients";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentMachineKind } from "@t3tools/contracts/environment";
 import type { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import { FolderGit2Icon, LinkIcon } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { T, useGT } from "gt-react";
 
+import { cn } from "~/lib/utils";
 import { sourceControlIcon } from "~/sourceControlPresentation";
 import { ITEM_ICON_CLASS } from "./CommandPalette.logic";
+import { EnvironmentMachineIcon } from "./EnvironmentMachineIcon";
 import { Button } from "./ui/button";
 import { Kbd, KbdGroup } from "./ui/kbd";
 import { PickerRowContent } from "./ui/picker-row-content";
@@ -186,6 +190,52 @@ export function RemoteRepositorySummary(props: {
           }
         />
       </div>
+    </div>
+  );
+}
+
+/** Switches the active environment while browsing folders outside the folder listbox. */
+export function BrowseEnvironmentSwitcher(props: {
+  readonly options: ReadonlyArray<{
+    readonly environmentId: EnvironmentId;
+    readonly label: string;
+    readonly machine: EnvironmentMachineKind;
+  }>;
+  readonly selectedEnvironmentId: EnvironmentId | null;
+  readonly disabled?: boolean;
+  readonly onSelect: (environmentId: EnvironmentId) => void;
+}) {
+  const gt = useGT();
+  return (
+    <div
+      role="group"
+      aria-label={gt`Environments`}
+      className="flex shrink-0 items-center gap-1 overflow-x-auto border-b border-border/60 px-3 py-1.5"
+    >
+      {props.options.map((option) => {
+        const selected = option.environmentId === props.selectedEnvironmentId;
+        return (
+          <button
+            key={option.environmentId}
+            type="button"
+            aria-pressed={selected}
+            disabled={props.disabled}
+            onMouseDown={(event) => {
+              event.preventDefault();
+            }}
+            onClick={() => props.onSelect(option.environmentId)}
+            className={cn(
+              "inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-sm border px-2 py-1 text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50",
+              selected
+                ? "border-border bg-accent font-medium text-accent-foreground"
+                : "border-transparent text-muted-foreground hover:bg-accent/50 hover:text-foreground",
+            )}
+          >
+            <EnvironmentMachineIcon kind={option.machine} className="size-3.5 shrink-0" />
+            <span className="truncate">{option.label}</span>
+          </button>
+        );
+      })}
     </div>
   );
 }

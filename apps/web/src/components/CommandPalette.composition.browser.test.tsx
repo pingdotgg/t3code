@@ -1,3 +1,6 @@
+import "~/index.css";
+
+import { useSyncExternalStore } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
@@ -22,27 +25,44 @@ const createdProject = {
   value: { projectId: "project-created", workspaceRoot: "/workspace/new-project" },
 } as const;
 
-const scopes = vi.hoisted(() => ({
-  denied: undefined as string | undefined,
-  sourceControl: undefined as unknown,
-  isBrowsePending: false,
-  lookupRepository: vi.fn(),
-  hasRemote: false,
-  projects: [] as EnvironmentProject[],
-  remoteProviders: [] as ServerProvider[],
-  browse: vi.fn().mockResolvedValue({ _tag: "Success", value: { entries: [] } }),
-  moveWorkspace: vi.fn().mockResolvedValue({ _tag: "Success" }),
-  createNewProject: vi.fn<() => Promise<typeof createdProject>>(),
-  openDraft: vi.fn<(projectRef?: ReturnType<typeof scopeProjectRef>) => Promise<void>>(),
-  addProject:
-    vi.fn<
-      (command?: {
-        readonly environmentId: EnvironmentId;
-        readonly input: { readonly projectId: ProjectId; readonly workspaceRoot: string };
-      }) => Promise<{ _tag: "Success"; value: Partial<EnvironmentProject> }>
-    >(),
-  waitForProject: vi.fn<() => Promise<EnvironmentProject | undefined>>(),
-}));
+const scopes = vi.hoisted(() => {
+  const listeners = new Set<() => void>();
+  let envVersion = 0;
+  return {
+    denied: undefined as string | undefined,
+    sourceControl: undefined as unknown,
+    isBrowsePending: false,
+    localConnected: true,
+    remoteConnected: true,
+    subscribeEnvironments: (listener: () => void) => {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    getEnvironmentVersion: () => envVersion,
+    notifyEnvironments: () => {
+      envVersion += 1;
+      for (const listener of listeners) listener();
+    },
+    lookupRepository: vi.fn(),
+    hasRemote: false,
+    projects: [] as EnvironmentProject[],
+    remoteProviders: [] as ServerProvider[],
+    browse: vi.fn().mockResolvedValue({ _tag: "Success", value: { entries: [] } }),
+    moveWorkspace: vi.fn().mockResolvedValue({ _tag: "Success" }),
+    createNewProject: vi.fn<() => Promise<typeof createdProject>>(),
+    openDraft: vi.fn<(projectRef?: ReturnType<typeof scopeProjectRef>) => Promise<void>>(),
+    addProject:
+      vi.fn<
+        (command?: {
+          readonly environmentId: EnvironmentId;
+          readonly input: { readonly projectId: ProjectId; readonly workspaceRoot: string };
+        }) => Promise<{ _tag: "Success"; value: Partial<EnvironmentProject> }>
+      >(),
+    waitForProject: vi.fn<() => Promise<EnvironmentProject | undefined>>(),
+  };
+});
 const setup = (deniedScope?: string, sourceControl?: unknown, isBrowsePending = false) => {
   scopes.denied = deniedScope;
   scopes.sourceControl = sourceControl;
@@ -58,6 +78,8 @@ const setup = (deniedScope?: string, sourceControl?: unknown, isBrowsePending = 
     value: { id: ProjectId.make("project-cloned") },
   });
   scopes.isBrowsePending = isBrowsePending;
+  scopes.localConnected = true;
+  scopes.remoteConnected = true;
   scopes.waitForProject.mockReset().mockResolvedValue(undefined);
 };
 
@@ -116,37 +138,43 @@ vi.mock("../state/use-atom-query-runner", () => ({
 }));
 vi.mock("../state/environments", async (original) => ({
   ...(await original<typeof import("../state/environments")>()),
-  useEnvironments: () => ({
-    environments: [
-      {
-        environmentId: "local",
-        label: "Local",
-        connection: { phase: "connected" },
-        entry: { target: { _tag: "PrimaryConnectionTarget" } },
-        serverConfig: {
-          environment: { platform: { os: "linux" }, capabilities: { projectCloneTracking: true } },
-          settings: { addProjectBaseDirectory: "/workspace/" },
-          newProjectsRoot: "/workspace/",
-          providers: [],
-        },
-      },
-      ...(scopes.hasRemote
-        ? [
-            {
-              environmentId: "remote",
-              label: "Build machine",
-              connection: { phase: "connected" },
-              entry: { target: { _tag: "BearerConnectionTarget", connectionId: "saved:remote" } },
-              serverConfig: {
-                environment: { platform: { os: "linux" }, capabilities: {} },
-                settings: { addProjectBaseDirectory: "/remote/" },
-                providers: scopes.remoteProviders,
-              },
+  useEnvironments: () => {
+    useSyncExternalStore(scopes.subscribeEnvironments, scopes.getEnvironmentVersion);
+    return {
+      environments: [
+        {
+          environmentId: "local",
+          label: "Local",
+          connection: { phase: scopes.localConnected ? "connected" : "disconnected" },
+          entry: { target: { _tag: "PrimaryConnectionTarget" } },
+          serverConfig: {
+            environment: {
+              platform: { os: "linux" },
+              capabilities: { projectCloneTracking: true },
             },
-          ]
-        : []),
-    ],
-  }),
+            settings: { addProjectBaseDirectory: "/workspace/" },
+            newProjectsRoot: "/workspace/",
+            providers: [],
+          },
+        },
+        ...(scopes.hasRemote
+          ? [
+              {
+                environmentId: "remote",
+                label: "Build machine",
+                connection: { phase: scopes.remoteConnected ? "connected" : "disconnected" },
+                entry: { target: { _tag: "BearerConnectionTarget", connectionId: "saved:remote" } },
+                serverConfig: {
+                  environment: { platform: { os: "linux" }, capabilities: {} },
+                  settings: { addProjectBaseDirectory: "/remote/" },
+                  providers: scopes.remoteProviders,
+                },
+              },
+            ]
+          : []),
+      ],
+    };
+  },
   usePrimaryEnvironmentId: () => "local",
   useEnvironmentProviders: () =>
     new Map([
@@ -188,17 +216,28 @@ vi.mock("../state/filesystem", async (original) => ({
 vi.mock("../state/query", async (original) => ({
   ...(await original<typeof import("../state/query")>()),
   useEnvironmentQuery: (atom: unknown) => {
-    const remoteBrowse = (partialPath: string) =>
+    const browse = (id: string, partialPath: string) =>
       filesystemEnvironment.browse({
-        environmentId: EnvironmentId.make("remote"),
+        environmentId: EnvironmentId.make(id),
         input: { partialPath },
       });
     const data =
-      scopes.hasRemote && atom === remoteBrowse("/remote/")
+      scopes.hasRemote &&
+      (atom === browse("remote", "/remote/") ||
+        atom === browse("remote", "/") ||
+        atom === browse("remote", "~/"))
         ? { parentPath: "/remote", entries: [{ name: "app", fullPath: "/remote/app" }] }
-        : scopes.hasRemote && atom === remoteBrowse("/remote/app/")
+        : scopes.hasRemote && atom === browse("remote", "/remote/app/")
           ? { parentPath: "/remote/app", entries: [] }
-          : scopes.sourceControl;
+          : scopes.hasRemote &&
+              (atom === browse("local", "/workspace/") ||
+                atom === browse("local", "/") ||
+                atom === browse("local", "~/"))
+            ? {
+                parentPath: "/workspace",
+                entries: [{ name: "local-only", fullPath: "/workspace/local-only" }],
+              }
+            : scopes.sourceControl;
     return { data, isLoading: false, isPending: scopes.isBrowsePending };
   },
 }));
@@ -350,4 +389,213 @@ it("starts a grouped project's thread on the checkout whose machine has a usable
 
   await vi.waitFor(() => expect(scopes.openDraft).toHaveBeenCalledOnce());
   expect(scopes.openDraft).toHaveBeenCalledWith(scopeProjectRef(usable.environmentId, usable.id));
+});
+
+it.each([
+  { intent: "new-thread-in", typed: "/", submitPath: "/remote/new-app" },
+  { intent: "add-project", typed: "~/", submitPath: "/remote/from-add" },
+] as const)(
+  "switches environments while browsing folders from $intent",
+  async ({ intent, typed, submitPath }) => {
+    setup();
+    scopes.hasRemote = true;
+    await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+    await act(() => openCommandPalette({ open: intent }));
+    const combobox = page.getByRole("combobox");
+    await combobox.fill(typed);
+
+    const switcher = page.getByRole("group", { name: "Environments" });
+    await expect.element(switcher).toBeVisible();
+    await expect
+      .element(switcher.getByRole("button", { name: "This device" }))
+      .toHaveAttribute("aria-pressed", "true");
+    await expect
+      .element(switcher.getByRole("button", { name: "Build machine" }))
+      .toHaveAttribute("aria-pressed", "false");
+    await expect.element(page.getByRole("option", { name: "local-only" })).toBeVisible();
+
+    await switcher.getByRole("button", { name: "Build machine" }).click();
+    await expect
+      .element(switcher.getByRole("button", { name: "Build machine" }))
+      .toHaveAttribute("aria-pressed", "true");
+    await expect.element(page.getByRole("option", { name: "app" })).toBeVisible();
+    await expect.element(combobox).toHaveFocus();
+
+    await userEvent.keyboard("{ArrowDown}");
+    await expect
+      .element(page.getByRole("option", { name: "app" }))
+      .toHaveAttribute("data-highlighted", "");
+
+    await combobox.fill(submitPath);
+    await userEvent.keyboard("{Enter}");
+    await vi.waitFor(() => expect(scopes.addProject).toHaveBeenCalledOnce());
+    expect(scopes.addProject).toHaveBeenCalledWith(
+      expect.objectContaining({
+        environmentId: EnvironmentId.make("remote"),
+        input: expect.objectContaining({ workspaceRoot: submitPath }),
+      }),
+    );
+  },
+);
+
+it("hides the browse environment switcher when only one environment is connected", async () => {
+  setup();
+  await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+  await act(() => openCommandPalette({ open: "new-thread-in" }));
+  await page.getByRole("combobox").fill("/");
+  await expect.element(page.getByRole("group", { name: "Environments" })).not.toBeInTheDocument();
+});
+
+it("reuses an in-flight add after switching environments away and back", async () => {
+  setup();
+  scopes.hasRemote = true;
+  const reply = Promise.withResolvers<void>();
+  scopes.addProject.mockImplementation(async (command) => {
+    if (!command) throw new Error("Missing create command");
+    await reply.promise;
+    return { _tag: "Success", value: { id: command.input.projectId } };
+  });
+  await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+  await act(() => openCommandPalette({ open: "add-project" }));
+  const combobox = page.getByRole("combobox");
+  await combobox.fill("/workspace/slow");
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() => expect(scopes.addProject).toHaveBeenCalledOnce());
+
+  const switcher = page.getByRole("group", { name: "Environments" });
+  await switcher.getByRole("button", { name: "Build machine" }).click();
+  await expect
+    .element(switcher.getByRole("button", { name: "Build machine" }))
+    .toHaveAttribute("aria-pressed", "true");
+  await expect.element(combobox).toHaveValue("/workspace/slow");
+
+  await switcher.getByRole("button", { name: "This device" }).click();
+  await expect
+    .element(switcher.getByRole("button", { name: "This device" }))
+    .toHaveAttribute("aria-pressed", "true");
+  await combobox.fill("/workspace/slow");
+  await userEvent.keyboard("{Enter}");
+  expect(scopes.addProject).toHaveBeenCalledOnce();
+
+  await act(async () => {
+    reply.resolve();
+    await reply.promise;
+  });
+  await vi.waitFor(() => expect(scopes.openDraft).toHaveBeenCalledOnce());
+  expect(scopes.openDraft).toHaveBeenCalledWith(
+    expect.objectContaining({
+      environmentId,
+      projectId: scopes.addProject.mock.calls[0]?.[0]?.input.projectId,
+    }),
+  );
+});
+
+it("does not open or close when an in-flight add resolves after switching environments", async () => {
+  setup();
+  scopes.hasRemote = true;
+  const reply = Promise.withResolvers<void>();
+  scopes.addProject.mockImplementation(async (command) => {
+    if (!command) throw new Error("Missing create command");
+    await reply.promise;
+    return { _tag: "Success", value: { id: command.input.projectId } };
+  });
+  await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+  await act(() => openCommandPalette({ open: "add-project" }));
+  const combobox = page.getByRole("combobox");
+  await combobox.fill("/workspace/slow-off-view");
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() => expect(scopes.addProject).toHaveBeenCalledOnce());
+
+  const switcher = page.getByRole("group", { name: "Environments" });
+  await switcher.getByRole("button", { name: "Build machine" }).click();
+  await expect
+    .element(switcher.getByRole("button", { name: "Build machine" }))
+    .toHaveAttribute("aria-pressed", "true");
+  await expect.element(combobox).toHaveValue("/workspace/slow-off-view");
+
+  await act(async () => {
+    reply.resolve();
+    await reply.promise;
+  });
+  await expect.element(combobox).toBeVisible();
+  expect(scopes.openDraft).not.toHaveBeenCalled();
+});
+
+it("does not silently redirect a browse add when the default environment disconnects", async () => {
+  setup();
+  scopes.hasRemote = true;
+  await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+  await act(() => openCommandPalette({ open: "new-thread-in" }));
+  const combobox = page.getByRole("combobox");
+  await combobox.fill("/workspace/new-app");
+
+  const switcher = page.getByRole("group", { name: "Environments" });
+  await expect
+    .element(switcher.getByRole("button", { name: "This device" }))
+    .toHaveAttribute("aria-pressed", "true");
+
+  scopes.localConnected = false;
+  await act(() => scopes.notifyEnvironments());
+
+  await expect
+    .element(switcher.getByRole("button", { name: "This device" }))
+    .not.toBeInTheDocument();
+  await expect
+    .element(switcher.getByRole("button", { name: "Build machine" }))
+    .toHaveAttribute("aria-pressed", "false");
+  await expect.element(page.getByRole("button", { name: "Add (Enter)" })).toBeDisabled();
+  await userEvent.keyboard("{Enter}");
+  expect(scopes.addProject).not.toHaveBeenCalled();
+
+  await switcher.getByRole("button", { name: "Build machine" }).click();
+  await expect.element(switcher).not.toBeInTheDocument();
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() => expect(scopes.addProject).toHaveBeenCalledOnce());
+  expect(scopes.addProject).toHaveBeenCalledWith(
+    expect.objectContaining({
+      environmentId: EnvironmentId.make("remote"),
+      input: expect.objectContaining({ workspaceRoot: "/workspace/new-app" }),
+    }),
+  );
+});
+
+it("does not silently redirect when browsing activates on reconnect and then disconnects", async () => {
+  setup();
+  scopes.hasRemote = true;
+  scopes.localConnected = false;
+  scopes.remoteConnected = false;
+  await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+  await act(() => openCommandPalette({ open: "new-thread-in" }));
+  const combobox = page.getByRole("combobox");
+  await combobox.fill("/workspace/new-app");
+
+  scopes.localConnected = true;
+  await act(() => scopes.notifyEnvironments());
+  await expect.element(page.getByRole("button", { name: /Create & Add/ })).toBeEnabled();
+
+  scopes.localConnected = false;
+  scopes.remoteConnected = true;
+  await act(() => scopes.notifyEnvironments());
+
+  const switcher = page.getByRole("group", { name: "Environments" });
+  await expect
+    .element(switcher.getByRole("button", { name: "This device" }))
+    .not.toBeInTheDocument();
+  await expect
+    .element(switcher.getByRole("button", { name: "Build machine" }))
+    .toHaveAttribute("aria-pressed", "false");
+  await expect.element(page.getByRole("button", { name: "Add (Enter)" })).toBeDisabled();
+  await userEvent.keyboard("{Enter}");
+  expect(scopes.addProject).not.toHaveBeenCalled();
+
+  await switcher.getByRole("button", { name: "Build machine" }).click();
+  await expect.element(switcher).not.toBeInTheDocument();
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() => expect(scopes.addProject).toHaveBeenCalledOnce());
+  expect(scopes.addProject).toHaveBeenCalledWith(
+    expect.objectContaining({
+      environmentId: EnvironmentId.make("remote"),
+      input: expect.objectContaining({ workspaceRoot: "/workspace/new-app" }),
+    }),
+  );
 });

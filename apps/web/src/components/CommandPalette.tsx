@@ -178,6 +178,7 @@ import {
 } from "../lib/chatThreadActions";
 import { readNewThreadProjectRef } from "../lib/newThreadProject";
 import {
+  adaptBrowseQueryForEnvironment,
   appendBrowsePathSegment,
   findProjectByPath,
   getBrowseDirectoryPath,
@@ -268,6 +269,7 @@ import {
   buildProjectSearchItems,
 } from "./CommandPaletteProjectItems";
 import {
+  BrowseEnvironmentSwitcher,
   CommandPaletteSubmitButton,
   NewProjectPublishHostPicker,
   NewProjectSummary,
@@ -893,6 +895,14 @@ function OpenCommandPaletteDialog(props: {
     browseEnvironmentId !== null && !isRemoteProjectRepositoryStep && newProjectFlow === null;
   const browsePath = getFilesystemBrowsePath(query, browseEnvironmentPlatform, canBrowsePaths);
   const isBrowsing = browsePath.isBrowsing;
+  if (
+    isBrowsing &&
+    workspaceFolder === null &&
+    addProjectEnvironmentId === null &&
+    browseEnvironmentId !== null
+  ) {
+    setAddProjectEnvironmentId(browseEnvironmentId);
+  }
   const browseDirectoryPath = browsePath.directoryPath;
   const paletteMode = getCommandPaletteMode({ currentView, isBrowsing });
   const getAddProjectInitialQueryForEnvironment = (environmentId: EnvironmentId | null): string => {
@@ -1179,12 +1189,13 @@ function OpenCommandPaletteDialog(props: {
       setIsRemoteProjectLookingUp(false);
     }
     const resolvedQuery = canBrowsePaths ? resolvePastedPath(query, nextQuery) : nextQuery;
+    const nextIsBrowsing =
+      canBrowsePaths && isFilesystemBrowseQuery(resolvedQuery, browseEnvironmentPlatform);
     // A rewritten paste has no matching offsets, so its caret lands at the end.
     if (
       source instanceof HTMLInputElement &&
       resolvedQuery === nextQuery &&
-      (canBrowsePaths && isFilesystemBrowseQuery(resolvedQuery, browseEnvironmentPlatform)) !==
-        isBrowsing
+      nextIsBrowsing !== isBrowsing
     ) {
       remountSelectionRef.current = {
         value: resolvedQuery,
@@ -1192,6 +1203,17 @@ function OpenCommandPaletteDialog(props: {
         end: source.selectionEnd,
         direction: source.selectionDirection,
       };
+    }
+    if (
+      isBrowsing &&
+      !nextIsBrowsing &&
+      workspaceFolder === null &&
+      addProjectCloneFlow === null &&
+      newProjectFlow === null &&
+      !currentView?.initialQuery &&
+      currentView?.groups[0]?.value.startsWith("sources:") !== true
+    ) {
+      setAddProjectEnvironmentId(null);
     }
     setQuery(resolvedQuery);
     if (nextQuery === "" && currentView?.initialQuery) {
@@ -2162,12 +2184,10 @@ function OpenCommandPaletteDialog(props: {
   }
 
   const rootGroups = buildRootGroups({ actionItems, recentThreadItems }, messages);
-  const sourceSelectionViewValue =
-    addProjectEnvironmentId === null ? null : `sources:${addProjectEnvironmentId}`;
   const activeGroups =
     addProjectEnvironmentId !== null &&
     currentView !== null &&
-    currentView.groups[0]?.value === sourceSelectionViewValue
+    currentView.groups[0]?.value.startsWith("sources:") === true
       ? buildAddProjectSourceGroups(
           addProjectEnvironmentId,
           buildPaletteRemoteSourceReadiness(sourceControlDiscovery.data, messages),
@@ -2286,8 +2306,9 @@ function OpenCommandPaletteDialog(props: {
     readonly currentProjectCwd: string | null;
   };
   type AddProjectSubmission = {
-    readonly isCurrentView: () => boolean;
+    readonly isSamePalette: () => boolean;
     claimOpen: () => void;
+    closeProjectView: () => void;
   };
   // Submitting a folder whose add is still pending reuses that add; a second create
   // would fail on the claimed folder and supersede the add that succeeds.
@@ -2317,14 +2338,20 @@ function OpenCommandPaletteDialog(props: {
       input.platform,
     )}`;
     const pending = pendingAddProjects.current.get(key);
-    if (pending?.isCurrentView()) {
+    if (pending?.isSamePalette()) {
+      pending.closeProjectView = closeProjectView;
       addProjectSubmission.current = pending;
       pending.claimOpen();
       return;
     }
+    const sessionAtSubmit = useCommandPaletteStore.getState().session;
     const submission: AddProjectSubmission = {
-      isCurrentView: captureProjectViewCurrent(),
+      isSamePalette: () => {
+        const state = useCommandPaletteStore.getState();
+        return state.open && state.session === sessionAtSubmit;
+      },
       claimOpen: () => {},
+      closeProjectView,
     };
     pendingAddProjects.current.set(key, submission);
     addProjectSubmission.current = submission;
@@ -2333,7 +2360,7 @@ function OpenCommandPaletteDialog(props: {
       await addProjectForEnvironment(
         input,
         () => {
-          if (isLatest()) closeProjectView();
+          if (isLatest()) submission.closeProjectView();
         },
         (claimOpen) => {
           submission.claimOpen = claimOpen;
@@ -2958,6 +2985,46 @@ function OpenCommandPaletteDialog(props: {
     setNewProjectFlow((flow) => (flow === null ? flow : { ...flow, environmentId }));
     setAddProjectEnvironmentId(environmentId);
   };
+  const selectedBrowseEnvironmentOption = orderedAddProjectEnvironmentOptions.find(
+    (option) => option.environmentId === browseEnvironmentId,
+  );
+  const showBrowseEnvironmentSwitcher =
+    isBrowsing &&
+    workspaceFolder === null &&
+    addProjectCloneFlow === null &&
+    newProjectFlow === null &&
+    (orderedAddProjectEnvironmentOptions.length > 1 ||
+      (selectedBrowseEnvironmentOption === undefined &&
+        orderedAddProjectEnvironmentOptions.length > 0));
+  const switchBrowseEnvironment = (nextEnvironmentId: EnvironmentId): void => {
+    if (nextEnvironmentId === browseEnvironmentId || isPickingProjectFolder) {
+      return;
+    }
+    const nextEnvironment =
+      environments.find((environment) => environment.environmentId === nextEnvironmentId) ?? null;
+    const nextPlatform = getEnvironmentBrowsePlatform(
+      nextEnvironment?.serverConfig?.environment.platform.os,
+    );
+    const nextQuery = adaptBrowseQueryForEnvironment({
+      query,
+      sourcePlatform: browseEnvironmentPlatform,
+      targetPlatform: nextPlatform,
+      sourceInitialQuery: currentView?.initialQuery
+        ? getAddProjectInitialQueryForEnvironment(browseEnvironmentId)
+        : undefined,
+      targetInitialQuery: getAddProjectInitialQueryForEnvironment(nextEnvironmentId),
+      targetCwd: getBrowseCwdForEnvironment(nextEnvironmentId),
+    });
+    viewGeneration.current += 1;
+    addProjectSubmission.current = null;
+    latestProjectOpen.delete(addProjectDraftId);
+    browseNavigation.invalidate();
+    setPendingBrowseItemValue(null);
+    setHighlightedItemValue(null);
+    setAddProjectEnvironmentId(nextEnvironmentId);
+    setQuery(nextQuery);
+    setBrowseGeneration((generation) => generation + 1);
+  };
   const selectedNewProjectEnvironment =
     newProjectFlow === null
       ? undefined
@@ -3437,10 +3504,12 @@ function OpenCommandPaletteDialog(props: {
     const closeProjectView = captureProjectViewClose();
     const paletteAtPick = useCommandPaletteStore.getState();
     const flowGeneration = cloneLookupGeneration.current;
+    const viewAtPick = viewGeneration.current;
     const folderSelectionIsStale = () =>
-      (addProjectCloneFlow?.step === "confirm" || workspaceFolder !== null) &&
-      (useCommandPaletteStore.getState() !== paletteAtPick ||
-        cloneLookupGeneration.current !== flowGeneration);
+      viewGeneration.current !== viewAtPick ||
+      ((addProjectCloneFlow?.step === "confirm" || workspaceFolder !== null) &&
+        (useCommandPaletteStore.getState() !== paletteAtPick ||
+          cloneLookupGeneration.current !== flowGeneration));
 
     setIsPickingProjectFolder(true);
     let pickedPath: string | null = null;
@@ -3760,6 +3829,14 @@ function OpenCommandPaletteDialog(props: {
             addProjectCloneFlow.repository?.nameWithOwner ?? addProjectCloneFlow.repositoryInput
           }
           description={addProjectCloneFlow.repository?.url ?? addProjectCloneFlow.remoteUrl}
+        />
+      ) : null}
+      {showBrowseEnvironmentSwitcher ? (
+        <BrowseEnvironmentSwitcher
+          options={orderedAddProjectEnvironmentOptions}
+          selectedEnvironmentId={browseEnvironmentId}
+          disabled={isPickingProjectFolder}
+          onSelect={switchBrowseEnvironment}
         />
       ) : null}
       {workspaceFolderError ? (
