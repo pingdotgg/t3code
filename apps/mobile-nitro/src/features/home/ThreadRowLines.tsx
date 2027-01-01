@@ -1,3 +1,4 @@
+import { MACHINE_SYMBOLS } from "@t3tools/client-runtime/machine-symbols";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import type { ThreadRowProviderInstance } from "@t3tools/client-runtime/state/thread-provider-instance";
 import {
@@ -12,10 +13,12 @@ import {
   splitSearchText,
   type SearchTextPart,
 } from "@t3tools/shared/paletteSearch";
+import { msg } from "gt-i18n";
 import type { ReactNode } from "react";
 import { Platform } from "nitro-ui-core";
 import { Text, View } from "nitro-ui-renderer";
 
+import { m as mNow, useMessages, type MessageResolver } from "../../i18n/messages.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { ProjectFavicon, type ProjectFaviconSource } from "../../ui/ProjectFavicon.tsx";
@@ -26,51 +29,26 @@ const TITLE_LINE_HEIGHT = 23;
 const METADATA_LINE_HEIGHT = 17;
 const PROJECT_ICON_SIZE = 20;
 
-const MACHINE_SYMBOLS: Record<EnvironmentMachineKind, string> = {
-  server: "server.rack",
-  cloud: "cloud",
-  linux: "terminal",
-  desktop: "desktopcomputer",
-  laptop: "laptopcomputer",
-  "mac-mini": "macmini",
-  "mac-studio": "macstudio",
-};
-
 // One object per shape, so a re-rendered row hands the native view the layout it already has.
 const lineLayouts = new Map<number, ReturnType<typeof makeLineLayout>>();
 
-function makeLineLayout(
-  isTitleLine: boolean,
-  reservesWrappedTitle: boolean,
-  first: boolean,
-  inset: boolean,
-) {
+function makeLineLayout(isTitleLine: boolean, first: boolean, inset: boolean) {
   return {
     flexDirection: "row" as const,
     alignItems: isTitleLine ? ("flex-start" as const) : ("center" as const),
     gap: 8,
     marginTop: first ? 0 : 4,
     // A kept line holds its height even when it has nothing to show.
-    minHeight: isTitleLine
-      ? reservesWrappedTitle
-        ? TITLE_LINE_HEIGHT * 2
-        : TITLE_LINE_HEIGHT
-      : METADATA_LINE_HEIGHT,
+    minHeight: isTitleLine ? TITLE_LINE_HEIGHT : METADATA_LINE_HEIGHT,
     paddingLeft: inset ? PROJECT_ICON_SIZE + 8 : 0,
   };
 }
 
-function lineLayout(
-  isTitleLine: boolean,
-  reservesWrappedTitle: boolean,
-  first: boolean,
-  inset: boolean,
-) {
-  const key =
-    (isTitleLine ? 8 : 0) + (reservesWrappedTitle ? 4 : 0) + (first ? 2 : 0) + (inset ? 1 : 0);
+function lineLayout(isTitleLine: boolean, first: boolean, inset: boolean) {
+  const key = (isTitleLine ? 4 : 0) + (first ? 2 : 0) + (inset ? 1 : 0);
   let layout = lineLayouts.get(key);
   if (layout === undefined) {
-    layout = makeLineLayout(isTitleLine, reservesWrappedTitle, first, inset);
+    layout = makeLineLayout(isTitleLine, first, inset);
     lineLayouts.set(key, layout);
   }
   return layout;
@@ -103,7 +81,8 @@ const PROVIDER_ROW_LAYOUT = {
   flexDirection: "row" as const,
   alignItems: "center" as const,
 };
-const HISTORY_ICON_LAYOUT = { marginRight: -4 } as const;
+// Match Expo's stack. Show the first 5 pt of each 12 pt icon and leave 1 pt before the next.
+export const HISTORY_ICON_LAYOUT = { width: 5, marginRight: 1, overflow: "hidden" } as const;
 const PROVIDER_NAME_LAYOUT = { marginLeft: 6, maxWidth: 140 } as const;
 const FLEX_GROW_LAYOUT = { flex: 1 } as const;
 const FLEX_SHRINK_LAYOUT = { flexShrink: 1 } as const;
@@ -195,8 +174,6 @@ export interface ThreadRowItemContent {
   readonly titleDimmed?: boolean;
   /** The list's search; the title shows its matches bold. */
   readonly searchQuery?: string;
-  /** Draws the title at regular weight: the row is busy, or read with nothing new. */
-  readonly recede?: boolean;
   /** Dims the whole card while its thread is busy. */
   readonly fade?: boolean;
   readonly project: {
@@ -263,6 +240,7 @@ export function renderThreadRowToken(
   token: SidebarRowToken,
   content: ThreadRowItemContent,
   theme: Theme,
+  m: MessageResolver = mNow,
 ): ReactNode {
   const fade = content.fade === true;
   const opacity = fade ? FADE_OPACITY : 1;
@@ -283,10 +261,10 @@ export function renderThreadRowToken(
         );
       }
       return (
+        // One weight in every state: a heavier selected or unread title can wrap and resize the row.
         <Text
           fontSize={16}
           lineHeight={TITLE_LINE_HEIGHT}
-          fontWeight={content.recede === true ? "regular" : "medium"}
           color={content.titleColor ?? foreground}
           numberOfLines={token.form === "truncate" ? 1 : 2}
           ellipsizeMode="tail"
@@ -354,7 +332,8 @@ export function renderThreadRowToken(
       );
     }
     case "branch": {
-      if (!content.branch) return null;
+      const branchLabel = content.branch || (content.isWorktree ? m(msg("Detached HEAD")) : null);
+      if (!branchLabel) return null;
       const branchIcon = content.isWorktree ? (
         <WorktreeIcon size={13} color={tertiary} opacity={opacity} />
       ) : (
@@ -374,7 +353,7 @@ export function renderThreadRowToken(
             layout={FLEX_SHRINK_LAYOUT}
             style={dimStyle}
           >
-            {content.branch}
+            {branchLabel}
           </Text>
         </View>
       );
@@ -497,15 +476,12 @@ export function ThreadRowLines(props: {
   readonly belowTitle?: ReactNode;
 }) {
   const theme = useTheme();
+  const m = useMessages();
   const { content, layout } = props;
   const status = props.status ?? null;
   const titleLine =
     VISIBLE_ROW_LINES.find((line) => layout[line].some((token) => token.id === "title")) ?? "top";
   const titleLineIndex = VISIBLE_ROW_LINES.indexOf(titleLine);
-  // Same height reserves a wrapping title's second line so short and long titles match.
-  const reservesWrappedTitle =
-    layout.keepLines.length > 0 &&
-    layout[titleLine].some((token) => token.id === "title" && token.form === "wrap");
   const nodes = new Map<SidebarRowToken, ReactNode>();
   const itemNode = (token: SidebarRowToken) => {
     if (nodes.has(token)) return nodes.get(token);
@@ -516,7 +492,7 @@ export function ThreadRowLines(props: {
             props.projectIconReplacement !== undefined &&
             content.project !== null
           ? props.projectIconReplacement
-          : renderThreadRowToken(token, content, theme);
+          : renderThreadRowToken(token, content, theme, m);
     nodes.set(token, node);
     return node;
   };
@@ -596,7 +572,6 @@ export function ThreadRowLines(props: {
             <View
               layout={lineLayout(
                 isTitleLine,
-                isTitleLine && reservesWrappedTitle,
                 first,
                 hasLeadingProjectIcon && lineIndex > titleLineIndex,
               )}

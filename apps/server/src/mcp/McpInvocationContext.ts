@@ -38,6 +38,9 @@ export interface McpThreadCaller {
   readonly subagent?: boolean;
 }
 
+/** The MCP client name the `t3` CLI connects with. */
+export const CLI_CLIENT_NAME = "t3-thread-cli";
+
 export interface McpClientCaller {
   readonly sessionId: string;
   readonly label: string;
@@ -73,6 +76,13 @@ export const MODE_LIMIT_HEADER = "t3-mode-limit";
  * session now ends. Using a link renews it, so the linking side keeps this.
  */
 export const LINK_EXPIRES_AT_HEADER = "t3-link-expires-at";
+
+/**
+ * `T3-Keep-Link-Expiry: 1` marks a peer link's request that its server makes on its own, with
+ * no user behind it. The session is verified as usual but keeps its expiry. Older peers ignore
+ * it; one with the `delegationClaims` capability reads it.
+ */
+export const KEEP_LINK_EXPIRY_HEADER = "t3-keep-link-expiry";
 
 /**
  * `T3-Sender-Thread: <environmentId>/<threadId>/<title>`, each URI-encoded: the
@@ -159,6 +169,8 @@ export const withRuntimeModeCeiling = (
 
 /** Thread callers default to their own thread; client callers need thread for tools that act as the caller. */
 export interface McpInvocationScope {
+  /** HTTP requests can defer work until the server finishes writing the reply. */
+  readonly afterResponseSent?: (work: Effect.Effect<void>) => Effect.Effect<void>;
   readonly questionCursor?: string | undefined;
   readonly environmentId: EnvironmentId;
   readonly capabilities: ReadonlySet<McpCapability>;

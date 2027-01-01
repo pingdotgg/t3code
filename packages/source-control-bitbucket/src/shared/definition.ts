@@ -26,7 +26,10 @@ const COMMIT_PATH = /^\/([^/]+\/[^/]+)\/(?:commits|pull-requests\/\d+\/commits)\
 const REPOSITORY_PAGE_PATH = /^\/([^/]+\/[^/]+)\/(?:src|pull-requests|commits)\/[^/]/u;
 // Cloud has no context path, so a repository is two segments; a workspace lists its own pull requests.
 const CLOUD_PAGE_PATH =
-  /^\/(?![^/]+\/workspace\/pull-requests\/?$)([^/]+\/[^/]+)\/(?:src|pull-requests|commits|branch|branches|pipelines)(?:\/|$)/u;
+  /^\/(?![^/]+\/workspace\/pull-requests\/?$)([^/]+\/[^/]+)\/(?:(?:src|raw|annotate|history-node|diff|pull-requests|commits|branch|branches|pipelines|deployments|jira|admin)(?:\/|$)|(?:addon\/pipelines\/home|downloads)\/?$)/u;
+// The repository's own page, which a README heading's link opens with a fragment.
+const CLOUD_REPOSITORY_HOME_PATH =
+  /^\/(?!(?:account|dashboard|product|repo|site|socialauth)\/)([^/]+\/[^/]+)\/?$/u;
 
 const KIND = SourceControlProviderKind.make("bitbucket");
 
@@ -122,7 +125,8 @@ export type BitbucketSettings = typeof settings.Type;
 export const definition = defineSourceControl({
   kind: KIND,
   label: "Bitbucket",
-  pickerLabel: "Bitbucket",
+  pickerLabel: "Bitbucket Cloud",
+  edition: "Cloud",
   icon,
   changeRequest: {
     shortLabel: "PR",
@@ -147,8 +151,15 @@ export const definition = defineSourceControl({
   parseCommitUrl: (url) =>
     isBitbucketHost(url.hostname) ? parseCommitPath(url, COMMIT_PATH) : null,
   repositoryUrlFromPage: (url) => {
-    const route = url.hostname === "bitbucket.org" ? CLOUD_PAGE_PATH : REPOSITORY_PAGE_PATH;
-    return isBitbucketHost(url.hostname) ? repositoryUrlFromPagePath(url, route) : null;
+    if (url.hostname === "bitbucket.org") {
+      return (
+        repositoryUrlFromPagePath(url, CLOUD_PAGE_PATH) ??
+        repositoryUrlFromPagePath(url, CLOUD_REPOSITORY_HOME_PATH)
+      );
+    }
+    return isBitbucketHost(url.hostname)
+      ? repositoryUrlFromPagePath(url, REPOSITORY_PAGE_PATH)
+      : null;
   },
   changeRequestUrlFromReferenceAutolink: () => null,
   // No endpoint reopens a declined pull request, and nothing documented moves one in or out of

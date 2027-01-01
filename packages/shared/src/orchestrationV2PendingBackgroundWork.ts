@@ -3,6 +3,8 @@ import {
   type OrchestrationV2PendingBackgroundTask,
   type OrchestrationV2ProviderThread,
   type OrchestrationV2Run,
+  type OrchestrationV2Subagent,
+  type OrchestrationV2SubagentWorkflow,
   type OrchestrationV2ThreadShell,
   type OrchestrationV2TurnItem,
   isOrchestrationV2WorkActive,
@@ -27,12 +29,13 @@ const EXECUTION_TURN_ITEM_TYPES = new Set<OrchestrationV2TurnItem["type"]>([
   "compaction",
 ]);
 
-// waiting is completed work awaiting checkpoints; exclude rolled_back entirely because provider threads are not run-tied.
+// waiting is completed work awaiting checkpoints. rolled_back passes rollbackEndedBackgroundWork first.
 const SETTLED_FOR_BACKGROUND_WAIT_RUN_STATUSES = new Set<OrchestrationV2Run["status"]>([
   "cancelled",
   "completed",
   "failed",
   "interrupted",
+  "rolled_back",
   "waiting",
 ]);
 
@@ -148,7 +151,7 @@ type PendingBackgroundWorkPullRequest = Pick<
 
 type PendingBackgroundWorkProviderThread = Pick<
   OrchestrationV2ProviderThread,
-  "id" | "pendingBackgroundTasks"
+  "id" | "pendingBackgroundTasks" | "rollbackKeptBackgroundWork"
 > & { readonly providerInstanceId?: OrchestrationV2ProviderThread["providerInstanceId"] };
 
 type PendingBackgroundWorkTurnItem = {
@@ -268,6 +271,19 @@ export function pendingBackgroundTurnItems<Item extends PendingBackgroundWorkTur
   );
 }
 
+/** Rosters are not run-tied, so after a rollback only the provider can say its work still runs. */
+function rollbackEndedBackgroundWork(input: {
+  readonly latestRun?: PendingBackgroundWorkRun | null | undefined;
+  readonly providerThreads: ReadonlyArray<PendingBackgroundWorkProviderThread>;
+  readonly activeProviderThreadId?: string | null;
+}): boolean {
+  return (
+    input.latestRun?.status === "rolled_back" &&
+    input.providerThreads.find((thread) => thread.id === input.activeProviderThreadId)
+      ?.rollbackKeptBackgroundWork !== true
+  );
+}
+
 export function derivePendingBackgroundWork(input: {
   readonly latestRun: PendingBackgroundWorkRun | null | undefined;
   readonly providerThreads: ReadonlyArray<PendingBackgroundWorkProviderThread>;
@@ -288,7 +304,7 @@ export function derivePendingBackgroundWork(input: {
     return [];
   }
   // A rewind leaves the thread's pull request watches in place.
-  if (input.latestRun == null || input.latestRun.status === "rolled_back") {
+  if (input.latestRun == null || rollbackEndedBackgroundWork(input)) {
     return pullRequestWatchTasks(input.pullRequests);
   }
   if (!SETTLED_FOR_BACKGROUND_WAIT_RUN_STATUSES.has(input.latestRun.status)) {
@@ -375,6 +391,30 @@ export function derivePendingBackgroundWork(input: {
   });
 }
 
+/** The agents inside each workflow, by the workflow's subagent id. */
+export type WorkflowAgentCounts = ReadonlyMap<
+  string,
+  { readonly live: number; readonly total: number }
+>;
+
+/** `live` applies while the workflow runs; between phases the workflow itself is the one agent. */
+function countWorkflowAgents(workflow: Pick<OrchestrationV2SubagentWorkflow, "agents">) {
+  const unfinished = workflow.agents.filter(
+    (agent) => agent.state === "queued" || (agent.state === "running" && agent.stopped !== true),
+  );
+  return { live: Math.max(1, unfinished.length), total: Math.max(1, workflow.agents.length) };
+}
+
+export function deriveWorkflowAgentCounts(
+  subagents: ReadonlyArray<Pick<OrchestrationV2Subagent, "id" | "workflow">>,
+): WorkflowAgentCounts {
+  const counts = new Map<string, ReturnType<typeof countWorkflowAgents>>();
+  for (const { id, workflow } of subagents) {
+    if (workflow !== undefined) counts.set(id, countWorkflowAgents(workflow));
+  }
+  return counts;
+}
+
 /** Active subagents currently running on a thread, whether or not the parent run is still active. */
 export function deriveRunningSubagentCount(input: {
   readonly latestRun?: PendingBackgroundWorkRun | null | undefined;
@@ -383,12 +423,15 @@ export function deriveRunningSubagentCount(input: {
   readonly activeProviderThreadId?: string | null;
   /** Excludes rolled-back runs; optional only when the caller already filtered them, as SQL shell reads do. */
   readonly runs?: ReadonlyArray<PendingBackgroundWorkRun>;
+  /** A running workflow counts as its unfinished agents. */
+  readonly workflowAgents?: ReadonlyMap<string, { readonly live: number }>;
 }): number {
-  if (input.latestRun?.status === "rolled_back") {
+  if (rollbackEndedBackgroundWork(input)) {
     return 0;
   }
 
   const byTaskId = new Map<string, string | null>();
+  const liveByTaskId = new Map<string, number>();
   const providerThreads =
     input.activeProviderThreadId === undefined || input.activeProviderThreadId === null
       ? input.providerThreads
@@ -415,20 +458,20 @@ export function deriveRunningSubagentCount(input: {
     const taskId = nativeTaskIdFromTurnItem(item);
     const existing = byTaskId.get(taskId);
     const childKey = subagentChildKey(item);
+    const live = item.subagentId && input.workflowAgents?.get(item.subagentId)?.live;
+    if (live) liveByTaskId.set(taskId, live);
     if (existing === undefined || (existing === null && childKey !== null)) {
       byTaskId.set(taskId, childKey);
     }
   }
 
-  const childKeys = new Set<string>();
-  let count = 0;
-  for (const childKey of byTaskId.values()) {
-    if (childKey !== null) {
-      if (childKeys.has(childKey)) continue;
-      childKeys.add(childKey);
-    }
-    count += 1;
+  const liveByAgent = new Map<string, number>();
+  for (const [taskId, childKey] of byTaskId) {
+    const agent = childKey === null ? `task:${taskId}` : `child:${childKey}`;
+    liveByAgent.set(agent, Math.max(liveByAgent.get(agent) ?? 1, liveByTaskId.get(taskId) ?? 1));
   }
+  let count = 0;
+  for (const live of liveByAgent.values()) count += live;
   return count;
 }
 
