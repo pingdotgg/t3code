@@ -1,4 +1,5 @@
 import { pastedSecretReferenceFiles } from "@t3tools/client-runtime/secret-request";
+import { withLiteralBareMarkers } from "@t3tools/client-runtime/user-message";
 import type { OrchestrationMessageContext } from "@t3tools/contracts/composerContext";
 import {
   assistantCitationsToPlainText,
@@ -98,6 +99,7 @@ export function userMessageMarkdown(source: string, shown: string): string | nul
       // Leading blank lines go, but not the indent that makes a first line code.
       .replace(/^(?:[ \t]*\n)+/, "")
       .trimEnd();
+    markdown = withLiteralBareMarkers(markdown);
     cache.set(source, markdown);
   }
   return markdown;
