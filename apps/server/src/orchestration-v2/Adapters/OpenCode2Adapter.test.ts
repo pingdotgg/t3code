@@ -1576,14 +1576,14 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         const recovery = yield* openResumed(
           [
             ...bgLaunch(CHILD),
-            ...zOut(ids[0]),
-            ...req(
-              "shell.remove",
-              { id: ids[0] },
-              failure === "remove" ? { status: 500, body: {} } : null,
+            // Stop ends the shells together, so one that does not answer cannot hold up the next.
+            ...ids.map((id) => out("shell.output", { id })),
+            ...ids.map(() =>
+              reply("shell.output", dirResp({ output: "", cursor: 0, size: 0, truncated: false })),
             ),
-            ...zOut(ids[1]),
-            ...req("shell.remove", { id: ids[1] }),
+            ...ids.map((id) => out("shell.remove", { id })),
+            reply("shell.remove", failure === "remove" ? { status: 500, body: {} } : null),
+            reply("shell.remove", null),
             ...interruptSeq(CHILD),
             ...interruptSeq(SESSION),
             execInt(),
@@ -2279,11 +2279,62 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       );
       withheld = true;
       const stoppedAt = yield* Clock.currentTimeMillis;
-      yield* turn.interrupt({ requestRuntimeRestart: true }).pipe(Effect.forkScoped);
+      const stop = yield* turn
+        .interrupt({ requestRuntimeRestart: true })
+        .pipe(Effect.andThen(Clock.currentTimeMillis), Effect.forkScoped);
       yield* TestClock.adjust("30 seconds");
       assert.equal((yield* turn.awaitTerminal()).status, "interrupted");
       assert.isDefined(interruptedAt);
       assert.isAtMost(interruptedAt! - stoppedAt, 1_000);
+      // The server gives a Stop 15 seconds, however many commands do not answer.
+      assert.isBelow((yield* Fiber.join(stop)) - stoppedAt, 15_000);
+    }),
+  );
+
+  it.effect("stops a command on the next Stop when its first removal failed late", () =>
+    Effect.gen(function* () {
+      const id = "sh_slow";
+      const removing = yield* Deferred.make<void>();
+      const launch = toolOk(
+        "call-slow",
+        "shell",
+        { command: "sleep 600", background: true },
+        [{ type: "text", text: "Launched" }],
+        { shellID: id },
+      );
+      const { harness, thread, session } = yield* openResumed(
+        [
+          ...promptSeq(),
+          execStart(),
+          ...launch,
+          ...shellOut("", 0),
+          ...shellOut("", 0),
+          out("shell.remove", { id }),
+          ...interruptSeq(),
+          execInt(),
+          reply("shell.remove", { status: 500, body: {} }),
+          ...shellOut("", 0),
+          ...req("shell.remove", { id }),
+        ],
+        {
+          beforeRequest: (path) =>
+            path === `/api/shell/${id}` ? Deferred.succeed(removing, undefined) : Effect.void,
+        },
+      );
+      const turn = yield* thread.startTurn("hi");
+      yield* harness.awaitEventOf(
+        "provider_thread.updated",
+        (e) => e.providerThread.pendingBackgroundTasks?.length === 1,
+      );
+      const stop = yield* turn.interrupt({ requestRuntimeRestart: true }).pipe(Effect.forkScoped);
+      // The transcript answers the removal only after the turn has ended.
+      yield* Deferred.await(removing);
+      yield* TestClock.adjust("1 second");
+      assert.equal((yield* turn.awaitTerminal()).status, "interrupted");
+      yield* turn.interrupt({ requestRuntimeRestart: true });
+      yield* Fiber.join(stop);
+      const pt = thread.currentProviderThread();
+      assert.isFalse(yield* session.hasPendingBackgroundWorkForThread!(pt));
     }),
   );
 

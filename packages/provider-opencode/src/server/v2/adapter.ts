@@ -818,6 +818,7 @@ const executionFailure = (error: EventOf<"session.execution.failed">["data"]["er
   });
 
 const INTERRUPT_TIMEOUT = 10_000;
+const BACKGROUND_STOP_GRACE = "500 millis";
 const INSTRUCTIONS_KEY = "t3-code";
 const RECONNECT_ATTEMPTS = 5;
 const RECONNECT_DELAY = "2 seconds";
@@ -6811,15 +6812,25 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       );
     });
 
+    const stopBackgroundShells = (state: ThreadState, stoppedJobs: Set<string> | undefined) => {
+      const sessions = sessionsOf(state);
+      const running = [...shells].flatMap(([id, shell]) =>
+        shell.running && sessions.includes(shell.state) ? [id] : [],
+      );
+      for (const id of running) stoppedJobs?.add(id);
+      // A shell that does not answer takes two timeouts, so one must not add to the next one's wait.
+      return lock.withPermit(
+        Effect.forEach(running, (id) => stopShell(id).pipe(Effect.ignore({ log: true })), {
+          concurrency: "unbounded",
+          discard: true,
+        }),
+      );
+    };
+
     const stopBackground = Effect.fnUntraced(function* (
       state: ThreadState,
       stoppedJobs: Set<string> | undefined,
     ) {
-      for (const [id, shell] of shells) {
-        if (!shell.running || !sessionsOf(state).includes(shell.state)) continue;
-        stoppedJobs?.add(id);
-        yield* lock.withPermit(stopShell(id)).pipe(Effect.ignore({ log: true }));
-      }
       // OpenCode can still be creating an unnamed call's child, so the marked turn's end stops it.
       const calls = runningCalls(state).filter(
         (call) => call.background && (call.child !== undefined || stoppedJobs === undefined),
@@ -7655,113 +7666,136 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           const state = threads.get(sessionId);
           if (state === undefined) return;
           const turn = state.active;
+          const current = turn?.providerTurn.id === interruptInput.providerTurnId;
           // User Stop must end background children and their report execution; steering leaves them running.
-          if (interruptInput.requestRuntimeRestart === true) {
-            if (turn?.providerTurn.id === interruptInput.providerTurnId) {
-              turn.stoppedJobs ??= new Set();
-            }
+          const shellStops =
+            interruptInput.requestRuntimeRestart === true
+              ? yield* stopBackgroundShells(
+                  state,
+                  current ? (turn.stoppedJobs ??= new Set()) : turn?.stoppedJobs,
+                ).pipe(Effect.forkChild({ startImmediately: true }))
+              : undefined;
+          // Shells that do not answer must not keep Stop from the agent, so its interrupt goes first.
+          const overdue =
+            shellStops !== undefined &&
+            current &&
+            Option.isNone(
+              yield* Fiber.join(shellStops).pipe(Effect.timeoutOption(BACKGROUND_STOP_GRACE)),
+            );
+          if (shellStops !== undefined && !overdue) {
+            yield* Fiber.join(shellStops);
             yield* stopBackground(state, turn?.stoppedJobs);
           }
-          if (turn === undefined || turn.providerTurn.id !== interruptInput.providerTurnId) {
-            return;
-          }
-          turn.interruptAttempts += 1;
-          turn.stopRequests += 1;
-          turn.interrupted = true;
-          for (const { native, turn: shownIn } of pending.values()) {
-            if (native.type !== "permission" || native.tool === undefined) continue;
-            if (shownIn !== turn && native.tool.turn !== turn) continue;
-            (native.tool.turn.stoppedAwaitingApproval ??= new Set()).add(native.tool.id);
-          }
-          const releaseInterruptAttempt = () => {
-            turn.interruptAttempts -= 1;
-            if (!turn.interruptConfirmed && turn.interruptAttempts === 0) {
-              turn.interrupted = false;
-              turn.stoppedJobs = undefined;
-              turn.stoppedAwaitingApproval = undefined;
-            }
-          };
-          const sentOn = currentScope;
-          const reply = yield* client.session
-            .interrupt({ sessionID: Session.ID.make(sessionId) })
-            .pipe(
-              Effect.timeoutOption(INTERRUPT_TIMEOUT),
-              Effect.tapError(() => Effect.sync(releaseInterruptAttempt)),
-            );
-          if (reply._tag === "None") {
-            if (state.active !== turn) return;
-            // The turn stays open: its tools may still run, and the user decides whether to Force stop.
-            return yield* new ProviderAdapter.ProviderAdapterInterruptTimeoutError({
-              driver: OPENCODE_PROVIDER,
-              providerThreadId: interruptInput.providerThread.id,
-              providerTurnId: interruptInput.providerTurnId,
-              timeoutMs: INTERRUPT_TIMEOUT,
-            });
-          }
-          if (reply.value.interrupted) {
-            turn.interruptConfirmed = true;
-          }
-          // Recovery may hold the terminal event behind a blocked history read.
-          if (reply.value.interrupted && streamFailure !== undefined) {
-            return yield* lock.withPermit(
-              Effect.gen(function* () {
+          const interrupted = yield* Effect.exit(
+            Effect.gen(function* () {
+              if (turn === undefined || turn.providerTurn.id !== interruptInput.providerTurnId) {
+                return;
+              }
+              turn.interruptAttempts += 1;
+              turn.stopRequests += 1;
+              turn.interrupted = true;
+              for (const { native, turn: shownIn } of pending.values()) {
+                if (native.type !== "permission" || native.tool === undefined) continue;
+                if (shownIn !== turn && native.tool.turn !== turn) continue;
+                (native.tool.turn.stoppedAwaitingApproval ??= new Set()).add(native.tool.id);
+              }
+              const releaseInterruptAttempt = () => {
+                turn.interruptAttempts -= 1;
+                if (!turn.interruptConfirmed && turn.interruptAttempts === 0) {
+                  turn.interrupted = false;
+                  turn.stoppedJobs = undefined;
+                  turn.stoppedAwaitingApproval = undefined;
+                }
+              };
+              const sentOn = currentScope;
+              const reply = yield* client.session
+                .interrupt({ sessionID: Session.ID.make(sessionId) })
+                .pipe(
+                  Effect.timeoutOption(INTERRUPT_TIMEOUT),
+                  Effect.tapError(() => Effect.sync(releaseInterruptAttempt)),
+                );
+              if (reply._tag === "None") {
                 if (state.active !== turn) return;
-                // Only a stream already open when Stop was sent is sure to bring the run's end.
-                markUnsettled(state, resubscribed && currentScope === sentOn);
-                yield* finishTurn(state, { status: "interrupted" });
-              }),
-            );
+                // The turn stays open: its tools may still run, and the user decides whether to Force stop.
+                return yield* new ProviderAdapter.ProviderAdapterInterruptTimeoutError({
+                  driver: OPENCODE_PROVIDER,
+                  providerThreadId: interruptInput.providerThread.id,
+                  providerTurnId: interruptInput.providerTurnId,
+                  timeoutMs: INTERRUPT_TIMEOUT,
+                });
+              }
+              if (reply.value.interrupted) {
+                turn.interruptConfirmed = true;
+              }
+              // Recovery may hold the terminal event behind a blocked history read.
+              if (reply.value.interrupted && streamFailure !== undefined) {
+                return yield* lock.withPermit(
+                  Effect.gen(function* () {
+                    if (state.active !== turn) return;
+                    // Only a stream already open when Stop was sent is sure to bring the run's end.
+                    markUnsettled(state, resubscribed && currentScope === sentOn);
+                    yield* finishTurn(state, { status: "interrupted" });
+                  }),
+                );
+              }
+              // Stop between steer executions retracts pending steers and skips any run they already started.
+              if (!reply.value.interrupted && state.active === turn && turn.heldEnd !== undefined) {
+                const settledHeldEnd = yield* lock.withPermit(
+                  Effect.gen(function* () {
+                    if (state.active !== turn || turn.heldEnd === undefined) return false;
+                    markUnsettled(state);
+                    yield* finishTurn(state, { status: "interrupted" });
+                    return true;
+                  }),
+                );
+                if (settledHeldEnd) return yield* cancelStrandedSteers(state);
+              }
+              if (!reply.value.interrupted && state.active === turn && turn.unsent) {
+                return yield* lock.withPermit(finishTurn(state, { status: "interrupted" }));
+              }
+              // OpenCode can drop a run without an end event, such as when its disk is full.
+              // Before the run's start is seen, an idle session may still be about to run the prompt.
+              if (!reply.value.interrupted && state.active === turn && busy.has(sessionId)) {
+                const starts = state.starts;
+                const active = yield* client.session.active().pipe(
+                  Effect.timeout(ACTIVE_CHECK_TIMEOUT),
+                  Effect.tapError(() => Effect.sync(releaseInterruptAttempt)),
+                );
+                const settledLostTurn = yield* lock.withPermit(
+                  Effect.gen(function* () {
+                    if (
+                      state.active !== turn ||
+                      sessionId in active ||
+                      state.starts !== starts ||
+                      // A reconnect reads what the turn missed before it settles the turn.
+                      streamFailure !== undefined
+                    ) {
+                      return false;
+                    }
+                    for (const session of sessionsOf(state)) {
+                      if (!(session.sessionId in active)) busy.delete(session.sessionId);
+                    }
+                    yield* finishLostTurn(state);
+                    return true;
+                  }),
+                );
+                if (settledLostTurn) return yield* cancelStrandedSteers(state);
+              }
+              if (!reply.value.interrupted && state.active === turn) {
+                releaseInterruptAttempt();
+                return yield* new ProviderAdapter.ProviderAdapterProtocolError({
+                  driver: OPENCODE_PROVIDER,
+                  detail: `OpenCode session ${sessionId} had nothing running to stop`,
+                });
+              }
+            }),
+          );
+          if (shellStops !== undefined && overdue) {
+            yield* Fiber.join(shellStops);
+            // A turn that ended meanwhile stopped what it had launched; the rest is a Stop without one.
+            yield* stopBackground(state, state.active === turn ? turn?.stoppedJobs : undefined);
           }
-          // Stop between steer executions retracts pending steers and skips any run they already started.
-          if (!reply.value.interrupted && state.active === turn && turn.heldEnd !== undefined) {
-            const settledHeldEnd = yield* lock.withPermit(
-              Effect.gen(function* () {
-                if (state.active !== turn || turn.heldEnd === undefined) return false;
-                markUnsettled(state);
-                yield* finishTurn(state, { status: "interrupted" });
-                return true;
-              }),
-            );
-            if (settledHeldEnd) return yield* cancelStrandedSteers(state);
-          }
-          if (!reply.value.interrupted && state.active === turn && turn.unsent) {
-            return yield* lock.withPermit(finishTurn(state, { status: "interrupted" }));
-          }
-          // OpenCode can drop a run without an end event, such as when its disk is full.
-          // Before the run's start is seen, an idle session may still be about to run the prompt.
-          if (!reply.value.interrupted && state.active === turn && busy.has(sessionId)) {
-            const starts = state.starts;
-            const active = yield* client.session.active().pipe(
-              Effect.timeout(ACTIVE_CHECK_TIMEOUT),
-              Effect.tapError(() => Effect.sync(releaseInterruptAttempt)),
-            );
-            const settledLostTurn = yield* lock.withPermit(
-              Effect.gen(function* () {
-                if (
-                  state.active !== turn ||
-                  sessionId in active ||
-                  state.starts !== starts ||
-                  // A reconnect reads what the turn missed before it settles the turn.
-                  streamFailure !== undefined
-                ) {
-                  return false;
-                }
-                for (const session of sessionsOf(state)) {
-                  if (!(session.sessionId in active)) busy.delete(session.sessionId);
-                }
-                yield* finishLostTurn(state);
-                return true;
-              }),
-            );
-            if (settledLostTurn) return yield* cancelStrandedSteers(state);
-          }
-          if (!reply.value.interrupted && state.active === turn) {
-            releaseInterruptAttempt();
-            return yield* new ProviderAdapter.ProviderAdapterProtocolError({
-              driver: OPENCODE_PROVIDER,
-              detail: `OpenCode session ${sessionId} had nothing running to stop`,
-            });
-          }
+          return yield* interrupted;
         },
         (effect, interruptInput) =>
           effect.pipe(
