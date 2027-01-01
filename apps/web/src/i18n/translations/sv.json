@@ -8751,6 +8751,7 @@
   "ccc1e5c173b087a2": "Enkelt sidofält (gruppera per projekt)",
   "2f50aa20dc2b1bf0": "Trådgrupper",
   "6ee3a6b7543090c4": "Låt en tråd sköta dina andra trådar åt dig.",
+  "cc9296a09ee8046c": ["Inspirerat av ", { "t": "a", "i": 1, "c": "Captains i Capy" }, "."],
   "ed0863a7b6d80508": "Maskera e-post, IP-adresser och API-nycklar på skärmen.",
   "7614d9646b667b1e": "Behåll T3 Code i systemfältet vid stängning. Avslutar normalt om systemfält saknas.",
   "f54113066130dd7e": "Behåll T3 Code i systemfältet vid stängning så att agenter fortsätter vara aktiva.",

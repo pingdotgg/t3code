@@ -9245,6 +9245,7 @@
   "ccc1e5c173b087a2": "Schlichte Seitenleiste (nach Projekt gruppieren)",
   "2f50aa20dc2b1bf0": "Thread-Gruppen",
   "6ee3a6b7543090c4": "Lass einen Thread deine anderen Threads für dich steuern.",
+  "cc9296a09ee8046c": ["Inspiriert von ", { "t": "a", "i": 1, "c": "Captains in Capy" }, "."],
   "ed0863a7b6d80508": "Verdecke E-Mails, IP-Adressen und API-Schlüssel auf dem Bildschirm.",
   "7614d9646b667b1e": "Lasse T3 Code beim Schließen im Systemtray. Beendet sich normal, wenn kein Tray vorhanden ist.",
   "f54113066130dd7e": "Lasse T3 Code beim Schließen im Systemtray, damit Agenten aktiv bleiben.",
