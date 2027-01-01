@@ -329,7 +329,7 @@ interface ThreadState {
   readonly scriptJobs: Set<string>;
   /** Exited shells of a subagent whose reports, which wake it, OpenCode has yet to queue. */
   readonly awaitedShellReports: Set<string>;
-  /** Messages of runs history shows as over, which the new stream may repeat until a later run. */
+  /** Messages recovered from history, which the new stream may repeat until a later run. */
   recovered: ReadonlySet<string> | undefined;
   /** Work that died with the server, on the root thread until the agent is told. */
   readonly lostTasks: Array<OrchestrationV2PendingBackgroundTask>;
@@ -3830,6 +3830,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       type === "session.execution.failed" ||
       type === "session.execution.interrupted";
 
+    const isShellReport = (report: {
+      readonly metadata?: Readonly<Record<string, unknown>> | undefined;
+    }) => stringField(report.metadata, "source") === "shell";
+
     /** The stored message an event belongs to. OpenCode derives an idle message's ID from the end event. */
     const messageOfEvent = (event: OpenCode2Client.OpenCode2StreamEvent) => {
       if (event.type === "unreadable.execution.started") return undefined;
@@ -4625,7 +4629,12 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       state.wakes.splice(state.wakes.indexOf(wake), 1);
       for (const event of wake.events) {
         const sessionId = sessionOfEvent(event);
-        if (sessionId === state.sessionId && messageOfEvent(event) !== undefined) continue;
+        if (
+          sessionId === state.sessionId &&
+          event.type !== "session.inbox.delivered" &&
+          messageOfEvent(event) !== undefined
+        )
+          continue;
         const held = sessionId === undefined ? undefined : holderOf(sessionId)?.wakes.at(-1);
         if (held !== undefined) held.events.push(event);
         else yield* route(event, sessionId);
@@ -4778,6 +4787,14 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         messageId !== undefined && threads.get(sessionId ?? "")?.recovered?.has(messageId) === true;
       // The turn or wake in progress is already past this end.
       if (ends && repeats && held?.unconfirmed !== true) return;
+      // A recovered run already shows this prompt or names this command.
+      if (
+        event.type === "session.inbox.enqueued" &&
+        (event.data.item.type === "user" ||
+          (event.data.item.type === "synthetic" && isShellReport(event.data.item.payload))) &&
+        threads.get(event.data.sessionID)?.recovered?.has(event.data.inboxID) === true
+      )
+        return;
       if (holder !== undefined && held !== undefined) {
         if (
           held.unconfirmed === true &&
@@ -5065,6 +5082,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       state: ThreadState,
       turn: ActiveTurn,
       recent: ReadonlyArray<SessionMessage.Info>,
+      showPrompts = false,
     ) {
       const idle = recent.find((message) => message.type === "idle");
       const assistant = recent.find((message) => message.type === "assistant");
@@ -5110,6 +5128,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         if (message === lastShown) answered = false;
         if (message.type === "user") {
           yield* settleSteer(state, turn, message.id, true, !answered);
+          if (showPrompts && !isOwnPrompt(message.id))
+            yield* emitExternalPrompt(state, turn, message.id, message.text);
           continue;
         }
         if (message.type !== "assistant") continue;
@@ -5337,8 +5357,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       requests: ReadonlyArray<AskedRequest>,
     ) {
       const unread = new Map(shellStarts);
+      let first: string | undefined;
       const oldest = Math.min(...[...unread.values()].map(DateTime.toEpochMillis));
-      const reports: Array<SessionMessage.Synthetic> = [];
       const read = yield* OpenCode2Client.paginate(
         { sessionID: Session.ID.make(state.sessionId), order: "desc" as const, limit: 50 },
         client.message.list,
@@ -5348,46 +5368,56 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         Stream.takeUntil((message) => {
           if (
             message.type === "synthetic" &&
-            stringField(message.metadata, "source") === "shell" &&
+            isShellReport(message) &&
             unread.delete(stringField(message.metadata, "shellID") ?? "")
           )
-            reports.unshift(message);
+            first = message.id;
           return unread.size === 0;
         }),
         Stream.runCollect,
         Effect.catchTags({ SessionNotFoundError: () => Effect.succeed([]) }),
       );
-      const first = reports[0];
-      const since =
-        first === undefined
-          ? []
-          : read.slice(
-              0,
-              read.findIndex(({ id }) => id === first.id),
-            );
-      // Messages past the last idle entry of an idle session belong to a run whose start is still
-      // to be read from the new stream.
-      const idle = since.findIndex((message) => message.type === "idle");
+      // When a report is missing, the read went back past the gap, to runs already shown.
+      const stored = read.slice(0, read.findIndex((message) => message.id === first) + 1);
+      // An idle session's unfinished run has yet to be read from the new stream.
+      const idle = stored.findIndex((message) => message.type === "idle");
+      const since = running ? stored : stored.slice(idle < 0 ? stored.length : idle);
+      const reports = since
+        .flatMap((message) =>
+          message.type === "synthetic" && isShellReport(message) ? [message] : [],
+        )
+        .toReversed();
+      // Only the runs these reports started were missed. What follows the last one's end is another
+      // client's run or a later report's, and stays with the new stream.
+      const last = reports.at(-1)?.id;
+      const end = since
+        .slice(
+          0,
+          Math.max(
+            0,
+            since.findIndex((message) => message.id === last),
+          ),
+        )
+        .findLastIndex((message) => message.type === "idle");
+      const ended = end >= 0;
       yield* lock.withPermit(
         Effect.gen(function* () {
           missedShells.delete(state);
-          if (state.active !== undefined || (!running && idle < 0)) return;
+          if (state.active !== undefined || (!running && !ended)) return;
           // With no report stored, a run still winding down after Stop is not the answer.
-          if (first === undefined && state.unsettled) return;
+          if (reports.length === 0 && state.unsettled) return;
           for (const report of reports) yield* onReport(state, report.id, report);
-          const messages = running ? since : since.slice(idle);
-          // The new stream may have opened before these runs ended, and then it repeats them. A
-          // running session's newest messages are still to be finished by it.
-          const over = running
-            ? messages.slice(1).filter((message) => message.type === "idle")
-            : [...reports, ...messages];
+          const messages = since.slice(Math.max(0, end), -1);
+          // The new stream may have opened before these messages were stored, and then it repeats
+          // them. A run still going has answers that only the stream finishes.
+          const repeatable = ended
+            ? messages
+            : messages.filter((message) => message.type === "idle" || message.type === "user");
           state.recovered =
-            over.length === 0 ? undefined : new Set(over.map((message) => message.id));
-          yield* onWake(state, {
-            messages,
-            requests,
-            ended: !running,
-          });
+            reports.length === 0
+              ? undefined
+              : new Set([...reports, ...repeatable].map((message) => message.id));
+          yield* onWake(state, { messages, requests: ended ? [] : requests, ended });
           yield* syncRosterAncestors(state);
         }),
       );
@@ -6615,7 +6645,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       const turn = state.active;
       if (turn === undefined) return;
       turn.missedEvents = true;
-      const end = yield* applyHistory(state, turn, missed.messages);
+      const end = yield* applyHistory(state, turn, missed.messages, true);
       yield* Effect.forEach(missed.requests, onAsked, { discard: true });
       if (!missed.ended) return;
       yield* endExecution(

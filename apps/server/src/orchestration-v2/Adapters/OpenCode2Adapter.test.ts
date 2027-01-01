@@ -303,6 +303,12 @@ const reasoningEv = (
   });
 const delivered = (inboxID: string) =>
   ev("session.inbox.delivered", { sessionID: SESSION, inboxID });
+const promptQueued = (inboxID: string, text: string) =>
+  ev("session.inbox.enqueued", {
+    inboxID,
+    sessionID: SESSION,
+    item: { type: "user", payload: { text, files: [] }, delivery: "steer" },
+  });
 const stepStarted = (msg = ASSISTANT, label?: string) =>
   ev(
     "session.step.started",
@@ -798,6 +804,12 @@ const asstTexts = (h: AdapterHarness.AdapterHarness, tid?: ProviderTurnId) =>
     .turnItems()
     .flatMap((i) =>
       i.type === "assistant_message" && (!tid || i.providerTurnId === tid) ? [i.text] : [],
+    );
+const spoken = (h: AdapterHarness.AdapterHarness) =>
+  h
+    .turnItems()
+    .flatMap((i) =>
+      i.type === "user_message" || i.type === "assistant_message" ? [`${i.type}: ${i.text}`] : [],
     );
 const offerLayer =
   (onOffer: (r: ProviderContinuationRequests.ProviderContinuationRequest) => Effect.Effect<void>) =>
@@ -4042,6 +4054,15 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           content: [{ type: "text", text }],
           finish: "stop",
         });
+        const report = (messageId: string, shellID: string, created: number) => ({
+          id: messageId,
+          time: { created },
+          type: "synthetic",
+          sessionID: SESSION,
+          text: `<background-result kind="shell" id="${shellID}" state="completed" command="${command}">\ndone\n\n</background-result>`,
+          description: command,
+          metadata: { source: "shell", shellID, jobID: shellID, state: "completed", exit: 0 },
+        });
         const { harness, thread } = yield* openResumed(
           [
             ...promptSeq("<any>", PROMPT_ID),
@@ -4054,6 +4075,14 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
               { shellID: id },
             ),
             ...shellOut("", 0),
+            ...toolOk(
+              "call-silent",
+              "shell",
+              { command, background: true },
+              [{ type: "text", text: "Launched" }],
+              { shellID: "sh_silent" },
+            ),
+            ...shellOut("", 0),
             execOk(),
             ev("session.execution.succeeded", { sessionID: "ses_unrelated" }, "stream-down"),
             { type: "runtime_exit", status: "success" },
@@ -4061,37 +4090,35 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
             ...emptyShells,
             ...req("shell.get", { id }, dirResp(ended)),
             ...shellOut("done\n", 5),
+            ...req("shell.get", { id: "sh_silent" }, dirResp({ ...ended, id: "sh_silent" })),
+            ...shellOut("done\n", 5),
             ...activeSeq(),
             ...req("message.list", "<any>", {
               data: [
+                idleMsg("msg_external_idle", "succeeded", 9),
+                assistant("msg_assistant_external", "Two files.", 8),
+                userMsg("msg_external", "What changed?", 7),
                 idleMsg("msg_wake", "succeeded", 6),
                 assistant("msg_assistant_wake", "It is done.", 5),
-                {
-                  id: "msg_report",
-                  time: { created: 4 },
-                  type: "synthetic",
-                  sessionID: SESSION,
-                  text: `<background-result kind="shell" id="${id}" state="completed" command="${command}">\ndone\n\n</background-result>`,
-                  description: command,
-                  metadata: {
-                    source: "shell",
-                    shellID: id,
-                    jobID: id,
-                    state: "completed",
-                    exit: 0,
-                  },
-                },
+                report("msg_report", id, 4),
                 idleMsg("msg_idle_first", "succeeded", 3),
                 assistant("msg_assistant", "Started it.", 2),
+                // Seen before the gap. The read gets this far because sh_silent has no report.
+                report("msg_report_seen", "sh_seen", 2),
                 userMsg(PROMPT_ID, "hi"),
               ],
               cursor: {},
             }),
-            // The stream was back before that run began, so it brings the run again, then a later one.
+            // The stream was back before these runs began, so it brings them again, then a later one.
             execStart(),
             delivered("msg_report"),
             textEnded("msg_assistant_wake", "It is done."),
             execEnd("evt_wake"),
+            promptQueued("msg_external", "What changed?"),
+            execStart(),
+            delivered("msg_external"),
+            textEnded("msg_assistant_external", "Two files."),
+            execEnd("evt_external_idle"),
             execStart(),
             textEnded("msg_assistant_later", "One more thing."),
             execEnd("evt_later"),
@@ -4106,6 +4133,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         );
         for (const [suffix, answer] of [
           ["wake", "It is done."],
+          ["external", "Two files."],
           ["later", "One more thing."],
         ] as const) {
           yield* startContinuation(thread, yield* Queue.take(offers), suffix);
@@ -4114,7 +4142,12 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
             (e) => e.turnItem.type === "assistant_message" && e.turnItem.text === answer,
           );
         }
-        assert.deepEqual(asstTexts(harness), ["It is done.", "One more thing."]);
+        assert.deepEqual(spoken(harness), [
+          "assistant_message: It is done.",
+          "user_message: What changed?",
+          "assistant_message: Two files.",
+          "assistant_message: One more thing.",
+        ]);
         assert.equal(yield* Queue.size(offers), 0);
       }),
   );
@@ -4124,6 +4157,22 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       const id = "sh_gap";
       const command = "sleep 1; echo done";
       const gate = makeProviderReplayGate(["stream-down", "answer"]);
+      const metadata = (shellID: string) => ({
+        source: "shell",
+        shellID,
+        jobID: shellID,
+        state: "completed",
+        exit: 0,
+      });
+      const report = (messageId: string, shellID: string, created: number) => ({
+        id: messageId,
+        time: { created },
+        type: "synthetic",
+        sessionID: SESSION,
+        text: "done",
+        description: command,
+        metadata: metadata(shellID),
+      });
       const offer =
         yield* Deferred.make<ProviderContinuationRequests.ProviderContinuationRequest>();
       const { harness, thread } = yield* openResumed(
@@ -4153,15 +4202,17 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           ...openRequests(),
           ...req("message.list", "<any>", {
             data: [
+              userMsg("msg_external", "And the log?", 9),
               {
                 id: "msg_wake_2",
-                time: { created: 7, completed: 7 },
+                time: { created: 8, completed: 8 },
                 type: "assistant",
                 agent: "build",
                 model: defaultModel,
                 content: [{ type: "text", text: "Looking again." }],
                 finish: "tool-calls",
               },
+              report("msg_report_next", "sh_next", 7),
               idleMsg("msg_wake", "succeeded", 6),
               {
                 id: "msg_wake_1",
@@ -4172,15 +4223,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
                 content: [{ type: "text", text: "Reading it." }],
                 finish: "stop",
               },
-              {
-                id: "msg_report",
-                time: { created: 4 },
-                type: "synthetic",
-                sessionID: SESSION,
-                text: "done",
-                description: command,
-                metadata: { source: "shell", shellID: id, jobID: id, state: "completed", exit: 0 },
-              },
+              report("msg_report", id, 4),
               idleMsg("msg_idle_first", "succeeded", 3),
               userMsg(PROMPT_ID, "hi"),
             ],
@@ -4189,8 +4232,20 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           // History already holds the end of the first run and the start of the next.
           textEnded("msg_wake_1", "Reading it."),
           execEnd("evt_wake"),
+          ev("session.inbox.enqueued", {
+            inboxID: "msg_report_next",
+            sessionID: SESSION,
+            item: {
+              type: "synthetic",
+              payload: { text: "done", description: command, metadata: metadata("sh_next") },
+              delivery: "steer",
+            },
+          }),
           execStart(),
+          delivered("msg_report_next"),
           textEnded("msg_wake_2", "Looking again."),
+          promptQueued("msg_external", "And the log?"),
+          delivered("msg_external"),
           ev(
             "session.text.ended",
             {
@@ -4211,11 +4266,17 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       gate.release("answer");
       const terminal = yield* continuation.awaitTerminal();
       assert.equal(terminal.status, "completed");
-      assert.deepEqual(asstTexts(harness, terminal.providerTurnId), [
-        "Reading it.",
-        "Looking again.",
-        "It is done.",
+      assert.deepEqual(spoken(harness), [
+        "assistant_message: Reading it.",
+        "assistant_message: Looking again.",
+        "user_message: And the log?",
+        "assistant_message: It is done.",
       ]);
+      // The continuation's own message already names both commands.
+      assert.deepEqual(
+        harness.turnItems().filter((item) => item.type === "notification"),
+        [],
+      );
     }),
   );
 
