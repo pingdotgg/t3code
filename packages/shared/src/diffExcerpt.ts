@@ -17,17 +17,19 @@ export function diffChangeMarker(change: DiffExcerptLine["change"]): string {
 }
 
 /**
- * Prefer the quoted rows at `originalIndex` when known, then the copy nearest `nearIndex`.
+ * Finds the quoted rows at their original file line, then the copy nearest `nearIndex`.
  * Returns null when the quoted rows are gone.
  * A truncated excerpt holds only the first of the `expectedLineCount` rows it stands for, so the
  * match extends to that count, and copies with room for all of them win.
  */
 export function findDiffExcerpt(
-  lines: ReadonlyArray<Pick<DiffExcerptLine, "change" | "content">>,
+  lines: ReadonlyArray<
+    Pick<DiffExcerptLine, "change" | "content"> &
+      Partial<Pick<DiffExcerptLine, "oldLineNumber" | "newLineNumber">>
+  >,
   excerpt: string,
   nearIndex: number,
   expectedLineCount?: number,
-  originalIndex = -1,
 ): { startIndex: number; endIndex: number } | null {
   const truncated = excerpt.endsWith(DIFF_EXCERPT_TRUNCATION_MARKER);
   const body = truncated ? excerpt.slice(0, -DIFF_EXCERPT_TRUNCATION_MARKER.length) : excerpt;
@@ -51,8 +53,20 @@ export function findDiffExcerpt(
   };
   const span = truncated ? Math.max(quoted.length, expectedLineCount ?? 0) : quoted.length;
   const fitsSpan = (index: number) => index + span <= lines.length;
-  if (originalIndex >= 0 && fitsSpan(originalIndex) && matchesAt(originalIndex)) {
-    return { startIndex: originalIndex, endIndex: originalIndex + span - 1 };
+  const header = /^@@ -(\d+),\d+ \+(\d+),\d+ @@\n([-+ ])/.exec(excerpt);
+  if (header) {
+    const atLine = (side: "oldLineNumber" | "newLineNumber", number: number) => {
+      const index =
+        lines[nearIndex]?.[side] === number
+          ? nearIndex
+          : lines.findIndex((line) => line[side] === number);
+      return index >= 0 && fitsSpan(index) && matchesAt(index) ? index : null;
+    };
+    // Each base line occurs once. For context it stays put even when earlier edits shift the new side.
+    const original =
+      (header[3] === "+" ? null : atLine("oldLineNumber", Number(header[1]))) ??
+      (header[3] === "-" ? null : atLine("newLineNumber", Number(header[2])));
+    if (original !== null) return { startIndex: original, endIndex: original + span - 1 };
   }
   let match = nearIndex >= 0 && fitsSpan(nearIndex) && matchesAt(nearIndex) ? nearIndex : -1;
   for (let index = 0; match !== nearIndex && index + quoted.length <= lines.length; index += 1) {
@@ -96,19 +110,7 @@ export function findDiffExcerptInRows<Line extends DiffExcerptLine & { readonly 
   const key = `${nearIndex}\n${expectedLineCount ?? ""}\n${excerpt}`;
   let found = entry.found.get(key);
   if (found === undefined) {
-    // Earlier hunks can put a different copy at nearIndex. Read the first quoted row's
-    // line number on the side it consumes, just as the review selection does.
-    const header = /^@@ -(\d+),\d+ \+(\d+),\d+ @@\n([-+ ])/.exec(excerpt);
-    let originalIndex = -1;
-    if (header) {
-      const deletion = header[3] === "-";
-      const side = deletion ? "oldLineNumber" : "newLineNumber";
-      const lineNumber = Number(deletion ? header[1] : header[2]);
-      if (lines[nearIndex]?.[side] !== lineNumber) {
-        originalIndex = lines.findIndex((line) => line[side] === lineNumber);
-      }
-    }
-    found = findDiffExcerpt(lines, excerpt, nearIndex, expectedLineCount, originalIndex);
+    found = findDiffExcerpt(lines, excerpt, nearIndex, expectedLineCount);
     entry.found.set(key, found);
   }
   return { lines, found };

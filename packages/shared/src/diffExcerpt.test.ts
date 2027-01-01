@@ -52,8 +52,10 @@ describe("findDiffExcerptInRows", () => {
     ["add", "@@ -80,0 +80,1 @@\n+return null;"],
     ["delete", "@@ -80,1 +79,0 @@\n-return null;"],
     ["context", "@@ -80,1 +80,1 @@\n return null;"],
+    ["context", "@@ -80,1 +78,1 @@\n return null;"],
+    ["context", "@@ -82,1 +80,1 @@\n return null;"],
   ] as const)(
-    "keeps a repeated %s row at its file line after an earlier hunk appears",
+    "keeps a repeated %s row at its file line after a refresh (%#)",
     (change, excerpt) => {
       const row = (n: number, content = "return null;") => ({
         kind: "line" as const,
@@ -64,7 +66,7 @@ describe("findDiffExcerptInRows", () => {
         newPosition: n,
         content,
       });
-      const rows = [row(10, "earlier"), row(40), row(80)];
+      const rows = [row(10, "earlier"), row(78), row(80)];
       expect(findDiffExcerptInRows(rows, excerpt, 1).found).toEqual({ startIndex: 2, endIndex: 2 });
 
       // If the original line changed, fall back to the closest matching quote.

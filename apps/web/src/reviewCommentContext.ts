@@ -600,12 +600,11 @@ function relocateDiffReviewCommentUncached(
   fileDiff: FileDiffMetadata,
   comment: ReviewCommentContext,
 ): ReviewCommentContext | null {
-  const quoted = (diff: string) => diff.replace(/^@@.*(\n|$)/gm, "");
-  // Unmoved lines stay put, even when a repeated copy sits nearer the old row index.
+  // Identical text at the saved selection can belong to a different base line after a refresh.
   const inPlace = comment.selection
     ? buildDiffReviewComment({ ...comment, fileDiff, range: comment.selection })
     : null;
-  if (inPlace && quoted(inPlace.diff) === quoted(comment.diff)) return inPlace;
+  if (inPlace?.diff === comment.diff) return inPlace;
   const rows = buildDiffReviewLines(fileDiff, !fileDiff.isPartial);
   const found = findDiffExcerpt(
     rows,
@@ -614,6 +613,8 @@ function relocateDiffReviewCommentUncached(
     comment.endIndex - comment.startIndex + 1,
   );
   if (!found) return null;
+  if (inPlace?.startIndex === found.startIndex && inPlace.endIndex === found.endIndex)
+    return inPlace;
   const start = getDiffReviewSelectionPoint(rows[found.startIndex]!);
   const end = getDiffReviewSelectionPoint(rows[found.endIndex]!);
   if (!start || !end) return null;

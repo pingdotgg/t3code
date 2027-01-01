@@ -309,13 +309,13 @@ describe("review comment context parsing", () => {
         { cacheKeyPrefix: `review-restore-${key}` },
       )[0]!.files[0]!;
     const before = patch("before", ["@@ -0,0 +1,3 @@", "+dup", "+keep", "+dup"]);
-    const commentOn = (line: number) =>
+    const commentOn = (line: number, fileDiff = before) =>
       buildDiffReviewComment({
         id: "comment",
         sectionId: "diff",
         sectionTitle: "Diff",
         filePath: "src/app.ts",
-        fileDiff: before,
+        fileDiff,
         range: { start: line, side: "additions", end: line },
         text: "check this",
       })!;
@@ -339,6 +339,20 @@ describe("review comment context parsing", () => {
       "+dup",
     ]);
     expect(restoreDiffReviewCommentRange(unmoved, commentOn(3))).toEqual(at(3));
+    const restored = reviewCommentFromRecord(reviewCommentContextRecord(commentOn(3)));
+    expect(restoreDiffReviewCommentRange(unmoved, restored)).toEqual(at(3));
+
+    // Undoing an earlier deletion puts the first brace at the second brace's saved line.
+    const braces = ["-old", "+new", " }", " work();", " }"];
+    const original = patch("deleted", [
+      "@@ -10,2 +9,0 @@",
+      "-x",
+      "-y",
+      "@@ -80,4 +78,4 @@",
+      ...braces,
+    ]);
+    const refreshed = patch("undone", ["@@ -80,4 +80,4 @@", ...braces]);
+    expect(restoreDiffReviewCommentRange(refreshed, commentOn(81, original))).toEqual(at(83));
   });
 
   it("relocates a patch comment onto CRLF working-tree lines", () => {
