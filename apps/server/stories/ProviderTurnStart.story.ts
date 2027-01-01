@@ -45,6 +45,48 @@ describe("Spec: Provider turn startup", () => {
     },
   );
 
+  it.effect.each([false, true])(
+    "continues a usage-limited turn past a stop notice unless the agent answered first = %s",
+    (answered) => {
+      const thread = Thread.ref("limited-then-stopped");
+      const stopNotice = [
+        Story.when(
+          Thread.queue(thread, "Background task stopped", {
+            createdBy: "agent",
+            creationSource: "provider",
+            notification: {
+              source: { kind: "background_task" },
+              outcome: "cancelled",
+              summary: "Background task stopped",
+            },
+          }),
+        ),
+        Story.turnStarts(thread, "Background task stopped"),
+      ].flat();
+      return story(
+        Story.runningTurn(thread, "Original request"),
+        Story.emit(Provider.turnFailed(thread, { message: "Limit", class: "usage_limit" })),
+        ...(answered
+          ? [
+              ...stopNotice,
+              Story.emit(Provider.assistantMessage(thread, "Answer")),
+              Story.emit(Provider.turnCompleted(thread)),
+            ]
+          : []),
+        ...stopNotice,
+        Story.emit(Provider.turnCompleted(thread)),
+
+        Story.when(Thread.continue(thread)),
+        answered
+          ? Story.rejected("OrchestratorDispatchError", /can no longer be resumed/)
+          : [
+              Story.call(Provider.resumeTurn, { threadId: thread }),
+              Story.succeed(Provider.resumeTurn),
+            ],
+      );
+    },
+  );
+
   it.effect("resends a message that failed on a missing workspace once the thread moves", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
