@@ -1,6 +1,7 @@
 import { Input as InputPrimitive } from "@base-ui/react/input";
 import type * as React from "react";
 
+import { typedTimeDigitHandlers } from "~/lib/typedTimeDigits";
 import { cn } from "~/lib/utils";
 
 type InputProps = Omit<InputPrimitive.Props & React.RefAttributes<HTMLInputElement>, "size"> & {
@@ -43,6 +44,9 @@ function Input({
         dir={font === "mono" ? "ltr" : "auto"}
         size={typeof size === "number" ? size : undefined}
         style={nativeStyle}
+        {...(props.type === "time" || props.type === "datetime-local"
+          ? typedTimeDigitHandlers
+          : undefined)}
         {...(nativeInputProps as React.ComponentProps<"input">)}
       />
     );

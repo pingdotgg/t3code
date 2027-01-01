@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { asciiDigits } from "@t3tools/client-runtime/ascii-digits";
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
 import {
   DEFAULT_WEBHOOK_PROMPT,
@@ -1157,7 +1158,7 @@ function ScheduledTaskEditor(props: {
               placeholder="09:00"
               defaultValue={draft.schedule.timeOfDay}
               disabled={disabled}
-              onChange={(timeOfDay) => updateSchedule({ timeOfDay: timeOfDay.trim() })}
+              onChange={(timeOfDay) => updateSchedule({ timeOfDay: asciiDigits(timeOfDay.trim()) })}
             />
             <View
               key="days"

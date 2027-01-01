@@ -52,6 +52,7 @@
     "./contract-labels": "./src/contractLabels.ts",
     "./mcp-server-form": "./src/mcpServerForm.ts",
     "./typed-text": "./src/typedText.ts",
+    "./ascii-digits": "./src/asciiDigits.ts",
     "./argument-rows": "./src/argumentRows.ts",
     "./color-picker": "./src/colorPicker.ts",
     "./hex-color": "./src/hexColor.ts",
