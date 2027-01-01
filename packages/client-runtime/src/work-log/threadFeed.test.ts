@@ -24,6 +24,7 @@ import { mergeOlderHistoryIntoProjection } from "../state/threadHistoryMerge.ts"
 import { summarizeToolGroup } from "./presentation.ts";
 import { threadMessageJumpStep } from "../threadMessageJump.ts";
 import { getQuestionAnswerHistory } from "./userInput.ts";
+import { mSource } from "gt-i18n";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it, vi } from "vite-plus/test";
 
@@ -39,6 +40,7 @@ import {
   feedReplyIsInProgress,
   deriveThreadFeedPresentation,
   messageFoldRunId,
+  runFoldAgentsLink,
   threadFeedEntryMatchesSource,
   type ThreadFeedCache,
   type ThreadFeedEntry,
@@ -2040,6 +2042,58 @@ describe("buildThreadFeed", () => {
     expect(presented.find((entry) => entry.type === "run-fold")).toMatchObject({
       agents: { active: 1 },
     });
+  });
+
+  // regression: #70481 two turns each announced the same running agents
+  it("announces the running agents on the latest turn only", () => {
+    const at = (second: number) => `2026-06-20T00:00:0${second}.000Z`;
+    const run2 = RunId.make("run-2");
+    const inRun2 = <T extends OrchestrationV2TurnItem>(item: T, id: string) => ({
+      ...item,
+      id: TurnItemId.make(id),
+      runId: run2,
+    });
+    const agents = ["a", "b"].map((id, index): OrchestrationV2TurnItem => ({
+      ...base(id, at(2), index + 2),
+      status: "running",
+      completedAt: null,
+      type: "subagent",
+      subagentId: NodeId.make(id),
+      origin: "app_owned",
+      driver: ProviderDriverKind.make("codex"),
+      providerInstanceId: ProviderInstanceId.make("codex"),
+      childThreadId: ThreadId.make(`${id}-thread`),
+      prompt: id,
+      result: null,
+    }));
+    const firstTurn = [userMessage(at(1)), ...agents, assistantMessage(at(3))];
+    const secondTurn = [
+      inRun2({ ...userMessage(at(4)), messageId: MessageId.make("ask-2") }, "ask-2"),
+      inRun2(command(at(5)), "ls-2"),
+      inRun2({ ...assistantMessage(at(6)), messageId: MessageId.make("answer-2") }, "answer-2"),
+    ];
+    const links = (items: ReadonlyArray<OrchestrationV2TurnItem>, activeAgentCount: number) =>
+      deriveThreadFeedPresentation(
+        buildThreadFeed(items.map((item, index) => projected({ ...item, ordinal: index }, index))),
+        null,
+        new Set(),
+        new Set(),
+        null,
+        false,
+        undefined,
+        {
+          hasSubagents: true,
+          activeAgentCount,
+          toolCallVisibility: "showAll",
+          revealedMessageId: null,
+        },
+      ).flatMap((entry) => (entry.type === "run-fold" ? [runFoldAgentsLink(entry, mSource)] : []));
+
+    expect(links(firstTurn, 2)).toEqual([{ label: "2 active agents", active: true }]);
+    expect(links([...firstTurn, ...secondTurn], 2)).toEqual([
+      { label: "2 agents", active: false },
+      { label: "2 active agents", active: true },
+    ]);
   });
 
   // regression: #40551 a finished status after the children is the parent parking, not new work

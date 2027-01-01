@@ -323,7 +323,7 @@ type ThreadFeedEntryContent =
       readonly workingSince?: string;
       readonly agents?: { readonly active: number; readonly total: number };
       readonly agentsOnly?: boolean;
-      /** Every agent running in the thread, on the latest fold only. */
+      /** Every agent running in the thread on the latest fold, and none on earlier ones. */
       readonly threadActiveAgents?: number;
       readonly id: string;
       readonly createdAt: string;
@@ -3070,18 +3070,25 @@ type ThreadFeedRunFoldRow = Extract<ThreadFeedEntry, { readonly type: "run-fold"
 
 const threadActiveAgentRows = new WeakMap<ThreadFeedRunFoldRow, ThreadFeedRunFoldRow>();
 
-/** Leaves `rows` alone: the next build reuses them, and by then another fold can be the latest. */
+/**
+ * Only the latest fold announces running agents, so no agent is announced twice. Leaves `rows`
+ * alone: the next build reuses them, and by then another fold can be the latest.
+ */
 function withThreadActiveAgents(rows: ThreadFeedEntry[], count: number): ThreadFeedEntry[] {
-  const index = rows.findLastIndex((row) => row.type === "run-fold");
-  const fold = rows[index];
-  if (fold?.type !== "run-fold") return rows;
-  let counted = threadActiveAgentRows.get(fold);
-  if (counted?.threadActiveAgents !== count) {
-    counted = { ...fold, threadActiveAgents: count };
-    threadActiveAgentRows.set(fold, counted);
-  }
+  const latest = rows.findLastIndex((row) => row.type === "run-fold");
+  if (latest === -1) return rows;
   const next = rows.slice();
-  next[index] = counted;
+  for (let index = 0; index <= latest; index += 1) {
+    const fold = rows[index]!;
+    if (fold.type !== "run-fold" || (index < latest && !fold.agents?.active)) continue;
+    const threadActiveAgents = index === latest ? count : 0;
+    let counted = threadActiveAgentRows.get(fold);
+    if (counted?.threadActiveAgents !== threadActiveAgents) {
+      counted = { ...fold, threadActiveAgents };
+      threadActiveAgentRows.set(fold, counted);
+    }
+    next[index] = counted;
+  }
   return next;
 }
 
