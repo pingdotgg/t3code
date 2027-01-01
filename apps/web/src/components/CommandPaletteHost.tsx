@@ -37,6 +37,17 @@ function keepFocusInPalette(page: HTMLDivElement | null) {
   return () => page.removeEventListener("focusin", onFocusIn);
 }
 
+/**
+ * Hides the page from screen readers until the dialog, which does this itself, has loaded.
+ * Only the first open shows the overlay, so later opens skip this.
+ */
+function hidePageWhileLoading(overlay: HTMLDivElement | null) {
+  const page = overlay?.previousElementSibling;
+  if (!page) return;
+  page.setAttribute("aria-hidden", "true");
+  return () => page.removeAttribute("aria-hidden");
+}
+
 export function CommandPalette({ children }: { children: ReactNode }) {
   useCommandPaletteMount();
   const state = useCommandPaletteStore();
@@ -92,7 +103,11 @@ export function CommandPalette({ children }: { children: ReactNode }) {
           {children}
         </div>
         {dialogMounted ? (
-          <Suspense fallback={state.open ? <div className="fixed inset-0 z-50" /> : null}>
+          <Suspense
+            fallback={
+              state.open ? <div ref={hidePageWhileLoading} className="fixed inset-0 z-50" /> : null
+            }
+          >
             <LazyCommandPaletteDialog
               mode={state.mode}
               session={state.session}
