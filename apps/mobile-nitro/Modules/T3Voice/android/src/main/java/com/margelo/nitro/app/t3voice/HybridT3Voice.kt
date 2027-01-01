@@ -22,6 +22,7 @@ import android.speech.RecognitionSupport
 import android.speech.RecognitionSupportCallback
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
+import android.text.format.DateFormat
 import android.view.WindowManager
 import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
@@ -325,6 +326,8 @@ class HybridT3Voice : HybridT3VoiceSpec() {
   }
 
   override fun regionalLocale(): String = Locale.getDefault().toLanguageTag()
+
+  override fun uses24HourClock(): Boolean = DateFormat.is24HourFormat(AndroidHost.context)
 
   override fun prepareAppleSpeech(locale: String): Promise<String?> = Promise.async {
     if (!isAppleSpeechAvailable() || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {

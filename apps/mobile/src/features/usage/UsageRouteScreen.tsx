@@ -27,23 +27,14 @@ import {
   formatTokens,
   formatUsd,
   makeWindow,
+  formatDayShort,
 } from "@t3tools/shared/usageFormat";
 import {
   formatUsageContractMismatch,
   formatCacheSavings,
   usageSourceMessages,
 } from "@t3tools/shared/usageFormatCopy";
-import {
-  msg,
-  T,
-  useGT,
-  useLocale,
-  useMessages,
-  Var,
-  plural,
-  part,
-  type Msg,
-} from "gt-react-native";
+import { msg, T, useGT, useMessages, Var, plural, part, type Msg } from "gt-react-native";
 import { use, useRef, useState, type ReactNode } from "react";
 import { Pressable, View } from "react-native";
 import { RefreshControl } from "../../components/ui/RefreshControl";
@@ -56,6 +47,7 @@ import { useReduceMotionEnabled } from "../../lib/appState";
 import { AppText as Text } from "../../components/ui/AppText";
 import { useWorkspaceSettledContentWidth } from "../layout/workspace-content-width";
 import { cn } from "../../lib/cn";
+import { useDevice24HourClock } from "../../i18n/deviceClock";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
 import type { MessageResolver } from "../../i18n/messages";
 import { SettingsScreen } from "../settings/components/SettingsScreen";
@@ -63,7 +55,7 @@ import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-con
 import { useUsage, type EnvironmentUsageStatus } from "../../state/usage";
 import { useWrappedUnopened } from "../../state/wrapped-notice";
 import { SettingsSection } from "../settings/components/SettingsSection";
-import { usageAxisDayLabel, usageAxisHourLabel } from "./usageAxisLabels";
+import { usageAxisHourLabel } from "./usageAxisLabels";
 import type { UsageAccessPrompt } from "@t3tools/client-runtime/state/usage-access";
 import { UsageAccessCard } from "./UsageAccessCard";
 import { UsageDailyChart } from "./UsageDailyChart";
@@ -566,7 +558,8 @@ function ChartCard(props: {
   readonly fill?: boolean;
 }) {
   const { merged, metric } = props;
-  const locale = useLocale();
+  const locale = useFormattingLocale();
+  const is24Hour = useDevice24HourClock();
   const hasActivity = props.daily.some((period) => period.totalTokens > 0);
   const [fillHeight, setFillHeight] = useState(0);
   const height = props.fill ? Math.max(fillHeight, props.height) : props.height;
@@ -606,13 +599,18 @@ function ChartCard(props: {
       <View className="flex-row items-center justify-between">
         <Text className="text-xs text-foreground-tertiary">
           {props.isPast24Hours
-            ? usageAxisHourLabel(props.days[0] ?? "", locale, props.timeZone)
-            : usageAxisDayLabel(props.sinceDay, locale)}
+            ? usageAxisHourLabel(props.days[0] ?? "", locale, is24Hour, props.timeZone)
+            : formatDayShort(props.sinceDay, locale)}
         </Text>
         <Text className="text-xs text-foreground-tertiary">
           {props.isPast24Hours
-            ? usageAxisHourLabel(props.days[props.days.length - 1] ?? "", locale, props.timeZone)
-            : usageAxisDayLabel(props.untilDay, locale)}
+            ? usageAxisHourLabel(
+                props.days[props.days.length - 1] ?? "",
+                locale,
+                is24Hour,
+                props.timeZone,
+              )
+            : formatDayShort(props.untilDay, locale)}
         </Text>
       </View>
       {props.title ? null : <UsageRows entries={merged.providers} metric={metric} />}

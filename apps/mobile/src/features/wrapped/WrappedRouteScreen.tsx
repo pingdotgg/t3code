@@ -1,3 +1,6 @@
+import { toSystemLocaleTag } from "@t3tools/client-runtime/locales";
+import { useDevice24HourClock } from "../../i18n/deviceClock";
+import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigation } from "@react-navigation/native";
 import { managedRelaySessionAtom } from "@t3tools/client-runtime/relay";
@@ -106,6 +109,10 @@ function WrappedWebViewStage({
 }) {
   const gt = useGT();
   const locale = useLocale();
+  const formattingLocale = toSystemLocaleTag(
+    useFormattingLocale(),
+    useDevice24HourClock() ? "h23" : "h12",
+  );
   const [fileUri, setFileUri] = useState<string | null>(null);
   const [isDarkSlide, setIsDarkSlide] = useState(false);
 
@@ -120,12 +127,13 @@ function WrappedWebViewStage({
     let active = true;
     const dir = FileSystem.cacheDirectory ?? FileSystem.documentDirectory;
     if (!dir) return;
-    const uri = `${dir}t3-wrapped-${report.year}-${appearance}-${locale}-${bundleVersion}.html`;
+    const uri = `${dir}t3-wrapped-${report.year}-${appearance}-${locale}-${formattingLocale}-${bundleVersion}.html`;
     const html = wrappedWebDocument({
       bundle: wrappedBundle,
       report,
       appearance,
       locale,
+      formattingLocale,
       background: START.bg,
       insets: { top: topInset, bottom: bottomInset },
       savesImages: mediaLibraryKind("image/png") !== null,
@@ -138,7 +146,7 @@ function WrappedWebViewStage({
     return () => {
       active = false;
     };
-  }, [report, topInset, bottomInset, appearance, locale, bundleVersion]);
+  }, [report, topInset, bottomInset, appearance, locale, formattingLocale, bundleVersion]);
 
   const filename = `t3-code-wrapped-${report.year}.png`;
   const handleMessage = (event: WebViewMessageEvent) => {

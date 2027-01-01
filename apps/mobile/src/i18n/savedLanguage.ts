@@ -10,15 +10,12 @@ import { DEFAULT_LOCALE, SUPPORTED_LOCALES } from "./locales";
 
 let cachedRegionalLocale: string | undefined;
 
-/** The device's own locale, whose region and clock a chosen language formats with. */
+/** The device's own locale, whose region a chosen language formats with. */
 function regionalLocale(): string {
   // Read once: launch waits for it, and the i18n provider asks on every render.
-  if (cachedRegionalLocale === undefined) {
-    const { identifier, hourCycle } = requireNativeModule<{
-      regionalLocale(): { identifier: string; hourCycle?: "h12" | "h23" | null };
-    }>("T3NativeControls").regionalLocale();
-    cachedRegionalLocale = toSystemLocaleTag(identifier, hourCycle ?? undefined);
-  }
+  cachedRegionalLocale ??= toSystemLocaleTag(
+    requireNativeModule<{ regionalLocale(): string }>("T3NativeControls").regionalLocale(),
+  );
   return cachedRegionalLocale;
 }
 

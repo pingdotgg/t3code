@@ -27,6 +27,9 @@ it.each([
   ["en", "cs-CZ-u-hc-h12", "en-CZ-u-hc-h12"],
   ["pt-BR", "en-PT-u-hc-h12", "pt-BR-u-hc-h12"],
   ["zh", "en-TW", "zh"],
+  ["en", "en-BR", "en-AT-u-hc-h23"],
+  ["en", "es-MX", "en-GB-u-hc-h12"],
+  ["en", "ko-KR-u-hc-h23", "en-CA-u-hc-h23"],
 ] as const)("%s on a device set to %s formats as %s", (language, regionalLocale, formatting) => {
   expect(withSystemRegion(language, regionalLocale)).toBe(formatting);
 });

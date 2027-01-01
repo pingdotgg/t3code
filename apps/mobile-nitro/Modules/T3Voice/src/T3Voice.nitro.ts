@@ -61,6 +61,8 @@ export declare class T3Voice extends HybridObject {
   preferredLocales(): string[];
   /** The device's own locale with its region, as the OS spells it (`en_US@rg=czzzzz` on iOS). */
   regionalLocale(): string;
+  /** Whether the device shows 17:00 rather than 5 PM, by its region or the user's own choice. */
+  uses24HourClock(): boolean;
   /** Installs the model for `locale` if needed; resolves the matched locale, or undefined when unsupported. */
   prepareAppleSpeech(locale: string): Promise<string | undefined>;
   transcribeWithAppleSpeech(path: string, locale: string): Promise<string>;

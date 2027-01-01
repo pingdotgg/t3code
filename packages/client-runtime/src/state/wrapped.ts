@@ -129,6 +129,8 @@ export function wrappedWebDocument(input: {
   readonly report: WrappedReport;
   readonly appearance: "light" | "dark";
   readonly locale: string;
+  /** The device's region and clock, for the story's dates, numbers and hours. */
+  readonly formattingLocale: string;
   readonly background: string;
   readonly insets?: { readonly top: number; readonly bottom: number };
   /** The app can put the card in the photo library, where its web view cannot copy an image. */
@@ -139,6 +141,7 @@ export function wrappedWebDocument(input: {
     __WRAPPED_INSETS__: input.insets ?? { top: 0, bottom: 0 },
     __WRAPPED_APPEARANCE__: input.appearance,
     __WRAPPED_LOCALE__: input.locale,
+    __WRAPPED_FORMATTING_LOCALE__: input.formattingLocale,
     __WRAPPED_SAVES__: input.savesImages === true,
   };
   const translations = input.bundle.translations[input.locale] ?? "{}";

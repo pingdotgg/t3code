@@ -61,6 +61,48 @@ export function toSystemLocaleTag(identifier: string, hourCycle?: "h12" | "h23")
   }
 }
 
+// Intl knows a language only in some regions, and formats `en-BR` like the US. These name regions it
+// knows that write the same numbers and date order, so words stay in the language.
+const STAND_IN_REGIONS: Readonly<Record<string, Readonly<Record<string, ReadonlyArray<string>>>>> =
+  {
+    en: {
+      "1,234,567.5 day first": ["GB"],
+      "1.234.567,5 day first": ["AT"],
+      // Phones with older locale data have no `en-CZ`.
+      "1 234 567,5 day first": ["CZ", "FI"],
+      "12,34,567.5 day first": ["IN"],
+      "1,234,567.5 year first": ["CA"],
+      "1 234 567,5 year first": ["SE"],
+    },
+    es: { "1,234,567.5 day first": ["MX"] },
+  };
+
+const hasLocaleData = (tag: string) => new Intl.NumberFormat(tag).resolvedOptions().locale === tag;
+
+function standInLocale(
+  language: string,
+  region: string,
+  hourCycle: Intl.LocaleOptions["hourCycle"],
+) {
+  const standIns = STAND_IN_REGIONS[language];
+  if (!standIns || region === "US" || hasLocaleData(`${language}-${region}`)) return undefined;
+  const local = `${new Intl.Locale(`und-${region}`).maximize().language}-${region}`;
+  const comparable = `${local}-u-ca-gregory-nu-latn`;
+  const number = new Intl.NumberFormat(comparable).format(1_234_567.5).replace(/\s/g, " ");
+  const date = new Intl.DateTimeFormat(comparable, { timeZone: "UTC" }).format(
+    Date.UTC(2027, 0, 23),
+  );
+  const first = /\d+/.exec(date)?.[0];
+  const order = first === "23" ? "day" : first === "2027" ? "year" : "month";
+  const standIn = standIns[`${number} ${order} first`]
+    ?.map((known) => `${language}-${known}`)
+    .find(hasLocaleData);
+  if (!standIn) return undefined;
+  const cycle =
+    hourCycle ?? new Intl.DateTimeFormat(local, { hour: "numeric" }).resolvedOptions().hourCycle;
+  return new Intl.Locale(standIn, cycle ? { hourCycle: cycle } : {}).toString();
+}
+
 /** A chosen language with the OS region and hour cycle: English on a Czech device is `en-CZ`. */
 export function withSystemRegion(
   language: string,
@@ -71,6 +113,8 @@ export function withSystemRegion(
     const { region, hourCycle } = new Intl.Locale(toSystemLocaleTag(regionalLocale));
     // A Taiwan, Hong Kong or Macau region would switch our Simplified `zh` to Traditional.
     const keepsRegion = language === "zh" || new Intl.Locale(language).region !== undefined;
+    const standIn = region && !keepsRegion && standInLocale(language, region, hourCycle);
+    if (standIn) return standIn;
     return new Intl.Locale(language, {
       ...(region && !keepsRegion ? { region } : {}),
       ...(hourCycle ? { hourCycle } : {}),

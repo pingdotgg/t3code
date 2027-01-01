@@ -1,3 +1,4 @@
+import { toSystemLocaleTag } from "@t3tools/client-runtime/locales";
 import { wrappedWebDocument } from "@t3tools/client-runtime/state/wrapped";
 import type { WrappedReport } from "@t3tools/shared/wrappedReport";
 import { msg } from "gt-i18n";
@@ -5,7 +6,8 @@ import { Platform } from "nitro-ui-core";
 import { View } from "nitro-ui-renderer";
 import { useEffect, useMemo, useState } from "react";
 
-import { useLocale, useMessages } from "../../i18n/messages.ts";
+import { useDevice24HourClock } from "../../i18n/deviceClock.ts";
+import { useFormattingLocale, useLocale, useMessages } from "../../i18n/messages.ts";
 import { t3Platform } from "../../platform/native.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { decodeDataImageUri } from "../../ui/dataImageUri.ts";
@@ -45,6 +47,10 @@ export function WrappedStoryView(props: {
 }) {
   const m = useMessages();
   const locale = useLocale();
+  const formattingLocale = toSystemLocaleTag(
+    useFormattingLocale(),
+    useDevice24HourClock() ? "h23" : "h12",
+  );
   const [bundle, setBundle] = useState<Awaited<ReturnType<typeof loadBundle>>["default"]>();
   const [ready, setReady] = useState(false);
   const [generation, setGeneration] = useState(0);
@@ -58,12 +64,13 @@ export function WrappedStoryView(props: {
           report,
           appearance,
           locale,
+          formattingLocale,
           background,
           insets: { top, bottom },
           savesImages: true,
         }),
       },
-    [bundle, report, appearance, locale, background, top, bottom],
+    [bundle, report, appearance, locale, formattingLocale, background, top, bottom],
   );
 
   useEffect(() => {

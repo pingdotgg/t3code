@@ -3,6 +3,7 @@ import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCi
 import { mSource, getLocale, msg, plural, part } from "gt-react";
 
 import type { MessageResolver } from "../../i18n/messages";
+import { getFormattingLocale } from "../../i18n/runtime";
 
 type ComposerSubmitEvent = { preventDefault: () => void };
 
@@ -15,7 +16,7 @@ type ComposerSubmissionInput = {
 export function getComposerPromptLengthValidationMessage(
   prompt: string,
   resolve: MessageResolver = mSource,
-  locale: string = getLocale(),
+  locale: string = getFormattingLocale() ?? getLocale(),
 ): string | null {
   const normalizedPrompt = prompt.trim();
   const inputLength = Math.max(

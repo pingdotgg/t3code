@@ -1,4 +1,5 @@
-import { useLocale, useMessages } from "gt-react";
+import { useRegionalLocale } from "~/i18n/I18nProvider";
+import { useMessages } from "gt-react";
 import { useState } from "react";
 import type { MessageResolver } from "../../i18n/messages";
 import {
@@ -85,7 +86,7 @@ export function useIncrementalTimelineRows(
   input: MessagesTimelineRowsInput,
 ): MessagesTimelineRow[] {
   // Keyed on the locale: without a GTProvider, useMessages() returns a new function every render.
-  const locale = useLocale();
+  const locale = useRegionalLocale();
   const resolve = useMessages();
   const [project] = useState(createRowsProjector);
   return project(identity, locale, { ...input, locale }, resolve);

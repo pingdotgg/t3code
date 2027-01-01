@@ -6,6 +6,7 @@ import {
 } from "@t3tools/client-runtime/connection";
 import { type EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { RelayClientEnvironmentRecord } from "@t3tools/contracts/relay";
+import { toSystemLocaleTag } from "@t3tools/client-runtime/locales";
 import { usageAccessPromptKey } from "@t3tools/client-runtime/state/usage-access";
 import {
   connectableWrappedEnvironments,
@@ -18,11 +19,14 @@ import { T, useGT } from "gt-react";
 import { type ReactNode, useEffect, useEffectEvent, useState } from "react";
 
 import { isElectron } from "~/env";
+import { usePrimarySettings } from "~/hooks/useSettings";
 import { useTheme } from "~/hooks/useTheme";
+import { useRegionalLocale } from "~/i18n/I18nProvider";
 import { isKeyForDialog } from "~/lib/openModal";
 import { cn } from "~/lib/utils";
 import { useRelayEnvironmentDiscovery } from "~/state/environments";
 import { relayEnvironmentDiscovery } from "~/state/relay";
+import { resolveHour12 } from "~/timestampFormat";
 
 import { environmentCatalog } from "../../connection/catalog";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
@@ -36,6 +40,7 @@ import { T3_WORDMARK_PATH, T3_WORDMARK_VIEWBOX } from "../t3WordmarkPath";
 import { Button } from "../ui/button";
 import { ENDING } from "./slides";
 import { cssVars } from "./stage";
+import { StoryLocaleContext } from "./storyLocale";
 import { WrappedStory } from "./WrappedStory";
 
 const MARK_BOX = `${T3_WORDMARK_VIEWBOX.x} ${T3_WORDMARK_VIEWBOX.y} ${T3_WORDMARK_VIEWBOX.width} ${T3_WORDMARK_VIEWBOX.height}`;
@@ -135,6 +140,8 @@ function Machine({ env }: { readonly env: EnvironmentWrappedStatus }) {
 export function WrappedPage() {
   const navigateToMainApp = useNavigateToMainApp();
   const { resolvedTheme } = useTheme();
+  const hour12 = usePrimarySettings((settings) => resolveHour12(settings.timestampFormat));
+  const storyLocale = toSystemLocaleTag(useRegionalLocale(), hour12 ? "h12" : "h23");
   // The story keeps the report it started with, and nothing follows the machines while it plays.
   const [playing, setPlaying] = useState<WrappedReport | null>(null);
   const [threadTitles, setThreadTitles] = useState<Readonly<Record<string, string>>>({});
@@ -143,12 +150,14 @@ export function WrappedPage() {
   return (
     <div className="fixed inset-0 z-50">
       {playing !== null && playing.prompts >= WRAPPED_MIN_PROMPTS ? (
-        <WrappedStory
-          report={playing}
-          threadTitles={threadTitles}
-          appearance={resolvedTheme === "light" ? "light" : "dark"}
-          onClose={close}
-        />
+        <StoryLocaleContext value={storyLocale}>
+          <WrappedStory
+            report={playing}
+            threadTitles={threadTitles}
+            appearance={resolvedTheme === "light" ? "light" : "dark"}
+            onClose={close}
+          />
+        </StoryLocaleContext>
       ) : (
         <StartPage
           hasTried={playing !== null}

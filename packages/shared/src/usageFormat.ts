@@ -29,6 +29,9 @@ function formatLocale(locale: string | undefined): string {
   return locale === undefined || locale === "en" ? "en-US" : locale;
 }
 
+/** English keeps the plain `$` outside the US, where CLDR writes `US$`. */
+export const usdDisplay = (locale: string) => (locale.startsWith("en") ? "narrowSymbol" : "symbol");
+
 const numberFormatters = new Map<string, Intl.NumberFormat>();
 
 function numberFormatter(locale: string, currency: boolean): Intl.NumberFormat {
@@ -40,6 +43,7 @@ function numberFormatter(locale: string, currency: boolean): Intl.NumberFormat {
       ? new Intl.NumberFormat(locale, {
           style: "currency",
           currency: "USD",
+          currencyDisplay: usdDisplay(locale),
           minimumFractionDigits: 2,
           maximumFractionDigits: 2,
         })

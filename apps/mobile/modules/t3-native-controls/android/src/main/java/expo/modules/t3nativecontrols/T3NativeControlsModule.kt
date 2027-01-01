@@ -9,7 +9,6 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
-import android.provider.Settings
 import android.text.format.DateFormat
 import android.view.WindowManager
 import androidx.annotation.RequiresApi
@@ -44,16 +43,6 @@ class T3NativeControlsModule : Module() {
       .firstNotNullOfOrNull { if (it.isInitialized()) it.value as? OkHttpClient else null }
   }
 
-  // The clock the user chose in system settings, or null when it is the region's own.
-  private fun hourCycleOverride(): String? {
-    val context = appContext.reactContext ?: error("The app is not active.")
-    return when (Settings.System.getString(context.contentResolver, Settings.System.TIME_12_24)) {
-      "12" -> "h12"
-      "24" -> "h23"
-      else -> null
-    }
-  }
-
   @Suppress("TooGenericExceptionCaught", "LongMethod") // Clears the promise, then rethrows.
   override fun definition() = ModuleDefinition {
     Name("T3NativeControls")
@@ -67,9 +56,7 @@ class T3NativeControlsModule : Module() {
       DateFormat.is24HourFormat(context)
     }
 
-    Function("regionalLocale") {
-      mapOf("identifier" to Locale.getDefault().toLanguageTag(), "hourCycle" to hourCycleOverride())
-    }
+    Function("regionalLocale") { Locale.getDefault().toLanguageTag() }
 
     // Best effort: a failure here must not fail the request that follows.
     Function("dropIdleFetchConnections") {
