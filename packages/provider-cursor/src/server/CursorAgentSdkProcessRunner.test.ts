@@ -180,6 +180,7 @@ rl.on("line", (line) => {
         ok: true,
         result: {
           id: "run-tg-1",
+          result: JSON.stringify(req.images ?? null),
           requestId: "req-tg-1",
           status: "error",
           model: { id: "default" },
@@ -539,14 +540,17 @@ describe("CursorAgentSdkProcessRunner", () => {
           }),
           protocolLoggerFor: () => undefined,
         });
+        const images = [{ data: "aGk=", mimeType: "image/png" }];
         const textResult = yield* textGenRunner.textGenerate!({
           prompt: "title",
+          images,
           apiKey: "key",
           model: { id: "default" },
           cwd: "/tmp",
           stateRoot: "/tmp",
         });
         assert.equal(textResult.status, "error");
+        assert.equal(textResult.result, JSON.stringify(images));
         assert.equal(cursorLimitKind(textResult.error), "usage");
         assert.isTrue(textGenUnregistered);
       }),
