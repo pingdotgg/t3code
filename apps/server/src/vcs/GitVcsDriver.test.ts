@@ -2336,64 +2336,96 @@ it.effect.each(["reverted", "checked out"] as const)(
     }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 
-it.effect.each(["staged nothing", "was copied unchanged", "is a clean folder's HEAD"] as const)(
-  "a restore keeps a renamed ignored folder when its checkpoint %s",
-  (checkpoint) =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const cwd = yield* fs.makeTempDirectoryScoped();
-      const driver = yield* GitVcsDriver.makeVcsDriverShape();
-      const { git, checkpointRef } = yield* makeCheckpointFixture(driver, cwd);
-      const file = (name: string) => path.join(cwd, name);
-      yield* fs.writeFileString(file(".gitignore"), "data/\n");
-      yield* git(["add", "-A"]);
-      yield* git(["commit", "-qm", "clean"]);
-      const earlierRef = CheckpointRef.make(`${checkpointRef}-earlier`);
-      if (checkpoint !== "is a clean folder's HEAD") {
-        yield* setClockAfterFiles;
-        yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef: earlierRef });
-      }
-      // Made after the last capture that staged anything, and before the checkpoint.
-      yield* fs.makeDirectory(file("data"));
-      yield* fs.writeFileString(file("data/app.db"), "row 1\n");
-      if (checkpoint === "staged nothing") {
-        yield* setClockAfterFiles;
-        yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef });
-      } else if (checkpoint === "was copied unchanged") {
-        yield* setClockAfterFiles;
-        assert.isTrue(
-          yield* driver.checkpoints.copyCheckpointRefIfUnchanged({
-            cwd,
-            fromCheckpointRef: earlierRef,
-            toCheckpointRef: checkpointRef,
-          }),
-        );
-      } else {
-        yield* driver.checkpoints.captureHeadCheckpoint({
+it.effect.each([
+  "staged nothing",
+  "was copied unchanged",
+  "is a clean folder's HEAD",
+  "is a clean folder's HEAD and the turn staged its moves",
+] as const)("a restore keeps a renamed ignored folder when its checkpoint %s", (checkpoint) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const cwd = yield* fs.makeTempDirectoryScoped();
+    const driver = yield* GitVcsDriver.makeVcsDriverShape();
+    const { git, checkpointRef } = yield* makeCheckpointFixture(driver, cwd);
+    const file = (name: string) => path.join(cwd, name);
+    const source = Array.from(
+      { length: 20 },
+      (_, line) => `export const value${line} = ${line};\n`,
+    );
+    yield* fs.writeFileString(file(".gitignore"), "data/\n");
+    yield* fs.writeFileString(file("source.ts"), source.join(""));
+    yield* fs.writeFileString(file("seed.db"), "seed rows\n");
+    yield* git(["add", "-A"]);
+    yield* git(["commit", "-qm", "clean"]);
+    const fromHead = checkpoint.startsWith("is a clean folder's HEAD");
+    const earlierRef = CheckpointRef.make(`${checkpointRef}-earlier`);
+    if (!fromHead) {
+      yield* setClockAfterFiles;
+      yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef: earlierRef });
+    }
+    // Made after the last capture that staged anything and before the checkpoint, from a
+    // recorded file whose content it still has.
+    yield* fs.makeDirectory(file("data"));
+    yield* fs.writeFileString(file("data/app.db"), "seed rows\n");
+    if (checkpoint === "staged nothing") {
+      yield* setClockAfterFiles;
+      yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef });
+    } else if (checkpoint === "was copied unchanged") {
+      yield* setClockAfterFiles;
+      assert.isTrue(
+        yield* driver.checkpoints.copyCheckpointRefIfUnchanged({
           cwd,
-          checkpointRef,
-          head: (yield* git(["rev-parse", "HEAD"])).stdout.trim(),
-          seenAt: Math.floor((yield* setClockAfterFiles) / 1000) + 1,
-        });
-      }
+          fromCheckpointRef: earlierRef,
+          toCheckpointRef: checkpointRef,
+        }),
+      );
+    } else {
+      yield* driver.checkpoints.captureHeadCheckpoint({
+        cwd,
+        checkpointRef,
+        head: (yield* git(["rev-parse", "HEAD"])).stdout.trim(),
+        seenAt: Math.floor((yield* setClockAfterFiles) / 1000) + 1,
+      });
+    }
 
-      yield* fs.rename(file("data"), file("data-v2"));
-      yield* fs.rename(file("file.txt"), file("moved.txt"));
-      yield* fs.writeFileString(file("moved.txt"), "moved and edited\n");
-      assert.isTrue(yield* driver.checkpoints.restoreCheckpoint({ cwd, checkpointRef }));
+    yield* fs.rename(file("data"), file("data-v2"));
+    yield* fs.writeFileString(file("data-v2/app.db-wal"), "row 2\n");
+    const staged = checkpoint === "is a clean folder's HEAD and the turn staged its moves";
+    if (staged) yield* git(["mv", "source.ts", "moved.ts"]);
+    else yield* fs.rename(file("source.ts"), file("moved.ts"));
+    yield* fs.writeFileString(file("moved.ts"), source.with(3, "// edited\n").join(""));
+    if (staged) yield* git(["add", "-A"]);
+    if (checkpoint === "was copied unchanged") {
+      // Later turns record and copy another tree; the first copy keeps its own time.
+      const laterRef = CheckpointRef.make(`${checkpointRef}-later`);
+      yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef: laterRef });
+      yield* setClockAfterFiles;
+      assert.isTrue(
+        yield* driver.checkpoints.copyCheckpointRefIfUnchanged({
+          cwd,
+          fromCheckpointRef: laterRef,
+          toCheckpointRef: CheckpointRef.make(`${checkpointRef}-last`),
+        }),
+      );
+    }
+    assert.isTrue(yield* driver.checkpoints.restoreCheckpoint({ cwd, checkpointRef }));
 
-      assert.equal(yield* fs.readFileString(file("data-v2/app.db")), "row 1\n");
-      assert.equal(yield* fs.readFileString(file("file.txt")), "unstaged\n");
-      if (gitRecordsInodes) {
-        assert.deepStrictEqual((yield* fs.readDirectory(cwd)).toSorted(), [
-          ".git",
-          ".gitignore",
-          "data-v2",
-          "file.txt",
-        ]);
-      }
-    }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
+    assert.equal(yield* fs.readFileString(file("data-v2/app.db")), "seed rows\n");
+    assert.equal(yield* fs.readFileString(file("data-v2/app.db-wal")), "row 2\n");
+    assert.equal(yield* fs.readFileString(file("source.ts")), source.join(""));
+    // Staged, Git's pairing of the two names finds the moved file on every host.
+    if (gitRecordsInodes || staged) {
+      assert.deepStrictEqual((yield* fs.readDirectory(cwd)).toSorted(), [
+        ".git",
+        ".gitignore",
+        "data-v2",
+        "file.txt",
+        "seed.db",
+        "source.ts",
+      ]);
+    }
+  }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 
 it.effect("changes nothing when the ignored files a restore must keep cannot be listed", () =>

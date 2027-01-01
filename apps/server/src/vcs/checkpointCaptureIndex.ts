@@ -927,23 +927,6 @@ export const make = (
     Effect.orElseSucceed(() => undefined),
   );
 
-  const unchangedFile = (location: Location) => path.join(location.directory, "unchanged");
-  /**
-   * Notes that the folder still matched `tree` at `at`, when its checkpoint was copied instead of
-   * captured again: the copy keeps the time of the commit it points to.
-   */
-  const markUnchanged = (location: Location, tree: string, at: number) =>
-    fileSystem.writeFileString(unchangedFile(location), `${tree} ${at}`).pipe(Effect.ignore);
-  /** When the folder was last found to match `tree` without a capture, or 0. */
-  const unchangedAt = (location: Location, tree: string) =>
-    fileSystem.readFileString(unchangedFile(location)).pipe(
-      Effect.map((mark) => {
-        const [markedTree, at] = mark.split(" ");
-        return markedTree === tree ? Number(at) || 0 : 0;
-      }),
-      Effect.orElseSucceed(() => 0),
-    );
-
   /**
    * The files the capture that wrote `tree` recorded, by inode, while its index is kept. That
    * capture staged every file it did not ignore, so one made before `verifiedAt` and absent here
@@ -975,7 +958,5 @@ export const make = (
     save,
     recordedInodes,
     inodePaths,
-    markUnchanged,
-    unchangedAt,
   };
 };
