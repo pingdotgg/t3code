@@ -1,6 +1,7 @@
 import type { ExecutionEnvironmentPlatformOs } from "@t3tools/contracts/environment";
 import {
   chunkTerminalWrite,
+  TERMINAL_WRITE_MAX_LENGTH,
   terminalWritePhase,
   type TerminalWriteInput,
 } from "@t3tools/contracts/terminal";
@@ -84,6 +85,24 @@ type WriteChunk = (
   reply?: boolean,
 ) => Promise<boolean>;
 
+// Android batches Ghostty replies. Split only before a new escape sequence, never
+// inside a reply or before its ESC \ terminator, since other viewers can type between writes.
+function chunkTerminalReplies(data: string): ReadonlyArray<string> {
+  if (data.length <= TERMINAL_WRITE_MAX_LENGTH) return data ? [data] : [];
+  const chunks: string[] = [];
+  let chunk = "";
+  for (const reply of data.split(/(?=\x1b(?!\\))/)) {
+    if (reply.length > TERMINAL_WRITE_MAX_LENGTH) continue;
+    if (chunk.length + reply.length > TERMINAL_WRITE_MAX_LENGTH) {
+      chunks.push(chunk);
+      chunk = "";
+    }
+    chunk += reply;
+  }
+  if (chunk) chunks.push(chunk);
+  return chunks;
+}
+
 interface TerminalPasteInput {
   readonly readText: () => Promise<string>;
   readonly write: WriteChunk;
@@ -108,7 +127,7 @@ export function createTerminalPasteSession(): TerminalPasteSession {
     isCurrent: () => boolean,
     kind: "input" | "paste" | "reply",
   ) => {
-    const chunks = chunkTerminalWrite(data);
+    const chunks = kind === "reply" ? chunkTerminalReplies(data) : chunkTerminalWrite(data);
     // Ctrl+C or Ctrl+D skips the queue and cancels the input still queued or sending before it.
     const interrupt = kind === "input" && chunks.length === 1 && /[\x03\x04]/.test(data);
     if (interrupt) {

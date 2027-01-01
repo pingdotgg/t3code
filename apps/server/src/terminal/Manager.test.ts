@@ -950,6 +950,33 @@ it.layer(
     }),
   );
 
+  it.effect("lets a size-capable viewer answer alongside the cursor reply owner", () =>
+    Effect.gen(function* () {
+      const { manager, ptyAdapter } = yield* createManager();
+      const target = { threadId: "thread-1", terminalId: DEFAULT_TERMINAL_ID };
+      const attach = (id: string) =>
+        manager.attachStream(openInput(), () => Effect.void, undefined, id);
+      const reply = (id: string, data: string) =>
+        manager.write({ ...target, data, reply: true }, id);
+      const cursor = "\x1b[1;1R";
+      const grid = "\x1b[8;24;80t";
+      const cell = "\x1b[6;16;8t";
+      const stopWeb = yield* attach("web");
+      yield* reply("web", cursor);
+      const stopPhone = yield* attach("phone");
+      const stopTablet = yield* attach("tablet");
+      yield* Effect.addFinalizer(() => Effect.sync(() => (stopWeb(), stopTablet())));
+      yield* reply("phone", grid);
+      yield* reply("tablet", grid);
+      yield* reply("phone", cell);
+      yield* reply("phone", cursor);
+      yield* reply("web", cursor);
+      stopPhone();
+      yield* reply("tablet", grid);
+      expect(ptyAdapter.processes[0]!.writes).toEqual([cursor, grid, cell, cursor, grid]);
+    }),
+  );
+
   it.effect.each(["complete", "abort", "timeout", "close"] as const)(
     "releases pending terminal input after paste %s",
     (interruption) =>

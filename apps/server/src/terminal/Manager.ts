@@ -246,8 +246,8 @@ export class TerminalManager extends Context.Service<
     ) => Effect.Effect<() => void, TerminalError>;
 
     /**
-     * Attached viewers share one reply owner per PTY until it detaches or falls behind. Marked replies
-     * from other or detached viewer IDs are dropped; identity-free writes do not claim ownership.
+     * Attached viewers share a reply owner per PTY, with a separate owner for size reports.
+     * Detached viewers cannot reply; identity-free writes do not claim ownership.
      */
     readonly write: (
       input: TerminalWriteInput,
@@ -397,7 +397,8 @@ interface TerminalGrid {
 interface TerminalViewer {
   streams: number;
   grid: TerminalGrid | null;
-  answersQueries: boolean;
+  answersQueries?: boolean;
+  answersSizeQueries?: boolean;
   /** Output streams that overflowed and have not resumed; such a viewer misses queries. */
   behindStreams: number;
   /** Where its output stream left off; a reply from it answers the queries up to there. */
@@ -2891,7 +2892,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       // After a viewer's first size, resizes own it; attach retries resend the original size.
       viewer.grid ??= grid;
     } else {
-      viewers.set(viewerId, { streams: 1, grid, answersQueries: false, behindStreams: 0 });
+      viewers.set(viewerId, { streams: 1, grid, behindStreams: 0 });
     }
   };
 
@@ -2908,16 +2909,20 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
   };
 
   // The first attached viewer to answer a query keeps answering until it detaches or falls behind.
-  const acceptsQueryReply = (sessionKey: string, viewerId: string | undefined) => {
+  const acceptsQueryReply = (sessionKey: string, viewerId: string | undefined, data: string) => {
     const viewers = terminalViewers.get(sessionKey);
     const viewer = viewerId === undefined ? undefined : viewers?.get(viewerId);
     if (viewerId !== undefined && (!viewer || viewer.behindStreams > 0)) return false;
-    if (viewer?.answersQueries) return true;
+    // Only iOS installs Ghostty's size callback for XTWINOPS and mode 2048.
+    const owner = /^\x1b\[(?:[4689]|48);[\d;]+t$/.test(data)
+      ? "answersSizeQueries"
+      : "answersQueries";
+    if (viewer?.[owner]) return true;
     for (const other of viewers?.values() ?? []) {
-      if (other.answersQueries && other.behindStreams === 0) return false;
+      if (other[owner] && other.behindStreams === 0) return false;
     }
-    for (const other of viewers?.values() ?? []) other.answersQueries = false;
-    if (viewer) viewer.answersQueries = true;
+    for (const other of viewers?.values() ?? []) other[owner] = false;
+    if (viewer) viewer[owner] = true;
     return true;
   };
 
@@ -4967,7 +4972,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       });
     }
     const sessionKey = toSessionKey(input.threadId, terminalId);
-    if (input.reply && !acceptsQueryReply(sessionKey, viewerId)) return;
+    if (input.reply && !acceptsQueryReply(sessionKey, viewerId, input.data)) return;
     // Older mobile clients send unmarked replies, so any write retires delivered queries.
     const delivered =
       viewerId === undefined

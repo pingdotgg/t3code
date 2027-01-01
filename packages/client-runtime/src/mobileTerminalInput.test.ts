@@ -82,24 +82,27 @@ function deferred<T>() {
 }
 
 describe("terminal paste session", () => {
-  it("marks every chunk of a batch of emulator replies without paste framing", async () => {
-    const session = createTerminalPasteSession();
-    session.reset(true);
-    const writes: Array<[string, TerminalWriteInput["plainWrite"], boolean | undefined]> = [];
-    const replies = "\x1b[1;1R".repeat(Math.ceil(TERMINAL_WRITE_MAX_LENGTH / 6));
-    await session.write(
-      replies,
-      async (data, phase, reply) => {
-        writes.push([data, phase, reply]);
-        return true;
-      },
-      true,
-    );
-    expect(writes).toEqual([
-      [replies.slice(0, TERMINAL_WRITE_MAX_LENGTH), undefined, true],
-      [replies.slice(TERMINAL_WRITE_MAX_LENGTH), undefined, true],
-    ]);
-  });
+  it.each(["\x1b[1;1R", "\x1bP1$r0m\x1b\\"])(
+    "keeps each %j response intact across marked writes",
+    async (response) => {
+      const session = createTerminalPasteSession();
+      session.reset(true);
+      const writes: Array<[string, TerminalWriteInput["plainWrite"], boolean | undefined]> = [];
+      const batch = response.repeat(Math.floor(TERMINAL_WRITE_MAX_LENGTH / response.length));
+      await session.write(
+        batch + response,
+        async (data, phase, reply) => {
+          writes.push([data, phase, reply]);
+          return true;
+        },
+        true,
+      );
+      expect(writes).toEqual([
+        [batch, undefined, true],
+        [response, undefined, true],
+      ]);
+    },
+  );
 
   it("keeps a keystroke behind a queued split write", async () => {
     const session = createTerminalPasteSession();
