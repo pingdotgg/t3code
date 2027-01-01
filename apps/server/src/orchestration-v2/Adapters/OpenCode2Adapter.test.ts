@@ -5375,39 +5375,72 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       before: "Before",
       recovered: "Before the gap and the end",
       queued: [" the", " end", " came."],
-      shown: ["Before the gap and the end", "Before the gap and the end came."],
+      live: ["Before the gap and the end", "Before the gap and the end came."],
+    },
+    {
+      name: "drops a short repeat",
+      before: "Before",
+      recovered: "Before gap and",
+      queued: [" and", " after."],
+      live: ["Before gap and", "Before gap and after."],
+    },
+    {
+      name: "drops a short repeat sent in two deltas",
+      before: "Before",
+      recovered: "Before the cat",
+      queued: [" ", "cat", " sat."],
+      live: ["Before the cat", "Before the cat sat."],
+    },
+    {
+      name: "drops a repeat whose first delta is also the recovered end",
+      before: "Intro\n",
+      recovered: "Intro\nSection\nabc abc abc\nSection\n",
+      queued: ["Section\n", "abc abc abc\n", "Section\n", "done"],
+      live: [
+        "Intro\nSection\nabc abc abc\nSection\n",
+        "Intro\nSection\nabc abc abc\nSection\ndone",
+      ],
     },
     {
       name: "keeps a new delta that starts like the recovered end",
       before: "Set timeout to ",
       recovered: "Set timeout to 10",
       queued: ["0 ms", " before retrying."],
-      shown: [
+      live: [
         "Set timeout to 10",
         "Set timeout to 100 ms",
         "Set timeout to 100 ms before retrying.",
       ],
     },
     {
-      name: "keeps a short new delta equal to the recovered end",
+      name: "keeps a new digit equal to the recovered end",
       before: "Set timeout to ",
       recovered: "Set timeout to 10",
-      queued: ["0"],
-      shown: ["Set timeout to 10", "Set timeout to 100"],
+      queued: ["0", " ms"],
+      live: ["Set timeout to 10", "Set timeout to 100 ms"],
     },
     {
       name: "keeps new deltas that repeat earlier recovered text",
       before: "Before",
       recovered: "Before the gap and more",
       queued: [" the", " gap", " again."],
-      shown: ["Before the gap and more", "Before the gap and more the gap again."],
+      live: ["Before the gap and more", "Before the gap and more the gap again."],
     },
-  ])("[#70079] $name after a reconnect", ({ before, recovered, queued, shown }) =>
+    {
+      name: "closes a block that got no end event with every delta",
+      before: "def f():\n",
+      recovered: "def f():\n    pass\n",
+      queued: ["    ", "pass", "\n", "done"],
+      live: ["def f():\n    pass\n", "def f():\n    pass\ndone"],
+      closed: "def f():\n    pass\n    pass\ndone",
+    },
+  ])("[#70079] $name after a reconnect", ({ before, recovered, queued, live, closed }) =>
     Effect.gen(function* () {
+      const id = "msg_assistant_gap";
       const delta = (d: string) =>
         ev("session.text.delta", {
           sessionID: SESSION,
-          assistantMessageID: "msg_assistant_gap",
+          assistantMessageID: id,
           ordinal: 0,
           delta: d,
         });
@@ -5420,14 +5453,18 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         }),
         ...openRequests(),
         ...queued.map(delta),
+        ...(closed === undefined ? [textEnded(id, live.at(-1)!)] : []),
         execOk(),
       ]);
       assert.equal((yield* thread.turn("hi")).terminal.status, "completed");
-      const texts = harness
+      const items = harness
         .eventsOf("turn_item.updated")
-        .flatMap(({ turnItem }) => (turnItem.type === "assistant_message" ? [turnItem.text] : []));
-      // The turn's end closes the block with the text it last had.
-      assert.deepEqual([...new Set(texts)], [before, ...shown]);
+        .flatMap(({ turnItem }) => (turnItem.type === "assistant_message" ? [turnItem] : []));
+      assert.deepEqual(
+        [...new Set(items.flatMap((item) => (item.streaming ? [item.text] : [])))],
+        [before, ...live],
+      );
+      assert.equal(items.at(-1)?.text, closed ?? live.at(-1));
     }),
   );
 

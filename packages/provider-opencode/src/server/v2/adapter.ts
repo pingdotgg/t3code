@@ -315,39 +315,49 @@ interface OpenBlock {
   text: string;
   /** Who the block's node was last published for. A new call to a running child can move it. */
   publishedFor?: ThreadState["subagent"];
-  /** Set by a reconnect's history read until the new stream is known to be past that text. */
+  /** Deltas kept off `text` because a reconnect's history read may already hold them. They equal `text.slice(at, at + length)`. */
   replay?: {
-    /** What history added. The new stream opened first, so deltas queued on it can repeat its end. */
-    readonly gap: string;
-    /** Where `gap` holds the deltas since the read. They are held back as the possible start of that repeat. */
+    /** Where the text that read returned ends. The new stream opened first, so deltas queued on it can repeat the end of it. */
+    readonly end: number;
     readonly at: number;
     readonly length: number;
+    /** They were that repeat. Unset while the next delta can still show otherwise. */
+    readonly dropped?: true;
   };
 }
 
-/** Shorter repeats are kept: a new "0" after a recovered "10" is far likelier than a one-token repeat. */
 const MIN_REPLAY_LENGTH = 8;
+const LETTER = /\p{L}/u;
 
-const heldReplay = (entry: OpenBlock): string =>
-  entry.replay === undefined
-    ? ""
-    : entry.replay.gap.slice(entry.replay.at, entry.replay.at + entry.replay.length);
+/** The block's text with every delta it was sent, for a block no end event gives the text of. */
+const withReplay = ({ text, replay }: OpenBlock): string =>
+  replay === undefined
+    ? text
+    : text.slice(0, replay.end) +
+      text.slice(replay.at, replay.at + replay.length) +
+      text.slice(replay.end);
 
 /** The text `delta` adds to a block history extended. Undefined while it may repeat that text. */
 const pastReplay = (entry: OpenBlock, delta: string): string | undefined => {
-  const replay = entry.replay;
-  if (replay === undefined || delta.length === 0) return delta;
-  const { gap } = replay;
-  const length = replay.length + delta.length;
-  const follows = gap.startsWith(delta, replay.at + replay.length);
-  const held = follows ? gap.slice(replay.at, replay.at + length) : heldReplay(entry) + delta;
-  delete entry.replay;
+  const { text, replay } = entry;
+  if (replay === undefined || replay.dropped || delta.length === 0) return delta;
+  const { end, length } = replay;
+  const held = text.slice(replay.at, replay.at + length);
+  const at = text.startsWith(delta, replay.at + length)
+    ? replay.at
+    : text.indexOf(held + delta, replay.at + 1);
+  if (at !== -1) {
+    entry.replay = { end, at, length: length + delta.length };
+    return undefined;
+  }
   // OpenCode builds an open block's text in history from whole deltas, so a repeat ends where that text does.
-  if (length >= MIN_REPLAY_LENGTH && gap.endsWith(delta) && gap.endsWith(held)) return undefined;
-  const at = follows ? replay.at : gap.indexOf(held, replay.at + 1);
-  if (at === -1) return held;
-  entry.replay = { gap, at, length };
-  return undefined;
+  // A short one without a letter is kept: a new "0" after a recovered "10" is likelier than a repeat.
+  if (length > 0 && text.endsWith(held) && (length >= MIN_REPLAY_LENGTH || LETTER.test(held))) {
+    entry.replay = { end, at: end - length, length, dropped: true };
+    return delta;
+  }
+  delete entry.replay;
+  return held + delta;
 };
 
 interface ThreadState {
@@ -3465,9 +3475,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       }
       const completedAt = yield* DateTime.now;
       for (const open of turn.texts.values()) {
-        // No end event will say whether deltas still held repeated history, and dropping new text is worse.
-        const held = heldReplay(open);
-        yield* emitText(state, turn, open.block, open.kind, (text) => text + held, true);
+        // No end event gave this block's text, so nothing it was sent may be missing from it.
+        yield* emitText(state, turn, open.block, open.kind, () => withReplay(open), true);
       }
       for (const id of turn.tools.keys()) {
         if ([...state.imageJobs.values()].some((job) => job.turn === turn && job.toolId === id))
@@ -5442,7 +5451,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                 );
                 const extended = turn.texts.get(nativeId);
                 if (extended !== undefined && extended.text.length > known) {
-                  extended.replay = { gap: extended.text.slice(known), at: 0, length: 0 };
+                  extended.replay = { end: extended.text.length, at: known, length: 0 };
                 }
                 continue;
               }
