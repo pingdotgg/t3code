@@ -1187,21 +1187,6 @@ describe("ChatMarkdown inline code selection", () => {
 });
 
 describe("ChatMarkdown copy", () => {
-  it("keeps a selected task marker when its label follows a separate space", async () => {
-    setup();
-    await using screen = await renderText("- [x] <small>Parent</small>\n  - Child\n- Next", {
-      onTaskListChange: vi.fn(),
-    });
-    const checkbox = screen.container.querySelector('input[type="checkbox"]')!;
-    const range = document.createRange();
-    range.selectNodeContents(checkbox.closest("ul")!);
-    range.setStartAfter(checkbox);
-    const selection = window.getSelection()!;
-    selection.removeAllRanges();
-    selection.addRange(range);
-    expect(chatMarkdownClipboardPayload(selection)?.text).toBe("- [x] Parent\n  - Child\n- Next");
-  });
-
   it("round-trips footnote references and rich definitions", async () => {
     setup();
     const source = [

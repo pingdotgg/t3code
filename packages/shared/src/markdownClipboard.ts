@@ -1523,6 +1523,11 @@ const hasTableContent = (element: Element): boolean =>
   Boolean(element.textContent?.trim()) ||
   element.querySelector("img, [data-markdown-copy], input") !== null;
 
+const hasCopiedContent = (node: Node): boolean =>
+  isElementNode(node)
+    ? node.matches("img, [data-markdown-copy], input") || hasTableContent(node)
+    : isTextNode(node) && Boolean(node.data.trim());
+
 // An endpoint can clone empty item or table wrappers at any nesting depth.
 function emptyListBoundary(
   ancestor: Node,
@@ -1612,16 +1617,14 @@ function cloneWithListMarkers(range: Range, container: Element): void {
   for (const [depth, source] of chain.entries()) {
     clone = clone?.firstChild ?? null;
     if (!isElementNode(clone) || !isElementNode(source)) continue;
-    let firstCopied = chain[depth + 1] ?? source.childNodes[range.startOffset] ?? null;
-    while (isTextNode(firstCopied) && !firstCopied.data.trim()) {
-      firstCopied = firstCopied.nextSibling;
-    }
+    const firstCopied = chain[depth + 1] ?? source.childNodes[range.startOffset];
     if (source.tagName === "TR" && isElementNode(firstCopied)) {
       rowPadding.push([clone, firstCopied]);
     }
     if (source.tagName === "LI" && clone.tagName === "LI") {
       // The wrapper preserves nesting, but its checkbox belongs to the unselected parent task.
-      if (firstCopied && isList(firstCopied)) continue;
+      const firstContent = [...clone.childNodes].find(hasCopiedContent);
+      if (firstContent && isList(firstContent)) continue;
       const checkbox = source.querySelector(LIST_ITEM_CHECKBOX);
       if (checkbox && !clone.querySelector(LIST_ITEM_CHECKBOX)) {
         taskBoxes.push([clone, checkbox]);
