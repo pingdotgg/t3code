@@ -17,6 +17,7 @@ import {
 } from "../../src/connection/catalog.ts";
 import { BearerConnectionTarget, type ConnectionBlockedError } from "../../src/connection/model.ts";
 import { prepareBearerConnectionUpdate } from "../../src/connection/onboarding.ts";
+import { ConnectionPersistenceError } from "../../src/platform/persistence.ts";
 import { doStep, expectStep } from "./Actors.ts";
 import { createStoryStore, type ClientStoryState, type HostRef, type StoryStep } from "./Runner.ts";
 
@@ -103,6 +104,32 @@ export const Onboarding = {
             state.host(ref).httpRequests.filter((r) => r.pathname === "/oauth/token"),
           ).toHaveLength(0);
         }
+      }),
+    );
+  },
+
+  refuseSaves(): StoryStep {
+    return doStep("refuse to save connections", (state) => {
+      state.storage.saveRefusal = new ConnectionPersistenceError({
+        operation: "register-connection",
+        message: "No keyring is unlocked.",
+      });
+    });
+  },
+
+  expectPairUnsaved(ref: HostRef, options: { readonly pairingCode: string }): StoryStep {
+    return expectStep(`pairing ${ref.environmentId} fails with its code unspent`, (state) =>
+      Effect.gen(function* () {
+        const error = yield* Effect.flip(
+          state.onboarding().registerPairing({
+            host: ref.options.httpBaseUrl,
+            pairingCode: options.pairingCode,
+          }),
+        );
+        expect(error).toBe(state.storage.saveRefusal);
+        expect(
+          state.host(ref).httpRequests.filter((r) => r.pathname === "/oauth/token"),
+        ).toHaveLength(0);
       }),
     );
   },

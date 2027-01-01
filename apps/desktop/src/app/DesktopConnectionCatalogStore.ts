@@ -166,6 +166,7 @@ export class DesktopConnectionCatalogStore extends Context.Service<
       | DesktopConnectionCatalogStoreProtectionError
       | DesktopConnectionCatalogStoreWriteError
     >;
+    readonly canSave: Effect.Effect<boolean, DesktopConnectionCatalogStoreProtectionError>;
     readonly set: (
       catalog: string,
     ) => Effect.Effect<
@@ -569,6 +570,7 @@ export const make = Effect.gen(function* () {
       }
       return yield* decryptDocument(document.value);
     }).pipe(Effect.withSpan("desktop.connectionCatalogStore.get")),
+    canSave: encryptionAvailable,
     set: Effect.fn("desktop.connectionCatalogStore.set")(function* (catalog) {
       if (!(yield* encryptionAvailable)) {
         return false;

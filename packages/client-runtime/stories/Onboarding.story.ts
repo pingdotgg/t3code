@@ -56,7 +56,7 @@ describe("Spec: Onboarding, Pairing, SSH, and Direct Pairing", () => {
   );
 
   it.effect(
-    "blocks pairing for protocol-incompatible, hijacked, or 401-rejected hosts while allowing self-updatable outdated hosts",
+    "blocks pairing for protocol-incompatible, hijacked, 401-rejected, or unsavable hosts while allowing self-updatable outdated hosts",
     () => {
       const hostA = Story.Host.define("env-pair-a", {
         label: "Studio Mac",
@@ -82,10 +82,14 @@ describe("Spec: Onboarding, Pairing, SSH, and Direct Pairing", () => {
           serverSelfUpdate: "boot-service",
         },
       });
+      const unsaved = Story.Host.define("env-unsaved", {
+        label: "Unsaved Server",
+        httpBaseUrl: "https://unsaved.example.test",
+      });
 
       return Story.make({
         name: "pairing-security-and-compatibility-guards",
-        hosts: [hostA, attacker, outdated, selfUpdatable],
+        hosts: [hostA, attacker, outdated, selfUpdatable, unsaved],
       })(
         Story.Client.pair(hostA, { pairingCode: "init-code" }),
         Story.Client.awaitConnected(hostA, { minGeneration: 1 }),
@@ -121,6 +125,13 @@ describe("Spec: Onboarding, Pairing, SSH, and Direct Pairing", () => {
         // Outdated self-updatable host can be paired without unsupported rejection.
         Story.Client.pair(selfUpdatable, { pairingCode: "self-update-code" }),
         Connection.expectEntry(selfUpdatable, { unsupported: false }),
+
+        // A device that cannot save the connection does not redeem the one-time code.
+        Onboarding.refuseSaves(),
+        Onboarding.expectPairUnsaved(unsaved, { pairingCode: "kept-code" }),
+        // The platform owns its primary, so nothing is saved for it.
+        Story.Client.setPlatformPrimary(unsaved),
+        Story.Client.pair(unsaved, { pairingCode: "primary-code" }),
       );
     },
   );
