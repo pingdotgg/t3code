@@ -3996,7 +3996,11 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
       });
 
       const registerThread = Effect.fnUntraced(
-        function* (threadInput: ProviderAdapter.ProviderAdapterEnsureThreadInput, publish = true) {
+        function* (
+          threadInput: ProviderAdapter.ProviderAdapterEnsureThreadInput,
+          publish = true,
+          expectsHistory = false,
+        ) {
           if (rollbackBarrier !== null)
             return yield* protocolError("Cannot register a Pi thread during rollback");
           if (threadState !== null && threadState.activeTurn !== null) {
@@ -4083,6 +4087,11 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
             stateData = undefined;
           }
           stateData ??= yield* request({ type: "get_state" });
+          // Pi opens an empty session at a missing path without an error. Failing instead lets the
+          // orchestrator carry the conversation into a fresh session.
+          if (expectsHistory && recordField(stateData, "messageCount") === 0) {
+            return yield* protocolError("Pi's session no longer holds the conversation");
+          }
           if (discoveredModels === null) yield* discoverModels();
           contextWindow = rememberModelContextWindow(recordField(stateData, "model"));
           // Capture each baseline before applying selections so our own choices cannot become Pi defaults.
@@ -4383,13 +4392,17 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
             ),
           ),
         resumeThread: (threadInput) =>
-          registerThread({
-            threadId:
-              threadInput.threadId ?? threadInput.providerThread.appThreadId ?? input.threadId,
-            modelSelection: threadInput.modelSelection ?? input.modelSelection,
-            runtimePolicy: threadInput.runtimePolicy ?? input.runtimePolicy,
-            existingProviderThread: threadInput.providerThread,
-          }).pipe(
+          registerThread(
+            {
+              threadId:
+                threadInput.threadId ?? threadInput.providerThread.appThreadId ?? input.threadId,
+              modelSelection: threadInput.modelSelection ?? input.modelSelection,
+              runtimePolicy: threadInput.runtimePolicy ?? input.runtimePolicy,
+              existingProviderThread: threadInput.providerThread,
+            },
+            true,
+            threadInput.hasDeliveredHistory === true || input.requireExistingSession === true,
+          ).pipe(
             Effect.mapError(
               (cause) =>
                 new ProviderAdapter.ProviderAdapterResumeThreadError({
