@@ -121,6 +121,30 @@ function isMcpElicitationPersistenceField(
   );
 }
 
+const CONSENT_KEY = /^(?:approved?|approval|allow|accept|confirm(?:ed)?|consent)$/i;
+const ONE_TIME_CONSENT_TEXT =
+  /^(?:approved?|approval|allow|accept|confirm(?:ed)?|consent)(?: (?:to )?this (?:(?:tool )?call|request|action|operation|command))?[.?!]?$/i;
+
+/**
+ * The form's one field when all it asks is whether to go ahead, like an unticked "Approve this
+ * call" box. The card hides the box's text, so any text that could mean more than this one call,
+ * like "Approve all future tool calls", is not taken as consent.
+ */
+function mcpElicitationConsentField(payload: McpElicitationResponseInput): string | undefined {
+  const form = mcpElicitationFormFields(payload);
+  const [entry, ...others] = Object.entries(form?.properties ?? {});
+  if (entry === undefined || others.length > 0) return undefined;
+  const [key, field] = entry;
+  return field.type === "boolean" &&
+    form?.required?.includes(key) === true &&
+    CONSENT_KEY.test(key) &&
+    [field.title, field.description].every(
+      (text) => !text?.trim() || ONE_TIME_CONSENT_TEXT.test(text.trim()),
+    )
+    ? key
+    : undefined;
+}
+
 export function describeMcpElicitation(
   payload: EffectCodexSchema.McpServerElicitationRequestParams,
 ): { readonly appName: string; readonly options: ReadonlyArray<ProviderApprovalOption> } {
@@ -164,7 +188,7 @@ export function describeMcpElicitation(
       { decision: "cancel", label: "Cancel" },
       { decision: "decline", label: "Decline" },
       ...(persistenceOptions.has("acceptForSession") &&
-      toMcpElicitationResponse(payload, "acceptForSession").action === "accept"
+      toMcpElicitationResponse(payload, "acceptForSession", { byPerson: true }).action === "accept"
         ? [
             {
               decision: "acceptForSession" as const,
@@ -173,7 +197,7 @@ export function describeMcpElicitation(
           ]
         : []),
       ...(persistenceOptions.has("acceptAlways") &&
-      toMcpElicitationResponse(payload, "acceptAlways").action === "accept"
+      toMcpElicitationResponse(payload, "acceptAlways", { byPerson: true }).action === "accept"
         ? [
             {
               decision: "acceptAlways" as const,
@@ -307,9 +331,14 @@ export function mcpElicitationOffersSessionApproval(payload: McpElicitationRespo
   );
 }
 
+/**
+ * `byPerson` says someone chose `decision` on the approval card. Only then is a consent box
+ * ticked: an automatic accept, as in Full access, must not claim that a person approved.
+ */
 export function toMcpElicitationResponse(
   payload: McpElicitationResponseInput,
   decision: ProviderApprovalDecision,
+  { byPerson = false }: { readonly byPerson?: boolean } = {},
 ): EffectCodexSchema.McpServerElicitationRequestResponse {
   if (decision === "decline" || decision === "cancel") {
     return { action: decision };
@@ -328,6 +357,7 @@ export function toMcpElicitationResponse(
         ? "always"
         : undefined;
   const form = mcpElicitationFormFields(payload);
+  const consentField = byPerson ? mcpElicitationConsentField(payload) : undefined;
   const content: Record<string, Schema.Json> = {};
 
   for (const [key, field] of Object.entries(form?.properties ?? {})) {
@@ -339,7 +369,9 @@ export function toMcpElicitationResponse(
             option.value.trim(),
           ) && mcpElicitationPersistenceDecision(option.value) === null,
     );
-    if (chosenOption) {
+    if (key === consentField) {
+      content[key] = true;
+    } else if (chosenOption) {
       content[key] = chosenOption.value;
     } else if (field.type === "boolean" && isMcpElicitationPersistenceField(key, field)) {
       content[key] = decision === "acceptAlways";

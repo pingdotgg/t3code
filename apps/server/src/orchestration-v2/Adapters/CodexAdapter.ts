@@ -7810,7 +7810,8 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         yield* client.handleServerRequest("mcpServer/elicitation/request", (payload) =>
           Effect.gen(function* () {
             const acceptance = toMcpElicitationResponse(payload, "accept");
-            if (acceptance.action !== "accept") {
+            const answerable = toMcpElicitationResponse(payload, "accept", { byPerson: true });
+            if (answerable.action !== "accept") {
               yield* Effect.logWarning("Cancelled an unsupported MCP elicitation.", {
                 serverName: payload.serverName,
                 mode: payload.mode,
@@ -7954,7 +7955,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             const response =
               resolved === "acceptAlways" && CODEX_T3_MCP_SERVERS.has(server)
                 ? acceptance
-                : toMcpElicitationResponse(payload, resolved);
+                : toMcpElicitationResponse(payload, resolved, { byPerson: true });
             // The person's answer in the app is what T3 Code's own request goes by, so it is
             // left with the request before Codex carries a reply back.
             if (ownRequest !== undefined) {

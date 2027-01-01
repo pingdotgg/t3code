@@ -5935,7 +5935,8 @@ const withoutSchemaDefaults = (schema: Record<string, unknown>): Record<string, 
   };
 };
 
-// The card collects consent only; schema defaults must never grant unseen permissions.
+// What to reply once a person approves on the card. The card collects consent only; schema
+// defaults must never grant unseen permissions.
 export function claudeMcpElicitationAcceptance(
   request: ElicitationRequest,
 ): ElicitationResult | undefined {
@@ -5943,6 +5944,7 @@ export function claudeMcpElicitationAcceptance(
   const response = toMcpElicitationResponse(
     { mode: "form", requestedSchema: withoutSchemaDefaults(request.requestedSchema) },
     "accept",
+    { byPerson: true },
   );
   // The helper leaves content out when the schema is not a form it can read.
   const filled = response.content;

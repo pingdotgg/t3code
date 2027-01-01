@@ -1118,6 +1118,51 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
   );
 
   it.effect.each([
+    { runtimeMode: "approval-required" as const, decision: "accept" as const },
+    { runtimeMode: "full-access" as const, decision: undefined },
+  ])(
+    "ticks an MCP consent box only for a person's approval ($runtimeMode, $decision)",
+    ({ runtimeMode, decision }) =>
+      Effect.gen(function* () {
+        let response: unknown;
+        const { harness, thread } = yield* openCodexHarness({
+          scenario: `mcp-consent-${runtimeMode}-${decision}`,
+          client: {
+            onTurnStart: ({ threadId, turnId, controller }) =>
+              Effect.gen(function* () {
+                response = yield* controller.sendServerRequest("mcpServer/elicitation/request", {
+                  threadId,
+                  turnId,
+                  serverName: "gateway",
+                  mode: "form",
+                  message: "Approve this call?",
+                  requestedSchema: {
+                    type: "object",
+                    properties: {
+                      approve: { type: "boolean", title: "Approve this call", default: false },
+                    },
+                    required: ["approve"],
+                  },
+                });
+                yield* controller.completeTurn({ threadId, turnId, status: "completed" });
+              }),
+          },
+        });
+        const turn = yield* thread.startTurn("Call the tool.", { runtimePolicy: { runtimeMode } });
+        if (decision !== undefined) {
+          const request = yield* turn.awaitRequest();
+          yield* turn.respond({ requestId: request.id, decision });
+        }
+        yield* turn.awaitTerminal();
+        assert.equal(harness.requests().length, decision === undefined ? 0 : 1);
+        assert.deepEqual(response, {
+          action: "accept",
+          content: { approve: decision === "accept" },
+        });
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect.each([
     { serverName: "t3-code-direct", offersAlways: false },
     { serverName: "deploys", offersAlways: true },
   ])(

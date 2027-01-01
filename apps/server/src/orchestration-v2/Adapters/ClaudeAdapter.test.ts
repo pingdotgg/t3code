@@ -7242,6 +7242,27 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
           yield* h.runtime.respondToRuntimeRequest({ requestId: req4.id, decision: "decline" });
           assert.deepEqual(yield* Fiber.join(otherMsg), { action: "decline" });
 
+          // Approving a lone consent box ticks it
+          const consent = yield* h.claude
+            .requestElicitation({
+              ...approvalOnly,
+              requestedSchema: {
+                type: "object",
+                properties: { approve: { type: "boolean", default: false } },
+                required: ["approve"],
+              },
+            })
+            .pipe(Effect.forkScoped);
+          const reqConsent = yield* nextReq();
+          yield* h.runtime.respondToRuntimeRequest({
+            requestId: reqConsent.id,
+            decision: "accept",
+          });
+          assert.deepEqual(yield* Fiber.join(consent), {
+            action: "accept",
+            content: { approve: true },
+          });
+
           // URL and value forms cancel immediately without a card
           const countBeforeUnsupported = h.harness.requests().length;
           for (const unsupported of [

@@ -122,6 +122,53 @@ describe("Codex MCP elicitation approvals", () => {
     NodeAssert.equal(mcpElicitationOffersSessionApproval(form(["once"])), false);
   });
 
+  it("ticks a consent box only when a person approved", () => {
+    const answer = (
+      key: string,
+      {
+        byPerson = true,
+        field = {},
+        others = {},
+      }: {
+        byPerson?: boolean;
+        field?: { title?: string; description?: string };
+        others?: Record<string, { type: "boolean"; default: boolean }>;
+      } = {},
+    ) =>
+      toMcpElicitationResponse(
+        {
+          mode: "form",
+          requestedSchema: {
+            type: "object",
+            properties: {
+              [key]: { type: "boolean", title: "Approve this call", default: false, ...field },
+              ...others,
+            },
+            required: [key],
+          },
+        },
+        "accept",
+        { byPerson },
+      ).content;
+
+    NodeAssert.deepStrictEqual(answer("approve"), { approve: true });
+    NodeAssert.deepStrictEqual(answer("approve", { byPerson: false }), { approve: false });
+    // The card shows none of these, so approving must not switch them on.
+    NodeAssert.deepStrictEqual(answer("deleteBackups"), { deleteBackups: false });
+    NodeAssert.deepStrictEqual(
+      answer("approve", { others: { force: { type: "boolean", default: false } } }),
+      { approve: false, force: false },
+    );
+    for (const field of [
+      { title: "Always allow" },
+      { title: "Remember my answer" },
+      { title: "Approve all future tool calls" },
+      { description: "Applies to every call from this server" },
+    ]) {
+      NodeAssert.deepStrictEqual(answer("approve", { field }), { approve: false });
+    }
+  });
+
   it("does not approve URL elicitations without opening their requested URL", () => {
     const urlRequest = {
       mode: "url",
