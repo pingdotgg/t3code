@@ -21,20 +21,21 @@ import type {
   ThreadId,
 } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import type {
-  OrchestrationV2AppThread,
-  OrchestrationV2ConversationMessage,
-  OrchestrationV2ExecutionNode,
-  OrchestrationV2PlanStep,
-  OrchestrationV2ProviderFailure,
-  OrchestrationV2ProviderRef,
-  OrchestrationV2ProviderRetry,
-  OrchestrationV2ProviderSession,
-  OrchestrationV2ProviderThread,
-  OrchestrationV2ProviderTurn,
-  OrchestrationV2RuntimeRequest,
-  OrchestrationV2Subagent,
-  OrchestrationV2TurnItem,
+import {
+  TOOL_STOPPED_AWAITING_APPROVAL,
+  type OrchestrationV2AppThread,
+  type OrchestrationV2ConversationMessage,
+  type OrchestrationV2ExecutionNode,
+  type OrchestrationV2PlanStep,
+  type OrchestrationV2ProviderFailure,
+  type OrchestrationV2ProviderRef,
+  type OrchestrationV2ProviderRetry,
+  type OrchestrationV2ProviderSession,
+  type OrchestrationV2ProviderThread,
+  type OrchestrationV2ProviderTurn,
+  type OrchestrationV2RuntimeRequest,
+  type OrchestrationV2Subagent,
+  type OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
 import {
   defaultInstanceIdForDriver,
@@ -464,8 +465,11 @@ interface ActiveOpenCodeTurn {
   readonly partIdsByMessage: Map<string, Set<string>>;
   readonly toolNamesByCallId: Map<string, string>;
   readonly openTools: Map<string, ToolPart>;
+  /** Calls whose permission request was still unanswered when Stop arrived. */
+  stoppedAwaitingApproval?: Set<string>;
   mcpServerNames?: ReadonlyArray<string>;
   providerTurn: OrchestrationV2ProviderTurn;
+  reportedModel: string | undefined;
   // The last running text or reasoning node sent; deltas repeat it until the part completes.
   lastRunningTextNode: string | null;
   nextItemOrdinal: number;
@@ -1643,6 +1647,9 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
             status,
             completedAt,
             ...(promptDropped ? { promptDropped: true } : {}),
+            ...(completedAt === null || turn.reportedModel === undefined
+              ? {}
+              : { model: turn.reportedModel }),
             ...(completedAt === null
               ? {}
               : {
@@ -2293,8 +2300,12 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
             startedAt,
             completedAt,
             updatedAt: now,
+            ...(status.item === "interrupted" && turn.stoppedAwaitingApproval?.has(part.callID)
+              ? { toolNonExecutionKind: TOOL_STOPPED_AWAITING_APPROVAL }
+              : {}),
           } satisfies Pick<
             OrchestrationV2TurnItem,
+            | "toolNonExecutionKind"
             | "id"
             | "threadId"
             | "runId"
@@ -3086,6 +3097,7 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
             toolNamesByCallId: new Map(),
             openTools: new Map(),
             providerTurn,
+            reportedModel: undefined,
             lastRunningTextNode: null,
             nextItemOrdinal: 1,
             nativeUserMessageId: message.id,
@@ -3245,8 +3257,9 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
           const message = event.properties.info;
           state.messageRoles.set(message.id, message.role);
           if (message.role === "assistant") {
-            const usage = state.activeTurn?.usage;
-            if (usage === undefined) return;
+            const activeTurn = state.activeTurn;
+            if (activeTurn === null) return;
+            const usage = activeTurn.usage;
             const prior = usage.assistantOwnershipByMessageId.get(message.id);
             const ownership =
               prior !== undefined && prior !== "unknown"
@@ -3257,6 +3270,9 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
                     ? "owned"
                     : "other";
             usage.assistantOwnershipByMessageId.set(message.id, ownership);
+            if (ownership === "owned") {
+              activeTurn.reportedModel = `${message.providerID}/${message.modelID}`;
+            }
             if (ownership !== "unknown") {
               const steps = usage.unresolvedStepsByMessageId.get(message.id);
               if (ownership === "owned") {
@@ -3265,8 +3281,8 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
                 }
               }
               usage.unresolvedStepsByMessageId.delete(message.id);
-              if (ownership === "owned" && steps !== undefined && state.activeTurn !== null) {
-                yield* reportRunningUsage(state, state.activeTurn);
+              if (ownership === "owned" && steps !== undefined) {
+                yield* reportRunningUsage(state, activeTurn);
               }
             }
             return;
@@ -5111,6 +5127,7 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
                 toolNamesByCallId: new Map(),
                 openTools: new Map(),
                 providerTurn,
+                reportedModel: undefined,
                 lastRunningTextNode: null,
                 nextItemOrdinal: turnInput.providerTurnOrdinal * 100 + 1,
                 nativeUserMessageId: null,
@@ -5504,6 +5521,14 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
                     );
                   }
                   turn.interrupted = true;
+                  const askers: Array<ActiveOpenCodeTurn> = [];
+                  for (const pending of pendingRequestsByNativeId.values()) {
+                    const tool = pending.permission?.tool;
+                    if (tool === undefined || pending.turn !== turn) continue;
+                    const asker = threads.get(pending.nativeSessionId)?.activeTurn ?? turn;
+                    (asker.stoppedAwaitingApproval ??= new Set()).add(tool.callID);
+                    askers.push(asker);
+                  }
                   for (const controller of commandControllers.get(sessionId) ?? [])
                     controller.abort();
                   const admissionWasPending = turn.admissionPending;
@@ -5540,6 +5565,7 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
                           ? Effect.void
                           : Effect.suspend(() => {
                               turn.interrupted = false;
+                              for (const asker of askers) delete asker.stoppedAwaitingApproval;
                               return Effect.fail(cause);
                             }),
                       ),

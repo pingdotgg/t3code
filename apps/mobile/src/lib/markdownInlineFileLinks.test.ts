@@ -47,6 +47,10 @@ describe("absolute paths in prose", () => {
     expect(rewriteFor(false)).toBe(
       String.raw`See C:\me\.t3\a.png and [/home/a/b.ts](</home/a/b.ts>).`,
     );
+    // No `/` anywhere, so only the backslash says there is a path.
+    expect(rewrite(String.raw`See C:\me\a.ts.`)).toBe(
+      String.raw`See [C:\\me\\a.ts](<C:\\me\\a.ts>).`,
+    );
   });
 });
 

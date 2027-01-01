@@ -43,7 +43,8 @@ import {
   flushComposerDrafts,
   setComposerDraftAttachmentUpload,
 } from "./use-composer-drafts";
-import { environmentSession, readEnvironmentScope, sessionHasScope } from "./session";
+import { environmentsGranting } from "./launch-fresh";
+import { environmentSession, readEnvironmentScope } from "./session";
 import { workspaceConnections } from "./workspace";
 
 const isComposerDraftPersistenceError = Schema.is(ComposerDraftPersistenceError);
@@ -186,17 +187,8 @@ const composerAttachmentUploadRequestsAtom = Atom.make((get) => {
   const connected = environments.filter(
     (environment) => environment.connectionState === "connected",
   );
-  const operableEnvironmentIds = new Set<EnvironmentId>();
-  for (const { environmentId } of connected) {
-    if (
-      sessionHasScope(
-        get(environmentSession.sessionStateAtom(environmentId)),
-        AuthOrchestrationOperateScope,
-      )
-    ) {
-      operableEnvironmentIds.add(environmentId);
-    }
-  }
+  const queuedMessagesByThreadKey = get(threadOutboxManager.queuedMessagesByThreadKeyAtom);
+  const connectedEnvironmentIds = new Set(connected.map(({ environmentId }) => environmentId));
   // A switched off environment is "available" and stops its uploads.
   const disconnected = new Set(
     environments
@@ -205,12 +197,21 @@ const composerAttachmentUploadRequestsAtom = Atom.make((get) => {
   );
   const requests = composerAttachmentUploadRequests({
     drafts: get(composerDraftUploadSourcesAtom),
-    queuedMessagesByThreadKey: get(threadOutboxManager.queuedMessagesByThreadKeyAtom),
+    queuedMessagesByThreadKey,
     editingQueuedMessageIds: get(editingQueuedMessageIdsAtom),
     knownEnvironmentIds: environments.map((environment) => environment.environmentId),
-    connectedEnvironmentIds: new Set(connected.map((environment) => environment.environmentId)),
+    connectedEnvironmentIds,
     disconnectedEnvironmentIds: disconnected,
-    operableEnvironmentIds,
+    operableEnvironmentIds: environmentsGranting(
+      get,
+      AuthOrchestrationOperateScope,
+      connectedEnvironmentIds,
+      new Set(
+        flattenQueuedThreadMessages(queuedMessagesByThreadKey).map(
+          ({ environmentId }) => environmentId,
+        ),
+      ),
+    ),
     serverConfigs: get(environmentServerConfigsAtom),
   });
   return { requests, disconnected };
