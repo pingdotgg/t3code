@@ -828,6 +828,7 @@ const RECONNECT_ATTEMPTS = 5;
 const RECONNECT_DELAY = Duration.seconds(2);
 const RECONCILE_TIMEOUT = "15 seconds";
 const RECONNECT_WAIT = "30 seconds";
+const PASSES_UNREAD = /^(permission|form)\.|^session\.inbox\.enqueued$|\.execution\.started$/;
 const MAX_REOPEN_DELAY = Duration.seconds(15);
 const RECOVERY_BACKOFF = Schedule.exponential(RECONNECT_DELAY).pipe(
   Schedule.modifyDelay(({ duration }) =>
@@ -2756,6 +2757,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       function* (states: ReadonlyArray<ThreadState>) {
         for (const [id, shell] of shells) {
           if (shell.unplaced !== true || !states.includes(shell.state)) continue;
+          if (shell.state.active && unread.has(shell.state.active)) continue;
           yield* placeShell(id, shell);
           yield* syncRosterAncestors(shell.state);
         }
@@ -4897,6 +4899,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         }
         return;
       }
+      const turn = threads.get(sessionId ?? "")?.active;
+      // The next reconnect reads the rest from history; a stopped turn only needs its end.
+      if (turn && unread.has(turn) && !turn.interrupted && !PASSES_UNREAD.test(event.type)) return;
       return yield* route(event, sessionId);
     });
 
@@ -5124,6 +5129,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     let streamFailure: string | undefined;
     /** While reconnecting: the new stream is open, so nothing OpenCode does from here on is missed. */
     let resubscribed = false;
+    /** Turns whose missed events are still unread, each with the session whose history failed. */
+    const unread = new Map<ActiveTurn, ThreadState>();
     let reconnected = yield* Deferred.make<void>();
     /** Turns being set up fail without the stream, so none may meet a pause before a reconnect. */
     const startingTurns = new Set<ProviderAdapter.ProviderAdapterTurnInput>();
@@ -5230,8 +5237,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       ).pipe(
         Stream.takeUntil((message) => message.id === start),
         Stream.runCollect,
+        Effect.timeout(INVENTORY_TIMEOUT),
         Effect.catchTags({ SessionNotFoundError: () => Effect.succeed(null) }),
       );
+      // With the stream open this only probes, and a turn waits for its subagents' history.
+      if (streamFailure === undefined || unread.has(turn)) return undefined;
       return yield* lock.withPermit(
         Effect.gen(function* () {
           if (state.active !== turn) return undefined;
@@ -5504,6 +5514,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     });
 
     const reconcile = Effect.fn("OpenCode2Adapter.reconcile")(function* (serverExited: boolean) {
+      unread.clear();
       // Read deepest sessions first; subagent turns end before their waiting parents.
       const running = [...threads]
         .filter(([, state]) => state.active !== undefined)
@@ -5549,7 +5560,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         const roster = state.providerThread.pendingBackgroundTasks ?? [];
         const lost = runningCalls(state).filter((call) => {
           // The ending turn settles its own foreground calls.
-          if (!call.background && call.turn === ending) return false;
+          if (!call.background && (call.turn === ending || unread.has(call.turn))) return false;
           const child = call.child?.sessionId;
           return child === undefined || !(child in active);
         });
@@ -5571,7 +5582,14 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         const turn = state.active;
         if (turn === undefined) continue;
         turn.missedEvents = true;
-        const ended = yield* backfill(sessionId, state);
+        const read = yield* backfill(sessionId, state).pipe(Effect.result);
+        if (Result.isFailure(read)) {
+          if (isPermanentRecoveryError(read.failure)) return yield* read.failure;
+          unread.set(turn, state);
+          for (const call of callsAbove(sessionId)) unread.set(call.turn, state);
+        }
+        if (Result.isFailure(read) || unread.has(turn)) continue;
+        const ended = read.success;
         yield* placeRemainingShells([state]);
         if (ended?.outcome === "missing") {
           delete active[Session.ID.make(sessionId)];
@@ -5755,7 +5773,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         : whileAlive(next.processExit, reconcile(serverExited));
       // A turn stopped during recovery is not read, so its shells keep their own rows.
       yield* placeRemainingShells([...threads.values()]);
-      return stream;
+      if (unread.size === 0) return stream;
+      const reads = [...new Set(unread.values())].map((state) => backfill(state.sessionId, state));
+      // oxlint-disable-next-line t3code/no-unbounded-retry -- the next reconnect or session end interrupts it
+      const readable = Effect.raceAll(reads).pipe(Effect.retry(RECOVERY_BACKOFF));
+      return stream.pipe(Stream.interruptWhen(readable));
     }).pipe(
       // Retry and the session failure in follow only see typed errors.
       Effect.catchDefect((cause) =>
