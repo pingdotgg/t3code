@@ -688,7 +688,7 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
       entry.actor ? [[reviewerKey(entry.actor.login), entry] as const] : [],
     ),
   );
-  // Hosts remove reviewed actors from requests; include submitted verdicts.
+  // Hosts remove reviewed actors from requests; include everyone who submitted a review.
   const reviewerEntries = [
     ...detail.reviewers.map((actor) => ({
       key: actor.login,
