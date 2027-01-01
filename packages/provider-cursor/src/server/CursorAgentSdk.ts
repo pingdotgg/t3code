@@ -25,6 +25,7 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
 import * as CursorSdk from "./CursorSdk.ts";
+import { makeMcpLeaseCache } from "./mcpLeaseCache.ts";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 
 export const CURSOR_AGENT_SDK_PROTOCOL = "cursor-agent-sdk.local" as const;
@@ -787,6 +788,7 @@ export const makeCursorAgentSdkRunner = Effect.fn("makeCursorAgentSdkRunner")(fu
         return { storePlatform: resolvedStorePlatform, agent: openedAgent };
       }).pipe(Effect.onError(() => disposeOwnedStore));
       let shellListener: ((event: CursorBackgroundShellEvent) => void) | undefined;
+      const mcpLeases = makeMcpLeaseCache();
 
       const runOptions = {
         runtime: "local" as const,
@@ -886,15 +888,20 @@ export const makeCursorAgentSdkRunner = Effect.fn("makeCursorAgentSdkRunner")(fu
             return agent.resumeTurn(options);
           };
           const { onStartupPhase, onPromptReady } = sendInput;
+          // `summarize` takes no servers and leaves the kept connections for the next turn.
+          const startLeasedRun = (signal: AbortSignal) =>
+            sendInput.summarize === true
+              ? startSdkRun(signal)
+              : mcpLeases.run(sendInput.options?.mcpServers, () => startSdkRun(signal));
           const startWhenReady = (signal: AbortSignal) =>
             onPromptReady === undefined
-              ? startSdkRun(signal)
+              ? startLeasedRun(signal)
               : listeningForPromptReady(
                   () =>
                     Effect.runPromiseWith(context)(onPromptReady, {
                       signal: startSignalFor(signal),
                     }),
-                  () => startSdkRun(signal),
+                  () => startLeasedRun(signal),
                 );
           const startRun = () =>
             Effect.tryPromise({
@@ -1200,6 +1207,7 @@ export const makeCursorAgentSdkRunner = Effect.fn("makeCursorAgentSdkRunner")(fu
                 if (backgroundShellListeners.get(agent.agentId) === shellListener) {
                   backgroundShellListeners.delete(agent.agentId);
                 }
+                mcpLeases.close();
                 agent.close();
               },
               catch: (cause) => runnerError(cause, "agent.close"),
