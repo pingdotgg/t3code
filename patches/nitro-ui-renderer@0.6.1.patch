@@ -3900,6 +3900,40 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..83cf7446f48468b39a7da4e5aad0b500
      override fun constructor(queueMicrotask: Callback<(Callback<() -> Unit>) -> Unit>): HybridListView {
        val shell = ListViewShell(AndroidHost.context)
        val state = ViewState(shell)
+diff --git a/android/src/main/java/com/margelo/nitro/renderer/HybridPanGestureRecognizer.kt b/android/src/main/java/com/margelo/nitro/renderer/HybridPanGestureRecognizer.kt
+index 740cc70ac72acfc878dde915553bd6d3da00301b..c749dd78c0c78f1210d773fe5b35ea0dfd6413e4 100644
+--- a/android/src/main/java/com/margelo/nitro/renderer/HybridPanGestureRecognizer.kt
++++ b/android/src/main/java/com/margelo/nitro/renderer/HybridPanGestureRecognizer.kt
+@@ -68,6 +68,8 @@ class HybridPanGestureRecognizer : HybridPanGestureRecognizerSpec(), AndroidGest
+         dx = 0.0
+         dy = 0.0
+         state = GestureRecognizerState.POSSIBLE
++        // A scrolling parent checks each move first and would take a drag along its axis.
++        host.view.parent?.requestDisallowInterceptTouchEvent(true)
+       }
+       MotionEvent.ACTION_MOVE -> {
+         val view = host.view
+@@ -86,10 +88,9 @@ class HybridPanGestureRecognizer : HybridPanGestureRecognizerSpec(), AndroidGest
+         if (state == GestureRecognizerState.POSSIBLE && hypot(dx, dy) > slop) {
+           val accepted = shouldBegin(host.owner, gestureRecognizerShouldBegin)
+           if (!accepted) {
+-            state = GestureRecognizerState.FAILED
++            cancel(host.owner)
+             return
+           }
+-          view.parent?.requestDisallowInterceptTouchEvent(true)
+           emit(GestureRecognizerState.BEGAN, host.owner)
+         } else if (state == GestureRecognizerState.BEGAN || state == GestureRecognizerState.CHANGED)
+           emit(GestureRecognizerState.CHANGED, host.owner)
+@@ -107,6 +108,8 @@ class HybridPanGestureRecognizer : HybridPanGestureRecognizerSpec(), AndroidGest
+   }
+ 
+   override fun cancel(view: HybridViewSpec) {
++    // Only while this recognizer holds the touch: another view may have claimed the current one.
++    if (tracker != null) ViewState.of(view).view.parent?.requestDisallowInterceptTouchEvent(false)
+     if (state == GestureRecognizerState.BEGAN || state == GestureRecognizerState.CHANGED)
+       emit(GestureRecognizerState.CANCELLED, view)
+     else state = GestureRecognizerState.FAILED
 diff --git a/android/src/main/java/com/margelo/nitro/renderer/HybridTextInput.kt b/android/src/main/java/com/margelo/nitro/renderer/HybridTextInput.kt
 index c9b2da4d758a340dc79f65dce072599e1d92e8fa..40c214bbef101577fe5904e4ffee7735ee2388d2 100644
 --- a/android/src/main/java/com/margelo/nitro/renderer/HybridTextInput.kt
