@@ -264,6 +264,13 @@ public final class T3NativeControlsModule: Module {
     UIApplication.shared.isProtectedDataAvailable
   }
 
+  // "j" is the hour symbol the region and the 24-Hour Time switch pick. Hermes's Intl sees neither.
+  @JS
+  func is24HourFormat() -> Bool {
+    let hour = DateFormatter.dateFormat(fromTemplate: "j", options: 0, locale: .autoupdatingCurrent) ?? ""
+    return hour.contains("H") || hour.contains("k")
+  }
+
   private func launchArgument(_ flag: String) -> String? {
     let arguments = ProcessInfo.processInfo.arguments
     guard

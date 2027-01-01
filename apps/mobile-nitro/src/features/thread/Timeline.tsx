@@ -88,7 +88,6 @@ import type { View as NativeView } from "nitro-ui-renderer/hybrids";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { openScheduledTask } from "../../navigation/rootNavigation.ts";
-import { useMessageTimeFormatter } from "../../platform/messageTime.ts";
 import { copyText, openUrl } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import type { DraftAttachment } from "../../state/composerAttachments.ts";
@@ -157,6 +156,7 @@ import { type WorktreeSetupCardProps, WorktreeSetupFoldChip } from "./WorktreeSe
 export interface TimelineActions {
   readonly threadRef: ScopedThreadRef;
   readonly workspaceRoot: string | null;
+  readonly formatMessageTime: (iso: string) => string;
   readonly canQuote: boolean;
   readonly canQuoteBase: boolean;
   readonly onQuote: (citation: AssistantCitation) => void;
@@ -680,8 +680,7 @@ const AutomationMessage = memo(function AutomationMessage(props: {
   const theme = useTheme();
   const styles = getTimelineThemeStyles(theme);
   const m = useMessages();
-  const formatMessageTime = useMessageTimeFormatter();
-  const { threadRef, toggleRow } = useActions();
+  const { threadRef, formatMessageTime, toggleRow } = useActions();
   const { message } = props.entry;
   const mediaWidth = Math.max(0, useTimelineEmbedWidth() - 40);
   const bubbleViews = useState(() => new Map<string, NativeView>())[0];
@@ -842,8 +841,7 @@ const UserMessage = memo(function UserMessage(props: {
   const theme = useTheme();
   const styles = getTimelineThemeStyles(theme);
   const m = useMessages();
-  const formatMessageTime = useMessageTimeFormatter();
-  const { threadRef } = useActions();
+  const { threadRef, formatMessageTime } = useActions();
   const { message } = props.entry;
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   // The column right of USER_OUTER_LAYOUT's 56 pt inset.
@@ -1029,8 +1027,8 @@ const AssistantMessage = memo(function AssistantMessage(props: {
 }) {
   const theme = useTheme();
   const m = useMessages();
-  const formatMessageTime = useMessageTimeFormatter();
-  const { threadRef, workspaceRoot, canQuote, onQuote, renderTemplate } = useActions();
+  const { threadRef, workspaceRoot, formatMessageTime, canQuote, onQuote, renderTemplate } =
+    useActions();
   const { message } = props.entry;
   const embedWidth = useTimelineEmbedWidth();
   const views = useState(() => new Map<string, NativeView>())[0];
