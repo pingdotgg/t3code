@@ -462,9 +462,11 @@ function LinkRequestDialog(props: {
                         <Input
                           data-broadcast-field
                           value={pairingCode}
-                          onChange={(event) =>
-                            setPasted({ key: targetKey, code: event.target.value })
-                          }
+                          onChange={(event) => {
+                            setPasted({ key: targetKey, code: event.target.value });
+                            // Machines found meanwhile must not take the form away from this one.
+                            if (choice === null) setChoice(selected);
+                          }}
                           placeholder={gt`Paste the code`}
                           disabled={busy}
                           autoComplete="one-time-code"

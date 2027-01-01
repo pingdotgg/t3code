@@ -448,7 +448,11 @@ function LinkRequestSheet(props: {
                   accessibilityLabel={gt`Pairing code`}
                   placeholder={gt`Paste the code`}
                   value={pairingCode}
-                  onChangeText={(code) => setPasted({ key: targetKey, code })}
+                  onChangeText={(code) => {
+                    setPasted({ key: targetKey, code });
+                    // Machines found meanwhile must not take the form away from this one.
+                    if (choice === null) setChoice(selected);
+                  }}
                   editable={!busy}
                   autoCorrect={false}
                   autoCapitalize="none"

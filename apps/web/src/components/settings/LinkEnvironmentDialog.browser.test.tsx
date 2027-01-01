@@ -1,4 +1,4 @@
-import { ANOTHER_ADDRESS } from "@t3tools/client-runtime/link-request";
+import { ANOTHER_ADDRESS, type LinkableMachine } from "@t3tools/client-runtime/link-request";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
@@ -14,6 +14,7 @@ const mocks = vi.hoisted(() => ({
   link: vi.fn(async (_request: unknown): Promise<unknown> => undefined),
   pairThrough: vi.fn(async (_request: unknown): Promise<unknown> => undefined),
   through: { allowed: false },
+  machines: [] as ReadonlyArray<LinkableMachine>,
 }));
 
 vi.mock(import("~/state/use-atom-command"), async (original) => ({
@@ -37,7 +38,7 @@ vi.mock(import("~/state/peerLinks"), async (original) => {
         permissionAtom: () => (mocks.through.allowed ? allowed : denied),
       },
     },
-    useLinkableMachines: (() => []) as never,
+    useLinkableMachines: (() => mocks.machines) as never,
     useLinkThroughRoutes: (() => new Map()) as never,
     useLinkBackOffers: (() => ({ source: null, offerFor: () => ({ kind: "none" }) })) as never,
   };
@@ -64,7 +65,11 @@ const through = {
   label: "vm",
 };
 
-function renderDialog(prefill: Partial<LinkEnvironmentPrefill> = {}) {
+function renderDialog(
+  prefill: Partial<LinkEnvironmentPrefill> = {},
+  machines: ReadonlyArray<LinkableMachine> = [],
+) {
+  mocks.machines = machines;
   mocks.link.mockReset();
   // Settles as a cancelled link, so the dialog stays quiet once the request is seen.
   mocks.link.mockResolvedValue(AsyncResult.failure(Cause.interrupt()));
@@ -176,6 +181,28 @@ describe("LinkEnvironmentDialog", () => {
       pairingCode: "MINTED",
     });
     expect(linkInput()).not.toHaveProperty("alternateUrls");
+  });
+
+  it("does not keep one machine's address for another", async () => {
+    await using _screen = await renderDialog({}, [
+      {
+        environmentId: EnvironmentId.make("box"),
+        label: "box",
+        machine: "server",
+        connected: false,
+        connectOnly: false,
+        linked: false,
+        saved: null,
+        urls: [],
+      },
+    ]);
+    const address = page.getByPlaceholder("https://box.example.ts.net");
+    await expect.element(address).toHaveValue("https://vm.example.ts.net");
+
+    await userEvent.click(page.getByRole("combobox", { name: "Machine" }));
+    await userEvent.click(page.getByRole("option", { name: /^box/ }));
+
+    await expect.element(address).toHaveValue("");
   });
 
   it("links a typed address alone", async () => {

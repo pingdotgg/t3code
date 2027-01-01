@@ -529,6 +529,8 @@ function LinkRequestSheet(props: {
                 onChange={(text) => {
                   pairingCode.current = { key: targetKey, code: text };
                   setCodedFor(text.trim().length > 0 ? targetKey : null);
+                  // Machines found meanwhile must not take the form away from this one.
+                  if (choice === null) setChoice(selected);
                 }}
               />
               {pairing.kind === "manual" && pairing.denied ? (

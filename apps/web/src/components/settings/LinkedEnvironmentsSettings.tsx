@@ -638,9 +638,11 @@ export function LinkEnvironmentDialog({
                 value={selected}
                 disabled={busy}
                 onChange={(next) => {
-                  // The opt-in names one machine: it does not carry over to another.
-                  if (next !== selected) setAlsoLinkBack(false);
-                  if (next !== selected) setAddress("");
+                  // The opt-in and the address are for one machine: neither carries over to another.
+                  if (next !== selected) {
+                    setAlsoLinkBack(false);
+                    setAddress("");
+                  }
                   setChoice(next);
                 }}
               />
@@ -702,7 +704,11 @@ export function LinkEnvironmentDialog({
                 <Input
                   data-broadcast-field
                   value={pairingCode}
-                  onChange={(event) => setPasted({ key: targetKey, code: event.target.value })}
+                  onChange={(event) => {
+                    setPasted({ key: targetKey, code: event.target.value });
+                    // Machines found meanwhile must not take the form away from this one.
+                    if (choice === null) setChoice(selected);
+                  }}
                   placeholder={
                     machine === null
                       ? gt`From Sharing & access there, or t3 pair`
