@@ -3,7 +3,16 @@ import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { describe, expect, it } from "vite-plus/test";
 
 import { decodeDataImageUri, decodeInlineSvgDataUrl } from "../../ui/dataImageUri.ts";
-import { buildMessageImageGallery, resolveMessageMedia } from "./messageImageSource.ts";
+import { galleryAssetUrl } from "../forge/forgeMediaSource.ts";
+import {
+  extractInlineMarkdownImageUrls,
+  rewriteInlineMarkdownImageUrls,
+} from "../markdown/markdownDocument.ts";
+import {
+  buildMessageImageGallery,
+  inlineImageHref,
+  resolveMessageMedia,
+} from "./messageImageSource.ts";
 
 const baseContext = {
   environmentId: EnvironmentId.make("env-1"),
@@ -195,6 +204,33 @@ describe("resolveMessageMedia", () => {
 });
 
 describe("buildMessageImageGallery", () => {
+  it("opens signed HTML list images at their original gallery positions", () => {
+    const text = '- <img src="./before.png">\n- <img src="./after.png">';
+    const images = extractInlineMarkdownImageUrls(text).map((url) => ({ url, alt: "" }));
+    const gallery = buildMessageImageGallery(images, baseContext);
+    const signed = new Map(images.map(({ url }, i) => [url, `https://env/signed/${i}`]));
+    const rendered = rewriteInlineMarkdownImageUrls(text, signed);
+    const taps = extractInlineMarkdownImageUrls(rendered);
+    expect(taps).toEqual([...signed.values()]);
+    expect(taps.map((url) => gallery.indexByUrl.get(inlineImageHref(url, signed)))).toEqual([0, 1]);
+  });
+
+  it("keeps a direct fallback for every forge image when signing fails", () => {
+    const images = ["before", "after"].map((alt) => ({
+      alt,
+      url: `https://raw.githubusercontent.com/owner/repo/main/${alt}.png`,
+    }));
+    const gallery = buildMessageImageGallery(images, baseContext);
+    expect(gallery.items).toHaveLength(images.length);
+    for (const [index, item] of gallery.items.entries()) {
+      if (!("resource" in item)) throw new Error("Expected a forge asset");
+      expect(galleryAssetUrl({ _tag: "Failure" }, item.fallbackUrl)).toBe(images[index]!.url);
+      expect(
+        galleryAssetUrl({ _tag: "Failure", reason: "missing-file-access" }, item.fallbackUrl),
+      ).toBeNull();
+    }
+  });
+
   it("collects deduplicated gallery items across local and remote images", () => {
     const gallery = buildMessageImageGallery(
       [

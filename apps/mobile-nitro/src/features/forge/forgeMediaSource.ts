@@ -54,6 +54,11 @@ export function forgeMediaUri(
   };
 }
 
+export function galleryAssetUrl(state: AssetUrlState, fallbackUrl?: string): string | null {
+  if (fallbackUrl !== undefined) return forgeMediaUri(fallbackUrl, true, state).uri;
+  return state._tag === "Success" ? state.url : null;
+}
+
 /** The page of `gallery` that tapping `url` opens, or undefined to open the image on its own. */
 export function forgeGalleryIndex(
   gallery: { items: ReadonlyArray<unknown>; indexByUrl: ReadonlyMap<string, number> },

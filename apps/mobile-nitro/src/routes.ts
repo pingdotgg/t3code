@@ -62,6 +62,13 @@ export type AddProjectRoutes = {
   AddProjectNew: { readonly environmentId?: EnvironmentId } | undefined;
 };
 
+export type ImageGalleryItem = {
+  readonly title: string;
+} & (
+  | { readonly url: string }
+  | { readonly resource: AssetResource; readonly fallbackUrl?: string }
+);
+
 /** Screens a tab pushes onto its own stack, so the tab bar stays (in the iPhone Duo's rail). */
 export type DetailRoutes = AddProjectRoutes & {
   /** A new-thread draft (`state/newChat.ts`); its first message creates the thread. */
@@ -231,12 +238,7 @@ export type DetailRoutes = AddProjectRoutes & {
     | { readonly url: string }
     /** A multi-image swipeable pinch-to-zoom gallery. */
     | {
-        readonly items: ReadonlyArray<
-          { readonly title: string } & (
-            | { readonly url: string }
-            | { readonly resource: AssetResource }
-          )
-        >;
+        readonly items: ReadonlyArray<ImageGalleryItem>;
         readonly initialIndex?: number;
       }
   );

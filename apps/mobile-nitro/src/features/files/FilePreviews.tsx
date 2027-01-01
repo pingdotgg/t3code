@@ -18,8 +18,8 @@ import {
   subscribeClipboardWriteStart,
   t3Platform,
 } from "../../platform/native.ts";
-import type { DetailRoutes } from "../../routes.ts";
-import { useAssetUrl } from "../../state/assets.ts";
+import type { DetailRoutes, ImageGalleryItem } from "../../routes.ts";
+import { useAssetUrl, useImageAssetUrlState } from "../../state/assets.ts";
 import { Button } from "../../ui/Button.tsx";
 import { ContextMenu } from "../../ui/ContextMenu.tsx";
 import { ImageGalleryView } from "../../ui/ImageGalleryView.tsx";
@@ -39,10 +39,9 @@ import {
   showToast,
 } from "../../ui/uikit.ts";
 import { ListMessage } from "../forge/ForgeUI.tsx";
+import { galleryAssetUrl } from "../forge/forgeMediaSource.ts";
 
-export type ImageGalleryItem = {
-  readonly title: string;
-} & ({ readonly url: string } | { readonly resource: AssetResource });
+export type { ImageGalleryItem };
 
 /** A pinch-to-zoom image fitted to the screen below the navigation bar. */
 export function FittedImage(props: { readonly url: string | null }) {
@@ -593,14 +592,15 @@ function ImagePreview(params: { readonly title: string; readonly url: string | n
 function ResolvedGalleryItemUrl(props: {
   readonly environmentId: EnvironmentId;
   readonly index: number;
-  readonly resource: AssetResource;
+  readonly item: Extract<ImageGalleryItem, { resource: AssetResource }>;
   readonly onResolved: (index: number, url: string | null) => void;
 }) {
-  const signed = useAssetUrl(props.environmentId, props.resource);
+  const state = useImageAssetUrlState(props.environmentId, props.item.resource);
+  const url = galleryAssetUrl(state, props.item.fallbackUrl);
   const { index, onResolved } = props;
   useEffect(() => {
-    onResolved(index, signed);
-  }, [index, onResolved, signed]);
+    onResolved(index, url);
+  }, [index, onResolved, url]);
   return null;
 }
 
@@ -639,7 +639,7 @@ function GalleryPreview(props: {
             key={`${item.title}:${JSON.stringify(item.resource)}`}
             environmentId={props.environmentId}
             index={index}
-            resource={item.resource}
+            item={item}
             onResolved={handleResolved}
           />
         ) : null,

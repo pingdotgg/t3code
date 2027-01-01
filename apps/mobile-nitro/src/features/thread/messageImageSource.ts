@@ -215,6 +215,14 @@ export function resolveMessageMedia(
   };
 }
 
+/** Native inline images report the signed destination, but the gallery uses the original href. */
+export function inlineImageHref(url: string, signedByHref: ReadonlyMap<string, string>): string {
+  for (const [href, signed] of signedByHref) {
+    if (signed === url) return href;
+  }
+  return url;
+}
+
 export interface MessageImageGallery {
   readonly items: ReadonlyArray<ImageGalleryItem>;
   readonly indexByUrl: ReadonlyMap<string, number>;
@@ -235,7 +243,7 @@ export function buildMessageImageGallery(
       indexByUrl.set(image.url, items.length);
       items.push(
         resolved.forgeResource
-          ? { title: resolved.title, resource: resolved.forgeResource }
+          ? { title: resolved.title, resource: resolved.forgeResource, fallbackUrl: resolved.uri }
           : { title: resolved.title, url: resolved.uri },
       );
     } else if (resolved.kind === "environment-image") {
