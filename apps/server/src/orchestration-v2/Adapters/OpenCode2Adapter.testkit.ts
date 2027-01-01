@@ -162,11 +162,18 @@ const operationOf = (
   return { type: `${method} ${path}`, input: { ...query, body } };
 };
 
+/** Answers reads after the stream drops in any order; `undefined` leaves one to the transcript. */
+type RecoveryResponder = (operation: {
+  readonly type: string;
+  readonly input?: unknown;
+}) => unknown;
+
 const replayHttpClient = (
   controller: OpenCodeReplayController,
   replayGate: ProviderReplayGate | undefined,
   onPrompt: ((input: unknown) => void) | undefined,
   beforeResponse: ((path: string) => Effect.Effect<void>) | undefined,
+  recovery: RecoveryResponder | undefined,
 ) =>
   HttpClient.make((request, url) =>
     Effect.tryPromise({
@@ -190,9 +197,12 @@ const replayHttpClient = (
           await controller.untilInboundDelivered();
           onPrompt?.(operation.input);
         }
-        await controller.expectOutbound(operation, {
-          waitForInbound: operation.type !== "event.subscribe",
-        });
+        const recovered = controller.exits > 0 ? recovery?.(operation) : undefined;
+        if (recovered === undefined) {
+          await controller.expectOutbound(operation, {
+            waitForInbound: operation.type !== "event.subscribe",
+          });
+        }
         if (operation.type === "event.subscribe") {
           controller.exited = false;
           const encoder = new TextEncoder();
@@ -208,7 +218,7 @@ const replayHttpClient = (
           return new Response(body, { headers: { "content-type": "text/event-stream" } });
         }
         // Recorded responses are the raw HTTP bodies; `null` is an empty 204.
-        const body = await controller.response(operation.type);
+        const body = recovered ?? (await controller.response(operation.type));
         if (typeof body === "object" && body !== null && "imageBase64" in body) {
           return new Response(Buffer.from(String(body.imageBase64), "base64"), {
             headers: { "content-type": "image/png" },
@@ -241,6 +251,7 @@ export const replayServer = (
     readonly external?: boolean;
     readonly processExit?: Effect.Effect<void>;
     readonly beforeResponse?: (path: string) => Effect.Effect<void>;
+    readonly recovery?: RecoveryResponder;
     readonly onPrompt?: (input: unknown) => void;
     readonly replayGate?: ProviderReplayGate;
     readonly borrowers?: { current: number };
@@ -262,6 +273,7 @@ export const replayServer = (
           options?.replayGate,
           options?.onPrompt,
           options?.beforeResponse,
+          options?.recovery,
         ),
       ),
     );
@@ -308,6 +320,7 @@ const makeReplayAdapter = (
     readonly external?: boolean;
     readonly processExit?: Effect.Effect<void>;
     readonly beforeResponse?: (path: string) => Effect.Effect<void>;
+    readonly recovery?: RecoveryResponder;
     readonly onPrompt?: (input: unknown) => void;
     readonly replayGate?: ProviderReplayGate;
     readonly borrowers?: { current: number };
@@ -369,6 +382,7 @@ export const openCode2ReplayAdapter = (
     readonly external?: boolean;
     readonly processExit?: Effect.Effect<void>;
     readonly beforeResponse?: (path: string) => Effect.Effect<void>;
+    readonly recovery?: RecoveryResponder;
     readonly version?: string;
     readonly onPrompt?: (input: unknown) => void;
     readonly borrowers?: { current: number };

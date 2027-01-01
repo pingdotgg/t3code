@@ -4520,6 +4520,62 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
   );
 
   it.effect.each([
+    { name: "fails", history: { status: 500, body: { _tag: "UnknownError", message: "failed" } } },
+    { name: "never answers", history: "<hang>" },
+  ])("[#70636] ends a turn after a reconnect while another thread's history $name", ({ history }) =>
+    Effect.gen(function* () {
+      const OTHER = "ses_other00000000000000000000";
+      const running = { [OTHER]: { type: "running" }, [SESSION]: { type: "running" } };
+      const { harness, thread } = yield* openResumed(
+        [
+          ...reqData("session.get", { sessionID: OTHER }, sessionInfo({ id: OTHER })),
+          ...openRequests([], [], OTHER),
+          ...activeSeq(),
+          ...promptSeq("<any>", "msg_recorded_turn_a", SESSION),
+          ...req("session.instructions.entry.put", {
+            sessionID: OTHER,
+            key: "t3-code",
+            value: "<any>",
+          }),
+          ...promptSeq("<any>", "msg_recorded_turn_b", OTHER),
+          { type: "runtime_exit", status: "success" },
+          out("event.subscribe"),
+          execOk(SESSION),
+        ],
+        {
+          processExit: Effect.never,
+          recovery: ({ type, input }) => {
+            if (type === "session.active") return { data: running };
+            if (type === "permission.list" || type === "session.form.list") return { data: [] };
+            if (type !== "message.list") return undefined;
+            return (input as { sessionID: string }).sessionID === OTHER
+              ? history
+              : { data: [], cursor: {} };
+          },
+        },
+      );
+      const other = yield* harness.ensureThread({
+        threadId,
+        existingProviderThread: {
+          ...thread.currentProviderThread(),
+          id: ProviderThreadId.make("provider-thread:opencode2-adapter:other"),
+          nativeThreadRef: { driver: OPENCODE_PROVIDER, nativeId: OTHER, strength: "strong" },
+        },
+      });
+      const turn = yield* thread.startTurn("hi");
+      yield* other.startTurn("hi");
+      // Each step of the clock yields so replayed responses can land.
+      const waited = TestClock.adjust("5 seconds").pipe(
+        Effect.andThen(Effect.yieldNow),
+        Effect.repeat({ times: 60 }),
+        Effect.as("still running after five minutes"),
+      );
+      const ended = turn.awaitTerminal().pipe(Effect.map((terminal) => terminal.status));
+      assert.equal(yield* Effect.raceFirst(ended, waited), "completed");
+    }),
+  );
+
+  it.effect.each([
     { name: "external 503s", external: true, status: 503, tries: 5 },
     { name: "owned 401", external: false, status: 401, tries: 1 },
   ])("bounds recovery on $name", ({ external, status, tries }) =>
