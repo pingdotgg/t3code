@@ -306,11 +306,11 @@ export const make = Effect.fn("VendorCliInstallation.make")(function* (
         // result stale. Read before each terminal state is published, so no change is missed.
         let fallbackSeen: ProviderInstallState | undefined;
         const settle = Effect.fnUntraced(function* (patch: Partial<ProviderInstallState>) {
-          if (!input.fallback) return yield* update(patch);
           // Cancellation stops the mirror before the fallback finishes cleaning up.
-          const mirrored = fallbackSeen !== undefined;
-          fallbackSeen = yield* input.fallback.state;
-          yield* update(mirrored ? { ...patch, canRemove: fallbackSeen.canRemove } : patch);
+          const mirrored = fallbackSeen;
+          if (input.fallback) fallbackSeen = yield* input.fallback.state;
+          if (mirrored && fallbackSeen) patch = { ...patch, canRemove: fallbackSeen.canRemove };
+          yield* update(patch);
         });
         const succeed = (executable: VendorCliExecutable) =>
           settle({
