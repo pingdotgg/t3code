@@ -69,8 +69,11 @@ export function useComposerAttachmentActions(props: {
     operation: ComposerDraftOperationHandle,
     prepared: ReadonlyArray<DraftComposerAttachment>,
     insertion: ComposerDraftInsertion,
+    /** Runs before any await, so a spinner and its attachments swap in one render. */
+    onAppended?: (complete: boolean) => void,
   ): Promise<{ readonly rejected: number; readonly problems: ReadonlyArray<string> }> => {
     if (operation.signal.aborted) {
+      onAppended?.(false);
       await removeFiles(prepared);
       return { rejected: 0, problems: [] };
     }
@@ -92,6 +95,7 @@ export function useComposerAttachmentActions(props: {
               PROVIDER_SEND_TURN_MAX_ATTACHMENTS -
               keptQueuedEditAttachments(edit, retained.context).length,
     });
+    onAppended?.(rejected === 0 && warnings.length === 0);
     await removeFiles(prepared.filter((attachment) => !attachments.includes(attachment)));
     return { rejected, problems: warnings };
   };
@@ -129,57 +133,91 @@ export function useComposerAttachmentActions(props: {
     ];
     if (problems.length) Dialog.alert(title, problems.join("\n\n"));
   };
-  const onPickDraftMedia = async (source: ComposerMediaSource) => {
-    const key = props.draftKey;
-    if (!key || props.locked) return;
-    const maxBytes = capabilities?.fileAttachments?.maxUploadBytes;
+  const appendPicked = async (
+    key: string,
+    title: string,
+    pick: (
+      operation: ComposerDraftOperationHandle,
+      insertion: ComposerDraftInsertion,
+    ) => Promise<{
+      readonly attachments: ReadonlyArray<DraftComposerAttachment>;
+      readonly error: string | null;
+    }>,
+    onSettled: ((success: boolean) => void) | undefined,
+  ) => {
     const insertion = captureComposerDraftInsertion(key);
     await withDraftOperation(key, async (operation) => {
-      const result = await pickComposerMedia({
-        acceptSelection: importOnSelection(operation),
-        countAccepted: countAccepted(operation),
-        existingCount: countAfterSelection(key, insertion),
-        source,
-        // The draft may move to a server that takes more, so only a recording stops at this limit.
-        maxVideoBytes:
-          source === "library" && maxBytes !== undefined
-            ? PROVIDER_SEND_TURN_MAX_FILE_BYTES
-            : maxBytes,
-        resizeImages: await loadResizeImageAttachments(),
+      const result = await pick(operation, insertion).catch((error: unknown) => {
+        onSettled?.(false);
+        throw error;
       });
       report(
-        m(msg("Could not attach photo or video")),
+        title,
         result.error,
-        await append(key, operation, result.attachments, insertion),
+        await append(key, operation, result.attachments, insertion, (complete) =>
+          onSettled?.(result.error === null && complete),
+        ),
       );
     });
   };
-  const onPickDraftFiles = async () => {
+  const onPickDraftMedia = async (
+    source: ComposerMediaSource,
+    onSettled?: (success: boolean) => void,
+  ) => {
     const key = props.draftKey;
-    if (!key || props.locked) return;
+    if (!key || props.locked) {
+      onSettled?.(false);
+      return;
+    }
     const maxBytes = capabilities?.fileAttachments?.maxUploadBytes;
-    if (maxBytes === undefined) {
+    await appendPicked(
+      key,
+      m(msg("Could not attach photo or video")),
+      async (operation, insertion) =>
+        pickComposerMedia({
+          acceptSelection: importOnSelection(operation),
+          countAccepted: countAccepted(operation),
+          existingCount: countAfterSelection(key, insertion),
+          source,
+          // The draft may move to a server that takes more, so only a recording stops at this limit.
+          maxVideoBytes:
+            source === "library" && maxBytes !== undefined
+              ? PROVIDER_SEND_TURN_MAX_FILE_BYTES
+              : maxBytes,
+          resizeImages: await loadResizeImageAttachments(),
+        }),
+      onSettled,
+    );
+  };
+  const onPickDraftFiles = async (onSettled?: (success: boolean) => void) => {
+    const key = props.draftKey;
+    if (!key || props.locked) {
+      onSettled?.(false);
+      return;
+    }
+    if (capabilities?.fileAttachments?.maxUploadBytes === undefined) {
+      onSettled?.(false);
       Dialog.alert(
         m(msg("Could not attach file")),
         m(msg("This server does not support file attachments.")),
       );
       return;
     }
-    const insertion = captureComposerDraftInsertion(key);
-    await withDraftOperation(key, async (operation) => {
-      const result = await pickComposerFiles({
-        acceptSelection: importOnSelection(operation),
-        countAccepted: countAccepted(operation),
-        existingCount: countAfterSelection(key, insertion),
-        maxBytes: PROVIDER_SEND_TURN_MAX_FILE_BYTES,
-        resizeImages: await loadResizeImageAttachments(),
-      });
-      report(
-        m(msg("Could not attach file")),
-        result.error,
-        await append(key, operation, result.files, insertion),
-      );
-    });
+    await appendPicked(
+      key,
+      m(msg("Could not attach file")),
+      async (operation, insertion) => {
+        const { files, error } = await pickComposerFiles({
+          acceptSelection: importOnSelection(operation),
+          countAccepted: countAccepted(operation),
+          existingCount: countAfterSelection(key, insertion),
+          maxBytes: PROVIDER_SEND_TURN_MAX_FILE_BYTES,
+          resizeImages: await loadResizeImageAttachments(),
+        });
+        return { attachments: files, error };
+      },
+      onSettled,
+    );
   };
   const onNativePasteImages = async (uris: ReadonlyArray<string>) => {
     const key = props.draftKey;

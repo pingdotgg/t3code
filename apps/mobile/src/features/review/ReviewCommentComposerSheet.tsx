@@ -345,10 +345,11 @@ export function ReviewCommentComposerSheet(props: ReviewCommentComposerSheetProp
                     />
                   </TextInputWrapper>
                 </View>
-                {attachments.length > 0 ? (
+                {attachments.length > 0 || pickingImages ? (
                   <View className="px-4 pb-3 pt-2">
                     <ComposerAttachmentStrip
                       attachments={attachments}
+                      pendingImageCount={pickingImages ? 1 : 0}
                       imageBorderRadius={16}
                       imageSize={60}
                       onPressPreview={setPreviewFile}

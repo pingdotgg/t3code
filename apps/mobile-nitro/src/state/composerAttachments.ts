@@ -118,6 +118,11 @@ export const attachmentImportKeysAtom = Atom.map(pendingImportsAtom, (imports) =
 const draftImportsPendingAtom = Atom.family((key: string) =>
   Atom.map(pendingImportsAtom, (imports) => imports.some((pending) => pending.key === key)),
 );
+const draftPickPendingAtom = Atom.family((key: string) =>
+  Atom.map(pendingImportsAtom, (imports) =>
+    imports.some((pending) => pending.key === key && pending.kind === "pick"),
+  ),
+);
 
 /** The draft an import's result belongs in now; null once that draft was discarded. */
 interface ImportTarget<Input extends { readonly environmentId?: EnvironmentId }> {
@@ -137,6 +142,7 @@ function trackImport<
     input: Input,
     readTarget: () => ImportTarget<Input> | null,
     addition: AttachmentAddition,
+    settle: () => void,
   ) => Promise<Result>,
 ) {
   return async (input: Input) => {
@@ -147,6 +153,10 @@ function trackImport<
       ...imports,
       { id, key: input.key, kind },
     ]);
+    const settle = () =>
+      appAtomRegistry.update(pendingImportsAtom, (imports) =>
+        imports.filter((other) => other.id !== id),
+      );
     try {
       return await run(
         input,
@@ -161,12 +171,11 @@ function trackImport<
               };
         },
         addition,
+        settle,
       );
     } finally {
       endAttachmentAddition(addition);
-      appAtomRegistry.update(pendingImportsAtom, (imports) =>
-        imports.filter((other) => other.id !== id),
-      );
+      settle();
     }
   };
 }
@@ -197,6 +206,10 @@ export function trackDraftImport<Result>(key: string, run: () => Promise<Result>
 
 export function useDraftImportsPending(key: string): boolean {
   return useAtomValue(draftImportsPendingAtom(key));
+}
+
+export function useDraftPickPending(key: string): boolean {
+  return useAtomValue(draftPickPendingAtom(key));
 }
 
 export function draftImportsPending(key: string): boolean {
@@ -1086,6 +1099,7 @@ async function importPickedAttachments(
   },
   readTarget: () => ImportTarget<typeof input> | null,
   addition: AttachmentAddition,
+  settle: () => void,
 ): Promise<void> {
   const { key, environmentId, source } = input;
   const title =
@@ -1172,6 +1186,8 @@ async function importPickedAttachments(
   discardAttachmentFiles(rejected);
   if (accepted.length > 0) {
     setDraft(target.key, target.environmentId, insertInAddedOrder(current, accepted, addition));
+    // Before this promise settles, so no frame shows the spinner beside the new tiles.
+    settle();
   }
   if (problems.length > 0) void showAlert(title, problems.join("\n\n"));
 }

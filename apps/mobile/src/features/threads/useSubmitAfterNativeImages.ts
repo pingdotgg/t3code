@@ -13,6 +13,7 @@ function createPasteQueue() {
   let pending = 0;
   let pendingImages = 0;
   let pendingText = 0;
+  let pendingPicks = 0;
   let missingImages = 0;
   let failed = false;
   let failures = 0;
@@ -85,6 +86,20 @@ function createPasteQueue() {
       if (held !== send || pending) return false;
       held = null;
       return true;
+    },
+    // A pick can take long enough to keep typing, and that text was not part of the tapped Send.
+    draftEdited: () => {
+      if (pendingPicks > 0) held = null;
+    },
+    beginPick: () => {
+      pendingPicks++;
+      pendingImages++;
+      begin(1);
+      return (success: boolean) => {
+        pendingPicks--;
+        pendingImages--;
+        finish(1, success);
+      };
     },
     beginImages: (count: number) => {
       pendingImages += count;
