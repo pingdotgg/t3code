@@ -950,7 +950,7 @@ it.layer(
     }),
   );
 
-  it.effect("lets a size-capable viewer answer alongside the cursor reply owner", () =>
+  it.effect("elects independent viewers for resize reports, size queries and cursor replies", () =>
     Effect.gen(function* () {
       const { manager, ptyAdapter } = yield* createManager();
       const target = { threadId: "thread-1", terminalId: DEFAULT_TERMINAL_ID };
@@ -959,21 +959,23 @@ it.layer(
       const reply = (id: string, data: string) =>
         manager.write({ ...target, data, reply: true }, id);
       const cursor = "\x1b[1;1R";
-      const grid = "\x1b[8;24;80t";
+      const resize = "\x1b[48;25;81;400;648t";
+      const grid = "\x1b[8;25;81t";
       const cell = "\x1b[6;16;8t";
       const stopWeb = yield* attach("web");
-      yield* reply("web", cursor);
+      yield* reply("web", resize);
       const stopPhone = yield* attach("phone");
       const stopTablet = yield* attach("tablet");
       yield* Effect.addFinalizer(() => Effect.sync(() => (stopWeb(), stopTablet())));
+      yield* reply("tablet", cursor);
       yield* reply("phone", grid);
       yield* reply("tablet", grid);
       yield* reply("phone", cell);
+      yield* reply("phone", resize);
       yield* reply("phone", cursor);
-      yield* reply("web", cursor);
       stopPhone();
       yield* reply("tablet", grid);
-      expect(ptyAdapter.processes[0]!.writes).toEqual([cursor, grid, cell, cursor, grid]);
+      expect(ptyAdapter.processes[0]!.writes).toEqual([resize, cursor, grid, cell, grid]);
     }),
   );
 

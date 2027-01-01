@@ -246,7 +246,7 @@ export class TerminalManager extends Context.Service<
     ) => Effect.Effect<() => void, TerminalError>;
 
     /**
-     * Attached viewers share a reply owner per PTY, with a separate owner for size reports.
+     * Each PTY elects separate owners for resize reports, size queries and other replies.
      * Detached viewers cannot reply; identity-free writes do not claim ownership.
      */
     readonly write: (
@@ -399,6 +399,7 @@ interface TerminalViewer {
   grid: TerminalGrid | null;
   answersQueries?: boolean;
   answersSizeQueries?: boolean;
+  reportsResize?: boolean;
   /** Output streams that overflowed and have not resumed; such a viewer misses queries. */
   behindStreams: number;
   /** Where its output stream left off; a reply from it answers the queries up to there. */
@@ -2908,15 +2909,19 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     return true;
   };
 
+  // Web Ghostty reports resizes in mode 2048 even without the callback for XTWINOPS queries.
+  const replyOwnerKey = (data: string) => {
+    const size = /^\x1b\[([4689]|48);[\d;]+t$/.exec(data);
+    if (!size) return "answersQueries";
+    return size[1] === "48" ? "reportsResize" : "answersSizeQueries";
+  };
+
   // The first attached viewer to answer a query keeps answering until it detaches or falls behind.
   const acceptsQueryReply = (sessionKey: string, viewerId: string | undefined, data: string) => {
     const viewers = terminalViewers.get(sessionKey);
     const viewer = viewerId === undefined ? undefined : viewers?.get(viewerId);
     if (viewerId !== undefined && (!viewer || viewer.behindStreams > 0)) return false;
-    // Only iOS installs Ghostty's size callback for XTWINOPS and mode 2048.
-    const owner = /^\x1b\[(?:[4689]|48);[\d;]+t$/.test(data)
-      ? "answersSizeQueries"
-      : "answersQueries";
+    const owner = replyOwnerKey(data);
     if (viewer?.[owner]) return true;
     for (const other of viewers?.values() ?? []) {
       if (other[owner] && other.behindStreams === 0) return false;
