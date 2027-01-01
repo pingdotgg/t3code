@@ -297,6 +297,7 @@ interface MessagesTimelineProps {
   isWorking: boolean;
   /** The thread is catching up from a cached copy, whose working state may be stale. */
   syncing?: boolean;
+  stale?: boolean;
   runlessWorkActive?: boolean;
   activeTurnStartedAt?: string | null;
   /** Replaces "Thinking" while the active run's provider has not started a turn. */
@@ -479,6 +480,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   onReplyToResponse,
   isWorking,
   syncing = false,
+  stale = false,
   catchingUp = false,
   runlessWorkActive = false,
   activeTurnStartedAt = null,
@@ -1596,6 +1598,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
       .map((approval) => [approval.requestId, approval]),
   );
   const sharedState: TimelineRowSharedState = {
+    stale,
     pendingApprovals: pendingApprovalsByRequestId,
     respondingRequestIds,
     canOperateThread,

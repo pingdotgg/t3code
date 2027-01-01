@@ -123,6 +123,7 @@ export function ReadOnlyThreadTimeline(props: {
             timelineEntries={entries}
             isWorking={isWorking}
             syncing={props.syncing === true}
+            stale={props.stale === true}
             activeTurnStartedAt={workStartedAt}
             latestRun={activityRun}
             runningRunId={runningRunId}

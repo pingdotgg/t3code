@@ -40,6 +40,7 @@ import {
 import { selectLatestSubagentsByChildThread } from "@t3tools/client-runtime/state/thread-relationships";
 import type { ThreadId, EnvironmentId, NodeId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import { isOrchestrationV2WorkActive } from "@t3tools/contracts/orchestrationV2";
 import type {
   OrchestrationV2ModelSwitch,
   OrchestrationV2Notification,
@@ -581,8 +582,8 @@ function SubagentTimelineLink(props: {
   const panel = threadId !== null || remoteOpener?.mode === "linked";
   const liveStatus = agent?.status ?? props.status;
   const status = props.event ? props.event.status : liveStatus;
-  const requests = use(TimelineRowCtx)?.subagentRequests;
-  const request = !props.event && threadId ? requests?.get(threadId) : undefined;
+  const timeline = use(TimelineRowCtx);
+  const request = !props.event && threadId ? timeline?.subagentRequests?.get(threadId) : undefined;
   const attention = request === "approval" ? gt`Needs approval` : request ? gt`Needs input` : null;
   const statusLabel = props.event?.label ?? attention ?? m(subagentStatusVisual(liveStatus).label);
   const result = (agent?.result ?? props.result)?.trim();
@@ -752,6 +753,9 @@ function SubagentTimelineLink(props: {
       </span>
     ),
   };
+  if (timeline?.stale && !props.event && isOrchestrationV2WorkActive(liveStatus)) {
+    return <WorkLogRow data-v2-item-type="subagent" icon={row.icon} label={row.label} />;
+  }
   return (
     <Tooltip>
       <TooltipTrigger
