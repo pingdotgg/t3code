@@ -314,11 +314,9 @@ function involvementClause(involvement: IssueInvolvement): string | null {
 const sameText = (a: string | null | undefined, b: string) =>
   a != null && a.trim().toLowerCase() === b.trim().toLowerCase();
 
-/** An exact id wins over a name, since one person's login can be another's display name. */
-const findById = (users: ReadonlyArray<JiraApi.JiraUser>, named: string) =>
-  users.find((user) => user.accountId === named);
-
-const findByName = (users: ReadonlyArray<JiraApi.JiraUser>, named: string) =>
+/** Ids are compared first, because one person's login can be another's display name. */
+const matchingUser = (users: ReadonlyArray<JiraApi.JiraUser>, named: string) =>
+  users.find((user) => user.accountId === named) ??
   users.find((user) => sameText(user.displayName, named) || sameText(user.emailAddress, named));
 
 const dialectOf = (deployment: JiraApi.Deployment) =>
@@ -361,22 +359,22 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, JiraApi.JiraA
       return key;
     });
 
-    const exactAssignable = Effect.fn("JiraIssueTracker.exactAssignable")(function* (
-      deployment: JiraApi.Deployment,
-      target: JiraApi.AssignableTarget,
+    const assignableBeyondPages = Effect.fn("JiraIssueTracker.assignableBeyondPages")(function* (
+      to: JiraApi.AssignedTo,
       named: string,
     ) {
-      // Cloud account ids have no whitespace or `@`; Data Center logins have no whitespace.
-      if (deployment === "cloud" ? /[\s@]/u.test(named) : /\s/u.test(named)) return undefined;
-      const { users } = yield* jira.assignable(target, { accountId: named });
-      return findById(users, named);
+      const byName = matchingUser(yield* jira.findUsers(named), named);
+      // A picker search past the pages read sends an account id, which user search does not match.
+      if (byName !== undefined || /[\s@]/u.test(named)) return byName;
+      const { users } = yield* jira.assignable(to, { accountId: named });
+      return users.find((user) => user.accountId === named);
     });
 
-    /** The account a client named by display name, email or id, among those the target assigns. */
+    /** The account a client named by display name, email or id, among those Jira lets it assign. */
     const accountId = Effect.fn("JiraIssueTracker.accountId")(function* (
       operation: string,
       deployment: JiraApi.Deployment,
-      target: JiraApi.AssignableTarget,
+      to: JiraApi.AssignedTo,
       assignees: ReadonlyArray<string>,
     ): Effect.fn.Return<string | null, IssueTrackerError> {
       const [first, ...rest] = assignees;
@@ -384,21 +382,21 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, JiraApi.JiraA
       if (rest.length > 0) {
         return yield* JiraApi.fail(operation, "failed", "A Jira issue has one assignee at most.");
       }
-      const { users } = yield* jira.assignable(target);
-      // An exact id wins across every lookup before falling back to a display name or email.
-      const exact = findById(users, first) ?? (yield* exactAssignable(deployment, target, first));
-      if (exact !== undefined) return exact.accountId;
-      const byName = findByName(users, first) ?? findByName(yield* jira.findUsers(first), first);
-      if (byName === undefined) {
+      // Data Center has one page of 100 people, but its search matches a login, a name or an email.
+      // Cloud hides users after paging, so the pages read never prove someone is missing.
+      const found =
+        deployment === "datacenter"
+          ? matchingUser((yield* jira.assignable(to, { query: first })).users, first)
+          : (matchingUser((yield* jira.assignable(to)).users, first) ??
+            (yield* assignableBeyondPages(to, first)));
+      if (found === undefined) {
         return yield* JiraApi.fail(
           operation,
           "failed",
-          "issueKey" in target
-            ? `"${first}" cannot be assigned to ${target.issueKey}.`
-            : `"${first}" cannot be assigned issues in this Jira project.`,
+          `Jira does not let this issue be assigned to "${first}".`,
         );
       }
-      return byName.accountId;
+      return found.accountId;
     });
 
     const labelNames = (operation: string, labels: ReadonlyArray<string>) =>

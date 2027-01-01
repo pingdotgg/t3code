@@ -520,27 +520,11 @@ describe("JiraIssueTracker on Data Center", () => {
   it.effect("files and edits in wiki markup, addressing a person by login", () =>
     Effect.gen(function* () {
       const { tracker, requests } = fakeDataCenter({
-        "GET /issue/createmeta/PROJ/issuetypes": ({ query }) =>
-          query.get("startAt") === "0"
-            ? {
-                values: [{ id: "5", name: "Sub-task", subtask: true }],
-                isLast: false,
-                total: 2,
-              }
-            : { values: [{ id: "3", name: "Task" }], isLast: true, total: 2 },
-        "GET /user/assignable/search": ({ query }) => {
-          if (query.get("issueKey") === "PROJ-9") {
-            expect(query.get("project")).toBeNull();
-            return query.get("username") === "theo"
-              ? [user("theo", "Theo")]
-              : [user("alex", "theo")];
-          }
-          expect(query.get("project")).toBe("PROJ");
-          expect(query.get("issueKey")).toBeNull();
-          expect(query.get("username")).toBe("");
-          // Alex's display name is Theo's login, so only the exact login names Theo.
-          return [user("alex", "theo"), user("julius", "Julius"), user("theo", "Theo")];
-        },
+        "GET /issue/createmeta/PROJ/issuetypes": () => ({
+          total: 1,
+          values: [{ id: "3", name: "Task" }],
+        }),
+        "GET /user/assignable/search": () => [user("theo", "Theo")],
         "POST /issue": () => ({ id: "1", key: "PROJ-9" }),
         "GET /issue/PROJ-9": () => issue("PROJ-9"),
         "GET /issue/PROJ-8": () =>
@@ -580,10 +564,6 @@ describe("JiraIssueTracker on Data Center", () => {
         fields: { description: "_hi_", assignee: { name: null } },
       });
 
-      // An edit asks Jira in the issue's context, and an exact login beats an earlier display name.
-      yield* api.update({ ...target, key: "PROJ-9", assignees: ["theo"] });
-      expect(requests.at(-1)?.body).toEqual({ fields: { assignee: { name: "theo" } } });
-
       yield* api.comment({ ...target, key: "PROJ-9", body: "`x`" });
       expect(requests.at(-1)?.body).toEqual({ body: "{{x}}" });
 
@@ -600,6 +580,74 @@ describe("JiraIssueTracker on Data Center", () => {
         .pipe(Effect.flip);
       expect(unshowable.detail).toContain("both {code} and {noformat}");
       expect(requests).toHaveLength(sent);
+    }),
+  );
+
+  it.effect("files the type it wants from a later page than the server's first", () =>
+    Effect.gen(function* () {
+      const types = [
+        { id: "10", name: "Epic" },
+        { id: "11", name: "Sub-task", subtask: true },
+        { id: "12", name: "Task", subtask: false },
+      ];
+      const { tracker, requests } = fakeDataCenter({
+        // This server gives two at a time, however many are asked for.
+        "GET /issue/createmeta/PROJ/issuetypes": ({ query }) => {
+          const start = Number(query.get("startAt"));
+          return { start, size: 2, total: 3, values: types.slice(start, start + 2) };
+        },
+        "POST /issue": () => ({ id: "1", key: "PROJ-9" }),
+      });
+      const api = yield* tracker;
+      yield* api.create({ ...target, title: "New", body: "", labels: [], assignees: [] });
+      expect(requests.at(-1)?.body).toMatchObject({ fields: { issuetype: { id: "12" } } });
+      expect(requests).toHaveLength(3);
+    }),
+  );
+
+  it.effect("finds an assignee among those Jira allows for a new issue or an edited one", () =>
+    Effect.gen(function* () {
+      const people = [
+        // One person's display name is the other's login.
+        { ...user("amy", "theo"), emailAddress: "amy@corp.test" },
+        { ...user("theo", "Theo Browne"), emailAddress: "t.browne@corp.test" },
+      ];
+      const { tracker, requests } = fakeDataCenter({
+        "GET /issue/createmeta/PROJ/issuetypes": () => ({ values: [{ id: "3", name: "Task" }] }),
+        // Jira matches the start of a login, a name or an email.
+        "GET /user/assignable/search": ({ query }) =>
+          people.filter((person) =>
+            [person.name, person.displayName, person.emailAddress].some((text) =>
+              text.toLowerCase().startsWith(query.get("username")!.toLowerCase()),
+            ),
+          ),
+        "POST /issue": () => ({ id: "1", key: "PROJ-9" }),
+        "PUT /issue/PROJ-9": () => undefined,
+      });
+      const api = yield* tracker;
+      const lookup = () => Object.fromEntries(requests.at(-2)!.query);
+
+      yield* api.create({ ...target, title: "New", body: "", labels: [], assignees: ["theo"] });
+      expect(lookup()).toEqual({ project: "PROJ", username: "theo", maxResults: "100" });
+      expect(requests.at(-1)?.body).toMatchObject({ fields: { assignee: { name: "theo" } } });
+
+      for (const [named, login] of [
+        ["theo", "theo"],
+        ["theo browne", "theo"],
+        ["amy@corp.test", "amy"],
+      ] as const) {
+        yield* api.update({ ...target, key: "PROJ-9", assignees: [named] });
+        // Jira's answer for the project can be wrong for an issue that exists.
+        expect(lookup()).toEqual({ issueKey: "PROJ-9", username: named, maxResults: "100" });
+        expect(requests.at(-1)?.body).toEqual({ fields: { assignee: { name: login } } });
+      }
+
+      // A match on the start of an email does not say who was meant.
+      const unsure = yield* api
+        .update({ ...target, key: "PROJ-9", assignees: ["t.brow"] })
+        .pipe(Effect.flip);
+      expect(unsure.detail).toBe('Jira does not let this issue be assigned to "t.brow".');
+      expect(requests.at(-1)?.route).toBe("GET /user/assignable/search");
     }),
   );
 
@@ -747,25 +795,28 @@ describe("JiraIssueTracker on Data Center", () => {
       }),
     );
 
-    it.effect("names where Jira moved to instead of following the redirect", () =>
+    it.effect("says where a moved Jira is, but never recommends an address unfit for a token", () =>
       Effect.gen(function* () {
-        const moved = yield* read(
-          new Response("", {
-            status: 301,
-            headers: { location: "https://new.corp/jira/rest/api/2/myself" },
-          }),
-        );
-        expect(moved.detail).toBe(
-          "Jira moved to https://new.corp/jira. Connect with that address as the server URL.",
-        );
-        const insecure = yield* read(
-          new Response("", {
-            status: 301,
-            headers: { location: "http://new.corp/jira/rest/api/2/myself" },
-          }),
-        );
-        expect(insecure.detail).toContain("HTTPS");
-        expect(insecure.detail).not.toContain("http://new.corp");
+        const moved = (address: string) =>
+          `Jira moved to ${address}. Connect with that address as the server URL.`;
+        const unusable =
+          "Jira redirects, but not to an https address T3 Code can use. Check the server URL.";
+        for (const [location, detail] of [
+          ["https://new.corp/tracker/rest/api/2/myself?a=b", moved("https://new.corp/tracker")],
+          ["/rest/api/2/myself", moved("https://jira.corp")],
+          ["https://new.corp/welcome", moved("https://new.corp")],
+          ["http://new.corp/jira/rest/api/2/myself", unusable],
+          ["https://me:secret@new.corp/jira/rest/api/2/myself", unusable],
+          [undefined, unusable],
+        ] as const) {
+          for (const status of [301, 308]) {
+            const headers: HeadersInit = location === undefined ? {} : { location };
+            expect(yield* read(new Response("", { status, headers }))).toMatchObject({
+              reason: "failed",
+              detail,
+            });
+          }
+        }
       }),
     );
 
