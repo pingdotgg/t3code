@@ -1,6 +1,7 @@
 package expo.modules.t3websocket
 
 import java.util.concurrent.TimeUnit
+import okhttp3.Dispatcher
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -14,6 +15,10 @@ private const val HANDSHAKE_TIMEOUT_MS = 20_000L
 
 private const val NORMAL_CLOSURE = 1000
 private const val ABNORMAL_CLOSURE = 1006
+private const val MAX_REASON_BYTES = 123
+
+/** Whether a close frame can carry this code. OkHttp throws for the others. */
+private fun isSendable(code: Int) = code in 1000..1003 || code in 1007..1014 || code in 3000..4999
 
 /**
  * The app's sockets, over OkHttp, which offers permessage-deflate on every handshake. Each socket
@@ -21,6 +26,7 @@ private const val ABNORMAL_CLOSURE = 1006
  */
 internal class Sockets(
   handshakeTimeoutMs: Long = HANDSHAKE_TIMEOUT_MS,
+  /** Runs under the lock, so that no event is on its way once [destroy] returns. */
   private val emit: (event: String, body: Map<String, Any?>) -> Unit
 ) {
   private class Connection {
@@ -32,8 +38,12 @@ internal class Sockets(
   // Also the lock for the connections in it.
   private val connections = mutableMapOf<Int, Connection>()
   private var nextId = 1
+  private var destroyed = false
 
   private val client = OkHttpClient.Builder()
+    // An open socket keeps its place in the dispatcher, and one past the limit would wait for a
+    // place with no timeout. The limit per host does not count sockets.
+    .dispatcher(Dispatcher().apply { maxRequests = Int.MAX_VALUE })
     .connectTimeout(10, TimeUnit.SECONDS)
     .writeTimeout(10, TimeUnit.SECONDS)
     .readTimeout(0, TimeUnit.SECONDS)
@@ -48,6 +58,7 @@ internal class Sockets(
     }.build()
     return synchronized(connections) {
       val id = nextId++
+      if (destroyed) return id
       val connection = Connection()
       connections[id] = connection
       connection.socket = client.newWebSocket(request, Listener(id))
@@ -66,23 +77,23 @@ internal class Sockets(
 
   fun close(id: Int, code: Int, reason: String) {
     val connection = connection(id) ?: return
+    val sentCode = if (isSendable(code)) code else NORMAL_CLOSURE
     val opened = synchronized(connections) {
-      connection.requestedCloseCode = code
+      connection.requestedCloseCode = sentCode
       connection.opened
     }
-    // Before the socket opens, a close only queues a frame and leaves it connecting.
-    if (!opened) return connection.socket.cancel()
-    try {
-      connection.socket.close(code, reason)
-    } catch (_: IllegalArgumentException) {
-      // A code or reason that a close frame cannot carry.
-      connection.socket.close(NORMAL_CLOSURE, null)
+    if (opened) {
+      connection.socket.close(sentCode, reason.takeIf { it.toByteArray().size <= MAX_REASON_BYTES })
+    } else {
+      // A close would only queue a frame and leave the socket connecting.
+      connection.socket.cancel()
     }
   }
 
   /** Ends every socket without events: nothing is left to hear them. */
   fun destroy() {
     val sockets = synchronized(connections) {
+      destroyed = true
       connections.values.map { it.socket }.also { connections.clear() }
     }
     for (socket in sockets) socket.cancel()
@@ -91,8 +102,8 @@ internal class Sockets(
   private fun connection(id: Int) = synchronized(connections) { connections[id] }
 
   private inner class Listener(private val id: Int) : WebSocketListener() {
-    override fun onOpen(webSocket: WebSocket, response: Response) {
-      synchronized(connections) { connections[id]?.opened = true }
+    override fun onOpen(webSocket: WebSocket, response: Response) = synchronized(connections) {
+      connections[id]?.opened = true
       send("open")
     }
 
@@ -109,19 +120,21 @@ internal class Sockets(
     override fun onClosed(webSocket: WebSocket, code: Int, reason: String) =
       finish(code, reason, clean = true)
 
-    override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-      val requested = connection(id)?.requestedCloseCode
-      if (requested == null) send("error", "message" to (t.message ?: t.javaClass.simpleName))
-      finish(requested ?: ABNORMAL_CLOSURE, "", clean = requested != null)
+    override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) =
+      synchronized(connections) {
+        val requested = connections[id]?.requestedCloseCode
+        if (requested == null) send("error", "message" to (t.message ?: t.javaClass.simpleName))
+        finish(requested ?: ABNORMAL_CLOSURE, "", clean = requested != null)
+      }
+
+    private fun send(event: String, vararg body: Pair<String, Any?>) = synchronized(connections) {
+      if (id in connections) emit(event, mapOf("id" to id, *body))
     }
 
-    private fun send(event: String, vararg body: Pair<String, Any?>) {
-      if (connection(id) != null) emit(event, mapOf("id" to id, *body))
-    }
-
-    private fun finish(code: Int, reason: String, clean: Boolean) {
-      send("close", "code" to code, "reason" to reason, "wasClean" to clean)
-      synchronized(connections) { connections.remove(id) }
+    private fun finish(code: Int, reason: String, clean: Boolean) = synchronized(connections) {
+      if (connections.remove(id) != null) {
+        emit("close", mapOf("id" to id, "code" to code, "reason" to reason, "wasClean" to clean))
+      }
     }
   }
 }

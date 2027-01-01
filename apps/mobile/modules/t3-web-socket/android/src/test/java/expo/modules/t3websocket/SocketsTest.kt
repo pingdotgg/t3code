@@ -1,7 +1,9 @@
 package expo.modules.t3websocket
 
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
 import mockwebserver3.SocketEffect
@@ -112,5 +114,60 @@ class SocketsTest {
     val id = sockets.connect(url, emptyList(), emptyMap())
     assertEquals("error", next().first)
     assertClosed(id, 1006, clean = false)
+  }
+
+  @Test fun `a code that no close frame can carry goes out as a normal closure`() {
+    val received = LinkedBlockingQueue<Int>()
+    server.enqueue(
+      upgrade(object : WebSocketListener() {
+        override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+          received.add(code)
+          webSocket.cancel()
+        }
+      })
+    )
+    val id = sockets.connect(url, emptyList(), emptyMap())
+    next()
+    sockets.close(id, 1006, "")
+    assertEquals(1000, received.poll(5, TimeUnit.SECONDS))
+    assertClosed(id, 1000, clean = true)
+  }
+
+  @Test fun `more sockets than OkHttp runs requests all open`() {
+    val many = Sockets { event, body -> events.add(event to body) }
+    try {
+      repeat(100) { server.enqueue(upgrade()) }
+      val ids = List(100) { many.connect(url, emptyList(), emptyMap()) }
+      assertEquals(ids.toSet(), List(100) { next().second["id"] }.toSet())
+    } finally {
+      many.destroy()
+    }
+  }
+
+  // Expo throws for an event of a module that is gone, on OkHttp's thread, which ends the app.
+  @Test fun `destroy waits for the events of a failure and lets none follow`() {
+    val emitting = CountDownLatch(1)
+    val finishEmitting = CountDownLatch(1)
+    val sockets = Sockets { event, body ->
+      emitting.countDown()
+      finishEmitting.await()
+      events.add(event to body)
+    }
+    server.enqueue(MockResponse(code = 401))
+    val id = sockets.connect(url, emptyList(), emptyMap())
+    emitting.await()
+    val destroy = thread { sockets.destroy() }
+    while (destroy.state == Thread.State.RUNNABLE) Thread.onSpinWait()
+    assertEquals(Thread.State.BLOCKED, destroy.state)
+    finishEmitting.countDown()
+    destroy.join()
+    assertEquals("error", events.poll()?.first)
+    assertEquals("close", events.poll()?.first)
+    server.takeRequest()
+
+    sockets.connect(url, emptyList(), emptyMap())
+    sockets.close(id, 1000, "")
+    assertNull(server.takeRequest(300, TimeUnit.MILLISECONDS))
+    assertNull(events.poll())
   }
 }
