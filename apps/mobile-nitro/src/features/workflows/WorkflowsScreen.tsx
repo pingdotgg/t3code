@@ -382,6 +382,7 @@ export function WorkflowsScreen(props?: { readonly standalone?: boolean }) {
               {kinds.length === 0 ? null : (
                 <ScrollView
                   key="kinds"
+                  showsHorizontalScrollIndicator={false}
                   layout={{ flex: undefined, flexDirection: "row", height: 40 }}
                 >
                   <ScrollViewContent
