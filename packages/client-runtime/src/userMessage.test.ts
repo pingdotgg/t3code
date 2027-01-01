@@ -141,6 +141,12 @@ describe("withLiteralBareMarkers", () => {
 });
 
 describe("resolveOwnMessageTitle", () => {
+  it("keeps emoji intact at the title limit", () => {
+    const prefix = "a".repeat(139);
+    const own = { role: "user", createdBy: "user", text: prefix + "😀" } as const;
+    expect(resolveOwnMessageTitle(own)).toBe(prefix);
+  });
+
   it("titles only messages the user wrote, with references as their labels", () => {
     const own = { role: "user", createdBy: "user", text: "Fix it" } as const;
     expect(

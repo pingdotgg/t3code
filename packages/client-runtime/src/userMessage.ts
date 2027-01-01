@@ -226,6 +226,7 @@ export function resolveOwnMessageTitle(
   return replaceComposerContextReferences(text, (reference) => reference.label || reference.kind)
     .trim()
     .slice(0, 140)
+    .replace(/[\uD800-\uDBFF]$/u, "")
     .replace(/\s+/gu, " ");
 }
 
