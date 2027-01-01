@@ -983,6 +983,47 @@ describe("Regressions: Run Execution", () => {
     );
   });
 
+  it.effect("[#70637] a shell the provider still runs after the close stays running", () => {
+    const t1 = Thread.ref("closed-session-surviving-shell");
+    return Story.make({
+      name: "closed-session-surviving-shell",
+      providers: {
+        codex: {
+          backgroundTaskProbeAfterStop: () => Effect.succeed((nativeId) => nativeId === "shell-1"),
+        },
+      },
+    })(
+      Story.runningTurn(t1, "serve and build"),
+      Story.emit(
+        Provider.commandItem(t1, { id: "serve", command: "sleep 900", nativeId: "shell-1" }),
+      ),
+      Story.emit(
+        Provider.turnItem(t1, {
+          id: "build",
+          type: "command_execution",
+          input: "make",
+          status: "running",
+        }),
+      ),
+      Story.closeSession(t1),
+      // The shared server confirms the turn's interrupt but could not remove the shell.
+      Story.call(Provider.interruptTurn, { threadId: t1 }),
+      Story.succeed(Provider.interruptTurn),
+      Story.runs(t1, ["failed"]),
+      Story.projection(t1, (p) => {
+        assert.deepEqual(
+          p.turnItems.flatMap((item) =>
+            item.type === "command_execution" ? [[item.id, item.status]] : [],
+          ),
+          [
+            ["serve", "running"],
+            ["build", "interrupted"],
+          ],
+        );
+      }),
+    );
+  });
+
   it.effect("[#65778] a native child's completion is stored once writes work again", () => {
     const parent = Thread.ref("failed-completion-parent");
     const child = Thread.ref("failed-completion-child");
