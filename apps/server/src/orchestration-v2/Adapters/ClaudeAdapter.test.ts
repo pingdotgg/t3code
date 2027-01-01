@@ -6352,7 +6352,7 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
       const h = yield* makeClaudeHarness();
       yield* h.startTurn("Check the build log");
       const id = "bash-saved";
-      const stdout = "build log line\n".repeat(2000);
+      const stdout = "Error: ENOENT: no such file or directory\n".repeat(500);
       const path = "/home/user/.claude/projects/example/tool-results/build.txt";
       yield* h.claude.emitAndWait(
         F.assistantToolUse({ id, name: "Bash", input: { command: "cat build.log" } }),
@@ -6380,6 +6380,7 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
         type: "command_execution",
         output: stdout,
         savedOutputPath: path,
+        outputIndicatesFailure: false,
       });
     }).pipe(Effect.provide(layerAdapterTest)),
   );
@@ -13146,7 +13147,7 @@ describe("ClaudeAdapter subagents, workflows & native goals", () => {
       yield* h.awaitTerminal(1);
 
       yield* h.claude.emitAll([
-        subagentToolResult(TOOL_USE_ID, STRADDLING),
+        subagentToolResult(TOOL_USE_ID, STRADDLING, "a1b2c3d fix: retry on ENOENT"),
         ...subagentAssistant({
           parentToolUseId: TOOL_USE_ID,
           text: "Still auditing.",
@@ -13179,7 +13180,10 @@ describe("ClaudeAdapter subagents, workflows & native goals", () => {
         h.publishedRoster().find((t) => t.taskId === "idle-shell"),
         { command: "git log -5", itemId: latestItem(IDLE_BASH)?.id },
       );
-      assert.equal(latestItem(STRADDLING)?.status, "completed");
+      assert.deepInclude(latestItem(STRADDLING), {
+        status: "completed",
+        outputIndicatesFailure: false,
+      });
       assert.lengthOf(h.continuationRequests, 0);
 
       yield* h.claude.emitAll([

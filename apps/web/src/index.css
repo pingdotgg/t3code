@@ -1154,7 +1154,6 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   }
 
   [data-preview-panel-mode="inline"] [data-right-panel-surface-content] [data-surface-subheader] {
-    height: calc(var(--spacing) * 7);
     min-height: calc(var(--spacing) * 7);
     margin-bottom: calc(var(--spacing) * 3);
     border-bottom-color: transparent;
@@ -1884,7 +1883,7 @@ html[data-theme-id="t3-chat"] [data-app-sidebar] {
   --contrast-placeholder: color-mix(
     in oklab,
     color-mix(in oklab, var(--placeholder) var(--appearance-contrast-base), var(--background)),
-    var(--appearance-contrast-target) var(--appearance-contrast-boost)
+    var(--appearance-contrast-target) var(--appearance-contrast-border-boost)
   );
   --contrast-secondary-label: color-mix(
     in oklab,

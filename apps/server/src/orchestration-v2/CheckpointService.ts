@@ -612,6 +612,11 @@ export const layer: Layer.Layer<
       repositoryStates.set(scopeId, { ...state, seenAt });
     });
 
+    const hasRepeatedTimeouts = (cwd: string) =>
+      Cache.getOption(captureTimeouts, cwd).pipe(
+        Effect.map((timeouts) => Option.isSome(timeouts) && timeouts.value >= 2),
+      );
+
     const skipBaselineAfterRepeatedTimeouts = Effect.fnUntraced(function* (input: {
       readonly scope: OrchestrationV2CheckpointScope;
       readonly ordinalWithinScope: number;
@@ -621,8 +626,7 @@ export const layer: Layer.Layer<
         return true;
       }
       if (yield* FiberMap.has(preparations, input.scope.cwd)) return true;
-      const timeouts = yield* Cache.getOption(captureTimeouts, input.scope.cwd);
-      if (Option.isNone(timeouts) || timeouts.value < 2) return false;
+      if (!(yield* hasRepeatedTimeouts(input.scope.cwd))) return false;
       yield* Effect.logWarning(
         "orchestration V2 checkpoint baseline skipped after repeated capture timeouts",
         { scopeId: input.scope.id, ordinalWithinScope: input.ordinalWithinScope },
@@ -709,6 +713,38 @@ export const layer: Layer.Layer<
         return;
       }
       return yield* captureScopeBaselineLocked(input);
+    });
+
+    // Most turns inherit the snapshot the turn before them left. Finding it needs neither the
+    // repositories inside the folder nor a probe that the folder is one itself. Any doubt answers
+    // no, and `captureScopeBaseline` then looks again and reports what is wrong.
+    const hasInheritedBaseline = Effect.fnUntraced(function* (input: {
+      readonly scope: OrchestrationV2CheckpointScope;
+      readonly ordinalWithinScope: number;
+      readonly sourceOrdinalWithinScope?: number | undefined;
+    }) {
+      // A thread's first turn has none.
+      if (input.ordinalWithinScope === 0) return false;
+      // `captureScopeBaseline` may skip these without the lock. It decides after the scan, as
+      // another thread's capture can end the backoff meanwhile.
+      if (
+        input.sourceOrdinalWithinScope === undefined &&
+        (oversizedScopes.has(input.scope.id) ||
+          (yield* FiberMap.has(preparations, input.scope.cwd)) ||
+          (yield* hasRepeatedTimeouts(input.scope.cwd)))
+      ) {
+        return false;
+      }
+      const checkpointRef = yield* checkpointRefFor({
+        scopeId: input.scope.id,
+        ordinalWithinScope: input.ordinalWithinScope,
+      });
+      // Under the lock, to wait for a snapshot of the folder already in progress. Another thread can
+      // still start one while the folders are scanned.
+      return yield* withWorkspaceLock(
+        input.scope.cwd,
+        checkpointStore.hasCheckpointRef({ cwd: input.scope.cwd, checkpointRef }),
+      ).pipe(Effect.orElseSucceed(() => false));
     });
 
     // A clean repository is only noted, which costs one status. One with uncommitted work is
@@ -1565,11 +1601,17 @@ export const layer: Layer.Layer<
     const captureBaseline: CheckpointServiceV2Shape["captureBaseline"] = Effect.fn(
       "CheckpointService.captureBaseline",
     )(function* (input) {
-      const repositories =
-        input.thread === undefined
-          ? []
-          : yield* repositoryScopes({ rootScope: input.scope, ...input.thread });
+      const [inherited, repositories] = yield* Effect.all(
+        [
+          hasInheritedBaseline(input),
+          input.thread === undefined
+            ? Effect.succeed([])
+            : repositoryScopes({ rootScope: input.scope, ...input.thread }),
+        ],
+        { concurrency: 2 },
+      );
       if (repositories.length === 0) {
+        if (inherited) return;
         return yield* captureScopeBaseline({ ...input, excludePaths: undefined });
       }
       const nested = yield* resolveNestedScopePaths([input.scope, ...repositories]);
@@ -1577,7 +1619,11 @@ export const layer: Layer.Layer<
       // is still the caller's to report once they have had their turn.
       const [root] = yield* Effect.all(
         [
-          Effect.exit(captureScopeBaseline({ ...input, excludePaths: nested.get(input.scope.id) })),
+          inherited
+            ? Effect.succeed(Exit.void)
+            : Effect.exit(
+                captureScopeBaseline({ ...input, excludePaths: nested.get(input.scope.id) }),
+              ),
           captureRepositoryBaselines({
             scopes: repositories,
             ordinalWithinScope: input.ordinalWithinScope,
