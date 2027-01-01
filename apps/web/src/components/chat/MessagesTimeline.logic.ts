@@ -1372,10 +1372,15 @@ function groupTimelineEntriesByTurn(
     const runId = foldTargets?.get(resolvedRunId) ?? previousKey;
     let group = groupsByRunId.get(runId);
     if (!group) {
+      // After a history gap, the last loaded prompt can belong to an earlier run.
+      // A prompt without a run ID can't be told apart, so it still counts.
       group = {
         entries: [],
         runless: runId === runlessKey,
-        startBoundary: pendingBoundary?.createdAt ?? null,
+        startBoundary:
+          runlessKey !== null || responseKey === runId
+            ? (pendingBoundary?.createdAt ?? null)
+            : null,
         anchorEntryId: pendingBoundary?.anchorEntryId ?? entry.id,
         steerSegments: [],
         wakeSegments: [],

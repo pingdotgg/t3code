@@ -27,6 +27,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as AntigravityInstallation from "./AntigravityInstallation.ts";
 import * as ModelManifest from "./ModelManifest.ts";
+import * as VendorCliInstallation from "./VendorCliInstallation.ts";
 import { type AntigravityCliReleaseAsset } from "./antigravityCliRelease.ts";
 
 const serverContents = "antigravity runtime\n";
@@ -440,6 +441,28 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
       }),
   );
 
+  it.effect("offers no removal after cancelling the first vendor fallback download", () =>
+    Effect.gen(function* () {
+      const { installation, baseDir } = yield* makeHarness({ body: Stream.never });
+      const vendor = yield* VendorCliInstallation.make({
+        scriptCommand: () => ({ command: process.execPath, args: ["-e", "process.exit(1)"] }),
+      });
+      const started = yield* vendor.start({
+        driver: "antigravity",
+        env: { PATH: baseDir },
+        fallback: installation,
+      });
+      yield* vendor.changes("antigravity").pipe(
+        Stream.filter((state) => state.totalBytes !== null),
+        Stream.runHead,
+      );
+      const cancelled = yield* vendor.cancel("antigravity", started.operationId!);
+      const expected = { phase: "cancelled", canRemove: false };
+      expect(yield* installation.state).toMatchObject(expected);
+      expect(cancelled).toMatchObject(expected);
+    }),
+  );
+
   it.effect.skipIf(hostPlatform === "win32" || process.getuid?.() === 0)(
     "still offers removal when a nonempty versions folder cannot be listed",
     () =>
@@ -831,6 +854,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
         yield* installation.start;
         const state = yield* terminalState(installation);
         expect(state.phase).toBe("failed");
+        expect(state.canRemove).toBe(true);
         expect(state.message).toBeTruthy();
         expect(validations).toEqual([]);
         yield* Deferred.await(stagingReleased);
