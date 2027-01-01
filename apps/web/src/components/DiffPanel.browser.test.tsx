@@ -320,10 +320,136 @@ it.each([
     AsyncResult.success({
       taskFolder: {
         root: cwd,
-        repositories: [{ repositoryPath: repository, name: "api", worktreePath: repository }],
+        repositories: [
+          { repositoryPath: "/project/web", name: "web", worktreePath: `${cwd}/web` },
+          { repositoryPath: "/project/api", name: "api", worktreePath: repository },
+        ],
       },
     }),
   );
+  useDiffPanelStore.getState().selectGitScope(context.threadRef, "unstaged", "/project/api");
+  await using screen = await render(
+    <RegistryContext.Provider value={context.registry}>
+      <div style={{ height: 600, display: "flex", flexDirection: "column" }}>
+        <DiffPanel
+          threadRef={context.threadRef}
+          composerDraftTarget={context.threadRef}
+          workspaceMutationId={null}
+          visible
+        />
+      </div>
+    </RegistryContext.Provider>,
+  );
+  await expect.element(screen.getByRole("button", { name: "Repository: api" })).toBeVisible();
+  await userEvent.click(screen.getByText(path, { exact: true }));
+  const { activeSurfaceId } = selectThreadRightPanelState(
+    useRightPanelStore.getState().byThreadKey,
+    context.threadRef,
+  );
+  expect(activeSurfaceId?.startsWith("file:") ? activeSurfaceId : null).toBe(surface);
+  expect(state.editorOpens).toEqual(surface === null ? [`${repository}/${path}`] : []);
+});
+
+it("starts the file list below toolbar controls that wrap in a narrow right panel", async () => {
+  using context = setup(null);
+  const metadata = preview();
+  const source = {
+    ...metadata.sources[0]!,
+    files: [{ path: "notes.txt", previousPath: null, additions: 6, deletions: 0 }],
+  };
+  state.previews.set(null, Atom.make(AsyncResult.success({ ...metadata, sources: [source] })));
+  state.project = { ...state.project, trackedFolders: [{}] };
+  state.taskFolder = Atom.make(
+    AsyncResult.success({
+      taskFolder: {
+        root: cwd,
+        repositories: [{ repositoryPath: "/project/api", name: "api", worktreePath: `${cwd}/api` }],
+      },
+    }),
+  );
+  useDiffPanelStore.getState().selectGitScope(context.threadRef, "branch", "/project/api");
+  await using screen = await render(
+    <RegistryContext.Provider value={context.registry}>
+      <div data-preview-panel-mode="inline" style={{ width: 534 }}>
+        <div data-right-panel-surface-content style={{ height: 600 }}>
+          <DiffPanel
+            mode="embedded"
+            threadRef={context.threadRef}
+            composerDraftTarget={context.threadRef}
+            workspaceMutationId={null}
+            visible
+          />
+        </div>
+      </div>
+    </RegistryContext.Provider>,
+  );
+  const scope = screen.getByRole("button", { name: "Diff scope: Changes" });
+  const actions = screen.getByRole("button", { name: "Collapse all files" });
+  await expect.element(screen.getByRole("button", { name: "Repository: api" })).toBeVisible();
+  await expect.element(actions).toBeVisible();
+  const controls = actions.element().getBoundingClientRect();
+  expect(controls.top).toBeGreaterThanOrEqual(scope.element().getBoundingClientRect().bottom);
+  const files = actions.element().closest("[data-surface-subheader]")!.nextElementSibling!;
+  expect(files.getBoundingClientRect().top).toBeGreaterThanOrEqual(controls.bottom);
+});
+
+// A repository the picker selects in a plain task folder has a status of its own.
+it.each([
+  { checkout: "the thread folder", repository: null },
+  { checkout: "another repository", repository: `${cwd}/api` },
+])("rereads the Uncommitted list after the Git menu commits $checkout", async ({ repository }) => {
+  using context = setup(null);
+  const path = "committed.txt";
+  const metadata = preview();
+  const source = {
+    ...metadata.sources[0]!,
+    kind: "working-tree" as const,
+    files: [{ path, previousPath: null, additions: 1, deletions: 0 }],
+  };
+  let reads = 0;
+  state.previews.set(
+    null,
+    Atom.readable(() => {
+      reads += 1;
+      return AsyncResult.success({ ...metadata, sources: [source] });
+    }),
+  );
+  const dirty = (insertions: number) =>
+    AsyncResult.success({
+      isRepo: true,
+      hasPrimaryRemote: true,
+      isDefaultRef: false,
+      refName: "dev",
+      hasWorkingTreeChanges: insertions > 0,
+      workingTree: { rootPath: cwd, files: [], insertions, deletions: 0 },
+      hasUpstream: true,
+      aheadCount: 0,
+      behindCount: 0,
+      pr: null,
+    });
+  const status = Atom.make(dirty(1));
+  if (repository === null) {
+    state.status = status;
+  } else {
+    state.status = Atom.make(
+      AsyncResult.success({
+        ...AsyncResult.getOrThrow(dirty(0)),
+        isRepo: false,
+        refName: null,
+        workingTree: { files: [], insertions: 0, deletions: 0 },
+      }),
+    );
+    state.statusByCwd.set(repository, status);
+    state.project = { ...state.project, trackedFolders: [{}] };
+    state.taskFolder = Atom.make(
+      AsyncResult.success({
+        taskFolder: {
+          root: cwd,
+          repositories: [{ repositoryPath: repository, name: "api", worktreePath: repository }],
+        },
+      }),
+    );
+  }
   useDiffPanelStore.getState().selectGitScope(context.threadRef, "unstaged");
   await using screen = await render(
     <RegistryContext.Provider value={context.registry}>
@@ -337,91 +463,12 @@ it.each([
       </div>
     </RegistryContext.Provider>,
   );
-  await userEvent.click(screen.getByText(path, { exact: true }));
-  const { activeSurfaceId } = selectThreadRightPanelState(
-    useRightPanelStore.getState().byThreadKey,
-    context.threadRef,
-  );
-  expect(activeSurfaceId?.startsWith("file:") ? activeSurfaceId : null).toBe(surface);
-  expect(state.editorOpens).toEqual(surface === null ? [`${repository}/${path}`] : []);
+  await expect.element(screen.getByText(path, { exact: true })).toBeVisible();
+  const readsBeforeCommit = reads;
+  // The commit leaves nothing uncommitted, and status says so.
+  context.registry.set(status, dirty(0));
+  await vi.waitFor(() => expect(reads).toBeGreaterThan(readsBeforeCommit));
 });
-
-// A repository the picker selects in a plain task folder has a status of its own.
-it.each([{ checkout: "the thread folder", repository: null }])(
-  "rereads the Uncommitted list after the Git menu commits $checkout",
-  async ({ repository }) => {
-    using context = setup(null);
-    const path = "committed.txt";
-    const metadata = preview();
-    const source = {
-      ...metadata.sources[0]!,
-      kind: "working-tree" as const,
-      files: [{ path, previousPath: null, additions: 1, deletions: 0 }],
-    };
-    let reads = 0;
-    state.previews.set(
-      null,
-      Atom.readable(() => {
-        reads += 1;
-        return AsyncResult.success({ ...metadata, sources: [source] });
-      }),
-    );
-    const dirty = (insertions: number) =>
-      AsyncResult.success({
-        isRepo: true,
-        hasPrimaryRemote: true,
-        isDefaultRef: false,
-        refName: "dev",
-        hasWorkingTreeChanges: insertions > 0,
-        workingTree: { rootPath: cwd, files: [], insertions, deletions: 0 },
-        hasUpstream: true,
-        aheadCount: 0,
-        behindCount: 0,
-        pr: null,
-      });
-    const status = Atom.make(dirty(1));
-    if (repository === null) {
-      state.status = status;
-    } else {
-      state.status = Atom.make(
-        AsyncResult.success({
-          ...AsyncResult.getOrThrow(dirty(0)),
-          isRepo: false,
-          refName: null,
-          workingTree: { files: [], insertions: 0, deletions: 0 },
-        }),
-      );
-      state.statusByCwd.set(repository, status);
-      state.project = { ...state.project, trackedFolders: [{}] };
-      state.taskFolder = Atom.make(
-        AsyncResult.success({
-          taskFolder: {
-            root: cwd,
-            repositories: [{ repositoryPath: repository, name: "api", worktreePath: repository }],
-          },
-        }),
-      );
-    }
-    useDiffPanelStore.getState().selectGitScope(context.threadRef, "unstaged");
-    await using screen = await render(
-      <RegistryContext.Provider value={context.registry}>
-        <div style={{ height: 600, display: "flex", flexDirection: "column" }}>
-          <DiffPanel
-            threadRef={context.threadRef}
-            composerDraftTarget={context.threadRef}
-            workspaceMutationId={null}
-            visible
-          />
-        </div>
-      </RegistryContext.Provider>,
-    );
-    await expect.element(screen.getByText(path, { exact: true })).toBeVisible();
-    const readsBeforeCommit = reads;
-    // The commit leaves nothing uncommitted, and status says so.
-    context.registry.set(status, dirty(0));
-    await vi.waitFor(() => expect(reads).toBeGreaterThan(readsBeforeCommit));
-  },
-);
 
 it.each([false])(
   "expands an unloaded file on the first click with default collapse %s",
@@ -667,8 +714,57 @@ it("does not call a declined edit's message an unsupported diff", async () => {
   expect(screen.getByText(/Unsupported diff format/).query()).toBeNull();
 });
 
-it("selects the first matching base ref on Enter after searching", async () => {
+const apiTaskFolder = {
+  taskFolder: {
+    root: cwd,
+    projectIsWorktree: false,
+    repositories: [{ repositoryPath: "/project/api", worktreePath: `${cwd}/api`, name: "api" }],
+  },
+};
+
+it("retries repository discovery when the task folder could not be loaded", async () => {
   using context = setup("origin/orphan");
+  let failed = true;
+  state.taskFolder = Atom.make(() =>
+    failed
+      ? AsyncResult.fail(new Error("Cannot list worktrees"))
+      : AsyncResult.success(apiTaskFolder),
+  );
+  useDiffPanelStore.getState().selectGitScope(context.threadRef, "branch", "/project/api");
+  await using screen = await render(
+    <RegistryContext.Provider value={context.registry}>
+      <DiffPanel
+        threadRef={context.threadRef}
+        composerDraftTarget={context.threadRef}
+        workspaceMutationId={null}
+        visible
+      />
+    </RegistryContext.Provider>,
+  );
+  await expect.element(screen.getByText("Cannot list worktrees")).toBeVisible();
+  failed = false;
+  await userEvent.click(screen.getByRole("button", { name: "Refresh diff" }));
+  await expect.element(screen.getByRole("button", { name: "Repository: api" })).toBeVisible();
+});
+
+it("selects the first matching base ref on Enter after searching in the default checkout", async () => {
+  using context = setup("origin/orphan");
+  state.taskFolder = Atom.make(AsyncResult.success(apiTaskFolder));
+  const metadata = preview();
+  state.previews.set(
+    "main",
+    Atom.make(
+      AsyncResult.success({
+        ...metadata,
+        sources: [
+          {
+            ...metadata.sources[0]!,
+            files: [{ path: "api.test.ts", previousPath: null, additions: 2, deletions: 0 }],
+          },
+        ],
+      }),
+    ),
+  );
   useDiffPanelStore.getState().selectBranchBaseRef(context.threadRef, "main");
   await using screen = await render(
     <RegistryContext.Provider value={context.registry}>
@@ -693,6 +789,7 @@ it("selects the first matching base ref on Enter after searching", async () => {
       baseRef: "origin/orphan",
     });
     expect(useDiffPanelStore.getState().branchBaseRefByThreadKey[key]).toBe("origin/orphan");
+    expect(useDiffPanelStore.getState().gitRepositoryPathByThreadKey[key]).toBe("/project/api");
   });
 });
 it("skips diff, patch, status, checkpoint, and ref queries while hidden and loads them on show", async () => {
@@ -1120,10 +1217,17 @@ it("reopens a sheet at the line it was left on in a file past the first batch", 
   };
   {
     await using _screen = await render(panel());
-    await vi.waitFor(() => {
+    await vi.waitFor(async () => {
       const offset = lineOffset();
       if (offset === null) scroller().scrollTop = scroller().scrollHeight;
-      else if (offset !== -40) scroller().scrollTop += offset + 40;
+      else if (offset !== -40) {
+        // The panel saves its place on the scroll event; leaving before it saves the place before.
+        const scrolled = new Promise((resolve) =>
+          scroller().addEventListener("scroll", resolve, { once: true }),
+        );
+        scroller().scrollTop += offset + 40;
+        await scrolled;
+      }
       expect(offset).toBe(-40);
     });
   }
