@@ -35,7 +35,7 @@ it.effect("shows placeholder rows only until the environment's own shell is read
       }),
     );
     const placeholders = Atom.make(new Map<EnvironmentId, EnvironmentShellState>());
-    const shells = createEnvironmentShellAtoms(runtime, placeholders);
+    const shells = createEnvironmentShellAtoms(runtime, { placeholders });
     const registry = AtomRegistry.make();
     const shown = yield* Queue.unbounded<number | undefined>();
     registry.subscribe(shells.stateValueAtom(ENVIRONMENT_ID), (state) =>

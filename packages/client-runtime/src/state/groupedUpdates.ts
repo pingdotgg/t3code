@@ -17,10 +17,14 @@ const MAX_LAUNCH_MS = 1_500;
 export interface GroupUpdatesOptions<A> {
   /**
    * Whether a value is what the user waits for, such as an environment that is up to date. A change
-   * to it waits only for others like it, and not for values that keep changing meanwhile. Once no
-   * followed value is left that could join, it does not wait.
+   * to it waits only for others like it, and not for values that keep changing meanwhile.
    */
   readonly upToDate?: (value: A) => boolean;
+  /**
+   * True while this value is about to come up to date. While that is true of none, one that did
+   * does not wait for others.
+   */
+  readonly behind?: Atom.Atom<boolean>;
 }
 
 const groupingRegistries = new WeakSet<AtomRegistry.AtomRegistry>();
@@ -40,7 +44,7 @@ let firstChangeAt = 0;
 let lastChangeAt = 0;
 /** When the last value came up to date, if that waits. */
 let lastUpToDateAt = Infinity;
-/** Followed values that are not up to date yet. */
+/** Followed values that are about to come up to date. */
 const behind = new Set<() => void>();
 /** The timer that waits for a group, as opposed to the one that times a redraw. */
 let waitsForGroup = false;
@@ -90,6 +94,14 @@ const scheduleGroup = () => {
   );
 };
 
+/** Ends the wait for others to come up to date once none is about to. */
+const stopWaitingForNone = () => {
+  if (behind.size > 0 || lastUpToDateAt === Infinity || !waitsForGroup || waiting.size === 0)
+    return;
+  clearTimeout(timer);
+  scheduleGroup();
+};
+
 /** For an action that decides from these values: what waits for a group publishes now. */
 export const publishWaitingUpdates = (): void => {
   clearTimeout(timer);
@@ -137,31 +149,34 @@ export const pauseUpdateGroups = (paused: boolean): void => {
  */
 export const groupUpdates = <A>(
   source: Atom.Atom<A>,
-  { upToDate }: GroupUpdatesOptions<A> = {},
+  { upToDate, behind: behindAtom }: GroupUpdatesOptions<A> = {},
 ): Atom.Atom<A> =>
   Atom.readable(
     (get) => {
       if (!groupingRegistries.has(get.registry)) return get(source);
       let latest = get.once(source);
       const publish = () => get.setSelf(get.once(source));
-      if (upToDate?.(latest) === false) behind.add(publish);
       get.addFinalizer(() => {
         waiting.delete(publish);
-        behind.delete(publish);
+        if (behind.delete(publish)) stopWaitingForNone();
       });
+      if (behindAtom !== undefined) {
+        const setBehind = (isBehind: boolean) => {
+          if (isBehind) behind.add(publish);
+          else if (behind.delete(publish)) stopWaitingForNone();
+        };
+        setBehind(get.once(behindAtom));
+        get.subscribe(behindAtom, setBehind);
+      }
       get.subscribe(source, (value) => {
+        const cameUpToDate = upToDate?.(latest) === false && upToDate(value);
         latest = value;
         lastChangeAt = performance.now();
         if (waiting.size === 0) firstChangeAt = lastChangeAt;
         waiting.add(publish);
-        if (upToDate?.(value) === false) behind.add(publish);
-        else if (behind.delete(publish)) {
+        if (cameUpToDate) {
           lastUpToDateAt = lastChangeAt;
-          // Nothing else can join, so the timer that waits for more starts again without a wait.
-          if (behind.size === 0 && waitsForGroup) {
-            clearTimeout(timer);
-            timer = undefined;
-          }
+          stopWaitingForNone();
         }
         if (timersPaused) publishGroup();
         else if (timer === undefined) scheduleGroup();

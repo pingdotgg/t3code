@@ -6,7 +6,12 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import type { ConnectionCatalogEntry } from "../connection/catalog.ts";
-import { AVAILABLE_CONNECTION_STATE, PrimaryConnectionTarget } from "../connection/model.ts";
+import {
+  AVAILABLE_CONNECTION_STATE,
+  hostAnswered,
+  PrimaryConnectionTarget,
+  type SupervisorConnectionState,
+} from "../connection/model.ts";
 import {
   groupUpdates,
   groupUpdatesIn,
@@ -235,6 +240,7 @@ describe("grouped environment updates", () => {
     const grouped = shells.map((shell) =>
       groupUpdates(shell, {
         upToDate: (state) => state !== "cached",
+        behind: Atom.make((get) => get(shell) === "cached"),
       }),
     );
     const list = Atom.make((get) => grouped.map((shell) => get(shell)).join());
@@ -273,6 +279,63 @@ describe("grouped environment updates", () => {
     vi.advanceTimersByTime(1);
     expect(seen.at(-1)).toBe("live again,live,live");
     registry.dispose();
+  });
+});
+
+describe("rows of machines that came up to date", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("do not wait for a machine that is switched off, fails or is removed", async () => {
+    vi.useFakeTimers();
+    const connecting = (stage: "preparing" | "opening"): SupervisorConnectionState => ({
+      ...AVAILABLE_CONNECTION_STATE,
+      phase: "connecting",
+      stage,
+    });
+    const machine = () => {
+      const connection = Atom.make(connecting("opening"));
+      const shell = Atom.make("synchronizing");
+      const rows = groupUpdates(shell, {
+        upToDate: (status) => status === "live",
+        behind: Atom.make((get) => hostAnswered(get(connection)) && get(shell) !== "live"),
+      });
+      return { connection, shell, rows };
+    };
+    for (const [end, waits] of [
+      ["answers", true],
+      ["off", false],
+      ["fails", false],
+      ["removed", false],
+    ] as const) {
+      const registry = AtomRegistry.make();
+      groupUpdatesIn(registry);
+      const [fresh, other, noise] = [machine(), machine(), Atom.make(0)];
+      if (end === "off") registry.set(other.connection, connecting("preparing"));
+      const seen: Array<string> = [];
+      registry.subscribe(fresh.rows, (value) => seen.push(value));
+      registry.subscribe(groupUpdates(noise), () => {});
+      registry.get(fresh.rows);
+      const remove = registry.subscribe(other.rows, () => {});
+      registry.get(other.rows);
+      // A group was just shown, so that the next one waits.
+      registry.set(noise, 1);
+      publishWaitingUpdates();
+      vi.advanceTimersByTime(1);
+
+      registry.set(fresh.shell, "live");
+      if (end === "fails") {
+        registry.set(other.connection, { ...AVAILABLE_CONNECTION_STATE, phase: "backoff" });
+      }
+      if (end === "removed") remove();
+      await vi.advanceTimersByTimeAsync(5);
+      expect(seen, end).toEqual(waits ? [] : ["live"]);
+      await vi.advanceTimersByTimeAsync(MAX_GROUP_MS);
+      expect(seen, end).toEqual(["live"]);
+      registry.dispose();
+      await vi.advanceTimersByTimeAsync(MAX_GROUP_MS);
+    }
   });
 });
 

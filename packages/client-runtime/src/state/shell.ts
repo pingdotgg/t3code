@@ -197,10 +197,19 @@ const withPlaceholder = <E>(
     (refresh) => refresh(live),
   );
 
-/** `placeholders` holds states to show before the environments' own shells are read. */
+/**
+ * `placeholders` holds states to show before the environments' own shells are read. With
+ * `hostAnsweredAtom`, fresh rows do not wait for a machine that is switched off (see `groupUpdates`).
+ */
 export function createEnvironmentShellAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentShells.EnvironmentShells | R, E>,
-  placeholders?: Atom.Atom<Map<EnvironmentId, EnvironmentShellState>>,
+  {
+    placeholders,
+    hostAnsweredAtom,
+  }: {
+    readonly placeholders?: Atom.Atom<Map<EnvironmentId, EnvironmentShellState>>;
+    readonly hostAnsweredAtom?: (environmentId: EnvironmentId) => Atom.Atom<boolean>;
+  } = {},
 ) {
   const stateOf = (result: AsyncResult.AsyncResult<EnvironmentShellState, unknown>) =>
     AsyncResult.getOrElse(result, () => EMPTY_SHELL_STATE);
@@ -217,6 +226,11 @@ export function createEnvironmentShellAtoms<R, E>(
   const stateAtom = Atom.family((environmentId: EnvironmentId) => {
     const live = groupUpdates(sourceAtom(environmentId), {
       upToDate: (result) => stateOf(result).status === "live",
+      behind: Atom.make(
+        (get) =>
+          stateOf(get(sourceAtom(environmentId))).status === "synchronizing" &&
+          (hostAnsweredAtom === undefined || get(hostAnsweredAtom(environmentId))),
+      ),
     });
     return placeholders === undefined ? live : withPlaceholder(live, placeholders, environmentId);
   });
