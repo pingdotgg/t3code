@@ -30,6 +30,11 @@ import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { ClaudeProviderCapabilities } from "./Adapters/ClaudeAdapter.ts";
+import {
+  CLAUDE_AGENT_SDK_REPLAY_PROTOCOL,
+  ClaudeOrchestratorReplayHarness,
+} from "./Adapters/ClaudeAdapter.testkit.ts";
+import { ClaudeSdkFrames as F } from "./Adapters/ClaudeQueryFake.ts";
 import * as EffectWorker from "./EffectWorker.ts";
 import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
@@ -706,3 +711,147 @@ describe("limitRecoveryCommand arming", () => {
       }),
   );
 });
+
+it.effect(
+  "continues the thread at the reset after a usage limit stops only its Claude subagent",
+  () =>
+    Effect.gen(function* () {
+      const name = "claude-subagent-limit";
+      const threadId = ThreadId.make(`thread:${name}`);
+      const modelSelection = {
+        instanceId: ProviderInstanceId.make("claudeAgent"),
+        model: "claude-sonnet-4-6",
+      };
+      const prompt = "Have a subagent count the words in README.md.";
+      const limit = "You've hit your weekly limit";
+      const agentError = `Agent terminated early due to an API error: ${limit} (error type rate_limit, HTTP 429)`;
+      const agent = { taskId: "task-limited", toolUseId: "toolu-limited" };
+      const frames = [
+        F.init(),
+        F.assistantToolUse({
+          id: agent.toolUseId,
+          name: "Agent",
+          input: { description: "Count words", prompt: "Count the words in README.md" },
+        }),
+        F.taskStarted({
+          ...agent,
+          description: "Count words",
+          taskType: "local_agent",
+          isBackgrounded: false,
+          prompt: "Count the words in README.md",
+        }),
+        F.rateLimit({ status: "rejected", rateLimitType: "seven_day_sonnet", resetsAt: 3600 }),
+        F.taskNotification({ ...agent, status: "failed", summary: agentError }),
+        F.toolResult({ toolUseId: agent.toolUseId, content: agentError, isError: true }),
+        F.assistantText("The subagent hit a usage limit."),
+        F.result({ result: "The subagent hit a usage limit." }),
+      ];
+      const transcript = yield* ClaudeOrchestratorReplayHarness.decodeTranscript({
+        provider: ClaudeOrchestratorReplayHarness.driver,
+        protocol: CLAUDE_AGENT_SDK_REPLAY_PROTOCOL,
+        version: "test",
+        scenario: name,
+        entries: [
+          {
+            type: "expect_outbound",
+            frame: {
+              type: "query.open",
+              options: {
+                model: modelSelection.model,
+                tools: { type: "preset", preset: "claude_code" },
+                permissionMode: "bypassPermissions",
+                allowDangerouslySkipPermissions: true,
+                sessionId: "00000000-0000-4000-8000-000000000000",
+                settings: { showThinkingSummaries: true },
+              },
+            },
+          },
+          {
+            type: "expect_outbound",
+            frame: {
+              type: "prompt.offer",
+              message: {
+                type: "user",
+                message: { role: "user", content: prompt },
+                parent_tool_use_id: null,
+              },
+            },
+          },
+          ...frames.map((frame) => ({ type: "emit_inbound" as const, frame })),
+        ],
+      });
+      const settings = { autoResumeLimitedThreads: true };
+      const base = ProviderReplayHarness.layerWithRegistry(
+        { name },
+        ClaudeOrchestratorReplayHarness.makeProviderAdapterRegistryLayer(transcript),
+        { runEffectWorker: false, settings },
+      );
+      let sweep: Effect.Effect<void> = Effect.void;
+      const recovery = UsageLimitRecoveryWorker.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            ServerSettings.layerTest(settings),
+            Layer.succeed(Scheduler.Scheduler, {
+              register: <E, R>(_name: string, work: Effect.Effect<void, E, R>) =>
+                Effect.gen(function* () {
+                  const context = yield* Effect.context<R>();
+                  sweep = work.pipe(Effect.provideContext(context), Effect.orDie);
+                }),
+            }),
+          ),
+        ),
+        Layer.provideMerge(base),
+      );
+      yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const ended = yield* orchestrator.streamDomainEventsFrom(0).pipe(
+          Stream.filter(
+            (event) => event.type === "run.updated" && event.payload.completedAt !== null,
+          ),
+          Stream.take(1),
+          Stream.runDrain,
+          Effect.forkScoped,
+        );
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          commandId: CommandId.make("create"),
+          threadId,
+          projectId: ProjectId.make("project:claude-limit"),
+          title: "Parent",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+          createdBy: "user",
+          creationSource: "web",
+        });
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("start"),
+          threadId,
+          messageId: MessageId.make("message:start"),
+          text: prompt,
+          attachments: [],
+          dispatchMode: { type: "start_immediately" },
+          createdBy: "user",
+          creationSource: "web",
+        });
+        yield* worker.drain();
+        yield* Fiber.join(ended);
+        const before = yield* orchestrator.getThreadProjection(threadId);
+        assert.deepEqual(
+          [before.runs.map((run) => run.status), before.subagents.map((task) => task.status)],
+          [["completed"], ["failed"]],
+        );
+
+        // One sweep arms the resume and the next, after the reset, sends it.
+        yield* sweep;
+        yield* TestClock.adjust("61 minutes");
+        yield* sweep;
+        const after = yield* orchestrator.getThreadProjection(threadId);
+        assert.lengthOf(after.runs, 2, "nothing continued the thread after the reset");
+      }).pipe(Effect.provide(recovery));
+    }),
+);
