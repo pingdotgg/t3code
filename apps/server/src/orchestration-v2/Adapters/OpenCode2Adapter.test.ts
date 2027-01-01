@@ -4573,6 +4573,78 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
+  it.effect("[#70649] ends the turn when borrowing the server to reconnect dies", () =>
+    Effect.gen(function* () {
+      const reborrowed = yield* Deferred.make<void>();
+      let borrows = 0;
+      const { thread } = yield* openResumed(
+        [...promptSeq(), execStart(), { type: "runtime_exit", status: "success" }],
+        {
+          processExit: Effect.never,
+          beforeLend: Effect.suspend(() =>
+            ++borrows === 1
+              ? Effect.void
+              : Deferred.succeed(reborrowed, undefined).pipe(
+                  Effect.andThen(Effect.die(new Error("borrow died"))),
+                ),
+          ),
+        },
+      );
+      const turn = yield* thread.startTurn("hi");
+      const terminal = yield* turn
+        .awaitTerminal()
+        .pipe(Effect.timeoutOption("2 minutes"), Effect.forkScoped);
+      yield* Deferred.await(reborrowed);
+      yield* TestClock.adjust("2 minutes");
+      assert.equal(Option.getOrUndefined(yield* Fiber.join(terminal))?.status, "failed");
+    }),
+  );
+
+  it.effect("[#70649] keeps polling command output after one poll dies", () =>
+    Effect.gen(function* () {
+      const requests = yield* Queue.unbounded<number>();
+      let count = 0;
+      const { harness, thread } = yield* openResumed(
+        [
+          ...promptSeq(),
+          execStart(),
+          ...toolOk(
+            "call-shell",
+            "shell",
+            { command: "sleep 600", background: true },
+            [{ type: "text", text: "Launched" }],
+            { shellID: "sh_polled" },
+          ),
+          ...shellOut("", 0),
+          ...shellOut("lost\n", 5),
+          ...shellOut("later\n", 6),
+        ],
+        {
+          beforeResponse: (path) =>
+            path.endsWith("/output")
+              ? Queue.offer(requests, ++count).pipe(
+                  Effect.andThen(count === 2 ? Effect.die(new Error("poll died")) : Effect.void),
+                )
+              : Effect.void,
+        },
+      );
+      yield* thread.startTurn("hi");
+      assert.equal(yield* Queue.take(requests), 1);
+      yield* TestClock.adjust("2 seconds");
+      assert.equal(yield* Queue.take(requests), 2);
+      yield* TestClock.adjust("2 seconds");
+      // Real time, so a poll that never comes fails here instead of hanging the test.
+      const next = yield* TestClock.withLive(
+        Queue.take(requests).pipe(Effect.timeoutOption("5 seconds")),
+      );
+      assert.equal(Option.getOrUndefined(next), 3);
+      yield* harness.awaitEventOf(
+        "turn_item.updated",
+        (e) => e.turnItem.type === "command_execution" && e.turnItem.output === "later\n",
+      );
+    }),
+  );
+
   it.effect.each(["lists", "stream"] as const)(
     "restores approvals and questions from %s after slow recovery",
     (source) =>
