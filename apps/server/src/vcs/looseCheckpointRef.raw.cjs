@@ -6,11 +6,17 @@ const path = require("node:path");
 const { parentPort } = require("node:worker_threads");
 const zlib = require("node:zlib");
 
-const MAX_COMMIT_BYTES = 1024 * 1024;
+const MAX_FILE_BYTES = 1024 * 1024;
+
+function read(file, encoding) {
+  const stat = fs.statSync(file);
+  if (!stat.isFile() || stat.size > MAX_FILE_BYTES) throw new Error("Left to Git");
+  return fs.readFileSync(file, encoding);
+}
 
 function readOptional(file) {
   try {
-    return fs.readFileSync(file, "utf8");
+    return read(file, "utf8");
   } catch (error) {
     if (error.code === "ENOENT") return null;
     throw error;
@@ -26,10 +32,12 @@ function findCommonDir(cwd) {
   const dotGit = `${cwd}/.git`;
   let gitDir = dotGit;
   if (!fs.statSync(dotGit).isDirectory()) {
-    const link = /^gitdir: (.+?)[\r\n]*$/.exec(fs.readFileSync(dotGit, "utf8"));
+    const link = /^gitdir: (.+?)[\r\n]*$/.exec(read(dotGit, "utf8"));
     if (link === null) return null;
     gitDir = resolveFrom(cwd, link[1]);
   }
+  // Git does not recognize a repository without a valid HEAD.
+  if (!/^(ref:\s*refs\/|[0-9a-f]{40}\s*$)/.test(read(`${gitDir}/HEAD`, "utf8"))) return null;
   const common = readOptional(`${gitDir}/commondir`);
   return common === null ? gitDir : resolveFrom(gitDir, common.replace(/[\r\n]+$/, ""));
 }
@@ -39,15 +47,15 @@ function findCommonDir(cwd) {
 function resolveLooseCommit(cwd, ref) {
   const commonDir = findCommonDir(cwd);
   if (commonDir === null) return null;
-  const oid = /^([0-9a-f]{40})\n$/.exec(fs.readFileSync(`${commonDir}/${ref}`, "utf8"))?.[1];
+  const oid = /^([0-9a-f]{40})\n$/.exec(read(`${commonDir}/${ref}`, "utf8"))?.[1];
   if (oid === undefined) return null;
   // Git takes the ref and object formats from this file alone, never from global or included config.
-  if (/\[\s*extensions/i.test(fs.readFileSync(`${commonDir}/config`, "utf8"))) return null;
-  const object = zlib.inflateSync(
-    fs.readFileSync(`${commonDir}/objects/${oid.slice(0, 2)}/${oid.slice(2)}`),
-    { maxOutputLength: MAX_COMMIT_BYTES },
-  );
-  if (object.toString("latin1", 0, 7) !== "commit ") return null;
+  const config = read(`${commonDir}/config`, "utf8");
+  if (/\[\s*extensions|repositoryformatversion\s*=(?!\s*[01]\s*$)/im.test(config)) return null;
+  const object = zlib.inflateSync(read(`${commonDir}/objects/${oid.slice(0, 2)}/${oid.slice(2)}`), {
+    maxOutputLength: MAX_FILE_BYTES,
+  });
+  if (!/^commit \d+\0tree [0-9a-f]{40}\n/.test(object.toString("latin1", 0, 80))) return null;
   return crypto.createHash("sha1").update(object).digest("hex") === oid ? oid : null;
 }
 

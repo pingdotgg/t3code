@@ -76,6 +76,11 @@ it.effect("leaves a checkpoint it cannot verify to Git", () =>
     );
     assert.isNull(yield* refs.resolve(cwd, REF));
     yield* fileSystem.writeFileString(`${cwd}/.git/config`, config);
+
+    const head = yield* fileSystem.readFileString(`${cwd}/.git/HEAD`);
+    yield* fileSystem.writeFileString(`${cwd}/.git/HEAD`, "");
+    assert.isNull(yield* refs.resolve(cwd, REF));
+    yield* fileSystem.writeFileString(`${cwd}/.git/HEAD`, head);
     assert.strictEqual(yield* refs.resolve(cwd, REF), commit);
 
     // What a power loss can leave of a commit that was never flushed.

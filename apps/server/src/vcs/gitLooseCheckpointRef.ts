@@ -25,7 +25,6 @@ class LooseRefWorker {
   stopped = false;
 
   constructor() {
-    this.#worker.unref();
     this.#worker.on("message", (message: FromWorker) => {
       if (message === "ready") {
         this.ready = true;
@@ -37,6 +36,8 @@ class LooseRefWorker {
     });
     this.#worker.on("error", () => this.stop());
     this.#worker.on("exit", () => this.stop());
+    // Last, because a "message" listener makes the worker hold the process open again.
+    this.#worker.unref();
   }
 
   lookup(cwd: string, ref: string): Effect.Effect<string | null> {
