@@ -83,26 +83,22 @@ export function useCloudLinkStatePoll(
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- polling interval tied to window visibility; the server has no push for link state
   useEffect(() => {
     if (!enabled) return;
-    if (whileHidden) {
-      const interval = setInterval(() => runRefresh(), intervalMs);
-      return () => clearInterval(interval);
-    }
-    let interval: ReturnType<typeof setInterval> | undefined;
-    const sync = (returning: boolean) => {
-      if (isWindowInView(view)) {
-        if (interval !== undefined) return;
-        if (returning) runRefresh();
-        interval = setInterval(() => runRefresh(), intervalMs);
-      } else if (interval !== undefined) {
-        clearInterval(interval);
-        interval = undefined;
+    const shouldPoll = () => whileHidden || isWindowInView(view);
+    const start = () => setInterval(() => runRefresh(), intervalMs);
+    let timer = shouldPoll() ? start() : undefined;
+    const sync = () => {
+      if (!shouldPoll()) {
+        clearInterval(timer);
+        timer = undefined;
+      } else if (timer === undefined) {
+        runRefresh();
+        timer = start();
       }
     };
-    sync(false);
-    const unsubscribe = subscribeWindowInView(() => sync(true), view);
+    const unsubscribe = subscribeWindowInView(sync, view);
     return () => {
       unsubscribe();
-      clearInterval(interval);
+      clearInterval(timer);
     };
   }, [enabled, whileHidden, intervalMs, view]);
 }
