@@ -112,8 +112,8 @@ private class UsageBarChartCanvasView(context: Context) : View(context) {
     val density = resources.displayMetrics.density
     val gap = max(1f, density)
     val slotWidth = width.toFloat() / count.toFloat()
-    val barWidth = max(1f, slotWidth - gap)
-    val radius = 2f * density
+    val barWidth = min(slotWidth, max(1f, slotWidth - gap))
+    val radius = min(2f * density, barWidth * 0.5f)
 
     for (i in 0 until count) {
       val bucket = buckets[i]

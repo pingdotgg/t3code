@@ -58,7 +58,7 @@ import {
   useUsageLimitBlocks,
 } from "./UsageLimits.tsx";
 import { UsageAccessCard } from "./UsageAccessCard.tsx";
-import { buildChartDays, type UsageChartMetric } from "./usageChartData.ts";
+import { buildBucketedChartDays, type UsageChartMetric } from "./usageChartData.ts";
 import { UsageDailyChart } from "./UsageDailyChart.tsx";
 import { useProviderColors, useUsageMixColors } from "./usageColors.ts";
 import { toggleUsageEnvironment } from "./usageEnvironmentSelection.ts";
@@ -636,11 +636,19 @@ function ChartCard(props: {
       ? formatHourShort(props.days[index] ?? "", props.timeZone)
       : formatDayShort(day, locale, spansYears);
 
-  const chartDays = buildChartDays(props.days, props.daily, props.metric);
+  const chartDays = buildBucketedChartDays(props.days, props.daily, props.metric);
   const scrubbed =
     scrubIndex !== null && scrubIndex >= 0 && scrubIndex < chartDays.length
       ? chartDays[scrubIndex]!
       : null;
+  const scrubLabel =
+    scrubbed === null
+      ? null
+      : props.isPast24Hours
+        ? formatHourShort(scrubbed.day, props.timeZone)
+        : scrubbed.endDay === scrubbed.day
+          ? formatDayShort(scrubbed.day, locale, spansYears)
+          : `${formatDayShort(scrubbed.day, locale, spansYears)} – ${formatDayShort(scrubbed.endDay, locale, spansYears)}`;
 
   return (
     <View
@@ -649,7 +657,7 @@ function ChartCard(props: {
     >
       <View layout={{ flexDirection: "row", alignItems: "flex-start", gap: 8 }}>
         <View layout={{ flex: 1 }}>
-          {scrubbed !== null ? (
+          {scrubbed !== null && scrubLabel !== null ? (
             <View layout={{ gap: 2 }}>
               <View layout={{ flexDirection: "row", alignItems: "baseline", gap: 8 }}>
                 <Text fontSize={36} fontWeight="bold" color={theme.foreground}>
@@ -658,7 +666,7 @@ function ChartCard(props: {
                     : formatTokens(scrubbed.total, locale)}
                 </Text>
                 <Text fontSize={14} color={theme.secondary}>
-                  {axisLabel(scrubIndex!, scrubbed.day)}
+                  {scrubLabel}
                 </Text>
               </View>
               <Text fontSize={14} color={theme.secondary} numberOfLines={1} iosRenderer="label">

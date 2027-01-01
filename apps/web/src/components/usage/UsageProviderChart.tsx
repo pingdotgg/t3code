@@ -434,6 +434,10 @@ export function UsageProviderChart({
   const locale = useLocale();
   const m = useMessages();
   const periods = resolution === "hour" ? hours : days;
+  const spansYears =
+    resolution === "day" &&
+    periods.length > 0 &&
+    periods[0]!.slice(0, 4) !== periods[periods.length - 1]!.slice(0, 4);
   const totals: readonly (DailyTotals | HourlyTotals)[] = resolution === "hour" ? hourly : daily;
   const byPeriod = new Map(
     totals.map((entry) => ["hourStart" in entry ? entry.hourStart : entry.day, entry]),
@@ -454,7 +458,7 @@ export function UsageProviderChart({
   const formatPeriod = (period: string) =>
     resolution === "hour"
       ? formatHourShort(period, timeZone, hour12, locale)
-      : formatDayShort(period, locale);
+      : formatDayShort(period, locale, spansYears);
   const formatTooltipPeriod = (period: string) =>
     resolution === "hour" && referenceTime !== undefined
       ? formatRelativeHourShort(period, referenceTime, timeZone, hour12, m, locale)

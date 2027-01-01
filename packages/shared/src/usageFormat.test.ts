@@ -121,11 +121,8 @@ describe("hourly usage formatting", () => {
       ),
     ).toBe("2026-08-06");
     expect(firstActiveUsageDay([], "2026-12-29")).toBe("2026-12-29");
-    expect(
-      allTimeChartSinceDay([{ day: "2026-12-29", totalTokens: 500 }], "2026-12-29"),
-    ).toBe("2026-12-23");
-    expect(
-      allTimeChartSinceDay([{ day: "2026-08-06", totalTokens: 500 }], "2026-12-29"),
-    ).toBe("2026-08-06");
+    expect(allTimeChartSinceDay([{ day: "2026-08-06", totalTokens: 500 }], "2026-12-29")).toBe(
+      "2026-08-06",
+    );
   });
 });

@@ -729,7 +729,7 @@ function UsageRows({
           formatCount(entry.totalTokens, locale),
           m,
         );
-  return (
+        return (
           <View
             key={model ? `${provider}:${entry.model}` : provider}
             accessible

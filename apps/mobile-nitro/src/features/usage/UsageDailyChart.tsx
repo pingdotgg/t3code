@@ -3,7 +3,11 @@ import { useMemo } from "react";
 
 import { useTheme } from "../../ui/theme.ts";
 import { UsageChartView } from "../../ui/UsageChartView.tsx";
-import { buildChartDays, type UsageChartMetric } from "./usageChartData.ts";
+import {
+  buildBucketedChartDays,
+  usageChartDayAverage,
+  type UsageChartMetric,
+} from "./usageChartData.ts";
 import { useProviderColors } from "./usageColors.ts";
 
 export interface UsageDailyChartProps {
@@ -23,17 +27,22 @@ export function UsageDailyChart(props: UsageDailyChartProps) {
   const colors = useProviderColors();
 
   const dataJson = useMemo(() => {
-    const chartDays = buildChartDays(props.days, props.daily, props.metric);
+    const chartDays = buildBucketedChartDays(props.days, props.daily, props.metric);
     return JSON.stringify(
-      chartDays.map((bucket) => ({
-        day: bucket.day,
-        total: bucket.total,
-        segments: bucket.values.map((entry) => ({
-          provider: entry.provider,
-          value: entry.value,
-          color: colors[entry.provider],
-        })),
-      })),
+      chartDays.map((bucket) => {
+        const average = usageChartDayAverage(bucket);
+        return {
+          day: bucket.day,
+          total: average.total,
+          segments: average.values
+            .filter((entry) => entry.value > 0)
+            .map((entry) => ({
+              provider: entry.provider,
+              value: entry.value,
+              color: colors[entry.provider],
+            })),
+        };
+      }),
     );
   }, [props.days, props.daily, props.metric, colors]);
 

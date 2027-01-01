@@ -397,6 +397,9 @@ export function UsagePage() {
     );
 
   const spansYears = chartSinceDay.slice(0, 4) !== shownWindow.untilDay.slice(0, 4);
+  const hasActivity = merged.daily.some((period) => period.totalTokens > 0 || period.costUsd > 0);
+  const showWindowLabel =
+    shownWindow.sinceDay !== ALL_TIME_SINCE_DAY || (shown !== null && hasActivity);
   const windowLabel =
     shownHourly && shownWindow.sinceTime !== undefined && shownWindow.untilTime !== undefined
       ? gt`${{ start: formatDateTimeShort(shownWindow.sinceTime, shownWindow.timeZone, hour12, locale) }} to ${{ end: formatDateTimeShort(shownWindow.untilTime, shownWindow.timeZone, hour12, locale) }}`
@@ -434,7 +437,7 @@ export function UsagePage() {
           />
         </WorkspaceBreadcrumbItem>
       </WorkspaceBreadcrumb>
-      {!showingLimits ? (
+      {!showingLimits && showWindowLabel ? (
         <span className="hidden min-w-0 truncate text-xs text-muted-foreground @7xl/usage-header:block">
           {windowLabel}
         </span>
@@ -669,6 +672,7 @@ function UsageOverview({
   const m = useMessages();
   const [breakdown, setBreakdown] = useState<"model" | "time">("model");
   const shownHourly = shownWindow.resolution === "hour";
+  const spansYears = days.length > 0 && days[0]!.slice(0, 4) !== shownWindow.untilDay.slice(0, 4);
   const loading = usageLoading(showingKept, selectedEnvironments, refreshingUsage, hiddenProviders);
   // Copy the primitive; JSX reads of loading.partial would merge all derivations into one compiler cache
   // scope.
@@ -1092,7 +1096,7 @@ function UsageOverview({
                               hour12,
                               locale,
                             )
-                          : formatDayShort(period.day, locale)}
+                          : formatDayShort(period.day, locale, spansYears)}
                       </td>
                       {activeProviders.map((provider) => (
                         <td
