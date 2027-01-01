@@ -27,6 +27,7 @@ import * as MobileDatabase from "../persistence/mobile-database";
 import { waitUntilScrollIdle } from "../lib/list-scroll-activity";
 import {
   attachProjectFaviconDatabase,
+  clearDatabaseCaches,
   projectFaviconDatabaseCache,
 } from "../lib/projectFaviconDatabaseCache";
 
@@ -354,8 +355,7 @@ export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* (
     clear: Effect.fn("MobileEnvironmentCache.clear")((environmentId) => {
       threadWriteOrder.clearEnvironment(environmentId);
       serverConfigReuse.forget(environmentId);
-      return Effect.promise(() => projectFaviconDatabaseCache.clearEnvironment(environmentId)).pipe(
-        Effect.andThen(database.clearEnvironmentCache(environmentId)),
+      return clearDatabaseCaches(database, environmentId).pipe(
         Effect.mapError(mapDatabaseError("clear-environment")),
       );
     }),

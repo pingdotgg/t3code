@@ -14,6 +14,7 @@ import {
   storedThreadIsOlderThan,
   yieldToHostTimer,
 } from "@t3tools/client-runtime/platform";
+import { createEnvironmentQueryStore } from "@t3tools/client-runtime/state/environment-query-store";
 import { EnvironmentQueryStore } from "@t3tools/client-runtime/state/query-persistence";
 import { decodeStoredShellSnapshot } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -30,7 +31,6 @@ import { t3Platform, toArrayBuffer } from "../platform/native.ts";
 import { onLiveThreadShellDrawn } from "../platform/startupTrace.ts";
 import { isListScrolling, waitForScrollIdle } from "../ui/uikit.ts";
 import { createImageStore } from "./imageStore.ts";
-import { createEnvironmentQueryStore } from "./queryCache.ts";
 
 const waitUntilScrollIdle = Effect.suspend(() =>
   isListScrolling()
@@ -277,7 +277,9 @@ const paths = {
 const sharedQueryStore = createEnvironmentQueryStore({
   readFile: (path) => t3Platform().readCacheFile(path),
   writeFile: (path, contents) => t3Platform().writeCacheFile(path, contents),
-  waitUntilIdle: waitUntilScrollIdle,
+  waitUntilIdle: async () => {
+    if (isListScrolling()) await waitForScrollIdle();
+  },
 });
 
 export const queryStoreLayer = Layer.succeed(EnvironmentQueryStore, sharedQueryStore.store);
@@ -474,10 +476,15 @@ export const layer = Layer.sync(Persistence.EnvironmentCacheStore, () => {
     clearVcsRefs: Effect.fn("NitroCache.clearVcsRefs")(() => Effect.void),
     clear: Effect.fn("NitroCache.clear")(function* (environmentId) {
       threadWriteOrder.clearEnvironment(environmentId);
-      sharedQueryStore.clearEnvironment(environmentId);
       serverConfigReuse.forget(environmentId);
-      yield* Effect.promise(() => imageStore.clearEnvironment(environmentId));
-      yield* remove(paths.environment(environmentId), "clear-environment");
+      yield* Effect.tryPromise({
+        try: () =>
+          sharedQueryStore.clearEnvironment(environmentId, async () => {
+            await imageStore.clearEnvironment(environmentId);
+            await t3Platform().removeCacheFiles(paths.environment(environmentId));
+          }),
+        catch: persistenceError("clear-environment"),
+      });
     }),
   });
 });

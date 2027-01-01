@@ -5,6 +5,7 @@ import {
   PROJECT_FAVICON_THUMBNAIL_SIZE,
   type ProjectFaviconEntry,
 } from "@t3tools/client-runtime/project-favicon-cache";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 
 import * as MobileDatabase from "../persistence/mobile-database";
@@ -100,3 +101,25 @@ export const projectFaviconDatabaseCache = createSharedProjectFaviconCache({
   },
   load: createProjectFaviconImageLoader({ downscale: downscaleProjectFavicon }),
 });
+
+/**
+ * Clears one environment's cached rows, or all of them. The delete does not wait for
+ * the icons: it would then also remove what was saved meanwhile.
+ */
+export const clearDatabaseCaches = (
+  database: MobileDatabase.MobileDatabase["Service"],
+  environmentId?: EnvironmentId,
+) =>
+  Effect.all(
+    [
+      environmentId === undefined
+        ? database.clearAllCaches
+        : database.clearEnvironmentCache(environmentId),
+      Effect.promise(() =>
+        environmentId === undefined
+          ? projectFaviconDatabaseCache.clearAll()
+          : projectFaviconDatabaseCache.clearEnvironment(environmentId),
+      ),
+    ],
+    { concurrency: "unbounded", discard: true },
+  );

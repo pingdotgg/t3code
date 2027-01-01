@@ -1,3 +1,4 @@
+import { createClearBarrier } from "@t3tools/client-runtime/state/clear-barrier";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -140,6 +141,8 @@ type DatabaseReady =
 const makeLazy = Effect.gen(function* () {
   let closed = false;
   let openedDatabase: SQLiteDatabase | null = null;
+  // expo-sqlite runs statements on a concurrent pool, so a DELETE can overtake an earlier INSERT.
+  const cacheBarrier = createClearBarrier();
 
   const readyPromise: Promise<DatabaseReady> = (async (): Promise<DatabaseReady> => {
     let database: SQLiteDatabase;
@@ -202,14 +205,14 @@ const makeLazy = Effect.gen(function* () {
 
   const withDatabase = <A>(
     operation: typeof MobileDatabaseOperation.Type,
-    run: (database: SQLiteDatabase) => Promise<A>,
+    run: (database: SQLiteDatabase, signal: AbortSignal) => Promise<A>,
   ): Effect.Effect<A, MobileDatabaseError> =>
     Effect.promise(() => readyPromise).pipe(
       Effect.flatMap((ready) =>
         ready._tag === "Failure"
           ? Effect.fail(ready.error)
           : Effect.tryPromise({
-              try: () => run(ready.database),
+              try: (signal) => run(ready.database, signal),
               catch: databaseError(operation),
             }),
       ),
@@ -245,7 +248,7 @@ const makeLazy = Effect.gen(function* () {
       ),
       saveCache: Effect.fn("MobileDatabase.saveCache")(
         (environmentId, kind, cacheKey, schemaVersion, payload) =>
-          withDatabase("save-cache", async (database) => {
+          withDatabase("save-cache", async (database, signal) => {
             // Bound offline PR caches to 32 MiB and 256 responses per environment; reject huge diffs that would evict everything.
             if (
               kind === "pull-request" &&
@@ -289,7 +292,10 @@ const makeLazy = Effect.gen(function* () {
                 );
               }
             };
-            await save(database);
+            await cacheBarrier.write(async () => {
+              // A save interrupted while a clear held it back must not restore what was removed.
+              if (!signal.aborted) await save(database);
+            });
           }).pipe(Effect.asVoid),
       ),
       removeCache: Effect.fn("MobileDatabase.removeCache")((environmentId, kind, cacheKey) =>
@@ -314,12 +320,19 @@ const makeLazy = Effect.gen(function* () {
       ),
       clearEnvironmentCache: Effect.fn("MobileDatabase.clearEnvironmentCache")((environmentId) =>
         withDatabase("clear-environment-cache", (database) =>
-          database.runAsync("DELETE FROM client_cache WHERE environment_id = ?", environmentId),
-        ).pipe(Effect.asVoid),
+          cacheBarrier.clear(async () => {
+            await database.runAsync(
+              "DELETE FROM client_cache WHERE environment_id = ?",
+              environmentId,
+            );
+          }),
+        ),
       ),
       clearAllCaches: withDatabase("clear-all-caches", (database) =>
-        database.runAsync("DELETE FROM client_cache"),
-      ).pipe(Effect.asVoid),
+        cacheBarrier.clear(async () => {
+          await database.runAsync("DELETE FROM client_cache");
+        }),
+      ),
       inspectCaches: withDatabase("inspect-caches", (database) =>
         database.getAllAsync<unknown>(`
               SELECT

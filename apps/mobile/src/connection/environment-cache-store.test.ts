@@ -16,6 +16,7 @@ import type {
   OrchestrationV2ShellSnapshot,
   OrchestrationV2ThreadDetailSnapshot,
 } from "@t3tools/contracts/orchestrationV2";
+import { EnvironmentQueryStore } from "@t3tools/client-runtime/state/query-persistence";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 import { describe, expect, it, vi } from "@effect/vitest";
@@ -27,8 +28,10 @@ import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as MobileDatabase from "../persistence/mobile-database";
+import { projectFaviconDatabaseCache } from "../lib/projectFaviconDatabaseCache";
 import { setListScrolling } from "../lib/list-scroll-activity";
 import * as EnvironmentCacheStore from "./environment-cache-store";
+import * as PullRequestCacheStore from "./pull-request-cache-store";
 
 const make = () => EnvironmentCacheStore.make(async (text) => text);
 
@@ -611,6 +614,33 @@ describe("mobile SQLite environment cache store", () => {
       const links = yield* Effect.forkChild(shell.loadPullRequests!);
       yield* TestClock.adjust("1 millis");
       expect([...(yield* Fiber.join(links))]).toEqual([[THREAD_ID, [link]]]);
+    }),
+  );
+
+  it.effect("keeps a query saved while a clear still waits for the project icons", () =>
+    Effect.gen(function* () {
+      const memory = makeDatabase();
+      const provideDatabase = Effect.provideService(MobileDatabase.MobileDatabase, memory.database);
+      const store = yield* make().pipe(provideDatabase);
+      const queries = (yield* EnvironmentQueryStore.pipe(
+        Effect.provide(PullRequestCacheStore.layer),
+        provideDatabase,
+      ))!;
+      const icons = Promise.withResolvers<void>();
+      using _icons = vi
+        .spyOn(projectFaviconDatabaseCache, "clearEnvironment")
+        .mockReturnValue(icons.promise);
+      yield* queries.save(ENVIRONMENT_ID, "list", "old");
+
+      const clearing = yield* Effect.forkChild(store.clear(ENVIRONMENT_ID), {
+        startImmediately: true,
+      });
+      yield* Effect.yieldNow;
+      expect(yield* queries.load(ENVIRONMENT_ID, "list")).toEqual(Option.none());
+      yield* queries.save(ENVIRONMENT_ID, "list", "new");
+      icons.resolve();
+      yield* Fiber.join(clearing);
+      expect(yield* queries.load(ENVIRONMENT_ID, "list")).toEqual(Option.some("new"));
     }),
   );
 
