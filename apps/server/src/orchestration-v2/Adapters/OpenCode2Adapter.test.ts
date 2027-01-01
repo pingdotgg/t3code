@@ -2360,6 +2360,46 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
+  it.effect.each([
+    { child: "also let go", listed: {} },
+    { child: "still running", listed: { [CHILD]: { type: "running" } } },
+  ])(
+    "starts the next turn once OpenCode has let go of a stopped one without an event, its subagent $child",
+    ({ listed }) =>
+      Effect.gen(function* () {
+        const { harness, thread, session } = yield* openResumed([
+          ...promptSeq(),
+          execStart(),
+          ...subagentStart(SESSION, "call-child", CHILD, "Sleep", false),
+          execStart(CHILD),
+          modelSel(CHILD, "started"),
+          ...interruptSeq(),
+          ...activeSeq({ [SESSION]: { type: "running" } }),
+          ...activeSeq(listed),
+          ...activeSeq(listed),
+          ...promptSeq(),
+          // The missing end can still arrive, and belongs to the stopped turn.
+          execInt(),
+          execStart(),
+          execOk(),
+        ]);
+        const turn = yield* thread.startTurn("hi");
+        yield* harness.awaitEventOf(
+          "provider_thread.updated",
+          (e) => e.providerThread.nativeMetadata?.modelSelection?.model === "opencode/started",
+        );
+        yield* turn.interrupt();
+        assert.isTrue(Exit.isFailure(yield* thread.startTurn("hi").pipe(Effect.exit)));
+        const next = yield* thread.turn("hi");
+        assert.equal((yield* turn.awaitTerminal()).status, "interrupted");
+        assert.equal(next.terminal.status, "completed");
+        assert.equal(
+          yield* session.hasPendingBackgroundWorkForThread!(thread.currentProviderThread()),
+          CHILD in listed,
+        );
+      }),
+  );
+
   it.effect("keeps a turn open on Stop while its prompt has not started", () =>
     Effect.gen(function* () {
       const { thread } = yield* openResumed([
