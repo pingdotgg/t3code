@@ -3661,6 +3661,25 @@ describe("storage cleanup reports and local file policies", () => {
       }),
     ),
   );
+  it.live("removes a due detached worktree whose commit is on no branch and saves the commit", () =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        const { service, fs, repo, worktree, command } = yield* cleanupFixture();
+        yield* command(worktree, ["checkout", "--detach"]);
+        yield* command(worktree, ["commit", "--allow-empty", "-m", "on no branch"]);
+        const commit = (yield* command(worktree, ["rev-parse", "HEAD"])).stdout.trim();
+        expect((yield* service.runNow).entries[0]).toMatchObject({ outcome: "removed" });
+        expect(yield* fs.exists(worktree)).toBe(false);
+        expect(
+          (yield* command(repo, [
+            "for-each-ref",
+            "--format=%(objectname)",
+            "refs/t3/removed-worktrees/",
+          ])).stdout.trim(),
+        ).toBe(commit);
+      }),
+    ),
+  );
   it.live.each([
     ["broken", "missing"],
     ["repaired", "missing"],
