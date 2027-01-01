@@ -2,7 +2,7 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import type { TimestampFormat } from "@t3tools/contracts/settings";
 import { mSource, msg } from "gt-react";
 
-import { getPairingTokenFromUrl } from "@t3tools/shared/remote";
+import { getPairingTokenFromUrl, readPairingAppLink } from "@t3tools/shared/remote";
 import { readHostedPairingRequest } from "../../hostedPairing";
 import type { MessageResolver } from "../../i18n/messages";
 import { ipcErrorMessage } from "../../lib/ipcError";
@@ -188,7 +188,8 @@ export function parseManualDesktopSshTarget(
 export function parsePairingUrlFields(
   input: string,
 ): { readonly host: string; readonly pairingCode: string } | null {
-  const trimmed = input.trim();
+  const pasted = input.trim();
+  const trimmed = readPairingAppLink(pasted) ?? pasted;
   if (!trimmed) return null;
 
   try {
