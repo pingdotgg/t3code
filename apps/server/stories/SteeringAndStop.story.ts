@@ -89,6 +89,31 @@ describe("Spec: Steering & Completion Races", () => {
     );
   });
 
+  it.effect("a delayed Cancel from another client cannot release a newer edit", () => {
+    const thread = Thread.ref("stale-cancel");
+    const revision = CommandId.make("first-revision");
+    return story(
+      Story.runningTurn(thread, "first"),
+      Story.when(
+        Thread.send(thread, "original", {
+          commandId: revision,
+          deliveryIntent: "steer",
+          stageSteer: true,
+        }),
+      ),
+      Story.when(Thread.holdLatestSteer(thread)),
+      Story.when(Thread.editQueued(thread, 0, { text: "saved" })),
+      Story.when(Thread.holdLatestSteer(thread)),
+      Story.when(Thread.holdLatestSteer(thread, revision, true)),
+      Story.advance("6 seconds"),
+      Story.runs(thread, ["running", "queued:held"]),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.runs(thread, ["completed", "queued:held"]),
+      Story.when(Thread.holdLatestSteer(thread, undefined, true)),
+      Story.turnStarts(thread, "saved"),
+    );
+  });
+
   it.effect("saving a different model releases the edited message for the next turn", () => {
     const thread = Thread.ref("edit-steer-model");
     const modelSelection = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.5" };
