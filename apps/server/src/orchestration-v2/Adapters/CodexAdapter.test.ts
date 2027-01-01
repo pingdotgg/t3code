@@ -82,6 +82,7 @@ import {
   codexRpcError,
   codexTransportError,
   makeFakeCodexClient,
+  type CodexTurnStartContext,
   type FakeCodexClientOptions,
 } from "./CodexFakeClient.ts";
 
@@ -988,6 +989,42 @@ describe("CodexAdapter session lifecycle & initialize", () => {
         const settled = yield* Fiber.join(outcome);
         assert.isTrue(Option.isSome(settled) && failedOnDeadline(settled.value));
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  // regression: #70527 one thread's slow restore ended every other thread's turn
+  it.effect("keeps another thread's turn running when a thread/resume passes its deadline", () =>
+    Effect.gen(function* () {
+      const sent = yield* Deferred.make<void>();
+      const started = yield* Deferred.make<CodexTurnStartContext>();
+      const { harness, thread, controller } = yield* openCodexHarness({
+        scenario: "slow-resume-beside-running-turn",
+        client: {
+          onTurnStart: (ctx) => Deferred.succeed(started, ctx).pipe(Effect.asVoid),
+          onRequest: (method, _params, _ctrl, fallback) =>
+            method === "thread/resume"
+              ? Deferred.succeed(sent, undefined).pipe(Effect.andThen(Effect.never))
+              : fallback(),
+        },
+      });
+      const slow = yield* harness.ensureThread({ threadId: ThreadId.make("thread-slow") });
+      const turn = yield* thread.startTurn("Keep working");
+      const running = yield* Deferred.await(started);
+      const resuming = yield* slow
+        .resume()
+        .pipe(Effect.exit, Effect.forkChild({ startImmediately: true }));
+      yield* Deferred.await(sent);
+      const streamExit = yield* harness
+        .awaitStreamExit()
+        .pipe(Effect.timeoutOption("10 minutes"), Effect.forkChild({ startImmediately: true }));
+      yield* TestClock.adjust("10 minutes");
+      assert.isTrue(
+        Option.isNone(yield* Fiber.join(streamExit)),
+        "one thread's thread/resume deadline ended the event stream every thread shares",
+      );
+      yield* controller.emitTextTurn({ ...running, text: "Done" });
+      assert.equal((yield* turn.awaitTerminal()).status, "completed");
+      yield* Fiber.interrupt(resuming);
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 });
 
