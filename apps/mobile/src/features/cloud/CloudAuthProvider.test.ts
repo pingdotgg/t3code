@@ -136,11 +136,16 @@ describe("cloudAccountService", () => {
     const { clerk, emit } = fakeClerk();
     using _detach = { [Symbol.dispose]: cloudAccountService.attach(clerk) };
 
+    const activated = Promise.withResolvers<void>();
+    using _session = {
+      [Symbol.dispose]: appAtomRegistry.subscribe(managedRelaySessionAtom, (session) => {
+        if (session?.accountId === "account-2") activated.resolve();
+      }),
+    };
+
     // Nothing in this test ends the launch.
     emit("account-2");
-    await vi.waitFor(() =>
-      expect(appAtomRegistry.get(managedRelaySessionAtom)?.accountId).toBe("account-2"),
-    );
+    await activated.promise;
     expect(launchIsSettled()).toBe(false);
     expect(removeCloudEnvironments.mock.calls[0]?.[1]).toBe("account-1");
   });

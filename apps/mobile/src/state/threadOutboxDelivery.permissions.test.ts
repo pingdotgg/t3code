@@ -50,6 +50,7 @@ const state = vi.hoisted(() => ({
   familyMount: vi.fn(() => () => {}),
   launchFresh: Promise.withResolvers<void>(),
   askedSessions: new Set<string>(),
+  primaryAsked: Promise.withResolvers<void>(),
   threadShells: null as unknown as Atom.Writable<ReadonlyArray<unknown>>,
   manager: null as unknown as ReturnType<
     typeof import("./thread-outbox-manager").createThreadOutboxManager
@@ -81,6 +82,7 @@ vi.mock("./session", async () => {
   const sessionStateAtom = Atom.family((_id: string) => Atom.make(false).pipe(Atom.keepAlive));
   const askForSession = (id: string) => {
     state.askedSessions.add(id);
+    if (id === "primary") state.primaryAsked.resolve();
     return sessionStateAtom(id);
   };
   const sessionHasScope = (granted: boolean, scope: string) =>
@@ -756,5 +758,6 @@ it("asks a machine without queued messages for its session only once the launch 
   expect([...state.askedSessions]).toEqual(["secondary"]);
 
   state.launchFresh.resolve();
-  await vi.waitFor(() => expect([...state.askedSessions]).toEqual(["secondary", "primary"]));
+  await state.primaryAsked.promise;
+  expect([...state.askedSessions]).toEqual(["secondary", "primary"]);
 });

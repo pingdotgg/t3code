@@ -807,6 +807,8 @@ describe("mobile SQLite environment cache store", () => {
           withThread({ updatedAt: "2026-07-29T12:00:00.000Z" }),
           withThread({ latestUserMessageAt: "yesterday" }),
           withThread({ title: 1 }),
+          withThread({ tags: 7 }),
+          withThread({ tags: ["private", 7] }),
         ];
         for (const damage of damages) {
           yield* memory.database.addHomeRow(
@@ -814,6 +816,7 @@ describe("mobile SQLite environment cache store", () => {
             HOME_SHELL_VERSION,
             JSON.stringify({ ...row, ...damage }),
             shell.updatedAt,
+            memory.database.cacheRevision(environmentId, "shell"),
           );
           expect(memory.values.has(cacheId(environmentId, "shell", "home"))).toBe(true);
           expect(homeSequence()).toBeUndefined();
@@ -841,6 +844,11 @@ describe("mobile SQLite environment cache store", () => {
                 started.resolve();
                 return release.promise;
               },
+            );
+            // One that finds a newer shell ends without that write.
+            const { addHomeRow } = memory.database;
+            vi.spyOn(memory.database, "addHomeRow").mockImplementation((...row) =>
+              addHomeRow(...row).pipe(Effect.ensuring(Effect.sync(() => started.resolve()))),
             );
             const change =
               later === "save"

@@ -151,12 +151,17 @@ export class MobileDatabase extends Context.Service<
       rows: ReadonlyArray<ClientCacheRow>,
       clearsBefore: number,
     ) => Effect.Effect<boolean, MobileDatabaseError>;
-    /** Writes the home row of the shell written at `shellUpdatedAt`, if that one is still stored. */
+    /**
+     * Writes the home row of the shell written at `shellUpdatedAt`, if that one is still stored.
+     * `shellRevision` is the `cacheRevision` from before that shell was read: two saves can have
+     * the same time.
+     */
     readonly addHomeRow: (
       environmentId: EnvironmentId,
       schemaVersion: number,
       payload: string,
       shellUpdatedAt: number,
+      shellRevision: number,
     ) => Effect.Effect<void, MobileDatabaseError>;
     readonly removeCache: (
       environmentId: EnvironmentId,
@@ -598,10 +603,13 @@ const makeLazy = Effect.fnUntraced(function* (open: () => Promise<SQLiteDatabase
         ),
       ),
       addHomeRow: Effect.fn("MobileDatabase.addHomeRow")(
-        (environmentId, schemaVersion, payload, shellUpdatedAt) =>
-          write("save-cache", [`${environmentId}:shell`], (database) =>
-            database.runAsync(
-              // SQLite checks the shell in the statement that writes, so nothing can come between.
+        (environmentId, schemaVersion, payload, shellUpdatedAt, shellRevision) =>
+          write("save-cache", [`${environmentId}:shell`], async (database) => {
+            // Asking for this write is the one change since. A later one writes its own home row.
+            if (cacheRevision(environmentId, "shell") !== shellRevision + 1) return false;
+            return database.runAsync(
+              // SQLite checks the shell in the statement that writes, so a write of another app
+              // version cannot come between either.
               `INSERT INTO client_cache
                  (environment_id, kind, cache_key, schema_version, payload, updated_at)
                SELECT environment_id, kind, '${HOME_KEY}', ?, ?, updated_at
@@ -616,8 +624,8 @@ const makeLazy = Effect.fnUntraced(function* (open: () => Promise<SQLiteDatabase
               payload,
               environmentId,
               shellUpdatedAt,
-            ),
-          ).pipe(Effect.asVoid),
+            );
+          }).pipe(Effect.asVoid),
       ),
       removeCache: Effect.fn("MobileDatabase.removeCache")((environmentId, kind, cacheKey) =>
         write("remove-cache", [`${environmentId}:${kind}`], (database) =>

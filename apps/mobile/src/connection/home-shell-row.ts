@@ -133,6 +133,10 @@ const isComplete = (row: object, fields: ReadonlyArray<readonly [string, string]
     return type === "nullable" ? value !== undefined : value !== null && typeof value === type;
   });
 
+/** Optional, but the tag filter reads every one. */
+const isTagList = (tags: unknown) =>
+  tags === undefined || (Array.isArray(tags) && tags.every((tag) => typeof tag === "string"));
+
 const isOrigin = Schema.is(ShellCacheOrigin);
 
 /**
@@ -147,7 +151,7 @@ export function readHomeShell(text: string): Persistence.CachedShellSnapshot {
   if (
     (shell.origin !== undefined && !isOrigin(shell.origin)) ||
     !shell.projects.every((project) => isComplete(project, PROJECT_FIELDS)) ||
-    !shell.threads.every((thread) => isComplete(thread, THREAD_FIELDS))
+    !shell.threads.every((thread) => isComplete(thread, THREAD_FIELDS) && isTagList(thread.tags))
   ) {
     throw new Error("The stored list rows are incomplete.");
   }

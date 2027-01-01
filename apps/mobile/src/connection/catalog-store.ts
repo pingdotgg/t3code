@@ -172,12 +172,13 @@ export const make = Effect.fn("mobile.connectionStorage.makeCatalogStore")(funct
   // Whether the save worked. Readers go on meanwhile, as it holds only `saveLock`.
   const flush = saveLock
     .withPermits(1)(
-      Effect.gen(function* () {
-        const catalog = yield* Ref.get(state);
-        if (!unsaved || Option.isNone(catalog)) return;
+      Effect.suspend(() => {
+        // In one step, as this does not hold `lock`: a change in between would count as saved.
+        const catalog = Ref.getUnsafe(state);
+        if (!unsaved || Option.isNone(catalog)) return Effect.void;
         // A change during the save asks for the next one.
         unsaved = false;
-        yield* encodeCatalog(catalog.value).pipe(
+        return encodeCatalog(catalog.value).pipe(
           Effect.flatMap((encoded) => setItem(CONNECTION_CATALOG_KEY, encoded)),
           Effect.tapError(() => Effect.sync(() => (unsaved = true))),
         );

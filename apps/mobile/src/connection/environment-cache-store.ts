@@ -310,6 +310,7 @@ export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* (
     environmentId: EnvironmentId,
     snapshot: Persistence.CachedShellSnapshot,
     updatedAt: number,
+    revision: number,
   ) {
     yield* Effect.sleep(ADD_HOME_ROW_AFTER);
     yield* waitUntilScrollIdle;
@@ -318,6 +319,7 @@ export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* (
       HOME_SHELL_VERSION,
       writeHomeShell(snapshot),
       updatedAt,
+      revision,
     );
   });
   const store = Persistence.EnvironmentCacheStore.of({
@@ -336,10 +338,11 @@ export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* (
               loadFull: loadFullShell(environmentId),
             });
       }
+      const revision = database.cacheRevision(environmentId, "shell");
       const loaded = yield* loadStoredShell(environmentId);
       if (Option.isSome(loaded) && !storedHomeRows.has(environmentId)) {
         storedHomeRows.add(environmentId);
-        yield* addHomeRow(environmentId, loaded.value.shell, loaded.value.updatedAt).pipe(
+        yield* addHomeRow(environmentId, loaded.value.shell, loaded.value.updatedAt, revision).pipe(
           Effect.ignore,
           Effect.forkDetach,
         );

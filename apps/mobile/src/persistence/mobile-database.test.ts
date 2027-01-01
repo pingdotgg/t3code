@@ -188,7 +188,8 @@ describe("startup cache rows", () => {
       yield* database.removeCache(third, "server-config", "config");
       expect(read()).toEqual([]);
 
-      const closeAsync = vi.fn(async () => {});
+      const closed = Promise.withResolvers<void>();
+      const closeAsync = vi.fn(async () => closed.resolve());
       expect(
         MobileDatabase.readHomeRowsSync([first], 1, 1, () => ({
           getAllSync: () => {
@@ -197,7 +198,36 @@ describe("startup cache rows", () => {
           closeAsync,
         })),
       ).toEqual({ rows: [], withoutShell: [] });
-      yield* Effect.promise(() => vi.waitFor(() => expect(closeAsync).toHaveBeenCalledOnce()));
+      yield* Effect.promise(() => closed.promise);
+      expect(closeAsync).toHaveBeenCalledOnce();
+    }),
+  );
+
+  it.effect("adds no home row once another shell was saved, also in the same millisecond", () =>
+    Effect.gen(function* () {
+      const { sqlite, database } = yield* openTestDatabase();
+      const now = vi.spyOn(Date, "now").mockReturnValue(1_000);
+      yield* Effect.addFinalizer(() => Effect.sync(() => now.mockRestore()));
+      const home = () =>
+        sqlite
+          .prepare("SELECT payload FROM client_cache WHERE environment_id = ? AND cache_key = ?")
+          .get(first, "home")?.payload;
+      const readShell = Effect.gen(function* () {
+        const revision = database.cacheRevision(first, "shell");
+        const stored = yield* database.loadCacheRow(first, "shell", "snapshot");
+        return { revision, ...Option.getOrThrow(stored) };
+      });
+      // An older app version stores no home row.
+      yield* database.saveCaches(first, [row("shell", "snapshot", "older")], 0);
+      const older = yield* readShell;
+      yield* database.saveCaches(first, shellRows("newer"), 0);
+      const newer = yield* readShell;
+      expect(newer.updatedAt).toBe(older.updatedAt);
+      yield* database.addHomeRow(first, 1, "home of older", older.updatedAt, older.revision);
+      expect(home()).toBe("home of newer");
+
+      yield* database.addHomeRow(first, 1, "added", newer.updatedAt, newer.revision + 2);
+      expect(home()).toBe("added");
     }),
   );
 
