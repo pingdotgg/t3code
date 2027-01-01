@@ -1737,6 +1737,41 @@ function resumedPullRequestWatchWake(
   };
 }
 
+export function pendingHandoffUserActivity(
+  handoff: { readonly acceptedAt?: string | undefined },
+  runs: ReadonlyArray<OrchestrationV2Run>,
+  messages: ReadonlyArray<OrchestrationV2ConversationMessage>,
+): { readonly writtenSince: boolean; readonly queuedSince: boolean } {
+  const asked =
+    (handoff.acceptedAt === undefined
+      ? undefined
+      : Option.getOrUndefined(DateTime.make(handoff.acceptedAt))) ??
+    runs.filter((run) => run.status !== "queued").at(-1)?.requestedAt ??
+    runs.at(-1)?.requestedAt;
+  if (asked === undefined) return { writtenSince: false, queuedSince: false };
+  const isUserWritten = (message: OrchestrationV2ConversationMessage) =>
+    message.createdBy === "user" &&
+    message.notification === undefined &&
+    message.delegatedCompletion === undefined &&
+    message.scheduledTaskId === undefined;
+  const writtenSince = messages.some(
+    (message) => isUserWritten(message) && DateTime.isGreaterThan(message.createdAt, asked),
+  );
+  const messagesById = new Map(messages.map((message) => [message.id, message]));
+  const queuedSince = runs.some((run) => {
+    if (run.status !== "queued") return false;
+    const message = messagesById.get(run.userMessageId);
+    return (
+      message !== undefined &&
+      isUserWritten(message) &&
+      (DateTime.isGreaterThan(run.requestedAt, asked) ||
+        // An edit moves only this time.
+        DateTime.isGreaterThan(message.updatedAt, asked))
+    );
+  });
+  return { writtenSince, queuedSince };
+}
+
 function queuedRunCancellationEvents(
   projection: Pick<OrchestrationV2ThreadProjection, "nodes" | "attempts">,
   run: OrchestrationV2Run,
@@ -13399,8 +13434,29 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         );
       }
       const next = command.handoff?.state ?? null;
-      if (next === "departing" && projection.runs.length > 0) {
+      const queueCanWait = command.expected === "pending" || command.expected === "departing";
+      if (
+        next === "departing" &&
+        projection.runs.some((run) => run.status !== "queued" || !queueCanWait)
+      ) {
         return yield* reject("A thread moves only while no turn runs or waits on it.");
+      }
+      if (next === "departing" && thread.handoff?.state === "pending") {
+        const { runs, messages } = yield* projectionStore
+          .getThreadRecords(command.threadId, ["runs", "messages"], { messageRoles: ["user"] })
+          .pipe(
+            Effect.mapError(
+              (cause) => new OrchestratorProjectionError({ threadId: command.threadId, cause }),
+            ),
+          );
+        const { writtenSince, queuedSince } = pendingHandoffUserActivity(
+          thread.handoff,
+          runs,
+          messages,
+        );
+        if (writtenSince || queuedSince) {
+          return yield* reject("A new message arrived before the move started.");
+        }
       }
       const now = yield* DateTime.now;
       if (command.acceptRequestId !== undefined) {
@@ -13453,8 +13509,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         });
       }
       // The agent that asked reads its card, not the thread's move.
-      const failed = command.handoff?.state === "failed" ? command.handoff : undefined;
-      if (failed !== undefined) {
+      const outcome =
+        command.handoff?.state === "failed"
+          ? { handoffId: command.handoff.handoffId, failure: command.handoff.lastError }
+          : thread.handoff?.state === "pending" && command.handoff === null
+            ? {
+                handoffId: thread.handoff.handoffId,
+                failure: command.commandId.endsWith(":cancel-by-user")
+                  ? "Kept here because a new message arrived before the turn ended."
+                  : "Cancelled before the turn ended.",
+              }
+            : undefined;
+      if (outcome !== undefined) {
         const { turnItems } = yield* projectionStore
           .getThreadRecords(command.threadId, ["turnItems"], {
             turnItemTypes: ["handoff_request"],
@@ -13469,7 +13535,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           if (
             request.type !== "handoff_request" ||
             request.handoffStatus !== "accepted" ||
-            request.acceptedHandoffId !== failed.handoffId ||
+            request.acceptedHandoffId !== outcome.handoffId ||
             request.failure !== undefined
           ) {
             continue;
@@ -13498,10 +13564,27 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             occurredAt: now,
             payload: {
               ...request,
-              failure: failed.lastError,
+              failure: outcome.failure,
               updatedAt: now,
             },
           });
+        }
+      }
+      if (next === "departed") {
+        const queuedRuns = projection.runs.filter((run) => run.status === "queued");
+        if (queuedRuns.length > 0) {
+          const queuedProjection = yield* projectionStore
+            .getThreadRecords(command.threadId, ["nodes", "attempts"])
+            .pipe(
+              Effect.mapError(
+                (cause) => new OrchestratorProjectionError({ threadId: command.threadId, cause }),
+              ),
+            );
+          for (const run of queuedRuns) {
+            for (const event of queuedRunCancellationEvents(queuedProjection, run, now)) {
+              yield* emit(events, command)(event);
+            }
+          }
         }
       }
       const { handoff: _previous, ...rest } = thread;
@@ -21747,7 +21830,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     if (
       (command.type === "message.dispatch" && command.steerFollowUpOfRunId !== undefined) ||
       (command.type === "thread.handoff.update" &&
-        command.expected === "pending" &&
+        (command.expected === "pending" || command.expected === "departing") &&
         (command.handoff === null || command.handoff.state === "failed"))
     ) {
       yield* mapDispatchError(command)(

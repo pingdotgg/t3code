@@ -13,8 +13,8 @@ import {
   linkOriginIsFenced,
   ORCHESTRATION_V2_HANDOFF_BLOCKING_RUN_STATUSES,
   type OrchestrationV2AppThread,
+  type OrchestrationV2ConversationMessage,
   type OrchestrationV2ThreadHandoff,
-  type OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
 import {
   ORCHESTRATOR_MCP_TITLE_MAX_LENGTH,
@@ -50,6 +50,7 @@ import { AttachmentToolkit } from "../../mcp/toolkits/attachment/tools.ts";
 import { type ProjectListRow, ProjectToolkit } from "../../mcp/toolkits/project/tools.ts";
 import * as CommandReceiptStore from "../../orchestration-v2/CommandReceiptStore.ts";
 import { importableContext } from "../../orchestration-v2/importedHistory.ts";
+import { pendingHandoffUserActivity } from "../../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
 import { importedThreadId } from "../../orchestration-v2/ThreadImportService.ts";
 import * as ThreadManagement from "../../orchestration-v2/ThreadManagementService.ts";
@@ -315,6 +316,47 @@ const make = Effect.gen(function* () {
         ),
       );
 
+  const tellAgentNotMoved = Effect.fn("ThreadHandoff.tellAgentNotMoved")(
+    function* (
+      threadId: ThreadId,
+      handoffId: string,
+      text: string,
+      summary: string,
+      outcome: "failed" | "cancelled",
+    ) {
+      const records = yield* threads.getThreadRecords(threadId, ["turnItems"], {
+        turnItemTypes: ["handoff_request"],
+        messageRoles: [],
+      });
+      const asked = records.turnItems.some(
+        (item) =>
+          item.type === "handoff_request" &&
+          item.acceptedHandoffId === handoffId &&
+          item.failure !== undefined,
+      );
+      if (!asked || records.thread.archivedAt !== null || records.thread.deletedAt !== null) {
+        return;
+      }
+      yield* threads.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make(`command:handoff:${threadId}:${handoffId}:tell-agent`),
+        threadId,
+        messageId: MessageId.make(`message:handoff-failed:${handoffId}`),
+        text,
+        notification: {
+          source: { kind: "background_task" },
+          outcome,
+          summary,
+        },
+        attachments: [],
+        dispatchMode: { type: "queue_after_active" },
+        createdBy: "agent",
+        creationSource: "server",
+      });
+    },
+    Effect.ignoreCause({ log: true }),
+  );
+
   /**
    * Ends a move as failed. An agent whose request the user accepted ended its turn to wait for
    * the move, so it is woken with the reason, as a link request's answer wakes its agent.
@@ -327,37 +369,13 @@ const make = Effect.gen(function* () {
     agentError = failed.lastError,
   ) {
     yield* setHandoff(threadId, expected, failed, "failed");
-    yield* Effect.gen(function* () {
-      const records = yield* threads.getThreadRecords(threadId, ["turnItems"], {
-        turnItemTypes: ["handoff_request"],
-        messageRoles: [],
-      });
-      const asked = records.turnItems.some(
-        (item) =>
-          item.type === "handoff_request" &&
-          item.acceptedHandoffId === failed.handoffId &&
-          item.failure !== undefined,
-      );
-      if (!asked || records.thread.archivedAt !== null || records.thread.deletedAt !== null) {
-        return;
-      }
-      yield* threads.dispatch({
-        type: "message.dispatch",
-        commandId: CommandId.make(`command:handoff:${threadId}:${failed.handoffId}:tell-agent`),
-        threadId,
-        messageId: MessageId.make(`message:handoff-failed:${failed.handoffId}`),
-        text: `The user accepted moving this thread to ${failed.label}, but the move failed: ${agentError} The thread stays here.`,
-        notification: {
-          source: { kind: "background_task" },
-          outcome: "failed",
-          summary: `Could not move to ${failed.label}`,
-        },
-        attachments: [],
-        dispatchMode: { type: "queue_after_active" },
-        createdBy: "agent",
-        creationSource: "server",
-      });
-    }).pipe(Effect.ignoreCause({ log: true }));
+    yield* tellAgentNotMoved(
+      threadId,
+      failed.handoffId,
+      `The user accepted moving this thread to ${failed.label}, but the move failed: ${agentError} The thread stays here.`,
+      `Could not move to ${failed.label}`,
+      "failed",
+    );
   });
 
   /**
@@ -548,7 +566,10 @@ const make = Effect.gen(function* () {
 
   /** Who sent a prompt the user did not type, as `destination` can name them. */
   const senderFor = Effect.fnUntraced(function* (
-    item: Extract<OrchestrationV2TurnItem, { readonly type: "user_message" }>,
+    item: Pick<
+      OrchestrationV2ConversationMessage,
+      "createdBy" | "creationSource" | "scheduledTaskId" | "senderThreadId" | "linkedSender"
+    >,
     destination: MoveDestination,
     titles: Map<ThreadId, string>,
   ) {
@@ -587,6 +608,33 @@ const make = Effect.gen(function* () {
   ) {
     const newestFirst: Array<OrchestratorMcpImportedMessage> = [];
     const titles = new Map<ThreadId, string>();
+    // The timeline hides messages still waiting in the queue, and a finished move cancels them here.
+    const { runs: queued } = yield* threads.getThreadRecords(threadId, ["runs"], {
+      runStatuses: ["queued"],
+    });
+    if (queued.length > 0) {
+      const waiting = new Set(queued.map((run) => run.userMessageId));
+      const { messages } = yield* threads.getThreadRecords(threadId, ["messages"], {
+        messageRoles: ["user"],
+      });
+      for (const message of messages.toReversed()) {
+        if (
+          !waiting.has(message.id) ||
+          message.delegatedCompletion !== undefined ||
+          message.text.trim() === ""
+        )
+          continue;
+        const context = importableContext(message.context);
+        const sender = yield* senderFor(message, destination, titles);
+        newestFirst.push({
+          role: "user",
+          text: message.text.slice(0, 200_000),
+          createdAt: DateTime.formatIso(message.createdAt),
+          ...(context ? { context } : {}),
+          ...(sender ? { sender } : {}),
+        });
+      }
+    }
     let beforePosition = Number.POSITIVE_INFINITY;
     while (newestFirst.length < 2_000) {
       const page = yield* threads.getTimelinePage(threadId, {
@@ -1609,6 +1657,15 @@ const make = Effect.gen(function* () {
         handoff.state === "failed" ? "dismiss" : "cancel",
         handoff.handoffId,
       );
+      if (handoff.state === "pending") {
+        yield* tellAgentNotMoved(
+          input.threadId,
+          handoff.handoffId,
+          `The user cancelled moving this thread to ${handoff.label}. The thread stays here.`,
+          `Kept here instead of moving to ${handoff.label}`,
+          "cancelled",
+        );
+      }
     },
   );
 
@@ -1645,45 +1702,60 @@ const make = Effect.gen(function* () {
       const shell = yield* threads.getThreadRecords(threadId, []);
       if (shell.thread.handoff === undefined) return;
       if (shell.thread.handoff.state === "pending") {
-        const records = yield* threads.getThreadRecords(threadId, ["runs", "messages"], {
-          messageRoles: ["user"],
-        });
-        const handoff = records.thread.handoff;
-        if (handoff?.state !== "pending") return;
-        const live = records.runs.some(
-          (run) =>
-            run.status === "running" ||
-            run.status === "starting" ||
-            run.status === "waiting" ||
-            run.status === "preparing",
-        );
-        if (live) return;
-        // Someone wrote after the user accepted, steered into the turn or queued
-        // after it: new instructions win. That is the user, or an agent the
-        // user works through, such as an orchestrator.
-        const asked =
-          (handoff.acceptedAt === undefined
-            ? undefined
-            : Option.getOrUndefined(DateTime.make(handoff.acceptedAt))) ??
-          records.runs.at(-1)?.requestedAt;
-        const writtenSince = records.messages.some(
-          (message) => asked !== undefined && DateTime.isGreaterThan(message.createdAt, asked),
-        );
-        if (writtenSince || records.runs.some((run) => run.status === "queued")) {
-          yield* setHandoff(threadId, "pending", null, "cancel-by-user", handoff.handoffId);
-          return;
-        }
-        if (yield* subagentsStillWork(threadId)) {
-          const { acceptedAt: _a, projectId: _p, continuationPrompt: _c, ...failed } = handoff;
-          yield* failMove(threadId, "pending", {
-            ...failed,
-            state: "failed",
-            lastError: SUBAGENTS_STILL_WORK,
+        for (let attempt = 0; attempt < 2; attempt++) {
+          const records = yield* threads.getThreadRecords(threadId, ["runs", "messages"], {
+            messageRoles: ["user"],
           });
-          return;
+          const handoff = records.thread.handoff;
+          if (handoff?.state !== "pending") break;
+          const live = records.runs.some(
+            (run) =>
+              run.status === "running" ||
+              run.status === "starting" ||
+              run.status === "waiting" ||
+              run.status === "preparing",
+          );
+          if (live) return;
+          // Only a user-written message after accepting cancels; agent notices and earlier queued runs do not.
+          const { writtenSince, queuedSince } = pendingHandoffUserActivity(
+            handoff,
+            records.runs,
+            records.messages,
+          );
+          if (writtenSince || queuedSince) {
+            yield* setHandoff(threadId, "pending", null, "cancel-by-user", handoff.handoffId);
+            if (!queuedSince) {
+              yield* tellAgentNotMoved(
+                threadId,
+                handoff.handoffId,
+                `The user accepted moving this thread to ${handoff.label}, but sent a new message before the turn ended, so the move was cancelled. The thread stays here.`,
+                `Kept here instead of moving to ${handoff.label}`,
+                "cancelled",
+              );
+            }
+            return;
+          }
+          if (yield* subagentsStillWork(threadId)) {
+            const { acceptedAt: _a, projectId: _p, continuationPrompt: _c, ...failed } = handoff;
+            yield* failMove(threadId, "pending", {
+              ...failed,
+              state: "failed",
+              lastError: SUBAGENTS_STILL_WORK,
+            });
+            return;
+          }
+          const { acceptedAt: _accepted, ...moving } = handoff;
+          const started = yield* setHandoff(
+            threadId,
+            "pending",
+            { ...moving, state: "departing" },
+            "departing",
+          ).pipe(
+            Effect.as(true),
+            Effect.orElseSucceed(() => false),
+          );
+          if (started) break;
         }
-        const { acceptedAt: _accepted, ...moving } = handoff;
-        yield* setHandoff(threadId, "pending", { ...moving, state: "departing" }, "departing");
       }
       const now = yield* threads.getThreadRecords(threadId, []);
       if (now.thread.handoff?.state === "departing") {
