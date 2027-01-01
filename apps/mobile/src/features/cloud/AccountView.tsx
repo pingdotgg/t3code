@@ -28,8 +28,7 @@ import {
   completeMfa,
   isWrongMfaCode,
   previewInvitation,
-  signIn,
-  signInWithProvider,
+  signInInBrowser,
   useAuth,
   useUser,
 } from "./cabricodeAuth";
@@ -193,61 +192,27 @@ function SignedOutView() {
 function SignInForm(props: { readonly onInvitation: () => void }) {
   const gt = useGT();
   const { pending, problem, run } = useRequest();
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
-  const [challenge, setChallenge] = useState<string | null>(null);
-  const passwordInput = useRef<TextInputInstance>(null);
-  const ready = email.trim() !== "" && password !== "";
-  const submit = () => {
-    if (!ready) return;
-    void run(async () => setChallenge(await signIn.email({ email: email.trim(), password })));
-  };
+  const opened = useRef(false);
 
-  if (challenge !== null) {
-    return <MfaForm challenge={challenge} onBack={() => setChallenge(null)} />;
-  }
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- opens the web app sign-in page once when the sign-in sheet presents
+  useEffect(() => {
+    if (opened.current) return;
+    opened.current = true;
+    void run(() => signInInBrowser());
+  }, [run]);
+
   return (
     <View className="gap-3">
-      <FormField
-        label={gt`Email`}
-        accessibilityLabel={gt`Email`}
-        placeholder={gt`Email`}
-        value={email}
-        onChangeText={setEmail}
-        editable={!pending}
-        keyboardType="email-address"
-        autoCapitalize="none"
-        autoComplete="username"
-        autoCorrect={false}
-        textContentType="username"
-        returnKeyType="next"
-        submitBehavior="submit"
-        onSubmitEditing={() => passwordInput.current?.focus()}
-      />
-      <FormField
-        ref={passwordInput}
-        label={gt`Password`}
-        accessibilityLabel={gt`Password`}
-        placeholder={gt`Password`}
-        value={password}
-        onChangeText={setPassword}
-        editable={!pending}
-        secureTextEntry
-        autoCapitalize="none"
-        autoComplete="current-password"
-        autoCorrect={false}
-        textContentType="password"
-        returnKeyType="go"
-        onSubmitEditing={submit}
-      />
+      <Text className="text-sm text-foreground-muted">
+        {gt`Sign in once to connect to all your computers.`}
+      </Text>
       {problem ? <ErrorBanner message={problem} /> : null}
       <Button
         label={gt`Sign in`}
         tone="primary"
         fullWidth
-        disabled={!ready}
         loading={pending}
-        onPress={submit}
+        onPress={() => void run(() => signInInBrowser())}
       />
       <ProviderSignInButtons request={{ pending, run }} />
       <Button
@@ -330,7 +295,7 @@ function ProviderSignInButtons(props: {
       label={gt`Continue with ${{ provider: displayName }}`}
       fullWidth
       disabled={pending}
-      onPress={() => void run(() => signInWithProvider(providerId))}
+      onPress={() => void run(() => signInInBrowser(providerId))}
     />
   ));
 }

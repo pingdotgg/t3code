@@ -151,7 +151,7 @@ export function useUser() {
 async function signInWithPassword(input: { readonly email: string; readonly password: string }) {
   return readMfaChallenge(await answered(configuredClient().signIn.email(input)));
 }
-export const signIn = { email: signInWithPassword };
+const signIn = { email: signInWithPassword };
 
 /** The answer sets the session cookie, which the Expo client stores. */
 export const completeMfa = (challengeToken: string, code: string) =>
@@ -166,7 +166,7 @@ export const completeMfa = (challengeToken: string, code: string) =>
 export const isWrongMfaCode = (error: unknown) =>
   isCloudAuthError(error) && error.code === "INVALID_MFA_CODE";
 
-export const signUp = {
+const signUp = {
   email: (input: {
     readonly name: string;
     readonly email: string;
@@ -190,13 +190,18 @@ export const signOut = () =>
   );
 
 /** Signs in on the web app in the system browser. Resolves without a session when it is closed. */
-export async function signInWithProvider(providerId: string): Promise<void> {
+export async function signInInBrowser(providerId?: string): Promise<void> {
   const appUrl = configuredHostedAppUrl();
   const scheme = [Constants.expoConfig?.scheme].flat()[0];
   if (appUrl === null || scheme === undefined) throw cloudAuthError({});
   const { state, codeVerifier, codeChallenge } = createNativeSignIn(getRandomBytes);
   const result = await openAuthSessionAsync(
-    buildNativeSignInUrl({ appUrl, scheme, signIn: { state, codeChallenge }, providerId }),
+    buildNativeSignInUrl({
+      appUrl,
+      scheme,
+      signIn: { state, codeChallenge },
+      ...(providerId === undefined ? {} : { providerId }),
+    }),
     `${scheme}://auth/callback`,
   );
   if (result.type !== "success") return;

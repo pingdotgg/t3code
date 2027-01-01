@@ -202,16 +202,6 @@ export function startCloudAccount(): Promise<void> {
   return started;
 }
 
-/** Resolves with a challenge for `completeConnectMfa` when the account also wants a code. */
-export async function signInToConnect(credentials: {
-  readonly email: string;
-  readonly password: string;
-}): Promise<string | null> {
-  const challenge = await auth.signIn(credentials);
-  if (challenge === null) await readAccount();
-  return challenge;
-}
-
 export async function completeConnectMfa(
   proof: Parameters<typeof auth.completeMfa>[0],
 ): Promise<void> {
@@ -297,15 +287,15 @@ export async function changeConnectOrganization(change: () => Promise<unknown>):
 let pendingSignIn: NativeSignIn | null = null;
 const signInScheme = () => appUrlScheme(t3Platform().getAppBuild().bundleId);
 
-/** Opens the provider in the system browser, which answers through `finishProviderSignIn`. */
-export function startProviderSignIn(providerId: string): void {
+/** Opens the web app sign-in (or a specific SSO provider) in the system browser. */
+export function startBrowserSignIn(providerId?: string): void {
   pendingSignIn = createNativeSignIn((length) => new Uint8Array(t3Platform().randomBytes(length)));
   openUrl(
     buildNativeSignInUrl({
       appUrl: HOSTED_APP_URL,
       scheme: signInScheme(),
       signIn: pendingSignIn,
-      providerId,
+      ...(providerId === undefined ? {} : { providerId }),
     }),
   );
 }

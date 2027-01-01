@@ -5,7 +5,7 @@ import type { CabriCodeInvitationPreview } from "@t3tools/contracts/cabricodeClo
 import type { SecureTextFieldView } from "app-t3uikit";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg } from "gt-i18n";
-import { type ReactNode, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { Text, TextInput, View } from "nitro-ui-renderer";
 
 import { isWrongMfaCode } from "../../cloud/cabricodeAuth.ts";
@@ -15,8 +15,7 @@ import {
   completeConnectMfa,
   joinConnectOrganization,
   previewInvitation,
-  signInToConnect,
-  startProviderSignIn,
+  startBrowserSignIn,
 } from "../../state/cloud.ts";
 import { Button } from "../../ui/Button.tsx";
 import { GroupedSection } from "../../ui/Grouped.tsx";
@@ -81,13 +80,7 @@ export function AccountSignInForm(props: { readonly onSignedIn: () => void }) {
     );
   }
   if (page === "sign-in") {
-    return (
-      <SignInPage
-        onSignedIn={props.onSignedIn}
-        onChallenge={setChallenge}
-        onInvitation={() => setPage("invitation")}
-      />
-    );
+    return <SignInPage onInvitation={() => setPage("invitation")} />;
   }
   return page === "invitation" ? (
     <InvitationLinkPage onFound={setPage} onBack={() => setPage("sign-in")} />
@@ -164,79 +157,40 @@ function MfaPage(props: {
   );
 }
 
-function SignInPage(props: {
-  readonly onSignedIn: () => void;
-  readonly onChallenge: (challenge: Challenge) => void;
-  readonly onInvitation: () => void;
-}) {
+function SignInPage(props: { readonly onInvitation: () => void }) {
+  const theme = useTheme();
   const m = useMessages();
-  const { pending, problem, run } = useRequest();
-  // The password stays in the native field and this ref, never in rendered state.
-  const password = useRef("");
-  const passwordField = useRef<SecureTextFieldView | null>(null);
-  const [email, setEmail] = useState("");
-  const [hasPassword, setHasPassword] = useState(false);
-  const ready = email !== "" && hasPassword && !pending;
-  // The password still works when this read fails, so there is nothing to report.
+  const opened = useRef(false);
+  // The browser sign-in page still works when this read fails, so there is nothing to report.
   const providers = AsyncResult.getOrElse(
     useAtomValue(cabricodeAccount.ssoProvidersAtom),
     () => [],
   );
 
-  const submit = async () => {
-    if (!ready) return;
-    await run(async () => {
-      const challengeToken = await signInToConnect({ email, password: password.current });
-      password.current = "";
-      passwordField.current?.clear();
-      if (challengeToken === null) props.onSignedIn();
-      else props.onChallenge({ challengeToken });
-    });
-  };
+  useEffect(() => {
+    if (opened.current) return;
+    opened.current = true;
+    startBrowserSignIn();
+  }, []);
 
   return (
     <FormPage>
-      <GroupedSection key="fields" separated {...(problem === null ? {} : { problem })}>
-        <View key="email" layout={{ paddingHorizontal: 12 }}>
-          <SecureTextField
-            credential="username"
-            placeholder={m(msg("Email"))}
-            editable={!pending}
-            onChangeText={(text) => setEmail(text.trim())}
-            onSubmit={() => passwordField.current?.focusField()}
-          />
-        </View>
-        <View key="password" layout={{ paddingHorizontal: 12 }}>
-          <SecureTextField
-            credential="password"
-            placeholder={m(msg("Password"))}
-            editable={!pending}
-            onChangeText={(text) => {
-              password.current = text;
-              setHasPassword(text !== "");
-            }}
-            onSubmit={() => void submit()}
-            onMount={(view) => {
-              passwordField.current = view;
-            }}
-          />
-        </View>
-      </GroupedSection>
+      <Text key="about" fontSize={14} color={theme.muted} numberOfLines={0}>
+        {m(msg("Sign in once to connect to all your computers."))}
+      </Text>
       <Button
         key="submit"
-        label={pending ? m(msg("Signing in…")) : m(msg("Sign in"))}
+        label={m(msg("Sign in"))}
         tone="primary"
         fullWidth
-        disabled={!ready}
-        onPress={() => void submit()}
+        onPress={() => startBrowserSignIn()}
       />
       {providers.map(({ providerId, displayName }) => (
         <Button
           key={`provider:${providerId}`}
           label={m(msg`Continue with ${{ provider: displayName }}`)}
           fullWidth
-          disabled={pending}
-          onPress={() => startProviderSignIn(providerId)}
+          onPress={() => startBrowserSignIn(providerId)}
         />
       ))}
       <Button
@@ -244,7 +198,6 @@ function SignInPage(props: {
         label={m(msg("I have an invitation"))}
         tone="text"
         fullWidth
-        disabled={pending}
         onPress={props.onInvitation}
       />
     </FormPage>
