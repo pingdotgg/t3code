@@ -208,7 +208,13 @@ describe("createInboxReturnTracker", () => {
     const other = createInboxReturnTracker();
     other.observe([top, open], key);
     other.observe([top, first], key);
+    vi.advanceTimersByTime(1_900);
+    // The first click of a double click opens its thread, and the rows stay for the second.
+    other.keepHolds();
     other.observe([top, first], `${environmentId}:top`);
+    vi.advanceTimersByTime(499);
+    expect(other.isWorking(first)).toBe(false);
+    vi.advanceTimersByTime(1);
     expect(other.isWorking(first)).toBe(true);
     expect(vi.getTimerCount()).toBe(0);
   });

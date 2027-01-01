@@ -4146,6 +4146,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               >
                 <ul
                   ref={attachTreeRef}
+                  onPointerDownCapture={inboxReturns.keepHolds}
                   onKeyDown={(event) => {
                     // The browser would select the transcript even with focus on a sidebar row.
                     if (isScopedSelectAllEvent(event) && !isEditableFocused(event.target)) {

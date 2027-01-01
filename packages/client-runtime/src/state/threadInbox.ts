@@ -214,6 +214,7 @@ const WORKING_EXIT_GRACE_MS = 2_000;
  * or tap already on its way to a neighbouring row when a message is sent still lands there.
  */
 const WORKING_ENTRY_HOLD_MS = 2_000;
+const DOUBLE_CLICK_MS = 500;
 
 /**
  * A run that ended this long ago has no continuation about to start, so its thread gets no
@@ -328,6 +329,14 @@ export function createInboxReturnTracker() {
       };
     },
     getSnapshot: () => version,
+    /** Call on a press in the list: no row may move before the second click of a double click. */
+    keepHolds() {
+      const until = now() + DOUBLE_CLICK_MS;
+      for (const { hold } of states.values()) {
+        if (hold !== null && hold.deadline < until) hold.deadline = until;
+      }
+      schedule();
+    },
     /**
      * `openThreadKey` is the thread on screen beside the list. `dragging` keeps its hold past
      * the deadline, so a drag ends in the section it started in.
@@ -423,7 +432,7 @@ export function createInboxReturnTracker() {
         }
         const orderedAt = thread.activeOrderAt ?? null;
         let hold: InboxTrackState["hold"] = null;
-        if (previous !== undefined && key === openThreadKey && previous.orderedAt === orderedAt) {
+        if (previous !== undefined && previous.orderedAt === orderedAt) {
           const running =
             previous.hold !== null && (dragging || previous.hold.deadline > at)
               ? previous.hold
@@ -434,7 +443,8 @@ export function createInboxReturnTracker() {
               (previous.thread.latestUserAuthoredMessageAt ?? "");
           if (
             sentAgain ||
-            (actual &&
+            (key === openThreadKey &&
+              actual &&
               !previous.working &&
               !isThreadWorking(previous.thread) &&
               // oxlint-disable-next-line effecttsgo/global-date -- Snooze checks compare wall-clock ISO times.
