@@ -62,6 +62,7 @@ export function ConnectOnboardingScreen() {
             })}
       />
       <ScrollPage
+        lazy
         gap={16}
         paddingTop={16}
         paddingBottom={24}
