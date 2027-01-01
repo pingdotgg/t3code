@@ -135,7 +135,7 @@ import {
 import { composerPromptLink, copyPromptLink } from "./promptLinks/copyPromptLink";
 import { updateClientSettings, useClientSettings } from "../hooks/useSettings";
 import { useStableCallback } from "../hooks/useStableCallback";
-import { T3_CODE_DOCS_URL } from "@t3tools/client-runtime/help";
+import { ASK_SEARCH_TERMS, T3_CODE_DOCS_URL } from "@t3tools/client-runtime/help";
 import { readLocalApi } from "../localApi";
 import { desktopLocalBackendId } from "../connection/desktopLocal";
 import { filesystemEnvironment, useFilesystemReadAccess } from "../state/filesystem";
@@ -148,10 +148,10 @@ import { sourceControlEnvironment } from "../state/sourceControl";
 import { useAtomCommand } from "../state/use-atom-command";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { useAtomQueryRunner } from "../state/use-atom-query-runner";
-import { resolveTriageTarget, triageEnvironmentIdsAtom } from "../state/triageTarget";
+import { helpEnvironmentIdsAtom, resolveHelpTarget } from "../state/triageTarget";
 import { useScratchProject } from "../hooks/useScratchProject";
 import { useWorkflowEnvironmentIds } from "./workflows/useWorkflowEnvironmentIds";
-import { useStartTriage } from "../hooks/useStartTriage";
+import { useStartHelp } from "../hooks/useStartHelp";
 import { useNewProject } from "../hooks/useNewProject";
 import { useSetEnvironmentPinned } from "../hooks/useEnvironmentPin";
 import { useOrderWhileOpen } from "../hooks/useOrderWhileOpen";
@@ -522,7 +522,7 @@ function OpenCommandPaletteDialog(props: {
     label: "project unarchive",
   });
   const { scratchEnvironmentId, scratchWorkspaceRootFor, startScratchThread } = useScratchProject();
-  const startTriage = useStartTriage();
+  const startHelp = useStartHelp();
   const lookupRepository = useAtomQueryRunner(sourceControlEnvironment.repository, {
     reportFailure: false,
   });
@@ -926,17 +926,19 @@ function OpenCommandPaletteDialog(props: {
     activeThread?.environmentId ?? activeDraftThread?.environmentId ?? null;
   const currentProjectId = activeThread?.projectId ?? activeDraftThread?.projectId ?? null;
   const scratchTargetEnvironmentId = scratchEnvironmentId(currentProjectEnvironmentId);
-  const triageEnvironmentIds = useAtomValue(triageEnvironmentIdsAtom);
-  const triageTarget = resolveTriageTarget({
+  const helpTarget = {
     environments,
-    canTriage: triageEnvironmentIds,
     primary: primaryEnvironmentId,
     onScreen: currentProjectEnvironmentId,
+  };
+  const { environmentId: askEnvironmentId } = resolveHelpTarget({
+    ...helpTarget,
+    eligible: useAtomValue(helpEnvironmentIdsAtom("ask")),
   });
-  const triageEnvironmentId =
-    triageTarget !== null && triageEnvironmentIds.includes(triageTarget.environmentId)
-      ? triageTarget.environmentId
-      : null;
+  const { environmentId: triageEnvironmentId } = resolveHelpTarget({
+    ...helpTarget,
+    eligible: useAtomValue(helpEnvironmentIdsAtom("triage")),
+  });
   const currentProject = resolveCommandPaletteProject(
     projectByKey,
     currentProjectEnvironmentId,
@@ -1624,6 +1626,16 @@ function OpenCommandPaletteDialog(props: {
     });
   }
 
+  if (askEnvironmentId !== null) {
+    actionItems.push({
+      kind: "action",
+      value: "action:ask-about-t3",
+      searchTerms: ASK_SEARCH_TERMS,
+      title: gt`Ask about T3 Code`,
+      icon: <MessageSquareIcon className={ITEM_ICON_CLASS} />,
+      run: () => startHelp(askEnvironmentId, "ask"),
+    });
+  }
   actionItems.push({
     kind: "action",
     value: "action:triage",
@@ -1631,7 +1643,7 @@ function OpenCommandPaletteDialog(props: {
     title: gt`Debug with your agent`,
     description: gt`An agent investigates a T3 Code problem and helps file an issue`,
     icon: <BugIcon className={ITEM_ICON_CLASS} />,
-    run: () => startTriage(triageEnvironmentId),
+    run: () => startHelp(triageEnvironmentId, "triage"),
   });
 
   actionItems.push({

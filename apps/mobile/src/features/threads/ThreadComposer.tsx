@@ -1,3 +1,4 @@
+import { isEmptyHelpDraft } from "@t3tools/client-runtime/help-draft";
 import { leadingBoundary } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
@@ -355,7 +356,8 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const queuedEditAttachments =
     queuedEdit === null ? [] : keptQueuedEditAttachments(queuedEdit.edit, draftContext);
   const hasContent =
-    draftMessage.trim().length > 0 ||
+    (draftMessage.trim().length > 0 &&
+      (!props.isDraft || !isEmptyHelpDraft(draftMessage.trim()))) ||
     draftAttachments.length > 0 ||
     queuedEditAttachments.length > 0;
   const showStopAction = !hasContent && props.canStopThread && queuedEdit === null;

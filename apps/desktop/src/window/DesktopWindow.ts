@@ -1,4 +1,4 @@
-import { START_TRIAGE_MENU_ACTION, START_TRIAGE_PARAM } from "@t3tools/client-runtime/help";
+import { HELP_MENU_PARAM, helpMenuTopic } from "@t3tools/client-runtime/help";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -1630,8 +1630,8 @@ export const make = Effect.gen(function* () {
       const newWindowAddress =
         payload === "open-settings"
           ? "#/settings"
-          : payload === START_TRIAGE_MENU_ACTION
-            ? `?${START_TRIAGE_PARAM}=1#/`
+          : helpMenuTopic(payload) !== null
+            ? `?${HELP_MENU_PARAM}=${payload}#/`
             : undefined;
       if (Option.isNone(existingWindow) && newWindowAddress !== undefined) {
         // A new window starts listening only after this load, so its address carries the request.

@@ -33,6 +33,10 @@ t3 trace summary --since 2h --limit 50
 
 Pass `--base-dir <path>` (or set `T3CODE_HOME`) for a non-default data directory.
 
+## Ask about T3 Code
+
+Choose **Help → Ask about T3 Code**. On mobile, open **Settings → Help**. Pick a question about providers, remote machines or the mobile app, or type your own. To ask how to do something you like in another app, paste a screenshot and point out the part you want to use. Check the image for private details before you send it.
+
 ## Debug with your agent
 
 Click **Help** (the question mark at the bottom of the sidebar) → **Debug with your agent**. On mobile, it is under **Settings → Help**. Describe the problem in the new thread. The agent can inspect local logs and draft a bug report. Check for private details before sharing.

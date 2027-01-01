@@ -25,6 +25,7 @@
     "./welcome-motion": "./src/welcomeMotion.ts",
     "./navigation-entries": "./src/navigationEntries.ts",
     "./help": "./src/help.ts",
+    "./help-draft": "./src/helpDraft.ts",
     "./search-query-history": "./src/searchQueryHistory.ts",
     "./pull-request-diff-fold": "./src/pullRequestDiffFold.ts",
     "./turn-fold-replies": "./src/turnFoldReplies.ts",

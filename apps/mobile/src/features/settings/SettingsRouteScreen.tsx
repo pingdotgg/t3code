@@ -37,8 +37,8 @@ import { usePaneRole } from "../../components/ui/Pane";
 import { msg, useGT, useMessages } from "gt-react-native";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { openAccount } from "../layout/account-presentation";
-import { useStartTriage } from "../triage/useStartTriage";
-import { useTriageEnvironmentId } from "../triage/useTriageEnvironmentId";
+import { useStartHelp } from "../triage/useStartHelp";
+import { useHelpEnvironmentId } from "../triage/useHelpEnvironmentId";
 
 export function SettingsRouteScreen() {
   const list = useSettingsListPlacement();
@@ -343,8 +343,9 @@ function useSettingsIndexSections(): SettingsListSection[] {
 
 function useHelpRows(): SettingsListRow[] {
   const gt = useGT();
-  const startTriage = useStartTriage();
-  const triageEnvironmentId = useTriageEnvironmentId(null);
+  const startHelp = useStartHelp();
+  const askEnvironmentId = useHelpEnvironmentId(null, "ask");
+  const triageEnvironmentId = useHelpEnvironmentId(null, "triage");
   const { savedConnectionsById } = useSavedRemoteConnections();
   const environment =
     triageEnvironmentId === null
@@ -361,6 +362,17 @@ function useHelpRows(): SettingsListRow[] {
       ],
       onPress: () => void tryOpenExternalUrl(T3_CODE_DOCS_URL),
     },
+    ...(askEnvironmentId === null
+      ? []
+      : [
+          {
+            id: "ask",
+            icon: "questionmark.bubble" as const,
+            label: gt`Ask about T3 Code`,
+            terms: [msg({ context: "settings search keyword" })`support`],
+            onPress: () => void startHelp(askEnvironmentId, "ask"),
+          },
+        ]),
     {
       id: "triage",
       icon: "stethoscope",
@@ -371,7 +383,7 @@ function useHelpRows(): SettingsListRow[] {
         msg({ context: "settings search keyword" })`report a bug`,
         msg({ context: "settings search keyword" })`support`,
       ],
-      onPress: () => void startTriage(triageEnvironmentId),
+      onPress: () => void startHelp(triageEnvironmentId, "triage"),
     },
   ];
 }

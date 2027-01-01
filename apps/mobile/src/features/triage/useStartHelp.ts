@@ -1,5 +1,6 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import { TRIAGE_CLI_COMMAND } from "@t3tools/client-runtime/help";
+import { helpDraftPrompt } from "@t3tools/client-runtime/help-draft";
+import { type HelpTopic, TRIAGE_CLI_COMMAND } from "@t3tools/client-runtime/help";
 import * as Function from "effect/Function";
 import {
   isAtomCommandInterrupted,
@@ -21,11 +22,7 @@ import {
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
 import { usePrepareTriage } from "./usePrepareTriage";
 
-/**
- * In-app `t3 triage`, as on web: the server writes the session files and
- * clones the matching source, then a No project draft opens with the prompt.
- */
-export function useStartTriage() {
+export function useStartHelp() {
   const m = useMessages();
   const navigation = useNavigation();
   const gt = useGT();
@@ -33,7 +30,7 @@ export function useStartTriage() {
   const prepare = usePrepareTriage();
   const openScratch = useAtomCommand(projectEnvironment.openScratch, { reportFailure: false });
 
-  const fail = (message: string) =>
+  const failTriage = (message: string) =>
     Dialog.alert(
       gt`Could not start triage`,
       gt`${{ message }} Run ${{ command: TRIAGE_CLI_COMMAND }} in a terminal on that machine instead.`,
@@ -62,7 +59,11 @@ export function useStartTriage() {
     return state?.routes[state.index];
   };
 
-  return async (environmentId: EnvironmentId | null) => {
+  return async (environmentId: EnvironmentId | null, topic: HelpTopic) => {
+    const fail =
+      topic === "triage"
+        ? failTriage
+        : (message: string) => Dialog.alert(gt`Could not start a new thread`, message);
     if (environmentId === null) {
       fail(gt`T3 Code is not connected to a machine that supports this.`);
       return;
@@ -88,16 +89,20 @@ export function useStartTriage() {
       }
       return;
     }
-    const prepared = await prepare(environmentId);
-    if (prepared._tag === "Failure") {
-      if (!isAtomCommandInterrupted(prepared)) {
-        Function.pipe(
-          squashAtomCommandFailure(prepared),
-          (failure) => errorMessage(failure, gt`The server could not prepare it.`),
-          fail,
-        );
+    let playbook: string | undefined;
+    if (topic === "triage") {
+      const prepared = await prepare(environmentId);
+      if (prepared._tag === "Failure") {
+        if (!isAtomCommandInterrupted(prepared)) {
+          Function.pipe(
+            squashAtomCommandFailure(prepared),
+            (failure) => errorMessage(failure, gt`The server could not prepare it.`),
+            fail,
+          );
+        }
+        return;
       }
-      return;
+      playbook = prepared.value.prompt;
     }
     try {
       await waitForComposerDraftsLoaded();
@@ -110,14 +115,15 @@ export function useStartTriage() {
       environmentId,
       projectId: scratch.value.id,
     });
-    setComposerDraftText(draftId, prepared.value.prompt);
+    setComposerDraftText(draftId, helpDraftPrompt(playbook));
     selectDetail({
       name: "Thread",
       params: {
         draft: {
           environmentId,
           projectId: scratch.value.id,
-          title: gt({ context: "draft thread title" })`Triage`,
+          title:
+            topic === "ask" ? gt`Ask about T3 Code` : gt({ context: "draft thread title" })`Triage`,
           draftId,
         },
       },

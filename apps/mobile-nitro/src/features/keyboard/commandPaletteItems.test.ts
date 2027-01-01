@@ -6,7 +6,7 @@ import {
   nextEnvironmentId,
   registerHardwareKeyboardCommand,
 } from "./hardwareKeyboardCommands.logic.ts";
-import { pickTriageEnvironment } from "@t3tools/client-runtime/state/triage-target";
+import { pickHelpEnvironment } from "@t3tools/client-runtime/state/triage-target";
 
 describe("commandPaletteItems & hardwareKeyboardCommands & triageTarget", () => {
   const noop = () => {};
@@ -36,17 +36,17 @@ describe("commandPaletteItems & hardwareKeyboardCommands & triageTarget", () => 
     expect(nextEnvironmentId([{ environmentId: "a" }], "a")).toBeNull();
 
     expect(
-      pickTriageEnvironment({
+      pickHelpEnvironment({
         onScreen: null,
         connected: ["env-1", "env-2"],
-        canTriage: (id) => id === "env-2",
+        eligible: (id) => id === "env-2",
       }),
     ).toBe("env-2");
     expect(
-      pickTriageEnvironment({
+      pickHelpEnvironment({
         onScreen: "env-1",
         connected: ["env-1", "env-2"],
-        canTriage: () => true,
+        eligible: () => true,
       }),
     ).toBe("env-1");
 

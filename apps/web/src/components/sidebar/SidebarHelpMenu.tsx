@@ -9,18 +9,23 @@ import {
   ChevronRightIcon,
   CircleQuestionMarkIcon,
   CopyIcon,
+  MessageCircleQuestionIcon,
 } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
 import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
-import { useStartTriage } from "~/hooks/useStartTriage";
+import { useStartHelp } from "~/hooks/useStartHelp";
 import { useThreadRouteTarget } from "~/hooks/useThreadRouteTarget";
 import { announce } from "~/lib/announce";
-import { useEnvironments, usePrimaryEnvironmentId } from "~/state/environments";
 import {
+  type EnvironmentPresentation,
+  useEnvironments,
+  usePrimaryEnvironmentId,
+} from "~/state/environments";
+import {
+  helpEnvironmentIdsAtom,
   readRouteEnvironmentId,
-  resolveTriageTarget,
-  triageEnvironmentIdsAtom,
+  resolveHelpTarget,
 } from "~/state/triageTarget";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
@@ -57,7 +62,7 @@ export function SidebarHelpMenu({ onNavigate }: { onNavigate: () => void }) {
               </a>
             }
           />
-          <DebugMenuItem onNavigate={onNavigate} />
+          <HelpThreadItems onNavigate={onNavigate} />
         </MenuPopup>
       </Menu>
     </SidebarMenuItem>
@@ -65,14 +70,65 @@ export function SidebarHelpMenu({ onNavigate }: { onNavigate: () => void }) {
 }
 
 /** Mounted only while the menu is open, so the footer does not follow every environment update. */
-function DebugMenuItem({ onNavigate }: { onNavigate: () => void }) {
-  const gt = useGT();
+function HelpThreadItems({ onNavigate }: { onNavigate: () => void }) {
   const { environments } = useEnvironments();
   const primary = usePrimaryEnvironmentId();
   const onScreen = readRouteEnvironmentId(useThreadRouteTarget());
-  const canTriage = useAtomValue(triageEnvironmentIdsAtom);
-  const target = resolveTriageTarget({ environments, canTriage, primary, onScreen });
-  const startTriage = useStartTriage();
+  const helpTarget = { environments, primary, onScreen };
+  const { environmentId: askEnvironmentId } = resolveHelpTarget({
+    ...helpTarget,
+    eligible: useAtomValue(helpEnvironmentIdsAtom("ask")),
+  });
+  const { target, environmentId: triageEnvironmentId } = resolveHelpTarget({
+    ...helpTarget,
+    eligible: useAtomValue(helpEnvironmentIdsAtom("triage")),
+  });
+  const startHelp = useStartHelp();
+  return (
+    <>
+      {askEnvironmentId !== null && (
+        <MenuItem
+          onClick={() => {
+            onNavigate();
+            void startHelp(askEnvironmentId, "ask");
+          }}
+        >
+          <HelpMenuRow
+            icon={<MessageCircleQuestionIcon />}
+            title={<T>Ask about T3 Code</T>}
+            description={<T>Get setup help or show your agent a screenshot from another app.</T>}
+            trailing={<ChevronRightIcon />}
+          />
+        </MenuItem>
+      )}
+      {triageEnvironmentId !== null && target?.serverConfig?.scratchWorkspaceRoot ? (
+        <MenuItem
+          onClick={() => {
+            onNavigate();
+            void startHelp(triageEnvironmentId, "triage");
+          }}
+        >
+          <HelpMenuRow
+            icon={<BugIcon />}
+            title={<T>Debug with your agent</T>}
+            description={
+              <T>
+                Describe a T3 Code problem in a new thread. Your agent checks the logs and helps fix
+                or report it.
+              </T>
+            }
+            trailing={<ChevronRightIcon />}
+          />
+        </MenuItem>
+      ) : (
+        <CopyTriageItem target={target} />
+      )}
+    </>
+  );
+}
+
+function CopyTriageItem({ target }: { target: EnvironmentPresentation | null }) {
+  const gt = useGT();
   const { copyToClipboard, isCopied } = useCopyToClipboard({
     target: {
       target: "command",
@@ -87,35 +143,6 @@ function DebugMenuItem({ onNavigate }: { onNavigate: () => void }) {
       }),
   });
   const connected = target?.connection.phase === "connected";
-
-  if (
-    target !== null &&
-    connected &&
-    canTriage.includes(target.environmentId) &&
-    // Triage opens a No project thread, which some machines cannot start.
-    target.serverConfig?.scratchWorkspaceRoot
-  ) {
-    return (
-      <MenuItem
-        onClick={() => {
-          onNavigate();
-          void startTriage(target.environmentId);
-        }}
-      >
-        <HelpMenuRow
-          icon={<BugIcon />}
-          title={<T>Debug with your agent</T>}
-          description={
-            <T>
-              Describe a T3 Code problem in a new thread. Your agent checks the logs and helps fix
-              or report it.
-            </T>
-          }
-          trailing={<ChevronRightIcon />}
-        />
-      </MenuItem>
-    );
-  }
 
   const command = (
     <code className="whitespace-nowrap font-mono text-foreground">{TRIAGE_CLI_COMMAND}</code>

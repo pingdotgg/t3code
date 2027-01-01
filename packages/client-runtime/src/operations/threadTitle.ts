@@ -7,6 +7,7 @@ import { composerFileLinksToPlainText } from "@t3tools/shared/composerInlineToke
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { truncate } from "@t3tools/shared/String";
 
+import { helpDraftPreview } from "../helpDraft.ts";
 import { composerModelMentionsToPlainText } from "../composerModelMentions.ts";
 
 export interface ThreadTitleSeedInput {
@@ -28,7 +29,7 @@ function attachedImagesTitle(count: number, resolve: M): string {
 
 export function threadTitleTextFromPrompt(value: string, resolve: M = mSource): string {
   const imageIds = new Set<string>();
-  const prose = replaceComposerContextReferences(value, (reference) => {
+  const prose = replaceComposerContextReferences(helpDraftPreview(value, resolve), (reference) => {
     if (reference.kind === "image") {
       imageIds.add(reference.contextId);
       return "";

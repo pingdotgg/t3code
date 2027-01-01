@@ -1,3 +1,4 @@
+import { isEmptyHelpDraft } from "@t3tools/client-runtime/help-draft";
 import {
   isProviderCheckPending,
   resolveProviderInstanceDisplayName,
@@ -859,7 +860,7 @@ export function deriveComposerSendState(options: {
     sendableTerminalContexts,
     expiredTerminalContextCount,
     hasSendableContent:
-      trimmedPrompt.length > 0 ||
+      (trimmedPrompt.length > 0 && !isEmptyHelpDraft(trimmedPrompt)) ||
       options.imageCount > 0 ||
       (options.existingAttachmentCount ?? 0) > 0 ||
       sendableTerminalContexts.length > 0 ||

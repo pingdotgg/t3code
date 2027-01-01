@@ -6,7 +6,11 @@ import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
-import { START_TRIAGE_MENU_ACTION, T3_CODE_DOCS_URL } from "@t3tools/client-runtime/help";
+import {
+  ASK_MENU_ACTION,
+  START_TRIAGE_MENU_ACTION,
+  T3_CODE_DOCS_URL,
+} from "@t3tools/client-runtime/help";
 import { desktopDownloadPage } from "@t3tools/shared/cliRelease";
 import type { DesktopUpdateChannel } from "@t3tools/contracts/ipc";
 import * as Electron from "electron";
@@ -505,6 +509,10 @@ export const make = Effect.gen(function* () {
                   Effect.flatMap((shell) => shell.openExternal(T3_CODE_DOCS_URL)),
                 ),
               ),
+          },
+          {
+            label: m(msg("Ask about T3 Code")),
+            click: () => runMenuEffect(ASK_MENU_ACTION, dispatchMenuAction(ASK_MENU_ACTION)),
           },
           {
             label: m(msg("Debug with your agent")),

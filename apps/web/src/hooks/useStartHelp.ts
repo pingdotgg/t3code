@@ -1,6 +1,7 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
-import { TRIAGE_CLI_COMMAND } from "@t3tools/client-runtime/help";
+import { helpDraftPrompt } from "@t3tools/client-runtime/help-draft";
+import { type HelpTopic, TRIAGE_CLI_COMMAND } from "@t3tools/client-runtime/help";
 import {
   type AtomCommandResult,
   isAtomCommandInterrupted,
@@ -32,13 +33,8 @@ const copyTriageCliCommand = (m: M) =>
     }),
   );
 
-/**
- * In-app `t3 triage`: the server writes the session files and starts cloning
- * the matching source, then a No project draft opens with the playbook linked.
- * The draft hero explains the rest; the user picks a provider and describes
- * the problem.
- */
-export function useStartTriage() {
+/** Both Help actions open an editable No project draft. Only Debug prepares diagnostics. */
+export function useStartHelp() {
   const m = useMessages();
   const router = useRouter();
   const handleNewThread = useNewThreadHandler();
@@ -46,7 +42,7 @@ export function useStartTriage() {
   const openScratch = useAtomCommand(projectEnvironment.openScratch, { reportFailure: false });
 
   // With no draft to show, a toast is the only place to point at the CLI.
-  const fail = (description: string) =>
+  const failTriage = (description: string) =>
     toastManager.add(
       stackedThreadToast({
         type: "error",
@@ -63,32 +59,24 @@ export function useStartTriage() {
         data: { hideCopyButton: true },
       }),
     );
-  const failWith = (
-    result: Extract<AtomCommandResult<unknown, unknown>, { readonly _tag: "Failure" }>,
-  ) => {
-    if (isAtomCommandInterrupted(result)) return;
-    const error = squashAtomCommandFailure(result);
-    fail(thrownErrorMessage(error, m) ?? m(msg("An error occurred.")));
-  };
+  return async (environmentId: EnvironmentId | null, topic: HelpTopic) => {
+    const fail =
+      topic === "triage"
+        ? failTriage
+        : (description: string) =>
+            toastManager.add({
+              type: "error",
+              title: m(msg("Could not start a new thread")),
+              description,
+            });
+    const failWith = (
+      result: Extract<AtomCommandResult<unknown, unknown>, { readonly _tag: "Failure" }>,
+    ) => {
+      if (isAtomCommandInterrupted(result)) return;
+      const error = squashAtomCommandFailure(result);
+      fail(thrownErrorMessage(error, m) ?? m(msg("An error occurred.")));
+    };
 
-  // `routeChanged` tells the steps the user went elsewhere while they waited;
-  // the draft then stays closed instead of pulling them away.
-  const openTriageDraft = async (environmentId: EnvironmentId, routeChanged: () => boolean) => {
-    const prepared = await prepare({
-      environmentId,
-      input: { client: currentClientMetadata() },
-    });
-    if (prepared._tag === "Failure") return failWith(prepared);
-    const project = await openScratch({ environmentId, input: {} });
-    if (project._tag === "Failure") return failWith(project);
-    if (routeChanged()) return;
-    // A null result means the user went elsewhere; only a throw is a failure.
-    await handleNewThread(scopeProjectRef(project.value.environmentId, project.value.id), {
-      prompt: prepared.value.prompt,
-    }).catch(() => fail(m(msg("T3 Code could not open a new thread."))));
-  };
-
-  return async (environmentId: EnvironmentId | null) => {
     if (environmentId === null) {
       fail(m(msg("T3 Code is not connected to a machine that supports this.")));
       return;
@@ -114,11 +102,29 @@ export function useStartTriage() {
     const pendingTimer = setTimeout(() => {
       pendingToastId = toastManager.add({
         type: "loading",
-        title: m(msg("Starting triage…")),
+        title: topic === "triage" ? m(msg("Starting triage…")) : m(msg("Starting a new thread…")),
         timeout: 0,
       });
     }, 400);
-    await openTriageDraft(environmentId, routeChanged).finally(() => {
+    const openHelpDraft = async () => {
+      let playbook: string | undefined;
+      if (topic === "triage") {
+        const prepared = await prepare({
+          environmentId,
+          input: { client: currentClientMetadata() },
+        });
+        if (prepared._tag === "Failure") return failWith(prepared);
+        playbook = prepared.value.prompt;
+      }
+      const project = await openScratch({ environmentId, input: {} });
+      if (project._tag === "Failure") return failWith(project);
+      if (routeChanged()) return;
+      // A null result means the user went elsewhere; only a throw is a failure.
+      await handleNewThread(scopeProjectRef(project.value.environmentId, project.value.id), {
+        prompt: helpDraftPrompt(playbook),
+      }).catch(() => fail(m(msg("T3 Code could not open a new thread."))));
+    };
+    await openHelpDraft().finally(() => {
       clearTimeout(pendingTimer);
       if (pendingToastId !== undefined) toastManager.close(pendingToastId);
     });

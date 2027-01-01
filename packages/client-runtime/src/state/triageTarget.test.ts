@@ -3,27 +3,27 @@ import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { describe, expect, it } from "vite-plus/test";
 
-import { createTriageEnvironmentIdsAtom, pickTriageEnvironment } from "./triageTarget.ts";
+import { createHelpEnvironmentIdsAtom, pickHelpEnvironment } from "./triageTarget.ts";
 
-describe("pickTriageEnvironment", () => {
+describe("pickHelpEnvironment", () => {
   it("skips a primary machine whose server lacks triage", () => {
     expect(
-      pickTriageEnvironment({
+      pickHelpEnvironment({
         onScreen: null,
         primary: "old-primary",
         connected: ["old-primary", "new-remote"],
-        canTriage: (environmentId) => environmentId === "new-remote",
+        eligible: (environmentId) => environmentId === "new-remote",
       }),
     ).toBe("new-remote");
   });
 
   it("skips a disconnected primary machine with cached triage support", () => {
     expect(
-      pickTriageEnvironment({
+      pickHelpEnvironment({
         onScreen: null,
         primary: "offline-primary",
         connected: ["remote"],
-        canTriage: () => true,
+        eligible: () => true,
       }),
     ).toBe("remote");
   });
@@ -31,24 +31,29 @@ describe("pickTriageEnvironment", () => {
   it("skips a machine this client may not start triage on", () => {
     const readOnly = EnvironmentId.make("read-only");
     const allowed = EnvironmentId.make("allowed");
-    const canTriage = AtomRegistry.make().get(
-      createTriageEnvironmentIdsAtom({
-        serverConfigsAtom: Atom.make(
-          new Map(
-            [readOnly, allowed].map((id) => [
-              id,
-              { environment: { capabilities: { triage: true } } },
-            ]),
-          ),
+    const older = EnvironmentId.make("older");
+    const registry = AtomRegistry.make();
+    const targets = createHelpEnvironmentIdsAtom({
+      serverConfigsAtom: Atom.make(
+        new Map(
+          [readOnly, older, allowed].map((id) => [
+            id,
+            {
+              scratchWorkspaceRoot: "/scratch",
+              environment: { capabilities: { triage: id !== older } },
+            },
+          ]),
         ),
-        permissionAtom: (id) => Atom.make(id === allowed),
-      }),
-    );
+      ),
+      permissionAtom: (id) => Atom.make(id === allowed || id === older),
+    });
+    expect(registry.get(targets("ask"))).toEqual([older, allowed]);
+    const eligible = registry.get(targets("triage"));
     expect(
-      pickTriageEnvironment({
+      pickHelpEnvironment({
         onScreen: null,
-        connected: [readOnly, allowed],
-        canTriage: (id) => canTriage.includes(id),
+        connected: [readOnly, older, allowed],
+        eligible: (id) => eligible.includes(id),
       }),
     ).toBe(allowed);
   });

@@ -39,8 +39,8 @@ import { NAVIGATION_TAB_ICONS } from "./NavigationTabsScreen.tsx";
 import { selectedSettingsRowId } from "./selectedSettingsRow.ts";
 import { filterSettingsSections } from "./settingsSearch.ts";
 import { openAccount } from "./T3ConnectProfilePage.tsx";
-import { startTriage } from "../triage/useStartTriage.ts";
-import { useTriageEnvironmentId } from "../triage/useTriageEnvironmentId.ts";
+import { startHelp } from "../triage/useStartHelp.ts";
+import { useHelpEnvironmentId } from "../triage/useHelpEnvironmentId.ts";
 
 type Navigation = StackNavigationProp<SettingsRoutes>;
 
@@ -100,6 +100,7 @@ function settingsSections(input: {
   readonly accountLoaded: boolean;
   readonly noServerTargets: boolean;
   readonly hasAgentFeedback: boolean;
+  readonly askEnvironmentId: EnvironmentId | null;
   readonly triageEnvironmentId: EnvironmentId | null;
   readonly triageEnvironmentLabel: string | null;
   readonly m: MessageResolver;
@@ -597,6 +598,17 @@ function settingsSections(input: {
           ],
           open: () => openUrl(T3_CODE_DOCS_URL),
         },
+        ...(input.askEnvironmentId === null
+          ? []
+          : [
+              {
+                id: "ask",
+                icon: "questionmark.bubble",
+                title: m(msg("Ask about T3 Code")),
+                terms: [msg({ context: "settings search keyword" })`support`],
+                open: () => void startHelp(input.askEnvironmentId, "ask"),
+              },
+            ]),
         {
           id: "triage",
           icon: "stethoscope",
@@ -609,7 +621,7 @@ function settingsSections(input: {
             msg({ context: "settings search keyword" })`report a bug`,
             msg({ context: "settings search keyword" })`support`,
           ],
-          open: () => void startTriage(input.triageEnvironmentId),
+          open: () => void startHelp(input.triageEnvironmentId, "triage"),
         },
       ],
     },
@@ -646,7 +658,8 @@ export function SettingsScreen() {
       : (account.email ?? m(msg("Signed in")));
   const environmentCount = catalog.entries.size;
   const { noServerTargets, hasAgentFeedback } = environmentMenu;
-  const triageEnvironmentId = useTriageEnvironmentId(null);
+  const askEnvironmentId = useHelpEnvironmentId(null, "ask");
+  const triageEnvironmentId = useHelpEnvironmentId(null, "triage");
   const triageEnvironmentLabel = useAtomValue(
     environmentPresentations.presentationsAtom,
     (presentations) =>
@@ -663,6 +676,7 @@ export function SettingsScreen() {
         accountLoaded,
         noServerTargets,
         hasAgentFeedback,
+        askEnvironmentId,
         triageEnvironmentId,
         triageEnvironmentLabel,
         m,
@@ -674,6 +688,7 @@ export function SettingsScreen() {
       accountLoaded,
       noServerTargets,
       hasAgentFeedback,
+      askEnvironmentId,
       triageEnvironmentId,
       triageEnvironmentLabel,
       m,

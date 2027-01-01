@@ -11,6 +11,14 @@ const playbookLinkEnd = (text: string, start: number) => {
   return close === -1 ? null : close + 1;
 };
 
+/** Matches the unedited line from buildTriageAppPrompt, including paths with escapes. */
+export function isTriagePromptOnly(text: string): boolean {
+  const prefix = "Read ";
+  if (!text.startsWith(prefix + PLAYBOOK_LINK_START)) return false;
+  const end = playbookLinkEnd(text, prefix.length);
+  return end !== null && text.slice(end) === " and follow it.";
+}
+
 /**
  * Moves a triage draft to the session another machine prepared: each playbook
  * link in `prompt` becomes the link in `preparedPrompt`, and the rest of the

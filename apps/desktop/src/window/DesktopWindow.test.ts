@@ -685,7 +685,10 @@ describe("DesktopWindow", () => {
           ([name]) => name === "did-finish-load",
         )?.[1]();
         assert.equal(fakeWindow.send.mock.calls.length, 2);
-        assert.equal(fakeWindow.loadURL.mock.lastCall?.[0], "t3code-dev://app/?startTriage=1#/");
+        assert.equal(
+          fakeWindow.loadURL.mock.lastCall?.[0],
+          "t3code-dev://app/?startHelp=help.triage#/",
+        );
       }).pipe(Effect.provide(layer));
     }),
   );

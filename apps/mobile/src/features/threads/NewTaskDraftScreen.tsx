@@ -1,3 +1,8 @@
+import {
+  HELP_DRAFTS,
+  helpDraftTopic,
+  helpSuggestionsTopic,
+} from "@t3tools/client-runtime/help-draft";
 import { createWorktreeWhileTyping } from "@t3tools/client-runtime/state/vcs";
 import { parseCaptainCommand } from "@t3tools/shared/composerTrigger";
 import { T, useGT, useMessages, Var } from "gt-react-native";
@@ -886,11 +891,18 @@ export function NewTaskDraftScreen(props: {
       sendsToGroup={selectedEnvironmentServerConfig?.settings.threadGroupsEnabled === true}
     />
   );
+  const helpTopic = flow.isScratchDraft ? helpDraftTopic(flow.prompt) : null;
+  const help = helpTopic && HELP_DRAFTS[helpTopic];
   const hero = flow.isScratchDraft ? (
     <View className="items-center gap-2 px-6" testID="new-task-hero">
       <Text className="text-center text-2xl font-t3-medium tracking-tight text-foreground">
-        <T>What should we work on?</T>
+        {help ? m(help.title) : <T>What should we work on?</T>}
       </Text>
+      {help && (
+        <Text textRole="footnote" className="text-center text-foreground-muted">
+          {m(help.hint)}
+        </Text>
+      )}
       <View className="flex-row flex-wrap items-center justify-center gap-x-1">
         <ComposerInlineControl
           accessibilityHint={gt`Opens the project picker`}
@@ -903,6 +915,35 @@ export function NewTaskDraftScreen(props: {
         />
         {environmentControl}
       </View>
+      {help && helpSuggestionsTopic(flow.prompt) && (
+        <View>
+          {help.suggestions.map((suggestion) => {
+            const text = m(suggestion);
+            return (
+              <Pressable
+                key={text}
+                accessibilityRole="button"
+                disabled={isComposerInteractionLocked}
+                className="min-h-11 justify-center active:opacity-65"
+                onPress={() => {
+                  const key = flow.draftKey;
+                  if (!key) return;
+                  const current = getComposerDraftSnapshot(key).text;
+                  if (helpSuggestionsTopic(current) !== helpTopic) return;
+                  const next = current.trimEnd() + "\n" + text + " ";
+                  changeDraft(next);
+                  requestAnimationFrame(() => {
+                    promptInputRef.current?.focus();
+                    promptInputRef.current?.setSelection({ start: next.length, end: next.length });
+                  });
+                }}
+              >
+                <Text className="text-center text-[15px] text-primary-text">{text}</Text>
+              </Pressable>
+            );
+          })}
+        </View>
+      )}
       {groupNote}
       {shareUnavailableNotice}
     </View>

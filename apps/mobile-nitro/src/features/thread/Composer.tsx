@@ -1,3 +1,4 @@
+import { helpSuggestionsTopic, isEmptyHelpDraft } from "@t3tools/client-runtime/help-draft";
 import { updateNewChat } from "../../state/newChat.ts";
 import { leadingBoundary } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import { useAtomValue } from "@effect/atom-react";
@@ -668,6 +669,16 @@ export function insertComposerCitation(ref: ScopedThreadRef, citation: Assistant
   return true;
 }
 
+export function appendHelpSuggestion(ref: ScopedThreadRef, text: string) {
+  const loader = draftLoaders.get(draftKeyOf(ref));
+  if (!loader?.editable) return;
+  const editor = loader.editor.current;
+  const current = editor?.readDocument().text ?? readComposerDraft(loader.draftKey).text;
+  if (!helpSuggestionsTopic(current)) return;
+  loader.replace(current.trimEnd() + "\n" + text + " ");
+  editor?.focus();
+}
+
 /** Adds a template's use prompt to the end of the draft the composer shows, and focuses it there. */
 export function appendComposerTemplate(
   ref: ScopedThreadRef,
@@ -1285,7 +1296,7 @@ export const Composer = memo(function Composer(props: {
     props.run === undefined ? 0 : comments.length,
   );
   const hasContent =
-    draft.trim() !== "" ||
+    (draft.trim() !== "" && (props.run !== undefined || !isEmptyHelpDraft(draft.trim()))) ||
     attachments.length > 0 ||
     keptAttachments.length > 0 ||
     (queuedEdit === null && reviewCommentCount > 0);
