@@ -4248,6 +4248,151 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       }),
   );
 
+  // regression: #70622
+  it.effect.each(["exited", "dropped"] as const)(
+    "reports a background script lost with the OpenCode server only if it exited: %s",
+    (server) =>
+      Effect.gen(function* () {
+        const shellId = "sh_lost";
+        const scriptId = "cm_lost";
+        const query = { sessionID: SESSION, kind: "codemode", status: "running" };
+        const gate = makeProviderReplayGate(["server-gone"]);
+        const { harness, thread } = yield* openResumed(
+          [
+            ...promptSeq(),
+            execStart(),
+            ...toolOk(
+              "call-shell",
+              "shell",
+              { command: "sleep 600", background: true },
+              [{ type: "text", text: "Launched" }],
+              { shellID: shellId },
+            ),
+            ...shellOut("", 0, 0, { id: shellId }),
+            ...toolOk(
+              "call-script",
+              "execute",
+              { code: "work()", background: true },
+              [{ type: "text", text: "Running" }],
+              { jobID: scriptId },
+            ),
+            execOk(),
+            ev("session.execution.succeeded", { sessionID: "ses_unrelated" }, "server-gone"),
+            { type: "runtime_exit", status: "success" },
+            out("event.subscribe"),
+            ...req("rpc.call", "<any>", { output: null }),
+            ...reqData("job.list", { kind: "shell" }, []),
+            ...req(
+              "shell.get",
+              { id: shellId },
+              {
+                status: 404,
+                body: { _tag: "ShellNotFoundError", id: shellId, message: "Not found" },
+              },
+            ),
+            ...activeSeq(),
+            ...reqData("job.list", query, []),
+            ...(server === "exited" ? dirModels(WORK) : []),
+            ...reqData("session.get", { sessionID: SESSION }, sessionInfo()),
+            ...promptSeq(),
+            execOk(),
+          ],
+          {
+            version: "2.2.6",
+            replayGate: gate,
+            ...(server === "dropped" ? { processExit: Effect.never } : {}),
+          },
+        );
+        assert.equal((yield* thread.turn("hi")).terminal.status, "completed");
+        gate.release("server-gone");
+        yield* harness.awaitEventOf(
+          "turn_item.updated",
+          (e) => e.turnItem.type === "command_execution" && e.turnItem.status === "interrupted",
+        );
+        assert.equal((yield* thread.turn("hi")).terminal.status, "completed");
+        assert.sameMembers(
+          harness
+            .eventsOf("background_work.lost")
+            .flatMap((e) => e.tasks.map((task) => task.taskId)),
+          server === "exited" ? [shellId, scriptId] : [],
+        );
+      }),
+  );
+
+  // regression: #70622
+  it.effect(
+    "reports background work lost when reconnect gives up after the OpenCode server exits",
+    () =>
+      Effect.gen(function* () {
+        const shellId = "sh_lost";
+        const scriptId = "cm_lost";
+        const gate = makeProviderReplayGate(["server-gone"]);
+        let borrows = 0;
+        const { harness, thread } = yield* openResumed(
+          [
+            ...launchedAndRunning,
+            ...toolOk(
+              "call-shell",
+              "shell",
+              { command: "sleep 600", background: true },
+              [{ type: "text", text: "Launched" }],
+              { shellID: shellId },
+            ),
+            ...shellOut("", 0, 0, { id: shellId }),
+            ...toolOk(
+              "call-script",
+              "execute",
+              { code: "work()", background: true },
+              [{ type: "text", text: "Running" }],
+              { jobID: scriptId },
+            ),
+            execOk(),
+            ev("session.execution.succeeded", { sessionID: "ses_unrelated" }, "server-gone"),
+            { type: "runtime_exit", status: "success" },
+          ],
+          {
+            version: "2.2.6",
+            replayGate: gate,
+            beforeLend: Effect.suspend(() =>
+              ++borrows === 1 ? Effect.void : Effect.die(new Error("server would not start")),
+            ),
+          },
+        );
+        assert.equal((yield* thread.turn("hi")).terminal.status, "completed");
+        gate.release("server-gone");
+        // Advance past the initial early-end pause and all 4 reconnect retry delays.
+        for (let i = 0; i < 6; i++) yield* TestClock.adjust("2 seconds");
+        const lost = yield* harness.awaitEventOf("background_work.lost", () => true);
+        assert.sameMembers(
+          lost.tasks.map((task) => task.taskId),
+          [`attempt:${threadId}:1:call-background`, shellId, scriptId],
+        );
+        yield* harness.awaitEventOf(
+          "provider_session.updated",
+          (e) => e.providerSession.status === "error",
+        );
+        assert.equal(harness.subagents()[0]?.status, "failed");
+        assert.isTrue(
+          harness
+            .eventsOf("turn_item.updated")
+            .some(
+              (e) => e.turnItem.type === "command_execution" && e.turnItem.status === "interrupted",
+            ),
+        );
+        assert.deepEqual(thread.currentProviderThread().pendingBackgroundTasks ?? [], []);
+        const events = harness.events();
+        const lostIndex = events.indexOf(lost);
+        const cleared = events.findIndex(
+          (e, index) =>
+            index > lostIndex &&
+            e.type === "provider_thread.updated" &&
+            e.providerThread.appThreadId === threadId &&
+            e.providerThread.pendingBackgroundTasks?.length === 0,
+        );
+        assert.isAbove(cleared, lostIndex);
+      }),
+  );
+
   it.effect("keeps a thread loaded until its recovered command is reported lost", () =>
     Effect.gen(function* () {
       const id = "sh_lost";
@@ -5654,6 +5799,10 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           .flatMap((e) =>
             e.turnItem.nativeItemRef?.nativeId?.endsWith(":call-image") ? [e.turnItem] : [],
           );
+        const imageTask = pendingEvent.providerThread.pendingBackgroundTasks?.find(
+          (t) => t.taskId === "image_test",
+        );
+        assert.equal(imageTask?.nativeItemId, items[0]?.nativeItemRef?.nativeId);
         assert.deepEqual(
           items.map((i) => i.status),
           [
