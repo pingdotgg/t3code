@@ -611,29 +611,15 @@ it.effect("matches straight and curly apostrophes in exact dictionary entries", 
   }).pipe(Effect.scoped, Effect.provide(layer));
 });
 
-it.effect("hovering over an already prepared model does not postpone idle unload", () => {
-  const { native, loadNative, layer } = makeHarness();
-  return Effect.gen(function* () {
-    const speech = yield* SpeechService.SpeechService;
-    yield* speech.updateModelUnloadTimeout("min_5");
-    yield* speech.prepareModel;
-    yield* TestClock.adjust(3 * 60_000);
-    yield* speech.prepareModel;
-    expect(loadNative).toHaveBeenCalledTimes(1);
-    yield* TestClock.adjust(2 * 60_000);
-    expect(native.dispose).toHaveBeenCalledOnce();
-    yield* speech.transcribe(pcm(), DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS);
-    expect(loadNative).toHaveBeenCalledTimes(2);
-  }).pipe(Effect.provide(layer));
-});
-
-it.effect("unloads after the chosen idle period and reloads on the next recording", () => {
+it.effect("unloads after the chosen idle period despite a prewarm, then reloads to record", () => {
   const { native, loadNative, layer } = makeHarness();
   return Effect.gen(function* () {
     const speech = yield* SpeechService.SpeechService;
     yield* speech.updateModelUnloadTimeout("min_2");
     yield* speech.transcribe(pcm(), DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS);
-    yield* TestClock.adjust(2 * 60_000 - 1);
+    yield* TestClock.adjust(60_000);
+    yield* speech.prepareModel;
+    yield* TestClock.adjust(60_000 - 1);
     expect(native.dispose).not.toHaveBeenCalled();
     yield* TestClock.adjust(1);
     expect(native.dispose).toHaveBeenCalledOnce();

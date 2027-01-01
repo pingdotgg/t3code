@@ -451,8 +451,7 @@ const make = Effect.gen(function* () {
     for (let pending = loading; pending; pending = loading) await pending.catch(() => undefined);
     signal.throwIfAborted();
     if (model && loadedModelId === definition.id && loadedAcceleration === acceleration) {
-      // Hover and focus can prepare an already warm model without a recording.
-      // Only real use should renew its idle deadline.
+      // Hover and focus prewarm without recording; only real use renews the idle deadline.
       if (prewarmTimeout === undefined) scheduleAfterLoad();
       return model;
     }
