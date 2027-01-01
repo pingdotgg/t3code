@@ -136,7 +136,6 @@ export function Facts(props: {
           key={fact.label}
           layout={{
             flexDirection: "row",
-            flexWrap: "wrap",
             gap: 4,
             flexShrink: 1,
             paddingLeft: 8,
@@ -146,7 +145,7 @@ export function Facts(props: {
           }}
           style={{ background: theme.subtle, cornerRadius: 6 }}
         >
-          <Text fontSize={12} color={theme.muted}>
+          <Text fontSize={12} color={theme.muted} layout={{ maxWidth: 200 }}>
             {fact.label}
           </Text>
           <Text
