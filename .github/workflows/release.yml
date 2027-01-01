@@ -729,11 +729,21 @@ jobs:
             echo "present=true" >> "$GITHUB_OUTPUT"
           fi
 
+      # Takes about 10 seconds, but has hung for 18 minutes, and checkout has no time limit.
       - name: Checkout
+        id: checkout
         if: steps.key.outputs.present == 'true'
+        continue-on-error: true
+        timeout-minutes: 1
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        with:
+        with: &nitro_checkout
           ref: ${{ needs.preflight.outputs.ref }}
+
+      - name: Retry checkout
+        if: steps.checkout.outcome == 'failure'
+        timeout-minutes: 2
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with: *nitro_checkout
 
       - name: Drop checkout credentials
         if: steps.key.outputs.present == 'true'
@@ -743,6 +753,7 @@ jobs:
         id: build
         if: steps.key.outputs.present == 'true'
         continue-on-error: true
+        timeout-minutes: 7
         uses: ./.github/actions/build-nitro-android
         with:
           task-cache-read-token: ${{ secrets.T3_TASK_CACHE_READ_TOKEN }}

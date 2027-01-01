@@ -15,6 +15,8 @@ public final class T3NativeControlsModule: Module {
   /// The last file preview that closed. Written on main, read synchronously from JS.
   private let filePreviewActivity = NSLock()
   private var finishedFilePreview: String?
+  /// Static because React Native hands every reloaded JS instance the original launch options.
+  @MainActor private static var consumedLaunchURL: String?
 
   public func definition() -> ModuleDefinition {
     Events("videoPlaybackChange")
@@ -58,6 +60,10 @@ public final class T3NativeControlsModule: Module {
 
     View(T3ScrollEdgeBleedView.self) {
       ViewName("ScrollEdgeBleed")
+    }
+
+    View(T3TitleMenuTapAreaInstaller.self) {
+      ViewName("TitleMenuTapArea")
     }
 
     AsyncFunction("generateDpopKey") { T3DpopKeys.generate() }
@@ -241,6 +247,15 @@ public final class T3NativeControlsModule: Module {
     }
     let bounds = windowScene.screen.coordinateSpace.bounds
     return bounds.width > bounds.height ? "landscape" : "portrait"
+  }
+
+  // Compares URLs because the dev launcher can load the app again with a new link.
+  @JS
+  @MainActor
+  func consumeLaunchURL(url: String) async -> Bool {
+    guard Self.consumedLaunchURL != url else { return false }
+    Self.consumedLaunchURL = url
+    return true
   }
 
   @JS

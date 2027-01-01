@@ -219,6 +219,7 @@ it.layer(NodeServices.layer)("dev-runner", (it) => {
         // An explicit live home would put state in its userdata; left implicit, it is ~/.cabricode/dev.
         assert.equal(yield* homeFor("~/.cabricode"), undefined);
         assert.equal(yield* homeFor("~/.t3"), undefined);
+        assert.equal(yield* homeFor("~/.t3/"), undefined);
         assert.equal(yield* homeFor("/home/dev/.t3/"), undefined);
       }),
     );

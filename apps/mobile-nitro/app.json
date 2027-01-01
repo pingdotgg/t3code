@@ -6,6 +6,10 @@
     "scheme": "ReactNitro"
   },
   "bundler": {
-    "plugins": ["./bundler/stripImportMetaEnv.ts", "./bundler/defineCloudConfig.ts"]
+    "plugins": [
+      "./bundler/stripImportMetaEnv.ts",
+      "./bundler/defineCloudConfig.ts",
+      "./bundler/buildCommit.ts"
+    ]
   }
 }

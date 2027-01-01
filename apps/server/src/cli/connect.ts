@@ -517,11 +517,12 @@ const linkEnvironmentForConnect = Effect.fn("cloud.cli.link_environment")(functi
   const publishOnly = options.publishOnly ?? false;
   const identity = yield* authorizeCli(options);
   yield* CliState.setCliDesiredCloudLink(true, publishOnly ? "publish_only" : "managed");
+  const secrets = yield* ServerSecretStore.ServerSecretStore;
+  yield* secrets.set(CliState.CLOUD_CLI_LINK_REQUESTED_SECRET, stringToBytes("true"));
   if (yield* CliState.dropRevokedCloudLink) {
     yield* Console.log("Replacing the link CabriCode Cloud revoked.");
   }
   if (publishOnly) {
-    const secrets = yield* ServerSecretStore.ServerSecretStore;
     yield* secrets.set(PUBLISH_AGENT_ACTIVITY_SECRET, stringToBytes("true"));
   }
   return { identity } as const;

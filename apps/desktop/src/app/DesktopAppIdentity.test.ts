@@ -158,28 +158,22 @@ describe("DesktopAppIdentity", () => {
     ),
   );
 
-  it.effect.each([{ stage: "Beta", environment: {} }])(
-    "uses a valid native User-Agent product name for $stage",
-    ({ stage, environment }) => {
-      const calls: ElectronAppCalls = {
-        setAboutPanelOptions: [],
-        setDockIcon: [],
-        setName: [],
-      };
+  it.effect("uses the Beta runtime name and About panel title", () => {
+    const calls: ElectronAppCalls = {
+      setAboutPanelOptions: [],
+      setDockIcon: [],
+      setName: [],
+    };
 
-      return withIdentity(
-        Effect.gen(function* () {
-          const identity = yield* DesktopAppIdentity.DesktopAppIdentity;
-          yield* identity.configure;
+    return withIdentity(
+      Effect.gen(function* () {
+        const identity = yield* DesktopAppIdentity.DesktopAppIdentity;
+        yield* identity.configure;
 
-          const runtimeName = calls.setName[0];
-          assert.isDefined(runtimeName);
-          assert.equal(runtimeName, `CabriCode ${stage}`);
-          assert.match(runtimeName.replaceAll(" ", ""), /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/);
-          assert.equal(calls.setAboutPanelOptions[0]?.applicationName, `CabriCode (${stage})`);
-        }),
-        { calls, environment },
-      );
-    },
-  );
+        assert.strictEqual(calls.setName[0], "CabriCode Beta");
+        assert.strictEqual(calls.setAboutPanelOptions[0]?.applicationName, "CabriCode (Beta)");
+      }),
+      { calls },
+    );
+  });
 });

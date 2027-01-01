@@ -122,6 +122,7 @@ describe("createAccountAtoms", () => {
       registry.set(managedRelaySessionAtom, {
         accountId: "user-1",
         readClerkToken: () => Effect.succeed("jwt-1"),
+        signIn: Effect.succeedNone,
       });
       expect(yield* read).toMatchObject({ activeOrganizationId: null });
 
@@ -161,6 +162,7 @@ describe("two-factor authentication", () => {
       registry.set(managedRelaySessionAtom, {
         accountId: "user-1",
         readClerkToken: () => Effect.succeed("jwt-1"),
+        signIn: Effect.succeedNone,
       });
       registry.mount(mfaStatusAtom);
       const read = AtomRegistry.getResult(registry, mfaStatusAtom, { suspendOnWaiting: true });

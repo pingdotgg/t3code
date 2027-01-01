@@ -19,7 +19,7 @@ Yes.
 
 ## How much does CabriCode cost?
 
-Nothing. You pay your own model/agent providers. CabriCode Cloud is optional and [you host it yourself](./self-hosting.md), so it costs what your server and domain cost. You can also use LAN or Tailscale without a cloud.
+Nothing. Use your existing Claude Code subscription or another [provider account](./install.md#providers). CabriCode Cloud is optional and [you host it yourself](./self-hosting.md), so it costs what your server and domain cost. You can also use LAN or Tailscale without a cloud.
 
 ## Can I fork or redistribute CabriCode?
 
@@ -53,13 +53,9 @@ CabriCode drives each provider's own CLI or SDK with your own sign-in. We can't 
 
 CabriCode intentionally does not include an automatic multi-account switcher to avoid risking provider TOS bans. Adding a separate work/personal account is supported ([Codex](./providers-codex.md#use-multiple-accounts), [Claude](./providers-claude.md#multiple-accounts-and-presets)). For larger pools managed externally (e.g. via [CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI)), CabriCode can display pooled limits under Usage ([Connect a hub](./usage.md#connect-a-cliproxyapi-hub)).
 
-## Can I use an API key or OpenRouter instead of a subscription?
+## Can I use local models or an API key?
 
-Yes. Add another provider instance in **Settings → Providers** with its own environment variables and endpoint (your subscription setup stays untouched). See [OpenRouter for Claude](./providers-claude.md#openrouter-and-local-routers) and [Providers](./install.md#providers).
-
-## Does CabriCode support local models?
-
-No. CabriCode focuses on frontier coding agents.
+CabriCode focuses on frontier coding agents. See [Claude routers](./providers-claude.md#openrouter-and-local-routers) and [text generation](./text-generation.md) for titles and summaries. Chat requires a configured agent.
 
 ## Does my code go to anyone's servers?
 
@@ -67,7 +63,7 @@ No. Code and prompts go directly from your machine to your chosen provider, and 
 
 With CabriCode Cloud, what you see and type on another device passes through that cloud, where its encryption ends. Whoever runs the server could read it, so use one you or your organization controls. The cloud stores your account, issues, and audit log, but no conversations unless you share one. To keep traffic off it, connect over LAN or Tailscale.
 
-CabriCode sends usage events only where `T3CODE_TELEMETRY_HOST` is set, and by default it isn't. The model list and the optional local voices come from T3 Code's public GitHub, without any information about you.
+CabriCode sends usage events only where `T3CODE_TELEMETRY_HOST` is set, and by default it isn't. The model list and the optional local voices come from T3 Code's public GitHub, without any information about you. Check [telemetry and mobile diagnostics](./telemetry.md) separately.
 
 ## Worktrees are eating my disk. How do I clean them up?
 
@@ -84,3 +80,9 @@ Yes, all three (desktop app and CLI). Note: there is no standalone `cabricode` b
 ## Why is my provider not showing up?
 
 Usually the provider CLI is not installed, not signed in, or not on the `PATH` of the **server machine** (especially with version managers). Authenticate on the server machine first (e.g. `codex login` or `claude auth login`) and set **Command** in **Settings → Providers** if needed.
+
+For connection failures, check [environment diagnostics](./t3-connect-troubleshooting.md).
+
+## Open source licenses
+
+Open **Settings → About → Legal → Open source licenses → View licenses** or **Settings → About CabriCode → Open source licenses** on mobile.

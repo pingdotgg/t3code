@@ -1748,11 +1748,12 @@ const make = Effect.gen(function* () {
           );
         }
         const loaded = aligner!;
+        // Uninterruptible, so a stopped reading keeps the permit until its worker is free again.
         return yield* Effect.tryPromise({
           try: () => loaded.align(request),
           catch: (cause) =>
             new SpeechSynthesisError({ provider: "local", reason: "unavailable", cause }),
-        });
+        }).pipe(Effect.uninterruptible);
       }).pipe(
         Effect.ensuring(Effect.sync(() => Queue.offerUnsafe(alignerIdleDeadlines, undefined))),
       ),

@@ -260,6 +260,7 @@ it.effect("lists nothing for an organization that shares nothing, and reads on f
     registry.set(managedRelaySessionAtom, {
       accountId: "user-1",
       readClerkToken: () => Effect.succeed("jwt-1"),
+      signIn: Effect.succeedNone,
     });
     const atom = snapshotsAtom(orgId);
     const read = AtomRegistry.getResult(registry, atom, { suspendOnWaiting: true });

@@ -4,7 +4,7 @@ CabriCode is an unofficial fork based on the MIT-licensed [`pingdotgg/t3code`](h
 
 - **Origin remote (fork):** `origin` → `https://github.com/ElCabrii/CabriCode.git` (public fork)
 - **Upstream remote:** `upstream` → `https://github.com/pingdotgg/t3code.git` (`main`)
-- **Current synced upstream baseline:** `cbaa5325c4` (`2026-12-26`)
+- **Current synced upstream baseline:** `f43e8aa5c9` (`2027-01-01`)
 - **Architecture & contracts source of truth:** [TRD.md](./TRD.md)
 
 ---

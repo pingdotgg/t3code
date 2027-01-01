@@ -3,7 +3,8 @@ import { Observe } from "expo-observe";
 
 const OBSERVE_DISABLED_PROJECT_ID = "00000000-0000-0000-0000-000000000000";
 
-// Importing expo-observe installs its global JS error handler; reports leave only through the relay.
+// `index.ts` imports expo-observe, which installs its global JS error handler; reports leave only
+// through the relay.
 const relayUrl: unknown = Constants.expoConfig?.extra?.relay?.url;
 const easProjectId: unknown = Constants.expoConfig?.extra?.eas?.projectId;
 const appVariant: unknown = Constants.expoConfig?.extra?.appVariant;

@@ -72,7 +72,7 @@ Belonging to an organization gives nobody access to another person's machine. [G
 
 Owners and admins can set limits for their organization under **Organizations > Settings**: whether shared conversations may have public links and for how long, how long access to a machine may last, and whether members and viewers may use API keys.
 
-**Guest sharing** on the same page is about [guest links](./guest-links.md), which let someone without an account follow one conversation. You can turn them off, make them read-only, and limit how many are open on a machine and for how long. The machines linked to your organization enforce this. Links that are already open can still be read until they expire, at most 24 hours after they were made. While a machine cannot reach the cloud, it keeps to the last limits it received.
+**Guest sharing** on the same page is about [guest links](./remote-access.md#guest-links), which let someone without an account follow one conversation. You can turn them off, make them read-only, and limit how many are open on a machine and for how long. The machines linked to your organization enforce this. Links that are already open can still be read until they expire, at most 24 hours after they were made. While a machine cannot reach the cloud, it keeps to the last limits it received.
 
 ### Work on a thread together
 

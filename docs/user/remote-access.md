@@ -1,6 +1,6 @@
 # Remote access
 
-Drive CabriCode from your phone, browser, or another desktop app while your agents run on a host computer or server. The host must stay awake and running while you work.
+Drive CabriCode from your phone, browser, or another desktop app while your agents run on a host computer or server. On the host, [install and sign in to an agent](./install.md#providers). The host must stay awake and running while you work.
 
 ## CabriCode Cloud (recommended)
 
@@ -9,8 +9,8 @@ CabriCode Cloud is a server that you or your organization hosts. There is no pub
 It links your host to your other devices without router port-forwarding. When a device can reach the host over your LAN or Tailscale, the desktop and mobile apps connect directly instead, which is faster and allows attachments up to 2 GB. This needs no setup. On Windows, allow CabriCode when Windows Firewall asks.
 
 - **Desktop host**: Open **Settings → Sharing & access**, sign in, and turn on **CabriCode Cloud**. Closing the desktop app's last window stops its local server unless you turn on **Settings → Labs → Keep running in tray** on Windows or Linux; then CabriCode keeps running in the system tray until you choose **Quit** from the tray icon. Use the [background service](./background-service.md) for unattended access.
-- **CLI / headless host**: Run `cabricode up` (or `cabricode connect` / `cabricode up --connect --lan --yes` for non-interactive scripts) and complete the printed sign-in link on any device. Check status with `cabricode status [--json]`.
-- **Other devices**: Sign in to the same account, in an app or at your cloud's address in a browser. Every environment on the account is added and connects by itself. To leave one out on a device, switch it off or remove it in **Settings → Environments**. A removed environment stays removed on that device until you add it again or sign out.
+- **CLI / headless host**: As your normal user, run `cabricode up` (or `cabricode connect` / `cabricode up --connect --lan --yes` for non-interactive scripts) and complete the printed sign-in link on any device. Check status with `cabricode status [--json]`.
+- **Other devices**: Sign in to the same account, in an app or at your cloud's address in a browser. Every environment on the account is added and connects by itself. If one fails, open [Details](./t3-connect-troubleshooting.md). To leave one out on a device, switch it off or remove it in **Settings → Environments**. A removed environment stays removed on that device until you add it again or sign out.
 
 On Linux, **Keep running in tray** needs a desktop with a system tray. Without one, closing the window quits CabriCode.
 
@@ -56,14 +56,19 @@ Revoking a grant ends the sessions it gave on the machine, or as soon as it is o
 
 ## Pair over a LAN or private network
 
+No account required. Only use plain HTTP on a trusted network. **Keep pairing links and codes private.**
+
 - **Desktop host**: Enable **Settings → Sharing & access → Network access** (restarts desktop) and create a one-time pairing link.
 - **CLI host**: Run `cabricode up --lan` (background service) or `cabricode serve --lan` (foreground), then run `cabricode pair` to generate a QR code / pairing URL (`cabricode://pair` opens directly in the desktop app).
+- **Phone**: Add an environment and choose **Scan QR code** or paste the link, then connect.
 - **Your cloud's web app**: Requires an HTTPS endpoint (CabriCode Cloud or Tailscale HTTPS). For plain HTTP on a LAN, open the direct pairing URL in a local browser or pair from the desktop/mobile app. For custom CAs on Android, install the CA certificate in Android security settings.
-- **Session lifetime**: Paired devices stay signed in while active; sessions unused for 30 days must re-pair.
+- **Session lifetime**: Paired devices stay signed in while active; sessions unused for 30 days must re-pair. If you lose a link, [revoke it and any unknown sessions](#manage-or-revoke-access) before making another.
 
 ### Reach one machine several ways
 
 A host can have multiple routes (LAN, Tailscale, VPN, public URL, SSH, CabriCode Cloud). CabriCode learns LAN and Tailscale routes from any host that has CabriCode Cloud or network access on. It reconnects over the route that worked last, then moves to a higher-priority route once that one is connected, so switching never interrupts your session. Reorder or add routes in **Settings → Environments** (**Add route**).
+
+**Even with CabriCode Cloud, an automatic LAN route can use unencrypted HTTP.** On untrusted networks, turn off **Network access** in the desktop app or [bind the background service to loopback](./background-service.md#local-network-access).
 
 Routes CabriCode finds for a machine you added through CabriCode Cloud still sign in through CabriCode Cloud, so they stop working within an hour if CabriCode Cloud is unreachable. To make one independent, choose **Pair directly** on that route while you are connected through CabriCode Cloud. The button appears only when the machine runs a CabriCode version that supports it; update the machine if you don't see it. The host then lists this device under **Sharing & access** like any paired device, and you can revoke it there. Signing out of CabriCode Cloud, or switching accounts, removes these routes from the device.
 
@@ -84,8 +89,9 @@ CabriCode learns which machines stay online. A machine that is online less than 
 
 ## Desktop-managed SSH
 
-In the desktop app, open **Settings → Environments → Add environment → SSH** and enter a host or SSH alias (e.g. `user@example.com`). CabriCode downloads its runtime to `~/.cabricode/runtime` on the Linux or Apple Silicon macOS host, starts or reuses a server, and manages port forwarding automatically.
+In the desktop app, open **Settings → Environments → Add environment → SSH** and enter a host or SSH alias (e.g. `user@example.com`). CabriCode downloads its runtime to `~/.cabricode/runtime` on the Linux (x64 or arm64) or Apple Silicon macOS host, starts or reuses a server, and manages port forwarding automatically.
 
+- The host downloads the runtime with `curl` or `wget`, and unpacks it with `tar`. Without internet, install the exact `cabricode` version it asks for on the host's `PATH` first, or use a matching release it has already downloaded.
 - Provider CLIs must be on a non-interactive login shell's `PATH` (check with `ssh user@example.com 'sh -lc "command -v claude codex"'`).
 - For 2FA/Duo hosts on macOS/Linux, enable SSH `ControlMaster` in `~/.ssh/config` and open a terminal SSH session first.
 - Revoke unused SSH sessions in **Settings → Sharing & access** or `cabricode auth session revoke <id>`.
@@ -120,6 +126,7 @@ Link two CabriCode machines so agents on one can launch, message, delegate to, a
 2. Links are one-way (tick **Also link … back** for two-way) and do not chain. Links expire after 30 days of inactivity and can be revoked in **Settings → Sharing & access** or **Forget**.
 
 - **Access boundary**: Agents never get more permissions on the target than the link's access level or their own thread mode. Below Full access, linked agents can only modify threads they started and skip project setup scripts.
+- **Encryption**: Prefer HTTPS or Tailscale. For a private LAN IP over plain HTTP, put the exact IP in `NO_PROXY` to keep credentials out of proxies. An encrypted link won't fall back to plain HTTP.
 - **Delegation**: Agents can target a linked machine with `delegate_task`, or ask you to link an unlinked machine via an in-thread approval card.
 
 ### Read a linked machine's threads
@@ -165,8 +172,22 @@ The switches below, such as **Require approval** and the managed tunnel, change 
 Open a device to revoke it on every environment shown that lists it and that you can manage. **Sign out all other clients** signs out every client except this one, ends unused pairing links, and breaks the links other machines have to these environments. The app names any environment where a client may still have access, so you can try again there. Clients that only look alike stay separate sessions, because CabriCode can't tell whether they are the same device. If a device you revoke is also listed as a separate client, revoke that one too.
 
 - **Scoped tokens**: Pass `--scope <scope>` (repeatable) to `cabricode pair`, `cabricode auth pairing create`, or `cabricode auth session issue` to restrict permissions (e.g. `orchestration:read`, `source-control:write`, `filesystem:read`, `filesystem:write`, `terminal:operate`, `relay:configure`). Re-pair with a fresh link to change an existing client's scopes.
-- **Deregister from CabriCode Cloud**: Open your account menu → **CabriCode Cloud → Deregister** (or `cabricode connect unlink` / `cabricode connect logout` on CLI hosts).
+- **Deregister from CabriCode Cloud**: Open your account menu → **CabriCode Cloud → Deregister** (or `cabricode connect unlink` / `cabricode connect logout` on CLI hosts). Separately paired devices keep their access.
 - Treat pairing URLs and codes as passwords—never paste them into logs or screenshots.
+
+## Guest links
+
+Share one thread with someone who has no account. They follow it live in their browser, and each message they send waits for your approval.
+
+1. On the host, turn on **Settings → Labs → Guest links** and CabriCode Cloud, and keep the host online.
+2. Choose **Share with guest** in the thread menu and send the link to one person. It works in one browser for up to 24 hours without sign-in.
+3. Review each message and attachment the guest sends before choosing **Send** (it runs with the thread's permissions) or **Dismiss**.
+
+**Guests see messages, files, reasoning and command output.** They can't browse the workspace or answer approvals. To revoke a link, choose **Stop sharing** in the thread or under **Settings → Sharing & access → Shared threads**. Your organization can [limit guest links](./self-hosting.md#5-invite-your-team) or turn them off.
+
+## Mobile notifications
+
+CabriCode Cloud doesn't send push notifications, so your phone gets no alerts or Live Activity updates from it while the app is closed. Open the app to see which threads need you.
 
 ## Desktop app as a remote only
 

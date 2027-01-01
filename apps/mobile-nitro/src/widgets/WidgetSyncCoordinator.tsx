@@ -2,6 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { MobileThemeIds } from "@t3tools/shared/mobileTheme";
+import type { ThemeDefinition } from "@t3tools/shared/themePalettes";
 import * as Option from "effect/Option";
 import * as Atom from "effect/reactivity/Atom";
 import { useEffect, useRef } from "react";
@@ -123,9 +124,13 @@ function installSubscriptionUsageRefresh(): () => void {
   };
 }
 
-function widgetTheme(theme: ThemePreference, themeIds: MobileThemeIds) {
-  const light = themeFor(themeIds.light, "light").variables;
-  const dark = themeFor(themeIds.dark, "dark").variables;
+function widgetTheme(
+  theme: ThemePreference,
+  themeIds: MobileThemeIds,
+  customThemes: ReadonlyArray<ThemeDefinition>,
+) {
+  const light = themeFor(themeIds.light, "light", customThemes).variables;
+  const dark = themeFor(themeIds.dark, "dark", customThemes).variables;
   return createWidgetTheme(theme, { light, dark });
 }
 
@@ -138,6 +143,7 @@ export function WidgetSyncCoordinator() {
   const preferencesLoaded = useAtomValue(preferencesLoadedAtom);
   const themeMode = useAtomValue(preferencesAtom, (preferences) => preferences.theme);
   const themeIds = useActiveThemeIds();
+  const customThemes = useAtomValue(preferencesAtom, (preferences) => preferences.customThemes);
   const resolve = useMessages();
   const locale = useLocale();
   const snapshot = useAtomValue(snapshotAtom(locale, resolve));
@@ -155,7 +161,7 @@ export function WidgetSyncCoordinator() {
     const timer = setTimeout(() => {
       hasPublishedOnceRef.current = true;
       try {
-        const theme = widgetTheme(themeMode, themeIds);
+        const theme = widgetTheme(themeMode, themeIds, customThemes);
         const deadlines = subscriptionUsageDeadlines(snapshot, Date.now());
         t3Platform().setWidgetSnapshot(
           "SubscriptionUsage",
@@ -167,20 +173,32 @@ export function WidgetSyncCoordinator() {
       }
     }, delay);
     return () => clearTimeout(timer);
-  }, [catalog.isReady, preferencesLoaded, snapshot, themeMode, themeIds]);
+  }, [catalog.isReady, preferencesLoaded, snapshot, themeMode, themeIds, customThemes]);
 
   // Always published, even with no widget placed: the widget picker reads this list.
   useEffect(() => {
     if (!catalog.isReady || !preferencesLoaded) return;
     const timer = setTimeout(() => {
       try {
-        publishHomeWidgets(homeWidgetSources, widgetTheme(themeMode, themeIds), resolve);
+        publishHomeWidgets(
+          homeWidgetSources,
+          widgetTheme(themeMode, themeIds, customThemes),
+          resolve,
+        );
       } catch {
         // Non-fatal if widget host is unavailable.
       }
     }, INITIAL_WIDGET_PUBLISH_DELAY_MS);
     return () => clearTimeout(timer);
-  }, [catalog.isReady, preferencesLoaded, homeWidgetSources, themeMode, themeIds, resolve]);
+  }, [
+    catalog.isReady,
+    preferencesLoaded,
+    homeWidgetSources,
+    themeMode,
+    themeIds,
+    customThemes,
+    resolve,
+  ]);
 
   // Taps on interactive widgets wait on the phone until the app is back in front.
   useEffect(

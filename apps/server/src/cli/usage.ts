@@ -22,7 +22,6 @@ import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
 import * as Runtime from "effect/Runtime";
 import * as Schema from "effect/Schema";
@@ -271,7 +270,6 @@ const runUsage = Effect.fn("cli.usage")(
           Layer.provide(ServerConfig.layer(config)),
         ),
       ),
-      Effect.provideService(Logger.LogToStderr, true),
     );
     yield* Console.log(yield* encodeReport(report));
   },

@@ -27,7 +27,7 @@ import type { ConnectedEnvironmentSummary } from "../../state/remote-runtime-typ
 import { serverEnvironment } from "../../state/server";
 import { environmentPresentations } from "../../state/presentation";
 import { useAuth } from "../cloud/cabricodeAuth";
-import { availableCloudEnvironmentPresentation } from "../cloud/cloudEnvironmentPresentation";
+import { availableCloudEnvironmentPresentation } from "@t3tools/client-runtime/cloud-environment-presentation";
 import { hasCloudPublicConfig } from "../cloud/publicConfig";
 import { ConnectionStatusDot } from "./ConnectionStatusDot";
 import { useConnectionDiagnosis } from "./ConnectionDiagnosisDetails";

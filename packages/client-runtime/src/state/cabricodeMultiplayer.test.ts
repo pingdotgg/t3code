@@ -108,6 +108,7 @@ describe("participantsAtom", () => {
     registry.set(managedRelaySessionAtom, {
       accountId: "me",
       readClerkToken: () => Effect.succeed("jwt"),
+      signIn: Effect.succeedNone,
     });
     return { registry, requests, atom: participantsAtom(thread) };
   };

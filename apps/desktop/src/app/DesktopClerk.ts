@@ -25,6 +25,7 @@ import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import * as DesktopCabriCodeAuth from "./DesktopCabriCodeAuth.ts";
 import * as DesktopUserData from "./DesktopUserData.ts";
 import * as DesktopEnvironment from "./DesktopEnvironment.ts";
+import * as DesktopPreReadyPlatform from "./DesktopPreReadyPlatform.ts";
 import * as DesktopState from "./DesktopState.ts";
 import * as DesktopWebLinks from "./DesktopWebLinks.ts";
 
@@ -72,6 +73,7 @@ export const make = Effect.gen(function* () {
   const electronApp = yield* ElectronApp.ElectronApp;
   const shell = yield* ElectronShell.ElectronShell;
   const path = yield* Path.Path;
+  const preReady = yield* DesktopPreReadyPlatform.DesktopPreReadyElectronOptions;
 
   // Must not yield: Electron opens the profile and delivers launch links as soon as it is ready.
   const userDataPath = yield* DesktopUserData.resolveUserDataPath(environment);
@@ -84,9 +86,11 @@ export const make = Effect.gen(function* () {
   const { baseName, stageLabel } = environment.branding;
   // Interrupt before runtime construction because quit is asynchronous.
   if (!(yield* electronApp.requestSingleInstanceLock({ stageLabel, execPath }))) {
+    yield* preReady.completeForwardedLaunch;
     yield* electronApp.quit;
     return yield* Effect.interrupt;
   }
+  yield* DesktopPreReadyPlatform.configureAfterSingleInstanceLock();
   // Chromium opens these caches at the first event-loop turn, before ready.
   yield* DesktopUserData.clearStaleGpuCaches({
     userDataPath,

@@ -3,6 +3,7 @@ import {
   createCloudAccountService,
   makeCabriCodeAccountSource,
   ManagedRelay,
+  type ManagedRelaySessionInput,
   setManagedRelaySession,
 } from "@t3tools/client-runtime/relay";
 import {
@@ -27,10 +28,12 @@ export function deactivateManagedRelayAuthentication(): void {
 export function activateManagedRelayAuthentication(
   accountId: string,
   readClerkToken: () => Promise<string | null>,
+  readSignIn?: ManagedRelaySessionInput["readSignIn"],
 ): void {
   setManagedRelaySession(appAtomRegistry, {
     accountId,
     readClerkToken,
+    ...(readSignIn ? { readSignIn } : {}),
   });
 }
 
@@ -62,6 +65,8 @@ const managedRelayAccountService = createCloudAccountService<CloudAccountSource>
   deactivate: deactivateManagedRelayAuthentication,
   detach: deactivateManagedRelayAuthentication,
   cleanUp: cleanUpManagedRelayAccount,
+  // No `readSignIn`: hosts check that proof against Clerk, and our only token is the relay's own,
+  // which would let a host act for the account.
   activate: ({ accountId }) =>
     activateManagedRelayAuthentication(accountId, cabricodeAuthStore.getJwt),
 });

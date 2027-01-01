@@ -18,6 +18,7 @@ import {
   onFirstThreadRowsLoaded,
   onLiveThreadShellDrawn,
 } from "./platform/startupTrace.ts";
+import { readPreferencesFile } from "./state/preferencesFile.ts";
 
 configureHostedAppUrl(HOSTED_APP_URL);
 
@@ -62,6 +63,9 @@ class Boundary extends Component<{ readonly children: ReactNode }, { error: unkn
   }
 }
 
+// Started ahead of the modules below, so it is done by the time they need it.
+void readPreferencesFile();
+
 type AppLoad = { App: ComponentType; stopPrewarming: () => void } | { error: unknown };
 
 // Start evaluating the app before the first React commit. Keep evaluation failures renderable.
@@ -87,7 +91,7 @@ const appLoad = import("./platform/intlPolyfills.ts")
       { environmentCatalog, environmentShell },
       { appAtomRegistry },
       { restoreRelaySession },
-      { environmentOperateScopesAtom, threadListEnvironmentsAtom, workspaceStateAtom },
+      { shownEnvironmentOperateScopesAtom, threadListEnvironmentsAtom, workspaceStateAtom },
       { environmentProjects, steadyNavigationThreadShellsAtom },
     ]): Promise<AppLoad> => {
       const prewarmStops: Array<() => void> = [];
@@ -117,7 +121,7 @@ const appLoad = import("./platform/intlPolyfills.ts")
       prewarmStops.push(
         appAtomRegistry.mount(threadListEnvironmentsAtom),
         appAtomRegistry.mount(workspaceStateAtom),
-        appAtomRegistry.mount(environmentOperateScopesAtom),
+        appAtomRegistry.mount(shownEnvironmentOperateScopesAtom),
         appAtomRegistry.mount(steadyNavigationThreadShellsAtom),
         appAtomRegistry.mount(environmentProjects.projectsAtom),
       );
@@ -185,7 +189,7 @@ const appLoad = import("./platform/intlPolyfills.ts")
           cloudFallbackTimer = setTimeout(triggerCloudStart, 250);
         }
         // Before the first render, so Chats lays out its shelves and filters once.
-        (await import("./state/preferences.ts")).loadPreferences();
+        await (await import("./state/preferences.ts")).loadPreferences();
         const { App } = await import("./App.tsx");
         markStartupPhase("App module evaluated");
         return { App, stopPrewarming };

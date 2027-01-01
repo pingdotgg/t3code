@@ -31,6 +31,27 @@ export const offersLinkedEnvironments = (
   config?.environment.capabilities.peerLinks === true &&
   config.managedPolicy?.limits?.linkedEnvironments !== false;
 
+/** Why an environment's links can't be shown, or null when they can. */
+export function linkedEnvironmentsUnavailable(
+  input: {
+    /** False once the environment was removed from this device. */
+    readonly saved: boolean;
+    readonly connected: boolean;
+    readonly canRead: boolean;
+    readonly config: Parameters<typeof offersLinkedEnvironments>[0];
+  },
+  resolve: M = mSource,
+): string | null {
+  if (!input.saved) return resolve(msg("This environment is no longer saved on this device."));
+  if (!input.connected) return resolve(msg("Connect this environment to manage it."));
+  if (!input.canRead) {
+    return resolve(msg("This connection does not have permission to manage the environment."));
+  }
+  return offersLinkedEnvironments(input.config)
+    ? null
+    : resolve(msg("Linked environments are not available on this environment."));
+}
+
 /**
  * The machines an environment's agents can work on, by name: its unexpired links (the server
  * leaves out expired ones), named as this client names them, else as the link does.
@@ -295,7 +316,9 @@ export function linkRequestTarget(
     environmentId: machine?.environmentId ?? (chosen as EnvironmentId),
     label: machine?.label ?? linkRequestTargetName(item, resolve),
     urls: machine?.urls ?? [],
-    linked: machine?.linked ?? false,
+    // A card naming a machine exists because its link is gone or allows less than the agent
+    // asks, so it links again (which replaces the link) even if this app still lists the old one.
+    linked: item.environmentId === undefined && (machine?.linked ?? false),
   };
 }
 

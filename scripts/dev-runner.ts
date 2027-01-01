@@ -348,7 +348,7 @@ export const createDevRunnerEnv = Effect.fn("dev-runner.createDevRunnerEnv")(fun
   // install. Left implicit, dev state goes to ~/.cabricode/dev.
   const homeDirectory = yield* HostProcess.HomeDirectory;
   const isLiveHome = LIVE_HOME_NAMES.some(
-    (name) => resolvedBaseDir === path.join(homeDirectory, name),
+    (name) => path.resolve(resolvedBaseDir) === path.resolve(homeDirectory, name),
   );
   if (configuredBaseDir !== undefined && !isLiveHome) {
     output.T3CODE_HOME = resolvedBaseDir;

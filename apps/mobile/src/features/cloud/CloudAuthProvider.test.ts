@@ -4,6 +4,7 @@ import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
+import { launchIsSettled } from "../../lib/launchSettled";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { storeOrgDefaults } from "../../state/cabricodeOrgDefaults";
 import {
@@ -14,8 +15,14 @@ import {
 } from "./cloudAccountService";
 import { setAgentAwarenessRelayTokenProvider } from "../agent-awareness/remoteRegistration";
 import { requestConnectOnboarding } from "./connectOnboarding";
-import { restoreCloudComposerDrafts } from "../../state/use-composer-drafts";
+import {
+  getComposerCloudAccountId,
+  restoreCloudComposerDrafts,
+} from "../../state/use-composer-drafts";
 
+vi.mock("react-native", () => ({
+  AppState: { currentState: "active", addEventListener: () => ({ remove: () => {} }) },
+}));
 vi.mock("./cabricodeAuth", () => ({ getJwt: vi.fn(async () => null), signOut: vi.fn() }));
 
 vi.mock("../../lib/runtime", () => ({
@@ -28,6 +35,12 @@ vi.mock("../../connection/catalog", () => ({
   environmentCatalog: {
     removeRelayEnvironments: {},
   },
+}));
+
+vi.mock("expo-secure-store", () => ({
+  getItem: vi.fn(() => null),
+  setItem: vi.fn(),
+  deleteItemAsync: vi.fn(async () => undefined),
 }));
 
 vi.mock("@t3tools/client-runtime/state/runtime", async (original) => ({
@@ -138,5 +151,25 @@ describe("cloudAccountService", () => {
       ["refresh", "account-1"],
     ]);
     expect(vi.mocked(storeOrgDefaults)).toHaveBeenCalledExactlyOnceWith(null);
+  });
+
+  it("removes another account's machines during the launch, before the list shows them", async () => {
+    vi.mocked(getComposerCloudAccountId).mockResolvedValueOnce("account-1");
+    vi.mocked(runAtomCommand).mockResolvedValue(AsyncResult.success(undefined));
+    const { source, signIn } = fakeSessionPort();
+    using _detach = { [Symbol.dispose]: cloudAccountService.attach(source) };
+
+    const activated = Promise.withResolvers<void>();
+    using _session = {
+      [Symbol.dispose]: appAtomRegistry.subscribe(managedRelaySessionAtom, (session) => {
+        if (session?.accountId === "account-2") activated.resolve();
+      }),
+    };
+
+    // Nothing in this test ends the launch.
+    signIn("account-2");
+    await activated.promise;
+    expect(launchIsSettled()).toBe(false);
+    expect(vi.mocked(runAtomCommand).mock.calls[0]?.slice(1, 3)).toEqual(["remove", "account-1"]);
   });
 });

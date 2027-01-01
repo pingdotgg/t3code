@@ -4,14 +4,8 @@ import {
   type MobileFontId,
   type MobileMonoFontId,
 } from "./fontFamilies";
-import { isOrgMobileThemeId } from "@t3tools/shared/cabricodeMobileOrgTheme";
 import { BUILT_IN_THEME_IDS, type BuiltInThemeId } from "@t3tools/shared/themePalettes";
-import {
-  DEFAULT_MOBILE_THEME_ID,
-  type MobileThemeAppearance,
-  type MobileThemeId,
-  type MobileThemeMode,
-} from "./mobileTheme";
+import type { MobileThemeAppearance, MobileThemeId, MobileThemeMode } from "./mobileTheme";
 
 export type MobileUniwindThemeName =
   | MobileThemeAppearance
@@ -50,11 +44,9 @@ export function getMobileUniwindThemeName(
   themeId: MobileThemeId,
   appearance: MobileThemeAppearance,
 ): MobileUniwindThemeName {
-  return themeId === DEFAULT_MOBILE_THEME_ID ||
-    themeId === "material-you" ||
-    isOrgMobileThemeId(themeId)
-    ? appearance
-    : `${themeId}-${appearance}`;
+  // Other themes have no generated stylesheet; their variables are scoped over the default one.
+  const builtIn = BUILT_IN_THEME_IDS.find((id) => id === themeId);
+  return builtIn === undefined ? appearance : `${builtIn}-${appearance}`;
 }
 
 export function createMobileThemeRuntimeOperations(

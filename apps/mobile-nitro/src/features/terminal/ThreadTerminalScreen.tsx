@@ -32,7 +32,7 @@ import {
   TERMINAL_FONT_SIZE_STEP,
 } from "../../state/preferences.logic.ts";
 import { useActiveThemeId } from "../../state/cabricodeOrgDefaults.ts";
-import { savePreferences } from "../../state/preferences.ts";
+import { preferencesAtom, savePreferences } from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { environmentSession, readEnvironmentScope } from "../../state/server.ts";
 import {
@@ -245,8 +245,9 @@ function ThreadTerminal(props: {
   const appearance = theme.appearance;
   const typography = useAppearanceTypography();
   const activeThemeId = useActiveThemeId(appearance);
+  const customThemes = useAtomValue(preferencesAtom, (p) => p.customThemes);
   const fontSize = typography.appearance.terminalFontSize;
-  const terminalTheme = getMobileTerminalTheme(activeThemeId, appearance);
+  const terminalTheme = getMobileTerminalTheme(activeThemeId, appearance, customThemes);
   const presentation = useAtomValue(environmentPresentations.presentationAtom(environmentId));
   const isEnvironmentReady = presentation?.connection.phase === "connected";
   const environmentLabel = presentation?.entry.target.label ?? m(msg("Environment"));

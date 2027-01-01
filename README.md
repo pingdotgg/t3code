@@ -8,7 +8,7 @@
 
 <p align="center">
   <a href="https://github.com/ElCabrii/CabriCode/releases"><strong>Releases</strong></a> ·
-  <a href="./docs/README.md">Docs</a> ·
+  <a href="./docs/user/README.md">Docs</a> ·
   <a href="./FORK.md">Fork notes</a>
 </p>
 
@@ -83,10 +83,11 @@ CabriCode keeps its data in `~/.cabricode`, so it can run next to an existing T3
 
 ### Sign in to an agent
 
-CabriCode needs one agent that is installed and signed in. For example, install [Claude Code](https://claude.com/product/claude-code) and run `claude auth login`, or install [Codex CLI](https://developers.openai.com/codex/cli) and run `codex login`. [Provider setup](./docs/user/install.md#providers) has the steps for each agent.
+On the machine with your code, choose **Set up** on the Welcome page or open [Settings → Providers](./docs/user/install.md#providers). Sign in to one agent, open a folder and start a [new thread](./docs/user/thread-sidebar.md).
 
 ## Documentation
 
+- [User guides](./docs/user/README.md#documentation-index)
 - [Self-hosting guide](./docs/user/self-hosting.md)
 - [Architecture and API contracts](./TRD.md)
 - [Fork maintenance and upstream syncs](./FORK.md)

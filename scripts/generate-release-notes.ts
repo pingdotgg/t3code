@@ -21,7 +21,7 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 // Release notes cover web, desktop, and server. Mobile ships its own store notes.
-const MOBILE_SCOPES = new Set(["mobile", "android", "ios"]);
+const MOBILE_SCOPES = new Set(["mobile", "mobile-nitro", "android", "ios"]);
 const COMMIT_SCOPES = /^[a-z]+\(([^)]*)\)!?:/i;
 const PULL_REQUEST_NUMBER = /\(#(\d+)\)$/;
 const PULL_REQUEST_BODY_LIMIT = 300;

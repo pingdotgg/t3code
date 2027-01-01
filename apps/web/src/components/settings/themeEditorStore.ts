@@ -17,6 +17,7 @@ export type ThemeEditorSessionInput = {
 
 export type ThemeEditorSession = ThemeEditorSessionInput & {
   id: number;
+  opener: HTMLElement | null;
 };
 
 type ThemeEditorStore = {
@@ -29,7 +30,14 @@ let nextSessionId = 0;
 
 export const useThemeEditorStore = create<ThemeEditorStore>((set) => ({
   session: null,
-  openThemeEditor: (session) => set({ session: { ...session, id: ++nextSessionId } }),
+  openThemeEditor: (session) =>
+    set({
+      session: {
+        ...session,
+        id: ++nextSessionId,
+        opener: document.activeElement instanceof HTMLElement ? document.activeElement : null,
+      },
+    }),
   closeThemeEditor: () => set({ session: null }),
 }));
 

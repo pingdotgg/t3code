@@ -918,7 +918,7 @@ it("matches loopback redirects on everything but the port, and https redirects e
 });
 
 it.effect(
-  "gives outside clients thread links that do not need CabriCode Cloud when a policy turns it off",
+  "gives outside clients issue access, and thread links without CabriCode Cloud when a policy turns it off",
   () => {
     const layerPolicy = ManagedPolicy.layerTest({
       schemaVersion: 1,
@@ -954,6 +954,7 @@ it.effect(
         ),
       );
       expect(scope).toBeDefined();
+      expect(scope!.capabilities.has("issues")).toBe(true);
       const link = McpInvocationContext.threadLinkFor(scope!, ThreadId.make("thread-1"));
       expect(link.startsWith("https://app.example.test/")).toBe(false);
     }).pipe(

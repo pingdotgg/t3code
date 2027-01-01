@@ -925,12 +925,13 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
       "imports a whitespace-ending worktree apart from its trimmed sibling",
       () =>
         Effect.gen(function* () {
+          const fileSystem = yield* FileSystem.FileSystem;
           const path = yield* Path.Path;
           const nowMs = Date.parse("2026-08-24T12:00:00.000Z");
           yield* TestClock.setTime(nowMs);
           const claudeHomePath = yield* makeTempDir("t3code-claude-home-");
           const codexHomePath = yield* makeTempDir("t3code-codex-home-");
-          const repo = yield* makeTempDir("t3code-workspace-repo-");
+          const repo = yield* fileSystem.realPath(yield* makeTempDir("t3code-workspace-repo-"));
           const worktree = path.join(repo, ".claude", "worktrees", "feature");
           yield* Effect.sync(() => {
             const git = (...args: string[]) =>
@@ -2449,6 +2450,12 @@ describe("parseAgentSessionTranscript", () => {
             role: "assistant",
             model: "claude-sonnet-5",
             content: [{ type: "text", text: "Updated the login flow" }],
+            usage: {
+              input_tokens: 2,
+              cache_creation_input_tokens: null,
+              cache_read_input_tokens: 300_000,
+              output_tokens: 500,
+            },
           },
         }),
         JSON.stringify({
@@ -2458,6 +2465,7 @@ describe("parseAgentSessionTranscript", () => {
             role: "assistant",
             model: "<synthetic>",
             content: [{ type: "text", text: "The provider request failed" }],
+            usage: { input_tokens: 0, output_tokens: 0 },
           },
         }),
       ].join("\n"),
@@ -2471,6 +2479,7 @@ describe("parseAgentSessionTranscript", () => {
       providerSessionId: "claude-session",
       title: "Fix authentication",
       model: "claude-sonnet-5",
+      contextTokens: 300_502,
       messages: [
         { role: "user", text: "Fix authentication" },
         { role: "user", text: "/review the login flow" },

@@ -74,6 +74,7 @@ describe("createBudgetStatusAtoms", () => {
       registry.set(managedRelaySessionAtom, {
         accountId: "user-1",
         readClerkToken: () => Effect.succeed("jwt-1"),
+        signIn: Effect.succeedNone,
       });
       await flush();
       expect(asked).toEqual([]);
