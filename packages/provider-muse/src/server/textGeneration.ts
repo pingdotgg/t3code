@@ -21,7 +21,6 @@ import {
   type MuseSdkHost,
 } from "./sdk.ts";
 import { museModelCapabilities, resolveMuseReasoningEffort } from "./modelCatalog.ts";
-import { isMuseUsageLimitFailure } from "./usageLimits.ts";
 import type { ProviderTextGeneration } from "@t3tools/provider-core/server/textGeneration";
 import {
   generatedThreadTitle,
@@ -101,7 +100,11 @@ function museFailure(cause: unknown) {
   const error =
     isMuseSdkError(cause) && isMuseTurnFailure(cause.cause) ? cause.cause.turnError : undefined;
   // Muse sends `quota` only for quota exhaustion, which it still labels `modelError`.
-  if (error?.quota !== undefined || isMuseUsageLimitFailure(error?.message))
+  if (
+    error &&
+    (error.quota != null ||
+      (/\b429\b/.test(error.message) && /\bsubscription quota exhausted\b/i.test(error.message)))
+  )
     return {
       detail: "Muse Code usage limit reached. Try again after it resets.",
       usageLimit: true,

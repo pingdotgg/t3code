@@ -97,7 +97,7 @@ export const make = Effect.gen(function* () {
     ) => Effect.Effect<A, TextGenerationError>,
     naming?: Pick<
       BranchNameGenerationInput,
-      "resolveNamingBackup" | "message" | "responseTimeout"
+      "resolveNamingBackup" | "cwd" | "message" | "responseTimeout"
     > & { readonly instructions?: string | undefined },
   ) {
     const textGenerator = yield* textGenerators.runner(selection.instanceId);
@@ -181,6 +181,13 @@ export const make = Effect.gen(function* () {
         if (!instance) return yield* failure;
         const provider = yield* instance.snapshot.getSnapshot;
         if (!eligible(provider, target.model, DateTime.toEpochMillis(yield* DateTime.now)))
+          return yield* failure;
+        // Title helpers can run outside the checkout and use a different login from the run.
+        if (
+          operation === "generateThreadTitle" &&
+          instance.usageLimitKeyForCwd &&
+          (yield* instance.usageLimitKeyForCwd(naming.cwd))
+        )
           return yield* failure;
         return yield* invoke(
           instance.textGeneration,

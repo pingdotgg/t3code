@@ -116,6 +116,7 @@ const PREFLIGHT_PRIMARY_STATES = [
 it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (primaryState) =>
   Effect.gen(function* () {
     const primary = ProviderInstanceId.make("codex");
+    let workspaceLogin = false;
     const fallback = ProviderInstanceId.make("claude_work");
     const projectId = ProjectId.make("project-a");
     const refusal = primaryState === "sharing limit" || primaryState === "ambiguous throttle";
@@ -193,6 +194,10 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
         continuationIdentity: { driverKind: driver, continuationKey: instanceId },
         displayName: undefined,
         enabled: true,
+        usageLimitKeyForCwd: (cwd) =>
+          Effect.succeed(
+            workspaceLogin && cwd === "/tmp" ? { key: "work", usageLimits: undefined } : undefined,
+          ),
         snapshot: makeStaticSnapshot(snapshot),
         orchestrationAdapter: makeTestOrchestrationAdapter(instanceId, driver),
         textGeneration:
@@ -287,6 +292,10 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
           message: "hello",
           modelSelection: threadModelSelection,
         });
+        workspaceLogin = true;
+        expect(yield* Effect.flip(generate)).toBe(original);
+        expect(backupTitle).toHaveBeenCalledTimes(1);
+        workspaceLogin = false;
         backupTitle.mockReturnValueOnce(
           Effect.fail(
             new TextGenerationError({
