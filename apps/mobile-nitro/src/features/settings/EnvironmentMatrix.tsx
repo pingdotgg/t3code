@@ -455,14 +455,9 @@ export function MatrixListRow(props: {
           />
         </>
       )}
-      {disabled && menu === undefined ? (
+      {disabled && menu === undefined && onPress === undefined ? (
         <DisabledButtonOverlay
-          accessibilityTitle={[
-            action,
-            props.title,
-            note == null ? undefined : m(note.text),
-            props.value,
-          ]
+          accessibilityTitle={[props.title, note == null ? undefined : m(note.text), props.value]
             .filter(Boolean)
             .join(", ")}
         />
