@@ -4429,12 +4429,16 @@ const make = Effect.gen(function* () {
   );
   const preview: PullRequestService["Service"]["preview"] = Effect.fnUntraced(function* (input) {
     const key = refCacheKey(input);
+    const queueRequested = input.mergeQueue === true;
     const detail = yield* Cache.getSuccess(detailCache, key);
     if (Option.isSome(detail)) {
       const { value } = detail;
-      return previewFields(value, value.mergeQueue === undefined ? undefined : true);
+      const preview = previewFields(value, value.mergeQueue === undefined ? undefined : true);
+      if (!queueRequested || preview.state !== "open" || preview.isInMergeQueue !== undefined) {
+        return preview;
+      }
     }
-    if (input.mergeQueue !== true) return yield* Cache.get(previewCache, key);
+    if (!queueRequested) return yield* Cache.get(previewCache, key);
     const held = yield* Cache.getSuccess(previewCache, key);
     if (
       Option.isSome(held) &&

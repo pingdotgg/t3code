@@ -2254,9 +2254,16 @@ it.effect("keeps routed reads separate when the GitHub account changes", () =>
   }),
 );
 
-it.effect("preserves unknown and confirmed merge-train membership in cached detail previews", () =>
+it.effect("only retries merge-train membership for open details with unknown membership", () =>
   Effect.gen(function* () {
-    for (const membership of [undefined, false, true] as const) {
+    for (const { state, membership } of [
+      { state: "open", membership: undefined },
+      { state: "open", membership: false },
+      { state: "open", membership: true },
+      { state: "merged", membership: undefined },
+    ] as const) {
+      let reads = 0;
+      const changeRequest = { ...hostedChangeRequest("Body"), state };
       const service = yield* makeService({
         projects: [
           project({
@@ -2273,19 +2280,40 @@ it.effect("preserves unknown and confirmed merge-train membership in cached deta
             mergeQueues: true,
             getChangeRequest: () =>
               Effect.succeed({
-                ...hostedChangeRequest("Body"),
+                ...changeRequest,
                 ...(membership === undefined ? {} : { isInMergeQueue: membership }),
+              }),
+            getChangeRequestPreview: (input) =>
+              Effect.suspend(() => {
+                assert.strictEqual(input.mergeQueue, true);
+                reads += 1;
+                return reads === 1
+                  ? Effect.fail(requestFailed)
+                  : Effect.succeed({ ...changeRequest, isInMergeQueue: true });
               }),
           }),
         ],
       });
       const ref = { projectId: "p1" as ProjectId, repository: "acme/web", number: 1 };
       yield* service.detail(ref);
-      assert.strictEqual((yield* service.preview(ref)).isInMergeQueue, membership);
-      assert.strictEqual(
-        (yield* service.preview({ ...ref, mergeQueue: true })).isInMergeQueue,
-        membership,
-      );
+      const plain = yield* service.preview(ref);
+      assert.strictEqual(plain.isInMergeQueue, membership);
+      assert.strictEqual(reads, 0);
+
+      const queue = service.preview({ ...ref, mergeQueue: true });
+      if (state !== "open" || membership !== undefined) {
+        assert.deepStrictEqual(yield* queue, plain);
+        assert.strictEqual(reads, 0);
+        continue;
+      }
+
+      yield* Effect.flip(queue);
+      assert.deepStrictEqual(yield* service.preview(ref), plain);
+      assert.strictEqual(reads, 1);
+
+      assert.strictEqual((yield* queue).isInMergeQueue, true);
+      assert.strictEqual((yield* queue).isInMergeQueue, true);
+      assert.strictEqual(reads, 2);
     }
   }),
 );
