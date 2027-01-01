@@ -12,6 +12,7 @@ import {
   installFakeEnvironment,
   threadWithHistory,
   type FakeDriver,
+  type FakeThread,
 } from "../../test/fakeEnvironment";
 import { openApp } from "../../test/openApp";
 
@@ -29,6 +30,25 @@ vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (i
 
 const first = threadWithHistory("search-first", 1);
 const second = threadWithHistory("search-second", 1);
+// More title matches than the 50 a search lists.
+const manyMatches = Array.from({ length: 60 }, (_, index) =>
+  threadWithHistory(`search-many-${index}`, 1),
+);
+const linked: FakeThread = {
+  ...threadWithHistory("linked", 1),
+  pullRequests: [
+    {
+      host: "github.com",
+      repository: "acme/render",
+      number: 4821,
+      url: "https://github.com/acme/render/pull/4821",
+      source: "manual",
+      linkedAt: "2026-03-17T19:12:28.000Z",
+      snapshot: null,
+      stack: null,
+    },
+  ],
+};
 const storageKey = "t3code:thread-search-history:v1";
 
 // Mounts the whole app on the second thread with `history` as the saved recent searches.
@@ -36,12 +56,13 @@ const storageKey = "t3code:thread-search-history:v1";
 async function openSearchApp(
   history: ReadonlyArray<string> = [],
   options?: Parameters<typeof installFakeEnvironment>[1],
+  extraThreads: ReadonlyArray<FakeThread> = [],
 ) {
   await using stack = new AsyncDisposableStack();
   const searchHistory = useSearchQueryHistoryStore.getState();
   searchHistory.clear();
   for (const query of history) searchHistory.remember(query);
-  stack.use(installFakeEnvironment([first, second], options));
+  stack.use(installFakeEnvironment([first, second, ...extraThreads], options));
   stack.use(
     vi
       .spyOn(primaryAuth, "resolveInitialServerAuthGateState")
@@ -64,8 +85,14 @@ async function openSearchApp(
 }
 
 it("keeps the search query and results after opening a result", async () => {
-  const { app, router, search, results } = await openSearchApp();
+  const { app, router, search, results } = await openSearchApp([], undefined, [linked]);
   await using _app = app;
+  // Only the number says why this thread matched, so it is both shown and read out.
+  await userEvent.fill(search, "4821");
+  const numbered = results.getByRole("option", { name: new RegExp(linked.title) });
+  await expect.element(numbered.getByText("#4821")).toBeVisible();
+  await expect.element(numbered).toHaveAccessibleDescription(/4821/);
+
   await userEvent.fill(search, "search-");
   await expect.element(results.getByRole("option")).toHaveLength(2);
 
@@ -84,6 +111,25 @@ it("keeps the search query and results after opening a result", async () => {
     expect(router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${second.id}`);
   });
   expect(useSearchQueryHistoryStore.getState().queries[0]).toBe("search-second");
+});
+
+it("mounts project icons only for search results near the viewport", async () => {
+  const { app, search, results } = await openSearchApp([], undefined, manyMatches);
+  await using _app = app;
+  await userEvent.fill(search, "se");
+  await expect.element(results.getByRole("option")).toHaveLength(50);
+  const projectIcons = '[data-slot="project-monogram"]';
+  // 900px holds 25 results at their minimum height, and the overscan adds a few more.
+  expect(
+    results.element().querySelectorAll(projectIcons).length,
+    "project icons mounted for 50 search results",
+  ).toBeLessThan(35);
+
+  const last = results.getByRole("option").nth(49).element();
+  last.scrollIntoView();
+  await vi.waitFor(() => {
+    expect(last.querySelector(projectIcons)).not.toBeNull();
+  });
 });
 
 it("finds threads by the project group's name their rows show", async () => {
