@@ -1606,6 +1606,16 @@ export default function ChatView(props: ChatViewProps) {
     (!draftThread?.branch || draftThread.environmentSelection === "auto") &&
     !draftThread?.worktreePath,
   );
+  const referencedThreadContexts = useComposerDraftStore(
+    useShallow((store) => {
+      if (!automaticEnvironment) return EMPTY_THREAD_CONTEXTS;
+      const draft = store.getComposerDraft(composerDraftTarget);
+      if (!draft?.threadContexts.length) return EMPTY_THREAD_CONTEXTS;
+      // Linked prompts can replace text without pruning stored context records.
+      const referenced = new Set(collectInlineContextIds(draft.prompt));
+      return draft.threadContexts.filter((record) => referenced.has(record.contextId));
+    }),
+  );
   // A draft holding attachments stays on its machine, so it offers that machine's models only.
   const { providers: providerStatuses, runElsewhere: providersRunElsewhere } = useBalancedProviders(
     {
@@ -1621,6 +1631,7 @@ export default function ChatView(props: ChatViewProps) {
       environmentById,
       providersByEnvironment,
       loadBalancingWeights: loadBalancingSettings.loadBalancingWeights,
+      referencedThreadContexts,
     },
   );
   const composerModelSelectionApplies = draftModelSelectionApplies(
@@ -1647,16 +1658,6 @@ export default function ChatView(props: ChatViewProps) {
     providers: providerStatuses,
   });
   const modelPickerLockedProvider = supportsProviderSwitchingViaHandoff ? null : lockedProvider;
-  const referencedThreadContexts = useComposerDraftStore(
-    useShallow((store) => {
-      if (!automaticEnvironment) return EMPTY_THREAD_CONTEXTS;
-      const draft = store.getComposerDraft(composerDraftTarget);
-      if (!draft?.threadContexts.length) return EMPTY_THREAD_CONTEXTS;
-      // Linked prompts can replace text without pruning stored context records.
-      const referenced = new Set(collectInlineContextIds(draft.prompt));
-      return draft.threadContexts.filter((record) => referenced.has(record.contextId));
-    }),
-  );
   const autoUpdateEnvironments = automaticEnvironment
     ? logicalProjectEnvironments.flatMap(({ environmentId }) => {
         const environment = environmentById.get(environmentId);
