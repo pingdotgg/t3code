@@ -1601,6 +1601,24 @@ describe("buildThreadFeed", () => {
       id: TurnItemId.make("item-progress"),
       messageId: MessageId.make("message-progress"),
     };
+    const earlySteer = buildThreadFeed(
+      [userMessage(), steer, after, assistantMessage("2026-06-20T00:00:09.000Z")].map(
+        (item, position) => projected(item, position),
+      ),
+    );
+    expect(
+      deriveThreadFeedPresentation(
+        earlySteer,
+        {
+          runId: RunId.make("next"),
+          status: "completed",
+          startedAt: "2026-06-20T00:00:10.000Z",
+          completedAt: "2026-06-20T00:00:12.000Z",
+        },
+        new Set(),
+      ).find((row) => row.type === "run-fold")?.label,
+    ).toBe("Worked for 8s");
+
     const feed = buildThreadFeed(
       [
         userMessage(),
