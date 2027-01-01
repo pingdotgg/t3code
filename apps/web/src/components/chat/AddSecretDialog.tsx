@@ -133,6 +133,7 @@ export function AddSecretDialog(props: {
                     onValueChange={(next) => {
                       setSourceId(next);
                       setRevealed(false);
+                      setReference("");
                       setReferenceError(null);
                     }}
                   />
