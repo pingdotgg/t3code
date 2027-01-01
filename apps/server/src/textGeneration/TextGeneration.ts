@@ -49,6 +49,11 @@ export class TextGeneration extends Context.Service<TextGeneration, ProviderText
   "t3/textGeneration/TextGeneration",
 ) {}
 
+export class NamingRequestIsCurrent extends Context.Reference<Effect.Effect<boolean>>(
+  "t3/textGeneration/NamingRequestIsCurrent",
+  { defaultValue: () => Effect.succeed(true) },
+) {}
+
 type TextGenerationOp =
   | "generateCommitMessage"
   | "generatePrContent"
@@ -94,7 +99,7 @@ export const make = Effect.gen(function* () {
     naming?: Pick<BranchNameGenerationInput, "message" | "responseTimeout">,
   ) {
     const textGenerator = yield* textGenerators.runner(selection.instanceId);
-    const rejectedId = selection.instanceId;
+    const rejected = selection;
     if (textGenerator !== undefined && operation !== "generateReviewGuide") {
       return yield* invoke(
         TextGenerationOperations.fromRunner("TextGenerator", textGenerator),
@@ -138,8 +143,9 @@ export const make = Effect.gen(function* () {
             }),
         ),
       );
-      const eligible = (id: ProviderInstanceId, model: string) => {
+      const eligible = (id: ProviderInstanceId, model: string, requireAdvertised = false) => {
         const provider = snapshots.find((p) => p.instanceId === id);
+        const advertised = provider?.models.find((m) => m.slug === model);
         return (
           !tried.has(id) &&
           provider?.enabled === true &&
@@ -149,7 +155,8 @@ export const make = Effect.gen(function* () {
           provider.status !== "error" &&
           isProviderAvailable(provider) &&
           isProviderTextGenerationCapable(provider) &&
-          provider.models.find((m) => m.slug === model)?.supportsTextGeneration !== false &&
+          (!requireAdvertised || advertised !== undefined) &&
+          advertised?.supportsTextGeneration !== false &&
           (operation !== "generateReviewGuide" || investigates(id)) &&
           !exhaustedUsageWindow(provider, now, model)
         );
@@ -157,27 +164,25 @@ export const make = Effect.gen(function* () {
       // The Antigravity default may point at a different model.
       if (naming) {
         const model = "gemini-4-neon";
-        for (const { instanceId, driver, models } of snapshots) {
-          if (
-            driver === "antigravity" &&
-            instanceId !== rejectedId &&
-            models.some((m) => m.slug === model) &&
-            eligible(instanceId, model)
-          )
-            return { instanceId, model };
-        }
+        const neon = fallbackTextGenerationModelSelection(
+          settings.providerInstances,
+          (id, driver) => driver === "antigravity" && eligible(id, model, true),
+        );
+        if (neon) return { instanceId: neon.instanceId, model };
       }
       const fallbackWhere = (sameInstance: boolean) =>
         fallbackTextGenerationModelSelection(
           settings.providerInstances,
           (id, _driver, model) =>
-            (sameInstance ? id === rejectedId && model !== selection.model : id !== rejectedId) &&
-            eligible(id, model),
+            (sameInstance
+              ? id === rejected.instanceId && model !== rejected.model
+              : id !== rejected.instanceId) && eligible(id, model),
           { defaultModelSelection: settings.defaultModelSelection },
         );
-      return fallbackWhere(false) ?? (tried.size === 0 ? fallbackWhere(true) : null);
+      return fallbackWhere(false) ?? fallbackWhere(true);
     });
-    if (unusable || exhaustedUsageWindow(selected, now, selection.model)) {
+    const skipPrimary = unusable || exhaustedUsageWindow(selected, now, selection.model);
+    if (skipPrimary) {
       const fallback = yield* next;
       if (naming && !fallback)
         return yield* new TextGenerationError({
@@ -186,7 +191,7 @@ export const make = Effect.gen(function* () {
         });
       selection = fallback ?? selection;
     }
-    if (cannotInvestigate && selection.instanceId === rejectedId) {
+    if (cannotInvestigate && selection.instanceId === rejected.instanceId) {
       return yield* new TextGenerationError({
         operation,
         detail:
@@ -201,31 +206,13 @@ export const make = Effect.gen(function* () {
       });
     }
     const attempt = (choice: ModelSelection, text?: string) =>
-      installationGate.execute(
-        choice.instanceId,
-        Effect.gen(function* () {
-          if (text) {
-            // Recheck access after waiting for a provider update.
-            const settings = yield* serverSettings.getSettings.pipe(
-              Effect.orElseSucceed(() => undefined),
-            );
-            if (
-              !settings ||
-              !resolveProjectProviderInstanceEnabled(settings, projectId ?? null, choice.instanceId)
-            )
-              return yield* new TextGenerationError({
-                operation,
-                detail: "The fallback provider is unavailable.",
-              });
-          }
-          const service = yield* resolveInstance(registry, operation, choice.instanceId);
-          return yield* invoke(service, choice, text);
-        }),
+      resolveInstance(registry, operation, choice.instanceId).pipe(
+        Effect.flatMap((service) => invoke(service, choice, text)),
       );
-    if (!naming) return yield* attempt(selection);
+    const runPrimary = installationGate.execute(selection.instanceId, attempt(selection));
+    if (!naming) return yield* runPrimary;
 
-    const primary =
-      selection.instanceId === rejectedId ? yield* Effect.result(attempt(selection)) : undefined;
+    const primary = skipPrimary ? undefined : yield* Effect.result(runPrimary);
     if (primary?._tag === "Success") return primary.success;
     const failure =
       primary?.failure ??
@@ -237,12 +224,28 @@ export const make = Effect.gen(function* () {
       .trim()
       .replace(/^Ultrathink:\s*/i, "");
     if (!text || isAttachmentOnlyBootstrapPrompt(text)) return yield* failure;
+    const isCurrent = yield* NamingRequestIsCurrent;
+    const attemptBackup = (choice: ModelSelection) =>
+      installationGate.execute(
+        choice.instanceId,
+        Effect.gen(function* () {
+          // Both the request and access can change while waiting for a provider update.
+          const settings = yield* serverSettings.getSettings.pipe(Effect.mapError(() => failure));
+          const current = yield* isCurrent;
+          if (!current) return yield* failure;
+          if (
+            !resolveProjectProviderInstanceEnabled(settings, projectId ?? null, choice.instanceId)
+          )
+            return;
+          return yield* Effect.result(attempt(choice, text));
+        }),
+      );
     const backups = Effect.gen(function* () {
-      tried.add(rejectedId);
+      if (primary) tried.add(rejected.instanceId);
       for (let choice = primary ? yield* next : selection; choice; choice = yield* next) {
         tried.add(choice.instanceId);
-        const result = yield* Effect.result(attempt(choice, text));
-        if (result._tag === "Success") return result.success;
+        const result = yield* attemptBackup(choice);
+        if (result?._tag === "Success") return result.success;
       }
       return yield* failure;
     });

@@ -254,7 +254,16 @@ const make = Effect.gen(function* () {
         settings,
         settings.textGenerationModelSelection.instanceId,
       );
-      const result = yield* textGeneration.generateThreadTitle({
+      const isCurrent = threads.getThreadRecords(input.threadId, []).pipe(
+        Effect.map(
+          ({ thread }) =>
+            thread.titleRegeneration?.requestId === input.requestId &&
+            thread.projectId === projection.thread.projectId &&
+            thread.worktreePath === worktreePath,
+        ),
+        Effect.orElseSucceed(() => false),
+      );
+      const generateTitle = textGeneration.generateThreadTitle({
         cwd: worktreeExists ? worktreePath : project.value.workspaceRoot,
         message: context.message,
         projectTitle: project.value.title,
@@ -266,6 +275,11 @@ const make = Effect.gen(function* () {
         modelSelection: settings.textGenerationModelSelection,
         projectId: projection.thread.projectId,
       });
+      const result = yield* Effect.provideService(
+        generateTitle,
+        TextGeneration.NamingRequestIsCurrent,
+        isCurrent,
+      );
       if (result.declined) {
         return {
           status: "failed" as const,

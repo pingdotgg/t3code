@@ -100,6 +100,7 @@ const PREFLIGHT_PRIMARY_STATES = [
   "two failures",
   "all fail",
   "exhausted",
+  "only third-party allowance exhausted",
   "not installed",
   "disabled",
   "disabled, thread default model cannot generate text",
@@ -108,6 +109,8 @@ const PREFLIGHT_PRIMARY_STATES = [
 
 it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (primaryState) =>
   Effect.gen(function* () {
+    const split = primaryState === "only third-party allowance exhausted";
+    const windowId = split ? "3p-5h" : "session";
     const primary = ProviderInstanceId.make("codex");
     const fallback = ProviderInstanceId.make("claude_work");
     const projectId = ProjectId.make("project-a");
@@ -124,7 +127,7 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
     const calls: ModelSelection[] = [];
     const retry = primaryState === "two failures" || primaryState === "all fail";
     const gemini = ProviderInstanceId.make("antigravity");
-    const ids = retry ? [primary, fallback, gemini] : [primary, fallback];
+    const ids = retry || split ? [primary, fallback, gemini] : [primary, fallback];
     const instances: ProviderInstance[] = ids.map((instanceId) => {
       const driver = ProviderDriverKind.make(instanceId === fallback ? "claudeAgent" : instanceId);
       const snapshot: ServerProvider = {
@@ -165,11 +168,12 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
         ...(primaryState.startsWith("disabled") && instanceId === primary
           ? { enabled: false, status: "disabled" }
           : {}),
-        ...(primaryState === "exhausted" && instanceId === primary
+        ...((primaryState === "exhausted" && instanceId === primary) ||
+        (split && instanceId === gemini)
           ? {
               usageLimits: {
                 checkedAt: "1970-01-01T00:00:00Z",
-                windows: [{ id: "session", kind: "session", label: "Session", usedPercent: 100 }],
+                windows: [{ id: windowId, kind: "session", label: "Session", usedPercent: 100 }],
               },
             }
           : {}),
@@ -231,13 +235,19 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
         cwd: "/tmp",
         message: "hello",
         linkedContext: "",
-        modelSelection:
-          primaryState === "disabled, thread default model cannot generate text"
+        modelSelection: split
+          ? { instanceId: gemini, model: "claude-opus-5-5" }
+          : primaryState === "disabled, thread default model cannot generate text"
             ? threadDefault
             : selection,
         projectId,
       })
       .pipe(Effect.exit);
+    if (split) {
+      expect(calls).toEqual([{ instanceId: gemini, model: "gemini-4-neon" }]);
+      expect(Exit.isSuccess(generated)).toBe(true);
+      return;
+    }
     if (retry) {
       expect(calls).toEqual([
         selection,

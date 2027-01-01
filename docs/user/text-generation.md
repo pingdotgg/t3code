@@ -4,7 +4,9 @@ T3 Code uses an LLM for lightweight background text tasks: thread titles, branch
 
 By default, a coding agent handles these tasks by starting a session per request. Adding a dedicated **text generator** API is usually much faster and cheaper.
 
-When an agent fails to name a new thread or branch, T3 Code tries Gemini 4 Neon if an enabled Antigravity account offers it, then the remaining eligible agents in order. Each provider instance gets one attempt per name within the time limit. Other accounts may receive the message text and use their allowance. The automatic retries omit attachments, linked issue details and conversation history. They skip attachment-only messages, custom naming instructions, manual title regeneration and dedicated text generator APIs.
+If the selected agent is unavailable or returns an error while naming a new thread or branch, T3 Code tries Gemini 4 Neon on eligible Antigravity accounts, then the remaining agents in order. Each provider instance gets one attempt per name within the time limit. This can delay branch creation and use other accounts’ allowance.
+
+Backups receive the message text without attachments, fetched issue details or conversation history. If the selected agent is unavailable and there’s no text to send, an attachment-only message or empty fork keeps its original name. Automatic retries skip custom naming instructions, manual title regeneration and dedicated text generator APIs.
 
 ## Add a text generator
 
