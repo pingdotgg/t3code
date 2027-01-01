@@ -17,7 +17,8 @@ login nor a socket handshake authorizes an RPC. Check each method in
   long-lived credentials in URLs. Only send upgrade headers on verified direct routes when
   pending connections can be cancelled on network change. Start ticket fallback concurrently
   until [headers have worked at that address](../../packages/client-runtime/src/connection/headerAddressStore.ts).
-  A later ticket request must check a plain HTTP address again first.
+  A later ticket request must check a plain HTTP address again first. Only the connect that made
+  a check may rely on it, within a second and on the same network.
   Plain pairings renew in place. CLI and Connect sessions cannot self-renew.
 - Saving or using a secret reference requires `providers:manage` in addition to the method grant.
   Hide the picker without it. Plain typed answers need only the method grant.

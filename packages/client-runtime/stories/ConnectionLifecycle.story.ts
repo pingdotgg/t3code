@@ -1,3 +1,4 @@
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { ORCHESTRATION_PROTOCOL_VERSION } from "@t3tools/contracts/environment";
 import { describe, expect, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
@@ -531,12 +532,11 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
           Story.Client.registerRelay(box),
           Story.Client.awaitConnected(box, { minGeneration: 1 }),
           Connection.setEndpoint(box, { origin: direct, headerSockets }),
-          // One for the route and one before the token leaves with the header socket.
-          Story.do("the LAN answers two more checks", (state) => {
+          Story.do("the LAN answers one more check", (state) => {
             const host = state.host(box);
             host.setHttpHandler("/.well-known/t3/environment", ({ url }) =>
               Effect.suspend(() => {
-                if (url.origin === direct && ++checks > 2) return Effect.never;
+                if (url.origin === direct && ++checks > 1) return Effect.never;
                 return Effect.succeed(Response.json(host.descriptor));
               }),
             );
@@ -551,7 +551,7 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
           }),
           Connection.expectState(box, { phase: "connected", prepared: { httpBaseUrl: relay } }),
           Story.do("the ticket waited for a check that got no answer", (state) => {
-            expect(checks).toBeGreaterThan(2);
+            expect(checks).toBeGreaterThan(1);
             expect(state.host(box).sockets.filter(({ headers }) => headers)).toHaveLength(2);
             expect(
               state
@@ -565,6 +565,152 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
       },
     );
   }
+
+  // A connect checks both LAN addresses at once, and the one it tries first then fails at its
+  // ticket. What happens during that decides whether the check of the other still counts. Another
+  // machine at the same address on another network answers a check too, with its own identity.
+  it.effect.each([
+    { between: "nothing", reads: 1 },
+    { between: "a network change", reads: 2 },
+    { between: "a move to another machine", reads: 2 },
+    { between: "going offline", reads: 2 },
+    { between: "more than a second", reads: 2 },
+  ] as const)(
+    "with $between before its credential, a checked LAN address is read $reads×",
+    (test) => {
+      const addresses = ["http://192.168.1.69:3773", "http://192.168.7.69:3773"] as const;
+      const box = Story.Host.define(`env-${test.between.replaceAll(" ", "-")}`, {
+        label: "Two Addresses",
+        httpBaseUrl: addresses[0],
+        aliasOrigins: [addresses[1]],
+      });
+      const moves = test.between === "a move to another machine";
+      const ticketPath = "/api/auth/websocket-ticket/rpc";
+      let other = "";
+      return Story.make({ name: `lan-check-${test.between.replaceAll(" ", "-")}`, hosts: [box] })(
+        ...addresses.map((httpBaseUrl) =>
+          Story.Client.registerBearer(box, { httpBaseUrl, connectionId: `bearer:${httpBaseUrl}` }),
+        ),
+        Story.Client.awaitConnected(box, { minGeneration: 1 }),
+        Story.do("the next ticket request fails", (state) => {
+          const host = state.host(box);
+          host.httpRequests.length = 0;
+          host.setHttpHandler(
+            ticketPath,
+            Effect.fn("failNextTicket")(function* ({ url }) {
+              host.setHttpHandler(ticketPath, undefined);
+              other = addresses.find((address) => address !== url.origin)!;
+              if (moves) {
+                host.endpointBehavior(other).descriptorOverride = {
+                  ...host.descriptor,
+                  environmentId: EnvironmentId.make("env-neighbour"),
+                };
+              }
+              switch (test.between) {
+                case "nothing":
+                  break;
+                case "more than a second":
+                  yield* Effect.sleep("1100 millis");
+                  break;
+                case "going offline":
+                  yield* state.platform.setNetworkStatus("offline");
+                  break;
+                default:
+                  yield* state.platform.emitWakeup("network-changed");
+              }
+              yield* Effect.yieldNow.pipe(Effect.repeat({ times: 20 }));
+              return new Response("unavailable", { status: 503 });
+            }),
+          );
+        }),
+        Story.Host.dropSockets(box, { code: 1012 }),
+        Story.Client.awaitPhase(box, "backoff"),
+        Story.Client.retryNow(box),
+        Connection.stepUntil(box, {
+          step: "100 millis",
+          maxSteps: 30,
+          ...(moves ? { phase: "backoff" } : { connected: true }),
+        }),
+        Story.do("the other address proved who it is before its credential", (state) => {
+          const sent = state.host(box).httpRequests.filter(({ url }) => url.startsWith(other));
+          const credential = sent.findIndex(({ headers }) => "authorization" in headers);
+          const before = moves ? sent : sent.slice(0, credential);
+          expect(credential === -1).toBe(moves);
+          expect(before.map(({ url }) => url)).toEqual(
+            Array.from({ length: test.reads }, () => `${other}/.well-known/t3/environment`),
+          );
+        }),
+      );
+    },
+  );
+
+  it.effect("a token renewed while the network changes goes to no other machine", () => {
+    const box = Story.Host.define("env-renewed-elsewhere", {
+      label: "Renewed Elsewhere",
+      httpBaseUrl: "http://192.168.1.72:3773",
+      dpopEnabled: true,
+    });
+    let sockets = 0;
+    const tickets = { pathname: "/api/auth/websocket-ticket/rpc" };
+    return Story.make({
+      name: "renewal-across-network-change",
+      connection: { directWebSocketHeaders: "dpop" },
+      hosts: [box],
+    })(
+      Story.Client.pair(box),
+      Story.Client.awaitConnected(box, { minGeneration: 1 }),
+      Connection.setEndpoint(box, { httpSilent: true }),
+      Story.Host.dropSockets(box, { code: 1012 }),
+      Story.advance("65 minutes"),
+      Connection.setEndpoint(box, { httpSilent: false, httpDelay: "400 millis" }),
+      Story.Network.setStatus("offline"),
+      Story.Network.setStatus("online"),
+      Story.Client.awaitPhase(box, "connecting"),
+      Story.advance("600 millis"),
+      Connection.expectTransport(box, {
+        httpRequests: { pathname: "/oauth/token", count: 2 },
+      }),
+      Story.do("another machine has the address now", (state) => {
+        const host = state.host(box);
+        sockets = host.sockets.length;
+        host.endpointBehavior().descriptorOverride = {
+          ...host.descriptor,
+          environmentId: EnvironmentId.make("env-neighbour"),
+        };
+      }),
+      Story.Network.wakeup("network-changed"),
+      Connection.stepUntil(box, { step: "100 millis", maxSteps: 30, phase: "backoff" }),
+      Connection.expectTransport(box, { httpRequests: { ...tickets, count: 1 } }),
+      Story.do("it got no socket either", (state) => {
+        expect(state.host(box).sockets).toHaveLength(sockets);
+      }),
+    );
+  });
+
+  it.effect("a LAN address that no check read before is read before its credential", () => {
+    const box = Story.Host.define("env-unchecked-lan", {
+      label: "Only LAN",
+      httpBaseUrl: "http://192.168.1.71:3773",
+      dpopEnabled: true,
+    });
+    return Story.make({ name: "unchecked-lan-descriptor", hosts: [box] })(
+      Story.Client.pair(box),
+      Story.Client.awaitConnected(box, { minGeneration: 1 }),
+      Story.do("forget the requests so far", (state) => {
+        state.host(box).httpRequests.length = 0;
+      }),
+      Story.Host.dropSockets(box, { code: 1012 }),
+      Story.Client.awaitPhase(box, "backoff"),
+      Story.Client.retryNow(box),
+      Story.Client.awaitConnected(box, { minGeneration: 2 }),
+      Story.do("the address is read first", (state) => {
+        expect(state.host(box).httpRequests.map(({ url }) => new URL(url).pathname)).toEqual([
+          "/.well-known/t3/environment",
+          "/api/auth/websocket-ticket/rpc",
+        ]);
+      }),
+    );
+  });
 
   it.effect(
     "diagnoses direct-header WebSocket handshake failures via ws-ticket probe, stays idle while blocked, and recovers on network-changed",

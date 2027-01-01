@@ -156,6 +156,16 @@ export class RemoteEnvironmentAuthorization extends Context.Service<
   }
 >()("@t3tools/client-runtime/authorization/service/RemoteEnvironmentAuthorization") {}
 
+/**
+ * What the connect attempt around an authorization has itself just read from an address, while that
+ * still holds. Every direct address counts here, because only that attempt sees it.
+ */
+export const AttemptDescriptor = Context.Reference<
+  (httpBaseUrl: string) => Effect.Effect<Option.Option<ExecutionEnvironmentDescriptor>>
+>("@t3tools/client-runtime/authorization/service/AttemptDescriptor", {
+  defaultValue: () => () => Effect.succeedNone,
+});
+
 const CACHED_ENDPOINT_SOCKET_TIMEOUT_MS = 3_000;
 const DPOP_AUTHORIZATION_TIMEOUT_MS = 30_000;
 // Then the host is asked as well, and the first of the two to let the device in wins. Early enough
@@ -279,6 +289,10 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
     }) {
       const checked = checkedDescriptors.get(input.httpBaseUrl);
       checkedDescriptors.delete(input.httpBaseUrl);
+      const attempt = yield* (yield* AttemptDescriptor)(input.httpBaseUrl);
+      if (Option.isSome(attempt) && attempt.value.environmentId === input.expectedEnvironmentId) {
+        return attempt.value;
+      }
       // A remembered mismatch still reads again, so a host that answers for the
       // right environment a moment later is not blocked.
       const descriptor =
