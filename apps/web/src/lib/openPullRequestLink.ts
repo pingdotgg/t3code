@@ -17,10 +17,16 @@ import { sourceControlClients } from "@t3tools/client-runtime/source-control-cli
 
 import { canOpenLinksInApp } from "../browser/browserLinkTarget";
 import { useOpenLink } from "../browser/useOpenLink";
+import { clearedIssueSelection } from "../components/issue/issuesSearch.logic";
 import { useClientSettings } from "../hooks/useSettings";
 import { stackedThreadToast, toastManager } from "../components/ui/toast";
 
-import { PULL_REQUESTS_PANEL_REF, rightPanelHostRef, useRightPanelStore } from "../rightPanelStore";
+import {
+  ISSUES_PANEL_REF,
+  PULL_REQUESTS_PANEL_REF,
+  rightPanelHostRef,
+  useRightPanelStore,
+} from "../rightPanelStore";
 import {
   selectThreadBranchBaseRef,
   selectThreadDiffPanelSelection,
@@ -151,7 +157,7 @@ export function useOpenChangeRequestLink(
           ...(revealUrl === undefined ? {} : { revealUrl }),
           number,
         });
-        // The pull request list keeps its selection in the URL; the Issues page's panel does not.
+        // The pull request list names the open one in its URL. Issues names only issues, so it clears that.
         if (resolvedPanelRef === PULL_REQUESTS_PANEL_REF) {
           void navigate({
             to: "/pull-requests",
@@ -162,6 +168,13 @@ export function useOpenChangeRequestLink(
               ...pullRequestsSearch,
             }),
             replace: true,
+          });
+        }
+        if (resolvedPanelRef === ISSUES_PANEL_REF && router.state.location.pathname === "/issues") {
+          void navigate({
+            from: "/issues",
+            to: "/issues",
+            search: (previous) => ({ ...previous, ...clearedIssueSelection }),
           });
         }
         return true;
