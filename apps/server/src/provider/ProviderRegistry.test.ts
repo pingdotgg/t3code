@@ -1490,34 +1490,29 @@ it.layer(
         message: "Pi is available, but T3 Code could not refresh its models and commands.",
       } satisfies ServerProvider;
 
-      it("clears thinking when Pi switches its default from GPT-5 to GPT-4.1", () => {
+      it("clears default options after a completed Pi refresh but not a failed one", () => {
         const thinking = createModelCapabilities({
           optionDescriptors: [
-            selectDescriptor(
-              "thinking",
-              "Thinking",
-              ["minimal", "low", "medium", "high"].map((id) => ({ id, label: id })),
-            ),
+            selectDescriptor("thinking", "Thinking", [{ id: "high", label: "High" }]),
           ],
         });
         const plain = createModelCapabilities({ optionDescriptors: [] });
-        const models = [
-          { ...currentModel, slug: "openai/gpt-5", name: "GPT-5", capabilities: thinking },
-          { ...currentModel, slug: "openai/gpt-4.1", name: "GPT-4.1", capabilities: plain },
-        ];
-        const snapshot = (capabilities: typeof plain) => ({
+        const previous = {
           ...cachedProvider,
-          models: [{ ...defaultModel, capabilities }, ...models],
-        });
-        const previous = snapshot(thinking);
+          models: [{ ...defaultModel, capabilities: thinking }],
+        } satisfies ServerProvider;
+        const completed = {
+          ...cachedProvider,
+          models: [{ ...defaultModel, capabilities: plain }],
+        } satisfies ServerProvider;
+
         assert.deepStrictEqual(
           ProviderRegistry.mergeProviderSnapshot(previous, failedProvider).models[0]?.capabilities,
           thinking,
         );
-        const next = snapshot(plain);
         assert.deepStrictEqual(
-          ProviderRegistry.mergeProviderSnapshot(previous, next).models,
-          next.models,
+          ProviderRegistry.mergeProviderSnapshot(previous, completed).models,
+          completed.models,
         );
       });
 
