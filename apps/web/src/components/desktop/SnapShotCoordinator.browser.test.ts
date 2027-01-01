@@ -1,4 +1,8 @@
-import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import {
+  scopedThreadKey,
+  scopeProjectRef,
+  scopeThreadRef,
+} from "@t3tools/client-runtime/environment";
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type {
   DesktopBridge,
@@ -16,6 +20,7 @@ import {
   hydrateImagesFromPersisted,
   useComposerDraftStore,
 } from "../../composerDraftStore";
+import { registerSnapShotComposer } from "../../lib/desktopSnapShot";
 import { LAST_USED_PROJECT_STORAGE_KEY, useHandleNewThread } from "../../hooks/useHandleNewThread";
 import { useThreadRouteTarget } from "../../hooks/useThreadRouteTarget";
 import {
@@ -32,6 +37,8 @@ import {
   resolveSnapShotDeliveryTarget,
   SnapShotCoordinator,
 } from "./SnapShotCoordinator";
+import { toastManager } from "../ui/toast";
+import { type ThreadPopout, useThreadPopoutStore } from "../../threadPopoutStore";
 import {
   beginSnapShotAnimation,
   dismissAllSnapShotAnimations,
@@ -316,6 +323,196 @@ describe("snapshot destination ownership", () => {
         "window.png",
       ]),
     );
+  });
+
+  it("sends a capture to the pop-out the user last worked in", async () => {
+    using _env = setup();
+    using _settings = { [Symbol.dispose]: __resetClientSettingsPersistenceForTests };
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      snapShotEnabled: true,
+      snapShotAnimations: false,
+      snapShotPlaySound: false,
+    });
+    const projectRef = scopeProjectRef(environmentId, ProjectId.make("popout-project"));
+    const mainThread = scopeThreadRef(environmentId, ThreadId.make("main-window-thread"));
+    const poppedOutThread = scopeThreadRef(environmentId, ThreadId.make("popped-out-thread"));
+    const store = useComposerDraftStore.getState();
+    // Both threads exist, so either is a valid destination.
+    for (const threadRef of [mainThread, poppedOutThread]) {
+      store.setProjectDraftThreadId(projectRef, DraftId.make(`draft-${threadRef.threadId}`), {
+        threadId: threadRef.threadId,
+      });
+    }
+    vi.mocked(useThreadRouteTarget).mockReturnValue({ kind: "server", threadRef: mainThread });
+    vi.mocked(useHandleNewThread).mockReturnValue({
+      activeDraftThread: null,
+      activeThread: null,
+      defaultProjectRef: projectRef,
+      defaultProjectFallbackReady: true,
+      handleNewThread: async () => null,
+      routeDraftId: null,
+      routeThreadRef: mainThread,
+    });
+    const key = scopedThreadKey(poppedOutThread);
+    const popout: ThreadPopout = {
+      key,
+      name: "t3-thread-popout:1",
+      threadRef: poppedOutThread,
+      window,
+      chat: document.createElement("div"),
+      popups: document.createElement("div"),
+      ChatView: () => null,
+      stopMirroringStyles: () => undefined,
+    };
+    useThreadPopoutStore.setState({ popouts: [popout], workingKey: key });
+    using _popouts = {
+      [Symbol.dispose]: () => useThreadPopoutStore.setState({ popouts: [], workingKey: null }),
+    };
+    const capture = {
+      id: "12345678-1234-1234-1234-123456789abe" as DesktopSnapShotId,
+      name: "popout.png",
+      dataUrl:
+        "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR4nGP4/x8AAwAB//wl3FEAAAAASUVORK5CYII=",
+      mimeType: "image/png" as const,
+      sizeBytes: 68,
+      source: { kind: "snap-shot" as const, capturedAt: "2026-09-01T00:00:00.000Z" },
+    };
+    let pending = false;
+    let receive: ((event: DesktopSnapShotEvent) => void) | undefined;
+    const acknowledgeSnapShot = vi.fn(async () => {
+      pending = false;
+    });
+    using _bridge = stubGlobal("desktopBridge", {
+      onSnapShotEvent: (listener: (event: DesktopSnapShotEvent) => void) => {
+        receive = listener;
+        return () => {
+          receive = undefined;
+        };
+      },
+      listPendingSnapShots: async () => (pending ? [capture] : []),
+      readSnapShot: async () => capture,
+      acknowledgeSnapShot,
+    });
+    await using _screen = await render(createElement(SnapShotCoordinator));
+
+    await act(async () => receive?.({ type: "requested", id: capture.id }));
+    // Revealing the main window for the capture makes it the window last worked in.
+    useThreadPopoutStore.setState({ workingKey: null });
+    await act(async () => {
+      pending = true;
+      receive?.({ type: "ready", id: capture.id });
+    });
+    await vi.waitFor(() => expect(acknowledgeSnapShot).toHaveBeenCalledWith(capture.id));
+
+    const imageNames = (threadRef: typeof mainThread) =>
+      store.getComposerDraft(threadRef)?.images.map(({ name }) => name) ?? [];
+    expect({ main: imageNames(mainThread), popout: imageNames(poppedOutThread) }).toEqual({
+      main: [],
+      popout: ["popout.png"],
+    });
+  });
+
+  it("keeps a capture in the main chat when its side chat is deleted while it is read", async () => {
+    using _env = setup();
+    using _settings = { [Symbol.dispose]: __resetClientSettingsPersistenceForTests };
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      snapShotEnabled: true,
+      snapShotAnimations: false,
+      snapShotPlaySound: false,
+    });
+    const mainThread = scopeThreadRef(environmentId, ThreadId.make("main-thread"));
+    const deletedSideChat = scopeThreadRef(environmentId, ThreadId.make("deleted-side-chat"));
+    const otherSideChat = scopeThreadRef(environmentId, ThreadId.make("other-side-chat"));
+    vi.mocked(useThreadRouteTarget).mockReturnValue({ kind: "server", threadRef: mainThread });
+    vi.mocked(useHandleNewThread).mockReturnValue({
+      activeDraftThread: null,
+      activeThread: null,
+      defaultProjectRef: null,
+      defaultProjectFallbackReady: true,
+      handleNewThread: async () => null,
+      routeDraftId: null,
+      routeThreadRef: mainThread,
+    });
+    using cleanup = new DisposableStack();
+    const openSideChat = (target: typeof mainThread) => {
+      const pane = document.createElement("button");
+      document.body.append(pane);
+      const unregister = registerSnapShotComposer({ target, pane, focus: () => pane.focus() });
+      cleanup.defer(() => {
+        unregister();
+        pane.remove();
+      });
+      pane.focus();
+      return unregister;
+    };
+    const deleteSideChat = openSideChat(deletedSideChat);
+
+    const capture = {
+      id: "12345678-1234-1234-1234-123456789ac2" as DesktopSnapShotId,
+      name: "side.png",
+      dataUrl:
+        "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR4nGP4/x8AAwAB//wl3FEAAAAASUVORK5CYII=",
+      mimeType: "image/png" as const,
+      sizeBytes: 68,
+      source: { kind: "snap-shot" as const, capturedAt: "2026-09-01T00:00:00.000Z" },
+    };
+    const question = questionAttachmentDraftId(environmentId, mainThread.threadId, "later", "q1");
+    let pending = false;
+    let receive: ((event: DesktopSnapShotEvent) => void) | undefined;
+    const acknowledgeSnapShot = vi.fn(async () => undefined);
+    using _bridge = stubGlobal("desktopBridge", {
+      onSnapShotEvent: (listener: (event: DesktopSnapShotEvent) => void) => {
+        receive = listener;
+        return () => undefined;
+      },
+      listPendingSnapShots: async () => (pending ? [capture] : []),
+      readSnapShot: vi
+        .fn(async () => capture)
+        .mockImplementationOnce(async () => {
+          deleteSideChat();
+          cleanup.defer(
+            trackOpenQuestionAttachmentDraft(mainThread, {
+              draftId: question,
+              requestKeys: [question],
+            }),
+          );
+          return capture;
+        }),
+      acknowledgeSnapShot,
+      dismissSnapShotAnimation: async () => undefined,
+    });
+    const reportFailure = vi.spyOn(toastManager, "add");
+    const write = storage.setItem.getMockImplementation()!;
+    cleanup.defer(() => storage.setItem.mockImplementation(write));
+    storage.setItem.mockImplementation(() => {
+      throw new Error("QuotaExceededError");
+    });
+    await using _screen = await render(createElement(SnapShotCoordinator));
+
+    await act(async () => receive?.({ type: "requested", id: capture.id }));
+    await act(async () => {
+      pending = true;
+      receive?.({ type: "ready", id: capture.id });
+    });
+    await vi.waitFor(() => expect(reportFailure).toHaveBeenCalled());
+    expect(acknowledgeSnapShot).not.toHaveBeenCalled();
+
+    storage.setItem.mockImplementation(write);
+    openSideChat(otherSideChat);
+    await act(async () => receive?.({ type: "ready", id: capture.id }));
+    await vi.waitFor(() => expect(acknowledgeSnapShot).toHaveBeenCalled());
+
+    const store = useComposerDraftStore.getState();
+    const imageNames = (target: typeof mainThread | DraftId) =>
+      store.getComposerDraft(target)?.images.map(({ name }) => name) ?? [];
+    expect({
+      main: imageNames(mainThread),
+      question: imageNames(question),
+      deleted: imageNames(deletedSideChat),
+      other: imageNames(otherSideChat),
+    }).toEqual({ main: ["side.png"], question: [], deleted: [], other: [] });
   });
 
   it("remembers the route's project without starting SnapShot while it is off", async () => {

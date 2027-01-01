@@ -1009,8 +1009,15 @@ describe("MessagesTimeline work rows", () => {
       }),
     );
     await click(screen.button(/Retrying provider/));
-    await act(() => vi.advanceTimersByTimeAsync(100));
-    await click(screen.buttons(/Retrying provider/).at(-1)!);
+    // The group toggle has the same name; only the detail row, mounted after layout, has aria-controls.
+    const details = await vi.waitFor(() => {
+      const row = screen
+        .buttons(/Retrying provider/)
+        .find((button) => button.hasAttribute("aria-controls"));
+      expect(row).toBeDefined();
+      return row!;
+    });
+    await click(details);
     expect(screen.text()).toContain("Provider unreachable.");
 
     await act(() => vi.advanceTimersByTimeAsync(20_000));
@@ -1982,6 +1989,71 @@ describe("MessagesTimeline agent messages", () => {
       range.startContainer.parentElement?.closest("[data-thread-find-highlights]"),
     ).not.toBeNull();
   });
+
+  it("marks the find match in a message sent with send_to_user", async () => {
+    setup();
+    const runId = RunId.make("run-sent");
+    await using screen = await renderTimeline(
+      [
+        {
+          id: "sent-1",
+          kind: "sent-message",
+          createdAt: CREATED_AT,
+          runId,
+          text: "The **release** is ready.",
+        },
+      ],
+      {
+        findExpanded: true,
+        findQuery: "release",
+        activeFindMatch: { entryId: "sent-1", runId, occurrence: 0 },
+      },
+    );
+    await vi.waitFor(() =>
+      expect([...CSS.highlights.get("t3-thread-find-active")!].map(String)).toEqual(["release"]),
+    );
+    expect(screen.text()).toContain("The release is ready.");
+  });
+
+  it.each([
+    { attribution: "agent", overrides: { createdBy: "agent", senderThreadId: SENDER_THREAD_ID } },
+    { attribution: "automation", overrides: { scheduledTaskId: TASK_ID } },
+  ] as const)(
+    "scrolls an expanded $attribution message to a find match without growing it",
+    async ({ overrides }) => {
+      setup();
+      const text = `Review finished\n\n${"Checked the next file.\n\n".repeat(80)}The migration drops the index.`;
+      const props = { ...baseProps(), timelineEntries: [message(text, overrides)] };
+      await using screen = await renderElement(<MessagesTimeline {...props} />);
+      await click(screen.button(/Review finished/));
+      const bubble = screen.container.querySelector("[data-user-message-bubble]")!;
+      const height = bubble.getBoundingClientRect().height;
+
+      await screen.rerender(
+        <MessagesTimeline
+          {...props}
+          findExpanded
+          findQuery="drops the index"
+          activeFindMatch={{ entryId: "entry-message-1", runId: null, occurrence: 0 }}
+        />,
+      );
+      await vi.waitFor(() => {
+        const { range } = collectThreadFindRanges(screen.container, "drops the index")[0]!;
+        const match = range.getBoundingClientRect();
+        const box = bubble.getBoundingClientRect();
+        expect(box.height).toBeCloseTo(height, 0);
+        expect(match.top).toBeGreaterThanOrEqual(box.top);
+        expect(match.bottom).toBeLessThanOrEqual(box.bottom);
+      });
+
+      const { range } = collectThreadFindRanges(screen.container, "drops the index")[0]!;
+      await screen.rerender(<MessagesTimeline {...props} />);
+      const match = range.getBoundingClientRect();
+      const box = bubble.getBoundingClientRect();
+      expect(match.top).toBeGreaterThanOrEqual(box.top);
+      expect(match.bottom).toBeLessThanOrEqual(box.bottom);
+    },
+  );
 });
 
 describe("MessagesTimeline attachments", () => {
@@ -2570,6 +2642,345 @@ describe("MessagesTimeline thread find", () => {
       expect(top).toBeLessThan(bounds.bottom);
     });
   });
+
+  function FindFollowTimeline({
+    entries,
+    routeThreadKey,
+    findOpen,
+    activeFindMatch = null,
+  }: {
+    entries: Entry[];
+    routeThreadKey: string;
+    findOpen: boolean;
+    activeFindMatch?: TimelineProps["activeFindMatch"];
+  }) {
+    const [staticProps] = useState(baseProps);
+    const listRef = useRef<LegendListRef | null>(null);
+    const follow = useTimelineFollow({
+      legendListRef: listRef,
+      composerTimelineInset: 0,
+      routeThreadKey,
+      activeThreadKey: routeThreadKey,
+      isServerThread: false,
+      detailLoaded: false,
+      conversationRows: [],
+      workRows: [],
+      threadStatus: "live",
+      activeActivityRun: null,
+      activeRunningTurnId: null,
+      timelineEntries: entries,
+      timelineAnchorMessageId: null,
+      setTimelineAnchor: () => {},
+      liveFollowPaused: findOpen,
+    });
+    return (
+      <div className="relative flex h-80 w-[640px] flex-col">
+        <MessagesTimeline
+          {...staticProps}
+          listRef={listRef}
+          routeThreadKey={routeThreadKey}
+          displayThreadKey={routeThreadKey}
+          timelineEntries={entries}
+          isWorking
+          findOpen={findOpen}
+          findExpanded={findOpen}
+          findQuery={activeFindMatch ? "Needle" : ""}
+          activeFindMatch={activeFindMatch}
+          liveFollowEnabled={follow.timelineLiveFollowEnabled}
+          onIsAtEndChange={follow.onIsAtEndChangeStable}
+          onViewportAttach={follow.attachTimelineViewport}
+        />
+        {follow.showScrollToBottom ? (
+          <ScrollToEndButton
+            summary={null}
+            bottom={4}
+            onScrollToEnd={() => follow.scrollToEnd(true)}
+          />
+        ) : null}
+      </div>
+    );
+  }
+
+  function findFollowThread(streamedParagraphs: number) {
+    return [
+      ...Array.from({ length: 16 }, (_, index) =>
+        message(
+          `${index === 2 ? "Needle here" : `Reply ${index}`}\n\n${"line\n\n".repeat(4)}`,
+          { role: "assistant" },
+          `find-follow-${index}`,
+        ),
+      ),
+      message(
+        `Streaming${"\n\nmore".repeat(streamedParagraphs)}`,
+        { role: "assistant", streaming: true },
+        "find-follow-streaming",
+      ),
+    ];
+  }
+
+  const distanceFromEnd = (viewport: HTMLElement) =>
+    viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight;
+
+  it("offers Scroll to end while Find pauses a streaming reply, and follows again once Find closes", async () => {
+    setup();
+    const routeThreadKey = `environment-local:thread-find-follow-${Math.random().toString(36).slice(2)}`;
+    const timeline = (streamedParagraphs: number, findOpen: boolean) => (
+      <FindFollowTimeline
+        entries={findFollowThread(streamedParagraphs)}
+        routeThreadKey={routeThreadKey}
+        findOpen={findOpen}
+      />
+    );
+    await using screen = await renderElement(timeline(0, false));
+    const viewport = screen.container.querySelector<HTMLElement>(".messages-timeline-scroll")!;
+    await vi.waitFor(() => {
+      expect(viewport.scrollTop).toBeGreaterThan(0);
+      expect(distanceFromEnd(viewport)).toBeLessThanOrEqual(1);
+    });
+
+    await screen.rerender(timeline(0, true));
+    // A smooth scroll to the end that was already pending carries the list past the first growth,
+    // so keep streaming until the paused list is left behind.
+    let paragraphs = 0;
+    await vi.waitFor(
+      async () => {
+        if (distanceFromEnd(viewport) <= 40) {
+          paragraphs += 8;
+          await screen.rerender(timeline(paragraphs, true));
+        }
+        expect(distanceFromEnd(viewport)).toBeGreaterThan(40);
+        expect(screen.buttons("Scroll to end")).toHaveLength(1);
+      },
+      { timeout: 5_000 },
+    );
+    await expect.element(screen.getByRole("button", { name: "Scroll to end" })).toBeVisible();
+
+    await screen.rerender(timeline(paragraphs, false));
+    await vi.waitFor(() => expect(distanceFromEnd(viewport)).toBeLessThanOrEqual(1));
+    await expect
+      .element(screen.getByRole("button", { name: "Scroll to end" }))
+      .not.toBeInTheDocument();
+
+    await screen.rerender(timeline(paragraphs + 8, false));
+    await vi.waitFor(() => {
+      expect(viewport.scrollHeight).toBeGreaterThan(viewport.clientHeight);
+      expect(distanceFromEnd(viewport)).toBeLessThanOrEqual(1);
+    });
+    expect(screen.buttons("Scroll to end")).toEqual([]);
+  });
+
+  it("lets go of the live end when Find jumps to an earlier match, until Scroll to end is pressed", async () => {
+    setup();
+    const routeThreadKey = `environment-local:thread-find-jump-${Math.random().toString(36).slice(2)}`;
+    const entries = findFollowThread(0);
+    const timeline = (findOpen: boolean) => (
+      <FindFollowTimeline
+        entries={entries}
+        routeThreadKey={routeThreadKey}
+        findOpen={findOpen}
+        activeFindMatch={
+          findOpen ? { entryId: "entry-find-follow-2", runId: null, occurrence: 0 } : null
+        }
+      />
+    );
+    await using screen = await renderElement(timeline(false));
+    const viewport = screen.container.querySelector<HTMLElement>(".messages-timeline-scroll")!;
+    await vi.waitFor(() => {
+      expect(viewport.scrollTop).toBeGreaterThan(0);
+      expect(distanceFromEnd(viewport)).toBeLessThanOrEqual(1);
+    });
+
+    await screen.rerender(timeline(true));
+    await expect.element(screen.getByRole("button", { name: "Scroll to end" })).toBeVisible();
+    const atMatch = viewport.scrollTop;
+    expect(distanceFromEnd(viewport)).toBeGreaterThan(40);
+
+    await screen.rerender(timeline(false));
+    await expect.element(screen.getByRole("button", { name: "Scroll to end" })).toBeVisible();
+    expect(Math.abs(viewport.scrollTop - atMatch)).toBeLessThanOrEqual(2);
+
+    // The scroll the button starts is not the reply outgrowing a paused list.
+    await screen.rerender(timeline(true));
+    await expect.element(screen.getByRole("button", { name: "Scroll to end" })).toBeVisible();
+    let shownOnTheWay = false;
+    const observer = new MutationObserver(() => {
+      shownOnTheWay ||=
+        distanceFromEnd(viewport) > 40 && screen.buttons("Scroll to end").length > 0;
+    });
+    observer.observe(screen.container, { childList: true, subtree: true });
+    using _observer = { [Symbol.dispose]: () => observer.disconnect() };
+    await click(screen.button("Scroll to end"));
+    await vi.waitFor(() => expect(distanceFromEnd(viewport)).toBeLessThanOrEqual(1));
+    expect(shownOnTheWay).toBe(false);
+  });
+});
+
+describe("MessagesTimeline reopened thread", () => {
+  function ReopenTimeline({
+    entries,
+    routeThreadKey,
+    isWorking,
+    syncing,
+    awaitingSync = false,
+  }: {
+    entries: Entry[];
+    routeThreadKey: string;
+    isWorking: boolean;
+    syncing: boolean;
+    awaitingSync?: boolean;
+  }) {
+    const [staticProps] = useState(baseProps);
+    const listRef = useRef<LegendListRef | null>(null);
+    const follow = useTimelineFollow({
+      legendListRef: listRef,
+      composerTimelineInset: 0,
+      routeThreadKey,
+      activeThreadKey: routeThreadKey,
+      isServerThread: false,
+      detailLoaded: false,
+      conversationRows: [],
+      workRows: [],
+      threadStatus: "live",
+      activeActivityRun: null,
+      activeRunningTurnId: null,
+      timelineEntries: entries,
+      timelineAnchorMessageId: null,
+      setTimelineAnchor: () => {},
+    });
+    return (
+      <div className="relative flex h-[900px] w-[900px] flex-col">
+        <MessagesTimeline
+          {...staticProps}
+          listRef={listRef}
+          routeThreadKey={routeThreadKey}
+          displayThreadKey={routeThreadKey}
+          timelineEntries={entries}
+          isWorking={isWorking}
+          syncing={syncing}
+          awaitingSync={awaitingSync}
+          liveFollowEnabled={follow.timelineLiveFollowEnabled}
+          onIsAtEndChange={follow.onIsAtEndChangeStable}
+          onViewportAttach={follow.attachTimelineViewport}
+        />
+        {follow.showScrollToBottom ? (
+          <ScrollToEndButton
+            summary={null}
+            bottom={4}
+            onScrollToEnd={() => follow.scrollToEnd(true)}
+          />
+        ) : null}
+      </div>
+    );
+  }
+
+  it.each([
+    { left: "at its end", atEnd: true, isWorking: true, copy: "syncing" },
+    // Reopened from memory: the copy reads as live until its sync answers.
+    { left: "at its end", atEnd: true, isWorking: true, copy: "unconfirmed" },
+    { left: "scrolled up", atEnd: false, isWorking: true, copy: "syncing" },
+    { left: "scrolled up", atEnd: false, isWorking: false, copy: "syncing" },
+  ])(
+    "opens a thread left $left where it stays when a short $copy copy catches up (working: $isWorking)",
+    async ({ atEnd, isWorking, copy }) => {
+      setup();
+      using _timers = fakeTimers();
+      const routeThreadKey = `environment-local:thread-reopen-${Math.random().toString(36).slice(2)}`;
+      const prompt = message("Do the task", {}, "reopen-prompt");
+      rememberTimelinePosition(
+        routeThreadKey,
+        { rowId: prompt.id, offsetWithinRow: 0, scrollOffset: 0, atEnd },
+        atEnd,
+      );
+      const timeline = (entries: Entry[], working: boolean, stale: boolean) => (
+        <ReopenTimeline
+          entries={entries}
+          routeThreadKey={routeThreadKey}
+          isWorking={working}
+          syncing={stale && copy === "syncing"}
+          awaitingSync={stale && copy === "unconfirmed"}
+        />
+      );
+      await using screen = await renderElement(
+        <ReopenTimeline
+          entries={[message("Other", {}, "reopen-other")]}
+          routeThreadKey={`${routeThreadKey}-other`}
+          isWorking={false}
+          syncing={false}
+        />,
+      );
+      const viewport = screen.container.querySelector<HTMLElement>(".messages-timeline-scroll")!;
+      const layOut = () => act(() => vi.advanceTimersByTimeAsync(200));
+      await layOut();
+      await screen.rerender(timeline([prompt], false, true));
+      await layOut();
+      const note = message("Looking", { role: "assistant" }, "reopen-note");
+      await screen.rerender(timeline([prompt, note], isWorking, true));
+      await layOut();
+
+      const reply = message(
+        "A long paragraph of the answer.\n\n".repeat(140),
+        { role: "assistant" },
+        "reopen-reply",
+      );
+      const followUp = message("Look again", {}, "reopen-follow-up");
+      const positions = new Set<number>();
+      viewport.addEventListener("scroll", () => positions.add(Math.round(viewport.scrollTop)));
+      await screen.rerender(timeline([prompt, reply, followUp], isWorking, false));
+
+      await vi.waitFor(
+        () => {
+          const end = viewport.scrollHeight - viewport.clientHeight;
+          expect(end).toBeGreaterThan(1000);
+          // The row's own top padding may be scrolled away.
+          expect(Math.abs(viewport.scrollTop - (atEnd ? end : 0))).toBeLessThanOrEqual(16);
+          expect(screen.buttons("Scroll to end")).toHaveLength(atEnd ? 0 : 1);
+        },
+        { timeout: 3_000 },
+      );
+      // Measuring new rows may correct the offset once or twice; a glide passes through dozens.
+      expect(positions.size).toBeLessThanOrEqual(3);
+    },
+  );
+
+  it("follows live growth smoothly after a sync that brought nothing new", async () => {
+    setup();
+    const routeThreadKey = `environment-local:thread-resync-${Math.random().toString(36).slice(2)}`;
+    const entries = [
+      message("Do the task", {}, "resync-prompt"),
+      message(
+        "A long paragraph of the answer.\n\n".repeat(60),
+        { role: "assistant" },
+        "resync-reply",
+      ),
+    ];
+    const timeline = (syncing: boolean) => (
+      <ReopenTimeline
+        entries={entries}
+        routeThreadKey={routeThreadKey}
+        isWorking
+        syncing={syncing}
+      />
+    );
+    await using screen = await renderElement(timeline(true));
+    const viewport = screen.container.querySelector<HTMLElement>(".messages-timeline-scroll")!;
+    const distanceFromEnd = () =>
+      viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop;
+    await vi.waitFor(() => {
+      expect(viewport.scrollHeight - viewport.clientHeight).toBeGreaterThan(1000);
+      expect(distanceFromEnd()).toBeLessThan(2);
+    });
+    await screen.rerender(timeline(false));
+    using scrollTo = vi.spyOn(viewport, "scrollTo");
+
+    // Streamed text grows its row in place; the timeline keeps the same rows.
+    const rows = viewport.querySelectorAll<HTMLElement>("[data-timeline-row-id]");
+    rows[rows.length - 1]!.style.paddingBottom = "180px";
+
+    await vi.waitFor(() => {
+      expect(scrollTo).toHaveBeenLastCalledWith(expect.objectContaining({ behavior: "smooth" }));
+      expect(distanceFromEnd()).toBeLessThan(2);
+    });
+  });
 });
 
 describe("compact reasoning math", () => {
@@ -3092,10 +3503,12 @@ it("keeps the selected minimap turn on assistive activation without pointer coor
     <div style={{ position: "relative", height: "240px", width: "200px" }}>
       <TimelineMinimap
         ref={ref}
+        environmentId={ENVIRONMENT_ID}
         hasPersistentGutter
         hitStrip={{ left: 0, width: 24 }}
         items={items}
         stripMap={new Map()}
+        onMarksRegroup={() => {}}
         scrollNode={document.body}
         onSelect={onSelect}
       />
@@ -3137,10 +3550,12 @@ it("restores timeline minimap interactivity after mouse release in a thread pop-
           <div style={{ position: "relative", height: "240px", width: "200px" }}>
             <TimelineMinimap
               ref={createRef()}
+              environmentId={ENVIRONMENT_ID}
               hasPersistentGutter
               hitStrip={{ left: 0, width: 24 }}
               items={items}
               stripMap={new Map()}
+              onMarksRegroup={() => {}}
               scrollNode={popoutWindow.document.body}
               onSelect={vi.fn()}
             />
@@ -3198,6 +3613,100 @@ it("restores timeline minimap interactivity after mouse release in a thread pop-
   await vi.waitFor(() => {
     expect(rail.className).toContain("pointer-events-auto");
   });
+});
+
+it("follows the end and pages in a thread pop-out while the main window draws no frames", async () => {
+  setup();
+  const routeThreadKey = `environment-local:thread-popout-follow-${Math.random().toString(36).slice(2)}`;
+  function FollowingTimeline({ entries }: { entries: Entry[] }) {
+    const [staticProps] = useState(baseProps);
+    const listRef = useRef<LegendListRef | null>(null);
+    const follow = useTimelineFollow({
+      legendListRef: listRef,
+      composerTimelineInset: 0,
+      routeThreadKey,
+      activeThreadKey: routeThreadKey,
+      isServerThread: false,
+      detailLoaded: false,
+      conversationRows: [],
+      workRows: [],
+      threadStatus: "live",
+      activeActivityRun: null,
+      activeRunningTurnId: null,
+      timelineEntries: entries,
+      timelineAnchorMessageId: null,
+      setTimelineAnchor: () => {},
+    });
+    return (
+      <div style={{ display: "flex", flexDirection: "column", height: "320px", width: "600px" }}>
+        <MessagesTimeline
+          {...staticProps}
+          listRef={listRef}
+          routeThreadKey={routeThreadKey}
+          displayThreadKey={routeThreadKey}
+          timelineEntries={entries}
+          liveFollowEnabled={follow.timelineLiveFollowEnabled}
+          onIsAtEndChange={follow.onIsAtEndChangeStable}
+          onViewportAttach={follow.attachTimelineViewport}
+          onFooterGrow={follow.onTimelineFooterGrowStable}
+        />
+        <textarea
+          onKeyDown={(event) => {
+            if (event.key === "PageUp") {
+              follow.onComposerPageScrollKeyDownStable(event.key, event.repeat);
+            }
+          }}
+          onKeyUp={(event) => follow.onComposerPageScrollKeyUpStable(event.key)}
+        />
+      </div>
+    );
+  }
+  const popoutWindow = window.open("about:blank", "", "popup,width=640,height=480");
+  if (popoutWindow === null) throw new Error("expected pop-out window to open");
+  using _popout = { [Symbol.dispose]: () => popoutWindow.close() };
+  for (const style of document.head.querySelectorAll('style, link[rel="stylesheet"]')) {
+    popoutWindow.document.head.append(popoutWindow.document.importNode(style, true));
+  }
+  const timeline = (entries: Entry[]) =>
+    createPortal(
+      <OwnerWindowContext value={popoutWindow}>
+        <PortalContainerContext value={popoutWindow.document.body}>
+          <FollowingTimeline entries={entries} />
+        </PortalContainerContext>
+      </OwnerWindowContext>,
+      popoutWindow.document.body,
+    );
+  const history = Array.from({ length: 20 }, (_, index) => [
+    message(`Question ${index}`, {}, `popout-user-${index}`),
+    message(`Answer ${index}\n\n${"line\n\n".repeat(4)}`, { role: "assistant" }, `popout-${index}`),
+  ]).flat();
+  await using screen = await render(timeline(history));
+  const viewport = popoutWindow.document.querySelector<HTMLElement>(".messages-timeline-scroll")!;
+  const distanceFromEnd = () => viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight;
+  await vi.waitFor(() => {
+    expect(viewport.scrollTop).toBeGreaterThan(1_000);
+    expect(distanceFromEnd()).toBeLessThanOrEqual(1);
+  });
+
+  // A Wayland compositor sends no frames to a window on a hidden workspace.
+  using _frames = stubGlobal("requestAnimationFrame", () => 0);
+  await screen.rerender(timeline([...history, message("Sent", {}, "popout-sent")]));
+  await vi.waitFor(() => {
+    expect(
+      popoutWindow.document.querySelector('[data-timeline-row-id="entry-popout-sent"]'),
+    ).not.toBeNull();
+    expect(distanceFromEnd()).toBeLessThanOrEqual(1);
+  });
+
+  const composer = popoutWindow.document.querySelector("textarea")!;
+  const PopoutKeyboardEvent = (popoutWindow as typeof window).KeyboardEvent;
+  const press = (type: "keydown" | "keyup") =>
+    act(async () => {
+      composer.dispatchEvent(new PopoutKeyboardEvent(type, { bubbles: true, key: "PageUp" }));
+    });
+  await press("keydown");
+  await press("keyup");
+  await vi.waitFor(() => expect(distanceFromEnd()).toBeGreaterThan(200));
 });
 
 it("captures rendered opening text when replying to a formatted response in a thread pop-out", async () => {

@@ -46,6 +46,7 @@ import {
 } from "../../../../testkit/PullRequestFixtures.ts";
 import * as GitManager from "../../../git/GitManager.ts";
 import * as Orchestrator from "../../../orchestration-v2/Orchestrator.ts";
+import * as AgentPullRequestEnds from "../../../orchestration-v2/AgentPullRequestEnds.ts";
 import * as PullRequestSyncReactor from "../../../orchestration-v2/PullRequestSyncReactor.ts";
 import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectService from "../../../project/ProjectService.ts";
@@ -213,6 +214,7 @@ const makeHarness = Effect.fn("makePullRequestsToolkitHarness")(function* (
       return { sequence: 1, storedEvents: [] };
     });
   const layerDependencies = Layer.mergeAll(
+    AgentPullRequestEnds.layer,
     Layer.succeed(
       PullRequestSyncReactor.PullRequestSyncReactor,
       PullRequestSyncReactor.PullRequestSyncReactor.of({
@@ -602,7 +604,7 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
           repository: "t3tools/t3code",
           number: 5,
           wasLinked: true,
-          next: expect.stringContaining("t3_thread_organize unsettle"),
+          next: expect.stringContaining("settleThread:false"),
         });
         const missing = yield* harness.call("unlink_pull_request", {
           url: "https://github.com/t3tools/t3code/pull/9",
@@ -622,7 +624,7 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
           repository: "t3tools/t3code",
           number: 5,
           wasLinked: true,
-          next: expect.stringContaining("t3_thread_organize unsettle"),
+          next: expect.stringContaining("settleThread:false"),
         });
         expect(
           yield* harness
@@ -1091,6 +1093,41 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
       }),
     );
 
+    it.effect("keeps a bot's open details blocks and shortens the collapsed ones in them", () =>
+      Effect.gen(function* () {
+        const collapsed = `<details class="open" open-x="1" title= open><summary><img title='Was alt="Passed"' data-alt="Passed" alt='Failed'> Build</summary>${"x".repeat(500)}</details>`;
+        const body = ['<details class="files" open>', '<details title="1 < 2 > 0" open>']
+          .map((tag) => `${tag}\nNeeds approval: **pkg/proxy/OWNERS**\n\n${collapsed}\n</details>`)
+          .join("\n\n");
+        const harness = yield* makeHarness({
+          thread: branchThread,
+          pullRequests: {
+            detail: () => Effect.succeed(detail),
+            activity: () =>
+              Effect.succeed({
+                ...activity,
+                comments: [
+                  {
+                    id: "status",
+                    kind: "issue-comment",
+                    author: { login: "prow", name: null, avatarUrl: null, isBot: true },
+                    body,
+                    createdAt: "2026-07-01T00:00:00Z",
+                    url: null,
+                    path: null,
+                    reviewState: null,
+                  },
+                ],
+                commentCount: 1,
+              }),
+          },
+        });
+        const read = yield* harness.call("pull_request_read", { include: ["comments"] });
+        const marker = `[Failed Build: ${collapsed.length} characters left out, read with fullTextCursor]`;
+        expect(read.conversation?.comments?.[0]?.body).toBe(body.replaceAll(collapsed, marker));
+      }),
+    );
+
     it.effect("reads an Azure DevOps PR by number at its organization and project", () =>
       Effect.gen(function* () {
         const asked: Array<PullRequestRef> = [];
@@ -1283,9 +1320,12 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
       }),
     );
 
-    it.effect("does not pass off unsearched PRs as matches on a host without text search", () =>
+    it.effect("does not pass off an unsearched or partly failed list as the full answer", () =>
       Effect.gen(function* () {
-        const listWith = Effect.fn(function* (searchesOnHost: boolean) {
+        const listWith = Effect.fn(function* (
+          searchesOnHost: boolean,
+          unread: ReadonlyArray<string> = [],
+        ) {
           const harness = yield* makeHarness({
             thread: branchThread,
             pullRequests: {
@@ -1327,7 +1367,11 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
                       labels: [],
                     },
                   ],
-                  errors: [],
+                  errors: unread.map((message) => ({
+                    projectId: branchThread.projectId,
+                    projectTitle: "Project",
+                    message,
+                  })),
                   truncated: true,
                   nextCursors: {},
                 }),
@@ -1337,6 +1381,8 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
         });
         // Dropping the row or saying the host did not search both satisfy this.
         expect(yield* listWith(false)).not.toEqual(yield* listWith(true));
+        const unread = "org/project/other could not be read.";
+        expect((yield* listWith(true, [unread])).note).toContain(unread);
       }),
     );
 
@@ -1431,9 +1477,31 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
       }),
     );
 
+    it.effect("a settlement write defect never turns an accepted merge into a failed merge", () =>
+      Effect.gen(function* () {
+        const harness = yield* makeHarness({
+          thread: branchThread,
+          pullRequests: {
+            runAction: () => Effect.succeed(makeSummary({ state: "merged" })),
+          },
+          reject: () => {
+            throw new Error("Settlement write failed");
+          },
+        });
+        const result = yield* harness.call("pull_request_merge", {
+          expectedHeadSha: "abc123",
+          settleThread: true,
+        });
+        expect(result.state).toBe("merged");
+        expect(result.next).toContain("Do not merge again");
+        expect(result.next).not.toContain("unsettle");
+      }),
+    );
+
     it.effect("a stack merge pins every open layer up to the PR", () =>
       Effect.gen(function* () {
         const actions: Array<PullRequestActionInput> = [];
+        let landsStack = false;
         let lowerHead: string | undefined = "bbb";
         let targetHead = "stale";
         const layer = (number: number, state: "open" | "merged", headSha: string | undefined) => ({
@@ -1445,6 +1513,7 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
         const harness = yield* makeHarness({
           thread: branchThread,
           pullRequests: {
+            mergeLandsStack: () => Effect.succeed(landsStack),
             stack: (_input, options) =>
               options?.bypassCache !== true
                 ? Effect.die("a merge must not pin heads from the cache")
@@ -1471,8 +1540,17 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
         const result = yield* harness.call("pull_request_merge", {
           expectedHeadSha: "ccc",
           stack: true,
+          settleThread: false,
         });
         expect(result).toMatchObject({ number: 42, state: "merged" });
+        expect(result.next).toBeUndefined();
+        expect(yield* Ref.get(harness.commands)).toMatchObject([
+          {
+            type: "thread.pull-request.merge-settlement",
+            settleThread: false,
+            pullRequests: [{ number: 41 }, { number: 42 }],
+          },
+        ]);
         expect(actions).toMatchObject([
           {
             number: 42,
@@ -1497,6 +1575,22 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
           .pipe(Effect.flip);
         expect(unpinned._tag).toBe("PullRequestForgeError");
         expect(actions).toHaveLength(2);
+
+        landsStack = true;
+        yield* harness.call("pull_request_merge", {
+          expectedHeadSha: fullHead,
+          settleThread: false,
+        });
+        expect(actions[2]?.expectedStackHeads).toBeUndefined();
+        expect((yield* Ref.get(harness.commands)).at(-1)).toMatchObject({
+          pullRequests: [{ number: 41 }, { number: 42 }],
+        });
+
+        yield* harness.call("pull_request_merge", { expectedHeadSha: fullHead });
+        expect((yield* Ref.get(harness.commands)).at(-1)).toMatchObject({
+          settleThread: null,
+          pullRequests: [{ number: 41 }, { number: 42 }],
+        });
       }),
     );
 
@@ -2083,7 +2177,7 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const small =
-          "diff --git a/old.sql b/new.sql\nsimilarity index 90%\nrename from old.sql\nrename to new.sql\n--- a/old.sql\n+++ b/new.sql\n@@ -1,2 +1,2 @@\n kept\n--- a comment\n+++ b\n";
+          "diff --git a/old.sql b/new.sql\nsimilarity index 90%\nrename from old.sql\nrename to new.sql\n--- a/old.sql\n+++ b/new.sql\n@@ -1,2 +1,2 @@\n kept\r+50%\r-10%\n--- a comment\n+++ b\n";
         const large = `${small}diff --git a/gen.ts b/gen.ts\n--- a/gen.ts\n+++ b/gen.ts\n@@ -0,0 +1,900 @@\n${"+export const generated = 1;\n".repeat(900)}`;
         // GitHub keeps a file's header when it withholds the hunks.
         const firstPatch =
@@ -2164,7 +2258,8 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
           second: {
             patch:
               "diff --git a/b.ts b/b.ts\n--- a/b.ts\n+++ b/b.ts\n@@ -9,1 +9,2 @@\n kept\n+added\n" +
-              "diff --git a/old.ts b/renamed.ts\n--- a/old.ts\n+++ b/renamed.ts\n@@ -1,2 +1,2 @@\n kept\n-before\n+after\n",
+              "diff --git a/old.ts b/renamed.ts\n--- a/old.ts\n+++ b/renamed.ts\n@@ -1,2 +1,2 @@\n kept\n-before\n+after\n" +
+              "diff --git a/ old.txt  b/ renamed.txt \n--- a/ old.txt \t\n+++ b/ renamed.txt \t\n@@ -1,2 +1,2 @@\n kept\n-before\n+after\n",
             truncated: false,
             nextCursor: null,
           },
@@ -2183,6 +2278,7 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
             { path: "b.ts", line: 10, startLine: 9, body: "Why?" },
             { path: "a.ts", line: 1, side: "old", body: "Keep this." },
             { path: "renamed.ts", line: 2, startLine: 1, body: "Check rename." },
+            { path: " renamed.txt ", line: 2, body: "Check spaced path." },
           ],
         });
         expect(reviews).toMatchObject([
@@ -2202,6 +2298,11 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
                 oldPath: "old.ts",
                 position: { kind: "added", newLine: 2 },
                 startPosition: { kind: "context", oldLine: 1, newLine: 1, side: "right" },
+              },
+              {
+                path: " renamed.txt ",
+                oldPath: " old.txt ",
+                position: { kind: "added", newLine: 2 },
               },
             ],
           },

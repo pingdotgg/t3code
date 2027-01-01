@@ -18,7 +18,7 @@ import {
 } from "~/speech/useTextFieldSpeech";
 import { markdownProseDirection } from "~/textDirection";
 
-import { isCommentSubmitShortcut } from "./commentSubmitShortcut";
+import { isCommentCancelShortcut, isCommentSubmitShortcut } from "./commentSubmitShortcut";
 
 interface DiffCommentSecondaryAction {
   readonly label: string;
@@ -41,6 +41,8 @@ interface DiffCommentAnnotationProps {
   onDelete?: () => void;
   placeholder?: string;
   submitLabel?: string;
+  /** What `onComment` adds the text to; named in the shortcut hint. */
+  submitTarget?: "draft" | "review";
   pending?: boolean;
   secondaryAction?: DiffCommentSecondaryAction;
   focusOnMount?: boolean;
@@ -61,6 +63,7 @@ export function DiffCommentAnnotation({
   onDelete,
   placeholder,
   submitLabel,
+  submitTarget = "draft",
   pending = false,
   secondaryAction,
   focusOnMount = true,
@@ -72,6 +75,7 @@ export function DiffCommentAnnotation({
   const displayedText = kind === "draft" && !onTextChange ? localDraftText : text;
   const trimmedText = displayedText.trim();
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const initializedTextarea = useRef<HTMLTextAreaElement | null>(null);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- focuses the draft textarea on the next animation frame after mount
   useLayoutEffect(() => {
@@ -92,7 +96,7 @@ export function DiffCommentAnnotation({
       >
         <MessageCircle className="size-3.5 h-5 shrink-0 text-primary/70" aria-hidden="true" />
         <p
-          className="min-w-0 flex-1 whitespace-pre-wrap text-sm leading-5"
+          className="min-w-0 flex-1 wrap-anywhere whitespace-pre-wrap text-sm leading-5"
           dir={markdownProseDirection(displayedText)}
         >
           {displayedText}
@@ -145,6 +149,7 @@ export function DiffCommentAnnotation({
         }
         event.preventDefault();
         event.stopPropagation();
+        if (!isCommentCancelShortcut(event)) return;
         if (speech && speech.state.phase !== "idle") speech.cancel();
         else onCancel();
       }}
@@ -162,6 +167,8 @@ export function DiffCommentAnnotation({
           aria-label={gt`Comment on lines ${{ rangeLabel: reviewCommentRangeText(rangeLabel, messages) }}`}
           onValueChange={onTextChange ?? setLocalDraftText}
           onFocus={(event) => {
+            if (initializedTextarea.current === event.currentTarget) return;
+            initializedTextarea.current = event.currentTarget;
             const end = event.currentTarget.value.length;
             event.currentTarget.setSelectionRange(end, end);
           }}
@@ -171,16 +178,19 @@ export function DiffCommentAnnotation({
               event.stopPropagation();
               return;
             }
-            if (isCommentSubmitShortcut(event, trimmedText, pending, speech?.blocksSubmission)) {
+            if (isCommentSubmitShortcut(event)) {
               event.preventDefault();
-              submit(speech, onComment);
+              event.stopPropagation();
+              if (!event.repeat) submit(speech, onComment);
             }
           }}
         />
       </TextFieldDictationCover>
       <div className="mt-1.5 flex flex-wrap items-center gap-1">
         <span className="mr-auto text-3xs text-muted-foreground/70">
-          {gt`${{ shortcut }} to send`}
+          {submitTarget === "review"
+            ? gt`${{ shortcut }} to add to review`
+            : gt`${{ shortcut }} to add to draft`}
         </span>
         {speech ? <TextFieldSpeechControls speech={speech} disabled={pending} /> : null}
         <Button variant="ghost-muted" size="xs" onClick={onCancel}>
