@@ -4,6 +4,7 @@ import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
 
 import type { OrchestrationV2ProviderFailure } from "@t3tools/contracts/orchestrationV2";
+import type { UsageTokenTotals } from "@t3tools/contracts/usage";
 import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -11,7 +12,12 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type * as EffectAcpSchema from "effect-acp/compat";
 
-import { antigravityPlannerStepReply } from "./AntigravityChildWork.ts";
+import {
+  decodeAntigravityStepMetadataUsage,
+  sumAntigravityUsageEntries,
+  type AntigravityStepUsageEntry,
+} from "../Drivers/antigravityUsageReader.ts";
+import { antigravityIsCompactInput, antigravityPlannerStepReply } from "./AntigravityChildWork.ts";
 import { antigravityManagedPath, antigravityProfileRoot } from "./AntigravityProfilePaths.ts";
 
 // CORTEX_STEP_TYPE_USER_INPUT in the native trajectory.
@@ -20,12 +26,17 @@ const USER_INPUT_STEP_TYPE = 14;
 const ERROR_STEP_TYPE = 17;
 // CORTEX_STEP_TYPE_PLANNER_RESPONSE: the model answered within this turn.
 const PLANNER_RESPONSE_STEP_TYPE = 15;
+// CORTEX_STEP_TYPE_CHECKPOINT: a compaction's summary.
+const CHECKPOINT_STEP_TYPE = 23;
 // CORTEX_STEP_STATUS_DONE.
 const DONE_STEP_STATUS = 3;
 // The harness error text leads the payload; a Go stack trace follows it.
 const MAX_ERROR_PAYLOAD_BYTES = 16_384;
-// Match AntigravityChildWork's per-step cap when inspecting a planner response for tool calls.
-const MAX_PLANNER_PAYLOAD_BYTES = 1024 * 1024;
+// Match AntigravityChildWork's per-step cap when decoding a whole step.
+const MAX_STEP_PAYLOAD_BYTES = 1024 * 1024;
+// A run_command step's metadata can pass 512 KiB. Beyond these caps the turn's usage stays unknown.
+const MAX_STEP_METADATA_BYTES = 4 * 1024 * 1024;
+const MAX_TURN_METADATA_BYTES = 16 * 1024 * 1024;
 // The Go harness's rendering of a Google API error, as the agent's api_errors.py reads it.
 // Status is a gRPC code, or an HTTP status line such as "502 Bad Gateway". A message
 // stops at the next error, so each start scans its own span and the match stays linear.
@@ -122,7 +133,7 @@ interface LastStep {
   readonly status: number | null;
   readonly payload: Uint8Array | null;
   readonly reachedModel: boolean;
-  readonly plannerFinal: boolean;
+  readonly promptFinished: boolean;
   readonly blankReply: boolean;
 }
 
@@ -201,7 +212,7 @@ const lastStepAfter =
           .prepare(
             "SELECT step_payload AS payload FROM steps WHERE idx = ? AND length(step_payload) <= ?",
           )
-          .get(row.idx, MAX_PLANNER_PAYLOAD_BYTES);
+          .get(row.idx, MAX_STEP_PAYLOAD_BYTES);
         const reply =
           full?.payload instanceof Uint8Array
             ? antigravityPlannerStepReply(full.payload)
@@ -209,6 +220,24 @@ const lastStepAfter =
         plannerFinal = reply?.hasToolCalls === false;
         blankReply = plannerFinal && reply?.blank === true;
       }
+    }
+    // Only a bare /compact ends at its checkpoint; the model carries on after an automatic compaction.
+    let compacted = false;
+    if (
+      row.type === CHECKPOINT_STEP_TYPE &&
+      status === DONE_STEP_STATUS &&
+      hasFormat &&
+      typeof row.idx === "number"
+    ) {
+      const input = database
+        .prepare(
+          `SELECT step_payload AS payload FROM steps
+           WHERE idx = ? AND idx > ? AND step_type = ? AND step_format = 0
+             AND length(step_payload) <= ?`,
+        )
+        .get(row.idx - 1, index, USER_INPUT_STEP_TYPE, MAX_STEP_PAYLOAD_BYTES);
+      compacted =
+        input?.payload instanceof Uint8Array && antigravityIsCompactInput(input.payload) === true;
     }
     const reachedModel =
       database
@@ -219,7 +248,7 @@ const lastStepAfter =
       status,
       payload: row.payload instanceof Uint8Array ? row.payload : null,
       reachedModel,
-      plannerFinal,
+      promptFinished: plannerFinal || compacted,
       blankReply,
     };
   };
@@ -447,10 +476,149 @@ interface PromptBaseline {
   readonly sessionId: string;
   readonly identity: { readonly dev: number; readonly ino: number } | undefined;
   readonly startIndex: number;
+  /** Planner steps up to `startIndex` whose usage an earlier read found missing. */
+  readonly unfinished?: readonly number[];
 }
 
-// Where each check's prompt started, so a prompt-steer can read the whole turn.
-const promptBaselines = new WeakMap<PromptOutcomeCheck, PromptBaseline>();
+// Where each check's prompt started, so a prompt-steer or a usage read can cover the whole turn.
+// A usage read adds the token for where it ended.
+const promptBaselines = new WeakMap<object, PromptBaseline>();
+
+/** The same file as before the prompt, or one this prompt created, still unlinked. */
+const sameSessionLog = Effect.fnUntraced(function* ({
+  root,
+  sessionId,
+  identity,
+}: Pick<PromptBaseline, "root" | "sessionId" | "identity">) {
+  const after = yield* Effect.tryPromise({
+    try: () => antigravityManagedPath(root, [...conversationSegments, `${sessionId}.db`], "file"),
+    catch: sessionLogError,
+  }).pipe(Effect.orElseSucceed(() => undefined));
+  return after !== undefined &&
+    (identity === undefined || (after.info.dev === identity.dev && after.info.ino === identity.ino))
+    ? after
+    : undefined;
+});
+
+// The adapter's Gemini mapping adds cache reads to `inputTokens` itself.
+const toAcpUsage = (totals: UsageTokenTotals): EffectAcpSchema.Usage => {
+  const inputTokens = totals.uncachedInputTokens + totals.cacheCreationTokens;
+  return {
+    inputTokens,
+    cachedReadTokens: totals.cachedInputTokens,
+    cachedWriteTokens: totals.cacheCreationTokens,
+    outputTokens: totals.outputTokens,
+    thoughtTokens: totals.reasoningTokens,
+    totalTokens: inputTokens + totals.cachedInputTokens + totals.outputTokens,
+  };
+};
+
+/** Throws on a row it cannot read, so a truncated total never passes for the turn's usage. */
+function stepUsageAfter(
+  database: NodeSqlite.DatabaseSync,
+  { startIndex, unfinished = [] }: PromptBaseline,
+) {
+  const stillUnfinished: number[] = [];
+  const entries: AntigravityStepUsageEntry[] = [];
+  let endIndex = startIndex;
+  let scannedBytes = 0;
+  let partial = false;
+  const rows = database
+    .prepare(
+      `SELECT idx, step_type AS type, metadata IS NULL AS missing,
+         CASE WHEN length(metadata) <= ? THEN metadata END AS metadata
+       FROM steps WHERE idx IN (
+         SELECT value FROM json_each(?) UNION ALL SELECT idx FROM steps WHERE idx > ?
+       ) ORDER BY idx`,
+    )
+    .iterate(MAX_STEP_METADATA_BYTES, JSON.stringify(unfinished), startIndex);
+  for (const row of rows) {
+    if (typeof row.idx !== "number") throw new Error("Unexpected Antigravity step index");
+    let used: readonly AntigravityStepUsageEntry[] = [];
+    if (row.missing === 0) {
+      if (!(row.metadata instanceof Uint8Array)) {
+        throw new Error("Unreadable Antigravity step metadata");
+      }
+      scannedBytes += row.metadata.byteLength;
+      if (scannedBytes > MAX_TURN_METADATA_BYTES) {
+        throw new Error("Antigravity turn metadata is too large");
+      }
+      used = decodeAntigravityStepMetadataUsage(row.metadata);
+    }
+    // A model step without usage has not finished recording.
+    if (row.type === PLANNER_RESPONSE_STEP_TYPE && used.length === 0) {
+      stillUnfinished.push(row.idx);
+      // An earlier turn's missing step does not make this read's own usage partial.
+      if (row.idx > startIndex) partial = true;
+    }
+    endIndex = Math.max(endIndex, row.idx);
+    entries.push(...used);
+  }
+  const totals = sumAntigravityUsageEntries(entries);
+  return totals === undefined
+    ? undefined
+    : { endIndex, unfinished: stillUnfinished, usage: toAcpUsage(totals), partial };
+}
+
+/** Sums the usage agy logged since `start`: a prompt's outcome check, or the `end` of an earlier read. */
+export const readAntigravityTurnUsage = Effect.fn("AntigravityTurnOutcome.readTurnUsage")(
+  function* (start: object) {
+    const baseline = promptBaselines.get(start);
+    if (baseline === undefined) return undefined;
+    const log = yield* sameSessionLog(baseline);
+    if (log === undefined) return undefined;
+    const read = yield* readSteps(log.path, (database) => stepUsageAfter(database, baseline)).pipe(
+      Effect.tapError((error) =>
+        Effect.logWarning("Could not read the Antigravity turn's usage.", { cause: error }),
+      ),
+      Effect.orElseSucceed(() => undefined),
+    );
+    if (read === undefined) return undefined;
+    const end = {};
+    promptBaselines.set(end, {
+      ...baseline,
+      identity: log.info,
+      startIndex: read.endIndex,
+      unfinished: read.unfinished,
+    });
+    return { usage: read.usage, partial: read.partial, end };
+  },
+);
+
+/**
+ * agy logs a steer as user input only when it takes it, which can be long after the prompt was
+ * sent, and the model has read it once a later planner step is done.
+ */
+export function antigravitySteerWasRead(check: PromptOutcomeCheck, text: string) {
+  const baseline = promptBaselines.get(check);
+  if (baseline === undefined) return undefined;
+  return sameSessionLog(baseline).pipe(
+    Effect.flatMap((log) =>
+      log === undefined
+        ? Effect.succeed(false)
+        : readSteps(
+            log.path,
+            (database) =>
+              database
+                .prepare(
+                  `SELECT 1 FROM steps AS input JOIN steps AS reply ON reply.idx > input.idx
+                   WHERE input.idx > ? AND input.step_type = ? AND instr(input.step_payload, ?) > 0
+                     AND reply.step_type = ? AND reply.status = ? LIMIT 1`,
+                )
+                .get(
+                  baseline.startIndex,
+                  USER_INPUT_STEP_TYPE,
+                  new TextEncoder().encode(text),
+                  PLANNER_RESPONSE_STEP_TYPE,
+                  DONE_STEP_STATUS,
+                ) !== undefined,
+          ),
+    ),
+    Effect.map((read) => read === true),
+    Effect.orElseSucceed(() => false),
+    Effect.withSpan("AntigravityTurnOutcome.steerWasRead"),
+  );
+}
 
 /**
  * Antigravity reports an upstream API failure as a chat message and `end_turn`. Its
@@ -518,33 +686,26 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
     result: EffectAcpSchema.PromptResponse,
     options?: { readonly retired?: boolean },
   ) {
-    // The same file as before the prompt, or one this prompt created, still unlinked.
-    const after = yield* Effect.tryPromise({
-      try: () => antigravityManagedPath(before.root, segments, "file"),
-      catch: sessionLogError,
-    }).pipe(Effect.orElseSucceed(() => undefined));
-    const sameFile =
-      after !== undefined &&
-      (before.identity === undefined ||
-        (after.info.dev === before.identity.dev && after.info.ino === before.identity.ino));
-    const step = sameFile
-      ? yield* readSteps(
-          after.path,
-          lastStepAfter(startIndex, turnStartIndex, turnStart !== undefined),
-        ).pipe(
-          Effect.tapError(() =>
-            Effect.logWarning("Could not read the Antigravity session log after the prompt."),
-          ),
-          Effect.orElseSucceed(() => undefined),
-        )
-      : undefined;
+    const file = (yield* sameSessionLog({ ...before, sessionId }))?.path;
+    const step =
+      file !== undefined
+        ? yield* readSteps(
+            file,
+            lastStepAfter(startIndex, turnStartIndex, turnStart !== undefined),
+          ).pipe(
+            Effect.tapError(() =>
+              Effect.logWarning("Could not read the Antigravity session log after the prompt."),
+            ),
+            Effect.orElseSucceed(() => undefined),
+          )
+        : undefined;
     // A retired prompt's check runs long after the error, so a relative delay has no anchor.
     const retired = options?.retired === true;
     const now = retired ? undefined : yield* DateTime.now;
     const failure = turnFailure(result.stopReason, step, now);
     if (failure !== undefined) return failure;
-    // The reply finished but session/prompt never answered.
-    if (retired) return step?.plannerFinal === true ? ("completed" as const) : undefined;
+    // The prompt finished but session/prompt never answered.
+    if (retired) return step?.promptFinished === true ? ("completed" as const) : undefined;
     return step?.blankReply === true && result.stopReason === "end_turn" ? BLANK_REPLY : undefined;
   });
   promptBaselines.set(check, {

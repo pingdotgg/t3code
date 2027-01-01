@@ -123,17 +123,23 @@ const make = Effect.gen(function* () {
   };
 
   const readDiskState = (cwd: string, repository: VcsRepositoryIdentity) =>
-    Effect.all({
-      gitEntries: Effect.forEach(foldersBelowRoot(cwd, repository.rootPath), (folder) =>
-        fileSystem.exists(path.join(folder, ".git")),
-      ),
-      repositoryOnDisk: Effect.forEach(
-        repository.metadataPath === null
-          ? [cwd]
-          : [cwd, path.resolve(cwd, repository.metadataPath)],
-        (target) => fileSystem.exists(target),
-      ).pipe(Effect.map((results) => results.every(Boolean))),
-    }).pipe(Effect.orElseSucceed(() => null));
+    Effect.all(
+      {
+        gitEntries: Effect.forEach(
+          foldersBelowRoot(cwd, repository.rootPath),
+          (folder) => fileSystem.exists(path.join(folder, ".git")),
+          { concurrency: "unbounded" },
+        ),
+        repositoryOnDisk: Effect.forEach(
+          repository.metadataPath === null
+            ? [cwd]
+            : [cwd, path.resolve(cwd, repository.metadataPath)],
+          (target) => fileSystem.exists(target),
+          { concurrency: "unbounded" },
+        ).pipe(Effect.map((results) => results.every(Boolean))),
+      },
+      { concurrency: "unbounded" },
+    ).pipe(Effect.orElseSucceed(() => null));
 
   // T3 unsets inherited GIT_DIR and GIT_WORK_TREE and refuses implicit bare repositories, so without
   // a .git entry here or above Git finds nothing. Paths that cannot be read count as unknown.

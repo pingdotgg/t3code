@@ -193,7 +193,7 @@ describe("HtmlRenderDocument", () => {
     await expect.element(cite).not.toBeInTheDocument();
   });
 
-  it("focuses the fullscreen document and closes on an unhandled Escape", async () => {
+  it("focuses the fullscreen document and closes only on an unhandled plain Escape", async () => {
     const reported = vi.fn();
     const listener = new AbortController();
     using _listener = { [Symbol.dispose]: () => listener.abort() };
@@ -208,6 +208,9 @@ describe("HtmlRenderDocument", () => {
         event.preventDefault();
         document.body.dataset.escaped = "true";
         parent.postMessage("Preview handled Escape", "*");
+      });
+      document.addEventListener("keyup", ({ key }) => {
+        if (key === "Control") parent.postMessage("Preview released Control", "*");
       });
     </script></body></html>`) + HTML_RENDER_ESCAPE_SCRIPT;
     const src = URL.createObjectURL(new Blob([html], { type: "text/html" }));
@@ -228,8 +231,20 @@ describe("HtmlRenderDocument", () => {
     await vi.waitFor(() => expect(reported).toHaveBeenCalledWith("Preview handled Escape"));
     expect(onClose).not.toHaveBeenCalled();
 
+    await userEvent.keyboard("{Control>}{Escape}{/Control}");
+    await vi.waitFor(() => expect(reported).toHaveBeenCalledWith("Preview released Control"));
+    expect(onClose).not.toHaveBeenCalled();
+
     await userEvent.keyboard("{Escape}");
     await vi.waitFor(() => expect(onClose).toHaveBeenCalledOnce());
+
+    const zoomIn = page.getByRole("button", { name: "Zoom in" });
+    await zoomIn.click();
+    await expect.element(zoomIn).toHaveFocus();
+    await userEvent.keyboard("{Control>}{Escape}{/Control}");
+    expect(onClose).toHaveBeenCalledOnce();
+    await userEvent.keyboard("{Escape}");
+    expect(onClose).toHaveBeenCalledTimes(2);
   });
 
   it("reports the rounded-up height at each frame width and ignores other windows", async () => {
