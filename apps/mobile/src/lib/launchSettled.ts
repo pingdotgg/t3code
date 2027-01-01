@@ -7,6 +7,7 @@ const LAUNCH_QUIET_MS = 2_000;
 
 interface LaunchSettledState {
   readonly settled: Promise<void>;
+  isSettled: boolean;
   readonly settle: () => void;
   readonly quiet: Promise<void>;
 }
@@ -21,7 +22,7 @@ function createState(): LaunchSettledState {
     settle = resolve;
   });
   const quiet = settled.then(() => new Promise<void>((end) => setTimeout(end, LAUNCH_QUIET_MS)));
-  return { settled, settle, quiet };
+  return { settled, settle, isSettled: false, quiet };
 }
 
 const globalState = globalThis as { [stateKey]?: LaunchSettledState };
@@ -36,7 +37,12 @@ export function whenLaunchSettled(): Promise<void> {
   return state.settled;
 }
 
+export function launchIsSettled(): boolean {
+  return state.isSettled;
+}
+
 export function markLaunchSettled(): void {
+  state.isSettled = true;
   state.settle();
 }
 

@@ -32,15 +32,7 @@ import type { ScopedProjectRef } from "@t3tools/contracts/environment";
 import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
 import type { SidebarProjectGroupingMode } from "@t3tools/contracts/settings";
 import { useAtomValue } from "@effect/atom-react";
-import {
-  use,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-  type ComponentProps,
-} from "react";
+import { use, useEffect, useMemo, useRef, useState, type ComponentProps } from "react";
 import {
   Platform,
   ScrollView,
@@ -65,6 +57,7 @@ import { EmptyState } from "../../components/ui/EmptyState";
 import { FloatingActionButton } from "../../components/ui/FloatingActionButton";
 import type { WorkspaceEnvironment, WorkspaceState } from "../../state/workspaceModel";
 import { useSavedEnvironmentLabels } from "../../state/use-remote-environment-registry";
+import { launchIsSettled, whenLaunchSettled } from "../../lib/launchSettled";
 import { scopedProjectKey, scopedThreadKey } from "../../lib/scopedEntities";
 import {
   NativePrimaryColumnContext,
@@ -132,7 +125,7 @@ import { createSwipeRowActivation } from "./swipe-row-activation";
 import { SwipeableScrollGateProvider, useSwipeableScrollGate } from "./thread-swipe-actions";
 import { FabTopContext, useFabScroll } from "./FabScrollContext";
 import { useAndroidFloatingTabs } from "../settings/appearance/AppearancePreferencesProvider";
-import { holdLaunchSplashForHomeRows, settleLaunchSplashHomeRows } from "./home-launch-splash";
+import { settleLaunchSplashHomeRows, useLaunchSplashHold } from "./home-launch-splash";
 import {
   useWorkspaceTabControls,
   useWorkspaceTabsSelector,
@@ -211,6 +204,34 @@ type HomeListItem = ThreadListRowItem | ThreadListShelfSpacerItem;
 // swipe-row-activation), so render further ahead: a fast fling then reaches
 // rows that are already built instead of rows still being rebuilt.
 const THREAD_LIST_DRAW_DISTANCE = 1_000;
+// At launch the rows ahead would hold back the first frame, and then the first touches: they come
+// after it, about six at a time.
+const LAUNCH_DRAW_DISTANCE_STEP = 250;
+const LAUNCH_DRAW_DISTANCE_STEP_MS = 100;
+
+function useLaunchDrawDistance(): number {
+  const [distance, setDistance] = useState(() =>
+    launchIsSettled() ? THREAD_LIST_DRAW_DISTANCE : 0,
+  );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- grows the list's buffer on a timer once the native splash, outside React, is gone
+  useEffect(() => {
+    if (distance >= THREAD_LIST_DRAW_DISTANCE) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let active = true;
+    void whenLaunchSettled().then(() => {
+      if (!active) return;
+      timer = setTimeout(
+        () => setDistance(distance + LAUNCH_DRAW_DISTANCE_STEP),
+        distance === 0 ? 0 : LAUNCH_DRAW_DISTANCE_STEP_MS,
+      );
+    });
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [distance]);
+  return distance;
+}
 
 interface ListScrollTarget {
   readonly index: number;
@@ -353,6 +374,7 @@ export function HomeScreen(props: HomeScreenProps) {
   };
   const onFabScroll = useFabScroll();
   const listRef = useRef<LegendListRef>(null);
+  const drawDistance = useLaunchDrawDistance();
   const searchMode = threadsTab?.searchMode;
   const restoredOffset = threadsTab?.scrollOffset;
   useSearchScrollRestoration(searchMode, () => {
@@ -420,13 +442,13 @@ export function HomeScreen(props: HomeScreenProps) {
     () => homeProjectIconFallbacksByKey(projectScopes),
     [projectScopes],
   );
-  const projectByKey = (() => {
-    const map = new Map<string, EnvironmentProject>();
-    for (const project of props.projects) {
-      map.set(scopedProjectKey(project.environmentId, project.id), project);
-    }
-    return map;
-  })();
+  const projectByKey = useMemo(
+    () =>
+      new Map(
+        projects.map((project) => [scopedProjectKey(project.environmentId, project.id), project]),
+      ),
+    [projects],
+  );
 
   const projectScopeKey = props.selectedProjectKey;
   // An archived project's filter reads as all projects, matching the filter menu.
@@ -495,7 +517,6 @@ export function HomeScreen(props: HomeScreenProps) {
   const {
     projectFolders,
     scopeByKey: folderScopeByKey,
-    preferredProjectKey: preferredFolderProjectKey,
     toggleShowAll: toggleProjectFolderShowAll,
     resolveNewThreadProject,
   } = useThreadListProjectFolders({
@@ -540,11 +561,8 @@ export function HomeScreen(props: HomeScreenProps) {
     },
     environmentLabel: (environmentId) => environmentLabelsById.get(environmentId) ?? null,
   });
-  const {
-    locale: snoozeMenuLocale,
-    minute: snoozePresetMinute,
-    presetsByEnvironment: resolvedSnoozePresets,
-  } = useThreadListSnoozePresets(snoozePresetsByEnvironmentId, now);
+  const { minute: snoozePresetMinute, presetsByEnvironment: resolvedSnoozePresets } =
+    useThreadListSnoozePresets(snoozePresetsByEnvironmentId, now);
   const resolveProviderInstance = useThreadRowProviderInstanceResolver(providersByEnvironmentId);
   const pendingOrder = usePendingThreadOrder();
   const {
@@ -624,7 +642,10 @@ export function HomeScreen(props: HomeScreenProps) {
     actions: props.bulkActions,
     onBeforeEnterSelection: () => openSwipeableRef.current?.close(),
   });
-  const homeListItems = insertThreadListShelfSpacer(threadListItems);
+  const homeListItems = useMemo(
+    () => insertThreadListShelfSpacer(threadListItems),
+    [threadListItems],
+  );
   const hasAnyThreads =
     props.threads.some((thread) => thread.archivedAt === null) ||
     props.pendingTasks.length > 0 ||
@@ -917,47 +938,13 @@ export function HomeScreen(props: HomeScreenProps) {
   };
   const keyExtractor = (item: HomeListItem) => item.key;
 
-  // extraData changes invalidate every visible row; keep reorder support on items and the snooze minute in rows to limit updates.
-  const extraData = {
-    jumpHintByKey,
-    listedThreadGroups,
-    snoozeMenuLocale,
-    activeNewTask,
-    projectByKey,
-    projectIconFallbacksByKey,
-    projectDisplayNameByKey,
-    providersByEnvironmentId,
-    machineByEnvironmentId,
-    settlementEnvironmentIds,
-    snoozeEnvironmentIds,
-    pinningEnvironmentIds,
-    autoSettleOptOutEnvironmentIds,
-    titleRegenerationEnvironmentIds,
-    snoozePresetsByEnvironmentId,
-    rowPermissionsByEnvironmentId,
-    environmentLabelsById,
-    searchQuery: props.searchQuery,
-    selectedThreadKey,
-    selectionMode,
-    selectedThreadKeys,
-    preferredFolderProjectKey,
-    folderScopeByKey,
-    threadSearchMatchByKey,
-    rowLayout,
-    threadSwipes,
-  };
-
   // A hidden list gets no layout, so it never reports its rows as laid out.
   const hasRowsToLayOut = props.visible && hasAnyThreads && threadListItems.length > 0;
   // Until the sidebar column measures itself, Home lays out with the screen's insets (the unfolded
   // Duo's bar edge), then jumps. The column reports presented only after that, so check the tab.
   const awaitsColumnInsets =
     sidebarSurface && tabActive && usesNativeWorkspaceColumns && columnMetrics === null;
-  const holdsLaunchSplash = hasRowsToLayOut || awaitsColumnInsets;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- holds the native launch splash, which is outside React, until the rows are gone or this list unmounts; a layout effect runs before the splash hides in this commit
-  useLayoutEffect(() => {
-    return holdsLaunchSplash ? holdLaunchSplashForHomeRows() : undefined;
-  }, [holdsLaunchSplash]);
+  useLaunchSplashHold(hasRowsToLayOut || awaitsColumnInsets);
   const selectedEnvironmentLabel =
     props.selectedEnvironmentId === null
       ? null
@@ -1157,7 +1144,9 @@ export function HomeScreen(props: HomeScreenProps) {
                 onLoad={() => {
                   settleLaunchSplashHomeRows();
                   shelfAnchor.sync();
-                  activateVisibleRows(homeListItems);
+                  // After the render that hides the splash, which settling the rows queued. A touch
+                  // does not reach a gesture enabled after it began, so this cannot wait for one.
+                  queueMicrotask(() => activateVisibleRows(homeListItems));
                 }}
                 onTouchStart={(event) => {
                   threadSearch.holdOrder?.();
@@ -1174,10 +1163,14 @@ export function HomeScreen(props: HomeScreenProps) {
                 }
                 itemsAreEqual={homeItemsAreEqual}
                 estimatedItemSize={ESTIMATED_THREAD_LIST_ROW_HEIGHT}
-                drawDistance={THREAD_LIST_DRAW_DISTANCE}
+                drawDistance={drawDistance}
+                // The list reads a new distance at the next scroll or data change; do it now.
+                dataVersion={drawDistance}
                 maintainVisibleContentPosition={maintainVisibleContentPosition}
                 recycleItems
-                extraData={extraData}
+                // Rows render again exactly when what they read changes: the compiler keeps
+                // renderItem's identity until then.
+                extraData={renderItem}
                 ListHeaderComponent={listHeader}
                 // Lifted above the rows so an iOS filter menu's dismissal morph is not covered.
                 ListHeaderComponentStyle={{ zIndex: 1 }}

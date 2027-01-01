@@ -475,6 +475,18 @@ describe("Spec: Server Config Cache and Provider Catalog Digests", () => {
     },
   );
 
+  it.effect("counts a machine's config cache as read also when it holds none", () => {
+    const host = Server.host("env-config-none-saved");
+    const unregistered = Server.host("env-config-unregistered");
+
+    return Story.make({ name: "config-cache-read", hosts: [host, unregistered] })(
+      Server.connect(host, { holdConfig: true }),
+      Server.expectConfigCacheRead(host, true),
+      Server.expectConfigCacheRead(unregistered, false),
+      Server.releaseConfig(host),
+    );
+  });
+
   it.effect("hydrates from cached config and persists once when live config differs", () => {
     const host = Server.host("env-config-dirty", {
       label: "Dirty Cache Host",

@@ -8,6 +8,19 @@ const MIN_GROUP_MS = 150;
 export const MAX_GROUP_MS = 300;
 /** Once no value changed for this long, the group has everyone it can get and publishes. */
 const QUIET_MS = 30;
+/**
+ * The longest values wait for a launch. A phone's launch screen stays up this long for what it
+ * shows first, so nobody sees the wait.
+ */
+const MAX_LAUNCH_MS = 1_500;
+
+export interface GroupUpdatesOptions<A> {
+  /**
+   * A change the user waits for, such as an environment that is up to date. It waits only for
+   * others like it, and not for values that keep changing meanwhile.
+   */
+  readonly awaited?: (previous: A, next: A) => boolean;
+}
 
 const groupingRegistries = new WeakSet<AtomRegistry.AtomRegistry>();
 
@@ -22,7 +35,12 @@ export const groupUpdatesIn = (registry: AtomRegistry.AtomRegistry): void => {
 const waiting = new Set<() => void>();
 let timer: ReturnType<typeof setTimeout> | undefined;
 let nextGroupAt = 0;
+let firstChangeAt = 0;
 let lastChangeAt = 0;
+/** When the last awaited change came, if one waits. */
+let lastAwaitedAt = Infinity;
+/** The launch has not drawn its first frame. */
+let launching = false;
 let timersPaused = false;
 
 const publishGroup = () => {
@@ -31,6 +49,7 @@ const publishGroup = () => {
   waiting.clear();
   // First, so that a reader that throws below cannot leave it set: no later group would start.
   timer = undefined;
+  lastAwaitedAt = Infinity;
   Atom.batch(() => {
     for (const publish of group) publish();
   });
@@ -45,15 +64,18 @@ const publishGroup = () => {
   }, 0);
 };
 
+const groupDueAt = () =>
+  launching
+    ? firstChangeAt + MAX_LAUNCH_MS
+    : Math.min(nextGroupAt, lastChangeAt + QUIET_MS, lastAwaitedAt + QUIET_MS);
+
 const scheduleGroup = () => {
-  const delay = Math.min(nextGroupAt, lastChangeAt + QUIET_MS) - performance.now();
   timer = setTimeout(
     () => {
-      const at = performance.now();
-      if (at >= nextGroupAt || at >= lastChangeAt + QUIET_MS) publishGroup();
+      if (performance.now() >= groupDueAt()) publishGroup();
       else scheduleGroup();
     },
-    Math.max(0, delay),
+    Math.max(0, groupDueAt() - performance.now()),
   );
 };
 
@@ -62,6 +84,28 @@ export const publishWaitingUpdates = (): void => {
   clearTimeout(timer);
   timer = undefined;
   if (waiting.size > 0) publishGroup();
+};
+
+/**
+ * Gives a launch's first frame everything it shows in one update, as soon as `firstFrameReadAtom` is
+ * true, and nothing later: a redraw for each environment that connects would come before that
+ * frame. Call the result once that frame is on its way to the screen.
+ */
+export const holdUpdateGroupsForLaunch = (
+  registry: AtomRegistry.AtomRegistry,
+  firstFrameReadAtom: Atom.Atom<boolean>,
+): (() => void) => {
+  launching = true;
+  const stop = registry.subscribe(firstFrameReadAtom, (read) => {
+    // A source tells the atoms that read it before it tells its group. No timer either: App can
+    // hold the thread from here to the first frame.
+    if (read) queueMicrotask(publishWaitingUpdates);
+  });
+  return () => {
+    stop();
+    launching = false;
+    publishWaitingUpdates();
+  };
 };
 
 /**
@@ -79,19 +123,27 @@ export const pauseUpdateGroups = (paused: boolean): void => {
  * per environment. Changes close together reach readers in one update with their latest values.
  * Only for values that are shown: a permission check or a credential must read the source.
  */
-export const groupUpdates = <A>(source: Atom.Atom<A>): Atom.Atom<A> =>
+export const groupUpdates = <A>(
+  source: Atom.Atom<A>,
+  { awaited }: GroupUpdatesOptions<A> = {},
+): Atom.Atom<A> =>
   Atom.readable(
     (get) => {
       if (!groupingRegistries.has(get.registry)) return get(source);
+      let latest = get.once(source);
       const publish = () => get.setSelf(get.once(source));
       get.addFinalizer(() => waiting.delete(publish));
-      get.subscribe(source, () => {
-        waiting.add(publish);
+      get.subscribe(source, (value) => {
+        const previous = latest;
+        latest = value;
         lastChangeAt = performance.now();
+        if (waiting.size === 0) firstChangeAt = lastChangeAt;
+        waiting.add(publish);
+        if (awaited?.(previous, value)) lastAwaitedAt = lastChangeAt;
         if (timersPaused) publishGroup();
         else if (timer === undefined) scheduleGroup();
       });
-      return get.once(source);
+      return latest;
     },
     (refresh) => refresh(source),
   );

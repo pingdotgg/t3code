@@ -1132,16 +1132,21 @@ export function createServerEnvironmentAtoms<R, E>(
     (subscription) =>
       subscription.omitKeybindings !== true && subscription.keybindingsOverridesOnly === true,
   );
-  const configProjectionStreamFamily = Atom.family((environmentId: EnvironmentId) =>
-    groupUpdates(
-      runtime.atom(
-        Stream.unwrap(
-          Effect.map(EnvironmentServers.EnvironmentServers, (servers) =>
-            servers.projection(environmentId),
-          ),
+  const configProjectionSourceFamily = Atom.family((environmentId: EnvironmentId) =>
+    runtime.atom(
+      Stream.unwrap(
+        Effect.map(EnvironmentServers.EnvironmentServers, (servers) =>
+          servers.projection(environmentId),
         ),
       ),
     ),
+  );
+  /** True once the cached config is read, also when none was saved. */
+  const configCacheReadAtom = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make((get) => !AsyncResult.isInitial(get(configProjectionSourceFamily(environmentId)))),
+  );
+  const configProjectionStreamFamily = Atom.family((environmentId: EnvironmentId) =>
+    groupUpdates(configProjectionSourceFamily(environmentId)),
   );
   const configProjectionFamily = Atom.family((environmentId: EnvironmentId) =>
     Atom.make((get) => {
@@ -1297,6 +1302,17 @@ export function createServerEnvironmentAtoms<R, E>(
       ),
       Atom.withLabel(`environment-data:server:hidden-thread-tags:${environmentId}`),
     ),
+  );
+  /**
+   * True until `hiddenThreadTagsAtom` knows the filter, or that no config is saved. Follows the
+   * shown config, which can come later than `configCacheReadAtom` (see `groupUpdates`).
+   */
+  const hiddenThreadTagsUnreadAtom = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make(
+      (get) =>
+        listSettings(get, environmentId).settings === null &&
+        AsyncResult.isInitial(get(configProjectionStreamFamily(environmentId))),
+    ).pipe(Atom.withLabel(`environment-data:server:hidden-thread-tags-unread:${environmentId}`)),
   );
   /** Whether the environment's Labs → Thread groups setting is on. Off until its config loads. */
   const threadGroupsEnabledAtom = Atom.family((environmentId: EnvironmentId) =>
@@ -1629,6 +1645,7 @@ export function createServerEnvironmentAtoms<R, E>(
 
   return {
     configValueAtom,
+    configCacheReadAtom,
     skillMentionsAtom,
     runStorageCleanup: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:run-storage-cleanup",
@@ -1651,6 +1668,7 @@ export function createServerEnvironmentAtoms<R, E>(
     updateStateAtom,
     settingsValueAtom,
     hiddenThreadTagsAtom,
+    hiddenThreadTagsUnreadAtom,
     threadGroupsEnabledAtom,
     usageModelFilterAtom,
     providersValueAtom,
