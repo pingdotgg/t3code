@@ -39,7 +39,7 @@ import {
 } from "../../navigation/splitView.ts";
 import { copyText } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
-import { useAssetUrl } from "../../state/assets.ts";
+import { useAssetUrl, useAssetUrlState } from "../../state/assets.ts";
 import { useFilesystemReadAccess } from "../../state/filesystem.ts";
 import { formatQueryError } from "../../state/forge.ts";
 import { useOptionalAtomValue } from "../../state/optionalAtom.ts";
@@ -125,6 +125,40 @@ function workspaceAssetResource(
 }
 
 /**
+ * Whether `path` is a folder, which a link does not say. The viewer's own read tells, so opening a
+ * file asks nothing more; media and HTML previews are read only once the host refuses their URL.
+ */
+function useIsFolder(
+  threadRef: ScopedThreadRef,
+  cwd: string | null,
+  path: string,
+  rendersHtml: boolean,
+): boolean {
+  const view = fileView(path);
+  const resource =
+    cwd !== null && (isAssetView(view) || (view === "html" && rendersHtml))
+      ? workspaceAssetResource(threadRef, cwd, path)
+      : null;
+  const asset = useAssetUrlState(threadRef.environmentId, resource);
+  const read = useOptionalAtomValue(
+    cwd !== null && (resource === null || asset._tag === "Failure")
+      ? projectEnvironment.readFile({
+          environmentId: threadRef.environmentId,
+          input: { cwd, relativePath: path },
+        })
+      : null,
+  );
+  const [folder, setFolder] = useState<string | null>(null);
+  const error = read?._tag === "Failure" ? Cause.squash(read.cause) : null;
+  // A dropped connection fails the read too, so only the host's answer closes an open folder.
+  let next = folder === path ? folder : null;
+  if (asset._tag === "Success" || read?._tag === "Success") next = null;
+  else if (isProjectReadFileError(error)) next = error.failure === "path_not_file" ? path : null;
+  if (next !== folder) setFolder(next);
+  return next !== null;
+}
+
+/**
  * apps/mobile's ThreadFile: full rich in-app viewer for source, Markdown, CSV/TSV, SVG,
  * pinch-zoomable images, PDF, Video, Audio, EPUB, HTML, and ZIP archives.
  */
@@ -142,13 +176,11 @@ export function ThreadFileScreen() {
   const canUseInspector = useCanUseSplitInspector();
   const split = useOptionalSplitView();
   const targetPath = cwd === null ? null : resolveMarkdownLinkPath(params.path, cwd);
-  const metadata = useOptionalAtomValue(
-    access.canReadFiles && targetPath !== null
-      ? projectEnvironment.fileMetadata({
-          environmentId: params.environmentId,
-          input: { path: targetPath },
-        })
-      : null,
+  const isFolder = useIsFolder(
+    threadRef,
+    access.canReadFiles ? cwd : null,
+    params.path,
+    params.line === undefined,
   );
   const title = fileBasename(params.path);
   const entryPath = projectEntryPath(params.path);
@@ -217,12 +249,7 @@ export function ThreadFileScreen() {
       </View>
     );
   }
-  // A link does not say whether its path is a folder.
-  if (
-    targetPath !== null &&
-    metadata !== null &&
-    AsyncResult.getOrElse(metadata, () => null)?.kind === "directory"
-  ) {
+  if (targetPath !== null && (isFolder || workspaceRelativeFilePath(targetPath, cwd) === ".")) {
     return (
       <ThreadFilesBrowser
         {...threadRef}
@@ -258,7 +285,6 @@ export function ThreadFileScreen() {
           key={params.path}
           {...fileProps}
           kind={view}
-          checkingPath={metadata?._tag === "Initial"}
           {...(params.line === undefined ? {} : { line: params.line })}
         />
       )}
@@ -332,14 +358,7 @@ function AssetFile(props: FileProps & { readonly view: AssetViewKind }) {
 }
 
 /** A text file as highlighted source, Markdown, CSV/TSV table, or SVG vector preview. */
-function TextFile(
-  props: FileProps & {
-    readonly kind: TextView;
-    /** The path may be a folder, so a failed read is not shown yet. */
-    readonly checkingPath: boolean;
-    readonly line?: number;
-  },
-) {
+function TextFile(props: FileProps & { readonly kind: TextView; readonly line?: number }) {
   const theme = useTheme();
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
@@ -470,7 +489,7 @@ function TextFile(
   const fileDirectory = separator > 0 ? absolutePath.slice(0, separator) : cwd;
 
   const fileError =
-    fileResult._tag === "Failure" && !props.checkingPath
+    fileResult._tag === "Failure"
       ? (() => {
           const error = Cause.squash(fileResult.cause);
           return isProjectReadFileError(error) && error.failure === "binary_file"
