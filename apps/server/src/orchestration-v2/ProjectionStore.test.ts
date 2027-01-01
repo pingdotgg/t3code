@@ -138,6 +138,27 @@ const traceSqlStatements = () => {
   return { statements, tracer, queryTransactions };
 };
 
+/** Counts the times a read sends a query while none of its others is waiting for rows. */
+const countQueryWaits = <A, E, R>(read: Effect.Effect<A, E, R>) =>
+  Effect.suspend(() => {
+    let open = 0;
+    let waits = 0;
+    const tracer = Tracer.make({
+      span(options) {
+        const span = new Tracer.NativeSpan(options);
+        if (options.kind !== "client" || !/^SELECT\b|^sqlite\b/.test(options.name)) return span;
+        if (open++ === 0) waits++;
+        const end = span.end.bind(span);
+        span.end = (endTime, exit) => {
+          open--;
+          end(endTime, exit);
+        };
+        return span;
+      },
+    });
+    return Effect.map(Effect.withTracer(read, tracer), () => waits);
+  });
+
 /** The shell index flags every live shell and matches its shells on the fields subscriber trims read. */
 const assertShellIndexCoversShells = Effect.fnUntraced(function* () {
   const store = yield* ProjectionStore.ProjectionStoreV2;
@@ -514,6 +535,17 @@ it.effect("routes full projection reads to readers and retains uncommitted write
     );
     assert.isAbove(queries.length, 1);
     assert.deepEqual([...new Set(queries.map((row) => row.connection))], ["reader"]);
+    // Independent reads wait for the event loop together, not one after another.
+    assert.deepEqual(
+      yield* Effect.all([
+        countQueryWaits(
+          store.getThreadRecords(parentId, ["runs", "attempts", "nodes", "messages", "plans"]),
+        ),
+        countQueryWaits(store.getTurnStartContext(parentId, parent.runs[0]!.id)),
+        countQueryWaits(store.getCheckpointContext(parentId)),
+      ]),
+      [2, 4, 1],
+    );
     const commitRequested = yield* Deferred.make<void>();
     const writer = yield* Deferred.await(commitRequested).pipe(
       Effect.andThen(
