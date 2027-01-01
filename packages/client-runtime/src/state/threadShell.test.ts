@@ -26,7 +26,11 @@ import { applyShellStreamEvent } from "./shellReducer.ts";
 import { canSnooze, effectiveSnoozed } from "./threadSettled.ts";
 import { isThreadWorking } from "./threadInbox.ts";
 import { filterVisibleThreadListThreads } from "./threadList.ts";
-import { resolveThreadListRowStatus, resolveThreadListStatus } from "./threadStatus.ts";
+import {
+  resolveThreadListRowStatus,
+  resolveThreadListStatus,
+  resolveThreadRowTimerStartedAt,
+} from "./threadStatus.ts";
 import {
   childThreadInputsTitle,
   createEnvironmentThreadShellAtoms,
@@ -634,6 +638,27 @@ describe("v2 thread shell lists", () => {
         expect(isThreadWorking(row)).toBe(status !== "action");
       }
     }
+  });
+
+  it("counts an active goal's row timer from the goal's start after a follow-up opens a new run", () => {
+    const goalStartedAt = "2026-06-20T00:00:00.000Z";
+    const followUpStartedAt = DateTime.makeUnsafe("2026-06-20T01:58:00.000Z");
+    const runId = RunId.make("run-follow-up");
+    const row = presentThreadShell(environmentId, {
+      ...v2ThreadShell,
+      goal: { objective: "Ship it", status: "active", startedAt: goalStartedAt },
+      status: "running",
+      latestRunId: runId,
+      latestRunRequestedAt: followUpStartedAt,
+      latestRunStartedAt: followUpStartedAt,
+      latestRunCompletedAt: null,
+      activeRunId: runId,
+      activityRunStatus: "running",
+      activityRunStartedAt: followUpStartedAt,
+    });
+    expect(resolveThreadRowTimerStartedAt(resolveThreadListRowStatus(row), row)).toBe(
+      goalStartedAt,
+    );
   });
 
   it("asks for input while the agent waits on work only the user can finish", () => {
