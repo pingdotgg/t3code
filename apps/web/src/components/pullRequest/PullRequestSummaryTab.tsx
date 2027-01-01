@@ -38,6 +38,7 @@ import {
   type ReactNode,
 } from "react";
 
+import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { type MessageResolver } from "~/i18n/messages";
 
 import { pullRequestEnvironment } from "~/state/pullRequests";
@@ -603,6 +604,7 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
 }) {
   const gt = useGT();
   const resolve = useMessages();
+  const formatCount = new Intl.NumberFormat(useFormattingLocale()).format;
   const fixFindingLabel = requestedFixFindingLabel ?? gt`Fix in a thread`;
   const fixCheckLabel =
     requestedFixCheckLabel ?? gt({ context: "verb, fix a review finding" })`Fix`;
@@ -1073,7 +1075,7 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
       }}
       tabIndex={-1}
       data-workspace-focus-default
-      className="h-full overflow-y-auto outline-none"
+      className="h-full scroll-pt-10 overflow-y-auto outline-none"
       data-pull-request-summary-scroll
     >
       <section className="px-4 pt-2.5 pb-1">
@@ -1375,7 +1377,7 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
       <PullRequestSection
         key={`comments:${detail.url}`}
         openKey={`${viewKey}:comments`}
-        title={gt`Comments (${{ count: activityPending ? "…" : detail.commentCount }})`}
+        title={gt`Comments (${{ count: activityPending ? "…" : formatCount(detail.commentCount) }})`}
         actions={
           <div className="flex shrink-0 items-center gap-1">
             <Menu>

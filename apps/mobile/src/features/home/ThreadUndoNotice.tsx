@@ -59,7 +59,8 @@ export function ThreadUndoNotice(props: {
   const workspacePadding =
     useDuoBottomBarInset() === undefined
       ? deviceType === "phone" && keyboardHeight === 0
-        ? Math.min(32, insets.bottom)
+        ? // The compact workspace zeroes `insets.bottom` for its content; the clearance has the real one.
+          Math.min(32, rootMetrics?.safeArea.bottom ?? insets.bottom)
         : 16
       : 8;
   // Replacing a notice must also cancel the native gesture tracking the old one.
@@ -72,6 +73,8 @@ export function ThreadUndoNotice(props: {
   const foldedResting =
     rootMetrics?.hasHinge &&
     rootMetrics.horizontalSizeClass === "compact" &&
+    // Without the rail the tabs run along the bottom, where level with them means behind them.
+    rootMetrics.verticalBarEdge !== "none" &&
     threadsTab?.searchMode === "resting";
   const bottom =
     Platform.OS === "ios"

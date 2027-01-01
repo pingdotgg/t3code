@@ -294,12 +294,21 @@ const make = Effect.gen(function* () {
       OrchestratorMcpFailure
     > = tool.name === "t3_thread_wait"
       ? (validateThreadWaitTimeoutMs((params as OrchestratorMcpThreadWaitInput).timeoutMs).pipe(
-          Effect.flatMap((timeoutMs) =>
-            waitForThread(scope, environmentId, {
-              ...(params as OrchestratorMcpThreadWaitInput),
-              timeoutMs,
-            }),
-          ),
+          Effect.flatMap((timeoutMs) => {
+            const wait = (timeoutMs: number) =>
+              waitForThread(scope, environmentId, {
+                ...(params as OrchestratorMcpThreadWaitInput),
+                timeoutMs,
+              });
+            if (scope.thread === undefined) return wait(timeoutMs);
+            // The peer cannot see a steer sent here, so end its wait by asking where things stand.
+            const steered = threads.awaitUserSteer(scope.thread.threadId);
+            return wait(timeoutMs).pipe(
+              Effect.asSome,
+              Effect.raceFirst(Effect.as(steered, Option.none<OrchestratorMcpThreadWaitResult>())),
+              Effect.flatMap(Option.match({ onNone: () => wait(1), onSome: Effect.succeed })),
+            );
+          }),
         ) as Effect.Effect<Tool.Success<typeof tool>, OrchestratorMcpFailure>)
       : newest === undefined
         ? forwardTool(params)

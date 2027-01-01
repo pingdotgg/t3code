@@ -21,6 +21,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
+import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as Tracer from "effect/Tracer";
@@ -702,6 +703,15 @@ it.effect(
   },
 );
 
+it("states the t3_thread_search result cap in text the model can see", () => {
+  const tool = ThreadToolkit.tools.t3_thread_search;
+  const schema = advertisedJsonSchema(tool) as {
+    properties: { limit: { description?: string } };
+  };
+  // Codex before 0.180 hides `minimum` and `maximum` from the model.
+  expect(`${tool.description} ${schema.properties.limit.description ?? ""}`).toMatch(/\b50\b/);
+});
+
 it.effect("bounds large ARIA trees without dropping every server locator", () =>
   Effect.scoped(
     Effect.gen(function* () {
@@ -1175,6 +1185,112 @@ it.effect("runs work after a written tool reply, never after a cancelled call's 
       expect((yield* call(3, false)).text).toContain('"ok":true');
       yield* Deferred.await(written);
       expect(ran).toEqual([{ hold: false, replyWritten: true }]);
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("reports progress while a long tool call runs on either protocol", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const registryContext = yield* Layer.build(layerSessionRegistry);
+      const registry = Context.get(registryContext, McpSessionRegistry.McpSessionRegistry);
+      const issued = yield* registry.issue({
+        threadId: ThreadId.make("thread-provider"),
+        providerInstanceId: ProviderInstanceId.make("cursor"),
+        capabilities: new Set(["orchestration"]),
+      });
+      const started = yield* Queue.unbounded<void>();
+      const WaitToolkit = Toolkit.make(
+        Tool.make("wait", {
+          description: "Waits for the user.",
+          success: Schema.Struct({ ok: Schema.Boolean }),
+        }),
+      );
+      const layerServer = McpHttpServer.layerMcpTransport(
+        McpHttpServer.toolkitRegistration(
+          WaitToolkit,
+          McpToolAccess.toLayer(WaitToolkit, {
+            wait: McpToolAccess.reads(() =>
+              Queue.offer(started, undefined).pipe(
+                Effect.andThen(Effect.sleep("75 seconds")),
+                Effect.as({ ok: true }),
+              ),
+            ),
+          }),
+        ),
+      ).pipe(
+        Layer.provide(ServerSettings.layerTest()),
+        Layer.provide(Layer.succeedContext(registryContext)),
+      );
+      yield* HttpRouter.serve(layerServer, {
+        disableListenLog: true,
+        disableLogger: true,
+      }).pipe(Layer.build);
+      const httpClient = yield* HttpClient.HttpClient;
+      const post = (message: object, headers: Record<string, string> = {}) =>
+        httpClient.post("/mcp", {
+          headers: {
+            accept: "application/json, text/event-stream",
+            authorization: issued.config.authorizationHeader,
+            ...headers,
+          },
+          body: HttpBody.text(JSON.stringify({ jsonrpc: "2.0", ...message }), "application/json"),
+        });
+      const initialize = yield* post({
+        id: 1,
+        method: "initialize",
+        params: {
+          protocolVersion: "2025-06-18",
+          capabilities: {},
+          clientInfo: { name: "mcp-test", version: "1.0.0" },
+        },
+      });
+      const progress = (value: number) => ({
+        method: "notifications/progress",
+        params: { progressToken: 0, progress: value },
+      });
+
+      // Effect carries request metadata differently on each protocol. Token 0 is valid.
+      const clients: ReadonlyArray<readonly [Record<string, string>, object]> = [
+        [
+          {
+            "mcp-session-id": initialize.headers["mcp-session-id"]!,
+            "mcp-protocol-version": "2025-06-18",
+          },
+          {},
+        ],
+        [
+          { "mcp-method": "tools/call", "mcp-name": "wait", "mcp-protocol-version": "2026-07-28" },
+          {
+            "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+            "io.modelcontextprotocol/clientCapabilities": {},
+          },
+        ],
+      ];
+      for (const [headers, meta] of clients) {
+        const pending = yield* post(
+          {
+            id: 2,
+            method: "tools/call",
+            params: { name: "wait", arguments: {}, _meta: { ...meta, progressToken: 0 } },
+          },
+          headers,
+        ).pipe(
+          Effect.flatMap((response) => response.text),
+          Effect.forkScoped,
+        );
+        yield* Queue.take(started);
+        yield* TestClock.adjust("75 seconds");
+        const messages = (yield* Fiber.join(pending))
+          .split("\n")
+          .filter((line) => line !== "")
+          .map((line) => JSON.parse(line.replace(/^data: /u, "")) as unknown);
+        expect(messages).toMatchObject([
+          progress(1),
+          progress(2),
+          { id: 2, result: { structuredContent: { ok: true } } },
+        ]);
+      }
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );

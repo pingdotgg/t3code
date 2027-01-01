@@ -1,5 +1,10 @@
 import { assert, describe, it } from "@effect/vitest";
-import { EnvironmentId, RuntimeRequestId, ScheduledTaskId } from "@t3tools/contracts/baseSchemas";
+import {
+  EnvironmentId,
+  RunAttemptId,
+  RuntimeRequestId,
+  ScheduledTaskId,
+} from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Effect from "effect/Effect";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
@@ -506,6 +511,38 @@ describe("Spec: Steering & Completion Races", () => {
     },
   );
 
+  it.effect("only an explicit restart of the same attempt interrupts for a queued skill", () => {
+    const t1 = Thread.ref("restart-skill");
+    return Story.make({
+      name: "restart-skill",
+      providers: {
+        codex: {
+          driver: "codex",
+          needsOwnTurn: ({ text }) => Effect.succeed(text.includes("$review")),
+        },
+      },
+    })(
+      Story.runningTurn(t1, "first"),
+      Story.when(Thread.queue(t1, "$review changes")),
+      Story.when(Thread.queue(t1, "$review tests")),
+      Story.when(Thread.promoteQueued(t1)),
+      Story.rejected("OrchestratorDispatchError", /Skills can't join/),
+      Story.when(Thread.promoteQueued(t1, 0, { restartForSkill: RunAttemptId.make("stale") })),
+      Story.rejected("OrchestratorDispatchError", /turn or queue changed/),
+      Story.when(Thread.promoteQueued(t1, 1, { restartForSkill: "current" })),
+      Story.rejected("OrchestratorDispatchError", /turn or queue changed/),
+      Story.runs(t1, ["running", "queued", "queued"]),
+      Story.when(Thread.promoteQueued(t1, 0, { restartForSkill: "current" })),
+      Story.call(Provider.interruptTurn, { threadId: t1 }),
+      Story.succeed(Provider.interruptTurn),
+      Story.emit(Provider.turnInterrupted(t1)),
+      Story.turnStarts(t1, "$review changes"),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.turnStarts(t1, "$review tests"),
+      Story.runs(t1, ["interrupted", "completed", "running"]),
+    );
+  });
+
   it.effect("steers a promoted reply whose quoted response names a skill", () => {
     const skillStory = Story.make({
       name: "reply-quotes-skill",
@@ -663,7 +700,7 @@ describe("Spec: Thread Stop & Held Queues", () => {
   );
 
   it.effect(
-    "reaches the provider with Stop even while a steer on the same turn is still in flight",
+    "reaches the provider with an answer and Stop even while a steer on the same turn is still in flight",
     () => {
       const t1 = Thread.ref("stop-overtakes-steer");
       return story(
@@ -673,12 +710,25 @@ describe("Spec: Thread Stop & Held Queues", () => {
         Story.when(Thread.steer(t1, "slow steer")),
         Story.call(Provider.steerTurn, { threadId: t1, text: "slow steer" }),
 
+        // The provider may hold the steer until the user answers, so the answer goes first,
+        // past a title update queued behind that steer too.
+        Story.when(Thread.updateMetadata(t1, { title: "Renamed" })),
+        Story.emit(Provider.userInputRequest(t1, { id: "held-question" })),
+        Story.when(Thread.respond(t1, "held-question", { answers: { q: "Yes" } })),
+        Story.call(Provider.respondToRuntimeRequest, {
+          threadId: t1,
+          requestId: RuntimeRequestId.make("held-question"),
+        }),
+        Story.succeed(Provider.respondToRuntimeRequest),
+
         // Stop must NOT wait for steerTurn to return; interruptTurn reaches the provider immediately.
         Story.when(Thread.stop(t1)),
         Story.turnInterrupts(t1),
 
         // Once the slow steer RPC eventually returns, the thread stays cleanly interrupted.
         Story.succeed(Provider.steerTurn),
+        Story.call(Provider.applyThreadTitle, { threadId: t1, title: "Renamed" }),
+        Story.succeed(Provider.applyThreadTitle),
         Story.runs(t1, ["interrupted"]),
       );
     },
