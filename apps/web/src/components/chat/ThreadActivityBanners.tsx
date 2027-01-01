@@ -12,6 +12,7 @@ import {
 } from "@t3tools/client-runtime/side-thread";
 import {
   compactBackgroundWorkLabels,
+  pendingBackgroundTaskStartedAt,
   presentPendingBackgroundWork,
   presentProviderGoal,
   providerGoalControls,
@@ -19,7 +20,6 @@ import {
 } from "@t3tools/client-runtime/state/thread-execution";
 import { childThreadInputsTitle } from "@t3tools/client-runtime/state/threads";
 import { commandDisplayText } from "@t3tools/client-runtime/work-log/command-label";
-import { pendingBackgroundTaskStartedAt } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as DateTime from "effect/DateTime";
 import { mSource, msg, T, Var } from "gt-react";
 import {

@@ -1,5 +1,6 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { ThreadStructure } from "@t3tools/client-runtime/state/shell";
+import { pendingBackgroundTaskStartedAt } from "@t3tools/client-runtime/state/thread-execution";
 import type { CommandOutputView } from "@t3tools/client-runtime/state/command-output";
 import { commandDisplayText } from "@t3tools/client-runtime/work-log/command-label";
 import { formatSubagentDisplayTitle } from "@t3tools/client-runtime/state/subagent-display";
@@ -8,7 +9,6 @@ import type { OrchestrationV2PendingBackgroundTask } from "@t3tools/contracts/or
 import {
   backgroundWorkHoldsCompletion,
   isPullRequestWatchTask,
-  pendingBackgroundTaskStartedAt,
 } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as DateTime from "effect/DateTime";
 import { T, useGT, useMessages } from "gt-react";

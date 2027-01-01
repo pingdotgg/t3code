@@ -4,6 +4,7 @@ import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { subagentCardDetail } from "@t3tools/client-runtime/state/subagent-display";
 import {
   makeBackgroundWorkTurnItemsSelector,
+  pendingBackgroundTaskStartedAt,
   presentPendingBackgroundWork,
 } from "@t3tools/client-runtime/state/thread-execution";
 import {
@@ -17,7 +18,6 @@ import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest
 import {
   isPullRequestWatchTask,
   pullRequestWatchTaskId,
-  pendingBackgroundTaskStartedAt,
 } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as Haptics from "expo-haptics";
 import { T, Var, useGT, useMessages, plural, part } from "gt-react-native";
@@ -227,7 +227,7 @@ export function ThreadBackgroundWorkSheet({ route }: StaticScreenProps<Backgroun
                 const title =
                   command && (!pending?.description || command === item.label) ? null : item.label;
                 const showHeader = !!title || item.needsUserAction;
-                const startedAt = pendingBackgroundTaskStartedAt(pending, execution ?? undefined);
+                const startedAt = pendingBackgroundTaskStartedAt(pending, turnItem);
                 const elapsed = startedAt ? (
                   <AgentElapsed
                     environmentId={target.environmentId}

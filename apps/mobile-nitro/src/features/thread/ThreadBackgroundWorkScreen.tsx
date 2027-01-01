@@ -13,6 +13,7 @@ import { subagentCardDetail } from "@t3tools/client-runtime/state/subagent-displ
 import {
   BACKGROUND_WORK_STOP_RETRY_AFTER_MS,
   makeBackgroundWorkTurnItemsSelector,
+  pendingBackgroundTaskStartedAt,
   type PendingBackgroundWorkItem,
   presentPendingBackgroundWork,
   splitPendingBackgroundWork,
@@ -31,7 +32,6 @@ import {
   isPullRequestWatchTask,
   type PendingBackgroundWorkTask,
   pullRequestWatchTaskId,
-  pendingBackgroundTaskStartedAt,
 } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { formatDuration, formatLiveDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { terminalOutputPlainText } from "@t3tools/shared/terminalOutput";
@@ -335,7 +335,7 @@ function WorkRow(props: {
   const command = commandDisplayText(pending?.command ?? execution?.input ?? "");
   const title = command && (!pending?.description || command === item.label) ? null : item.label;
   const showHeader = title !== null || item.needsUserAction;
-  const startedAt = pendingBackgroundTaskStartedAt(pending, execution ?? undefined);
+  const startedAt = pendingBackgroundTaskStartedAt(pending, turnItem);
   const elapsed = startedAt ? (
     <LiveElapsed
       environmentId={props.environmentId}

@@ -10,8 +10,6 @@ import {
   isOrchestrationV2WorkActive,
 } from "@t3tools/contracts/orchestrationV2";
 import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
-import * as DateTime from "effect/DateTime";
-import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 
 import { resolveT3McpToolId } from "./t3McpToolPresentation.ts";
@@ -42,19 +40,6 @@ const SETTLED_FOR_BACKGROUND_WAIT_RUN_STATUSES = new Set<OrchestrationV2Run["sta
 ]);
 
 export type PendingBackgroundWorkTask = OrchestrationV2PendingBackgroundTask;
-
-/**
- * When listed work began. Count from it to now whatever the item's status: Claude completes a
- * background command's item at launch.
- */
-export function pendingBackgroundTaskStartedAt(
-  task: Pick<PendingBackgroundWorkTask, "startedAt"> | undefined,
-  item: Pick<OrchestrationV2TurnItem, "startedAt"> | undefined,
-): DateTime.Utc | null {
-  return task?.startedAt === undefined
-    ? (item?.startedAt ?? null)
-    : Option.getOrNull(Option.map(DateTime.make(task.startedAt), DateTime.toUtc));
-}
 
 export function turnItemUpdateCanEndBackgroundWork(
   item: Pick<OrchestrationV2TurnItem, "type" | "status">,
