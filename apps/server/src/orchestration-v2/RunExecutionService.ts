@@ -2294,9 +2294,11 @@ export const layer: Layer.Layer<
         const routeEvent = Effect.fnUntraced(function* (
           event: ProviderAdapter.ProviderAdapterEvent,
         ) {
-          const previous = yield* Ref.get(eventRouting);
-          const [accepted, routing] = routeProviderEvent(event, routeIdentity, previous);
-          yield* Ref.set(eventRouting, routing);
+          // Atomic: a held token count is routed while the shared commit still runs snapshots.
+          const { previous, accepted, routing } = yield* Ref.modify(eventRouting, (previous) => {
+            const [accepted, routing] = routeProviderEvent(event, routeIdentity, previous);
+            return [{ previous, accepted, routing }, routing];
+          });
           const moved =
             event.type === "subagent.updated"
               ? { id: event.subagent.id, childThreadId: event.subagent.childThreadId }
@@ -2869,8 +2871,14 @@ export const layer: Layer.Layer<
               // A write that may be held must not hold the shared commit with it.
               if (yield* rootTurnReportedEnded) return false;
               // Tool lifecycles commit as worker mutations. Waiting on the stream's
-              // earlier items here also keeps starts and completions in order.
-              if (event.type === "node.updated" && event.node.kind === "tool_call") return false;
+              // earlier items here also keeps starts and completions in order. With nobody
+              // watching the thread, they join the shared commit, which keeps that order too.
+              const watched =
+                viewers.isViewed(input.run.threadId) ||
+                (event.type === "node.updated" && viewers.isViewed(event.node.threadId)) ||
+                (event.type === "turn_item.updated" && viewers.isViewed(event.turnItem.threadId));
+              if (watched && event.type === "node.updated" && event.node.kind === "tool_call")
+                return false;
               if (event.type === "turn_item.updated") {
                 // May release held text, which a retried shared commit would find already
                 // counted as delivered.
@@ -2881,6 +2889,7 @@ export const layer: Layer.Layer<
                 )
                   return false;
                 if (
+                  watched &&
                   processBoundToolCallTypes.has(event.turnItem.type) &&
                   (isSettledTurnItemStatus(event.turnItem.status) ||
                     !(yield* Ref.get(activeBackgroundTurnItems)).has(event.turnItem.id))
@@ -2899,6 +2908,15 @@ export const layer: Layer.Layer<
               return !assistantStreaming.holds(event, DateTime.toEpochMillis(yield* DateTime.now));
             }),
             { threadId: input.run.threadId, delegated: isDelegatedAppThread(input.appThread) },
+            Effect.fnUntraced(function* (event) {
+              return (
+                event.type === "provider_turn.updated" &&
+                event.providerTurn.runAttemptId === input.attempt.id &&
+                event.providerTurn.providerThreadId === input.providerThread.id &&
+                !viewers.isViewed(input.run.threadId) &&
+                usage.holds(event, DateTime.toEpochMillis(yield* DateTime.now))
+              );
+            }),
           )
           .pipe(
             Effect.ensuring(closeIdleFlush),

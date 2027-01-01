@@ -27,6 +27,8 @@ destroying data or worktrees. Send ancestors before children or replace the chai
 Commit applied state, sequence and `eventLogId` together. Restores reuse sequence numbers.
 Prevent cancelled or older scopes from overwriting newer data.
 
-A subscription keeps a provider alive. [Background reads](../../packages/client-runtime/src/state/environmentThreads.ts)
-use bounded HTTP. Skip active readers, wait for pending saves and check freshness at write time.
-Preserve loaded history when refreshing the latest page.
+A non-`background` subscription counts as a viewer (keeps a provider alive and commits progress
+immediately); keep-alives subscribe with `background: true`, and
+[background reads](../../packages/client-runtime/src/state/environmentThreads.ts) use bounded HTTP.
+Skip active readers, wait for pending saves and check freshness at write time. Preserve loaded
+history when refreshing the latest page.

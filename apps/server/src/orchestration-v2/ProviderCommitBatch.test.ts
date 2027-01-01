@@ -55,6 +55,8 @@ const control: ProviderAdapter.ProviderAdapterEvent = {
 const recordBatches = Effect.fn("test.recordProviderBatches")(function* (
   beforeCommit: Effect.Effect<void> = Effect.void,
   isViewed?: (threadId: string) => boolean,
+  gatherMillis?: number,
+  whenViewed?: (threadId: string) => Effect.Effect<void>,
 ) {
   const output = yield* Queue.unbounded<ReadonlyArray<ProviderAdapter.ProviderAdapterEvent>>();
   let current: ProviderAdapter.ProviderAdapterEvent[] = [];
@@ -69,6 +71,8 @@ const recordBatches = Effect.fn("test.recordProviderBatches")(function* (
     true,
     undefined,
     isViewed,
+    gatherMillis,
+    whenViewed,
   );
   const process = (raw: ProviderAdapter.ProviderAdapterEvent) =>
     raw.type === "background_work.updated"
@@ -621,7 +625,10 @@ it.effect("makes streams wait to read more once the shared backlog is full", () 
 it.effect("orders a backlog by focus, thread kind and a finishing control", () =>
   Effect.gen(function* () {
     const writer = yield* blockFirstCommit;
-    const recorder = yield* recordBatches(writer.block, (threadId) => threadId === "focused");
+    const recorder = yield* recordBatches(
+      writer.block,
+      (threadId) => threadId === "focused" || threadId === "open child",
+    );
     const leading = yield* recorder
       .consume(Stream.make(event(-1)), recorder.process, Effect.succeed(false))
       .pipe(Effect.forkScoped({ startImmediately: true }));
@@ -631,15 +638,16 @@ it.effect("orders a backlog by focus, thread kind and a finishing control", () =
       { name: "main", delegated: false, finishing: false },
       { name: "finishing", delegated: false, finishing: true },
       { name: "focused", delegated: false, finishing: false },
+      { name: "parent", child: "open child", delegated: true, finishing: false },
     ];
     const pulled = yield* Deferred.make<void>();
     let arrivals = 0;
-    const consumers = yield* Effect.forEach(streams, ({ name, delegated, finishing }) =>
+    const consumers = yield* Effect.forEach(streams, ({ name, child, delegated, finishing }) =>
       recorder
         .consume(
           // Open streams, so only the control marks a stream as finishing; EOF would too.
           Stream.concat(
-            Stream.make(snapshot(name, name, name), ...(finishing ? [control] : [])),
+            Stream.make(snapshot(name, name, child ?? name), ...(finishing ? [control] : [])),
             Stream.never,
           ).pipe(
             Stream.tap(() =>
@@ -659,10 +667,10 @@ it.effect("orders a backlog by focus, thread kind and a finishing control", () =
     yield* Fiber.join(leading);
     const outputs = yield* Queue.takeN(recorder.output, 3);
     yield* Effect.forEach(consumers, Fiber.interrupt, { discard: true });
-    const order = ["focused", "finishing", "main", "subagent"];
+    const order = ["focused", "parent", "finishing", "main", "subagent"];
     assert.deepEqual(Array.from(outputs), [
       [event(-1)],
-      order.map((name) => snapshot(name, name, name)),
+      order.map((name) => snapshot(name, name, name === "parent" ? "open child" : name)),
       [control],
     ]);
   }),
@@ -694,5 +702,62 @@ it.effect.each(["failure", "stop"] as const)(
         yield* coordinator.barrier(Effect.succeed("still available")),
         "still available",
       );
+    }),
+);
+
+it.effect(
+  "snapshots nobody watches wait for others, and an event that writes later lets them",
+  () =>
+    Effect.gen(function* () {
+      const open = new Set(["focused"]);
+      const opened = yield* Deferred.make<void>();
+      const recorder = yield* recordBatches(
+        undefined,
+        (threadId) => open.has(threadId),
+        250,
+        (threadId) => (threadId === "child" ? Deferred.await(opened) : Effect.never),
+      );
+      const start = Effect.fnUntraced(function* (threadId: string, waitsElsewhere: boolean) {
+        const input = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>();
+        yield* recorder
+          .consume(
+            Stream.fromQueue(input),
+            recorder.process,
+            Effect.succeed(false),
+            Effect.succeed(true),
+            { threadId, delegated: false },
+            (raw) => Effect.succeed(waitsElsewhere && raw === control),
+          )
+          .pipe(Effect.forkScoped({ startImmediately: true }));
+        return (...events: ReadonlyArray<ProviderAdapter.ProviderAdapterEvent>) =>
+          Queue.offerAll(input, events).pipe(Effect.andThen(TestClock.adjust(0)));
+      });
+      const [a, b, c] = ["a", "b", "c"].map((id) => snapshot(id, id, id));
+      const quiet = yield* start("a", true);
+      const other = yield* start("b", false);
+      yield* quiet(a!, control);
+      yield* TestClock.adjust(100);
+      yield* other(b!);
+      assert.deepEqual(yield* Queue.takeAll(recorder.output), [[control]]);
+      yield* TestClock.adjust(150);
+      assert.deepEqual(yield* Queue.takeAll(recorder.output), [[a!, b!]]);
+      yield* quiet(c!);
+      yield* TestClock.adjust(250);
+      assert.deepEqual(yield* Queue.takeAll(recorder.output), [[c!]]);
+      // A control that writes, and a thread someone has open, commit at once.
+      yield* other(b!, control);
+      assert.deepEqual(yield* Queue.takeAll(recorder.output), [[b!], [control]]);
+      const focused = yield* start("focused", false);
+      yield* focused(c!);
+      assert.deepEqual(yield* Queue.takeAll(recorder.output), [[c!]]);
+      // Opening the thread of a subagent brings what its parent's stream still holds.
+      const child = snapshot("child", "child", "child");
+      yield* other(child);
+      yield* TestClock.adjust(100);
+      assert.deepEqual(yield* Queue.clear(recorder.output), []);
+      open.add("child");
+      yield* Deferred.succeed(opened, undefined);
+      yield* TestClock.adjust(0);
+      assert.deepEqual(yield* Queue.takeAll(recorder.output), [[child]]);
     }),
 );

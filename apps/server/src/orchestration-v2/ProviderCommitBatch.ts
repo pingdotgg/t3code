@@ -23,6 +23,12 @@ const STARVATION_MILLIS = 30_000;
 // Bounds snapshots held across stream queues; a full backlog makes streams wait to read more.
 const MAX_QUEUED = 4 * MAX_EVENTS;
 
+/** How long snapshots of a thread no client has open wait for others to share their commit. */
+export const gatherMillis = Config.Number("T3CODE_PROVIDER_COMMIT_GATHER_MS").pipe(
+  Config.withDefault(250),
+  Effect.orDie,
+);
+
 export const enabled = Config.Boolean("T3CODE_PROVIDER_COMMIT_BATCHING").pipe(
   Config.withDefault(true),
   Effect.orDie,
@@ -167,6 +173,8 @@ export const make = Effect.fn("ProviderCommitBatch.make")(function* (
   ) => Effect.Effect<void, CommitBatchError> = (work) => work,
   /** Whether a client has the thread open; its streams rank first. */
   isViewed: (threadId: string) => boolean = () => false,
+  gatherMillis = 0,
+  whenViewed: (threadId: string) => Effect.Effect<void> = () => Effect.never,
 ) {
   const wake = yield* Queue.sliding<void>(1);
   const backlog = yield* Semaphore.make(MAX_QUEUED);
@@ -267,6 +275,10 @@ export const make = Effect.fn("ProviderCommitBatch.make")(function* (
     );
     return Deferred.await(reply);
   });
+  // A provider stream also carries the threads of its own subagents.
+  const isStreamViewed = (stream: StreamState) =>
+    (stream.priority !== undefined && isViewed(stream.priority.threadId)) ||
+    stream.jobs.some((job) => isViewed(job.threadId));
   const rank = (stream: StreamState, now: number) => {
     // A command must see preceding snapshots of its thread, even for an
     // unfocused agent. Advance those streams before unrelated work.
@@ -274,14 +286,7 @@ export const make = Effect.fn("ProviderCommitBatch.make")(function* (
       if (priority === "command" && stream.jobs.some((job) => jobs.has(job)))
         return [-1, 0, stream.servedAt];
     }
-    const tier =
-      stream.priority === undefined
-        ? 1
-        : isViewed(stream.priority.threadId)
-          ? 0
-          : stream.priority.delegated
-            ? 2
-            : 1;
+    const tier = isStreamViewed(stream) ? 0 : stream.priority?.delegated ? 2 : 1;
     const starved = now - stream.jobs[0]!.queuedAt >= STARVATION_MILLIS;
     return [starved ? Math.min(tier, 1) : tier, stream.finishing ? 0 : 1, stream.servedAt];
   };
@@ -323,6 +328,37 @@ export const make = Effect.fn("ProviderCommitBatch.make")(function* (
     }
     return { units, reason, dequeued };
   };
+  // When the queued snapshots have to commit: at once when a client or another write waits for them.
+  const dueAt = () => {
+    let due = Infinity;
+    for (const stream of streams) {
+      const oldest = stream.jobs[0];
+      if (oldest === undefined) continue;
+      if (
+        waitingWrites.size > 0 ||
+        pending.size >= MAX_EVENTS ||
+        stream.finishing ||
+        stream.priority === undefined ||
+        isStreamViewed(stream)
+      )
+        return 0;
+      due = Math.min(due, oldest.queuedAt + gatherMillis);
+    }
+    return due;
+  };
+  const someoneOpens = Effect.suspend(() =>
+    Effect.raceAllFirst(
+      Array.from(
+        new Set(
+          Array.from(pending).flatMap((job) => [
+            job.threadId,
+            job.stream.priority?.threadId ?? job.threadId,
+          ]),
+        ),
+        whenViewed,
+      ),
+    ),
+  );
   // Commits a prefix of `units` in one transaction and returns how many it took.
   const commitPrefix = (units: ReadonlyArray<Unit>, reason: Batch["reason"]) =>
     Effect.uninterruptibleMask((restore) =>
@@ -401,7 +437,16 @@ export const make = Effect.fn("ProviderCommitBatch.make")(function* (
   if (enabled) {
     yield* Effect.forever(
       Effect.gen(function* () {
-        const batch = nextBatch(yield* Clock.currentTimeMillis);
+        const now = yield* Clock.currentTimeMillis;
+        if (gatherMillis > 0) {
+          const wait = dueAt() - now;
+          if (wait > 0 && wait !== Infinity)
+            return yield* Queue.take(wake).pipe(
+              Effect.raceFirst(someoneOpens),
+              Effect.timeoutOption(wait),
+            );
+        }
+        const batch = nextBatch(now);
         if (batch === undefined) return yield* Queue.take(wake);
         const taken = yield* commitPrefix(batch.units, batch.reason);
         let released = batch.dequeued;
@@ -442,6 +487,7 @@ export const make = Effect.fn("ProviderCommitBatch.make")(function* (
     );
     return yield* Effect.uninterruptibleMask((restore) => {
       waitingWrites.set(jobs, priority);
+      Queue.offerUnsafe(wake, undefined);
       return restore(
         Effect.gen(function* () {
           for (const job of jobs) yield* job.settled;
@@ -474,6 +520,8 @@ export const make = Effect.fn("ProviderCommitBatch.make")(function* (
       | Effect.Effect<boolean, never, R2>
       | ((event: A) => Effect.Effect<boolean, never, R2>) = Effect.succeed(true),
     priority?: StreamPriority,
+    /** An event that waits elsewhere for its write, so it neither awaits nor hurries snapshots. */
+    waitsElsewhere: (event: A) => Effect.Effect<boolean, never, R2> = () => Effect.succeed(false),
   ) {
     const batches = Effect.isEffect(canBatch) ? () => canBatch : canBatch;
     // A report can arrive while a preceding control still has the stream paused.
@@ -546,8 +594,14 @@ export const make = Effect.fn("ProviderCommitBatch.make")(function* (
               bytes,
               false,
             );
+          } else if (signal._tag === "Event" && (yield* waitsElsewhere(signal.event))) {
+            // Earlier controls have run, and a write it still makes waits for its thread's snapshots.
+            reply = Exit.map(yield* Effect.exit(process(signal.event)), () => false);
           } else {
-            if (stream.unsettled > 0) stream.finishing = true;
+            if (stream.unsettled > 0) {
+              stream.finishing = true;
+              Queue.offerUnsafe(wake, undefined);
+            }
             if (signal._tag === "End") reply = Effect.succeed(true);
             else if (signal._tag === "Failure") reply = Effect.failCause(signal.cause);
             else {
