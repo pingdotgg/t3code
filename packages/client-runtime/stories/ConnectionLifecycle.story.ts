@@ -637,6 +637,69 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
     },
   );
 
+  it.effect.each([
+    { change: "during", sends: ["check", "check", "changed"] },
+    { change: "before", sends: ["check", "changed", "check", "token"] },
+  ] as const)(
+    "a network change $change the check before a late ticket decides whether its token leaves",
+    ({ change, sends }) => {
+      const direct = "http://192.168.1.77:3773";
+      const box = Story.Host.define(`env-late-ticket-${change}`, {
+        label: "Late Ticket",
+        httpBaseUrl: direct,
+        dpopEnabled: true,
+      });
+      const ticketPath = "/api/auth/websocket-ticket/rpc";
+      const sent: Array<string> = [];
+      return Story.make({
+        name: `network-change-${change}-late-check`,
+        connection: { directWebSocketHeaders: "dpop" },
+        hosts: [box],
+      })(
+        Story.Client.pair(box),
+        Story.Client.awaitConnected(box, { minGeneration: 1 }),
+        Connection.setEndpoint(box, { headerSockets: "ignored" }),
+        Story.do("the network changes around the second check", (state) => {
+          const host = state.host(box);
+          host.setHttpHandler("/.well-known/t3/environment", () =>
+            Effect.gen(function* () {
+              sent.push("check");
+              if (sent.length === 2 && change === "during") {
+                yield* state.platform.emitWakeup("network-changed");
+                yield* Effect.yieldNow.pipe(Effect.repeat({ times: 20 }));
+                sent.push("changed");
+              }
+              return Response.json(host.descriptor);
+            }),
+          );
+          host.setHttpHandler(ticketPath, () =>
+            Effect.sync(() => {
+              sent.push("token");
+              return new Response("unavailable", { status: 503 });
+            }),
+          );
+        }),
+        Story.Host.dropSockets(box, { code: 1012 }),
+        Story.Client.awaitPhase(box, "backoff"),
+        Story.Client.retryNow(box),
+        ...(change === "before"
+          ? [
+              Story.advance("500 millis"),
+              Story.do("the network changes while the headers wait", (state) =>
+                state.platform
+                  .emitWakeup("network-changed")
+                  .pipe(Effect.tap(() => Effect.sync(() => sent.push("changed")))),
+              ),
+            ]
+          : []),
+        ...Array.from({ length: 15 }, () => Story.advance("100 millis")),
+        Story.do("the token left only after a check on the new network", () => {
+          expect(sent).toEqual(sends);
+        }),
+      );
+    },
+  );
+
   // The first sync fails at once on a closed socket, and hangs on a silent one.
   for (const headerSockets of ["closed", "silent"] as const) {
     it.effect(

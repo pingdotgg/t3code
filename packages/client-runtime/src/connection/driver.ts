@@ -668,18 +668,22 @@ export const make = Effect.gen(function* () {
   const checkAgain = ({ target, address, keepsItsHost }: HeaderRoute) =>
     keepsItsHost
       ? Effect.void
-      : checkDescriptor(address, target.environmentId, keepsItsHost).pipe(
-          Effect.filterOrFail(
-            (check) => check === "answered",
-            () =>
-              new ConnectionTransientError({
-                reason: "transport",
-                ...translatableDetail(
-                  msg`${{ host: target.label }} could not establish a WebSocket connection.`,
-                ),
-              }),
-          ),
-        );
+      : Effect.suspend(() => {
+          const network = networkChange;
+          return checkDescriptor(address, target.environmentId, keepsItsHost).pipe(
+            Effect.filterOrFail(
+              // What answered on a network the device has left proves nothing about this one.
+              (check) => check === "answered" && !Deferred.isDoneUnsafe(network),
+              () =>
+                new ConnectionTransientError({
+                  reason: "transport",
+                  ...translatableDetail(
+                    msg`${{ host: target.label }} could not establish a WebSocket connection.`,
+                  ),
+                }),
+            ),
+          );
+        });
 
   const open = Effect.fnUntraced(function* (
     reportProgress: ReportProgress,
