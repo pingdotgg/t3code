@@ -414,15 +414,18 @@ function usePathInput(environment: AddProjectEnvironment | null, cloneDirectoryP
   const path = (environment && paths.get(environment.environmentId)) ?? seed;
   const inputRef = useRef<TextInputRef>(null);
 
-  // A queued list row can attach after an edit, before React renders the updated paths.
+  // A queued row can attach and submit before React renders the latest edit.
+  const readPath = useCallback(() => {
+    if (environmentId === undefined) return seed;
+    return latestPaths.current.get(environmentId) ?? seed;
+  }, [environmentId, seed]);
+
   const attachInput = useCallback(
     (input: TextInputRef | null) => {
       inputRef.current = input;
-      if (environmentId !== undefined) {
-        input?.setText(latestPaths.current.get(environmentId) ?? seed);
-      }
+      input?.setText(readPath());
     },
-    [environmentId, seed],
+    [readPath],
   );
 
   const commit = (next: string) => {
@@ -456,7 +459,7 @@ function usePathInput(environment: AddProjectEnvironment | null, cloneDirectoryP
       ? `${home.value.parentPath.replace(/[\\/]+$/, "")}${value.slice(1)}`
       : value;
   };
-  return { path, fieldProps, browseTo, resolveHomePath };
+  return { path, readPath, fieldProps, browseTo, resolveHomePath };
 }
 
 function FolderBrowser(props: {
@@ -579,7 +582,7 @@ function LocalFolderScreen(props: {
     environment?.environmentId ?? null,
     AuthOrchestrationOperateScope,
   );
-  const { path, fieldProps, browseTo, resolveHomePath } = usePathInput(environment);
+  const { path, readPath, fieldProps, browseTo, resolveHomePath } = usePathInput(environment);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -592,7 +595,7 @@ function LocalFolderScreen(props: {
     setError(null);
     const resolved = resolveAddProjectPath(
       {
-        rawPath: path,
+        rawPath: readPath(),
         currentProjectCwd: null,
         platform: environment.platform,
       },
@@ -754,7 +757,7 @@ export function AddProjectDestinationScreen() {
     ? getCloneDirectoryPath(remoteUrl, true, repositoryName)
     : null;
   const cloneDirectoryName = ghqDirectoryPath?.split("/").at(-1) ?? repositoryName;
-  const { path, fieldProps, browseTo, resolveHomePath } = usePathInput(
+  const { path, readPath, fieldProps, browseTo, resolveHomePath } = usePathInput(
     environment,
     ghqDirectoryPath ?? repositoryName,
   );
@@ -804,7 +807,7 @@ export function AddProjectDestinationScreen() {
     }
     const resolved = resolveAddProjectPath(
       {
-        rawPath: path,
+        rawPath: readPath(),
         currentProjectCwd: null,
         platform: environment.platform,
       },
