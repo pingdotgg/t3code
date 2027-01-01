@@ -92,6 +92,9 @@ describe("importPastedComposerText", () => {
     expect(importPastedComposerText(afterKey, importAll([]))).toBe(
       `Read ${fileChip("b")}\n${fileChip("a")} `,
     );
+    expect(importPastedComposerText({ ...paste, text: "```\nx\n``` " }, importAll([]))).toBe(
+      `\`\`\`\nx\n\`\`\` \n${fileChip("a")} ${fileChip("b")} `,
+    );
     expect(importPastedComposerText({ ...paste, text: "" }, importAll([]))).toBe(
       `${fileChip("a")} ${fileChip("b")} `,
     );

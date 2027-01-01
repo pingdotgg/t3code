@@ -82,10 +82,12 @@ export function importPastedComposerText(
   const keptIds = new Set<string>(
     collectComposerContextReferences(pastedText).map((occurrence) => occurrence.contextId),
   );
+  // A new line, because a chip after a closing code fence would reopen the code block.
+  let separator = !pastedText || pastedText.endsWith("\n") ? "" : "\n";
   for (const record of fragment?.records ?? []) {
     if (record.kind !== "file" || keptIds.has(record.contextId)) continue;
-    const separator = !pastedText || /\s$/.test(pastedText) ? "" : "\n";
     pastedText += `${separator}${formatComposerContextReference({ ...record, kind: "file" })} `;
+    separator = "";
   }
   if (!rewrittenIds || rewrittenIds.size === 0) return pastedText;
   const nextId = (contextId: string) => {
