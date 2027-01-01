@@ -3372,10 +3372,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           nativeTurnRef: ref(GOAL_SHOW + turn.providerTurn.id, "weak"),
         };
       }
+      // Before anything yields: a retry that finds no active turn is declined unless it is stranded.
+      for (const inboxID of turn.steers.keys()) state.strandedSteers.add(inboxID);
       state.active = undefined;
       yield* stopSteerReconciliation(turn);
-      for (const [inboxID, steer] of turn.steers) {
-        state.strandedSteers.add(inboxID);
+      for (const steer of turn.steers.values()) {
         if (steer.status === "accepted") continue;
         yield* Deferred.fail(
           steer.admitted,
@@ -7619,9 +7620,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             serverExits,
             appNotes: turn.steers.get(inboxID)?.appNotes,
           };
-          const received = turn.steers.get(inboxID)?.status === "accepted";
+          const earlier = turn.steers.get(inboxID);
           turn.steers.set(inboxID, admission);
-          const previouslyUnconfirmed = state.strandedSteers.delete(inboxID) || received;
+          const previouslyUnconfirmed =
+            state.strandedSteers.delete(inboxID) ||
+            (earlier !== undefined && earlier.status !== "preparing");
           const releaseSubmission = (uncertain: boolean) => {
             if (!turn.steers.has(inboxID)) return;
             if (previouslyUnconfirmed || uncertain) state.strandedSteers.add(inboxID);
