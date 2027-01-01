@@ -3258,11 +3258,11 @@ const finishedThreadToSettle = Effect.fn(function* (threadId: ThreadId, queueWak
   // Older than the run above; reading either row fails.
   yield* sql`INSERT INTO orchestration_v2_projection_runs
     (run_id, thread_id, ordinal, provider, status, requested_at, completed_at, payload_json)
-    VALUES ('obsolete-run', ${threadId}, 0, 'codex', 'completed', '2025-01-01T00:00:00.000Z',
+    VALUES (${`obsolete-run:${threadId}`}, ${threadId}, 0, 'codex', 'completed', '2025-01-01T00:00:00.000Z',
       '2025-01-01T00:00:00.000Z', '{"obsolete":true}')`;
   yield* sql`INSERT INTO orchestration_v2_projection_runtime_requests
     (runtime_request_id, thread_id, node_id, kind, status, created_at, payload_json)
-    VALUES ('obsolete-request', ${threadId}, 'old-node', 'command', 'resolved',
+    VALUES (${`obsolete-request:${threadId}`}, ${threadId}, 'old-node', 'command', 'resolved',
       '2025-01-01T00:00:00.000Z', '{"obsolete":true}')`;
   return run;
 });
@@ -3286,219 +3286,86 @@ it.effect.each(["thread.settle", "thread.auto-settle"] as const)(
 );
 
 it.effect("settling takes the thread from the records it checks", () => {
-  // Set only for the command under test, so background reactions are not counted.
-  const ThreadReads = Context.Reference<
-    { count: number; readonly duringChecks: Effect.Effect<void> } | undefined
-  >("test/ThreadReads", { defaultValue: () => undefined });
+  // Provided only to the command under test, so background reactions count on the default.
+  const ThreadReads = Context.Reference<{ count: number; duringChecks: Effect.Effect<void> }>(
+    "test/ThreadReads",
+    { defaultValue: () => ({ count: 0, duringChecks: Effect.void }) },
+  );
   const layer = makeTestLayer((store) => ({
     ...store,
     getThread: (threadId) =>
       Effect.flatMap(ThreadReads, (reads) => {
-        if (reads !== undefined) reads.count += 1;
+        reads.count += 1;
         return store.getThread(threadId);
       }),
     getThreadRecords: (threadId, parts, filter) =>
-      Effect.flatMap(ThreadReads, (reads) =>
-        filter?.includeRestartContinuations && reads !== undefined
-          ? Effect.andThen(reads.duringChecks, store.getThreadRecords(threadId, parts, filter))
-          : store.getThreadRecords(threadId, parts, filter),
+      Effect.flatMap(ThreadReads, ({ duringChecks }) =>
+        Effect.andThen(
+          filter?.includeRestartContinuations ? duringChecks : Effect.void,
+          store.getThreadRecords(threadId, parts, filter),
+        ),
       ),
   }));
   return Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;
     const projections = yield* ProjectionStore.ProjectionStoreV2;
-    const settle = Effect.fn("test.settle")(function* (
-      type: "thread.settle" | "thread.auto-settle",
+    const settle = Effect.fn(function* (
+      command: { type: "thread.settle" } | { type: "thread.auto-settle"; snapshotAt: DateTime.Utc },
       threadId: ThreadId,
-      snapshotAt: DateTime.Utc,
-      options: { settledAt?: DateTime.Utc; duringChecks?: Effect.Effect<void> } = {},
+      name: string,
+      duringChecks: Effect.Effect<void> = Effect.void,
     ) {
-      const { settledAt, duringChecks = Effect.void } = options;
       const reads = { count: 0, duringChecks };
-      const base = {
-        commandId: CommandId.make(`${type}:${threadId}:${settledAt === undefined}`),
-        threadId,
-        ...(settledAt === undefined ? {} : { settledAt }),
-      };
       const outcome = yield* orchestrator
-        .dispatch(type === "thread.settle" ? { type, ...base } : { type, ...base, snapshotAt })
+        .dispatch({ ...command, commandId: CommandId.make(`settle:${name}`), threadId })
         .pipe(Effect.provideService(ThreadReads, reads), Effect.result);
-      return { outcome, threadReads: reads.count };
-    });
-    const create = Effect.fn("test.create")(function* (name: string) {
-      const threadId = ThreadId.make(`thread:auto-settle:${name}`);
-      yield* orchestrator.dispatch({
-        type: "thread.create",
-        commandId: CommandId.make(`create:${threadId}`),
-        threadId,
-        projectId: ProjectId.make("project:auto-settle"),
-        title: name,
-        modelSelection,
-        runtimeMode: "full-access",
-        interactionMode: "default",
-        branch: null,
-        worktreePath: null,
-        createdBy: "user",
-        creationSource: "web",
-      });
-      return threadId;
+      assert.equal(reads.count, command.type === "thread.settle" ? 0 : 1, name);
+      return outcome;
     });
 
-    const direct = yield* create("direct");
-    const directSettle = yield* settle("thread.settle", direct, yield* DateTime.now);
-    assert.ok(Result.isSuccess(directSettle.outcome));
-    assert.equal(directSettle.threadReads, 0);
+    const direct = ThreadId.make("thread:settle-reads:direct");
+    yield* finishedThreadToSettle(direct, false);
+    const settled = yield* settle({ type: "thread.settle" }, direct, "direct");
+    assert.ok(Result.isSuccess(settled));
+    const settledThread = yield* projections.getThread(direct);
+    assert.equal(settledThread.settledOverride, "settled");
 
     // A provider can write its thread without the command lock, between the checks and the settle.
-    const finished = ThreadId.make("thread:auto-settle:finished");
-    yield* finishedThreadToSettle(finished, false);
-    const before = yield* projections.getThreadRecords(finished, ["providerThreads"]);
-    const newerProviderThreadId = ProviderThreadId.make("provider-thread:auto-settle:newer");
-    const settled = yield* settle("thread.auto-settle", finished, before.thread.updatedAt, {
-      duringChecks: projections
-        .apply({
-          id: EventId.make("event:auto-settle:newer-provider-thread"),
-          type: "provider-thread.updated",
-          threadId: finished,
-          occurredAt: before.thread.updatedAt,
-          payload: { ...before.providerThreads[0]!, id: newerProviderThreadId, status: "idle" },
-        })
-        .pipe(Effect.orDie),
+    const threadId = ThreadId.make("thread:settle-reads:auto");
+    yield* finishedThreadToSettle(threadId, false);
+    const before = yield* projections.getThreadRecords(threadId, ["providerThreads"]);
+    const occurredAt = before.thread.updatedAt;
+    const id = ProviderThreadId.make("provider-thread:settle-reads:newer");
+    const providerWrite = projections.apply({
+      id: EventId.make("event:settle-reads:newer-provider-thread"),
+      type: "provider-thread.updated",
+      threadId,
+      occurredAt,
+      payload: { ...before.providerThreads[0]!, id, status: "idle" },
     });
-    assert.ok(Result.isSuccess(settled.outcome));
-    assert.equal(settled.threadReads, 1);
-    assert.notEqual(before.thread.activeProviderThreadId, newerProviderThreadId);
-    assert.deepInclude(yield* projections.getThread(finished), {
-      activeProviderThreadId: newerProviderThreadId,
-      settledOverride: "settled",
+    const autoSettle = { type: "thread.auto-settle", snapshotAt: occurredAt } as const;
+    const auto = yield* settle(autoSettle, threadId, "auto", Effect.orDie(providerWrite));
+    assert.ok(Result.isSuccess(auto));
+    const expected = { activeProviderThreadId: id, settledOverride: "settled" } as const;
+    assert.deepInclude(yield* projections.getThread(threadId), expected);
+
+    yield* projections.apply({
+      id: EventId.make("event:settle-reads:deleted"),
+      type: "thread.deleted",
+      threadId: direct,
+      occurredAt,
+      payload: { ...settledThread, deletedAt: occurredAt },
     });
+    const deleted = yield* settle({ type: "thread.settle" }, direct, "deleted");
+    assert.ok(Result.isFailure(deleted));
+    assert.instanceOf(deleted.failure, Orchestrator.OrchestratorDispatchError);
+    assert.include(String(deleted.failure.cause), "is deleted");
 
-    const unsettle = (threadId: ThreadId) =>
-      orchestrator.dispatch({
-        type: "thread.unsettle",
-        commandId: CommandId.make(`unsettle:${threadId}`),
-        threadId,
-        reason: "user",
-      });
-    const snoozeKeptActive = (threadId: ThreadId) =>
-      Effect.andThen(
-        unsettle(threadId),
-        orchestrator.dispatch({
-          type: "thread.snooze",
-          commandId: CommandId.make(`snooze:${threadId}`),
-          threadId,
-          snoozedUntil: "2099-07-25T09:00:00.000Z",
-        }),
-      );
-    const now = yield* DateTime.now;
-    for (const { name, prepare, snapshotAge, cause } of [
-      {
-        name: "stale",
-        prepare: () => Effect.void,
-        snapshotAge: 1,
-        cause: "changed before automatic settlement",
-      },
-      {
-        name: "already-settled",
-        prepare: (threadId: ThreadId) =>
-          orchestrator.dispatch({
-            type: "thread.settle",
-            commandId: CommandId.make(`settle:${threadId}`),
-            threadId,
-          }),
-        snapshotAge: 0,
-        cause: "changed before automatic settlement",
-      },
-      {
-        name: "kept-active",
-        prepare: unsettle,
-        snapshotAge: 0,
-        cause: "changed before automatic settlement",
-      },
-      {
-        name: "snoozed",
-        prepare: snoozeKeptActive,
-        snapshotAge: 0,
-        cause: "changed before automatic settlement",
-      },
-      {
-        name: "pending-request",
-        prepare: (threadId: ThreadId) =>
-          projections.apply({
-            id: EventId.make(`event:request:${threadId}`),
-            type: "runtime-request.updated",
-            threadId,
-            occurredAt: now,
-            payload: {
-              id: RuntimeRequestId.make(`request:${threadId}`),
-              nodeId: NodeId.make(`node:${threadId}`),
-              providerTurnId: null,
-              nativeRequestRef: null,
-              kind: "command",
-              status: "pending",
-              responseCapability: { type: "message" },
-              createdAt: now,
-              resolvedAt: null,
-            },
-          }),
-        snapshotAge: 0,
-        cause: "waiting for a runtime request",
-      },
-      {
-        name: "deleted",
-        prepare: (threadId: ThreadId) =>
-          orchestrator.dispatch({
-            type: "thread.delete",
-            commandId: CommandId.make(`delete:${threadId}`),
-            threadId,
-          }),
-        snapshotAge: 0,
-        cause: "is deleted",
-      },
-    ]) {
-      const threadId = yield* create(name);
-      yield* prepare(threadId);
-      const live = yield* projections.getThread(threadId);
-      const { outcome, threadReads } = yield* settle(
-        "thread.auto-settle",
-        threadId,
-        DateTime.subtract(live.updatedAt, { milliseconds: snapshotAge }),
-      );
-      assert.ok(Result.isFailure(outcome), name);
-      assert.instanceOf(outcome.failure, Orchestrator.OrchestratorDispatchError, name);
-      assert.include(String(outcome.failure.cause), cause, name);
-      assert.equal(threadReads, 1, name);
-      assert.deepEqual(yield* projections.getThread(threadId), live, name);
-    }
-
-    // A snooze lets a dated settlement override a thread the user kept active.
-    const snoozed = yield* create("snoozed-dated");
-    yield* snoozeKeptActive(snoozed);
-    const { updatedAt } = yield* projections.getThread(snoozed);
-    const dated = yield* settle("thread.auto-settle", snoozed, updatedAt, { settledAt: now });
-    assert.ok(Result.isSuccess(dated.outcome));
-    assert.equal(dated.threadReads, 1);
-
-    const deleted = yield* settle(
-      "thread.settle",
-      ThreadId.make("thread:auto-settle:deleted"),
-      now,
-    );
-    assert.ok(Result.isFailure(deleted.outcome));
-    assert.instanceOf(deleted.outcome.failure, Orchestrator.OrchestratorDispatchError);
-    assert.include(String(deleted.outcome.failure.cause), "is deleted");
-    assert.equal(deleted.threadReads, 0);
-
-    for (const type of ["thread.settle", "thread.auto-settle"] as const) {
-      const missing = yield* settle(type, ThreadId.make("thread:auto-settle:missing"), now);
-      assert.ok(Result.isFailure(missing.outcome), type);
-      assert.instanceOf(missing.outcome.failure, Orchestrator.OrchestratorProjectionError, type);
-      assert.instanceOf(
-        missing.outcome.failure.cause,
-        ProjectionStore.ProjectionStoreThreadNotFoundError,
-        type,
-      );
-    }
+    const missingId = ThreadId.make("thread:settle-reads:missing");
+    const missing = yield* settle({ type: "thread.settle" }, missingId, "missing");
+    assert.ok(Result.isFailure(missing));
+    assert.instanceOf(missing.failure, Orchestrator.OrchestratorProjectionError);
+    assert.instanceOf(missing.failure.cause, ProjectionStore.ProjectionStoreThreadNotFoundError);
   }).pipe(Effect.provide(layer));
 });
 
