@@ -213,6 +213,8 @@ export class ProjectService extends Context.Service<
 
 const FOLDER_SYNC_INTERVAL_MS = 30_000;
 
+const isProjectOperationError = Schema.is(ProjectOperationError);
+
 export const make = Effect.gen(function* () {
   const projects = yield* ProjectStore.ProjectStoreV2;
   const projectEnrichment = yield* ProjectEnrichmentService.ProjectEnrichmentService;
@@ -985,32 +987,36 @@ export const make = Effect.gen(function* () {
         }
       }
     }
-    const projectThreadIds = new Set(projectThreads.map((thread) => thread.id));
-    // Threads of other projects that work for this one go with it, as when it is deleted alone.
-    // They go first, so a failed cascade can be retried, and under the deletion lock, so none moves.
-    const deleteWithFamily = Effect.fnUntraced(function* (thread: (typeof projectThreads)[number]) {
-      const nested =
-        thread.lineage.parentThreadId === null
-          ? yield* threadProjections.listLiveNestedThreads(thread.id)
-          : [];
-      for (const { threadId } of nested) {
-        if (projectThreadIds.has(threadId)) continue;
-        yield* threadCommands.withLock(threadId, deleteChildThread(input, threadId, true));
-      }
-      yield* deleteChildThread(input, thread.id);
-    });
+    // The threads that work for this one go with it, also those of other projects, as when it is
+    // deleted alone. They go first, so a failed cascade can be retried. Its lock keeps it from
+    // starting more meanwhile. Forks of it share the root, but work for the user.
+    const deleteWithWorkers: (
+      threadId: ThreadId,
+      outside?: boolean,
+    ) => Effect.Effect<void, ProjectOperationError> = Effect.fn("ProjectService.deleteWithWorkers")(
+      function* (threadId, outside = false) {
+        const thread = yield* threadProjections.getThread(threadId);
+        if (!outside && thread.projectId !== projectId) return;
+        for (const nested of yield* threadProjections.listLiveNestedThreads(threadId)) {
+          if (nested.parentThreadId === threadId) yield* deleteWithWorkers(nested.threadId, true);
+        }
+        yield* deleteChildThread(input, threadId, outside);
+      },
+      (deletion, threadId) =>
+        threadCommands
+          .withLock(threadId, deletion)
+          .pipe(
+            Effect.mapError((cause) =>
+              isProjectOperationError(cause)
+                ? cause
+                : new ProjectOperationError({ operation: "delete-thread", projectId, cause }),
+            ),
+          ),
+    );
     // Delete children durably before the project so a failed cascade can be retried.
     yield* Effect.forEach(
       projectThreads,
-      (thread) =>
-        threadCommands
-          .withDeletionLock(threadCommands.withLock(thread.id, deleteWithFamily(thread)))
-          .pipe(
-            Effect.mapError(
-              (cause) =>
-                new ProjectOperationError({ operation: "delete-thread", projectId, cause }),
-            ),
-          ),
+      (thread) => threadCommands.withDeletionLock(deleteWithWorkers(thread.id)),
       { concurrency: 1, discard: true },
     );
   });

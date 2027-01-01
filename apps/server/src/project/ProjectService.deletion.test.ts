@@ -507,13 +507,11 @@ it.effect.each([
     }).pipe(Effect.provide(layerDatabase)),
 );
 
-it.effect("deletes the threads of other projects that work for a deleted project's lead", () =>
+it.effect("deletes what works for a deleted project's lead in other projects, and no forks", () =>
   Effect.gen(function* () {
     const leadProject = ProjectId.make("project:lead");
     const otherProject = ProjectId.make("project:other");
     const lead = ThreadId.make("thread:lead");
-    const worker = ThreadId.make("thread:worker");
-    const own = ThreadId.make("thread:own");
     yield* seedProject(leadProject);
     yield* seedProject(otherProject);
 
@@ -521,23 +519,26 @@ it.effect("deletes the threads of other projects that work for a deleted project
       const eventSink = yield* EventSink.EventSinkV2;
       const projections = yield* ProjectionStore.ProjectionStoreV2;
       const service = yield* ProjectService.make;
-      const created = nativeThreadCreated(otherProject, worker);
-      yield* eventSink.write({
-        events: [
-          nativeThreadCreated(leadProject, lead),
-          nativeThreadCreated(otherProject, own),
-          {
-            ...created,
-            payload: {
-              ...created.payload,
-              lineage: {
-                parentThreadId: lead,
-                relationshipToParent: "subagent",
-                rootThreadId: lead,
-              },
-            },
+      const elsewhere = (
+        name: string,
+        parentThreadId: ThreadId,
+        relationshipToParent: "subagent" | "fork",
+      ) => {
+        const created = nativeThreadCreated(otherProject, ThreadId.make(`thread:${name}`));
+        return {
+          ...created,
+          payload: {
+            ...created.payload,
+            lineage: { parentThreadId, relationshipToParent, rootThreadId: lead },
           },
-        ],
+        };
+      };
+      const worker = elsewhere("worker", lead, "subagent");
+      const helper = elsewhere("helper", worker.threadId, "subagent");
+      const fork = elsewhere("fork", lead, "fork");
+      const forkWorker = elsewhere("fork-worker", fork.threadId, "subagent");
+      yield* eventSink.write({
+        events: [nativeThreadCreated(leadProject, lead), worker, helper, fork, forkWorker],
       });
 
       yield* service.delete({
@@ -545,9 +546,16 @@ it.effect("deletes the threads of other projects that work for a deleted project
         projectId: leadProject,
         force: true,
       });
-      assert.isNotNull((yield* projections.getThread(lead)).deletedAt);
-      assert.isNotNull((yield* projections.getThread(worker)).deletedAt);
-      assert.isNull((yield* projections.getThread(own)).deletedAt);
+      for (const [threadId, deleted] of [
+        [lead, true],
+        [worker.threadId, true],
+        [helper.threadId, true],
+        [fork.threadId, false],
+        [forkWorker.threadId, false],
+      ] as const) {
+        const { deletedAt } = yield* projections.getThread(threadId);
+        assert.equal(deletedAt !== null, deleted, threadId);
+      }
     }).pipe(Effect.provide(layerServices));
   }).pipe(Effect.provide(layerDatabase)),
 );
