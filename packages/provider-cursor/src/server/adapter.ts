@@ -13,7 +13,7 @@ import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
 import { formatReadToolLabel, formatSearchToolLabel } from "@t3tools/shared/toolActivity";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { mcpServerVariableRecord } from "@t3tools/contracts/agentTools";
-import type { ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
@@ -69,6 +69,11 @@ import {
   hasCursorSkillMention,
   rewriteCursorSkillMentions,
 } from "./skills.ts";
+import {
+  canReuseWorkspaceEnvironment,
+  isCursorBackgroundWorkBlocksRestartError,
+  withWorkspaceEnvironment,
+} from "./workerEnvironment.ts";
 import { cursorWorkspaceMcpServers } from "./workspaceMcpServers.ts";
 import { t3OrchestrationPrompt } from "@t3tools/provider-core/server/orchestrationInstructions";
 import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
@@ -1102,6 +1107,8 @@ interface CursorLiveAgent {
   readonly nativeThreadId: string;
   readonly storeCwd: string;
   readonly session: CursorAgentSdk.CursorAgentSdkSession;
+  /** The workspace variables its worker started with. */
+  readonly environment: NonNullable<ProviderAdapter.ProviderAdapterRuntimePolicy["environment"]>;
 }
 
 export interface CursorAdapterOptions {
@@ -1190,6 +1197,7 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
         let latestRunId: ProviderAdapter.ProviderAdapterTurnInput["runId"] | undefined;
         // A Stop or rollback bumps this, which drops wakes still queued behind another run.
         let wakeGeneration = 0;
+        const shellWakes = new Set<MessageId>();
         const publishedProviderThread = yield* Ref.make<OrchestrationV2ProviderThread | null>(null);
         const planIds = yield* Ref.make(new Map<string, OrchestrationV2PlanArtifact["id"]>());
 
@@ -1309,8 +1317,13 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
             return;
           }
           const generation = wakeGeneration;
+          const messageId = yield* idAllocator.allocate
+            .message({ threadId: turnInput.threadId, ordinal: turnInput.runOrdinal })
+            .pipe(Effect.orElseSucceed(() => undefined));
+          if (messageId !== undefined) shellWakes.add(messageId);
           yield* continuationRequests.offer({
             threadId: turnInput.threadId,
+            ...(messageId === undefined ? {} : { messageId }),
             providerThreadId,
             driver: CursorAgentSdk.CURSOR_PROVIDER,
             dispatchIfCurrent: (dispatch) =>
@@ -2949,11 +2962,12 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
 
         const resolveWorkspaceMcpServers = (
           runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy,
+          environment: NodeJS.ProcessEnv,
         ) => {
           const { cwd } = runtimePolicy;
           return cwd === null
             ? Effect.succeed({})
-            : cursorWorkspaceMcpServers(cwd, adapterOptions.environment, {
+            : cursorWorkspaceMcpServers(cwd, environment, {
                 includeProject: cursorLoadsProjectConfig(runtimePolicy, platform),
               }).pipe(
                 Effect.provideService(FileSystem.FileSystem, fileSystem),
@@ -2977,6 +2991,9 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
           readonly agentId?: string;
           readonly storeCwd?: string | undefined;
           readonly reportLaunch?: boolean;
+          /** Other callers pass the session's opening policy, so only a turn checks its variables. */
+          readonly forTurn?: boolean;
+          readonly isShellWake?: boolean;
         }) {
           const existing = yield* Ref.get(liveAgent);
           const cwd = openInput.runtimePolicy.cwd ?? process.cwd();
@@ -2992,7 +3009,14 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
             existing !== null &&
             openInput.operation === "resume" &&
             existing.nativeThreadId === openInput.agentId &&
-            existing.session.isAlive?.() !== false
+            existing.session.isAlive?.() !== false &&
+            (openInput.forTurn !== true ||
+              (yield* canReuseWorkspaceEnvironment(
+                existing,
+                openInput.runtimePolicy,
+                backgroundShells.size > 0,
+                openInput.isShellWake === true,
+              )))
           ) {
             return existing;
           }
@@ -3023,6 +3047,7 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
           if (openInput.reportLaunch === true) {
             yield* emitStartupPhase("launch");
           }
+          const environment = openInput.runtimePolicy.environment ?? {};
           const sdkSession = yield* runner
             .open({
               operation: openInput.operation,
@@ -3031,7 +3056,7 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
               options,
               threadId: openInput.threadId,
               providerSessionId: input.providerSessionId,
-              env: adapterOptions.environment,
+              env: environment,
             })
             .pipe(
               // The SDK session lives until this session closes it, not until the caller's scope ends.
@@ -3043,6 +3068,7 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
             nativeThreadId: sdkSession.agentId,
             storeCwd,
             session: sdkSession,
+            environment,
           } satisfies CursorLiveAgent;
           yield* Ref.set(liveAgent, next);
           if (sdkSession.ended !== undefined) {
@@ -3220,15 +3246,16 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
               modelSelection: turnInput.modelSelection,
               runtimePolicy: turnInput.runtimePolicy,
               reportLaunch: true,
+              forTurn: true,
+              isShellWake: shellWakes.delete(turnInput.message.messageId),
             });
+            const environment = withWorkspaceEnvironment(adapterOptions.environment, agent);
             const mcpSession = yield* McpProviderSession.withCommandsOnFirstUse(
               yield* mcpSessions.read(turnInput.threadId),
               {
                 agent: "cursor",
                 cwd: turnInput.runtimePolicy.cwd ?? process.cwd(),
-                environment: {
-                  ...adapterOptions.environment,
-                },
+                environment,
               },
             );
             const known = yield* Ref.get(told);
@@ -3310,7 +3337,7 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
               // Every inline server goes only here, read again each turn: Cursor checks an agent's own
               // servers against team MCP policy on every run, even when a send replaces them.
               const turnMcpServers: Record<string, McpServerConfig> = {
-                ...(yield* resolveWorkspaceMcpServers(turnInput.runtimePolicy)),
+                ...(yield* resolveWorkspaceMcpServers(turnInput.runtimePolicy, environment)),
                 ...mcpServers,
               };
               for (const name of blocked) delete turnMcpServers[name];
@@ -3583,6 +3610,9 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
                     providerThreadId: turnInput.providerThread.id,
                     runId: turnInput.runId,
                     cause,
+                    ...(isCursorBackgroundWorkBlocksRestartError(cause)
+                      ? { refusedBeforePrompt: true }
+                      : {}),
                   }),
               ),
             ),

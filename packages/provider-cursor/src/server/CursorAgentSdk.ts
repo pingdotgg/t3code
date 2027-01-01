@@ -14,6 +14,7 @@ import { NonNegativeInt, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationV2ProviderSession } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import type { ProviderAdapterTurnInput } from "@t3tools/provider-core/server/ProviderAdapter";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -25,6 +26,7 @@ import * as Semaphore from "effect/Semaphore";
 
 import * as CursorSdk from "./CursorSdk.ts";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
+import { type CursorWorkerEnvironment, cursorStoreRoot } from "./workerEnvironment.ts";
 
 export const CURSOR_AGENT_SDK_PROTOCOL = "cursor-agent-sdk.local" as const;
 export const CURSOR_PROVIDER = ProviderDriverKind.make("cursor");
@@ -126,7 +128,8 @@ export interface CursorAgentSdkOpenInput {
   readonly options: Omit<AgentOptions, "apiKey"> & { readonly apiKey?: string };
   readonly threadId: ThreadId;
   readonly providerSessionId: OrchestrationV2ProviderSession["id"];
-  readonly env?: NodeJS.ProcessEnv;
+  /** Laid over the host's environment in the worker. The in-process runner ignores it. */
+  readonly env?: CursorWorkerEnvironment;
 }
 
 export interface CursorAgentSdkSendInput<Error> {
@@ -221,7 +224,7 @@ export interface CursorAgentSdkTextGenerateInput {
   readonly model: NonNullable<AgentOptions["model"]>;
   readonly cwd: string;
   readonly stateRoot: string;
-  readonly env?: NodeJS.ProcessEnv;
+  readonly env?: CursorWorkerEnvironment;
 }
 
 export class CursorAgentSdkRunner extends Context.Service<
@@ -591,8 +594,23 @@ function listenForBackgroundShells(
 
 export const makeCursorAgentSdkRunner = Effect.fn("makeCursorAgentSdkRunner")(function* (
   protocolLoggerFor: (input: CursorAgentSdkOpenInput) => CursorAgentSdkProtocolLogger | undefined,
+  /** Keeps agents' history under this home when the process runs with another one. */
+  storeHome?: string,
 ) {
   const sdk = yield* CursorSdk.CursorSdk;
+  const platform = yield* HostProcess.Platform;
+  const storeLocation = (workspaceRef: string) =>
+    storeHome === undefined
+      ? { workspaceRef }
+      : {
+          workspaceRef,
+          stateRoot: cursorStoreRoot(
+            sdk.load().getDefaultSdkStateRoot,
+            storeHome,
+            workspaceRef,
+            platform,
+          ),
+        };
 
   // Prime with cursorsandbox before any Full access run; the SDK caches sandbox support per process.
   const sandboxSupportPrimeStarted = yield* Ref.make(false);
@@ -607,7 +625,7 @@ export const makeCursorAgentSdkRunner = Effect.fn("makeCursorAgentSdkRunner")(fu
           const cwd = typeof options.local?.cwd === "string" ? options.local.cwd : undefined;
           const platform = await sdk
             .load()
-            .createAgentPlatform(cwd === undefined ? {} : { workspaceRef: cwd });
+            .createAgentPlatform(cwd === undefined ? {} : storeLocation(cwd));
           const release = await platform.prewarmLocalWorkspace({
             ...(options.apiKey === undefined ? {} : { apiKey: options.apiKey }),
             local: {
@@ -641,7 +659,9 @@ export const makeCursorAgentSdkRunner = Effect.fn("makeCursorAgentSdkRunner")(fu
         }
         return Effect.tryPromise({
           try: async () => {
-            const candidate = await sdk.loadSqlite().SqliteLocalAgentStore.open({ workspaceRef });
+            const candidate = await sdk
+              .loadSqlite()
+              .SqliteLocalAgentStore.open(storeLocation(workspaceRef));
             return isDisposableCursorLocalStore(candidate) ? candidate : undefined;
           },
           catch: (cause) => runnerError(cause, method),

@@ -9,6 +9,7 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import * as Redacted from "effect/Redacted";
 
 import * as CursorAgentSdk from "./CursorAgentSdk.ts";
 import * as CursorAgentSdkProcessRunner from "./CursorAgentSdkProcessRunner.ts";
@@ -50,7 +51,7 @@ rl.on("line", (line) => {
       return;
     }
     rawWrite("non-json noise that must be ignored\\n");
-    const agentId = mode === "env-probe" ? "agent-" + (process.env.T3_ENV_PROBE || "none") : "agent-worker-1";
+    const agentId = mode === "env-probe" ? [process.env.T3_ENV_PROBE || process.env.T3CODE_CURSOR_STORE_HOME || "none", process.env.CURSOR_API_KEY].join(":") : "agent-worker-1";
     send({ type: "response", id: req.id, ok: true, result: { agentId } });
     return;
   }
@@ -499,7 +500,6 @@ describe("CursorAgentSdkProcessRunner", () => {
       Effect.gen(function* () {
         const scriptPath = yield* writeFakeWorker;
         const executable = yield* HostProcess.ExecutablePath;
-        const hostEnvironment = yield* HostProcess.Environment;
         const registeredPids: Array<number> = [];
         const runner = yield* CursorAgentSdkProcessRunner.makeCursorAgentSdkProcessRunner({
           resolveLaunch: Effect.succeed({
@@ -512,34 +512,49 @@ describe("CursorAgentSdkProcessRunner", () => {
             },
           }),
           protocolLoggerFor: () => undefined,
-        });
-        const ambient = yield* runner.open(openInput);
-        const sameAsHost = yield* runner.open({
-          ...openInput,
-          env: { ...hostEnvironment },
-        });
-        const hello = yield* runner.open({
-          ...openInput,
-          env: { ...hostEnvironment, T3_ENV_PROBE: "hello" },
-        });
-        const helloAgain = yield* runner.open({
-          ...openInput,
-          env: { ...hostEnvironment, T3_ENV_PROBE: "hello" },
-        });
-        const other = yield* runner.open({
-          ...openInput,
-          env: { ...hostEnvironment, T3_ENV_PROBE: "other" },
-        });
-        assert.equal(ambient.agentId, "agent-none");
-        assert.equal(sameAsHost.agentId, "agent-none");
-        assert.equal(hello.agentId, "agent-hello");
-        assert.equal(helloAgain.agentId, "agent-hello");
-        assert.equal(other.agentId, "agent-other");
-        assert.lengthOf(registeredPids, 3);
-        yield* Effect.all(
-          [ambient.close, sameAsHost.close, hello.close, helloAgain.close, other.close],
-          { discard: true },
+        }).pipe(
+          Effect.provideService(HostProcess.Environment, {
+            ...(yield* HostProcess.Environment),
+            CURSOR_API_KEY: "host-key",
+          }),
+          Effect.provideService(HostProcess.HomeDirectory, "/host-home"),
         );
+        const open = (env: Record<string, string>) =>
+          runner.open({
+            ...openInput,
+            env: Object.fromEntries(
+              Object.entries(env).map(([name, value]) => [name, Redacted.make(value)]),
+            ),
+          });
+        const sessions = [
+          yield* runner.open(openInput),
+          // An instance's own sign-in key neither splits workers nor reaches the worker.
+          yield* open({ CURSOR_API_KEY: "instance-key" }),
+          yield* open({ T3_ENV_PROBE: "hello" }),
+          yield* open({ T3_ENV_PROBE: "hello", CURSOR_API_KEY: "instance-key" }),
+          // Another home keeps agents' history under the host's.
+          yield* open({ HOME: "/instance-home", USERPROFILE: "/instance-home" }),
+        ];
+        assert.deepEqual(
+          sessions.map((session) => session.agentId),
+          [
+            "none:host-key",
+            "none:host-key",
+            "hello:host-key",
+            "hello:host-key",
+            "/host-home:host-key",
+          ],
+        );
+        yield* runner.textGenerate!({
+          prompt: "title",
+          apiKey: "key",
+          model: { id: "default" },
+          cwd: "/tmp",
+          stateRoot: "/tmp",
+          env: { T3_ENV_PROBE: Redacted.make("hello") },
+        });
+        assert.lengthOf(registeredPids, 3);
+        yield* Effect.forEach(sessions, (session) => session.close, { discard: true });
       }),
     ).pipe(Effect.provide(NodeServices.layer)),
   );

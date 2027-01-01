@@ -2,6 +2,7 @@ import type { ListRunsOptions, SDKAgent } from "@cursor/sdk";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import { ProviderSessionId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -12,6 +13,7 @@ import { vi } from "vite-plus/test";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import * as CursorAgentSdk from "./CursorAgentSdk.ts";
 import * as CursorSdk from "./CursorSdk.ts";
+import { cursorStoreRoot } from "./workerEnvironment.ts";
 
 const cursorSdkMock = vi.hoisted(() => {
   const closeExecutionOrder: Array<string> = [];
@@ -211,6 +213,57 @@ describe("CursorAgentSdkRunner", () => {
       assert.isFalse(yield* session.runCheckpointed!(), "the follow-up has no checkpoint yet");
       assert.isTrue(yield* session.runCheckpointed!(run.runId));
       assert.isFalse(yield* session.runCheckpointed!(followUp.runId));
+      yield* session.close;
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("resumes from the store home when the process runs with another home", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const storeHome = yield* fileSystem.makeTempDirectoryScoped({ prefix: "cursor-store-" });
+      const loaders = yield* Effect.promise(() =>
+        vi.importActual<typeof import("./sdk.ts")>("./sdk.ts"),
+      );
+      const cwd = `${storeHome}/checkout`;
+      const stateRoot = cursorStoreRoot(
+        loaders.loadCursorSdk().getDefaultSdkStateRoot,
+        storeHome,
+        cwd,
+        yield* HostProcess.Platform,
+      );
+      assert.isTrue(stateRoot.startsWith(storeHome));
+      const store = yield* Effect.promise(() =>
+        loaders.loadCursorSqlite().SqliteLocalAgentStore.open({ workspaceRef: cwd, stateRoot }),
+      );
+      const agentId = yield* Effect.promise(async () => {
+        const platform = await loaders
+          .loadCursorSdk()
+          .createAgentPlatform({ localStore: store, workspaceRef: cwd });
+        const { agent } = await platform.store.createAgent({
+          agentId: "agent-pinned",
+          workspaceRef: cwd,
+        });
+        await store.dispose();
+        return agent.agentId;
+      });
+      const runner = yield* CursorAgentSdk.makeCursorAgentSdkRunner(
+        () => undefined,
+        storeHome,
+      ).pipe(
+        Effect.provideService(CursorSdk.CursorSdk, {
+          load: loaders.loadCursorSdk,
+          loadSqlite: loaders.loadCursorSqlite,
+        }),
+      );
+      const session = yield* runner.open({
+        operation: "resume",
+        agentId,
+        storeCwd: cwd,
+        options: { apiKey: "synthetic-cursor-key", local: { cwd } },
+        threadId: ThreadId.make("pinned-store"),
+        providerSessionId: ProviderSessionId.make("pinned-store"),
+      });
+      assert.equal(session.agentId, agentId);
       yield* session.close;
     }).pipe(Effect.provide(NodeServices.layer)),
   );

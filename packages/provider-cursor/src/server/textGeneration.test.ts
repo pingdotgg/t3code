@@ -330,9 +330,7 @@ describe("CursorTextGeneration", () => {
         },
       });
       expect(result.title).toBe("Worker title");
-      expect(textGenerate).toHaveBeenCalledWith(
-        expect.objectContaining({ env: { CURSOR_API_KEY: "test-cursor-key" } }),
-      );
+      expect(textGenerate).toHaveBeenCalledOnce();
       expect(cursorSdkMock.create).not.toHaveBeenCalled();
       expect(cursorSdkMock.storeOpen).not.toHaveBeenCalled();
     }).pipe(Effect.provide(layerTest)),

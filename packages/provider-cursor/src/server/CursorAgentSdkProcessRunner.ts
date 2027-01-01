@@ -30,6 +30,7 @@ import {
   deserializeWorkerError,
   encodeWorkerFrame,
 } from "./CursorAgentSdkWorkerProtocol.ts";
+import { type CursorWorkerEnvironment, resolveWorkerEnvironment } from "./workerEnvironment.ts";
 
 const WORKER_CLOSE_TIMEOUT = Duration.seconds(3);
 const WORKER_EXIT_TIMEOUT = Duration.seconds(2);
@@ -135,6 +136,8 @@ export const makeCursorAgentSdkProcessRunner = Effect.fn("makeCursorAgentSdkProc
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
     const agentScope = yield* AgentScope;
     const hostEnvironment = yield* HostProcess.Environment;
+    const platform = yield* HostProcess.Platform;
+    const hostHome = yield* HostProcess.HomeDirectory;
     const runnerContext = yield* Effect.context<never>();
     const activeCleanups = new Set<Effect.Effect<void>>();
 
@@ -719,10 +722,9 @@ export const makeCursorAgentSdkProcessRunner = Effect.fn("makeCursorAgentSdkProc
       };
     });
 
-    // Every session and text generation with the same environment shares one worker (~250 MB
-    // baseline). Local SDK agents inherit the worker's env, so distinct instance envs split.
-    const envKey = (env: NodeJS.ProcessEnv) => JSON.stringify(env, Object.keys(env).sort());
-
+    // Sessions and text generation share one worker per environment: a process per session
+    // duplicates the SDK's ~250 MB baseline and pages the host under concurrent threads. The SDK
+    // has no per-agent env, so only distinct variables split workers. Idle, a worker exits.
     interface WorkerLease {
       readonly key: string;
       readonly worker: SpawnedCursorWorker;
@@ -730,17 +732,21 @@ export const makeCursorAgentSdkProcessRunner = Effect.fn("makeCursorAgentSdkProc
     }
     const shared = new Map<string, WorkerLease>();
     const sharedLock = yield* Semaphore.make(1);
-    const acquireWorker = (env: NodeJS.ProcessEnv | undefined) =>
+    const acquireWorker = (overrides: CursorWorkerEnvironment | undefined) =>
       sharedLock.withPermits(1)(
         Effect.suspend(() => {
-          const effectiveEnv = env ?? hostEnvironment;
-          const key = envKey(effectiveEnv);
+          const { key, env } = resolveWorkerEnvironment(
+            hostEnvironment,
+            overrides,
+            platform,
+            hostHome,
+          );
           const existing = shared.get(key);
           if (existing !== undefined && existing.worker.isAlive()) {
             existing.users += 1;
             return Effect.succeed(existing);
           }
-          return spawnWorker(effectiveEnv).pipe(
+          return spawnWorker(env()).pipe(
             Effect.map((worker) => {
               const lease: WorkerLease = { key, worker, users: 1 };
               shared.set(key, lease);
