@@ -8132,6 +8132,81 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
+  it.effect.each(["an autonomous run", "the stopped run's late start"] as const)(
+    "[#70865] finishes a turn that meets %s while preparing after Stop",
+    (met) =>
+      Effect.gen(function* () {
+        const reconciling = yield* Deferred.make<void>();
+        const releaseReconcile = yield* Deferred.make<void>();
+        const wakeOffered = yield* Deferred.make<void>();
+        const late = met === "the stopped run's late start";
+        let activeCalls = 0;
+        const { harness, thread } = yield* openResumed(
+          [
+            ...promptSeq(),
+            ...(late ? [] : [execStart()]),
+            { type: "runtime_exit", status: "success" },
+            out("event.subscribe"),
+            ...activeSeq(),
+            ...interruptSeq(),
+            ...activeSeq(),
+            ...(late
+              ? []
+              : [
+                  execInt(),
+                  ev("session.inbox.enqueued", {
+                    inboxID: "msg_report",
+                    sessionID: SESSION,
+                    item: {
+                      type: "synthetic",
+                      payload: {
+                        text: '<shell id="sh_1" state="completed">\npassed\n</shell>',
+                        metadata: { source: "shell", shellID: "sh_1", state: "completed" },
+                      },
+                      delivery: "steer",
+                    },
+                  }),
+                  execStart(),
+                  delivered("msg_report"),
+                ]),
+            ...reqData("session.get", { sessionID: SESSION }, sessionInfo()),
+            ...(late ? [execStart()] : []),
+            ...promptSeq(),
+            ...(late ? [execInt(), execStart()] : []),
+            textEnded("msg_reply", "To this one."),
+            execOk(),
+          ],
+          {
+            external: true,
+            beforeResponse: (path) => {
+              if (path === "/api/session/active") {
+                const call = ++activeCalls;
+                // Call 1 is reconnect's reconcile; call 2 is Turn 2's unsettled check.
+                if (call === 1) {
+                  return Deferred.succeed(reconciling, undefined).pipe(
+                    Effect.andThen(Deferred.await(releaseReconcile)),
+                  );
+                }
+                // The late start is read only after OpenCode has answered that it is idle.
+                if (call === 2 && !late) return Deferred.await(wakeOffered);
+              }
+              if (late && activeCalls === 2 && path.endsWith(SESSION))
+                return Deferred.await(wakeOffered);
+              return Effect.void;
+            },
+          },
+        ).pipe(offerLayer(() => Deferred.succeed(wakeOffered, undefined).pipe(Effect.asVoid)));
+        const first = yield* thread.startTurn("hi");
+        yield* Deferred.await(reconciling);
+        yield* first.interrupt({ requestRuntimeRestart: true });
+        assert.equal((yield* first.awaitTerminal()).status, "interrupted");
+        yield* Deferred.succeed(releaseReconcile, undefined);
+        const second = yield* thread.turn("next");
+        assert.equal(second.terminal.status, "completed");
+        assert.include(asstTexts(harness), "To this one.");
+      }),
+  );
+
   it.effect("forks before a steer that reached OpenCode ahead of the next turn's prompt", () =>
     Effect.gen(function* () {
       const FORK = "ses_f1484db83ffeLGtrRCFimo1H0e";
