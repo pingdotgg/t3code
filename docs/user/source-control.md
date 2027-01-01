@@ -21,6 +21,8 @@ Update all clients first. On web or desktop select a `gh` account per owner in *
 
 Restart agent sessions after switching and verify the account before writing. Explicit provider credentials, external OpenCode, Grok Build, Copilot and Enterprise Server can use different logins. See [Copilot](./providers-copilot.md).
 
+T3's own clone, fetch and push follow the choice for HTTPS remotes on github.com and GHE.com once you run `gh auth setup-git`. Each submodule uses its own repository's choice. SSH remotes and other credential helpers keep their own login.
+
 ### Bitbucket tokens
 
 In **Source control & issues → Bitbucket Cloud**, prefer a repository, project or workspace access token. Grant repository and PR read/write, pipeline read for logs or write for reruns. Publishing requires a workspace token with `repository:admin`.
