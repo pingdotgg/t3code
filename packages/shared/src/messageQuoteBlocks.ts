@@ -24,7 +24,7 @@ export type MessageQuoteBlock =
 
 type ContextRecords = OrchestrationMessageContext["records"];
 
-const CONTEXT_LINK = /\[(?:\\.|[^\]\\])*\]\((t3-context:\/\/[^)\s]+)\)/g;
+const CONTEXT_LINK = /\[(?:\\.|[^[\]\\])*\]\((t3-context:\/\/[^)\s]+)\)/g;
 
 function responseRecord(href: string, records: ContextRecords | undefined) {
   const reference = parseComposerContextHref(href);
