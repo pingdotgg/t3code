@@ -41,6 +41,7 @@ describe("T3 device instructions", () => {
         block,
       );
       assert.notInclude(t3OrchestrationSystemPrompt(true, false, false), heading);
+      assert.notInclude(t3OrchestrationSystemPrompt(true, false, false), "`preview_*`");
       assert.isUndefined(t3OrchestrationSystemPrompt(false, true, true));
 
       assert.include(
@@ -125,6 +126,7 @@ describe("T3 device instructions", () => {
     });
     assert.include(withProxy, "including `delegate_task`");
     assert.include(withProxy, "tool_call({ name, arguments })");
+    assert.notMatch(withProxy, /`(?:preview|device)_\*`/);
     assert.notInclude(t3AcpPromptWithInstructions({ prompt: "Hi.", state }), "tool_call(");
   });
 
