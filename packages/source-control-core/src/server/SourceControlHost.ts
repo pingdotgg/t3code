@@ -17,6 +17,14 @@ import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
 import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
+/**
+ * Background non-git calls, such as the pull request sync sweep's, get slots of their own and take
+ * none from foreground reads or git. A provider may also answer them later to start fewer processes.
+ */
+export const Background = Context.Reference<boolean>("t3/vcs/VcsProcess/Background", {
+  defaultValue: () => false,
+});
+
 export interface SourceControlProcessInput {
   readonly operation: string;
   readonly command: string;

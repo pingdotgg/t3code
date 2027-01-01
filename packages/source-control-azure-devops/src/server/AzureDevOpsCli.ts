@@ -1,7 +1,13 @@
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as PlatformError from "effect/PlatformError";
+import * as Request from "effect/Request";
+import * as RequestResolver from "effect/RequestResolver";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -11,7 +17,11 @@ import {
   trimAsciiWhitespace,
 } from "@t3tools/contracts/baseSchemas";
 import type { SourceControlRepositoryVisibility } from "@t3tools/contracts/sourceControl";
-import type { VcsError, VcsProcessExitFailureKind } from "@t3tools/contracts/vcs";
+import {
+  VcsProcessExitError,
+  type VcsError,
+  type VcsProcessExitFailureKind,
+} from "@t3tools/contracts/vcs";
 
 import * as SourceControlHost from "@t3tools/source-control-core/server/SourceControlHost";
 import { decodeGitRemotePathSeparators } from "@t3tools/shared/git";
@@ -228,12 +238,17 @@ export class AzureDevOpsCli extends Context.Service<
       /** The remote T3 selected; without one, the checkout's primary remote scopes the command. */
       readonly remoteUrl?: string;
       readonly stdin?: string;
+      /**
+       * A read that changes nothing, so it may be run again. Background work shares one `az`
+       * process between such reads, and waits for the others in it.
+       */
+      readonly batchable?: boolean;
     }) => Effect.Effect<SourceControlHost.SourceControlProcessOutput, AzureDevOpsCliError>;
 
     /**
-     * `execute` for several reads at once, each with its own outcome. Where the interpreter is
-     * known they share one `az` process; a command that fails there runs again through `execute`,
-     * so only reads belong here.
+     * `execute` for several reads at once, each with its own outcome. Where one process answers
+     * sooner than several they share one; a command it cannot answer runs again through
+     * `execute`, so only reads belong here.
      */
     readonly executeAll: <const Commands extends ReadonlyArray<ReadonlyArray<string>>>(input: {
       readonly cwd: string;
@@ -516,20 +531,30 @@ export interface AzureCliInvocation {
   /** Arguments `az` needs before the caller's, to run the CLI in UTF-8 mode. */
   readonly args: ReadonlyArray<string>;
   readonly env?: NodeJS.ProcessEnv;
-  /** Arguments that run `BATCH_SCRIPT` in the same interpreter; absent where only the launcher is known. */
-  readonly batchArgs?: ReadonlyArray<string>;
+  /** Runs `BATCH_SCRIPT` in az's own interpreter; absent where only the launcher is known. */
+  readonly batch?: {
+    readonly command: string;
+    readonly args: ReadonlyArray<string>;
+    readonly env: NodeJS.ProcessEnv;
+    /**
+     * Whether reads someone waits for share it too. Only on Windows does Python start slowly
+     * enough that one process answers sooner than several side by side.
+     */
+    readonly foreground: boolean;
+  };
 }
 
 /**
- * Runs each command on stdin through az's own entry module, as the launcher would, and ends what
- * it wrote to each stream with `<boundary> <exit code>`. Starting Python is most of an `az` call
- * on Windows, and here it is paid once.
+ * Runs each command on stdin through az's own entry module, in the directory it was asked from, as
+ * the launcher would, and ends what it wrote to each stream with `<boundary> <exit code>`. The
+ * interpreter starts once and az reads the stored login once for all of them.
  */
-const BATCH_SCRIPT = `import json, runpy, sys, traceback
+const BATCH_SCRIPT = `import json, os, runpy, sys, traceback
 boundary = sys.argv[1]
-for args in json.load(sys.stdin):
+for cwd, args in json.load(sys.stdin):
     sys.argv = ["az", *args]
     try:
+        os.chdir(cwd)
         runpy.run_module("azure.cli", run_name="__main__")
         code = 0
     except SystemExit as exit:
@@ -544,9 +569,34 @@ for args in json.load(sys.stdin):
 // The host's own cap for one command's output, kept for each command of a batch.
 const BATCH_OUTPUT_BYTES_PER_COMMAND = 1_000_000;
 
+// Reads of one sweep arrive a few milliseconds apart, after their cache checks.
+const BATCH_WINDOW = Duration.millis(10);
+const BATCH_COMMANDS = 20;
+const BATCH_RERUN_CONCURRENCY = 4;
+/**
+ * Where `az` cannot be batched, how long a background read is answered by what the same read last
+ * found. Watched and linked pull requests are read every minute or two.
+ */
+const UNBATCHED_REUSE_MS = 3 * 60_000;
+const UNBATCHED_REUSE_CAPACITY = 512;
+
+interface BatchCommand {
+  readonly cwd: string;
+  readonly args: ReadonlyArray<string>;
+}
+
 const encodeCommands = Schema.encodeSync(
-  Schema.fromJsonString(Schema.Array(Schema.Array(Schema.String))),
+  Schema.fromJsonString(Schema.Array(Schema.Tuple([Schema.String, Schema.Array(Schema.String)]))),
 );
+
+class BatchedRead extends Request.Class<
+  BatchCommand & {
+    readonly maxOutputBytes: number;
+    readonly run: Effect.Effect<SourceControlHost.SourceControlProcessOutput, AzureDevOpsCliError>;
+  },
+  SourceControlHost.SourceControlProcessOutput,
+  AzureDevOpsCliError
+> {}
 
 /** What each command of a batch wrote to one stream, and the exit code its marker carries. */
 function batchSegments(output: string, boundary: string) {
@@ -565,30 +615,57 @@ function batchSegments(output: string, boundary: string) {
 }
 
 /**
- * `-X utf8` is the only way in: the launcher's `-I` implies `-E`, so `PYTHONUTF8` and
+ * On Windows `-X utf8` is the only way in: the launcher's `-I` implies `-E`, so `PYTHONUTF8` and
  * `PYTHONIOENCODING` are ignored, and the ANSI code page loses text `az` cannot encode.
  * Resolved once when the service is built: installing `az` later needs a restart.
  */
-export const azureCliInvocation = Effect.fn("AzureDevOpsCli.invocation")(function* () {
-  if ((yield* HostProcess.Platform) !== "win32") {
-    return { command: "az", args: [] } satisfies AzureCliInvocation;
-  }
-  const resolveExecutable = yield* SpawnExecutableResolution;
-  const env = yield* HostProcess.Environment;
-  const launcher = yield* Effect.promise(async () => resolveExecutable("az", "win32", env));
-  const installFor = yield* AzureCliInstallLocation;
-  const install = launcher === undefined ? undefined : installFor(launcher);
-  // Unrecognized installs (pipx's Scripts\az.exe) keep the launcher and today's decode.
-  return install === undefined
-    ? ({ command: "az", args: [] } satisfies AzureCliInvocation)
-    : ({
-        command: install.interpreter,
-        args: ["-X", "utf8", "-IBm", "azure.cli"],
-        // What the launcher sets before running this same interpreter.
-        env: { AZ_INSTALLER: install.installer },
-        batchArgs: ["-X", "utf8", "-IB", "-c", BATCH_SCRIPT],
-      } satisfies AzureCliInvocation);
-});
+export const azureCliInvocation = Effect.fn("AzureDevOpsCli.invocation")(
+  function* (): Effect.fn.Return<AzureCliInvocation> {
+    const platform = yield* HostProcess.Platform;
+    const resolveExecutable = yield* SpawnExecutableResolution;
+    const env = yield* HostProcess.Environment;
+    const installFor = yield* AzureCliInstallLocation;
+    const interpreter = yield* Effect.promise(async () => {
+      const launcher = await resolveExecutable("az", platform, env);
+      const install = launcher === undefined ? undefined : installFor(launcher, env);
+      if (install === undefined) return undefined;
+      for (const candidate of install.interpreters) {
+        // A path was checked where the launcher was read; a name is looked up as the launcher would.
+        const command = /[\\/]/u.test(candidate)
+          ? candidate
+          : await resolveExecutable(candidate, platform, env);
+        if (command !== undefined) return { command, install };
+      }
+      return undefined;
+    });
+    // Unrecognized installs (pipx's Scripts\az.exe, a wrapper script) keep the launcher.
+    if (interpreter === undefined) return { command: "az", args: [] };
+    const { command, install } = interpreter;
+    return platform === "win32"
+      ? {
+          command,
+          args: ["-X", "utf8", ...install.options, "-Bm", "azure.cli"],
+          env: install.env,
+          batch: {
+            command,
+            args: ["-X", "utf8", ...install.options, "-B", "-c", BATCH_SCRIPT],
+            env: install.env,
+            foreground: true,
+          },
+        }
+      : {
+          // One command still goes through the launcher, which is what the user runs.
+          command: "az",
+          args: [],
+          batch: {
+            command,
+            args: [...install.options, "-c", BATCH_SCRIPT],
+            env: install.env,
+            foreground: false,
+          },
+        };
+  },
+);
 
 /**
  * `--option=value` for free text. az replaces a value starting with `@` by that file's
@@ -603,44 +680,220 @@ export const textOption = (option: string, value: string) =>
 export const make = Effect.gen(function* () {
   const { process } = yield* SourceControlHost.SourceControlHost;
   const invocation = yield* azureCliInvocation();
+  const homeDirectory = yield* HostProcess.HomeDirectory;
+
+  const readPrimaryRemote = (cwd: string, timeoutMs: number) =>
+    process
+      .run({
+        operation: "AzureDevOpsCli.resolveScope",
+        command: "git",
+        args: ["remote", "-v"],
+        cwd,
+        env: {
+          GIT_DIR: undefined,
+          GIT_WORK_TREE: undefined,
+          GIT_COMMON_DIR: undefined,
+          GIT_INDEX_FILE: undefined,
+          GIT_OBJECT_DIRECTORY: undefined,
+          GIT_ALTERNATE_OBJECT_DIRECTORIES: undefined,
+        },
+        timeoutMs,
+        maxOutputBytes: 64 * 1024,
+        allowNonZeroExit: true,
+      })
+      .pipe(
+        Effect.map((remotes) =>
+          remotes.exitCode === 0 && !remotes.stdoutTruncated && !remotes.stdoutInvalidUtf8
+            ? primaryRemoteUrl(remotes.stdout)
+            : null,
+        ),
+        Effect.orElseSucceed(() => null),
+      );
+
+  // Reads of one checkout that start together share a lookup, so they reach one batch together.
+  // Nothing is kept once it answers: the remote may change before the next read.
+  const remoteLookups = new Map<string, Deferred.Deferred<string | null>>();
+  const sharedPrimaryRemote = (cwd: string) =>
+    Effect.suspend(() => {
+      const running = remoteLookups.get(cwd);
+      if (running !== undefined) return Deferred.await(running);
+      const lookup = Deferred.makeUnsafe<string | null>();
+      remoteLookups.set(cwd, lookup);
+      return readPrimaryRemote(cwd, AZ_TIMEOUT_MS).pipe(
+        Effect.onExit((exit) => {
+          remoteLookups.delete(cwd);
+          return Deferred.succeed(lookup, Exit.isSuccess(exit) ? exit.value : null);
+        }),
+      );
+    });
+
+  const failure = (input: BatchCommand, cause: VcsError) =>
+    AzureDevOpsCommandFailedError.fromVcsError(
+      { operation: "execute", command: "az", cwd: input.cwd, argumentCount: input.args.length },
+      cause,
+    );
+
+  /**
+   * One process for the commands, each answered as `execute` would: its output, or the failure az
+   * named. Undefined is a command the batch could not answer, to be run by itself.
+   */
+  const executeBatch = Effect.fn("AzureDevOpsCli.executeBatch")(function* (input: {
+    readonly commands: ReadonlyArray<BatchCommand>;
+    readonly batch: NonNullable<AzureCliInvocation["batch"]>;
+  }) {
+    // Random, so nothing a command prints can pass for the marker that ends its output.
+    const boundary = SecureRandom.uuidV4Unsafe();
+    return yield* process
+      .run({
+        operation: "AzureDevOpsCli.executeBatch",
+        command: input.batch.command,
+        args: [...input.batch.args, boundary],
+        // Each command changes to its own directory, so one that is gone fails alone.
+        cwd: homeDirectory,
+        env: input.batch.env,
+        stdin: encodeCommands(input.commands.map((command) => [command.cwd, command.args])),
+        timeoutMs: AZ_TIMEOUT_MS,
+        maxOutputBytes: input.commands.length * BATCH_OUTPUT_BYTES_PER_COMMAND,
+      })
+      .pipe(
+        Effect.map((output) => {
+          const stdout = batchSegments(output.stdout, boundary);
+          const stderr = batchSegments(output.stderr, boundary);
+          return input.commands.map((command, index) => {
+            const written = stdout[index];
+            const logged = stderr[index];
+            if (written === undefined || logged === undefined) return undefined;
+            if (written.exitCode === "0") {
+              return Result.succeed({
+                ...output,
+                stdout: written.text,
+                stderr: logged.text,
+                stdoutTruncated: false,
+                stderrTruncated: false,
+              });
+            }
+            // Asking again would only repeat a sign-in, throttling or missing pull request.
+            const failureKind = classifyAzFailure(logged.text);
+            return failureKind === null
+              ? undefined
+              : Result.fail(
+                  failure(
+                    command,
+                    VcsProcessExitError.fromProcessExit(
+                      {
+                        operation: "AzureDevOpsCli.executeBatch",
+                        command: "az",
+                        cwd: command.cwd,
+                        argumentCount: command.args.length,
+                      },
+                      {
+                        exitCode: Number(written.exitCode) || 1,
+                        stderr: logged.text,
+                        stderrTruncated: false,
+                      },
+                      failureKind,
+                      { notFoundDetail: "Pull request not found." },
+                    ),
+                  ),
+                );
+          });
+        }),
+        // Whatever the batch could not answer is asked again, one command per process.
+        Effect.orElseSucceed(() => []),
+      );
+  });
+
+  // One key for every checkout: these reads name their organization, so worktrees share a process.
+  const batchedReads =
+    invocation.batch === undefined
+      ? null
+      : RequestResolver.makeWith<BatchedRead>({
+          batchKey: () => "az",
+          delay: Effect.sleep(BATCH_WINDOW),
+          collectWhile: () => true,
+          runAll: Effect.fnUntraced(
+            function* (entries) {
+              const answered =
+                entries.length < 2 || invocation.batch === undefined
+                  ? []
+                  : yield* executeBatch({
+                      commands: entries.map(({ request }) => request),
+                      batch: invocation.batch,
+                    });
+              yield* Effect.forEach(
+                entries,
+                (entry, index) => {
+                  const answer = answered[index];
+                  // Alone, the host applies the read's own limit.
+                  const fits =
+                    answer !== undefined &&
+                    (Result.isFailure(answer) ||
+                      Buffer.byteLength(answer.success.stdout) <= entry.request.maxOutputBytes);
+                  return (fits ? Effect.fromResult(answer) : entry.request.run).pipe(
+                    Effect.exit,
+                    Effect.map((exit) => entry.completeUnsafe(exit)),
+                  );
+                },
+                { concurrency: BATCH_RERUN_CONCURRENCY, discard: true },
+              );
+            },
+            Effect.provideService(SourceControlHost.Background, true),
+          ),
+        }).pipe(RequestResolver.batchN(BATCH_COMMANDS));
+
+  const reusable = new Map<
+    string,
+    { readonly output: SourceControlHost.SourceControlProcessOutput; readonly expiresAt: number }
+  >();
+  /**
+   * For an `az` that cannot be batched: background reads repeat what the same read found within
+   * `UNBATCHED_REUSE_MS`. A read someone waits for always runs, and replaces what is kept.
+   */
+  const reuse = Effect.fnUntraced(function* (
+    args: ReadonlyArray<string>,
+    run: Effect.Effect<SourceControlHost.SourceControlProcessOutput, AzureDevOpsCliError>,
+  ) {
+    const key = args.join("\0");
+    const known = reusable.get(key);
+    if (
+      known !== undefined &&
+      known.expiresAt > (yield* Clock.currentTimeMillis) &&
+      (yield* SourceControlHost.Background)
+    ) {
+      return known.output;
+    }
+    const output = yield* run;
+    const found = output.stdout.trim();
+    // A branch's pull request has to show once it is opened, so a list that found none is not kept.
+    if (found.length === 0 || output.stdoutTruncated || (args[2] === "list" && found === "[]")) {
+      reusable.delete(key);
+      return output;
+    }
+    if (reusable.size >= UNBATCHED_REUSE_CAPACITY) reusable.clear();
+    reusable.set(key, {
+      output,
+      expiresAt: (yield* Clock.currentTimeMillis) + UNBATCHED_REUSE_MS,
+    });
+    return output;
+  });
 
   const execute: AzureDevOpsCli["Service"]["execute"] = Effect.fn("AzureDevOpsCli.execute")(
     function* (input) {
+      // Only reads with nothing of their own to wait on or send can share a process or an answer.
+      const shareable =
+        input.batchable === true && input.stdin === undefined && input.timeoutMs === undefined;
       let args = input.args;
       if (detectsScope(args)) {
         // Windows az running in WSL cannot inspect the server's Linux checkout.
         const remoteUrl =
           input.remoteUrl ??
-          (yield* process
-            .run({
-              operation: "AzureDevOpsCli.resolveScope",
-              command: "git",
-              args: ["remote", "-v"],
-              cwd: input.cwd,
-              env: {
-                GIT_DIR: undefined,
-                GIT_WORK_TREE: undefined,
-                GIT_COMMON_DIR: undefined,
-                GIT_INDEX_FILE: undefined,
-                GIT_OBJECT_DIRECTORY: undefined,
-                GIT_ALTERNATE_OBJECT_DIRECTORIES: undefined,
-              },
-              timeoutMs: input.timeoutMs ?? AZ_TIMEOUT_MS,
-              maxOutputBytes: 64 * 1024,
-              allowNonZeroExit: true,
-            })
-            .pipe(
-              Effect.map((remotes) =>
-                remotes.exitCode === 0 && !remotes.stdoutTruncated && !remotes.stdoutInvalidUtf8
-                  ? primaryRemoteUrl(remotes.stdout)
-                  : null,
-              ),
-              Effect.orElseSucceed(() => null),
-            ));
+          (yield* shareable
+            ? sharedPrimaryRemote(input.cwd)
+            : readPrimaryRemote(input.cwd, input.timeoutMs ?? AZ_TIMEOUT_MS));
         if (remoteUrl !== null) args = scopeAzureCliArgs(args, remoteUrl);
       }
-      return yield* process
-        .run({
+      const run = Effect.suspend(() =>
+        process.run({
           operation: "AzureDevOpsCli.execute",
           command: invocation.command,
           args: [...invocation.args, ...args],
@@ -651,63 +904,28 @@ export const make = Effect.gen(function* () {
           notFoundDetail: "Pull request not found.",
           timeoutMs: input.timeoutMs ?? AZ_TIMEOUT_MS,
           ...(input.maxOutputBytes === undefined ? {} : { maxOutputBytes: input.maxOutputBytes }),
-        })
-        .pipe(
-          Effect.mapError((error) =>
-            AzureDevOpsCommandFailedError.fromVcsError(
-              {
-                operation: "execute",
-                command: "az",
-                cwd: input.cwd,
-                argumentCount: input.args.length,
-              },
-              error,
-            ),
-          ),
-        );
+        }),
+      ).pipe(Effect.mapError((error) => failure(input, error)));
+      if (!shareable) {
+        // Anything else may change what a read would find.
+        reusable.clear();
+        return yield* run;
+      }
+      // With `--detect true` left in, az reads the organization from the directory it runs in.
+      if (detectsScope(args)) return yield* run;
+      if (batchedReads === null) return yield* reuse(args, run);
+      if (!(yield* SourceControlHost.Background)) return yield* run;
+      return yield* Effect.request(
+        new BatchedRead({
+          cwd: input.cwd,
+          args,
+          maxOutputBytes: input.maxOutputBytes ?? BATCH_OUTPUT_BYTES_PER_COMMAND,
+          run,
+        }),
+        batchedReads,
+      );
     },
   );
-
-  const executeBatch = Effect.fn("AzureDevOpsCli.executeBatch")(function* (input: {
-    readonly cwd: string;
-    readonly commands: ReadonlyArray<ReadonlyArray<string>>;
-    readonly batchArgs: ReadonlyArray<string>;
-  }) {
-    // Random, so nothing a command prints can pass for the marker that ends its output.
-    const boundary = SecureRandom.uuidV4Unsafe();
-    return yield* process
-      .run({
-        operation: "AzureDevOpsCli.executeBatch",
-        command: invocation.command,
-        args: [...input.batchArgs, boundary],
-        cwd: input.cwd,
-        ...(invocation.env === undefined ? {} : { env: invocation.env }),
-        stdin: encodeCommands(input.commands),
-        timeoutMs: AZ_TIMEOUT_MS,
-        maxOutputBytes: input.commands.length * BATCH_OUTPUT_BYTES_PER_COMMAND,
-      })
-      .pipe(
-        Effect.map((output) => {
-          const stdout = batchSegments(output.stdout, boundary);
-          const stderr = batchSegments(output.stderr, boundary);
-          return input.commands.map((_, index) => {
-            const written = stdout[index];
-            const logged = stderr[index];
-            return written?.exitCode === "0" && logged !== undefined
-              ? {
-                  ...output,
-                  stdout: written.text,
-                  stderr: logged.text,
-                  stdoutTruncated: false,
-                  stderrTruncated: false,
-                }
-              : undefined;
-          });
-        }),
-        // Whatever the batch could not answer is asked again, one command per process.
-        Effect.orElseSucceed(() => []),
-      );
-  });
 
   const executeAll: AzureDevOpsCli["Service"]["executeAll"] = Effect.fn(
     "AzureDevOpsCli.executeAll",
@@ -716,18 +934,21 @@ export const make = Effect.gen(function* () {
     readonly commands: ReadonlyArray<ReadonlyArray<string>>;
     readonly concurrency: number;
   }) {
-    const { batchArgs } = invocation;
+    const { batch } = invocation;
     const answered =
-      batchArgs === undefined || input.commands.length < 2 || input.commands.some(detectsScope)
+      batch?.foreground !== true || input.commands.length < 2 || input.commands.some(detectsScope)
         ? []
-        : yield* executeBatch({ ...input, batchArgs });
+        : yield* executeBatch({
+            commands: input.commands.map((args) => ({ cwd: input.cwd, args })),
+            batch,
+          });
     const results = yield* Effect.forEach(
       input.commands,
       (args, index) => {
-        const output = answered[index];
-        return output === undefined
+        const answer = answered[index];
+        return answer === undefined
           ? Effect.result(execute({ cwd: input.cwd, args }))
-          : Effect.succeed(Result.succeed(output));
+          : Effect.succeed(answer);
       },
       { concurrency: input.concurrency },
     );
@@ -798,6 +1019,7 @@ export const make = Effect.gen(function* () {
       return executeJson({
         cwd: input.cwd,
         ...remoteOf(input),
+        batchable: true,
         args: [
           "repos",
           "pr",
@@ -853,6 +1075,7 @@ export const make = Effect.gen(function* () {
       return executeJson({
         cwd: input.cwd,
         ...remoteOf(input),
+        batchable: true,
         args: ["repos", "pr", "show", "--detect", "true", "--id", id],
       }).pipe(
         Effect.map((result) => result.stdout.trim()),

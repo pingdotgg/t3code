@@ -4,7 +4,9 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import * as TestClock from "effect/testing/TestClock";
 
+import * as SourceControlHostModule from "@t3tools/source-control-core/server/SourceControlHost";
 import type * as SourceControlHost from "@t3tools/source-control-core/server/SourceControlHost";
 import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -34,6 +36,8 @@ const layerSupport = Layer.mergeAll(
   }),
   NodeServices.layer,
   Layer.succeed(HostProcess.Platform, "linux"),
+  // Whatever `az` this machine has, these cases see a launcher they cannot read.
+  Layer.succeed(AzureCliInstallLocation, () => undefined),
 );
 const layer = Layer.mergeAll(AzureDevOpsCli.layer.pipe(Layer.provide(layerSupport)), layerSupport);
 
@@ -323,9 +327,11 @@ describe("AzureDevOpsCli.layer", () => {
 
 describe("azureCliInvocation", () => {
   const launcher = "C:\\Program Files\\Microsoft SDKs\\Azure\\CLI2\\wbin\\az.cmd";
+  const interpreter = "C:\\Program Files\\Microsoft SDKs\\Azure\\CLI2\\python.exe";
   const msi: AzureCliInstall = {
-    interpreter: "C:\\Program Files\\Microsoft SDKs\\Azure\\CLI2\\python.exe",
-    installer: "MSI",
+    interpreters: [interpreter],
+    options: ["-I"],
+    env: { AZ_INSTALLER: "MSI" },
   };
 
   const invocationFor = (install: AzureCliInstall | undefined) =>
@@ -338,14 +344,14 @@ describe("azureCliInvocation", () => {
 
   it.effect("runs the install's interpreter in UTF-8 mode", () =>
     Effect.gen(function* () {
-      const { batchArgs, ...invocation } = yield* invocationFor(msi);
+      const { batch, ...invocation } = yield* invocationFor(msi);
       assert.deepStrictEqual(invocation, {
-        command: msi.interpreter,
-        args: ["-X", "utf8", "-IBm", "azure.cli"],
+        command: interpreter,
+        args: ["-X", "utf8", "-I", "-Bm", "azure.cli"],
         env: { AZ_INSTALLER: "MSI" },
       });
       // The batch runs in the same isolated UTF-8 interpreter, so the checkout is never on its path.
-      assert.deepStrictEqual(batchArgs?.slice(0, 4), ["-X", "utf8", "-IB", "-c"]);
+      assert.deepStrictEqual(batch?.args.slice(0, 5), ["-X", "utf8", "-I", "-B", "-c"]);
     }),
   );
 });
@@ -357,7 +363,11 @@ describe("AzureDevOpsCli.executeAll", () => {
     Layer.succeed(HostProcess.Platform, "win32"),
     Layer.succeed(HostProcess.Environment, { PATH: "C:\\tools" }),
     Layer.succeed(SpawnExecutableResolution, async () => "C:\\CLI2\\wbin\\az.cmd"),
-    Layer.succeed(AzureCliInstallLocation, () => ({ interpreter, installer: "MSI" as const })),
+    Layer.succeed(AzureCliInstallLocation, () => ({
+      interpreters: [interpreter],
+      options: ["-I"],
+      env: { AZ_INSTALLER: "MSI" },
+    })),
   );
   const show = (id: string) => ["repos", "pr", "show", "--detect", "false", "--id", id];
 
@@ -386,8 +396,10 @@ describe("AzureDevOpsCli.executeAll", () => {
 
       const [batch, ...reruns] = mockRun.mock.calls.map(([input]) => input);
       expect(batch?.command).toBe(interpreter);
-      expect(batch?.args.slice(0, 4)).toEqual(["-X", "utf8", "-IB", "-c"]);
-      expect(JSON.parse(batch?.stdin ?? "")).toEqual([show("1"), show("2"), show("3")]);
+      expect(batch?.args.slice(0, 5)).toEqual(["-X", "utf8", "-I", "-B", "-c"]);
+      expect(JSON.parse(batch?.stdin ?? "")).toEqual(
+        ["1", "2", "3"].map((id) => ["/repo", show(id)]),
+      );
       // The failed read goes through `execute`, which is what classifies its error.
       expect(reruns.map((input) => input.args.slice(-7))).toEqual([show("2")]);
       expect(
@@ -415,6 +427,171 @@ describe("AzureDevOpsCli.executeAll", () => {
       expect(
         results.map((result) => (result._tag === "Success" ? result.success.stdout : null)),
       ).toEqual(['{"id":1}', '{"id":2}']);
+    }).pipe(Effect.provide(layer)),
+  );
+});
+
+describe("AzureDevOpsCli background reads", () => {
+  const remoteUrl = "https://dev.azure.com/acme/project/_git/repo";
+  const pullRequest = (id: number) =>
+    JSON.stringify({
+      pullRequestId: id,
+      title: `Pull request ${id}`,
+      sourceRefName: `refs/heads/feature-${id}`,
+      targetRefName: "refs/heads/main",
+      status: "active",
+      creationDate: "2026-01-02T00:00:00.000Z",
+    });
+  const background = Effect.provideService(SourceControlHostModule.Background, true);
+  const debian = Layer.mergeAll(
+    layerSupport,
+    Layer.succeed(SpawnExecutableResolution, async () => "/usr/bin/az"),
+    Layer.succeed(AzureCliInstallLocation, () => ({
+      interpreters: ["/opt/az/bin/python3"],
+      options: ["-I"],
+      env: { AZ_INSTALLER: "DEB" },
+    })),
+  );
+  const azCalls = () => mockRun.mock.calls.map(([input]) => input);
+
+  it.live("answers branch lookups from separate worktrees with one process", () =>
+    Effect.gen(function* () {
+      mockRun.mockImplementation((input) => {
+        const boundary = input.args.at(-1) ?? "";
+        const commands: ReadonlyArray<[string, ReadonlyArray<string>]> = JSON.parse(
+          input.stdin ?? "[]",
+        );
+        const branchNumber = (args: ReadonlyArray<string>) =>
+          Number(/^--source-branch=feature-(\d+)$/u.exec(args[5] ?? "")?.[1]);
+        return Effect.succeed({
+          ...processOutput(
+            commands
+              .map(([, args]) => `[${pullRequest(branchNumber(args))}]\n${boundary} 0\n`)
+              .join(""),
+          ),
+          stderr: commands.map(() => `${boundary} 0\n`).join(""),
+        });
+      });
+      const az = yield* AzureDevOpsCli.AzureDevOpsCli;
+      const worktrees = Array.from({ length: 12 }, (_, index) => `/worktrees/thread-${index + 1}`);
+      const found = yield* Effect.forEach(
+        worktrees,
+        (cwd, index) =>
+          az.listPullRequests({
+            cwd,
+            remoteUrl,
+            headSelector: `feature-${index + 1}`,
+            state: "all",
+          }),
+        { concurrency: 4 },
+      ).pipe(background);
+
+      expect(found.map(([first]) => first?.number)).toEqual(worktrees.map((_, index) => index + 1));
+      // Four lookups run at a time, as GitManager allows; each round is one interpreter.
+      expect(azCalls().map((input) => [input.command, input.env])).toEqual(
+        Array.from({ length: 3 }, () => ["/opt/az/bin/python3", { AZ_INSTALLER: "DEB" }]),
+      );
+      // Each command names its organization and runs in the worktree it was asked from.
+      const commands = azCalls().flatMap((input) => JSON.parse(input.stdin ?? "[]"));
+      expect(commands.map(([cwd]: [string]) => cwd)).toEqual(worktrees);
+      expect(commands[0][1]).toEqual(
+        expect.arrayContaining([
+          "--detect",
+          "false",
+          "--organization",
+          "https://dev.azure.com/acme",
+        ]),
+      );
+    }).pipe(Effect.provide(AzureDevOpsCli.layer.pipe(Layer.provide(debian)))),
+  );
+
+  it.live("reports a sign-in failure from the batch without asking again", () =>
+    Effect.gen(function* () {
+      mockRun.mockImplementation((input) => {
+        const boundary = input.args.at(-1) ?? "";
+        return Effect.succeed({
+          ...processOutput(`${pullRequest(1)}\n${boundary} 0\n${boundary} 1\n`),
+          stderr: `${boundary} 0\nERROR: Before you can run Azure DevOps commands, you need to run the login command (az login if using AAD/MSA identity else az devops login if using PAT token) to setup credentials.\n${boundary} 1\n`,
+        });
+      });
+      const az = yield* AzureDevOpsCli.AzureDevOpsCli;
+      const [first, second] = yield* Effect.all(
+        [
+          Effect.result(az.getPullRequest({ cwd: "/repo", reference: "1", remoteUrl })),
+          Effect.result(az.getPullRequest({ cwd: "/repo", reference: "2", remoteUrl })),
+        ],
+        { concurrency: 2 },
+      ).pipe(background);
+
+      assert.strictEqual(first._tag, "Success");
+      assert.strictEqual(
+        second._tag === "Failure" ? second.failure._tag : null,
+        "AzureDevOpsCliAuthenticationError",
+      );
+      expect(azCalls()).toHaveLength(1);
+    }).pipe(Effect.provide(AzureDevOpsCli.layer.pipe(Layer.provide(debian)))),
+  );
+
+  it.effect("runs a read someone waits for at once, through the launcher", () =>
+    Effect.gen(function* () {
+      mockRun.mockImplementation(() => Effect.succeed(processOutput(pullRequest(1))));
+      const az = yield* AzureDevOpsCli.AzureDevOpsCli;
+      yield* Effect.all(
+        [
+          az.getPullRequest({ cwd: "/repo", reference: "1", remoteUrl }),
+          az.getPullRequest({ cwd: "/repo", reference: "2", remoteUrl }),
+        ],
+        { concurrency: 2 },
+      );
+
+      expect(azCalls().map((input) => [input.command, input.stdin])).toEqual([
+        ["az", undefined],
+        ["az", undefined],
+      ]);
+    }).pipe(Effect.provide(AzureDevOpsCli.layer.pipe(Layer.provide(debian)))),
+  );
+
+  it.effect("repeats an answer for three minutes where az cannot be batched", () =>
+    Effect.gen(function* () {
+      mockRun.mockImplementation((input) =>
+        Effect.succeed(
+          processOutput(
+            input.args.includes("list")
+              ? "[]"
+              : pullRequest(Number(input.args[input.args.indexOf("--id") + 1])),
+          ),
+        ),
+      );
+      const az = yield* AzureDevOpsCli.AzureDevOpsCli;
+      const show = (reference: string) => az.getPullRequest({ cwd: "/repo", reference, remoteUrl });
+      const sweep = Effect.forEach(["1", "2"], show, { concurrency: 2 }).pipe(background);
+      const shows = () => azCalls().filter((input) => input.args.includes("show")).length;
+
+      yield* sweep;
+      yield* TestClock.adjust("1 minute");
+      yield* sweep;
+      expect(shows()).toBe(2);
+
+      // Opening the pull request reads it again, and later sweeps repeat that answer.
+      yield* show("1");
+      expect(shows()).toBe(3);
+
+      // A branch with no pull request yet is looked up every time.
+      const list = az
+        .listPullRequests({ cwd: "/repo", remoteUrl, headSelector: "feature", state: "all" })
+        .pipe(background);
+      yield* list;
+      yield* list;
+      expect(azCalls().filter((input) => input.args.includes("list"))).toHaveLength(2);
+
+      yield* TestClock.adjust("3 minutes");
+      yield* sweep;
+      expect(shows()).toBe(5);
+
+      // A change made through az ends every kept answer.
+      yield* az.execute({ cwd: "/repo", args: ["repos", "pr", "update", "--id", "1"] });
+      yield* sweep;
+      expect(shows()).toBe(7);
     }).pipe(Effect.provide(layer)),
   );
 });
