@@ -90,24 +90,33 @@ describe("createFilesViewedStore", () => {
     release();
   });
 
-  it("splits a large Viewed range and only rolls back the failed batch", async () => {
+  it("refreshes a split Viewed range once and only rolls back failed batches", async () => {
     using t = setup();
     const scope = t.store.scope(first);
     const release = scope.subscribe(() => {});
-    const paths = Array.from({ length: 501 }, (_, i) => `file-${i}.ts`);
+    const paths = Array.from({ length: 1001 }, (_, i) => `file-${i}.ts`);
     for (const path of paths) scope.setViewed(path, true);
     await vi.advanceTimersByTimeAsync(400);
 
     const batches = t.send.mock.calls.map(([, files]) => files);
-    expect(batches.map((files) => files.length)).toEqual([500, 1]);
+    expect(batches.map((files) => files.length)).toEqual([500, 500, 1]);
     expect(batches.flat().map((file) => file.path)).toEqual(paths);
 
     t.settles[0]?.(AsyncResult.success(undefined));
-    t.settles[1]?.(AsyncResult.failure(Cause.fail("nope")));
     await vi.advanceTimersByTimeAsync(0);
+    expect(t.refresh).not.toHaveBeenCalled();
+    t.answerFor(first, answer(false));
+    expect(scope.getSnapshot().size).toBe(paths.length);
+
+    t.settles[1]?.(AsyncResult.failure(Cause.fail("nope")));
+    t.settles[2]?.(AsyncResult.failure(Cause.fail("nope")));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(t.refresh).toHaveBeenCalledTimes(1);
+    expect(t.reportFailure).toHaveBeenCalledTimes(1);
     expect(scope.getSnapshot().size).toBe(500);
     expect(scope.getSnapshot().has("file-500.ts")).toBe(false);
-    expect(t.reportFailure).toHaveBeenCalledTimes(1);
+    t.answerFor(first, answer(false));
+    expect(scope.getSnapshot().size).toBe(0);
     release();
   });
 
