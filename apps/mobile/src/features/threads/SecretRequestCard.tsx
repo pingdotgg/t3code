@@ -50,7 +50,7 @@ import { Chip } from "../../components/ui/Chip";
 
 const LOCK_SYMBOL: AppSymbolName = { ios: "lock", android: "lock" };
 const PRIVATE_SYMBOL: AppSymbolName = { ios: "checkmark.shield", android: "lock" };
-type FillSecret = (value: string) => boolean;
+type FillSecret = (value: string, consume: () => boolean) => boolean;
 const pendingRequests = new Map<string, Set<FillSecret>>();
 
 /** Web's paste fill: the newest pending card in the thread with an empty secret field takes the key. */
@@ -58,9 +58,11 @@ export function fillPendingSecretRequest(
   environmentId: EnvironmentId,
   threadId: string,
   value: string,
+  /** Takes the key out of the draft; false leaves the field empty. */
+  consume: () => boolean,
 ) {
   const requests = pendingRequests.get(`${environmentId}\u0000${threadId}`);
-  return requests ? [...requests].reverse().some((fill) => fill(value)) : false;
+  return requests ? [...requests].reverse().some((fill) => fill(value, consume)) : false;
 }
 
 const NO_SOURCES: ReadonlyArray<SecretRequestSource> = [];
@@ -132,7 +134,13 @@ function PendingSecretRequestForm(props: {
       : NO_SOURCES;
   const [sourceId, setSourceId] = useState<SecretProviderId | null>(null);
   const source = sources.find((candidate) => candidate.id === sourceId) ?? null;
-  const [values, setValues] = useState<Readonly<Record<string, string>>>({});
+  const [values, renderValues] = useState<Readonly<Record<string, string>>>({});
+  // Two pastes, or typing and a paste, can share a frame; the later one must see the earlier one.
+  const latestValues = useRef(values);
+  const setValues = (next: typeof values) => {
+    latestValues.current = next;
+    renderValues(next);
+  };
   const [references, setReferences] = useState<Readonly<Record<string, string>>>({});
   const draft: SecretRequestDraft = { source, values, references };
   const [submitting, setSubmitting] = useState(false);
@@ -140,21 +148,24 @@ function PendingSecretRequestForm(props: {
   // Submit then a tap can both run before a re-render; this guard is synchronous.
   const inFlight = useRef(false);
   const inputRefs = useRef<Array<SecretTextInputHandle | null>>([]);
-  const fill = useEffectEvent((value: string) => {
+  const fill = useEffectEvent((value: string, consume: () => boolean) => {
     if (inFlight.current || source !== null) return false;
     const input = inputs.find(
-      (candidate) => candidate.secret && !secretRequestValue(values, candidate.key).trim(),
+      (candidate) =>
+        candidate.secret && !secretRequestValue(latestValues.current, candidate.key).trim(),
     );
     if (!input) return false;
-    setError(null);
-    setValues((current) => ({ ...current, [input.key]: value }));
+    if (consume()) {
+      setError(null);
+      setValues({ ...latestValues.current, [input.key]: value });
+    }
     return true;
   });
   const requestKey = `${props.environmentId}\u0000${item.threadId}`;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- register the mounted request as a paste target for this thread
   useEffect(() => {
     const requests = pendingRequests.get(requestKey) ?? new Set<FillSecret>();
-    const take = (value: string) => fill(value);
+    const take: FillSecret = (value, consume) => fill(value, consume);
     pendingRequests.set(requestKey, requests.add(take));
     return () => {
       requests.delete(take);
@@ -287,7 +298,7 @@ function PendingSecretRequestForm(props: {
             value={secretRequestText(draft, input)}
             onChangeText={(value) => {
               if (reference === null) {
-                setValues((current) => ({ ...current, [input.key]: value }));
+                setValues({ ...latestValues.current, [input.key]: value });
               } else {
                 setReferences((current) => ({ ...current, [input.key]: value }));
                 setError(null);

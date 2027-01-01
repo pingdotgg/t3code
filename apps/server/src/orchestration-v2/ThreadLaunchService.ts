@@ -135,6 +135,8 @@ export interface ThreadLaunchInput {
   readonly toolOverrides?: ThreadToolOverrides;
   /** The group a new thread starts in. */
   readonly group?: ThreadGroup;
+  /** Starts a new thread as a captain. */
+  readonly captain?: boolean;
   readonly workspaceStrategy: ThreadLaunchWorkspaceStrategy;
   readonly initialMessage?: ThreadLaunchInitialMessage;
   readonly importedNativeThread?: {
@@ -1038,7 +1040,13 @@ const make = Effect.gen(function* () {
                     baseRefName,
                     path: null,
                   },
-                  { progress, preparedCheckout },
+                  {
+                    progress,
+                    preparedCheckout,
+                    launchId: runId ?? threadId,
+                    checkoutIsTaken: (root) =>
+                      worktreeIsShared(root, threadId).pipe(Effect.orElseSucceed(() => true)),
+                  },
                 )
                 .pipe(
                   Effect.catchIf(
@@ -1099,7 +1107,8 @@ const make = Effect.gen(function* () {
         yield* Scope.close(checkoutScope, Exit.void);
         worktreePath = worktree.path;
         branch = worktree.refName;
-        createdWorktreePath = worktreePath;
+        // A plain worktree is claimed when made. One that a retry took over is not, so it is kept.
+        if (taskPlan !== null) createdWorktreePath = worktreePath;
         createdBranch = branch;
         yield* setupTracker.update(threadId, (snapshot) => ({
           ...snapshot,
@@ -1791,6 +1800,7 @@ const make = Effect.gen(function* () {
                 : { reviewPullRequest: input.reviewPullRequest }),
               ...(input.toolOverrides === undefined ? {} : { toolOverrides: input.toolOverrides }),
               ...(input.group === undefined ? {} : { group: input.group }),
+              ...(input.captain === true ? { captain: true } : {}),
               ...(input.importedNativeThread === undefined
                 ? {}
                 : { importedNativeThread: input.importedNativeThread }),
