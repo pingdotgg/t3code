@@ -505,9 +505,24 @@ it.each([
     expected: false,
   },
   {
+    name: "usable when no account lists a custom alias",
+    accounts: [
+      { driver: "codex", models: ["unrelated-model"], windows: [spent("primary", 1)] },
+      { driver: "claudeAgent", models: ["another-model"], windows: [] },
+    ],
+    incompleteListings: true,
+    expected: false,
+  },
+  {
+    name: "usable when the only account has no model listing",
+    accounts: [{ driver: "codex", windows: [spent("primary", 1)] }],
+    incompleteListings: true,
+    expected: false,
+  },
+  {
     name: "usable when another driver's model list is unreadable",
     accounts: [
-      { driver: "codex", models: ["other-model"], windows: [spent("primary", 1)] },
+      { driver: "codex", models: ["chat-model"], windows: [spent("primary", 1)] },
       { driver: "claudeAgent", windows: [] },
     ],
     incompleteListings: true,

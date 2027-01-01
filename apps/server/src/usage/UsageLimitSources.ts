@@ -486,13 +486,14 @@ export function hubPoolExhausted(
   if (hubs.length === 0 || hubs.some((hub) => hub.error || hub.unreadProviders?.length))
     return false;
   const resolved = resolveCodexTextGenerationModel(provider.models, model);
-  const routes = hubRoutes(hubs, provider.driver, resolved.model);
+  // A driver match alone cannot tell which account serves an unlisted alias.
+  const routes = hubRoutes(hubs, provider.driver, resolved.model, { requireListedModel: true });
   let matched = false;
   for (const hub of hubs) {
     const readAt = Date.parse(hub.checkedAt);
     for (const account of hub.accounts) {
-      // Without its listing, another driver could still serve the requested alias.
-      if (account.driver !== provider.driver && account.models === undefined) return false;
+      // An unread listing can hide another eligible account.
+      if (account.models === undefined) return false;
       if (!routes(account)) continue;
       matched = true;
       const { driver, usageLimits } = account;
