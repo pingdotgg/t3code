@@ -565,7 +565,22 @@ describe("document preview contents", () => {
                 { data: { "text/html": [""] } },
                 { data: { "text/html": [], "text/plain": "array fallback" } },
                 { data: { "text/html": "", "text/plain": "\u001b[1mstring fallback\u001b[0m" } },
+                {
+                  output_type: "display_data",
+                  data: {
+                    "text/html": [],
+                    "text/plain": ["<IPython.core.display.HTML object>"],
+                  },
+                },
                 { data: { "text/html": "  ", "text/plain": "space fallback" } },
+                {
+                  output_type: "display_data",
+                  data: {
+                    "text/html": "",
+                    "text/plain": "<IPython.core.display.HTML object>",
+                    "application/vnd.plotly.v1+json": { data: [] },
+                  },
+                },
                 { output_type: "stream", text: ["\u001b[", "32m42\u001b[0m\n"] },
                 {
                   output_type: "stream",
@@ -699,6 +714,7 @@ describe("document preview contents", () => {
             { kind: "text", text: "array fallback" },
             { kind: "text", text: "string fallback" },
             { kind: "text", text: "space fallback" },
+            { kind: "text", text: "<IPython.core.display.HTML object>" },
             { kind: "text", text: "42\n" },
             { kind: "text", text: "100%|##########|\ndone\nX ready\n" },
             { kind: "html", text: "<b>Results</b>" },

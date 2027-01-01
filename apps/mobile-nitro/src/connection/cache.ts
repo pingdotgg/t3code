@@ -1,7 +1,9 @@
 import {
   ORCHESTRATION_CACHE_SCHEMA_VERSION,
   Persistence,
+  rememberServerConfigDigest,
   StoredServerConfig,
+  storedServerConfig,
   decodeOrDiscardOrchestrationCache,
   decodeStoredServerConfig,
   decodeStoredThreadSnapshot,
@@ -219,7 +221,9 @@ function tryFastDecodeStoredServerConfig(
       return null;
     }
     config.settings = decodeServerSettings(config.settings);
-    return Option.some(config as unknown as ServerConfig);
+    const decoded = config as unknown as ServerConfig;
+    if (typeof parsed.digest === "string") rememberServerConfigDigest(decoded, parsed.digest);
+    return Option.some(decoded);
   } catch {
     return null;
   }
@@ -457,11 +461,9 @@ export const layer = Layer.sync(Persistence.EnvironmentCacheStore, () => {
     saveServerConfig: Effect.fn("NitroCache.saveServerConfig")(function* (environmentId, config) {
       yield* waitForLaunchSettled;
       yield* waitUntilScrollIdle;
-      const encoded = yield* encodeStoredServerConfig({
-        schemaVersion: 1,
-        environmentId,
-        config,
-      }).pipe(Effect.mapError(persistenceError("save-server-config")));
+      const encoded = yield* encodeStoredServerConfig(
+        storedServerConfig(environmentId, config),
+      ).pipe(Effect.mapError(persistenceError("save-server-config")));
       yield* write(paths.serverConfig(environmentId), encoded, "save-server-config");
       serverConfigReuse.forget(environmentId);
     }),
