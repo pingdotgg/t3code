@@ -144,6 +144,8 @@ const REPOSITORY_CONCURRENCY = 12;
 const REPOSITORY_SEARCH_CHUNK = 100;
 // Unlike a search, a request for independent pages can return the full limit per repository.
 const REPOSITORY_PAGE_CHUNK = 10;
+// A host may resolve those pages one after another, so full ones could reach its time limit.
+const REPOSITORY_PAGE_CHUNK_ROWS = 300;
 const FILTERED_LIST_READS = 5;
 
 // Host reads spawn CLIs and hit low quotas; briefly share results and identical in-flight reads.
@@ -2161,7 +2163,11 @@ const make = Effect.gen(function* () {
       const size =
         group[0]!.api.listChangeRequestPages === undefined
           ? REPOSITORY_SEARCH_CHUNK
-          : Math.min(REPOSITORY_PAGE_CHUNK, Math.ceil(group.length / REPOSITORY_CONCURRENCY));
+          : Math.min(
+              REPOSITORY_PAGE_CHUNK,
+              Math.max(1, Math.floor(REPOSITORY_PAGE_CHUNK_ROWS / limit)),
+              Math.ceil(group.length / REPOSITORY_CONCURRENCY),
+            );
       for (let start = 0; start < group.length; start += size) {
         chunks.push(group.slice(start, start + size));
       }

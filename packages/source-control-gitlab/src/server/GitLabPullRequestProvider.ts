@@ -110,8 +110,9 @@ const PROJECT_MERGE_CAPABILITIES_TTL = Duration.minutes(15);
 const READ_CACHE_CAPACITY = 256;
 /** A host's GitLab version only changes on upgrade. */
 const GRAPHQL_LIST_SUPPORT_TTL = Duration.hours(1);
-/** One failed version read keeps every checkout on its host off GraphQL, so it is asked again sooner. */
-const FAILED_GRAPHQL_LIST_SUPPORT_TTL = Duration.minutes(5);
+const THROTTLED_GRAPHQL_LIST_SUPPORT_TTL = Duration.minutes(1);
+/** How long a host that failed a grouped list, often by timing out, is read project by project. */
+const GROUPED_LIST_REJECTED_TTL = Duration.hours(1);
 
 // Only the version probe is shared. The checkout tells glab where to run it.
 class ListHost {
@@ -189,14 +190,15 @@ export const make = Effect.gen(function* () {
   );
   const graphqlListSupport = yield* Cache.makeWith(
     ({ cwd, host }: ListHost) => {
-      // A host whose version read fails may keep failing it; remember REST rather than ask each poll.
+      // A host whose version read fails keeps failing it; remember REST rather than ask each poll.
+      // GraphQL can be throttled while REST still answers.
       return cli.supportsGraphqlList({ cwd, host }).pipe(
+        Effect.catchTags({ GitLabCliRateLimitError: () => Effect.succeed(null) }),
         Effect.catchIf(
           (cause) =>
             cause._tag !== "GitLabCliUnavailableError" &&
-            cause._tag !== "GitLabCliAuthenticationError" &&
-            cause._tag !== "GitLabCliRateLimitError",
-          () => Effect.succeed(null),
+            cause._tag !== "GitLabCliAuthenticationError",
+          () => Effect.succeed(false),
         ),
       );
     },
@@ -206,10 +208,15 @@ export const make = Effect.gen(function* () {
         Exit.isFailure(exit)
           ? Duration.zero
           : exit.value === null
-            ? FAILED_GRAPHQL_LIST_SUPPORT_TTL
+            ? THROTTLED_GRAPHQL_LIST_SUPPORT_TTL
             : GRAPHQL_LIST_SUPPORT_TTL,
     },
   );
+  const groupedListRejected = yield* Cache.make({
+    capacity: READ_CACHE_CAPACITY,
+    timeToLive: GROUPED_LIST_REJECTED_TTL,
+    lookup: (_host: string) => Effect.succeed(false),
+  });
   const projectMergeCapabilities = yield* Cache.makeWith(
     (key: string) => {
       const [cwd, repository, host] = JSON.parse(key) as [string, string, string];
@@ -415,8 +422,21 @@ export const make = Effect.gen(function* () {
     listChangeRequestPages: Effect.fn("GitLabPullRequestProvider.listChangeRequestPages")(
       function* (input) {
         const pages = new Map<string, ProviderChangeRequestPage>();
-        if (!(yield* Cache.get(graphqlListSupport, new ListHost(input)))) return pages;
-        const batches = yield* cli.listMergeRequestPages(input);
+        const graphql = yield* Cache.get(graphqlListSupport, new ListHost(input)).pipe(
+          Effect.orElseSucceed(() => false),
+        );
+        if (!graphql || (yield* Cache.get(groupedListRejected, input.host))) return pages;
+        const batches = yield* cli
+          .listMergeRequestPages(input)
+          .pipe(
+            Effect.tapError((error) =>
+              error._tag === "GitLabCliUnavailableError" ||
+              error._tag === "GitLabCliRateLimitError" ||
+              error._tag === "GitLabCliAuthenticationError"
+                ? Effect.void
+                : Cache.set(groupedListRejected, input.host, true),
+            ),
+          );
         for (const [path, batch] of batches) {
           pages.set(path, listPage(input, batch, batch.listStates));
         }
@@ -436,8 +456,8 @@ export const make = Effect.gen(function* () {
         ? Cache.get(graphqlListSupport, new ListHost(input))
         : Effect.succeed(input.cursor.resumeAfter !== undefined)
       ).pipe(
-        // A shared probe may have run in a checkout that no longer exists.
-        Effect.catchTags({ GitLabCliUnavailableError: () => Effect.succeed(false) }),
+        // Without a known version the REST list still answers, only with fewer filters.
+        Effect.orElseSucceed(() => false),
         Effect.flatMap((graphql) =>
           cli.listMergeRequests({
             cwd: input.cwd,
