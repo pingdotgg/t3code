@@ -1523,12 +1523,6 @@ const hasTableContent = (element: Element): boolean =>
   Boolean(element.textContent?.trim()) ||
   element.querySelector("img, [data-markdown-copy], input") !== null;
 
-const COPIED_ELEMENT = "img, [data-markdown-copy], input, code:not(:empty)";
-const hasCopiedContent = (node: Node): boolean =>
-  Boolean(node.textContent?.trim()) ||
-  (isElementNode(node) &&
-    (node.matches(COPIED_ELEMENT) || node.querySelector(COPIED_ELEMENT) !== null));
-
 // An endpoint can clone empty item or table wrappers at any nesting depth.
 function emptyListBoundary(
   ancestor: Node,
@@ -1624,7 +1618,7 @@ function cloneWithListMarkers(range: Range, container: Element): void {
     }
     if (source.tagName === "LI" && clone.tagName === "LI") {
       // The wrapper preserves nesting, but its checkbox belongs to the unselected parent task.
-      const firstContent = [...clone.childNodes].find(hasCopiedContent);
+      const firstContent = [...clone.childNodes].find((child) => serializeNodes([child]).trim());
       if (firstContent && isList(firstContent)) continue;
       const checkbox = source.querySelector(LIST_ITEM_CHECKBOX);
       if (checkbox && !clone.querySelector(LIST_ITEM_CHECKBOX)) {
