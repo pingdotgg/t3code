@@ -428,7 +428,7 @@ export const makeAzureDevOpsRest = Effect.fnUntraced(function* (input: {
       `${read.organization}/${read.path}?${query}`,
       maxBytes,
     );
-    if (body === null || (!read.unwrap && read.shows === undefined)) return body;
+    if (body === null) return null;
     const json = decodeJson(body);
     if (Exit.isFailure(json)) return null;
     const rows = read.unwrap ? (isList(json.value) ? json.value.value : null) : [json.value];

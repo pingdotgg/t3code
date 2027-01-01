@@ -198,13 +198,19 @@ describe("makeAzureDevOpsRest", () => {
     }),
   );
 
-  it.effect("hands az a response past the output limit", () =>
+  it.effect.each([
+    { kind: "past the output limit", body: JSON.stringify({ title: "x".repeat(64) }) },
+    { kind: "cut short", body: '{"value":[' },
+  ])("hands az a response $kind", ({ body }) =>
     Effect.gen(function* () {
       const { rest } = yield* setup({
         login: Effect.succeed(login("entra")),
-        respond: () => json({ title: "x".repeat(64) }),
+        respond: () => new Response(body, { headers: { "content-type": "application/json" } }),
       });
-      expect(yield* rest.read({ args: show(), maxOutputBytes: 16 })).toBeNull();
+      const threads = scoped(
+        "devops invoke --area git --resource pullRequestThreads --route-parameters project=web repositoryId=api pullRequestId=42",
+      );
+      expect(yield* rest.read({ args: threads, maxOutputBytes: 16 })).toBeNull();
     }),
   );
 
