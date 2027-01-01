@@ -265,9 +265,9 @@ export function isProviderCheckPending(
 /** A warning still offers the models of sub-providers that report no problem of their own. */
 export function isProviderSnapshotHealthy(snapshot: ProviderReadinessSnapshot): boolean {
   if (snapshot.status === "ready") return true;
-  if (snapshot.status !== "warning") return false;
+  if (snapshot.status !== "warning" || snapshot.subProviders === undefined) return false;
   const usable = new Set(
-    snapshot.subProviders?.flatMap((subProvider) =>
+    snapshot.subProviders.flatMap((subProvider) =>
       subProvider.unavailableReason === undefined ? [subProvider.name] : [],
     ),
   );

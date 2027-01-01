@@ -36,6 +36,8 @@ interface ProviderSnapshotState {
   // null preserves an explicitly cleared plan across probes and enrichment.
   readonly usageAuthLabel: string | null | undefined;
   readonly checked: boolean;
+  // Whether the last check's own usage read had its credential rejected.
+  readonly credentialRejected: boolean;
   // False while an explicit refresh holds publication for its one-shot enrichment.
   readonly published: boolean;
 }
@@ -135,6 +137,15 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
   readonly recoverUsageOnInterval?: boolean;
   /** Rereads shown usage windows on the interval; an undefined result keeps the current reading. */
   readonly refreshUsageOnInterval?: Effect.Effect<UsageLimitsProbeResult>;
+  /**
+   * For a provider whose check turns a rejected usage read into a warning. A later usage-only read
+   * that disagrees with the last check runs one full check. Until then the interval runs only
+   * `recheck`, so a rejected credential needs no recurring server starts.
+   */
+  readonly credential?: {
+    readonly isRejected: (usageLimits: ServerProvider["usageLimits"]) => boolean;
+    readonly recheck: Effect.Effect<UsageLimitsProbeResult>;
+  };
   readonly invalidateUsageCache?: Effect.Effect<void>;
   readonly enrichSnapshot?: (input: {
     readonly settings: Settings;
@@ -179,6 +190,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
     enrichmentGeneration: 0,
     usageAuthLabel: undefined,
     checked: false,
+    credentialRejected: false,
     published: true,
   });
   const settingsRef = yield* Ref.make(initialSettings);
@@ -418,6 +430,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
               enrichmentGeneration: nextGeneration,
               usageAuthLabel,
               checked: true,
+              credentialRejected: input.credential?.isRejected(probedSnapshot.usageLimits) ?? false,
               published: !deferPublish,
             },
           ] as const;
@@ -534,11 +547,11 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
     checkUsageLimits: Effect.Effect<UsageLimitsProbeResult>,
   ) {
     const { snapshot: before } = yield* Ref.get(snapshotStateRef);
-    if (!canRefreshUsage(before)) return;
+    if (!canRefreshUsage(before)) return false;
     const { usageLimits: probed, auth: probedAuth } = unpackUsageLimitsProbe(
       yield* checkUsageLimits,
     );
-    if (probed === undefined) return;
+    if (probed === undefined) return false;
     const next = yield* Ref.modify(snapshotStateRef, (state) => {
       if (!state.snapshot.enabled || state.snapshot.auth.status === "unauthenticated") {
         return [null, state] as const;
@@ -610,6 +623,16 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
     if (next !== null) {
       yield* PubSub.publish(changesPubSub, next);
     }
+    if (input.credential === undefined) return false;
+    const rejected = input.credential.isRejected(probed);
+    // A read that failed for another reason says nothing about the credential.
+    if (!rejected && probed.unavailable?.reason === "probeFailed") return false;
+    return rejected !== (yield* Ref.get(snapshotStateRef)).credentialRejected;
+  });
+
+  // Callers hold `refreshSemaphore` and have released `usageRefreshSemaphore`.
+  const recheckCredential = Effect.gen(function* () {
+    yield* applySnapshotBase(yield* input.getSettings, { forceRefresh: true, deferFailure: true });
   });
 
   const refreshUsage = Effect.fn("ManagedServerProvider.refreshUsage")(function* () {
@@ -626,9 +649,17 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
             ? Effect.void
             : restore(
                 checkUsageLimits
-                  ? usageRefreshSemaphore.withPermits(1)(
-                      release.pipe(Effect.andThen(applyUsageLimitsProbe(checkUsageLimits))),
-                    )
+                  ? usageRefreshSemaphore
+                      .withPermits(1)(
+                        release.pipe(Effect.andThen(applyUsageLimitsProbe(checkUsageLimits))),
+                      )
+                      .pipe(
+                        Effect.flatMap((recheck) =>
+                          recheck
+                            ? refreshSemaphore.withPermits(1)(recheckCredential)
+                            : Effect.void,
+                        ),
+                      )
                   : refreshSemaphore.withPermits(1)(
                       release.pipe(
                         Effect.andThen(input.invalidateUsageCache ?? Effect.void),
@@ -644,8 +675,11 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
     );
   });
 
-  const intervalUsageRead = (snapshot: ServerProvider) => {
-    if (!snapshot.installed || snapshot.status !== "ready") return undefined;
+  const intervalUsageRead = ({ snapshot, credentialRejected }: ProviderSnapshotState) => {
+    if (!snapshot.installed) return undefined;
+    // Without a listed catalog the full check still has to recover that.
+    if (credentialRejected && snapshot.modelsRetained) return input.credential?.recheck;
+    if (snapshot.status !== "ready") return undefined;
     if (snapshot.auth.status !== "authenticated") return undefined;
     if (input.recoverUsageOnInterval && snapshot.usageLimits?.unavailable?.reason === "probeFailed")
       return input.checkUsageLimits;
@@ -659,16 +693,18 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
   const refreshOnInterval = Effect.fn("ManagedServerProvider.refreshOnInterval")(function* (
     deferFailure: boolean,
   ) {
-    const { snapshot } = yield* Ref.get(snapshotStateRef);
+    const state = yield* Ref.get(snapshotStateRef);
+    const { snapshot } = state;
     if (!snapshot.enabled) return;
-    const usageRead = intervalUsageRead(snapshot);
+    const usageRead = intervalUsageRead(state);
     if (!usageRead) {
       if (needsProviderRefresh(snapshot)) {
         yield* applySnapshotBase(yield* input.getSettings, { forceRefresh: true, deferFailure });
       }
       return;
     }
-    yield* usageRefreshSemaphore.withPermits(1)(applyUsageLimitsProbe(usageRead));
+    if (yield* usageRefreshSemaphore.withPermits(1)(applyUsageLimitsProbe(usageRead)))
+      yield* recheckCredential;
   });
 
   const shouldRefreshOnInterval = Effect.gen(function* () {
@@ -677,7 +713,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
     // republish a snapshot that differs in checkedAt.
     if (
       !state.snapshot.enabled ||
-      (!intervalUsageRead(state.snapshot) && !needsProviderRefresh(state.snapshot))
+      (!intervalUsageRead(state) && !needsProviderRefresh(state.snapshot))
     ) {
       return false;
     }

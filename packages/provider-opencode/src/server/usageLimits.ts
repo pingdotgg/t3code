@@ -1,6 +1,9 @@
 import * as NodeSqlite from "node:sqlite";
 
-import type { ServerProviderUsageWindow } from "@t3tools/contracts/providerUsageLimits";
+import type {
+  ServerProviderUsageLimits,
+  ServerProviderUsageWindow,
+} from "@t3tools/contracts/providerUsageLimits";
 import * as Cause from "effect/Cause";
 import * as Digest from "effect/crypto/Digest";
 import * as DateTime from "effect/DateTime";
@@ -86,9 +89,12 @@ const readStoredApiKey = (databasePath: string, integrationId: "opencode" | "ope
     catch: (cause) => new OpenCodeCredentialReadError({ databasePath, cause }),
   }).pipe(Effect.orElseSucceed(() => ""));
 
-/** Reported when OpenCode Go rejected every key; the provider check compares against it. */
+/** Reported when OpenCode Go rejected every key. */
 export const OPENCODE_GO_KEY_REJECTED_MESSAGE =
   "OpenCode Go usage request failed (HTTP 401). Check the OpenCode Go API key.";
+
+export const isOpenCodeGoKeyRejected = (limits: ServerProviderUsageLimits | undefined) =>
+  limits?.unavailable?.message === OPENCODE_GO_KEY_REJECTED_MESSAGE;
 
 /** External OpenCode servers own their credentials; never read the host's account for them. */
 export const readOpenCodeGoUsageLimits = Effect.fn("readOpenCodeGoUsageLimits")(function* (input: {

@@ -798,15 +798,15 @@ const openCode2ReadyMessage = (version: string, count: number) =>
   `OpenCode ${version} lists ${count} model${count === 1 ? "" : "s"}.`;
 
 /**
- * OpenCode lists models without validating the Go key. Its other providers still run, so pickers
- * keep the models, and unknown auth rechecks on the interval until the key works.
+ * OpenCode lists models without validating the Go key. Its other providers still run, so a
+ * completed listing stays selectable and authoritative.
  */
 export const withOpenCodeGoKeyRejection = <T extends ServerProviderDraft>(snapshot: T) => ({
   ...snapshot,
   status: "warning" as const,
   auth: { ...snapshot.auth, status: "unknown" as const },
   message: OPENCODE_GO_KEY_REJECTED_MESSAGE,
-  ...(snapshot.models.length > 0 ? { modelsRetained: true } : {}),
+  ...(snapshot.status === "ready" ? { modelsRetained: true } : {}),
 });
 
 /** A catalog read after the check reports the same health the check would have. */

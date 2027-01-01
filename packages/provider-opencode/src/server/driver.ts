@@ -42,7 +42,7 @@ import type { ProviderTextGeneration } from "@t3tools/provider-core/server/textG
 import { ProviderDriverError } from "@t3tools/provider-core/server/errors";
 import { openCodeUsageReader, type OpenCodeUsageReaderEnv } from "./usage.ts";
 import { withUsageAccess, workspaceUsage } from "@t3tools/provider-core/server/usageLimits";
-import { OPENCODE_GO_KEY_REJECTED_MESSAGE, readOpenCodeGoUsageLimits } from "./usageLimits.ts";
+import { isOpenCodeGoKeyRejected, readOpenCodeGoUsageLimits } from "./usageLimits.ts";
 import { loadOpenCode2Catalog, loadOpenCode2DirectoryCatalog } from "./openCode2Catalog.ts";
 import {
   checkOpenCodeProviderStatus,
@@ -679,8 +679,7 @@ export const OpenCodeDriver: ProviderDriver<
       { concurrency: "unbounded" },
     ).pipe(
       Effect.map(({ provider, usageLimits, installedVersion }) => ({
-        ...(provider.status !== "error" &&
-        usageLimits.unavailable?.message === OPENCODE_GO_KEY_REJECTED_MESSAGE
+        ...(provider.status !== "error" && isOpenCodeGoKeyRejected(usageLimits)
           ? withOpenCodeGoKeyRejection(provider)
           : provider),
         usageLimits,
@@ -813,6 +812,7 @@ export const OpenCodeDriver: ProviderDriver<
       checkProvider,
       checkUsageLimits,
       recoverUsageOnInterval: true,
+      credential: { isRejected: isOpenCodeGoKeyRejected, recheck: legacyUsageLimits },
       // Starts no OpenCode 2 server only to reread limits: they refresh while a session keeps
       // one up, and whenever the Usage page asks.
       refreshUsageOnInterval: Effect.gen(function* () {
