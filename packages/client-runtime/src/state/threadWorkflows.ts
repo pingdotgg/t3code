@@ -1,4 +1,4 @@
-import type { ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import {
   isCompactionCommandMessage,
@@ -319,6 +319,88 @@ export function queuedRunMoves(
       beforeRunId: queued[index + 1] ? (queued[index + 2]?.run.id ?? null) : undefined,
     },
   ] as const;
+}
+
+/** Whether two adjacent queued runs can be merged into one prompt. */
+export function canMergeQueuedRuns(
+  target: {
+    readonly run?: { readonly outputSchema?: unknown } | undefined;
+    readonly context?: { readonly guest?: unknown } | undefined;
+    readonly message?:
+      | {
+          readonly delegatedCompletion?: unknown;
+          readonly notification?: unknown;
+        }
+      | undefined;
+  },
+  source: {
+    readonly run?: { readonly outputSchema?: unknown } | undefined;
+    readonly context?: { readonly guest?: unknown } | undefined;
+    readonly message?:
+      | {
+          readonly delegatedCompletion?: unknown;
+          readonly notification?: unknown;
+        }
+      | undefined;
+  },
+): boolean {
+  return (
+    target.run?.outputSchema === undefined &&
+    source.run?.outputSchema === undefined &&
+    target.context?.guest === undefined &&
+    source.context?.guest === undefined &&
+    target.message?.delegatedCompletion === undefined &&
+    target.message?.notification === undefined &&
+    source.message?.delegatedCompletion === undefined &&
+    source.message?.notification === undefined
+  );
+}
+
+/** Stop overriding the server once it acknowledges the drag or the queue membership changes. */
+export function pendingQueueOrder<T extends { readonly run: { readonly id: RunId } }>(
+  queue: readonly T[],
+  order: readonly RunId[] | null,
+): readonly T[] | null {
+  if (
+    !order ||
+    queue.length !== order.length ||
+    queue.every(({ run }, index) => run.id === order[index])
+  )
+    return null;
+  const byId = new Map(queue.map((entry) => [entry.run.id, entry]));
+  const pending: T[] = [];
+  for (const id of order) {
+    const entry = byId.get(id);
+    if (!entry) return null;
+    pending.push(entry);
+  }
+  return pending;
+}
+
+/** Plans a drag-and-drop reorder of queued runs into a `queued-run.reorder` command and optimistic order. */
+export function planQueuedRunDragReorder(
+  orderedRunIds: ReadonlyArray<RunId>,
+  activeRunId: RunId,
+  overRunId: RunId,
+): {
+  readonly orderedRunIds: ReadonlyArray<RunId>;
+  readonly runId: RunId;
+  readonly beforeRunId: RunId | null;
+} | null {
+  if (activeRunId === overRunId) return null;
+  const fromIndex = orderedRunIds.indexOf(activeRunId);
+  const toIndex = orderedRunIds.indexOf(overRunId);
+  if (fromIndex === -1 || toIndex === -1 || fromIndex === toIndex) return null;
+  const nextOrder = [...orderedRunIds];
+  const [moved] = nextOrder.splice(fromIndex, 1);
+  if (moved === undefined) return null;
+  nextOrder.splice(toIndex, 0, moved);
+  const beforeRunId = nextOrder[toIndex + 1] ?? null;
+  return {
+    orderedRunIds: nextOrder,
+    runId: moved,
+    beforeRunId,
+  };
 }
 
 export function canForkFromRun(run: Pick<Run, "status">): boolean {

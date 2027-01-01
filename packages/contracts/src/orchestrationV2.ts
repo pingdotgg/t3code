@@ -4188,6 +4188,13 @@ export const OrchestrationV2Command = Schema.Union([
     beforeRunId: Schema.NullOr(RunId),
   }),
   Schema.Struct({
+    type: Schema.Literal("queued-run.merge"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    targetRunId: RunId,
+    sourceRunId: RunId,
+  }),
+  Schema.Struct({
     type: Schema.Literal("queued-run.cancel"),
     commandId: CommandId,
     threadId: ThreadId,

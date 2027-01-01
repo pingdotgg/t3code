@@ -4820,6 +4820,114 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       return { send, runFor, end, startedRunIds, releasedAfter, awaitHeld };
     });
 
+  {
+    const mention = (contextId: string, path: string) => ({
+      version: 1 as const,
+      kind: "mention" as const,
+      contextId: ComposerContextId.make(contextId),
+      label: path,
+      path,
+    });
+    const queueTwo = (
+      name: string,
+      first: {
+        readonly outputSchema?: { readonly [key: string]: string };
+        readonly paths?: string[];
+      },
+      second: {
+        readonly outputSchema?: { readonly [key: string]: string };
+        readonly paths?: string[];
+      },
+    ) =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const threadId = ThreadId.make(`runtime-layer-merge-${name}`);
+        const thread = yield* queueTestThread(threadId);
+        yield* thread.send("active", "user", true);
+        const queue = (key: string, options: typeof first) =>
+          orchestrator.dispatch({
+            type: "message.dispatch",
+            createdBy: "user",
+            creationSource: "web",
+            commandId: CommandId.make(`${threadId}:message:${key}`),
+            threadId,
+            messageId: MessageId.make(`${threadId}:message:${key}`),
+            text: key,
+            attachments: [],
+            modelSelection,
+            ...(options.outputSchema ? { outputSchema: options.outputSchema } : {}),
+            ...(options.paths
+              ? {
+                  context: {
+                    version: 1 as const,
+                    records: options.paths.map((path, index) => mention(`ref-${index}`, path)),
+                  },
+                }
+              : {}),
+            dispatchMode: { type: "queue_after_active" },
+          });
+        yield* queue("first", first);
+        yield* queue("second", second);
+        const merge = orchestrator
+          .dispatch({
+            type: "queued-run.merge",
+            commandId: CommandId.make(`${threadId}:merge`),
+            threadId,
+            targetRunId: (yield* thread.runFor("first")).id,
+            sourceRunId: (yield* thread.runFor("second")).id,
+          })
+          .pipe(Effect.result);
+        return { merge, runFor: thread.runFor, threadId };
+      });
+
+    it.effect("merging queued messages: refuses a message that asks for a structured result", () =>
+      Effect.gen(function* () {
+        const { merge } = yield* queueTwo(
+          "output-schema",
+          {},
+          { outputSchema: { type: "object" } },
+        );
+        const result = yield* merge;
+        assert.isTrue(Result.isFailure(result));
+        assert.include(JSON.stringify(result), "asks for a result");
+      }),
+    );
+
+    it.effect(
+      "merging queued messages: refuses two messages that attach different content under one reference",
+      () =>
+        Effect.gen(function* () {
+          const { merge } = yield* queueTwo(
+            "clashing-context",
+            { paths: ["a.ts"] },
+            { paths: ["b.ts"] },
+          );
+          const result = yield* merge;
+          assert.isTrue(Result.isFailure(result));
+          assert.include(JSON.stringify(result), "same reference");
+        }),
+    );
+
+    it.effect(
+      "merging queued messages: joins plain messages and messages that share identical context",
+      () =>
+        Effect.gen(function* () {
+          const { merge, runFor } = yield* queueTwo(
+            "identical-context",
+            { paths: ["a.ts"] },
+            { paths: ["a.ts"] },
+          );
+          assert.isTrue(Result.isSuccess(yield* merge));
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const run = yield* runFor("first");
+          const { messages } = yield* orchestrator.getThreadProjection(run.threadId);
+          const merged = messages.find((message) => message.id === run.userMessageId);
+          assert.equal(merged?.text, "first\n\nsecond");
+          assert.equal(merged?.context?.records.length, 1);
+        }),
+    );
+  }
+
   it.effect.each([
     { issue: 70620, status: "failed", compacting: false },
     { issue: 70692, status: "completed", compacting: true },
