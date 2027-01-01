@@ -18209,6 +18209,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                         nativeItemId: `task:${message.task_id}`,
                       }),
                     });
+                    // The notice knows less than T3, so a completed agent keeps its outcome.
+                    const known = (yield* Ref.get(sessionSubagentsByTaskId)).get(message.task_id);
+                    if (known?.task.status === "completed") return;
                   }
                   // Tracked as frames arrive: handling can hold a start back, or replay an old one.
                   if (message.type === "system" && message.subtype === "task_started") {

@@ -26,11 +26,12 @@ import { forkParked } from "../serverActivation.ts";
 const CONTINUATION_MESSAGE_TEXT = "Background task completed.";
 const UNREAD_REPORT_INLINE_BYTES = 16_000;
 
-// The provider already has a buffered wake's text, so the stored copy can be cut to fit a message.
-function bufferedWakeText(text: string): string {
+const collapseWhitespace = (text: string) => text.replace(/\s+/g, " ").trim();
+
+function shortenToFit(text: string, reason = ""): string {
   const expanded = expandAssistantCitationsForProvider(text);
   if (expanded.length <= PROVIDER_SEND_TURN_MAX_INPUT_CHARS) return text;
-  const note = `\n\n[Shortened from ${expanded.length.toLocaleString("en-US")} characters. The agent received the full text.]`;
+  const note = `\n\n[Shortened from ${expanded.length.toLocaleString("en-US")} characters.${reason}]`;
   return `${graphemePrefix(expanded, PROVIDER_SEND_TURN_MAX_INPUT_CHARS - note.length)}${note}`;
 }
 
@@ -190,17 +191,25 @@ export const layer = Layer.effectDiscard(
         subagentIds: [agent.parentNodeId],
       });
       if (parents.subagents.some((parent) => parent.id === agent.parentNodeId)) return undefined;
-      const title = agent.title?.replace(/\s+/g, " ").trim();
-      const report =
-        Buffer.byteLength(agent.result) <= UNREAD_REPORT_INLINE_BYTES ||
-        agent.childThreadId === null
-          ? `Its report:\n${agent.result}`
-          : `Read its report with t3_thread_read {"threadId":"${agent.childThreadId}"}`;
+      const title = collapseWhitespace(agent.title ?? "") || undefined;
+      const result = collapseWhitespace(agent.result);
+      // A crash can save the result before the agent's own thread has it.
+      const isInThread =
+        Buffer.byteLength(agent.result) > UNREAD_REPORT_INLINE_BYTES &&
+        agent.childThreadId !== null &&
+        (yield* threads.getThreadRecords(agent.childThreadId, ["messages"])).messages.some(
+          (message) => message.role === "assistant" && collapseWhitespace(message.text) === result,
+        );
+      const report = isInThread
+        ? `Read its report with t3_thread_read {"threadId":"${agent.childThreadId}"}`
+        : `Its report:\n${agent.result}`;
       return {
         messageId: MessageId.make(
           `message:unread-report:${subagentId}:${DateTime.toEpochMillis(agent.completedAt)}`,
         ),
-        detail: `[T3 Code: automated notice, not the user.] Background agent${title ? ` "${title}"` : ""} did finish before the previous session ended. Ignore the notice that it didn't, and do not resume or repeat it. ${report}`,
+        detail: shortenToFit(
+          `[T3 Code: automated notice, not the user.] Background agent${title ? ` "${title}"` : ""} did finish before the previous session ended. Ignore the notice that it didn't, and do not resume or repeat it. ${report}`,
+        ),
         notification: backgroundWorkNotification([
           {
             kind: "subagent",
@@ -331,7 +340,11 @@ export const layer = Layer.effectDiscard(
             commandId,
             threadId: request.threadId,
             messageId,
-            text: request.delivery === "message_text" ? detail : bufferedWakeText(detail),
+            // The provider already has a buffered wake's text, so the stored copy can be cut.
+            text:
+              request.delivery === "message_text"
+                ? detail
+                : shortenToFit(detail, " The agent received the full text."),
             notification: request.notification ?? {
               source: { kind: "background_task" },
               outcome: "updated",

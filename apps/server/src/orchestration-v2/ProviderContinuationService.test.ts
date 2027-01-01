@@ -191,6 +191,10 @@ describe("ProviderContinuationService", () => {
       const projection = yield* (yield* Orchestrator.OrchestratorV2).getThreadProjection(threadId);
       const reports = projection.messages.filter(({ text }) => text.includes("42 rows exported."));
       assert.lengthOf(reports, 1);
+      assert.equal(
+        reports[0]?.id,
+        `message:unread-report:${completed}:${DateTime.toEpochMillis(now)}`,
+      );
       assert.equal(reports[0]?.createdBy, "agent");
       assert.lengthOf(projection.messages, 2);
     }).pipe(Effect.provide(harnessLayer("continuation-unread-report")), Effect.scoped),
