@@ -1,17 +1,20 @@
-import type { ListRunsOptions, SDKAgent } from "@cursor/sdk";
+import type { AgentOptions, ListRunsOptions, SDKAgent, SendOptions } from "@cursor/sdk";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import { ProviderSessionId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Exit from "effect/Exit";
+import * as Scope from "effect/Scope";
 import { vi } from "vite-plus/test";
 
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import * as CursorAgentSdk from "./CursorAgentSdk.ts";
 import * as CursorSdk from "./CursorSdk.ts";
+import { cursorStoreRoot } from "./workerEnvironment.ts";
 
 const cursorSdkMock = vi.hoisted(() => {
   const closeExecutionOrder: Array<string> = [];
@@ -215,6 +218,57 @@ describe("CursorAgentSdkRunner", () => {
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 
+  it.effect("resumes from the store home when the process runs with another home", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const storeHome = yield* fileSystem.makeTempDirectoryScoped({ prefix: "cursor-store-" });
+      const loaders = yield* Effect.promise(() =>
+        vi.importActual<typeof import("./sdk.ts")>("./sdk.ts"),
+      );
+      const cwd = `${storeHome}/checkout`;
+      const stateRoot = cursorStoreRoot(
+        loaders.loadCursorSdk().getDefaultSdkStateRoot,
+        storeHome,
+        cwd,
+        yield* HostProcess.Platform,
+      );
+      assert.isTrue(stateRoot.startsWith(storeHome));
+      const store = yield* Effect.promise(() =>
+        loaders.loadCursorSqlite().SqliteLocalAgentStore.open({ workspaceRef: cwd, stateRoot }),
+      );
+      const agentId = yield* Effect.promise(async () => {
+        const platform = await loaders
+          .loadCursorSdk()
+          .createAgentPlatform({ localStore: store, workspaceRef: cwd });
+        const { agent } = await platform.store.createAgent({
+          agentId: "agent-pinned",
+          workspaceRef: cwd,
+        });
+        await store.dispose();
+        return agent.agentId;
+      });
+      const runner = yield* CursorAgentSdk.makeCursorAgentSdkRunner(
+        () => undefined,
+        storeHome,
+      ).pipe(
+        Effect.provideService(CursorSdk.CursorSdk, {
+          load: loaders.loadCursorSdk,
+          loadSqlite: loaders.loadCursorSqlite,
+        }),
+      );
+      const session = yield* runner.open({
+        operation: "resume",
+        agentId,
+        storeCwd: cwd,
+        options: { apiKey: "synthetic-cursor-key", local: { cwd } },
+        threadId: ThreadId.make("pinned-store"),
+        providerSessionId: ProviderSessionId.make("pinned-store"),
+      });
+      assert.equal(session.agentId, agentId);
+      yield* session.close;
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
   it.effect("rewinds the agent to the state its first unwound run started from", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
@@ -406,6 +460,37 @@ describe("CursorAgentSdkRunner", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("bridges tool approvals and refuses them once the run ends or aborts", () =>
+    Effect.gen(function* () {
+      const runner = yield* CursorAgentSdk.CursorAgentSdkRunner;
+      const session = yield* runner.open({
+        operation: "create",
+        options: {},
+        threadId: ThreadId.make("thread-cursor-agent-sdk-approval"),
+        providerSessionId: ProviderSessionId.make("provider-session-cursor-agent-sdk-approval"),
+      });
+      const request = { kind: "delete", path: "/workspace/old.txt" } as const;
+      const live = { signal: yield* Effect.abortSignal };
+      let answers = 0;
+      const run = yield* session.send({
+        message: "go",
+        onToolApproval: () =>
+          ++answers === 1 ? Effect.succeed({ kind: "approved" as const }) : Effect.never,
+      });
+      const ask = (cursorSdkMock.send.mock.lastCall![1] as SendOptions).local!.onToolApproval!;
+      assert.deepEqual(yield* Effect.promise(() => ask(request, live)), { kind: "approved" });
+
+      const scope = yield* Scope.make();
+      const aborted = ask(request, { signal: yield* Scope.provide(Effect.abortSignal, scope) });
+      yield* Scope.close(scope, Exit.void);
+      assert.equal((yield* Effect.promise(() => aborted)).kind, "rejected");
+
+      const outlived = ask(request, live);
+      yield* run.wait;
+      assert.equal((yield* Effect.promise(() => outlived)).kind, "rejected");
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("forwards Run.steer and reports a missing method as a follow-up", () =>
     Effect.gen(function* () {
       cursorSdkMock.runSteer.mockClear();
@@ -435,6 +520,59 @@ describe("CursorAgentSdkRunner", () => {
       }));
       const plain = yield* session.send({ message: "plain" });
       assert.equal(yield* plain.steer!("later"), "revert_to_followup");
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("passes on the summaries and reconnects the SDK leaves out of onDelta", () =>
+    Effect.gen(function* () {
+      const runner = yield* CursorAgentSdk.CursorAgentSdkRunner;
+      const session = yield* runner.open({
+        operation: "create",
+        options: {},
+        threadId: ThreadId.make("thread-cursor-agent-sdk-summary"),
+        providerSessionId: ProviderSessionId.make("provider-session-cursor-agent-sdk-summary"),
+      });
+      const options = cursorSdkMock.create.mock.lastCall?.[0] as AgentOptions;
+      cursorSdkMock.send.mockImplementationOnce(async () => {
+        options.local?.onConnectionStateChange?.({ state: "reconnecting", attempt: 1 });
+        options.local?.onConnectionStateChange?.({ state: "connected" });
+        const ended = Promise.withResolvers<void>();
+        cursorSdkMock.runWait.mockImplementationOnce(async () => {
+          ended.resolve();
+          return { ...(await cursorSdkMock.runWait()), id: "run-with-summary" };
+        });
+        const run = {
+          id: "run-with-summary",
+          agentId: "agent-cursor-agent-sdk-test",
+          wait: cursorSdkMock.runWait,
+          cancel: cursorSdkMock.runCancel,
+          steer: undefined,
+          // The SDK closes the stream only after the run has ended.
+          stream: async function* () {
+            const ids = { agent_id: "agent", run_id: "run-with-summary" };
+            yield { type: "status", status: "RUNNING", ...ids };
+            yield { type: "summary", status: "running", ...ids };
+            yield { type: "summary", status: "error", ...ids };
+            await ended.promise;
+            yield { type: "summary", status: "completed", fallback: true, ...ids };
+            throw new Error("Live run event buffer overflow");
+          },
+        };
+        return run;
+      });
+      const updates: Array<CursorAgentSdk.CursorAgentSdkUpdate> = [];
+      const run = yield* session.send({
+        message: "continue",
+        onDelta: (update) => Effect.sync(() => void updates.push(update)),
+      });
+      assert.equal((yield* run.wait).status, "finished");
+      assert.deepStrictEqual(updates, [
+        { type: "connection-state", state: "reconnecting", attempt: 1 },
+        { type: "connection-state", state: "connected" },
+        { type: "summary-started" },
+        { type: "summary-completed", failed: true },
+        { type: "summary-completed", fallback: true },
+      ]);
     }).pipe(Effect.provide(layerTest)),
   );
 
