@@ -61,6 +61,7 @@ import * as EventSink from "./EventSink.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { PROVIDER_STOP_REASON_SIGNAL } from "@t3tools/provider-core/server/subagentProjection";
+import * as ProviderCommitBatch from "./ProviderCommitBatch.ts";
 import * as ProviderEventIngestor from "./ProviderEventIngestor.ts";
 import { readMessageMediaSizes, readViewedImageSize } from "../assets/MessageMediaSizes.ts";
 import * as FileSystem from "effect/FileSystem";
@@ -2781,11 +2782,13 @@ export const layer: Layer.Layer<
             !reservedHeldTurnItemIds.has(event.turnItem.id)
           ) {
             yield* outliveFailedWrite(
-              turnItemPositions.allocate({
-                threadId: event.turnItem.threadId,
-                turnItemId: event.turnItem.id,
-                runId: event.turnItem.runId,
-              }),
+              ProviderCommitBatch.replayable(
+                turnItemPositions.allocate({
+                  threadId: event.turnItem.threadId,
+                  turnItemId: event.turnItem.id,
+                  runId: event.turnItem.runId,
+                }),
+              ),
             );
             reservedHeldTurnItemIds.add(event.turnItem.id);
           }

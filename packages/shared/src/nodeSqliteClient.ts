@@ -217,6 +217,10 @@ const settingPragma = new RegExp(
 // Every pooled reader can fill its own cache, and 64 MiB measured no faster than this.
 const READER_CACHE_KIB = 16 * 1024;
 
+const beginsTransaction = /^\s*BEGIN\b/i;
+const endsTransaction = /^\s*(?:COMMIT|END|ROLLBACK)\s*$/i;
+const rollsBack = /^\s*ROLLBACK\s*$/i;
+
 // Inline worker source also runs in bundles and single-executable builds without module files.
 const workerSource = `
 const { parentPort, workerData } = require("node:worker_threads");
@@ -270,6 +274,24 @@ const prepare = (sql, cached) => {
   statements.set(sql, entry);
   return entry;
 };
+// SQLite ends a transaction itself on errors such as a full disk. Until the caller's ROLLBACK,
+// later statements must fail instead of committing outside it.
+let transaction = "none";
+const trackTransaction = (sql) => {
+  // Node 23.11 has no isTransaction, so follow the statements there.
+  if (db.isTransaction ?? ${beginsTransaction}.test(sql)) transaction = "open";
+  else if (db.isTransaction === false || ${endsTransaction}.test(sql)) transaction = "none";
+};
+// BEGIN succeeds only when no transaction is open.
+const transactionLost = () => {
+  try {
+    db.exec("BEGIN");
+    db.exec("ROLLBACK");
+    return true;
+  } catch {
+    return false;
+  }
+};
 parentPort.on("message", (request) => {
   if (request.type === "close") {
     // Closing lets SQLite checkpoint and remove the WAL, which terminating would skip.
@@ -295,6 +317,8 @@ parentPort.on("message", (request) => {
   try {
     if (db === undefined) throw new Error("database connection is unavailable");
     operation = "execute";
+    if (${rollsBack}.test(sql)) transaction = "none";
+    else if (transaction === "lost") throw new Error("no transaction is active");
     if (request.atomic) {
       db.exec("BEGIN IMMEDIATE");
       atomic = true;
@@ -330,6 +354,7 @@ parentPort.on("message", (request) => {
         // A discarded result is read as BigInt: see the same line in the in-process client.
         statement.setReadBigInts(!raw || safeIntegers);
         const result = statement.run(...query.params);
+        if (!atomic) trackTransaction(sql);
         reportSetting(entry, sql);
         if (raw) rows = result;
         counts?.push(0);
@@ -363,6 +388,7 @@ parentPort.on("message", (request) => {
         count++;
         bytes += rowBytes;
       }
+      if (!atomic) trackTransaction(sql);
       reportSetting(entry, sql);
       counts?.push(count);
     }
@@ -378,6 +404,7 @@ parentPort.on("message", (request) => {
     try {
       iterator?.return();
     } catch {}
+    if (transaction === "open" && transactionLost()) transaction = "lost";
     if (atomic && db.isTransaction !== false) {
       // Never lend a connection with a failed rollback to another writer.
       try {
@@ -523,7 +550,7 @@ const quietRollback = (
   sql: string,
   effect: Effect.Effect<ReadonlyArray<any>, SqlError.SqlError>,
 ): Effect.Effect<ReadonlyArray<any>, SqlError.SqlError> =>
-  /^\s*ROLLBACK\s*$/i.test(sql)
+  rollsBack.test(sql)
     ? Effect.catchIf(effect, isNoTransactionError, () => Effect.succeed([]))
     : effect;
 
@@ -1236,6 +1263,23 @@ const make = Effect.fn("makeWithDatabase")(function* (
     const statementFor = (sql: string, params: ReadonlyArray<unknown>) =>
       hasLargeBinding(params) ? prepare(sql) : Cache.get(prepareCache, sql);
 
+    // See the same state in the worker source.
+    let transaction: "none" | "open" | "lost" = "none";
+    const trackTransaction = (sql: string) => {
+      // Typed as always present, but Node 23.11 lacks it.
+      const open: boolean | undefined = db.isTransaction;
+      if (open ?? beginsTransaction.test(sql)) transaction = "open";
+      else if (open === false || endsTransaction.test(sql)) transaction = "none";
+    };
+    const transactionLost = () => {
+      try {
+        db.exec("BEGIN");
+        db.exec("ROLLBACK");
+        return true;
+      } catch {
+        return false;
+      }
+    };
     const runStatement = (
       statement: NodeSqlite.StatementSync,
       params: ReadonlyArray<unknown>,
@@ -1245,6 +1289,8 @@ const make = Effect.fn("makeWithDatabase")(function* (
         let arrays = false;
         let result: Exit.Exit<ReadonlyArray<unknown>, SqlError.SqlError>;
         try {
+          if (rollsBack.test(statement.sourceSQL)) transaction = "none";
+          else if (transaction === "lost") throw new Error("no transaction is active");
           statement.setReadBigInts(Boolean(Context.get(fiber.context, Client.SafeIntegers)));
           if (hasRows(statement)) {
             arrays = mode === "values";
@@ -1260,7 +1306,9 @@ const make = Effect.fn("makeWithDatabase")(function* (
               mode === "raw" ? (value as unknown as ReadonlyArray<unknown>) : [],
             );
           }
+          trackTransaction(statement.sourceSQL);
         } catch (cause) {
+          if (transaction === "open" && transactionLost()) transaction = "lost";
           result = Exit.fail(
             new SqlError.SqlError({
               reason: classifyError(cause, "Failed to execute statement", "execute"),

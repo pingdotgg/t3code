@@ -928,14 +928,20 @@ describe("EventSinkV2 batching and isolation", () => {
   );
 
   it.effect.each(
-    (["none", "duplicate", "after-write"] as const).flatMap((failure) =>
+    (["none", "duplicate", "after-write", "transaction-lost"] as const).flatMap((failure) =>
       [1, 10].map((streams) => ({ failure, streams })),
     ),
   )(
     "shares the writer and isolates failure=$failure across $streams independent consumers",
     ({ failure, streams }) => {
       const rollback = failure !== "none";
-      const failedIndex = failure === "after-write" ? 0 : streams - 1;
+      const failedIndex =
+        failure === "after-write"
+          ? 0
+          : failure === "transaction-lost"
+            ? Math.floor(streams / 2)
+            : streams - 1;
+      const processed: number[] = [];
       const jobError = { _tag: "InvalidUpdate" } as const;
       const writes: number[] = [];
       const tracer = Tracer.make({
@@ -968,6 +974,8 @@ describe("EventSinkV2 batching and isolation", () => {
           now,
         );
         yield* sink.write({ events: [node] });
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`CREATE TABLE unique_ids (id INTEGER PRIMARY KEY)`;
         const highWater = yield* sink.latestSequence();
         const store = yield* EventStore.EventStoreV2;
         const publications = yield* Queue.unbounded<EventId>();
@@ -992,6 +1000,7 @@ describe("EventSinkV2 batching and isolation", () => {
               (raw) =>
                 raw.type === "message.updated"
                   ? Effect.gen(function* () {
+                      processed.push(index);
                       if (failure === "after-write" && index !== failedIndex) {
                         assert.isTrue(yield* projections.isNodeStored(node.payload));
                       }
@@ -1022,6 +1031,10 @@ describe("EventSinkV2 batching and isolation", () => {
                       });
                       if (failure === "after-write" && index === failedIndex) {
                         return yield* Effect.fail(jobError);
+                      }
+                      if (failure === "transaction-lost" && index === failedIndex) {
+                        // Ends the whole transaction, as SQLite does when the disk is full.
+                        yield* sql`INSERT OR ROLLBACK INTO unique_ids VALUES (1), (1)`;
                       }
                     })
                   : Effect.void,
@@ -1060,10 +1073,21 @@ describe("EventSinkV2 batching and isolation", () => {
           replay.map((stored) => stored.event.id),
         );
         assert.equal(yield* Queue.size(publications), 0);
-        assert.deepEqual(writes, rollback && streams === 1 ? [] : [streams - (rollback ? 1 : 0)]);
+        // Updates saved before a lost transaction are written again, not processed again.
+        assert.deepEqual(
+          processed,
+          Array.from({ length: streams }, (_, index) => index),
+        );
+        assert.deepEqual(
+          writes,
+          rollback && streams === 1
+            ? []
+            : failure === "transaction-lost"
+              ? [...Array.from({ length: failedIndex }, () => 1), streams - failedIndex - 1]
+              : [streams - (rollback ? 1 : 0)],
+        );
         assert.equal(yield* sink.latestSequence(), highWater + streams - (rollback ? 1 : 0));
 
-        const sql = yield* SqlClient.SqlClient;
         assert.deepEqual(
           yield* sql`SELECT last_sequence FROM orchestration_v2_projection_metadata
             WHERE projection_name = 'thread-projections'`,

@@ -159,6 +159,37 @@ const CurrentWorker = Context.Reference<number | undefined>(
   },
 );
 
+const JobWrites = Context.Reference<Array<Effect.Effect<void, CommitBatchError>> | undefined>(
+  "t3/ProviderCommitBatch/JobWrites",
+  { defaultValue: () => undefined },
+);
+
+/**
+ * Marks a write that can run again if SQLite drops the shared transaction after it. The job itself
+ * cannot: processing an event changes in-memory state, such as which text was already delivered.
+ */
+export const replayable = <A, E, R>(write: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
+  Effect.flatMap(JobWrites, (writes) =>
+    writes === undefined
+      ? write
+      : Effect.contextWith((written: Context.Context<R>) =>
+          Effect.tap(write, () =>
+            Effect.sync(() => {
+              // The replay's own transaction and batch replace the lost ones.
+              writes.push(
+                write.pipe(
+                  Effect.updateContext((current: Context.Context<never>) =>
+                    Context.merge(written, current),
+                  ),
+                  Effect.mapError((cause) => new CommitBatchError({ cause })),
+                  Effect.asVoid,
+                ),
+              );
+            }),
+          ),
+        ),
+  );
+
 export const make = Effect.fn("ProviderCommitBatch.make")(function* (
   commit: (work: Effect.Effect<void, CommitBatchError>) => Effect.Effect<void, CommitBatchError>,
   enabled: boolean,
@@ -167,6 +198,8 @@ export const make = Effect.fn("ProviderCommitBatch.make")(function* (
   ) => Effect.Effect<void, CommitBatchError> = (work) => work,
   /** Whether a client has the thread open; its streams rank first. */
   isViewed: (threadId: string) => boolean = () => false,
+  /** Whether the shared transaction survived a failed job; a full disk makes SQLite drop it. */
+  transactionOpen: Effect.Effect<boolean> = Effect.succeed(true),
 ) {
   const wake = yield* Queue.sliding<void>(1);
   const backlog = yield* Semaphore.make(MAX_QUEUED);
@@ -328,7 +361,9 @@ export const make = Effect.fn("ProviderCommitBatch.make")(function* (
     Effect.uninterruptibleMask((restore) =>
       Effect.gen(function* () {
         const outcomes = new Map<Job, Exit.Exit<void, CommitBatchError>>();
+        const writes = new Map<Job, Array<Effect.Effect<void, CommitBatchError>>>();
         let taken = 0;
+        let lost = false;
         const work = Effect.gen(function* () {
           // A retried transaction runs this again from the first unit.
           outcomes.clear();
@@ -357,19 +392,28 @@ export const make = Effect.fn("ProviderCommitBatch.make")(function* (
               for (const replaced of superseded) yield* replaced.cancel;
               continue;
             }
+            const jobWrites: Array<Effect.Effect<void, CommitBatchError>> = [];
+            writes.set(job, jobWrites);
             const outcome = yield* (units.length > 1 ? isolate(job.execute) : job.execute).pipe(
+              Effect.provideService(JobWrites, jobWrites),
               Effect.exit,
             );
             outcomes.set(job, outcome);
             if (Exit.isFailure(outcome)) {
               job.stream.owner.active = false;
               if (units.length === 1) return yield* Effect.failCause(outcome.cause);
+              // Later jobs have not started, so they go back to their queues.
+              lost = !(yield* transactionOpen);
+              if (lost) return yield* Effect.failCause(outcome.cause);
             }
           }
         });
-        const exit = yield* restore(
-          commit(work).pipe(Effect.provideService(CurrentWorker, yield* Effect.fiberId)),
-        ).pipe(Effect.exit);
+        const worker = yield* Effect.fiberId;
+        const commitExit = (work: Effect.Effect<void, CommitBatchError>) =>
+          restore(commit(work).pipe(Effect.provideService(CurrentWorker, worker))).pipe(
+            Effect.exit,
+          );
+        const exit = yield* commitExit(work);
         const committed = taken === 0 ? units : units.slice(0, taken);
         const jobs = committed.flatMap((unit) => [unit.job, ...unit.superseded]);
         yield* Effect.annotateCurrentSpan({
@@ -383,6 +427,26 @@ export const make = Effect.fn("ProviderCommitBatch.make")(function* (
           "orchestration_v2.batch_wait_ms":
             (yield* Clock.currentTimeMillis) - Math.min(...jobs.map((job) => job.queuedAt)),
         });
+        if (lost) {
+          const stopped = new Set<StreamState>();
+          for (const { job, superseded } of committed) {
+            let final = outcomes.get(job);
+            if (final === undefined || stopped.has(job.stream)) {
+              for (const cancelled of [job, ...superseded]) yield* cancelled.cancel;
+              continue;
+            }
+            const failed = Exit.isFailure(final);
+            // Each write commits alone, so one that fails again cannot take the others with it.
+            if (!failed)
+              final = yield* commitExit(
+                Effect.forEach(writes.get(job) ?? [], (write) => write, { discard: true }),
+              );
+            if (Exit.isFailure(final)) stopped.add(job.stream);
+            yield* job.settle(final, failed);
+            for (const replaced of superseded) yield* replaced.skip(final);
+          }
+          return committed.length;
+        }
         for (const { job, superseded } of committed) {
           const outcome = outcomes.get(job) ?? Exit.void;
           const final = Exit.isSuccess(exit) ? outcome : exit;
