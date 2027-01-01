@@ -5387,7 +5387,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     });
 
     // A command's report wakes the agent whether or not T3 is listening, so the run it started while
-    // the stream was down is read from history and then held like one seen live.
+    // the stream was down is read from history and then held like one seen live. Returns the offer.
     const recoverMissedRun = Effect.fn("OpenCode2Adapter.recoverMissedRun")(function* (
       state: ThreadState,
       shellStarts: ReadonlyMap<string, DateTime.Utc>,
@@ -5438,7 +5438,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         )
         .findLastIndex((message) => message.type === "idle");
       const ended = end >= 0;
-      yield* lock.withPermit(
+      return lock.withPermit(
         Effect.gen(function* () {
           missedShells.delete(state);
           if (state.active !== undefined || (!running && !ended)) return;
@@ -5622,8 +5622,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           }
         }),
       );
-      // Last, as a retry of this reconcile would drop the run it offers.
-      yield* Effect.forEach(
+      // A retry of this reconcile would drop the runs already offered, so nothing that can fail
+      // follows the first offer.
+      const offers = yield* Effect.forEach(
         [...missedShells],
         ([state, starts]) =>
           recoverMissedRun(
@@ -5632,8 +5633,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             state.sessionId in active,
             asked.get(state.sessionId) ?? [],
           ),
-        { concurrency: 4, discard: true },
+        { concurrency: 4 },
       );
+      for (const offer of offers) yield* offer;
     });
 
     const reconnect = Effect.gen(function* () {
