@@ -2734,7 +2734,8 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
               // The tool row is published at once, so text still held for its flush would land below it.
               for (let index = 0; index < contentIndex; index++) {
                 const item = turn.streamItems.get(streamItemId(turn, index));
-                if (item === undefined || item.completed || item.published) continue;
+                if (item === undefined || item.completed) continue;
+                if (item.published && !item.flushScheduled) continue;
                 if (item.text.trim().length > 0) yield* emitStreamItem(turn, item, true);
               }
               turn.streamToolBlocks.set(contentIndex, { toolCallId, toolName, partialJson: "" });
