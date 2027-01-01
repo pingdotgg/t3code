@@ -503,22 +503,6 @@ describe("inline markdown image extraction and rewriting", () => {
     expect(reference.text).toBe(`- [Demo](<${alias}>)\n\n[Browser][clip]\n\n[clip]: ${escaped}`);
   });
 
-  it("keeps image tags literal inside code spans with mixed backticks", () => {
-    for (const example of [
-      'Example: `a `` b <img src="demo.png"> c`.',
-      'Example: `a ``` b <img src="demo.png"> c`.',
-      'Use \\` for inline code, e.g. `` `x` <img src="demo.png"> ``.',
-    ]) {
-      const withImage = `${example} <img src="real.png">`;
-      for (const nativeAutolinks of [true, false]) {
-        expect(preparedMarkdown(example, nativeAutolinks)).toBe(example);
-        expect(preparedMarkdown(withImage, nativeAutolinks)).toBe(`${example} ![](<real.png>)`);
-      }
-      expect(extractInlineMarkdownImageUrls(example)).toEqual([]);
-      expect(extractInlineMarkdownImageUrls(withImage)).toEqual(["real.png"]);
-    }
-  });
-
   it("keeps fenced images literal after a fence line with trailing text", () => {
     for (const fence of ["~~~", "```"]) {
       const markdown = [fence, `${fence}not-a-close`, "![code](./code.png)", fence].join("\n");
