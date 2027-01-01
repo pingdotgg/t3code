@@ -35,13 +35,6 @@ export interface QueryStoreBackend {
   readonly maxEntries?: number;
 }
 
-interface EnvironmentQueue {
-  /** The last queued write or clear. Never rejects. */
-  tail: Promise<void>;
-  clears: number;
-  activeClears: number;
-}
-
 /**
  * Memory + disk backing for client-runtime's `EnvironmentQueryStore` (PR lists, details, diffs,
  * stats, activity). Memory hits serve tab switches and back-navigation immediately while disk
@@ -52,7 +45,10 @@ export function createEnvironmentQueryStore(backend: QueryStoreBackend) {
   const memory = new Map<string, string>();
   // Kept apart from `memory` so that evicting an entry does not cancel its write.
   const pendingSaves = new Map<string, { readonly payload: string }>();
-  const queues = new Map<EnvironmentId, EnvironmentQueue>();
+  // In flight only. Neither kind of promise rejects.
+  const writes = new Map<string, Promise<void>>();
+  const activeClears = new Map<EnvironmentId, Promise<void>>();
+  const clearCounts = new Map<EnvironmentId, number>();
 
   const cacheKey = (environmentId: EnvironmentId, key: string) => `${environmentId}\0${key}`;
   const remember = (fullKey: string, payload: string) => {
@@ -69,22 +65,8 @@ export function createEnvironmentQueryStore(backend: QueryStoreBackend) {
     return Option.fromUndefinedOr(payload);
   };
 
-  const queueOf = (environmentId: EnvironmentId) => {
-    let queue = queues.get(environmentId);
-    if (queue === undefined) {
-      queue = { tail: Promise.resolve(), clears: 0, activeClears: 0 };
-      queues.set(environmentId, queue);
-    }
-    return queue;
-  };
-  const enqueue = (queue: EnvironmentQueue, run: () => Promise<void>) => {
-    const result = queue.tail.then(run);
-    queue.tail = result.catch(() => undefined);
-    return result;
-  };
-
   /**
-   * Forgets the environment's queries, then runs `removeFiles` once the write in flight is done.
+   * Forgets the environment's queries, then runs `removeFiles` once its writes in flight are done.
    * Saves made meanwhile are written after it.
    */
   const clearEnvironment = (
@@ -97,12 +79,19 @@ export function createEnvironmentQueryStore(backend: QueryStoreBackend) {
         if (key.startsWith(prefix)) entries.delete(key);
       }
     }
-    const queue = queueOf(environmentId);
-    queue.clears += 1;
-    queue.activeClears += 1;
-    return enqueue(queue, removeFiles).finally(() => {
-      queue.activeClears -= 1;
-    });
+    clearCounts.set(environmentId, (clearCounts.get(environmentId) ?? 0) + 1);
+    const before = [activeClears.get(environmentId)];
+    for (const [key, write] of writes) {
+      if (key.startsWith(prefix)) before.push(write);
+    }
+    const clear = Promise.all(before)
+      .then(removeFiles)
+      .finally(() => {
+        if (activeClears.get(environmentId) === settled) activeClears.delete(environmentId);
+      });
+    const settled = clear.catch(() => undefined);
+    activeClears.set(environmentId, settled);
+    return clear;
   };
 
   const store: NonNullable<typeof EnvironmentQueryStore.Service> = {
@@ -110,9 +99,8 @@ export function createEnvironmentQueryStore(backend: QueryStoreBackend) {
       const fullKey = cacheKey(environmentId, key);
       const cached = recall(fullKey);
       if (Option.isSome(cached)) return cached;
-      const queue = queueOf(environmentId);
-      if (queue.activeClears > 0) return Option.none<string>();
-      const clears = queue.clears;
+      if (activeClears.has(environmentId)) return Option.none<string>();
+      const clears = clearCounts.get(environmentId);
       const raw = yield* Effect.tryPromise({
         try: () => backend.readFile(queryCachePath(environmentId, key)),
         catch: () => undefined,
@@ -120,7 +108,8 @@ export function createEnvironmentQueryStore(backend: QueryStoreBackend) {
       // A save or a clear that happened during the read is newer than what it found.
       const saved = recall(fullKey);
       if (Option.isSome(saved)) return saved;
-      if (raw === undefined || queue.clears !== clears) return Option.none<string>();
+      if (raw === undefined || clearCounts.get(environmentId) !== clears)
+        return Option.none<string>();
       const decoded = decodeStoredQueryEntry(raw);
       if (Option.isNone(decoded) || decoded.value.key !== key) return Option.none<string>();
       remember(fullKey, decoded.value.payload);
@@ -137,14 +126,18 @@ export function createEnvironmentQueryStore(backend: QueryStoreBackend) {
         };
         const persist = async () => {
           await backend.waitUntilIdle?.().catch(() => undefined);
+          // Other keys do not wait for each other: some callers wait for their save.
+          const blocker = () => activeClears.get(environmentId) ?? writes.get(fullKey);
+          for (let wait = blocker(); wait !== undefined && isCurrent(); wait = blocker()) {
+            await wait;
+          }
           if (!isCurrent()) return;
-          await enqueue(queueOf(environmentId), async () => {
-            if (!isCurrent()) return;
-            await backend.writeFile(
-              queryCachePath(environmentId, key),
-              encodeStoredQueryEntry({ key, payload }),
-            );
-          });
+          const write = backend
+            .writeFile(queryCachePath(environmentId, key), encodeStoredQueryEntry({ key, payload }))
+            .catch(() => undefined)
+            .finally(() => writes.delete(fullKey));
+          writes.set(fullKey, write);
+          await write;
         };
         remember(fullKey, payload);
         pendingSaves.set(fullKey, save);

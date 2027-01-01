@@ -74,7 +74,7 @@ describe("createEnvironmentQueryStore", () => {
     }),
   );
 
-  it.effect("removes files after the write in flight and before saves made meanwhile", () =>
+  it.effect("removes files after writes in flight and before saves made meanwhile", () =>
     Effect.gen(function* () {
       const files = new Map<string, string>();
       const writeStarted = Promise.withResolvers<void>();
@@ -84,8 +84,10 @@ describe("createEnvironmentQueryStore", () => {
       const { store, clearEnvironment } = createEnvironmentQueryStore({
         readFile: async (path) => files.get(path),
         writeFile: async (path, contents) => {
-          writeStarted.resolve();
-          await releaseWrite.promise;
+          if (path === queryCachePath(envA, "writing")) {
+            writeStarted.resolve();
+            await releaseWrite.promise;
+          }
           files.set(path, contents);
         },
       });
@@ -96,15 +98,18 @@ describe("createEnvironmentQueryStore", () => {
 
       const writing = yield* Effect.forkChild(store.save(envA, "writing", "old"));
       yield* Effect.promise(() => writeStarted.promise);
-      const queued = yield* Effect.forkChild(store.save(envA, "queued", "old"), {
-        startImmediately: true,
-      });
+      // Finishes although another key's write is still in flight.
+      yield* store.save(envA, "other", "old");
+      let removing = false;
       const clearing = clearEnvironment(envA, async () => {
-        expect([...files.keys()]).toContain(queryCachePath(envA, "writing"));
+        removing = true;
         removeStarted.resolve();
         await releaseRemove.promise;
         files.clear();
       });
+      // Another environment's save runs to its end, and the removal still waits for the write.
+      yield* store.save(envB, "other", "value");
+      expect(removing).toBe(false);
       releaseWrite.resolve();
       yield* Effect.promise(() => removeStarted.promise);
 
@@ -116,7 +121,7 @@ describe("createEnvironmentQueryStore", () => {
 
       releaseRemove.resolve();
       yield* Effect.promise(() => clearing);
-      yield* Fiber.joinAll([writing, queued, fresh]);
+      yield* Fiber.joinAll([writing, fresh]);
       expect([...files]).toEqual([
         [queryCachePath(envA, "fresh"), JSON.stringify({ key: "fresh", payload: "new" })],
       ]);

@@ -3,7 +3,7 @@ import * as Effect from "effect/Effect";
 import * as Atom from "effect/reactivity/Atom";
 
 import * as MobileDatabase from "../persistence/mobile-database";
-import { projectFaviconDatabaseCache } from "../lib/projectFaviconDatabaseCache";
+import { clearDatabaseCaches } from "../lib/projectFaviconDatabaseCache";
 import * as Runtime from "../lib/runtime";
 
 export interface EnvironmentClientCacheSummary {
@@ -72,16 +72,9 @@ export const clientCacheSummaryAtom = clientCacheRuntime
 
 export const clearClientCacheAtom = clientCacheRuntime
   .fn((scope: ClientCacheClearScope, get) =>
-    Effect.promise(() =>
-      scope.type === "all"
-        ? projectFaviconDatabaseCache.clearAll()
-        : projectFaviconDatabaseCache.clearEnvironment(scope.environmentId),
-    ).pipe(
-      Effect.andThen(MobileDatabase.MobileDatabase),
+    MobileDatabase.MobileDatabase.pipe(
       Effect.flatMap((database) =>
-        scope.type === "all"
-          ? database.clearAllCaches
-          : database.clearEnvironmentCache(scope.environmentId),
+        clearDatabaseCaches(database, scope.type === "all" ? undefined : scope.environmentId),
       ),
       Effect.tap(() =>
         Effect.sync(() => {
