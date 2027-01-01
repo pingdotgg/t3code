@@ -7,6 +7,7 @@ import {
   isBareLink,
   remarkEndAutolinksAtScriptPunctuation,
 } from "./markdownScriptPunctuationAutolinks.ts";
+import { isMarkdownCodeFence } from "./markdownStreamBlocks.ts";
 import { remarkKeepWindowsProsePaths } from "./markdownWindowsPaths.ts";
 
 // md4c, which the mobile apps render with, autolinks a narrower set of bare URLs than GFM (ASCII
@@ -179,7 +180,7 @@ interface Settled {
 export function createNativeAutolinker(): (markdown: string) => string {
   const documents: Settled[] = [];
   return (markdown) => {
-    if (!HTTP_SCHEME.test(markdown)) return markdown;
+    if (!HTTP_SCHEME.test(markdown) || isMarkdownCodeFence(markdown)) return markdown;
     if (UNSETTLED.test(markdown) || needsOwnAutolinkParse(markdown))
       return wholeNativeAutolinks(markdown);
     let index = -1;

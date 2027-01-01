@@ -1,6 +1,6 @@
 import { markdownWithWholeDisplayMath } from "@t3tools/shared/markdownDisplayMath";
 import { mayShareUnfinishedHtmlTag } from "@t3tools/shared/markdownNativeAutolinks";
-import { createMarkdownBlockFold } from "@t3tools/shared/markdownStreamBlocks";
+import { createMarkdownBlockFold, isMarkdownCodeFence } from "@t3tools/shared/markdownStreamBlocks";
 import {
   type FileLinkChecks,
   fileLinkChecks,
@@ -63,19 +63,6 @@ function joined(parts: ReadonlyArray<NativeMarkdown>): NativeMarkdown {
   };
 }
 
-// A fence's info string cannot hold a backtick: "```src/a.ts```" is a code span.
-const FENCE_OPENER = /^```(?![^`\n]*`)/;
-
-/**
- * Whether `source` is one code fence and nothing else, closed or still being written. False when
- * only a parse can tell, as with text after a second run of backticks.
- */
-function isCodeFence(source: string): boolean {
-  if (!FENCE_OPENER.test(source)) return false;
-  const closer = source.indexOf("```", 3);
-  return closer === -1 || source.slice(closer + 3).trim() === "";
-}
-
 const checksKey = (checks: FileLinkChecks) => (checks.inlineCode ? 1 : 0) + (checks.prose ? 2 : 0);
 
 /** One result for each set of checks asked for; the document's only change with its file paths. */
@@ -89,7 +76,7 @@ function streamedNativeMarkdown(options: NativeMarkdownOptions) {
   const { fileLink } = options;
   if (!fileLink) return (markdown: string) => wholeNativeMarkdown(markdown, options);
   // With math off, no pass changes code, so a block that is only a fence skips them.
-  const isCode = (source: string) => !options.math && isCodeFence(source);
+  const isCode = (source: string) => !options.math && isMarkdownCodeFence(source);
   const hasHtml = (source: string) => !isCode(source) && markdownHasHtml(source);
   // A path in code still counts for the document's checks.
   const checksOf = (source: string) =>

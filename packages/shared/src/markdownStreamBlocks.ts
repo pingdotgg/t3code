@@ -453,6 +453,19 @@ export function splitMarkdownBlocks(text: string): string[] | null {
   return split === null ? null : [...split.finished, split.tail];
 }
 
+// A fence's info string cannot hold a backtick: "```src/a.ts```" is a code span.
+const FENCE_OPENER = /^```(?![^`\n]*`)/;
+
+/**
+ * Whether `source` is one code fence and nothing else, closed or still being written. False when
+ * only a parse can tell, as with text after a second run of backticks.
+ */
+export function isMarkdownCodeFence(source: string): boolean {
+  if (!FENCE_OPENER.test(source)) return false;
+  const closer = source.indexOf("```", 3);
+  return closer === -1 || source.slice(closer + 3).trim() === "";
+}
+
 const MAX_FOLDED_STREAMS = 8;
 
 interface FoldedBlocks<Block, Finished> {
