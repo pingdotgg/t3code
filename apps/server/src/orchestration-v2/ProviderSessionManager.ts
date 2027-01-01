@@ -4281,11 +4281,10 @@ export const layerWithOptions = (
                   providerInstanceId: existing.runtime.instanceId,
                 });
                 yield* touchActivity(input.providerSessionId);
+                // Hold first: a release either sees this scope and starts over, or the check below sees it.
+                yield* holdOpen(existing);
                 const live = (yield* Ref.get(sessions)).get(key);
-                if (live?.runtime === existing.runtime) {
-                  yield* holdOpen(live);
-                  return existing.exposedRuntime;
-                }
+                if (live?.runtime === existing.runtime) return existing.exposedRuntime;
                 // Released before the attach could hold it: open a fresh session instead.
               }
 
