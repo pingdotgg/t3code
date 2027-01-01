@@ -47,6 +47,7 @@ import { isClosingFence, parseOpeningFence } from "@t3tools/shared/composerCodeF
 import { splitPromptIntoComposerSegments } from "./mentions.ts";
 import { contentColumn, indentWidth, nextOrderedMarkerText } from "./listContinuation.ts";
 import {
+  inlineMarkdownUnitMarks,
   MARKDOWN_SOURCE_MARK,
   parseInlineMarkdown,
   RICH_TEXT_DELIMITERS,
@@ -421,6 +422,8 @@ export const ComposerCodeBlockExtension = CodeBlock.extend({
       language: { default: "" },
       fence: { default: "```" },
       close: { default: "\n```" },
+      // Adjacent fences and a single blank body line both have empty textContent.
+      hasBodyLine: { default: true, rendered: false },
     };
   },
   addKeyboardShortcuts() {
@@ -482,7 +485,7 @@ function codeBlockSource(
   if (content && close.startsWith("\n\n")) close = close.slice(1);
   // Close before a following block so rebuilding does not absorb it as code.
   if (!close && followed) close = `\n${fence}`;
-  return { open: `${fence}${language}${content ? "\n" : ""}`, content, close };
+  return { open: `${fence}${language}${content || attrs.hasBodyLine ? "\n" : ""}`, content, close };
 }
 
 const ComposerListItemExtension = ListItem.extend({
@@ -637,6 +640,34 @@ function parseTaskPrefix(head: string): { prefix: TaskLinePrefix; markerLength: 
     },
     markerLength: match[0].length,
   };
+}
+
+// The owner may be offscreen or edited since recording started. Use the Markdown that will be rebuilt.
+export function richTextAppendBoundary(
+  text: string,
+  transcript: string,
+): "line" | "mark" | "space" | undefined {
+  const start = text.lastIndexOf("\n") + 1;
+  const line = text.slice(start);
+  const block = parseOpeningFence(line) || RULE_LINE.test(line);
+  const bareMarker = parseListPrefix(line)?.markerLength === line.length && !/[ \t]$/.test(line);
+  if (!block && !bareMarker && !/[*_~`]$/.test(line)) return;
+
+  // Match the editor's column-zero fences. Markdown also accepts indented openers.
+  let fence: string | undefined;
+  for (const previous of text.slice(0, start).split("\n")) {
+    if (!fence) fence = parseOpeningFence(previous)?.fence;
+    else if (isClosingFence(previous, fence)) fence = undefined;
+  }
+  if (fence) return isClosingFence(line, fence) ? "line" : undefined;
+  if (block) return "line";
+  if (bareMarker) return "space";
+
+  // The sent message also recognizes underscore emphasis. Only force a space if the mark would break.
+  const underscores = line.endsWith("_");
+  if (inlineMarkdownUnitMarks(line, underscores).at(-1) !== null) return;
+  const joined = inlineMarkdownUnitMarks(line + transcript.slice(0, 2), underscores);
+  return joined[line.length - 1] === null ? "mark" : "space";
 }
 
 type ListLinePrefix =
@@ -1178,7 +1209,7 @@ export function buildTiptapContent(
     entries.push({
       code: {
         type: "codeBlock",
-        attrs: { language, fence: opening.fence, close },
+        attrs: { language, fence: opening.fence, close, hasBodyLine: body.length > 0 },
         ...(content ? { content: [{ type: "text", text: content }] } : {}),
       },
     });

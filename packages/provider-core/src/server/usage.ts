@@ -24,6 +24,8 @@ export interface UsageRecord {
   readonly speed: UsageSpeed;
   /** Number of underlying model requests summed into a turn summary when > 1. */
   readonly modelCalls?: number;
+  /** A whole turn's total over an unknown number of requests, so no long-context rate applies. */
+  readonly requestSizeUnknown?: true;
   readonly unresolvedServiceTierTurnId?: string;
   readonly dedupeKey: string | null;
 }
@@ -97,6 +99,15 @@ export interface ProviderUsageScan {
     | readonly { readonly path: string; readonly records: readonly UsageRecord[] }[]
     | null;
   readonly refreshing?: true;
+  /**
+   * Set when this is an account's history that can leave out usage. Turns T3 Code recorded on
+   * these instances between `sinceMs` and `untilMs` fill its gaps.
+   */
+  readonly accountHistory?: {
+    readonly instanceIds: ReadonlyArray<ProviderInstanceId>;
+    readonly sinceMs: number;
+    readonly untilMs: number;
+  };
 }
 
 export interface ProviderUsageScanInput<Config> {

@@ -51,7 +51,7 @@ export function closedCodeBlockNode(schema: Schema, text: string) {
   const end = lines.findIndex((line, index) => index > 0 && isClosingFence(line, opening.fence));
   if (end !== lines.length - 1) return null;
   const code = lines.slice(1, end).join("\n");
-  const attrs = { ...opening, close: `\n${lines[end]}` };
+  const attrs = { ...opening, close: `\n${lines[end]}`, hasBodyLine: end > 1 };
   return schema.nodes.codeBlock!.create(attrs, code ? schema.text(code) : null);
 }
 
@@ -134,8 +134,7 @@ export function exitCodeBlockOnClosingFence(
     const code = block.text.slice(0, Math.max(0, lineStart - 1));
     const rest = newlineAfter === -1 ? [] : block.text.slice(newlineAfter + 1).split("\n");
     const closed = node.type.create(
-      // `code` is also empty when its one line is, which the closer has to keep.
-      { ...node.attrs, close: !code && lineStart > 0 ? `\n\n${line}` : `\n${line}` },
+      { ...node.attrs, close: `\n${line}`, hasBodyLine: lineStart > 0 },
       code ? schema.text(code) : null,
     );
     const start = state.selection.$from.before();
@@ -204,6 +203,7 @@ interface FencePair {
   readonly to: number;
   readonly code: string;
   readonly close: string;
+  readonly hasBodyLine: boolean;
   /** Lines that followed the closer inside a block the parser left unclosed. */
   readonly rest: readonly string[];
 }
@@ -254,8 +254,8 @@ function findFencePair(doc: ProseMirrorNode, caret: number): FencePair | null {
           from: open.from,
           to,
           code,
-          // As in `exitCodeBlockOnClosingFence`, a single empty line lives in the closer.
-          close: between === "" && !open.body ? `\n\n${line}` : `\n${line}`,
+          close: `\n${line}`,
+          hasBodyLine: open.body !== "" || between !== null,
           rest: pasted && node.content.size > 0 ? node.textContent.split("\n") : [],
         };
       }
@@ -281,9 +281,9 @@ function pairingTransaction(
   caret: "inside" | "after" | "keep",
 ): Transaction {
   const { schema } = state;
-  const { fence, language, code, close, from, to } = pair;
+  const { fence, language, code, close, hasBodyLine, from, to } = pair;
   const block = schema.nodes.codeBlock!.create(
-    { language, fence, close },
+    { language, fence, close, hasBodyLine },
     code ? schema.text(code) : null,
   );
   const rest = pair.rest.map((line) =>

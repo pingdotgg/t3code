@@ -24,6 +24,8 @@ const native = vi.hoisted(() => ({
 }));
 
 vi.mock("react-native", () => ({ Alert: { alert: vi.fn() } }));
+// The launch never ends here.
+vi.mock("../lib/launchSettled", () => ({ whenLaunchFresh: () => new Promise(() => {}) }));
 vi.mock("@effect/atom-react", () => ({
   useAtomValue: (atom: Parameters<typeof appAtomRegistry.get>[0]) => appAtomRegistry.get(atom),
 }));
@@ -110,12 +112,21 @@ vi.mock("./projects", () => ({ environmentProjects: {} }));
 vi.mock("./workspace", async () => {
   const { Atom } = await import("effect/reactivity");
   return {
-    workspaceConnections: { environmentsAtom: Atom.make([{ environmentId: "environment-1" }]) },
+    workspaceConnections: {
+      environmentsAtom: Atom.make([
+        { environmentId: "environment-1", connectionState: "connected" },
+      ]),
+    },
   };
 });
 vi.mock("./server", async () => {
   const { Atom } = await import("effect/reactivity");
-  return { serverEnvironment: { configValueAtom: Atom.family(() => Atom.make(null)) } };
+  return {
+    serverEnvironment: { configValueAtom: Atom.family(() => Atom.make(null)) },
+    environmentServerConfigsAtom: Atom.make(
+      new Map([["environment-1", { environment: { capabilities: {} } }]]),
+    ),
+  };
 });
 vi.mock("./git", () => ({ gitEnvironment: {} }));
 vi.mock("./threads", () => ({ threadEnvironment: {} }));
@@ -126,8 +137,10 @@ vi.mock("./session", async () => {
   const Option = await import("effect/Option");
   return {
     readEnvironmentScope: () => native.canOperate,
+    sessionHasScope: () => native.canOperate,
     useEnvironmentsWithScope: () => new Set(["environment-1"]),
     environmentSession: {
+      sessionStateAtom: Atom.family(() => Atom.make(null)),
       preparedConnectionValueAtom: Atom.family(() =>
         Atom.make(Option.some({ httpBaseUrl: "https://environment.example/" })),
       ),
@@ -362,6 +375,35 @@ it("keeps an upload running when its message is sent and the socket drops mid-up
   expect(queued?.attachments[0]?.uploadedAttachmentId).toBe("pending-1");
 });
 
+it("keeps a draft's upload running when the last queued message leaves during a launch", async () => {
+  const transferStarted = Promise.withResolvers<AbortSignal>();
+  const finishTransfer = Promise.withResolvers<{ status: number }>();
+  native.transfer.mockImplementationOnce(async (uri, url, { signal }) => {
+    native.server.set(url.split("/").at(-1)!, native.files.get(uri)!);
+    transferStarted.resolve(signal);
+    return finishTransfer.promise;
+  });
+  const { queue, dispose } = createComposerAttachmentUploadWorker();
+  disposeWorker = dispose;
+  expect(native.transfer).not.toHaveBeenCalled();
+
+  // Only its queued message makes the machine's session worth a request this early.
+  await enqueueThreadOutboxMessage({
+    ...queuedMessage(),
+    threadId: ThreadId.make("thread-2"),
+    attachments: [],
+  });
+  const signal = await transferStarted.promise;
+  appAtomRegistry.set(threadOutboxManager.queuedMessagesByThreadKeyAtom, {});
+  expect(signal.aborted).toBe(false);
+  finishTransfer.resolve({ status: 204 });
+  await queue.settled();
+
+  expect(uploadState()).toEqual({ status: "ready" });
+  expect(native.transfer).toHaveBeenCalledOnce();
+  expect(native.deleted).toEqual([]);
+});
+
 it.effect("sends each photo once when a later one finishes before the first", () =>
   Effect.gen(function* () {
     const finish = [1, 2].map(() => Promise.withResolvers<{ status: number }>());
@@ -400,7 +442,9 @@ it.each(["http", "permission"] as const)(
     const queue = worker();
     await queue.settled();
     expect(composerAttachmentUploadBlockReason(sendInput())).toBe(
-      "Retry or remove the failed attachment",
+      failure === "http"
+        ? `Upload failed for '${image.name}' (503).`
+        : "This connection cannot upload attachments.",
     );
     expect([...native.server.values()]).toEqual([]);
   },

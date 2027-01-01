@@ -52,6 +52,7 @@ import "./pdfViewer.css";
 
 const MAX_PAGES = 2000;
 const MAX_FIND_TEXT = 4 * 1024 * 1024;
+const PDF_MAX_ZOOM_LABEL = `${Math.round(PDF_MAX_ZOOM * 100)}%`;
 
 const MAX_POSITIONS = 50;
 type PdfPosition = PdfViewState & { width: number; ratios: readonly number[] };
@@ -741,6 +742,7 @@ export default function PdfViewer(props: {
     };
   }, [pdf, findOpen, query]);
   const hasQuery = query.trim().length > 0;
+  const fitWidthLabel = gt`Fit width`;
   const moveMatch = (direction: -1 | 1) => {
     if (finding || !matches.length) return;
     const next = (match + direction + matches.length) % matches.length;
@@ -804,13 +806,21 @@ export default function PdfViewer(props: {
             size="xs"
             variant="ghost"
             className="shrink-0"
-            aria-label={gt`Fit width`}
+            aria-label={fitWidthLabel}
             onClick={() => {
               changeZoom(null);
               scroll.current?.scrollTo({ left: 0 });
             }}
           >
-            {zoom === null ? gt`Fit width` : `${Math.round(scale * 100)}%`}
+            <span
+              data-fit-label={fitWidthLabel}
+              data-max-zoom={PDF_MAX_ZOOM_LABEL}
+              className="inline-grid place-items-center tabular-nums before:invisible before:col-start-1 before:row-start-1 before:h-0 before:overflow-hidden before:content-[attr(data-fit-label)] after:invisible after:col-start-1 after:row-start-1 after:h-0 after:overflow-hidden after:content-[attr(data-max-zoom)]"
+            >
+              <span className="col-start-1 row-start-1">
+                {zoom === null ? fitWidthLabel : `${Math.round(scale * 100)}%`}
+              </span>
+            </span>
           </Button>
           <FileSurfaceAction
             label={gt`Zoom in`}

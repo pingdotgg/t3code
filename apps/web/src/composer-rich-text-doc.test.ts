@@ -485,6 +485,9 @@ describe("composer rich text document model", () => {
   });
 
   it.each([
+    "```ts\n```\nafter",
+    "```ts\n\n```",
+    "```ts\n",
     "```ts\nconst a = 1;\n```",
     "before\n```ts\nconst a = 1;\n```\nafter",
     "```ts\n  indented\n    deeper\n```",
