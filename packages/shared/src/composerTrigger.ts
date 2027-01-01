@@ -132,10 +132,15 @@ const MATCHING_CLOSING_BRACKET: Readonly<Record<string, string>> = {
   "〔": "〕",
   "《": "》",
   "〈": "〉",
+  "〖": "〗",
+  "〘": "〙",
+  "〚": "〛",
+  "｟": "｠",
+  "｢": "｣",
 };
 
 /** Whether a closing bracket in `query` closes the `open` bracket preceding a path mention. */
-export function hasClosedOuterBracket(query: string, open: string | undefined = "("): boolean {
+export function hasClosedOuterBracket(query: string, open: string | undefined): boolean {
   if (open === undefined || !OPENING_BRACKET_PATTERN.test(open)) return false;
   const close = MATCHING_CLOSING_BRACKET[open];
   let depth = 0;

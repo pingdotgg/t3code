@@ -219,6 +219,7 @@ describe("detectComposerTrigger", () => {
       ["(@docs/说明，草稿/(#123", "docs/说明，草稿/(#123"],
       ["（@docs/说明（草稿）/(#1", "docs/说明（草稿）/(#1"],
       ["（@docs/说明，草稿/(#1", "docs/说明，草稿/(#1"],
+      ["〖@src/a).ts", "src/a).ts"],
     ] as const) {
       expect(detectComposerTrigger(text, text.length)).toEqual({
         kind: "path",
@@ -285,6 +286,8 @@ describe("detectComposerTrigger", () => {
       "「@src/a.ts」，见(#123",
       "【@src/a.ts】见(#123",
       "（@src/(a），见(#123",
+      "〖@src/(a〗，见(#123",
+      "｢@src/(a｣，见(#123",
     ]) {
       expect(detectComposerTrigger(text, text.length)).toEqual({
         kind: "pull-request",

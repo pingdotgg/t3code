@@ -32,6 +32,18 @@ describe("continueComposerTrigger", () => {
     );
   });
 
+  it("keeps a prompt-leading @ search open across unmatched closing parentheses", () => {
+    expect(typeSequence("@docs/1)", "@docs/1) Intro.md")).toMatchObject([
+      { kind: "path", query: "docs/1)", rangeStart: 0, rangeEnd: 8 },
+      { kind: "path", query: "docs/1) Intro.md", rangeStart: 0, rangeEnd: 17 },
+    ]);
+    expect(typeSequence("@My", "@My File", "@My File) x")).toMatchObject([
+      { kind: "path", query: "My", rangeStart: 0, rangeEnd: 3 },
+      { kind: "path", query: "My File", rangeStart: 0, rangeEnd: 8 },
+      { kind: "path", query: "My File) x", rangeStart: 0, rangeEnd: 11 },
+    ]);
+  });
+
   it("does not reopen an old @ after the caret moves away", () => {
     const text = "Check @Foreign and more";
     const trigger = continueComposerTrigger({ previous: null, text, cursor: 14 });
