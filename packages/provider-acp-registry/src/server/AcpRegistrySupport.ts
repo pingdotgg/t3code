@@ -680,49 +680,34 @@ function normalizeRegistryCommandPath(command: string): ReadonlyArray<string> | 
 }
 
 const TAR_SAFE_ENTRY_MODE = /^[-d][rwxstST-]{9}[+@.]?\s+/u;
-const ZIP_SAFE_ENTRY_MODE = /^[-d][rwxstSTahsv-]{6,9}\s+/u;
-const ZIP_UNKNOWN_MODE_WITHOUT_EXTRA_FIELD =
-  /^\?[rwxstSTahsv-]{6,9}\s+\S+\s+\S+\s+\d+\s+[bt][-l]\s+/u;
+const ZIP_SAFE_ENTRY_LINE =
+  /^(?:[-d][rwxstSTahsv-]{6,9}|\?[rwxstSTahsv-]{6,9}\s+\S+\s+\S+\s+\d+\s+[bt][-l])\s+/u;
 const ZIP_INFO_SUMMARY_HEADER = /^Zip file size: \d+ bytes, number of entries: (\d+)$/u;
-const ARCHIVE_TOOL_ENV_OVERRIDE_KEYS = new Set([
-  "TAR_OPTIONS",
-  "UNZIP",
-  "UNZIPOPT",
-  "ZIPINFO",
-  "ZIPINFOOPT",
-]);
+const ARCHIVE_TOOL_ENV_OVERRIDES = /^(?:TAR_OPTIONS|UNZIP|UNZIPOPT|ZIPINFO|ZIPINFOOPT)$/iu;
 
 function sanitizeArchiveToolEnvironment(environment: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
-  const sanitized: NodeJS.ProcessEnv = {};
-  for (const [key, value] of Object.entries(environment)) {
-    if (value !== undefined && !ARCHIVE_TOOL_ENV_OVERRIDE_KEYS.has(key.toUpperCase())) {
-      sanitized[key] = value;
-    }
-  }
-  return sanitized;
+  return Object.fromEntries(
+    Object.entries(environment).filter(
+      ([key, value]) => value !== undefined && !ARCHIVE_TOOL_ENV_OVERRIDES.test(key),
+    ),
+  );
 }
 
-function parseListingLines(output: string): ReadonlyArray<string> {
-  return output.split(/\r?\n/u).filter((line) => line.length > 0);
-}
-
-function isSafeArchiveEntryPath(entry: string): boolean {
-  return entry === "./" || normalizeRegistryCommandPath(entry) !== undefined;
-}
+const parseListingLines = (output: string) => output.split(/\r?\n/u).filter((l) => l.length > 0);
+const isSafeArchiveEntryPath = (entry: string) =>
+  entry === "./" || normalizeRegistryCommandPath(entry) !== undefined;
 
 export function validateTarArchiveListing(entriesOutput: string, verboseOutput: string): boolean {
   const entries = parseListingLines(entriesOutput);
   const verbose = parseListingLines(verboseOutput);
-  if (entries.length === 0 || entries.length !== verbose.length) {
-    return false;
-  }
+  if (entries.length === 0 || entries.length !== verbose.length) return false;
   return entries.every((entry, index) => {
-    const verboseLine = verbose[index] ?? "";
+    const line = verbose[index] ?? "";
     return (
       isSafeArchiveEntryPath(entry) &&
-      TAR_SAFE_ENTRY_MODE.test(verboseLine) &&
-      verboseLine.endsWith(` ${entry}`) &&
-      !verboseLine.includes(` ${entry} link to `)
+      TAR_SAFE_ENTRY_MODE.test(line) &&
+      line.endsWith(` ${entry}`) &&
+      !line.includes(` ${entry} link to `)
     );
   });
 }
@@ -730,23 +715,14 @@ export function validateTarArchiveListing(entriesOutput: string, verboseOutput: 
 export function validateZipArchiveListing(entriesOutput: string, verboseOutput: string): boolean {
   const entries = parseListingLines(entriesOutput);
   const verbose = parseListingLines(verboseOutput);
-  if (entries.length === 0 || verbose.length !== entries.length + 3) {
-    return false;
-  }
-  if (!(verbose[0] ?? "").startsWith("Archive:")) {
-    return false;
-  }
+  if (entries.length === 0 || verbose.length !== entries.length + 3) return false;
+  if (!(verbose[0] ?? "").startsWith("Archive:")) return false;
   const summaryMatch = ZIP_INFO_SUMMARY_HEADER.exec(verbose[1] ?? "");
-  if (summaryMatch === null || Number(summaryMatch[1]) !== entries.length) {
-    return false;
-  }
+  if (summaryMatch === null || Number(summaryMatch[1]) !== entries.length) return false;
   return entries.every((entry, index) => {
-    const verboseLine = verbose[index + 2] ?? "";
+    const line = verbose[index + 2] ?? "";
     return (
-      isSafeArchiveEntryPath(entry) &&
-      (ZIP_SAFE_ENTRY_MODE.test(verboseLine) ||
-        ZIP_UNKNOWN_MODE_WITHOUT_EXTRA_FIELD.test(verboseLine)) &&
-      verboseLine.endsWith(` ${entry}`)
+      isSafeArchiveEntryPath(entry) && ZIP_SAFE_ENTRY_LINE.test(line) && line.endsWith(` ${entry}`)
     );
   });
 }
@@ -2178,22 +2154,15 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
         const archiveEnv = sanitizeArchiveToolEnvironment(hostEnvironment);
         const listingOptions = { env: archiveEnv, maxStdoutBytes: MAX_ARCHIVE_LISTING_BYTES };
         const isPosixZip = kind === "zip" && platform !== "win32";
+        const tarMode = kind === "tar_gz" ? "z" : kind === "tar_bz2" ? "j" : "";
         const validListing = isPosixZip
           ? validateZipArchiveListing(
               yield* runCommand("unzip", ["-Z1", archivePath], listingOptions),
               yield* runCommand("unzip", ["-Zs", archivePath], listingOptions),
             )
           : validateTarArchiveListing(
-              yield* runCommand(
-                tarCommand,
-                [kind === "tar_gz" ? "-tzf" : kind === "tar_bz2" ? "-tjf" : "-tf", archivePath],
-                listingOptions,
-              ),
-              yield* runCommand(
-                tarCommand,
-                [kind === "tar_gz" ? "-tvzf" : kind === "tar_bz2" ? "-tvjf" : "-tvf", archivePath],
-                listingOptions,
-              ),
+              yield* runCommand(tarCommand, [`-t${tarMode}f`, archivePath], listingOptions),
+              yield* runCommand(tarCommand, [`-tv${tarMode}f`, archivePath], listingOptions),
             );
         if (!validListing) {
           return yield* new AcpRegistryError({
@@ -2201,16 +2170,10 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
             detail: `ACP Registry agent ${agent.id} archive contains an unsafe entry.`,
           });
         }
-        if (isPosixZip) {
-          yield* runCommand("unzip", ["-q", archivePath, "-d", extractionRoot], {
-            env: archiveEnv,
-          });
-        } else {
-          const extractFlag = kind === "tar_gz" ? "-xzf" : kind === "tar_bz2" ? "-xjf" : "-xf";
-          yield* runCommand(tarCommand, [extractFlag, archivePath, "-C", extractionRoot], {
-            env: archiveEnv,
-          });
-        }
+        const [extractCommand, extractArgs] = isPosixZip
+          ? (["unzip", ["-q", archivePath, "-d", extractionRoot]] as const)
+          : ([tarCommand, [`-x${tarMode}f`, archivePath, "-C", extractionRoot]] as const);
+        yield* runCommand(extractCommand, extractArgs, { env: archiveEnv });
       }
 
       const stagedExecutable = path.join(extractionRoot, ...commandSegments);

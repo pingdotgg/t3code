@@ -1856,35 +1856,24 @@ describe("archive listing validation", () => {
     ).toBe(false);
   });
 
-  it.effect("rejects a zip archive with a symlink directory before extraction", () => {
-    const hostPlatform = HostProcess.Platform.defaultValue();
-    const targetPlatform =
-      hostPlatform === "win32"
-        ? "windows-x86_64"
-        : hostPlatform === "darwin"
-          ? "darwin-aarch64"
-          : "linux-x86_64";
-    const arch = hostPlatform === "darwin" ? "arm64" : "x64";
-    const cmdName = hostPlatform === "win32" ? "agent.exe" : "agent";
-    const downloadUrl = "https://registry.test/agent.zip";
-    const agent = makeAgent({
-      binary: { [targetPlatform]: { archive: downloadUrl, cmd: `./${cmdName}` } },
-    });
+  const hostPlatform = HostProcess.Platform.defaultValue();
+  const hostTargetPlatform =
+    hostPlatform === "win32"
+      ? "windows-x86_64"
+      : hostPlatform === "darwin"
+        ? "darwin-aarch64"
+        : "linux-x86_64";
+  const hostArch = hostPlatform === "darwin" ? "arm64" : "x64";
+  const hostCmdName = hostPlatform === "win32" ? "agent.exe" : "agent";
 
+  function makeArchiveCatalog(
+    cacheDir: string,
+    agent: ReturnType<typeof makeAgent>,
+    archive: Uint8Array,
+  ) {
     return Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const cacheDir = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "t3-acp-zip-symlink-",
-      });
-      const outsideDir = path.join(cacheDir, "outside");
-      yield* fileSystem.makeDirectory(outsideDir);
-      const archive = buildStoreZip([
-        { name: cmdName, content: "#!/bin/sh\necho ok\n", unixMode: 0o100755 },
-        { name: "escape", content: outsideDir, unixMode: 0o120777 },
-        { name: "escape/pwned.txt", content: "escaped\n", unixMode: 0o100644 },
-      ]);
-      const resolver = yield* AcpRegistrySupport.makeAcpRegistryCatalog({
+      return yield* AcpRegistrySupport.makeAcpRegistryCatalog({
         cacheDir,
         toolsDir: path.join(cacheDir, "tools"),
         registryUrl,
@@ -1903,128 +1892,110 @@ describe("archive listing validation", () => {
           ),
         ),
       );
+    });
+  }
 
+  const hostArchiveLayer = (
+    platform = hostPlatform,
+    arch: "x64" | "arm64" = hostArch,
+    environment: NodeJS.ProcessEnv = HostProcess.Environment.defaultValue(),
+  ) =>
+    Layer.mergeAll(
+      NodeServices.layer,
+      NodeCrypto.layer,
+      TestProviderHost.layer().pipe(
+        Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+      ),
+      Layer.succeed(HostProcess.Platform, platform),
+      Layer.succeed(HostProcess.Architecture, arch),
+      Layer.succeed(HostProcess.LinuxLibc, "gnu"),
+      Layer.succeed(HostProcess.Environment, environment),
+    );
+
+  it.effect("rejects a zip archive with a symlink directory before extraction", () => {
+    const agent = makeAgent({
+      binary: {
+        [hostTargetPlatform]: {
+          archive: "https://registry.test/agent.zip",
+          cmd: `./${hostCmdName}`,
+        },
+      },
+    });
+    return Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const cacheDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-acp-zip-symlink-" });
+      const outsideDir = path.join(cacheDir, "outside");
+      yield* fileSystem.makeDirectory(outsideDir);
+      const archive = buildStoreZip([
+        { name: hostCmdName, content: "#!/bin/sh\necho ok\n", unixMode: 0o100755 },
+        { name: "escape", content: outsideDir, unixMode: 0o120777 },
+        { name: "escape/pwned.txt", content: "escaped\n", unixMode: 0o100644 },
+      ]);
+      const resolver = yield* makeArchiveCatalog(cacheDir, agent, archive);
       const error = yield* resolver.prepare({ agentId: agent.id }).pipe(Effect.flip);
-
       expect(error.reason).toBe("archive_invalid");
       expect(yield* fileSystem.exists(path.join(outsideDir, "pwned.txt"))).toBe(false);
-    }).pipe(
-      Effect.scoped,
-      Effect.provide(
-        Layer.mergeAll(
-          NodeServices.layer,
-          NodeCrypto.layer,
-          TestProviderHost.layer().pipe(
-            Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-          ),
-        ),
-      ),
-      Effect.provideService(HostProcess.Platform, hostPlatform),
-      Effect.provideService(HostProcess.Architecture, arch),
-      Effect.provideService(HostProcess.LinuxLibc, "gnu"),
-    );
+    }).pipe(Effect.scoped, Effect.provide(hostArchiveLayer()));
   });
 
   it.effect(
     "installs a zip archive with regular Unix and FAT entries despite archive tool env overrides",
     () => {
-      const hostPlatform = HostProcess.Platform.defaultValue();
-      const targetPlatform =
-        hostPlatform === "win32"
-          ? "windows-x86_64"
-          : hostPlatform === "darwin"
-            ? "darwin-aarch64"
-            : "linux-x86_64";
-      const arch = hostPlatform === "darwin" ? "arm64" : "x64";
-      const cmdName = hostPlatform === "win32" ? "agent.exe" : "agent";
-      const downloadUrl = "https://registry.test/agent-clean.zip";
       const agent = makeAgent({
-        binary: { [targetPlatform]: { archive: downloadUrl, cmd: `./${cmdName}` } },
+        binary: {
+          [hostTargetPlatform]: {
+            archive: "https://registry.test/agent-clean.zip",
+            cmd: `./${hostCmdName}`,
+          },
+        },
       });
-
       return Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        const cacheDir = yield* fileSystem.makeTempDirectoryScoped({
-          prefix: "t3-acp-zip-valid-",
-        });
+        const cacheDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-acp-zip-valid-" });
         const archive = buildStoreZip([
-          { name: cmdName, content: "#!/bin/sh\necho ok\n", unixMode: 0o100755 },
+          { name: hostCmdName, content: "#!/bin/sh\necho ok\n", unixMode: 0o100755 },
           { name: "README.txt", content: "hello\n", unixMode: 0 },
           { name: "win.txt", content: "fat\n", unixMode: 0, createSystem: 0 },
         ]);
-        const resolver = yield* AcpRegistrySupport.makeAcpRegistryCatalog({
-          cacheDir,
-          toolsDir: path.join(cacheDir, "tools"),
-          registryUrl,
-        }).pipe(
-          Effect.provideService(
-            HttpClient.HttpClient,
-            HttpClient.make((request) =>
-              Effect.succeed(
-                HttpClientResponse.fromWeb(
-                  request,
-                  request.url === registryUrl
-                    ? new Response(makeRegistry(agent))
-                    : new Response(archive),
-                ),
-              ),
-            ),
-          ),
-        );
-
+        const resolver = yield* makeArchiveCatalog(cacheDir, agent, archive);
         yield* resolver.prepare({ agentId: agent.id });
         const installed = path.join(
           cacheDir,
           "tools",
           "example-agent",
           "1.2.3",
-          targetPlatform,
-          cmdName,
+          hostTargetPlatform,
+          hostCmdName,
         );
         expect(yield* fileSystem.readFileString(installed)).toBe("#!/bin/sh\necho ok\n");
       }).pipe(
         Effect.scoped,
         Effect.provide(
-          Layer.mergeAll(
-            NodeServices.layer,
-            NodeCrypto.layer,
-            TestProviderHost.layer().pipe(
-              Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-            ),
-          ),
+          hostArchiveLayer(hostPlatform, hostArch, {
+            ...HostProcess.Environment.defaultValue(),
+            TAR_OPTIONS: "--verbose",
+            UNZIP: "-l",
+            UNZIPOPT: "-l",
+            ZIPINFO: "--t",
+            ZIPINFOOPT: "--t",
+          }),
         ),
-        Effect.provideService(HostProcess.Platform, hostPlatform),
-        Effect.provideService(HostProcess.Architecture, arch),
-        Effect.provideService(HostProcess.LinuxLibc, "gnu"),
-        Effect.provideService(HostProcess.Environment, {
-          ...HostProcess.Environment.defaultValue(),
-          TAR_OPTIONS: "--verbose",
-          UNZIP: "-l",
-          UNZIPOPT: "-l",
-          ZIPINFO: "--t",
-          ZIPINFOOPT: "--t",
-        }),
       );
     },
   );
 
   it.effect("rejects a tar archive containing a hardlink entry alongside a valid command", () => {
-    const hostPlatform = HostProcess.Platform.defaultValue();
-    const targetPlatform =
-      hostPlatform === "win32"
-        ? "windows-x86_64"
-        : hostPlatform === "darwin"
-          ? "darwin-aarch64"
-          : "linux-x86_64";
-    const arch = hostPlatform === "darwin" ? "arm64" : "x64";
-    const cmdName = hostPlatform === "win32" ? "agent.exe" : "agent";
     const tarCommand = cliArchiveTarCommand(hostPlatform, HostProcess.Environment.defaultValue());
-    const downloadUrl = "https://registry.test/agent-hardlink.tar.gz";
     const agent = makeAgent({
-      binary: { [targetPlatform]: { archive: downloadUrl, cmd: `./${cmdName}` } },
+      binary: {
+        [hostTargetPlatform]: {
+          archive: "https://registry.test/agent-hardlink.tar.gz",
+          cmd: `./${hostCmdName}`,
+        },
+      },
     });
-
     return Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
@@ -2033,7 +2004,7 @@ describe("archive listing validation", () => {
       });
       const source = path.join(cacheDir, "source");
       yield* fileSystem.makeDirectory(source);
-      const commandFile = path.join(source, cmdName);
+      const commandFile = path.join(source, hostCmdName);
       yield* fileSystem.writeFileString(commandFile, "#!/bin/sh\necho ok\n");
       yield* fileSystem.link(commandFile, path.join(source, "hardlink-copy"));
       const archivePath = path.join(cacheDir, "agent.tar.gz");
@@ -2044,63 +2015,36 @@ describe("archive listing validation", () => {
           archivePath,
           "-C",
           source,
-          cmdName,
+          hostCmdName,
           "hardlink-copy",
         ]),
       );
       expect(yield* tar.exitCode).toBe(0);
-      const archive = yield* fileSystem.readFile(archivePath);
-      const resolver = yield* AcpRegistrySupport.makeAcpRegistryCatalog({
+      const resolver = yield* makeArchiveCatalog(
         cacheDir,
-        toolsDir: path.join(cacheDir, "tools"),
-        registryUrl,
-      }).pipe(
-        Effect.provideService(
-          HttpClient.HttpClient,
-          HttpClient.make((request) =>
-            Effect.succeed(
-              HttpClientResponse.fromWeb(
-                request,
-                request.url === registryUrl
-                  ? new Response(makeRegistry(agent))
-                  : new Response(archive),
-              ),
-            ),
-          ),
-        ),
+        agent,
+        yield* fileSystem.readFile(archivePath),
       );
-
       const error = yield* resolver.prepare({ agentId: agent.id }).pipe(Effect.flip);
-
       expect(error.reason).toBe("archive_invalid");
       expect(
         yield* fileSystem.exists(
-          path.join(cacheDir, "tools", "example-agent", "1.2.3", targetPlatform),
+          path.join(cacheDir, "tools", "example-agent", "1.2.3", hostTargetPlatform),
         ),
       ).toBe(false);
-    }).pipe(
-      Effect.scoped,
-      Effect.provide(
-        Layer.mergeAll(
-          NodeServices.layer,
-          NodeCrypto.layer,
-          TestProviderHost.layer().pipe(
-            Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-          ),
-        ),
-      ),
-      Effect.provideService(HostProcess.Platform, hostPlatform),
-      Effect.provideService(HostProcess.Architecture, arch),
-      Effect.provideService(HostProcess.LinuxLibc, "gnu"),
-    );
+    }).pipe(Effect.scoped, Effect.provide(hostArchiveLayer()));
   });
 
   it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
     "rejects a tar archive with a non-command symlink before extraction",
     () => {
-      const downloadUrl = "https://registry.test/agent-non-cmd-symlink.tar.gz";
       const agent = makeAgent({
-        binary: { "linux-x86_64": { archive: downloadUrl, cmd: "./agent" } },
+        binary: {
+          "linux-x86_64": {
+            archive: "https://registry.test/agent-non-cmd-symlink.tar.gz",
+            cmd: "./agent",
+          },
+        },
       });
       return Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
@@ -2120,48 +2064,17 @@ describe("archive listing validation", () => {
           ChildProcess.make("tar", ["-czf", archivePath, "-C", source, "agent", "leaked-link"]),
         );
         expect(yield* tar.exitCode).toBe(0);
-        const archive = yield* fileSystem.readFile(archivePath);
-        const resolver = yield* AcpRegistrySupport.makeAcpRegistryCatalog({
+        const resolver = yield* makeArchiveCatalog(
           cacheDir,
-          toolsDir: `${cacheDir}/tools`,
-          registryUrl,
-        }).pipe(
-          Effect.provideService(
-            HttpClient.HttpClient,
-            HttpClient.make((request) =>
-              Effect.succeed(
-                HttpClientResponse.fromWeb(
-                  request,
-                  request.url === registryUrl
-                    ? new Response(makeRegistry(agent))
-                    : new Response(archive),
-                ),
-              ),
-            ),
-          ),
+          agent,
+          yield* fileSystem.readFile(archivePath),
         );
-
         const error = yield* resolver.prepare({ agentId: agent.id }).pipe(Effect.flip);
-
         expect(error.reason).toBe("archive_invalid");
         expect(yield* fileSystem.exists(`${cacheDir}/tools/example-agent/1.2.3/linux-x86_64`)).toBe(
           false,
         );
-      }).pipe(
-        Effect.scoped,
-        Effect.provide(
-          Layer.mergeAll(
-            NodeServices.layer,
-            NodeCrypto.layer,
-            TestProviderHost.layer().pipe(
-              Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-            ),
-          ),
-        ),
-        Effect.provideService(HostProcess.Platform, "linux"),
-        Effect.provideService(HostProcess.Architecture, "x64"),
-        Effect.provideService(HostProcess.LinuxLibc, "gnu"),
-      );
+      }).pipe(Effect.scoped, Effect.provide(hostArchiveLayer("linux", "x64")));
     },
   );
 });
