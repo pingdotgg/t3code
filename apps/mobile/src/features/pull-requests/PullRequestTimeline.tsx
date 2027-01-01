@@ -78,13 +78,16 @@ type CommentActions = {
   readonly provider: SourceControlProviderKind | undefined;
   readonly permissions: ComponentProps<typeof PullRequestCommentFooter>["permissions"];
   readonly onChanged: () => void;
+  readonly onCollapse: (rowKey: string) => void;
 };
 
 function TimelineComment({
+  rowKey,
   comment,
   params,
   actions,
 }: {
+  rowKey: string;
   comment: PullRequestComment;
   params: PullRequestParams;
   actions: CommentActions;
@@ -109,7 +112,10 @@ function TimelineComment({
       <PullRequestBodyToggle
         expanded={expanded}
         fadeColor={colors["--color-grouped-card"]}
-        onPress={() => setExpanded(!expanded)}
+        onPress={() => {
+          if (expanded) actions.onCollapse(rowKey);
+          setExpanded(!expanded);
+        }}
       />
     ) : null;
   const state = normalizedReviewState(comment.reviewState);
@@ -228,6 +234,7 @@ export function pullRequestTimelineRows(
                 ? `${comment.id}:${params.navigationId ?? params.navigationUrl}`
                 : comment.id
             }
+            rowKey={`comment:${comment.id}`}
             comment={comment}
             params={params}
             actions={actions}

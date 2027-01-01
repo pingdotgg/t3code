@@ -61,7 +61,9 @@ import {
   type ListItem,
   type ListRenderers,
   Text,
+  useRootContext,
   View,
+  type ViewRef,
 } from "nitro-ui-renderer";
 import { msg, plural, part, select } from "gt-i18n";
 
@@ -481,11 +483,23 @@ function Note(props: Rows["note"]) {
   );
 }
 
+interface RevealedRow {
+  readonly type: "description" | "eventComment";
+  readonly key: string;
+  readonly alignment: number;
+}
+
 function EventCommentRow(props: Rows["eventComment"]) {
   const overview = useContext(OverviewContext);
   const toggleOverview = overview?.toggleExpanded;
+  const revealRow = overview?.revealRow;
+  const row = useRef<ViewRef>(null);
   const key = `comment:${props.comment.id}`;
-  const toggleExpanded = useCallback(() => toggleOverview?.(key), [toggleOverview, key]);
+  const { expanded } = props;
+  const toggleExpanded = useCallback(() => {
+    if (expanded) revealRow?.("eventComment", key, row.current);
+    toggleOverview?.(key);
+  }, [expanded, revealRow, toggleOverview, key]);
   if (overview === null) return null;
   return (
     <TimelineCommentRow
@@ -493,7 +507,8 @@ function EventCommentRow(props: Rows["eventComment"]) {
       params={overview.params}
       pr={props.pr}
       permissions={overview.permissions}
-      expanded={props.expanded}
+      expanded={expanded}
+      rowRef={row}
       onToggleExpanded={toggleExpanded}
     />
   );
@@ -1325,6 +1340,28 @@ export function PullRequestScreen() {
       }),
     [],
   );
+  const viewController = useRootContext();
+  const page = useRef<ViewRef>(null);
+  const [revealedRow, setRevealedRow] = useState<RevealedRow | null>(null);
+  const revealRow: OverviewContextValue["revealRow"] = useCallback(
+    (type, key, row) => {
+      if (row === null || page.current === null) return;
+      // iOS draws the list under the navigation bar, which the safe area includes.
+      const top = page.current.getFrameInWindow().y + viewController.view.safeAreaInsets.top;
+      if (row.getFrameInWindow().y >= top) return;
+      setRevealedRow((previous) => ({
+        type,
+        key,
+        // The list only moves for a changed anchor, so a second collapse of one row must differ.
+        alignment: previous?.key === key && previous.alignment === 0 ? 0.001 : 0,
+      }));
+    },
+    [viewController],
+  );
+  const selectSection = useCallback((next: Section) => {
+    setRevealedRow(null);
+    setSection(next);
+  }, []);
   const artifactsEnabled = !!artifacts;
   const overview: OverviewContextValue = useMemo(
     () => ({
@@ -1334,12 +1371,13 @@ export function PullRequestScreen() {
       permissions,
       action,
       section,
-      selectSection: setSection,
+      selectSection,
       artifactsEnabled,
       guidesEnabled,
       stack: stackState,
       expanded,
       toggleExpanded,
+      revealRow,
     }),
     [
       action,
@@ -1350,7 +1388,9 @@ export function PullRequestScreen() {
       params,
       permissions,
       pr,
+      revealRow,
       section,
+      selectSection,
       stackState,
       toggleExpanded,
     ],
@@ -1410,12 +1450,13 @@ export function PullRequestScreen() {
         dataSource={rows}
         renderers={renderers}
         estimatedItemSize={120}
+        {...(revealedRow === null ? {} : { anchorItem: revealedRow })}
         contentPadding={{ left: insets.left, right: insets.right, bottom: 24 }}
         refreshControl={{ refreshing, onRefresh }}
         layout={{ flex: 1 }}
       />
     ),
-    [insets.left, insets.right, onRefresh, refreshing, rows],
+    [insets.left, insets.right, onRefresh, refreshing, revealedRow, rows],
   );
 
   const canUseInspector = useCanUseSplitInspector();
@@ -1448,7 +1489,7 @@ export function PullRequestScreen() {
         <ActionsContext.Provider value={actions}>
           <OpenFileContext.Provider value={openFile}>
             {canUseInspector ? <SplitInspector config={inspectorConfig} /> : null}
-            <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
+            <View ref={page} layout={{ flex: 1 }} style={{ background: theme.screen }}>
               <NavigationBar
                 title={{
                   text: `#${params.number}`,

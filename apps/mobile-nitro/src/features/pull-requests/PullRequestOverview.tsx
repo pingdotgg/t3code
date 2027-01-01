@@ -12,7 +12,7 @@ import type {
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { createContext, memo, useContext, useRef, useState } from "react";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
-import { Text, View } from "nitro-ui-renderer";
+import { Text, View, type ViewRef } from "nitro-ui-renderer";
 import { msg, select, plural, part } from "gt-i18n";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
@@ -90,6 +90,12 @@ export type OverviewContextValue = {
   readonly stack: PullRequestStackState;
   readonly expanded: ReadonlySet<string>;
   readonly toggleExpanded: (key: string) => void;
+  /** Call before collapsing a long row from its end, so the list does not stay on the rows below. */
+  readonly revealRow: (
+    type: "description" | "eventComment",
+    key: string,
+    row: ViewRef | null,
+  ) => void;
 };
 
 export const OverviewContext = createContext<OverviewContextValue | null>(null);
@@ -1098,7 +1104,8 @@ export const PullRequestDescription = memo(function PullRequestDescription(props
 }) {
   const theme = useTheme();
   const m = useMessages();
-  const { params, expanded, toggleExpanded, permissions, activity } = useOverview();
+  const { params, expanded, toggleExpanded, revealRow, permissions, activity } = useOverview();
+  const row = useRef<ViewRef>(null);
   const body = props.pr.body;
   const open = expanded.has("description");
   // Nitro cannot measure the markdown before layout, so length stands in for its height.
@@ -1106,7 +1113,7 @@ export const PullRequestDescription = memo(function PullRequestDescription(props
   const long = hasBody && (body.length > 600 || hasMoreLines(body, 12));
   const collapsed = long && !open;
   return (
-    <View layout={{ gap: 12, paddingLeft: 16, paddingRight: 16, paddingBottom: 20 }}>
+    <View ref={row} layout={{ gap: 12, paddingLeft: 16, paddingRight: 16, paddingBottom: 20 }}>
       <SectionHeading title={m(msg("Description"))} />
       {!hasBody ? (
         <Text fontSize={14} color={theme.secondary}>
@@ -1132,7 +1139,13 @@ export const PullRequestDescription = memo(function PullRequestDescription(props
         </View>
       )}
       {long && open ? (
-        <PullRequestBodyToggle expanded onToggle={() => toggleExpanded("description")} />
+        <PullRequestBodyToggle
+          expanded
+          onToggle={() => {
+            revealRow("description", "description", row.current);
+            toggleExpanded("description");
+          }}
+        />
       ) : null}
     </View>
   );

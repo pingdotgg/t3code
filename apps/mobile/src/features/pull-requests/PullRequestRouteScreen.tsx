@@ -174,6 +174,7 @@ function usePullRequestActivityRows(
   filter: ActivityFilter,
   provider: PullRequestDetail["provider"] | undefined,
   permissions: ReturnType<typeof usePullRequestPermissions>,
+  onCollapse: (rowKey: string) => void,
 ) {
   const navigation = useNavigation();
   const messages = useMessages();
@@ -186,7 +187,7 @@ function usePullRequestActivityRows(
       filtered.activity,
       params,
       navigation,
-      { permissions, onChanged: result.refresh, provider },
+      { permissions, onChanged: result.refresh, onCollapse, provider },
       filter.newestFirst,
       messages,
     );
@@ -633,11 +634,21 @@ export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestP
   // A PR opened from a link has no summary, so a failed load would leave nothing to link to.
   const routeLink = pullRequestReferenceHostTarget(params, project?.repositoryIdentity);
   const permissions = usePullRequestPermissions(params, pr);
+  const scrollViews = useRef<Partial<Record<typeof section, LegendListRef | null>>>({});
+  // A long comment collapses from its end, which would leave the rows below it on screen.
+  const revealCollapsedComment = (key: string) => {
+    const list = scrollViews.current.activity;
+    const row = list?.anchorVisibleContent({ key, hold: false });
+    // The offset is how far the row's top is above the list's, which the app bar covers on iOS.
+    if (!list || !row || row.offset <= -contentTopInset) return;
+    void list.scrollToKey({ key, viewPosition: 0, viewOffset: 12, animated: false });
+  };
   const activityContent = usePullRequestActivityRows(
     params,
     activityFilter,
     identity?.provider ?? routeLink.provider,
     permissions,
+    revealCollapsedComment,
   );
   const scrollOffsets = useRef<Record<string, number>>({});
   // The offset of the tab last shown, and which tab that was: a tab standing in for a hidden guide
@@ -649,7 +660,6 @@ export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestP
   const bodyY = useRef(0);
   const [headerHeight, setHeaderHeight] = useState(0);
   const [viewportHeight, setViewportHeight] = useState(0);
-  const scrollViews = useRef<Partial<Record<typeof section, LegendListRef | null>>>({});
   const artifactRestoreOffset = useRef(0);
   // AnimatedLegendList re-attaches its handle and sets state whenever its ref changes,
   // so an inline ref in the tab map loops the screen into "Maximum update depth exceeded".

@@ -12,9 +12,9 @@ import type {
   PullRequestReactionContent,
 } from "@t3tools/contracts/pullRequest";
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
-import { memo, type ReactNode } from "react";
+import { memo, type ReactNode, type Ref } from "react";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
-import { Text, View } from "nitro-ui-renderer";
+import { Text, View, type ViewRef } from "nitro-ui-renderer";
 import { msg, plural, part } from "gt-i18n";
 
 import { useMessages } from "../../i18n/messages.ts";
@@ -218,12 +218,16 @@ export function CommentFooter(props: {
 function TimelineEvent(props: {
   readonly icon: string;
   readonly tone?: "success" | "danger";
+  readonly rowRef?: Ref<ViewRef>;
   readonly children: ReactNode;
 }) {
   const theme = useTheme();
   const styles = timelineStyles(theme);
   return (
-    <View layout={TIMELINE_EVENT_LAYOUT}>
+    <View
+      layout={TIMELINE_EVENT_LAYOUT}
+      {...(props.rowRef === undefined ? {} : { ref: props.rowRef })}
+    >
       <View layout={TIMELINE_RAIL_COL_LAYOUT}>
         <View layout={TIMELINE_RAIL_LINE_LAYOUT} style={styles.railLine} />
         <View layout={TIMELINE_RAIL_BADGE_LAYOUT} style={styles.railBadge}>
@@ -292,6 +296,7 @@ export const TimelineCommentRow = memo(function TimelineCommentRow(props: {
   readonly pr: PullRequestDetail | null;
   readonly permissions: PullRequestPermissions;
   readonly expanded: boolean;
+  readonly rowRef: Ref<ViewRef>;
   readonly onToggleExpanded: () => void;
 }) {
   const theme = useTheme();
@@ -307,6 +312,7 @@ export const TimelineCommentRow = memo(function TimelineCommentRow(props: {
   const changes = state === "CHANGES_REQUESTED";
   return (
     <TimelineEvent
+      rowRef={props.rowRef}
       icon={approved ? "checkmark" : changes ? "doc.text" : "text.bubble"}
       {...(approved && !historical
         ? { tone: "success" as const }

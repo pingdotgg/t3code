@@ -27,7 +27,8 @@ export function PullRequestCommentBody({
   const comment = useRef<HTMLDivElement>(null);
 
   return (
-    <div ref={comment} className={cn("min-w-0", className)}>
+    // The scroll margin is the height of the summary's sticky section heading.
+    <div ref={comment} className={cn("min-w-0 scroll-mt-10", className)}>
       <div
         id={id}
         className={cn("relative", !expanded && "max-h-[240px] overflow-hidden")}
@@ -58,7 +59,11 @@ export function PullRequestCommentBody({
           aria-expanded={expanded}
           aria-controls={id}
           onClick={() => {
-            if (!expanded) return setExpanded(true);
+            if (!expanded) {
+              setExpanded(true);
+              return;
+            }
+            // "nearest" leaves a comment taller than the view where it is, so collapse it first.
             flushSync(() => setExpanded(false));
             comment.current?.scrollIntoView({ block: "nearest" });
           }}
