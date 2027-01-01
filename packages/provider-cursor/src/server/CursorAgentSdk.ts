@@ -34,6 +34,11 @@ import * as CursorSdk from "./CursorSdk.ts";
 import { type CursorForkSource, prepareCursorFork } from "./cursorFork.ts";
 import { makeMcpLeaseCache } from "./mcpLeaseCache.ts";
 import {
+  CURSOR_QUESTION_UNANSWERED,
+  type CursorQuestionHandler,
+  cursorQuestionTools,
+} from "./questions.ts";
+import {
   type CursorWebTaskUpdate,
   type CursorWebToolUpdate,
   forwardCursorWebTools,
@@ -168,6 +173,8 @@ export interface CursorAgentSdkSendInput<Error> {
   readonly startSignal?: AbortSignal;
   readonly onDelta?: (update: CursorAgentSdkUpdate) => Effect.Effect<void, Error>;
   readonly onToolApproval?: CursorToolApprovalHandler;
+  /** Offers the run T3's question tool. */
+  readonly onQuestion?: CursorQuestionHandler;
   /** Runs `agent.summarize()` instead, which takes no message or options. */
   readonly summarize?: boolean;
   /** Continues the interrupted turn without sending a message. */
@@ -982,34 +989,51 @@ export const makeCursorAgentSdkRunner = Effect.fn("makeCursorAgentSdkRunner")(fu
             void receiveUpdate({ type: "connection-state", ...state });
           };
 
-          const { onToolApproval } = sendInput;
+          const { onToolApproval, onQuestion } = sendInput;
           const updatesDelivered = Deferred.makeUnsafe<void>();
           const runEnded = Deferred.makeUnsafe<void>();
+          const askUser = async <Answer>(
+            ask: Effect.Effect<Answer>,
+            unanswered: Answer,
+            signal: AbortSignal | undefined,
+          ) => {
+            const exit = await Effect.runPromiseExitWith(context)(
+              Deferred.await(updatesDelivered).pipe(
+                Effect.andThen(Effect.promise(() => callbackChain)),
+                Effect.andThen(
+                  Effect.suspend(() =>
+                    callbackFailure === undefined ? ask : Effect.succeed(unanswered),
+                  ),
+                ),
+                Effect.raceFirst(
+                  Effect.raceFirst(Deferred.await(runEnded), Deferred.await(sessionClosed)).pipe(
+                    Effect.as(unanswered),
+                  ),
+                ),
+              ),
+              signal === undefined ? undefined : { signal },
+            );
+            return Exit.isSuccess(exit) ? exit.value : unanswered;
+          };
           const toolApproval: ToolApprovalHandler | undefined =
             onToolApproval === undefined
               ? undefined
-              : async (request, { signal }) => {
-                  const exit = await Effect.runPromiseExitWith(context)(
-                    Deferred.await(updatesDelivered).pipe(
-                      Effect.andThen(Effect.promise(() => callbackChain)),
-                      Effect.andThen(
-                        Effect.suspend(() =>
-                          callbackFailure === undefined
-                            ? onToolApproval(request)
-                            : Effect.succeed(CURSOR_TOOL_APPROVAL_UNAVAILABLE),
-                        ),
-                      ),
-                      Effect.raceFirst(
-                        Effect.raceFirst(
-                          Deferred.await(runEnded),
-                          Deferred.await(sessionClosed),
-                        ).pipe(Effect.as(CURSOR_TOOL_APPROVAL_UNAVAILABLE)),
-                      ),
-                    ),
-                    { signal },
+              : (request, { signal }) =>
+                  askUser(
+                    Effect.suspend(() => onToolApproval(request)),
+                    CURSOR_TOOL_APPROVAL_UNAVAILABLE,
+                    signal,
                   );
-                  return Exit.isSuccess(exit) ? exit.value : CURSOR_TOOL_APPROVAL_UNAVAILABLE;
-                };
+          const customTools =
+            onQuestion === undefined
+              ? undefined
+              : cursorQuestionTools((request, signal) =>
+                  askUser(
+                    Effect.suspend(() => onQuestion(request)),
+                    CURSOR_QUESTION_UNANSWERED,
+                    signal,
+                  ),
+                );
 
           const { onGoal } = sendInput;
           const releaseGoal =
@@ -1033,9 +1057,15 @@ export const makeCursorAgentSdkRunner = Effect.fn("makeCursorAgentSdkRunner")(fu
             if (sendInput.summarize === true) return agent.summarize();
             const options: SendOptions = {
               ...sendInput.options,
-              ...(toolApproval === undefined
+              ...(toolApproval === undefined && customTools === undefined
                 ? {}
-                : { local: { ...sendInput.options?.local, onToolApproval: toolApproval } }),
+                : {
+                    local: {
+                      ...sendInput.options?.local,
+                      ...(toolApproval === undefined ? {} : { onToolApproval: toolApproval }),
+                      ...(customTools === undefined ? {} : { customTools }),
+                    },
+                  }),
               signal: startSignalFor(signal),
               onDelta: ({ update }) => receiveUpdate(update),
             };

@@ -700,7 +700,7 @@ describe("Spec: Thread Stop & Held Queues", () => {
   );
 
   it.effect(
-    "reaches the provider with Stop even while a steer on the same turn is still in flight",
+    "reaches the provider with an answer and Stop even while a steer on the same turn is still in flight",
     () => {
       const t1 = Thread.ref("stop-overtakes-steer");
       return story(
@@ -709,6 +709,15 @@ describe("Spec: Thread Stop & Held Queues", () => {
         // A slow steer is suspended at the provider boundary.
         Story.when(Thread.steer(t1, "slow steer")),
         Story.call(Provider.steerTurn, { threadId: t1, text: "slow steer" }),
+
+        // The provider may hold the steer until the user answers, so the answer goes first.
+        Story.emit(Provider.userInputRequest(t1, { id: "held-question" })),
+        Story.when(Thread.respond(t1, "held-question", { answers: { q: "Yes" } })),
+        Story.call(Provider.respondToRuntimeRequest, {
+          threadId: t1,
+          requestId: RuntimeRequestId.make("held-question"),
+        }),
+        Story.succeed(Provider.respondToRuntimeRequest),
 
         // Stop must NOT wait for steerTurn to return; interruptTurn reaches the provider immediately.
         Story.when(Thread.stop(t1)),

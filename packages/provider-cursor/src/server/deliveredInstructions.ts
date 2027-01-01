@@ -6,6 +6,8 @@ import {
   t3PendingOrchestrationInstructions,
 } from "@t3tools/provider-core/server/orchestrationInstructions";
 
+import { CURSOR_QUESTION_INSTRUCTIONS } from "./questions.ts";
+
 const CURSOR_BACKGROUND_WAIT_INSTRUCTIONS =
   'To wait for a background shell you started (tests, a build), call `t3_background_wait` with `taskIds: ["<shellId or pid>"]` (as strings) before you end your turn. It returns at once, and T3 wakes you when the shell exits. If it ends only after the user acts, such as approving a sign-in link you sent, also pass `needsUserAction: true`. Do not mark work you leave running, or PRs.';
 
@@ -24,7 +26,7 @@ const instructionInput = (access: ToolAccess, delivered?: ToolAccess) => ({
   browserInstructionsDelivered: delivered?.browser === true,
   // Cursor's own subagents block the turn, hold steers and restart when a run reconnects.
   nativeSubagents: false,
-  providerInstructions: CURSOR_BACKGROUND_WAIT_INSTRUCTIONS,
+  providerInstructions: `${CURSOR_BACKGROUND_WAIT_INSTRUCTIONS}\n\n${CURSOR_QUESTION_INSTRUCTIONS}`,
   providerInstructionsDelivered: delivered !== undefined,
 });
 

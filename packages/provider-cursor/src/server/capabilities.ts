@@ -64,7 +64,7 @@ export const CursorProviderCapabilities = {
     emitsPlanUpdated: true,
     emitsTodoList: true,
     emitsProposedPlan: true,
-    supportsStructuredQuestions: false,
+    supportsStructuredQuestions: true,
     planDeltasHaveItemIds: true,
   },
   subagents: {
