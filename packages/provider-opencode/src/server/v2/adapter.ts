@@ -3406,55 +3406,172 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     };
 
     // Stop lists background work before its interrupt lands, and the turn can launch more until then.
-    // Every launch precedes the turn's end, so what that list missed is known here.
-    const stopLateLaunches = Effect.fnUntraced(function* (
+    // Every launch precedes the turn's end, so snapshotting here scopes cleanup strictly to this turn
+    // and lets a session-scoped fiber finish settling if Stop is cancelled while cleanup waits.
+    const startLateLaunchStop = Effect.fnUntraced(function* (
       state: ThreadState,
-      stoppedJobs: ReadonlySet<string>,
-      stoppedCalls?: ReadonlySet<SubagentCall>,
+      stoppedJobs: Set<string>,
+      stoppedCalls?: Set<SubagentCall>,
     ) {
       const callers = sessionsOf(state);
-      const lateShells = [...shells].flatMap(([id, shell]) =>
-        shell.running && !stoppedJobs.has(id) && callers.includes(shell.state)
-          ? [stopShell(id)]
-          : [],
-      );
-      const lateScripts = callers.flatMap((caller) =>
-        [...caller.scriptJobs].flatMap((id) =>
-          stoppedJobs.has(id) ? [] : [stopScript(caller, id)],
-        ),
+      const shellIds = [...shells].flatMap(([id, shell]) => {
+        if (
+          !shell.running ||
+          shell.stopping === true ||
+          stoppedJobs.has(id) ||
+          inFlightShellStops.has(id) ||
+          !callers.includes(shell.state)
+        ) {
+          return [];
+        }
+        inFlightShellStops.add(id);
+        stoppedJobs.add(id);
+        return [id];
+      });
+      const scripts = callers.flatMap((caller) =>
+        [...caller.scriptJobs].flatMap((id) => {
+          if (stoppedJobs.has(id) || inFlightScriptStops.has(id)) return [];
+          inFlightScriptStops.add(id);
+          stoppedJobs.add(id);
+          return [{ caller, id }];
+        }),
       );
       for (const caller of callers) {
         for (const report of caller.reports.values()) caller.stoppedChildren.add(report.childId);
       }
-      const lateCalls = runningCalls(state)
-        .filter((call) => call.background && !call.stopped && stoppedCalls?.has(call) !== true)
-        .map(
-          Effect.fnUntraced(function* (call) {
-            call.stopped = true;
-            const reached = yield* Effect.forEach(
-              childrenOf(call),
-              (id) => stopChild(call.state, id),
-              { concurrency: "unbounded" },
-            ).pipe(Effect.onInterrupt(() => Effect.sync(() => void (call.stopped = false))));
-            if (reached.every(Boolean)) yield* settleCall(call, "interrupted");
-            else call.stopped = false;
-          }),
-        );
-      // The event lock is held here, so one slow stop must not add to the next one's wait.
-      yield* Effect.all(
+      const calls = runningCalls(state).filter(
+        (call) =>
+          call.background &&
+          !call.stopped &&
+          !inFlightCallStops.has(call) &&
+          stoppedCalls?.has(call) !== true,
+      );
+      for (const call of calls) {
+        inFlightCallStops.add(call);
+        stoppedCalls?.add(call);
+        call.stopped = true;
+      }
+      if (shellIds.length === 0 && scripts.length === 0 && calls.length === 0) {
+        yield* syncRosterAncestors(state);
+        return undefined;
+      }
+      const shellResults: Array<ShellStopOutcome> = [];
+      const cancelledScripts = new Set<string>();
+      const unreached = new Set<string>();
+      let releasedInFlight = false;
+      const releaseInFlight = () => {
+        if (releasedInFlight) return;
+        releasedInFlight = true;
+        for (const id of shellIds) inFlightShellStops.delete(id);
+        for (const { id } of scripts) inFlightScriptStops.delete(id);
+        for (const call of calls) inFlightCallStops.delete(call);
+      };
+      const phase1 = yield* Effect.all(
         [
-          ...[...lateShells, ...lateScripts].map((stop) => stop.pipe(Effect.ignore({ log: true }))),
-          ...lateCalls,
+          Effect.forEach(
+            shellIds,
+            (id) =>
+              runStopShell(id).pipe(
+                Effect.tap((result) =>
+                  result === undefined
+                    ? Effect.void
+                    : Effect.sync(() => void shellResults.push(result)),
+                ),
+                Effect.ignore({ log: true }),
+              ),
+            { concurrency: "unbounded", discard: true },
+          ),
+          Effect.forEach(
+            scripts,
+            ({ id }) =>
+              connection.cancelScript(id).pipe(
+                Effect.timeout(INVENTORY_TIMEOUT),
+                Effect.tap(() => Effect.sync(() => void cancelledScripts.add(id))),
+                Effect.ignore({ log: true }),
+              ),
+            { concurrency: "unbounded", discard: true },
+          ),
+          Effect.forEach(
+            calls,
+            (call) =>
+              Effect.forEach(
+                childrenOf(call),
+                (childId) =>
+                  stopChild(call.state, childId).pipe(
+                    Effect.tap((reached) =>
+                      reached ? Effect.void : Effect.sync(() => void unreached.add(childId)),
+                    ),
+                  ),
+                { concurrency: "unbounded", discard: true },
+              ),
+            { concurrency: "unbounded", discard: true },
+          ),
         ],
         { concurrency: "unbounded", discard: true },
+      ).pipe(
+        Effect.onInterrupt(() =>
+          Effect.sync(() => {
+            releaseInFlight();
+            for (const call of calls) call.stopped = false;
+          }),
+        ),
+        Effect.forkIn(sessionScope),
       );
-      yield* syncRosterAncestors(state);
+      let appliedScriptsAndCalls = false;
+      const applyLocked = Effect.gen(function* () {
+        releaseInFlight();
+        while (shellResults.length > 0) {
+          yield* applyStopShell(shellResults[0]!);
+          shellResults.shift();
+        }
+        if (!appliedScriptsAndCalls) {
+          appliedScriptsAndCalls = true;
+          for (const { caller, id } of scripts) {
+            if (!cancelledScripts.has(id)) continue;
+            caller.scriptJobs.delete(id);
+            caller.pendingScriptDiscovery?.add(id);
+            caller.stoppedChildren.add(id);
+          }
+          for (const call of calls) {
+            if (childrenOf(call).some((childId) => unreached.has(childId))) {
+              call.stopped = false;
+              continue;
+            }
+            yield* settleCall(call, "interrupted");
+          }
+          yield* syncRosterAncestors(state);
+        }
+      });
+      let settled = false;
+      let finishFiber: Fiber.Fiber<void, never> | undefined;
+      const runFinish = Effect.gen(function* () {
+        if (settled) return;
+        yield* Fiber.await(phase1);
+        yield* lock.withPermit(applyLocked);
+        settled = true;
+      });
+      return {
+        finishLocked: Effect.gen(function* () {
+          if (settled) return;
+          yield* Fiber.await(phase1);
+          yield* applyLocked;
+          settled = true;
+        }),
+        retain: Effect.suspend(() => {
+          if (settled || finishFiber !== undefined) return Effect.void;
+          return Effect.forkIn(runFinish, sessionScope).pipe(
+            Effect.tap((fiber) => Effect.sync(() => void (finishFiber = fiber))),
+            Effect.asVoid,
+          );
+        }),
+      };
     });
 
-    const finishTurn = Effect.fnUntraced(function* (
+    const runFinishTurn = Effect.fnUntraced(function* (
+      restore: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>,
       state: ThreadState,
       terminal: TurnTerminal,
-      threadDisposition: "reusable" | "broken" = "reusable",
+      threadDisposition: "reusable" | "broken",
     ) {
       const turn = state.active;
       if (turn === undefined) return;
@@ -3469,7 +3586,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         terminal.status === "completed";
       if (waitedForModels) {
         const done = yield* startModelRefresh(directory);
-        yield* Deferred.await(done).pipe(Effect.timeout("2 seconds"), Effect.ignore);
+        yield* restore(Deferred.await(done).pipe(Effect.timeout("2 seconds"), Effect.ignore));
         if (state.active !== turn) return;
         if (shouldHoldTurn(state, turn)) {
           turn.heldEnd = terminal;
@@ -3480,196 +3597,193 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       const promptDropped = terminal.status !== "completed" && turn.unsent;
       // Background subagents have their own sessions, so only losing OpenCode's session ends them.
       const endsBackground = terminal.status === "failed" && threadDisposition === "broken";
-      // Once state.active is cleared, the turn must emit its terminal even if a Stop caller cancels
-      // while awaiting background cleanup; keep only the cleanup wait itself interruptible.
-      yield* Effect.uninterruptibleMask((restore) =>
-        Effect.gen(function* () {
-          // A bare /goal adds nothing to OpenCode's history unless an execution joined its turn.
-          if (turn.goalShowStarts === state.starts && !turn.missedEvents) {
-            turn.providerTurn = {
-              ...turn.providerTurn,
-              nativeTurnRef: ref(GOAL_SHOW + turn.providerTurn.id, "weak"),
-            };
-          }
-          state.active = undefined;
-          yield* stopSteerReconciliation(turn);
-          for (const [inboxID, steer] of turn.steers) {
-            state.strandedSteers.add(inboxID);
-            if (steer.status === "accepted") continue;
-            yield* Deferred.fail(
-              steer.admitted,
-              new ProviderAdapter.ProviderAdapterProtocolError({
-                driver,
-                detail: `OpenCode turn ${turn.providerTurn.id} ended before the steer was accepted`,
-              }),
-            );
-          }
-          for (const entry of pending.values()) {
-            const background = callsAbove(entry.sessionId).some((call) => call.background);
-            if (
-              entry.sessionId === state.sessionId ||
-              (endsBackground ? entry.state === state : entry.turn === turn && !background)
-            ) {
-              yield* settleRequest(entry, "cancelled");
-            }
-          }
-          const completedAt = yield* DateTime.now;
-          for (const open of turn.texts.values()) {
-            yield* emitText(state, turn, open.block, open.kind, (text) => text, true);
-          }
-          for (const id of turn.tools.keys()) {
-            if ([...state.imageJobs.values()].some((job) => job.turn === turn && job.toolId === id))
-              continue;
-            yield* emitTool(
-              state,
-              turn,
-              id,
-              terminal.status === "completed" ? "completed" : "interrupted",
-            );
-          }
-          for (const call of endsBackground
-            ? runningCalls(state)
-            : Array.from(state.calls.values())) {
-            if (!endsBackground && (call.turn !== turn || call.background)) continue;
-            yield* settleCall(
-              call,
-              terminal.status === "completed" ? "completed" : terminal.status,
-            );
-          }
-          if (state.subagent !== undefined) {
-            yield* emit({
-              type: "node.updated",
-              driver,
-              node: {
-                id: turn.input.rootNodeId,
-                threadId: turn.input.threadId,
-                runId: null,
-                parentNodeId: null,
-                rootNodeId: turn.input.rootNodeId,
-                kind: "root_turn",
-                status: terminal.status,
-                countsForRun: false,
-                providerThreadId: state.providerThread.id,
-                providerTurnId: turn.providerTurn.id,
-                nativeItemRef: turn.providerTurn.nativeTurnRef,
-                runtimeRequestId: null,
-                checkpointScopeId: null,
-                startedAt: turn.providerTurn.startedAt,
-                completedAt,
-              },
-            });
-          }
-          yield* emitCompaction(
-            state,
-            turn,
-            terminal.status === "failed" ? "failed" : "interrupted",
-          );
-          yield* emitRetry(
-            state,
-            turn,
-            terminal.status,
-            terminal.status === "failed" ? terminal.failure : undefined,
-          );
-          yield* emitProviderTurn(turn, {
-            ...turn.providerTurn,
-            status: terminal.status,
-            completedAt,
-            ...(promptDropped ? { promptDropped: true } : {}),
-            turnTokenUsage: turnTokenUsage(turn, terminal.status),
-            ...(turn.reportedModel === undefined ? {} : { model: turn.reportedModel }),
-            ...(lastStep === undefined
-              ? {}
-              : { tokenUsage: stepTokenUsage(lastStep, window, completedAt) }),
-          });
-          // Subagent turns are runless; their calls own settlement.
-          if (state.subagent !== undefined) {
-            const call = state.subagent.call;
-            for (const attached of callsAttachedTo(state)) {
-              if (attached.run === state.subagent.turns) attached.answer = turn.answer;
-            }
-            if (!call.background && terminal.status !== "completed") {
-              yield* settleCall(call, terminal.status);
-            }
-            if (terminal.status === "failed") {
-              // Background calls settle when the parent reads a report; failed children have no report.
-              // Fail every attached call so earlier background calls cannot leave phantom work,
-              // regardless of which call joined last or is still foreground.
-              for (const attached of callsAttachedTo(state)) {
-                yield* settleCall(attached, terminal.status, terminal.failure.message);
-              }
-            }
-            return;
-          }
-          state.providerThread = {
-            ...state.providerThread,
-            status: threadDisposition === "broken" ? "error" : "idle",
-            updatedAt: completedAt,
-          };
-          yield* emitProviderThread(state);
-          // The turn's end is already recorded, so slow stops cannot extend it. The terminal waits for
-          // them: once it is out, the server no longer reads how this turn's background work ended.
-          let cleanupExit: Exit.Exit<void, never> = Exit.void;
-          if (!endsBackground) {
-            cleanupExit = yield* Effect.exit(
-              restore(
-                Effect.gen(function* () {
-                  for (const stop of turn.backgroundStops ?? []) {
-                    yield* stop;
-                  }
-                  if (turn.stoppedJobs !== undefined && state.publishedBackgroundWork) {
-                    yield* stopLateLaunches(state, turn.stoppedJobs, turn.stoppedCalls);
-                  }
-                }),
-              ),
-            );
-          }
-          const anyActive = [...threads.values()].some(
-            (candidate) => candidate.subagent === undefined && candidate.active !== undefined,
-          );
-          yield* setSessionStatus(
-            pending.size > 0 ? "waiting" : anyActive ? "running" : "ready",
-            null,
-          );
-          // A steering interrupt also leaves background calls reporting to this turn.
-          const childTurnsContinue =
-            (terminal.status === "failed" || terminal.status === "interrupted") &&
-            !endsBackground &&
-            runningCalls(state).some((call) => call.background);
-          const base = {
-            type: "turn.terminal" as const,
+      // A bare /goal adds nothing to OpenCode's history unless an execution joined its turn.
+      if (turn.goalShowStarts === state.starts && !turn.missedEvents) {
+        turn.providerTurn = {
+          ...turn.providerTurn,
+          nativeTurnRef: ref(GOAL_SHOW + turn.providerTurn.id, "weak"),
+        };
+      }
+      state.active = undefined;
+      yield* stopSteerReconciliation(turn);
+      for (const [inboxID, steer] of turn.steers) {
+        state.strandedSteers.add(inboxID);
+        if (steer.status === "accepted") continue;
+        yield* Deferred.fail(
+          steer.admitted,
+          new ProviderAdapter.ProviderAdapterProtocolError({
             driver,
-            // Native forks change thread IDs; terminal events must retain the recorded start identity.
-            providerThreadId: turn.providerTurn.providerThreadId,
+            detail: `OpenCode turn ${turn.providerTurn.id} ended before the steer was accepted`,
+          }),
+        );
+      }
+      for (const entry of pending.values()) {
+        const background = callsAbove(entry.sessionId).some((call) => call.background);
+        if (
+          entry.sessionId === state.sessionId ||
+          (endsBackground ? entry.state === state : entry.turn === turn && !background)
+        ) {
+          yield* settleRequest(entry, "cancelled");
+        }
+      }
+      const completedAt = yield* DateTime.now;
+      for (const open of turn.texts.values()) {
+        yield* emitText(state, turn, open.block, open.kind, (text) => text, true);
+      }
+      for (const id of turn.tools.keys()) {
+        if ([...state.imageJobs.values()].some((job) => job.turn === turn && job.toolId === id))
+          continue;
+        yield* emitTool(
+          state,
+          turn,
+          id,
+          terminal.status === "completed" ? "completed" : "interrupted",
+        );
+      }
+      for (const call of endsBackground ? runningCalls(state) : Array.from(state.calls.values())) {
+        if (!endsBackground && (call.turn !== turn || call.background)) continue;
+        yield* settleCall(call, terminal.status === "completed" ? "completed" : terminal.status);
+      }
+      if (state.subagent !== undefined) {
+        yield* emit({
+          type: "node.updated",
+          driver,
+          node: {
+            id: turn.input.rootNodeId,
+            threadId: turn.input.threadId,
+            runId: null,
+            parentNodeId: null,
+            rootNodeId: turn.input.rootNodeId,
+            kind: "root_turn",
+            status: terminal.status,
+            countsForRun: false,
+            providerThreadId: state.providerThread.id,
             providerTurnId: turn.providerTurn.id,
-            runOrdinal: turn.input.runOrdinal,
-            threadDisposition,
-            ...(promptDropped ? { promptDropped: true as const } : {}),
-            ...(childTurnsContinue ? { childTurnsContinue: true as const } : {}),
-            ...retainedRequestsOf(turn),
-          };
-          yield* emit(
-            terminal.status === "failed"
-              ? {
-                  ...base,
-                  status: "failed",
-                  failure: terminal.failure,
-                  failureItemOrdinal: ordinalOf(turn, `terminal-failure:${turn.providerTurn.id}`),
-                  ...(turn.retry === undefined
-                    ? {}
-                    : { retry: turn.retry.retry, retryStartedAt: turn.retry.startedAt }),
-                }
-              : { ...base, status: terminal.status, failure: null },
-          );
-          // Cold servers list models lazily; refresh unknown windows off-stream for the next turn.
-          if (window === undefined && !waitedForModels && threadDisposition === "reusable") {
-            yield* startModelRefresh(directory);
-          }
-          if (Exit.isFailure(cleanupExit)) {
-            return yield* Effect.failCause(cleanupExit.cause);
-          }
-        }),
+            nativeItemRef: turn.providerTurn.nativeTurnRef,
+            runtimeRequestId: null,
+            checkpointScopeId: null,
+            startedAt: turn.providerTurn.startedAt,
+            completedAt,
+          },
+        });
+      }
+      yield* emitCompaction(state, turn, terminal.status === "failed" ? "failed" : "interrupted");
+      yield* emitRetry(
+        state,
+        turn,
+        terminal.status,
+        terminal.status === "failed" ? terminal.failure : undefined,
       );
+      yield* emitProviderTurn(turn, {
+        ...turn.providerTurn,
+        status: terminal.status,
+        completedAt,
+        ...(promptDropped ? { promptDropped: true } : {}),
+        turnTokenUsage: turnTokenUsage(turn, terminal.status),
+        ...(turn.reportedModel === undefined ? {} : { model: turn.reportedModel }),
+        ...(lastStep === undefined
+          ? {}
+          : { tokenUsage: stepTokenUsage(lastStep, window, completedAt) }),
+      });
+      // Subagent turns are runless; their calls own settlement.
+      if (state.subagent !== undefined) {
+        const call = state.subagent.call;
+        for (const attached of callsAttachedTo(state)) {
+          if (attached.run === state.subagent.turns) attached.answer = turn.answer;
+        }
+        if (!call.background && terminal.status !== "completed") {
+          yield* settleCall(call, terminal.status);
+        }
+        if (terminal.status === "failed") {
+          // Background calls settle when the parent reads a report; failed children have no report.
+          // Fail every attached call so earlier background calls cannot leave phantom work,
+          // regardless of which call joined last or is still foreground.
+          for (const attached of callsAttachedTo(state)) {
+            yield* settleCall(attached, terminal.status, terminal.failure.message);
+          }
+        }
+        return;
+      }
+      state.providerThread = {
+        ...state.providerThread,
+        status: threadDisposition === "broken" ? "error" : "idle",
+        updatedAt: completedAt,
+      };
+      yield* emitProviderThread(state);
+      // The turn's end is already recorded, so slow stops cannot extend it. The terminal waits for
+      // them: once it is out, the server no longer reads how this turn's background work ended.
+      // Keep the wait interruptible while guaranteeing terminal emission and retained late cleanup.
+      const lateStop =
+        !endsBackground && turn.stoppedJobs !== undefined && state.publishedBackgroundWork
+          ? yield* startLateLaunchStop(state, turn.stoppedJobs, turn.stoppedCalls)
+          : undefined;
+      let cleanupExit: Exit.Exit<void, never> = Exit.void;
+      if (!endsBackground) {
+        cleanupExit = yield* Effect.exit(
+          restore(
+            Effect.gen(function* () {
+              for (const stop of turn.backgroundStops ?? []) {
+                yield* stop;
+              }
+              if (lateStop !== undefined) yield* lateStop.finishLocked;
+            }),
+          ),
+        );
+        if (Exit.isFailure(cleanupExit) && lateStop !== undefined) {
+          yield* lateStop.retain;
+        }
+      }
+      const anyActive = [...threads.values()].some(
+        (candidate) => candidate.subagent === undefined && candidate.active !== undefined,
+      );
+      yield* setSessionStatus(pending.size > 0 ? "waiting" : anyActive ? "running" : "ready", null);
+      // A steering interrupt also leaves background calls reporting to this turn.
+      const childTurnsContinue =
+        (terminal.status === "failed" || terminal.status === "interrupted") &&
+        !endsBackground &&
+        runningCalls(state).some((call) => call.background);
+      const base = {
+        type: "turn.terminal" as const,
+        driver,
+        // Native forks change thread IDs; terminal events must retain the recorded start identity.
+        providerThreadId: turn.providerTurn.providerThreadId,
+        providerTurnId: turn.providerTurn.id,
+        runOrdinal: turn.input.runOrdinal,
+        threadDisposition,
+        ...(promptDropped ? { promptDropped: true as const } : {}),
+        ...(childTurnsContinue ? { childTurnsContinue: true as const } : {}),
+        ...retainedRequestsOf(turn),
+      };
+      yield* emit(
+        terminal.status === "failed"
+          ? {
+              ...base,
+              status: "failed",
+              failure: terminal.failure,
+              failureItemOrdinal: ordinalOf(turn, `terminal-failure:${turn.providerTurn.id}`),
+              ...(turn.retry === undefined
+                ? {}
+                : { retry: turn.retry.retry, retryStartedAt: turn.retry.startedAt }),
+            }
+          : { ...base, status: terminal.status, failure: null },
+      );
+      // Cold servers list models lazily; refresh unknown windows off-stream for the next turn.
+      if (window === undefined && !waitedForModels && threadDisposition === "reusable") {
+        yield* startModelRefresh(directory);
+      }
+      if (Exit.isFailure(cleanupExit)) {
+        return yield* Effect.failCause(cleanupExit.cause);
+      }
     });
+
+    const finishTurn = (
+      state: ThreadState,
+      terminal: TurnTerminal,
+      threadDisposition: "reusable" | "broken" = "reusable",
+    ) =>
+      Effect.uninterruptibleMask((restore) =>
+        runFinishTurn(restore, state, terminal, threadDisposition),
+      );
 
     // OpenCode waits forever on unanswered requests; stop that run and keep its end from settling the next.
     const abandonRequest = Effect.fnUntraced(function* (state: ThreadState, reason: string) {
