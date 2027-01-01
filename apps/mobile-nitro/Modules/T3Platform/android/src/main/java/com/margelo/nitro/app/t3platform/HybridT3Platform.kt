@@ -1203,14 +1203,26 @@ private object AndroidDeviceSignals {
       updatePath(describeCapabilities(cm.getNetworkCapabilities(cm.activeNetwork)))
       cm.registerDefaultNetworkCallback(
         object : ConnectivityManager.NetworkCallback() {
-          override fun onAvailable(network: Network) {
-            updatePath(describeCapabilities(cm.getNetworkCapabilities(network)))
-          }
+          // Asking ConnectivityManager from a callback can still answer with the network just lost.
+          private var current: NetworkCapabilities? = null
+          private var isBlocked = false
+
           override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
-            updatePath(describeCapabilities(capabilities))
+            current = capabilities
+            publish()
+          }
+          // A VPN's "Block connections without VPN" keeps the network and reports only this.
+          override fun onBlockedStatusChanged(network: Network, blocked: Boolean) {
+            isBlocked = blocked
+            publish()
           }
           override fun onLost(network: Network) {
-            updatePath(describeCapabilities(cm.getNetworkCapabilities(cm.activeNetwork)))
+            current = null
+            isBlocked = false
+            publish()
+          }
+          private fun publish() {
+            updatePath(describeCapabilities(if (isBlocked) null else current))
           }
         },
       )
