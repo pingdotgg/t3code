@@ -2,7 +2,6 @@ import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import type { ProjectId } from "@t3tools/contracts/baseSchemas";
 import { TextGenerationError } from "@t3tools/contracts/git";
@@ -70,9 +69,7 @@ const resolveInstance = (
   );
 
 // Each Codex usage read can start an app-server, so reread an account at most this often.
-const EXHAUSTED_LIMIT_REREAD_INTERVAL = Duration.minutes(5);
-// A slower read continues for later requests while this one falls back.
-const EXHAUSTED_LIMIT_REREAD_TIMEOUT = Duration.seconds(5);
+const EXHAUSTED_LIMIT_REREAD_INTERVAL_MS = Duration.toMillis("5 minutes");
 
 /** @public */
 export const make = Effect.gen(function* () {
@@ -82,33 +79,24 @@ export const make = Effect.gen(function* () {
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const installationGate = yield* ProviderInstallationGate.ProviderInstallationGate;
   const textGenerators = yield* TextGenerators.TextGenerators;
-  const limitRereads = new Map<
-    ProviderInstanceId,
-    { readonly startedAt: number; readonly fiber: Fiber.Fiber<void> }
-  >();
-  // A limit can reset before its saved time. Codex does not reread healthy accounts on its own.
-  const rereadExhaustedLimit = Effect.fn("TextGeneration.rereadExhaustedLimit")(function* (
-    instance: ProviderInstance,
+  const limitRereadAt = new Map<ProviderInstanceId, number>();
+  // A limit can reset before its saved time, and a skipped provider never runs to report that.
+  // Nothing waits for the read: an agent's first turn waits for its branch name.
+  const rereadStaleLimit = Effect.fn("TextGeneration.rereadStaleLimit")(function* (
+    instanceId: ProviderInstanceId,
+    checkedAt: string,
     now: number,
   ) {
-    const refreshUsage = instance.snapshot.refreshUsage;
-    if (!refreshUsage) return;
-    const interval = Duration.toMillis(EXHAUSTED_LIMIT_REREAD_INTERVAL);
-    let reread = limitRereads.get(instance.instanceId);
-    // A failed read keeps the old checkedAt, so the last attempt limits retries too.
-    // A read still waiting for an update stays shared, or each interval would queue another.
-    if (!reread || (reread.fiber.pollUnsafe() && now - reread.startedAt >= interval)) {
-      // The read can launch the CLI, which must not happen while an update replaces it.
-      const fiber = yield* installationGate
-        .execute(instance.instanceId, refreshUsage())
-        .pipe(Effect.ignoreCause({ log: true }), Effect.forkIn(scope));
-      reread = { startedAt: now, fiber };
-      limitRereads.set(instance.instanceId, reread);
-    }
-    // Later requests share the same deadline, so a stuck read delays naming only once.
-    const remaining = reread.startedAt + Duration.toMillis(EXHAUSTED_LIMIT_REREAD_TIMEOUT) - now;
-    if (remaining <= 0) return;
-    yield* Fiber.join(reread.fiber).pipe(Effect.timeoutOption(remaining));
+    // A failed read keeps the old checkedAt, so the last attempt counts too.
+    const lastReadAt = Math.max(Date.parse(checkedAt), limitRereadAt.get(instanceId) ?? 0);
+    if (now - lastReadAt < EXHAUSTED_LIMIT_REREAD_INTERVAL_MS) return;
+    limitRereadAt.set(instanceId, now);
+    const instance = yield* registry.getInstance(instanceId);
+    if (!instance?.snapshot.refreshUsage) return;
+    // The read can launch the CLI, which must not happen while an update replaces it.
+    yield* installationGate
+      .execute(instanceId, instance.snapshot.refreshUsage())
+      .pipe(Effect.ignoreCause({ log: true }), Effect.forkIn(scope));
   });
   const generate = Effect.fn("TextGeneration.generate")(function* <A>(
     operation: TextGenerationOp,
@@ -134,42 +122,28 @@ export const make = Effect.gen(function* () {
         (instance) => instance.instanceId === instanceId && instance.investigatesCheckout === true,
       );
     const now = DateTime.toEpochMillis(yield* DateTime.now);
-    const selectedIndex = snapshots.findIndex(
-      (provider) => provider.instanceId === selection.instanceId,
-    );
-    let selected = snapshots[selectedIndex];
+    const selected = snapshots.find((provider) => provider.instanceId === selection.instanceId);
+    const selectedDisabled = selected?.enabled === false;
     // A review guide reaches a text generator or non-investigating agent only through a fallback.
     const cannotInvestigate =
       operation === "generateReviewGuide" &&
       (textGenerator !== undefined ||
         (selected !== undefined && !investigates(selected.instanceId)));
     // Only a failed probe counts: a pending one is also not installed yet.
-    const isUnusable = () =>
+    const unusable =
       cannotInvestigate ||
-      selected?.enabled === false ||
+      selectedDisabled ||
       (selected?.enabled === true &&
         (!isProviderTextGenerationCapable(selected) ||
           selected.models.find((model) => model.slug === selection.model)
             ?.supportsTextGeneration === false ||
           (selected.status === "error" &&
             (!selected.installed || selected.auth.status === "unauthenticated"))));
-    const selectedInstance = instances[selectedIndex];
-    if (
-      !isUnusable() &&
-      selectedInstance &&
-      selected?.usageLimits &&
-      exhaustedUsageWindow(selected, now, selection.model) &&
-      now - Date.parse(selected.usageLimits.checkedAt) >=
-        Duration.toMillis(EXHAUSTED_LIMIT_REREAD_INTERVAL)
-    ) {
-      yield* rereadExhaustedLimit(selectedInstance, now);
-      // Disabling the provider during the wait replaces its instance.
-      const current =
-        (yield* registry.getInstance(selectedInstance.instanceId)) ?? selectedInstance;
-      selected = yield* current.snapshot.getSnapshot;
-      snapshots[selectedIndex] = selected;
+    const exhausted = exhaustedUsageWindow(selected, now, selection.model);
+    if (!unusable && exhausted && selected?.usageLimits) {
+      yield* rereadStaleLimit(selected.instanceId, selected.usageLimits.checkedAt, now);
     }
-    if (isUnusable() || exhaustedUsageWindow(selected, now, selection.model)) {
+    if (unusable || exhausted) {
       const settings = yield* serverSettings.getSettings.pipe(
         Effect.mapError(
           (cause) =>
@@ -213,7 +187,7 @@ export const make = Effect.gen(function* () {
           "Review guides need a coding agent that can read the checkout. None is ready. Pick Codex, Claude or Grok Build as the review guide model in Settings → Source control & issues.",
       });
     }
-    if (selected?.enabled === false && selection.instanceId === rejectedId) {
+    if (selectedDisabled && selection.instanceId === selected.instanceId) {
       return yield* new TextGenerationError({
         operation,
         detail:
