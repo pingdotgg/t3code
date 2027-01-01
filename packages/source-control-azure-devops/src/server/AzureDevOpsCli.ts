@@ -1,4 +1,3 @@
-import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
@@ -573,13 +572,6 @@ const BATCH_OUTPUT_BYTES_PER_COMMAND = 1_000_000;
 const BATCH_WINDOW = Duration.millis(10);
 const BATCH_COMMANDS = 20;
 const BATCH_RERUN_CONCURRENCY = 4;
-/**
- * Where `az` cannot be batched, how long a background read is answered by what the same read last
- * found. Watched and linked pull requests are read every minute or two.
- */
-const UNBATCHED_REUSE_MS = 3 * 60_000;
-const UNBATCHED_REUSE_CAPACITY = 512;
-
 interface BatchCommand {
   readonly cwd: string;
   readonly args: ReadonlyArray<string>;
@@ -617,7 +609,7 @@ function batchSegments(output: string, boundary: string) {
 /**
  * On Windows `-X utf8` is the only way in: the launcher's `-I` implies `-E`, so `PYTHONUTF8` and
  * `PYTHONIOENCODING` are ignored, and the ANSI code page loses text `az` cannot encode.
- * Resolved once when the service is built: installing `az` later needs a restart.
+ * Resolved once: installing `az` later needs a restart.
  */
 export const azureCliInvocation = Effect.fn("AzureDevOpsCli.invocation")(
   function* (): Effect.fn.Return<AzureCliInvocation> {
@@ -679,7 +671,15 @@ export const textOption = (option: string, value: string) =>
 /** @public */
 export const make = Effect.gen(function* () {
   const { process } = yield* SourceControlHost.SourceControlHost;
-  const invocation = yield* azureCliInvocation();
+  const resolveInvocation = yield* Effect.cached(
+    azureCliInvocation().pipe(Effect.provide(yield* Effect.context<never>())),
+  );
+  // Off Windows one command runs the launcher itself, and only a background batch needs to know
+  // what it starts. Reading the launcher waits for the first of those, not for the server to start.
+  const invocation: AzureCliInvocation =
+    (yield* HostProcess.Platform) === "win32"
+      ? yield* resolveInvocation
+      : { command: "az", args: [] };
   const homeDirectory = yield* HostProcess.HomeDirectory;
 
   const readPrimaryRemote = (cwd: string, timeoutMs: number) =>
@@ -804,82 +804,41 @@ export const make = Effect.gen(function* () {
   });
 
   // One key for every checkout: these reads name their organization, so worktrees share a process.
-  const batchedReads =
-    invocation.batch === undefined
-      ? null
-      : RequestResolver.makeWith<BatchedRead>({
-          batchKey: () => "az",
-          delay: Effect.sleep(BATCH_WINDOW),
-          collectWhile: () => true,
-          runAll: Effect.fnUntraced(
-            function* (entries) {
-              const answered =
-                entries.length < 2 || invocation.batch === undefined
-                  ? []
-                  : yield* executeBatch({
-                      commands: entries.map(({ request }) => request),
-                      batch: invocation.batch,
-                    });
-              yield* Effect.forEach(
-                entries,
-                (entry, index) => {
-                  const answer = answered[index];
-                  // Alone, the host applies the read's own limit.
-                  const fits =
-                    answer !== undefined &&
-                    (Result.isFailure(answer) ||
-                      Buffer.byteLength(answer.success.stdout) <= entry.request.maxOutputBytes);
-                  return (fits ? Effect.fromResult(answer) : entry.request.run).pipe(
-                    Effect.exit,
-                    Effect.map((exit) => entry.completeUnsafe(exit)),
-                  );
-                },
-                { concurrency: BATCH_RERUN_CONCURRENCY, discard: true },
-              );
-            },
-            Effect.provideService(SourceControlHost.Background, true),
-          ),
-        }).pipe(RequestResolver.batchN(BATCH_COMMANDS));
-
-  const reusable = new Map<
-    string,
-    { readonly output: SourceControlHost.SourceControlProcessOutput; readonly expiresAt: number }
-  >();
-  /**
-   * For an `az` that cannot be batched: background reads repeat what the same read found within
-   * `UNBATCHED_REUSE_MS`. A read someone waits for always runs, and replaces what is kept.
-   */
-  const reuse = Effect.fnUntraced(function* (
-    args: ReadonlyArray<string>,
-    run: Effect.Effect<SourceControlHost.SourceControlProcessOutput, AzureDevOpsCliError>,
-  ) {
-    const key = args.join("\0");
-    const known = reusable.get(key);
-    if (
-      known !== undefined &&
-      known.expiresAt > (yield* Clock.currentTimeMillis) &&
-      (yield* SourceControlHost.Background)
-    ) {
-      return known.output;
-    }
-    const output = yield* run;
-    const found = output.stdout.trim();
-    // A branch's pull request has to show once it is opened, so a list that found none is not kept.
-    if (found.length === 0 || output.stdoutTruncated || (args[2] === "list" && found === "[]")) {
-      reusable.delete(key);
-      return output;
-    }
-    if (reusable.size >= UNBATCHED_REUSE_CAPACITY) reusable.clear();
-    reusable.set(key, {
-      output,
-      expiresAt: (yield* Clock.currentTimeMillis) + UNBATCHED_REUSE_MS,
-    });
-    return output;
-  });
+  const batchedReads = RequestResolver.makeWith<BatchedRead>({
+    batchKey: () => "az",
+    delay: Effect.sleep(BATCH_WINDOW),
+    collectWhile: () => true,
+    runAll: Effect.fnUntraced(
+      function* (entries) {
+        const { batch } = yield* resolveInvocation;
+        const answered =
+          entries.length < 2 || batch === undefined
+            ? []
+            : yield* executeBatch({ commands: entries.map(({ request }) => request), batch });
+        yield* Effect.forEach(
+          entries,
+          (entry, index) => {
+            const answer = answered[index];
+            // Alone, the host applies the read's own limit.
+            const fits =
+              answer !== undefined &&
+              (Result.isFailure(answer) ||
+                Buffer.byteLength(answer.success.stdout) <= entry.request.maxOutputBytes);
+            return (fits ? Effect.fromResult(answer) : entry.request.run).pipe(
+              Effect.exit,
+              Effect.map((exit) => entry.completeUnsafe(exit)),
+            );
+          },
+          { concurrency: BATCH_RERUN_CONCURRENCY, discard: true },
+        );
+      },
+      Effect.provideService(SourceControlHost.Background, true),
+    ),
+  }).pipe(RequestResolver.batchN(BATCH_COMMANDS));
 
   const execute: AzureDevOpsCli["Service"]["execute"] = Effect.fn("AzureDevOpsCli.execute")(
     function* (input) {
-      // Only reads with nothing of their own to wait on or send can share a process or an answer.
+      // Only reads with nothing of their own to wait on or send can share a process.
       const shareable =
         input.batchable === true && input.stdin === undefined && input.timeoutMs === undefined;
       let args = input.args;
@@ -906,15 +865,15 @@ export const make = Effect.gen(function* () {
           ...(input.maxOutputBytes === undefined ? {} : { maxOutputBytes: input.maxOutputBytes }),
         }),
       ).pipe(Effect.mapError((error) => failure(input, error)));
-      if (!shareable) {
-        // Anything else may change what a read would find.
-        reusable.clear();
+      if (
+        !shareable ||
+        // With `--detect true` left in, az reads the organization from the directory it runs in.
+        detectsScope(args) ||
+        !(yield* SourceControlHost.Background) ||
+        (yield* resolveInvocation).batch === undefined
+      ) {
         return yield* run;
       }
-      // With `--detect true` left in, az reads the organization from the directory it runs in.
-      if (detectsScope(args)) return yield* run;
-      if (batchedReads === null) return yield* reuse(args, run);
-      if (!(yield* SourceControlHost.Background)) return yield* run;
       return yield* Effect.request(
         new BatchedRead({
           cwd: input.cwd,

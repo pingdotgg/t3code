@@ -4,7 +4,6 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
-import * as TestClock from "effect/testing/TestClock";
 
 import * as SourceControlHostModule from "@t3tools/source-control-core/server/SourceControlHost";
 import type * as SourceControlHost from "@t3tools/source-control-core/server/SourceControlHost";
@@ -551,47 +550,19 @@ describe("AzureDevOpsCli background reads", () => {
     }).pipe(Effect.provide(AzureDevOpsCli.layer.pipe(Layer.provide(debian)))),
   );
 
-  it.effect("repeats an answer for three minutes where az cannot be batched", () =>
+  it.effect("starts az for every read where the launcher cannot be read", () =>
     Effect.gen(function* () {
-      mockRun.mockImplementation((input) =>
-        Effect.succeed(
-          processOutput(
-            input.args.includes("list")
-              ? "[]"
-              : pullRequest(Number(input.args[input.args.indexOf("--id") + 1])),
-          ),
-        ),
-      );
+      mockRun.mockImplementation(() => Effect.succeed(processOutput(pullRequest(1))));
       const az = yield* AzureDevOpsCli.AzureDevOpsCli;
-      const show = (reference: string) => az.getPullRequest({ cwd: "/repo", reference, remoteUrl });
-      const sweep = Effect.forEach(["1", "2"], show, { concurrency: 2 }).pipe(background);
-      const shows = () => azCalls().filter((input) => input.args.includes("show")).length;
+      const read = az.getPullRequest({ cwd: "/repo", reference: "1", remoteUrl }).pipe(background);
+      // The second is a refresh after the pull request changed outside T3 Code.
+      yield* read;
+      yield* read;
 
-      yield* sweep;
-      yield* TestClock.adjust("1 minute");
-      yield* sweep;
-      expect(shows()).toBe(2);
-
-      // Opening the pull request reads it again, and later sweeps repeat that answer.
-      yield* show("1");
-      expect(shows()).toBe(3);
-
-      // A branch with no pull request yet is looked up every time.
-      const list = az
-        .listPullRequests({ cwd: "/repo", remoteUrl, headSelector: "feature", state: "all" })
-        .pipe(background);
-      yield* list;
-      yield* list;
-      expect(azCalls().filter((input) => input.args.includes("list"))).toHaveLength(2);
-
-      yield* TestClock.adjust("3 minutes");
-      yield* sweep;
-      expect(shows()).toBe(5);
-
-      // A change made through az ends every kept answer.
-      yield* az.execute({ cwd: "/repo", args: ["repos", "pr", "update", "--id", "1"] });
-      yield* sweep;
-      expect(shows()).toBe(7);
+      expect(azCalls().map((input) => [input.command, input.stdin])).toEqual([
+        ["az", undefined],
+        ["az", undefined],
+      ]);
     }).pipe(Effect.provide(layer)),
   );
 });
