@@ -38,7 +38,15 @@ import { useTheme } from "../../ui/theme.ts";
 import type { ImageGalleryItem } from "../files/FilePreviews.tsx";
 import { VideoFilePreview } from "../files/VideoFilePreview.tsx";
 import { Markdown, type MarkdownImage } from "../markdown/Markdown.tsx";
-import { markdownReferenceDefinitions } from "../markdown/markdownDocument.ts";
+import {
+  InlineResolvedMarkdown,
+  type InlineAssetEntry,
+} from "../markdown/InlineResolvedMarkdown.tsx";
+import {
+  markdownReferenceDefinitions,
+  markdownParts,
+  extractInlineMarkdownImageUrls,
+} from "../markdown/markdownDocument.ts";
 import { useTimelineEmbedWidth } from "../thread/embedWidth.ts";
 import { openThreadPullRequest } from "../thread/git/threadGit.ts";
 import { displaySize } from "../thread/ViewedImages.tsx";
@@ -340,20 +348,46 @@ export const ForgeMarkdown = memo(function ForgeMarkdown(props: {
     [location, gallery, resolveUrl],
   );
 
-  const renderSegments = (list: ReadonlyArray<PullRequestBodySegment>) =>
-    list.map((segment) => {
-      if (segment.kind === "markdown") {
+  const renderMarkdown = (segment: Extract<PullRequestBodySegment, { kind: "markdown" }>) => {
+    const markdown = {
+      variant: "forge" as const,
+      text: segment.text,
+      onLinkPress,
+      onTaskListItemPress: props.onTaskListItemPress,
+      renderImage,
+    };
+    if (location && segment.text.includes("![")) {
+      const assets = new Map<string, InlineAssetEntry>();
+      for (const part of markdownParts(segment.text)) {
+        if (part.kind !== "markdown") continue;
+        for (const href of extractInlineMarkdownImageUrls(part.text, { includeLinked: true })) {
+          const source = forgeMediaSource(resolveUrl(href), location);
+          if ("resource" in source)
+            assets.set(href, { href, resource: source.resource, srcFragment: "" });
+        }
+      }
+      if (assets.size > 0) {
         return (
-          <Markdown
-            key={segment.id}
-            variant="forge"
-            text={segment.text}
-            onLinkPress={onLinkPress}
-            onTaskListItemPress={props.onTaskListItemPress}
-            renderImage={renderImage}
+          <InlineResolvedMarkdown
+            key={JSON.stringify([
+              location.environmentId,
+              location.cwd,
+              location.repository,
+              segment.id,
+            ])}
+            environmentId={location.environmentId}
+            inlineAssets={Array.from(assets.values())}
+            {...markdown}
           />
         );
       }
+    }
+    return <Markdown key={segment.id} {...markdown} />;
+  };
+
+  const renderSegments = (list: ReadonlyArray<PullRequestBodySegment>) =>
+    list.map((segment) => {
+      if (segment.kind === "markdown") return renderMarkdown(segment);
       if (segment.kind === "attachment") {
         return (
           <ForgeMediaAttachment
@@ -390,15 +424,7 @@ export const ForgeMarkdown = memo(function ForgeMarkdown(props: {
     });
 
   if (segments.length === 1 && segments[0]?.kind === "markdown") {
-    return (
-      <Markdown
-        variant="forge"
-        text={segments[0].text}
-        onLinkPress={onLinkPress}
-        onTaskListItemPress={props.onTaskListItemPress}
-        renderImage={renderImage}
-      />
-    );
+    return renderMarkdown(segments[0]);
   }
 
   return <View layout={{ gap: 10 }}>{renderSegments(segments)}</View>;
