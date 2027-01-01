@@ -23,7 +23,9 @@ import * as Scope from "effect/Scope";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpServer from "effect/http/HttpServer";
 import * as Layer from "effect/Layer";
+import * as NetAddress from "effect/net/NetAddress";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
@@ -35,6 +37,7 @@ import { beforeEach, expect, vi } from "vite-plus/test";
 
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
 import * as Broker from "../mcp/PreviewAutomationBroker.ts";
 import * as DesktopChannel from "./DesktopBrowserChannel.ts";
 import * as Manager from "./Manager.ts";
@@ -4995,4 +4998,413 @@ it.live(
         expect(JSON.stringify(failure)).toMatch(/recorder|encoder/i);
       }),
     ).pipe(Effect.provide(layer)),
+);
+
+const fakeMcpHttpServer = HttpServer.HttpServer.of({
+  address: NetAddress.inetAddressFromIpStringUnsafe("127.0.0.1", 43123),
+  serve: (() => Effect.void) as HttpServer.HttpServer["Service"]["serve"],
+});
+const registryLayer = Layer.effect(
+  McpSessionRegistry.McpSessionRegistry,
+  McpSessionRegistry.__testing.make(),
+).pipe(
+  Layer.provide(Layer.succeed(HttpServer.HttpServer, fakeMcpHttpServer)),
+  Layer.provide(dependencies),
+);
+const layerWithRegistry = ServerBrowser.layer.pipe(
+  Layer.provideMerge(registryLayer),
+  Layer.provideMerge(dependencies),
+);
+const issueScope = (
+  registry: McpSessionRegistry.McpSessionRegistry["Service"],
+  threadId = scope.thread.threadId,
+) =>
+  Effect.gen(function* () {
+    const issued = yield* registry.issue({
+      threadId,
+      providerInstanceId: scope.thread.providerInstanceId,
+      capabilities: new Set(["preview"]),
+    });
+    const rawToken = issued.config.authorizationHeader.replace(/^Bearer\s+/, "");
+    const resolved = yield* registry.resolve(rawToken);
+    if (!resolved) throw new Error("Expected issued MCP credential to resolve");
+    return resolved;
+  });
+
+it.effect(
+  "releases dead-session ownership after provider rollover while keeping concurrent live sessions isolated",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const browser = yield* ServerBrowser.ServerBrowser;
+        const broker = yield* Broker.PreviewAutomationBroker;
+        const manager = yield* Manager.PreviewManager;
+        const registry = yield* McpSessionRegistry.McpSessionRegistry;
+        yield* Effect.yieldNow;
+
+        const session1 = yield* issueScope(registry);
+        const liveConcurrent = yield* issueScope(registry);
+        const otherThread = yield* issueScope(registry, ThreadId.make("foreign-thread"));
+
+        const incognitoOpened = yield* broker.invoke<PreviewAutomationStatus>({
+          scope: session1,
+          operation: "open",
+          input: {
+            url: "http://localhost:5173/incognito",
+            reuseExistingTab: false,
+            open: false,
+            profileId: "incognito",
+          },
+        });
+        const incognitoTabId = PreviewTabId.make(incognitoOpened.tabId!);
+        const defaultOpened = yield* broker.invoke<PreviewAutomationStatus>({
+          scope: session1,
+          operation: "open",
+          input: {
+            url: "http://localhost:5173/default",
+            reuseExistingTab: false,
+            open: false,
+            profileId: "default",
+          },
+        });
+        const defaultTabId = PreviewTabId.make(defaultOpened.tabId!);
+
+        // Concurrent live session on the same thread must still be rejected with agentMismatch.
+        for (const op of [
+          { operation: "navigate" as const, input: { url: "http://localhost:5173/hijack" } },
+          { operation: "evaluate" as const, input: { expression: "1 + 1" } },
+          { operation: "open" as const, input: { reuseExistingTab: true, open: false } },
+          { operation: "close" as const, input: {} },
+        ]) {
+          const rejected = yield* broker
+            .invoke<void>({ scope: liveConcurrent, tabId: incognitoTabId, ...op })
+            .pipe(Effect.flip);
+          expect(rejected).toMatchObject({
+            _tag: "PreviewAutomationControlInterruptedError",
+            reason: "agentMismatch",
+          });
+        }
+        // Read-only snapshot remains allowed for concurrent live sessions.
+        yield* broker.invoke<PreviewAutomationSnapshot>({
+          scope: liveConcurrent,
+          tabId: incognitoTabId,
+          operation: "snapshot",
+          input: {},
+        });
+        // A foreign thread cannot see or close tabs from another thread.
+        const foreignClose = yield* broker
+          .invoke<void>({
+            scope: otherThread,
+            tabId: incognitoTabId,
+            operation: "close",
+            input: {},
+          })
+          .pipe(Effect.flip);
+        expect(foreignClose).toMatchObject({ _tag: "PreviewAutomationTabNotFoundError" });
+
+        // Provider session rolls over: session1 is revoked and session2 takes over the thread.
+        yield* registry.revokeProviderSession(session1.thread.providerSessionId);
+        const listedAfterRevoke = yield* manager.list({ threadId: scope.thread.threadId });
+        expect(listedAfterRevoke.sessions).toHaveLength(2);
+        for (const session of listedAfterRevoke.sessions) {
+          expect(session.automationOwner).toBeUndefined();
+        }
+
+        const session2 = yield* issueScope(registry);
+        const statusAfterRollover = yield* broker.invoke<PreviewAutomationStatus>({
+          scope: session2,
+          tabId: incognitoTabId,
+          operation: "status",
+          input: {},
+        });
+        expect(statusAfterRollover.control).toMatchObject({
+          owner: "unclaimed",
+          ownedByCaller: false,
+        });
+
+        // A foreign thread still cannot close or act on released tabs.
+        const foreignAfterRevoke = yield* broker
+          .invoke<void>({
+            scope: otherThread,
+            tabId: incognitoTabId,
+            operation: "close",
+            input: {},
+          })
+          .pipe(Effect.flip);
+        expect(foreignAfterRevoke).toMatchObject({ _tag: "PreviewAutomationTabNotFoundError" });
+
+        // Same-thread replacement session can directly close a released tab without reclaiming first.
+        yield* broker.invoke({
+          scope: session2,
+          tabId: defaultTabId,
+          operation: "close",
+          input: {},
+        });
+        expect(
+          (yield* manager.list({ threadId: scope.thread.threadId })).sessions.map((s) => s.tabId),
+        ).toEqual([incognitoTabId]);
+
+        // Same-thread replacement session reuses and reclaims the single remaining released tab via preview_open.
+        const reclaimed = yield* broker.invoke<PreviewAutomationStatus>({
+          scope: session2,
+          operation: "open",
+          input: { url: "http://localhost:5173/reclaimed", open: false },
+        });
+        expect(reclaimed.tabId).toBe(incognitoTabId);
+        expect(reclaimed.control).toMatchObject({ owner: "agent", ownedByCaller: true });
+        expect((yield* manager.list({ threadId: scope.thread.threadId })).sessions).toEqual([
+          expect.objectContaining({
+            tabId: incognitoTabId,
+            automationOwner: `${session2.environmentId}\u0000${session2.thread.providerSessionId}\u0000${session2.thread.threadId}`,
+          }),
+        ]);
+
+        // Once reclaimed by live session2, concurrent liveConcurrent is still rejected with agentMismatch.
+        const rejectedAfterReclaim = yield* broker
+          .invoke<void>({
+            scope: liveConcurrent,
+            tabId: incognitoTabId,
+            operation: "close",
+            input: {},
+          })
+          .pipe(Effect.flip);
+        expect(rejectedAfterReclaim).toMatchObject({
+          _tag: "PreviewAutomationControlInterruptedError",
+          reason: "agentMismatch",
+        });
+
+        // Human control still blocks a replacement session after rollover until released.
+        const viewer = yield* browser.attachViewer(viewerInput(incognitoTabId, true));
+        yield* viewer.input({ type: "takeControl" });
+        yield* registry.revokeProviderSession(session2.thread.providerSessionId);
+        const session3 = yield* issueScope(registry);
+        const humanBlocked = yield* broker
+          .invoke<void>({ scope: session3, tabId: incognitoTabId, operation: "close", input: {} })
+          .pipe(Effect.flip);
+        expect(humanBlocked).toMatchObject({
+          _tag: "PreviewAutomationControlInterruptedError",
+          reason: "humanControl",
+        });
+        yield* viewer.input({ type: "releaseControl" });
+
+        // Once human releases control, session3 closes the reclaimed tab -> zero orphan tabs remain.
+        yield* broker.invoke({
+          scope: session3,
+          tabId: incognitoTabId,
+          operation: "close",
+          input: {},
+        });
+        expect((yield* manager.list({ threadId: scope.thread.threadId })).sessions).toEqual([]);
+
+        // Human-opened tabs remain protected from agent close (unclaimedTab).
+        const humanTab = yield* manager.open({
+          threadId: scope.thread.threadId,
+          url: "http://localhost:5173/human",
+          runtime: "server",
+          reveal: true,
+        });
+        const closeHuman = yield* broker
+          .invoke<void>({
+            scope: session3,
+            tabId: PreviewTabId.make(humanTab.tabId),
+            operation: "close",
+            input: {},
+          })
+          .pipe(Effect.flip);
+        expect(closeHuman).toMatchObject({
+          _tag: "PreviewAutomationControlInterruptedError",
+          reason: "unclaimedTab",
+        });
+        yield* manager.close({ threadId: scope.thread.threadId, tabId: humanTab.tabId });
+
+        // Five consecutive rollovers (incognito + default, reveal:false) leave zero orphan tabs once closed.
+        const rolledOverTabIds: Array<PreviewTabId> = [];
+        for (const profileId of ["incognito", "incognito", "incognito", "incognito", "default"]) {
+          const ephemeral = yield* issueScope(registry);
+          const opened = yield* broker.invoke<PreviewAutomationStatus>({
+            scope: ephemeral,
+            operation: "open",
+            input: {
+              url: `http://localhost:5173/${profileId}`,
+              reuseExistingTab: false,
+              open: false,
+              profileId,
+            },
+          });
+          rolledOverTabIds.push(PreviewTabId.make(opened.tabId!));
+          yield* registry.revokeProviderSession(ephemeral.thread.providerSessionId);
+        }
+        const finalSession = yield* issueScope(registry);
+        const listedBeforeCleanup = yield* manager.list({ threadId: scope.thread.threadId });
+        expect(listedBeforeCleanup.sessions).toHaveLength(5);
+        expect(listedBeforeCleanup.sessions.every((s) => s.automationOwner === undefined)).toBe(
+          true,
+        );
+        // Evaluate reclaims one released tab before closing all five.
+        expect(
+          yield* broker.invoke({
+            scope: finalSession,
+            tabId: rolledOverTabIds[0]!,
+            operation: "evaluate",
+            input: { expression: "check()" },
+          }),
+        ).toBe("evaluated");
+        for (const tabId of rolledOverTabIds) {
+          yield* broker.invoke({ scope: finalSession, tabId, operation: "close", input: {} });
+        }
+        expect((yield* manager.list({ threadId: scope.thread.threadId })).sessions).toEqual([]);
+      }),
+    ).pipe(Effect.provide(layerWithRegistry)),
+);
+
+it.effect(
+  "cleans up dead-epoch tabs, dead-session unrevealed tabs, and stale locks on startup and desktop idle sweep",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const now = vi.spyOn(Date, "now").mockReturnValue(1_000);
+        yield* Effect.addFinalizer(() => Effect.sync(() => now.mockRestore()));
+        const baseManager = yield* Manager.PreviewManager;
+        const registry = yield* McpSessionRegistry.McpSessionRegistry;
+        const broker = yield* Broker.PreviewAutomationBroker;
+
+        const liveSession = yield* issueScope(registry);
+        const deadOwner = `${scope.environmentId}\u0000dead-session-id\u0000${scope.thread.threadId}`;
+        const liveOwner = `${liveSession.environmentId}\u0000${liveSession.thread.providerSessionId}\u0000${liveSession.thread.threadId}`;
+
+        // Seed pre-existing tabs before ServerBrowser starts (simulating rehydration / restart state).
+        const deadHiddenIncognito = yield* baseManager.open({
+          threadId: scope.thread.threadId,
+          url: "http://localhost:5173/dead-hidden-incognito",
+          runtime: "server",
+          profileId: "incognito",
+          reveal: false,
+          automationOwner: deadOwner,
+        });
+        const deadHiddenDefault = yield* baseManager.open({
+          threadId: scope.thread.threadId,
+          url: "http://localhost:5173/dead-hidden-default",
+          runtime: "server",
+          profileId: "default",
+          reveal: false,
+          automationOwner: deadOwner,
+        });
+        const deadRevealed = yield* baseManager.open({
+          threadId: scope.thread.threadId,
+          url: "http://localhost:5173/dead-revealed",
+          runtime: "server",
+          reveal: true,
+          automationOwner: deadOwner,
+        });
+        const liveHidden = yield* baseManager.open({
+          threadId: scope.thread.threadId,
+          url: "http://localhost:5173/live-hidden",
+          runtime: "server",
+          reveal: false,
+          automationOwner: liveOwner,
+        });
+        const humanOpened = yield* baseManager.open({
+          threadId: scope.thread.threadId,
+          url: "http://localhost:5173/human-opened",
+          runtime: "server",
+          reveal: true,
+        });
+
+        // Also inject a dead-epoch server tab snapshot to simulate a previous server epoch surviving rehydration.
+        const deadEpochTabId = PreviewTabId.make("tab_legacy_dead-epoch");
+        let deadEpochClosed = false;
+        const managerWithDeadEpoch = Manager.PreviewManager.of({
+          ...baseManager,
+          listAll: baseManager.listAll.pipe(
+            Effect.map((result) => ({
+              ...result,
+              sessions: deadEpochClosed
+                ? result.sessions
+                : [
+                    ...result.sessions,
+                    {
+                      threadId: scope.thread.threadId,
+                      tabId: deadEpochTabId,
+                      navStatus: { _tag: "Idle" as const },
+                      canGoBack: false,
+                      canGoForward: false,
+                      runtime: "server" as const,
+                      reveal: true,
+                      automationOwner: liveOwner,
+                      updatedAt: "2026-01-01T00:00:00.000Z",
+                    },
+                  ],
+            })),
+          ),
+          close: (input) => {
+            if (input.tabId === deadEpochTabId) {
+              deadEpochClosed = true;
+              return Effect.void;
+            }
+            return baseManager.close(input);
+          },
+        });
+
+        // Start ServerBrowser after those sessions exist in PreviewManager.
+        yield* Layer.build(
+          ServerBrowser.layer.pipe(
+            Layer.provide(Layer.succeed(Manager.PreviewManager, managerWithDeadEpoch)),
+          ),
+        );
+        yield* Effect.yieldNow;
+
+        expect(deadEpochClosed).toBe(true);
+        const afterStartup = (yield* baseManager.list({ threadId: scope.thread.threadId }))
+          .sessions;
+        expect(afterStartup.map((s) => s.tabId).toSorted()).toEqual(
+          [deadRevealed.tabId, liveHidden.tabId, humanOpened.tabId].toSorted(),
+        );
+        expect(afterStartup.some((s) => s.tabId === deadHiddenIncognito.tabId)).toBe(false);
+        expect(afterStartup.some((s) => s.tabId === deadHiddenDefault.tabId)).toBe(false);
+        expect(
+          afterStartup.find((s) => s.tabId === deadRevealed.tabId)?.automationOwner,
+        ).toBeUndefined();
+        expect(afterStartup.find((s) => s.tabId === liveHidden.tabId)?.automationOwner).toBe(
+          liveOwner,
+        );
+
+        // Replacement session can close the revealed tab whose dead lock was released at startup.
+        const replacement = yield* issueScope(registry);
+        yield* broker.invoke({
+          scope: replacement,
+          tabId: PreviewTabId.make(deadRevealed.tabId),
+          operation: "close",
+          input: {},
+        });
+        expect(
+          (yield* baseManager.list({ threadId: scope.thread.threadId })).sessions
+            .map((s) => s.tabId)
+            .toSorted(),
+        ).toEqual([liveHidden.tabId, humanOpened.tabId].toSorted());
+
+        // Desktop-rendered reveal:false tab whose owning session ends is swept after the idle window,
+        // while a live session's desktop tab stays open.
+        const desktopOwner1 = yield* issueScope(registry);
+        desktopRendersNext = true;
+        const deadDesktopTab = yield* broker.invoke<PreviewAutomationStatus>({
+          scope: desktopOwner1,
+          operation: "open",
+          input: { reuseExistingTab: false, open: false },
+        });
+        desktopRendersNext = true;
+        const liveDesktopTab = yield* broker.invoke<PreviewAutomationStatus>({
+          scope: liveSession,
+          operation: "open",
+          input: { reuseExistingTab: false, open: false },
+        });
+        yield* registry.revokeProviderSession(desktopOwner1.thread.providerSessionId);
+
+        now.mockReturnValue(31 * 60 * 1000 + 1_000);
+        yield* TestClock.adjust("2 minutes");
+
+        const afterSweep = (yield* baseManager.list({ threadId: scope.thread.threadId })).sessions;
+        expect(afterSweep.some((s) => s.tabId === deadDesktopTab.tabId)).toBe(false);
+        expect(afterSweep.some((s) => s.tabId === liveDesktopTab.tabId)).toBe(true);
+      }),
+    ).pipe(Effect.provide(Layer.merge(registryLayer, dependencies))),
 );

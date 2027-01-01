@@ -96,6 +96,7 @@ import { PENDING_ATTACHMENT_THREAD_SEGMENT } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
 import { resolveRootCliCommand } from "../cli/invocation.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
 import * as PreviewAutomationBroker from "../mcp/PreviewAutomationBroker.ts";
 import * as DesktopBrowserChannel from "./DesktopBrowserChannel.ts";
 import * as PreviewAgentActivity from "./PreviewAgentActivity.ts";
@@ -466,6 +467,10 @@ interface ServerTab {
   earlierRequests: ReadonlyArray<PreviewAutomationNetworkEntry>;
   readonly actionTimeline: Array<PreviewAutomationActionEvent>;
   readonly control: SessionControl;
+  /** Opened by an agent (or popup from one), kept even after a dead session's lock releases. */
+  readonly agentOpened: boolean;
+  /** Whether the tab has been revealed in the UI panel (false for background `open: false` tabs). */
+  revealed: boolean;
   agentOperating: boolean;
   fileChooserIntercepted: boolean;
   readonly onFileChooser: (chooser: FileChooser) => void;
@@ -651,6 +656,9 @@ const make = Effect.gen(function* () {
   const manager = yield* PreviewManager.PreviewManager;
   const broker = yield* PreviewAutomationBroker.PreviewAutomationBroker;
   const environment = yield* ServerEnvironment.ServerEnvironment;
+  const mcpSessionRegistry = Option.getOrUndefined(
+    yield* Effect.serviceOption(McpSessionRegistry.McpSessionRegistry),
+  );
   const previewBrowser = yield* PreviewBrowser.PreviewBrowser;
   const desktopChannel = yield* DesktopBrowserChannel.DesktopBrowserChannel;
   const agentTurns = yield* (yield* PreviewAgentActivity.PreviewAgentActivity).changes;
@@ -686,6 +694,8 @@ const make = Effect.gen(function* () {
   }>();
 
   const closedPendingTabs = new Set<string>();
+  /** Tabs originally opened by an agent, preserved across dead-session lock release, crash reopen, and desktop reattach. */
+  const agentOpenedTabs = new Set<string>();
   const adoptedPages = new Map<
     string,
     { readonly page: Page; readonly openerTabId: string; readonly desktopMissed: boolean }
@@ -1230,6 +1240,7 @@ const make = Effect.gen(function* () {
     const key = tabKey(tab.threadId, tab.tabId);
     if (tabs.get(key) !== tab) return;
     tabs.delete(key);
+    if (closeSession || (!reopening && !sessionOpen(tab))) agentOpenedTabs.delete(key);
     tab.closing = true;
     tab.onViewerActive?.();
     clearAbortedNavigation(tab);
@@ -1355,17 +1366,34 @@ const make = Effect.gen(function* () {
           .pipe(Effect.ignore),
       );
     }
+    const key = tabKey(snapshot.threadId, snapshot.tabId);
+    if (snapshot.automationOwner !== undefined) agentOpenedTabs.add(key);
+    const agentOpened = agentOpenedTabs.has(key);
+    const ownerDead =
+      snapshot.automationOwner !== undefined && isOwnerSessionDead(snapshot.automationOwner);
+    const initialAgentId = ownerDead ? null : (snapshot.automationOwner ?? null);
+    if (ownerDead) {
+      runFork(
+        manager
+          .setAutomationOwner({
+            threadId: ThreadId.make(snapshot.threadId),
+            tabId: snapshot.tabId,
+            automationOwner: undefined,
+          })
+          .pipe(Effect.ignore),
+      );
+    }
     const isolatedContext =
       adopted === undefined &&
       desktop === null &&
-      ((snapshot.automationOwner !== undefined && snapshot.profileId === undefined) ||
+      ((agentOpened && snapshot.profileId === undefined) ||
         snapshot.profileId === INCOGNITO_BROWSER_PROFILE_ID);
     const context =
       adopted?.page.context() ??
       desktop?.page.context() ??
       (await contexts.contextFor(
         snapshot.profileId ?? "default",
-        isolatedContext ? tabKey(snapshot.threadId, snapshot.tabId) : undefined,
+        isolatedContext ? key : undefined,
       ));
     if (isolatedContext) opened.push(() => context.close());
     if (adopted?.page.isClosed()) throw new Error("The popup closed before it opened.");
@@ -1378,7 +1406,7 @@ const make = Effect.gen(function* () {
     page.setDefaultTimeout(NAVIGATION_TIMEOUT_MS);
     page.setDefaultNavigationTimeout(NAVIGATION_TIMEOUT_MS);
     const control = new SessionControl(
-      snapshot.automationOwner ?? null,
+      initialAgentId,
       () => ServerBrowserPage.invalidateRefs(page),
       (run, agent, leavesPage) => whilePainting(tab, run, agent, leavesPage),
     );
@@ -1400,6 +1428,8 @@ const make = Effect.gen(function* () {
       earlierRequests: [],
       actionTimeline: [],
       control,
+      agentOpened,
+      revealed: snapshot.reveal !== false,
       agentOperating: false,
       fileChooserIntercepted: false,
       onFileChooser: (chooser) => {
@@ -1677,7 +1707,6 @@ const make = Effect.gen(function* () {
     updateFileChooserInterception(tab);
     // Popups become tabs and keep `window.opener`, so sign-in popups can report back.
     page.on("popup", (popup) => void adoptPopup(tab, popup));
-    const key = tabKey(tab.threadId, tab.tabId);
     if (closedPendingTabs.delete(key)) {
       if (desktop) {
         tab.closing = true;
@@ -1689,6 +1718,7 @@ const make = Effect.gen(function* () {
     page.on("close", () => dropTab(tab, true));
     page.on("crash", () => reopenCrashedTab(tab));
     tabs.set(key, tab);
+    releaseIfOwnerDead(tab);
     reportLiveTabs();
     // Desktop pages and popups navigate on their own and can finish loading before these listeners attach.
     if (desktop || adopted) {
@@ -2031,6 +2061,8 @@ const make = Effect.gen(function* () {
     const controller = [...opener.viewers].find(
       (viewer) => viewer.id === opener.control.controller,
     );
+    const agentPopup =
+      opener.control.agentId !== null || (opener.agentOpened && opener.control.controller === null);
     await runPromise(
       openTab({
         threadId: opener.threadId,
@@ -2039,19 +2071,26 @@ const make = Effect.gen(function* () {
         ...(opener.profileId === undefined ? {} : { profileId: opener.profileId }),
         colorScheme: opener.colorScheme,
         openerTabId: opener.tabId,
-        ...(opener.control.agentId === null
-          ? {}
-          : { automationOwner: opener.control.agentId, reveal: false }),
-        beforePublish: (snapshot) =>
+        ...(agentPopup
+          ? {
+              ...(opener.control.agentId === null
+                ? {}
+                : { automationOwner: opener.control.agentId }),
+              reveal: false,
+            }
+          : {}),
+        beforePublish: (snapshot) => {
+          if (agentPopup) agentOpenedTabs.add(tabKey(snapshot.threadId, snapshot.tabId));
           adoptedPages.set(tabKey(snapshot.threadId, snapshot.tabId), {
             page: popup,
             openerTabId: opener.tabId,
             desktopMissed: opener.desktopMissed,
-          }),
+          });
+        },
       }),
     ).then(
       (tab) => {
-        if (opener.control.agentId === null) controller?.push({ _tag: "popup", tabId: tab.tabId });
+        if (!agentPopup) controller?.push({ _tag: "popup", tabId: tab.tabId });
       },
       async () => {
         await popup.close().catch(Function.constVoid);
@@ -2159,12 +2198,70 @@ const make = Effect.gen(function* () {
   const isVisible = (tab: ServerTab, explicitReveal = false) =>
     hasActiveViewer(tab) || (tab.desktop !== null && desktopChannel.isShown(tab, !explicitReveal));
 
+  const isOwnerSessionDead = (ownerKey: string): boolean => {
+    if (!mcpSessionRegistry) return false;
+    const parsed = PreviewAutomationBroker.parseAutomationOwner(ownerKey);
+    if (parsed === null) return false;
+    return !mcpSessionRegistry.isProviderSessionLive(parsed.providerSessionId);
+  };
+
+  const releaseTabOwner = (tab: ServerTab, expectedOwner?: string): boolean => {
+    if (!tab.control.releaseAgent(expectedOwner)) return false;
+    broadcastControl(tab);
+    runFork(
+      manager
+        .setAutomationOwner({
+          threadId: tab.threadId,
+          tabId: tab.tabId,
+          automationOwner: undefined,
+        })
+        .pipe(Effect.ignore),
+    );
+    return true;
+  };
+
+  const releaseIfOwnerDead = (tab: ServerTab): void => {
+    const owner = tab.control.agentId;
+    if (owner !== null && isOwnerSessionDead(owner)) releaseTabOwner(tab, owner);
+  };
+
+  const releaseDeadOwnersForThread = (threadId: string): void => {
+    for (const tab of tabs.values()) {
+      if (tab.threadId === threadId) releaseIfOwnerDead(tab);
+    }
+  };
+
+  const isReclaimableTab = (tab: ServerTab): boolean =>
+    tab.agentOpened && tab.control.agentId === null;
+
+  const isOwnedOrReclaimableBy = (tab: ServerTab, agentSessionId: string): boolean =>
+    tab.control.agentId === agentSessionId || isReclaimableTab(tab);
+
+  const isReclaimableSnapshot = (snapshot: PreviewSessionSnapshot): boolean =>
+    (snapshot.automationOwner === undefined &&
+      agentOpenedTabs.has(tabKey(snapshot.threadId, snapshot.tabId))) ||
+    (snapshot.automationOwner !== undefined && isOwnerSessionDead(snapshot.automationOwner));
+
+  const reclaimTab = async (tab: ServerTab, agentSessionId: string): Promise<void> => {
+    if (!isReclaimableTab(tab) || !tab.control.claimAgent(agentSessionId)) return;
+    broadcastControl(tab);
+    await runPromise(
+      manager
+        .setAutomationOwner({
+          threadId: tab.threadId,
+          tabId: tab.tabId,
+          automationOwner: agentSessionId,
+        })
+        .pipe(Effect.ignore),
+    );
+  };
+
   const reclaimingTabs = new Set<ServerTab>();
   const idleAgentTabs = () => {
     const cutoff = Date.now() - AGENT_TAB_IDLE_MS;
     return [...tabs.values()].filter(
       (tab) =>
-        tab.control.agentId !== null &&
+        (tab.agentOpened || tab.control.agentId !== null) &&
         !reclaimingTabs.has(tab) &&
         // A paused viewer still holds the tab open.
         tab.viewers.size === 0 &&
@@ -2249,10 +2346,19 @@ const make = Effect.gen(function* () {
     );
   }, Effect.uninterruptible);
 
-  // Desktop browsing bypasses streamed viewers and server input tracking,
-  // so these idle signals only apply to headless tabs.
+  // Desktop browsing bypasses streamed viewers and server input tracking, so idle signals
+  // drop headless tabs — plus unrevealed desktop background tabs whose owning session has ended,
+  // since the user has no panel entry to see or close them.
   const closeIdleAgentTabs = () => {
-    for (const tab of idleAgentTabs()) if (tab.desktop === null) dropTab(tab, true);
+    for (const tab of tabs.values()) releaseIfOwnerDead(tab);
+    for (const tab of idleAgentTabs()) {
+      if (
+        tab.desktop === null ||
+        (!tab.revealed && tab.control.agentId === null && tab.control.controller === null)
+      ) {
+        dropTab(tab, true);
+      }
+    }
   };
 
   const needsPainting = (tab: ServerTab) =>
@@ -2547,6 +2653,7 @@ const make = Effect.gen(function* () {
           ).then((title) => title || null),
     ]);
     tab.control.assertOpen();
+    releaseDeadOwnersForThread(tab.threadId);
     // Viewers and desktop reports can change during the title and viewport reads.
     const visible = isVisible(tab, explicitReveal);
     return {
@@ -3075,10 +3182,17 @@ const make = Effect.gen(function* () {
       throw new BrowserControlInterrupted({
         message: "The agent session is missing. Reconnect the provider.",
       });
+    releaseDeadOwnersForThread(request.threadId);
     const owned = [...tabs.values()].filter(
       (tab) => tab.threadId === request.threadId && tab.control.agentId === request.agentSessionId,
     );
-    if (!request.tabIdExplicit && owned.length > 1)
+    const reclaimable = [...tabs.values()].filter(
+      (tab) => tab.threadId === request.threadId && isReclaimableTab(tab),
+    );
+    if (
+      !request.tabIdExplicit &&
+      (owned.length > 1 || (owned.length === 0 && reclaimable.length > 1))
+    )
       throw new BrowserControlInterrupted({
         message:
           "Multiple tabs belong to this agent session. Pass a tabId from preview_open or preview_status tabs.",
@@ -3096,6 +3210,7 @@ const make = Effect.gen(function* () {
         message: "No server preview tab is open for this thread. Call preview_open first.",
       });
     }
+    releaseIfOwnerDead(tab);
     if (!READ_OPERATIONS.has(request.operation) && !tab.control.agentMayAct(request.agentSessionId))
       throw new BrowserControlInterrupted({
         message:
@@ -3126,6 +3241,7 @@ const make = Effect.gen(function* () {
     const input = request.input;
     switch (request.operation) {
       case "status": {
+        releaseDeadOwnersForThread(request.threadId);
         const requested =
           request.tabId === undefined
             ? undefined
@@ -3148,16 +3264,21 @@ const make = Effect.gen(function* () {
           throw new BrowserControlInterrupted({
             message: "The agent session is missing. Reconnect the provider.",
           });
+        releaseDeadOwnersForThread(request.threadId);
         const open = input as PreviewAutomationOpenInput;
         const url = open.url === undefined ? undefined : normalizePreviewUrl(open.url);
         const reuse = open.reuseExistingTab ?? true;
+        const owned = [...tabs.values()].filter(
+          (tab) =>
+            tab.threadId === request.threadId && tab.control.agentId === request.agentSessionId,
+        );
+        const reclaimable = [...tabs.values()].filter(
+          (tab) => tab.threadId === request.threadId && isReclaimableTab(tab),
+        );
         if (
           reuse &&
           !request.tabIdExplicit &&
-          [...tabs.values()].filter(
-            (tab) =>
-              tab.threadId === request.threadId && tab.control.agentId === request.agentSessionId,
-          ).length > 1
+          (owned.length > 1 || (owned.length === 0 && reclaimable.length > 1))
         )
           throw new BrowserControlInterrupted({
             message: "Multiple tabs are open. Pass tabId or reuseExistingTab=false.",
@@ -3168,8 +3289,10 @@ const make = Effect.gen(function* () {
           reuse && request.tabId !== undefined
             ? await runPromise(
                 findTab(request.threadId, request.tabId, (snapshot) =>
-                  // Only a tab the agent named or owns gets reused, so do not wait for another.
-                  request.tabIdExplicit || snapshot.automationOwner === request.agentSessionId
+                  // Only a tab the agent named, owns, or can reclaim gets reused, so do not wait for another.
+                  request.tabIdExplicit ||
+                  snapshot.automationOwner === request.agentSessionId ||
+                  isReclaimableSnapshot(snapshot)
                     ? ensureTabUnlessStalled(snapshot)
                     : Promise.reject(new ServerBrowserTabNotFoundError(snapshot)),
                 ).pipe(
@@ -3184,7 +3307,14 @@ const make = Effect.gen(function* () {
                   }),
                 ),
               )
-            : undefined;
+            : reuse &&
+                !request.tabIdExplicit &&
+                owned.length === 0 &&
+                reclaimable.length === 1 &&
+                reclaimable[0]!.control.controller === null
+              ? reclaimable[0]
+              : undefined;
+        if (found) releaseIfOwnerDead(found);
         if (reuse && request.tabIdExplicit && !found) {
           const { sessions } = await runPromise(
             manager.list({ threadId: ThreadId.make(request.threadId) }),
@@ -3199,9 +3329,9 @@ const make = Effect.gen(function* () {
               : "The requested server preview tab does not exist.",
           });
         }
-        // Reusing another session's tab requires explicit tabId; reading it grants no implicit takeover.
+        // Reusing another live session's tab requires explicit tabId; reading it grants no implicit takeover.
         const existing =
-          found && (request.tabIdExplicit || found.control.agentId === request.agentSessionId)
+          found && (request.tabIdExplicit || isOwnedOrReclaimableBy(found, request.agentSessionId))
             ? found
             : undefined;
         const navigationTimeout = Math.min(request.timeoutMs, NAVIGATION_TIMEOUT_MS);
@@ -3228,6 +3358,9 @@ const make = Effect.gen(function* () {
               "A browser dialog is pending. Read preview_status and use preview_dialog first.",
             reason: "dialogPending",
           });
+        if (existing && isReclaimableTab(existing) && existing.control.controller === null) {
+          await reclaimTab(existing, request.agentSessionId);
+        }
         return tab.control.agent(
           request.agentSessionId,
           async () => {
@@ -3266,6 +3399,7 @@ const make = Effect.gen(function* () {
             }
             const reveal = open.open ?? open.show;
             if (reveal !== false) {
+              tab.revealed = true;
               const { offscreen } = await runPromise(
                 manager.requestReveal({
                   threadId: tab.threadId,
@@ -3306,13 +3440,18 @@ const make = Effect.gen(function* () {
         );
       }
       case "recordingStop": {
+        releaseDeadOwnersForThread(request.threadId);
+        const owned = [...tabs.values()].filter(
+          (candidate) =>
+            candidate.threadId === request.threadId &&
+            candidate.control.agentId === request.agentSessionId,
+        );
+        const reclaimable = [...tabs.values()].filter(
+          (candidate) => candidate.threadId === request.threadId && isReclaimableTab(candidate),
+        );
         if (
           !request.tabIdExplicit &&
-          [...tabs.values()].filter(
-            (candidate) =>
-              candidate.threadId === request.threadId &&
-              candidate.control.agentId === request.agentSessionId,
-          ).length > 1
+          (owned.length > 1 || (owned.length === 0 && reclaimable.length > 1))
         )
           throw new BrowserControlInterrupted({
             message:
@@ -3326,6 +3465,7 @@ const make = Effect.gen(function* () {
             (!request.tabIdExplicit || start.request.tabId === request.tabId),
         );
         for (const start of earlierStarts) await start.found.catch(Function.constVoid);
+        releaseDeadOwnersForThread(request.threadId);
         const recordings = [...tabs.values()].filter(
           (candidate) =>
             candidate.threadId === request.threadId &&
@@ -3342,6 +3482,9 @@ const make = Effect.gen(function* () {
             tag: "PreviewAutomationRecordingNotActiveError",
             message: "No recording is active for this thread.",
           });
+        }
+        if (request.agentSessionId && isReclaimableTab(tab) && tab.control.controller === null) {
+          await reclaimTab(tab, request.agentSessionId);
         }
         // A stop cannot act twice (a retry finds no recording);
         // dropping a late one would leave capture running.
@@ -3360,7 +3503,7 @@ const make = Effect.gen(function* () {
     request[PreviewAutomationBroker.onEvaluationTarget]?.(tab.tabId);
     // Closing must unblock an action waiting on a dialog, without queueing behind it.
     if (request.operation === "close") {
-      if (tab.control.agentId === null)
+      if (!tab.agentOpened && tab.control.agentId === null)
         throw new BrowserControlInterrupted({
           message: "This tab has no agent owner. Ask the user to close it in the browser panel.",
           reason: "unclaimedTab",
@@ -3381,6 +3524,7 @@ const make = Effect.gen(function* () {
           message: "A human controls this tab.",
           reason: "humanControl",
         });
+      if (isReclaimableTab(tab)) await reclaimTab(tab, request.agentSessionId!);
       const response = input as PreviewAutomationDialogInput;
       if (tab.dialog?.type === "auth" && response.accept)
         throw new BrowserControlInterrupted({
@@ -3402,6 +3546,13 @@ const make = Effect.gen(function* () {
           });
         return executeTabOperation(tab, request, deadlineMs, signal);
       });
+    }
+    if (
+      !READ_OPERATIONS.has(request.operation) &&
+      isReclaimableTab(tab) &&
+      tab.control.controller === null
+    ) {
+      await reclaimTab(tab, agentSessionId);
     }
     const acting = tab.control.agent(
       agentSessionId,
@@ -3691,12 +3842,19 @@ const make = Effect.gen(function* () {
       }
       const key = tabKey(event.threadId, event.tabId);
       const tab = tabs.get(key);
-      if (event.type === "closed" && !tab && pendingTabs.has(key)) closedPendingTabs.add(key);
+      if (event.type === "closed") {
+        agentOpenedTabs.delete(key);
+        if (!tab && pendingTabs.has(key)) closedPendingTabs.add(key);
+      }
       if (!tab) return;
       if (event.type === "closed") {
         closedSessions.add(key);
         dropTab(tab, false);
         closedSessions.delete(key);
+        return;
+      }
+      if (event.type === "navigated") {
+        if (event.snapshot.reveal === true) tab.revealed = true;
         return;
       }
       if (event.type === "resized") {
@@ -4535,6 +4693,68 @@ const make = Effect.gen(function* () {
     Stream.runForEach(mirrorManagerEvent),
     Effect.forkScoped,
   );
+  if (mcpSessionRegistry) {
+    yield* mcpSessionRegistry.registerOnRevoke((revoked) =>
+      Effect.forEach(
+        revoked,
+        ({ environmentId: revokedEnvId, threadId, providerSessionId }) => {
+          const ownerKey = PreviewAutomationBroker.formatAutomationOwner({
+            environmentId: revokedEnvId,
+            providerSessionId,
+            threadId,
+          });
+          return Effect.gen(function* () {
+            const { sessions } = yield* manager.list({ threadId });
+            for (const snapshot of sessions) {
+              if (snapshot.runtime !== "server" || snapshot.automationOwner !== ownerKey) continue;
+              const key = tabKey(snapshot.threadId, snapshot.tabId);
+              agentOpenedTabs.add(key);
+              const tab = tabs.get(key);
+              if (tab && tab.control.releaseAgent(ownerKey)) {
+                broadcastControl(tab);
+              }
+              yield* manager
+                .setAutomationOwner({
+                  threadId,
+                  tabId: snapshot.tabId,
+                  automationOwner: undefined,
+                })
+                .pipe(Effect.ignore);
+            }
+          });
+        },
+        { discard: true },
+      ),
+    );
+  }
+  // On startup / rehydration, drop dead-epoch tabs and dead-session hidden tabs, and release
+  // dead-session ownership locks on revealed tabs so no undeletable zombies survive restart.
+  const startupList = yield* manager.listAll;
+  for (const snapshot of startupList.sessions) {
+    if (snapshot.runtime !== "server") continue;
+    if (!snapshot.tabId.endsWith(`_${startupList.serverEpoch}`)) {
+      yield* manager
+        .close({ threadId: ThreadId.make(snapshot.threadId), tabId: snapshot.tabId })
+        .pipe(Effect.ignore);
+      continue;
+    }
+    if (snapshot.automationOwner !== undefined && isOwnerSessionDead(snapshot.automationOwner)) {
+      if (snapshot.reveal === false) {
+        yield* manager
+          .close({ threadId: ThreadId.make(snapshot.threadId), tabId: snapshot.tabId })
+          .pipe(Effect.ignore);
+        continue;
+      }
+      agentOpenedTabs.add(tabKey(snapshot.threadId, snapshot.tabId));
+      yield* manager
+        .setAutomationOwner({
+          threadId: ThreadId.make(snapshot.threadId),
+          tabId: snapshot.tabId,
+          automationOwner: undefined,
+        })
+        .pipe(Effect.ignore);
+    }
+  }
   if (
     !PreviewBrowserHost.sandboxDisabled(yield* HostProcess.Environment) &&
     (yield* PreviewBrowserHost.sandboxBlocked)
@@ -4611,6 +4831,7 @@ const make = Effect.gen(function* () {
   );
   yield* Effect.addFinalizer(() =>
     Effect.promise(async () => {
+      for (const tab of tabs.values()) dropTab(tab, false);
       await contexts.close();
     }),
   );

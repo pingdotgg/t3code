@@ -24,7 +24,7 @@ const settle = (work: Promise<unknown>) =>
 
 /** Reserves control immediately, but drains running work before the new owner can act. */
 export class SessionControl {
-  readonly agentId: string | null;
+  private _agentId: string | null;
   private readonly onGenerationChange: () => void;
   private readonly around: <A>(
     run: () => Promise<A>,
@@ -49,9 +49,13 @@ export class SessionControl {
     around: <A>(run: () => Promise<A>, agent: boolean, leavesPage: boolean) => Promise<A> = (run) =>
       run(),
   ) {
-    this.agentId = agentId;
+    this._agentId = agentId;
     this.onGenerationChange = onGenerationChange;
     this.around = around;
+  }
+
+  get agentId() {
+    return this._agentId;
   }
 
   get controller() {
@@ -134,7 +138,23 @@ export class SessionControl {
   }
 
   agentMayAct(agentId: string) {
-    return this.agentId === null || this.agentId === agentId;
+    return this._agentId === null || this._agentId === agentId;
+  }
+
+  /** Releases ownership when the owning provider session ends; returns true if cleared. */
+  releaseAgent(expectedAgentId?: string): boolean {
+    if (this._agentId === null) return false;
+    if (expectedAgentId !== undefined && this._agentId !== expectedAgentId) return false;
+    this._agentId = null;
+    return true;
+  }
+
+  /** Claims an unowned tab for a live agent session while no human or other agent holds it. */
+  claimAgent(agentId: string): boolean {
+    if (this.closed || this.owner !== null) return false;
+    if (this._agentId !== null && this._agentId !== agentId) return false;
+    this._agentId = agentId;
+    return true;
   }
 
   /** `leavesPage` says the work navigates away, so it needs nothing from the page shown now. */

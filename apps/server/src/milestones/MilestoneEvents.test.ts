@@ -200,6 +200,8 @@ const serve = Effect.gen(function* () {
             revokeProviderSession: () => Effect.void,
             revokeThread: () => Effect.void,
             revokeAll: Effect.void,
+            isProviderSessionLive: () => true,
+            registerOnRevoke: () => Effect.void,
           }),
         ),
       ),

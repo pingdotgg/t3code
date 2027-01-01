@@ -51,6 +51,13 @@ export class PreviewManager extends Context.Service<
     readonly markHeadless: (
       input: PreviewCloseInput & { readonly tabId: string },
     ) => Effect.Effect<void, PreviewError>;
+    /** Updates or clears the owning agent session on an existing server tab snapshot. */
+    readonly setAutomationOwner: (
+      input: PreviewCloseInput & {
+        readonly tabId: string;
+        readonly automationOwner: string | undefined;
+      },
+    ) => Effect.Effect<void, PreviewError>;
     /** Publishes the tab's unchanged snapshot again, for clients that dropped the tab. */
     readonly announce: (
       input: PreviewCloseInput & { readonly tabId: string },
@@ -70,6 +77,8 @@ export class PreviewManager extends Context.Service<
       handler: (snapshots: ReadonlyArray<PreviewSessionSnapshot>) => Effect.Effect<void>,
     ) => Effect.Effect<void, never, Scope.Scope>;
     readonly list: (input: PreviewListInput) => Effect.Effect<PreviewListResult>;
+    /** Lists every open preview session across all threads. */
+    readonly listAll: Effect.Effect<PreviewListResult>;
     readonly events: Stream.Stream<PreviewEvent>;
     readonly subscribeEvents: Effect.Effect<PubSub.Subscription<PreviewEvent>, never, Scope.Scope>;
   }
@@ -328,6 +337,22 @@ export const make = Effect.gen(function* PreviewManagerMake() {
     );
   });
 
+  const setAutomationOwner: PreviewManager["Service"]["setAutomationOwner"] = Effect.fn(
+    "PreviewManager.setAutomationOwner",
+  )(function* (input) {
+    return yield* mutateExistingSession(input.threadId, input.tabId, (session) => {
+      if (session.runtime !== "server" || session.automationOwner === input.automationOwner) {
+        return Effect.succeed({ next: session, emit: null, result: undefined });
+      }
+      const { automationOwner: _previous, ...rest } = session;
+      const next: PreviewSessionSnapshot =
+        input.automationOwner === undefined
+          ? rest
+          : { ...rest, automationOwner: input.automationOwner };
+      return Effect.succeed({ next, emit: null, result: undefined });
+    });
+  });
+
   const announce: PreviewManager["Service"]["announce"] = Effect.fn("PreviewManager.announce")(
     function* (input) {
       return yield* mutateExistingSession(
@@ -471,6 +496,16 @@ export const make = Effect.gen(function* PreviewManagerMake() {
     },
   );
 
+  const listAll: PreviewManager["Service"]["listAll"] = SynchronizedRef.get(stateRef).pipe(
+    Effect.map((state): PreviewListResult => ({
+      sessions: [...state.sessions.values()].toSorted((a, b) =>
+        a.updatedAt.localeCompare(b.updatedAt),
+      ),
+      serverEpoch,
+      revision: state.revision,
+    })),
+  );
+
   const requestReveal: PreviewManager["Service"]["requestReveal"] = Effect.fn(
     "PreviewManager.requestReveal",
   )(function* (input) {
@@ -509,12 +544,14 @@ export const make = Effect.gen(function* PreviewManagerMake() {
     requestReveal,
     reportStatus,
     markHeadless,
+    setAutomationOwner,
     announce,
     resize,
     adjust,
     close,
     registerBeforeClose,
     list,
+    listAll,
     events,
     subscribeEvents: PubSub.subscribe(eventsPubSub),
   });

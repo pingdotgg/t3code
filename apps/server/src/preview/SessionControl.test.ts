@@ -140,4 +140,29 @@ describe("SessionControl", () => {
     await Promise.all([running, queued, disconnected, resumed]);
     expect(events).toEqual(["human finished", "agent resumed"]);
   });
+
+  it("releases dead-session ownership for same-thread reclaim while rejecting rival claims and human control", async () => {
+    const control = new SessionControl("agent-a");
+    expect(control.releaseAgent("agent-b")).toBe(false);
+    expect(control.agentId).toBe("agent-a");
+    expect(control.claimAgent("agent-b")).toBe(false);
+
+    expect(control.releaseAgent("agent-a")).toBe(true);
+    expect(control.agentId).toBeNull();
+    expect(control.agentMayAct("agent-b")).toBe(true);
+
+    // Human control prevents an agent from claiming ownership until released.
+    await control.take("viewer");
+    expect(control.claimAgent("agent-b")).toBe(false);
+    expect(control.agentId).toBeNull();
+    await control.release("viewer");
+
+    expect(control.claimAgent("agent-b")).toBe(true);
+    expect(control.agentId).toBe("agent-b");
+    expect(control.claimAgent("agent-c")).toBe(false);
+    await expect(control.agent("agent-c", async () => "rival")).rejects.toMatchObject({
+      reason: "agentMismatch",
+    });
+    await expect(control.agent("agent-b", async () => "reclaimed")).resolves.toBe("reclaimed");
+  });
 });

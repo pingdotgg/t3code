@@ -262,3 +262,48 @@ it.effect.each(["provider-session", "thread", "all"] as const)(
       expect(yield* registry.resolve(token)).toBeUndefined();
     }),
 );
+
+it.effect.each(["provider-session", "thread", "all"] as const)(
+  "tracks live provider sessions and notifies revoke handlers on %s revocation and expiry",
+  (revocation) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        let timestamp = 1_000;
+        const registry = yield* makeRegistry(() => timestamp);
+        const revokedEvents: Array<McpSessionRegistry.McpSessionRevocation> = [];
+        yield* registry.registerOnRevoke((entries) =>
+          Effect.sync(() => {
+            revokedEvents.push(...entries);
+          }),
+        );
+
+        const threadId = ThreadId.make("thread-live-check");
+        const issued = yield* registry.issue({
+          threadId,
+          providerInstanceId: ProviderInstanceId.make("codex"),
+          capabilities: new Set(["preview"]),
+        });
+        const sessionId = issued.config.providerSessionId;
+        const token = issued.config.authorizationHeader.replace(/^Bearer\s+/, "");
+        expect(registry.isProviderSessionLive(sessionId)).toBe(true);
+
+        // Idle expiry marks the session non-live and notifies handlers; touch restores liveness.
+        timestamp += 101;
+        expect(yield* registry.resolve(token)).toBeUndefined();
+        expect(registry.isProviderSessionLive(sessionId)).toBe(false);
+        expect(revokedEvents).toEqual([{ environmentId, threadId, providerSessionId: sessionId }]);
+        revokedEvents.length = 0;
+
+        yield* registry.touch(threadId);
+        expect(registry.isProviderSessionLive(sessionId)).toBe(true);
+
+        yield* {
+          "provider-session": registry.revokeProviderSession(sessionId),
+          thread: registry.revokeThread(threadId),
+          all: registry.revokeAll,
+        }[revocation];
+        expect(registry.isProviderSessionLive(sessionId)).toBe(false);
+        expect(revokedEvents).toEqual([{ environmentId, threadId, providerSessionId: sessionId }]);
+      }),
+    ),
+);

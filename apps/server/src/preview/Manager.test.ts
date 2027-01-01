@@ -230,4 +230,51 @@ it.layer(layer)("PreviewManager", (it) => {
       expect(list.sessions.map((s) => s.tabId)).toEqual([b.tabId]);
     }),
   );
+
+  it.effect("updates and clears automationOwner silently and lists sessions across threads", () =>
+    Effect.gen(function* () {
+      const threadA = freshThreadId();
+      const threadB = freshThreadId();
+      const manager = yield* PreviewManager.PreviewManager;
+      const collector = yield* collectEvents;
+
+      const tabA = yield* manager.open({
+        threadId: threadA,
+        runtime: "server",
+        reveal: false,
+        automationOwner: "env\u0000session-1\u0000threadA",
+      });
+      const tabB = yield* manager.open({
+        threadId: threadB,
+        runtime: "server",
+        reveal: true,
+      });
+      expect((yield* collector.drain).map((e) => e.type)).toEqual(["opened", "opened"]);
+
+      yield* manager.setAutomationOwner({
+        threadId: threadA,
+        tabId: tabA.tabId,
+        automationOwner: undefined,
+      });
+      expect((yield* manager.list({ threadId: threadA })).sessions[0]).not.toHaveProperty(
+        "automationOwner",
+      );
+      expect(yield* collector.drain).toEqual([]);
+
+      yield* manager.setAutomationOwner({
+        threadId: threadA,
+        tabId: tabA.tabId,
+        automationOwner: "env\u0000session-2\u0000threadA",
+      });
+      expect((yield* manager.list({ threadId: threadA })).sessions[0]?.automationOwner).toBe(
+        "env\u0000session-2\u0000threadA",
+      );
+      expect(yield* collector.drain).toEqual([]);
+
+      const all = yield* manager.listAll;
+      expect(all.sessions.map((s) => s.tabId)).toEqual(
+        expect.arrayContaining([tabA.tabId, tabB.tabId]),
+      );
+    }),
+  );
 });
