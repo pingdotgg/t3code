@@ -104,6 +104,7 @@ import {
 } from "../sharing/IncomingShareProvider";
 import { idleShareFlagAtom, idleShareImportPhaseAtom } from "./incomingShareImport";
 import { newTaskFlowKey } from "./new-task-flow-state";
+import { useComposerTextRole } from "../settings/appearance/useScaledTextRole";
 import { EnvironmentMachineSymbol } from "../../components/EnvironmentMachineSymbol";
 import { ConnectionStatusDot } from "../connection/ConnectionStatusDot";
 import { appAtomRegistry } from "../../state/atom-registry";
@@ -114,6 +115,9 @@ import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
 
 // The room the hero keeps above and below it.
 const HERO_MARGIN = 24;
+// One row of workspace controls, and the padding under the draft controls.
+const WORKSPACE_CONTROLS_HEIGHT = 44;
+const DRAFT_CONTROLS_PADDING = 4;
 const NO_CONNECTION_PHASE_ATOM = Atom.make(undefined);
 const HEADING_PROJECT_SLOT = "\uE000";
 
@@ -320,6 +324,7 @@ export function NewTaskDraftScreen(props: {
   const [heroFits, setHeroFits] = useState(true);
   const heroRoom = useRef<{ hero: number | null; room: number | null }>({ hero: null, room: null });
   const pickersHeight = useRef(0);
+  const composerTextRole = useComposerTextRole();
   const loadedBranchesProjectKeyRef = useRef<string | null>(null);
   const [isReturningToProjectPicker, setIsReturningToProjectPicker] = useState(false);
   const incomingShare = props.incomingShareId ? getShare(props.incomingShareId) : null;
@@ -939,7 +944,8 @@ export function NewTaskDraftScreen(props: {
     Object.assign(heroRoom.current, measured);
     const { hero, room } = heroRoom.current;
     if (hero === null || room === null) return;
-    const fits = hero + 2 * HERO_MARGIN <= room;
+    // The room already ends a margin above the composer, so only the one under the header counts.
+    const fits = hero + HERO_MARGIN <= room;
     if (fits) pickersHeight.current = 0;
     setHeroFits(fits);
   };
@@ -1146,6 +1152,11 @@ export function NewTaskDraftScreen(props: {
           }}
         >
           {contextControls}
+          {/* The hero's notices stay with its pickers, or a hidden hero would take them along. */}
+          <View className="gap-1 px-4">
+            {groupNote}
+            {shareUnavailableNotice}
+          </View>
         </View>
       )}
       {flow.canChooseWorkspace ? workspaceControls : null}
@@ -1209,6 +1220,9 @@ export function NewTaskDraftScreen(props: {
           content: heroViewport,
           controls: draftControls,
           pickersHeight,
+          controlsHeight:
+            DRAFT_CONTROLS_PADDING + (flow.canChooseWorkspace ? WORKSPACE_CONTROLS_HEIGHT : 0),
+          composerTextRole,
           editorRef: promptInputRef,
           sendBlockedReason: setupBlockReason,
           interactionLocked: isComposerInteractionLocked,

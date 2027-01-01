@@ -252,7 +252,7 @@ import {
   USER_INPUT_TOGGLE_DURATION_MS,
 } from "./pendingUserInputLayout";
 import { estimateDraftRowGrowth, useComposerBottomInset } from "../../components/ComposerSurface";
-import { useComposerTextRole } from "../settings/appearance/useScaledTextRole";
+import type { ScaledTextRole } from "../settings/appearance/useScaledTextRole";
 import {
   COMPOSER_COLLAPSED_CHROME,
   ThreadComposer,
@@ -282,6 +282,9 @@ export interface ThreadDetailScreenProps {
     readonly controls: React.ReactNode;
     /** What the pickers standing in for a heading with no room add to `controls`, 0 without them. */
     readonly pickersHeight: React.RefObject<number>;
+    /** What `controls` adds to the composer as the draft opens, before it is measured. */
+    readonly controlsHeight: number;
+    readonly composerTextRole: ScaledTextRole;
     readonly editorRef: React.RefObject<ComposerEditorHandle | null>;
     readonly sendBlockedReason: string | null;
     readonly interactionLocked: boolean;
@@ -689,12 +692,20 @@ function ThreadDetailBody(
       setKeyboardStateSuspect(false);
     }
   };
-  const windowHeight = useWindowDimensions().height;
+  const { height: windowHeight, width: windowWidth } = useWindowDimensions();
   const navigationHeaderHeight = useBarOverlap();
   const [screenMetrics, setScreenMetrics] = useState<NativeLayoutMetrics | null>(null);
   const columnMetrics = useNativeColumnLayoutMetrics();
   const nativeMetrics = usesNativeWorkspaceColumns ? columnMetrics : screenMetrics;
   const controlInsets = deriveBottomControlInsets(nativeMetrics);
+  const settledContentWidth = useWorkspaceSettledContentWidth();
+  // The composer's column: split view makes it narrower than the window.
+  const composerColumnWidth = Math.min(
+    (settledContentWidth ?? nativeMetrics?.width ?? windowWidth) -
+      controlInsets.left -
+      controlInsets.right,
+    Platform.OS === "android" ? ANDROID_READING_MAX_WIDTH : CHAT_CONTENT_MAX_WIDTH,
+  );
   const selectedThreadKey = scopedThreadKey(props.environmentId, props.selectedThread.id);
   const childThreadInputs = useChildThreadInputs({
     environmentId: props.environmentId,
@@ -1270,19 +1281,23 @@ function ThreadDetailBody(
       : rowsHaveCompactableMessage) ||
     (props.historyControls?.hasMoreHistory === true &&
       props.selectedThread.latestUserMessageAt !== null);
-  const composerTextRole = useComposerTextRole();
-  // A draft's saved text opens the composer expanded; its heading is placed before that is measured.
-  const [restoredDraftRowGrowth] = useState(() =>
-    props.draftMode && props.composerDraftKey !== null
-      ? estimateDraftRowGrowth(
-          getComposerDraftSnapshot(props.composerDraftKey).text,
-          composerTextRole,
-        )
+  // A draft's heading is placed before its composer is measured, and that composer opens with
+  // its controls and with a saved draft's text expanded.
+  const [draftComposerGrowth] = useState(() =>
+    props.draftMode
+      ? props.draftMode.controlsHeight +
+        (props.composerDraftKey === null
+          ? 0
+          : estimateDraftRowGrowth(
+              getComposerDraftSnapshot(props.composerDraftKey).text,
+              props.draftMode.composerTextRole,
+              composerColumnWidth,
+            ))
       : 0,
   );
   const composerOverlapHeight =
     composerHeight ??
-    restoredDraftRowGrowth +
+    draftComposerGrowth +
       COMPOSER_COLLAPSED_CHROME +
       (!isProviderSubagent && (deviceType === "pad" || hasSidebarTabBar) ? 14 : 0) +
       composerBottomInset;
@@ -1968,7 +1983,12 @@ function ThreadDetailBody(
       {props.draftMode ? (
         props.draftMode.content(
           navigationHeaderHeight,
-          liveKeyboardHeight + estimatedOverlayHeight - draftPickersHeight + 24,
+          // With the keyboard up the composer's bottom inset sits behind it, and so reserves nothing.
+          liveKeyboardHeight +
+            estimatedOverlayHeight -
+            draftPickersHeight -
+            (keyboardStickyEnabled && liveKeyboardHeight > 0 ? composerKeyboardOffset : 0) +
+            24,
         )
       ) : showContent ? (
         <View
@@ -2378,6 +2398,7 @@ function ThreadDetailBody(
                             : gt`Ask anything`
                         }
                         contentMaxWidth={contentMaxWidth}
+                        columnWidth={composerColumnWidth}
                         draftControls={props.draftMode?.controls}
                         commandMenuStyle={commandMenuStyle}
                         connectionState={props.connectionStateLabel}

@@ -177,6 +177,8 @@ export interface ThreadComposerProps {
   /** The provider's predicted next prompt; a space typed into the empty composer inserts it. */
   readonly promptSuggestion?: OrchestrationV2PromptSuggestion;
   readonly contentMaxWidth?: number;
+  /** The width the composer has, for sizing a saved draft before the editor reports. */
+  readonly columnWidth?: number;
   readonly draftControls?: ReactNode;
   readonly commandMenuStyle?: ComponentProps<typeof Animated.View>["style"];
   readonly bottomInset?: number;
@@ -692,6 +694,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       replacedSuggestion.rowWidth === compactRowWidth
       ? replacedSuggestion.height
       : 0,
+    props.columnWidth,
   );
   useAnimatedReaction(
     () => compactEditor.rowHeight.get(),

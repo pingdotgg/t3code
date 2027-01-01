@@ -102,11 +102,13 @@ internal class KeyboardInsetHostView(context: Context) : NitroViewGroup(context)
       applyInsetsToChildren()
     }
 
+  // Applied in the layout that follows, with the taller last child it accounts for; against the
+  // layout before it the allowance would make hidden content fit for a frame.
   var fitAllowance: Float = 0f
     set(value) {
       if (field == value) return
       field = value
-      applyInsetsToChildren()
+      requestLayout()
     }
 
   var onContentFitChange: Callback<(fits: Boolean) -> Unit>? = null

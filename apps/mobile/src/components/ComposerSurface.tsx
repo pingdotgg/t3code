@@ -51,8 +51,13 @@ const EXPANDED_EDITOR_BOTTOM = 52;
  * The size a saved multi-line draft opens at, until the editor reports its own. One line is left to
  * the editor: whether it fits the compact slot depends on its exact width.
  */
-function estimateDraftSize(draft: string, text: ScaledTextRole) {
-  const rowWidth = Dimensions.get("window").width - 2 * (EXPANDED_EDITOR_INSET + COMPOSER_MARGIN);
+function estimateDraftSize(
+  draft: string,
+  text: ScaledTextRole,
+  // The composer's column, which split view makes narrower than the window.
+  columnWidth = Dimensions.get("window").width,
+) {
+  const rowWidth = columnWidth - 2 * (EXPANDED_EDITOR_INSET + COMPOSER_MARGIN);
   const charactersPerLine = Math.max(1, Math.floor((2 * rowWidth) / text.fontSize));
   const lines = estimateDraftLines(draft, charactersPerLine, 4);
   return lines > 1 ? { width: rowWidth, height: lines * text.lineHeight } : { width: 0, height: 0 };
@@ -82,8 +87,12 @@ function editorRowHeights(text: ScaledTextRole, contentHeight: number) {
  * How much taller than its one-line row the composer opens for a saved draft, for what is placed
  * above it before it reports its height.
  */
-export function estimateDraftRowGrowth(draft: string, text: ScaledTextRole): number {
-  const { height } = estimateDraftSize(draft, text);
+export function estimateDraftRowGrowth(
+  draft: string,
+  text: ScaledTextRole,
+  columnWidth: number,
+): number {
+  const { height } = estimateDraftSize(draft, text, columnWidth);
   if (height === 0) return 0;
   const rows = editorRowHeights(text, height);
   return rows.expandedRowHeight - rows.compactRowHeight;
@@ -96,8 +105,9 @@ export function useCompactComposerEditor(
   hasContent: boolean,
   animate: boolean,
   expandedSuggestionHeight = 0,
+  columnWidth?: number,
 ) {
-  const [contentSize, setContentSize] = useState(() => estimateDraftSize(draft, text));
+  const [contentSize, setContentSize] = useState(() => estimateDraftSize(draft, text, columnWidth));
   const [compactWidth, setCompactWidth] = useState(0);
   const contentHeight = Math.max(contentSize.height, expandedSuggestionHeight);
   const rowWidth = useSharedValue(0);
