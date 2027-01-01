@@ -2,9 +2,11 @@ import {
   ORCHESTRATION_CACHE_SCHEMA_VERSION,
   COMPACT_THREAD_CACHE_SCHEMA_VERSION,
   decodeStoredServerConfig,
+  HOME_SHELL_VERSION,
   isServerConfigDigest,
   decodeStoredThreadSnapshot,
   Persistence,
+  readHomeShell,
   StoredServerConfig,
   storedServerConfig,
   makeSharedServerConfigs,
@@ -12,8 +14,10 @@ import {
   makeStoredThreadSnapshotEncoder,
   makeThreadCacheWriteOrder,
   storedThreadIsOlderThan,
+  writeHomeShell,
   yieldToHostTimer,
 } from "@t3tools/client-runtime/platform";
+import { safeErrorLogAttributes } from "@t3tools/client-runtime/errors";
 import { decodeStoredShellSnapshot } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationV2ShellSnapshot } from "@t3tools/contracts/orchestrationV2";
@@ -34,7 +38,6 @@ import {
   attachProjectFaviconDatabase,
   projectFaviconDatabaseCache,
 } from "../lib/projectFaviconDatabaseCache";
-import { HOME_SHELL_VERSION, readHomeShell, writeHomeShell } from "./home-shell-row";
 
 const yieldToScrollIdle = yieldToHostTimer.pipe(Effect.andThen(waitUntilScrollIdle));
 
@@ -287,7 +290,7 @@ export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* (
       ),
       Effect.catch((error) =>
         Effect.logWarning("Could not read the full environment shell.").pipe(
-          Effect.annotateLogs({ environmentId, cause: String(error) }),
+          Effect.annotateLogs({ environmentId, ...safeErrorLogAttributes(error) }),
           Effect.as(Option.none<OrchestrationV2ShellSnapshot>()),
         ),
       ),

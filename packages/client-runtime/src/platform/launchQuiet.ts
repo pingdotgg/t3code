@@ -1,4 +1,4 @@
-import type { BackgroundActivity } from "@t3tools/client-runtime/rpc";
+import type * as BackgroundActivity from "../rpc/backgroundActivity.ts";
 
 /**
  * Resolves when `quiet` does, or as soon as the app is in the background: it may not run much

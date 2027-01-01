@@ -2,8 +2,10 @@ import {
   ORCHESTRATION_THREAD_CACHE_SCHEMA_VERSION,
   COMPACT_THREAD_CACHE_SCHEMA_VERSION,
   type ConnectionPersistenceError,
+  HOME_SHELL_VERSION,
   serverConfigDigest,
   StoredOrchestrationThreadSnapshot,
+  writeHomeShell,
 } from "@t3tools/client-runtime/platform";
 import {
   CommandId,
@@ -41,7 +43,6 @@ import { openLaunchPaintGate, shutLaunchPaintGate } from "../lib/launchPaintGate
 import { setListScrolling } from "../lib/list-scroll-activity";
 import * as EnvironmentCacheStore from "./environment-cache-store";
 import { expectHomeShells, readHomeShells } from "./environment-cache-store";
-import { HOME_SHELL_VERSION, writeHomeShell } from "./home-shell-row";
 
 const make = (launchFresh = () => Promise.resolve()) =>
   EnvironmentCacheStore.make(launchFresh, async (text) => text);

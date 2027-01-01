@@ -1,3 +1,4 @@
+// oxlint-disable effecttsgo/global-timers -- A host turn reports the error, as for an event handler.
 /** Runs one of several independent handlers. An error is reported in its own turn, as for an event. */
 export function runIsolated(run: () => void): void {
   try {

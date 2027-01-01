@@ -1,14 +1,12 @@
-import {
-  ORCHESTRATION_CACHE_SCHEMA_VERSION,
-  type Persistence,
-  ShellCacheOrigin,
-} from "@t3tools/client-runtime/platform";
 import type {
   OrchestrationV2ShellSnapshot,
   OrchestrationV2ThreadShell,
 } from "@t3tools/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
+
+import { ORCHESTRATION_CACHE_SCHEMA_VERSION, ShellCacheOrigin } from "./orchestrationCache.ts";
+import type * as Persistence from "./persistence.ts";
 
 /**
  * Raise the last digit when the stored form below changes. A row from another version is ignored,

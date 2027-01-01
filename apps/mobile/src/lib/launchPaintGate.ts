@@ -1,7 +1,6 @@
+import { runEach, runIsolated } from "@t3tools/client-runtime/platform";
 import type { BackgroundActivity } from "@t3tools/client-runtime/rpc";
 import * as Atom from "effect/reactivity/Atom";
-
-import { runEach, runIsolated } from "./runEach";
 
 /**
  * The longest a launch holds messages. The splash covers the app until the gate opens, so nobody

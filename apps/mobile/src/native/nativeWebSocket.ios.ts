@@ -4,7 +4,7 @@ import * as Socket from "effect/socket/Socket";
 import { requireOptionalNativeModule } from "expo";
 
 import { holdMessagesForLaunch } from "../lib/launchPaintGate";
-import { runEach } from "../lib/runEach";
+import { runEach } from "@t3tools/client-runtime/platform";
 
 type EventType = "open" | "message" | "error" | "close";
 

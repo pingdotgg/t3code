@@ -78,7 +78,7 @@ export function makeSharedServerConfigs<E>(
         ),
       };
     },
-    load: Effect.fnUntraced(function* <R>(
+    load: Effect.fn("SharedServerConfigs.load")(function* <R>(
       environmentId: EnvironmentId,
       read: Effect.Effect<Found, E, R>,
     ) {
@@ -107,7 +107,7 @@ export function makeSharedServerConfigs<E>(
      * Keeps the written config, so the next reconnect does not read it back. `write` returns false
      * when it wrote nothing, as for an environment that was cleared meanwhile.
      */
-    save: Effect.fnUntraced(function* <E2, R>(
+    save: Effect.fn("SharedServerConfigs.save")(function* <E2, R>(
       environmentId: EnvironmentId,
       config: ServerConfig,
       write: Effect.Effect<boolean, E2, R>,

@@ -1,6 +1,5 @@
+import { quietOrLeft, stayedUntilQuiet } from "@t3tools/client-runtime/platform";
 import { AppState } from "react-native";
-
-import { quietOrLeft, stayedUntilQuiet } from "./launchQuiet";
 
 // Machines connect and their live rows arrive in the second after the first frame.
 const LAUNCH_QUIET_MS = 2_000;

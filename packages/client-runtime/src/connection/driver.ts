@@ -23,7 +23,7 @@ import type {
 } from "./model.ts";
 import { ConnectionTransientError } from "./model.ts";
 import { isHostCredentialRefusal, mapRemoteEnvironmentError } from "./errors.ts";
-import { HeaderAddressStore } from "./headerAddressStore.ts";
+import * as HeaderAddressStore from "./headerAddressStore.ts";
 import * as ConnectionResolver from "./resolver.ts";
 import {
   connectionRouteId,
@@ -602,7 +602,7 @@ export const make = Effect.gen(function* () {
     return false;
   });
 
-  const headerAddressStore = yield* HeaderAddressStore;
+  const headerAddressStore = yield* HeaderAddressStore.HeaderAddressStore;
   // Read by the first connect, when a store in the connection catalog has loaded anyway.
   const headerAddresses = yield* headerAddressStore.load.pipe(
     Effect.map((addresses) => new Set(addresses)),

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { quietOrLeft, stayedUntilQuiet } from "./launchQuiet";
+import { quietOrLeft, stayedUntilQuiet } from "./launchQuiet.ts";
 
 function launch<A>(
   initial: string,
