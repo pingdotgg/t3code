@@ -149,7 +149,8 @@ const ENVIRONMENT_HEALTH_CLOCK_SKEW_MILLIS = 60 * 1_000;
 
 /** Once one machine of a batch has answered, how long the rest may take. */
 const CONNECT_BATCH_PATIENCE = "400 millis";
-const CONNECT_BATCH_DEADLINE = Duration.seconds(8);
+// After a Clerk check of up to 3 s, this still ends before the relay cuts the request off at 9 s.
+const CONNECT_BATCH_DEADLINE = Duration.seconds(5);
 
 interface ConnectInput {
   readonly clientProof: DpopProofs.VerifiedDpopProof;

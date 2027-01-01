@@ -1786,6 +1786,8 @@ export const make = Effect.gen(function* () {
         Effect.provideService(ServerSecretStore.ServerSecretStore, secretStore),
         Effect.provideService(Digest.Digest, digest),
       );
+      // The proof is recorded only after the credential is spent, and a replay must not spend it.
+      yield* proof.requireUnused;
       const accessToken = yield* exchangeBootstrapCredentialForAccessToken(
         credential,
         undefined,

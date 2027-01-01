@@ -37,12 +37,11 @@ export const makeConnectBatcher = <A, E>(options: {
       return yield* Deferred.await(answer);
     }
     const waiting: Waiting = new Map([[environmentId, answer]]);
-    gathering.set(key, open.add(waiting));
     const close = Effect.sync(() => {
       open.delete(waiting);
       if (open.size === 0 && gathering.get(key) === open) gathering.delete(key);
     });
-    yield* options.gathered.pipe(
+    const worker = options.gathered.pipe(
       Effect.andThen(close),
       Effect.andThen(Effect.suspend(() => send([...waiting.keys()]))),
       Effect.onExit((exit) =>
@@ -59,6 +58,13 @@ export const makeConnectBatcher = <A, E>(options: {
         ),
       ),
       Effect.forkIn(options.scope),
+    );
+    // In one step, as an interrupt in between would leave a batch for others to join that is never sent.
+    yield* Effect.uninterruptible(
+      Effect.suspend(() => {
+        gathering.set(key, open.add(waiting));
+        return worker;
+      }),
     );
     return yield* Deferred.await(answer);
   });

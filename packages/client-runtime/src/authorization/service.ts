@@ -578,10 +578,8 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
     const retry = Effect.gen(function* () {
       if (unsavedTokens.get(environmentId) !== unsaved) return true;
       const session = yield* cloudSession.identity;
-      if (
-        Option.getOrNull(session) === identity &&
-        unsaved.token.expiresAtEpochMs > (yield* Clock.currentTimeMillis)
-      ) {
+      // Also once it expired, because during a relay outage it is what this device renews with.
+      if (Option.getOrNull(session) === identity) {
         // Leaves a token that another tab saved meanwhile, or a removal. That then counts here too.
         yield* savedTokens.putIfUnchanged(unsaved.token, expected);
       }

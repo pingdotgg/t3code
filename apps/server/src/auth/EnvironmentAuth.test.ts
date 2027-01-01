@@ -1229,6 +1229,9 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
               Effect.map((error) => error._tag),
             ),
           ).toBe("ServerAuthInvalidCredentialError");
+          // That did not cost the device its approved credential.
+          const approved = yield* open(waiting, sign(waiting, other));
+          expect(approved.session.proofKeyThumbprint).toBe(other.thumbprint);
         }).pipe(
           Effect.provide(
             layerEnvironmentAuth({ desktopBootstrapToken: "desktop-bootstrap-token" }),

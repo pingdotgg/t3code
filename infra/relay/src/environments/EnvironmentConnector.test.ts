@@ -32,7 +32,7 @@ describe("settleConnects", () => {
       const settling = yield* settleConnects([["hung", Effect.never]]).pipe(
         Effect.forkChild({ startImmediately: true }),
       );
-      yield* TestClock.adjust("8 seconds");
+      yield* TestClock.adjust("5 seconds");
       const results = yield* Fiber.join(settling);
       expect(results.get("hung")).toMatchObject({
         failure: { _tag: "EnvironmentMintRequestTimedOut", environmentId: "hung" },

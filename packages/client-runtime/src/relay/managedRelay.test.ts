@@ -7,10 +7,13 @@ import {
 } from "@t3tools/contracts/relay";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Scheduler from "effect/Scheduler";
 import * as TestClock from "effect/testing/TestClock";
 import * as Option from "effect/Option";
+import { makeConnectBatcher } from "./connectBatch.ts";
 import * as ManagedRelay from "./managedRelay.ts";
 import * as RpcHttp from "../rpc/http.ts";
 
@@ -649,6 +652,31 @@ describe("ManagedRelayClient", () => {
         ),
       );
     });
+
+    it.effect("a caller interrupted at any step leaves no batch that is never sent", () =>
+      Effect.gen(function* () {
+        const turns = (count: number) =>
+          Effect.forEach(Array.from({ length: count }), () => Effect.yieldNow, { discard: true });
+        for (let step = 0; step < 40; step += 1) {
+          const connect = makeConnectBatcher<string, never>({
+            gathered: Effect.void,
+            scope: yield* Effect.scope,
+          });
+          const send = (ids: ReadonlyArray<EnvironmentId>) =>
+            Effect.succeed(new Map(ids.map((id) => [id, id])));
+          const first = yield* connect("key", boxes[0]!, send).pipe(
+            // Otherwise a fiber gives way, and so can end, only after many steps.
+            Effect.provideService(Scheduler.MaxOpsBeforeYield, 1),
+            Effect.forkChild({ startImmediately: true }),
+          );
+          yield* turns(step);
+          yield* Fiber.interrupt(first);
+          const second = yield* Effect.forkChild(connect("key", boxes[1]!, send));
+          yield* turns(200);
+          expect([step, second.pollUnsafe()]).toEqual([step, Exit.succeed(boxes[1])]);
+        }
+      }),
+    );
 
     it.live("gives two callers for one machine a credential each, in as few requests", () => {
       let issued = 0;

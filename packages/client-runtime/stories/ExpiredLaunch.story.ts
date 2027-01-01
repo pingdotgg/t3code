@@ -224,6 +224,21 @@ describe("Spec: a launch after every T3 Connect credential expired", () => {
           expect(state.host(saved!).sockets).toHaveLength(2);
         }),
       ),
+      // During an outage of the relay, the host turns the token down. It stays, as expired.
+      Auth.setRelay(saved!, { connectFault: { kind: "network_error" } }),
+      Auth.setHostFault(saved!, { tokenExchange: { networkError: true } }),
+      Story.do("nothing can replace the token", (state) =>
+        state
+          .auth()
+          .authorizeDpopHttp({
+            expectedEnvironmentId: saved!.environmentId,
+            rejectedAccessToken: kept,
+          })
+          .pipe(
+            Effect.exit,
+            Effect.map((exit) => expect(exit._tag).toBe("Failure")),
+          ),
+      ),
       Story.advance("31 seconds"),
       Story.do("still locked, then open", (state) => {
         expect(tokenOf(state, saved!)).not.toBe(kept);
