@@ -5905,6 +5905,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
             { sessionID: SESSION },
             sessionInfo({ location: { directory: moved } }),
           ),
+          ...req("mcp.remove", { server, "location[directory]": WORK }),
           ...addT3(moved),
           ...promptSeq(),
           execOk(),
@@ -5961,6 +5962,43 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       requested.length = 0;
       yield* session.unloadThread!({ providerThread: thread.currentProviderThread() });
       assert.deepEqual(requested, [`/api/experimental/mcp/${t3.server}`]);
+    }),
+  );
+
+  it.effect("reconnects T3 MCP that failed while the event stream was down", () =>
+    Effect.gen(function* () {
+      const mcp = yield* McpProviderSessions.McpProviderSessions;
+      yield* Effect.addFinalizer(() => mcp.clear(threadId));
+      yield* setMcpSession(mcp);
+      const t3 = { server: "t3-code-c26f2f1fb6fbbcc2", "location[directory]": WORK };
+      const { thread } = yield* openResumed(
+        [
+          ...req("mcp.add", { ...t3, config: "<any>" }),
+          ...listMcp(t3.server, "connected"),
+          ...promptSeq("<any>", PROMPT_ID),
+          ...reconnected(
+            {},
+            "succeeded",
+            {},
+            [],
+            [
+              ...req("rpc.call", "<any>", { output: null }),
+              ...reqData("job.list", { kind: "shell" }, []),
+            ],
+          ),
+          ...reqData("session.get", { sessionID: SESSION }, sessionInfo()),
+          ...req("mcp.add", { ...t3, config: "<any>" }),
+          ...listMcp(t3.server, "failed"),
+          ...req("mcp.connect", t3),
+          ...listMcp(t3.server, "connected"),
+          ...promptSeq(),
+          execOk(),
+          ...req("mcp.remove", t3),
+        ],
+        { version: "2.2.6", processExit: Effect.never },
+      );
+      assert.equal((yield* thread.turn("hi")).terminal.status, "completed");
+      assert.equal((yield* thread.turn("hi")).terminal.status, "completed");
     }),
   );
 

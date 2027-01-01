@@ -1234,6 +1234,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       if (users?.size === 0) mcpUsers.delete(mcpKey(mcp));
       return !mcpUsers.has(mcpKey(mcp));
     };
+    const recheckMcp = Effect.fnUntraced(function* (mcp: NonNullable<ThreadState["mcp"]>) {
+      if (mcp.connected) mcp.connected = false;
+      if (mcp.statusChanged !== undefined) yield* Deferred.succeed(mcp.statusChanged, undefined);
+    });
     const childOwners = new Map<string, ThreadState>();
     const announced = new Map<string, EventOf<"session.created">["data"]>();
     const strays = new Map<string, ThreadState>();
@@ -4729,10 +4733,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     const handleEvent = Effect.fnUntraced(function* (event: OpenCode2Client.OpenCode2StreamEvent) {
       if (event.type === "mcp.status.changed") {
         for (const { mcp } of threads.values()) {
-          if (mcp?.name !== event.data.server) continue;
-          if (mcp.connected) mcp.connected = false;
-          if (mcp.statusChanged !== undefined)
-            yield* Deferred.succeed(mcp.statusChanged, undefined);
+          if (mcp?.name === event.data.server) yield* recheckMcp(mcp);
         }
         return;
       }
@@ -5687,11 +5688,16 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       for (const state of threads.values()) state.stoppedEndAhead = false;
       yield* Scope.close(previous, Exit.void);
       // A restarted server forgot T3's MCP servers; the next turn adds them again.
-      // The user's stay tracked for removal: a server that only dropped its stream still holds them.
+      // One that only dropped its stream still holds them, but their status may have changed unseen.
+      // The user's stay tracked for removal either way.
       // The gap may have started a pending prompt unseen, so none may set a later wake's boundary.
       for (const state of threads.values()) {
-        if (state.mcp !== undefined) releaseMcp(state, state.mcp);
-        state.mcp = undefined;
+        if (state.mcp !== undefined) {
+          if (serverExited) {
+            releaseMcp(state, state.mcp);
+            state.mcp = undefined;
+          } else yield* recheckMcp(state.mcp);
+        }
         state.directoryInvalidation = Symbol();
         // The gap may have hidden a compaction.
         state.deliveredAppNotes.clear();
