@@ -967,10 +967,12 @@ export const make = Effect.gen(function* () {
       await new Promise<void>((resolve) => {
         runFork(Effect.sleep("250 millis").pipe(Effect.andThen(Effect.sync(resolve))));
       });
-      if (tab.pickerInterception["enabled"] === true) return;
     }
     const { backendNodeId } = opened as { readonly backendNodeId?: number };
     const { object } = await send("DOM.resolveNode", { backendNodeId });
+    // Meanwhile the agent can have used the page, or a viewer, whose input clears the deadline.
+    if (tab.agentOwnsPage || tab.personPickerUntil === 0) return;
+    if (tab.screencasts.size > 0 && tab.pickerInterception["enabled"] === true) return;
     // Sent together, so no picker of the agent's can open in between.
     await Promise.all([
       send("Page.setInterceptFileChooserDialog", { enabled: false }),
