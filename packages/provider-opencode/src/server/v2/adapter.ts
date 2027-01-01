@@ -2403,10 +2403,14 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         }));
       for (const [taskId, shell] of shells) {
         if (shell.running && sessions.includes(shell.state)) {
+          const startedAt =
+            shell.startedAt ??
+            (shell.toolId === undefined ? undefined : shell.turn?.startedAt.get(shell.toolId));
           roster.push({
             taskId,
             kind: "command",
             description: shell.command,
+            ...(startedAt === undefined ? {} : { startedAt: DateTime.formatIso(startedAt) }),
             ...(shell.awaited === true ? { awaited: true } : {}),
             ...(shell.needsUserAction === true ? { needsUserAction: true } : {}),
             ...(shell.state.subagent === undefined

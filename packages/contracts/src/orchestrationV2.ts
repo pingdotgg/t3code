@@ -1413,7 +1413,7 @@ const PendingBackgroundTaskFields = {
   parentTaskId: Schema.optional(TrimmedNonEmptyString),
   /** Native id of the turn item that started this work, when it is not `taskId`. */
   nativeItemId: Schema.optional(TrimmedNonEmptyString),
-  /** Set when clients may not have the turn item, such as a subagent's command. */
+  /** When the work launched, for clients without its turn item, such as a subagent's command. */
   startedAt: Schema.optional(IsoDateTime),
   /** The run that was executing when the work first appeared, stamped by the projection. */
   runId: Schema.optional(RunId),

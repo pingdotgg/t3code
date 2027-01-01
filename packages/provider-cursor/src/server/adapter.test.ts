@@ -2293,7 +2293,10 @@ describe("CursorAdapter", () => {
         yield* endShell("7", { stopped: true });
         assert.deepStrictEqual(yield* nextThreadUpdate(), { tasks: [], sessionScoped: true });
         // The server can still list the shells when the live session is resumed.
-        assert.lengthOf(providerThread.pendingBackgroundTasks ?? [], 2);
+        assert.lengthOf(
+          (providerThread.pendingBackgroundTasks ?? []).filter((task) => task.startedAt),
+          2,
+        );
         const resumed = yield* harness.session.resumeThread({ providerThread });
         assert.deepStrictEqual(resumed.pendingBackgroundTasks, []);
 

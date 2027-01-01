@@ -257,6 +257,7 @@ interface CopilotWake {
 
 interface BackgroundShell {
   readonly command: string;
+  readonly startedAt: string;
   readonly description: string;
   awaited: boolean;
   needsUserAction: boolean;
@@ -742,6 +743,7 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
             ...pendingItem(taskId),
             kind: "command" as const,
             command: shell.command,
+            startedAt: shell.startedAt,
             ...(shell.description.trim().length === 0 ? {} : { description: shell.description }),
             ...(shell.awaited ? { awaited: true as const } : {}),
             ...(shell.needsUserAction ? { needsUserAction: true as const } : {}),
@@ -1871,6 +1873,7 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
                 task.id,
                 known ?? {
                   command: task.command,
+                  startedAt: task.startedAt,
                   description: task.description,
                   awaited: false,
                   needsUserAction: false,
