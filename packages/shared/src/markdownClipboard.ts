@@ -1525,7 +1525,7 @@ const hasTableContent = (element: Element): boolean =>
 
 const hasCopiedContent = (node: Node): boolean =>
   isElementNode(node)
-    ? node.matches("img, [data-markdown-copy], input") || hasTableContent(node)
+    ? node.matches("img, [data-markdown-copy], input, code:not(:empty)") || hasTableContent(node)
     : isTextNode(node) && Boolean(node.data.trim());
 
 // An endpoint can clone empty item or table wrappers at any nesting depth.
