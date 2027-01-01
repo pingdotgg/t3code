@@ -22,7 +22,10 @@ import {
 } from "@t3tools/client-runtime/connection";
 import { bootstrapRemoteBearerSession } from "@t3tools/client-runtime/authorization";
 import { fetchRemoteEnvironmentDescriptor } from "@t3tools/client-runtime/environment";
-import { managedRelayAccountChanges, managedRelaySessionAtom } from "@t3tools/client-runtime/relay";
+import {
+  managedRelayCredentialWakeups,
+  managedRelaySessionAtom,
+} from "@t3tools/client-runtime/relay";
 import { clearIssueCommentDraftsEnvironment } from "@t3tools/client-runtime/state/issues";
 import { AuthStandardClientScopes } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -51,6 +54,8 @@ import { getClientLabs, getClientTelemetryTier } from "../cloud/publicConfig";
 import { requestSessionStateEffect } from "../environments/primary/auth";
 import { readDesktopPrimaryBearerToken } from "../environments/primary/desktopAuth";
 import * as PrimaryEnvironmentHttpLayer from "../environments/primary/httpLayer";
+import { subscribePageReturn } from "../lib/documentActivity";
+import { ipcErrorMessage } from "../lib/ipcError";
 import { primaryHttpLayer } from "../lib/runtime";
 import {
   readPrimaryEnvironmentTarget,
@@ -145,19 +150,12 @@ const layerWakeups = Layer.effect(
       ),
       Stream.callback<"application-active">((queue) =>
         Effect.acquireRelease(
-          Effect.sync(() => {
-            const listener = () => {
-              if (document.visibilityState === "visible") {
-                Queue.offerUnsafe(queue, "application-active");
-              }
-            };
-            document.addEventListener("visibilitychange", listener);
-            return listener;
-          }),
-          (listener) =>
-            Effect.sync(() => {
-              document.removeEventListener("visibilitychange", listener);
+          Effect.sync(() =>
+            subscribePageReturn(() => {
+              Queue.offerUnsafe(queue, "application-active");
             }),
+          ),
+          (unsubscribe) => Effect.sync(() => unsubscribe()),
         ).pipe(Effect.asVoid),
       ),
       // A window left visible beside another app never fires visibilitychange when refocused.
@@ -178,9 +176,7 @@ const layerWakeups = Layer.effect(
             }),
         ).pipe(Effect.asVoid),
       ),
-      managedRelayAccountChanges(appAtomRegistry).pipe(
-        Stream.map(() => "credentials-changed" as const),
-      ),
+      managedRelayCredentialWakeups(appAtomRegistry),
       networkPathChanges,
     ],
     { concurrency: "unbounded" },
@@ -205,7 +201,7 @@ export function currentClientMetadata() {
 }
 
 function sshPreparationError(cause: unknown) {
-  const message = cause instanceof Error ? cause.message : String(cause);
+  const message = ipcErrorMessage(cause);
   if (message.toLowerCase().includes("cancel")) {
     return new ConnectionBlockedError({
       reason: "authentication",
@@ -449,7 +445,7 @@ export const resolveDesktopPrimaryBearerToken = Effect.fn(
       new ConnectionTransientError({
         reason: "remote-unavailable",
         ...translatableDetail(
-          msg`Could not load the desktop primary credential: ${{ cause: String(cause) }}`,
+          msg`Could not load the desktop primary credential: ${{ cause: ipcErrorMessage(cause) }}`,
         ),
       }),
   });
@@ -464,6 +460,9 @@ const layerCapabilities = Layer.effectContext(
     const cloudSession = ClientCapabilities.CloudSession.of({
       identity: Effect.sync(() =>
         Option.fromNullishOr(appAtomRegistry.get(managedRelaySessionAtom)),
+      ),
+      signIn: Effect.suspend(
+        () => appAtomRegistry.get(managedRelaySessionAtom)?.signIn ?? Effect.succeedNone,
       ),
       clerkToken: Effect.gen(function* () {
         const m = yield* Effect.promise(() => getMessages());
@@ -536,7 +535,9 @@ const layerCapabilities = Layer.effectContext(
           catch: (cause) =>
             new ConnectionTransientError({
               reason: "remote-unavailable",
-              detail: m(msg`Could not disconnect the SSH environment: ${{ cause: String(cause) }}`),
+              detail: m(
+                msg`Could not disconnect the SSH environment: ${{ cause: ipcErrorMessage(cause) }}`,
+              ),
             }),
         });
       }),

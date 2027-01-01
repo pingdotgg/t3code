@@ -243,6 +243,7 @@ export function DraftHeroHeadline({
       <TriageDraftHero
         machineLabel={environment?.label ?? null}
         serverVersion={environment?.serverConfig?.environment.serverVersion ?? null}
+        connected={environment?.connection.phase === "connected"}
       />
     );
   }
@@ -456,7 +457,7 @@ function DraftHeroProjectPicker({
             if (group && canPinProjectGroup(group) && isProjectPinShortcut(event, keybindings)) {
               event.preventDefault();
               event.stopPropagation();
-              toggleProjectGroupPin(group);
+              if (!event.repeat) toggleProjectGroupPin(group);
             }
           }}
         />

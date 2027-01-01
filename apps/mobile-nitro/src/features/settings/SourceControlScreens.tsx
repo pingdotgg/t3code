@@ -1,39 +1,45 @@
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
-import { isSourceControlProviderOffered } from "@t3tools/client-runtime/operations/projects";
 import {
   boundIssueTrackerScopes,
   hasIssueTrackerTeams,
   issueTrackerBindInput,
   issueTrackerBindingFor,
   issueTrackerBindings,
-  issueTrackerConnectFailure,
   issueTrackerScopeOptions,
   issueTrackerSummary,
 } from "@t3tools/client-runtime/state/issue-trackers";
-import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import {
+  type MatrixEnvironment,
+  writeToEnvironments,
+} from "@t3tools/client-runtime/environment-matrix";
+import { issueTrackerSaveFailure } from "@t3tools/client-runtime/issue-tracker-hosts";
+import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
   readHostCredentialSettings,
   sourceControlClients,
-  sourceControlHostSettingsFields,
-  sourceControlProviderReady,
-  sourceControlProviderSummary,
   type SourceControlAppSignIn,
   type SourceControlDefinition,
-  type SourceControlHostCredentials,
-  type SourceControlHostSettings,
+  sourceControlProviderName,
 } from "@t3tools/client-runtime/source-control-clients";
 import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
+import {
+  hasSourceControlHostSettings,
+  sourceControlItemStatus,
+} from "@t3tools/client-runtime/source-control-hosts";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { IssueTrackerConnection, IssueTrackerConnectionList } from "@t3tools/contracts/issue";
-import type { SourceControlSignInPrompt } from "@t3tools/contracts/sourceControl";
-import * as Option from "effect/Option";
+import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
+import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
+import type {
+  SourceControlProviderKind,
+  SourceControlSignInPrompt,
+} from "@t3tools/contracts/sourceControl";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import type * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
-import { type ReactNode, useRef, useState } from "react";
-import { useNavigation, useRoute } from "nitro-ui-navigation";
-import type { StackNavigationProp } from "nitro-ui-navigation";
-import { Image, Text, TextInput, View } from "nitro-ui-renderer";
+import { useRef, useState } from "react";
+import { useRoute } from "nitro-ui-navigation";
+import { Image, View } from "nitro-ui-renderer";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { copyText, openUrl } from "../../platform/native.ts";
@@ -45,15 +51,21 @@ import { issueTrackerEnvironment, sourceControlEnvironment } from "../../state/s
 import { environmentProjects } from "../../state/threads.ts";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { Icon } from "../../ui/Icon.tsx";
-import { Pressable } from "../../ui/Pressable.tsx";
-import { Switch } from "../../ui/Switch.tsx";
+import { DisabledButtonOverlay } from "../../ui/MenuButton.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { chooseOption, promptSecret, showAlert } from "../../ui/uikit.ts";
-import { Note, SettingsPage, TextBlock } from "./controls.tsx";
-import { type SettingsTarget, settingsTargetsAtom } from "./EnvironmentPicker.tsx";
+import { chooseOption, confirmAlert, promptSecret, showAlert } from "../../ui/uikit.ts";
+import { FieldRow, Note, SETTINGS_SECTION_GAP, SettingsPage } from "./controls.tsx";
+import {
+  type SettingsTarget,
+  settingsTargetsAtom,
+  useSettingsScopeFilter,
+} from "./EnvironmentPicker.tsx";
+import { MatrixListRow } from "./EnvironmentMatrix.tsx";
+import { IssueTrackerAccounts, IssueTrackerOverview } from "./IssueTrackerList.tsx";
+import { SourceControlHostSections } from "./SourceControlProviderList.tsx";
+import { SourceControlCredentialsSection } from "./SourceControlCredentials.tsx";
+import { SourceControlAccountSections } from "./SourceControlAccounts.tsx";
 import { sourceControlMarks } from "./sourceControlIcons/index.ts";
-
-type Navigation = StackNavigationProp<SettingsRoutes>;
 
 function useQuery<A, E>(atom: Atom.Atom<AsyncResult.AsyncResult<A, E>>) {
   const result = useAtomValue(atom);
@@ -66,151 +78,25 @@ function useQuery<A, E>(atom: Atom.Atom<AsyncResult.AsyncResult<A, E>>) {
   };
 }
 
-const saveFailure = (result: Parameters<typeof squashAtomCommandFailure>[0]) => {
-  const error = squashAtomCommandFailure(result);
-  return error instanceof Error ? error.message : mNow(msg("The settings could not be saved."));
-};
-
-const hasSecret = (value: unknown) =>
-  typeof value === "string" ? value.length > 0 : value !== undefined;
-
 const MARK_SIZE = 18;
 
 /** A host's or tracker's mark from scripts/source-control-icons.ts, else `fallback`. */
-function Mark(props: { readonly mark: string; readonly fallback: string }) {
+export function Mark(props: {
+  readonly mark: string;
+  readonly fallback: string;
+  readonly size?: number;
+}) {
   const theme = useTheme();
+  const size = props.size ?? MARK_SIZE;
   const mark = sourceControlMarks[props.mark];
-  if (mark === undefined) return <Icon name={props.fallback} size={MARK_SIZE} color={theme.icon} />;
+  if (mark === undefined) return <Icon name={props.fallback} size={size} color={theme.icon} />;
   return (
     <Image
       image={mark.image}
       resizeMode="contain"
-      layout={{ width: MARK_SIZE, height: MARK_SIZE }}
+      layout={{ width: size, height: size }}
       {...(mark.tinted ? { style: { tintColor: theme.icon } } : {})}
     />
-  );
-}
-
-/** One integration in a list: a status dot, its state, an optional switch, and its own page. */
-function IntegrationRow(props: {
-  readonly icon: ReactNode;
-  readonly label: string;
-  readonly detail?: string | null;
-  readonly description: string;
-  readonly ready: boolean;
-  readonly onPress?: () => void;
-  readonly toggle?: {
-    readonly value: boolean;
-    readonly disabled: boolean;
-    readonly onChange: (value: boolean) => void;
-  };
-}) {
-  const theme = useTheme();
-  const summary = (
-    <View layout={{ gap: 2 }}>
-      <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-        <View
-          layout={{ width: 7, height: 7 }}
-          style={{ background: props.ready ? theme.online : theme.iconMuted, cornerRadius: 3.5 }}
-        />
-        {props.icon}
-        <Text
-          fontSize={16}
-          fontWeight="bold"
-          color={theme.foreground}
-          numberOfLines={1}
-          iosRenderer="core-text"
-        >
-          {props.label}
-        </Text>
-        {props.detail ? (
-          <Text
-            fontSize={12}
-            color={theme.secondary}
-            numberOfLines={1}
-            iosRenderer="core-text"
-            layout={{ flexShrink: 1 }}
-          >
-            {props.detail}
-          </Text>
-        ) : null}
-      </View>
-      <Text fontSize={12} color={theme.secondary} numberOfLines={2}>
-        {props.description}
-      </Text>
-    </View>
-  );
-  return (
-    <View
-      layout={{
-        flexDirection: "row",
-        alignItems: "center",
-        gap: 12,
-        paddingLeft: 16,
-        paddingRight: 16,
-        paddingTop: 14,
-        paddingBottom: 14,
-      }}
-    >
-      {props.onPress ? (
-        <Pressable onPress={props.onPress} layout={{ flex: 1 }}>
-          {summary}
-        </Pressable>
-      ) : (
-        <View layout={{ flex: 1 }}>{summary}</View>
-      )}
-      {props.onPress && props.toggle ? (
-        <View
-          layout={{ width: 1, height: 24 }}
-          style={{ background: theme.iconMuted, opacity: 0.6 }}
-        />
-      ) : null}
-      {props.toggle ? (
-        <Switch
-          value={props.toggle.value}
-          disabled={props.toggle.disabled}
-          accessibilityTitle={props.label}
-          onChange={props.toggle.onChange}
-        />
-      ) : null}
-      {props.onPress && !props.toggle ? (
-        <Pressable
-          onPress={props.onPress}
-          layout={{ minWidth: 24, minHeight: 44, alignItems: "center", justifyContent: "center" }}
-        >
-          <Icon name="chevron.right" size={12} color={theme.iconSubtle} />
-        </Pressable>
-      ) : null}
-    </View>
-  );
-}
-
-/** A captioned single-line field; uncontrolled, so remount it with a new `key` to clear it. */
-function LabeledField(props: {
-  readonly label: string;
-  readonly placeholder: string;
-  readonly defaultValue: string;
-  readonly description?: string | undefined;
-  readonly onChange: (text: string) => void;
-}) {
-  const theme = useTheme();
-  return (
-    <View layout={{ gap: 2, paddingLeft: 18, paddingRight: 18, paddingTop: 10, paddingBottom: 6 }}>
-      <Text fontSize={12} fontWeight="bold" color={theme.secondary}>
-        {props.label.toUpperCase()}
-      </Text>
-      <TextInput
-        defaultValue={props.defaultValue}
-        placeholder={props.placeholder}
-        onTextChanged={(change) => props.onChange(change.text)}
-        layout={{ height: 40 }}
-      />
-      {props.description === undefined ? null : (
-        <Text fontSize={12} color={theme.secondary} numberOfLines={0}>
-          {props.description}
-        </Text>
-      )}
-    </View>
   );
 }
 
@@ -268,138 +154,6 @@ function ActionLine(props: {
   );
 }
 
-/**
- * Every hosting integration the environment knows: whether it works there, whether the project
- * pickers offer it, and its credentials where the app can set them. Then its issue trackers.
- */
-export function SourceControlSections(props: {
-  readonly target: SettingsTarget;
-  readonly canWrite: boolean;
-}) {
-  // One page block, so it spaces its own sections like SettingsPage does.
-  return (
-    <View layout={{ gap: 28 }}>
-      <EnvironmentProviders target={props.target} canWrite={props.canWrite} />
-      {props.target.serverConfig.environment.capabilities.issues === true ? (
-        <EnvironmentTrackers target={props.target} />
-      ) : null}
-    </View>
-  );
-}
-
-function EnvironmentProviders(props: {
-  readonly target: SettingsTarget;
-  readonly canWrite: boolean;
-}) {
-  const navigation = useNavigation<Navigation>();
-  const m = useMessages();
-  const { environmentId } = props.target;
-  const discovery = useQuery(sourceControlEnvironment.discovery({ environmentId, input: {} }));
-  const canUpdate = useAtomValue(serverEnvironment.updateSettings.permissionAtom(environmentId));
-  const [failure, setFailure] = useState<string | null>(null);
-  const items = discovery.data?.sourceControlProviders ?? [];
-  const offered = props.target.serverConfig.settings.offeredSourceControlProviders;
-  const disabled = !props.canWrite || !canUpdate;
-  if (items.length === 0) {
-    return discovery.error ? (
-      <GroupedSection title={m(msg("Source control providers"))} footer={discovery.error}>
-        <ActionLine
-          icon="arrow.clockwise"
-          title={m(msg("Scan again"))}
-          onPress={discovery.refresh}
-        />
-      </GroupedSection>
-    ) : null;
-  }
-  const setOffered = (kind: string, value: boolean) => {
-    setFailure(null);
-    return runAtomCommand(
-      appAtomRegistry,
-      serverEnvironment.updateSettings,
-      {
-        environmentId,
-        input: { patch: { offeredSourceControlProviders: { [kind]: value } } },
-      },
-      { label: "save source control providers" },
-    ).then((result) => {
-      if (result._tag !== "Success") setFailure(saveFailure(result));
-    });
-  };
-  return (
-    <>
-      <GroupedSection title={m(msg("Source control providers"))}>
-        {items.map((item) => {
-          const definition = sourceControlClients.find(item.kind);
-          return (
-            <IntegrationRow
-              key={item.kind}
-              icon={<Mark mark={item.kind} fallback="arrow.triangle.branch" />}
-              label={item.label}
-              detail={Option.getOrNull(item.version)}
-              description={sourceControlProviderSummary(item, m)}
-              ready={sourceControlProviderReady(item)}
-              {...(definition?.credentials || definition?.settings
-                ? {
-                    onPress: () =>
-                      navigation.push("SourceControlProvider", { environmentId, kind: item.kind }),
-                  }
-                : {})}
-              toggle={{
-                value: isSourceControlProviderOffered(offered, item.kind),
-                disabled,
-                onChange: (value) => setOffered(item.kind, value),
-              }}
-            />
-          );
-        })}
-      </GroupedSection>
-      {failure === null ? null : <Note tone="danger">{failure}</Note>}
-    </>
-  );
-}
-
-function EnvironmentTrackers(props: { readonly target: SettingsTarget }) {
-  const navigation = useNavigation<Navigation>();
-  const m = useMessages();
-  const { environmentId } = props.target;
-  const query = useQuery(issueTrackerEnvironment.connections({ environmentId, input: {} }));
-  const trackers = (query.data?.trackers ?? []).flatMap((tracker) => [
-    tracker,
-    ...(query.data?.accounts ?? []).filter((account) => account.tracker === tracker.tracker),
-  ]);
-  if (trackers.length === 0) {
-    return query.error ? (
-      <GroupedSection title={m(msg("Issue trackers"))} footer={query.error}>
-        <ActionLine icon="arrow.clockwise" title={m(msg("Try again"))} onPress={query.refresh} />
-      </GroupedSection>
-    ) : null;
-  }
-  return (
-    <GroupedSection title={m(msg("Issue trackers"))}>
-      {trackers.map((tracker) => (
-        <IntegrationRow
-          key={`${tracker.tracker}-${tracker.accountId ?? ""}`}
-          icon={<Mark mark={`tracker-${tracker.tracker}`} fallback="circle.dashed" />}
-          label={
-            tracker.workspace
-              ? `${tracker.displayName} · ${tracker.workspace}`
-              : tracker.displayName
-          }
-          description={issueTrackerSummary(tracker, issueTrackerBindings(query.data), m)}
-          ready={tracker.connected && tracker.account !== null}
-          onPress={() =>
-            navigation.push("IssueTracker", {
-              environmentId,
-              tracker: tracker.tracker,
-              ...(tracker.accountId === undefined ? {} : { accountId: tracker.accountId }),
-            })
-          }
-        />
-      ))}
-    </GroupedSection>
-  );
-}
-
 /** The environment a detail page edits, once it is connected, and whether this session may. */
 function useDetailEnvironment(environmentId: EnvironmentId) {
   const environment = useAtomValue(settingsTargetsAtom).find(
@@ -417,8 +171,12 @@ function Unavailable() {
   return <Note>{m(msg("Connect this environment to change its settings."))}</Note>;
 }
 
-export function SourceControlProviderScreen() {
-  const { environmentId, kind } = useRoute().params as SettingsRoutes["SourceControlProvider"];
+/** One forge on one environment: how it is doing, its credentials and its logins. */
+function SourceControlProviderSettings(props: {
+  readonly environmentId: EnvironmentId;
+  readonly kind: SourceControlProviderKind;
+}) {
+  const { environmentId, kind } = props;
   const m = useMessages();
   const { environment, canWrite } = useDetailEnvironment(environmentId);
   const definition = sourceControlClients.find(kind);
@@ -428,22 +186,26 @@ export function SourceControlProviderScreen() {
   const credentials = definition?.credentials;
   const appSignIn = item?.appSignIn === true ? credentials?.appSignIn : undefined;
   const disabled = !canWrite || !canUpdate;
-  if (!environment || !definition) {
-    return (
-      <SettingsPage lazy>
-        <Unavailable />
-      </SettingsPage>
-    );
-  }
+  const policy = environment?.serverConfig.managedPolicy;
+  const status =
+    item && environment
+      ? sourceControlItemStatus(item, environment.serverConfig.settings, m)
+      : undefined;
+  if (!environment || !definition) return <Unavailable />;
   return (
-    <SettingsPage lazy>
-      {item ? (
-        <Note>
-          {[Option.getOrNull(item.version), sourceControlProviderSummary(item, m)]
-            .filter(Boolean)
-            .join(" · ")}
-        </Note>
-      ) : null}
+    <View layout={{ gap: SETTINGS_SECTION_GAP }}>
+      {status === undefined ? null : status.details === null ? (
+        <Note>{status.line}</Note>
+      ) : (
+        <GroupedSection>
+          <MatrixListRow
+            oneLine
+            title={status.line}
+            chevron
+            onPress={() => void showAlert(sourceControlProviderName(kind), status.details ?? "")}
+          />
+        </GroupedSection>
+      )}
       {appSignIn ? (
         <GroupedSection
           title={m(msg({ context: "settings section title" })`Sign in`)}
@@ -457,29 +219,70 @@ export function SourceControlProviderScreen() {
           />
         </GroupedSection>
       ) : null}
-      {!credentials && definition.settings ? (
-        <SourceControlHostFieldsForm
+      {credentials || definition.settings ? (
+        <SourceControlCredentialsSection
           environment={environment}
           definition={definition}
-          settings={definition.settings}
-          disabled={disabled}
-          onSaved={discovery.refresh}
-        />
-      ) : null}
-      {credentials ? (
-        <SourceControlTokenForm
           title={
-            appSignIn
-              ? m(msg("Or use your own credentials"))
-              : m(msg({ context: "access token field" })`Token`)
+            !credentials
+              ? m(msg("Credentials"))
+              : appSignIn
+                ? m(msg("Or use your own credentials"))
+                : m(msg("Tokens"))
           }
-          environment={environment}
-          definition={definition}
-          credentials={credentials}
           disabled={disabled}
-          onSaved={discovery.refresh}
         />
       ) : null}
+      {credentials && item?.status === "available" ? (
+        <View layout={{ gap: SETTINGS_SECTION_GAP }}>
+          <SourceControlAccountSections
+            environment={environment}
+            definition={definition}
+            credentials={credentials}
+            auth={item.auth}
+            scanning={discovery.isPending}
+            managed={
+              isManagedSettingPath(policy, "sourceControlHosts")
+                ? m(msg`Managed by ${{ organization: policy?.organization }}.`)
+                : undefined
+            }
+            disabled={disabled}
+            onScan={discovery.refresh}
+          />
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
+/** One forge for everything the Settings filter selects. */
+export function SourceControlHostScreen() {
+  const { kind } = useRoute().params as SettingsRoutes["SourceControlHost"];
+  const { selectedTargets } = useSettingsScopeFilter();
+  const [only, ...others] = selectedTargets;
+  return (
+    <SettingsPage lazy>
+      {only === undefined ? (
+        <Unavailable />
+      ) : (
+        <SourceControlHostSections kind={kind} environments={selectedTargets} />
+      )}
+      {only !== undefined && others.length === 0 && hasSourceControlHostSettings(kind) ? (
+        <SourceControlProviderSettings
+          key={only.environmentId}
+          environmentId={only.environmentId}
+          kind={kind}
+        />
+      ) : null}
+    </SettingsPage>
+  );
+}
+
+export function SourceControlProviderScreen() {
+  const { environmentId, kind } = useRoute().params as SettingsRoutes["SourceControlProvider"];
+  return (
+    <SettingsPage lazy>
+      <SourceControlProviderSettings environmentId={environmentId} kind={kind} />
     </SettingsPage>
   );
 }
@@ -621,245 +424,42 @@ function AppSignInRow(props: {
   );
 }
 
-function SourceControlTokenForm(props: {
-  readonly title: string;
-  readonly environment: SettingsTarget;
-  readonly definition: SourceControlDefinition;
-  readonly credentials: SourceControlHostCredentials;
-  readonly disabled: boolean;
-  readonly onSaved: () => void;
-}) {
+/** One tracker account on one environment: its credential and the projects that read it. */
+function IssueTrackerSettings(props: SettingsRoutes["IssueTracker"]) {
   const m = useMessages();
-  const { definition, credentials } = props;
-  const { environmentId } = props.environment;
-  // Translates the GitHub definition's English `tokenAccess`, as apps/mobile does.
-  const tokenAccess =
-    definition.kind === "github"
-      ? m(msg("read and write access to pull requests and contents"))
-      : credentials.tokenAccess;
-  const { tokens } = readHostCredentialSettings(
-    props.environment.serverConfig.settings,
-    definition.kind,
-  );
-  const defaultHost = definition.publicHost ?? "";
-  const [host, setHost] = useState(defaultHost);
-  const [saving, setSaving] = useState(false);
-  const [failure, setFailure] = useState<string | null>(null);
-  const target = host.trim().toLowerCase();
-  const saved = hasSecret(tokens[target]);
-  const savedHosts = Object.entries(tokens)
-    .filter(([, value]) => hasSecret(value))
-    .map(([name]) => name);
-
-  const save = async (token: string) => {
-    if (!target) return;
-    setSaving(true);
-    setFailure(null);
-    const result = await runAtomCommand(
-      appAtomRegistry,
-      serverEnvironment.updateSettings,
-      {
-        environmentId,
-        // Send the whole map; other tokens' redaction markers preserve their values.
-        input: {
-          patch: {
-            sourceControlHosts: { [definition.kind]: { tokens: { ...tokens, [target]: token } } },
-          },
-        },
-      },
-      { label: `save ${definition.label} token` },
-    );
-    setSaving(false);
-    if (result._tag !== "Success") {
-      setFailure(saveFailure(result));
-      return;
-    }
-    props.onSaved();
-  };
-  const locked = props.disabled || saving;
-  return (
-    <>
-      <GroupedSection title={props.title}>
-        <TextBlock
-          lines={[
-            m(
-              msg`A token saved here is used before ${{ envVar: credentials.tokenEnvVar }} and the ${{ cliName: credentials.cliName }} login, so ${{ provider: definition.label }} works without the ${{ cliLabel: credentials.cliLabel }}. Give it ${{ access: tokenAccess }}.`,
-            ),
-          ]}
-        />
-        <LabeledField
-          label={m(msg({ context: "source control host name field" })`Host`)}
-          placeholder={defaultHost}
-          defaultValue={defaultHost}
-          onChange={setHost}
-        />
-        <SecretRow
-          title={m(msg`${{ provider: definition.label }} token`)}
-          {...(saved ? { subtitle: m(msg("Saved. Enter a new token to replace it")) } : {})}
-          placeholder={m(msg({ context: "access token field" })`Token`)}
-          confirmText={m(msg("Save"))}
-          disabled={locked || !target}
-          onEntered={(token) => void save(token)}
-        />
-        {target || defaultHost ? (
-          <ActionLine
-            icon="arrow.up.right"
-            title={m(msg("Create a token"))}
-            onPress={() => openUrl(credentials.newTokenUrl(target || defaultHost))}
-          />
-        ) : null}
-        {saved ? (
-          <ActionLine
-            icon="trash"
-            title={m(msg({ context: "verb, removes a saved token" })`Remove`)}
-            destructive
-            disabled={locked}
-            onPress={() => void save("")}
-          />
-        ) : null}
-      </GroupedSection>
-      <Note>
-        {saving
-          ? m(msg("Saving…"))
-          : savedHosts.length === 0
-            ? m(
-                msg`No token saved; the server uses ${{ envVar: credentials.tokenEnvVar }} or the ${{ cliName: credentials.cliName }} login.`,
-              )
-            : m(msg`Saved for ${{ hosts: savedHosts.join(", ") }}.`)}
-      </Note>
-      {failure ? <Note tone="danger">{failure}</Note> : null}
-    </>
-  );
-}
-
-/** Credentials for a host that names its own fields rather than one token per host. */
-function SourceControlHostFieldsForm(props: {
-  readonly environment: SettingsTarget;
-  readonly definition: SourceControlDefinition;
-  readonly settings: SourceControlHostSettings;
-  readonly disabled: boolean;
-  readonly onSaved: () => void;
-}) {
-  const m = useMessages();
-  const { definition } = props;
-  const { environmentId } = props.environment;
-  const saved: Readonly<Record<string, unknown>> =
-    props.environment.serverConfig.settings.sourceControlHosts[definition.kind] ?? {};
-  const [drafts, setDrafts] = useState<Readonly<Record<string, string>>>({});
-  const [generation, setGeneration] = useState(0);
-  const [saving, setSaving] = useState(false);
-  const [failure, setFailure] = useState<string | null>(null);
-  const fields = sourceControlHostSettingsFields(props.settings);
-  const isSet = (key: string) => hasSecret(saved[key]);
-  const changed = Object.fromEntries(
-    Object.entries(drafts).flatMap(([key, value]) => (value.trim() ? [[key, value.trim()]] : [])),
-  );
-  const save = async (patch: Record<string, string>) => {
-    setSaving(true);
-    setFailure(null);
-    const result = await runAtomCommand(
-      appAtomRegistry,
-      serverEnvironment.updateSettings,
-      { environmentId, input: { patch: { sourceControlHosts: { [definition.kind]: patch } } } },
-      { label: `save ${definition.label} settings` },
-    );
-    setSaving(false);
-    if (result._tag !== "Success") {
-      setFailure(saveFailure(result));
-      return;
-    }
-    setDrafts({});
-    setGeneration((value) => value + 1);
-    props.onSaved();
-  };
-  const locked = props.disabled || saving;
-  return (
-    <>
-      <GroupedSection title={m(msg("Credentials"))}>
-        {fields.map((field) =>
-          field.secret ? (
-            <SecretRow
-              key={field.key}
-              title={field.label}
-              {...(drafts[field.key]
-                ? { subtitle: m(msg("Entered. Save to keep it")) }
-                : isSet(field.key)
-                  ? { subtitle: m(msg("Saved. Enter a new value to replace it")) }
-                  : field.description === undefined
-                    ? {}
-                    : { subtitle: field.description })}
-              placeholder={field.label}
-              confirmText={m(msg("OK"))}
-              disabled={locked}
-              onEntered={(value) => setDrafts({ ...drafts, [field.key]: value })}
-            />
-          ) : (
-            <LabeledField
-              key={`${field.key}-${generation}`}
-              label={field.label}
-              placeholder={
-                typeof saved[field.key] === "string" && saved[field.key] !== ""
-                  ? String(saved[field.key])
-                  : (field.placeholder ?? "")
-              }
-              defaultValue=""
-              description={field.description}
-              onChange={(value) => setDrafts({ ...drafts, [field.key]: value })}
-            />
-          ),
-        )}
-        <ActionLine
-          icon="checkmark.circle"
-          title={saving ? m(msg("Saving…")) : m(msg("Save"))}
-          disabled={locked || Object.keys(changed).length === 0}
-          onPress={() => void save(changed)}
-        />
-        {fields.some((field) => isSet(field.key)) ? (
-          <ActionLine
-            icon="trash"
-            title={m(msg({ context: "verb, removes saved credentials" })`Remove`)}
-            destructive
-            disabled={locked}
-            onPress={() => void save(Object.fromEntries(fields.map((field) => [field.key, ""])))}
-          />
-        ) : null}
-      </GroupedSection>
-      {failure ? <Note tone="danger">{failure}</Note> : null}
-    </>
-  );
-}
-
-export function IssueTrackerScreen() {
-  const params = useRoute().params as SettingsRoutes["IssueTracker"];
-  const m = useMessages();
-  const { environmentId } = params;
+  const { environmentId, accountId } = props;
   const { environment, canWrite } = useDetailEnvironment(environmentId);
   const query = useQuery(issueTrackerEnvironment.connections({ environmentId, input: {} }));
   const canEdit = useAtomValue(issueTrackerEnvironment.connect.permissionAtom(environmentId));
   const tracker = [...(query.data?.trackers ?? []), ...(query.data?.accounts ?? [])].find(
-    (entry) => entry.tracker === params.tracker && entry.accountId === params.accountId,
+    (entry) => entry.tracker === props.tracker && entry.accountId === accountId,
   );
   const disabled = !canWrite || !canEdit;
-  if (!environment || !tracker) {
-    return (
-      <SettingsPage lazy>
-        <Unavailable />
-      </SettingsPage>
-    );
-  }
+  if (!environment || !tracker) return <Unavailable />;
+  const environments = [
+    {
+      environmentId,
+      label: environment.label,
+      machine: resolveEnvironmentMachineKind(environment.serverConfig),
+      online: true,
+    },
+  ];
+  const added =
+    accountId === undefined
+      ? (query.data?.accounts ?? []).filter((account) => account.tracker === props.tracker)
+      : [];
   const bindings = issueTrackerBindings(query.data);
   const usable = tracker.connected && tracker.account !== null;
   const canAddAccount =
-    params.accountId === undefined &&
-    (tracker.connected ||
-      (query.data?.accounts ?? []).some((account) => account.tracker === tracker.tracker)) &&
+    accountId === undefined &&
+    (tracker.connected || added.length > 0) &&
     environment.serverConfig.environment.capabilities.issueTrackerAccounts === true;
   return (
-    <SettingsPage lazy>
+    <View layout={{ gap: SETTINGS_SECTION_GAP }}>
       <Note>{issueTrackerSummary(tracker, bindings, m)}</Note>
       <IssueTrackerCredentialForm
         title={tracker.credential.label}
-        environmentId={environmentId}
+        environments={environments}
         tracker={tracker}
         disabled={disabled}
       />
@@ -873,32 +473,69 @@ export function IssueTrackerScreen() {
           disabled={disabled}
         />
       ) : null}
+      <IssueTrackerAccounts environmentId={environmentId} accounts={added} />
       {canAddAccount ? (
         <IssueTrackerCredentialForm
           title={m(msg("Another account"))}
           footer={m(msg`Connect a second ${{ tracker: tracker.displayName }} workspace or user.`)}
-          environmentId={environmentId}
+          environments={environments}
           tracker={tracker}
           disabled={disabled}
           addAccount
         />
       ) : null}
-    </SettingsPage>
+    </View>
   );
 }
 
 /** The credential for one tracker, with what replaces, removes or creates it. */
-function IssueTrackerCredentialForm(props: {
+
+/** One tracker for everything the Settings filter selects. */
+export function IssueTrackerOverviewScreen() {
+  const { tracker } = useRoute().params as SettingsRoutes["IssueTrackerOverview"];
+  const { selectedTargets } = useSettingsScopeFilter();
+  const [only, ...others] = selectedTargets;
+  return (
+    <SettingsPage lazy>
+      {only === undefined ? (
+        <Unavailable />
+      ) : others.length === 0 ? (
+        <IssueTrackerSettings
+          key={only.environmentId}
+          environmentId={only.environmentId}
+          tracker={tracker}
+        />
+      ) : (
+        <IssueTrackerOverview tracker={tracker} environments={selectedTargets} />
+      )}
+    </SettingsPage>
+  );
+}
+
+export function IssueTrackerScreen() {
+  const params = useRoute().params as SettingsRoutes["IssueTracker"];
+  return (
+    <SettingsPage lazy>
+      <IssueTrackerSettings {...params} />
+    </SettingsPage>
+  );
+}
+
+/**
+ * The credential for one tracker, with what replaces, removes or creates it. It is saved on every
+ * environment given; only a tracker that isn't connected takes more than one.
+ */
+export function IssueTrackerCredentialForm(props: {
   readonly title: string;
   readonly footer?: string;
-  readonly environmentId: EnvironmentId;
+  readonly environments: ReadonlyArray<MatrixEnvironment>;
   readonly tracker: IssueTrackerConnection;
   readonly disabled: boolean;
   /** Saves the credential as a new account instead of replacing this one's. */
   readonly addAccount?: boolean;
 }) {
   const m = useMessages();
-  const { environmentId, tracker } = props;
+  const { environments, tracker } = props;
   const fields = tracker.credential.fields ?? [];
   const initialDrafts = props.addAccount ? {} : (tracker.fields ?? {});
   const [drafts, setDrafts] = useState<Readonly<Record<string, string>>>(initialDrafts);
@@ -910,36 +547,45 @@ function IssueTrackerCredentialForm(props: {
     if (token !== null && !complete) return;
     setBusy(true);
     setFailure(null);
-    const result = await runAtomCommand(
-      appAtomRegistry,
-      issueTrackerEnvironment.connect,
-      {
-        environmentId,
-        input: {
-          tracker: tracker.tracker,
-          token,
-          ...(props.addAccount ? { addAccount: true } : { accountId: tracker.accountId }),
-          ...(token === null || fields.length === 0
-            ? {}
-            : {
-                fields: Object.fromEntries(
-                  fields.map((field) => [field.key, drafts[field.key]!.trim()]),
-                ),
-              }),
+    const outcome = await writeToEnvironments(environments, ({ environmentId }) =>
+      runAtomCommand(
+        appAtomRegistry,
+        issueTrackerEnvironment.connect,
+        {
+          environmentId,
+          input: {
+            tracker: tracker.tracker,
+            token,
+            ...(props.addAccount ? { addAccount: true } : { accountId: tracker.accountId }),
+            ...(token === null || fields.length === 0
+              ? {}
+              : {
+                  fields: Object.fromEntries(
+                    fields.map((field) => [field.key, drafts[field.key]!.trim()]),
+                  ),
+                }),
+          },
         },
-      },
-      { reportFailure: false },
+        { reportFailure: false },
+      ),
     );
     setBusy(false);
-    if (!AsyncResult.isFailure(result)) {
-      if (props.addAccount) {
-        setDrafts({});
-        setGeneration((value) => value + 1);
-      }
-      return;
-    }
-    const error = squashAtomCommandFailure(result);
-    setFailure(issueTrackerConnectFailure(error) ?? mNow(msg("The request failed.")));
+    const reason = issueTrackerSaveFailure(outcome, mNow);
+    setFailure(reason);
+    if (reason !== null || !props.addAccount) return;
+    setDrafts({});
+    setGeneration((value) => value + 1);
+  };
+  const disconnect = async () => {
+    const confirmed = await confirmAlert({
+      title: m(msg`Disconnect ${{ tracker: tracker.displayName }}?`),
+      message: m(
+        msg`This removes the credential and its project links from ${{ environment: environments[0]!.label }}.`,
+      ),
+      confirmTitle: m(msg("Disconnect")),
+      destructive: true,
+    });
+    if (confirmed) await submit(null);
   };
   const helpUrl = tracker.credential.helpUrl;
   const locked = props.disabled || busy;
@@ -948,9 +594,11 @@ function IssueTrackerCredentialForm(props: {
     <>
       <GroupedSection title={props.title} {...(props.footer ? { footer: props.footer } : {})}>
         {fields.map((field) => (
-          <LabeledField
+          <FieldRow
             key={`${field.key}-${generation}`}
             label={field.label}
+            verbatim
+            disabled={locked}
             placeholder={field.placeholder ?? field.label}
             defaultValue={initialDrafts[field.key] ?? ""}
             onChange={(value) => setDrafts({ ...drafts, [field.key]: value })}
@@ -990,7 +638,7 @@ function IssueTrackerCredentialForm(props: {
             title={m(msg("Disconnect"))}
             destructive
             disabled={locked}
-            onPress={() => void submit(null)}
+            onPress={() => void disconnect()}
           />
         ) : null}
       </GroupedSection>
@@ -1073,19 +721,26 @@ function IssueTrackerProjectsSection(props: {
               : [...value, key],
         );
       });
+    const detail =
+      value.length === 0
+        ? m(msg("Not bound"))
+        : value
+            .map((key) => tracker.scopes.find((scope) => scope.key === key)?.name ?? key)
+            .join(", ");
     return (
       <GroupedRow
         key={project.id}
         icon="folder"
         title={project.title}
-        detail={
-          value.length === 0
-            ? m(msg("Not bound"))
-            : value
-                .map((key) => tracker.scopes.find((scope) => scope.key === key)?.name ?? key)
-                .join(", ")
-        }
-        {...(locked ? { tint: theme.tertiary } : { onPress: pick, chevron: true })}
+        detail={detail}
+        {...(locked
+          ? {
+              tint: theme.tertiary,
+              accessory: (
+                <DisabledButtonOverlay accessibilityTitle={`${project.title}, ${detail}`} />
+              ),
+            }
+          : { onPress: pick, chevron: true })}
       />
     );
   });
