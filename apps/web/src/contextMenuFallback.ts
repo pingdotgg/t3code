@@ -759,6 +759,19 @@ export function showContextMenuFallback<T extends string>(
         inner.appendChild(button);
       }
 
+      // Hover moves focus. A wheel scroll can hide that action without moving the pointer,
+      // leaving Enter to activate an invisible row or its detached submenu.
+      inner.addEventListener("scroll", () => {
+        const focused = ownerDocument.activeElement;
+        const trigger = submenuTriggerStack[level + 1];
+        const row = focused && inner.contains(focused) ? focused : trigger;
+        if (!row) return;
+        const bounds = inner.getBoundingClientRect();
+        const rect = row.getBoundingClientRect();
+        if (rect.bottom > bounds.top && rect.top < bounds.bottom) return;
+        closeMenusFromLevel(level + 1);
+        menu.focus({ preventScroll: true });
+      });
       menu.appendChild(inner);
 
       menu.addEventListener("mouseenter", () => {
