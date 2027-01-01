@@ -1435,6 +1435,7 @@
   "8ccd49089de176a5": "Bu liste yüklenemedi",
   "2dfb700529bc5ad4": "Ekle",
   "df0efc81cb7bcfa1": ["Sürüm ", ["version"]],
+  "08ee131f304c3cfa": "Commit",
   "004b2b37fbbf025e": [["organization"], " tarafından yönetiliyor."],
   "8970e5abf453eb43": "Bu makinedeki masaüstü uygulaması güncellenmek üzere kapanır ve yeniden açılır.",
   "8333c0f3842c63a9": "T3 Code'u yeniden başlatır. Çalışan konuşmalar yarıda kesilebilir.",
@@ -3117,6 +3118,8 @@
   "6b5c7ae770d1cd1c": [["provider"], " eklenemedi"],
   "d9fa5c9ce5143da4": ["T3 Code, ", ["name"], " adını sağlayıcının kendisi için kullanıyor. Bu hesap için başka bir ad seçin."],
   "964bf1f1730cb384": [["provider"], " kurulu değil"],
+  "3ec291a05872d6fc": "Bilgisayar başındayken telefon bildirimlerini beklet",
+  "cfeaffbcbdad649a": "Tamamlanan bir turun bildirimi en fazla iki dakika bekletilir; bu sürede okursanız bildirim gönderilmez. Onaylar, sorular ve hatalar hemen bildirilir.",
   "a4656c0da1840e7b": [["names"], " kullanımı için ", ["providerName"], " ", ["version"], " veya daha yeni bir sürüm gerekiyor ancak claude-code Homebrew cask paketinde yalnızca ", ["latestVersion"], " sürümü bulunuyor. claude-code@latest cask paketine geçin: ", ["command"]],
   "20538d70a2b66a9f": [
     [
@@ -4169,8 +4172,6 @@
       }
     ]
   ],
-  "435de8cfdaf4f8f6": [["total", "plural", { "one": [["live"], " / ", ["total"], " ajan çalışıyor"], "other": [["live"], " / ", ["total"], " ajan çalışıyor"] }]],
-  "fdef871fce25764a": [["count", "plural", { "one": [["count"], " ajan tamamlandı"], "other": [["count"], " ajan tamamlandı"] }]],
   "45fefda8ed839d5d": "Konuşma senkronize edilemedi.",
   "da591440b6b0d949": "Önceki etkinlik yüklenemedi.",
   "716d2957c562c136": "Çalışma geçmişi değişti. Yeniden yüklemeyi deneyin.",
@@ -7774,7 +7775,6 @@
   "984d1a8ef47aef2a": "Eşleşen model yok.",
   "0bbd6d5274c50a2d": [["count"], " modelin tümünü göster"],
   "344b046f45cf423f": "Arka plan güncellemelerini daralt",
-  "4bbbaafe1ee73673": "Yeniden gizle",
   "602dbc9e83d974ac": "Özel model",
   "7949e3e9b0d3ddc1": "Metin oluşturucu",
   "b7ed9428405781b8": "Kullanım kaynağı",

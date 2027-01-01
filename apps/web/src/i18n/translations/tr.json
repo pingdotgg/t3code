@@ -1217,8 +1217,6 @@
       }
     ]
   ],
-  "435de8cfdaf4f8f6": [["total", "plural", { "one": [["live"], " / ", ["total"], " ajan çalışıyor"], "other": [["live"], " / ", ["total"], " ajan çalışıyor"] }]],
-  "fdef871fce25764a": [["count", "plural", { "one": [["count"], " ajan tamamlandı"], "other": [["count"], " ajan tamamlandı"] }]],
   "7ac271fd763812bc": "Kuyruktaki mesaj",
   "45fefda8ed839d5d": "Konuşma senkronize edilemedi.",
   "da591440b6b0d949": "Önceki etkinlik yüklenemedi.",
@@ -4084,6 +4082,8 @@
   "d9fa5c9ce5143da4": ["T3 Code, ", ["name"], " adını sağlayıcının kendisi için kullanıyor. Bu hesap için başka bir ad seçin."],
   "d6e51caf0bf1df54": "Kaydedildi",
   "964bf1f1730cb384": [["provider"], " kurulu değil"],
+  "3ec291a05872d6fc": "Bilgisayar başındayken telefon bildirimlerini beklet",
+  "cfeaffbcbdad649a": "Tamamlanan bir turun bildirimi en fazla iki dakika bekletilir; bu sürede okursanız bildirim gönderilmez. Onaylar, sorular ve hatalar hemen bildirilir.",
   "32fc030f2962f0cf": "Sürümleri denetlemek için bu sunucuya bağlanın.",
   "14cba9a2080ebbc9": "Bu sunucu registry aramalarını desteklemiyor. Kanal değiştirmeden önce sunucuyu güncelleyin.",
   "5d381e48fec89417": "Bu ortamın npm registry'si denetlenemedi. Bağlantı ve registry ayarlarını kontrol edin.",
@@ -8850,7 +8850,6 @@
   "5614b3a1b5f5225f": "Eski konuşmalardaki güncelliğini yitirmiş araç çağrılarını kalıcı olarak silin.",
   "eaa192350a5a77de": "Hızlı worktree checkout",
   "5d4bc25be26e6736": "Eski araç çağrılarını sil",
-  "55be8820dd368b5b": "Yeniden gizle",
   "438623164fe8ee89": "Bunlar DENEYSEL özelliklerdir.",
   "4ce090096269a1dc": "Buradaki özellikler her an bozulabilir, değişebilir ve kaldırılabilir",
   "c883c4e2a030429c": "Seçili makineler farklı ajan geri bildirim modları kullanıyor.",
@@ -11237,6 +11236,7 @@
   "f1c5283ef348ebb4": "konuşma zaman aşımı etkinlik kenar çubuğu",
   "06fc34ffaa476b64": "bildirim ses uyarı tamamlama giriş onay masaüstü",
   "0aa70bdc67e51816": "bildirim ses sessiz tamamlanma bitti onay girdi hata",
+  "9323375520089c56": "mobil anlık bildirim gecikme sessiz okundu etkin masa uzakta telefon beklet",
   "e53926e46882fb86": "bildirim açılır pencere tamamlama giriş onay hata",
   "6cb68f069d92ec24": "Telemetri",
   "5d54f2709400fd46": "gizlilik analiz kullanım verisi izleme devre dışı bırakma tanılama çökme raporları kapalı minimal tam",
