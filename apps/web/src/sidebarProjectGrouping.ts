@@ -118,9 +118,22 @@ export function resolveSidebarProjectScopeKeys(input: {
   readonly settings?: ProjectGroupingSettings;
   readonly canClearMissingScope?: boolean;
 }): string[] {
-  return [
-    ...new Set(input.keys.flatMap((key) => resolveSidebarProjectScopeKey({ ...input, key }) ?? [])),
-  ];
+  return [...resolveProjectScopeKeySet(input)];
+}
+
+function resolveProjectScopeKeySet(input: Parameters<typeof resolveSidebarProjectScopeKeys>[0]) {
+  const resolved = new Set<string>();
+  // A single selection needs no index. Only scratch aliases need a fallback search.
+  const known =
+    input.keys.length > 1 ? new Set(input.groups.map((group) => group.projectKey)) : null;
+  const groups = known ? input.groups.filter((group) => group.isScratch) : input.groups;
+  for (const key of input.keys) {
+    const current = known?.has(key)
+      ? key
+      : resolveSidebarProjectScopeKey({ ...input, groups, key });
+    if (current !== null) resolved.add(current);
+  }
+  return resolved;
 }
 
 export function filterSidebarProjectScopeKeysByEnvironment(input: {
@@ -147,15 +160,17 @@ export function filterSidebarProjectScopeKeysByEnvironment(input: {
 export function resolveSidebarProjectScope(
   input: Parameters<typeof resolveSidebarProjectScopeKeys>[0],
 ) {
-  const projectScopeKeys = resolveSidebarProjectScopeKeys(input).filter(
-    (key) => !input.groups.some((group) => group.projectKey === key && group.archived),
-  );
+  const selected = resolveProjectScopeKeySet(input);
+  if (selected.size > 0) {
+    for (const group of input.groups) {
+      if (group.archived) selected.delete(group.projectKey);
+    }
+  }
+  const projectScopeKeys = [...selected];
   const projectGroups =
-    projectScopeKeys.length === 0
+    selected.size === 0
       ? []
-      : pickableProjectGroups(input.groups).filter((group) =>
-          projectScopeKeys.includes(group.projectKey),
-        );
+      : pickableProjectGroups(input.groups.filter((group) => selected.has(group.projectKey)));
   const scopedProjectKeys =
     projectGroups.length === 0
       ? null
