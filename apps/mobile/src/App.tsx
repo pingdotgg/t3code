@@ -2,7 +2,7 @@ import { PermissionUpdateNotice } from "./components/PermissionUpdateNotice";
 import * as Linking from "expo-linking";
 import * as SplashScreen from "expo-splash-screen";
 import { useEffect } from "react";
-import { StatusBar } from "react-native";
+import { Alert, StatusBar } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { KeyboardProvider } from "react-native-keyboard-controller";
 import { SafeAreaProvider } from "react-native-safe-area-context";
@@ -58,6 +58,29 @@ function SplashScreenCoordinator() {
   return null;
 }
 
+/** This build gets no more updates, so every launch asks for the App Store version. */
+function OldVersionNotice() {
+  const { isReady } = useAppearancePreferences();
+
+  useEffect(() => {
+    if (!isReady) return;
+    Alert.alert(
+      "You're on a REALLY old version",
+      "Please go install T3 Code from the App Store. This version doesn't get updates anymore.",
+      [
+        { text: "Not now", style: "cancel" },
+        {
+          text: "Open App Store",
+          isPreferred: true,
+          onPress: () => void Linking.openURL("https://apps.apple.com/app/id6787819824"),
+        },
+      ],
+    );
+  }, [isReady]);
+
+  return null;
+}
+
 export default function App() {
   useUiRuntimeMemoryWarningGc();
 
@@ -81,6 +104,7 @@ function AppContent() {
       <SplashScreenCoordinator />
       <SubscriptionUsageCoordinator />
       <PermissionUpdateNotice />
+      <OldVersionNotice />
       <GestureHandlerRootView className="flex-1">
         <KeyboardProvider statusBarTranslucent>
           <SafeAreaProvider>
