@@ -1418,6 +1418,7 @@ describe("document preview contents", () => {
         '<text:p><text:span text:style-name="T1">Sec</text:span>ret</text:p>',
         '<text:p>Six</text:p><text:p text:style-name="P2">Secret</text:p>',
         "<text:p/>",
+        '\n  <text:p text:style-name="P2">Secret</text:p>\n',
       ]
         .map(item)
         .join("")}</text:list></office:text></office:body></office:document-content>`,
@@ -1428,7 +1429,7 @@ describe("document preview contents", () => {
     expect(result.pages[0]!.html).toBe(
       "<ol><li><p>One</p></li><li data-odf-unmarked></li><li data-odf-unmarked><p>Shown</p></li>" +
         "<li data-odf-unmarked><ul><li><p>Sub</p></li></ul></li><li><p>ret</p></li>" +
-        "<li><p>Six</p></li><li><p><br></p></li></ol>",
+        "<li><p>Six</p></li><li><p><br></p></li><li data-odf-unmarked>\n  \n</li></ol>",
     );
   });
 

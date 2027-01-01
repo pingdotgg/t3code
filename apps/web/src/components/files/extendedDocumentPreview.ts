@@ -459,7 +459,12 @@ async function odfHtml(
       childSmallCaps,
     );
     // Writer counts an item whose first paragraph is hidden, but draws no number or bullet for it.
-    if (node.name === "text:list-item" && /^text:[ph]$/.test(child.name) && !children && !html)
+    if (
+      node.name === "text:list-item" &&
+      /^text:[ph]$/.test(child.name) &&
+      !children.trim() &&
+      !html
+    )
       unmarked = true;
     children += html;
     // A frame's paragraphs keep their own style, as in Writer: inside <strong> the browser would rebuild

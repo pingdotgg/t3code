@@ -76,8 +76,7 @@ p[data-rtf-whitespace] {
 [data-odf-normal-style] {
   font-style: normal;
 }
-ul[data-odf-unmarked] > li,
-li[data-odf-unmarked] {
+ul[data-odf-unmarked] > li {
   list-style: none;
 }
 /* Safari before 27.3 ignores `content` on ::marker, so each checkbox is a list-style-type string. */
@@ -131,6 +130,9 @@ ol[data-odf-format="aa"] > li {
 ol[data-odf-format="AA"] > li {
   --odf-counter: odf-doubled-upper-alpha;
   list-style-type: odf-doubled-upper-alpha;
+}
+:is(ol, ul) > li[data-odf-unmarked] {
+  list-style: none;
 }
 * {
   scrollbar-width: thin;
