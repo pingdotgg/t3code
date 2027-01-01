@@ -12303,7 +12303,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         });
         assert.isTrue(
           (yield* store.listActiveShellIndex()).find((entry) => entry.id === blockedId)
-            ?.hasBlockedGoal,
+            ?.mayHaveBlockedGoal,
         );
 
         yield* createThread(exactCutoffId, cutoff, {
@@ -12526,8 +12526,12 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           candidateParams,
         )).map((row) => row.detail);
         assert.isTrue(
-          plan.some((detail) => detail.includes("SEARCH goal_provider")),
-          `Expected indexed active provider lookup, got: ${plan.join(" | ")}`,
+          plan.some((detail) =>
+            detail.includes(
+              "USING INDEX orchestration_v2_projection_provider_threads_blocked_goal_idx",
+            ),
+          ),
+          `Expected one blocked goal list from its partial index, got: ${plan.join(" | ")}`,
         );
         // One walk of the active index builds each live-work list once.
         assert.lengthOf(

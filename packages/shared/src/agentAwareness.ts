@@ -234,6 +234,7 @@ function resolveThreadAwarenessPhaseV2(
   }
   if (
     thread.lineage.sideChat !== true &&
+    thread.status !== "failed" &&
     (thread.settledOverride === "settled"
       ? blockedGoalReopensSettlement(thread)
       : blockedGoalNeedsAttention(thread))

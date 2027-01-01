@@ -553,7 +553,7 @@ describe("omitOlderSettledShells", () => {
               pinnedAt: null,
               snoozedUntil: null,
               mayBeLive: false,
-              hasBlockedGoal: thread.goal?.status === "blocked",
+              mayHaveBlockedGoal: thread.goal?.status === "blocked",
               hasRemoteTasks: thread.id.startsWith("remote-"),
             })),
           ),

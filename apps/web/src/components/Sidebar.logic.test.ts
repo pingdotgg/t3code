@@ -240,10 +240,13 @@ describe("resolveThreadStatusPill", () => {
     };
     expect(isSidebarThreadWorking(watching)).toBe(false);
     expect(resolveThreadStatusPill({ thread: watching })).toMatchObject({ label: "Failed" });
+    // A blocked goal needs the user, but must not hide why a run failed.
+    const failedGoal = { ...watching, goal: { objective: "Ship", status: "blocked" as const } };
+    expect(resolveThreadStatusPill({ thread: failedGoal })).toMatchObject({ label: "Failed" });
     const goal = {
-      ...watching,
-      runtime: null,
-      goal: { objective: "Ship", status: "blocked" as const },
+      ...failedGoal,
+      latestRun: makeLatestRun(),
+      runtime: { ...failed.runtime, status: "idle" as const, lastError: null },
     };
     expect(resolveThreadListStatus(goal)).toBe("action");
     expect(mSource(resolveThreadStatusPill({ thread: goal })?.label)).toBe("Needs you");

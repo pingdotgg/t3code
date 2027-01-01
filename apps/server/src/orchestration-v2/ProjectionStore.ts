@@ -886,7 +886,8 @@ export interface ActiveShellIndexEntry extends Pick<
 > {
   /** False only when no run, request, work item, or watch can make the shell live. */
   readonly mayBeLive: boolean;
-  readonly hasBlockedGoal?: boolean;
+  /** A superset of threads whose active provider thread has a blocked goal. */
+  readonly mayHaveBlockedGoal?: boolean;
   /** Whether it delegated a task to a linked environment, whose clients nest that task under it. */
   readonly hasRemoteTasks: boolean;
 }
@@ -15019,13 +15020,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         THEN json_array_length(provider_thread.payload_json, '$.pendingBackgroundTasks') > 0
         ELSE 0 END
     `;
-    const activeGoalBlockedSql = sql`EXISTS (
-      SELECT 1 FROM orchestration_v2_projection_provider_threads goal_provider
-      WHERE goal_provider.provider_thread_id = t.active_provider_thread_id
-        AND goal_provider.thread_id = t.thread_id
-        AND CASE WHEN json_valid(goal_provider.payload_json)
-          THEN json_extract(goal_provider.payload_json, '$.goal.status') = 'blocked'
-          ELSE 0 END
+    // Matches migration 193's partial index. A superset: the goal can belong to a provider thread
+    // that is no longer active, so readers check the goal on the full shell.
+    const mayHaveBlockedGoalSql = sql`t.thread_id IN (
+      SELECT goal_provider.thread_id
+      FROM orchestration_v2_projection_provider_threads goal_provider
+      WHERE CASE WHEN json_valid(goal_provider.payload_json)
+        THEN json_extract(goal_provider.payload_json, '$.goal.status') = 'blocked'
+        ELSE 0 END
     )`;
     const mayBeLiveSql = sql`
       t.thread_id IN (${liveRunThreadIds})
@@ -15113,7 +15115,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                       )
                       AND (
                         ${mayBeLiveSql}
-                        OR ${activeGoalBlockedSql}
+                        OR ${mayHaveBlockedGoalSql}
                       )
                     )
                     OR (
@@ -15410,7 +15412,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         readonly pin_order_key: string | null;
         readonly snoozed_until: string | null;
         readonly may_be_live: number;
-        readonly has_blocked_goal: number;
+        readonly may_have_blocked_goal: number;
         readonly has_remote_tasks: number;
       }>`
         SELECT
@@ -15433,9 +15435,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           -- and pending background work. Each source is one list for the whole read, found
           -- through its partial index, so finished threads cost no lookups.
           (${mayBeLiveSql}) AS may_be_live,
-          -- Only settled rows need the active provider lookup. The full shell checks the run time.
-          CASE WHEN ${indexedField("$.settledOverride")} = 'settled'
-            THEN ${activeGoalBlockedSql} ELSE 0 END AS has_blocked_goal,
+          (${mayHaveBlockedGoalSql}) AS may_have_blocked_goal,
           -- One list for the whole read, from the partial index alone. Pinned: SQLite otherwise
           -- picks child_thread_idx and parses every remote task's payload.
           t.thread_id IN (
@@ -15472,7 +15472,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         pinOrderKey: row.pin_order_key,
         snoozedUntil: row.snoozed_until === null ? null : DateTime.makeUnsafe(row.snoozed_until),
         mayBeLive: row.may_be_live === 1,
-        hasBlockedGoal: row.has_blocked_goal === 1,
+        mayHaveBlockedGoal: row.may_have_blocked_goal === 1,
         hasRemoteTasks: row.has_remote_tasks === 1,
       }));
     }, Effect.mapError(shellSnapshotReadError));

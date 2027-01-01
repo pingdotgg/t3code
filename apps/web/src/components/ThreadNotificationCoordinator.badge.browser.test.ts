@@ -8,7 +8,6 @@ import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
-import { getLocale, setLocale } from "gt-react";
 import { expect, it, vi } from "vite-plus/test";
 
 import { fakeTimers, stubGlobal } from "../../test/render";
@@ -230,13 +229,9 @@ function shell(overrides: Partial<typeof thread> = {}, ...others: Partial<typeof
 }
 // The mocked modules read `state` and the focus flags, so every test resets them before
 // starting the service.
-async function setup() {
+function setup() {
   vi.clearAllMocks();
   const stack = new AsyncDisposableStack();
-  // Notification assertions use the English source strings regardless of the browser locale.
-  const locale = getLocale();
-  await setLocale("en");
-  stack.defer(() => setLocale(locale));
   registry = AtomRegistry.make();
   const testRegistry = registry;
   stack.defer(() => testRegistry.dispose());
@@ -290,7 +285,7 @@ async function setup() {
 }
 
 it("notifies for a request added while a cursor-only snapshot keeps the thread list", async () => {
-  await using app = await setup();
+  await using app = setup();
   const initial = shell();
   app.setEnvironmentIds(["one"]);
   state.shells.set("one", initial);
@@ -308,7 +303,7 @@ it("notifies for a request added while a cursor-only snapshot keeps the thread l
 it.each(["hasPendingApprovals"] as const)(
   "badges %s and clears when notifications are disabled",
   async (flag) => {
-    await using app = await setup();
+    await using app = setup();
     app.start();
     state.shells.set("one", shell({ [flag]: true }));
     await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(1));
@@ -329,7 +324,7 @@ it.each(["hasPendingApprovals"] as const)(
 it.each(["hasPendingApprovals"] as const)(
   "notifies once per %s request, not again as queued runs start behind it",
   async (flag) => {
-    await using app = await setup();
+    await using app = setup();
     app.start();
     const waiting = (turnId: string, pendingRequestId: string) =>
       shell({
@@ -347,7 +342,7 @@ it.each(["hasPendingApprovals"] as const)(
 );
 
 it("uses native Windows completion notifications without a persistent browser banner", async () => {
-  await using app = await setup();
+  await using app = setup();
   const show = vi.fn<(notification: DesktopThreadNotification) => Promise<boolean>>(
     async () => true,
   );
@@ -423,7 +418,7 @@ it("uses native Windows completion notifications without a persistent browser ba
 });
 
 it("falls back to a tracked browser notification when native delivery fails", async () => {
-  await using app = await setup();
+  await using app = setup();
   state.mode = "notifications-and-sound";
   let emit: ((event: DesktopThreadNotificationEvent) => void) | undefined;
   const show = vi.fn<(notification: DesktopThreadNotification) => Promise<boolean>>(
@@ -471,7 +466,7 @@ it("falls back to a tracked browser notification when native delivery fails", as
 });
 
 it("presents a single completion when a connected monitor finishes its run with a final wake", async () => {
-  await using app = await setup();
+  await using app = setup();
   using _timers = fakeTimers();
   state.mode = "notifications-and-sound";
   app.start();
@@ -524,7 +519,7 @@ it("presents a single completion when a connected monitor finishes its run with 
 it.each(["hasPendingApprovals", "hasPendingUserInput"] as const)(
   "notifies for offline completion and %s once across reconnects",
   async (flag) => {
-    await using app = await setup();
+    await using app = setup();
     const asking = { id: "asking", hasPendingApprovals: true };
     const offline = { id: "offline", [flag]: true };
     const done = {
@@ -570,7 +565,7 @@ it.each(["hasPendingApprovals", "hasPendingUserInput"] as const)(
 );
 
 it("closes a completion notification once the thread is read on another client", async () => {
-  await using app = await setup();
+  await using app = setup();
   app.start();
   const completedAt = "2026-09-13T07:05:00.000Z";
   const completed = (lastVisitedAt: string | null) => ({
@@ -599,7 +594,7 @@ it("closes a completion notification once the thread is read on another client",
 });
 
 it("stays quiet for finished turns but still alerts approvals when only notifying on need", async () => {
-  await using app = await setup();
+  await using app = setup();
   state.mode = "notifications-and-sound";
   state.onlyWhenNeeded = true;
   app.start();
@@ -617,7 +612,7 @@ it("stays quiet for finished turns but still alerts approvals when only notifyin
 });
 
 it("clears the macOS badge on focus without withdrawing the clickable banner", async () => {
-  await using app = await setup();
+  await using app = setup();
   const onNotificationBadgeClear = vi.fn<(_listener: () => void) => () => void>(() => () => {});
   using _bridge = stubGlobal("desktopBridge", {
     getClientPlatform: () => "darwin",
@@ -658,7 +653,7 @@ it("clears the macOS badge on focus without withdrawing the clickable banner", a
 });
 
 it("gives each Windows notification for a thread its own tag and closes the previous one", async () => {
-  await using app = await setup();
+  await using app = setup();
   using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Win32");
   app.start();
   const waiting = (pendingRequestId: string) =>
@@ -678,7 +673,7 @@ it("gives each Windows notification for a thread its own tag and closes the prev
 });
 
 it("follows this tab's project filter without replaying suppressed alerts", async () => {
-  await using app = await setup();
+  await using app = setup();
   app.start();
   const completed = (turnId: string, completedAt: string) =>
     shell({ latestTurn: { turnId, state: "completed", completedAt } });
@@ -706,7 +701,7 @@ it("follows this tab's project filter without replaying suppressed alerts", asyn
 });
 
 it("stays quiet for environments hidden in the sidebar", async () => {
-  await using app = await setup();
+  await using app = setup();
   useUiStateStore.setState({ sidebarExcludedEnvironmentIds: [EnvironmentId.make("two")] });
   app.start();
 
@@ -722,7 +717,7 @@ it("stays quiet for environments hidden in the sidebar", async () => {
 });
 
 it("notifies like the sidebar when the filtered project has not loaded", async () => {
-  await using app = await setup();
+  await using app = setup();
   useUiStateStore.setState({ sidebarProjectScopeKeys: ["offline:/repo/elsewhere"] });
   app.start();
   state.shells.set(
@@ -761,7 +756,7 @@ const sideChat = (latestTurn: (typeof thread)["latestTurn"], hasPendingApprovals
 });
 
 it("notifies when a side chat finishes", async () => {
-  await using app = await setup();
+  await using app = setup();
   state.shells.set("one", sideChat(thread.latestTurn));
   app.start();
   // Its requests notify through the parent, so only the result is its own.
@@ -784,7 +779,7 @@ it.each([
   ["completed", "Thread completed"],
   ["error", "Thread failed"],
 ])("notifies once when a finished side chat's follow-up is %s offline", async (result, title) => {
-  await using app = await setup();
+  await using app = setup();
   const firstTurn = { turnId: "first", state: result, completedAt: "2026-09-13T07:00:01.000Z" };
   const first = sideChat(firstTurn);
   const followUp = sideChat({
@@ -807,7 +802,7 @@ it.each([
 it.each(["macOS notification", "toast"])(
   "closes a side chat's %s when its parent opens with it in the panel",
   async (surface) => {
-    await using app = await setup();
+    await using app = setup();
     using _bridge = stubGlobal("desktopBridge", {
       getClientPlatform: () => "darwin",
       onNotificationBadgeClear: () => () => {},

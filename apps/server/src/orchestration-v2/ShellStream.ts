@@ -496,7 +496,7 @@ function selectSubscriberThreads(
           isMovedThreadId(entry.id) ||
           entry.snoozedUntil != null ||
           entry.mayBeLive ||
-          entry.hasBlockedGoal ||
+          entry.mayHaveBlockedGoal ||
           entry.hasRemoteTasks ||
           ancestorIds.has(entry.id) ||
           facts.nestedSubagentAncestorIds.has(entry.id)

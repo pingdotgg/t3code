@@ -109,6 +109,9 @@ describe("projectThreadAwarenessV2", () => {
       projectThreadAwarenessV2({ ...input, thread: { ...thread, activityRunStatus: "running" } })
         ?.phase,
     ).toBe("running");
+    expect(
+      projectThreadAwarenessV2({ ...input, thread: { ...thread, status: "failed" } })?.phase,
+    ).toBe("failed");
   });
 
   it.each([

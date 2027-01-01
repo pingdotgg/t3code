@@ -18,6 +18,8 @@ export function threadHasBlockedGoal(thread: {
 }): boolean {
   return (
     thread.goal?.status === "blocked" &&
+    // A failed run already needs the user, and its row says why.
+    thread.runtime?.status !== "failed" &&
     blockedGoalNeedsAttention({ goal: thread.goal, ...thread.runtime })
   );
 }
