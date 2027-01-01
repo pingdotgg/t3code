@@ -3952,6 +3952,7 @@ const make = Effect.gen(function* () {
           const url = normalizePreviewUrl(message.url);
           tab.pendingInitialRequestUrl = null;
           await leaveBusyPage(tab, session);
+          if (tab.closing) return;
           tab.control.trackUntilHandoff(
             settleOnAuth(tab, () => tab.page.goto(url, VIEWER_NAVIGATION_OPTIONS)),
           );
@@ -3965,6 +3966,7 @@ const make = Effect.gen(function* () {
           return;
         tab.pendingInitialRequestUrl = null;
         await leaveBusyPage(tab, session);
+        if (tab.closing) return;
         tab.control.trackUntilHandoff(
           settleOnAuth(tab, () =>
             num(message.delta) < 0
@@ -3990,6 +3992,8 @@ const make = Effect.gen(function* () {
           return;
         }
         await leaveBusyPage(tab, session);
+        // The tab can begin closing during the probe; a page being unloaded must not load again.
+        if (tab.closing) return;
         if (message.ignoreCache === true) {
           await session.send("Page.reload", { ignoreCache: true });
           return;

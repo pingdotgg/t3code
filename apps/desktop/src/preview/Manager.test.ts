@@ -692,6 +692,7 @@ describe("PreviewManager", () => {
     ["a viewer's chord reloads once while held", 1],
     ["a local chord reloads while an agent's other key is unanswered", 1],
     ["a local chord does not reload a page the server began closing meanwhile", 0],
+    ["the toolbar's refresh does not reload a page the server began closing meanwhile", 0],
   ] as const)("refresh chord in a focused, relayed preview: %s", ([scenario, reloads]) =>
     Effect.gen(function* () {
       const manager = yield* PreviewManager.PreviewManager;
@@ -777,7 +778,11 @@ describe("PreviewManager", () => {
         press(false);
         yield* Deferred.await(reloaded);
       } else if (closing) {
-        press(false);
+        if (scenario.includes("toolbar")) {
+          yield* manager.refresh("tab_relayed").pipe(Effect.forkScoped);
+        } else {
+          press(false);
+        }
         yield* Deferred.await(probed);
         yield* send({
           id: 3,

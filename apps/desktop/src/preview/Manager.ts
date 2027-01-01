@@ -1738,21 +1738,11 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
         if (relayed === "agent" || (relayed === null && !holdsKeyboardFocus(wc))) return;
         event.preventDefault();
         if (input.isAutoRepeat) return;
-        const unloads = browserHost.unloadsStarted(wc);
         runFork(
           leaveBusyPage(wc).pipe(
-            Effect.andThen(Ref.get(attachedRef)),
-            Effect.andThen((attached) =>
+            Effect.andThen((current) =>
               attempt({ operation: "shortcut.refresh", tabId, webContentsId: wc.id }, () => {
-                // The probe can outlast the guest: a replaced one no longer shows this tab, and
-                // one the server began closing meanwhile must not load its page again.
-                if (
-                  attached.get(wc.id)?.attachmentId !== attachmentId ||
-                  wc.isDestroyed() ||
-                  browserHost.unloadsStarted(wc) !== unloads
-                ) {
-                  return;
-                }
+                if (!current) return;
                 leavingGuests.add(wc.id);
                 wc.reload();
               }),
@@ -2288,23 +2278,35 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
   /**
    * A same-site navigation reuses the renderer, so it never commits while a page script holds it.
    * Runs before the navigation starts: Chromium does not deliver a terminate once one is pending.
+   * False when the probe outlasted the guest: a replaced one no longer shows its tab, and one the
+   * server began closing meanwhile must not load its page again.
    */
   const leaveBusyPage = Effect.fn("PreviewManager.leaveBusyPage")(function* (
     wc: Electron.WebContents,
   ) {
     const control = (yield* SynchronizedRef.get(controlSessionsRef)).get(wc.id);
-    if (!control) return;
+    if (!control) return true;
+    const attachment = (yield* Ref.get(attachedRef)).get(wc.id);
+    const unloads = browserHost.unloadsStarted(wc);
+    const current = Effect.map(
+      Ref.get(attachedRef),
+      (attached) =>
+        attached.get(wc.id) === attachment &&
+        !wc.isDestroyed() &&
+        browserHost.unloadsStarted(wc) === unloads,
+    );
     const answered = yield* Effect.promise(() =>
       control.debugger.sendCommand("Runtime.evaluate", { expression: "0" }).then(
         () => undefined,
         () => undefined,
       ),
     ).pipe(Effect.timeoutOption(BUSY_PAGE_PROBE_MS));
-    if (Option.isSome(answered)) return;
+    if (Option.isSome(answered)) return yield* current;
     // Not awaited: a renderer blocked on something other than script may never acknowledge it.
     yield* Effect.sync(() => {
       void control.debugger.sendCommand("Runtime.terminateExecution").catch(() => undefined);
     });
+    return yield* current;
   });
 
   const navigate = Effect.fn("PreviewManager.navigate")(function* (tabId: string, rawUrl: string) {
@@ -2352,7 +2354,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
       yield* detachDestroyedWebContents(tabId, webContentsId);
       return;
     }
-    yield* leaveBusyPage(wc);
+    if (!(yield* leaveBusyPage(wc))) return;
     leavingGuests.add(wc.id);
     browserHost.personTookPage(wc);
     if (wc.getURL() === url) {
@@ -2387,7 +2389,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     use: (wc: Electron.WebContents) => void,
   ) {
     const wc = yield* requireWebContents(tabId);
-    yield* leaveBusyPage(wc);
+    if (!(yield* leaveBusyPage(wc))) return;
     yield* attempt({ operation, tabId, webContentsId: wc.id }, () => {
       leavingGuests.add(wc.id);
       browserHost.personTookPage(wc);

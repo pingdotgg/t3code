@@ -798,7 +798,8 @@ it.effect("navigate returns the committed page while its load event is still pen
 it.effect.each([
   { name: "an agent navigate", message: null },
   { name: "a viewer Reload", message: { type: "reload" } },
-])("$name stops a page script that never yields before it navigates", ({ message }) =>
+  { name: "a viewer Reload of a tab closed meanwhile", message: { type: "reload" }, closed: true },
+])("$name stops a page script that never yields before it navigates", ({ message, closed }) =>
   Effect.scoped(
     Effect.gen(function* () {
       const { browser, broker, tabId } = yield* ready;
@@ -851,10 +852,17 @@ it.effect.each([
         Effect.promise(() => probed.promise).pipe(Effect.as(true)),
         Fiber.await(result).pipe(Effect.as(false)),
       );
+      const closing = closed
+        ? yield* (yield* Manager.PreviewManager)
+            .close({ threadId: scope.thread.threadId, tabId })
+            .pipe(Effect.forkScoped({ startImmediately: true }))
+        : null;
       if (probing) yield* Effect.promise(() => vi.advanceTimersByTimeAsync(1_000));
       yield* Fiber.join(result);
+      if (closing) yield* Fiber.join(closing);
 
-      expect(navigatedAfterStop).toEqual([true]);
+      // A tab that began closing during the probe is not loaded again.
+      expect(navigatedAfterStop).toEqual(closed ? [] : [true]);
     }),
   ).pipe(Effect.ensuring(Effect.sync(() => vi.useRealTimers())), Effect.provide(layer)),
 );
