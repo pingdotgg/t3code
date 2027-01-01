@@ -41,6 +41,7 @@ const ICON_GAP = 14;
 
 export interface MatrixNote {
   readonly tone?: "danger" | "warning" | "muted";
+  readonly accessibilityDetail?: string | undefined;
   /** A colored dot before the text, which then says a state the row needs no other word for. */
   readonly dot?: ProviderNote["dot"];
   readonly text: string | Msg;
@@ -473,7 +474,12 @@ export function MatrixListRow(props: {
       {content}
     </View>
   ) : (
-    <Pressable onPress={onPress} layout={layout} style={style}>
+    <Pressable
+      onPress={onPress}
+      accessibilityTitle={note?.accessibilityDetail}
+      layout={layout}
+      style={style}
+    >
       {content}
     </Pressable>
   );
