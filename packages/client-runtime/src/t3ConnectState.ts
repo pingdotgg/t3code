@@ -4,6 +4,25 @@ import type {
   RelayManagedEndpointProviderKind,
 } from "@t3tools/contracts/relay";
 import { parseUrl } from "@t3tools/shared/url";
+import { msg } from "gt-i18n";
+
+export const CONNECT_ACCOUNT_MISMATCH = msg("Linked to a different T3 Connect account");
+export const CONNECT_ACCOUNT_RECOVERY = msg(
+  "On the host, turn off agent activity first, then T3 Connect, or run `t3 connect unlink`. Turn the options you need back on with this account.",
+);
+
+/** Whether a link in force belongs to an account other than the signed-in one. */
+export const isLinkedToOtherAccount = (
+  link: EnvironmentCloudLinkStateResult | null,
+  accountId: string | null | undefined,
+): boolean =>
+  Boolean(
+    accountId &&
+    link?.linked &&
+    link.linkRevoked !== true &&
+    link.cloudUserId &&
+    link.cloudUserId !== accountId,
+  );
 
 // Require managed discovery: stale tunnel config after a publish-only switch causes endpoint_provider_not_managed.
 export function isManagedTunnelActive(

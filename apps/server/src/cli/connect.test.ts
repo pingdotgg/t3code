@@ -7,8 +7,10 @@ import * as NetService from "@t3tools/shared/Net";
 import * as RelayClient from "@t3tools/shared/relayClient";
 import { assert, it } from "@effect/vitest";
 import * as ConfigProvider from "effect/ConfigProvider";
+import * as Cause from "effect/Cause";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
@@ -17,6 +19,7 @@ import * as TestConsole from "effect/testing/TestConsole";
 
 import { runCliWith } from "../binCli.ts";
 import { CLOUD_CLI_DESIRED_LINK_SECRET } from "../cloud/CliState.ts";
+import { CLOUD_LINKED_USER_ID, PUBLISH_AGENT_ACTIVITY_SECRET } from "../cloud/config.ts";
 import {
   makePersistedServerRuntimeState,
   persistServerRuntimeState,
@@ -163,6 +166,81 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
         assert.notInclude(warnings.join("\n"), "cloudflared process");
         const { command } = yield* resolveHostCliCommand("connect login", ["--base-dir", baseDir]);
         assert.include(warnings.join("\n"), command);
+      }),
+    );
+  },
+);
+
+it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))(
+  "t3 connect on a machine another account linked",
+  (it) => {
+    // Linked by user_old; the CLI has since signed in as user_new.
+    const runConnect = (args: ReadonlyArray<string>) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-connect-account-test-" });
+        const secrets = `${baseDir}/userdata/secrets`;
+        yield* fs.makeDirectory(secrets, { recursive: true });
+        yield* Effect.forEach(
+          [
+            [CLOUD_CLI_DESIRED_LINK_SECRET, "managed"],
+            [CLOUD_LINKED_USER_ID, "user_old"],
+            [
+              "cloud-cli-oauth-token",
+              JSON.stringify({
+                accessToken: "access",
+                refreshToken: "refresh",
+                expiresAtEpochMs: Number.MAX_SAFE_INTEGER,
+                identity: "new@example.test",
+                subject: "user_new",
+              }),
+            ],
+          ] as const,
+          ([name, value]) => fs.writeFileString(`${secrets}/${name}.bin`, value),
+        );
+        const exit = yield* Effect.exit(
+          runCliWith(["connect", ...args, "--base-dir", baseDir], {
+            version: "0.0.0",
+            cloudEnabled: true,
+          }),
+        );
+        return {
+          exit,
+          printed: (yield* TestConsole.logLines).join("\n"),
+          mode: yield* fs.readFileString(`${secrets}/${CLOUD_CLI_DESIRED_LINK_SECRET}.bin`),
+          publishing: yield* fs.exists(`${secrets}/${PUBLISH_AGENT_ACTIVITY_SECRET}.bin`),
+        };
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          Layer.mergeAll(
+            ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} })),
+            Layer.fresh(TestConsole.layer),
+            FetchHttpClient.layer,
+          ),
+        ),
+      );
+
+    it.effect("status names the mismatch and how to switch", () =>
+      Effect.gen(function* () {
+        const json = yield* runConnect(["status", "--json"]);
+        assert.include(json.printed, '"accountMismatch": true');
+        assert.include(json.printed, '"authorizedCloudUserId": "user_new"');
+
+        const { printed } = yield* runConnect(["status"]);
+        assert.include(printed, "Environment link: linked to a different account");
+        assert.include(printed, "connect unlink");
+        assert.notInclude(printed, "Other devices can reach this machine");
+      }),
+    );
+
+    it.effect("link refuses and leaves the requested link as it was", () =>
+      Effect.gen(function* () {
+        const { exit, mode, publishing } = yield* runConnect(["link", "--publish-only"]);
+        assert.isTrue(Exit.isFailure(exit));
+        assert.include(Cause.pretty((exit as Exit.Failure<unknown, unknown>).cause), "unlink");
+        assert.equal(mode, "managed");
+        assert.isFalse(publishing);
       }),
     );
   },

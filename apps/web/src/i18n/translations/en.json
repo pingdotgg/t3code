@@ -10211,6 +10211,8 @@
   "c80d8d0fee52ffa6": ["Use ", ["level"], " telemetry?"],
   "f9a8bf7a0e75f97a": ["Applies to: ", ["names"], "."],
   "688280f8a1e75025": "Turn off",
+  "6b92fbd92de81783": "Linked to a different T3 Connect account",
+  "4847013a5039ddc3": "On the host, turn off agent activity first, then T3 Connect, or run `t3 connect unlink`. Turn the options you need back on with this account.",
   "0ee7299e06421f87": ["Use ", ["level"]],
   "2521a9e6a981eb30": "Telemetry level",
   "5fbc215fa4304404": "Also send more from",

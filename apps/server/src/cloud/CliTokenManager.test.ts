@@ -278,6 +278,40 @@ it.effect.each([
     ),
 );
 
+it.effect(
+  "asks Clerk which account an older sign-in belongs to once, then keeps the answer",
+  () => {
+    const requests: Array<string> = [];
+    return Effect.gen(function* () {
+      const manager = yield* CliTokenManager.CloudCliTokenManager;
+      const token = {
+        accessToken: "access-token-1",
+        refreshToken: "refresh-token-1",
+        expiresAtEpochMs: Number.MAX_SAFE_INTEGER,
+        identity: "theo@example.test",
+      };
+      yield* manager.store(token);
+
+      assert.equal(yield* manager.accountId(token), "user_123");
+      const saved = Option.getOrThrow(yield* manager.stored);
+      assert.deepEqual(saved, { ...token, subject: "user_123" });
+      assert.equal(yield* manager.accountId(saved), "user_123");
+      assert.deepEqual(requests, ["https://clerk.example.test/oauth/userinfo access-token-1"]);
+    }).pipe(
+      provideRefreshManager(
+        HttpClient.make((request) =>
+          Effect.sync(() => {
+            requests.push(
+              `${request.url} ${request.headers.authorization?.replace("Bearer ", "")}`,
+            );
+            return HttpClientResponse.fromWeb(request, Response.json({ user_id: "user_123" }));
+          }),
+        ),
+      ),
+    );
+  },
+);
+
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
   "CliTokenManager.deviceAuthorizationLogin",
   (it) => {

@@ -52,7 +52,11 @@ If it keeps failing, or the app says **This device can't reach T3 Connect**, che
 
 ## Sign-in, account, or link problems
 
-- **Different account**: Sign in to the same T3 Connect account on both sides (on host: `t3 connect logout && t3 connect`).
+Check **Settings → Sharing & access** for a link to a different account. A connected tunnel can still belong to a previous account. On the host, turn off **Publish agent activity** first, then **T3 Connect**. Turn the options you need back on while signed in to the intended account.
+
+For a CLI-managed host, check `t3 connect status`. To switch to the CLI account, run `t3 connect unlink`, then `t3 connect link`. Restart the server if it's running (`t3 service restart` for a background service). Unlinking turns off agent activity publishing, so run `t3 connect publish` if you use it. For activity without remote access, use `t3 connect link --publish-only` instead of `t3 connect link`.
+
+- **Wrong CLI sign-in**: Run `t3 connect logout` on the host, then `t3 connect` and sign in with the intended account.
 - **T3 Connect disabled on host**: Turn on **Settings → Sharing & access → T3 Connect** or run `t3 connect`.
 - **Link not yet applied**: Restart T3 Code on the host (`t3 service restart` or restart desktop app).
 - **Expired session**: Sign out of T3 Connect and sign back in.

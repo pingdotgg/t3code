@@ -123,7 +123,7 @@ const authorizeCli = Effect.fn("cloud.cli.authorize")(function* (options: {
   if (!useOutOfBandOAuth) {
     const authorization = yield* tokens.get;
     if (authorization._tag === "Authorized") {
-      return authorization.token.identity ?? null;
+      return authorization.token;
     }
   }
   const existing = yield* tokens.getExisting.pipe(
@@ -133,9 +133,9 @@ const authorizeCli = Effect.fn("cloud.cli.authorize")(function* (options: {
     }),
   );
   if (Option.isSome(existing)) {
-    return existing.value.identity ?? null;
+    return existing.value;
   }
-  const { token, identity } = yield* CliTokenManager.deviceAuthorizationLogin(
+  const { token } = yield* CliTokenManager.deviceAuthorizationLogin(
     showDeviceAuthorizationPrompt,
   ).pipe(
     Effect.mapError((cause) =>
@@ -145,7 +145,7 @@ const authorizeCli = Effect.fn("cloud.cli.authorize")(function* (options: {
     ),
   );
   yield* tokens.store(token);
-  return identity;
+  return token;
 });
 
 function bytesToString(value: Uint8Array): string {
@@ -162,6 +162,10 @@ interface CloudCliStatus {
   readonly linked: boolean;
   readonly revoked: boolean;
   readonly cloudUserId: string | null;
+  /** The account the CLI is signed in to, when it is known. */
+  readonly authorizedCloudUserId: string | null;
+  /** The link in force belongs to another account than the CLI's sign-in. */
+  readonly accountMismatch: boolean;
   readonly relayUrl: string | null;
   readonly publishAgentActivity: boolean;
   readonly relayClient: RelayClient.RelayClientStatus;
@@ -197,7 +201,12 @@ function formatRelayClientStatus(executable: RelayClient.RelayClientStatus): Rea
 
 function formatCloudStatus(
   status: CloudCliStatus,
-  commands: { readonly link: string; readonly serviceStatus: string },
+  commands: {
+    readonly link: string;
+    readonly serviceStatus: string;
+    /** Resolved only for an account mismatch. */
+    readonly unlink?: string;
+  },
   options?: { readonly json?: boolean },
 ): string {
   if (options?.json) {
@@ -206,15 +215,18 @@ function formatCloudStatus(
 
   const provisioned = status.revoked
     ? "removed from T3 Connect"
-    : status.linked
-      ? "provisioned"
-      : status.desired && status.authenticated
-        ? "pending server startup"
-        : "not provisioned";
+    : status.accountMismatch
+      ? "linked to a different account"
+      : status.linked
+        ? "provisioned"
+        : status.desired && status.authenticated
+          ? "pending server startup"
+          : "not provisioned";
   const publishOnly = status.desired && status.linkMode === "publish_only";
   // An app-made link needs no CLI credential once provisioned.
-  const nextStep =
-    status.desired && status.linked && !status.revoked
+  const nextStep = status.accountMismatch
+    ? `Run \`${commands.unlink ?? "t3 connect unlink"}\`, then \`${commands.link}\`, to move this machine to the CLI's account. Unlinking turns off agent activity publishing.`
+    : status.desired && status.linked && !status.revoked
       ? undefined
       : !status.authenticated
         ? `Run \`${commands.link}\` to authorize and enable T3 Connect.`
@@ -234,24 +246,29 @@ function formatCloudStatus(
     `  Relay: ${status.relayUrl ?? "not provisioned"}`,
     `  Publish agent activity: ${status.publishAgentActivity ? "enabled" : "disabled"}`,
     ...formatRelayClientStatus(status.relayClient),
-    ...(!status.desired
-      ? []
-      : publishOnly
-        ? [
-            "",
-            "This link only publishes agent activity. Remote access through T3 Connect is off, so other devices need their own route to this machine, such as LAN or Tailscale.",
-          ]
-        : status.reachability === null
+    ...(status.accountMismatch
+      ? [
+          "",
+          "This machine is linked to a different T3 Connect account than the CLI is signed in to. Devices signed in to the CLI's account cannot reach it.",
+        ]
+      : !status.desired
+        ? []
+        : publishOnly
           ? [
               "",
-              `No running server answered, so reachability was not checked. Check the background service with \`${commands.serviceStatus}\`.`,
+              "This link only publishes agent activity. Remote access through T3 Connect is off, so other devices need their own route to this machine, such as LAN or Tailscale.",
             ]
-          : status.reachability.status === "reachable"
+          : status.reachability === null
             ? [
                 "",
-                `✓ Other devices can reach this machine · ${formatConnectReachable(status.reachability)}`,
+                `No running server answered, so reachability was not checked. Check the background service with \`${commands.serviceStatus}\`.`,
               ]
-            : ["", formatReachabilityFailure(status.reachability)]),
+            : status.reachability.status === "reachable"
+              ? [
+                  "",
+                  `✓ Other devices can reach this machine · ${formatConnectReachable(status.reachability)}`,
+                ]
+              : ["", formatReachabilityFailure(status.reachability)]),
     ...(nextStep ? ["", `Next: ${nextStep}`] : []),
   ].join("\n");
 }
@@ -598,6 +615,7 @@ const linkEnvironmentForConnect = Effect.fn("cloud.cli.link_environment")(functi
   readonly publishOnly?: boolean;
   /** For `t3 up`, where the user already chose T3 Connect: install it quietly, without asking. */
   readonly installRelayClient?: boolean;
+  readonly baseDir?: Option.Option<string>;
 }) {
   const publishOnly = options.publishOnly ?? false;
   if (!publishOnly) {
@@ -621,7 +639,26 @@ const linkEnvironmentForConnect = Effect.fn("cloud.cli.link_environment")(functi
     }
   }
 
-  const identity = yield* authorizeCli(options);
+  const token = yield* authorizeCli(options);
+  // Checked before the link is asked for: the next start would link as this sign-in, and the
+  // relay would take the environment from the account that holds it.
+  const owner = yield* CliState.readActiveLinkOwner;
+  if (owner !== null) {
+    const tokens = yield* CliTokenManager.CloudCliTokenManager;
+    if ((yield* tokens.accountId(token)) !== owner) {
+      const baseDir = options.baseDir ?? Option.none();
+      return yield* new CliError.UserError({
+        cause: "connect-account-mismatch",
+        userMessage: `This machine is linked to a different T3 Connect account than ${
+          token.identity ?? "the one the CLI is signed in to"
+        }. Nothing changed. To move it to this account, run \`${yield* resolveHostCliHint(
+          "connect unlink",
+          baseDir,
+        )}\`, then this command again. Unlinking turns off agent activity publishing.`,
+      });
+    }
+  }
+  const identity = token.identity ?? null;
   yield* CliState.setCliDesiredCloudLink(true, publishOnly ? "publish_only" : "managed");
   const secrets = yield* ServerSecretStore.ServerSecretStore;
   yield* secrets.set(CliState.CLOUD_CLI_LINK_REQUESTED_SECRET, stringToBytes("true"));
@@ -646,8 +683,8 @@ const connectLoginCommand = Command.make("login", {
       Effect.gen(function* () {
         yield* requireConnectAllowed;
         yield* Console.log("T3 Connect\n");
-        const identity = yield* authorizeCli(flags);
-        yield* Console.log(`✓ Signed in${connectedAs(identity)}`);
+        const token = yield* authorizeCli(flags);
+        yield* Console.log(`✓ Signed in${connectedAs(token.identity ?? null)}`);
       }),
     ),
   ),
@@ -785,7 +822,7 @@ const connectStatusCommand = Command.make("status", {
         const [
           cliDesired,
           managedTunnel,
-          cliAuthenticated,
+          cliToken,
           relayCredential,
           cloudUserId,
           relayUrl,
@@ -797,7 +834,7 @@ const connectStatusCommand = Command.make("status", {
           [
             CliState.readCliDesiredCloudLink,
             secrets.get(CLOUD_ENDPOINT_RUNTIME_CONFIG),
-            tokens.hasCredential,
+            tokens.stored,
             secrets.get(RELAY_ENVIRONMENT_CREDENTIAL_SECRET),
             secrets.get(CLOUD_LINKED_USER_ID),
             secrets.get(RELAY_URL_SECRET),
@@ -811,7 +848,26 @@ const connectStatusCommand = Command.make("status", {
         // A link made in the desktop, web, or mobile app saves the tunnel config but no CLI marker.
         const desired = cliDesired || Option.isSome(managedTunnel);
         // Such a link authorizes the environment with its relay credential, not a CLI sign-in.
-        const authenticated = cliAuthenticated || Option.isSome(relayCredential);
+        const authenticated = Option.isSome(cliToken) || Option.isSome(relayCredential);
+        const owner =
+          Option.isSome(cloudUserId) && Option.isNone(revoked)
+            ? bytesToString(cloudUserId.value)
+            : null;
+        // A sign-in saved before the account id was kept asks Clerk for it, once.
+        const authorizedCloudUserId =
+          Option.isNone(cliToken) || cliToken.value.subject !== undefined || owner === null
+            ? (Option.getOrUndefined(cliToken)?.subject ?? null)
+            : yield* tokens.getExisting.pipe(
+                Effect.flatMap(
+                  Option.match({
+                    onNone: () => Effect.succeed(null),
+                    onSome: tokens.accountId,
+                  }),
+                ),
+                Effect.orElseSucceed(() => null),
+              );
+        const accountMismatch =
+          owner !== null && authorizedCloudUserId !== null && owner !== authorizedCloudUserId;
         // A publish-only link has no tunnel for other devices to reach.
         const reachability =
           desired && linkMode === "managed" ? yield* checkLiveReachability() : null;
@@ -821,6 +877,8 @@ const connectStatusCommand = Command.make("status", {
           linked: Option.isSome(cloudUserId),
           revoked: Option.isSome(cloudUserId) && Option.isSome(revoked),
           cloudUserId: Option.isSome(cloudUserId) ? bytesToString(cloudUserId.value) : null,
+          authorizedCloudUserId,
+          accountMismatch,
           relayUrl: Option.isSome(relayUrl) ? bytesToString(relayUrl.value) : null,
           publishAgentActivity: isAgentActivityPublishingEnabledValue(
             Option.isSome(publishAgentActivity) ? bytesToString(publishAgentActivity.value) : null,
@@ -832,6 +890,9 @@ const connectStatusCommand = Command.make("status", {
         const commands = {
           link: yield* resolveHostCliHint("connect link", flags.baseDir),
           serviceStatus: yield* resolveHostCliHint("service status", flags.baseDir),
+          ...(accountMismatch
+            ? { unlink: yield* resolveHostCliHint("connect unlink", flags.baseDir) }
+            : {}),
         };
         yield* Console.log(formatCloudStatus(status, commands, { json: flags.json }));
       }),

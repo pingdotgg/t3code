@@ -71,6 +71,7 @@ import {
   CLOUD_CLI_LINK_REQUESTED_SECRET,
   type CliDesiredLinkMode,
   dropRevokedCloudLink,
+  readActiveLinkOwner,
   readCliDesiredCloudLink,
   readCliDesiredLinkMode,
   setCliDesiredCloudLink,
@@ -985,6 +986,12 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
           }),
         ),
       );
+      // The relay moves an environment to the account that links it and revokes the other
+      // account's link, so the check `installLink` makes would come too late.
+      const owner = yield* readActiveLinkOwner.pipe(withSecrets);
+      if (owner !== null && (yield* cliTokenManager.accountId(token)) !== owner) {
+        return yield* new CloudLinkAccountMismatchError({});
+      }
       const mode = yield* readCliDesiredLinkMode.pipe(withSecrets);
       const managedTunnelsEnabled = mode !== "publish_only";
       const relayUrl = yield* requireRelayUrl;

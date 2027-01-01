@@ -10983,6 +10983,8 @@
   "c80d8d0fee52ffa6": ["Telemetriestufe „", ["level"], "“ verwenden?"],
   "f9a8bf7a0e75f97a": ["Gilt für: ", ["names"], "."],
   "688280f8a1e75025": "Ausschalten",
+  "6b92fbd92de81783": "Mit einem anderen T3 Connect-Konto verknüpft",
+  "4847013a5039ddc3": "Schalte auf dem Host zuerst die Agentenaktivität und dann T3 Connect aus oder führe `t3 connect unlink` aus. Schalte die gewünschten Optionen mit diesem Konto wieder ein.",
   "0ee7299e06421f87": ["„", ["level"], "“ verwenden"],
   "2521a9e6a981eb30": "Telemetriestufe",
   "5fbc215fa4304404": "Auch mehr senden von",

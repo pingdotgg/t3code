@@ -10483,6 +10483,8 @@
   "c80d8d0fee52ffa6": ["Använda telemetrinivån ", ["level"], "?"],
   "f9a8bf7a0e75f97a": ["Gäller: ", ["names"], "."],
   "688280f8a1e75025": "Stäng av",
+  "6b92fbd92de81783": "Länkad till ett annat T3 Connect-konto",
+  "4847013a5039ddc3": "Stäng först av agentaktivitet och sedan T3 Connect på värddatorn, eller kör `t3 connect unlink`. Slå på de alternativ du behöver igen med det här kontot.",
   "0ee7299e06421f87": ["Använd ", ["level"]],
   "2521a9e6a981eb30": "Telemetrinivå",
   "5fbc215fa4304404": "Skicka mer även från",

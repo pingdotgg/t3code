@@ -8100,6 +8100,8 @@
   "9ad09de728f6ef95": "Stänga av den hanterade tunneln?",
   "0aba2562528266bd": ["Den här enheten förlorar anslutningen till ", ["environments"], "."],
   "7a51c7bdce99ab47": ["Du kan inte slå på den igen härifrån för ", ["environments"], "."],
+  "6b92fbd92de81783": "Länkad till ett annat T3 Connect-konto",
+  "4847013a5039ddc3": "Stäng först av agentaktivitet och sedan T3 Connect på värddatorn, eller kör `t3 connect unlink`. Slå på de alternativ du behöver igen med det här kontot.",
   "a9698336bd4db2c3": ["Åtgärd: ", ["fix"]],
   "5bc460c4c96a778f": "Vänta tills de aktuella T3 Connect-inställningarna kan läsas.",
   "5517dfe58a4742e8": "Filtrera miljöer för inställningar",

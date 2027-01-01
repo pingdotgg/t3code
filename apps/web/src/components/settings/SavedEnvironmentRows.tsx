@@ -61,6 +61,10 @@ import {
 import { hasCloudPublicConfig } from "~/cloud/publicConfig";
 import { useT3ConnectTurnOn } from "~/cloud/useT3ConnectTurnOn";
 import { accessSettingTarget, tunnelOffQuestion } from "@t3tools/client-runtime/access-settings";
+import {
+  CONNECT_ACCOUNT_MISMATCH,
+  CONNECT_ACCOUNT_RECOVERY,
+} from "@t3tools/client-runtime/t3-connect-state";
 import { requestConfirmDialog } from "~/confirmDialog";
 import { useAccessSettingsEnvironment } from "./AccessSettingsSection";
 import { useCloudLinkController } from "~/cloud/useCloudLinkController";
@@ -712,8 +716,12 @@ function ConfiguredCloudLinkRow({
   );
   const turnOn = useT3ConnectTurnOn(environmentId);
   const accessSettings = useAccessSettingsEnvironment(environmentId);
+  const mismatch = accessSettings?.accountMismatch === true;
+  const accountWarning = mismatch ? (
+    <span className="font-medium text-destructive">{messages(CONNECT_ACCOUNT_MISMATCH)}</span>
+  ) : null;
   const tunnelOffBlocked =
-    accessSettings?.connection.throughTunnel === true
+    accessSettings && (mismatch || accessSettings.connection.throughTunnel)
       ? (accessSettingTarget("tunnel", accessSettings)?.blocked.off ?? null)
       : null;
   // Turning on needs relay configuration permission; turning off works from anywhere.
@@ -763,25 +771,27 @@ function ConfiguredCloudLinkRow({
     const interval = window.setInterval(() => refreshLinkState(), 30_000);
     return () => window.clearInterval(interval);
   }, []);
-  const reachability = managedTunnelActive ? cloudLinkState.data?.reachability : undefined;
-  const reachabilityStatus =
-    reachability?.status === "reachable" ? (
-      formatConnectReachable(reachability)
-    ) : reachability?.status === "unreachable" ? (
-      <span className="block text-destructive">
-        {[reachability.reason, reachability.hint, gt`Fix: ${{ fix: reachability.fix }}`]
-          .filter(Boolean)
-          .join(" ")}{" "}
-        <a
-          href={connectReachabilityHelpUrl(reachability.cause)}
-          target="_blank"
-          rel="noreferrer"
-          className="underline underline-offset-2"
-        >
-          <T>More info</T>
-        </a>
-      </span>
-    ) : null;
+  const reachability =
+    managedTunnelActive && !mismatch ? cloudLinkState.data?.reachability : undefined;
+  const reachabilityStatus = mismatch ? (
+    messages(CONNECT_ACCOUNT_RECOVERY)
+  ) : reachability?.status === "reachable" ? (
+    formatConnectReachable(reachability)
+  ) : reachability?.status === "unreachable" ? (
+    <span className="block text-destructive">
+      {[reachability.reason, reachability.hint, gt`Fix: ${{ fix: reachability.fix }}`]
+        .filter(Boolean)
+        .join(" ")}{" "}
+      <a
+        href={connectReachabilityHelpUrl(reachability.cause)}
+        target="_blank"
+        rel="noreferrer"
+        className="underline underline-offset-2"
+      >
+        <T>More info</T>
+      </a>
+    </span>
+  ) : null;
 
   const updateManagedTunnel = async (enabled: boolean) => {
     if (!readEnvironmentScope(environmentId, AuthRelayWriteScope)) return;
@@ -798,7 +808,7 @@ function ConfiguredCloudLinkRow({
     setIsUpdating(true);
     const ok = await reconcileCloudState(
       { managedTunnel: enabled, publish: publishAgentActivity },
-      !enabled && accessSettings?.connection.throughTunnel === true,
+      { throughTunnel: !enabled && accessSettings?.connection.throughTunnel === true },
     );
     if (ok) {
       toastManager.add({
@@ -859,21 +869,23 @@ function ConfiguredCloudLinkRow({
         <SettingsRow
           title={setting("t3-connect").title}
           description={
-            connectDenial !== undefined && !managedTunnelActive
-              ? connectDenial
-              : signedOut
-                ? gt`Sign in to make this environment available to your other devices through T3 Connect.`
-                : linkRevoked
-                  ? gt`This environment was removed from T3 Connect. Turn it on to link it again.`
-                  : managedTunnelActive
-                    ? reachability?.status === "unreachable"
-                      ? gt`T3 Connect is on, but other devices cannot reach this environment.`
-                      : reachability?.status === "reachable"
-                        ? gt`This environment is available to your other devices through T3 Connect.`
-                        : gt`T3 Connect is on. Reachability has not been checked yet.`
-                    : managedTunnelOutOfSync
-                      ? gt`T3 Connect is out of sync. This environment is linked only to publish agent activity, so other devices cannot connect. Turn T3 Connect on to repair it.`
-                      : gt`Make this environment available to your other devices through T3 Connect.`
+            mismatch
+              ? accountWarning
+              : connectDenial !== undefined && !managedTunnelActive
+                ? connectDenial
+                : signedOut
+                  ? gt`Sign in to make this environment available to your other devices through T3 Connect.`
+                  : linkRevoked
+                    ? gt`This environment was removed from T3 Connect. Turn it on to link it again.`
+                    : managedTunnelActive
+                      ? reachability?.status === "unreachable"
+                        ? gt`T3 Connect is on, but other devices cannot reach this environment.`
+                        : reachability?.status === "reachable"
+                          ? gt`This environment is available to your other devices through T3 Connect.`
+                          : gt`T3 Connect is on. Reachability has not been checked yet.`
+                      : managedTunnelOutOfSync
+                        ? gt`T3 Connect is out of sync. This environment is linked only to publish agent activity, so other devices cannot connect. Turn T3 Connect on to repair it.`
+                        : gt`Make this environment available to your other devices through T3 Connect.`
           }
           status={operationError ?? cloudLinkState.error ?? reachabilityStatus}
           managed={managedTunnelActive ? undefined : connectDenial}
@@ -885,6 +897,7 @@ function ConfiguredCloudLinkRow({
                 checked={managedTunnelActive}
                 disabled={
                   switchDisabled ||
+                  (mismatch && !managedTunnelActive) ||
                   tunnelNeedsConfigure ||
                   (managedTunnelActive && tunnelOffBlocked !== null)
                 }
@@ -905,6 +918,12 @@ function ConfiguredCloudLinkRow({
             <T3ConnectTunnelUsage tunnelLimit={tunnelLimit} />
           )}
         </SettingsRow>
+      ) : mismatch ? (
+        <SettingsRow
+          title={setting("t3-connect").title}
+          description={accountWarning}
+          status={reachabilityStatus}
+        />
       ) : linkRevoked ? (
         <SettingsRow
           title={setting("t3-connect").title}
@@ -932,7 +951,9 @@ function ConfiguredCloudLinkRow({
               <CloudLinkSwitch
                 ariaLabel={gt`Publish agent activity to mobile clients`}
                 checked={publishAgentActivity}
-                disabled={switchDisabled || publishNeedsConfigure}
+                disabled={
+                  switchDisabled || publishNeedsConfigure || (mismatch && !publishAgentActivity)
+                }
                 disabledReason={disabledReason ?? (publishNeedsConfigure ? configureReason : null)}
                 onCheckedChange={(enabled) => void updatePublishAgentActivity(enabled)}
               />

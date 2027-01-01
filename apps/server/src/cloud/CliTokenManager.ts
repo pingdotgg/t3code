@@ -127,6 +127,8 @@ const PersistedToken = Schema.Struct({
   refreshToken: Schema.String,
   expiresAtEpochMs: Schema.Number,
   identity: Schema.optional(Schema.String),
+  /** The account's id, as T3 Connect links record it. Sign-ins saved before it was kept lack it. */
+  subject: Schema.optional(Schema.String),
 });
 export type PersistedToken = typeof PersistedToken.Type;
 
@@ -180,19 +182,33 @@ const OidcIdentityClaimsJson = Schema.fromJsonString(
 );
 const decodeOidcIdentityClaimsJson = Schema.decodeUnknownOption(OidcIdentityClaimsJson);
 
-function idTokenIdentity(idToken: string | undefined): string | null {
-  if (!idToken) return null;
-  const payload = idToken.split(".")[1];
-  if (!payload) return null;
+const nonEmpty = (value: string | undefined) =>
+  value === undefined || value.length === 0 ? undefined : value;
+
+function idTokenClaims(idToken: string | undefined): {
+  readonly identity?: string;
+  readonly subject?: string;
+} {
+  const payload = idToken?.split(".")[1];
+  if (!payload) return {};
   const decoded = Base64Url.decodeString(payload);
-  if (decoded._tag !== "Success") return null;
+  if (decoded._tag !== "Success") return {};
   const claims = decodeOidcIdentityClaimsJson(decoded.success);
-  if (Option.isNone(claims)) return null;
-  for (const value of [claims.value.email, claims.value.preferred_username, claims.value.sub]) {
-    if (typeof value === "string" && value.length > 0) return value;
-  }
-  return null;
+  if (Option.isNone(claims)) return {};
+  const subject = nonEmpty(claims.value.sub);
+  const identity =
+    nonEmpty(claims.value.email) ?? nonEmpty(claims.value.preferred_username) ?? subject;
+  return {
+    ...(identity === undefined ? {} : { identity }),
+    ...(subject === undefined ? {} : { subject }),
+  };
 }
+
+// Clerk names the user `user_id`; OpenID Connect names it `sub`.
+const UserInfoResponse = Schema.Struct({
+  sub: Schema.optional(Schema.String),
+  user_id: Schema.optional(Schema.String),
+});
 
 export class CloudCliCredentialRemovalError extends Schema.TaggedError<CloudCliCredentialRemovalError>()(
   "CloudCliCredentialRemovalError",
@@ -262,6 +278,15 @@ export class CloudCliAuthorizationDeniedError extends Schema.TaggedError<CloudCl
   }
 }
 
+export class CloudCliAccountLookupError extends Schema.TaggedError<CloudCliAccountLookupError>()(
+  "CloudCliAccountLookupError",
+  { cause: Schema.Defect() },
+) {
+  override get message(): string {
+    return "Could not check which account the T3 Connect CLI is signed in to.";
+  }
+}
+
 export const CloudCliTokenManagerError = Schema.Union([
   CloudCliCredentialRemovalError,
   CloudCliCredentialRefreshError,
@@ -269,6 +294,7 @@ export const CloudCliTokenManagerError = Schema.Union([
   CloudCliAuthorizationError,
   CloudCliAuthorizationTimeoutError,
   CloudCliAuthorizationDeniedError,
+  CloudCliAccountLookupError,
 ]);
 export type CloudCliTokenManagerError = typeof CloudCliTokenManagerError.Type;
 export const isCloudCliTokenManagerError = Schema.is(CloudCliTokenManagerError);
@@ -283,6 +309,13 @@ export class CloudCliTokenManager extends Context.Service<
     >;
     readonly getExisting: Effect.Effect<Option.Option<PersistedToken>, CloudCliTokenManagerError>;
     readonly hasCredential: Effect.Effect<boolean, CloudCliTokenManagerError>;
+    /** The saved sign-in as it is, without renewing it. */
+    readonly stored: Effect.Effect<Option.Option<PersistedToken>, CloudCliTokenManagerError>;
+    /**
+     * The id of the account `token` signs in. A sign-in saved without one asks Clerk, once: the
+     * answer is saved with it.
+     */
+    readonly accountId: (token: PersistedToken) => Effect.Effect<string, CloudCliTokenManagerError>;
     readonly store: (token: PersistedToken) => Effect.Effect<void, CloudCliTokenManagerError>;
     readonly clear: Effect.Effect<void, CloudCliTokenManagerError>;
   }
@@ -302,15 +335,15 @@ const readTokenResponse = Effect.fn("cloud.cli_token.read_token_response")(funct
 ) {
   const body = yield* HttpClientResponse.schemaBodyJson(OAuthTokenResponse)(response);
   const now = yield* Clock.currentTimeMillis;
-  const identity = idTokenIdentity(body.id_token);
+  const claims = idTokenClaims(body.id_token);
   return {
     token: {
       accessToken: body.access_token,
       refreshToken: body.refresh_token ?? params.refresh_token ?? "",
       expiresAtEpochMs: now + body.expires_in * 1_000,
-      ...(identity === null ? {} : { identity }),
+      ...claims,
     } satisfies PersistedToken,
-    identity,
+    identity: claims.identity ?? null,
   };
 });
 
@@ -508,9 +541,16 @@ export const make = Effect.gen(function* () {
       refresh_token: token.refreshToken,
       client_id: metadata.clientId,
     });
-    return refreshed.identity === undefined && token.identity !== undefined
-      ? { ...refreshed, identity: token.identity }
-      : refreshed;
+    // A renewal is the same account, and its response may leave the id token out.
+    return {
+      ...refreshed,
+      ...(refreshed.identity === undefined && token.identity !== undefined
+        ? { identity: token.identity }
+        : {}),
+      ...(refreshed.subject === undefined && token.subject !== undefined
+        ? { subject: token.subject }
+        : {}),
+    };
   });
 
   const login = Effect.fn("cloud.cli_token.login")(function* () {
@@ -615,6 +655,38 @@ export const make = Effect.gen(function* () {
       Effect.mapError((cause) => new CloudCliCredentialReadError({ cause })),
     ),
   );
+  const stored = semaphore.withPermits(1)(
+    read().pipe(Effect.mapError((cause) => new CloudCliCredentialReadError({ cause }))),
+  );
+  const accountId = Effect.fn("cloud.cli_token.account_id")(
+    function* (token: PersistedToken) {
+      if (token.subject !== undefined) return token.subject;
+      const metadata = yield* cloudCliOAuthConfig;
+      const info = yield* HttpClientRequest.get(metadata.userInfoEndpoint).pipe(
+        HttpClientRequest.bearerToken(token.accessToken),
+        httpClient.pipe(HttpClient.filterStatusOk).execute,
+        Effect.flatMap(HttpClientResponse.schemaBodyJson(UserInfoResponse)),
+        Effect.timeout(OAUTH_REQUEST_TIMEOUT),
+      );
+      const subject = nonEmpty(info.sub) ?? nonEmpty(info.user_id);
+      if (subject === undefined) {
+        return yield* new CloudCliAccountLookupError({ cause: "no-subject" });
+      }
+      // Another sign-in may have replaced this one while Clerk answered.
+      yield* semaphore.withPermits(1)(
+        Effect.gen(function* () {
+          const current = yield* read();
+          if (Option.isSome(current) && current.value.accessToken === token.accessToken) {
+            yield* persist({ ...current.value, subject });
+          }
+        }),
+      );
+      return subject;
+    },
+    Effect.mapError((cause) =>
+      isCloudCliTokenManagerError(cause) ? cause : new CloudCliAccountLookupError({ cause }),
+    ),
+  );
   const get = semaphore.withPermits(1)(
     Effect.gen(function* () {
       const token = yield* getExistingNoLock().pipe(
@@ -645,7 +717,15 @@ export const make = Effect.gen(function* () {
     );
   });
 
-  return CloudCliTokenManager.of({ get, getExisting, hasCredential, store, clear });
+  return CloudCliTokenManager.of({
+    get,
+    getExisting,
+    hasCredential,
+    stored,
+    accountId,
+    store,
+    clear,
+  });
 });
 
 export const layer = Layer.effect(CloudCliTokenManager, make);

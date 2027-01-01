@@ -62,6 +62,16 @@ export const setCliDesiredCloudLink = Effect.fn("cloud.cli_state.set_desired")(f
   }
 });
 
+/** The account a link in force belongs to. A revoked link has no owner: linking replaces it. */
+export const readActiveLinkOwner = Effect.gen(function* () {
+  const secrets = yield* ServerSecretStore.ServerSecretStore;
+  const owner = yield* secrets.get(CLOUD_LINKED_USER_ID);
+  if (Option.isNone(owner) || Option.isSome(yield* secrets.get(CLOUD_LINK_REVOKED))) {
+    return null;
+  }
+  return new TextDecoder().decode(owner.value);
+});
+
 export const dropRevokedCloudLink = Effect.gen(function* () {
   const secrets = yield* ServerSecretStore.ServerSecretStore;
   if (Option.isNone(yield* secrets.get(CLOUD_LINK_REVOKED))) {

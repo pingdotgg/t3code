@@ -7848,6 +7848,8 @@
   "9ad09de728f6ef95": "Turn off the managed tunnel?",
   "0aba2562528266bd": ["This device loses its connection to ", ["environments"], "."],
   "7a51c7bdce99ab47": ["You can't turn it back on from here for ", ["environments"], "."],
+  "6b92fbd92de81783": "Linked to a different T3 Connect account",
+  "4847013a5039ddc3": "On the host, turn off agent activity first, then T3 Connect, or run `t3 connect unlink`. Turn the options you need back on with this account.",
   "a9698336bd4db2c3": ["Fix: ", ["fix"]],
   "5bc460c4c96a778f": "Wait until the current T3 Connect settings can be read.",
   "5517dfe58a4742e8": "Filter settings environments",

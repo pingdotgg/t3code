@@ -379,6 +379,45 @@ describe("releaseManagedTunnelOnShutdown", () => {
     }).pipe(run);
   });
 
+  it.effect.each([
+    { signedInAs: "user-new", relayRequests: 0 },
+    { signedInAs: "user-old", relayRequests: 1 },
+  ])(
+    "asks the relay for a startup link as $signedInAs only when no other account holds it",
+    ({ signedInAs, relayRequests }) => {
+      // A publish-only link is asked for again on every start, as whoever the CLI signs in.
+      const { values, requests, run } = makeReleaseHarness([
+        [RELAY_URL_SECRET, "https://relay.example.test"],
+        [CLOUD_LINKED_USER_ID, "user-old"],
+        [RELAY_ENVIRONMENT_CREDENTIAL_SECRET, "old-credential"],
+        [CLOUD_CLI_DESIRED_LINK_SECRET, "publish_only"],
+      ]);
+
+      return Effect.gen(function* () {
+        const link = yield* CloudLink.CloudLink;
+        values.set(
+          "cloud-cli-oauth-token",
+          new TextEncoder().encode(JSON.stringify({ ...cliToken, subject: signedInAs })),
+        );
+
+        const error = yield* Effect.flip(
+          link.reconcileDesiredLinkIfStillDesired("http://127.0.0.1:3773"),
+        );
+
+        // The relay revokes the other account's link when it takes a link request, so the
+        // refusal has to come before the first one. The harness relay answers the owner's
+        // request with a body the link cannot be read from.
+        expect(error._tag === "CloudLinkAccountMismatchError").toBe(relayRequests === 0);
+        expect(requests.map((request) => request.url)).toEqual(
+          relayRequests === 0
+            ? []
+            : ["https://relay.example.test/v1/client/environment-link-challenges"],
+        );
+        expect(new TextDecoder().decode(values.get(CLOUD_LINKED_USER_ID))).toBe("user-old");
+      }).pipe(run);
+    },
+  );
+
   it.effect("stops the connector, releases the relay tunnel, and drops the dead token", () => {
     const { values, applyConfigCalls, requests, run } = makeReleaseHarness(managedLinkSecrets);
 

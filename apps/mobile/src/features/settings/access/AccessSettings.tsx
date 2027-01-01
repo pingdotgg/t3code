@@ -128,21 +128,23 @@ export function AccessSettingsSection(props: {
           />
         );
       })}
-      {tunnelProblems(settings, messages).map(({ environmentId, label, message, helpUrl }) => (
-        <ListRow
-          key={environmentId}
-          icon="exclamationmark.triangle"
-          label={gt`Tunnel not working`}
-          description={label}
-          oneLine
-          onPress={() =>
-            Dialog.alert(gt`Tunnel not working`, message, [
-              { text: gt`Close`, style: "cancel" },
-              { text: gt`More info`, onPress: () => void Linking.openURL(helpUrl) },
-            ])
-          }
-        />
-      ))}
+      {tunnelProblems(settings, messages).map(
+        ({ environmentId, label, title, message, helpUrl }) => (
+          <ListRow
+            key={environmentId}
+            icon="exclamationmark.triangle"
+            label={title}
+            description={label}
+            oneLine
+            onPress={() =>
+              Dialog.alert(title, message, [
+                { text: gt`Close`, style: "cancel" },
+                { text: gt`More info`, onPress: () => void Linking.openURL(helpUrl) },
+              ])
+            }
+          />
+        ),
+      )}
       {settings.map(({ environment: { environmentId, label }, linkFailure }) =>
         linkFailure === null ? null : (
           <ListRow
