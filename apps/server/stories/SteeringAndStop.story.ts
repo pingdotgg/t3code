@@ -44,26 +44,6 @@ describe("Spec: Steering & Completion Races", () => {
     );
   });
 
-  it.effect("a stale hold cannot stop a newer pending steer or deliver the old text", () => {
-    const thread = Thread.ref("replace-steer");
-    return story(
-      Story.runningTurn(thread, "first"),
-      Story.when(Thread.send(thread, "old", { deliveryIntent: "auto", stageSteer: true })),
-      Story.advance("4 seconds"),
-      Story.when(Thread.holdLatestSteer(thread)),
-      Story.when(Thread.editQueued(thread, 0, { text: "new" })),
-      Story.when(Thread.holdLatestSteer(thread, CommandId.make("stale"))),
-      Story.rejected("OrchestratorDispatchError", /no longer waiting to steer/),
-      Story.advance("2 seconds"),
-      Story.runs(thread, ["running", "queued"]),
-      Story.advance("3 seconds"),
-      Story.call(Provider.steerTurn, { threadId: thread, text: "new" }),
-      Story.succeed(Provider.steerTurn),
-      Story.emit(Provider.turnCompleted(thread)),
-      Story.runs(thread, ["completed", "cancelled"]),
-    );
-  });
-
   it.effect("canceling an edit restores the original steer once, even on receipt replay", () => {
     const thread = Thread.ref("discard-edit");
     const revision = CommandId.make("original-steer");
@@ -89,20 +69,30 @@ describe("Spec: Steering & Completion Races", () => {
     );
   });
 
-  it.effect("a delayed Cancel from another client cannot release a newer edit", () => {
+  it.effect("stale edits, removals and delayed Cancel cannot change a newer draft", () => {
     const thread = Thread.ref("stale-cancel");
     const revision = CommandId.make("first-revision");
     return story(
       Story.runningTurn(thread, "first"),
       Story.when(
-        Thread.send(thread, "original", {
+        Thread.send(thread, "old", {
           commandId: revision,
-          deliveryIntent: "steer",
+          deliveryIntent: "auto",
           stageSteer: true,
         }),
       ),
-      Story.when(Thread.holdLatestSteer(thread)),
-      Story.when(Thread.editQueued(thread, 0, { text: "saved" })),
+      Story.advance("4 seconds"),
+      Story.when(Thread.holdLatestSteer(thread, revision)),
+      Story.when(Thread.editQueued(thread, 0, { text: "saved", expectedSteerRevision: revision })),
+      Story.when(Thread.holdLatestSteer(thread, revision)),
+      Story.rejected("OrchestratorDispatchError", /no longer waiting to steer/),
+      Story.when(Thread.editQueued(thread, 0, { text: "stale", expectedSteerRevision: revision })),
+      Story.rejected("OrchestratorCommandRejectedError", /has changed/),
+      Story.when(Thread.cancelQueued(thread, 0, revision)),
+      Story.rejected("OrchestratorDispatchError", /has changed/),
+      // The old deadline must not promote the revision saved four seconds later.
+      Story.advance("2 seconds"),
+      Story.runs(thread, ["running", "queued"]),
       Story.when(Thread.holdLatestSteer(thread)),
       Story.when(Thread.holdLatestSteer(thread, revision, true)),
       Story.advance("6 seconds"),
@@ -170,31 +160,6 @@ describe("Spec: Steering & Completion Races", () => {
     );
   });
 
-  it.effect("a stale editor cannot overwrite or remove a newer pending steer", () => {
-    const thread = Thread.ref("stale-editor");
-    const revision = CommandId.make("original-steer");
-    return story(
-      Story.runningTurn(thread, "first"),
-      Story.when(
-        Thread.send(thread, "original", {
-          commandId: revision,
-          deliveryIntent: "steer",
-          stageSteer: true,
-        }),
-      ),
-      Story.when(Thread.holdLatestSteer(thread, revision)),
-      Story.when(Thread.editQueued(thread, 0, { text: "saved", expectedSteerRevision: revision })),
-      Story.when(Thread.editQueued(thread, 0, { text: "stale", expectedSteerRevision: revision })),
-      Story.rejected("OrchestratorCommandRejectedError", /has changed/),
-      Story.when(Thread.cancelQueued(thread, 0, revision)),
-      Story.rejected("OrchestratorDispatchError", /has changed/),
-      Story.advance("5 seconds"),
-      Story.call(Provider.steerTurn, { threadId: thread, text: "saved" }),
-      Story.succeed(Provider.steerTurn),
-      Story.emit(Provider.turnCompleted(thread)),
-    );
-  });
-
   it.effect("promoting a pending steer preserves a newer model pick", () => {
     const thread = Thread.ref("steer-model");
     const picked = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.5" };
@@ -221,9 +186,7 @@ describe("Spec: Steering & Completion Races", () => {
       Story.when(composerSteer(thread, "original")),
       Story.when(Thread.holdLatestSteer(thread)),
       Story.when(Thread.stop(thread)),
-      Story.call(Provider.interruptTurn, { threadId: thread }),
-      Story.succeed(Provider.interruptTurn),
-      Story.emit(Provider.turnInterrupted(thread)),
+      Story.turnInterrupts(thread),
       Story.when(Thread.resumeQueue(thread)),
       Story.advance("6 seconds"),
       Story.runs(thread, ["interrupted", "queued:held"]),
