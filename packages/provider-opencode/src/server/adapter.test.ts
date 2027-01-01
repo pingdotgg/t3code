@@ -3225,6 +3225,48 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
       }),
   );
 
+  it.effect.each([
+    ["ended before it", "ProviderAdapterSteerDeclinedError"],
+    ["fails while it is prepared", "ProviderAdapterSteerDeclinedError"],
+    ["fails while it is sent", "ProviderAdapterSteerRunError"],
+  ] as const)("answers a steer when the turn %s", ([timing, expected]) =>
+    Effect.gen(function* () {
+      const [reached, release] = [gate<void>(), gate<void>()];
+      const hold = async () => (reached.resolve(), await release.promise);
+      let prompts = 0;
+      const { thread, push } = yield* openHarness({
+        suffix: "late-steer",
+        sdk: {
+          command: {
+            list: async () => {
+              if (timing === "fails while it is prepared") await hold();
+              return ok([]);
+            },
+          },
+        },
+        session: {
+          promptAsync: async () => {
+            if (++prompts === 1) return ok(true);
+            await hold();
+            throw new Error("socket closed");
+          },
+        },
+      });
+      const turn = yield* thread.startTurn("hello");
+      const messageId = MessageId.make("message:late-steer");
+      const send = turn.steer("/late steer", { messageId }).pipe(Effect.flip);
+      const during = timing === "ended before it" ? undefined : yield* Effect.forkScoped(send);
+      if (during) yield* wait(reached);
+      yield* push(ev.error("UnknownError", { message: "Provider failed" }));
+      assert.equal((yield* turn.awaitTerminal()).status, "failed");
+      release.resolve();
+      if (during) assert.equal((yield* Fiber.join(during))._tag, expected);
+      // The worker's retry must not run a message OpenCode may already have.
+      assert.equal((yield* send)._tag, expected);
+      assert.equal(prompts, timing === "fails while it is sent" ? 2 : 1);
+    }),
+  );
+
   it.effect.each(["preparing", "submitted"] as const)("stops a pending prompt (%s)", (stage) =>
     Effect.gen(function* () {
       const [promptStarted, abortCalled] = [gate<void>(), gate<void>()];

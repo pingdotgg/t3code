@@ -3433,7 +3433,13 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           ...promptSeq(),
           execStart(),
           ...(status === "failed"
-            ? req("skill.list", { "location[directory]": WORK }, dirResp([]))
+            ? req(
+                "skill.list",
+                { "location[directory]": WORK },
+                dirResp([
+                  { id: "greet", name: "greet", path: `${WORK}/SKILL.md`, content: "Say hello." },
+                ]),
+              )
             : []),
           status === "failed"
             ? ev(
@@ -3519,6 +3525,8 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         else yield* send;
         yield* turn.interrupt();
         yield* turn.awaitTerminal();
+        // Already delivered, so a retry after the end must not be declined into a second run.
+        yield* send;
         assert.lengthOf(prompts, 2);
         assert.deepEqual(
           harness.eventsOf("steer.updated").map((e) => e.status),
