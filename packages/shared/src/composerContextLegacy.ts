@@ -10,6 +10,7 @@ import * as Schema from "effect/Schema";
 
 import {
   formatComposerContextReference,
+  isInsideMarkdownCode,
   sanitizeComposerContextLabel,
 } from "./composerContextReferences.ts";
 import { blankMarkdownCode } from "./markdownLinks.ts";
@@ -420,7 +421,8 @@ function urlScanner(text: string): (at: number) => boolean {
 /** First standalone `label` outside Markdown code, paths and addresses, or -1. */
 export function indexOfStandaloneTerminalLabel(text: string, label: string): number {
   if (!text.includes(label)) return -1;
-  const prose = blankMarkdownCode(text);
+  // Markdown ignores a leading BOM. Keep its offset without indenting the first line.
+  const prose = blankMarkdownCode(text.replace(/^\uFEFF/, "\n"));
   const isInsideUrl = urlScanner(text);
   let at = prose.indexOf(label);
   // Alternation instead of a character class: on Electron 44's V8 (15.2) a class
@@ -543,13 +545,18 @@ export function upgradeLegacyContextMessage(text: string): UpgradedLegacyContext
     ...elements,
     ...previews,
     ...appendedReviews,
-  ].map((record) => formatComposerContextReference(record));
-  const upgradedText =
-    appended.length === 0
-      ? body
-      : body.length > 0
-        ? `${body}\n\n${appended.join(" ")}`
-        : appended.join(" ");
+  ]
+    .map((record) => formatComposerContextReference(record))
+    .join(" ");
+  let upgradedText = [body, appended].filter(Boolean).join("\n\n");
+  // An open top-level fence swallows appended links. Leave the example itself untouched.
+  if (
+    placedTerminals.size < terminals.length &&
+    (body.includes("```") || body.includes("~~~")) &&
+    isInsideMarkdownCode(upgradedText, body.length + 2)
+  ) {
+    upgradedText = body.replace(/^\uFEFF?/, (bom) => `${bom}${appended}\n\n`);
+  }
 
   const records = [...terminals, ...elements, ...previews, ...reviews];
   // Conversion is atomic: keep the source if any record would be dropped on the wire.
