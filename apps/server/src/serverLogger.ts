@@ -41,12 +41,29 @@ function prettyCauseFields(value: unknown): unknown {
   const descriptors = Object.getOwnPropertyDescriptors(value);
   let changed = false;
   for (const descriptor of Object.values(descriptors)) {
-    if ("value" in descriptor && Cause.isCause(descriptor.value)) {
+    if (!("value" in descriptor)) continue;
+    if (Cause.isCause(descriptor.value)) {
       descriptor.value = Cause.pretty(descriptor.value);
+      changed = true;
+    } else if (descriptor.value instanceof Error && descriptor.value.cause instanceof Error) {
+      descriptor.value = prettyErrorCause(descriptor.value, descriptor.value.cause);
       changed = true;
     }
   }
   return changed ? Object.create(prototype, descriptors) : value;
+}
+
+// The error keeps its own fields, such as the failed operation; only the chain below it is too deep to print.
+function prettyErrorCause(error: Error, cause: Error): unknown {
+  return Object.create(Object.getPrototypeOf(error), {
+    ...Object.getOwnPropertyDescriptors(error),
+    // V8's own stack getter returns nothing on a copy.
+    stack: { value: error.stack },
+    cause: {
+      value: Cause.pretty(SharedObservability.redactCauseCredentials(Cause.fail(cause))),
+      enumerable: true,
+    },
+  });
 }
 
 export const layer = Effect.gen(function* () {
