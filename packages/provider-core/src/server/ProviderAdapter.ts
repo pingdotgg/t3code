@@ -816,7 +816,14 @@ export interface ProviderAdapterForkThreadInput {
   readonly sourceRunHasAssistantMessage?: Effect.Effect<boolean>;
   /** The message that started the run `providerTurnId` belongs to. */
   readonly message?: Pick<OrchestrationV2ConversationMessage, "role" | "text" | "attachments"> &
-    Partial<Pick<OrchestrationV2ConversationMessage, "createdBy" | "creationSource">>;
+    Partial<
+      Pick<OrchestrationV2ConversationMessage, "createdBy" | "creationSource" | "notification">
+    >;
+  /** Reads the saved messages of an earlier source turn's run and the turn before it. */
+  readonly readEarlierTurn?: (turn: OrchestrationV2ProviderTurn) => Effect.Effect<{
+    readonly messages: ReadonlyArray<OrchestrationV2ConversationMessage>;
+    readonly previous: OrchestrationV2ProviderTurn | undefined;
+  }>;
   readonly targetThreadId: ThreadId;
   readonly ownerNodeId?: NodeId;
   readonly modelSelection?: ModelSelection;
@@ -970,6 +977,11 @@ export interface ProviderAdapterSessionRuntime {
    * on the work or the server. It only lifts the idle-pin cap; releasing keeps the task roster.
    */
   readonly hasProcessBoundBackgroundWork?: Effect.Effect<boolean>;
+  /**
+   * Resolves once the process that runs this session's work has exited. Set only if T3 owns that
+   * process, so that its exit ends every tool call and task a released session left open.
+   */
+  readonly processExit?: Effect.Effect<void>;
   /**
    * Whether a network change may now end an idle session before its timeout, or unload the idle
    * thread of a shared one. Set it only if that closes the connection to the model, the agent can
