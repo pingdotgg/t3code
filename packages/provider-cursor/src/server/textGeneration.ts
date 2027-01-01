@@ -1,6 +1,6 @@
 import * as FileSystem from "effect/FileSystem";
 
-import type { AgentOptions, RunResult, SDKModel } from "@cursor/sdk";
+import type { AgentOptions, RunResult, SDKImage, SDKModel } from "@cursor/sdk";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
@@ -9,14 +9,21 @@ import type { ProviderSetupError } from "@t3tools/contracts/providerSetup";
 import type { ServerProviderModel } from "@t3tools/contracts/server";
 import type { CursorSettings } from "../settings.ts";
 
+import { isProviderNativeImageAttachment } from "@t3tools/provider-core/server/attachmentPrompt";
+import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import * as TextGenerationOperations from "@t3tools/provider-core/server/textGenerationOperations";
 import { cursorSdkModelSelection } from "./sdkModel.ts";
 import type { CursorAuth } from "./auth.ts";
 import * as CursorAgentSdk from "./CursorAgentSdk.ts";
+import { cursorLimitKind } from "./limitFailure.ts";
 import * as CursorSdk from "./CursorSdk.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
+import { workerHomeDirectory } from "./workerEnvironment.ts";
 
 const CURSOR_TIMEOUT_MS = 180_000;
+// Each image adds latency, and a new worktree's agent waits at most 20 seconds for its branch name.
+const MAX_IMAGES = 4;
 
 const isTextGenerationError = Schema.is(TextGenerationError);
 
@@ -39,9 +46,14 @@ function cursorSdkResultDetail(result: RunResult): string {
     case "cancelled":
       return "Cursor SDK request was cancelled.";
     case "error":
-      return CursorAgentSdk.isCursorUsageLimitError(result.error)
-        ? "Grok Build usage limit reached. Try again later or choose another text-generation provider."
-        : "Cursor SDK request finished with an error.";
+      switch (cursorLimitKind(result.error)) {
+        case "usage":
+          return "Grok Build usage limit reached. Try again later or choose another text-generation provider.";
+        case "rate":
+          return "Grok Build is rate-limiting requests or temporarily out of capacity. Try again shortly or choose another text-generation provider.";
+        case undefined:
+          return "Cursor SDK request finished with an error.";
+      }
     case "finished":
       return "Cursor SDK returned empty output.";
   }
@@ -49,14 +61,18 @@ function cursorSdkResultDetail(result: RunResult): string {
 
 const runCursorTextGenerationWithStore = <E>(input: {
   readonly Agent: ReturnType<CursorSdk.CursorSdk["Service"]["load"]>["Agent"];
+  readonly emptyFs: ReturnType<CursorSdk.CursorSdk["Service"]["load"]>["emptyFs"];
   readonly store: NonNullable<NonNullable<AgentOptions["local"]>["store"]>;
   readonly prompt: string;
+  readonly images?: CursorAgentSdk.CursorAgentSdkTextGenerateInput["images"];
   readonly apiKey: string;
   readonly model: NonNullable<AgentOptions["model"]>;
   readonly cwd: string;
   readonly mapError: (step: "create" | "dispose" | "send" | "cancel" | "wait", cause: unknown) => E;
   readonly logDisposeErrors?: boolean;
 }): Effect.Effect<RunResult, E> => {
+  const images = input.images ?? [];
+  const message = images.length === 0 ? input.prompt : { text: input.prompt, images };
   const agentOptions = {
     apiKey: input.apiKey,
     mode: "agent",
@@ -69,6 +85,9 @@ const runCursorTextGenerationWithStore = <E>(input: {
       sandboxOptions: { enabled: true },
       settingSources: [],
       enableAgentRetries: true,
+      // The SDK saves a copy of each image in its project folder. A virtual file system keeps
+      // those copies in memory for this run only, not under ~/.cursor/projects.
+      ...(images.length === 0 ? {} : { fs: input.emptyFs() }),
     },
   } satisfies AgentOptions;
 
@@ -108,7 +127,7 @@ const runCursorTextGenerationWithStore = <E>(input: {
       { interruptible: true },
     );
     const run = yield* Effect.tryPromise({
-      try: (signal) => agent.send(input.prompt, { signal }),
+      try: (signal) => agent.send(message, { signal }),
       catch: (cause) => input.mapError("send", cause),
     });
     yield* Effect.addFinalizer(() =>
@@ -138,7 +157,7 @@ const runCursorTextGenerationWithStore = <E>(input: {
 export const runCursorTextGenerationInProcess = Effect.fn("CursorTextGeneration.runInProcess")(
   function* (input: CursorAgentSdk.CursorAgentSdkTextGenerateInput) {
     const sdk = yield* CursorSdk.CursorSdk;
-    const { Agent } = yield* Effect.try({
+    const { Agent, emptyFs } = yield* Effect.try({
       try: sdk.load,
       catch: (cause) =>
         new CursorAgentSdk.CursorAgentSdkRunnerError({ method: "textGenerate.load", cause }),
@@ -161,8 +180,10 @@ export const runCursorTextGenerationInProcess = Effect.fn("CursorTextGeneration.
     );
     return yield* runCursorTextGenerationWithStore({
       Agent,
+      emptyFs,
       store: Object.assign(store, { persistRunEvents: false }),
       prompt: input.prompt,
+      images: input.images,
       apiKey: input.apiKey,
       model: input.model,
       cwd: input.cwd,
@@ -184,6 +205,7 @@ export const makeCursorTextGeneration = Effect.fn("makeCursorTextGeneration")(fu
 ) {
   const fs = yield* FileSystem.FileSystem;
   const sdk = yield* CursorSdk.CursorSdk;
+  const { resolveAttachmentPath } = yield* ProviderHost.ProviderHost;
   const resolvedEnvironment = environment ?? process.env;
 
   const resolveCursorApiKey = Effect.fn("CursorTextGeneration.resolveCursorApiKey")(function* (
@@ -209,6 +231,26 @@ export const makeCursorTextGeneration = Effect.fn("makeCursorTextGeneration")(fu
     return apiKey;
   });
 
+  // A missing image is left out, so the request still gets an answer from its text.
+  const readImages = Effect.fn("CursorTextGeneration.readImages")(function* (
+    attachments: TextGenerationOperations.Request<Schema.Top>["attachments"],
+  ) {
+    const images: Array<SDKImage> = [];
+    for (const attachment of attachments ?? []) {
+      if (images.length === MAX_IMAGES) break;
+      if (!isProviderNativeImageAttachment(attachment)) continue;
+      const path = resolveAttachmentPath(attachment);
+      if (path === null) continue;
+      const bytes = yield* fs.readFile(path).pipe(Effect.orElseSucceed(() => null));
+      if (bytes === null) continue;
+      images.push({
+        data: Buffer.from(bytes).toString("base64"),
+        mimeType: imageMimeTypeFromBytes(bytes) ?? attachment.mimeType,
+      });
+    }
+    return images;
+  });
+
   const runCursorJson: TextGenerationOperations.Runner = Effect.fn(
     "CursorTextGeneration.runCursorJson",
   )(
@@ -218,8 +260,13 @@ export const makeCursorTextGeneration = Effect.fn("makeCursorTextGeneration")(fu
       const apiKey = yield* resolveCursorApiKey(operation);
       const sdkFailure = (detail: string) => (cause: unknown) =>
         new TextGenerationError({ operation, detail, cause });
+      const runInWorker = sdkRunner?.textGenerate;
+      const sandboxHome =
+        runInWorker !== undefined
+          ? yield* workerHomeDirectory(environment)
+          : yield* HostProcess.HomeDirectory;
       // sandbox.json expands writable paths independently of settingSources; the public API cannot override it.
-      if (yield* fs.exists(`${yield* HostProcess.HomeDirectory}/.cursor/sandbox.json`)) {
+      if (yield* fs.exists(`${sandboxHome}/.cursor/sandbox.json`)) {
         return yield* new TextGenerationError({
           operation,
           detail:
@@ -234,18 +281,19 @@ export const makeCursorTextGeneration = Effect.fn("makeCursorTextGeneration")(fu
         getModels?.() ?? [],
         getSdkModels?.() ?? [],
       );
-      const runInWorker = sdkRunner?.textGenerate;
+      const images = yield* readImages(input.attachments);
       let executePrompt: Effect.Effect<RunResult, TextGenerationError>;
       if (runInWorker !== undefined) {
         executePrompt = runInWorker({
           prompt,
+          images,
           apiKey,
           model: resolvedModel,
           cwd,
           stateRoot,
         }).pipe(Effect.mapError((error) => sdkFailure(workerTextGenerationDetail(error))(error)));
       } else {
-        const { Agent } = yield* Effect.try({
+        const { Agent, emptyFs } = yield* Effect.try({
           try: sdk.load,
           catch: sdkFailure("Cursor SDK could not be loaded."),
         });
@@ -270,8 +318,10 @@ export const makeCursorTextGeneration = Effect.fn("makeCursorTextGeneration")(fu
         } as const;
         executePrompt = runCursorTextGenerationWithStore({
           Agent,
+          emptyFs,
           store: Object.assign(store, { persistRunEvents: false }),
           prompt,
+          images,
           apiKey,
           model: resolvedModel,
           cwd,
