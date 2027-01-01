@@ -134,7 +134,7 @@ export function exitCodeBlockOnClosingFence(
     const code = block.text.slice(0, Math.max(0, lineStart - 1));
     const rest = newlineAfter === -1 ? [] : block.text.slice(newlineAfter + 1).split("\n");
     const closed = node.type.create(
-      { ...node.attrs, close: `\n${line}` },
+      { ...node.attrs, close: `\n${line}`, hasBodyLine: lineStart > 0 },
       code ? schema.text(code) : null,
     );
     const start = state.selection.$from.before();
