@@ -1,6 +1,5 @@
 import { useAndroidFloatingTabs } from "../settings/appearance/AppearancePreferencesProvider";
 import { type ReactNode, use, useRef, useState } from "react";
-import { useKeyboardState } from "react-native-keyboard-controller";
 import { Platform, View } from "react-native";
 import { part, plural, useGT } from "gt-react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -11,6 +10,7 @@ import {
   useNativeLayoutMetrics,
   useNativeColumnLayoutMetrics,
 } from "../../native/native-layout-metrics";
+import { usePageKeyboardHeight } from "../keyboard/usePageKeyboardHeight";
 import { workspaceSearchBottomClearance } from "../layout/workspace/workspace-tabs-state";
 import {
   useWorkspaceTabControls,
@@ -47,7 +47,7 @@ export function ThreadUndoNotice(props: {
   const workspace = useWorkspaceTabControls();
   const threadsTab = useWorkspaceTabsSelector((state) => state.tabs.threads);
   const deviceType = useDeviceType();
-  const keyboardHeight = useKeyboardState((keyboard) => keyboard.height);
+  const keyboardHeight = usePageKeyboardHeight();
   const fabTop = use(FabTopContext);
   const horizontalInsets =
     Platform.OS === "ios"
@@ -59,7 +59,8 @@ export function ThreadUndoNotice(props: {
   const workspacePadding =
     useDuoBottomBarInset() === undefined
       ? deviceType === "phone" && keyboardHeight === 0
-        ? Math.min(32, insets.bottom)
+        ? // The compact workspace zeroes `insets.bottom` for its content; the clearance has the real one.
+          Math.min(32, rootMetrics?.safeArea.bottom ?? insets.bottom)
         : 16
       : 8;
   // Replacing a notice must also cancel the native gesture tracking the old one.
@@ -72,6 +73,8 @@ export function ThreadUndoNotice(props: {
   const foldedResting =
     rootMetrics?.hasHinge &&
     rootMetrics.horizontalSizeClass === "compact" &&
+    // Without the rail the tabs run along the bottom, where level with them means behind them.
+    rootMetrics.verticalBarEdge !== "none" &&
     threadsTab?.searchMode === "resting";
   const bottom =
     Platform.OS === "ios"

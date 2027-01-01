@@ -109,6 +109,7 @@ export interface CheckpointRollbackServiceV2Shape {
     readonly restoreFiles?: boolean;
     /** The rewind command: names the request when repositories are reported as left unrestored. */
     readonly requestId?: CommandId;
+    readonly requestedAt?: DateTime.Utc;
   }) => Effect.Effect<void, CheckpointRollbackExecutionError>;
 }
 
@@ -180,6 +181,7 @@ export const layer: Layer.Layer<
       readonly scopeId: CheckpointScopeId;
       readonly restoreFiles?: boolean;
       readonly requestId?: CommandId;
+      readonly requestedAt?: DateTime.Utc;
     }) {
       // A leftover folder set aside for a new checkout, kept until the session opens: the
       // provider can still change (reconcile) until then, and any failure puts the folder back.
@@ -390,14 +392,15 @@ export const layer: Layer.Layer<
       if (restoreFiles && !(yield* isolated)) return yield* sharedWorkspace();
 
       // Before the provider conversation changes: a rewind with nothing to restore is refused.
-      const readable =
-        restoreFiles && taskFolder !== null
-          ? yield* checkpoints.repositoryScopesIfReadable({
-              rootScope: scope,
-              projectId: context.thread.projectId,
-              worktreePath,
-            })
-          : [];
+      // Outside a task folder these are the worktree's submodules. They restore with the worktree,
+      // from its checkpoint: their own snapshots have gaps, and go when the worktree is removed.
+      const readable = restoreFiles
+        ? yield* checkpoints.repositoryScopesIfReadable({
+            rootScope: scope,
+            projectId: context.thread.projectId,
+            worktreePath,
+          })
+        : [];
       // Unknown repositories are not "none": the rewind would leave their changes unmentioned.
       if (readable === null) {
         return yield* new CheckpointRollbackExecutionError({
@@ -413,7 +416,8 @@ export const layer: Layer.Layer<
         repositories.length === 0
           ? []
           : (yield* projections.getCheckpointContext(input.threadId)).checkpoints;
-      const repositoryTargets = repositories.flatMap((repository) => {
+      const ownTargets = taskFolder === null ? [] : repositories;
+      const repositoryTargets = ownTargets.flatMap((repository) => {
         const target = repositoryRewindCheckpoint(
           recorded.filter((candidate) => candidate.scopeId === repository.id),
           targetOrdinal,
@@ -421,7 +425,7 @@ export const layer: Layer.Layer<
         return target === null ? [] : [{ scope: repository, checkpoint: target }];
       });
       // Changed by a discarded run, with no snapshot of how it was before: left as it is.
-      const unrestorable = repositories.filter(
+      const changedWithoutTarget = repositories.filter(
         (repository) =>
           !repositoryTargets.some((target) => target.scope.id === repository.id) &&
           recorded.some(
@@ -431,6 +435,15 @@ export const layer: Layer.Layer<
               candidate.status !== "stale" &&
               (candidate.status === "ready" || candidate.runId !== null),
           ),
+      );
+      const restoredWithWorktree =
+        taskFolder !== null
+          ? []
+          : yield* Effect.filter(changedWithoutTarget, (submodule) =>
+              checkpoints.hasSnapshot({ cwd: submodule.cwd, checkpointRef: checkpoint.ref }),
+            );
+      const unrestorable = changedWithoutTarget.filter(
+        (repository) => !restoredWithWorktree.includes(repository),
       );
       if (unrestorable.length > 0) {
         yield* Effect.logWarning("Edit from here cannot restore repositories without a snapshot", {
@@ -445,7 +458,12 @@ export const layer: Layer.Layer<
       if (restoreFiles && restoreTargets.length === 0) return yield* invalidTarget();
       // A shortened provider conversation cannot be put back, so a restore known to fail stops here.
       if (restoreFiles) {
-        yield* checkpoints.validateRestore({ targets: restoreTargets });
+        yield* checkpoints.validateRestore({
+          targets: [
+            ...restoreTargets,
+            ...restoredWithWorktree.map((submodule) => ({ scope: submodule, checkpoint })),
+          ],
+        });
       }
 
       // Rolled-back turns remain in audit history but no longer exist in the provider conversation.
@@ -541,7 +559,12 @@ export const layer: Layer.Layer<
                 restoreFiles,
               });
       if (restoreFiles) {
-        yield* checkpoints.restore({ targets: restoreTargets, scopes: [scope, ...repositories] });
+        yield* checkpoints.restore({
+          targets: restoreTargets,
+          scopes: [scope, ...ownTargets],
+          ...(input.requestId === undefined ? {} : { requestId: input.requestId }),
+          ...(input.requestedAt === undefined ? {} : { requestedAt: input.requestedAt }),
+        });
       }
       // Lock against full-row thread writes that could restore the old native session after rollback.
       const committed = yield* threadCommands.withLock(

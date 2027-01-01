@@ -34,6 +34,7 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as Config from "../config.ts";
+import { fileSystemBlockSize } from "../fileSystemBlockSize.ts";
 import { macAgentUsage } from "./Model.ts";
 import * as NativeTelemetryClient from "./NativeTelemetryClient.ts";
 import { readWindowsFixedDrivesNative, type WindowsFixedDrive } from "./windowsFixedDrives.ts";
@@ -64,6 +65,7 @@ interface HostCpuSample {
 interface HostStatfsSample {
   readonly blocks: number;
   readonly bsize: number;
+  readonly frsize?: number;
   readonly bavail: number;
 }
 
@@ -792,11 +794,7 @@ const make = Effect.fn("makeHostResources")(function* () {
 
   // libuv cannot cancel started `statfs`/`realpath` calls; keep separate bounded budgets for primary
   // T3 storage (2) and optional discovery (1) so total probes stay below libuv's 4-worker default.
-  type StatfsResult = {
-    readonly blocks: number;
-    readonly bsize: number;
-    readonly bavail: number;
-  } | null;
+  type StatfsResult = HostStatfsSample | null;
   const pendingStatfs = new Map<
     string,
     { readonly promise: Promise<StatfsResult>; timedOut: boolean }
@@ -858,8 +856,9 @@ const make = Effect.fn("makeHostResources")(function* () {
     }).pipe(
       Effect.map((stats) => {
         if (stats === null) return null;
-        const total = Math.round(stats.blocks * stats.bsize);
-        const free = Math.min(total, Math.max(0, Math.round(stats.bavail * stats.bsize)));
+        const blockSize = fileSystemBlockSize(stats);
+        const total = Math.round(stats.blocks * blockSize);
+        const free = Math.min(total, Math.max(0, Math.round(stats.bavail * blockSize)));
         if (!Number.isSafeInteger(total) || !Number.isSafeInteger(free) || total < 0 || free < 0) {
           return null;
         }

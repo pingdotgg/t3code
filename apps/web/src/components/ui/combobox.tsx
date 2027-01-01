@@ -37,8 +37,24 @@ function Combobox<Value, Multiple extends boolean | undefined = false>(
   );
 }
 
+// Base UI's list navigation otherwise intercepts modified Arrow/Home/End keys.
+const MODIFIED_NAV_KEYS = new Set(["ArrowUp", "ArrowDown", "Home", "End"]);
+export function preventBaseUIModifiedNavKey(
+  event: React.KeyboardEvent<HTMLInputElement> & { preventBaseUIHandler: () => void },
+) {
+  const otherMod = event.ctrlKey || event.shiftKey || event.metaKey;
+  if ((!otherMod && !event.altKey) || !MODIFIED_NAV_KEYS.has(event.key)) return;
+  const opensClosedList =
+    event.altKey &&
+    !otherMod &&
+    event.key === "ArrowDown" &&
+    event.currentTarget.getAttribute("aria-expanded") !== "true";
+  if (!opensClosedList) event.preventBaseUIHandler();
+}
+
 function ComboboxInput({
   className,
+  onKeyDown,
   showTrigger = true,
   showClear = false,
   startAddon,
@@ -76,6 +92,10 @@ function ComboboxInput({
           className,
         )}
         data-slot="combobox-input"
+        onKeyDown={(event) => {
+          onKeyDown?.(event);
+          preventBaseUIModifiedNavKey(event);
+        }}
         render={
           <Input
             className={cn(
