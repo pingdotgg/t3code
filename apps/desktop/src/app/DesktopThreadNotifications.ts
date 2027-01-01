@@ -22,6 +22,7 @@ import { makeComponentLogger } from "./DesktopObservability.ts";
 
 const PREFIX = "t3-thread-v1:";
 const MAX_NOTIFICATIONS = 128;
+const REDELIVERY_WINDOW_MS = 10_000;
 const isTarget = Schema.is(DesktopThreadNotificationTarget);
 
 const xmlText = (value: string) =>
@@ -74,6 +75,7 @@ const make = Effect.gen(function* () {
   const pending = new Map<string, PendingNotification>();
   const activated = new Set<string>();
   let queued: DesktopThreadNotificationTarget | null = null;
+  let delivered: { target: DesktopThreadNotificationTarget; atMs: number } | null = null;
   let listening: Electron.WebContents | null = null;
   let detach: (() => void) | null = null;
   let quitting = false;
@@ -83,11 +85,19 @@ const make = Effect.gen(function* () {
     detach = null;
     listening = null;
   };
+  // A renderer can die after send() but before it opens the thread, and recovery loads the home
+  // route. Redeliver only once, so a thread that crashes the renderer is not reopened forever.
+  const rendererGone = () => {
+    if (delivered && performance.now() - delivered.atMs < REDELIVERY_WINDOW_MS) {
+      queued ??= delivered.target;
+    }
+    stopListening();
+  };
   // A crashed renderer's frame is disposed before "render-process-gone" fires, and send() then
   // drops the event without throwing.
   const liveRenderer = () => {
     if (listening && (listening.isDestroyed() || listening.mainFrame.isDestroyed())) {
-      stopListening();
+      rendererGone();
     }
     return listening;
   };
@@ -115,6 +125,7 @@ const make = Effect.gen(function* () {
   const flush = () => {
     if (!queued || !liveRenderer()) return;
     send({ type: "activated", target: queued });
+    delivered = delivered?.target === queued ? null : { target: queued, atMs: performance.now() };
     queued = null;
   };
   const activate = (target: DesktopThreadNotificationTarget) => {
@@ -243,11 +254,11 @@ const make = Effect.gen(function* () {
           if (event.isMainFrame && !event.isSameDocument) stopListening();
         };
         contents.on("did-start-navigation", onNavigation);
-        contents.on("render-process-gone", stopListening);
+        contents.on("render-process-gone", rendererGone);
         contents.once("destroyed", stopListening);
         detach = () => {
           contents.removeListener("did-start-navigation", onNavigation);
-          contents.removeListener("render-process-gone", stopListening);
+          contents.removeListener("render-process-gone", rendererGone);
           contents.removeListener("destroyed", stopListening);
         };
       }
