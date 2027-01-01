@@ -88,6 +88,7 @@ import { resolveListedAncestorThreadRef } from "@t3tools/client-runtime/state/th
 import { ChevronDownIcon, ListFilterIcon, PlusIcon, XIcon } from "lucide-react";
 import {
   memo,
+  useDeferredValue,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -1260,6 +1261,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const isSearchingThreads = threadSearchQuery.trim().length > 0;
   const showRecentSearches = searchFocused && !isSearchingThreads && recentSearches.length > 0;
   const showThreadList = !isSearchingThreads && (!showRecentSearches || leavingRecentSearches);
+  // Mounting every row can take longer than a keystroke, so the field empties first.
+  const threadListReady = useDeferredValue(showThreadList);
   const allThreads = useQuietThreadShells(isSearchingThreads);
   const threads =
     excludedEnvironmentIds.size === 0
@@ -3930,7 +3933,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               searchInputRef={threadSearchInputRef}
               searchQuery={threadSearchQuery}
               onSearchQueryChange={changeThreadSearch}
-              onSearchFocus={() => setSearchFocused(true)}
+              onSearchFocus={() => {
+                setLeavingRecentSearches(false);
+                setSearchFocused(true);
+              }}
               onSearchKeyDown={handleThreadSearchKeyDown}
               isSearching={isSearchingThreads}
               searchResultKeys={searchResultKeys}
@@ -3997,7 +4003,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                     }
                   }}
                   onBlur={() => {
-                    setLeavingRecentSearches(false);
                     setSearchFocused(false);
                     clearSearchHighlight();
                   }}
@@ -4112,7 +4117,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               )}
             </div>
           ) : null}
-          {showThreadList ? (
+          {showThreadList && (threadListReady || leavingRecentSearches) ? (
             <DndContext
               sensors={dndSensors}
               autoScroll={rowsAtRest ? false : SIDEBAR_AUTO_SCROLL}

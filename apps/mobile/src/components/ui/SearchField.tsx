@@ -13,6 +13,7 @@ export interface SearchFieldProps {
   readonly value: string;
   readonly onChangeText: (value: string) => void;
   readonly onSubmit?: () => void;
+  /** Replaces the clear button's own empty-and-refocus, for an owner that closes the field. */
   readonly onClear?: () => void;
 }
 
@@ -81,7 +82,10 @@ export function SearchField({
           accessibilityRole="button"
           hitSlop={10}
           onPress={() => {
-            onClear?.();
+            if (onClear) {
+              onClear();
+              return;
+            }
             changeText("");
             inputRef.current?.focus();
           }}
