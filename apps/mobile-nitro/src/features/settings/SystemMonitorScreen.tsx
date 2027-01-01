@@ -44,7 +44,6 @@ import { useTheme } from "../../ui/theme.ts";
 import { ThreadBuildHistory } from "../thread/ThreadBuildHistory.tsx";
 import { ThreadProgressCard } from "../thread/ThreadProgressCard.tsx";
 import { ThreadTaskCard } from "../thread/ThreadTaskCard.tsx";
-import { SonyHomeTheater } from "./SonyHomeTheater.tsx";
 import { EnvironmentDoctor } from "./EnvironmentDoctor.tsx";
 import { ListeningPorts } from "./ListeningPorts.tsx";
 import { ProviderLibrary } from "./ProviderLibrary.tsx";
@@ -177,11 +176,6 @@ export function SystemMonitorScreen() {
                     })
                   }
                 />
-              </MonitorBoundary>
-            )}
-            {tab === "overview" && (
-              <MonitorBoundary {...recovery}>
-                <SonyHomeTheater environmentId={host[0]} />
               </MonitorBoundary>
             )}
             <MonitorBoundary key={tab === "processes" ? "overview" : tab} {...recovery}>

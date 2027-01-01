@@ -126,7 +126,7 @@ Open the Mac notch and choose **Find speakers**. Select a speaker on the same tr
 
 Switch between **Mac** and **Sony** above the thread list. Playback, mute, volume, subwoofer and rear speaker controls appear when the current speaker and input support them.
 
-The same setup is available in **Settings → System → Performance** on desktop, web and mobile. The selected AK Code host talks to the speaker over unencrypted HTTP. Only connect on trusted networks.
+On desktop and in desktop browsers, you can also open **Settings → System → Performance** to set up the speaker. The selected AK Code host talks to the speaker over unencrypted HTTP. Only connect on trusted networks.
 
 ![Sony playback and volume controls for a discovered speaker](./docs/screenshots/ak-dark-sony-playback.png)
 
