@@ -1025,12 +1025,13 @@ export const make = Effect.gen(function* () {
         budget: PR_THREAD_CONTEXT_BYTES,
       });
       // A thread can switch models mid-way, and a fork inherits its ancestors' history; credit
-      // every model behind a turn still visible here. Ancestor runs are best-effort.
+      // every model behind a turn still visible here. Ancestor runs are best-effort,
+      // and one that can't be decoded fails its whole read, so read only the visible ones.
       const visibleRunIds = new Set(visibleItems.flatMap((item) => item.runId ?? []));
       const ancestorRuns = yield* Effect.forEach(
         new Set(visibleItems.flatMap((item) => (item.threadId === threadId ? [] : item.threadId))),
         (ancestorId) =>
-          threads.getThreadRecords(ancestorId, ["runs"]).pipe(
+          threads.getThreadRecords(ancestorId, ["runs"], { runIds: [...visibleRunIds] }).pipe(
             Effect.map((records) => records.runs),
             Effect.orElseSucceed(() => []),
           ),
@@ -2611,14 +2612,15 @@ export const make = Effect.gen(function* () {
         .pipe(Effect.map((result) => result.stdout.trim().length > 0));
 
     return yield* Effect.gen(function* () {
-      const [configuredRemote, configuredMerge] = yield* Effect.all(
-        [
-          readLookupConfigValue(cwd, `branch.${headContext.localBranch}.remote`),
-          gitCore.readConfigValue(cwd, `branch.${headContext.localBranch}.merge`),
-        ],
-        { concurrency: "unbounded" },
+      const configuredRemote = yield* readLookupConfigValue(
+        cwd,
+        `branch.${headContext.localBranch}.remote`,
       );
-      if (configuredRemote !== null && configuredRemote !== "." && configuredMerge !== null) {
+      if (
+        configuredRemote !== null &&
+        configuredRemote !== "." &&
+        (yield* gitCore.readConfigValue(cwd, `branch.${headContext.localBranch}.merge`)) !== null
+      ) {
         return false;
       }
 

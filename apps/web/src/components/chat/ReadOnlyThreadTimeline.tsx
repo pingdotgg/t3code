@@ -50,6 +50,10 @@ export function ReadOnlyThreadTimeline(props: {
   /** Keys the list. It holds no ":" so the timeline finds no environment thread behind it. */
   readonly threadKey: string;
   readonly projection: OrchestrationV2ThreadProjection;
+  /** The projection is a kept copy that a stream still has to bring up to date. */
+  readonly syncing?: boolean;
+  /** The last read failed, so activity the projection still shows may be over. */
+  readonly stale?: boolean;
   readonly historyControls: MessagesTimelineHistoryControls | undefined;
   /** Where expanded rows read an item's detail. */
   readonly turnItemSource: TurnItemSource;
@@ -87,7 +91,8 @@ export function ReadOnlyThreadTimeline(props: {
   const activityRun = deriveThreadActivityRun(projection);
   const runtime = deriveThreadStructureRuntime(projection);
   const runlessWorkStartedAt = deriveRunlessWorkStartedAt(projection);
-  const isWorking = derivePhase(runtime) === "running" || runlessWorkStartedAt !== null;
+  const isWorking =
+    !props.stale && (derivePhase(runtime) === "running" || runlessWorkStartedAt !== null);
   const workStartedAt =
     deriveActiveWorkStartedAt(activityRun, runtime, null) ?? runlessWorkStartedAt;
   const runningRunId = runtime?.activeRunId ?? null;
@@ -123,6 +128,8 @@ export function ReadOnlyThreadTimeline(props: {
             listRef={listRef}
             timelineEntries={entries}
             isWorking={isWorking}
+            syncing={props.syncing === true}
+            stale={props.stale === true}
             activeTurnStartedAt={workStartedAt}
             latestRun={activityRun}
             runningRunId={runningRunId}

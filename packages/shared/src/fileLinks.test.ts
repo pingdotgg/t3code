@@ -25,6 +25,23 @@ describe("buildFileLinkParentSuffixByPath", () => {
         ["/repo/b/src/index.ts", "b/src"],
       ],
     },
+    {
+      paths: [
+        "/repo/a/pkg/lib/src/x.ts",
+        "/other/app/src/x.ts",
+        "/lib/src/x.ts",
+        "/repo/b/pkg/lib/src/x.ts",
+        "/repo/c/lib/src/x.ts",
+        "/x.ts",
+      ],
+      suffixes: [
+        ["/repo/a/pkg/lib/src/x.ts", "a/pkg/lib/src"],
+        ["/other/app/src/x.ts", "app/src"],
+        ["/lib/src/x.ts", "lib/src"],
+        ["/repo/b/pkg/lib/src/x.ts", "b/pkg/lib/src"],
+        ["/repo/c/lib/src/x.ts", "c/lib/src"],
+      ],
+    },
   ])("preserves suffixes for $paths", ({ paths, suffixes }) => {
     expect([...buildFileLinkParentSuffixByPath(paths)]).toEqual(suffixes);
   });
@@ -58,6 +75,11 @@ describe("parseFileUrlHref", () => {
       "file:///D:/Programme/t3code/OpenInPicker.tsx#L69",
       "D:/Programme/t3code/OpenInPicker.tsx",
       "#L69",
+    ],
+    [
+      "file:///c%3A/Users/alice/project/src/app.ts#L42",
+      "c%3A/Users/alice/project/src/app.ts",
+      "#L42",
     ],
     ["file://localhost/home/me/notes.md", "/home/me/notes.md", ""],
   ])("parses %s", (href, path, hash, localHostname?: string) => {
