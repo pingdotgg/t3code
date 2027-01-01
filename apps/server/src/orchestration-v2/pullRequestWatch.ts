@@ -228,6 +228,10 @@ function isRoutineBotUpdate(
   return failures === null || (reported?.remarkId === remark.id && reported.digest === failures);
 }
 
+// Hosts differ in the case of review states.
+const isDismissed = (remark: PullRequestComment) =>
+  remark.reviewState?.toUpperCase() === "DISMISSED";
+
 /** The host has shown checks running, not just none yet. */
 export const pullRequestWatchChecksRunning = (watch: ThreadPullRequestWatch) =>
   watch.checksPending === true && watch.checksAwaitedSince == null;
@@ -449,30 +453,18 @@ export function evaluatePullRequestWatch(
   }
 
   const own = (detail.viewer ?? detail.author?.login)?.toLowerCase();
-  // Dismissal can leave both the review ID and submission time unchanged.
-  const previousReviews = new Set(watch.activeReviewIds);
-  const activeReviewIds =
-    remarks === null
-      ? watch.activeReviewIds
-      : [
-          ...new Set([
-            ...(watch.activeReviewIds ?? []).filter(
-              (id) =>
-                !remarks.some(
-                  (remark) =>
-                    remark.kind === "review" &&
-                    remark.id === id &&
-                    remark.reviewState?.toUpperCase() === "DISMISSED",
-                ),
-            ),
-            ...remarks
-              .filter(
-                (remark) =>
-                  remark.kind === "review" && remark.reviewState?.toUpperCase() !== "DISMISSED",
-              )
-              .map((remark) => remark.id),
-          ]),
-        ].sort();
+  // A dismissal can leave a review's ID and time unchanged, so it shows only against the last read.
+  // A partial read can omit reviews; those stay active.
+  const activeReviews = new Set(watch.activeReviewIds);
+  const dismissedNow = new Set<PullRequestComment>();
+  for (const remark of remarks ?? []) {
+    if (remark.kind !== "review") continue;
+    if (isDismissed(remark)) {
+      if (activeReviews.delete(remark.id)) dismissedNow.add(remark);
+    } else if (remark.reviewState?.toUpperCase() !== "COMMENTED") {
+      activeReviews.add(remark.id);
+    }
+  }
   const through = Date.parse(watch.remarksThrough);
   const startedAt = Date.parse(watch.startedAt);
   const activeAt = (remark: PullRequestComment) => remark.editedAt ?? remark.createdAt;
@@ -480,12 +472,7 @@ export function evaluatePullRequestWatch(
   // remarksThrough starts at the watch's whole second; a stamp with milliseconds is exact, so one
   // before the start is old.
   const fresh = (remarks ?? []).filter((remark) => {
-    if (
-      remark.kind === "review" &&
-      remark.reviewState?.toUpperCase() === "DISMISSED" &&
-      previousReviews.has(remark.id)
-    )
-      return true;
+    if (dismissedNow.has(remark)) return true;
     const at = Date.parse(activeAt(remark));
     return (
       (at > through || (at === through && !watch.remarkIds.includes(remark.id))) &&
@@ -561,7 +548,7 @@ export function evaluatePullRequestWatch(
       awaitingApproval,
       remarksThrough,
       remarkIds: [...new Set(remarkIds)],
-      ...(activeReviewIds?.length && { activeReviewIds }),
+      ...(activeReviews.size > 0 && { activeReviewIds: [...activeReviews].toSorted() }),
       ...(reportedPreMergeFailures !== undefined && { reportedPreMergeFailures }),
       conflicting,
       rebaseRequired,
@@ -737,17 +724,15 @@ function changeLines(
         ...listed(change.remarks, (remark) => {
           const where = remark.path === null ? "" : ` on ${remark.path}`;
           const body = snippet(remark.body);
-          const verdict = remark.reviewState ?? "reviewed";
+          const verdict = isDismissed(remark)
+            ? "review dismissed"
+            : (remark.reviewState ?? "reviewed");
           const said =
-            verdict.toUpperCase() === "DISMISSED"
-              ? body
-                ? `review dismissed: "${body}"`
-                : "review dismissed"
-              : body.length > 0
-                ? `"${body}"`
-                : remark.approvalConfirmed === false
-                  ? `${verdict} (not confirmed as current)`
-                  : verdict;
+            body.length > 0
+              ? `${isDismissed(remark) ? "review dismissed: " : ""}"${body}"`
+              : remark.approvalConfirmed === false
+                ? `${verdict} (not confirmed as current)`
+                : verdict;
           return `  - ${remark.author?.login ?? "someone"}${where}: ${said}${remark.url ? ` ${remark.url}` : ""}`;
         }),
       ];

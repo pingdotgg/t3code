@@ -850,6 +850,7 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
           ...group.targets.map(({ watch }) => Date.parse(watch.remarksThrough)),
         );
         for (const comment of page.comments) {
+          // An old review can be dismissed without a new timestamp.
           if (
             comment.kind === "review" ||
             Date.parse(comment.editedAt ?? comment.createdAt) >= since
