@@ -503,9 +503,12 @@ describe("inline markdown image extraction and rewriting", () => {
     expect(reference.text).toBe(`- [Demo](<${alias}>)\n\n[Browser][clip]\n\n[clip]: ${escaped}`);
   });
 
-  it("keeps image tags literal inside code spans containing longer backtick runs", () => {
-    for (const ticks of ["``", "```"]) {
-      const example = `Example: \`a ${ticks} b <img src="demo.png"> c\`.`;
+  it("keeps image tags literal inside code spans with mixed backticks", () => {
+    for (const example of [
+      'Example: `a `` b <img src="demo.png"> c`.',
+      'Example: `a ``` b <img src="demo.png"> c`.',
+      'Use \\` for inline code, e.g. `` `x` <img src="demo.png"> ``.',
+    ]) {
       const withImage = `${example} <img src="real.png">`;
       for (const nativeAutolinks of [true, false]) {
         expect(preparedMarkdown(example, nativeAutolinks)).toBe(example);
