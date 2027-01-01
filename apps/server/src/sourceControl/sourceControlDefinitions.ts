@@ -52,18 +52,26 @@ export function changeRequestsClosedBy(input: string): ReadonlySet<number> | "an
   const named = new Set<number>();
   let left = false;
   for (const { close, later, laterWord } of CLOSE_COMMANDS) {
+    // The flag is looked for once per command, however many matches that command holds: where
+    // the command a match is in ends, and the last whole word there that is the flag.
+    let commandEnd = -1;
+    let lastLater = -1;
     for (const match of command.matchAll(close)) {
       // From the match's start, since Azure's match runs through `--id` to `--status`.
       const args = command.slice(match.index).split(/[;&|\n]/u, 1)[0] ?? "";
+      const first = match.index + args.length !== commandEnd;
+      if (first) {
+        commandEnd = match.index + args.length;
+        lastLater = -1;
+      }
       // The words past the target are read only when the flag's text is somewhere in them.
-      const mayLeave = later?.test(args) === true;
-      let leaves = false;
+      const mayLeave = first && later?.test(args) === true;
       // Every host's merge and close takes one change request, so any later one is option text.
       let target: string | undefined;
       let end = -1;
-      for (const { 0: fragment, 1: double, 2: single, 3: bare, index } of args.matchAll(
-        SHELL_WORD,
-      )) {
+      for (const { 0: fragment, 1: double, 2: single, 3: bare, index } of lastLater < match.index
+        ? args.matchAll(SHELL_WORD)
+        : []) {
         // The tail of a word such as `"Fix for "19` is not a whole word.
         const continues = index === end;
         end = index + fragment.length;
@@ -72,15 +80,15 @@ export function changeRequestsClosedBy(input: string): ReadonlySet<number> | "an
         if (bare !== undefined && /^#(?!\d+$)/u.test(bare)) break;
         const word = double ?? single ?? bare?.replace(/\\([\s\S])|["']/gu, "$1") ?? "";
         if (mayLeave && laterWord?.test(word) === true) {
-          leaves = true;
-          break;
+          lastLater = match.index + index;
+          continue;
         }
         if (target !== undefined) continue;
         const [, number, url] = NAMED_CHANGE_REQUEST.exec(word) ?? [];
         target = number ?? url;
         if (target !== undefined && !mayLeave) break;
       }
-      if (leaves) {
+      if (lastLater >= match.index) {
         left = true;
         continue;
       }

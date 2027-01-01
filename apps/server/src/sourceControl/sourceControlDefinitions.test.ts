@@ -45,6 +45,7 @@ it.each([
   ["gh pr merge 19 --auto --squash", undefined],
   ["gh pr merge --auto --squash", undefined],
   ['gh pr merge 19 --squash --body "Replaces the --auto merge"', [19]],
+  ["glab mr merge 7 --auto-merge=false --yes && glab mr merge 8 --auto-merge --yes", [7]],
 ] as const)("%s closes %j", (command, expected) => {
   const closed = changeRequestsClosedBy(command);
   expect(typeof closed === "object" ? [...closed] : closed).toEqual(expected);
