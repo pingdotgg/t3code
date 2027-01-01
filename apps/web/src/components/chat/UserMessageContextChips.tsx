@@ -143,8 +143,10 @@ function UserMessageMentionChip(props: {
 }) {
   const gt = useGT();
   const ctx = use(TimelineRowCtx);
-  const nativeDrag = useNativeFileDrag(ctx.activeThreadEnvironmentId, () =>
-    resolveLiteralFilePath(props.record.path, ctx.workspaceRoot ?? ""),
+  const nativeDrag = useNativeFileDrag(
+    ctx.activeThreadEnvironmentId,
+    () => resolveLiteralFilePath(props.record.path, ctx.workspaceRoot ?? ""),
+    { mayEndInPosition: true },
   );
   return (
     <SharedTooltipTrigger
