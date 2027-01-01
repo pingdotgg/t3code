@@ -3874,6 +3874,18 @@ const claudeCursorBeforeCompaction = (
   return earlierTurn === undefined ? null : claudeTurnCursor(earlierTurn);
 };
 
+// Only a notice about one subagent or workflow names its thread. A combined one can hide a finished one.
+const isClaudeStopNotice = (
+  message: ProviderAdapter.ProviderAdapterForkThreadInput["message"],
+): boolean => {
+  const notice = message?.notification;
+  return (
+    notice?.outcome === "cancelled" &&
+    notice.source.kind === "subagent" &&
+    notice.source.childThreadId !== undefined
+  );
+};
+
 // Only buffered wakes use source "provider". Deliveries that send a prompt use "server".
 // If a restart prompt absorbs the wake, it settles without its own result or token counts.
 const isEmptyClaudeWake = (
@@ -3881,19 +3893,13 @@ const isEmptyClaudeWake = (
   message: ProviderAdapter.ProviderAdapterForkThreadInput["message"],
 ): boolean => {
   const usage = turn.turnTokenUsage;
-  const notice = message?.notification;
   return (
     turn.nativeTurnRef?.nativeId != null &&
     turn.status === "completed" &&
     message?.createdBy === "agent" &&
     message.creationSource === "provider" &&
     usage !== undefined &&
-    // A subagent that finished has a report the fork would lose. Only a notice about one subagent
-    // or workflow names its thread; a combined one can hide a finished subagent.
-    ((!usage.hasSubagents && notice?.source.kind !== "subagent" && notice?.threads === undefined) ||
-      (notice?.outcome === "cancelled" &&
-        notice.source.kind === "subagent" &&
-        notice.source.childThreadId !== undefined)) &&
+    (!usage.hasSubagents || isClaudeStopNotice(message)) &&
     usage.models === undefined &&
     !usage.localCommand &&
     (usage.usageStatus === "unavailable" ||
@@ -3939,17 +3945,15 @@ const resolveClaudeForkUpToMessageId = Effect.fn("ClaudeAdapter.resolveForkUpToM
     let message = input.message;
     let previous = sourceTurns[boundaryIndex - 1];
     let hasReply = input.sourceRunHasAssistantMessage ?? Effect.succeed(true);
-    // Work stopped one by one can leave several empty wakes in a row.
+    // Work stopped one by one can leave several empty wakes in a row. Only stops are skipped together.
     for (let reads = 0; previous !== undefined; reads += 1) {
       // A result-only reply can have zero usage and no assistant snapshot.
       if (!isEmptyClaudeWake(turn, message) || (yield* hasReply)) break;
+      const stopped = isClaudeStopNotice(message);
+      if (reads > 0 && !stopped) break;
       const cursor = claudeTurnCursor(previous);
-      if (cursor !== null) {
-        // A subagent can also finish after the wake's notice was saved.
-        if (yield* input.subagentFinishedAfter?.(previous) ?? Effect.succeed(false)) break;
-        return cursor;
-      }
-      if (reads === 4 || input.readEarlierTurn === undefined) break;
+      if (cursor !== null) return cursor;
+      if (!stopped || reads === 4 || input.readEarlierTurn === undefined) break;
       const earlier = yield* input.readEarlierTurn(previous);
       turn = previous;
       message = earlier.messages.find(({ role }) => role === "user");

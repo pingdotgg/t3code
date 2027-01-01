@@ -3198,10 +3198,6 @@ export const layer: Layer.Layer<
                   },
                   Effect.orElseSucceed(() => ({ messages: [], previous: undefined })),
                 ),
-                subagentFinishedAfter: ({ completedAt }) =>
-                  projectionStore
-                    .hasNativeSubagentFinishedAfter(nativeForkTransfer.sourceThreadId, completedAt)
-                    .pipe(Effect.orElseSucceed(() => true)),
                 sourceProviderTurns: sourceProjection.providerTurns,
                 targetThreadId: projection.thread.id,
                 modelSelection: run.modelSelection,
