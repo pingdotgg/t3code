@@ -17,7 +17,6 @@ import { scopeThreadShell, type EnvironmentThreadShell } from "@t3tools/client-r
 import type { SubagentWorkflowGroup } from "@t3tools/client-runtime/state/subagentRuntime";
 import {
   deriveThreadSubagentsOverview,
-  hasAnyThreadSubagents,
   type SubagentThreadTarget,
   subagentThreadTarget,
   type ThreadSubagentOverviewRow,
@@ -28,7 +27,6 @@ import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
 import type {
   OrchestrationV2Subagent,
-  OrchestrationV2ThreadProjection,
   OrchestrationV2ThreadShell,
 } from "@t3tools/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
@@ -88,66 +86,11 @@ import { useSubagentStop } from "./useSubagentStop.ts";
 type Subagent = OrchestrationV2Subagent;
 
 const NO_LINK_NAMES = Atom.make(AsyncResult.initial<{ readonly links: [] }>());
-const EMPTY_SUBAGENTS_SOURCE_ATOM = Atom.make<Pick<
-  OrchestrationV2ThreadProjection,
-  "runs" | "subagents"
-> | null>(null);
-const EMPTY_DESCENDANT_SUBAGENTS_ATOM = Atom.make<ReadonlyArray<OrchestrationV2ThreadShell>>([]);
-const EMPTY_THREAD_SHELL_ATOM = Atom.make<EnvironmentThreadShell | null>(null);
 const NO_REQUEST_THREADS_ATOM = Atom.make<ReadonlyArray<EnvironmentThreadShell>>([]);
 const NO_CAPTAIN_REQUESTS_ATOM = Atom.make<ReadonlyArray<CaptainRequest>>([]);
-const NO_EXCLUDED_CHILDREN = Atom.make(null);
-const NO_FAMILY_MOUNT_ATOM = Atom.make(null);
 const NO_PRESENTATIONS_ATOM: typeof environmentPresentations.presentationsAtom = Atom.make(
   new Map(),
 );
-
-function selectHasRunningSubagents(shell: EnvironmentThreadShell | null): boolean {
-  return (shell?.runningSubagentCount ?? 0) > 0;
-}
-
-function useMountThreadFamily(threadRef: ScopedThreadRef | null, scope: "badge" | "sheet"): void {
-  useAtomMount(
-    threadRef === null
-      ? NO_FAMILY_MOUNT_ATOM
-      : threadFamilies.mountAtom(threadRef.environmentId, threadRef.threadId, scope),
-  );
-}
-
-export function useThreadHasSubagents(threadRef: ScopedThreadRef | null): boolean {
-  useMountThreadFamily(threadRef, "badge");
-  const excludedChildIds = useAtomValue(
-    threadRef === null
-      ? NO_EXCLUDED_CHILDREN
-      : environmentThreadShells.excludedSubagentIdsAtom(threadRef),
-  );
-  const subagentsSource = useAtomValue(
-    threadRef === null
-      ? EMPTY_SUBAGENTS_SOURCE_ATOM
-      : environmentThreadDetails.subagentsSourceAtom(threadRef),
-  );
-  const descendantShells = useAtomValue(
-    threadRef === null
-      ? EMPTY_DESCENDANT_SUBAGENTS_ATOM
-      : environmentThreadShells.descendantSubagentsAtom(threadRef),
-  );
-  const hasRunningSubagent = useAtomValue(
-    threadRef === null
-      ? EMPTY_THREAD_SHELL_ATOM
-      : environmentThreadShells.quietThreadShellAtom(threadRef),
-    selectHasRunningSubagents,
-  );
-  return useMemo(() => {
-    if (threadRef === null) return false;
-    if (hasRunningSubagent) return true;
-    return hasAnyThreadSubagents({
-      currentThreadId: threadRef.threadId,
-      projection: subagentsSource,
-      shells: descendantShells,
-      excludedChildIds,
-    });
-  }, [descendantShells, excludedChildIds, hasRunningSubagent, subagentsSource, threadRef]);
-}
 
 /**
  * apps/mobile's useLinkedThreadReach: this app's own connections, and the links `environmentId`
@@ -534,7 +477,7 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
     threadId,
   }));
 
-  useMountThreadFamily(threadRef, "sheet");
+  useAtomMount(threadFamilies.mountAtom(environmentId, threadId, "sheet"));
   const excludedChildIds = useAtomValue(environmentThreadShells.excludedSubagentIdsAtom(threadRef));
 
   const subagentsSource = useAtomValue(environmentThreadDetails.subagentsSourceAtom(threadRef));

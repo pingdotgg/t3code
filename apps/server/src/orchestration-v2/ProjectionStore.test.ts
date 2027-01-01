@@ -3695,6 +3695,7 @@ it.effect(
 it.effect("SQL shells read a subagent family and a worktree's threads", () =>
   Effect.gen(function* () {
     const store = yield* ProjectionStore.ProjectionStoreV2;
+    const sql = yield* SqlClient.SqlClient;
     const now = yield* DateTime.now;
     const projectId = ProjectId.make("project:family");
     const worktreePath = "/repo/.t3/worktrees/family";
@@ -3750,6 +3751,25 @@ it.effect("SQL shells read a subagent family and a worktree's threads", () =>
     assert.sameMembers([...(yield* family(id("grandchild")))], tree);
     assert.deepEqual([...(yield* family(id("missing")))], []);
 
+    const firstSubagent = (threadId: ThreadId, passedOver?: ReadonlyArray<ThreadId>) =>
+      store
+        .getShellSnapshot({ location: "active", firstSubagentOf: threadId, passedOver })
+        .pipe(Effect.map((snapshot) => snapshot.threads.map((thread) => thread.id)));
+    assert.deepEqual(yield* firstSubagent(id("root")), [id("child")]);
+    assert.deepEqual(yield* firstSubagent(id("root"), [id("child")]), []);
+    assert.deepEqual(yield* firstSubagent(id("child")), [id("grandchild")]);
+    assert.deepEqual(yield* firstSubagent(id("grandchild")), []);
+    const at = DateTime.formatIso(now);
+    yield* sql`INSERT INTO orchestration_v2_projection_runs
+      (run_id, thread_id, ordinal, provider, provider_instance_id, status, requested_at, payload_json)
+      VALUES ('family-run', ${id("child")}, 1, ${driver}, ${providerInstanceId}, 'rolled_back', ${at}, '{}')`;
+    yield* sql`INSERT INTO orchestration_v2_projection_subagents
+      (subagent_id, thread_id, run_id, parent_node_id, provider, child_thread_id, origin, status,
+        updated_at, payload_json)
+      VALUES ('family-task', ${id("child")}, 'family-run', 'family-node', ${driver},
+        ${id("grandchild")}, 'app_owned', 'completed', ${at}, '{}')`;
+    assert.deepEqual(yield* firstSubagent(id("child")), []);
+
     const discovery = yield* store.getPullRequestSnapshot({});
     const sweep = yield* store.getPullRequestSnapshot({
       excludeSubagents: true,
@@ -3782,7 +3802,6 @@ it.effect("SQL shells read a subagent family and a worktree's threads", () =>
       [id("windows")],
     );
     // A path, ASCII or not, names a few threads; scanning every thread parses every payload.
-    const sql = yield* SqlClient.SqlClient;
     const threadQueries = statements.filter((statement) =>
       statement.includes("AS latest_run_stop_requested"),
     );

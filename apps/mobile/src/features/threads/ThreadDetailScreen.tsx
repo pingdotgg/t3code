@@ -210,6 +210,7 @@ import {
   environmentThreadShells,
   runningCaptainAtom,
   threadActiveAgentCountAtom,
+  threadHasSubagentsAtom,
   threadEnvironment,
 } from "../../state/threads";
 import { appAtomRegistry } from "../../state/atom-registry";
@@ -279,7 +280,6 @@ import {
 import { ComposerPopoverHost } from "./ComposerPopoverHost";
 import { ThreadFeed, type ThreadFeedHistoryControls } from "./ThreadFeed";
 import { WorkspaceMutationIdProvider } from "./WorkspaceMutationIdProvider";
-import { useThreadHasSubagents } from "./ThreadAgentsSheet";
 import { ComposerQueuedEditBanner } from "./ComposerQueuedEdit";
 import { useThreadQueuedCount } from "./ThreadQueueControl";
 import { ThreadGuestShareBar } from "./ThreadGuestShareBar";
@@ -777,7 +777,7 @@ function ThreadDetailBody(
     ? preferences.value.openThreadsAtLastUserMessage === true
     : false;
   const queuedCount = useThreadQueuedCount(props.selectedThreadDetailRef);
-  const hasSubagents = useThreadHasSubagents(props.selectedThreadDetailRef);
+  const hasSubagents = useAtomValue(threadHasSubagentsAtom(props.selectedThreadDetailRef));
   const activeAgentCount = useAtomValue(threadActiveAgentCountAtom(props.selectedThreadDetailRef));
   const workflowAgents = useAtomValue(
     props.selectedThreadDetailRef === null

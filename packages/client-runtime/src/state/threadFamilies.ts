@@ -24,7 +24,11 @@ import { arrayElementsEqual, parseThreadKey, threadKey } from "./entities.ts";
 import { createEnvironmentQueryAtomFamily, selectEnvironmentQueryData } from "./runtime.ts";
 import type { EnvironmentShellState } from "./shell.ts";
 import { getShellArrayReplacementIndex, replaceShellArrayAt } from "./shellReducer.ts";
-import { deriveThreadSubagentsOverview } from "./threadSubagents.ts";
+import {
+  deriveThreadSubagentsOverview,
+  hasAnyThreadSubagents,
+  partitionProjectionSubagents,
+} from "./threadSubagents.ts";
 
 const EMPTY_FAMILY: OrchestrationV2ThreadFamily = { snapshotSequence: 0, threads: [] };
 const EMPTY_READS: ReadonlyArray<OrchestrationV2ThreadFamily> = [];
@@ -60,9 +64,6 @@ export function createThreadActiveAgentCountAtom(input: {
   readonly descendantSubagentsAtom: (
     ref: ScopedThreadRef,
   ) => Atom.Atom<ReadonlyArray<OrchestrationV2ThreadShell>>;
-  readonly excludedSubagentIdsAtom: (
-    ref: ScopedThreadRef,
-  ) => Atom.Atom<ReadonlySet<ThreadId> | null>;
 }) {
   const family = Atom.family((key: string) => {
     const ref = parseThreadKey(key);
@@ -72,11 +73,86 @@ export function createThreadActiveAgentCountAtom(input: {
           currentThreadId: ref.threadId,
           projection: get(input.subagentsSourceAtom(ref)),
           shells: get(input.descendantSubagentsAtom(ref)),
-          excludedChildIds: get(input.excludedSubagentIdsAtom(ref)),
         }).liveCount,
     ).pipe(Atom.withLabel(`environment-thread-active-agents:${key}`));
   });
   const none = Atom.make(0);
+  return (ref: ScopedThreadRef | null) => (ref === null ? none : family(threadKey(ref)));
+}
+
+/**
+ * Whether a thread has agents to list. Agents of turns that are not loaded come from
+ * `firstSubagentAtom`, never from the thread's family, which can hold thousands of threads.
+ */
+export function createThreadHasSubagentsAtom(input: {
+  readonly subagentsSourceAtom: (
+    ref: ScopedThreadRef,
+  ) => Atom.Atom<Parameters<typeof hasAnyThreadSubagents>[0]["projection"]>;
+  readonly descendantSubagentsAtom: (
+    ref: ScopedThreadRef,
+  ) => Atom.Atom<ReadonlyArray<OrchestrationV2ThreadShell>>;
+  readonly quietThreadShellAtom: (
+    ref: ScopedThreadRef,
+  ) => Atom.Atom<{ readonly runningSubagentCount?: number | undefined } | null>;
+  readonly firstSubagentAtom: (
+    environmentId: EnvironmentId,
+    threadId: ThreadId,
+    passedOver: ReadonlyArray<ThreadId>,
+  ) => Atom.Atom<AsyncResult.AsyncResult<OrchestrationV2ThreadFamily, unknown>>;
+  readonly removedAtAtom: (
+    environmentId: EnvironmentId,
+  ) => Atom.Atom<ReadonlyMap<ThreadId, number> | undefined>;
+}) {
+  const family = Atom.family((key: string) => {
+    const ref = parseThreadKey(key);
+    const { environmentId, threadId } = ref;
+    return Atom.make((get): boolean => {
+      if ((get(input.quietThreadShellAtom(ref))?.runningSubagentCount ?? 0) > 0) return true;
+      const projection = get(input.subagentsSourceAtom(ref));
+      const shells = get(input.descendantSubagentsAtom(ref));
+      const removedAt = get(input.removedAtAtom(environmentId));
+      const childIds = (projection?.subagents ?? []).flatMap(
+        ({ childThreadId }) => childThreadId ?? [],
+      );
+      // Agents a read found that no longer count. Each new one starts one more read.
+      const passedOver = new Set<ThreadId>();
+      while (true) {
+        const read = get(input.firstSubagentAtom(environmentId, threadId, [...passedOver]));
+        const state = threadFamilyRead(read);
+        // A failed or waiting read still holds its last answer.
+        const found = selectEnvironmentQueryData(read);
+        // A finished agent of the loaded turns that the shell lacks was archived or deleted, unless
+        // the read found it. Until a read settles, only the shell's removals prove that.
+        const excludedChildIds = new Set(
+          state === "settled" ? childIds : childIds.filter((id) => removedAt?.has(id)),
+        );
+        if (
+          hasAnyThreadSubagents({ currentThreadId: threadId, projection, shells, excludedChildIds })
+        ) {
+          return true;
+        }
+        const last = Option.getOrElse(get.self<boolean>(), () => false);
+        if (found === null) return last;
+        const agents = found.threads.filter(
+          ({ id, lineage }) =>
+            lineage.parentThreadId === threadId &&
+            lineage.relationshipToParent === "subagent" &&
+            lineage.sideChat !== true &&
+            !passedOver.has(id),
+        );
+        if (agents.length === 0) return state === "pending" && last;
+        const { rolledBackOnlyChildThreadIds } = partitionProjectionSubagents(projection);
+        const counts = ({ id }: OrchestrationV2ThreadShell) =>
+          (removedAt?.get(id) ?? -1) <= found.snapshotSequence &&
+          !rolledBackOnlyChildThreadIds.has(id) &&
+          // `shells` holds every agent the shell has, so this one left the thread.
+          get(input.quietThreadShellAtom({ environmentId, threadId: id })) === null;
+        if (agents.some(counts)) return true;
+        for (const { id } of agents) passedOver.add(id);
+      }
+    }).pipe(Atom.withLabel(`environment-thread-has-subagents:${key}`));
+  });
+  const none = Atom.make(false);
   return (ref: ScopedThreadRef | null) => (ref === null ? none : family(threadKey(ref)));
 }
 
@@ -131,6 +207,8 @@ export function createThreadFamilyAtoms<R, ER, E>(
     execute: Effect.fn("ThreadFamilies.read")(function* (input: {
       readonly threadId: ThreadId;
       readonly generation: number;
+      /** Reads one subagent that is not one of these. Null reads the whole family. */
+      readonly passedOver: ReadonlyArray<ThreadId> | null;
     }) {
       const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
       const session = yield* SubscriptionRef.get(supervisor.session);
@@ -146,13 +224,20 @@ export function createThreadFamilyAtoms<R, ER, E>(
       if (config.shellThreadFamilies !== true) return EMPTY_FAMILY;
       return yield* request(ORCHESTRATION_V2_WS_METHODS.getThreadFamily, {
         threadId: input.threadId,
+        ...(input.passedOver === null
+          ? {}
+          : { firstSubagentOnly: true, passedOver: input.passedOver }),
         compactShell: true,
         compactIds: true,
       });
     }),
   });
-  const queryFor = (environmentId: EnvironmentId, threadId: ThreadId, generation: number) =>
-    familyQueryAtom({ environmentId, input: { threadId, generation } });
+  const queryFor = (
+    environmentId: EnvironmentId,
+    threadId: ThreadId,
+    generation: number,
+    passedOver: ReadonlyArray<ThreadId> | null = null,
+  ) => familyQueryAtom({ environmentId, input: { threadId, generation, passedOver } });
 
   const familyAtom = Atom.family((key: string) => {
     const [environmentId, threadId] = JSON.parse(key) as [EnvironmentId, ThreadId];
@@ -162,6 +247,25 @@ export function createThreadFamilyAtoms<R, ER, E>(
         ? AWAITING_AUTHORITATIVE_SHELL
         : get(queryFor(environmentId, threadId, generation));
     }).pipe(Atom.withLabel(`environment-thread-family:${key}`));
+  });
+
+  const removedAtAtom = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make((get) => shellStateValue(get(shellStateAtom(environmentId)))?.removedAt).pipe(
+      Atom.withLabel(`environment-shell-removals:${environmentId}`),
+    ),
+  );
+  const firstSubagentAtom = Atom.family((key: string) => {
+    const [environmentId, threadId, passedOver] = JSON.parse(key) as [
+      EnvironmentId,
+      ThreadId,
+      ReadonlyArray<ThreadId>,
+    ];
+    return Atom.make((get) => {
+      const generation = get(generationAtom(environmentId));
+      return generation === 0
+        ? AWAITING_AUTHORITATIVE_SHELL
+        : get(queryFor(environmentId, threadId, generation, passedOver));
+    }).pipe(Atom.withLabel(`environment-thread-first-subagent:${key}`));
   });
   const familyKey = (environmentId: EnvironmentId, threadId: ThreadId) =>
     JSON.stringify([environmentId, threadId]);
@@ -381,6 +485,13 @@ export function createThreadFamilyAtoms<R, ER, E>(
     /** The current generation's family read, for decisions that need a settled answer. */
     familyAtom: (environmentId: EnvironmentId, threadId: ThreadId) =>
       familyAtom(familyKey(environmentId, threadId)),
+    /** One of the thread's listed subagents, if any. An older server returns the whole family. */
+    firstSubagentAtom: (
+      environmentId: EnvironmentId,
+      threadId: ThreadId,
+      passedOver: ReadonlyArray<ThreadId>,
+    ) => firstSubagentAtom(JSON.stringify([environmentId, threadId, passedOver])),
+    removedAtAtom,
     /** Atom that mounts a thread's family for as long as it has a subscriber (for `useAtomMount`). */
     mountAtom: (environmentId: EnvironmentId, threadId: ThreadId, scope = "default") =>
       mountAtom(JSON.stringify([environmentId, threadId, scope])),
