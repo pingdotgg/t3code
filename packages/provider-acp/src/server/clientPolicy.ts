@@ -20,16 +20,10 @@ export function unknownRecord(value: unknown): Record<string, unknown> | undefin
     : undefined;
 }
 
-// Standard Windows drive (`C:\`, `C:/`) or UNC share (`\\server\share`), excluding `\\?\` and `\\.\`.
-const WINDOWS_ABSOLUTE_PATH =
-  /^(?:[A-Za-z]:[\\/]|(?:\\\\|\/\/)(?![.?](?:[\\/]|$))[^\\/]+[\\/][^\\/]+)/;
-const isSupportedAbsolutePath = (value: string, pathApi: NodePath.PlatformPath = NodePath) =>
-  pathApi.isAbsolute(value) && (pathApi.sep !== "\\" || WINDOWS_ABSOLUTE_PATH.test(value));
-
 // The path is joined and resolved exactly as written; only the operating system may read it differently.
 function resolveAcpPermissionPath(path: string, cwd: string | null): string | undefined {
   if (path.trim().length === 0) return undefined;
-  if (NodePath.isAbsolute(path)) return isSupportedAbsolutePath(path) ? path : undefined;
+  if (NodePath.isAbsolute(path)) return path;
   if (cwd === null || cwd.trim().length === 0) return undefined;
   return `${cwd}${cwd.endsWith(NodePath.sep) ? "" : NodePath.sep}${path}`;
 }
@@ -44,24 +38,15 @@ function acpPathIsWithinRoot(path: string, root: string): boolean {
   );
 }
 
-type ContainmentFs = { lstatSync(p: string): unknown; realpathSync: { native(p: string): string } };
-
 // Canonicalize existing ancestors for symlink-aware checks of new paths; fail closed on errors.
-export function acpCanonicalPathForContainment(
-  path: string,
-  pathApi: NodePath.PlatformPath = NodePath,
-  fsApi: ContainmentFs = NodeFS,
-): string | undefined {
-  if (pathApi.sep === "\\" && !isSupportedAbsolutePath(path, pathApi)) return undefined;
+function acpCanonicalPathForContainment(path: string): string | undefined {
   // realpath must resolve symlinks before ..; lexical normalization can hide traversal.
   let candidate = path;
   const missingSuffix: Array<string> = [];
 
   while (true) {
     try {
-      const realAncestor = fsApi.realpathSync.native(candidate);
-      const resolved = pathApi.resolve(realAncestor, ...missingSuffix);
-      return pathApi.isAbsolute(pathApi.relative(realAncestor, resolved)) ? undefined : resolved;
+      return NodePath.resolve(NodeFS.realpathSync.native(candidate), ...missingSuffix);
     } catch (cause) {
       if ((cause as NodeJS.ErrnoException | undefined)?.code !== "ENOENT") {
         return undefined;
@@ -69,7 +54,7 @@ export function acpCanonicalPathForContainment(
     }
 
     try {
-      fsApi.lstatSync(candidate);
+      NodeFS.lstatSync(candidate);
       return undefined;
     } catch (cause) {
       if ((cause as NodeJS.ErrnoException | undefined)?.code !== "ENOENT") {
@@ -77,10 +62,9 @@ export function acpCanonicalPathForContainment(
       }
     }
 
-    const parent = pathApi.dirname(candidate);
-    const segment = pathApi.basename(candidate);
-    if (parent === candidate || (pathApi.sep === "\\" && /[:/\\]/.test(segment))) return undefined;
-    missingSuffix.unshift(segment);
+    const parent = NodePath.dirname(candidate);
+    if (parent === candidate) return undefined;
+    missingSuffix.unshift(NodePath.basename(candidate));
     candidate = parent;
   }
 }
@@ -95,20 +79,33 @@ export type AcpChangedPaths = ReadonlyArray<string> | "unknown";
 const MAX_ACP_CHANGED_PATHS = 256;
 
 /**
+ * A drive path or UNC share with no later colon. Node also calls `/D:/a`, `\foo` and `\\?\D:\a`
+ * absolute, but walking up from those can miss a junction or land on another drive.
+ */
+const WINDOWS_ABSOLUTE_PATH =
+  /^(?:[A-Za-z]:[\\/]|[\\/]{2}(?![.?][\\/])[^\\/:]+[\\/][^\\/:]+)[^:]*$/;
+
+/**
  * The path as given when policy can resolve it the way the agent will. Blank strings, non-strings
  * and NUL bytes name no file. A relative path that starts with `~`, has a URL scheme or drive
  * prefix, or uses backslashes on a POSIX host may mean another file to the agent than it does
  * when joined to the working directory.
  */
-export const acpCheckablePath = (value: unknown, pathApi: NodePath.PlatformPath = NodePath) => {
+export function acpCheckablePath(
+  value: unknown,
+  pathApi: NodePath.PlatformPath = NodePath,
+): string | undefined {
   if (typeof value !== "string" || value.trim().length === 0 || value.includes("\0")) {
     return undefined;
   }
-  if (pathApi.isAbsolute(value)) return isSupportedAbsolutePath(value, pathApi) ? value : undefined;
+  const isWindows = pathApi.sep === "\\";
+  if (pathApi.isAbsolute(value)) {
+    return isWindows && !WINDOWS_ABSOLUTE_PATH.test(value) ? undefined : value;
+  }
   if (value.startsWith("~") || /^[A-Za-z][A-Za-z0-9+.-]*:/.test(value)) return undefined;
-  if (pathApi.sep === "/" && value.includes("\\")) return undefined;
+  if (value.includes(isWindows ? ":" : "\\")) return undefined;
   return value;
-};
+}
 
 /** Both sets together; unknown stays unknown. */
 export function mergeAcpChangedPaths(
