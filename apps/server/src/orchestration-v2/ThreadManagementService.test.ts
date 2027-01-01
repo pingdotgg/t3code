@@ -2,6 +2,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it, vi } from "@effect/vitest";
 import {
+  canonicalJsonDigest,
   CommandId,
   EnvironmentId,
   EventId,
@@ -20,6 +21,7 @@ import {
   ProjectId,
   ProviderInstanceId,
   RunId,
+  RuntimeRequestId,
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
@@ -61,12 +63,14 @@ import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import {
   makeMessage,
+  makeNode,
   makeProviderSession,
   makeProviderThread,
   makeRun,
   makeThread,
   makeTurnItem,
   messageUpdatedEvent,
+  nodeUpdatedEvent,
   providerThreadUpdatedEvent,
   runEvent,
   threadCreatedEvent,
@@ -2284,6 +2288,70 @@ it.effect("waitForThread settles once Stop discards the promoted message's unrea
     });
     const waited = yield* Fiber.join(waiter);
     expect(waited).toMatchObject({ timedOut: false, resultRun: { id: active.id } });
+  }).pipe(Effect.provide(makeLayer())),
+);
+
+it.effect("waitForThread still reports a question whose run a restart ended", () =>
+  Effect.gen(function* () {
+    const threads = yield* ThreadManagementService.ThreadManagementService;
+    const sink = yield* EventSink.EventSinkV2;
+    const now = yield* DateTime.now;
+    const thread = makeThread(ThreadId.make("thread:recovered-question"), now);
+    const nodeId = NodeId.make("question-node");
+    const requestId = RuntimeRequestId.make("question");
+    const asked = makeRun(thread.id, RunId.make("asked"), now, {
+      status: "cancelled",
+      completedAt: now,
+      rootNodeId: nodeId,
+      providerThreadId: ProviderThreadId.make("provider-thread:recovered-question"),
+    });
+    yield* sink.write({
+      events: [
+        threadCreatedEvent("thread", thread),
+        runEvent("asked", "run.created", asked),
+        messageUpdatedEvent(
+          "asked-message",
+          makeMessage(thread.id, asked.userMessageId, now, { role: "user", runId: asked.id }),
+        ),
+        nodeUpdatedEvent("question-node", makeNode(thread.id, nodeId, now, { runId: asked.id })),
+        {
+          id: EventId.make("question"),
+          type: "runtime-request.updated",
+          threadId: thread.id,
+          runId: asked.id,
+          nodeId,
+          occurredAt: now,
+          payload: {
+            id: requestId,
+            nodeId,
+            providerTurnId: null,
+            nativeRequestRef: null,
+            kind: "user_input",
+            status: "pending",
+            responseCapability: { type: "message" },
+            createdAt: now,
+            resolvedAt: null,
+          },
+        },
+      ],
+    });
+    const wait = Effect.fnUntraced(function* (known: ReadonlyArray<RuntimeRequestId>) {
+      const waiter = yield* threads
+        .waitForThread({
+          threadId: thread.id,
+          projectId: thread.projectId,
+          runId: asked.id,
+          untilDelegatedWorkSettled: true,
+          questionCursor: canonicalJsonDigest(known),
+          timeoutMs: 1000,
+        })
+        .pipe(Effect.forkChild);
+      yield* TestClock.adjust(1000);
+      return yield* Fiber.join(waiter);
+    });
+
+    expect((yield* wait([])).pendingQuestionRequestIds).toEqual([requestId]);
+    expect((yield* wait([requestId])).timedOut).toBe(true);
   }).pipe(Effect.provide(makeLayer())),
 );
 

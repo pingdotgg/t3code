@@ -1533,7 +1533,7 @@ const make = Effect.gen(function* () {
           .pipe(Effect.mapError(loadError))
       ) {
         watchRunInterrupt(resultRun);
-        return { resultRun: undefined, runs: records.runs };
+        return { resultRun: undefined, runs: records.runs, recoveredRun: resultRun };
       }
       if (dropped.size === 0) {
         const pending = yield* orchestrator
@@ -1560,29 +1560,32 @@ const make = Effect.gen(function* () {
     });
     const blockingQuestions = Effect.fnUntraced(function* (
       runs: ReadonlyArray<OrchestrationV2Run>,
+      recoveredRun?: OrchestrationV2Run,
     ) {
       const active = runs.filter(
         (run) => !isTerminalRunStatus(run.status) && run.status !== "queued",
       );
-      if (active.length === 0) return [];
+      if (active.length === 0 && recoveredRun === undefined) return [];
       const { runtimeRequests } = yield* getProjectThreadRecords(input, ["runtimeRequests"], {
         runtimeRequestStatuses: ["pending"],
       });
-      const questions = runtimeRequests.filter(
-        (request) => request.kind === "user_input" && request.responseCapability.type === "live",
-      );
+      const questions = runtimeRequests.filter((request) => request.kind === "user_input");
       const ids: RuntimeRequestId[] = [];
       if (questions.length > 0) {
         const { nodes } = yield* getProjectThreadRecords(input, ["nodes"], {
           nodeIds: questions.map((question) => question.nodeId),
         });
-        const activeNodes = new Set(
-          nodes
-            .filter((node) => active.some((run) => run.id === node.runId))
-            .map((node) => node.id),
-        );
+        const runIdByNode = new Map(nodes.map((node) => [node.id, node.runId]));
         for (const question of questions) {
-          if (activeNodes.has(question.nodeId)) ids.push(question.id);
+          // A restart ends the run that asked and leaves its question to be answered by message.
+          const askers =
+            question.responseCapability.type === "live"
+              ? active
+              : question.responseCapability.type === "message" && recoveredRun !== undefined
+                ? [recoveredRun]
+                : [];
+          const runId = runIdByNode.get(question.nodeId);
+          if (askers.some((run) => run.id === runId)) ids.push(question.id);
         }
       }
       return ids.toSorted();
@@ -1599,6 +1602,7 @@ const make = Effect.gen(function* () {
       if (input.questionCursor !== undefined && !current.held) {
         const pendingQuestionRequestIds = yield* blockingQuestions(
           delegated?.runs ?? [current.run],
+          delegated?.recoveredRun,
         );
         if (canonicalJsonDigest(pendingQuestionRequestIds) !== input.questionCursor) {
           return { ...current, settled: true, resultRun: undefined, pendingQuestionRequestIds };
