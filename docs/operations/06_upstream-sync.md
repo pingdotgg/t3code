@@ -37,7 +37,7 @@ Where AgentVela has its own implementation, AgentVela wins.
 
 ## Migrations
 
-AgentVela's migration `121` is `QuickReplies`. The migrator only runs ids above the highest recorded one, so an upstream migration copied under its own number is skipped without an error. Give it the next free number in `apps/server/src/persistence/Migrations` (`167` after `166_RefreshEscapeSearchText`), add the migration test, and get each migration-bearing fix approved before porting it.
+AgentVela's migration `121` is `QuickReplies`. The migrator only runs ids above the highest recorded one, so an upstream migration copied under its own number is skipped without an error. Give it the next free number in `apps/server/src/persistence/Migrations` (`170` after `169_FewerEventIndexWrites`), add the migration test, and get each migration-bearing fix approved before porting it.
 
 ## Current state
 
@@ -56,7 +56,7 @@ The window is `7d83e0cad9..54edf6af83`, 2,398 commits, pinned as `refs/upstream-
 | 3c    | The next sixth, through `05b5721bc2` (`#62775`)                                                             | Ported, 120 commits |
 | 3d    | The next sixth, through `eaed19f0cf` (`#60748`)                                                             | Ported, 142 commits |
 | 3e    | The next sixth, through `fa61b8afa6` (`#64497`), and four older Git and Forgejo fixes                       | Ported, 162 commits |
-| 3f    | The rest of the server and provider fixes, in upstream order                                                | Open                |
+| 3f    | The rest, through `137283e9ab` (`#65148`), and nine older server and provider fixes                         | Ported, 133 commits |
 | 4–5   | Other fixes and performance: web and desktop, then mobile                                                   | Open                |
 | 6–7   | Named small features, then the missing mobile settings                                                      | Open                |
 
@@ -70,7 +70,7 @@ Batch 2 takes `effect` and `@effect/platform-node-shared` to 4.2.2 and the other
 - `34337ac3bb` (`#45888`) and `8c9654f3ec` (`#49350`), left out of the `v0.1.17` sync, are in: the late-reply fix (`#48240`) is tested through them. On Linux, Claude agents, their health probe and the fork's Claude usage query now start through the process launcher.
 - With the launcher in place, the parts of `#62698` and `#63386` that batch 1b had to leave out are in as well.
 
-The full test suites run once, after the last batch. Until then each batch runs type checks everywhere and the tests its changes touch.
+The full test suites run once, after the last batch. Until then each batch runs type checks everywhere and the tests its changes touch. The model evals are not run for this sync.
 
 Batch 3 walks 926 candidate commits in upstream order, about 155 per part. Things to know about 3a:
 
@@ -126,17 +126,32 @@ Things to know about 3e:
 - Fixes from before this window came along because others build on them: `#48925`, `#45843`, `#46399`, `#49395`, `#47525`, `#47208` and `#48987`. `#59996` and the script-number helper of `cef4491dcc` (`#62492`) came forward from batch 4.
 - Two commits here fix gaps that `v0.1.18` still has. `#48987` made Stop read only some runs, so it computed a wrong retry time for a usage limit that refused twice, and it missed a question left over from a restart. `#61344` keeps a delegated task open for such a question, but a linked environment following the task was told there was none.
 - When only one client shows a checkout, opening or closing the commit dialog reads the Git status again (`#47614`). Here one status stream serves both modes, so each switch looks like a first subscriber.
-- Parts with nothing to act on here are left out: synced claude.ai skills (`#63973`), thread moving (`#64353`), TanStack Source in branch lookups (`#64615`) and the fallback model (`#64766`).
+- Parts with nothing to act on here are left out: thread moving (`#64353`), TanStack Source in branch lookups (`#64615`) and the fallback model (`#64766`).
 - These do not apply because the feature they fix is not here: `322e1412bb` (`t3 usage`), `0c320fcdc6` and `283517ffbe` (user MCP servers), `b9d7e315da` (a text-cutting helper) and `d6eccea3d5` (launcher trial refusal).
 - `f7d544a664` (`#64448`), which speeds up releases, is not in. It changes `release.yml` and macOS signing, and this fork's release pipeline differs.
 - `13221a669f` (`#62422`) waits for batch 4 with the other Markdown clipboard fixes.
 
-The port turned up these gaps:
+Things to know about 3f:
 
-- `62adefa2c3` (`#45719`), a time limit on the Windows installer's PowerShell check, is still missing. It belongs to batch 4.
-- `e4b5e11e23` (`#49611`) is in `v0.1.17` but not in the tree: after `agentvela service uninstall`, installing an older version is refused as a downgrade. It belongs to batch 3.
-- Cursor does not yet confirm that its worker received a prompt. That part of `#64149` needs `@cursor/sdk` 1.7.0 (`27b12d1f74`, `#63729`); the upgrade is approved for batch 3.
-- These commits from before the window are in `v0.1.17` but not in the tree, and nobody has decided on them yet: `c57dd425b0` (`#47143`), `63f7006a05` (`#47104`), `35d3784d19` (`#28829`), `37a319e8af` (`#45824`), `346e9b9b1e` (`#57071`), `7183ecbaaa` (`#47191`), `75ba1e99ba` (`#48965`), `e1b810e48f` (`#48089`), `c344f335ab` (`#49384`), `bb93db04cc` (`#56301`), `aaa233c009` (`#48844`), `02fe7262e0` (`#47115`), `ce39d46114` (`#42115`) and the feature `861a51a6c4` (`#26164`).
+- The nine older fixes are `#47143`, `#47104`, `#28829`, `#45824`, `#57071`, `#48965`, `#49384`, `#48844` and `#42115`. They were in `v0.1.17` but not in the tree. `#47323`, `#47726`, `#46223` and `#47898` came along because fixes build on them, and so did the parts of `#46595`, `#48531` and `#35704` that the Cursor upgrade needs.
+- Migrations `167` to `169` are upstream's `183` to `185`. On the 3 GB copy `169` takes 1.2 seconds and the other two under 0.1 seconds together.
+- The Cursor SDK is at 1.7.0 (`27b12d1f74`, `#63729`). Cursor threads now also follow `AGENTS.md`, `CLAUDE.md` and `.cursor/rules` from parent folders and the home folder, and Cursor confirms that its worker received a prompt (`#64149`).
+- Storage cleanup also deletes `node_modules` and marked cache folders of 50 MB or more inside worktrees it keeps, if Git ignores them (`#64547`). Upstream follows a bind mount inside such a folder and deletes the files of the mounted folder. `refuseMountsInside` in `worktreeContentsWorker.ts` prevents that and has no upstream counterpart; keep it.
+- Fast worktree checkout in Labs, off by default, now also covers Linux and Windows: the server prepares a new thread's worktree while the user types and removes it after five minutes without a Send (`#56559`). The repository's post-checkout hook therefore runs before Send.
+- Agents get shorter results from `t3_thread_read` (`#65856`). The CLI, outside clients and linked environments still get every field.
+- An OpenCode 2 turn fails when its provider keeps refusing for ten minutes (`#65865`).
+- After the data folder moves, "No project" and its threads point at the new scratch folder from the next start (`#65789`).
+- ACP threads keep this fork's own record of delivered instructions (`promptDelivery.ts`) instead of the one in `#64752`. A prompt that carries new instructions, runtime notes or app context withdraws the old entries until its turn completes, so a stopped Plan turn no longer leaves the agent in Plan mode.
+- Remote browser streams send one frame at a time here, so `#64906` is fitted to that; the frame window of `#47794` is not in the tree.
+- `7debdbe4ef` (`#65121`) waits for batch 4, after `#61668` and `#64478`.
+- Left out with `#64448`: `5f4eec1f22`, `99bce18418` and `f73cd94147`, which change release and CI workflows. Development tooling that differs here is left out too: `951100c766`, `d0fb04dff0` and `00a009fd55`.
+- These do not apply because the feature they fix is not here: `80bbf33c22` (T3 Connect), `10f00c468b` and `52ce638787` (moving threads between computers), `3e3f3a2012` (automatic provider updates), `9e8ba4b833` (VS Code syntax colors) and `9cfde2bd42` (machine load).
+
+Still open after batch 3:
+
+- `62adefa2c3` (`#45719`), a time limit on the Windows installer's PowerShell check, belongs to batch 4.
+- These commits from before the window are in `v0.1.17` but not in the tree, and nobody has decided on them yet: `7183ecbaaa` (`#47191`), `e1b810e48f` (`#48089`), `bb93db04cc` (`#56301`), `02fe7262e0` (`#47115`), `9c2f55756f` (`#51951`), `772bc61c01` (`#46221`), `c5ad70ec33` (`#47794`), `ddc72ec5c9` (`#48076`) and the feature `861a51a6c4` (`#26164`).
+- Cancelling one of two workflow steps in the same thread can miss its rerun after a restart, and on macOS a slow `xcode-select -p` can make Git look missing for up to 30 seconds. Both are the same in `v0.1.18`.
 
 Three gaps in the client fixes are the same in `v0.1.18` and stay open here:
 
