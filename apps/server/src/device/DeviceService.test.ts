@@ -133,6 +133,145 @@ it.effect.each([{ emulatorTooling: false, adbFails: false }])(
     }),
 );
 
+const usedSimulator = {
+  id: "used",
+  name: "Used iPhone",
+  version: "iOS 27.0",
+  platform: "ios",
+  booted: true,
+  physical: false,
+} as const;
+
+// regression: #16083 hub /api/devices omits simulators that have never been booted
+it.effect.each([LOCAL_DEVICE_HOST_ID, "ssh-mac"] as const)(
+  "lists never-booted iOS simulators from the hub grid on %s",
+  (hostId) =>
+    Effect.gen(function* () {
+      const requests: string[] = [];
+      const operations = makeDeviceHubOperations({
+        hostId,
+        origin: "http://device.test",
+        http: HttpClient.make((request) =>
+          Effect.sync(() => {
+            const path = new URL(request.url).pathname;
+            requests.push(path);
+            if (path === "/api/devices") {
+              // The hub's recent-device inventory omits simulators without usage timestamps.
+              return HttpClientResponse.fromWeb(
+                request,
+                Response.json({ simulators: [usedSimulator], emulators: [] }),
+              );
+            }
+            if (path === "/vendor/serve-sim/grid/api") {
+              return HttpClientResponse.fromWeb(
+                request,
+                Response.json({
+                  devices: [
+                    {
+                      device: "USED",
+                      name: "Grid name",
+                      runtime: "iOS-27-0",
+                      state: "Booted",
+                    },
+                    {
+                      device: "fresh",
+                      name: "Fresh iPhone",
+                      runtime: "iOS-27-0",
+                      state: "Shutdown",
+                    },
+                    {
+                      device: "watch",
+                      name: "Watch",
+                      runtime: "watchOS-27-0",
+                      state: "Shutdown",
+                    },
+                  ],
+                }),
+              );
+            }
+            throw new Error(`Unexpected hub path: ${path}`);
+          }),
+        ),
+        run: () => Effect.die("iOS discovery uses the hub"),
+        platformAvailable: (platform) => Effect.succeed(platform === "ios"),
+      });
+      expect((yield* operations.list).devices).toEqual([
+        usedSimulator,
+        {
+          id: "fresh",
+          name: "Fresh iPhone",
+          version: "iOS 27.0",
+          platform: "ios",
+          booted: false,
+          physical: false,
+        },
+      ]);
+      expect(requests).toEqual(["/api/devices", "/vendor/serve-sim/grid/api"]);
+    }),
+);
+
+it.effect.each(["http-error", "invalid-json"] as const)(
+  "keeps hub inventory when iOS grid discovery is %s",
+  (scenario) =>
+    Effect.gen(function* () {
+      const operations = makeDeviceHubOperations({
+        hostId: LOCAL_DEVICE_HOST_ID,
+        origin: "http://device.test",
+        http: HttpClient.make((request) =>
+          Effect.sync(() => {
+            const path = new URL(request.url).pathname;
+            if (path === "/api/devices") {
+              return HttpClientResponse.fromWeb(
+                request,
+                Response.json({
+                  simulators: [usedSimulator],
+                  emulators: [],
+                  errors: [{ message: "Existing discovery warning" }],
+                }),
+              );
+            }
+            return HttpClientResponse.fromWeb(
+              request,
+              scenario === "http-error"
+                ? new Response("private diagnostics", { status: 500 })
+                : Response.json({ unexpected: "private diagnostics" }),
+            );
+          }),
+        ),
+        run: () => Effect.die("Discovery must not run a command"),
+        platformAvailable: (platform) => Effect.succeed(platform === "ios"),
+      });
+      const listed = yield* operations.list;
+      expect(listed.devices).toEqual([usedSimulator]);
+      expect(listed.detail).toBe(
+        "Existing discovery warning\nCould not list all iOS simulators. Recently used simulators remain available.",
+      );
+    }),
+);
+
+it.effect("does not query the iOS grid when iOS is unavailable", () =>
+  Effect.gen(function* () {
+    const operations = makeDeviceHubOperations({
+      hostId: LOCAL_DEVICE_HOST_ID,
+      origin: "http://device.test",
+      http: HttpClient.make((request) =>
+        Effect.sync(() => {
+          if (new URL(request.url).pathname !== "/api/devices") {
+            throw new Error("iOS must not be probed here");
+          }
+          return HttpClientResponse.fromWeb(
+            request,
+            Response.json({ simulators: [], emulators: [] }),
+          );
+        }),
+      ),
+      run: () => Effect.succeed({ code: 0, stdout: "", stderr: "" }),
+      platformAvailable: () => Effect.succeed(false),
+    });
+    expect((yield* operations.list).devices).toEqual([]);
+  }),
+);
+
 const fixture = Effect.fn("fixture")(function* (
   onBoot: Effect.Effect<void> = Effect.void,
   bootError?:
@@ -245,6 +384,23 @@ const fixture = Effect.fn("fixture")(function* (
         return devices.some((device) => device.platform === "ios")
           ? HttpClientResponse.fromWeb(request, Response.json({ ok: true }))
           : HttpClientResponse.fromWeb(request, Response.json({ ok: false }, { status: 500 }));
+      }
+      if (new URL(request.url).pathname === "/vendor/serve-sim/grid/api") {
+        return HttpClientResponse.fromWeb(
+          request,
+          Response.json({
+            devices: devices
+              .filter((device) => device.platform === "ios")
+              .map((device) => ({
+                device: device.id,
+                name: device.name,
+                runtime: device.version.startsWith("iOS ")
+                  ? device.version.replace("iOS ", "iOS-").replaceAll(".", "-")
+                  : "iOS-26-0",
+                state: device.booted ? "Booted" : "Shutdown",
+              })),
+          }),
+        );
       }
       if (request.url.includes("/vendor/serve-emu/health")) {
         return HttpClientResponse.fromWeb(
@@ -871,7 +1027,9 @@ it.effect.each(["shutdown", "close"] as const)(
               }),
             );
           }
-          if (path === "/vendor/serve-sim/grid/api/start") capture ??= ++generation;
+          if (path === "/vendor/serve-sim/grid/api") {
+            return HttpClientResponse.fromWeb(request, Response.json({ devices: [] }));
+          } else if (path === "/vendor/serve-sim/grid/api/start") capture ??= ++generation;
           else if (path === "/vendor/serve-sim/grid/api/shutdown") {
             if (request.body._tag !== "Uint8Array") throw new Error("Missing shutdown body");
             expect(decodeJson(new TextDecoder().decode(request.body.body))).toEqual({
@@ -1062,6 +1220,9 @@ it.effect.each([{ hubReports: "off", outcome: "succeeds" }] as const)(
               }),
             );
           }
+          if (path === "/vendor/serve-sim/grid/api") {
+            return HttpClientResponse.fromWeb(request, Response.json({ devices: [] }));
+          }
           if (path === "/vendor/serve-sim/grid/api/shutdown") {
             // serve-sim runs `simctl shutdown` bare and returns its failure as-is.
             listed = hubReports;
@@ -1175,7 +1336,11 @@ it.effect.each([LOCAL_DEVICE_HOST_ID])(
         Effect.succeed(
           HttpClientResponse.fromWeb(
             request,
-            Response.json({ simulators: hubDevices.slice(0, 1), emulators: hubDevices.slice(1) }),
+            Response.json(
+              new URL(request.url).pathname === "/vendor/serve-sim/grid/api"
+                ? { devices: [] }
+                : { simulators: hubDevices.slice(0, 1), emulators: hubDevices.slice(1) },
+            ),
           ),
         ),
       );
