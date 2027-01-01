@@ -481,12 +481,16 @@ export const McpToolUseCase = Schema.Struct({
     shellMocks: Schema.optional(
       Schema.Array(Schema.Struct({ match: Schema.String, output: Schema.String })),
     ),
-    /** The thread is a side chat's first turn: T3 puts the parent's digest ahead of `prompt`. */
+    /** Only a side chat's first turn includes the parent's digest in the user message. */
     sideChat: Schema.optional(
-      Schema.Struct({ parentThreadId: Schema.String, digest: Schema.Array(Schema.String) }),
+      Schema.Struct({
+        threadId: ThreadId,
+        parentThreadId: ThreadId,
+        digest: Schema.optional(Schema.Array(Schema.String)),
+      }),
     ),
   }),
-  /** Empty to resume a top-level thread without side-chat context after its last tool result. */
+  /** Empty to resume a top-level thread after its last tool result or compaction. */
   prompt: Schema.String,
   /** Records for the context chips `prompt` links, projected as T3 sends them. */
   promptContext: Schema.optional(Schema.Struct({ records: Schema.Array(ComposerContextRecord) })),
@@ -942,6 +946,7 @@ const buildCodexBase = (
   options: {
     readonly model: Model;
     readonly keepUserInstructions: boolean;
+    readonly sideChat?: McpToolUseCase["setup"]["sideChat"];
     readonly effort?: string | undefined;
     readonly subagent?: boolean;
     /** The harness runs outside T3, which adds no context to it. */
@@ -998,6 +1003,7 @@ const buildCodexBase = (
       device: options.deviceAccess ?? true,
       homeWidgets: true,
     },
+    options.sideChat,
   );
   input.push(
     ...Object.entries(options.outsideClient ? {} : context).map(([key, entry]) =>
@@ -1445,16 +1451,21 @@ export const buildMessages = (sample: Sample) => {
   };
   const { role, context, delegateRole, priorTurns = [] } = testCase.setup;
   const sideChat = testCase.setup.sideChat;
-  if (testCase.prompt === "" && (role !== "top" || sideChat !== undefined)) {
+  if (sideChat && sideChat.digest === undefined && !base.codex) {
     throw new Error(
-      `${testCase.id}: Empty-prompt replay requires a top-level thread without side-chat context.`,
+      `${testCase.id}: Side-chat replay without a digest requires the Codex harness.`,
+    );
+  }
+  if (testCase.prompt === "" && (role !== "top" || sideChat?.digest !== undefined)) {
+    throw new Error(
+      `${testCase.id}: Empty-prompt replay requires a top-level thread without an initial side-chat handoff.`,
     );
   }
   const sideChatContext =
-    sideChat === undefined
+    sideChat?.digest === undefined
       ? undefined
       : makeSideChatContext({
-          parentThreadId: ThreadId.make(sideChat.parentThreadId),
+          parentThreadId: sideChat.parentThreadId,
           digest: sideChat.digest,
         });
   const native = role === "native-subagent";
@@ -3972,6 +3983,7 @@ const main = Effect.gen(function* () {
     browserAccess: boolean,
     forge: boolean,
     agentFeedback: AgentFeedbackMode = defaultAgentFeedback,
+    sideChat?: McpToolUseCase["setup"]["sideChat"],
   ): Effect.Effect<Base, Schema.SchemaError> =>
     codex
       ? decodeCodexCapture(template).pipe(
@@ -3980,6 +3992,7 @@ const main = Effect.gen(function* () {
               model: flags.model,
               keepUserInstructions,
               effort: flags.effort,
+              sideChat,
               subagent: role === "delegated-child",
               outsideClient: role === "outside-client",
               forge,
@@ -4012,14 +4025,17 @@ const main = Effect.gen(function* () {
           }),
         );
   // Codex has no native subagents; its cases with that role run as top-level threads.
-  const baseKey = ({ setup }: McpToolUseCase) =>
-    `${codex && setup.role === "native-subagent" ? "top" : setup.role}:${setup.world?.deviceAgentAccess !== false}:${setup.world?.browserAgentAccess !== false}:${setup.forge !== false}:${setup.world?.agentFeedback ?? defaultAgentFeedback}`;
+  const baseKey = ({ setup }: McpToolUseCase) => {
+    const key = `${codex && setup.role === "native-subagent" ? "top" : setup.role}:${setup.world?.deviceAgentAccess !== false}:${setup.world?.browserAgentAccess !== false}:${setup.forge !== false}:${setup.world?.agentFeedback ?? defaultAgentFeedback}`;
+    const side = codex ? setup.sideChat : undefined;
+    return side ? `${key}:${valueText([side.threadId, side.parentThreadId])}` : key;
+  };
   const base = yield* buildFor("top", true, true, true);
   const bases = new Map<string, Base>([[`top:true:true:true:${defaultAgentFeedback}`, base]]);
   for (const testCase of selected) {
     const key = baseKey(testCase);
     if (bases.has(key)) continue;
-    const [role, device, browser, forge, feedback] = key.split(":") as [
+    const [role, device, browser, forge, feedback] = key.split(":", 5) as [
       McpToolUseCase["setup"]["role"],
       string,
       string,
@@ -4034,6 +4050,7 @@ const main = Effect.gen(function* () {
         browser === "true",
         forge === "true",
         feedback as AgentFeedbackMode,
+        testCase.setup.sideChat,
       ),
     );
   }

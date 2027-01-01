@@ -54,8 +54,11 @@ Follow the [eval workflow](../README.md#add-an-eval). Add a JSON line to the rel
 - Set both `setup.world.cwd` and `setup.world.files` when the project matters. Otherwise
   the template suggests a T3 checkout and the simulated shell may invent matching files.
 - Use `setup.role: "outside-client"` for external MCP clients without T3's instructions.
-  An empty prompt resumes a top-level thread after a prior tool result. Side chats and
-  subagents need a prompt. Use `resultFile` for a repo-relative fixture.
+  An empty prompt resumes a top-level thread after a prior tool result or compaction.
+  Subagents and first-turn side chats need a prompt. Use `resultFile` for a repo-relative fixture.
+- Set `setup.sideChat.threadId` and `parentThreadId` for a side chat. Include `digest` only
+  on the first turn. To replay a Codex compaction, set `setup.harness` to `"codex"`, omit
+  `digest`, leave `prompt` empty and put the retained messages in `priorTurns`.
 - `expect.calls` matches partial arguments. Require `success: true` when a failed attempt
   should not count. Use `everyCall` to check every invocation and `sameArgs` for stable
   retry IDs. See the [device](device-grading.ts), [file link](file-link-grading.ts)

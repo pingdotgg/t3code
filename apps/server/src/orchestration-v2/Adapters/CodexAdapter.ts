@@ -176,7 +176,10 @@ import {
   codexDecodedAudioBytes,
   isCodexAudio,
 } from "../../provider/CodexAudio.ts";
-import { buildCodexAdditionalContext } from "../../provider/CodexDeveloperInstructions.ts";
+import {
+  buildCodexAdditionalContext,
+  type CodexSideChat,
+} from "../../provider/CodexDeveloperInstructions.ts";
 import {
   describeMcpElicitation,
   persistableCodexMcpTool,
@@ -1018,9 +1021,26 @@ function codexTurnTrigger(
   return undefined;
 }
 
+function codexSideChatForTurn(
+  turn: ProviderAdapter.ProviderAdapterTurnInput,
+): CodexSideChat | undefined {
+  if (turn.sideChatParentThreadId !== undefined) {
+    return { threadId: turn.threadId, parentThreadId: turn.sideChatParentThreadId };
+  }
+  // A native fork copies the source's developer messages. Omitting the key leaves its old ID live.
+  if (
+    turn.appThread.lineage.sideChatContextThreadId !== undefined &&
+    turn.providerThread.forkedFrom !== null
+  ) {
+    return { regularForkThreadId: turn.threadId };
+  }
+  return undefined;
+}
+
 export const buildCodexTurnStartParams = Effect.fn("CodexAdapter.buildCodexTurnStartParams")(
   function* (input: {
     readonly nativeThreadId: string;
+    readonly sideChat?: CodexSideChat | undefined;
     readonly codexInput: ReadonlyArray<CodexSchema.V2UserInput>;
     readonly runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy;
     readonly modelSelection: ModelSelection;
@@ -1063,38 +1083,33 @@ export const buildCodexTurnStartParams = Effect.fn("CodexAdapter.buildCodexTurnS
         { kind: "untrusted" as const, value: entry.text },
       ]),
     );
-    const t3Context =
+    const t3Context = buildCodexAdditionalContext(
+      {
+        model: input.modelSelection.model,
+        reasoningEffort: effort ?? undefined,
+        agentFeedback: input.agentFeedback ?? "off",
+      },
       input.hasT3Mcp === true
-        ? buildCodexAdditionalContext(
-            {
-              model: input.modelSelection.model,
-              reasoningEffort: effort ?? undefined,
-              agentFeedback: input.agentFeedback ?? "off",
-            },
-            {
-              browser: input.browserToolsAvailable ?? true,
-              device: input.deviceToolsAvailable ?? false,
-              nativeSubagents: input.subscriptionSharing !== true,
-              homeWidgets: input.homeWidgetsAvailable === true,
-            },
-          )
-        : undefined;
+        ? {
+            browser: input.browserToolsAvailable ?? true,
+            device: input.deviceToolsAvailable ?? false,
+            nativeSubagents: input.subscriptionSharing !== true,
+            homeWidgets: input.homeWidgetsAvailable === true,
+          }
+        : null,
+      input.sideChat,
+    );
     // Its own entry, so the folder list reaches the model without T3 Code's MCP tools too.
     const workspaceInstructions = buildWorkspaceInstructions(input.runtimePolicy);
     const workspaceContext =
       workspaceInstructions === ""
         ? undefined
         : { t3_code_workspace: { kind: "application" as const, value: workspaceInstructions } };
-    const additionalContext =
-      t3Context === undefined &&
-      workspaceContext === undefined &&
-      Object.keys(appContext).length === 0
-        ? undefined
-        : { ...t3Context, ...workspaceContext, ...appContext };
+    const additionalContext = { ...t3Context, ...workspaceContext, ...appContext };
     return yield* decodeCodexTurnStartParams({
       threadId: input.nativeThreadId,
       input: input.codexInput,
-      ...(additionalContext ? { additionalContext } : {}),
+      ...(Object.keys(additionalContext).length > 0 ? { additionalContext } : {}),
       cwd: input.runtimePolicy.cwd,
       model: input.modelSelection.model,
       // Catalogues can default summaries to "none", and turn/start overrides the user's config,
@@ -2725,7 +2740,8 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           new Map<string, NonNullable<CodexTurnStartParams["additionalContext"]>>(),
         );
         const threadsAwaitingContextRestore = yield* Ref.make(new Set<string>());
-        // Codex 0.171 began keeping additionalContext in the compacted history; restoring it there duplicates it.
+        // Since 0.171 Codex keeps the current turn/start's additionalContext through compaction.
+        // Native goal continuations start without that payload. Replaying it mid-turn can resample.
         let compactionKeepsAdditionalContext = false;
         let supportsRestartSteerReceipts = false;
         let supportsCompactionThreshold = false;
@@ -9698,6 +9714,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               cyberAccess: codexCyberAccess(models, turnInput.modelSelection.model),
               models,
               nativeThreadId: threadId,
+              sideChat: codexSideChatForTurn(turnInput),
               codexInput,
               runtimePolicy: turnInput.runtimePolicy,
               modelSelection: turnInput.modelSelection,

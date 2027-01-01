@@ -200,6 +200,7 @@ export interface OpenHarnessOptions {
 export interface StartTurnOptions {
   /** The thread as the server stored it, when that is behind the adapter's latest event. */
   readonly providerThread?: OrchestrationV2ProviderThread;
+  readonly sideChatParentThreadId?: ThreadId;
   readonly runId?: RunId;
   readonly attemptId?: RunAttemptId;
   readonly rootNodeId?: NodeId;
@@ -739,6 +740,9 @@ export const open = Effect.fn("AdapterHarness.open")(function* (
         const input: ProviderAdapter.ProviderAdapterTurnInput = {
           appThread: thread,
           threadId,
+          ...(turnOptions.sideChatParentThreadId === undefined
+            ? {}
+            : { sideChatParentThreadId: turnOptions.sideChatParentThreadId }),
           runId,
           runOrdinal: ordinal,
           providerTurnOrdinal,

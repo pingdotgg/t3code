@@ -101,9 +101,10 @@ describe("Spec: Provider turn startup", () => {
     );
   });
 
-  it.effect("carries side-chat context past a rejected prompt and delivers it once", () => {
+  it.effect("delivers side-chat history once and keeps its identity until cleared", () => {
     const parent = Thread.ref("parent");
     const side = Thread.ref("side");
+    const fork = Thread.ref("regular-fork");
     return story(
       Story.runningTurn(parent, "Investigate the workspace"),
       Story.emit(Provider.assistantMessage(parent, "SIDE_CHAT_FINDING")),
@@ -112,6 +113,7 @@ describe("Spec: Provider turn startup", () => {
       Story.when(Thread.send(side, "First question")),
       Story.call(Provider.startTurn, {
         threadId: side,
+        sideChatParentThreadId: parent,
         text: /SIDE_CHAT_FINDING[\s\S]*First question/,
       }),
       Story.fail(
@@ -125,7 +127,9 @@ describe("Spec: Provider turn startup", () => {
       }),
 
       Story.when(Thread.send(side, "Second question")),
-      Story.turnStarts(side, /SIDE_CHAT_FINDING[\s\S]*Second question/),
+      Story.turnStarts(side, /SIDE_CHAT_FINDING[\s\S]*Second question/, {
+        sideChatParentThreadId: parent,
+      }),
       Story.emit(Provider.turnCompleted(side)),
       Story.projection(side, ({ contextHandoffs, runs }) => {
         assert.equal(contextHandoffs[0]?.delivery?.status, "inline");
@@ -133,7 +137,23 @@ describe("Spec: Provider turn startup", () => {
       }),
 
       Story.when(Thread.send(side, "Follow-up without copied context")),
-      Story.turnStarts(side, "Follow-up without copied context"),
+      Story.turnStarts(side, "Follow-up without copied context", {
+        sideChatParentThreadId: parent,
+      }),
+      Story.emit(Provider.turnCompleted(side)),
+
+      Story.when(Thread.fork(side, fork)),
+      Story.when(Thread.send(fork, "Independent work")),
+      Story.call(Provider.forkThread, { threadId: fork }),
+      Story.succeed(Provider.forkThread),
+      Story.turnStarts(fork, "Independent work", { sideChatParentThreadId: null }),
+      Story.emit(Provider.turnCompleted(fork)),
+
+      Story.when(Thread.send(side, "Start fresh", { freshContext: true })),
+      Story.turnStarts(side, "Start fresh", { sideChatParentThreadId: null }),
+      Story.emit(Provider.turnCompleted(side)),
+      Story.when(Thread.send(side, "After clearing")),
+      Story.turnStarts(side, "After clearing", { sideChatParentThreadId: null }),
     );
   });
 
