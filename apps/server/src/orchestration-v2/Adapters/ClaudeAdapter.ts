@@ -3550,6 +3550,15 @@ function claudeUserMcpServers(
   );
 }
 
+/** Unlike the tools fingerprint, leaves out `eager`, which only matters when a process starts. */
+function claudeMcpToolsKey(
+  tools: McpProviderSession.McpProviderSessionTools | undefined,
+): string | undefined {
+  return (
+    tools && JSON.stringify([claudeUserMcpServers(tools.servers), claudeToolSwitchSettings(tools)])
+  );
+}
+
 type ClaudeHttpMcpServer = Extract<
   NonNullable<ClaudeQueryOptions["mcpServers"]>[string],
   { type: "http" }
@@ -6739,7 +6748,7 @@ interface ClaudeLiveQueryContext {
   readonly queryPolicyKey: string;
   /** Leaves out what may change without ending background work: folders and renewed tokens. */
   readonly backgroundWorkPolicyKey: string;
-  readonly mcpToolsFingerprint: string | undefined;
+  readonly mcpToolsKey: string | undefined;
   selection: CompiledClaudeModelSelection;
   // A model change made during a turn; applied when the turn settles, before a wake can start.
   pendingSelection: CompiledClaudeModelSelection | undefined;
@@ -17390,7 +17399,14 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           queryPolicy: Effect.Success<ReturnType<typeof queryPolicyForTurn>>,
         ) {
           let mcpSession = yield* mcpSessions.read(turnInput.threadId);
-          if (mcpSession?.refreshGatewayTools && !isClaudeProviderContinuationTurn(turnInput)) {
+          const live = yield* Ref.get(queryContext);
+          // A continuation that has to start its own process needs the current tools too.
+          if (
+            mcpSession?.refreshGatewayTools &&
+            (!isClaudeProviderContinuationTurn(turnInput) ||
+              live?.nativeThreadId !== nativeThreadId ||
+              hasClaudeQueryEnded(live))
+          ) {
             mcpSession = yield* mcpSession.refreshGatewayTools(turnInput.appThread);
           }
           // Claude Code defers its goal Stop hook only for its own background tasks, so a goal
@@ -17434,6 +17450,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               turnInput.runtimePolicy,
             ),
           });
+          const mcpToolsKey = claudeMcpToolsKey(mcpSession?.tools);
           const resumeSessionAt = yield* getNativeConversationHeadId(turnInput.providerThread);
           const existing = yield* Ref.get(queryContext);
           // Continuations keep the live process regardless of selection; one the process can
@@ -17618,8 +17635,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               existing.lastTurn?.input.threadId === turnInput.threadId) &&
             !hasClaudeQueryEnded(existing) &&
             ((yield* liveProcessRunsBackgroundWork(existing)) ||
-              ((existing.query.lostStdioRoute?.() ||
-                existing.mcpToolsFingerprint !== mcpSession?.tools?.fingerprint) &&
+              ((existing.query.lostStdioRoute?.() || existing.mcpToolsKey !== mcpToolsKey) &&
                 (yield* holdsScheduledWork(existing.nativeThreadId))))
           ) {
             return yield* new ClaudeBackgroundWorkBlocksQueryReplacementError();
@@ -17879,7 +17895,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             query: querySession,
             queryPolicyKey: openedQueryPolicyKey,
             backgroundWorkPolicyKey,
-            mcpToolsFingerprint: mcpSession?.tools?.fingerprint,
+            mcpToolsKey,
             selection: compiledSelection,
             pendingSelection: undefined,
             program,
