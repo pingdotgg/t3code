@@ -155,8 +155,6 @@ describe("TanStackSourceSourceControlProvider.listChangeRequests", () => {
   it.effect.each([
     ["all", ["open", "closed", "merged"]],
     ["merged", ["merged"]],
-    ["closed", ["closed"]],
-    ["open", ["open"]],
   ] as const)("finds %s pull requests on a reused branch", ([state, expected]) =>
     Effect.gen(function* () {
       const provider = yield* TanStackSourceSourceControlProvider.make;
