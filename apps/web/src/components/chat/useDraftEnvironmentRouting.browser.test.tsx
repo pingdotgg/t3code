@@ -274,42 +274,81 @@ it("moves an automatic draft off the preferred machine when it goes offline", as
   expect(store.getComposerDraft(draftId)?.prompt).toBe("Keep this prompt");
 });
 
-it("balances onto a machine that offers the selected model", async () => {
-  const { a, b, draftId, input, store } = setup();
-  store.setDraftThreadContext(draftId, {
-    environmentSelection: "auto",
-    loadBalancedEnvironmentId: null,
-  });
-  store.setModelSelection(draftId, createModelSelection(ProviderInstanceId.make("codex"), "ajax"), {
-    explicit: true,
-  });
-  const provider = input.providersByEnvironment.get(a)![0]!;
-  const offering = (...slugs: string[]): ServerProvider => ({
-    ...provider,
-    models: slugs.map((slug) => ({ slug, name: slug, isCustom: false, capabilities: null })),
-  });
-  await using _screen = await render(
-    <Harness
-      input={{
-        ...input,
-        draftThread: store.getDraftSession(draftId),
-        providersByEnvironment: new Map([
-          [a, [offering("shared", "ajax")]],
-          [b, [offering("shared")]],
-        ]),
-        loadBalancingSettings: { loadBalancingWeights: { [b]: 100 } },
-      }}
-    />,
-  );
-  await vi.waitFor(() =>
-    expect(store.getDraftSession(draftId)?.loadBalancedEnvironmentId).toBeTruthy(),
-  );
-  expect(store.getDraftSession(draftId)?.environmentId).toBe(a);
-});
+it.each([
+  { listedBy: "machine", own: ["shared", "ajax"], project: undefined },
+  { listedBy: "project folder", own: ["shared"], project: ["shared", "ajax"] },
+])(
+  "balances onto a machine whose $listedBy offers the selected model",
+  async ({ own, project }) => {
+    const { a, b, draftId, input, store } = fanoutSetup();
+    appAtomRegistry.set(
+      draftFanoutSelectionsAtom(scopedThreadKey(scopeThreadRef(a, input.draftThread!.threadId))),
+      null,
+    );
+    store.setDraftThreadContext(draftId, {
+      environmentSelection: "auto",
+      loadBalancedEnvironmentId: null,
+    });
+    store.setModelSelection(
+      draftId,
+      createModelSelection(ProviderInstanceId.make("codex"), "ajax"),
+      {
+        explicit: true,
+      },
+    );
+    const provider = input.providersByEnvironment.get(a)![0]!;
+    const models = (slugs: readonly string[]) =>
+      slugs.map((slug) => ({ slug, name: slug, isCustom: false, capabilities: null }));
+    const offering = (slugs: readonly string[], folder?: readonly string[]): ServerProvider => ({
+      ...provider,
+      models: models(slugs),
+      ...(folder
+        ? {
+            workspaceSnapshots: [
+              {
+                cwd: "/workspace/project",
+                checkedAt: provider.checkedAt,
+                slashCommands: [],
+                skills: [],
+                models: models(folder),
+              },
+            ],
+          }
+        : {}),
+    });
+    const pickerMachines = vi.fn();
+    await using _screen = await render(
+      <Harness
+        onPickerMachines={pickerMachines}
+        input={{
+          ...input,
+          draftThread: store.getDraftSession(draftId),
+          providersByEnvironment: new Map([
+            [a, [offering(own, project)]],
+            [b, [offering(["shared"])]],
+          ]),
+          loadBalancingSettings: { loadBalancingWeights: { [b]: 100 } },
+        }}
+      />,
+    );
+    await vi.waitFor(() =>
+      expect(store.getDraftSession(draftId)?.loadBalancedEnvironmentId).toBeTruthy(),
+    );
+    expect(store.getDraftSession(draftId)?.environmentId).toBe(a);
+    // The picker lists from the same catalog.
+    const listed = (pickerMachines.mock.lastCall![0] as Routing["pickerMachines"]).find(
+      (machine) => machine.environmentId === a,
+    );
+    expect(listed?.instances[0]?.options.map(({ slug }) => slug)).toEqual(["shared", "ajax"]);
+  },
+);
+
+type Routing = ReturnType<typeof useDraftEnvironmentRouting>;
 
 interface HarnessProps {
   input: Parameters<typeof useDraftEnvironmentRouting>[0];
   onPrepared?: (ready: boolean | "changed" | null) => void;
+  onPickerMachines?: (machines: Routing["pickerMachines"]) => void;
 }
 
 function Harness(props: HarnessProps) {
@@ -320,8 +359,9 @@ function Harness(props: HarnessProps) {
   );
 }
 
-function RoutingProbe({ input, onPrepared }: HarnessProps) {
+function RoutingProbe({ input, onPrepared, onPickerMachines }: HarnessProps) {
   const routing = useDraftEnvironmentRouting(input);
+  onPickerMachines?.(routing.pickerMachines);
   const draft = useComposerDraftStore((state) => state.getDraftSession(input.draftId!));
   const selections = useAtomValue(
     draftFanoutSelectionsAtom(

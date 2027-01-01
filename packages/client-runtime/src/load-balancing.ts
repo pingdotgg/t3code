@@ -79,6 +79,7 @@ export function mergeMachineModels<Entry extends InstanceEntry, Option extends M
       .find(({ environmentId }) => environmentId === input.environmentId)
       ?.instances.map(({ entry }) => entry.instanceId),
   );
+  const listedByInstance = new Map<ProviderInstanceId, Map<string, Option>>();
   for (const { environmentId, instances } of input.machines) {
     if (environmentId === input.environmentId) continue;
     for (const { entry, options } of instances) {
@@ -86,25 +87,23 @@ export function mergeMachineModels<Entry extends InstanceEntry, Option extends M
       const known = entries.get(instanceId);
       // A selection names only the instance, so one id cannot stand for two drivers.
       if (known && known.driverKind !== entry.driverKind) continue;
-      const hidden = new Set(input.hiddenModels(instanceId));
-      const offered = options.filter((option) => option.isCustom || !hidden.has(option.slug));
-      if (!runnable.has(instanceId)) {
-        runnable.add(instanceId);
-        entries.set(instanceId, entry);
-        optionsByInstance.set(instanceId, offered);
-        continue;
+      let listed = listedByInstance.get(instanceId);
+      if (!listed) {
+        const local = runnable.has(instanceId) ? (optionsByInstance.get(instanceId) ?? []) : [];
+        listed = new Map(local.map((option) => [option.slug, option]));
+        listedByInstance.set(instanceId, listed);
+        if (!runnable.has(instanceId)) entries.set(instanceId, entry);
       }
-      const offeredSlugs = new Set(offered.map(({ slug }) => slug));
-      const listed = (optionsByInstance.get(instanceId) ?? []).filter(
-        ({ isUnavailable, slug }) => !isUnavailable || !offeredSlugs.has(slug),
-      );
-      const listedSlugs = new Set(listed.map(({ slug }) => slug));
-      optionsByInstance.set(instanceId, [
-        ...listed,
-        ...offered.filter(({ slug }) => !listedSlugs.has(slug)),
-      ]);
+      const hidden = new Set(input.hiddenModels(instanceId));
+      for (const option of options) {
+        if (!option.isCustom && hidden.has(option.slug)) continue;
+        const held = listed.get(option.slug);
+        if (!held || held.isUnavailable) listed.set(option.slug, option);
+      }
     }
   }
+  for (const [instanceId, listed] of listedByInstance)
+    optionsByInstance.set(instanceId, [...listed.values()]);
   return { entries: [...entries.values()], optionsByInstance };
 }
 

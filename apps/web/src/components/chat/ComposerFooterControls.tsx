@@ -6,12 +6,12 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
+import type { UnifiedSettings } from "@t3tools/contracts/settings";
 import { createModelSelection, normalizeSelectionOptions } from "@t3tools/shared/model";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { type ComponentProps, memo, use, useId, useRef, useState } from "react";
 
 import { Menu as MenuPrimitive } from "@base-ui/react/menu";
-import { useEnvironmentModelPreferences } from "../../hooks/useSettings";
 import type { AppModelOption } from "../../modelSelection";
 import { Menu, MenuPopup, MenuTrigger } from "../ui/menu";
 import { toastManager } from "../ui/toast";
@@ -23,7 +23,7 @@ import { resolveModelPickerSelectedModel } from "./ModelPickerContent";
 import { ProviderModelPicker } from "./ProviderModelPicker";
 import { rememberedModelOptions } from "./useComposerSelection";
 import { resolveRuntimeModeOption } from "./runtimeModeConfig";
-import type { AutoBalanceMachine } from "./useAutoBalanceMachines";
+import { type AutoBalanceMachine, NO_AUTO_BALANCE_MACHINES } from "./useAutoBalanceMachines";
 import { useComposerMenuState } from "./useComposerMenuState";
 import {
   RuntimeModeLimitsTargetContext,
@@ -295,6 +295,7 @@ export function ComposerModelPicker({
   onProviderModelSelect,
   environmentId,
   machines,
+  modelPreferences,
   instanceEntries: environmentEntries,
   modelOptionsByInstance: environmentOptions,
   ...pickerProps
@@ -305,10 +306,13 @@ export function ComposerModelPicker({
   | "onInstanceModelChange"
   | "modelOptionsByInstance"
   | "environmentId"
+  | "otherMachines"
+  | "onClosed"
 > & {
   readonly environmentId: EnvironmentId;
   /** The machines automatic routing may use; their models are listed too. */
   readonly machines: ReadonlyArray<AutoBalanceMachine>;
+  readonly modelPreferences: UnifiedSettings["providerModelPreferences"];
   readonly modelOptionsByInstance: ReadonlyMap<ProviderInstanceId, ReadonlyArray<AppModelOption>>;
   readonly multipleModelsEnabled: boolean;
   readonly multipleModelSelections: ReadonlyArray<ModelSelection> | null;
@@ -323,15 +327,22 @@ export function ComposerModelPicker({
   ) => void;
 }) {
   const messages = useMessages();
-  const { providerModelPreferences } = useEnvironmentModelPreferences(environmentId);
+  // Other machines' models are merged only while the list shows, its closing fade included.
+  const [listShown, setListShown] = useState(false);
+  if (pickerProps.open && !listShown) setListShown(true);
+  const otherMachines = listShown
+    ? machines.filter((machine) => machine.environmentId !== environmentId)
+    : NO_AUTO_BALANCE_MACHINES;
   const { entries: instanceEntries, optionsByInstance: modelOptionsByInstance } =
-    mergeMachineModels({
-      environmentId,
-      entries: environmentEntries,
-      optionsByInstance: environmentOptions,
-      machines,
-      hiddenModels: (instanceId) => providerModelPreferences[instanceId]?.hiddenModels ?? [],
-    });
+    otherMachines.length === 0
+      ? { entries: environmentEntries, optionsByInstance: environmentOptions }
+      : mergeMachineModels({
+          environmentId,
+          entries: environmentEntries,
+          optionsByInstance: environmentOptions,
+          machines,
+          hiddenModels: (instanceId) => modelPreferences?.[instanceId]?.hiddenModels ?? [],
+        });
   const toggleModel = (instanceId: ProviderInstanceId, model: string) => {
     const current = multipleModelSelections ?? [selectedModelSelection];
     const offering = environmentsOfferingModels(machines, [{ instanceId, model }], environmentId);
@@ -390,6 +401,8 @@ export function ComposerModelPicker({
     <ProviderModelPicker
       {...pickerProps}
       environmentId={environmentId}
+      otherMachines={otherMachines}
+      onClosed={() => setListShown(false)}
       instanceEntries={instanceEntries}
       modelOptionsByInstance={modelOptionsByInstance}
       {...(multipleModelsEnabled

@@ -29,7 +29,15 @@ import {
 import { ChevronRightIcon } from "lucide-react";
 import { ModelListRow } from "./ModelListRow";
 import { ModelPickerSidebar } from "./ModelPickerSidebar";
-import { useProviderWorkspaceSnapshotRefresh } from "./useProviderWorkspaceSnapshotRefresh";
+import {
+  type AutoBalanceMachine,
+  NO_AUTO_BALANCE_MACHINES,
+  workspaceScanTargets,
+} from "./useAutoBalanceMachines";
+import {
+  useProviderWorkspaceSnapshotRefresh,
+  useWorkspaceSnapshotScans,
+} from "./useProviderWorkspaceSnapshotRefresh";
 import { getProviderStatusMessage, hasProviderSetup } from "./ProviderStatusBanner";
 import {
   modelPickerLegacySectionKey,
@@ -354,6 +362,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   environmentId: EnvironmentId | null;
   /** Keeps the open provider tab's catalog fresh for this directory. */
   workspaceCwd?: string | null;
+  otherMachines?: ReadonlyArray<AutoBalanceMachine>;
   activeInstanceId: ProviderInstanceId;
   model: string;
   selectedModels?: ReadonlyArray<{ instanceId: ProviderInstanceId; model: string }>;
@@ -479,6 +488,12 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     gitCwd: props.workspaceCwd ?? null,
     instanceId: selectedInstanceId === "favorites" ? undefined : selectedInstanceId,
   });
+  // The composer scans the active instance here; nothing else does on the other machines.
+  const otherModelsScanning = useWorkspaceSnapshotScans(
+    workspaceScanTargets(props.otherMachines ?? NO_AUTO_BALANCE_MACHINES, [
+      selectedInstanceId === "favorites" ? props.activeInstanceId : selectedInstanceId,
+    ]),
+  );
   const favoritesSet = new Set(favorites.map((fav) => providerModelKey(fav.provider, fav.model)));
   const [expandedLegacyInstances, setExpandedLegacyInstances] = useState(
     () =>
@@ -1296,7 +1311,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
               emptyLabel={
                 selectedInstanceId === "favorites" && !isSearching
                   ? gt`No favorites yet`
-                  : workspaceModelsScanning
+                  : workspaceModelsScanning || otherModelsScanning
                     ? gt`Searching project models...`
                     : gt`No models found`
               }

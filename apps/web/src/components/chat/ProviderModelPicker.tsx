@@ -21,6 +21,7 @@ import { OpenPopupRegistration } from "../ui/open-popups";
 import { isElementOfAnyWindow } from "~/lib/ownerWindow";
 import { cn } from "~/lib/utils";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
+import type { AutoBalanceMachine } from "./useAutoBalanceMachines";
 import { ModelPickerContent, resolveModelPickerSelectedModel } from "./ModelPickerContent";
 import { retainedModelWhileProviderLocked } from "./ProviderModelPicker.logic";
 import { ChatGptSharingControl } from "./ChatGptSharingControl";
@@ -103,6 +104,8 @@ export const DockedPickerContext = createContext<{ modelLabel: string }>({ model
 export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
   environmentId: EnvironmentId | null;
   workspaceCwd?: string | null;
+  /** Machines whose models are listed too, so their project folders are scanned as well. */
+  otherMachines?: ReadonlyArray<AutoBalanceMachine>;
   activeInstanceId: ProviderInstanceId;
   model: string;
   selectedModels?: ReadonlyArray<{ instanceId: ProviderInstanceId; model: string }>;
@@ -126,6 +129,8 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
   /** The setting this model is for; screen readers hear it before the model. */
   settingLabel?: string;
   onOpenChange?: (open: boolean) => void;
+  /** Runs once the closing animation ends. */
+  onClosed?: () => void;
   onOpenProviderSetup?: (instanceId: ProviderInstanceId) => void;
   /** Shows a + under the provider rail; the picker closes before this runs. */
   onAddProvider?: () => void;
@@ -410,6 +415,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
       environmentId={props.environmentId}
       // Reading the workspace refresh atom can start a scan even before effects mount.
       workspaceCwd={preparing ? null : (props.workspaceCwd ?? null)}
+      {...(!preparing && props.otherMachines ? { otherMachines: props.otherMachines } : {})}
       activeInstanceId={activeInstanceId}
       model={props.model}
       {...(props.selectedModels !== undefined ? { selectedModels: props.selectedModels } : {})}
@@ -466,6 +472,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
         setIsMenuOpen(open);
       }}
       onOpenChangeComplete={(open) => {
+        if (!open) props.onClosed?.();
         const target = takeOpenTarget(triggerRef.current);
         if (open && docked && target) openTarget(target);
       }}

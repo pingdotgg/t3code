@@ -3609,6 +3609,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         lockedContinuationGroupKey={lockedContinuationGroupKey}
         providerInstanceEntries={providerInstanceEntries}
         pickerMachines={props.pickerMachines}
+        modelPreferences={settings.providerModelPreferences}
         keybindings={keybindings}
         modelOptionsByInstance={modelOptionsByInstance}
         terminalOpen={terminalOpen}

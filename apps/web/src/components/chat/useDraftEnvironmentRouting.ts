@@ -2,8 +2,6 @@ import { useMessages, msg, useGT } from "gt-react";
 import { pastedSecretReferenceFiles } from "@t3tools/client-runtime/secret-request";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 
-import { useAtomValue } from "@effect/atom-react";
-import { environmentsOfferingModels } from "@t3tools/client-runtime/load-balancing";
 import { useLoadBalancedEnvironment } from "../../hooks/useLoadBalancedEnvironment";
 import { useLogicalProjectEnvironments } from "../../hooks/useLogicalProjectEnvironments";
 import { useScratchProject } from "../../hooks/useScratchProject";
@@ -47,7 +45,11 @@ import { readInitialBranchRefs } from "../../state/queries";
 import { resolveDefaultWorktreeBaseBranch } from "@t3tools/client-runtime/state/vcs";
 import { seedDraftModelSelection } from "../../lib/seedDraftModelSelection";
 import { draftFanoutSelectionsAtom } from "./chatViewSend";
-import { NO_AUTO_BALANCE_MACHINES, useAutoBalanceMachines } from "./useAutoBalanceMachines";
+import {
+  NO_AUTO_BALANCE_MACHINES,
+  useAutoBalanceMachines,
+  useDraftModelMachines,
+} from "./useAutoBalanceMachines";
 
 interface DraftEnvironmentRoutingInput {
   readonly draftId: DraftId | null;
@@ -143,27 +145,18 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
   const machines = useAutoBalanceMachines({
     enabled: automaticEnvironment,
     logicalProjectEnvironments,
+    projects: allProjects,
     environmentById,
     providersByEnvironment,
     weights: loadBalancingSettings.loadBalancingWeights,
   });
-  // The draft's own pick: the composer shows another model while this machine lacks it.
-  const draftSelection = useComposerDraftStore((store) => {
-    const draft = draftId ? store.getComposerDraft(draftId) : null;
-    return (draft?.activeProvider && draft.modelSelectionByProvider[draft.activeProvider]) || null;
-  });
-  const fanoutSelections = useAtomValue(
-    draftFanoutSelectionsAtom(
-      draftThread
-        ? scopedThreadKey(scopeThreadRef(draftThread.environmentId, draftThread.threadId))
-        : "",
-    ),
-  );
-  const modelEnvironmentIds = environmentsOfferingModels(
-    machines,
-    fanoutSelections ?? (draftSelection ? [draftSelection] : []),
-    draftThread?.environmentId ?? null,
-  );
+  const { environmentIds: modelEnvironmentIds, searching: searchingForModel } =
+    useDraftModelMachines({
+      machines,
+      draftId,
+      draftThread,
+      movable: automaticEnvironment && !composerHasAttachments && !draftThread?.promotedTo,
+    });
   const eligibleEnvironmentIds =
     modelEnvironmentIds.length > 0
       ? modelEnvironmentIds
@@ -196,7 +189,9 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
     (!balancedId ||
       (!composerHasAttachments &&
         !draftThread?.promotedTo &&
-        (lacksSelectedModel || environmentById.get(balancedId)?.connection.phase !== "connected")));
+        (searchingForModel ||
+          lacksSelectedModel ||
+          environmentById.get(balancedId)?.connection.phase !== "connected")));
   // Attachments keep the draft on its machine, so only that machine's models can be picked.
   const pickerEnvironmentIds = composerHasAttachments
     ? []
@@ -210,10 +205,12 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
     pickerEnvironmentIds.length === 0
       ? NO_AUTO_BALANCE_MACHINES
       : machines.filter(({ environmentId }) => pickerEnvironmentIds.includes(environmentId));
-  const loadBalancing = useLoadBalancedEnvironment(
+  const balancing = useLoadBalancedEnvironment(
     needsLoadBalancing ? loadBalancingCandidates : [],
     loadBalancingSettings.loadBalancingWeights,
   );
+  // A project folder still being scanned may be the only one that lists the selected model.
+  const loadBalancing = { ...balancing, pending: balancing.pending || searchingForModel };
   const mountedRoutingScope = useRef<object | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- invalidates send preparation when the draft or project scope closes
   useLayoutEffect(() => {
@@ -256,6 +253,7 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
   const readWorktreeBaseStable = useStableCallback(readWorktreeBase);
   const refreshBeforeSend = (isGitRepo = true) => {
     if (!draftId || !draftThread || draftThread.promotedTo) return null;
+    if (searchingForModel) return null;
     const originalDraft = getDraftSession(draftId);
     const scope = mountedRoutingScope.current;
     if (!originalDraft || originalDraft.promotedTo || !scope) return null;

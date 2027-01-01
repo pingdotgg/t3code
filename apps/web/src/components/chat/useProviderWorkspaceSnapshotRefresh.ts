@@ -19,6 +19,28 @@ const idleRefreshAtom: Atom.Atom<ProviderWorkspaceSnapshotRefreshState | undefin
   ProviderWorkspaceSnapshotRefreshState | undefined
 >(undefined).pipe(Atom.withLabel("provider-workspace-snapshot-refresh:idle"));
 
+export interface WorkspaceScanTarget {
+  readonly environmentId: EnvironmentId;
+  readonly instanceId: ProviderInstanceId;
+  readonly cwd: string;
+}
+
+// Keyed by content: callers derive the list every render.
+const workspaceScansAtom = Atom.family((targetsKey: string) =>
+  Atom.make((get) =>
+    (JSON.parse(targetsKey) as WorkspaceScanTarget[])
+      .map((target) =>
+        isProviderWorkspaceSnapshotScanning(get(providerWorkspaceSnapshotRefresh(target))),
+      )
+      .includes(true),
+  ).pipe(Atom.withLabel("provider-workspace-snapshot-scans")),
+);
+
+/** Scans these workspaces while mounted. Returns whether any scan is still running. */
+export function useWorkspaceSnapshotScans(targets: ReadonlyArray<WorkspaceScanTarget>): boolean {
+  return useAtomValue(workspaceScansAtom(JSON.stringify(targets)));
+}
+
 /**
  * Keeps a provider's workspace snapshot fresh for the composer's cwd while
  * mounted. Returns a check to run when the user types, and whether the cwd's
