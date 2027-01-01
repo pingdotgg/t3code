@@ -64,6 +64,14 @@ export function EnvironmentRoutesList({
   // Dropped during render so a stale order never outlives the save it was for.
   if (pending !== null && shownPending === null) setPending(null);
   const order: Array<string> = shownPending === null ? savedIds : [...shownPending];
+  // Discovery can move a different route under a stationary pointer.
+  const [dragOrder, setDragOrder] = useState<ReadonlyArray<string> | null>(null);
+  if (
+    dragOrder !== null &&
+    (dragOrder.length !== order.length || dragOrder.some((id, index) => id !== order[index]))
+  ) {
+    setDragOrder(null);
+  }
   const byId = new Map(saved.map((route) => [connectionRouteId(route.target), route]));
   const routes = order.flatMap((id) => byId.get(id) ?? []);
 
@@ -122,12 +130,12 @@ ${{ address }}`,
   };
 
   const handleDragEnd = (event: DragEndEvent) => {
+    setDragOrder(null);
     if (event.over === null || event.active.id === event.over.id) return;
-    const next = arrayMove(
-      order,
-      order.indexOf(String(event.active.id)),
-      order.indexOf(String(event.over.id)),
-    );
+    const from = order.indexOf(String(event.active.id));
+    const to = order.indexOf(String(event.over.id));
+    if (from === -1 || to === -1) return;
+    const next = arrayMove(order, from, to);
     setPending(next);
     void reorder({ environmentId: environment.environmentId, routeIds: next }).then((result) => {
       if (result._tag === "Failure") setPending(null);
@@ -140,6 +148,9 @@ ${{ address }}`,
         sensors={sensors}
         collisionDetection={closestCenter}
         modifiers={[restrictToVerticalAxis, restrictToParentElement]}
+        onDragStart={() => setDragOrder(order)}
+        onDragCancel={() => setDragOrder(null)}
+        cancelDrop={() => dragOrder === null}
         onDragEnd={handleDragEnd}
       >
         <SortableContext items={order} strategy={verticalListSortingStrategy}>
