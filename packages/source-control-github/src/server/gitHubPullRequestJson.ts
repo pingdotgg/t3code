@@ -1929,6 +1929,9 @@ export function toConversationPage(
     remarks: toComments({ comments: nodesOf(pr.comments), reviews: nodesOf(pr.reviews) }),
     threads: pr.reviewThreads ? toReviewThreadEntries(pr.reviewThreads, null).entries : [],
     dismissals: toDismissalEntries(pr.reviewDismissals),
+    dismissalTimes: nodesOf(pr.reviewDismissals).flatMap((event) =>
+      "review" in event && event.review ? [[event.review.id, event.createdAt] as const] : [],
+    ),
     commentsAfter: nextCursorOf(pr.comments?.pageInfo),
     reviewsAfter: nextCursorOf(pr.reviews?.pageInfo),
     threadsAfter: nextCursorOf(pr.reviewThreads?.pageInfo),

@@ -477,7 +477,7 @@ export function evaluatePullRequestWatch(
     return (
       (at > through || (at === through && !watch.remarkIds.includes(remark.id))) &&
       (at >= startedAt || at % 1000 === 0) &&
-      remark.author?.login.toLowerCase() !== own
+      (isDismissed(remark) || remark.author?.login.toLowerCase() !== own)
     );
   });
   let reportedPreMergeFailures = watch.reportedPreMergeFailures;

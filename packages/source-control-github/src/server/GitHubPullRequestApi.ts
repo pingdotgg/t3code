@@ -3173,6 +3173,7 @@ export const make = Effect.gen(function* () {
         const remarks: PullRequestComment[] = [];
         const entries: GitHubReviewThreadEntry[] = [];
         const dismissals = new Map<string, string>();
+        const dismissalTimes = new Map<string, string>();
         let commentsAfter: string | null = cursor?.commentsAfter ?? null;
         let reviewsAfter: string | null = cursor?.reviewsAfter ?? null;
         let threadsAfter: string | null = null;
@@ -3229,6 +3230,7 @@ export const make = Effect.gen(function* () {
           }
           remarks.push(...read.remarks);
           entries.push(...read.threads);
+          for (const [id, at] of read.dismissalTimes) dismissalTimes.set(id, at);
           for (const [id, message] of read.dismissals) dismissals.set(id, message);
           ({ commentsAfter, reviewsAfter, threadsAfter, dismissalsAfter } = read);
           if (!commentsAfter && !reviewsAfter && !threadsAfter && !dismissalsAfter) break;
@@ -3237,7 +3239,17 @@ export const make = Effect.gen(function* () {
         const topLevelCommentsTruncated = commentsAfter !== null || reviewsAfter !== null;
         return {
           comments: [
-            ...remarks.map((comment) => ({ ...comment, body: reviewBody(comment, dismissals) })),
+            ...remarks.map((comment) => {
+              const dismissedAt =
+                comment.kind === "review" && comment.reviewState?.toUpperCase() === "DISMISSED"
+                  ? dismissalTimes.get(comment.id)
+                  : undefined;
+              return {
+                ...comment,
+                body: reviewBody(comment, dismissals),
+                ...(dismissedAt && { editedAt: dismissedAt }),
+              };
+            }),
             ...threads.comments,
           ].sort((left, right) => left.createdAt.localeCompare(right.createdAt)),
           commentCount: remarks.length + threads.commentCount,
