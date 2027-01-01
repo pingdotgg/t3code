@@ -384,7 +384,10 @@ export function AttachmentStrip(props: {
         height,
       }}
     >
-      <ScrollView layout={{ flex: undefined, flexShrink: 1, flexDirection: "row", height }}>
+      <ScrollView
+        showsHorizontalScrollIndicator={false}
+        layout={{ flex: undefined, flexShrink: 1, flexDirection: "row", height }}
+      >
         <ScrollViewContent layout={{ flexDirection: "row", gap: 10 }}>
           {props.queued.map((attachment) => (
             <View key={attachment.id} layout={tileLayout(attachment)}>

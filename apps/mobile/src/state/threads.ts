@@ -1,3 +1,7 @@
+import {
+  createCaptainRequestAtoms,
+  createRunningCaptainAtom,
+} from "@t3tools/client-runtime/state/captain";
 import { createChildThreadApprovalsAtom } from "@t3tools/client-runtime/state/thread-requests";
 import { useAtomMount } from "@effect/atom-react";
 import {
@@ -67,6 +71,7 @@ export const environmentThreadShells = createEnvironmentThreadShellAtoms({
   threadFamilyAtom: threadFamilies.familyAtom,
   subagentsSourceAtom: environmentThreadDetails.subagentsSourceAtom,
   hiddenThreadTagsAtom: serverEnvironment.hiddenThreadTagsAtom,
+  hiddenThreadTagsUnreadAtom: serverEnvironment.hiddenThreadTagsUnreadAtom,
   threadGroupsEnabledAtom: serverEnvironment.threadGroupsEnabledAtom,
 });
 /** Counts the app's returns from the background; `App.tsx` adds them. */
@@ -145,11 +150,23 @@ const steadyNavigationShells = createEnvironmentThreadShellAtoms({
   shellStateAtom: environmentShell.stateValueAtom,
   threadFamilyAtom: threadFamilies.familyAtom,
   hiddenThreadTagsAtom: serverEnvironment.hiddenThreadTagsAtom,
+  hiddenThreadTagsUnreadAtom: serverEnvironment.hiddenThreadTagsUnreadAtom,
   threadGroupsEnabledAtom: serverEnvironment.threadGroupsEnabledAtom,
 });
 export const steadyNavigationThreadShellsAtom = steadyNavigationShells.navigationThreadShellsAtom;
 /** Search lists read the live rows, so a match that arrives while searching shows. */
 export const searchThreadShellsAtom = environmentThreadShells.liveNavigationThreadShellsAtom;
+export const { captainRequestThreadsAtom, captainRequestsAtom, shownCaptainRequestAtom } =
+  createCaptainRequestAtoms({
+    captainThreadInputsAtom: environmentThreadShells.captainThreadInputsAtom,
+    threadShellAtom: environmentThreadShells.threadShellAtom,
+    pendingRequestsAtom: environmentThreadDetails.pendingRequestsAtom,
+    quietThreadAtom: environmentThreadDetails.quietThreadAtom,
+    assistantMessageTextAtom: environmentThreadDetails.assistantMessageTextAtom,
+  });
+export const runningCaptainAtom = createRunningCaptainAtom({
+  threadShellAtom: environmentThreadShells.quietThreadShellAtom,
+});
 export const childThreadApprovalsAtom = createChildThreadApprovalsAtom({
   childThreadInputsAtom: environmentThreadShells.childThreadInputsAtom,
   pendingRequestsAtom: environmentThreadDetails.pendingRequestsAtom,

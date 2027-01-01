@@ -16,9 +16,10 @@ import {
   ThreadId,
 } from "@t3tools/contracts/baseSchemas";
 import type { ProviderOptionSelection } from "@t3tools/contracts/model";
-import type {
-  OrchestrationV2ProviderThread,
-  OrchestrationV2ProviderTurn,
+import {
+  TOOL_STOPPED_AWAITING_APPROVAL,
+  type OrchestrationV2ProviderThread,
+  type OrchestrationV2ProviderTurn,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
@@ -198,7 +199,14 @@ const ev = {
     type: "message.updated",
     properties: { sessionID, info: { id, sessionID, role: "user", time: { created } } },
   }),
-  asst: (id: string, sessionID = "root", parentID?: string, completed?: number, created = 1) => ({
+  asst: (
+    id: string,
+    sessionID = "root",
+    parentID?: string,
+    completed?: number,
+    created = 1,
+    model: { readonly providerID: string; readonly modelID: string } = MODEL,
+  ) => ({
     type: "message.updated",
     properties: {
       sessionID,
@@ -207,6 +215,7 @@ const ev = {
         sessionID,
         role: "assistant",
         ...(parentID ? { parentID } : {}),
+        ...model,
         time: { created, ...(completed !== undefined ? { completed } : {}) },
       },
     },
@@ -1404,7 +1413,10 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
                   type: "message.part.removed",
                   properties: { sessionID: "root", messageID: "assistant", partID: "one" },
                 },
-                ev.asst("old-asst", "root", "old-prompt"),
+                ev.asst("old-asst", "root", "old-prompt", undefined, 1, {
+                  providerID: "other",
+                  modelID: "ignored",
+                }),
                 ev.step("old", "old-asst"),
               ]),
           ...(ending === "failed"
@@ -1413,6 +1425,10 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
         );
         yield* turn.awaitTerminal();
         const completed = harness.eventsOf("provider_turn.updated").at(-1)?.providerTurn;
+        assert.equal(
+          completed?.model,
+          ending === "unavailable" ? undefined : `${MODEL.providerID}/${MODEL.modelID}`,
+        );
         assert.deepEqual(
           completed?.turnTokenUsage,
           ending === "unavailable"
@@ -1661,6 +1677,50 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
         "interrupted",
       );
     }),
+  );
+
+  it.effect.each([false, true])(
+    "marks an edit stopped at its permission request as never run (approved first: %s)",
+    (approved) =>
+      Effect.gen(function* () {
+        const { harness, thread, push } = yield* openHarness({
+          suffix: `stop-at-permission-${approved}`,
+        });
+        const turn = yield* thread.startTurn("hello");
+        yield* push(
+          ev.tool(
+            "call-edit",
+            "edit",
+            {
+              status: "running",
+              input: { filePath: "/repo/a.ts", oldString: "a", newString: "b" },
+              time: { start: 1 },
+            },
+            "root",
+            "asst",
+          ),
+          ev.perm("edit-permission", "root", { messageID: "asst", callID: "call-edit" }),
+        );
+        yield* turn.awaitRequest();
+        if (approved)
+          yield* push({
+            type: "permission.replied",
+            properties: { sessionID: "root", requestID: "edit-permission", reply: "once" },
+          });
+        yield* turn.interrupt();
+        yield* push(
+          ev.error("MessageAbortedError", { message: "Aborted" }),
+          ev.status("idle"),
+          ev.idle(),
+        );
+        assert.equal((yield* turn.awaitTerminal()).status, "interrupted");
+        const edit = harness.turnItems().findLast((i) => i.type === "file_change");
+        assert.equal(edit?.status, "interrupted");
+        assert.equal(
+          edit?.toolNonExecutionKind,
+          approved ? undefined : TOOL_STOPPED_AWAITING_APPROVAL,
+        );
+      }),
   );
 
   describe("root background wake routing (OpenCode 1.19.5)", () => {
