@@ -55,6 +55,7 @@ export function findDiffExcerpt(
     if (match >= 0 && fitsSpan(match) && !fitsSpan(index)) break;
     if (!matchesAt(index)) continue;
     if (match < 0 || Math.abs(index - nearIndex) < Math.abs(match - nearIndex)) match = index;
+    // Later copies are farther away and have less room for the span.
     if (index >= nearIndex) break;
   }
   return match < 0
