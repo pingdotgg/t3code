@@ -1,9 +1,8 @@
 import type { AssistantCitation } from "@t3tools/contracts/assistantCitations";
-import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { Pressable, View } from "react-native";
 import { AppText as Text } from "../../components/ui/AppText";
-import { requestThreadMessageJump } from "@t3tools/client-runtime/thread-message-jump";
-import { useOpenLinkedThread } from "./useOpenLinkedThread";
+import { useGoToCitedMessage } from "./useGoToCitedMessage";
 
 const flat = (text: string) => text.replace(/\s+/g, " ");
 
@@ -13,13 +12,15 @@ const flat = (text: string) => text.replace(/\s+/g, " ");
  */
 export function MessageQuoteCard(props: {
   readonly citation: AssistantCitation;
+  /** The thread the quote shows in. */
+  readonly threadRef: ScopedThreadRef | null;
   readonly accessibilityLabel: string;
   /** A reply names the subagents its response was about. */
   readonly title?: string;
   /** Shows how the response starts, as a reply does, instead of the passage in its context. */
   readonly opening?: boolean;
 }) {
-  const openLinkedThread = useOpenLinkedThread();
+  const goToCitedMessage = useGoToCitedMessage(props.threadRef);
   const { comment, prefix, suffix, text } = props.citation;
   const plain = props.opening === true || (prefix === "" && suffix === "");
   return (
@@ -28,14 +29,7 @@ export function MessageQuoteCard(props: {
         accessibilityRole="link"
         accessibilityLabel={props.accessibilityLabel}
         className="rounded-[10px] bg-user-bubble-foreground/10 px-2.5 py-1.5 active:bg-user-bubble-foreground/15"
-        onPress={() => {
-          requestThreadMessageJump(
-            scopedThreadKey(props.citation),
-            props.citation.messageId,
-            props.opening ? undefined : props.citation,
-          );
-          openLinkedThread(props.citation);
-        }}
+        onPress={() => goToCitedMessage(props.citation, { highlight: !props.opening })}
       >
         {props.title ? (
           <Text numberOfLines={1} className="font-t3-medium text-xs text-user-bubble-foreground">

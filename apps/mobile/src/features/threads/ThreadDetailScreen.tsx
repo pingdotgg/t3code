@@ -2634,6 +2634,7 @@ function ThreadDetailBody(
       {freshCitation ? (
         <AssistantCitationSheet
           citation={freshCitation.citation}
+          threadRef={props.selectedThreadDetailRef}
           justCited
           onClose={closeFreshCitation}
           onCommentChange={(comment) =>

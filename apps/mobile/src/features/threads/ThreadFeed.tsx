@@ -352,6 +352,7 @@ import {
   type RenderReasoning,
   type ViewedImageRenderer,
   WORK_GROUP_TOGGLE_HEIGHT,
+  workRowWraps,
 } from "./thread-work-log";
 import { SubagentStatusDot } from "./SubagentStatusDot";
 import { ThreadSubagentGroup } from "./thread-subagent-group";
@@ -1384,6 +1385,7 @@ function ThreadMediaVisibility(props: {
 type MarkdownLinkReply = Pick<OrchestrationV2ProjectedTurnItem, "sourceThreadId" | "sourceItemId">;
 
 interface MarkdownLinkHandlers {
+  readonly threadRef: ScopedThreadRef | null;
   readonly appLinkContext?: AppLinkContext;
   readonly onLinkPress: (href: string, reply?: MarkdownLinkReply) => void;
   /**
@@ -3543,6 +3545,7 @@ function UserMessageMarkdownContent(props: UserMessageContentProps) {
               <MessageQuoteCard
                 key={key}
                 citation={block.citation}
+                threadRef={props.linkHandlers.threadRef}
                 accessibilityLabel={gt`Go to quoted response: ${{ quote: assistantCitationLabel(block.citation) }}`}
               />
             );
@@ -3552,6 +3555,7 @@ function UserMessageMarkdownContent(props: UserMessageContentProps) {
               <MessageQuoteCard
                 key={key}
                 citation={block.record.citation}
+                threadRef={props.linkHandlers.threadRef}
                 opening
                 title={block.record.subagents?.map((subagent) => subagent.title).join(", ")}
                 accessibilityLabel={gt`Go to the response this replies to: ${{ label: block.record.label }}`}
@@ -4292,6 +4296,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   });
   const { detailRef } = props;
   const markdownLinkHandlers: MarkdownLinkHandlers = {
+    threadRef: detailRef,
     appLinkContext: { environmentId: props.environmentId, cwd: props.workspaceRoot ?? null },
     fileEmbedLabel: (href, standalone) =>
       markdownFileEmbedLabel(
@@ -5394,7 +5399,8 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
               );
         }
         return entry.activities.some(
-          (activity) => activity.prominent || expandedWorkRows[activity.id],
+          (activity) =>
+            activity.prominent || expandedWorkRows[activity.id] || workRowWraps(activity),
         )
           ? undefined
           : collapsedWorkLogHeight(entry.activities, entry.continuesWorkLog);

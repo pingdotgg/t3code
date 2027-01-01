@@ -26,6 +26,7 @@ import { applyShellStreamEvent } from "./shellReducer.ts";
 import { canSnooze, effectiveSnoozed } from "./threadSettled.ts";
 import { isThreadWorking } from "./threadInbox.ts";
 import { filterVisibleThreadListThreads } from "./threadList.ts";
+import { filterSearchableThreads } from "./threadSearch.ts";
 import { resolveThreadListRowStatus, resolveThreadListStatus } from "./threadStatus.ts";
 import { createCaptainRequestAtoms, pickCaptainRequest } from "./captain.ts";
 import { threadKey } from "./entities.ts";
@@ -34,6 +35,7 @@ import {
   childThreadInputsTitle,
   createEnvironmentThreadShellAtoms,
   quietThreadShellList,
+  resolveListedAncestorThreadRef,
 } from "./threadShell.ts";
 
 const environmentId = EnvironmentId.make("environment-v2");
@@ -277,12 +279,18 @@ describe("v2 thread shell lists", () => {
     list(a, {});
     list(b, { handoff: departedTo(c), movedFrom: { environmentId: a, threadId: idIn(a) } });
     list(c, { handoff: departedTo(d) });
-    registry.set(snapshotAtom(d), { ...v2ShellSnapshot, threads: [] });
+    // What A delegated has no other place once A is hidden.
+    list(d, {
+      id: ThreadId.make("task"),
+      delegatedFrom: { environmentId: a, threadId: idIn(a), title: "Parent" },
+    });
     registry.set(shellStateAtom(d), { status: "live", removedAt: new Map([[idIn(d), 1]]) });
 
-    expect(registry.get(threads.visibleThreadShellsAtom)).toEqual([]);
-    expect(registry.get(threads.navigationThreadShellsAtom)).toEqual([]);
-    expect(registry.get(threads.threadShellsAtom)).toHaveLength(3);
+    const ids = (atom: typeof threads.threadShellsAtom) =>
+      registry.get(atom).map((thread) => thread.id);
+    expect(ids(threads.visibleThreadShellsAtom)).toEqual(["task"]);
+    expect(ids(threads.navigationThreadShellsAtom)).toEqual(["task"]);
+    expect(registry.get(threads.threadShellsAtom)).toHaveLength(4);
     registry.dispose();
   });
 
@@ -1017,7 +1025,7 @@ describe("v2 thread shell lists", () => {
   });
 
   it("lists a task a linked environment runs for a listed thread under that thread", () => {
-    const { registry, threads, snapshotAtom, catalogValueAtom } = makeHarness([
+    const { registry, threads, snapshotAtom, shellStateAtom, catalogValueAtom } = makeHarness([
       environmentId,
       remoteEnvironmentId,
     ]);
@@ -1133,6 +1141,97 @@ describe("v2 thread shell lists", () => {
     expect(listed()).toEqual([`${remoteEnvironmentId}/${task.id}`]);
     registry.set(snapshotAtom(environmentId), { ...v2ShellSnapshot, threads: [parent] });
     expect(listed()).toEqual([`${environmentId}/${parent.id}`]);
+
+    // A machine that went offline before the move was heard of keeps an unmarked copy, so only
+    // the continuation tells. Without it, the task is back under that copy.
+    const continuation = {
+      ...parent,
+      id: ThreadId.make("continuation"),
+      movedFrom: parentRef,
+    };
+    registry.set(snapshotAtom(remoteEnvironmentId), {
+      ...v2ShellSnapshot,
+      threads: [continuation, task],
+    });
+    expect(listed()).toEqual([
+      `${remoteEnvironmentId}/${continuation.id}`,
+      `${remoteEnvironmentId}/${task.id}`,
+    ]);
+    const taskRef = { environmentId: remoteEnvironmentId, threadId: task.id };
+    expect(registry.get(threads.threadShellAtom(taskRef))?.parentMoved).toBe(true);
+    registry.set(snapshotAtom(remoteEnvironmentId), { ...v2ShellSnapshot, threads: [task] });
+    expect(listed()).toEqual([`${environmentId}/${parent.id}`]);
+
+    // Once the parent moved away, its copy here is hidden, so the task and what it asks get a row.
+    const moved = {
+      ...parent,
+      handoff: {
+        state: "departed" as const,
+        handoffId: "handoff",
+        environmentId: remoteEnvironmentId,
+        label: "There",
+        threadId: ThreadId.make("continuation"),
+      },
+    };
+    const asking = { ...helper, pendingRuntimeRequest: approval };
+    registry.set(snapshotAtom(environmentId), { ...v2ShellSnapshot, threads: [moved] });
+    registry.set(snapshotAtom(remoteEnvironmentId), {
+      ...v2ShellSnapshot,
+      threads: [{ ...parent, id: moved.handoff.threadId }, task, asking],
+    });
+    expect(listed()).toEqual([
+      `${remoteEnvironmentId}/continuation`,
+      `${remoteEnvironmentId}/${task.id}`,
+    ]);
+    const visible = registry.get(threads.visibleThreadShellsAtom);
+    expect(
+      visible.filter((thread) => thread.pendingSubagentRequest !== null).map((thread) => thread.id),
+    ).toEqual([task.id]);
+    expect(filterSearchableThreads(visible).map((thread) => thread.id)).toEqual([
+      "continuation",
+      task.id,
+    ]);
+    expect(registry.get(inputs)).toEqual([]);
+    const helperRow = () =>
+      resolveListedAncestorThreadRef(
+        { environmentId: remoteEnvironmentId, threadId: helper.id },
+        registry.get(threads.visibleThreadShellsAtom),
+      );
+    expect(helperRow()).toEqual({ environmentId: remoteEnvironmentId, threadId: task.id });
+
+    // Deleting the continuation also drops the moved copy, but not a subagent it left behind.
+    const left = {
+      ...helper,
+      id: ThreadId.make("left-subagent"),
+      lineage: { ...helper.lineage, parentThreadId: parent.id },
+      pendingRuntimeRequest: approval,
+    };
+    registry.set(snapshotAtom(environmentId), { ...v2ShellSnapshot, threads: [moved, left] });
+    registry.set(snapshotAtom(remoteEnvironmentId), {
+      ...v2ShellSnapshot,
+      threads: [
+        { ...task, delegatedFrom: { environmentId, threadId: left.id, title: left.title } },
+        asking,
+      ],
+    });
+    registry.set(shellStateAtom(remoteEnvironmentId), {
+      status: "live",
+      removedAt: new Map([[moved.handoff.threadId, 1]]),
+    });
+    expect(registry.get(threads.visibleThreadShellsAtom).map((thread) => thread.id)).toEqual([
+      left.id,
+      task.id,
+      helper.id,
+    ]);
+    expect(listed()).toEqual([`${remoteEnvironmentId}/${task.id}`]);
+    expect(helperRow()).toEqual({ environmentId: remoteEnvironmentId, threadId: task.id });
+    expect(registry.get(inputs).map((thread) => thread.id)).toEqual([left.id]);
+
+    registry.set(snapshotAtom(environmentId), { ...v2ShellSnapshot, threads: [parent] });
+    registry.set(snapshotAtom(remoteEnvironmentId), {
+      ...v2ShellSnapshot,
+      threads: [task, helper],
+    });
     const catalog = registry.get(catalogValueAtom);
     const entries = new Map(catalog.entries);
     entries.set(environmentId, { ...entries.get(environmentId)!, enabled: false });

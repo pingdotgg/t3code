@@ -146,8 +146,17 @@ import {
   useMarkThreadVisited,
   useThreadActions,
 } from "../hooks/useThreadActions";
-import { captainMenuState, captainOfMenu } from "@t3tools/client-runtime/state/captain";
-import { readCaptainsFor, threadRefsOf, useMoveToCaptain } from "../hooks/useMoveToCaptain";
+import {
+  captainMenuState,
+  captainOfMenu,
+  groupThreadsFor,
+} from "@t3tools/client-runtime/state/captain";
+import {
+  readCaptains,
+  readCaptainsFor,
+  threadRefsOf,
+  useMoveToCaptain,
+} from "../hooks/useMoveToCaptain";
 import { useSetThreadCaptain } from "../hooks/useSetThreadCaptain";
 import { useHandleNewThread } from "../hooks/useHandleNewThread";
 import { newThreadOnBranch } from "../hooks/useThreadActionMenu";
@@ -346,6 +355,7 @@ function sameSidebarProviderEntries(
       other.driverKind !== entry.driverKind ||
       other.enabled !== entry.enabled ||
       other.displayName !== entry.displayName ||
+      other.initials !== entry.initials ||
       other.accentColor !== entry.accentColor ||
       other.acpRegistryAgentId !== entry.acpRegistryAgentId ||
       other.acpRegistryIconUrl !== entry.acpRegistryIconUrl ||
@@ -2262,13 +2272,17 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       return null;
     }
     const dragged = contextDragThreads().flatMap((ref) => readThreadShell(ref) ?? []);
+    const groupSection = outlineSection(dragKey);
     const threads = dragged.filter((thread) => !thread.captain);
-    if (!canOperateThreads(threads)) return null;
-    const captains = readCaptainsFor(dragged);
+    const captains = groupSection === undefined ? readCaptainsFor(dragged) : readCaptains();
     const lifted = new Set([dragKey, ...groupDragThreads(dragKey).map(threadShellKey)]);
-    // Rows that never sort here leave the whole captain to drop on.
+    // Rows that never sort here leave the whole captain to drop on. A group sorts in its own
+    // section only, and captains list above the groups in Active.
     const sorts =
-      projectFolders === null && sectionByThreadKeyRef.current.get(dragKey) !== "working";
+      groupSection === undefined
+        ? projectFolders === null && sectionByThreadKeyRef.current.get(dragKey) !== "working"
+        : groupSection === "pinned" ||
+          (groupSection === "active" && dragged.some((thread) => thread.captain));
     const restingRow = (key: string) => {
       const row = list.querySelector<HTMLElement>(`[data-sidebar-row="${CSS.escape(key)}"]`);
       const box = row?.closest("li")?.getBoundingClientRect();
@@ -2280,7 +2294,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       if (lifted.has(key) || section === "settled" || section === "snoozed") continue;
       const target = restingRow(key);
       if (target === null) continue;
-      const from = sorts ? (restingRow(dragKey)?.box.top ?? null) : null;
+      const from =
+        sorts && (groupSection === undefined || groupSection === section)
+          ? (restingRow(dragKey)?.box.top ?? null)
+          : null;
       // The part in sight, so its far end can still be reached where the list scrolls.
       const top = Math.max(target.box.top, viewport?.top ?? -Infinity);
       const bottom = Math.min(
@@ -2288,7 +2305,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         viewport?.bottom ?? Number.POSITIVE_INFINITY,
       );
       if (isOverMoveTarget(point.y, { top, height: bottom - top }, from)) {
-        return { captain, threads, row: target.row };
+        const moving = groupSection === undefined ? threads : groupThreadsFor(dragged, captain);
+        return moving.length > 0 && canOperateThreads(moving)
+          ? { captain, threads: moving, row: target.row }
+          : null;
       }
     }
     return null;
@@ -4431,9 +4451,16 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             }
                             onPin={pinThreadGroup}
                             contextDrag={rowsAtRest}
+                            // Snoozed and settled groups have no order, so they drag only onto a captain.
                             draggable={
-                              (item.section === "pinned" || item.section === "active") &&
-                              optimisticDrop === null
+                              optimisticDrop === null &&
+                              (item.section === "pinned" ||
+                                item.section === "active" ||
+                                readCaptains().some(
+                                  (captain) =>
+                                    canOperateThreads([captain]) &&
+                                    groupThreadsFor(outline.members, captain).length > 0,
+                                ))
                             }
                             timestampFormat={timestampFormat}
                             onSnooze={(choice) => void snoozeThreads(outline.members, choice)}

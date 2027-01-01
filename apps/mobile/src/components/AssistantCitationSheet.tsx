@@ -2,12 +2,11 @@ import {
   ASSISTANT_CITATION_MAX_COMMENT_LENGTH,
   type AssistantCitation,
 } from "@t3tools/contracts/assistantCitations";
-import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { useRef, useState } from "react";
 import { T, useGT } from "gt-react-native";
 import { ScrollView, TextInput, View, type TextInputInstance } from "react-native";
-import { useOpenLinkedThread } from "../features/threads/useOpenLinkedThread";
-import { requestThreadMessageJump } from "@t3tools/client-runtime/thread-message-jump";
+import { useGoToCitedMessage } from "../features/threads/useGoToCitedMessage";
 import { copyTextWithHaptic } from "../lib/copyTextWithHaptic";
 import { AppText as Text } from "./ui/AppText";
 import { ListActionRow } from "./ui/ListActionRow";
@@ -36,6 +35,8 @@ function contextAfter(suffix: string) {
 
 export function AssistantCitationSheet(props: {
   readonly citation: AssistantCitation;
+  /** The thread the quote shows in. */
+  readonly threadRef: ScopedThreadRef | null;
   readonly onClose: () => void;
   readonly onRemove?: () => void;
   readonly onCommentChange?: (comment: string) => void;
@@ -44,7 +45,7 @@ export function AssistantCitationSheet(props: {
   readonly justCited?: boolean;
 }) {
   const gt = useGT();
-  const openLinkedThread = useOpenLinkedThread();
+  const goToCitedMessage = useGoToCitedMessage(props.threadRef);
   const citation = props.citation;
   const editable = props.onCommentChange !== undefined;
   // An editable comment holds the keyboard while the sheet is open.
@@ -135,8 +136,7 @@ export function AssistantCitationSheet(props: {
               onPress={() => {
                 if (commentTooLong) return;
                 close();
-                requestThreadMessageJump(scopedThreadKey(citation), citation.messageId, citation);
-                openLinkedThread(citation);
+                goToCitedMessage(citation);
               }}
             />
             <ListActionRow
