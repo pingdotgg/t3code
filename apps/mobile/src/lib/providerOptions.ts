@@ -1,3 +1,4 @@
+import { replaceDescriptorCurrentValue } from "@t3tools/client-runtime/model-traits";
 import type {
   ModelCapabilities,
   ProviderOptionDescriptor,
@@ -59,14 +60,9 @@ export function applyProviderOptionSelection(
     return null;
   }
 
-  const nextDescriptors = descriptors.map((candidate) =>
-    candidate.id === descriptor.id
-      ? {
-          ...candidate,
-          currentValue: change.value,
-        }
-      : candidate,
-  ) as ReadonlyArray<ProviderOptionDescriptor>;
-
-  return buildProviderOptionSelectionsFromDescriptors(nextDescriptors) ?? [];
+  return (
+    buildProviderOptionSelectionsFromDescriptors(
+      replaceDescriptorCurrentValue(descriptors, change.id, change.value),
+    ) ?? []
+  );
 }

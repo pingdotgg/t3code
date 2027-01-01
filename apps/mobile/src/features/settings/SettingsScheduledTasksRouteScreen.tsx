@@ -640,10 +640,19 @@ function SettingsScheduledTaskEditorScreen({ title }: { readonly title: string }
                     : current,
                 );
             }}
-            onSaved={() => {
-              saved.current = true;
+            onSaved={(task) => {
+              if (navigation.isFocused()) {
+                saved.current = true;
+                markScheduledTaskEditorSaved();
+                navigation.goBack();
+                return;
+              }
+              if (readEditor() === null) return;
+              // A covered editor now edits the task it created, so saving again does not create another.
+              setEditor((current) =>
+                current ? { ...current, draft: { ...current.draft, task } } : current,
+              );
               markScheduledTaskEditorSaved();
-              if (navigation.isFocused()) navigation.goBack();
             }}
             onChangeEnvironment={(target) => {
               setEditor((current) =>
@@ -699,7 +708,7 @@ function TaskForm({
   readonly promptField: ReactNode;
   readonly setDraft: (update: (current: Draft) => Draft) => void;
   readonly setEnvironmentDraft: (update: (current: Draft) => Draft) => void;
-  readonly onSaved: () => void;
+  readonly onSaved: (task: ScheduledTask) => void;
   readonly onChangeEnvironment: (target: SettingsTarget) => void;
 }) {
   const gt = useGT();
@@ -735,11 +744,8 @@ function TaskForm({
     query: "",
   });
   const worktreeBaseRef = scheduledTaskWorktreeBaseRef(draft.baseRef, automaticBaseRefs.refs);
-  // Until the project's refs load, the automatic base would save as `main`. A failed lookup falls back to it.
-  const automaticBaseRefLoading =
-    automaticBaseRefCwd !== null &&
-    automaticBaseRefs.data === null &&
-    automaticBaseRefs.error === null;
+  // Until the project's refs load, the automatic base would save as `main`. A failed lookup is retried.
+  const automaticBaseRefLoading = automaticBaseRefCwd !== null && automaticBaseRefs.data === null;
   const config = useEnvironmentServerConfig(environmentId);
   const destinationLabel = useScheduledTaskDestinationLabel(environmentId, draft.threadId);
   const boundThread = useScheduledTaskThread(environmentId, draft.threadId);
@@ -902,12 +908,12 @@ function TaskForm({
     setSaving(true);
     const result = await upsert({ environmentId, input });
     setSaving(false);
+    submissionPending.current = false;
     if (result._tag === "Failure") {
-      submissionPending.current = false;
       failure(gt`Could not save task`, result);
       return;
     }
-    onSaved();
+    onSaved(result.value.task);
   };
 
   return (
@@ -1292,7 +1298,7 @@ function TaskForm({
                   setDraft((current) => {
                     const weekdays =
                       id === "every_day"
-                        ? DAYS.map((day) => day.index)
+                        ? [0, 1, 2, 3, 4, 5, 6]
                         : id === "weekdays"
                           ? [1, 2, 3, 4, 5]
                           : (() => {
@@ -1300,7 +1306,7 @@ function TaskForm({
                               if (!day) return current.schedule.weekdays;
                               return current.schedule.weekdays.includes(day.index)
                                 ? current.schedule.weekdays.filter((index) => index !== day.index)
-                                : [...current.schedule.weekdays, day.index];
+                                : [...current.schedule.weekdays, day.index].sort((a, b) => a - b);
                             })();
                     return { ...current, schedule: { ...current.schedule, weekdays } };
                   });

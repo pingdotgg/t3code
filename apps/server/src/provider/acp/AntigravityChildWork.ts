@@ -32,6 +32,8 @@ import {
 // Field numbers from the runtime's trajectory protos (exa.cortex_pb).
 const STEP_METADATA = 5;
 const METADATA_TOOL_CALL = 4;
+const STEP_USER_INPUT = 19;
+const USER_INPUT_TEXT = 2;
 const STEP_PLANNER_RESPONSE = 20;
 const PLANNER_REPLY_TEXT = 1;
 const PLANNER_TOOL_CALLS = 7;
@@ -195,6 +197,11 @@ const decodeInvokeRecord = safely((payload): InvokeRecord | undefined => {
     children,
   };
 });
+
+/** Whether a protobuf `USER_INPUT` step payload is a bare `/compact`; `undefined` if unreadable. */
+export const antigravityIsCompactInput = safely(
+  (payload) => text(message(payload, STEP_USER_INPUT), USER_INPUT_TEXT)?.trim() === "/compact",
+);
 
 /** What a protobuf `PLANNER_RESPONSE` step payload answered; `undefined` if unreadable. */
 export const antigravityPlannerStepReply = safely((payload) => {
@@ -1113,6 +1120,51 @@ async function resolveAntigravityInvokeRecord(
     database.close();
   }
 }
+
+const BACKGROUND_TASK_ID = /^(?:([A-Za-z0-9-]{1,64})\/)?task-(\d{1,9})$/;
+const stepToolCallId = safely((payload) =>
+  text(message(message(payload, STEP_METADATA), METADATA_TOOL_CALL), 1),
+);
+
+/** agy names a background task after the session step that started it; that step has the call id. */
+export const readAntigravityBackgroundTaskToolCallId = Effect.fn(
+  "readAntigravityBackgroundTaskToolCallId",
+)(function* (input: {
+  readonly profileDirectory: string;
+  readonly sessionId: string;
+  readonly taskId: string;
+}) {
+  const parsed = BACKGROUND_TASK_ID.exec(input.taskId);
+  if (parsed === null || !NATIVE_ID.test(input.sessionId)) return undefined;
+  if (parsed[1] !== undefined && parsed[1] !== input.sessionId) return undefined;
+  const read = async () => {
+    const profileRoot = await antigravityProfileRoot(input.profileDirectory);
+    if (profileRoot === undefined) return undefined;
+    const file = await antigravityManagedPath(
+      profileRoot,
+      ["antigravity-acp", "conversations", `${input.sessionId}.db`],
+      "file",
+    );
+    if (file === undefined) return undefined;
+    const database = new NodeSqlite.DatabaseSync(file.path, { readOnly: true });
+    try {
+      const payload = payloadOf(
+        database
+          .prepare(
+            "SELECT step_payload FROM steps WHERE idx = ? AND step_format = 0 AND length(step_payload) <= ?",
+          )
+          .get(Number(parsed[2]), MAX_STEP_BYTES),
+      );
+      return payload === undefined ? undefined : stepToolCallId(payload);
+    } finally {
+      database.close();
+    }
+  };
+  return yield* Effect.tryPromise({
+    try: read,
+    catch: (cause) => new AntigravityChildWorkReadError({ cause }),
+  }).pipe(Effect.orElseSucceed(() => undefined));
+});
 
 interface SubagentTranscript {
   readonly entries: ReadonlyArray<AcpSubagentTranscriptEntry>;

@@ -23,10 +23,11 @@ import {
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import type {
-  OrchestrationV2ProviderThread,
-  OrchestrationV2ProviderTurn,
-  OrchestrationV2RuntimeRequest,
+import {
+  TOOL_STOPPED_AWAITING_APPROVAL,
+  type OrchestrationV2ProviderThread,
+  type OrchestrationV2ProviderTurn,
+  type OrchestrationV2RuntimeRequest,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ProviderApprovalDecision } from "@t3tools/contracts/providerPolicy";
@@ -68,6 +69,7 @@ import {
 import { MCP_APP_OUTPUT_KEY, readMcpAppReference } from "@t3tools/shared/mcpApp";
 
 import { resolveAttachmentPath, resolveAttachmentPathById } from "../../attachmentStore.ts";
+import { agentTools } from "../../mcp/resolveAgentTools.ts";
 import * as PortScanner from "../../preview/PortScanner.ts";
 import { isCodexAudio } from "../../provider/CodexAudio.ts";
 import soundWire from "../../provider/testFixtures/codexSoundWire.json" with { type: "json" };
@@ -1532,6 +1534,12 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
       requeuedIfUnread: true,
       end: "completed" as const,
     },
+    {
+      codex: "records it, then fails the request after Stop",
+      recorded: true,
+      rejected: true,
+      end: "interrupted" as const,
+    },
   ])("a steer stays pending until Codex records it: Codex $codex", (scenario) =>
     Effect.gen(function* () {
       const steerMessageId = MessageId.make("message-steer-delivery");
@@ -1592,9 +1600,9 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
           ...("requeuedIfUnread" in scenario ? { requeuedIfUnread: true } : {}),
         })
         .pipe(Effect.exit);
-      assert.equal(Exit.isFailure(steered), scenario.rejected);
+      assert.equal(Exit.isFailure(steered), scenario.rejected && !scenario.recorded);
       assert.equal((yield* turn.awaitTerminal()).status, scenario.end);
-      if (scenario.recorded) {
+      if (scenario.recorded && scenario.end === "completed") {
         const suggestion = yield* harness.awaitEventOf("prompt_suggestion.updated");
         assert.equal(suggestion.runId, turn.runId);
       }
@@ -2049,6 +2057,8 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
         ?.params as { readonly config?: Record<string, unknown> };
       const config = startParams?.config ?? {};
       assert.equal(config[T3_THREAD_ENV_KEY], `thread-${scenario}`);
+      // Codex finds a server's saved tools by its env, so one that changes per load loses them.
+      assert.notProperty(config, "mcp_servers.envprobe.env.T3CODE_LISTENER_OWNER");
       // A gateway that only gets a browser server's package as an argument is another server.
       for (const name of ["envprobe", "gateway", "wrapped"])
         assert.equal(config[`mcp_servers.${name}.env.T3CODE_THREAD_ID`], `thread-${scenario}`);
@@ -2122,6 +2132,116 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
         omit_tools_from: ["code_mode", "deferred"],
       });
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect(
+    "reloads a changed MCP command on the same Codex thread once background work ends",
+    () =>
+      Effect.gen(function* () {
+        const scenario = "changed-mcp-command";
+        const sessions = yield* McpProviderSessions.McpProviderSessions;
+        const tools = (role: string) =>
+          agentTools(
+            [
+              {
+                name: "notes",
+                transport: { type: "stdio", command: "notes", args: [role], env: [] },
+              },
+            ],
+            [],
+          );
+        let role = "reader";
+        yield* sessions.set({
+          environmentId: EnvironmentId.make("environment-codex-mcp"),
+          threadId: ThreadId.make(`thread-${scenario}`),
+          providerSessionId: `provider-session-${scenario}`,
+          providerInstanceId: CODEX_DEFAULT_INSTANCE_ID,
+          endpoint: "http://127.0.0.1:43123/mcp",
+          authorizationHeader: "Bearer test",
+          browserToolsAvailable: true,
+          tools: tools(role),
+          refreshGatewayTools: (thread) =>
+            Effect.gen(function* () {
+              const session = yield* sessions.read(thread.id);
+              if (!session) return;
+              const updated = { ...session, tools: tools(role) };
+              yield* sessions.set(updated);
+              return updated;
+            }),
+          relayCommands: (session) => {
+            const transport = session.tools?.servers[0]?.transport;
+            assert.equal(transport?.type, "stdio");
+            const url = `${session.endpoint}/up/~${transport?.type === "stdio" && transport.args[0]}`;
+            return Effect.succeed({
+              ...session,
+              tools: {
+                ...session.tools!,
+                servers: [{ name: "notes", transport: { type: "http", url, headers: [] } }],
+              },
+            });
+          },
+        });
+        const command = { id: "bg-cmd", command: "sleep 60", processId: "4242" };
+        const { thread, controller, nativeThreadId } = yield* openCodexHarness({
+          scenario,
+          client: {
+            onTurnStart: ({ threadId, turnId, controller }) =>
+              Effect.gen(function* () {
+                if (turnId === "fake-codex-turn-1")
+                  yield* controller.emitCommand({
+                    ...command,
+                    threadId,
+                    turnId,
+                    status: "inProgress",
+                  });
+                yield* controller.completeTurn({ threadId, turnId, status: "completed" });
+              }),
+            onRequest: (method, _params, _ctrl, fallback) =>
+              method === "thread/backgroundTerminals/list"
+                ? Effect.succeed({ data: [{ processId: "4242" }], nextCursor: null })
+                : fallback(),
+          },
+        });
+        const id = nativeThreadId();
+        yield* thread.turn("Read.");
+        role = "sender";
+        yield* thread.turn("Wait.");
+        // New routes would drop the MCP sessions the running work holds.
+        assert.equal(
+          (yield* sessions.read(ThreadId.make(`thread-${scenario}`)))?.tools?.fingerprint,
+          tools("reader").fingerprint,
+        );
+        yield* controller.emitCommand({
+          ...command,
+          threadId: id,
+          turnId: "fake-codex-turn-1",
+          status: "completed",
+        });
+        yield* thread.turn("Write.");
+        yield* thread.turn("Continue.");
+        const requests = controller
+          .requests()
+          .filter(({ method }) =>
+            ["thread/unsubscribe", "thread/resume", "turn/start"].includes(method),
+          );
+        assert.deepEqual(
+          requests.map(({ method }) => method),
+          [
+            "turn/start",
+            "turn/start",
+            "thread/unsubscribe",
+            "thread/resume",
+            "turn/start",
+            "turn/start",
+          ],
+        );
+        assert.include(requests[3]?.params, { threadId: id });
+        assert.nestedPropertyVal(
+          requests[3]?.params,
+          "config.mcp_servers\\.notes.url",
+          "http://127.0.0.1:43123/mcp/up/~sender",
+        );
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
   it.effect("asks Codex to refresh MCP tools when a server says its list changed", () =>
@@ -3623,7 +3743,20 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
               : fallback(),
         },
       });
+      const load = harness.session.listenerLoadId?.(thread.currentProviderThread());
+      assert.isString(load);
       const resumed = yield* thread.resume();
+      assert.equal(harness.session.listenerLoadId?.(resumed), load);
+      const ownerKey = "shell_environment_policy.set.T3CODE_LISTENER_OWNER";
+      const owner = `${encodeURIComponent(harness.session.providerSessionId)}/${load}`;
+      for (const request of controller.requests()) {
+        if (request.method === "thread/start" || request.method === "thread/resume") {
+          assert.equal(
+            (request.params as { config: Record<string, unknown> }).config[ownerKey],
+            owner,
+          );
+        }
+      }
       yield* harness.session.resumeThread({
         providerThread: { ...thread.currentProviderThread(), appThreadId: null },
         modelSelection: CODEX_TEST_MODEL_SELECTION,
@@ -5842,6 +5975,61 @@ describe("CodexAdapter background commands, Stop containment & MCP apps", () => 
       assert.isFalse(yield* hasPendingBackgroundWork);
       assert.lengthOf(continuationRequests, 1);
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect.each(["released", "kept by a persistent monitor"] as const)(
+    "ignores a cancelled command's late completion after its native thread closes (turn %s)",
+    (turn) =>
+      Effect.gen(function* () {
+        const { harness, thread, controller, nativeThreadId, continuationRequests } =
+          yield* openCodexHarness({
+            scenario: "codex-bg-cancelled-thread-closed",
+            client: {
+              onTurnStart: ({ threadId, turnId, controller }) =>
+                Effect.gen(function* () {
+                  yield* controller.emitCommand({
+                    threadId,
+                    turnId,
+                    id: "bg-cmd",
+                    command: BG_COMMAND,
+                    processId: "4242",
+                    status: "inProgress",
+                  });
+                  if (turn === "kept by a persistent monitor") {
+                    yield* controller.emitItem({
+                      phase: "started",
+                      threadId,
+                      turnId,
+                      item: {
+                        type: "dynamicToolCall",
+                        id: "persistent-monitor",
+                        namespace: "grok",
+                        tool: "monitor",
+                        status: "inProgress",
+                        arguments: { persistent: true, command: "tail -f" },
+                      },
+                    });
+                  }
+                  yield* controller.completeTurn({ threadId, turnId, status: "completed" });
+                }),
+            },
+          });
+        yield* thread.turn("Start bg.");
+        yield* harness.awaitEventOf(
+          "turn_item.updated",
+          (e) => e.turnItem.type === "command_execution" && e.turnItem.status === "cancelled",
+        );
+        yield* controller.emitNotification("thread/closed", { threadId: nativeThreadId() });
+        yield* controller.emitCommand({
+          threadId: nativeThreadId(),
+          turnId: "fake-codex-turn-1",
+          id: "bg-cmd",
+          command: BG_COMMAND,
+          processId: "4242",
+          status: "completed",
+        });
+        assert.isEmpty(continuationRequests);
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
   it.effect("keeps commands interrupted after native thread closure and waits on awaitClosed", () =>
@@ -8660,5 +8848,74 @@ describe("CodexAdapter file-change approval paths", () => {
         assert.equal(seen[0]?.kind, "file-change");
         assert.equal(seen[4]?.kind, "file-read");
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("marks only tools that Stop caught before their approval as never run", () =>
+    Effect.gen(function* () {
+      const scope = yield* Effect.scope;
+      let turnIndex = 0;
+      const { harness, thread } = yield* openCodexHarness({
+        scenario: "stopped-before-approval",
+        client: {
+          onTurnStart: ({ threadId, turnId, controller }) =>
+            Effect.gen(function* () {
+              const itemId = `tool-${++turnIndex}`;
+              const kind = turnIndex === 2 ? "commandExecution" : "fileChange";
+              if (kind === "commandExecution") {
+                yield* controller.emitCommand({
+                  threadId,
+                  turnId,
+                  id: itemId,
+                  command: "pnpm install",
+                  status: "inProgress",
+                });
+              } else {
+                yield* emitFileChange(controller, "started", threadId, turnId, itemId, [updateB]);
+              }
+              yield* controller
+                .sendServerRequest(`item/${kind}/requestApproval`, {
+                  threadId,
+                  turnId,
+                  itemId,
+                  startedAtMs: 2,
+                  ...(kind === "commandExecution" ? { command: "pnpm install", cwd: "/w" } : {}),
+                })
+                .pipe(Effect.forkIn(scope));
+            }),
+          onTurnInterrupt: ({ threadId, turnId, controller }) =>
+            controller.completeTurn({ threadId, turnId, status: "interrupted" }),
+        },
+      });
+      for (const approve of [false, false, true]) {
+        const turn = yield* thread.startTurn("Change it", {
+          runtimePolicy: { runtimeMode: "approval-required" },
+        });
+        const request = yield* turn.awaitRequest();
+        if (approve) yield* turn.respond({ requestId: request.id, decision: "accept" });
+        yield* turn.interrupt();
+        assert.equal((yield* turn.awaitTerminal()).status, "interrupted");
+      }
+
+      const stopped = new Map(
+        harness
+          .events()
+          .flatMap((event) =>
+            event.type === "turn_item.updated" && event.turnItem.status === "interrupted"
+              ? [[event.turnItem.nativeItemRef?.nativeId, event.turnItem] as const]
+              : [],
+          ),
+      );
+      assert.deepEqual(
+        ["tool-1", "tool-2", "tool-3"].map((id) => [
+          stopped.get(id)?.type,
+          stopped.get(id)?.toolNonExecutionKind,
+        ]),
+        [
+          ["file_change", TOOL_STOPPED_AWAITING_APPROVAL],
+          ["command_execution", TOOL_STOPPED_AWAITING_APPROVAL],
+          ["file_change", undefined],
+        ],
+      );
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 });

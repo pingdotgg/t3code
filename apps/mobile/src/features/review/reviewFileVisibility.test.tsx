@@ -1,3 +1,5 @@
+import { act } from "react";
+import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it, vi } from "vite-plus/test";
 
@@ -38,6 +40,9 @@ function files(diff: string): ReadonlyArray<ReviewRenderableFile> {
 function visibility(
   current: ReadonlyArray<ReviewRenderableFile>,
   section: ReadonlyArray<ReviewRenderableFile> = current,
+  opening: { readonly startsFolded: boolean; readonly openedPath?: string } = {
+    startsFolded: false,
+  },
 ) {
   let result: ReturnType<typeof useReviewFileVisibility> | undefined;
   function Probe({ report }: { report: (value: typeof result) => void }) {
@@ -49,6 +54,7 @@ function visibility(
         sectionFiles: section,
         cachedExpandedFileIds: stored.expanded,
         cachedViewedFileIds: stored.viewed,
+        ...opening,
       }),
     );
     return null;
@@ -68,4 +74,46 @@ it("keeps files the reader left open expanded when the section's diff changes", 
     (id) => after.find((file) => file.id === id)!.path,
   );
   expect(collapsedPaths).not.toContain("b.ts");
+});
+
+it.each([true, false])(
+  "opens the file a link names after other files were toggled (starts folded: %s)",
+  (startsFolded) => {
+    stored.expanded = undefined;
+    const current = files(patch("a.ts", "one") + patch("b.ts", "two") + patch("c.ts", "three"));
+    const [, b, c] = current;
+    const first = visibility(current, current, { startsFolded, openedPath: "a.ts" });
+    first.toggleExpandedFile(startsFolded ? b!.id : c!.id);
+
+    const second = visibility(current, current, { startsFolded, openedPath: "c.ts" });
+    expect(second.expandedFileIds).toContain(c!.id);
+  },
+);
+
+it("lets the reader fold the file a link opened", () => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  stored.expanded = ["0:a.ts"];
+  const current = files(patch("a.ts", "one") + patch("b.ts", "two"));
+  const [a, b] = current;
+  let result: ReturnType<typeof useReviewFileVisibility>;
+  function Probe() {
+    result = useReviewFileVisibility({
+      threadKey: "thread",
+      sectionId: "turn:3",
+      files: current,
+      sectionFiles: current,
+      cachedExpandedFileIds: stored.expanded,
+      cachedViewedFileIds: undefined,
+      startsFolded: true,
+      openedPath: "b.ts",
+    });
+    return null;
+  }
+  const root = createRoot(document.createElement("div"));
+  act(() => root.render(<Probe />));
+  expect(result!.expandedFileIds).toEqual([a!.id, b!.id]);
+
+  act(() => result.toggleExpandedFile(b!.id));
+  expect(result!.expandedFileIds).toEqual([a!.id]);
+  act(() => root.unmount());
 });

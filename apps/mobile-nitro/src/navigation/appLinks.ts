@@ -102,6 +102,7 @@ export type SettingsLinkScreen =
       readonly environmentId: string;
       readonly kind: SourceControlProviderKind;
     }
+  | { readonly name: "LicenseDetail"; readonly entryKey: string }
   | {
       readonly name: Exclude<
         keyof SettingsRoutes,
@@ -109,8 +110,13 @@ export type SettingsLinkScreen =
         | "AccessPermissions"
         | "AccessClient"
         | "PairingLink"
+        | "LinkEnvironment"
+        | "LinkedEnvironments"
+        | "EnvironmentRoute"
+        | "EnvironmentDiagnosis"
         | "AddEnvironment"
         | "ServerSettings"
+        | "TextSetting"
         | "ProviderEnvironments"
         | "Provider"
         | "ProviderModels"
@@ -134,6 +140,10 @@ export type SettingsLinkScreen =
         | "AddProviderVariable"
         | "AddProviderSignIn"
         | "SourceControlProvider"
+        | "SourceControlHost"
+        | "IssueTrackerOverview"
+        | "SourceControlCredential"
+        | "WritingInstructions"
         | "VoiceModels"
         | "CloudVoice"
         | "ScheduledTask"
@@ -142,6 +152,7 @@ export type SettingsLinkScreen =
         | "ToolsServer"
         | "McpServer"
         | "McpServerVariable"
+        | "ThemeEditor"
         | "Project"
         | "LicenseDetail"
         | "OverflowChats"
@@ -160,6 +171,7 @@ const IGNORED_LIFECYCLE_LINK =
 const SETTINGS_PAGES: Readonly<Record<string, SettingsLinkScreen>> = {
   "": { name: "Settings" },
   environments: { name: "Environments" },
+  connections: { name: "Environments" },
   access: { name: "Access" },
   "environment-new": { name: "AddEnvironment" },
   notifications: { name: "Notifications" },
@@ -168,29 +180,39 @@ const SETTINGS_PAGES: Readonly<Record<string, SettingsLinkScreen>> = {
   navigation: { name: "NavigationTabs" },
   "navigation-tabs": { name: "NavigationTabs" },
   language: { name: "Language" },
+  general: { name: "General" },
   "project-grouping": { name: "General" },
   organization: { name: "General" },
+  chat: { name: "Chat" },
   "follow-ups": { name: "Chat" },
   keyboard: { name: "Keyboard" },
+  keybindings: { name: "Keyboard" },
   voice: { name: "Voice" },
   microphone: { name: "Voice" },
+  providers: { name: "Providers" },
   "provider-accounts": { name: "Providers" },
+  threads: { name: "ServerSettings", page: "threads" },
   "new-threads": { name: "ServerSettings", page: "threads" },
   "agent-behavior": { name: "ServerSettings", page: "threads" },
   "thread-preferences": { name: "ServerSettings", page: "threads" },
   "source-control": { name: "ServerSettings", page: "source-control" },
   worktrees: { name: "ServerSettings", page: "worktrees" },
   maintenance: { name: "ServerSettings", page: "maintenance" },
+  storage: { name: "ServerSettings", page: "maintenance" },
   "scheduled-tasks": { name: "ScheduledTasks" },
   tools: { name: "Tools" },
   "home-widgets": { name: "HomeWidgets" },
+  projects: { name: "Projects" },
   project: { name: "Projects" },
   about: { name: "About" },
   "client-storage": { name: "ClientStorage" },
   diagnostics: { name: "Diagnostics" },
   "open-source-licenses": { name: "Licenses" },
   legal: { name: "Legal" },
+  diffs: { name: "Diffs" },
   labs: { name: "Labs" },
+  beta: { name: "Labs" },
+  archived: { name: "Archive" },
   archive: { name: "Archive" },
 };
 
@@ -372,6 +394,9 @@ export function parseAppLink(href: string): AppLink | null {
           : null;
       } else if (segments[1] === "voice" && segments[2] === "advanced" && segments.length === 3) {
         return { kind: "settings", screen: { name: "VoiceAdvanced" } };
+      } else if (segments[1] === "open-source-licenses" && segments.length === 3) {
+        const entryKey = decode(segments[2]);
+        return entryKey ? { kind: "settings", screen: { name: "LicenseDetail", entryKey } } : null;
       } else if (
         segments[1] === "scheduled-tasks" &&
         segments[2] === "new" &&

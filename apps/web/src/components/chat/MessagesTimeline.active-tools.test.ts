@@ -84,3 +84,35 @@ it.each([
   expect(row?.active).toBe(true);
   expect(row && liveWorkEntryLabel(row.entry, undefined, row.active)).toBe(label);
 });
+
+it("keeps a saved running command listed, but not live, after a failed read", () => {
+  const runId = RunId.make("stale-run");
+  const createdAt = "2026-10-12T00:00:00Z";
+  const rows = deriveMessagesTimelineRows({
+    timelineEntries: [
+      {
+        id: "command",
+        kind: "work",
+        createdAt,
+        entry: {
+          id: "command",
+          createdAt,
+          runId,
+          label: "Command",
+          tone: "tool",
+          itemType: "command_execution",
+          command: "pwd",
+          toolLifecycleStatus: "inProgress",
+        },
+      },
+    ],
+    isWorking: false,
+    stale: true,
+    runningRunId: runId,
+    activeTurnStartedAt: createdAt,
+    turnDiffSummaries: [],
+    supportsConversationRollback: false,
+  });
+
+  expect(rows.map((row) => row.kind)).toEqual(["work"]);
+});
