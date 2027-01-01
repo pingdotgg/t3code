@@ -16,7 +16,7 @@ import {
   onFirstThreadRowsLoaded,
   onLiveThreadShellDrawn,
 } from "./platform/startupTrace.ts";
-import { readComposerDraftsFile, readPreferencesFile } from "./state/preferencesFile.ts";
+import { readPreferencesFile } from "./state/preferencesFile.ts";
 
 // Pool simulators do not stream app logs back, so startup failures render on screen.
 function FailureScreen(props: { readonly error: unknown }) {
@@ -61,7 +61,6 @@ class Boundary extends Component<{ readonly children: ReactNode }, { error: unkn
 
 // Started ahead of the modules below, so it is done by the time they need it.
 void readPreferencesFile();
-void readComposerDraftsFile().catch(() => undefined);
 
 type AppLoad = { App: ComponentType; stopPrewarming: () => void } | { error: unknown };
 
@@ -187,13 +186,11 @@ const appLoad = import("./platform/intlPolyfills.ts")
         }
         // Before the first render, so Chats lays out its shelves and filters once.
         await (await import("./state/preferences.ts")).loadPreferences();
-        // With the saved drafts, so nobody edits one before it is there.
-        const [{ App }] = await Promise.all([
-          import("./App.tsx"),
-          import("./state/composerDrafts.ts").then((drafts) =>
-            drafts.waitForComposerDraftsLoaded(),
-          ),
-        ]);
+        const drafts = (await import("./state/composerDrafts.ts")).waitForComposerDraftsLoaded();
+        const { App } = await import("./App.tsx");
+        // An edit made before the drafts are read would replace them. A read that hangs still opens.
+        const limit = new Promise((resolve) => setTimeout(resolve, 3000));
+        await Promise.race([drafts, limit]).catch(() => undefined);
         markStartupPhase("App module evaluated");
         return { App, stopPrewarming };
       } catch (error) {

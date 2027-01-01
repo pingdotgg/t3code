@@ -1,6 +1,5 @@
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { managedRuntimeModeDenial } from "@t3tools/client-runtime/contract-labels";
-import { parseScopedThreadKey } from "@t3tools/client-runtime/environment";
 import { rememberModelOptions } from "@t3tools/client-runtime/model-option-memory";
 import { deriveThreadTitleSeed } from "@t3tools/client-runtime/operations";
 import {
@@ -192,20 +191,15 @@ export const pendingTasksAtom = Atom.family((activeDraftKey: string | undefined)
 
 export type PendingTask = Atom.Type<ReturnType<typeof pendingTasksAtom>>[number];
 
-let threadDraftsRestored = false;
+let threadFilesRestored = false;
 
-// An existing thread's unsent files and model pick, once: a later pass would bring back what a
-// send has taken.
-function restoreThreadDrafts() {
-  if (threadDraftsRestored) return;
-  threadDraftsRestored = true;
-  for (const [key, { files, newChat, modelSelection }] of Object.entries(
-    appAtomRegistry.get(composerDraftsAtom),
-  )) {
-    if (modelSelection) {
-      const ref = parseScopedThreadKey(key);
-      if (ref) restoreComposerModelPick(ref, modelSelection);
-    }
+// An existing thread's unsent files and pick, once: a later pass would bring back what a send took.
+function restoreThreadDraftFiles() {
+  if (threadFilesRestored) return;
+  threadFilesRestored = true;
+  const drafts = Object.entries(appAtomRegistry.get(composerDraftsAtom));
+  for (const [key, { files, newChat, modelSelection }] of drafts) {
+    if (modelSelection && !newChat) restoreComposerModelPick(key, modelSelection);
     if (files && !newChat && readDraftAttachments(key).length === 0) {
       restoreDraftAttachments(key, files.environmentId, files.attachments);
     }
@@ -217,7 +211,7 @@ export async function restoreUnsentNewChats(): Promise<void> {
   const [outboxReady] = await Promise.all([
     startThreadOutbox(),
     // With the drafts' text, so a thread's draft is never shown without its files.
-    waitForComposerDraftsLoaded().then(restoreThreadDrafts),
+    waitForComposerDraftsLoaded().then(restoreThreadDraftFiles),
     waitForReviewCommentsLoaded(),
   ]);
   if (!outboxReady || appAtomRegistry.get(unsentNewChatsReadyAtom)) return;

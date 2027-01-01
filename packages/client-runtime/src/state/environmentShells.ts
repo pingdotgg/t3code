@@ -79,8 +79,6 @@ export interface EnvironmentShellState {
   };
   /** Sequences of the thread removals applied since the latest authoritative snapshot. */
   readonly removedAt: ReadonlyMap<ThreadId, number>;
-  /** Threads seen deleted; `removedAt` also has archived ones. */
-  readonly deletedThreads?: ReadonlySet<ThreadId>;
 }
 
 /** The event sequence an environment's shell has applied through; undefined before its snapshot. */
@@ -652,7 +650,6 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
           item.sequence > (Option.getOrUndefined(next.snapshot)?.snapshotSequence ?? 0)
         ) {
           deletedThreads.set(item.threadId, item.sequence);
-          next = { ...next, deletedThreads: new Set(next.deletedThreads).add(item.threadId) };
         }
         deltas.push(item);
         continue;
