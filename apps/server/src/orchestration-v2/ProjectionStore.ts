@@ -6171,15 +6171,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 FROM orchestration_v2_projection_turn_items
                 ${
                   ancestorRunIds !== undefined
-                    ? sql`WHERE rowid IN (
-                    SELECT rowid FROM orchestration_v2_projection_turn_items
-                    WHERE thread_id = ${threadId}
-                      ${turnItemRunIdsMatch(threadId, [...ancestorRunIds, null])}
-                    UNION ALL
-                    -- Inherited prefixes also retain visible stored fork markers.
-                    SELECT rowid FROM orchestration_v2_projection_turn_items
-                    WHERE thread_id = ${threadId} AND type = 'fork'
-                  )`
+                    ? // Forks also inherit stored fork markers of any run. The index covers the match and the order, so skipped rows never read their payload.
+                      sql`INDEXED BY orchestration_v2_projection_turn_items_window_ordinal_idx
+                  WHERE thread_id = ${threadId} AND inline_work_output >= 0
+                    AND (type = 'fork' OR ${runIdsMatchOnIndex([...ancestorRunIds, null])})`
                     : filter?.turnItemTypes === undefined &&
                         filter?.turnItemStatuses === undefined &&
                         filter?.turnItemRunId === undefined &&

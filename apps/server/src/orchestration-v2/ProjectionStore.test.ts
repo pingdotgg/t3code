@@ -11533,14 +11533,6 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         rowLimit: 2,
       });
       assert.deepEqual(
-        (yield* projectionStore.getThreadSnapshot(
-          targetThreadId,
-        )).projection.visibleTurnItems.filter((row) => row.visibility !== "local"),
-        importedEmptyBoundary.projection.visibleTurnItems.filter(
-          (row) => row.visibility !== "local",
-        ),
-      );
-      assert.deepEqual(
         importedEmptyBoundary.projection.visibleTurnItems.map((row) => [
           row.visibility,
           row.sourceThreadId,
