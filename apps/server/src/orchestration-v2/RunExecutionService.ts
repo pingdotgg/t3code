@@ -189,6 +189,9 @@ export function selectInheritedBackgroundTurnItems(input: {
 
 type SubagentTurnItem = Extract<OrchestrationV2TurnItem, { readonly type: "subagent" }>;
 
+// How long a released session's own process gets to exit after it refused an interrupt.
+const RELEASED_PROCESS_EXIT_WAIT = Duration.seconds(3);
+
 // Tool calls that only a live provider process can end.
 const processBoundToolCallTypes: ReadonlySet<OrchestrationV2TurnItem["type"]> = new Set([
   "command_execution",
@@ -2989,7 +2992,7 @@ export const layer: Layer.Layer<
                     cause,
                   });
                   // An adapter fails its stream when its runtime is gone. A failed write, or a session T3
-                  // released or saw end, leaves work that can still report or that the releaser settles.
+                  // released or saw end, can leave work that still reports or that the releaser settles.
                   const streamError =
                     isRunExecutionIngestError(squashed) &&
                     isProviderEventStreamError(squashed.cause)
@@ -3071,12 +3074,72 @@ export const layer: Layer.Layer<
                       : undefined;
                   // After a failed write, the interrupt above ends the open turn's tool calls unrecorded.
                   // A turn that had already ended keeps its background work for the next run to track.
+                  // A session T3 released takes that interrupt too, and its releaser only ends the tool
+                  // calls of a process-bound runtime.
+                  const releasedWithOpenToolCalls =
+                    streamError?.raisedByT3 === true &&
+                    openRootTurnId !== null &&
+                    openRootToolCalls.size > 0 &&
+                    input.session.backgroundTasksEndWithProcess !== true;
+                  // A process T3 owns takes all of that work with it. Its kill can trail the release,
+                  // and a refused interrupt is the first sign of it.
+                  const processExited =
+                    releasedWithOpenToolCalls && input.session.processExit !== undefined
+                      ? yield* input.session.processExit.pipe(
+                          Effect.as(true),
+                          Effect.raceFirst(
+                            interruptUnconfirmed
+                              ? Effect.sleep(RELEASED_PROCESS_EXIT_WAIT).pipe(Effect.as(false))
+                              : Effect.succeed(false),
+                          ),
+                        )
+                      : false;
+                  // An interrupt ends the turn, not the native tasks the provider still reports running.
+                  const survivesRelease =
+                    releasedWithOpenToolCalls &&
+                    !processExited &&
+                    input.session.backgroundTaskProbeAfterStop !== undefined
+                      ? yield* (
+                          input.session
+                            .backgroundTaskProbeAfterStop(providerThread)
+                            // A failed probe cannot confirm that the work ended.
+                            .pipe(Effect.catchCause(() => Effect.succeed(() => true)))
+                        )
+                      : undefined;
+                  const rosteredTaskIds = new Set(
+                    (providerThread.pendingBackgroundTasks ?? []).map((task) => task.taskId),
+                  );
+                  // A process that may go on keeps the work of a turn it never confirmed stopping.
+                  // The provider stops its listed tasks apart from the turn, so one it no longer
+                  // reports has ended either way.
+                  const endedWithRelease = (item: OrchestrationV2TurnItem) => {
+                    if (processExited) return true;
+                    const nativeId = item.nativeItemRef?.nativeId;
+                    if (!interruptUnconfirmed) {
+                      return nativeId == null || survivesRelease?.(nativeId) !== true;
+                    }
+                    return (
+                      nativeId != null &&
+                      rosteredTaskIds.has(nativeId) &&
+                      survivesRelease?.(nativeId) === false
+                    );
+                  };
                   const toolCallsLost =
-                    runtimeLost || (streamError === undefined && openRootTurnId !== null);
+                    runtimeLost ||
+                    (streamError === undefined && openRootTurnId !== null) ||
+                    (releasedWithOpenToolCalls &&
+                      (processExited ||
+                        !interruptUnconfirmed ||
+                        (survivesRelease !== undefined && rosteredTaskIds.size > 0)));
                   let toolCallsReadFailureLogged = false;
                   // Read again on each write retry: the database that failed the run may fail this too.
                   const loadLostToolCalls = toolCallsLost
                     ? loadLostRootToolCalls.pipe(
+                        Effect.map((toolCalls) =>
+                          releasedWithOpenToolCalls
+                            ? toolCalls.filter(endedWithRelease)
+                            : toolCalls,
+                        ),
                         Effect.catchCauseIf(
                           (loadCause) => !Cause.hasInterruptsOnly(loadCause),
                           (loadCause) => {
@@ -3133,17 +3196,34 @@ export const layer: Layer.Layer<
                       checkpointScope: input.checkpointScope,
                       // Work the provider never confirmed stopping stays listed, so Stop can reach it
                       // again. Unlike the ended items, the provider's next roster replaces the list.
+                      // A released session reports no roster again, so its ended work leaves the list.
                       providerThread:
-                        interruptUnconfirmed && !runtimeLost && lostToolCalls.length > 0
-                          ? {
-                              ...providerThread,
-                              pendingBackgroundTasks: derivePendingBackgroundWork({
-                                latestRun: { ...input.run, status: "failed" },
-                                providerThreads: [providerThread],
-                                turnItems: lostToolCalls,
-                              }),
-                            }
-                          : providerThread,
+                        lostToolCalls.length === 0
+                          ? providerThread
+                          : releasedWithOpenToolCalls
+                            ? {
+                                ...providerThread,
+                                pendingBackgroundTasks: (
+                                  providerThread.pendingBackgroundTasks ?? []
+                                ).filter(
+                                  (task) =>
+                                    !lostToolCalls.some(
+                                      (item) =>
+                                        task.taskId ===
+                                        (item.nativeItemRef?.nativeId || String(item.id)),
+                                    ),
+                                ),
+                              }
+                            : interruptUnconfirmed && streamError === undefined
+                              ? {
+                                  ...providerThread,
+                                  pendingBackgroundTasks: derivePendingBackgroundWork({
+                                    latestRun: { ...input.run, status: "failed" },
+                                    providerThreads: [providerThread],
+                                    turnItems: lostToolCalls,
+                                  }),
+                                }
+                              : providerThread,
                       loadedFromBackgroundTasks: providerThread.pendingBackgroundTasks ?? [],
                       attempt: input.attempt,
                       writeIfRunCurrent: {
