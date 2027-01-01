@@ -10,6 +10,7 @@ import {
   TIER_LABELS,
   TIERS,
   type TelemetryChangeResult,
+  type TelemetryFleetView,
   type TelemetryHost,
 } from "~/lib/telemetryFleet.logic";
 import type { TelemetryTier } from "@t3tools/contracts/settings";
@@ -206,24 +207,20 @@ function TelemetryChangeDialog({
   );
 }
 
+const NO_VIEW: TelemetryFleetView = { tier: null, retry: false, settling: new Map() };
+
 /** The telemetry level of this device and the hosts it reaches. */
 export function TelemetrySettings() {
   const gt = useGT();
   const m = useMessages();
   const setting = useSearchableSetting();
   const failedNames = useFailedNames();
-  const loaded = useLocalTelemetryTier();
-  // Read as state: a save that ends can change these without changing the level shown.
-  const unsaved = useSyncExternalStore(
-    telemetryFleet.subscribeLocalTier,
-    telemetryFleet.hasUnsavedReduction,
-    () => false,
-  );
-  const settling = useSyncExternalStore(
-    telemetryFleet.subscribeLocalTier,
-    telemetryFleet.settlingHosts,
-    telemetryFleet.settlingHosts,
-  );
+  // Read as one state: a save that ends can change the retry without changing the level shown.
+  const {
+    tier: loaded,
+    retry,
+    settling,
+  } = useSyncExternalStore(telemetryFleet.subscribeLocalTier, telemetryFleet.view, () => NO_VIEW);
   // Settings that cannot be read send nothing. The control shows Off and stays usable, so the
   // user can still lower their hosts.
   const unreadable = useClientSettingsHydrationStatus() === "failed";
@@ -263,9 +260,7 @@ export function TelemetrySettings() {
   // The menu cannot pick the level it shows, so this applies it again: to a computer that still
   // differs, or to this device after a save that failed.
   const canApplyAgain =
-    lock === null &&
-    tier !== null &&
-    telemetryChangeStep(tier, loaded, settled, unsaved) !== "none";
+    lock === null && tier !== null && telemetryChangeStep(tier, loaded, settled, retry) !== "none";
 
   return (
     <SettingsRow

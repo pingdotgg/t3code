@@ -402,8 +402,8 @@ describe("createTelemetryFleet", () => {
     const a = host("a", "minimal");
     const b = host("b", "minimal");
     const paused = host("paused", "full", { status: { paused: true } });
-    const ids = (fleet: { settlingHosts: () => ReadonlyMap<string, unknown> }) =>
-      [...fleet.settlingHosts().keys()].toSorted();
+    const ids = (fleet: { view: () => { settling: ReadonlyMap<string, unknown> } }) =>
+      [...fleet.view().settling.keys()].toSorted();
     const { fleet, state, setHosts } = fleetOf({
       local: { tier: "minimal" },
       hosts: [a, b, paused],
@@ -428,13 +428,13 @@ describe("createTelemetryFleet", () => {
     const minimal = await fleet.apply("minimal");
     expect(names(minimal.failed.map((failed) => ({ host: failed })))).toContain("a");
     // A is listed again at once, whatever the older Full choice still waits for.
-    expect(fleet.settlingHosts().has(a.environmentId)).toBe(false);
-    expect(fleet.settlingHosts().get(b.environmentId)?.tier).toBe("full");
+    expect(fleet.view().settling.has(a.environmentId)).toBe(false);
+    expect(fleet.view().settling.get(b.environmentId)?.tier).toBe("full");
 
     // A host that was listed before the choice, here a paused one, is never held back.
     state.saved = (input) => input.tier;
     await fleet.apply("off");
-    expect(fleet.settlingHosts().has(paused.environmentId)).toBe(false);
+    expect(fleet.view().settling.has(paused.environmentId)).toBe(false);
     // A host that disconnects is released.
     setHosts([{ ...offline, environmentId: b.environmentId }]);
     expect(ids(fleet)).toEqual([]);
@@ -442,19 +442,22 @@ describe("createTelemetryFleet", () => {
     stop();
   });
 
-  it("does not call a reduction unsaved while its save runs, and tells the view when it fails", async () => {
+  it("offers a reduction again only after its save failed, and keeps it a pending change meanwhile", async () => {
     const { fleet, state } = fleetOf({ local: { tier: "full" }, hosts: [] });
     const seen: boolean[] = [];
-    const unsubscribe = fleet.subscribeLocalTier(() => seen.push(fleet.hasUnsavedReduction()));
+    const unsubscribe = fleet.subscribeLocalTier(() => seen.push(fleet.view().retry));
     state.localSaves = false;
     const failing = fleet.apply("minimal");
-    expect([fleet.localTier(), fleet.hasUnsavedReduction()]).toEqual(["minimal", false]);
+    // The row offers no retry while the save runs. A dialog still counts this device as a target.
+    expect(fleet.view()).toMatchObject({ tier: "minimal", retry: false });
+    expect(fleet.hasUnsavedReduction()).toBe(true);
     await failing;
     // The level shown did not change when the save failed, so the view is told.
     expect(seen.at(-1)).toBe(true);
     state.localSaves = true;
     await fleet.apply("minimal");
     expect(seen.at(-1)).toBe(false);
+    expect(fleet.view()).toBe(fleet.view());
     unsubscribe();
   });
 

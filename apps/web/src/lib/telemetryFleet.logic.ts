@@ -315,9 +315,21 @@ export interface TelemetryChangeResult {
 }
 
 /** A host an explicit choice is writing: the level it is going to and the one it had saved. */
-export interface SettlingTelemetryHost {
+interface SettlingTelemetryHost {
   readonly tier: TelemetryTier;
   readonly from: TelemetryTier;
+}
+
+export interface TelemetryFleetView {
+  /** The level this device sends at now. */
+  readonly tier: TelemetryTier | null;
+  /** A reduction did not save, so choosing the level shown again saves it. */
+  readonly retry: boolean;
+  /**
+   * The hosts an explicit choice is still bringing to this device's level. Each reports its old
+   * level until its write lands, so it is not yet a host that differs.
+   */
+  readonly settling: ReadonlyMap<EnvironmentId, SettlingTelemetryHost>;
 }
 
 /** What a client supplies to keep its telemetry choice in step with its hosts. */
@@ -436,10 +448,12 @@ export function createTelemetryFleet(platform: TelemetryFleetPlatform) {
       if (!connected.has(environmentId)) attempts.delete(environmentId);
     }
     if (settling.size > 0) {
-      const reported = new Map(hosts.map((host) => [host.environmentId, host.status]));
-      const kept = [...settling].filter(
-        ([environmentId, { from }]) => reported.get(environmentId)?.configuredTier === from,
-      );
+      const kept = hosts.flatMap(({ environmentId, status }) => {
+        const entry = settling.get(environmentId);
+        return entry !== undefined && status?.configuredTier === entry.from
+          ? [[environmentId, entry] as const]
+          : [];
+      });
       if (kept.length < settling.size) setSettling(new Map(kept));
     }
     // An explicit change decides everything itself.
@@ -478,10 +492,19 @@ export function createTelemetryFleet(platform: TelemetryFleetPlatform) {
     return local === null ? null : capped(local.tier);
   };
   const hasUnsavedReduction = (): boolean => {
-    // A save that is still running has not failed.
-    if (ceiling === undefined || localSaves > 0 || saving !== undefined) return false;
     const local = platform.readLocal();
-    return local === null || isTelemetryTierBelow(ceiling, local.tier);
+    return ceiling !== undefined && (local === null || isTelemetryTierBelow(ceiling, local.tier));
+  };
+  // One value for a view to subscribe to, the same object until a part of it changes.
+  let view: TelemetryFleetView = { tier: null, retry: false, settling };
+  const readView = (): TelemetryFleetView => {
+    const tier = localTier();
+    // A save that is still running has not failed, so it is not offered again yet.
+    const retry = localSaves === 0 && saving === undefined && hasUnsavedReduction();
+    if (view.tier !== tier || view.retry !== retry || view.settling !== settling) {
+      view = { tier, retry, settling };
+    }
+    return view;
   };
 
   return {
@@ -598,7 +621,7 @@ export function createTelemetryFleet(platform: TelemetryFleetPlatform) {
     },
     /** The level this device sends at now: its saved choice, capped by an unsaved lower one. */
     localTier,
-    /** Calls `listener` when `localTier`, `hasUnsavedReduction` or `settlingHosts` can have changed. */
+    /** Calls `listener` when `localTier` or `view` can have changed. */
     subscribeLocalTier(listener: () => void): () => void {
       viewListeners.add(listener);
       const stop = platform.subscribeLocal(listener);
@@ -609,11 +632,8 @@ export function createTelemetryFleet(platform: TelemetryFleetPlatform) {
     },
     /** True while this device runs below its saved choice because a reduction did not save. */
     hasUnsavedReduction,
-    /**
-     * The hosts an explicit choice is still bringing to this device's level. Each reports its old
-     * level until its write lands, so it is not yet a host that differs. The same map until it changes.
-     */
-    settlingHosts: (): ReadonlyMap<EnvironmentId, SettlingTelemetryHost> => settling,
+    /** What the settings row shows besides the hosts: see `TelemetryFleetView`. */
+    view: readView,
     /**
      * What choosing `tier` needs now: see `telemetryChangeStep`. A reduction that did not save
      * can be chosen again, so the user can retry it.
