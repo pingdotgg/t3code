@@ -188,6 +188,7 @@ describe("Spec: Managed Tunnels, Connect, Limits, T3 Chat, and Reaper", () => {
     const descriptor = { environmentId: fast.id, label: "Fast", fromTheFuture: [1, { a: 2 }] };
     type State = Story.StoryState;
 
+    let accessToken = "";
     /** Trades Clerk's tokens for a relay token, and a device credential where the relay gives one. */
     const enroll = Effect.fnUntraced(function* (
       state: State,
@@ -217,8 +218,12 @@ describe("Spec: Managed Tunnels, Connect, Limits, T3 Chat, and Reaper", () => {
         }).toString(),
       });
       expect(response.status).toBe(200);
-      return (response.body as { readonly device_credential?: { readonly credential: string } })
-        .device_credential?.credential;
+      const body = response.body as {
+        readonly access_token: string;
+        readonly device_credential?: { readonly credential: string };
+      };
+      accessToken = body.access_token;
+      return body.device_credential?.credential;
     });
     let lastProof = "";
     const post = Effect.fnUntraced(function* (
@@ -315,6 +320,42 @@ describe("Spec: Managed Tunnels, Connect, Limits, T3 Chat, and Reaper", () => {
           expect(statuses((yield* connect(state, credential, [fast.id])).body)).toEqual([
             "RelayEnvironmentEndpointUnavailableError",
           ]);
+          state.ctx.http.registerHost(hostname, state.ensureHost(fast), {});
+
+          // The request ends at 9 s. Without a check at Clerk, a slow machine has most of that.
+          const answer = state.ctx.http.hostResponders.get(hostname)!;
+          const hostAsked = yield* Queue.unbounded<void>();
+          const answerAfter = (wait: Effect.Effect<void>) =>
+            state.ctx.http.hostResponders.set(hostname, (recorded, request) =>
+              Queue.offer(hostAsked, undefined).pipe(
+                Effect.andThen(wait),
+                Effect.andThen(Effect.suspend(() => answer(recorded, request))),
+              ),
+            );
+          answerAfter(Effect.sleep("7 seconds"));
+          const slow = yield* Effect.forkChild(connect(state, accessToken, [fast.id]));
+          yield* Queue.take(hostAsked);
+          yield* TestClock.adjust("7 seconds");
+          expect(statuses((yield* Fiber.join(slow)).body)).toEqual(["connected"]);
+
+          // After a slow check, a hung machine ends sooner and the others keep their answers.
+          const checking = yield* Deferred.make<void>();
+          identity.signInCheck.before = Deferred.succeed(checking, undefined).pipe(
+            Effect.andThen(Effect.sleep("2500 millis")),
+          );
+          answerAfter(Effect.never);
+          const hung = yield* Effect.forkChild(connect(state, credential, [unlinked, fast.id]));
+          yield* Deferred.await(checking);
+          yield* TestClock.adjust("2500 millis");
+          yield* Queue.take(hostAsked);
+          yield* TestClock.adjust("5500 millis");
+          const late = yield* Fiber.join(hung);
+          expect(late.status).toBe(200);
+          expect(statuses(late.body)).toEqual([
+            "RelayEnvironmentConnectNotAuthorizedError",
+            "RelayEnvironmentEndpointTimedOutError",
+          ]);
+          identity.signInCheck.before = Effect.void;
 
           // Clerk decides each time, and no machine is asked before it does.
           let asked = 0;

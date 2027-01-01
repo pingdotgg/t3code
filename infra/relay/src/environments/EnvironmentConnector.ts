@@ -149,8 +149,6 @@ const ENVIRONMENT_HEALTH_CLOCK_SKEW_MILLIS = 60 * 1_000;
 
 /** Once one machine of a batch has answered, how long the rest may take. */
 const CONNECT_BATCH_PATIENCE = "400 millis";
-// After a Clerk check of up to 3 s, this still ends before the relay cuts the request off at 9 s.
-const CONNECT_BATCH_DEADLINE = Duration.seconds(5);
 
 interface ConnectInput {
   readonly clientProof: DpopProofs.VerifiedDpopProof;
@@ -181,6 +179,8 @@ export class EnvironmentConnector extends Context.Service<
     readonly connectMany: (
       input: Omit<ConnectInput, "environmentId"> & {
         readonly environmentIds: ReadonlyArray<string>;
+        /** Ends before the request does, so one hung machine cannot cost the others their answers. */
+        readonly timeLimit: Duration.Duration;
       },
     ) => Effect.Effect<
       ReadonlyArray<{
@@ -425,7 +425,10 @@ export const settleConnects = Effect.fn("relay.environment_connector.settle_conn
   A,
   E,
   R,
->(connects: ReadonlyArray<readonly [environmentId: string, connect: Effect.Effect<A, E, R>]>) {
+>(
+  connects: ReadonlyArray<readonly [environmentId: string, connect: Effect.Effect<A, E, R>]>,
+  timeLimit: Duration.Duration,
+) {
   const answered = yield* Deferred.make<void>();
   const results = new Map<string, Result.Result<A, E | EnvironmentMintRequestTimedOut>>();
   const finished = yield* Effect.forEach(
@@ -441,11 +444,10 @@ export const settleConnects = Effect.fn("relay.environment_connector.settle_conn
     Effect.raceFirst(
       Deferred.await(answered).pipe(Effect.andThen(Effect.sleep(CONNECT_BATCH_PATIENCE))),
     ),
-    // Below the request deadline, so one hung machine cannot cost the others their answers.
-    Effect.timeoutOption(CONNECT_BATCH_DEADLINE),
+    Effect.timeoutOption(timeLimit),
   );
   if (Option.isNone(finished)) {
-    const timeoutMs = Duration.toMillis(CONNECT_BATCH_DEADLINE);
+    const timeoutMs = Duration.toMillis(timeLimit);
     for (const [environmentId] of connects) {
       if (results.has(environmentId)) continue;
       results.set(
@@ -652,10 +654,11 @@ const make = Effect.gen(function* () {
 
   const connectMany: EnvironmentConnector["Service"]["connectMany"] = Effect.fn(
     "relay.environment_connector.connect_many",
-  )(function* ({ environmentIds, ...input }) {
+  )(function* ({ environmentIds, timeLimit, ...input }) {
     yield* Effect.annotateCurrentSpan({ "relay.connect.batch_size": environmentIds.length });
     const results = yield* settleConnects(
       environmentIds.map((environmentId) => [environmentId, mintFor({ ...input, environmentId })]),
+      timeLimit,
     );
     const settled = [...results.values()];
     for (const result of settled) {

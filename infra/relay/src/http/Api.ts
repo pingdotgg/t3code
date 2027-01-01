@@ -1,5 +1,6 @@
 import { sql as drizzleSql } from "drizzle-orm";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
@@ -184,6 +185,8 @@ export const layerDocsRedirectRoute = HttpRouter.add(
 
 // Finish before the mobile client's 10 s timeout so request cancellation cannot discard unexported spans.
 const RELAY_REQUEST_DEADLINE_MS = 9_000;
+/** What a batch of connects leaves of that, to spend its proof and answer. */
+const CONNECT_BATCH_RESERVE_MS = 1_000;
 /** Allow body reading, upstream wait, and inbox hold; an API-sized deadline would drop held webhooks. */
 const RELAY_HOOK_REQUEST_DEADLINE_MS = 25_000;
 
@@ -1524,6 +1527,7 @@ export const layerDeviceClientApi = HttpApiBuilder.group(
     return handlers.handle(
       "connectEnvironments",
       Effect.fn("relay.api.deviceClient.connectEnvironments")(function* ({ payload }) {
+        const startedAt = yield* Clock.currentTimeMillis;
         yield* appendRelayCredentialResponseHeaders;
         const { userId, token, signInId } = yield* RelayClientPrincipal;
         const proofKeyThumbprint = yield* requireDpopPrincipalScope("environment:connect");
@@ -1544,7 +1548,11 @@ export const layerDeviceClientApi = HttpApiBuilder.group(
             .pipe(Effect.catch(() => relayInternalErrorResponse("upstream_unavailable")));
           if (!live) return yield* relayAuthInvalidError("invalid_bearer");
         }
+        const spentMs = (yield* Clock.currentTimeMillis) - startedAt;
         const connected = yield* connector.connectMany({
+          timeLimit: Duration.millis(
+            Math.max(0, RELAY_REQUEST_DEADLINE_MS - CONNECT_BATCH_RESERVE_MS - spentMs),
+          ),
           userId,
           environmentIds: payload.environmentIds,
           clientProof,

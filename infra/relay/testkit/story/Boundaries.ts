@@ -474,6 +474,8 @@ const makeFakeIdentityProvider = () => {
   const signInChecks: Array<IdentityProvider.IdentitySignIn> = [];
   /** `null` while Clerk does not answer. */
   const signIns = new Map<string, boolean | null>();
+  /** Runs before Clerk answers a sign-in check. */
+  const signInCheck = { before: Effect.void as Effect.Effect<void> };
   const oauthTokens = new Map<string, { readonly sub: string }>();
 
   const addUser = (
@@ -525,14 +527,17 @@ const makeFakeIdentityProvider = () => {
     isSignInLive: (signIn) => {
       signInChecks.push(signIn);
       const live = signIns.get(`${signIn.userId}:${signIn.signInId}`);
-      return live === null
-        ? Effect.fail(
-            new IdentityProvider.IdentityProviderError({
-              operation: "get_session",
-              cause: new Error("Clerk is down"),
-            }),
-          )
-        : Effect.succeed(live === true);
+      return Effect.andThen(
+        signInCheck.before,
+        live === null
+          ? Effect.fail(
+              new IdentityProvider.IdentityProviderError({
+                operation: "get_session",
+                cause: new Error("Clerk is down"),
+              }),
+            )
+          : Effect.succeed(live === true),
+      );
     },
     verifyOAuthToken: (token) => {
       const match = oauthTokens.get(token);
@@ -565,6 +570,7 @@ const makeFakeIdentityProvider = () => {
     signInTokens,
     signInChecks,
     signIns,
+    signInCheck,
     sessionTokens,
     oauthTokens,
     addUser,
