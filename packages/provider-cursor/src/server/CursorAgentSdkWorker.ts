@@ -25,6 +25,7 @@ import {
 } from "./CursorAgentSdkWorkerProtocol.ts";
 import * as CursorSdk from "./CursorSdk.ts";
 import { runCursorTextGenerationInProcess } from "./textGeneration.ts";
+import { CURSOR_STORE_HOME_ENV } from "./workerEnvironment.ts";
 
 const CLOSE_GRACE = Duration.seconds(3);
 
@@ -52,6 +53,7 @@ function exitFailure(
 /** Runs the Cursor SDK worker loop over Effect's `Stdio` service until `close` or stdin EOF. */
 const runCursorSdkWorkerWithStdio = Effect.fn("CursorAgentSdkWorker.run")(function* (options?: {
   readonly shutdownSignal?: Deferred.Deferred<void>;
+  readonly storeHome?: string | undefined;
 }) {
   const stdio = yield* Stdio.Stdio;
   const cursorSdk = yield* CursorSdk.CursorSdk;
@@ -104,7 +106,7 @@ const runCursorSdkWorkerWithStdio = Effect.fn("CursorAgentSdkWorker.run")(functi
           });
         }
       });
-  });
+  }, options?.storeHome);
 
   // Untraced: called from closeSession/close/shutdown handlers that already carry spans.
   const closeSession = Effect.fnUntraced(function* (
@@ -621,6 +623,8 @@ export async function runCursorSdkWorker(
   platformLayer: Layer.Layer<FileSystem.FileSystem | Path.Path | Stdio.Stdio>,
 ): Promise<void> {
   scrubCursorWorkerEnvironment(process.env);
+  const storeHome = process.env[CURSOR_STORE_HOME_ENV];
+  delete process.env[CURSOR_STORE_HOME_ENV];
 
   // Reserve fd 1 exclusively for NDJSON frames; redirect stray SDK logs to stderr.
   const rawStdoutWrite = process.stdout.write.bind(process.stdout);
@@ -669,7 +673,7 @@ export async function runCursorSdkWorker(
             process.off("SIGINT", onSignal);
           }),
       );
-      yield* runCursorSdkWorkerWithStdio({ shutdownSignal });
+      yield* runCursorSdkWorkerWithStdio({ shutdownSignal, storeHome });
     }),
   ).pipe(
     Effect.provide(

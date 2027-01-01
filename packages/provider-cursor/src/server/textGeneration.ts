@@ -15,6 +15,7 @@ import type { CursorAuth } from "./auth.ts";
 import * as CursorAgentSdk from "./CursorAgentSdk.ts";
 import * as CursorSdk from "./CursorSdk.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { workerHomeDirectory } from "./workerEnvironment.ts";
 
 const CURSOR_TIMEOUT_MS = 180_000;
 
@@ -218,8 +219,13 @@ export const makeCursorTextGeneration = Effect.fn("makeCursorTextGeneration")(fu
       const apiKey = yield* resolveCursorApiKey(operation);
       const sdkFailure = (detail: string) => (cause: unknown) =>
         new TextGenerationError({ operation, detail, cause });
+      const runInWorker = sdkRunner?.textGenerate;
+      const sandboxHome =
+        runInWorker !== undefined
+          ? yield* workerHomeDirectory(environment)
+          : yield* HostProcess.HomeDirectory;
       // sandbox.json expands writable paths independently of settingSources; the public API cannot override it.
-      if (yield* fs.exists(`${yield* HostProcess.HomeDirectory}/.cursor/sandbox.json`)) {
+      if (yield* fs.exists(`${sandboxHome}/.cursor/sandbox.json`)) {
         return yield* new TextGenerationError({
           operation,
           detail:
@@ -234,7 +240,6 @@ export const makeCursorTextGeneration = Effect.fn("makeCursorTextGeneration")(fu
         getModels?.() ?? [],
         getSdkModels?.() ?? [],
       );
-      const runInWorker = sdkRunner?.textGenerate;
       let executePrompt: Effect.Effect<RunResult, TextGenerationError>;
       if (runInWorker !== undefined) {
         executePrompt = runInWorker({
