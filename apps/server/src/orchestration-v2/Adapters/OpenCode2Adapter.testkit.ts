@@ -8,6 +8,7 @@ import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as HttpClient from "effect/http/HttpClient";
@@ -162,13 +163,20 @@ const operationOf = (
   return { type: `${method} ${path}`, input: { ...query, body } };
 };
 
+const recordedPromptId = Schema.decodeUnknownOption(
+  Schema.Struct({ data: Schema.Struct({ id: Schema.String }) }),
+);
+const sentPromptId = Schema.decodeUnknownOption(Schema.Struct({ id: Schema.String }));
+
 const replayHttpClient = (
   controller: OpenCodeReplayController,
   replayGate: ProviderReplayGate | undefined,
   onPrompt: ((input: unknown) => void) | undefined,
   beforeResponse: ((path: string) => Effect.Effect<void>) | undefined,
-) =>
-  HttpClient.make((request, url) =>
+) => {
+  // OpenCode queues a prompt under the ID it was sent with; recordings hold the ID of their own run.
+  const promptIds = new Map<string, string>();
+  return HttpClient.make((request, url) =>
     Effect.tryPromise({
       try: async () => {
         if (controller.exited && controller.finished) {
@@ -202,13 +210,26 @@ const replayHttpClient = (
             async pull(stream) {
               const next = await frames.next();
               if (next.done === true) stream.close();
-              else stream.enqueue(encoder.encode(`data: ${encodeJson(next.value)}\n\n`));
+              else {
+                const event = encodeJson(next.value).replace(
+                  /"inboxID":"([^"]+)"/,
+                  (field, id: string) => `"inboxID":"${promptIds.get(id) ?? id}"`,
+                );
+                stream.enqueue(encoder.encode(`data: ${event}\n\n`));
+              }
             },
           });
           return new Response(body, { headers: { "content-type": "text/event-stream" } });
         }
         // Recorded responses are the raw HTTP bodies; `null` is an empty 204.
         const body = await controller.response(operation.type);
+        if (operation.type === "session.prompt") {
+          const recorded = recordedPromptId(body);
+          const sent = sentPromptId(operation.input);
+          if (Option.isSome(recorded) && Option.isSome(sent)) {
+            promptIds.set(recorded.value.data.id, sent.value.id);
+          }
+        }
         if (typeof body === "object" && body !== null && "imageBase64" in body) {
           return new Response(Buffer.from(String(body.imageBase64), "base64"), {
             headers: { "content-type": "image/png" },
@@ -234,6 +255,7 @@ const replayHttpClient = (
       Effect.tap(() => beforeResponse?.(url.pathname) ?? Effect.void),
     ),
   );
+};
 
 export const replayServer = (
   transcript: ProviderReplayTranscript,

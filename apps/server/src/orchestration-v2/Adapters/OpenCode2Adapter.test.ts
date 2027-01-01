@@ -250,6 +250,12 @@ const promptSeq = (text = "<any>", id?: string, sid = SESSION) =>
       delivery: "steer",
     },
   );
+const promptQueued = () =>
+  ev("session.inbox.enqueued", {
+    inboxID: PROMPT_ID,
+    sessionID: SESSION,
+    item: { type: "user", payload: { text: "hi" }, delivery: "steer" },
+  });
 const steerSeq = (id: string, text: string, input: Record<string, unknown> | string = "<any>") =>
   reqData("session.prompt", input, {
     id,
@@ -3028,6 +3034,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         const { harness, thread } = yield* openResumed(
           [
             ...promptSeq(),
+            promptQueued(),
             execStart(),
             ...steerSeq(STEER_ID, "follow up"),
             ...shell.slice(0, 2),
@@ -5719,6 +5726,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         ];
         const { harness, thread } = yield* openResumed([
           ...promptSeq(),
+          promptQueued(),
           execStart(),
           ev("session.tool.input.started", {
             ...toolOf(SESSION, "call-denied"),
@@ -6973,6 +6981,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         });
       const { harness, thread } = yield* openResumed([
         ...promptSeq(),
+        promptQueued(),
         execStart(),
         // Some models send a "\n\n" text block between reasoning and each tool call.
         text("started", "msg_assistant_blank"),
@@ -7943,6 +7952,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         execOk(),
         ...bgWake("msg_report", "CHILD_OK"),
         ...promptSeq(),
+        promptQueued(),
         textEnded("msg_reply", "CHILD_OK"),
         execOk(),
         ...messageGet("msg_report", { text: "CHILD_OK", type: "synthetic" }),

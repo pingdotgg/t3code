@@ -241,6 +241,8 @@ interface ActiveTurn {
   promptId: string | undefined;
   /** OpenCode queued `promptId`, so it runs even if its request is cut off. */
   promptQueued: boolean;
+  /** The current run read a background report or another client's prompt, so it may not be `promptId`'s. */
+  readOtherMessage: boolean;
   /** Neither the prompt nor an earlier message of this turn is known to be in history yet. */
   awaitingFirstMessage: boolean;
   /** `ThreadState.starts` when a bare `/goal` began on an idle session. */
@@ -393,6 +395,8 @@ interface ThreadState {
   >;
   readonly stoppedChildren: Set<string>;
   readonly strandedSteers: Set<string>;
+  /** Undelivered items OpenCode queued itself, such as background reports. */
+  readonly syntheticItems: Set<string>;
   /** Prompts other clients queued while no T3 turn ran, shown once delivered; `leads` the next wake if no report preceded it. */
   readonly externalPrompts: Map<string, { readonly text: string; leads: boolean }>;
   mcp:
@@ -1322,6 +1326,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       leftovers: new Set(),
       stoppedChildren: new Set(),
       strandedSteers: new Set(),
+      syntheticItems: new Set(),
       externalPrompts: new Map(),
       mcp: undefined,
       userMcp: [],
@@ -2284,6 +2289,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       submitting: false,
       promptId: undefined,
       promptQueued: false,
+      readOtherMessage: false,
       awaitingFirstMessage: false,
       goalShowStarts: undefined,
       steers: new Map(),
@@ -4528,8 +4534,15 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       end: TurnTerminal,
       marker?: ExecutionMarker,
     ) {
-      // OpenCode's own run for a background report can end before this turn's message is sent.
-      if (turn.unsent && !turn.interrupted) return;
+      // OpenCode's own run for a background report can end before this turn's message is queued.
+      // session.command never reports our ID, so `before` marks turns that cannot wait for it.
+      const ranWithoutPrompt =
+        turn.readOtherMessage &&
+        turn.promptId !== undefined &&
+        turn.before === undefined &&
+        !turn.promptQueued;
+      turn.readOtherMessage = false;
+      if ((turn.unsent || ranWithoutPrompt) && !turn.interrupted) return;
       if (end.status === "completed" && shouldHoldTurn(state, turn)) {
         yield* stopSteerReconciliation(turn);
         turn.heldEnd = marker === undefined ? end : { ...end, marker };
@@ -5009,6 +5022,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         state.subagent.queued ??= event.data.inboxID;
       }
       if (event.type === "session.inbox.enqueued" && event.data.item.type === "synthetic") {
+        state.syntheticItems.add(event.data.inboxID);
         return yield* onReport(state, event.data.inboxID, event.data.item.payload);
       }
       if (event.type === "session.inbox.enqueued" && state.active?.steers.has(event.data.inboxID)) {
@@ -5020,7 +5034,12 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         if (event.type === "session.inbox.cancelled") state.abortedSends.delete(event.data.inboxID);
         const external = state.externalPrompts.get(event.data.inboxID);
         state.externalPrompts.delete(event.data.inboxID);
+        const synthetic = state.syntheticItems.delete(event.data.inboxID);
         const turn = state.active;
+        if (event.type === "session.inbox.delivered" && turn !== undefined) {
+          if (event.data.inboxID === turn.promptId) turn.promptQueued = true;
+          else if (synthetic || external !== undefined) turn.readOtherMessage = true;
+        }
         if (
           event.type === "session.inbox.delivered" &&
           turn !== undefined &&
@@ -5239,6 +5258,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           // Without this turn's start in history, all retrieved turns are older.
           const found = start === null || read.at(-1)?.id === start;
           if (!found) return undefined;
+          if (start === turn.promptId) turn.promptQueued = true;
           const recent = before !== undefined && before !== null ? read.slice(0, -1) : read;
           const idle = recent.find((message) => message.type === "idle");
           const assistant = recent.find((message) => message.type === "assistant");
@@ -5564,6 +5584,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         for (const session of sessions) {
           discardWakes(session, session.wakes.splice(0));
           session.reports.clear();
+          session.syntheticItems.clear();
         }
         for (const session of sessions.toReversed()) yield* syncRoster(session);
       });
@@ -5586,6 +5607,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             if (sessionId in active) {
               return yield* clearHeldEnd(turn);
             }
+            turn.readOtherMessage = false;
             // The new stream brings this run's events, or its failed request ends the turn.
             if (
               ended === undefined &&
