@@ -485,10 +485,12 @@ export type ReadAloudState = {
  */
 export function readAloudButtonAction(state: ReadAloudState, id: string) {
   // A seek or speed change may be preparing the active reply again. Keep its playback controls.
-  if (state.id !== id) return state.preparingId === id ? ("cancel" as const) : ("read" as const);
-  if (state.status === "loading") return "cancel" as const;
-  if (state.status === "playing") return "stop" as const;
-  return state.status === "paused" ? ("resume" as const) : ("read" as const);
+  if (state.id === id) {
+    if (state.status === "loading") return "cancel" as const;
+    if (state.status === "playing") return "stop" as const;
+    if (state.status === "paused") return "resume" as const;
+  }
+  return state.preparingId === id ? ("cancel" as const) : ("read" as const);
 }
 
 export function createReadAloudController(

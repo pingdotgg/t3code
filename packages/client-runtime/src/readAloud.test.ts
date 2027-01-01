@@ -76,6 +76,39 @@ it("cancels a reply from its button while its formula is still loading", async (
   expect(prepare).not.toHaveBeenCalled();
 });
 
+it("can cancel a pending selection after playback of the same reply fails", async () => {
+  const math = deferred<(tex: string) => string>();
+  const prepareMath = vi.fn(() => math.promise).mockResolvedValueOnce((tex) => tex);
+  const finished = Promise.withResolvers<void>();
+  const prepare = vi.fn(async () => ({
+    play: async () => {},
+    pause: () => {},
+    stop: () => {},
+    finished: finished.promise,
+  }));
+  const controller = createReadAloudController(prepare, undefined, prepareMath);
+  const settings = { ...DEFAULT_READ_ALOUD_SETTINGS, provider: "local" as const };
+  const text = "First $x$. Second sentence.";
+  const playing = deferred<void>();
+  controller.subscribe(() => {
+    if (controller.getSnapshot().status === "playing") playing.resolve();
+  });
+  const reading = controller.start("1", text, settings);
+  await playing.promise;
+  const selection = controller.start("1", text, settings, text.indexOf("Second"), true);
+  expect(readAloudButtonAction(controller.getSnapshot(), "1")).toBe("stop");
+  finished.reject(new Error("Playback failed"));
+  await reading;
+  expect(controller.getSnapshot().status).toBe("error");
+  expect(readAloudButtonAction(controller.getSnapshot(), "1")).toBe("cancel");
+
+  const cancel = controller.toggle("1", text, settings);
+  math.resolve((tex) => tex);
+  await Promise.all([selection, cancel]);
+  expect(controller.getSnapshot().status).toBe("idle");
+  expect(prepare).toHaveBeenCalledTimes(1);
+});
+
 it("keeps the newest reply playing when an older reply's math finishes loading", async () => {
   const math = deferred<(tex: string) => string>();
   const started = deferred<void>();
