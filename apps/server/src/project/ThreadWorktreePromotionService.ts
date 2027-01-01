@@ -143,13 +143,13 @@ function operationFailureReason(prefix: string, error: unknown): string {
     return gitFailureReasonMessage(error.reason) ?? `${prefix}.`;
   }
   if (isTaskFolderError(error)) {
-    if (isGitCommandError(error.cause)) {
-      return gitFailureReasonMessage(error.cause.reason) ?? `${prefix}.`;
-    }
-    if (error.cause === undefined) {
-      return error.detail;
-    }
-    return `${prefix}.`;
+    const gitReason = isGitCommandError(error.cause)
+      ? gitFailureReasonMessage(error.cause.reason)
+      : undefined;
+    // The detail names the repository that failed.
+    return gitReason === undefined
+      ? error.detail
+      : `${error.detail.replace(/\.$/, "")}. ${gitReason}`;
   }
   if (Predicate.isTagged(error, "OrchestratorThreadMovedError")) {
     return "This thread was moved to another machine.";
