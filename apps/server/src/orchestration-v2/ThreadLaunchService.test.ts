@@ -918,7 +918,7 @@ it.live("a custom generated branch name that is taken gets a free suffix", () =>
         cwd: repo,
         args: ["branch", "generated-branch"],
       });
-      let backupCwd: string | undefined;
+      let backupCwd: string | null | undefined;
       let setupFinished = false;
       let calledBeforeSetup = false;
       const fixture = makeLaunchFixture({

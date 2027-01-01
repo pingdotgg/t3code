@@ -202,7 +202,8 @@ const make = Effect.gen(function* () {
         thread.worktreePath !== worktree ||
         (workspace?.type === "existing_worktree" && workspace.worktreePath !== worktree) ||
         (workspace?.type === "worktree" && worktree === null) ||
-        (run?.status === "preparing" && worktree !== null)
+        (worktree !== null &&
+          (run?.status === "preparing" || (run?.startedAt === null && run.completedAt !== null)))
       )
         return undefined;
       return run?.modelSelection;

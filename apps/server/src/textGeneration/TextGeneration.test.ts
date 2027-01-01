@@ -125,7 +125,11 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
       model: "chat-model",
       options: [{ id: "effort", value: "high" }],
     };
-    const threadModelSelection = { instanceId: fallback, model: "work/naming-model" };
+    const threadModelSelection = {
+      instanceId: fallback,
+      model: "work/naming-model",
+      options: [{ id: "contextWindow", value: "standard" }],
+    };
     const threadDefault = {
       instanceId: fallback,
       model: "z-ai/glm-5.3-flash",
@@ -250,7 +254,11 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
       ),
     );
     const generate = service.generateThreadTitle({
-      resolveNamingBackup: () => Effect.succeed(threadModelSelection),
+      resolveNamingBackup: () =>
+        Effect.succeed({
+          ...threadModelSelection,
+          options: [...threadModelSelection.options, { id: "effort", value: "high" }],
+        }),
       cwd: "/tmp",
       message: "hello ![private](t3-context://v1/image/private)",
       attachments: [
