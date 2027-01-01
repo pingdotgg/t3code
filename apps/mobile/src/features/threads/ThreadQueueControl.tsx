@@ -214,8 +214,10 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
     if (action === "edit") {
       if (editBlockedReason !== null || isSavingEdit || isQueuedRunEditSaving(threadKey)) return;
       if (editing !== null || row.message === undefined || row.context?.guest !== undefined) return;
-      if (isPendingSteer(row.run, workflow?.activeRun ?? null)) {
-        const { revision } = row.run.pendingSteer;
+      const revision = isPendingSteer(row.run, workflow?.activeRun ?? null)
+        ? row.run.pendingSteer.revision
+        : undefined;
+      if (revision !== undefined) {
         busyRef.current = true;
         setBusyRunId(runId);
         const result = await hold({
@@ -233,7 +235,6 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
           }
           return;
         }
-        if (!navigation.isFocused()) return;
       }
       const entry = appAtomRegistry
         .get(environmentThreadDetails.queueWorkflowAtom(target))
@@ -243,9 +244,17 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
         entry?.message === undefined ||
         entry.context?.guest !== undefined ||
         entry.run.pendingSteer?.revision !== row.run.pendingSteer?.revision ||
-        (requests?.userInputs.length ?? 0) > 0
-      )
+        (requests?.userInputs.length ?? 0) > 0 ||
+        !navigation.isFocused()
+      ) {
+        if (revision !== undefined) {
+          await hold({
+            environmentId: target.environmentId,
+            input: { threadId: target.threadId, runId, revision, release: true },
+          });
+        }
         return;
+      }
       const expectedSteerRevision = entry.run.pendingSteer?.revision;
       void Haptics.selectionAsync();
       beginQueuedRunEdit(

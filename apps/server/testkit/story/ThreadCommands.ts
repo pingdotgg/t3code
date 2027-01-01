@@ -408,7 +408,7 @@ export const Thread = {
       }),
   }),
 
-  holdLatestSteer: (threadId: ThreadId, revision?: CommandId): CommandBuilder => ({
+  holdLatestSteer: (threadId: ThreadId, revision?: CommandId, release = false): CommandBuilder => ({
     _tag: "CommandBuilder",
     label: "queued-run.hold-steer",
     threadId,
@@ -416,6 +416,7 @@ export const Thread = {
       const { runs } = yield* projectionOf(ctx.orchestrator, tid);
       return {
         type: "queued-run.hold-steer" as const,
+        ...(release ? { release: true } : {}),
         revision: revision ?? runs.at(-1)?.pendingSteer?.revision ?? ctx.nextCommandId("stale"),
         commandId: ctx.nextCommandId("hold-steer"),
         threadId: tid,

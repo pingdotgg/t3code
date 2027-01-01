@@ -526,12 +526,31 @@ export function beginQueuedRunEdit(ref: ThreadRef, edit: QueuedRunEdit) {
 }
 
 /** Cancels the edit: its draft goes, and the composer is back on the thread's own. */
-export function endQueuedRunEdit(ref: ThreadRef) {
-  if (isQueuedRunEditSaving(ref)) return;
-  const edit = queuedRunEdits.get(threadKey(ref));
-  if (edit === null) return;
+export async function endQueuedRunEdit(ref: ThreadRef): Promise<string | null> {
+  if (isQueuedRunEditSaving(ref)) return null;
+  const key = threadKey(ref);
+  const edit = queuedRunEdits.get(key);
+  if (edit === null) return null;
+  if (edit.expectedSteerRevision !== undefined) {
+    const finish = queuedRunEdits.startSave(key);
+    if (finish === null) return null;
+    const result = await runAtomCommand(appAtomRegistry, threadEnvironment.holdQueuedSteer, {
+      environmentId: ref.environmentId,
+      input: {
+        threadId: ref.threadId,
+        runId: edit.runId,
+        revision: edit.expectedSteerRevision,
+        release: true,
+      },
+    });
+    if (!finish(result._tag === "Success")) return null;
+    if (result._tag !== "Success")
+      return mNow(msg("It may have already started. Your edit is still in the composer."));
+  } else {
+    queuedRunEdits.end(key);
+  }
   discardEditDraft(ref, edit.runId);
-  queuedRunEdits.end(threadKey(ref));
+  return null;
 }
 
 /** Sets the model the composer's text runs with: the open queued edit's, else the thread's. */

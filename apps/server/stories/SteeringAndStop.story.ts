@@ -64,6 +64,87 @@ describe("Spec: Steering & Completion Races", () => {
     );
   });
 
+  it.effect("canceling an edit restores the original steer once, even on receipt replay", () => {
+    const thread = Thread.ref("discard-edit");
+    const revision = CommandId.make("original-steer");
+    const original = Thread.send(thread, "original", {
+      commandId: revision,
+      deliveryIntent: "steer",
+      stageSteer: true,
+    });
+    return story(
+      Story.runningTurn(thread, "first"),
+      Story.when(original),
+      Story.when(Thread.holdLatestSteer(thread)),
+      Story.advance("6 seconds"),
+      Story.when(Thread.holdLatestSteer(thread, revision, true)),
+      Story.advance("3 seconds"),
+      Story.when(original),
+      Story.advance("2 seconds"),
+      Story.call(Provider.steerTurn, { threadId: thread, text: "original" }),
+      Story.succeed(Provider.steerTurn),
+      Story.advance("6 seconds"),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.runs(thread, ["completed", "cancelled"]),
+    );
+  });
+
+  it.effect("saving a different model releases the edited message for the next turn", () => {
+    const thread = Thread.ref("edit-steer-model");
+    const modelSelection = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.5" };
+    return story(
+      Story.runningTurn(thread, "first"),
+      Story.when(composerSteer(thread, "original")),
+      Story.when(Thread.holdLatestSteer(thread)),
+      Story.when(Thread.editQueued(thread, 0, { text: "edited", modelSelection })),
+      Story.runs(thread, ["running", "queued"]),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.turnStarts(thread, "edited"),
+    );
+  });
+
+  it.effect("starting a later message keeps a reordered command ahead of an open edit", () => {
+    const thread = Thread.ref("start-around-edit");
+    const id = (ordinal: number) => derive.run({ threadId: thread, ordinal });
+    return story(
+      Story.runningTurn(thread, "first"),
+      Story.when(composerSteer(thread, "A")),
+      Story.when(Thread.holdLatestSteer(thread)),
+      Story.when(Thread.queue(thread, "/review")),
+      Story.when(Thread.queue(thread, "C")),
+      // Move the two front messages into adjacent positions, with the newer one first.
+      Story.when(Thread.promoteQueued(thread, id(3))),
+      Story.when(Thread.reorderQueued(thread, id(2), id(3))),
+      Story.when(Thread.reorderQueued(thread, id(3), id(2))),
+      Story.when(Thread.stop(thread)),
+      Story.turnInterrupts(thread),
+      Story.when(Thread.startQueued(thread, id(4))),
+      Story.turnStarts(thread, "C"),
+      Story.when(Thread.editQueued(thread, id(2), { text: "A saved" })),
+      Story.when(Thread.resumeQueue(thread)),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.turnStarts(thread, "/review"),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.turnStarts(thread, "A saved"),
+    );
+  });
+
+  it.effect("canceling an edit after Stop leaves a resumable message", () => {
+    const thread = Thread.ref("stop-discard-edit");
+    return story(
+      Story.runningTurn(thread, "first"),
+      Story.when(composerSteer(thread, "original")),
+      Story.when(Thread.holdLatestSteer(thread)),
+      Story.when(Thread.stop(thread)),
+      Story.turnInterrupts(thread),
+      Story.when(Thread.holdLatestSteer(thread, undefined, true)),
+      Story.advance("6 seconds"),
+      Story.runs(thread, ["interrupted", "queued:held"]),
+      Story.when(Thread.resumeQueue(thread)),
+      Story.turnStarts(thread, "original"),
+    );
+  });
+
   it.effect("a stale editor cannot overwrite or remove a newer pending steer", () => {
     const thread = Thread.ref("stale-editor");
     const revision = CommandId.make("original-steer");
@@ -142,8 +223,6 @@ describe("Spec: Steering & Completion Races", () => {
       Story.runs(thread, ["completed", "queued:held", "running"]),
       Story.when(Thread.editQueued(thread, 0, { text: "edited" })),
       Story.emit(Provider.turnCompleted(thread)),
-      Story.runs(thread, ["completed", "queued:held", "completed"]),
-      Story.when(Thread.resumeQueue(thread)),
       Story.turnStarts(thread, "edited"),
     );
   });

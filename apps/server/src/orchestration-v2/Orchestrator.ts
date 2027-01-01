@@ -15916,11 +15916,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         .getRun(command.threadId, pendingSteer.targetRunId)
         .pipe(mapDispatchError(command));
       // A late save must never resume a stopped queue or steer a replacement attempt.
+      const stopped = yield* stopReachedRun(command, command.threadId, pendingSteer.targetRunId);
+      const releaseEdit =
+        pendingSteer.editing &&
+        !stopped &&
+        (target?.status === "running" || target?.status === "completed");
       if (
         target?.status === "running" &&
         target.activeAttemptId === pendingSteer.targetAttemptId &&
         (!queued.queueHeld || pendingSteer.editing) &&
-        !(yield* stopReachedRun(command, command.threadId, target.id)) &&
+        !stopped &&
         !(yield* limitForbidsParkedSteer) &&
         !isSlashCommand({ text, attachments: command.attachments ?? queuedMessage.attachments }) &&
         modelSelectionsEqual(target.modelSelection, modelSelection)
@@ -15935,7 +15940,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           },
         };
       } else {
-        updatedRun = queued;
+        // A different model or a command must follow the turn instead of steering it.
+        updatedRun = releaseEdit ? { ...queued, queueHeld: false } : queued;
       }
     }
     if (updatedRun !== queuedRun) {
@@ -20906,8 +20912,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         const now = yield* DateTime.now;
         // A turn-end capture can defer the start; the selected message stays next in line.
         const moved = selectedRun === undefined ? [] : moveQueuedRun(runs, selectedRun, "first");
-        for (const run of queued) {
+        // A move can shift a held editor too. Persist its new position without releasing it.
+        for (const run of runs) {
+          if (run.status !== "queued") continue;
           const ordered = moved.find(({ id }) => id === run.id) ?? run;
+          const editing = run.pendingSteer?.editing && run.id !== selectedRunId;
+          if (editing && ordered === run) continue;
           yield* emit(
             events,
             command,
@@ -20917,10 +20927,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             runId: run.id,
             providerInstanceId: run.providerInstanceId,
             occurredAt: now,
-            payload: {
-              ...(run.queueHeld ? withoutPendingSteer(ordered) : ordered),
-              queueHeld: false,
-            },
+            payload: editing
+              ? ordered
+              : {
+                  ...(run.queueHeld ? withoutPendingSteer(ordered) : ordered),
+                  queueHeld: false,
+                },
           });
         }
         if (queued.length === 0) {
@@ -20948,16 +20960,47 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         } = yield* loadProjectionForCommand(command, ["runs"], {
           runIds: [command.runId],
         });
+        // Dropping a stale local draft must never affect a newer edit or block the editor.
+        if (
+          command.release &&
+          (run?.status !== "queued" ||
+            run.pendingSteer?.revision !== command.revision ||
+            !run.pendingSteer.editing)
+        )
+          break;
         if (
           run?.status !== "queued" ||
           run.pendingSteer?.revision !== command.revision ||
-          run.queueHeld
+          (!command.release && run.queueHeld)
         ) {
           return yield* new OrchestratorDispatchError({
             commandId: command.commandId,
             commandType: command.type,
             cause: "This message is no longer waiting to steer. Check the thread before editing.",
           });
+        }
+        const { pendingSteer, ...queued } = run;
+        let payload: OrchestrationV2Run;
+        if (command.release) {
+          // Cancel discards only the draft. A Stop must still require explicit Resume.
+          const stopped = yield* stopReachedRun(
+            command,
+            command.threadId,
+            pendingSteer.targetRunId,
+          );
+          payload = stopped
+            ? queued
+            : {
+                ...queued,
+                queueHeld: false,
+                pendingSteer: {
+                  targetRunId: pendingSteer.targetRunId,
+                  targetAttemptId: pendingSteer.targetAttemptId,
+                  revision: command.commandId,
+                },
+              };
+        } else {
+          payload = { ...run, queueHeld: true, pendingSteer: { ...pendingSteer, editing: true } };
         }
         yield* emit(
           events,
@@ -20968,11 +21011,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           runId: run.id,
           providerInstanceId: run.providerInstanceId,
           occurredAt: yield* DateTime.now,
-          payload: {
-            ...run,
-            queueHeld: true,
-            pendingSteer: { ...run.pendingSteer, editing: true },
-          },
+          payload,
         });
         break;
       }
@@ -21097,6 +21136,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           }),
       ),
     );
+    yield* scheduleCommittedSteers(command.commandId, storedEvents);
+    yield* startReleasedEdit(command, storedEvents);
     if (command.type === "queue.resume" || command.type === "queued-run.start") {
       yield* mapDispatchError(command)(
         startNextQueuedRun(command.threadId, {
@@ -21383,7 +21424,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       } satisfies OrchestratorV2DispatchResult;
     }
     const acceptedAt = plan.events.at(-1)?.occurredAt ?? (yield* DateTime.now);
-    const committed = yield* eventSink
+    const commit = eventSink
       .commitCommand({
         commandId: command.commandId,
         threadId: commandThreadId(command),
@@ -21421,6 +21462,28 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ),
       );
 
+    // Once a steer can become durable, a disconnect must not interrupt timer registration.
+    const stagesSteer =
+      (command.type === "message.dispatch" ||
+        command.type === "queued-run.edit" ||
+        (command.type === "queued-run.hold-steer" && command.release)) &&
+      plan.events.some(
+        (event) =>
+          (event.type === "run.created" || event.type === "run.updated") &&
+          event.payload.pendingSteer?.revision === command.commandId,
+      );
+    const committed = yield* stagesSteer
+      ? commit.pipe(
+          Effect.tap((result) =>
+            result.receipt.status === "accepted" &&
+            result.receipt.threadId === commandThreadId(command)
+              ? scheduleCommittedSteers(command.commandId, result.storedEvents)
+              : Effect.void,
+          ),
+          Effect.uninterruptible,
+        )
+      : commit;
+
     if (committed.receipt.status === "rejected") {
       return yield* new OrchestratorCommandPreviouslyRejectedError({
         commandId: command.commandId,
@@ -21438,19 +21501,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         commandThreadId: commandThreadId(command),
       });
     }
-    if (
-      committed.committed &&
-      (command.type === "message.dispatch" || command.type === "queued-run.edit")
-    ) {
-      for (const { event } of committed.storedEvents) {
-        if (
-          (event.type === "run.created" || event.type === "run.updated") &&
-          event.payload.pendingSteer?.revision === command.commandId
-        ) {
-          yield* schedulePendingSteer(event.threadId, event.payload.id, event.payload.pendingSteer);
-        }
-      }
-    }
+    yield* startReleasedEdit(command, committed.storedEvents);
     // No run update follows a Stop that reaches a failed restart continuation before its retry
     // or a restart-cancelled run held open by a recovered question.
     if (command.type === "thread.stop" || command.type === "run.interrupt") {
@@ -21615,9 +21666,38 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     );
   };
 
+  // The target can finish before Save or Cancel. Its run-end reaction already skipped this hold.
+  const startReleasedEdit = Effect.fnUntraced(function* (
+    command: OrchestrationV2ServerCommand,
+    storedEvents: ReadonlyArray<OrchestrationV2StoredEvent>,
+  ) {
+    if (
+      ((command.type === "queued-run.hold-steer" && command.release) ||
+        (command.type === "queued-run.edit" && command.expectedSteerRevision !== undefined)) &&
+      storedEvents.some(
+        ({ event }) => event.type === "run.updated" && event.payload.queueHeld === false,
+      )
+    ) {
+      yield* mapDispatchError(command)(startNextQueuedRun(command.threadId));
+    }
+  });
+
   // A disconnect cannot strand the message: delivery belongs to the server scope. If
   // the server itself goes away, normal queue recovery still owns the durable run.
-  const steerTimers = yield* FiberMap.make<RunId>();
+  const steerTimers = yield* FiberMap.make<CommandId>();
+  const scheduleCommittedSteers = Effect.fnUntraced(function* (
+    commandId: CommandId,
+    storedEvents: ReadonlyArray<OrchestrationV2StoredEvent>,
+  ): Effect.fn.Return<void> {
+    for (const { event } of storedEvents) {
+      if (
+        (event.type === "run.created" || event.type === "run.updated") &&
+        event.payload.pendingSteer?.revision === commandId
+      ) {
+        yield* schedulePendingSteer(event.threadId, event.payload.id, event.payload.pendingSteer);
+      }
+    }
+  });
   const schedulePendingSteer = Effect.fn("Orchestrator.schedulePendingSteer")(function* (
     threadId: ThreadId,
     runId: RunId,
@@ -21667,7 +21747,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ? Effect.void
           : Effect.logWarning("Failed to deliver a pending steer", { threadId, runId, cause }),
       ),
-      FiberMap.run(steerTimers, runId),
+      // A replay must neither postpone the current timer nor replace a newer edit.
+      Effect.interruptible,
+      FiberMap.run(steerTimers, pending.revision, { onlyIfMissing: true }),
     );
   });
 

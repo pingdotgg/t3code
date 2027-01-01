@@ -222,7 +222,11 @@ describe("routine command transport budget", () => {
       if ("projection" in receipt) {
         throw new Error("Expected a dispatch receipt");
       }
-      const { deliveryIntent: _deliveryIntent, ...formerCommand } = command;
+      const {
+        deliveryIntent: _deliveryIntent,
+        stageSteer: _stageSteer,
+        ...formerCommand
+      } = command;
 
       const historicalApplicationBytes =
         encodedBytes(projection) + encodedBytes(formerCommand) + encodedBytes(receipt);
@@ -264,6 +268,7 @@ describe("routine command transport budget", () => {
       expect(command).toMatchObject({
         type: "message.dispatch",
         deliveryIntent: "auto",
+        stageSteer: true,
         dispatchMode: { type: "start_immediately" },
       });
       expect(currentRpcJsonBytes).toBeLessThanOrEqual(MAX_CURRENT_SEND_RPC_JSON_BYTES);

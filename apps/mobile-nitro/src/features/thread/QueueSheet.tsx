@@ -168,8 +168,10 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
         return;
       }
       if (row.message === undefined || row.context?.guest !== undefined) return;
-      if (isPendingSteer(row.run, workflow?.activeRun ?? null)) {
-        const { revision } = row.run.pendingSteer;
+      const revision = isPendingSteer(row.run, workflow?.activeRun ?? null)
+        ? row.run.pendingSteer.revision
+        : undefined;
+      if (revision !== undefined) {
         setBusyRunId(runId);
         const result = await runAtomCommand(appAtomRegistry, threadEnvironment.holdQueuedSteer, {
           environmentId: target.environmentId,
@@ -185,7 +187,6 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
           }
           return;
         }
-        if (appAtomRegistry.get(targetAtom) !== target) return;
       }
       const entry = appAtomRegistry
         .get(environmentThreadDetails.queueWorkflowAtom(target))
@@ -195,9 +196,17 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
         entry?.message === undefined ||
         entry.context?.guest !== undefined ||
         entry.run.pendingSteer?.revision !== row.run.pendingSteer?.revision ||
-        (requests?.userInputs.length ?? 0) > 0
-      )
+        (requests?.userInputs.length ?? 0) > 0 ||
+        appAtomRegistry.get(targetAtom) !== target
+      ) {
+        if (revision !== undefined) {
+          await runAtomCommand(appAtomRegistry, threadEnvironment.holdQueuedSteer, {
+            environmentId: target.environmentId,
+            input: { threadId: target.threadId, runId, revision, release: true },
+          });
+        }
         return;
+      }
       const expectedSteerRevision = entry.run.pendingSteer?.revision;
       const thread = appAtomRegistry.get(environmentThreadDetails.quietThreadAtom(target));
       const followsThreadSelection = entry.message.followsThreadSelection === true;
@@ -382,7 +391,7 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
                         ? ` · ${m(msg("Paused"))}`
                         : canEdit
                           ? ` · ${m(msg("Tap to edit"))}`
-                          : null}
+                          : ""}
                     </Text>
                   ) : attribution === "automation" ? (
                     <QueuedAutomationSender

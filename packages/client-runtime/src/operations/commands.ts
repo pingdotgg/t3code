@@ -315,6 +315,7 @@ export interface PromoteQueuedRunInput extends ThreadCommandInput {
 }
 
 export interface HoldQueuedSteerInput extends ThreadCommandInput {
+  readonly release?: boolean;
   readonly runId: RunId;
   readonly revision: CommandId;
 }
@@ -1431,6 +1432,7 @@ export const holdQueuedSteer = Effect.fn("EnvironmentCommands.holdQueuedSteer")(
   return yield* resendAfterSocketLoss(
     dispatch({
       type: "queued-run.hold-steer",
+      ...(input.release ? { release: true } : {}),
       revision: input.revision,
       commandId: yield* allocateCommandId(input),
       threadId: input.threadId,

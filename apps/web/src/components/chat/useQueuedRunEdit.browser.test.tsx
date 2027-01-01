@@ -283,7 +283,7 @@ function setup() {
   mocks.editQueuedRun.mockReset();
   mocks.promoteQueuedRun.mockReset();
   mocks.cancelQueuedRun.mockReset();
-  mocks.holdSteer.mockReset();
+  mocks.holdSteer.mockReset().mockResolvedValue({ _tag: "Success" });
   mocks.latestMessages = [];
   useAttachmentUploadStore.setState({ uploadsByImageId: {} });
   useComposerDraftStore.setState({ draftsByThreadKey: {}, draftThreadsByThreadKey: {} });
@@ -354,6 +354,11 @@ describe("useQueuedRunEdit", () => {
       image,
     ]);
     await act(() => requireHook(hook).cancelEdit());
+    expect(mocks.holdSteer).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        input: expect.objectContaining({ runId: RUN, revision, release: true }),
+      }),
+    );
   });
 
   it.each([false, true])(
@@ -827,6 +832,61 @@ describe("useQueuedRunEdit", () => {
 
     expect(requireHook(hook).editingRunId).toBe(RUN);
     expect(promptOf(draftTarget)).toBe("changed");
+  });
+
+  it("retains the saved revision when typing continues before acknowledgement", async () => {
+    const { hook } = setup();
+    const revision = CommandId.make("original");
+    const save = Promise.withResolvers<{ readonly _tag: "Success" }>();
+    mocks.editQueuedRun.mockReturnValueOnce(save.promise).mockResolvedValue({ _tag: "Success" });
+    await using screen = await render(
+      view(THREAD_A, "queued", hook, undefined, undefined, { revision, held: true }),
+    );
+    await beginChangedEdit(hook);
+    const target = requireHook(hook).draftTarget;
+    const saving = requireHook(hook).saveEdit(savedContent("changed"), vi.fn());
+    await vi.waitFor(() => expect(mocks.editQueuedRun).toHaveBeenCalledOnce());
+    const request = mocks.editQueuedRun.mock.calls[0]?.[0] as { input: { commandId: CommandId } };
+    const saved = request.input.commandId;
+    await act(() => useComposerDraftStore.getState().setPrompt(target, "newer"));
+    await act(async () => {
+      save.resolve({ _tag: "Success" });
+      await saving;
+    });
+    expect(saved).toBeDefined();
+    expect(saved).not.toBe(revision);
+    expect(useComposerDraftStore.getState().getComposerDraft(target)).toMatchObject({
+      prompt: "newer",
+      queuedSteerRevision: saved,
+    });
+    await screen.rerender(
+      view(THREAD_A, "queued", hook, undefined, undefined, { revision: saved, held: true }),
+    );
+    await act(() => requireHook(hook).saveEdit(savedContent("newer"), vi.fn()));
+    expect(mocks.editQueuedRun).toHaveBeenLastCalledWith(
+      expect.objectContaining({ input: expect.objectContaining({ expectedSteerRevision: saved }) }),
+    );
+  });
+
+  it("releases the original thread's hold if navigation wins the race to open an edit", async () => {
+    const { hook } = setup();
+    const revision = CommandId.make("navigation");
+    const hold = Promise.withResolvers<{ readonly _tag: "Success" }>();
+    mocks.holdSteer.mockReturnValueOnce(hold.promise);
+    await using screen = await render(
+      view(THREAD_A, "queued", hook, undefined, undefined, { revision, held: false }),
+    );
+    const opening = requireHook(hook).beginEdit(RUN);
+    await screen.rerender(view(THREAD_B, "queued", hook));
+    await act(async () => {
+      hold.resolve({ _tag: "Success" });
+      await opening;
+    });
+    expect(requireHook(hook).isEditing).toBe(false);
+    expect(mocks.holdSteer).toHaveBeenLastCalledWith({
+      environmentId: ENV,
+      input: { threadId: THREAD_A.threadId, runId: RUN, revision, release: true },
+    });
   });
 
   it("keeps an open edit when the user leaves the thread and comes back", async () => {

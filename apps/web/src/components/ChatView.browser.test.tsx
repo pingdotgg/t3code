@@ -793,7 +793,9 @@ it("keeps the composer draft when a steer leaves the queue before editing can st
   await userEvent.keyboard("Separate draft");
   // The fourth row is normally collapsed. Its actions must stay visible until handoff.
   const row = page.getByRole("listitem", { name: "Queued message 4 of 4, not sent" });
-  await expect.element(row).toHaveTextContent("Pending");
+  const status = row.getByRole("status");
+  await expect.element(status).toBeVisible();
+  expect(status.element().textContent).toBe("Steer·Pending");
   const edit = row.getByRole("button", { name: "Edit queued message" });
   await expect.element(edit).toBeDisabled();
   loadQueuedMessage(steer, "Change the scope");

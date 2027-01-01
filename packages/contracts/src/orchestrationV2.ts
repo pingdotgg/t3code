@@ -4195,6 +4195,7 @@ export const OrchestrationV2Command = Schema.Union([
   }),
   Schema.Struct({
     type: Schema.Literal("queued-run.hold-steer"),
+    release: Schema.optional(Schema.Boolean),
     revision: CommandId,
     commandId: CommandId,
     threadId: ThreadId,

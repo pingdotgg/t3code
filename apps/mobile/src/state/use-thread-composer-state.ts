@@ -302,6 +302,7 @@ export function useThreadComposerState(input: {
   const uploadThreadFeedback = useAtomCommand(threadEnvironment.uploadFeedback, {
     reportFailure: false,
   });
+  const holdQueuedSteer = useAtomCommand(threadEnvironment.holdQueuedSteer);
   const editQueuedRun = useAtomCommand(threadEnvironment.editQueuedRun, {
     label: "edit queued message",
     reportFailure: false,
@@ -553,9 +554,32 @@ export function useThreadComposerState(input: {
     ? (selectedThreadRuntime?.activeRunId ?? null)
     : null;
 
-  const cancelQueuedRunEdit = () => {
-    if (selectedThreadKey === null || savingQueuedEditRef.current) return;
-    endQueuedRunEdit(selectedThreadKey);
+  const cancelQueuedRunEdit = async () => {
+    const thread = selectedThreadShell;
+    if (!thread || selectedThreadKey === null || savingQueuedEditRef.current) return;
+    const edit = getQueuedRunEdit(selectedThreadKey);
+    if (edit?.expectedSteerRevision === undefined) {
+      endQueuedRunEdit(selectedThreadKey);
+      return;
+    }
+    const finish = startQueuedRunEditSave(selectedThreadKey);
+    if (finish === null) return;
+    savingQueuedEditRef.current = true;
+    setIsSavingQueuedEdit(true);
+    const result = await holdQueuedSteer({
+      environmentId: thread.environmentId,
+      input: {
+        threadId: thread.id,
+        runId: edit.runId,
+        revision: edit.expectedSteerRevision,
+        release: true,
+      },
+    });
+    savingQueuedEditRef.current = false;
+    setIsSavingQueuedEdit(false);
+    if (finish(result._tag === "Success") && result._tag === "Success") {
+      clearComposerDraft(queuedEditDraftKey(selectedThreadKey, edit.runId));
+    }
   };
 
   const onRemoveQueuedEditAttachment = (attachmentId: string) => {
