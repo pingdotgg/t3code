@@ -5927,6 +5927,43 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
+  it.effect("[#70647] removes T3 MCP on unload after only the event stream dropped", () =>
+    Effect.gen(function* () {
+      const mcp = yield* McpProviderSessions.McpProviderSessions;
+      yield* Effect.addFinalizer(() => mcp.clear(threadId));
+      yield* setMcpSession(mcp);
+      const t3 = { server: "t3-code-c26f2f1fb6fbbcc2", "location[directory]": WORK };
+      const requested: Array<string> = [];
+      const { thread, session } = yield* openResumed(
+        [
+          ...req("mcp.add", { ...t3, config: "<any>" }),
+          ...listMcp(t3.server, "connected"),
+          ...promptSeq("<any>", PROMPT_ID),
+          ...reconnected(
+            {},
+            "succeeded",
+            {},
+            [],
+            [
+              ...req("rpc.call", "<any>", { output: null }),
+              ...reqData("job.list", { kind: "shell" }, []),
+            ],
+          ),
+          ...req("mcp.remove", t3),
+        ],
+        {
+          version: "2.2.6",
+          processExit: Effect.never,
+          beforeResponse: (path) => Effect.sync(() => void requested.push(path)),
+        },
+      );
+      assert.equal((yield* thread.turn("hi")).terminal.status, "completed");
+      requested.length = 0;
+      yield* session.unloadThread!({ providerThread: thread.currentProviderThread() });
+      assert.deepEqual(requested, [`/api/experimental/mcp/${t3.server}`]);
+    }),
+  );
+
   it.effect("keeps a thread's own MCP servers and skill switches in step with settings", () =>
     Effect.gen(function* () {
       const mcp = yield* McpProviderSessions.McpProviderSessions;
