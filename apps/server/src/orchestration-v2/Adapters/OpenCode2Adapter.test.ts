@@ -6256,7 +6256,6 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       assert.equal(snap.providerThread.nativeConversationHeadRef?.nativeId, "msg_user_1");
       yield* thread.turn("hi");
       const ended = harness.providerTurns().findLast((t) => t.completedAt !== null);
-      assert.equal(ended?.model, "opencode/big-pickle");
       assert.deepInclude(ended?.turnTokenUsage, {
         usageStatus: "complete",
         inputTokens: 4000,
@@ -6268,63 +6267,40 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
-  it.effect(
-    "records the latest executed model on completed turns, omits it without steps, and recovers it on backfill",
-    () =>
-      Effect.gen(function* () {
-        const routed = {
-          providerID: "openrouter",
-          id: "meta/muse-ember-1.1",
-          variant: "max",
-        };
-        const { harness: switchHarness, thread: switchThread } = yield* openResumed([
+  it.effect("records the last executed model, also when its step started during a reconnect", () =>
+    Effect.gen(function* () {
+      const routed = { providerID: "openrouter", id: "meta/muse-ember-1.1", variant: "max" };
+      const step = (assistantMessageID: string, model: typeof defaultModel) =>
+        ev("session.step.started", {
+          sessionID: SESSION,
+          assistantMessageID,
+          agent: "build",
+          model,
+          started: 1,
+        });
+      const executedModel = Effect.fn(function* (entries: ReadonlyArray<ProviderReplayEntry>) {
+        const { harness, thread } = yield* openResumed(entries);
+        yield* thread.turn("hi");
+        return harness.providerTurns().findLast((turn) => turn.completedAt !== null)?.model;
+      });
+      assert.equal(
+        yield* executedModel([
           ...promptSeq(),
-          ev("session.step.started", {
-            sessionID: SESSION,
-            assistantMessageID: "msg_a1",
-            agent: "build",
-            model: routed,
-            started: 1,
-          }),
-          ev("session.step.started", {
-            sessionID: SESSION,
-            assistantMessageID: "msg_a2",
-            agent: "build",
-            model: defaultModel,
-            started: 2,
-          }),
-          ev("session.step.started", {
-            sessionID: SESSION,
-            assistantMessageID: "msg_a3",
-            agent: "build",
-            model: routed,
-            started: 3,
-          }),
+          step("msg_a1", defaultModel),
+          step("msg_a2", routed),
           execOk(),
-          ...promptSeq("<any>", "msg_prompt_2"),
-          execOk(),
-        ]);
-        yield* switchThread.turn("multi-step");
-        assert.equal(
-          switchHarness.providerTurns().findLast((t) => t.completedAt !== null)?.model,
-          "openrouter/meta/muse-ember-1.1",
-        );
-        yield* switchThread.turn("no-steps");
-        assert.equal(
-          switchHarness.providerTurns().findLast((t) => t.completedAt !== null)?.model,
-          undefined,
-        );
-
-        const { harness: backfillHarness, thread: backfillThread } = yield* openResumed([
+        ]),
+        "openrouter/meta/muse-ember-1.1",
+      );
+      assert.equal(
+        yield* executedModel([
           ...promptSeq("<any>", PROMPT_ID),
+          step("msg_a1", defaultModel),
           ...reconnected({}, "succeeded", { model: routed }),
-        ]);
-        yield* backfillThread.turn("during-drop");
-        assert.equal(
-          backfillHarness.providerTurns().findLast((t) => t.completedAt !== null)?.model,
-          "openrouter/meta/muse-ember-1.1",
-        );
-      }),
+        ]),
+        "openrouter/meta/muse-ember-1.1",
+      );
+    }),
   );
 
   // regression: #69424

@@ -205,7 +205,7 @@ const ev = {
     parentID?: string,
     completed?: number,
     created = 1,
-    model?: { readonly providerID: string; readonly modelID: string },
+    model: { readonly providerID: string; readonly modelID: string } = MODEL,
   ) => ({
     type: "message.updated",
     properties: {
@@ -215,7 +215,7 @@ const ev = {
         sessionID,
         role: "assistant",
         ...(parentID ? { parentID } : {}),
-        ...(model ? { providerID: model.providerID, modelID: model.modelID } : {}),
+        ...model,
         time: { created, ...(completed !== undefined ? { completed } : {}) },
       },
     },
@@ -1400,7 +1400,7 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
             ? []
             : [
                 ev.step("one"),
-                ev.asst("assistant", "root", pid, undefined, 1, MODEL),
+                ev.asst("assistant", "root", pid),
                 ev.step("one"),
                 ev.step("two"),
                 ev.step("empty", "assistant", {

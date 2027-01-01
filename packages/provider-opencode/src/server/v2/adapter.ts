@@ -923,12 +923,6 @@ const skillMentions = (text: string) => [
   ...new Set(matchSkillMentions(text).map((match) => match.name)),
 ];
 
-const reportedModelSlug = (providerID: string | undefined, modelID: string | undefined) => {
-  const provider = providerID?.trim();
-  const model = modelID?.trim();
-  return provider && model ? `${provider}/${model}` : undefined;
-};
-
 const turnTokenUsage = (turn: ActiveTurn, status: OrchestrationV2ProviderTurn["status"]) => {
   // A step whose start was missed, in a reconnect gap or as an unreadable event, ran on an unreported model.
   const models =
@@ -4040,15 +4034,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           return yield* emitCompaction(state, turn, "completed", event.data.text);
         case "session.compaction.failed":
           return yield* emitCompaction(state, turn, "failed");
-        case "session.step.started": {
+        case "session.step.started":
           turn.startedSteps += 1;
-          const model = reportedModelSlug(event.data.model.providerID, event.data.model.id);
-          if (model !== undefined) {
-            turn.models.add(model);
-            turn.reportedModel = model;
-          }
+          turn.reportedModel = `${event.data.model.providerID}/${event.data.model.id}`;
+          turn.models.add(turn.reportedModel);
           return;
-        }
         case "session.step.ended":
         case "session.step.failed": {
           const tokens = event.data.tokens;
@@ -5052,6 +5042,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           const recent = before !== undefined && before !== null ? read.slice(0, -1) : read;
           const idle = recent.find((message) => message.type === "idle");
           const assistant = recent.find((message) => message.type === "assistant");
+          if (assistant !== undefined) {
+            turn.reportedModel = `${assistant.model.providerID}/${assistant.model.id}`;
+          }
           if (assistant?.retry !== undefined) {
             // Snapshots omit when the retry was scheduled, so only its remaining delay is known.
             yield* updateRetry(
@@ -5098,8 +5091,6 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               continue;
             }
             if (message.type !== "assistant") continue;
-            const backfilledModel = reportedModelSlug(message.model.providerID, message.model.id);
-            if (backfilledModel !== undefined) turn.reportedModel = backfilledModel;
             const ordinals = { text: 0, reasoning: 0 };
             for (const [index, part] of message.content.entries()) {
               if (part.type === "text" || part.type === "reasoning") {

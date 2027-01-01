@@ -1076,12 +1076,6 @@ function toolTitle(part: ToolPart): string | null {
     : null;
 }
 
-const reportedModelSlug = (providerID: string | undefined, modelID: string | undefined) => {
-  const provider = providerID?.trim();
-  const model = modelID?.trim();
-  return provider && model ? `${provider}/${model}` : undefined;
-};
-
 function toolModel(part: ToolPart): string | null {
   const metadata =
     part.state.status === "running" ||
@@ -3277,8 +3271,7 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
                     : "other";
             usage.assistantOwnershipByMessageId.set(message.id, ownership);
             if (ownership === "owned") {
-              const model = reportedModelSlug(message.providerID, message.modelID);
-              if (model !== undefined) activeTurn.reportedModel = model;
+              activeTurn.reportedModel = `${message.providerID}/${message.modelID}`;
             }
             if (ownership !== "unknown") {
               const steps = usage.unresolvedStepsByMessageId.get(message.id);
