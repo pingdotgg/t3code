@@ -70,6 +70,7 @@ export function sanitizeDocumentHtml(source: string): string {
       "data-odf-normal-weight",
       "data-odf-normal-style",
       "data-odf-caps",
+      "data-odf-small-caps",
       "data-odf-unmarked",
       "data-odf-bullet",
       "data-odf-prefix",
