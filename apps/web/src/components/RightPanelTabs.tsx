@@ -1787,7 +1787,16 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
               clearSelection();
             }}
           >
-            <div className="flex h-full w-max min-w-full items-center gap-1 in-data-dragging-selection:overflow-x-clip">
+            <div
+              className={cn(
+                "flex h-full w-max min-w-full items-center gap-1 in-data-dragging-selection:overflow-x-clip",
+                // Native horizontal panning cancels a finger drag even when there's nothing to scroll.
+                props.onMoveSurfaces &&
+                  props.surfaces.length > 1 &&
+                  !tabScrollState.hasOverflow &&
+                  "touch-pan-y touch-pinch-zoom",
+              )}
+            >
               <SortableTabList
                 key={props.selectionScope}
                 surfaces={props.surfaces}

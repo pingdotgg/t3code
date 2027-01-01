@@ -207,6 +207,7 @@ interface FilePreviewPanelProps {
   threadRef: ScopedThreadRef;
   /** Shown over the chat to read one file: Markdown opens rendered and the explorer closed. */
   dialog?: boolean;
+  savePosition?: RefObject<(() => void) | null>;
   composerDraftTarget: ScopedThreadRef | DraftId;
   keybindings: ResolvedKeybindingsConfig;
   availableEditors: ReadonlyArray<EditorId>;
@@ -382,7 +383,10 @@ export function WorkspaceBrowserPreview(props: {
   // Servers that report the file's revision let an unchanged page stay loaded; older ones only
   // offer the workspace mutation, which changes after every command.
   const fileRevision = assetUrl._tag === "Success" ? assetUrl.fileRevision : undefined;
-  const latestRevision = fileRevision ?? assetRevision;
+  const latestRevision = withRefreshRevision(
+    fileRevision ?? props.workspaceMutationId,
+    props.refreshRevision ?? 0,
+  );
   // The HTML frame keeps the URL it loaded, so it moves only once a re-minted URL has arrived.
   const [frame, setFrame] = useState<HtmlPreviewFrame | null>(null);
   const [endingGrant, setEndingGrant] = useState<string | null>(null);
@@ -515,6 +519,7 @@ function WorkspaceVideoPreview(props: {
   readonly workspaceRoot: string;
   readonly name: string;
   readonly workspaceMutationId: string | null;
+  readonly refreshRevision: number;
 }) {
   const resource = workspaceAssetResource({
     kind: "media-file",
@@ -527,14 +532,17 @@ function WorkspaceVideoPreview(props: {
   const { assetUrl } = useOpenAssetUrlState(
     props.environmentId,
     resource,
-    props.workspaceMutationId ?? undefined,
+    withRefreshRevision(props.workspaceMutationId, props.refreshRevision),
   );
   const refreshAssetUrl = useAssetUrlRefresh(props.environmentId, resource);
   // Servers that report the file's revision let an unchanged file stay loaded; older ones
   // only offer the workspace mutation, which changes after every command. The revision also
   // goes in the URL, since two mints in the same millisecond sign identical URLs.
   const fileRevision = assetUrl._tag === "Success" ? assetUrl.fileRevision : undefined;
-  const revision = fileRevision ?? props.workspaceMutationId;
+  const revision = withRefreshRevision(
+    fileRevision ?? props.workspaceMutationId,
+    props.refreshRevision,
+  );
   const revisionSuffix =
     revision === null
       ? ""
@@ -572,6 +580,7 @@ function WorkspaceAudioPreview(props: {
   readonly workspaceRoot: string;
   readonly name: string;
   readonly workspaceMutationId: string | null;
+  readonly refreshRevision: number;
 }) {
   const gt = useGT();
   const resource = workspaceAssetResource({
@@ -584,12 +593,15 @@ function WorkspaceAudioPreview(props: {
   const { assetUrl } = useOpenAssetUrlState(
     props.environmentId,
     resource,
-    props.workspaceMutationId ?? undefined,
+    withRefreshRevision(props.workspaceMutationId, props.refreshRevision),
   );
   const refreshAssetUrl = useAssetUrlRefresh(props.environmentId, resource);
   const [failedUrl, setFailedUrl] = useState<string | null>(null);
   const fileRevision = assetUrl._tag === "Success" ? assetUrl.fileRevision : undefined;
-  const revision = fileRevision ?? props.workspaceMutationId;
+  const revision = withRefreshRevision(
+    fileRevision ?? props.workspaceMutationId,
+    props.refreshRevision,
+  );
   const revisionSuffix =
     revision === null
       ? ""
@@ -795,6 +807,14 @@ interface FileRevealState {
   cancelRestore: (() => void) | null;
   /** Where the view settled on the revealed line, while it is still there. */
   revealedScrollTop: number | null;
+  savedBeforeClose: boolean;
+  /** The last resolved line, kept because every scroll that mounts rows asks for it again. */
+  resolved: {
+    readonly contents: string;
+    readonly line: number;
+    readonly complete: boolean | undefined;
+    readonly target: number | null;
+  } | null;
 }
 
 const codeScrollPositions = createPositionMemory<{
@@ -807,6 +827,7 @@ function useFileLineReveal(
   positionKey: string | null,
   revealLine: number | null,
   revealRequestId: number,
+  savePosition: FilePreviewPanelProps["savePosition"],
 ): (scroller: "virtualizer" | "codeView", complete?: boolean) => FilePostRender {
   const [revealStatesByPath] = useState(() => new Map<string, FileRevealState>());
 
@@ -815,7 +836,10 @@ function useFileLineReveal(
 
     const stateKey = positionKey ?? relativePath;
     const existingState = revealStatesByPath.get(stateKey);
-    const saved = existingState ? undefined : codeScrollPositions.get(positionKey);
+    const saved =
+      existingState?.latestRequestId === revealRequestId
+        ? undefined
+        : codeScrollPositions.get(positionKey);
     const state: FileRevealState = existingState ?? {
       frameId: null,
       cancelGuard: null,
@@ -825,6 +849,8 @@ function useFileLineReveal(
       scrollContainer: null,
       cancelRestore: null,
       revealedScrollTop: null,
+      savedBeforeClose: false,
+      resolved: null,
     };
     if (!existingState) revealStatesByPath.set(stateKey, state);
 
@@ -841,6 +867,8 @@ function useFileLineReveal(
     const scrollContainer = fileContainer.closest<HTMLElement>(".file-preview-virtualizer");
 
     if (phase === "unmount") {
+      state.resolved = null;
+      if (savePosition) savePosition.current = null;
       // A view torn down before its restore finished never showed the saved position, so keep it.
       const restorePending = state.cancelRestore !== null;
       cancelPendingReveal();
@@ -855,25 +883,63 @@ function useFileLineReveal(
       ) {
         state.handledRequestId = null;
       }
-      codeScrollPositions.set(positionKey, {
-        position: state.position,
-        handledRequestId: state.handledRequestId,
-      });
+      // Closing the dialog can reset its scroll before this runs; keep what was saved on the way out.
+      if (!state.savedBeforeClose) {
+        codeScrollPositions.set(positionKey, {
+          position: state.position,
+          handledRequestId: state.handledRequestId,
+        });
+      }
+      state.savedBeforeClose = false;
       state.revealedScrollTop = null;
       state.scrollContainer = null;
       return;
     }
 
     const contents = instance.file?.contents;
-    const targetLine = resolveRevealLine(contents, revealLine, complete);
+    if (revealLine === null || contents === undefined) {
+      state.resolved = null;
+    } else if (
+      state.resolved?.line !== revealLine ||
+      state.resolved.complete !== complete ||
+      state.resolved.contents !== contents
+    ) {
+      state.resolved = {
+        contents,
+        line: revealLine,
+        complete,
+        target: resolveRevealLine(contents, revealLine, complete),
+      };
+    }
+    const targetLine = state.resolved?.target ?? null;
     updateFileLinkReveal(fileContainer, targetLine);
 
     if (!(instance instanceof VirtualizedFile)) return;
+
+    if (savePosition && scrollContainer) {
+      savePosition.current = () => {
+        if (state.cancelRestore || state.revealedScrollTop === scrollContainer.scrollTop) return;
+        if (revealLine !== null && state.handledRequestId !== revealRequestId) return;
+        state.savedBeforeClose = true;
+        codeScrollPositions.set(positionKey, {
+          position: readingPosition(fileContainer, scrollContainer),
+          handledRequestId: revealRequestId,
+        });
+      };
+    }
 
     if (state.latestRequestId !== revealRequestId) {
       cancelPendingReveal();
       state.latestRequestId = revealRequestId;
       state.handledRequestId = null;
+      // A panel already showing the file must also take the dialog's reading position.
+      if (saved?.handledRequestId === revealRequestId && scrollContainer) {
+        state.handledRequestId = revealRequestId;
+        state.position = saved.position;
+        state.revealedScrollTop = null;
+        state.scrollContainer = null;
+        scrollContainer.scrollTop = 0;
+      }
     }
 
     if (scrollContainer && state.scrollContainer !== scrollContainer) {
@@ -1294,7 +1360,7 @@ function EditableFileSurface({
             startLine: entry.startLine,
             endLine: entry.endLine,
             text: entry.text,
-            contents: nextContents,
+            contents: editedText,
           }),
         );
       }
@@ -1709,6 +1775,7 @@ function FilePreviewPanelContent({
   onAttachFile,
   threadRef,
   dialog = false,
+  savePosition,
   composerDraftTarget,
   keybindings,
   availableEditors,
@@ -2021,7 +2088,13 @@ function FilePreviewPanelContent({
       ? () => downloadFile(cwd, absolutePath)
       : null;
   const positionKey = useContext(PreviewPositionKey);
-  const fileLineReveal = useFileLineReveal(relativePath, positionKey, revealLine, revealRequestId);
+  const fileLineReveal = useFileLineReveal(
+    relativePath,
+    positionKey,
+    revealLine,
+    revealRequestId,
+    savePosition,
+  );
   // Mounting the file read under the workspace mutation id refetches it after each mutation.
   useAtomMount(
     canReadFiles &&
@@ -2404,7 +2477,8 @@ function FilePreviewPanelContent({
               absolutePath={absolutePath}
               workspaceRoot={cwd}
               name={relativePath}
-              workspaceMutationId={withRefreshRevision(workspaceMutationId, fileRefreshRevision)}
+              workspaceMutationId={workspaceMutationId}
+              refreshRevision={fileRefreshRevision}
             />
           ) : relativePath && isAudio && absolutePath ? (
             <WorkspaceAudioPreview
@@ -2415,7 +2489,8 @@ function FilePreviewPanelContent({
               absolutePath={absolutePath}
               workspaceRoot={cwd}
               name={relativePath}
-              workspaceMutationId={withRefreshRevision(workspaceMutationId, fileRefreshRevision)}
+              workspaceMutationId={workspaceMutationId}
+              refreshRevision={fileRefreshRevision}
             />
           ) : relativePath && isImage && absolutePath ? (
             <WorkspaceImagePreview
@@ -2562,7 +2637,7 @@ function FilePreviewPanelContent({
             ) : (
               <DiffWorkerPoolProvider>
                 <EditableFileSurface
-                  key={`${threadRef.threadId}:${relativePath}:${resolvedTheme}`}
+                  key={`${threadRef.threadId}:${relativePath}`}
                   environmentId={environmentId}
                   projectId={projectId}
                   cwd={cwd}
