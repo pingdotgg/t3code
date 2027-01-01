@@ -131,7 +131,9 @@ export class FakeCopilotSession {
       setPermissionMode: async (mode) => {
         await call("setPermissionMode");
         this.permissionModes.push(mode);
-        return mode;
+        if (mode !== "allow-all" || !this.runtime.refusesFullAccess) return mode;
+        this.emit("session.managed_settings_resolved", { settings: {} }, { ephemeral: true });
+        return "manual";
       },
       setAgentMode: (mode) => call(`setAgentMode:${mode}`),
       selectAgent: async (id) => {
@@ -180,6 +182,7 @@ export class FakeCopilotRuntime {
   dead = false;
   trustsProject = false;
   openElsewhere = false;
+  refusesFullAccess = false;
   readonly sessions: Array<FakeCopilotSession> = [];
   agents: ReadonlyArray<string> = [];
   agentServers: ReadonlyArray<string> = [];

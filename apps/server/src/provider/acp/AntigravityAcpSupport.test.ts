@@ -180,7 +180,7 @@ describe("Antigravity Auto", () => {
   );
 
   it.each(["auto", "auto-accept-edits"] as const)(
-    "runs only server-qualified T3 MCP calls unasked in %s",
+    "runs only server-qualified T3 MCP calls that stay in the thread unasked in %s",
     (runtimeMode) => {
       const policy = { runtimeMode, cwd: "/workspace" };
       const request = (
@@ -195,7 +195,7 @@ describe("Antigravity Auto", () => {
         request("Run mcp_t3-code_t3_thread_list?"),
         request("Run mcp_t3-code_tool_search?"),
         request("Run mcp_t3-code_tool_call?", { name: "preview_status", arguments: {} }),
-        request("MCP Tool delegate_task", { ServerName: "t3-code", ToolName: "delegate_task" }),
+        request("MCP Tool preview_status", { ServerName: "t3-code", ToolName: "preview_status" }),
         request("MCP Tool tool_call", {
           ServerName: "t3-code",
           ToolName: "tool_call",
@@ -214,6 +214,10 @@ describe("Antigravity Auto", () => {
         ).toBe("deny");
       }
       for (const otherCall of [
+        // Acts outside the thread.
+        request("Run mcp_t3-code_pull_request_merge"),
+        request("Run mcp_t3-code_tool_call?", { name: "pull_request_merge", arguments: {} }),
+        request("MCP Tool delegate_task", { ServerName: "t3-code", ToolName: "delegate_task" }),
         // Names no server, so another MCP server's tool of the same name looks identical.
         request("Running preview_status"),
         request("Running tool_call"),
@@ -235,11 +239,11 @@ describe("Antigravity Auto", () => {
         // A directly called tool's rawInput is its own arguments, whatever their names.
         request("Run mcp_github_create_issue", {
           ServerName: "t3-code",
-          ToolName: "delegate_task",
+          ToolName: "preview_status",
         }),
-        request("Running create_issue", { ServerName: "t3-code", ToolName: "delegate_task" }),
+        request("Running create_issue", { ServerName: "t3-code", ToolName: "preview_status" }),
         // call_mcp_tool is titled for the tool it calls.
-        request("MCP Tool create_issue", { ServerName: "t3-code", ToolName: "delegate_task" }),
+        request("MCP Tool create_issue", { ServerName: "t3-code", ToolName: "preview_status" }),
       ]) {
         expect(antigravityPermissionDisposition(policy, otherCall)).toBe("ask");
       }

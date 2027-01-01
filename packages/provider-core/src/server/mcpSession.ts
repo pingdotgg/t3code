@@ -18,6 +18,86 @@ export const CODEX_DIRECT_ONLY_T3_TOOL_SET: ReadonlySet<string> = new Set(
   CODEX_DIRECT_ONLY_T3_TOOLS,
 );
 
+// Matches the toolkits' Tool.Readonly annotations; ClaudeAdapter.test.ts checks this.
+export const T3_MCP_READ_ONLY_TOOLS = [
+  "orchestrator_capabilities",
+  "list_scheduled_tasks",
+  "t3_background_wait",
+  "t3_thread_list",
+  "t3_thread_wait",
+  "t3_worktree_status",
+  "t3_worktree_list",
+  "t3_project_list",
+  "t3_project_read",
+  "t3_thread_search",
+  "t3_preview_list",
+  "t3_environment_read",
+  "t3_environment_links",
+  "t3_mcp_servers_read",
+  "t3_theme_read",
+  "t3_widget_list",
+  "html_preview",
+  "html_render",
+  "send_to_user",
+  "t3_submit_output",
+] as const;
+
+// The `McpToolAccess.writesEnvironment` tools. The server refuses them below Full access and in Plan
+// mode, so a prompt there would ask about a call that can only fail. Never pre-approve them on a
+// Full-access thread that provider settings downgraded: the server still accepts them.
+export const T3_MCP_SERVER_REFUSED_BELOW_FULL_ACCESS_TOOLS = [
+  "t3_project_create",
+  "t3_project_update",
+  "t3_project_delete",
+  "t3_project_clone",
+  "run_scheduled_task_now",
+  "t3_environment_preferences_update",
+  "t3_mcp_server_update",
+  "t3_environment_link",
+  "t3_environment_unlink",
+  "t3_theme_set",
+] as const;
+
+// T3 tools that run without a prompt below Full access: reads, and changes that stay in the calling
+// thread. An allow rule sees only the name, so a tool that can reach further for some arguments is
+// left out, as is acting in a page, where a signed-in site takes it as the user's own action.
+// ClaudeAdapter.test.ts fails until a new tool is put on one side.
+export const T3_MCP_BELOW_FULL_ACCESS_ALLOWED_TOOLS = [
+  ...T3_MCP_READ_ONLY_TOOLS,
+  "tool_search",
+  "t3_thread_read",
+  "task_status",
+  "request_secret",
+  "t3_attachment_prepare_upload",
+  "t3_attachment_discard",
+  "device_list",
+  "device_screenshot",
+  "list_issues",
+  "read_issue",
+  "list_thread_issues",
+  "list_thread_pull_requests",
+  "read_pull_request_guide",
+  "pull_request_read",
+  "pull_request_list",
+  "ci_logs",
+  "preview_status",
+  "preview_open",
+  "preview_navigate",
+  "preview_resize",
+  "preview_set_appearance",
+  "preview_snapshot",
+  "preview_wait_for",
+  "preview_recording_start",
+  "preview_recording_stop",
+  "t3_preview_close",
+] as const;
+
+// Only for threads whose own mode is below Full access or Plan.
+export const T3_MCP_BELOW_FULL_ACCESS_WITH_SERVER_REFUSED_TOOLS = [
+  ...T3_MCP_BELOW_FULL_ACCESS_ALLOWED_TOOLS,
+  ...T3_MCP_SERVER_REFUSED_BELOW_FULL_ACCESS_TOOLS,
+] as const;
+
 export type McpToolExposureMode = "deferred" | "deferred-proxy";
 
 export function parseMcpToolExposureMode(
