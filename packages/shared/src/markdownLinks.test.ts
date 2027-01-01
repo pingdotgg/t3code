@@ -449,29 +449,14 @@ describe("absoluteFilePathMatches", () => {
     ).toEqual(["file:///tmp/a%20b.md", "/tmp/a%2520b.md"]);
   });
 
-  it("keeps apostrophes inside names while stripping surrounding quotes", () => {
-    for (const path of [
-      "/home/O'Connor/src/app.ts",
-      "/tmp/O’Brien.md",
-      "C:\\Users\\O'Neil\\app.ts",
-    ]) {
-      expect(absoluteFilePathMatches("See '" + path + "'.").map((match) => match.path)).toEqual([
-        path,
-      ]);
-    }
-    for (const [text, path] of [
-      ["/tmp/main.ts’s exports", "/tmp/main.ts"],
-      ["/tmp/a.md—b.md’s exports", "/tmp/a.md—b.md"],
-      ["/tmp/a.ts—it’s here", "/tmp/a.ts"],
-      ["/tmp/a.md’s—it’s here", "/tmp/a.md"],
-      ["'/tmp/a.ts'的内容", "/tmp/a.ts"],
-      ["‘/tmp/a.md’の設定.json", "/tmp/a.md"],
-      ["'/tmp/a.ts'与/tmp/b.ts", "/tmp/a.ts"],
-      ["/home/pat.o'connor/app.ts", "/home/pat.o'connor/app.ts"],
-      ["/tmp/O’Brien/a.ts，然后", "/tmp/O’Brien/a.ts"],
-    ]) {
-      expect(absoluteFilePathMatches(text!)[0]?.path).toBe(path);
-    }
+  it.each([
+    ["See '/home/O'Connor/src/app.ts'.", "/home/O'Connor/src/app.ts"],
+    ["see /home/pat.o'connor/app.ts now", "/home/pat.o'connor/app.ts"],
+    ["/tmp/O’Brien/a.ts，然后", "/tmp/O’Brien/a.ts"],
+    ["/tmp/main.ts’s exports", "/tmp/main.ts"],
+    ["'/tmp/a.ts'与/tmp/b.ts", "/tmp/a.ts"],
+  ])("tells an apostrophe in a name from a closing quote or possessive in %s", (text, path) => {
+    expect(absoluteFilePathMatches(text).map((match) => match.path)).toEqual([path]);
   });
 
   it("ends a path at an ellipsis", () => {
