@@ -48,7 +48,14 @@ export function listToPaste(
     }
   } else if (blocks.every((block) => block.type === "paragraph")) {
     items = blocks.map(lineItem);
-    if (list.type.name === "taskList" && blocks.length > 1 && !blocks.at(-1)?.content?.length) {
+    // Plain lines fill an empty task, which keeps its own checkmark.
+    const fillsTask = !item.firstChild?.content.size;
+    if (
+      list.type.name === "taskList" &&
+      !fillsTask &&
+      blocks.length > 1 &&
+      !blocks.at(-1)?.content?.length
+    ) {
       const wholeTasks = blocks.slice(0, -1).map((line, index) => lineItem(line, index + 1));
       return { type: list.type.name, content: items, wholeTasks };
     }

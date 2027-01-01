@@ -1234,6 +1234,7 @@ it.each([
 it.each([
   ["- [x] shipped", "shipped", "Ready\n", "- [ ] Ready\n- [x] shipped"],
   ["- [x] done", "done", "Ready\n", "- [x] Ready\n- [ ] ", "replace"],
+  ["- [x] ", "", "Ready\n", "- [x] Ready\n- [ ] "],
   ["- [x] built", "built", "- [ ] test\n", "- [ ] test\n- [x] built"],
   ["- [ ] next", "next", "- [x] built\n", "- [x] built\n- [ ] next"],
   ["- verbose\n- -help\n- version", "-help", "-", "- verbose\n- --help\n- version"],
