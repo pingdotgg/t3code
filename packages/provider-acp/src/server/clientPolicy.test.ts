@@ -8,12 +8,11 @@ import type * as EffectAcpSchema from "effect-acp/compat";
 import * as NodePath from "node:path";
 
 import {
-  acpCheckablePath,
   acpClientExecuteDisposition,
+  acpContainablePath,
   acpMcpToolApprovalElicitationDisposition,
   acpPermissionDisposition,
   makeAcpClientPolicyGrants,
-  resolveAcpPermissionPath,
   type AcpRuntimePolicy,
 } from "./clientPolicy.ts";
 
@@ -213,15 +212,14 @@ describe("acpPermissionDisposition", () => {
     for (const path of [
       "D:\\repo\\a.ts",
       "D:/repo/a.ts",
-      "/D:/repo/a.ts",
       "\\\\server\\share\\a.ts",
       "//server/share/a.ts",
       "\\/server/share/a.ts",
       "src\\a.ts",
     ]) {
-      assert.equal(acpCheckablePath(path, NodePath.win32), path);
+      assert.equal(acpContainablePath(path, NodePath.win32), path);
     }
-    assert.equal(resolveAcpPermissionPath("/D:/repo/a.ts", null, NodePath.win32), "D:/repo/a.ts");
+    assert.equal(acpContainablePath("/D:/repo/a.ts", NodePath.win32), "D:/repo/a.ts");
     for (const path of [
       "\\D:\\repo\\a.ts",
       "\\foo",
@@ -231,9 +229,9 @@ describe("acpPermissionDisposition", () => {
       "D:\\repo\\missing\\C:\\a.ts",
       "missing\\C:\\a.ts",
     ]) {
-      assert.isUndefined(acpCheckablePath(path, NodePath.win32), path);
+      assert.isUndefined(acpContainablePath(path, NodePath.win32), path);
     }
-    assert.equal(acpCheckablePath("/D:/repo/a.ts", NodePath.posix), "/D:/repo/a.ts");
+    assert.equal(acpContainablePath("/D:/repo/a.ts", NodePath.posix), "/D:/repo/a.ts");
   });
 
   it("reads a request's diffs and raw input as well as its locations", () => {

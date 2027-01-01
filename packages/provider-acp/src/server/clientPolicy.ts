@@ -21,18 +21,29 @@ export function unknownRecord(value: unknown): Record<string, unknown> | undefin
     : undefined;
 }
 
-// The path is joined and resolved as written, except that Windows cannot open `/D:/a`, which names `D:/a`.
-export function resolveAcpPermissionPath(
+// The path is joined and resolved exactly as written; only the operating system may read it differently.
+function resolveAcpPermissionPath(path: string, cwd: string | null): string | undefined {
+  if (path.trim().length === 0) return undefined;
+  if (NodePath.isAbsolute(path)) return path;
+  if (cwd === null || cwd.trim().length === 0) return undefined;
+  return `${cwd}${cwd.endsWith(NodePath.sep) ? "" : NodePath.sep}${path}`;
+}
+
+/**
+ * A drive path, a UNC share or a relative path, with no later colon. Node also calls `\D:\a`, `\foo`
+ * and `\\?\D:\a` absolute, but walking up from those can miss a junction or land on another drive.
+ */
+const WINDOWS_CONTAINABLE_PATH =
+  /^(?:[A-Za-z]:[\\/]|[\\/]{2}(?![.?][\\/])[^\\/:]+[\\/][^\\/:]|[^\\/:])[^:]*$/;
+
+/** The changed path in a form the folder check can resolve; Windows cannot open `/D:/a`, which names `D:/a`. */
+export function acpContainablePath(
   path: string,
-  cwd: string | null,
   pathApi: NodePath.PlatformPath = NodePath,
 ): string | undefined {
-  if (path.trim().length === 0) return undefined;
-  if (pathApi.isAbsolute(path)) {
-    return pathApi.sep === "\\" ? stripSlashPrefixedWindowsDrive(path) : path;
-  }
-  if (cwd === null || cwd.trim().length === 0) return undefined;
-  return `${cwd}${cwd.endsWith(pathApi.sep) ? "" : pathApi.sep}${path}`;
+  if (pathApi.sep === "/") return path;
+  const windowsPath = stripSlashPrefixedWindowsDrive(path);
+  return WINDOWS_CONTAINABLE_PATH.test(windowsPath) ? windowsPath : undefined;
 }
 
 function acpPathIsWithinRoot(path: string, root: string): boolean {
@@ -86,31 +97,18 @@ export type AcpChangedPaths = ReadonlyArray<string> | "unknown";
 const MAX_ACP_CHANGED_PATHS = 256;
 
 /**
- * A drive path or UNC share with no later colon. Node also calls `\D:\a`, `\foo` and `\\?\D:\a`
- * absolute, but walking up from those can miss a junction or land on another drive.
- */
-const WINDOWS_ABSOLUTE_PATH = /^(?:[A-Za-z]:[\\/]|[\\/]{2}(?![.?][\\/])[^\\/:]+[\\/][^\\/:])[^:]*$/;
-
-/**
  * The path as given when policy can resolve it the way the agent will. Blank strings, non-strings
  * and NUL bytes name no file. A relative path that starts with `~`, has a URL scheme or drive
  * prefix, or uses backslashes on a POSIX host may mean another file to the agent than it does
  * when joined to the working directory.
  */
-export function acpCheckablePath(
-  value: unknown,
-  pathApi: NodePath.PlatformPath = NodePath,
-): string | undefined {
+function acpCheckablePath(value: unknown): string | undefined {
   if (typeof value !== "string" || value.trim().length === 0 || value.includes("\0")) {
     return undefined;
   }
-  const isWindows = pathApi.sep === "\\";
-  if (pathApi.isAbsolute(value)) {
-    if (!isWindows) return value;
-    return WINDOWS_ABSOLUTE_PATH.test(stripSlashPrefixedWindowsDrive(value)) ? value : undefined;
-  }
+  if (NodePath.isAbsolute(value)) return value;
   if (value.startsWith("~") || /^[A-Za-z][A-Za-z0-9+.-]*:/.test(value)) return undefined;
-  if (value.includes(isWindows ? ":" : "\\")) return undefined;
+  if (NodePath.sep === "/" && value.includes("\\")) return undefined;
   return value;
 }
 
@@ -261,7 +259,9 @@ function acpMutationStaysInWorkspace(
   if (roots.length === 0) return false;
 
   for (const changedPath of changedPaths) {
-    const resolved = resolveAcpPermissionPath(changedPath, cwd);
+    const containable = acpContainablePath(changedPath);
+    const resolved =
+      containable === undefined ? undefined : resolveAcpPermissionPath(containable, cwd);
     const canonicalPath =
       resolved === undefined ? undefined : acpCanonicalPathForContainment(resolved);
     if (

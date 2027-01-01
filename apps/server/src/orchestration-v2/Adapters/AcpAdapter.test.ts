@@ -1,5 +1,6 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Stop SSE test runs a loopback HTTP server.
 import * as NodeHttp from "node:http";
+import * as NodeModule from "node:module";
 import * as NodePath from "node:path";
 
 import { assert, describe, it } from "@effect/vitest";
@@ -2651,6 +2652,45 @@ describe("AcpAdapter", () => {
           })),
         );
       }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("labels a completed change whose Windows path no folder check can approve", () =>
+    Effect.gen(function* () {
+      const path = "\\\\?\\D:\\ws\\a.ts";
+      const acp = yield* openAcpHarness({
+        runtime: {
+          onPrompt: (_p, _o, ctrl) =>
+            ctrl
+              .emitSessionUpdate(
+                u.done("extended-path", {
+                  kind: "edit",
+                  content: [{ type: "diff", path, oldText: null, newText: "x" }],
+                }),
+              )
+              .pipe(Effect.as(END_TURN)),
+        },
+      });
+      const nodePath = NodeModule.createRequire(import.meta.url)("node:path") as {
+        -readonly [K in "isAbsolute" | "sep"]: (typeof NodePath)[K];
+      };
+      const { isAbsolute, sep } = nodePath;
+      yield* Effect.acquireUseRelease(
+        Effect.sync(() => {
+          nodePath.isAbsolute = NodePath.win32.isAbsolute;
+          nodePath.sep = NodePath.win32.sep;
+          NodeModule.syncBuiltinESMExports();
+        }),
+        () => acp.thread.turn("edit"),
+        () =>
+          Effect.sync(() => {
+            nodePath.isAbsolute = isAbsolute;
+            nodePath.sep = sep;
+            NodeModule.syncBuiltinESMExports();
+          }),
+      );
+      const change = acp.items().findLast((item) => item.type === "file_change");
+      assert.deepInclude(change, { fileName: path, operation: "create" });
+    }).pipe(Effect.provide(layerTest)),
   );
 
   it.effect("projects ACP v2 fidelity updates and terminalizes empty successful Bash tools", () =>
