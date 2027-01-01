@@ -393,6 +393,7 @@ export function showContextMenuFallback<T extends string>(
           break;
         case " ":
         case "Enter":
+          if (event.repeat) break;
           // Keyboard activation must not depend on the opening pointer gesture's frame.
           canDismissFromPointer = true;
           buttons[index]?.click();
@@ -401,6 +402,7 @@ export function showContextMenuFallback<T extends string>(
           if (level === 0) return;
         // Fall through to cancel this submenu only.
         case "Escape":
+          if (event.key === "Escape" && event.repeat) break;
           closeMenu(level);
           break;
         case "Tab":
@@ -431,9 +433,12 @@ export function showContextMenuFallback<T extends string>(
     };
 
     const onContextMenu = (event: MouseEvent) => {
-      if (!canDismissFromPointer || isNodeWithinMenuStack(event.target, menuStack)) {
+      if (isNodeWithinMenuStack(event.target, menuStack)) {
+        // Windows sends this when the Applications key that opened the menu is released.
+        event.preventDefault();
         return;
       }
+      if (!canDismissFromPointer) return;
       event.preventDefault();
       cleanup(null);
     };

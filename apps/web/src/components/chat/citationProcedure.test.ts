@@ -86,6 +86,7 @@ describe("loadCitedHistory", () => {
           history,
           status: "live",
           error: null,
+          catchingUp: false,
           messageId: "cited",
         }),
       loadThrough: async () => {
@@ -130,6 +131,7 @@ describe("citedThreadSnapshot", () => {
     history: settledHistory,
     status: "synchronizing",
     error: null,
+    catchingUp: false,
     messageId: "cited",
   } satisfies Parameters<typeof citedThreadSnapshot>[0];
 
@@ -172,6 +174,18 @@ describe("citedThreadSnapshot", () => {
         thread: threadWithAnchor(false),
       }),
     ).toEqual({ message: null, hasMoreHistory: false, deferredTurnFolds: 0 });
+  });
+
+  it("waits for a thread that is catching up before calling the cited message missing (#69562)", () => {
+    const thread = { projection: { visibleTurnItems: [] } } as unknown as NonNullable<
+      Parameters<typeof citedThreadSnapshot>[0]["thread"]
+    >;
+    expect(citedThreadSnapshot({ ...unloaded, thread, catchingUp: true })).toBeNull();
+    expect(citedThreadSnapshot({ ...unloaded, thread, status: "live" })).toEqual({
+      message: null,
+      hasMoreHistory: false,
+      deferredTurnFolds: 0,
+    });
   });
 });
 
