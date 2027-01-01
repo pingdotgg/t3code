@@ -208,15 +208,15 @@ describe("Pi MCP tool results", () => {
     });
   });
 
-  it.each([true])("preserves image-only results and error status, isError=%s", async (isError) => {
+  it("keeps an image and reports an error for an image-only error result", async () => {
     const image = { type: "image", data: "AAAA", mimeType: "image/png" };
-    const result = { content: [image], isError };
+    const result = { content: [image], isError: true };
     const bridge = await loadMcpBridge({ result });
     const output = await bridge.tools[0]!.execute("image", {});
     assert.deepEqual(output.content[0], image);
-    assert.equal(output.content.length, isError ? 2 : 1);
-    if (isError) assert.include(output.content[1]?.text ?? "", "returned an error");
-    assert.equal(output.isError, isError ? true : undefined);
+    assert.equal(output.content.length, 2);
+    assert.include(output.content[1]?.text ?? "", "returned an error");
+    assert.equal(output.isError, true);
     assert.deepEqual(output.structuredContent, result);
   });
 
@@ -1020,7 +1020,7 @@ describe("Pi skill references", () => {
     }
   });
 
-  it("does not load a skill named only in handed-off history", async () => {
+  it("does not load a skill named only in handed-off history or code", async () => {
     const directory = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "pi-skill-handoff-"));
     try {
       const skills = ["deploy", "review"].map((name) => ({
@@ -1045,6 +1045,11 @@ describe("Pi skill references", () => {
       await hook.setInlineContext(`${history.length} ${text.length}`);
       const changed = await hook({ text: `${text}!` }, ctx);
       assert.include(changed?.text, "Instructions for skill:review");
+      const withCode = "$review `echo $deploy now`";
+      await hook.setInlineContext(`0 ${withCode.length} 8 26`);
+      const own = await hook({ text: withCode }, ctx);
+      assert.include(own?.text, "Instructions for skill:review");
+      assert.notInclude(own?.text, "Instructions for skill:deploy");
       const later = await hook({ text: "$review ".padEnd(text.length, "a") }, ctx);
       assert.include(later?.text, "Instructions for skill:review");
     } finally {

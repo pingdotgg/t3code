@@ -1,3 +1,4 @@
+import * as D1Client from "@effect/sql-d1/D1Client";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -5,16 +6,16 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 
-import { Database } from "./Incidents.ts";
-
 const SERVICES = [
   { service: "connect", name: "T3 Connect" },
   { service: "web", name: "Web app" },
   { service: "site", name: "Website" },
 ] as const;
 
-export type Service = (typeof SERVICES)[number]["service"];
-export type State = "working" | "problems" | "down";
+export const Service = Schema.Literals(SERVICES.map(({ service }) => service));
+export type Service = typeof Service.Type;
+export const State = Schema.Literals(["working", "problems", "down"]);
+export type State = typeof State.Type;
 
 const DAY = 24 * 60 * 60_000;
 export const HISTORY_DAYS = 90;
@@ -54,8 +55,23 @@ export class Uptime extends Context.Service<
 
 export const dayKey = (at: number) => DateTime.formatIsoDateUtc(DateTime.makeUnsafe(at));
 
+const decodeHistory = Schema.decodeUnknownEffect(
+  Schema.Tuple([
+    Schema.Array(Schema.Struct({ service: Service, checkedAt: Schema.Int, state: State })),
+    Schema.Array(
+      Schema.Struct({
+        service: Service,
+        day: Schema.String,
+        checks: Schema.Int,
+        problems: Schema.Int,
+        down: Schema.Int,
+      }),
+    ),
+  ]),
+);
+
 const make = Effect.gen(function* () {
-  const database = yield* Database;
+  const sql = yield* D1Client.D1Client;
 
   const list = Effect.gen(function* () {
     const now = yield* Clock.currentTimeMillis;
@@ -63,24 +79,16 @@ const make = Effect.gen(function* () {
       { length: HISTORY_DAYS },
       (_, index) => now - (HISTORY_DAYS - 1 - index) * DAY,
     );
-    const [services, days] = yield* Effect.tryPromise({
-      try: () =>
-        database.batch([
-          database.prepare("SELECT service, checked_at, state FROM services"),
-          database
-            .prepare("SELECT service, day, checks, problems, down FROM days WHERE day >= ?")
-            .bind(dayKey(now - (HISTORY_DAYS - 1) * DAY)),
-        ]),
-      catch: (cause) => new UptimeStorageError({ cause }),
-    });
-    const latest = (services?.results ?? []) as ReadonlyArray<{
-      readonly service: Service;
-      readonly checked_at: number;
-      readonly state: State;
-    }>;
-    const counted = (days?.results ?? []) as ReadonlyArray<
-      Omit<Day, "at"> & { readonly service: Service; readonly day: string }
-    >;
+    const [latest, counted] = yield* sql
+      .batch([
+        sql`SELECT service, checked_at AS checkedAt, state FROM services`,
+        sql`SELECT service, day, checks, problems, down FROM days
+            WHERE day >= ${dayKey(now - (HISTORY_DAYS - 1) * DAY)}`,
+      ])
+      .pipe(
+        Effect.flatMap(decodeHistory),
+        Effect.mapError((cause) => new UptimeStorageError({ cause })),
+      );
     return SERVICES.map(({ service, name }): ServiceUptime => {
       const last = latest.find((row) => row.service === service);
       const byDay = new Map(
@@ -89,8 +97,8 @@ const make = Effect.gen(function* () {
       return {
         service,
         name,
-        state: last && now - last.checked_at < STALE_AFTER ? last.state : "unknown",
-        checkedAt: last?.checked_at ?? null,
+        state: last && now - last.checkedAt < STALE_AFTER ? last.state : "unknown",
+        checkedAt: last?.checkedAt ?? null,
         days: slots.map((at) => {
           const { checks = 0, problems = 0, down = 0 } = byDay.get(dayKey(at)) ?? {};
           return { at, checks, problems, down };
