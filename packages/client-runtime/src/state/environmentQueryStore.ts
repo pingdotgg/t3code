@@ -20,8 +20,6 @@ export function hashQueryKey(key: string): string {
 
 export const queryCachePath = (environmentId: EnvironmentId, key: string) =>
   `${encodeURIComponent(environmentId)}/queries/${hashQueryKey(key)}.json`;
-const queryCacheDirectoryPath = (environmentId: EnvironmentId) =>
-  `${encodeURIComponent(environmentId)}/queries`;
 
 const StoredQueryEntry = Schema.Struct({
   key: Schema.String,
@@ -33,21 +31,15 @@ const encodeStoredQueryEntry = Schema.encodeSync(Schema.fromJsonString(StoredQue
 export interface QueryStoreBackend {
   readonly readFile: (path: string) => Promise<string | undefined>;
   readonly writeFile: (path: string, contents: string) => Promise<void>;
-  readonly removeFiles: (path: string) => Promise<void>;
-  readonly waitUntilIdle?: Effect.Effect<void>;
+  readonly waitUntilIdle?: () => Promise<void>;
   readonly maxEntries?: number;
 }
 
-interface MemoryEntry {
-  readonly environmentId: EnvironmentId;
-  readonly payload: string;
-  readonly seq: number;
-}
-
-interface PendingSave {
-  readonly seq: number;
-  readonly payload: string;
-  readonly generation: number;
+interface EnvironmentQueue {
+  /** The last queued write or clear. Never rejects. */
+  tail: Promise<void>;
+  clears: number;
+  activeClears: number;
 }
 
 /**
@@ -56,237 +48,115 @@ interface PendingSave {
  * files survive cold restarts.
  */
 export function createEnvironmentQueryStore(backend: QueryStoreBackend) {
-  const maxEntries = Math.max(0, backend.maxEntries ?? MAX_MEMORY_QUERY_ENTRIES);
-  const memory = new Map<string, MemoryEntry>();
-  const pendingSaves = new Map<string, PendingSave>();
-  const evictedSaveSeq = new Map<EnvironmentId, number>();
-  const generations = new Map<EnvironmentId, number>();
-  const clears = new Map<EnvironmentId, Promise<void>>();
-  const writes = new Map<EnvironmentId, Promise<void>>();
-  let nextSaveSeq = 0;
+  const maxEntries = backend.maxEntries ?? MAX_MEMORY_QUERY_ENTRIES;
+  const memory = new Map<string, string>();
+  // Kept apart from `memory` so that evicting an entry does not cancel its write.
+  const pendingSaves = new Map<string, { readonly payload: string }>();
+  const queues = new Map<EnvironmentId, EnvironmentQueue>();
 
   const cacheKey = (environmentId: EnvironmentId, key: string) => `${environmentId}\0${key}`;
-
-  const recordEvictedSaveSeq = (environmentId: EnvironmentId, seq: number) => {
-    if (seq <= 0) return;
-    const previous = evictedSaveSeq.get(environmentId) ?? 0;
-    if (seq > previous) {
-      evictedSaveSeq.set(environmentId, seq);
-    }
-  };
-
-  const touchMemory = (fullKey: string, entry: MemoryEntry) => {
+  const remember = (fullKey: string, payload: string) => {
     memory.delete(fullKey);
-    memory.set(fullKey, entry);
-  };
-
-  const remember = (
-    environmentId: EnvironmentId,
-    fullKey: string,
-    payload: string,
-    seq: number,
-  ) => {
-    if (maxEntries === 0) {
-      recordEvictedSaveSeq(environmentId, seq);
-      return;
-    }
-    memory.delete(fullKey);
-    memory.set(fullKey, { environmentId, payload, seq });
+    memory.set(fullKey, payload);
     if (memory.size > maxEntries) {
-      const oldest = memory.entries().next().value;
-      if (oldest !== undefined) {
-        const [oldestKey, oldestEntry] = oldest;
-        memory.delete(oldestKey);
-        recordEvictedSaveSeq(oldestEntry.environmentId, oldestEntry.seq);
-      }
+      const oldest = memory.keys().next().value;
+      if (oldest !== undefined) memory.delete(oldest);
     }
   };
+  const recall = (fullKey: string) => {
+    const payload = pendingSaves.get(fullKey)?.payload ?? memory.get(fullKey);
+    if (payload !== undefined) remember(fullKey, payload);
+    return Option.fromUndefinedOr(payload);
+  };
 
+  const queueOf = (environmentId: EnvironmentId) => {
+    let queue = queues.get(environmentId);
+    if (queue === undefined) {
+      queue = { tail: Promise.resolve(), clears: 0, activeClears: 0 };
+      queues.set(environmentId, queue);
+    }
+    return queue;
+  };
+  const enqueue = (queue: EnvironmentQueue, run: () => Promise<void>) => {
+    const result = queue.tail.then(run);
+    queue.tail = result.catch(() => undefined);
+    return result;
+  };
+
+  /**
+   * Forgets the environment's queries, then runs `removeFiles` once the write in flight is done.
+   * Saves made meanwhile are written after it.
+   */
   const clearEnvironment = (
     environmentId: EnvironmentId,
-    afterRemove?: () => Promise<void>,
+    removeFiles: () => Promise<void>,
   ): Promise<void> => {
-    generations.set(environmentId, (generations.get(environmentId) ?? 0) + 1);
-    evictedSaveSeq.delete(environmentId);
     const prefix = `${environmentId}\0`;
-    for (const key of memory.keys()) {
-      if (key.startsWith(prefix)) memory.delete(key);
-    }
-    for (const key of pendingSaves.keys()) {
-      if (key.startsWith(prefix)) pendingSaves.delete(key);
-    }
-    const previous = clears.get(environmentId) ?? Promise.resolve();
-    let clearSettled!: Promise<void>;
-    const clearResult = previous.then(async () => {
-      try {
-        await (writes.get(environmentId) ?? Promise.resolve());
-        let firstError: unknown;
-        let failed = false;
-        try {
-          await backend.removeFiles(queryCacheDirectoryPath(environmentId));
-        } catch (error) {
-          firstError = error;
-          failed = true;
-        }
-        if (afterRemove !== undefined) {
-          try {
-            await afterRemove();
-          } catch (error) {
-            if (!failed) {
-              firstError = error;
-              failed = true;
-            }
-          }
-        }
-        if (failed) throw firstError;
-      } finally {
-        if (clears.get(environmentId) === clearSettled) {
-          clears.delete(environmentId);
-        }
+    for (const entries of [memory, pendingSaves]) {
+      for (const key of entries.keys()) {
+        if (key.startsWith(prefix)) entries.delete(key);
       }
+    }
+    const queue = queueOf(environmentId);
+    queue.clears += 1;
+    queue.activeClears += 1;
+    return enqueue(queue, removeFiles).finally(() => {
+      queue.activeClears -= 1;
     });
-    clearSettled = clearResult.catch(() => undefined);
-    clears.set(environmentId, clearSettled);
-    return clearResult;
   };
 
   const store: NonNullable<typeof EnvironmentQueryStore.Service> = {
-    load: Effect.fn("EnvironmentQueryStore.load")(function* (
-      environmentId: EnvironmentId,
-      key: string,
-    ) {
+    load: Effect.fn("EnvironmentQueryStore.load")(function* (environmentId, key) {
       const fullKey = cacheKey(environmentId, key);
-      let waitedForClear = false;
-      while (true) {
-        const activeClear = clears.get(environmentId);
-        if (activeClear === undefined) break;
-        waitedForClear = true;
-        yield* Effect.promise(() => activeClear);
-      }
-      const pending = pendingSaves.get(fullKey);
-      if (pending !== undefined && pending.generation === (generations.get(environmentId) ?? 0)) {
-        return Option.some(pending.payload);
-      }
-      const cached = memory.get(fullKey);
-      if (cached !== undefined) {
-        touchMemory(fullKey, cached);
-        return Option.some(cached.payload);
-      }
-      if (waitedForClear) {
-        return Option.none<string>();
-      }
-
-      const generation = generations.get(environmentId) ?? 0;
-      const loadStartSeq = nextSaveSeq;
+      const cached = recall(fullKey);
+      if (Option.isSome(cached)) return cached;
+      const queue = queueOf(environmentId);
+      if (queue.activeClears > 0) return Option.none<string>();
+      const clears = queue.clears;
       const raw = yield* Effect.tryPromise({
         try: () => backend.readFile(queryCachePath(environmentId, key)),
         catch: () => undefined,
       }).pipe(Effect.orElseSucceed(() => undefined));
-      if (raw === undefined) return Option.none<string>();
+      // A save or a clear that happened during the read is newer than what it found.
+      const saved = recall(fullKey);
+      if (Option.isSome(saved)) return saved;
+      if (raw === undefined || queue.clears !== clears) return Option.none<string>();
       const decoded = decodeStoredQueryEntry(raw);
       if (Option.isNone(decoded) || decoded.value.key !== key) return Option.none<string>();
-      if ((generations.get(environmentId) ?? 0) !== generation) return Option.none<string>();
-
-      const latestPending = pendingSaves.get(fullKey);
-      if (latestPending !== undefined && latestPending.generation === generation) {
-        return Option.some(latestPending.payload);
-      }
-      const current = memory.get(fullKey);
-      if (current !== undefined) {
-        touchMemory(fullKey, current);
-        return Option.some(current.payload);
-      }
-      if ((evictedSaveSeq.get(environmentId) ?? 0) > loadStartSeq) {
-        return Option.none<string>();
-      }
-
-      remember(environmentId, fullKey, decoded.value.payload, 0);
+      remember(fullKey, decoded.value.payload);
       return Option.some(decoded.value.payload);
     }),
-
-    save: Effect.fn("EnvironmentQueryStore.save")(function* (
-      environmentId: EnvironmentId,
-      key: string,
-      payload: string,
-    ) {
-      const fullKey = cacheKey(environmentId, key);
-      const generation = generations.get(environmentId) ?? 0;
-      let registeredSeq: number | undefined;
-      let writeEnqueued = false;
-
-      yield* Effect.gen(function* () {
-        if ((generations.get(environmentId) ?? 0) !== generation) return;
-        const seq = ++nextSaveSeq;
-        registeredSeq = seq;
-        pendingSaves.set(fullKey, { seq, payload, generation });
-
-        const activeClear = clears.get(environmentId);
-        if (activeClear !== undefined) {
-          yield* Effect.promise(() => activeClear);
-        }
-        if (
-          clears.has(environmentId) ||
-          (generations.get(environmentId) ?? 0) !== generation ||
-          pendingSaves.get(fullKey)?.seq !== seq
-        ) {
-          return;
-        }
-
-        remember(environmentId, fullKey, payload, seq);
-
-        if (backend.waitUntilIdle !== undefined) {
-          yield* backend.waitUntilIdle;
-        }
-        if (
-          clears.has(environmentId) ||
-          (generations.get(environmentId) ?? 0) !== generation ||
-          pendingSaves.get(fullKey)?.seq !== seq
-        ) {
-          return;
-        }
-
-        const previous = writes.get(environmentId) ?? Promise.resolve();
-        let write!: Promise<void>;
-        write = previous
-          .then(async () => {
-            if (
-              clears.has(environmentId) ||
-              (generations.get(environmentId) ?? 0) !== generation ||
-              pendingSaves.get(fullKey)?.seq !== seq
-            ) {
-              return;
-            }
+    save: Effect.fn("EnvironmentQueryStore.save")((environmentId, key, payload) =>
+      // A callback, so that no fiber yield separates registering the save from its cleanup.
+      Effect.callback<void>((resume) => {
+        const fullKey = cacheKey(environmentId, key);
+        const save = { payload };
+        const isCurrent = () => pendingSaves.get(fullKey) === save;
+        const settle = () => {
+          if (isCurrent()) pendingSaves.delete(fullKey);
+        };
+        const persist = async () => {
+          await backend.waitUntilIdle?.().catch(() => undefined);
+          if (!isCurrent()) return;
+          await enqueue(queueOf(environmentId), async () => {
+            if (!isCurrent()) return;
             await backend.writeFile(
               queryCachePath(environmentId, key),
               encodeStoredQueryEntry({ key, payload }),
             );
-          })
-          .catch(() => undefined)
-          .finally(() => {
-            if (pendingSaves.get(fullKey)?.seq === seq) {
-              pendingSaves.delete(fullKey);
-            }
-            if (writes.get(environmentId) === write) {
-              writes.delete(environmentId);
-            }
           });
-        writes.set(environmentId, write);
-        writeEnqueued = true;
-        yield* Effect.promise(() => write);
-      }).pipe(
-        Effect.ensuring(
-          Effect.sync(() => {
-            if (
-              !writeEnqueued &&
-              registeredSeq !== undefined &&
-              pendingSaves.get(fullKey)?.seq === registeredSeq
-            ) {
-              pendingSaves.delete(fullKey);
-            }
-          }),
-        ),
-      );
-    }),
+        };
+        remember(fullKey, payload);
+        pendingSaves.set(fullKey, save);
+        void persist()
+          .catch(() => undefined)
+          .then(() => {
+            settle();
+            resume(Effect.void);
+          });
+        return Effect.sync(settle);
+      }),
+    ),
   };
 
   return { store, clearEnvironment };
