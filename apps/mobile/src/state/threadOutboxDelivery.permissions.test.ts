@@ -24,6 +24,8 @@ const state = vi.hoisted(() => ({
     readonly dispose: () => void;
   } | null,
   start: vi.fn(),
+  confirm: vi.fn(),
+  serverThreads: {} as Record<string, object>,
   metadata: vi.fn(),
   runtime: vi.fn(),
   interaction: vi.fn(),
@@ -120,6 +122,7 @@ vi.mock("./threads", async () => {
   return {
     threadEnvironment: {
       startTurn: state.command(Effect, state.start),
+      confirmSideChatTurn: state.command(Effect, state.confirm),
       updateMetadata: state.command(Effect, state.metadata),
       setRuntimeMode: state.command(Effect, state.runtime),
       setInteractionMode: state.command(Effect, state.interaction),
@@ -138,7 +141,14 @@ vi.mock("./git", async () => ({
     preparePullRequestThread: state.command(await import("effect/Effect"), state.checkout),
   },
 }));
-vi.mock("./orchestration", () => ({ orchestrationEnvironment: {} }));
+vi.mock("./orchestration", async () => {
+  const { Atom, AsyncResult } = await import("effect/reactivity");
+  return {
+    orchestrationEnvironment: {
+      threadLinkMetadata: () => Atom.make(() => AsyncResult.success(state.serverThreads)),
+    },
+  };
+});
 vi.mock("../lib/modelOptions", () => ({ isModelSelectionUnavailable: state.modelUnavailable }));
 vi.mock("../lib/uuid", () => ({ uuidv4: () => "uuid" }));
 vi.mock("../lib/attachmentUpload", () => ({ prepareTurnAttachments: state.prepare }));
@@ -188,10 +198,11 @@ vi.mock("./use-composer-drafts", async () => {
     setFreshSessionPending: vi.fn(),
     undoComposerDraftMerge: vi.fn(),
     updateComposerDraftSettings: vi.fn(),
-    waitForComposerDraftsLoaded: vi.fn(),
+    waitForComposerDraftsLoaded: vi.fn(async () => {}),
   };
 });
 
+import * as Dialog from "../components/ui/Dialog";
 import { usePendingTaskListActions } from "../features/home/usePendingTaskListActions";
 import { appAtomRegistry } from "./atom-registry";
 import { buildPendingNewTasks } from "./pending-new-tasks-model";
@@ -278,6 +289,7 @@ function startDelivery(): void {
 }
 
 beforeEach(() => {
+  vi.setSystemTime("2026-09-05T00:00:00.000Z");
   setOperateGrant("primary", true);
   setOperateGrant("secondary", false);
   state.draftText = "Keep this draft separate";
@@ -299,6 +311,8 @@ beforeEach(() => {
     command.mockReset().mockResolvedValue(AsyncResult.success(undefined));
   }
   state.start.mockResolvedValue(AsyncResult.success({}));
+  state.confirm.mockReset().mockResolvedValue(AsyncResult.success(false));
+  state.serverThreads = {};
   state.prepare.mockReset().mockImplementation(({ attachments }) =>
     Effect.succeed({
       status: "ready",
@@ -414,6 +428,7 @@ describe("queued PR checkout", () => {
   });
 });
 afterEach(() => {
+  vi.useRealTimers();
   state.cleanups.splice(0).forEach((cleanup) => cleanup());
 });
 
@@ -475,6 +490,84 @@ describe("queued task launches", () => {
         ...creation,
       },
     });
+
+  it.each([
+    ["new task", () => queuedTask()],
+    ["follow-up", () => message({ text: "My dictated idea" })],
+  ])("hands a day-old %s back instead of running it on reconnect (#67163)", async (_, queue) => {
+    vi.setSystemTime("2026-09-06T00:00:00.000Z");
+    setOperateGrant("secondary", true);
+    await state.manager.enqueue(queue());
+    await runDrain();
+    expect(state.start).not.toHaveBeenCalled();
+    expect(remaining()).toEqual([]);
+    expect(state.draftText).toContain("My dictated idea");
+  });
+
+  it("shows one notice when old messages in different threads are handed back together", async () => {
+    vi.mocked(Dialog.alert).mockClear();
+    vi.setSystemTime("2026-09-06T00:00:00.000Z");
+    setOperateGrant("secondary", true);
+    appAtomRegistry.set(state.threadShells, [state.thread, { ...state.thread, id: "other" }]);
+    await state.manager.enqueue(message());
+    await state.manager.enqueue(
+      message({
+        threadId: ThreadId.make("other"),
+        messageId: MessageId.make("other-message"),
+        commandId: CommandId.make("other-command"),
+      }),
+    );
+    await runDrain();
+    expect(state.start).not.toHaveBeenCalled();
+    expect(remaining()).toEqual([]);
+    expect(Dialog.alert).toHaveBeenCalledOnce();
+  });
+
+  it("resends a day-old message the server already has instead of inviting a second run", async () => {
+    vi.setSystemTime("2026-09-06T00:00:00.000Z");
+    setOperateGrant("secondary", true);
+    // The task's thread was archived since, so the thread list leaves it out.
+    state.serverThreads = { "new-thread": {} };
+    await state.manager.enqueue(queuedTask());
+    await runDrain();
+    state.confirm.mockResolvedValue(AsyncResult.success(true));
+    await state.manager.enqueue(message());
+    await runDrain();
+    expect(state.start.mock.calls.map(([call]) => call.input.threadId)).toEqual([
+      "new-thread",
+      "thread",
+    ]);
+    expect(state.draftText).toBe("Keep this draft separate");
+  });
+
+  it("still sends a task queued earlier the same day", async () => {
+    vi.setSystemTime("2026-09-05T11:00:00.000Z");
+    setOperateGrant("secondary", true);
+    await state.manager.enqueue(queuedTask());
+    await runDrain();
+    expect(state.start).toHaveBeenCalledOnce();
+    // The outbox retries a lost launch itself, so each try passes the age check.
+    expect(state.start.mock.calls[0]?.[0].input.resendAfterSocketLoss).toBe(false);
+  });
+
+  it("hands a task back when the phone slept through its upload", async () => {
+    setOperateGrant("secondary", true);
+    await state.manager.enqueue(queuedTask());
+    state.prepare.mockImplementationOnce(({ attachments }) =>
+      Effect.sync(() => {
+        vi.setSystemTime("2026-09-06T00:00:00.000Z");
+        return {
+          status: "ready",
+          attachments: [],
+          draftAttachments: attachments,
+          pendingAttachmentIds: [],
+        };
+      }),
+    );
+    await runDrain();
+    expect(state.start).not.toHaveBeenCalled();
+    expect(state.draftText).toContain("My dictated idea");
+  });
 
   it("deletes an unsent task when the host reconnects while confirmation is open", async () => {
     const queued = queuedTask();
@@ -606,6 +699,21 @@ describe("compaction before a queued send", () => {
       expect.objectContaining({ commandId: "command", dispatchMode: "queue" }),
     ]);
     expect(remaining()).toEqual([]);
+  });
+
+  it("hands the message back when it got too old during the compaction", async () => {
+    setOperateGrant("secondary", true);
+    await state.manager.enqueue(message({ compactBeforeSend: true, dispatchMode: "queue" }));
+    state.start.mockImplementationOnce(async () => {
+      vi.setSystemTime("2026-09-06T00:00:00.000Z");
+      return AsyncResult.success({});
+    });
+    await runDrain();
+    expect(state.start.mock.calls.map(([call]) => call.input)).toEqual([
+      expect.objectContaining(compactTurn),
+    ]);
+    expect(remaining()).toEqual([]);
+    expect(state.draftText).toContain("Keep this queued");
   });
 });
 

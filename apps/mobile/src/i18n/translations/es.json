@@ -4102,6 +4102,7 @@
   "9d8419ae066f8832": "Reordenar",
   "912fa18b4e5bb780": "Quitar de resueltos",
   "1fd83569bffef27c": "Cancelar posposición",
+  "949d7cf7ab330f8a": "Esto esperó más de 12 horas para enviarse, así que no se envió. Revísalo y vuelve a enviarlo.",
   "ffb70d35dc17a8fa": "Elegir repositorios",
   "3b547051bce84063": "Sin repositorios",
   "89a13c7190850571": "Todos los repositorios",
@@ -5818,6 +5819,8 @@
   "7c2deafa0f649acf": ["Quita adjuntos del borrador antes de restaurar este mensaje. Los mensajes pueden tener como máximo ", ["max"], " adjuntos."],
   "4cbc877d12a5a1c1": "No se pudo restaurar el mensaje sin enviar.",
   "ef1c884368ed50a4": "No se pudo enviar el mensaje.",
+  "7650035bfe73559d": "No se enviaron los mensajes antiguos",
+  "a5936fc628f3b855": "Los mensajes que esperaron más de 12 horas están de nuevo en tus borradores. Revísalos antes de volver a enviarlos.",
   "c47a7c5b9dbf582f": "No se pudo subir un adjunto.",
   "a4ef3b14c4cb1d21": [
     [

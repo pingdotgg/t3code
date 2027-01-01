@@ -4089,6 +4089,7 @@
   "9d8419ae066f8832": "Reorder",
   "912fa18b4e5bb780": "Unsettle",
   "1fd83569bffef27c": "Unsnooze",
+  "949d7cf7ab330f8a": "This waited more than 12 hours to send, so it was not sent. Check it, then send it again.",
   "ffb70d35dc17a8fa": "Choose repositories",
   "3b547051bce84063": "No repositories",
   "89a13c7190850571": "All repositories",
@@ -5342,6 +5343,8 @@
   "7c2deafa0f649acf": ["Remove attachments from the draft before restoring this message. Messages can contain at most ", ["max"], " attachments."],
   "4cbc877d12a5a1c1": "The unsent message could not be restored.",
   "ef1c884368ed50a4": "The message could not be sent.",
+  "7650035bfe73559d": "Old messages were not sent",
+  "a5936fc628f3b855": "Messages that waited more than 12 hours are back in your drafts. Check them before you send them again.",
   "c47a7c5b9dbf582f": "An attachment could not upload.",
   "a4ef3b14c4cb1d21": [
     [
