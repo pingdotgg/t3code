@@ -43,7 +43,6 @@ class T3WebSocketModule : Module() {
       .filter { Lazy::class.java.isAssignableFrom(it.type) }
       .map { it.apply { isAccessible = true }.get(fetch) as Lazy<*> }
       .firstNotNullOfOrNull { it.value as? OkHttpClient } ?: return
-    client.dispatcher.maxRequests = 128
-    client.dispatcher.maxRequestsPerHost = 64
+    client.dispatcher.maxRequestsPerHost = 24
   }
 }
