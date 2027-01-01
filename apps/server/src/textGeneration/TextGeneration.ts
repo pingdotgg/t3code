@@ -21,6 +21,7 @@ import {
   isAttachmentOnlyBootstrapPrompt,
   replaceComposerContextReferences,
 } from "@t3tools/shared/composerContextReferences";
+import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { exhaustedUsageWindow } from "@t3tools/shared/usageLimits";
 import { fallbackTextGenerationModelSelection } from "@t3tools/shared/serverSettings";
 import * as ServerSettings from "../serverSettings.ts";
@@ -145,18 +146,19 @@ export const make = Effect.gen(function* () {
             (!selected.installed || selected.auth.status === "unauthenticated"))));
     // A retry can see the same account as both a default and a configured instance.
     const tried = new Set<ProviderInstanceId>();
+    const fallbackSettings = serverSettings.getSettings.pipe(
+      Effect.map((settings) =>
+        naming ? resolveProjectSettings(settings, projectId ?? null).settings : settings,
+      ),
+    );
     const canUse = (settings: Settings, id: ProviderInstanceId) => {
       if (!resolveProjectProviderInstanceEnabled(settings, projectId ?? null, id)) return false;
       // Keep the existing preflight. After an error, a discovered login alone is not a backup.
       if (tried.size === 0) return true;
       const instance = settings.providerInstances[id];
       const project = projectId ? settings.projectSettingsOverrides[projectId] : undefined;
-      const chosen =
-        project?.defaultModelSelection === undefined
-          ? settings.defaultModelSelection
-          : project.defaultModelSelection;
       return (
-        chosen?.instanceId === id ||
+        settings.defaultModelSelection?.instanceId === id ||
         project?.providerInstances?.[id]?.enabled === true ||
         instance?.enabled === true ||
         providerInstanceConfigEnabledFlag(instance?.config) === true ||
@@ -164,7 +166,7 @@ export const make = Effect.gen(function* () {
       );
     };
     const next = Effect.gen(function* () {
-      const settings = yield* serverSettings.getSettings.pipe(
+      const settings = yield* fallbackSettings.pipe(
         Effect.mapError(
           (cause) =>
             new TextGenerationError({
@@ -246,8 +248,9 @@ export const make = Effect.gen(function* () {
 
     const primary = skipPrimary ? undefined : yield* Effect.result(runPrimary);
     if (primary?._tag === "Success") return primary.success;
-    const failure =
-      primary?.failure ??
+    let firstFailure = primary?.failure;
+    const failure = () =>
+      firstFailure ??
       new TextGenerationError({
         operation,
         detail: "The selected naming provider is unavailable.",
@@ -255,16 +258,16 @@ export const make = Effect.gen(function* () {
     const text = replaceComposerContextReferences(naming.message, () => " ")
       .trim()
       .replace(/^Ultrathink:\s*/i, "");
-    if (!text || isAttachmentOnlyBootstrapPrompt(text)) return yield* failure;
+    if (!text || isAttachmentOnlyBootstrapPrompt(text)) return yield* failure();
     const isCurrent = yield* NamingRequestIsCurrent;
     const attemptBackup = (choice: ModelSelection) =>
       installationGate.execute(
         choice.instanceId,
         Effect.gen(function* () {
           // Both the request and access can change while waiting for a provider update.
-          const settings = yield* serverSettings.getSettings.pipe(Effect.mapError(() => failure));
+          const settings = yield* fallbackSettings.pipe(Effect.mapError(failure));
           const current = yield* isCurrent;
-          if (!current) return yield* failure;
+          if (!current) return yield* failure();
           if (!canUse(settings, choice.instanceId)) return;
           return yield* Effect.result(attempt(choice, text));
         }),
@@ -275,17 +278,18 @@ export const make = Effect.gen(function* () {
         const result = yield* attemptBackup(choice);
         tried.add(choice.instanceId);
         if (result?._tag === "Success") return result.success;
+        firstFailure ??= result?.failure;
       }
-      return yield* failure;
+      return yield* failure();
     });
     // The title worker owns its deadline. All branch retries share the remaining time.
     if (!naming.responseTimeout) return yield* backups;
     const remaining =
       Duration.toMillis(Duration.fromInputUnsafe(naming.responseTimeout)) -
       (DateTime.toEpochMillis(yield* DateTime.now) - now);
-    if (remaining <= 0) return yield* failure;
+    if (remaining <= 0) return yield* failure();
     return yield* backups.pipe(
-      Effect.timeoutOrElse({ duration: remaining, orElse: () => Effect.fail(failure) }),
+      Effect.timeoutOrElse({ duration: remaining, orElse: () => Effect.fail(failure()) }),
     );
   });
   return TextGeneration.of({
