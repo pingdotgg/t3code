@@ -74,6 +74,7 @@ import {
 } from "@t3tools/contracts/orchestratorMcp";
 import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import {
+  isRuntimeModeAbove,
   type ProviderInteractionMode,
   type RuntimeMode,
   ProviderRequestKind,
@@ -397,6 +398,7 @@ function scheduledTaskSummary(task: ScheduledTask, mayRun: boolean): Orchestrato
         ? "running"
         : task.lastRunStatus,
     ...(task.lastRunQueued ? { lastRunQueued: true } : {}),
+    ...(task.gateScript === undefined ? {} : { gateScript: task.gateScript }),
     ...(task.webhook?.url == null || !mayRun || task.blockedByPolicy !== undefined
       ? {}
       : { webhookUrl: task.webhook.url }),
@@ -3157,6 +3159,27 @@ const make = Effect.gen(function* () {
     }
   });
 
+  /** A gate runs as the server's user with no approval, which only full access already allows. */
+  const assertMaySetGate = (
+    scope: McpInvocationScope,
+    limits: {
+      readonly runtimeMode: RuntimeMode;
+      readonly interactionMode: ProviderInteractionMode;
+    },
+    gateScript: string | null | undefined,
+  ) =>
+    gateScript == null ||
+    (limits.runtimeMode === "full-access" &&
+      limits.interactionMode === "default" &&
+      !isRuntimeModeAbove("full-access", scope.runtimeModeCeiling))
+      ? Effect.void
+      : Effect.fail(
+          failure(
+            "capability_denied",
+            "Setting `gateScript` needs a full-access/default caller. Omit it, or have the user set it in Settings → Scheduled tasks.",
+          ),
+        );
+
   /**
    * A scheduled task the caller may change: one whose runs execute at modes no
    * broader than the caller's own, so editing its prompt cannot run work above
@@ -3187,6 +3210,7 @@ const make = Effect.gen(function* () {
   return OrchestratorMcpService.of({
     scheduleTask: Effect.fn("OrchestratorMcpService.scheduleTask")(function* (scope, input) {
       const { parent, limits } = yield* loadCaller(scope, ["runs"]);
+      yield* assertMaySetGate(scope, limits, input.gateScript);
       const projectId = yield* resolveProjectTarget(scope, parent, input.projectId);
       yield* assertLiveCallerForOtherProject(scope, parent, projectId);
       const project = yield* requireProject(projectId);
@@ -3243,6 +3267,7 @@ const make = Effect.gen(function* () {
         runtimeMode: limits.runtimeMode,
         interactionMode: limits.interactionMode,
         ...(input.sendMode === undefined ? {} : { sendMode: input.sendMode }),
+        ...(input.gateScript === undefined ? {} : { gateScript: input.gateScript }),
         createdBy: "agent",
         creationSource: "mcp",
         ...(createdFrom === undefined ? {} : { createdFrom }),
@@ -3302,6 +3327,7 @@ const make = Effect.gen(function* () {
       function* (scope, input) {
         const { parent, limits } = yield* loadCaller(scope, ["runs"]);
         const existing = yield* loadScheduledTask(input.scheduledTaskId, limits);
+        yield* assertMaySetGate(scope, limits, input.gateScript);
         yield* assertLiveCallerForOtherProject(scope, parent, existing.projectId);
         if (
           input.bindToCurrentThread === true &&
@@ -3361,6 +3387,7 @@ const make = Effect.gen(function* () {
           workspaceStrategy,
           // Omitted keeps the stored mode, which may be one only Settings offers.
           ...(input.sendMode === undefined ? {} : { sendMode: input.sendMode }),
+          ...(input.gateScript === undefined ? {} : { gateScript: input.gateScript }),
           modelSelection: existing.modelSelection,
           runtimeMode: existing.runtimeMode,
           interactionMode: existing.interactionMode,

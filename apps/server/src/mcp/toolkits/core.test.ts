@@ -22,7 +22,7 @@ import {
   OrchestratorMcpThreadReadResult,
 } from "@t3tools/contracts/orchestratorMcp";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import type { ScheduledTask } from "@t3tools/contracts/scheduledTask";
+import type { ScheduledTask, ScheduledTaskUpsertInput } from "@t3tools/contracts/scheduledTask";
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import { formatAssistantCitationHref } from "@t3tools/shared/assistantCitations";
@@ -1097,6 +1097,82 @@ it.effect("a caller cannot rewrite a scheduled task that runs above its own mode
                     : { interactionMode: input.interactionMode }),
                 },
               };
+            }),
+        }),
+      }),
+    ),
+  );
+});
+
+it.effect("only a full-access caller sets a scheduled task's gate script", () => {
+  const upserts: Array<ScheduledTaskUpsertInput> = [];
+  const gated = { ...scheduledTask("task-auto", "auto"), gateScript: "test -f ready" };
+  return Effect.gen(function* () {
+    const server = yield* McpServer.McpServer;
+    const call = (
+      scope: McpInvocationContext.McpInvocationScope,
+      name: string,
+      args: Record<string, unknown>,
+    ) =>
+      server
+        .callTool({ name, arguments: args })
+        .pipe(
+          Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
+          Effect.provideService(McpSchema.McpServerClient, client),
+        );
+    const full = clientScope("full-access");
+    const create = {
+      projectId: "project-a",
+      prompt: "Fix the build",
+      schedule: { type: "interval", everyMs: 3_600_000 },
+      gateScript: "./ci-is-red.sh",
+    };
+    const update = { scheduledTaskId: "task-auto", gateScript: "./ci-is-red.sh" };
+    for (const scope of [
+      clientScope("auto"),
+      McpInvocationContext.withRuntimeModeCeiling(full, "auto"),
+    ]) {
+      for (const args of [create, update]) {
+        expect(declaredFailure(yield* call(scope, "schedule_task", args))).toMatchObject({
+          code: "capability_denied",
+        });
+      }
+    }
+    const planning = {
+      ...full,
+      client: {
+        ...full.client!,
+        narrowedTo: { runtimeMode: "full-access", interactionMode: "plan" },
+      },
+    } as const;
+    expect(declaredFailure(yield* call(planning, "schedule_task", create))).toMatchObject({
+      code: "capability_denied",
+    });
+    expect(upserts).toEqual([]);
+
+    const set = yield* call(full, "schedule_task", update);
+    expect(set.structuredContent).toMatchObject({ gateScript: "./ci-is-red.sh" });
+    expect(upserts.at(-1)).toMatchObject({ id: "task-auto", gateScript: "./ci-is-red.sh" });
+    yield* call(full, "schedule_task", { scheduledTaskId: "task-auto", gateScript: null });
+    expect(upserts.at(-1)?.gateScript).toBeNull();
+
+    // An edit that leaves the gate alone must not clear it, whatever the caller's mode.
+    const renamed = yield* call(clientScope("auto"), "schedule_task", {
+      scheduledTaskId: "task-auto",
+      title: "Renamed",
+    });
+    expect(renamed.structuredContent).toMatchObject({ gateScript: "test -f ready" });
+    expect(upserts.at(-1)?.gateScript).toBeUndefined();
+  }).pipe(
+    Effect.provide(
+      layerOrchestratorServer({
+        wrapScheduledTasks: () => ({
+          list: () => Effect.succeed({ tasks: [gated] }),
+          upsert: (input) =>
+            Effect.sync(() => {
+              upserts.push(input);
+              const { gateScript, title } = input;
+              return { task: { ...gated, title, ...(gateScript == null ? {} : { gateScript }) } };
             }),
         }),
       }),

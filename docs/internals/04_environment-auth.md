@@ -24,7 +24,8 @@ login nor a socket handshake authorizes an RPC. Check each method in
 - Saving or using a secret reference requires `providers:manage` in addition to the method grant.
   Hide the picker without it. Plain typed answers need only the method grant.
 - Saving project scripts requires both `settings:write` and
-  `orchestration:operate` on every path. Keep gate scripts out of MCP scheduling.
+  `orchestration:operate` on every path. Over MCP, only a Full access caller outside plan mode may
+  set a scheduled task's gate script, because the server runs it without approval.
 
 ## Non-standard principals
 
