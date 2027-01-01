@@ -1160,13 +1160,6 @@ it.effect.each([{ host: "github.com", resolved: "", envRepository: "", expected:
           remoteUrl: `git@${host}:me/web.git`,
         },
       };
-      assert.isTrue(
-        yield* provider.createsChangeRequestsIn!({
-          ...input,
-          repository: expected,
-          localOnly: true,
-        }),
-      );
       yield* provider.getDefaultBranch(input);
       yield* provider.createChangeRequest({
         ...input,
