@@ -452,6 +452,7 @@ export function useComposerSend(input: ComposerSendInput) {
     setThreadError,
   });
   const { sendInFlight: sendInFlightRef } = draftSendState(routeThreadKey);
+  const notSentToastId = `chat-send-draft-not-sent:${draftId}`;
   const composerSendGenerationRef = useRef(0);
   const environmentUnavailableSendToastSlotRef = useRef(0);
   // A send awaits uploads before it declines, so it reads the approvals pending by then.
@@ -1613,7 +1614,11 @@ export function useComposerSend(input: ComposerSendInput) {
       ? scopeThreadRef(environmentId, threadIdForSend)
       : null;
     // Keep new-thread flows from reusing this draft while attachments and worktree setup settle.
-    if (sentDraftThreadRef) markPromotedDraftThreadByRef(sentDraftThreadRef);
+    if (sentDraftThreadRef) {
+      markPromotedDraftThreadByRef(sentDraftThreadRef);
+      // An earlier send of this draft can report itself not sent while this one prepares.
+      toastManager.close(notSentToastId);
+    }
     const wasFollowUpDraft = isFollowUpDraft(composerDraftTarget);
     let markMessageSent!: () => void;
     const messageSent = new Promise<void>((resolve) => {
@@ -2038,7 +2043,6 @@ export function useComposerSend(input: ComposerSendInput) {
   };
 
   const onSendLatest = useStableCallback(onSend);
-  const notSentToastId = `chat-send-draft-not-sent:${draftId}`;
   // Auto balance can move a draft to another machine, and so to another key, while it stays open.
   const isStillOpen = () => currentRouteThreadKeyRef.current !== null;
   const reportDraftChangedBeforeSend = () => {
