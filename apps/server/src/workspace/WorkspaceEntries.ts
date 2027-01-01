@@ -866,7 +866,6 @@ export const make = Effect.gen(function* () {
           "--ignored",
           "--exclude-standard",
           "--directory",
-          "--no-empty-directory",
           "-z",
         ],
         cwd: normalizedCwd,
