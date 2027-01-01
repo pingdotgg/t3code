@@ -1699,6 +1699,68 @@ describe("sidebar thread card layout", () => {
     expect(badge?.textContent).toBe("4");
     expect(withoutBadgeRow.querySelector('[role="img"][aria-label*="subagent"]')).toBeNull();
   });
+
+  it("counts an active goal's time from the goal's start after a follow-up opens a new run", async () => {
+    await using _viewport = await useDesktopViewport();
+    using stack = new DisposableStack();
+    const previousSettings = getClientSettings();
+    stack.defer(() => __setClientSettingsForTests(previousSettings));
+    __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, sidebarWorkingShelfEnabled: false });
+    const proj = project("t3code");
+    stack.defer(() => void vi.useRealTimers());
+    vi.setSystemTime("2026-06-20T02:05:00.000Z");
+    const followUpStartedAt = "2026-06-20T01:58:00.000Z";
+    const runId = RunId.make("run-follow-up");
+    const thread = makeThreadFixture({
+      environmentId: proj.environmentId,
+      id: ThreadId.make("thread-goal"),
+      projectId: proj.id,
+      title: "Long goal",
+      goal: { objective: "Ship it", status: "active", startedAt: "2026-06-20T00:00:00.000Z" },
+      runtime: {
+        status: "running",
+        activeRunId: runId,
+        activityStartedAt: followUpStartedAt,
+        providerInstanceId: ProviderInstanceId.make("codex"),
+        providerName: "codex",
+        lastError: null,
+        updatedAt: followUpStartedAt,
+      },
+      latestRun: {
+        runId,
+        status: "running",
+        requestedAt: followUpStartedAt,
+        startedAt: followUpStartedAt,
+        completedAt: null,
+        assistantMessageId: null,
+      },
+    });
+
+    vi.mocked(useProjects).mockReturnValue([proj]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([thread]);
+    vi.mocked(useThreadRouteTarget).mockReturnValue(null);
+    vi.mocked(useHandleNewThread).mockReturnValue({
+      activeDraftThread: null,
+      activeThread: null,
+      defaultProjectRef: { environmentId: proj.environmentId, projectId: proj.id },
+      defaultProjectFallbackReady: true,
+      handleNewThread: vi.fn().mockResolvedValue(null),
+      routeDraftId: null,
+      routeThreadRef: null,
+    });
+
+    await using screen = await render(
+      <SidebarProvider>
+        <div className="flex w-64 min-w-0 flex-col overflow-hidden">
+          <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+        </div>
+      </SidebarProvider>,
+    );
+
+    await expect.element(screen.getByText(thread.title)).toBeVisible();
+    const row = screen.container.querySelector<HTMLElement>('[data-thread-item$="thread-goal"]')!;
+    expect(row.textContent).toMatch(/Goal\s*2h 5m/);
+  });
 });
 
 describe("sidebar thread group collapse", () => {
