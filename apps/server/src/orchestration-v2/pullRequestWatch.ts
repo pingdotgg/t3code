@@ -454,14 +454,25 @@ export function evaluatePullRequestWatch(
   const activeReviewIds =
     remarks === null
       ? watch.activeReviewIds
-      : remarks
-          .filter(
-            (remark) =>
-              remark.kind === "review" && remark.reviewState?.toUpperCase() !== "DISMISSED",
-          )
-          .map((remark) => remark.id)
-          .sort();
-  const through = Date.parse(watch.remarksThrough);
+      : [
+          ...new Set([
+            ...(watch.activeReviewIds ?? []).filter(
+              (id) =>
+                !remarks.some(
+                  (remark) =>
+                    remark.kind === "review" &&
+                    remark.id === id &&
+                    remark.reviewState?.toUpperCase() === "DISMISSED",
+                ),
+            ),
+            ...remarks
+              .filter(
+                (remark) =>
+                  remark.kind === "review" && remark.reviewState?.toUpperCase() !== "DISMISSED",
+              )
+              .map((remark) => remark.id),
+          ]),
+        ].sort();  const through = Date.parse(watch.remarksThrough);
   const activeAt = (remark: PullRequestComment) => remark.editedAt ?? remark.createdAt;
   // Hosts can stamp remarks to the second, so remarks at the boundary time are told apart by ID.
   const fresh = (remarks ?? []).filter((remark) => {

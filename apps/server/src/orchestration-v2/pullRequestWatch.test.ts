@@ -299,7 +299,8 @@ describe("evaluatePullRequestWatch", () => {
         review,
       ]);
       const skipped = evaluatePullRequestWatch(baseline.next, detail({}), null);
-      const report = evaluatePullRequestWatch(skipped.next, detail({}), [dismissed]);
+      const paginated = evaluatePullRequestWatch(skipped.next, detail({}), []);
+      const report = evaluatePullRequestWatch(paginated.next, detail({}), [dismissed]);
       assert.deepEqual(report.changes, [{ kind: "remarks", remarks: [dismissed] }]);
       assert.include(
         pullRequestWatchMessage({
