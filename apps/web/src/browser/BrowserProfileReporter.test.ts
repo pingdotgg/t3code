@@ -14,7 +14,12 @@ import {
 const first = EnvironmentId.make("environment-1");
 const second = EnvironmentId.make("environment-2");
 const input = (recordingFrameRate: number) =>
-  ({ profiles: [], defaultProfileId: "default", recordingFrameRate }) as unknown as ProfileReport;
+  ({
+    profiles: [],
+    defaultProfileId: "default",
+    recordingFrameRate,
+    defaultViewport: { _tag: "fill" },
+  }) as unknown as ProfileReport;
 
 describe("takeDueProfileReports", () => {
   it("reports each environment once per session generation and input", () => {
@@ -87,15 +92,19 @@ describe("takeDueProfileReports", () => {
     expect(sent).toHaveLength(4);
   });
 
-  it("skips profile lists that are equal by content and reports any change", () => {
+  it("skips reports that are equal by content and reports any change", () => {
     const reported: ReportedProfiles = new Map();
     const targets = new Map([[first, 1]]);
     const work = { id: "work", name: "Work", kind: "persistent" } as const;
     const personal = { id: "personal", name: "Personal", kind: "incognito" } as const;
-    const report = (profiles: ProfileReport["profiles"]): ProfileReport => ({
+    const report = (
+      profiles: ProfileReport["profiles"],
+      defaultViewport: ProfileReport["defaultViewport"] = { _tag: "fill" },
+    ): ProfileReport => ({
       profiles,
       defaultProfileId: "default",
       recordingFrameRate: 30,
+      defaultViewport,
     });
 
     expect(takeDueProfileReports(reported, targets, report([work, personal]))).toHaveLength(1);
@@ -106,5 +115,10 @@ describe("takeDueProfileReports", () => {
     expect(
       takeDueProfileReports(reported, targets, report([personal, { ...work, kind: "incognito" }])),
     ).toHaveLength(1);
+
+    const sized = (width: number) => report([], { _tag: "freeform", width, height: 900 });
+    expect(takeDueProfileReports(reported, targets, sized(1440))).toHaveLength(1);
+    expect(takeDueProfileReports(reported, targets, sized(1440))).toEqual([]);
+    expect(takeDueProfileReports(reported, targets, sized(1280))).toHaveLength(1);
   });
 });
