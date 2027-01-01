@@ -83,9 +83,11 @@ import {
   waitForReviewCommentsLoaded,
 } from "./reviewComments.ts";
 import {
+  composerSettingsAtom,
   environmentProjects,
   environmentThreadDetails,
   environmentThreadShells,
+  releaseSavedRuntimeModePick,
   setComposerModelSelection,
   selectThreadModel,
   threadEnvironment,
@@ -192,6 +194,9 @@ export async function resumeThreadRun(ref: ThreadRef, modelSelection: ModelSelec
   if (thread === null) return null;
   const { projection } = thread;
   const runtime = deriveThreadRuntime(projection);
+  const runtimeMode =
+    appAtomRegistry.get(composerSettingsAtom(ref)).runtimeMode ?? projection.thread.runtimeMode;
+  const resumableRunId = deriveResumableRunId(projection, runtime);
   const workflow = appAtomRegistry.get(environmentThreadDetails.queueWorkflowAtom(ref));
   const command =
     <W, A, E>(atom: Parameters<typeof runAtomCommand<W, A, E>>[1]) =>
@@ -204,9 +209,9 @@ export async function resumeThreadRun(ref: ThreadRef, modelSelection: ModelSelec
       runtimeMode: projection.thread.runtimeMode,
       interactionMode: projection.thread.interactionMode,
     },
-    resumableRunId: deriveResumableRunId(projection, runtime),
+    resumableRunId,
     queueHeld: workflow?.isHeld === true,
-    runtimeMode: projection.thread.runtimeMode,
+    runtimeMode,
     interactionMode: projection.thread.interactionMode,
     modelSelection,
     messageId: MessageId.make(randomUUID()),
@@ -216,6 +221,9 @@ export async function resumeThreadRun(ref: ThreadRef, modelSelection: ModelSelec
     startTurn: command(threadEnvironment.startTurn),
     resumeQueue: command(threadEnvironment.resumeThreadQueue),
   });
+  // Resuming only the queue leaves the thread's mode as it was, so the pick waits for a message.
+  if (result._tag === "Success" && resumableRunId !== null)
+    releaseSavedRuntimeModePick(ref, runtimeMode);
   if (result._tag === "Success") armLiveActivityForThread(ref);
   return result;
 }

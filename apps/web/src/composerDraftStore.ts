@@ -182,12 +182,6 @@ const composerDraftClearedKeys = new Set<string>();
 // Threads removed here since the last save. An emptied draft keeps the modes another tab saved;
 // a removed thread keeps nothing.
 const composerDraftRemovedKeys = new Set<string>();
-// Threads whose mode was picked here since the last save. Picking a mode and then the old one
-// again leaves the draft as it was, but must still win over what another tab saved.
-const composerDraftPickedModes = {
-  runtimeMode: new Set<string>(),
-  interactionMode: new Set<string>(),
-};
 
 function readStoredComposerDraftState(): PersistedComposerDraftStoreState | null {
   const text = composerDraftBaseStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY);
@@ -226,20 +220,6 @@ function mergeComposerDraftModes(
   };
 }
 
-function applyPickedComposerDraftModes(
-  drafts: Record<string, PersistedComposerThreadDraftState>,
-  local: PersistedComposerDraftStoreState["draftsByThreadKey"],
-): Record<string, PersistedComposerThreadDraftState> {
-  for (const field of ["runtimeMode", "interactionMode"] as const) {
-    for (const key of composerDraftPickedModes[field]) {
-      const draft = drafts[key];
-      const mode = local[key]?.[field];
-      if (draft && mode) drafts[key] = { ...draft, [field]: mode };
-    }
-  }
-  return drafts;
-}
-
 /** Writes only what this tab changed since its last write over what other tabs saved since. */
 function mergeComposerDraftStates(
   stored: PersistedComposerDraftStoreState,
@@ -252,31 +232,28 @@ function mergeComposerDraftStates(
     return value === undefined ? {} : { [key]: value };
   };
   return {
-    draftsByThreadKey: applyPickedComposerDraftModes(
-      mergeTabRecord(
-        stored.draftsByThreadKey,
-        local.draftsByThreadKey,
-        baseline.draftsByThreadKey,
-        (draft, previous, saved, key) => {
-          const sessionRemoved =
-            baseline.draftThreadsByThreadKey[key] !== undefined &&
-            local.draftThreadsByThreadKey[key] === undefined;
-          if (!draft && (sessionRemoved || composerDraftRemovedKeys.has(key))) return undefined;
-          const merged = mergeComposerDraftModes(draft, previous, saved);
-          // An edit that leaves this tab's images alone keeps the ones another tab added, replaced or
-          // removed. A message typed after a send has no images of its own and must not gain any.
-          return merged &&
-            draft &&
-            previous &&
-            (draft.attachments.length > 0 || !cleared.has(key)) &&
-            persistedComposerDraftHasUserContent(previous) &&
-            persistedComposerDraftHasUserContent(draft) &&
-            Equal.equals(draft.attachments, previous.attachments)
-            ? { ...merged, attachments: saved?.attachments ?? [] }
-            : merged;
-        },
-      ),
+    draftsByThreadKey: mergeTabRecord(
+      stored.draftsByThreadKey,
       local.draftsByThreadKey,
+      baseline.draftsByThreadKey,
+      (draft, previous, saved, key) => {
+        const sessionRemoved =
+          baseline.draftThreadsByThreadKey[key] !== undefined &&
+          local.draftThreadsByThreadKey[key] === undefined;
+        if (!draft && (sessionRemoved || composerDraftRemovedKeys.has(key))) return undefined;
+        const merged = mergeComposerDraftModes(draft, previous, saved);
+        // An edit that leaves this tab's images alone keeps the ones another tab added, replaced or
+        // removed. A message typed after a send has no images of its own and must not gain any.
+        return merged &&
+          draft &&
+          previous &&
+          (draft.attachments.length > 0 || !cleared.has(key)) &&
+          persistedComposerDraftHasUserContent(previous) &&
+          persistedComposerDraftHasUserContent(draft) &&
+          Equal.equals(draft.attachments, previous.attachments)
+          ? { ...merged, attachments: saved?.attachments ?? [] }
+          : merged;
+      },
     ),
     draftThreadsByThreadKey: mergeTabRecord(
       stored.draftThreadsByThreadKey,
@@ -358,8 +335,6 @@ const composerDebouncedStorage = createDeferredStorage<StorageValue<ComposerPers
           composerDraftLastWrite = composerDraftPendingWrite;
           for (const key of composerDraftPendingWrite.cleared) composerDraftClearedKeys.delete(key);
           composerDraftRemovedKeys.clear();
-          composerDraftPickedModes.runtimeMode.clear();
-          composerDraftPickedModes.interactionMode.clear();
           confirmWrittenAttachments(composerDraftLastWrite.merged);
         }
         if (typeof window !== "undefined") {
@@ -384,8 +359,6 @@ const composerDebouncedStorage = createDeferredStorage<StorageValue<ComposerPers
       composerDraftLastWrite = null;
       composerDraftClearedKeys.clear();
       composerDraftRemovedKeys.clear();
-      composerDraftPickedModes.runtimeMode.clear();
-      composerDraftPickedModes.interactionMode.clear();
     },
   },
   serializeComposerDraftState,
@@ -3891,7 +3864,6 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             if (base.runtimeMode === nextRuntimeMode) {
               return state;
             }
-            composerDraftPickedModes.runtimeMode.add(threadKey);
             const nextDraft: ComposerThreadDraftState = {
               ...base,
               runtimeMode: nextRuntimeMode,
@@ -3904,6 +3876,9 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             }
             return { draftsByThreadKey: nextDraftsByThreadKey };
           });
+          // Saved at once: a pick undone before the debounced save would look unchanged, and the
+          // mode another tab saved would win over it.
+          composerDebouncedStorage.flush();
         },
         setInteractionMode: (threadRef, interactionMode) => {
           const threadKey = resolveComposerDraftKey(get(), threadRef) ?? "";
@@ -3921,7 +3896,6 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             if (base.interactionMode === nextInteractionMode) {
               return state;
             }
-            composerDraftPickedModes.interactionMode.add(threadKey);
             const nextDraft: ComposerThreadDraftState = {
               ...base,
               interactionMode: nextInteractionMode,
@@ -3934,6 +3908,9 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             }
             return { draftsByThreadKey: nextDraftsByThreadKey };
           });
+          // Saved at once: a pick undone before the debounced save would look unchanged, and the
+          // mode another tab saved would win over it.
+          composerDebouncedStorage.flush();
         },
         addImage: (threadRef, image, addition) => {
           const threadKey = resolveComposerDraftKey(get(), threadRef);

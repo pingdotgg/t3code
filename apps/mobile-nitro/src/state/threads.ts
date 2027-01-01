@@ -384,9 +384,18 @@ export function reconcileAnswerModel(ref: ThreadRef, pick: ModelSelection, seque
   reconcile();
 }
 
-/** The permissions the next message runs with; the server records them on the turn. */
+/** The permissions the next message runs with; sending saves them on the thread first. */
 export function setComposerRuntimeMode(ref: ThreadRef, runtimeMode: RuntimeMode) {
   updateComposerSettings(ref, (current) => ({ ...current, runtimeMode }));
+}
+
+/** Drops the composer's permission pick once the thread has it, so it can't undo a later change. */
+export function releaseSavedRuntimeModePick(ref: ThreadRef, saved: RuntimeMode) {
+  updateComposerSettings(ref, (current) => {
+    if (current.runtimeMode !== saved) return current;
+    const { runtimeMode: _saved, ...rest } = current;
+    return rest;
+  });
 }
 
 const BUSY_THREAD_STATUSES: ReadonlySet<string> = new Set([
@@ -446,26 +455,25 @@ export function sendMessage(
         });
   const runtimeMode = settings.runtimeMode ?? thread.projection.thread.runtimeMode;
   const interactionMode = thread.projection.thread.interactionMode;
-  const compaction = input.compactFirst
-    ? runAtomCommand(appAtomRegistry, threadEnvironment.startTurn, {
-        environmentId: input.environmentId,
-        input: {
-          threadId: input.threadId,
-          message: {
-            messageId: MessageId.make(randomUUID()),
-            role: "user",
-            text: "/compact",
-            attachments: [],
-            idleCompaction: "onReturn",
-          },
-          ...(modelSelection ? { modelSelection } : {}),
-          runtimeMode,
-          interactionMode,
-          dispatchMode: "queue",
-          waitForSession: input.onSent !== undefined,
+  const compact = () =>
+    runAtomCommand(appAtomRegistry, threadEnvironment.startTurn, {
+      environmentId: input.environmentId,
+      input: {
+        threadId: input.threadId,
+        message: {
+          messageId: MessageId.make(randomUUID()),
+          role: "user",
+          text: "/compact",
+          attachments: [],
+          idleCompaction: "onReturn",
         },
-      })
-    : null;
+        ...(modelSelection ? { modelSelection } : {}),
+        runtimeMode,
+        interactionMode,
+        dispatchMode: "queue",
+        waitForSession: input.onSent !== undefined,
+      },
+    });
   const send = () =>
     runAtomCommand(appAtomRegistry, threadEnvironment.startTurn, {
       environmentId: input.environmentId,
@@ -489,14 +497,28 @@ export function sendMessage(
         ...(input.onSent ? { waitForSession: true, onSent: input.onSent } : {}),
       },
     });
+  const compactAndSend = () =>
+    input.compactFirst
+      ? compact().then((result) => (result._tag === "Success" ? send() : result))
+      : send();
+  // A turn on an existing thread runs with the thread's saved mode, not the turn's.
+  const saveModeAndSend = () =>
+    runAtomCommand(appAtomRegistry, threadEnvironment.setRuntimeMode, {
+      environmentId: input.environmentId,
+      input: {
+        threadId: input.threadId,
+        runtimeMode,
+        createdAt: new Date().toISOString(),
+        waitForSession: input.onSent !== undefined,
+      },
+    }).then((result) => (result._tag === "Success" ? compactAndSend() : result));
   const inFlight = threadSendsInFlightAtom(scopedThreadKey(input));
   appAtomRegistry.update(inFlight, (count) => count + 1);
   return (
-    compaction === null
-      ? send()
-      : compaction.then((result) => (result._tag === "Success" ? send() : result))
+    runtimeMode === thread.projection.thread.runtimeMode ? compactAndSend() : saveModeAndSend()
   )
     .then((result) => {
+      if (result._tag === "Success") releaseSavedRuntimeModePick(input, runtimeMode);
       if (result._tag === "Success" && pick !== undefined) {
         updateComposerSettings(input, ({ modelSelection: current, ...rest }) =>
           current === pick ? rest : { ...rest, ...(current ? { modelSelection: current } : {}) },

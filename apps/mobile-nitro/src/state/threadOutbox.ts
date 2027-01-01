@@ -52,6 +52,7 @@ import { workspaceConnections } from "./threadList.ts";
 import {
   environmentThreadShells,
   releaseSavedModelPick,
+  releaseSavedRuntimeModePick,
   threadEnvironment,
   undeliveredThreadKeysAtom,
 } from "./threads.ts";
@@ -328,6 +329,10 @@ function pruneDelivered() {
     ),
   );
   const delivered = appAtomRegistry.get(deliveredChatsAtom);
+  for (const chat of delivered) {
+    const shell = appAtomRegistry.get(environmentThreadShells.threadShellAtom(chat));
+    if (shell) releaseSavedRuntimeModePick(chat, shell.runtimeMode);
+  }
   const pending = delivered.filter((chat) => !listed.has(chatThreadKey(chat)));
   if (pending.length !== delivered.length) appAtomRegistry.set(deliveredChatsAtom, pending);
   if (pending.length === 0) {
