@@ -1000,6 +1000,7 @@ function MenuPopover(props: {
   const { items, trigger: settledTrigger } = settleComposerSearch({
     trigger,
     results,
+    // Found threads reach `shells` only by the time their search has settled.
     isPending:
       pathSearch.isPending ||
       threadSearch.isPending ||
