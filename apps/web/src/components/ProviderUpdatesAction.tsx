@@ -1,8 +1,10 @@
 import { useAtomSet } from "@effect/atom-react";
 import * as Atom from "effect/reactivity/Atom";
+import * as Schema from "effect/Schema";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { AuthProvidersManageScope } from "@t3tools/contracts/auth";
 import { PROVIDER_DISPLAY_NAMES } from "@t3tools/contracts/model";
+import { ProviderSetupError } from "@t3tools/contracts/providerSetup";
 import {
   isAtomCommandInterrupted,
   settlePromise,
@@ -30,7 +32,10 @@ import { Button } from "./ui/button";
 import { stackedThreadToast, toastManager } from "./ui/toast";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 
-export const providerUpdateCheckFailedAtom = Atom.make(false).pipe(
+const isProviderSetupError = Schema.is(ProviderSetupError);
+
+/** The server checks versions before it refreshes models, so "models" means the versions are known. */
+export const providerUpdateCheckFailedAtom = Atom.make<false | "models" | "versions">(false).pipe(
   Atom.keepAlive,
   Atom.withLabel("provider-update-check-failed"),
 );
@@ -49,6 +54,7 @@ export function useCheckProviderUpdates() {
   const setCheckFailed = useAtomSet(providerUpdateCheckFailedAtom);
 
   const check = async (quiet: boolean) => {
+    let versionsFailed = false;
     const results = await Promise.all(
       environments
         .filter(
@@ -68,6 +74,9 @@ export function useCheckProviderUpdates() {
           }
           if (isAtomCommandInterrupted(result)) return null;
           const error = squashAtomCommandFailure(result);
+          if (!isProviderSetupError(error) || error.operation !== "refresh-models") {
+            versionsFailed = true;
+          }
           return {
             failed: [`${label}: ${thrownErrorMessage(error, m) ?? gt`Refresh failed.`}`],
             unchecked: [],
@@ -76,7 +85,7 @@ export function useCheckProviderUpdates() {
     );
     const failed = results.flatMap((result) => result?.failed ?? []);
     if (failed.length > 0 || (results.length > 0 && !results.includes(null))) {
-      setCheckFailed(failed.length > 0);
+      setCheckFailed(failed.length > 0 && (versionsFailed ? "versions" : "models"));
     }
     const lines = [...failed, ...results.flatMap((result) => result?.unchecked ?? [])];
     if (quiet || lines.length === 0) return;
