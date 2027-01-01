@@ -237,6 +237,154 @@ describe("iOS keypad protocol", () => {
   });
 });
 
+describe("iOS simulator paste", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  async function pasteFixture(
+    pasteText?: (text: string) => Promise<"clipboard" | "typed">,
+    platform: "ios" | "android" = "ios",
+  ) {
+    const packets: Array<[number, unknown]> = [];
+    let opened!: (socket: Socket) => void;
+    const connected = new Promise<Socket>((resolve) => {
+      opened = resolve;
+    });
+    class Socket {
+      static OPEN = 1;
+      readyState = 1;
+      binaryType = "";
+      onmessage: ((event: { data: ArrayBuffer }) => void) | null = null;
+      constructor() {
+        opened(this);
+      }
+      send(packet: Uint8Array) {
+        packets.push([packet[0]!, JSON.parse(new TextDecoder().decode(packet.subarray(1)))]);
+      }
+      close() {}
+    }
+    vi.stubGlobal("WebSocket", Socket);
+    // A host that pastes for the viewer streams AVCC only, which needs WebCodecs to start.
+    vi.stubGlobal("VideoDecoder", vi.fn());
+    vi.stubGlobal("EncodedVideoChunk", vi.fn());
+    vi.stubGlobal("fetch", async () => new Response(pasteText ? new ReadableStream() : "frame"));
+    const client = createDeviceStreamClient(
+      {
+        platform,
+        deviceId: "paste-device",
+        preferMjpeg: true,
+        ...(pasteText ? { serveSimOnly: true, pasteText } : {}),
+        access: {
+          httpBase: "https://device.test",
+          wsBase: "wss://device.test",
+          credentials: false,
+          query: {},
+        },
+      },
+      { getContext: () => null } as unknown as HTMLCanvasElement,
+      {
+        onStatus() {},
+        onScreen() {},
+        onUnauthorized() {},
+        onMjpegFallback() {},
+        onInputConnected() {},
+      },
+    );
+    client.start();
+    const socket = await connected;
+    socket.onmessage?.({ data: Uint8Array.of(0x83).buffer });
+    const key = (code: string, phase: "down" | "up") =>
+      client.sendKey({ code } as KeyboardEvent, phase);
+    const reply = (body: object) =>
+      socket.onmessage?.({
+        data: new Uint8Array([0x92, ...new TextEncoder().encode(JSON.stringify(body))]).buffer,
+      });
+    return { client, key, packets, reply };
+  }
+  const enter = [
+    [0x06, { type: "down", usage: 0x28 }],
+    [0x06, { type: "up", usage: 0x28 }],
+  ];
+  const commandV = [
+    [0x06, { type: "down", usage: 0xe3 }],
+    [0x06, { type: "down", usage: 0x19 }],
+    [0x06, { type: "up", usage: 0x19 }],
+    [0x06, { type: "up", usage: 0xe3 }],
+  ];
+
+  it("sends pasted text to the helper ahead of the keys that follow it", async () => {
+    const { client, key, packets, reply } = await pasteFixture();
+    try {
+      client.sendText("https://example.com");
+      key("Enter", "down");
+      key("Enter", "up");
+      expect(packets).toEqual([[0x12, { requestId: 1, text: "https://example.com" }], ...enter]);
+
+      // Once the helper confirms it, the same text again is already on the simulator clipboard,
+      // unless a copy inside the simulator replaced it: the shortcut alone pastes the newer of the two.
+      reply({ requestId: 1, ok: true });
+      packets.length = 0;
+      client.sendText("https://example.com");
+      expect(packets).toEqual(commandV);
+
+      packets.length = 0;
+      client.sendText("changed");
+      reply({ requestId: 2, ok: false, error: "Could not paste into the simulator" });
+      client.sendText("changed");
+      expect(packets).toEqual([
+        [0x12, { requestId: 2, text: "changed" }],
+        [0x12, { requestId: 3, text: "changed" }],
+      ]);
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("pastes through the host when the input socket cannot carry text, and holds keys until it has", async () => {
+    let delivered!: (delivery: "clipboard" | "typed") => void;
+    const pasteText = vi.fn(
+      () =>
+        new Promise<"clipboard" | "typed">((resolve) => {
+          delivered = resolve;
+        }),
+    );
+    const { client, key, packets } = await pasteFixture(pasteText);
+    try {
+      // Ctrl+V on Windows and Linux: Control is down on the simulator when the paste arrives.
+      key("ControlLeft", "down");
+      client.sendText("https://example.com");
+      key("Enter", "down");
+      key("Enter", "up");
+      await Promise.resolve();
+      expect(pasteText).toHaveBeenCalledExactlyOnceWith("https://example.com");
+      expect(packets).toEqual([[0x06, { type: "down", usage: 0xe0 }]]);
+
+      packets.length = 0;
+      delivered("clipboard");
+      await vi.waitFor(() => expect(packets).toHaveLength(8));
+      expect(packets).toEqual([
+        [0x06, { type: "up", usage: 0xe0 }],
+        ...commandV,
+        [0x06, { type: "down", usage: 0xe0 }],
+        ...enter,
+      ]);
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("sends no paste shortcut to an Android device whose host typed the text", async () => {
+    const { client, key, packets } = await pasteFixture(async () => "typed", "android");
+    try {
+      client.sendText("hello");
+      key("Enter", "down");
+      await vi.waitFor(() => expect(packets).toHaveLength(1));
+      expect(packets).toEqual([[0x06, { type: "down", usage: 0x28 }]]);
+    } finally {
+      client.stop();
+    }
+  });
+});
+
 describe("serve-emu frames", () => {
   it("strips the SEMU header and reads the keyframe flag and timestamp", () => {
     const buffer = new ArrayBuffer(16 + 3);

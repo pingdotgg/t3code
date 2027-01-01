@@ -295,6 +295,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.deviceShutdown]: "device",
   [WS_METHODS.deviceDetail]: "device",
   [WS_METHODS.deviceAction]: "device",
+  [WS_METHODS.devicePaste]: "device",
   [WS_METHODS.subscribeDeviceState]: "device",
   [WS_METHODS.subscribeServerConfig]: "server",
   [WS_METHODS.subscribeServerLifecycle]: "server",

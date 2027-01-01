@@ -339,7 +339,12 @@ export const make = Effect.fn("SimlockDeviceHost.make")(function* (
   const agentDevice = Effect.fn("SimlockDeviceHost.agentDevice")(function* (
     lease: Pick<Lease, "session" | "configPath">,
     args: ReadonlyArray<string>,
-    options: { readonly cwd?: string; readonly timeout?: Duration.Input } = {},
+    options: {
+      readonly cwd?: string;
+      readonly timeout?: Duration.Input;
+      /** Text after `--`, which agent-device reads as an argument even when it starts with a dash. */
+      readonly text?: string;
+    } = {},
   ) {
     if (!cli) return yield* unavailable(`${config.label} is not ready.`);
     const result = yield* runner
@@ -353,6 +358,7 @@ export const make = Effect.fn("SimlockDeviceHost.make")(function* (
           "--config",
           lease.configPath,
           "--json",
+          ...(options.text === undefined ? [] : ["--", options.text]),
         ],
         env: agentEnvironment,
         ...(options.cwd ? { cwd: options.cwd } : {}),
@@ -661,6 +667,22 @@ export const make = Effect.fn("SimlockDeviceHost.make")(function* (
     Effect.mapError(operationError("screenshot")),
   );
 
+  /**
+   * A lease's input socket takes keys, not text. An iOS lease gets the text on its clipboard
+   * for the viewer's paste shortcut; Android has no clipboard command on every release, so it is typed.
+   */
+  const pasteLease = Effect.fn("SimlockDeviceHost.paste")(
+    function* (lease: Lease, text: string) {
+      if (lease.platform === "ios") {
+        yield* agentDevice(lease, ["clipboard", "write"], { text });
+        return "clipboard" as const;
+      }
+      yield* agentDevice(lease, ["type"], { text });
+      return "typed" as const;
+    },
+    Effect.mapError(operationError("paste")),
+  );
+
   const devices: DeviceHost.DeviceOperations = {
     list: loadCatalog.pipe(
       Effect.mapError(operationError("list")),
@@ -699,6 +721,12 @@ export const make = Effect.fn("SimlockDeviceHost.make")(function* (
         onNone: () =>
           Effect.fail(operationError("screenshot")(new Error("The Simlock lease has ended"))),
         onSome: screenshotLease,
+      }),
+    paste: (device, text) =>
+      Option.match(leaseFor(device.id), {
+        onNone: () =>
+          Effect.fail(operationError("paste")(new Error("The Simlock lease has ended"))),
+        onSome: (lease) => pasteLease(lease, text),
       }),
     agentEndpoint: (deviceId) =>
       Option.match(leaseFor(deviceId), {

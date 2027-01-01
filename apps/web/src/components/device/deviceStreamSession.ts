@@ -12,7 +12,8 @@ import type { DevicePlatform } from "@t3tools/contracts/device";
 import type { M } from "gt-react";
 import * as Atom from "effect/reactivity/Atom";
 
-import { refreshDeviceHubAccess } from "~/state/device";
+import { devicePasteText } from "@t3tools/client-runtime/state/device";
+import { deviceEnvironment, refreshDeviceHubAccess } from "~/state/device";
 import { deviceStreamScreenAtom } from "./deviceStreamScreen";
 
 export interface DeviceStreamState {
@@ -88,6 +89,9 @@ export const deviceStreamSessionAtom = Atom.family((key: DeviceStreamKey) =>
         deviceId: key.deviceId,
         access: key.access,
         serveSimOnly: key.serveSimOnly,
+        ...(key.serveSimOnly
+          ? { pasteText: devicePasteText(get.registry, deviceEnvironment.paste, key) }
+          : {}),
       },
       createCanvasFrameSink(canvas, () => frameListener?.()),
       {

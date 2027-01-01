@@ -277,6 +277,32 @@ describe("Simlock device host", () => {
     }).pipe(Effect.scoped, Effect.provide(layer)),
   );
 
+  it.effect(
+    "pastes text through the lease's agent-device session, which its input socket cannot carry",
+    () =>
+      Effect.gen(function* () {
+        const pool = yield* fakePool();
+        const scope = yield* Scope.make();
+        const host = yield* makeHost(pool, config(), scope);
+        const ready = yield* host.ensureReady(() => Effect.void);
+        const [iphone, pixel] = (yield* ready.devices.list).devices;
+
+        const ios = yield* ready.devices.boot(iphone!);
+        // The viewer presses the paste shortcut once the text is on the simulator clipboard.
+        expect(yield* ready.devices.paste!({ ...iphone!, id: ios }, "-v https://example.com")).toBe(
+          "clipboard",
+        );
+        // After `--`, so text that starts with a dash is not read as a flag.
+        expect(pool.ran("clipboard")[0]?.args.slice(0, 2)).toEqual(["clipboard", "write"]);
+        expect(pool.ran("clipboard")[0]?.args.slice(-2)).toEqual(["--", "-v https://example.com"]);
+
+        const android = yield* ready.devices.boot(pixel!);
+        expect(yield* ready.devices.paste!({ ...pixel!, id: android }, "hello")).toBe("typed");
+        expect(pool.ran("type")[0]?.args.slice(-2)).toEqual(["--", "hello"]);
+        yield* Scope.close(scope, Exit.void);
+      }).pipe(Effect.scoped, Effect.provide(layer)),
+  );
+
   it.effect("offers enrolled phones on usable workers and leases one as a physical device", () =>
     Effect.gen(function* () {
       const phone = (model: string, overrides: Record<string, unknown> = {}) => ({

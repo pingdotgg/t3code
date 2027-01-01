@@ -4,6 +4,7 @@ import type {
   DeviceHostUnavailableError,
   DeviceHostSummary,
   DeviceOperationError,
+  DevicePasteDelivery,
   DevicePlatform,
   DevicePlatformAvailability,
   DeviceSummary,
@@ -133,6 +134,11 @@ export interface DeviceOperations {
     readonly platform: DevicePlatform;
   }) => Effect.Effect<void, DeviceOperationError>;
   readonly screenshot: (device: HostDevice) => Effect.Effect<Uint8Array, DeviceOperationError>;
+  /** Set by hosts whose input socket cannot carry pasted text (Simlock). */
+  readonly paste?: (
+    device: HostDevice,
+    text: string,
+  ) => Effect.Effect<DevicePasteDelivery, DeviceOperationError>;
   /**
    * For hosts that run one agent-device daemon per device instead of one per
    * host. `agentDeviceId` is the id agent-device selects the device by, when

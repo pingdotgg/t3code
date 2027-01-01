@@ -10,7 +10,7 @@ import * as Schema from "effect/Schema";
 import * as Option from "effect/Option";
 import { createCanvasFrameSink, type DeviceFrameSink } from "./frame.ts";
 import { type DeviceHubAccess, withDeviceHubQuery } from "./hubAccess.ts";
-import type { DevicePlatform } from "@t3tools/contracts/device";
+import type { DevicePasteDelivery, DevicePlatform } from "@t3tools/contracts/device";
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
@@ -58,6 +58,9 @@ const controlReplySchema = Schema.Struct({
 });
 const decodeScreenConfig = Schema.decodeUnknownOption(screenConfigSchema);
 const decodeControlReply = Schema.decodeUnknownOption(controlReplySchema);
+const decodePasteReply = Schema.decodeUnknownOption(
+  Schema.Struct({ requestId: Schema.Number, ok: Schema.Boolean }),
+);
 const iceServerSchema = Schema.Struct({
   urls: Schema.Union([Schema.String, Schema.Array(Schema.String)]),
   username: Schema.optionalKey(Schema.String),
@@ -127,6 +130,11 @@ export interface DeviceStreamTarget {
   readonly videoOnly?: boolean;
   /** The host speaks only serve-sim's AVCC stream and input socket, on both platforms (Simlock). */
   readonly serveSimOnly?: boolean;
+  /**
+   * Delivers pasted text on a host whose input socket cannot carry it (Simlock).
+   * "clipboard" means the text is on the device clipboard and the paste shortcut is still due.
+   */
+  readonly pasteText?: (text: string) => Promise<DevicePasteDelivery>;
 }
 
 export type DeviceHardwareButton = "home" | "back" | "recents" | "power" | "appSwitcher";
@@ -165,6 +173,12 @@ const IOS_MSG_TOUCH = 0x03;
 const IOS_MSG_BUTTON = 0x04;
 const IOS_MSG_KEY = 0x06;
 const IOS_MSG_ORIENTATION = 0x07;
+// serve-sim writes the text to the simulator pasteboard and pastes it, in order with this socket's keys.
+const IOS_MSG_PASTE = 0x12;
+const IOS_TAG_PASTE_RESULT = 0x92;
+const HID_FIRST_MODIFIER = 0xe0;
+const HID_LEFT_GUI = 0xe3;
+const HID_V = 0x19;
 const IOS_TAG_SCREEN_CONFIG = 0x82;
 const IOS_TAG_INPUT_ADMITTED = 0x83;
 
@@ -323,7 +337,11 @@ export interface DeviceStreamClient {
   /** Normalized 0..1 coordinates in the displayed frame. */
   readonly sendTouch: (phase: "begin" | "move" | "end", x: number, y: number) => void;
   readonly sendKey: (event: KeyboardEvent, phase: "down" | "up") => void;
-  /** Android only: iOS input is HID key codes, which cannot carry arbitrary text. */
+  /**
+   * Pastes the client's clipboard text. iOS keys are HID codes, so the text goes to the simulator
+   * clipboard and is pasted from there. Empty text, or the text pasted last, presses the paste
+   * shortcut alone: the simulator clipboard is then at least as new as the client's.
+   */
   readonly sendText: (text: string) => void;
   readonly pressButton: (button: DeviceHardwareButton) => void;
   readonly rotate: () => void;
@@ -434,6 +452,12 @@ export function createDeviceStreamClient(
   let lastHomePress = -Infinity;
   let socket: WebSocket | null = null;
   let controller: AbortController | null = null;
+  let pasteRequest = 0;
+  let pasteRequestText: string | null = null;
+  /** Modifier keys this client holds down on the device. The helper releases them when the socket closes. */
+  const heldModifiers = new Set<number>();
+  /** The text this client last put on the simulator clipboard. */
+  let iosClipboard: string | null = null;
   const retryTimers = new Map<"video" | "input", ReturnType<typeof setTimeout>>();
   let primeController: AbortController | null = null;
   let videoDecoder: VideoDecoder | null = null;
@@ -1214,6 +1238,11 @@ export function createDeviceStreamClient(
         if (bytes[0] === 0x90) {
           const reply = decodeControlReply(payload);
           if (Option.isSome(reply)) duoControl.receive(reply.value);
+        } else if (bytes[0] === IOS_TAG_PASTE_RESULT) {
+          const reply = decodePasteReply(payload);
+          // Only a confirmed paste counts: a helper without this message never answers.
+          if (Option.isSome(reply) && reply.value.requestId === pasteRequest)
+            iosClipboard = reply.value.ok ? pasteRequestText : null;
         } else if (bytes[0] === IOS_TAG_SCREEN_CONFIG) {
           const config = decodeScreenConfig(payload);
           if (Option.isSome(config)) {
@@ -1256,6 +1285,7 @@ export function createDeviceStreamClient(
       if (socket !== ws) return;
       socket = null;
       iosInputAdmitted = false;
+      heldModifiers.clear();
       duoControl.clear();
       rotationCursor = null;
       if (stopped) return;
@@ -1436,6 +1466,40 @@ export function createDeviceStreamClient(
       socket.send(payload);
   };
 
+  const sendHidKey = (type: "down" | "up", usage: number) => {
+    if (usage >= HID_FIRST_MODIFIER) {
+      if (type === "down") heldModifiers.add(usage);
+      else heldModifiers.delete(usage);
+    }
+    send(taggedJson(IOS_MSG_KEY, { type, usage }));
+  };
+
+  /** Cmd+V on the device, whatever modifiers the viewer's own paste chord is still holding there. */
+  const pressPaste = () => {
+    const held = [...heldModifiers];
+    const others = held.filter((usage) => usage !== HID_LEFT_GUI);
+    for (const usage of others) sendHidKey("up", usage);
+    if (held.length === others.length) sendHidKey("down", HID_LEFT_GUI);
+    sendHidKey("down", HID_V);
+    sendHidKey("up", HID_V);
+    if (held.length === others.length) sendHidKey("up", HID_LEFT_GUI);
+    for (const usage of others) sendHidKey("down", usage);
+  };
+
+  // A host paste finishes off the socket, so keys pressed meanwhile wait: Enter must not overtake the text.
+  let hostPaste: Promise<void> | null = null;
+  const behindHostPaste = (step: () => void | Promise<void>, paste = false) => {
+    if (!hostPaste && !paste) return void step();
+    const session = generation;
+    const next = (hostPaste ?? Promise.resolve())
+      .then(() => (session === generation ? step() : undefined))
+      .catch(() => {});
+    hostPaste = next;
+    void next.then(() => {
+      if (hostPaste === next) hostPaste = null;
+    });
+  };
+
   const rawPoint = (x: number, y: number) => {
     // serve-sim streams the raw framebuffer; rotated devices need input
     // remapped into that raw space.
@@ -1496,7 +1560,7 @@ export function createDeviceStreamClient(
     sendKey: (event, phase) => {
       if (avcc) {
         const usage = hidUsageForCode(event.code);
-        if (usage !== null) send(taggedJson(IOS_MSG_KEY, { type: phase, usage }));
+        if (usage !== null) behindHostPaste(() => sendHidKey(phase, usage));
         return;
       }
       if (phase !== "down") return;
@@ -1508,7 +1572,27 @@ export function createDeviceStreamClient(
       }
     },
     sendText: (text) => {
-      if (avcc) return;
+      if (platform === "ios" && (text.length === 0 || text === iosClipboard)) {
+        behindHostPaste(pressPaste);
+        return;
+      }
+      if (text.length === 0) return;
+      if (serveSimOnly) {
+        const deliver = target.pasteText;
+        if (!deliver) return;
+        behindHostPaste(async () => {
+          if ((await deliver(text)) !== "clipboard" || platform !== "ios") return;
+          iosClipboard = text;
+          pressPaste();
+        }, true);
+        return;
+      }
+      if (platform === "ios") {
+        iosClipboard = null;
+        pasteRequestText = text;
+        send(taggedJson(IOS_MSG_PASTE, { requestId: ++pasteRequest, text }));
+        return;
+      }
       let chunk = "";
       let chunkBytes = 0;
       let sentChunks = 0;

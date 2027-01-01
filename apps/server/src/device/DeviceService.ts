@@ -7,6 +7,8 @@ import {
   type DeviceDetailInput,
   type DeviceError,
   type DeviceOpenInput,
+  type DevicePasteDelivery,
+  type DevicePasteInput,
   type DevicePlatform,
   type DeviceServiceState,
   type DeviceSession,
@@ -23,6 +25,7 @@ import {
   type DeviceHostSummary,
   DeviceHostId,
   DeviceId,
+  DeviceActionUnavailableError,
   DeviceHostUnavailableError,
   DeviceNotFoundError,
   DeviceOperationError,
@@ -248,6 +251,7 @@ export class DeviceService extends Context.Service<
     readonly shutdown: (input: DeviceShutdownInput) => Effect.Effect<void, DeviceError>;
     readonly detail: (input: DeviceDetailInput) => Effect.Effect<DeviceDetail, DeviceError>;
     readonly action: (input: DeviceActionInput) => Effect.Effect<DeviceDetail, DeviceError>;
+    readonly paste: (input: DevicePasteInput) => Effect.Effect<DevicePasteDelivery, DeviceError>;
     readonly screenshot: (input: {
       readonly hostId?: DeviceHostId | undefined;
       readonly deviceId: DeviceId;
@@ -1379,6 +1383,20 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
     },
   );
 
+  const paste: DeviceService["Service"]["paste"] = Effect.fn("DeviceService.paste")(
+    function* (input) {
+      const { ready, device } = yield* resolveDevice(input.hostId, input.deviceId);
+      if (!ready.devices.paste) {
+        return yield* new DeviceActionUnavailableError({
+          operation: "paste",
+          platform: device.platform,
+          reason: "unsupported",
+        });
+      }
+      return yield* ready.devices.paste(device, input.text);
+    },
+  );
+
   const sessionsForThread: DeviceService["Service"]["sessionsForThread"] = (threadId) =>
     SynchronizedRef.get(stateRef).pipe(
       Effect.map(({ state }) => state.sessions.filter((session) => session.threadId === threadId)),
@@ -1657,6 +1675,7 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
       shutdown,
       detail,
       action,
+      paste,
       screenshot,
       locateDevice,
       locateSession,

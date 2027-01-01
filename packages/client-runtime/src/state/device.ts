@@ -1,12 +1,19 @@
-import type { DeviceSummary, DeviceToolVersions } from "@t3tools/contracts/device";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type {
+  DevicePasteDelivery,
+  DeviceSummary,
+  DeviceToolVersions,
+} from "@t3tools/contracts/device";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 import * as Atom from "effect/reactivity/Atom";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import {
   createAtomCommandScheduler,
   createEnvironmentRpcCommand,
   createEnvironmentRpcSubscriptionAtomFamily,
+  runAtomCommand,
 } from "./runtime.ts";
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
@@ -94,6 +101,31 @@ export function createDeviceEnvironmentAtoms<R, E>(
       scheduler,
       concurrency,
     }),
+    // Unscheduled: the stream client orders pastes itself, and a slow listing must not hold one up.
+    paste: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:device:paste",
+      tag: WS_METHODS.devicePaste,
+    }),
+  };
+}
+
+/** `DeviceStreamTarget.pasteText` for a device whose host pastes through the server. */
+export function devicePasteText(
+  registry: AtomRegistry.AtomRegistry,
+  paste: ReturnType<typeof createDeviceEnvironmentAtoms>["paste"],
+  target: {
+    readonly environmentId: EnvironmentId;
+    readonly hostId: string;
+    readonly deviceId: string;
+  },
+) {
+  return async (text: string): Promise<DevicePasteDelivery> => {
+    const result = await runAtomCommand(registry, paste, {
+      environmentId: target.environmentId,
+      input: { hostId: target.hostId, deviceId: target.deviceId, text },
+    });
+    if (result._tag !== "Success") throw new Error("The device host could not paste.");
+    return result.value;
   };
 }
 

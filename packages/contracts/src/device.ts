@@ -517,6 +517,19 @@ export const DeviceActionInput = Schema.Union([
 export type DeviceActionInput = typeof DeviceActionInput.Type;
 export type DeviceActionType = DeviceActionInput["type"];
 
+/** One command-line argument carries the text to the host, and Linux caps an argument at 128 KiB. */
+const DEVICE_PASTE_MAX_LENGTH = 32_000;
+
+export const DevicePasteInput = Schema.Struct({
+  ...DeviceTarget,
+  text: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(DEVICE_PASTE_MAX_LENGTH)),
+});
+export type DevicePasteInput = typeof DevicePasteInput.Type;
+
+/** "clipboard": the text is on the device clipboard and the viewer presses paste. "typed": it is already in the field. */
+export const DevicePasteDelivery = Schema.Literals(["clipboard", "typed"]);
+export type DevicePasteDelivery = typeof DevicePasteDelivery.Type;
+
 export const DeviceDetailInput = Schema.Struct(DeviceTarget);
 export type DeviceDetailInput = typeof DeviceDetailInput.Type;
 

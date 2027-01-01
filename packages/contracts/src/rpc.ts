@@ -397,6 +397,8 @@ import {
   DeviceSimlockIdentityInput,
   DeviceHostSummary,
   DeviceOpenInput,
+  DevicePasteDelivery,
+  DevicePasteInput,
   DeviceServiceState,
   DeviceSession,
   DeviceShutdownInput,
@@ -649,6 +651,7 @@ export const WS_METHODS = {
   deviceShutdown: "device.shutdown",
   deviceDetail: "device.detail",
   deviceAction: "device.action",
+  devicePaste: "device.paste",
 
   serverProbe: "server.probe",
   serverGetConfig: "server.getConfig",
@@ -2379,6 +2382,12 @@ const WsDeviceActionRpc = Rpc.make(WS_METHODS.deviceAction, {
   error: Schema.Union([DeviceError, EnvironmentAuthorizationError]),
 });
 
+const WsDevicePasteRpc = Rpc.make(WS_METHODS.devicePaste, {
+  payload: DevicePasteInput,
+  success: DevicePasteDelivery,
+  error: Schema.Union([DeviceError, EnvironmentAuthorizationError]),
+});
+
 const WsSubscribeDeviceStateRpc = Rpc.make(WS_METHODS.subscribeDeviceState, {
   payload: Schema.Struct({}),
   success: DeviceServiceState,
@@ -3070,6 +3079,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsDeviceShutdownRpc,
   WsDeviceDetailRpc,
   WsDeviceActionRpc,
+  WsDevicePasteRpc,
   WsSubscribeDeviceStateRpc,
   WsSubscribeServerConfigRpc,
   WsSubscribeServerLifecycleRpc,
