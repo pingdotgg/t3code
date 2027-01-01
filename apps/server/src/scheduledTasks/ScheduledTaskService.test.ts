@@ -1820,6 +1820,73 @@ it.effect("a fresh-session task launches one thread, then starts each later run 
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
+it.effect.each(["scheduled", "manual"] as const)(
+  "a continue task keeps the thread of its first %s run after storing it failed once",
+  (trigger) =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const projectId = ProjectId.make("project:test");
+      const launches = yield* Ref.make<ReadonlyArray<ThreadId>>([]);
+      const layer = makeScheduledTaskServiceLayer({
+        sql,
+        decorateLaunch: (real) => ({
+          ...real,
+          launch: (input) =>
+            Effect.tap(real.launch(input), ({ threadId }) =>
+              Ref.update(launches, (all) => [...all, threadId]),
+            ),
+        }),
+      });
+      yield* Effect.gen(function* () {
+        yield* (yield* ProjectService.ProjectService).create({
+          commandId: CommandId.make("create-project"),
+          projectId,
+          title: "Test",
+          workspaceRoot: process.cwd(),
+        });
+        const service = yield* ScheduledTaskService.ScheduledTaskService;
+        const { task } = yield* service.upsert({
+          id: ScheduledTaskId.make("task:first-binding-fails"),
+          title: "Triage",
+          prompt: "Triage new issues",
+          enabled: true,
+          schedule: { type: "interval", everyMs: 60_000 },
+          projectId,
+          threadMode: "continue",
+          workspaceStrategy: { type: "root" },
+          modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+          runtimeMode: "full-access",
+          interactionMode: "default",
+        });
+        // RAISE(FAIL) keeps the DELETE, so only the first write of the thread fails.
+        yield* sql`CREATE TABLE failing_writes AS SELECT 1 AS pending`;
+        yield* sql`CREATE TRIGGER fail_once BEFORE UPDATE OF thread_id ON scheduled_tasks
+          WHEN EXISTS (SELECT 1 FROM failing_writes)
+          BEGIN DELETE FROM failing_writes; SELECT RAISE(FAIL, 'database or disk is full'); END`;
+
+        if (trigger === "manual") yield* service.runNow({ id: task.id });
+        else {
+          yield* TestClock.adjust("66 seconds");
+          yield* service.subscribeList().pipe(
+            Stream.filter(({ tasks }) => tasks[0]?.lastRunStatus === "succeeded"),
+            Stream.runHead,
+          );
+        }
+        assert.lengthOf(yield* sql`SELECT 1 FROM failing_writes`, 0);
+        // A timed run publishes its result just before it stops counting as running.
+        const second = yield* service.runNow({ id: task.id }).pipe(
+          Effect.retry({
+            while: (error) => error.message === "Schedule task is already running.",
+          }),
+        );
+
+        const launched = yield* Ref.get(launches);
+        assert.lengthOf(launched, 1);
+        assert.equal(second.threadId, launched[0]);
+      }).pipe(Effect.provide(layer));
+    }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
 it.effect("a launch that fails because the project is gone records that reason", () =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
