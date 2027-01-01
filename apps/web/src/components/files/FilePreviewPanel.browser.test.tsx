@@ -1509,6 +1509,17 @@ describe("source file highlight quoting", () => {
     );
   });
 
+  async function clickGutterLine(container: Element, line: number) {
+    const cell = await vi.waitFor(() => {
+      const gutter = container
+        .querySelector("diffs-container")
+        ?.shadowRoot?.querySelector<HTMLElement>(`[data-column-number="${line}"]`);
+      expect(gutter).toBeTruthy();
+      return gutter!;
+    });
+    await userEvent.click(cell);
+  }
+
   it("syncs externally added comments into the mounted editor without losing an open draft and remaps them on edit", async () => {
     using _settings = setup();
     await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["typescript"] });
@@ -1526,14 +1537,7 @@ describe("source file highlight quoting", () => {
         {filePreview("src/live.ts", null, null, commentThread)}
       </div>,
     );
-    const lineTwo = await vi.waitFor(() => {
-      const cell = screen.container
-        .querySelector("diffs-container")
-        ?.shadowRoot?.querySelector<HTMLElement>('[data-column-number="2"]');
-      expect(cell).toBeTruthy();
-      return cell!;
-    });
-    await userEvent.click(lineTwo);
+    await clickGutterLine(screen.container, 2);
     await screen.getByRole("textbox", { name: "Comment on lines L2" }).fill("Still typing");
 
     useComposerDraftStore.getState().addReviewComment(
@@ -1578,7 +1582,7 @@ describe("source file highlight quoting", () => {
     );
   });
 
-  it("resets file comments and open drafts across composerDraftTarget and workspace cwd switches", async () => {
+  it("switches file comments while keeping the open draft until the workspace changes", async () => {
     using _settings = setup();
     await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["typescript"] });
     const switchThread = { environmentId, threadId: ThreadId.make("comment-switch-thread") };
@@ -1613,14 +1617,7 @@ describe("source file highlight quoting", () => {
     };
 
     await using screen = await render(view(switchThread, "/workspace-a", repoAContents));
-    const lineTwo = await vi.waitFor(() => {
-      const cell = screen.container
-        .querySelector("diffs-container")
-        ?.shadowRoot?.querySelector<HTMLElement>('[data-column-number="2"]');
-      expect(cell).toBeTruthy();
-      return cell!;
-    });
-    await userEvent.click(lineTwo);
+    await clickGutterLine(screen.container, 2);
     await screen.getByRole("textbox", { name: "Comment on lines L2" }).fill("Main draft");
 
     await screen.rerender(view(queuedDraftId, "/workspace-a", repoAContents));
@@ -1663,7 +1660,7 @@ describe("source file highlight quoting", () => {
     );
   });
 
-  it("keeps an open file comment draft when a draft target is promoted to its thread", async () => {
+  it("keeps a second comment draft when sending the first comment promotes the draft to a thread", async () => {
     using _settings = setup();
     await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["typescript"] });
     const promotedThread = { environmentId, threadId: ThreadId.make("comment-promotion-thread") };
@@ -1675,7 +1672,6 @@ describe("source file highlight quoting", () => {
       byteLength: contents.length,
       truncated: false,
     };
-
     const view = (target: typeof promotedThread | DraftId) => (
       <div style={{ height: 500, width: 800, display: "flex", flexDirection: "column" }}>
         {filePreview("src/promotion.ts", null, null, promotedThread, target)}
@@ -1683,16 +1679,13 @@ describe("source file highlight quoting", () => {
     );
 
     await using screen = await render(view(draftId));
-    const lineTwo = await vi.waitFor(() => {
-      const cell = screen.container
-        .querySelector("diffs-container")
-        ?.shadowRoot?.querySelector<HTMLElement>('[data-column-number="2"]');
-      expect(cell).toBeTruthy();
-      return cell!;
-    });
-    await userEvent.click(lineTwo);
+    await clickGutterLine(screen.container, 1);
+    await screen.getByRole("textbox", { name: "Comment on lines L1" }).fill("First comment");
+    await userEvent.click(screen.getByRole("button", { name: "Comment", exact: true }));
+    await clickGutterLine(screen.container, 2);
     await screen.getByRole("textbox", { name: "Comment on lines L2" }).fill("Still typing");
 
+    useComposerDraftStore.getState().clearComposerContent(draftId);
     await screen.rerender(view(promotedThread));
 
     await expect

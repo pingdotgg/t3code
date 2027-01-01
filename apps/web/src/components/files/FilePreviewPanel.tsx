@@ -1281,6 +1281,9 @@ function EditableFileSurface({
     editableFileContents(environmentId, cwd, relativePath, contents),
   );
   const [editedContents, setEditedContents] = useState<string | null>(null);
+  const hasOpenCommentForm = lineAnnotations.some((annotation) =>
+    annotation.metadata.entries.some((entry) => entry.kind === "draft"),
+  );
   const [syncedReviewComments, setSyncedReviewComments] = useState(reviewComments);
   const composerDraftTargetKey = composerTargetKey(composerDraftTarget);
   const [syncedComposerDraftTargetKey, setSyncedComposerDraftTargetKey] =
@@ -1292,10 +1295,15 @@ function EditableFileSurface({
     let nextAnnotations = lineAnnotations;
     if (composerDraftTargetChanged) {
       setSyncedComposerDraftTargetKey(composerDraftTargetKey);
-      nextAnnotations = nextAnnotations.flatMap((annotation) => {
-        const entries = annotation.metadata.entries.filter((entry) => entry.kind === "draft");
-        return entries.length > 0 ? [{ ...annotation, metadata: { entries } }] : [];
-      });
+      // Pierre keys groups by index. Keep the slots before an open form so it stays mounted.
+      nextAnnotations = hasOpenCommentForm
+        ? lineAnnotations.map((annotation) => ({
+            ...annotation,
+            metadata: {
+              entries: annotation.metadata.entries.filter((entry) => entry.kind === "draft"),
+            },
+          }))
+        : [];
     }
     if (contentsChanged) {
       setExternalFile(editableFileContents(environmentId, cwd, relativePath, contents));
@@ -1329,7 +1337,7 @@ function EditableFileSurface({
       nextAnnotations,
       reviewComments,
       relativePath,
-      contentsChanged ? contents : (editedContents ?? externalFile.contents),
+      contents,
     );
     if (nextAnnotations !== lineAnnotations) {
       setLineAnnotations(nextAnnotations);
@@ -1521,9 +1529,6 @@ function EditableFileSurface({
       );
     });
   };
-  const hasOpenCommentForm = lineAnnotations.some((annotation) =>
-    annotation.metadata.entries.some((entry) => entry.kind === "draft"),
-  );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- installs selection dismissal listeners on the editor surface DOM node
   useEffect(() => {
     const root = surfaceRef.current;
