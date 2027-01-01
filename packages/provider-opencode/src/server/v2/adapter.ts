@@ -5116,7 +5116,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       shell.toolId = toolId;
       shell.tool = tool;
       shells.set(id, shell);
-      if (shell.ended === undefined && (tracked === undefined || report !== undefined)) {
+      if (tracked === undefined || report !== undefined) {
         const reported =
           report === undefined ? undefined : reportedShellEnd(report, shell.directory);
         shell.ended = yield* lookupShellEnd(id, shell, reported).pipe(
