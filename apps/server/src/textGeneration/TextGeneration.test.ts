@@ -434,6 +434,7 @@ it.effect.each([
   "unresponsive",
   "recent",
   "signed out meanwhile",
+  "disabled meanwhile",
   "CLI updating",
 ] as const)("text generation rereads a stale exhausted limit before falling back: %s", (scenario) =>
   Effect.gen(function* () {
@@ -488,7 +489,17 @@ it.effect.each([
                     if (scenario === "unresponsive") return yield* Effect.never;
                     yield* Effect.sleep("1 second");
                     // A failed read also leaves the old reading and its time in place.
-                    if (scenario === "reset early") primaryState = { usageLimits: reading(23) };
+                    if (scenario === "reset early" || scenario === "disabled meanwhile")
+                      primaryState = { usageLimits: reading(23) };
+                    // Disabling a provider replaces its instance, so the old one still looks enabled.
+                    if (scenario === "disabled meanwhile") {
+                      const replaced = instances[0]!;
+                      instances[0] = {
+                        ...replaced,
+                        enabled: false,
+                        snapshot: makeStaticSnapshot({ ...snapshot, enabled: false }),
+                      };
+                    }
                     if (scenario === "signed out meanwhile")
                       primaryState = { status: "error", auth: { status: "unauthenticated" } };
                   }),

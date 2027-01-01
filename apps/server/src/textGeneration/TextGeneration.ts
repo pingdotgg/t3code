@@ -163,7 +163,10 @@ export const make = Effect.gen(function* () {
         Duration.toMillis(EXHAUSTED_LIMIT_REREAD_INTERVAL)
     ) {
       yield* rereadExhaustedLimit(selectedInstance, now);
-      selected = yield* selectedInstance.snapshot.getSnapshot;
+      // Disabling the provider during the wait replaces its instance.
+      const current =
+        (yield* registry.getInstance(selectedInstance.instanceId)) ?? selectedInstance;
+      selected = yield* current.snapshot.getSnapshot;
       snapshots[selectedIndex] = selected;
     }
     if (isUnusable() || exhaustedUsageWindow(selected, now, selection.model)) {
