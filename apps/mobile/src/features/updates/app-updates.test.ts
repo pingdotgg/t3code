@@ -1,5 +1,5 @@
-import { AppState } from "react-native";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { AppState, type AppStateStatus } from "react-native";
+import { describe, expect, it, onTestFinished, vi } from "vite-plus/test";
 
 import {
   createAppUpdateDeferral,
@@ -9,6 +9,10 @@ import {
   type AppUpdateClient,
   type AppUpdateEnvironment,
 } from "./app-updates";
+
+const flushOutbox = vi.hoisted(() => vi.fn(async () => {}));
+vi.mock("../../state/thread-outbox", () => ({ flushThreadOutbox: flushOutbox }));
+vi.mock("../../state/use-composer-drafts", () => ({ flushComposerDrafts: async () => {} }));
 
 vi.mock("expo-updates", () => ({
   isEnabled: true,
@@ -78,34 +82,68 @@ function makeAvailableUpdateClient(overrides: Partial<AppUpdateClient> = {}): Ap
 }
 
 describe("runAppUpdateCheck", () => {
-  it.each(["unsafe before", "unsafe after", "foregrounded during"] as const)(
-    "defers a restart if %s the draft flush",
+  it.each(["before", "after"] as const)(
+    "defers a restart if unsafe %s the draft flush",
     async (when) => {
-      const attempt = new AbortController();
       const safe = vi.fn(async () => true);
-      if (when === "unsafe before") safe.mockResolvedValueOnce(false);
-      if (when === "unsafe after") safe.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+      if (when === "after") safe.mockResolvedValueOnce(true);
+      safe.mockResolvedValueOnce(false);
       const client = makeAvailableUpdateClient();
       const { environment, backgroundCallbacks } = makeUpdateEnvironment({
         isSafeToRestartInBackground: safe,
       });
-      if (when === "foregrounded during") {
-        // The app can return to the background with the new transcript still waiting to be saved.
-        vi.mocked(environment.flushPendingWrites).mockImplementationOnce(async () =>
-          attempt.abort(),
-        );
-      }
       await runAppUpdateCheck({ client, environment, deferral: createAppUpdateDeferral() });
-      await backgroundCallbacks[0]!(attempt.signal);
+      await backgroundCallbacks[0]!(new AbortController().signal);
       expect(client.reloadAsync).not.toHaveBeenCalled();
       expect(environment.onNextBackground).toHaveBeenLastCalledWith(expect.any(Function), false);
-      const flushes = when === "unsafe before" ? 0 : 1;
+      const flushes = when === "before" ? 0 : 1;
       expect(environment.flushPendingWrites).toHaveBeenCalledTimes(flushes);
       await backgroundCallbacks[1]!(new AbortController().signal);
       expect(environment.flushPendingWrites).toHaveBeenCalledTimes(flushes + 1);
       expect(client.reloadAsync).toHaveBeenCalledOnce();
     },
   );
+
+  it("requires a fresh save if the user returns and leaves again during an outbox write", async () => {
+    const removed = Promise.withResolvers<void>();
+    const reloaded = Promise.withResolvers<void>();
+    const listeners = new Set<(state: AppStateStatus) => void>();
+    vi.mocked(AppState.addEventListener).mockImplementation((_type, listener) => {
+      const change = listener as (state: AppStateStatus) => void;
+      listeners.add(change);
+      return {
+        remove: () => {
+          listeners.delete(change);
+          removed.resolve();
+        },
+      };
+    });
+    onTestFinished(() => {
+      AppState.currentState = "active";
+      vi.mocked(AppState.addEventListener).mockReset();
+      flushOutbox.mockReset();
+    });
+    const moveTo = (state: AppStateStatus) => {
+      AppState.currentState = state;
+      for (const change of Array.from(listeners)) change(state);
+    };
+    flushOutbox.mockImplementationOnce(async () => {
+      moveTo("active");
+      moveTo("background");
+    });
+    const client = makeAvailableUpdateClient({
+      reloadAsync: vi.fn(async () => reloaded.resolve()),
+    });
+    moveTo("background");
+    await runAppUpdateCheck({ client, deferral: createAppUpdateDeferral() });
+    await removed.promise;
+    expect(client.reloadAsync).not.toHaveBeenCalled();
+    moveTo("active");
+    moveTo("background");
+    await reloaded.promise;
+    expect(flushOutbox).toHaveBeenCalledTimes(2);
+    expect(client.reloadAsync).toHaveBeenCalledOnce();
+  });
 
   it("flushes pending writes before restarting", async () => {
     const client = makeAvailableUpdateClient();
