@@ -12,6 +12,7 @@ import { useLocation, useMatches, useRouter, type AnyRouter } from "@tanstack/re
 
 import { moveWorkspaceFocus, workspaceAreaProps } from "../lib/workspaceFocus";
 import { isCommandPaletteOpen } from "../commandPaletteBus";
+import { useCommandPaletteStore } from "../commandPaletteStore";
 import { isElectron } from "../env";
 import {
   releaseThreadUndoShortcut,
@@ -63,6 +64,7 @@ import {
   SidebarProvider,
   SidebarRail,
   SidebarTrigger,
+  useCloseMobileSidebarOnOpen,
   useMobileSidebarSheetMounted,
   useSidebar,
   useSidebarVisibility,
@@ -334,6 +336,8 @@ function SidebarControl({ showSidebar }: { readonly showSidebar: boolean }) {
   const wrappedOpen = useLocation({ select: (location) => location.pathname === "/wrapped" });
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const { toggleSidebar } = useSidebar();
+  const commandPaletteOpen = useCommandPaletteStore((state) => state.open);
+  useCloseMobileSidebarOnOpen(commandPaletteOpen);
   const mobileSidebarSheetMounted = useMobileSidebarSheetMounted();
   const isSidebarVisible = useSidebarVisibility();
   const environmentIdentificationMode = useEnvironmentIdentificationMode();
