@@ -404,7 +404,15 @@ describe("AgentAwarenessRelay", () => {
     }),
   );
 
-  it.effect("alerts once while a finished subagent waits on the user to act", () =>
+  // The parent's own blocked goal reads as the same phase and must not take the child's wait.
+  it.effect.each([
+    { parent: "a finished parent", goal: null, before: "running" as const },
+    {
+      parent: "a parent with a blocked goal",
+      goal: { objective: "Ship", status: "blocked" as const },
+      before: "waiting_for_input" as const,
+    },
+  ])("alerts once while a finished subagent waits on the user to act, under $parent", (parent) =>
     Effect.gen(function* () {
       const login = { taskId: "login", kind: "command" as const, awaited: true as const };
       const shells = yield* Ref.make(
@@ -413,6 +421,7 @@ describe("AgentAwarenessRelay", () => {
             THREAD_ID,
             shell({
               status: "completed",
+              goal: parent.goal,
               pendingBackgroundTasks: [
                 { taskId: "child", kind: "subagent", childThreadId: CHILD_THREAD_ID },
               ],
@@ -437,7 +446,7 @@ describe("AgentAwarenessRelay", () => {
       yield* relay.publishThread(CHILD_THREAD_ID);
       assert.deepEqual(
         publications.map((publication) => publication.state?.phase),
-        ["running", "waiting_for_input"],
+        [parent.before, "waiting_for_input"],
       );
 
       // Roster churn on the same wait does not alert again.
@@ -473,7 +482,7 @@ describe("AgentAwarenessRelay", () => {
       yield* setChild({ pendingBackgroundTasks: [] });
       yield* relay.publishThread(CHILD_THREAD_ID);
       assert.equal(publications.length, 4);
-      assert.equal(publications[3]?.state?.phase, "running");
+      assert.equal(publications[3]?.state?.phase, parent.before);
     }),
   );
 

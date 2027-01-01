@@ -419,9 +419,15 @@ function resolveAgentAwarenessRelayPublishSnapshot(input: {
     ...awarenessInput,
     pendingSubagentRequest: input.pendingSubagentRequest,
   });
+  // A child's request outranks the parent's blocked goal, so the goal is left out of the
+  // parent's own phase: both read as waiting for input, and the child's request would be lost.
   const childDrivesWait =
     input.pendingSubagentRequest !== null &&
-    state?.phase !== projectThreadAwarenessV2(awarenessInput)?.phase;
+    state?.phase !==
+      projectThreadAwarenessV2({
+        ...awarenessInput,
+        thread: { ...input.thread.value, goal: null },
+      })?.phase;
   const ownRequest = input.thread.value.pendingRuntimeRequest;
   const subagentWait = childDrivesWait ? input.pendingSubagentRequest : null;
   // A blocked goal has no request, so its run tells one block from the next.
