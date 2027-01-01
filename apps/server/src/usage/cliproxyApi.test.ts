@@ -1,5 +1,7 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { describe, expect, it } from "@effect/vitest";
+import { UsageLimitSourceSnapshots } from "@t3tools/contracts/providerUsageLimits";
+import { UsageLimitSourceId } from "@t3tools/contracts/usageLimitSourceId";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Schema from "effect/Schema";
@@ -48,6 +50,8 @@ const RequestBody = Schema.Struct({
 type RequestBody = typeof RequestBody.Type;
 const decodeRequest = Schema.decodeUnknownSync(Schema.fromJsonString(RequestBody));
 const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
+const encodeSources = Schema.encodeSync(UsageLimitSourceSnapshots);
+const decodeSources = Schema.decodeSync(UsageLimitSourceSnapshots);
 
 function fixture(
   options: {
@@ -156,6 +160,38 @@ describe("CLIProxyAPI hub failures", () => {
 });
 
 describe("CLIProxyAPI built-in management API", () => {
+  it.effect("keeps hub accounts and short windows on the wire when email is blank", () =>
+    Effect.gen(function* () {
+      const test = fixture({
+        accounts: [
+          { ...accounts[0]!, email: "   " },
+          { ...accounts[1]!, email: " b@example.com " },
+        ],
+        upstream: (request) => ({
+          status: 200,
+          body: request.url?.endsWith("/usage")
+            ? { rate_limit: { primary_window: { used_percent: 25, limit_window_seconds: 90 } } }
+            : { credits: [] },
+        }),
+      });
+      const { accounts: readings } = yield* (yield* test.api).readAccounts(config);
+      expect(readings.map((account) => account.email)).toEqual([undefined, "b@example.com"]);
+      const encoded = encodeSources([
+        {
+          id: UsageLimitSourceId.make("hub"),
+          kind: "cliproxy",
+          label: "Hub",
+          checkedAt: readings[0]!.usageLimits.checkedAt,
+          accounts: readings,
+        },
+      ]);
+      const [hub] = decodeSources(encoded);
+      expect(hub?.accounts.map((account) => account.usageLimits.windows[0]?.usedPercent)).toEqual([
+        25, 25,
+      ]);
+    }),
+  );
+
   it.effect(
     "reads both accounts and their earliest unexpired credits without plugin endpoints",
     () =>

@@ -18,12 +18,10 @@ describe("claudeUsageResponseToLimits", () => {
             five_hour: { utilization: 54, resets_at: "2026-07-18T14:39:00Z" },
             seven_day: { utilization: 18.4, resets_at: "2026-07-24T08:59:00+00:00" },
             seven_day_opus: { utilization: 3, resets_at: null },
-            ...({
-              model_scoped: [
-                { display_name: "Fable", utilization: 73, resets_at: "2026-07-24T08:59:00Z" },
-                { display_name: "Ghost", utilization: null, resets_at: null },
-              ],
-            } as object),
+            model_scoped: [
+              { display_name: " Fable ", utilization: 73, resets_at: "2026-07-24T08:59:00Z" },
+              { display_name: "Ghost", utilization: null, resets_at: null },
+            ],
             extra_usage: {
               is_enabled: false,
               monthly_limit: null,
@@ -65,6 +63,28 @@ describe("claudeUsageResponseToLimits", () => {
         ],
       },
     });
+  });
+
+  it("does not route events for an unnamed bucket to a different model", () => {
+    const { limits, names } = claudeUsageResponseToLimits({
+      checkedAt,
+      response: {
+        rate_limits_available: true,
+        rate_limits: {
+          model_scoped: [
+            { display_name: "  ", utilization: 25, resets_at: null },
+            { display_name: "Fable", utilization: 73, resets_at: null },
+          ],
+        },
+      },
+    });
+    expect(limits.windows.map((window) => window.id)).toEqual(["seven_day_fable"]);
+    expect(
+      claudeRateLimitEventToUpdate(
+        { status: "allowed", rateLimitType: "seven_day_overage_included", utilization: 0.5 },
+        names,
+      ),
+    ).toBeUndefined();
   });
 
   it("gives an unstarted session the weekly reset while the weekly limit is spent", () => {

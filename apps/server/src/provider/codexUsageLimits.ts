@@ -57,6 +57,13 @@ function labelForKind(kind: ServerProviderUsageWindow["kind"]): string {
   return kind === "session" ? "Session" : kind === "weekly" ? "Weekly" : "Monthly";
 }
 
+function windowMinutes(value: number | null | undefined, fallback: number): number {
+  if (typeof value !== "number" || value < 0) return fallback;
+  // Hubs report seconds. Keep a positive window even when it lasts less than a minute.
+  const minutes = value > 0 ? Math.max(1, Math.round(value)) : value;
+  return Number.isSafeInteger(minutes) ? minutes : fallback;
+}
+
 /** primary/secondary are positions; without windowDurationMins, paid plans use 5-hour/weekly windows and Free/Go use monthly. */
 function codexRateLimitsToWindows(
   snapshot: CodexRateLimitSnapshot,
@@ -71,8 +78,7 @@ function codexRateLimitsToWindows(
   const windows: ServerProviderUsageWindow[] = [];
   for (const [id, window, fallbackMins] of positions) {
     if (!window || !Number.isFinite(window.usedPercent)) continue;
-    const windowDurationMins =
-      typeof window.windowDurationMins === "number" ? window.windowDurationMins : fallbackMins;
+    const windowDurationMins = windowMinutes(window.windowDurationMins, fallbackMins);
     const kind = kindForDuration(windowDurationMins);
     const resetsAt = isoFromEpochSeconds(window.resetsAt);
     windows.push({
@@ -108,8 +114,9 @@ function codexResetCreditsToContract(
     .filter((value): value is number => typeof value === "number");
   const nextExpiresAt =
     expiries.length > 0 ? isoFromEpochSeconds(Math.min(...expiries)) : undefined;
+  const availableCount = Math.floor(summary.availableCount);
   return {
-    availableCount: Math.max(0, summary.availableCount),
+    availableCount: Number.isSafeInteger(availableCount) ? Math.max(0, availableCount) : 0,
     ...(nextExpiresAt ? { nextExpiresAt } : {}),
   };
 }
