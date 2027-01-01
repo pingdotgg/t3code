@@ -2981,7 +2981,6 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
           // Cursor only keeps a run in conversation history once it saves its first checkpoint.
           const promptDropped =
             (input.status === "failed" || input.status === "cancelled") &&
-            !input.context.compacted &&
             input.context.prompt !== undefined &&
             !(yield* (
               input.context.session.runCheckpointed?.(input.context.run.runId) ??

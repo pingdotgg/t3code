@@ -650,19 +650,22 @@ describe("CursorAdapter", () => {
         agentId: "native-cursor-dropped",
         runCheckpointed: (runId) =>
           Effect.succeed(runId !== undefined && checkpointedRuns.has(runId)),
-        onSend: ({ agentId, runId }) =>
+        onSend: ({ emitDelta, agentId, runId }) =>
           Effect.succeed({
             agentId,
             runId,
             cancel: Effect.void,
-            wait: Effect.succeed(
-              cursorRunResult("error", {
-                id: runId,
-                error: {
-                  message:
-                    'AI Model Not Found Invalid parameters for registry model: "gemini-4-neon"',
-                },
-              }),
+            // Cursor can compact the conversation before it saves the run's prompt.
+            wait: Effect.suspend(() => emitDelta({ type: "summary-completed" })).pipe(
+              Effect.as(
+                cursorRunResult("error", {
+                  id: runId,
+                  error: {
+                    message:
+                      'AI Model Not Found Invalid parameters for registry model: "gemini-4-neon"',
+                  },
+                }),
+              ),
             ),
           }),
       });
