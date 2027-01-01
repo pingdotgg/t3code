@@ -1,7 +1,9 @@
 package expo.modules.t3voicetranscription
 
 import android.content.Context
+import android.content.res.Resources
 import android.icu.util.ULocale
+import android.view.inputmethod.InputMethodManager
 import com.google.mlkit.genai.common.DownloadStatus
 import com.google.mlkit.genai.common.FeatureStatus
 import com.google.mlkit.genai.common.GenAiException
@@ -32,6 +34,23 @@ internal fun speechLocale(systemLocale: Locale): Locale {
   val simplifiedChinese = locale.language == "zh" &&
     (locale.script == "Hans" || (locale.script.isEmpty() && locale.country == "CN"))
   return if (simplifiedChinese) Locale.forLanguageTag("cmn-Hans-CN") else locale
+}
+
+/** The language of the keyboard the user types with, then the device language. */
+internal fun speechLocales(context: Context): List<Locale> = listOfNotNull(
+  keyboardLocale(context),
+  Resources.getSystem().configuration.locales[0]
+).map(::speechLocale).distinct()
+
+private fun keyboardLocale(context: Context): Locale? {
+  val subtype = context.getSystemService(InputMethodManager::class.java)
+    ?.currentInputMethodSubtype
+    ?.takeIf { it.mode == "keyboard" }
+    ?: return null
+  // Some keyboards set only the older locale field, such as pt_BR.
+  @Suppress("DEPRECATION")
+  val tag = subtype.languageTag.ifEmpty { subtype.locale.split('_').take(2).joinToString("-") }
+  return Locale.forLanguageTag(tag).takeIf { it.language.isNotEmpty() }
 }
 
 private val recognitionModes = listOf(
@@ -82,10 +101,34 @@ internal suspend fun prepareGoogleVoiceTranscription(
   locale: Locale,
   createClient: (Locale, Int) -> GoogleSpeechClient
 ): Pair<Locale, Int> = findSpeechModel(locale, createClient, ::prepareModel)
-  ?: throw VoiceTranscriptionException(
-    "unavailable",
-    "On-device voice transcription is not available for this device language."
-  )
+  ?: throw unavailableLanguage()
+
+private fun unavailableLanguage() = VoiceTranscriptionException(
+  "unavailable",
+  "On-device voice transcription is not available for this device language."
+)
+
+/**
+ * Prepares the first of [locales] with a model. A failed download moves on to the next locale, so
+ * the keyboard's language can't block a device language that is ready.
+ */
+internal suspend fun prepareGoogleVoiceTranscription(
+  locales: List<Locale>,
+  createClient: (Locale, Int) -> GoogleSpeechClient
+): Pair<Locale, Int> {
+  var failure: Exception? = null
+  for (locale in locales.dropLast(1)) {
+    try {
+      findSpeechModel(locale, createClient, ::prepareModel)?.let { return it }
+    } catch (error: GenAiException) {
+      failure = failure ?: error
+    } catch (error: VoiceTranscriptionException) {
+      failure = failure ?: error
+    }
+  }
+  return findSpeechModel(locales.last(), createClient, ::prepareModel)
+    ?: throw failure ?: unavailableLanguage()
+}
 
 private suspend fun prepareModel(client: GoogleSpeechClient): Boolean = try {
   val status = client.checkStatus()

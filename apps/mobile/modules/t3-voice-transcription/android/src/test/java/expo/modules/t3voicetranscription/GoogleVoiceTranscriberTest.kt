@@ -5,6 +5,7 @@ import com.google.mlkit.genai.common.GenAiException
 import com.google.mlkit.genai.speechrecognition.SpeechRecognizerOptions
 import com.google.mlkit.genai.speechrecognition.SpeechRecognizerResponse
 import java.util.Locale
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.flow
@@ -176,6 +177,62 @@ class GoogleVoiceTranscriberTest {
         }
       )
     }
+  }
+
+  @Test
+  fun preparesTheKeyboardLanguageBeforeTheDeviceLanguage() = runBlocking {
+    val basic = SpeechRecognizerOptions.Mode.MODE_BASIC
+    val models = setOf("en-US", "pt-BR", "es-ES")
+
+    fun client(locale: Locale, mode: Int): GoogleSpeechClient =
+      if (mode == basic && locale.toLanguageTag() in models) {
+        Client(FeatureStatus.DOWNLOADABLE)
+      } else {
+        Client(FeatureStatus.UNAVAILABLE)
+      }
+
+    for ((keyboard, expected) in listOf(
+      "pt-BR" to "pt-BR",
+      "es-MX" to "es-ES",
+      "ka-GE" to "en-US"
+    )) {
+      val locales = listOf(Locale.forLanguageTag(keyboard), Locale.US)
+      val model = prepareGoogleVoiceTranscription(locales, ::client)
+      assertEquals(keyboard, Locale.forLanguageTag(expected) to basic, model)
+    }
+    val unsupported = listOf("ka-GE", "hy-AM").map(Locale::forLanguageTag)
+    val result = runCatching { prepareGoogleVoiceTranscription(unsupported, ::client) }
+    assertEquals("unavailable", (result.exceptionOrNull() as VoiceTranscriptionException).code)
+  }
+
+  @Test
+  fun failedKeyboardDownloadFallsBackToTheDeviceLanguage() = runBlocking {
+    val locales = listOf(Locale.forLanguageTag("pt-BR"), Locale.US)
+    val error = GenAiException(
+      Exception("Download failed"),
+      GenAiException.ErrorCode.NOT_ENOUGH_DISK_SPACE
+    )
+    for (deviceStatus in listOf(FeatureStatus.AVAILABLE, FeatureStatus.UNAVAILABLE)) {
+      val keyboard = Client(FeatureStatus.DOWNLOADABLE, onDownload = { throw error })
+      val result = runCatching {
+        prepareGoogleVoiceTranscription(locales) { locale, _ ->
+          if (locale == Locale.US) Client(deviceStatus) else keyboard
+        }
+      }
+      if (deviceStatus == FeatureStatus.AVAILABLE) {
+        assertEquals(Locale.US, result.getOrThrow().first)
+      } else {
+        assertEquals(error, result.exceptionOrNull())
+      }
+      assertTrue(keyboard.closed)
+    }
+    val cancelled = runCatching {
+      prepareGoogleVoiceTranscription(locales) { locale, _ ->
+        assertEquals(locales.first(), locale)
+        Client(FeatureStatus.DOWNLOADABLE, onDownload = { throw CancellationException() })
+      }
+    }
+    assertTrue(cancelled.exceptionOrNull() is CancellationException)
   }
 
   @Test

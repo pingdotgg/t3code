@@ -4,6 +4,7 @@ import {
   retriesKeptDictation,
   resolveVoiceInputState,
   VoiceTranscriptionError,
+  onDeviceDictationLocales,
   throwIfVoiceTranscriptionAborted,
   voiceInputBlocksSubmission,
   type PreparedVoiceTranscription,
@@ -62,24 +63,36 @@ function normalizeDecibels(decibels: number): number {
   return Math.sqrt((10 ** (decibels / 20) - floor) / (1 - floor));
 }
 
-/** The first of the user's languages Apple's on-device model supports. */
+/** The keyboard's language, then the device languages: the first the on-device model supports. */
 async function prepareAppleLocale(signal: AbortSignal): Promise<string> {
   const voice = getNativeVoice();
-  for (const locale of voice.preferredLocales()) {
+  const keyboard = await voice.keyboardLocale().catch(() => undefined);
+  throwIfVoiceTranscriptionAborted(signal);
+  const locales = onDeviceDictationLocales(keyboard, voice.preferredLocales());
+  let keyboardFailure: VoiceTranscriptionError | undefined;
+  for (const [index, locale] of locales.entries()) {
+    const fromKeyboard = keyboard !== undefined && index === 0;
     let supported: string | undefined;
     try {
-      supported = await voice.prepareAppleSpeech(locale);
+      supported = await voice.prepareAppleSpeech(locale, fromKeyboard);
     } catch (cause) {
       throwIfVoiceTranscriptionAborted(signal);
-      throw new VoiceTranscriptionError({
+      const failure = new VoiceTranscriptionError({
         code: "preparation-failed",
         ...translatableMessage(msg("Voice transcription could not prepare this language.")),
         cause,
       });
+      if (!fromKeyboard) throw failure;
+      // A keyboard model that fails to download must not block a device language that is ready.
+      keyboardFailure = failure;
+      continue;
     }
     throwIfVoiceTranscriptionAborted(signal);
+    // Android answers an unsupported language with any installed one. Only a device language takes it.
+    if (fromKeyboard && supported?.split(/[-_]/)[0] !== locale.split("-")[0]) continue;
     if (supported !== undefined) return supported;
   }
+  if (keyboardFailure) throw keyboardFailure;
   throw new VoiceTranscriptionError({
     code: "unsupported-locale",
     ...translatableMessage(msg("Voice transcription does not support any of your languages.")),
