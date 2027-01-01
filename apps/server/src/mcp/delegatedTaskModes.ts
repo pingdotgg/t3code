@@ -1,6 +1,7 @@
 import type { ProviderOptionDescriptor, ProviderOptionSelection } from "@t3tools/contracts/model";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
+  ORCHESTRATOR_MCP_RUNNING_TASK_NEXT,
   OrchestratorMcpFailure,
   type OrchestratorMcpDelegateTaskInput,
   type OrchestratorMcpInteractionMode,
@@ -73,21 +74,28 @@ export function resolveRuntimeMode(
   );
 }
 
+/** A mode that stops a child at approvals, when the caller itself asked for it. */
+export const asksForApprovals = (
+  requested: string | undefined,
+): requested is "approval-required" | "auto-accept-edits" =>
+  requested === "approval-required" || requested === "auto-accept-edits";
+
 /**
  * Agents narrow a child for "read-only" work nobody asked to supervise, and it then stops at every
- * approval. The note leads `next` only when the caller itself asked for the narrower mode.
+ * approval. The note leads `next` only when the caller itself asked for the narrower mode and the
+ * child has not ended: a finished linked child's `next` names the question it left open.
  */
 export const withNarrowedModeNote = <A extends { readonly next?: unknown }>(
   result: A,
   parentMode: RuntimeMode,
   requested: string | undefined,
 ): A =>
-  typeof result.next === "string" &&
-  (requested === "approval-required" || requested === "auto-accept-edits") &&
+  result.next === ORCHESTRATOR_MCP_RUNNING_TASK_NEXT &&
+  asksForApprovals(requested) &&
   runtimeModeRank(requested) < runtimeModeRank(parentMode)
     ? {
         ...result,
-        next: `This child runs in ${requested}, below your ${parentMode}, so it may stop until the user approves. If the user asked to supervise it, leave it running. Otherwise cancel it with task_cancel and start it again without runtimeMode, with limits such as read-only in \`task\`. ${result.next}`,
+        next: `This child runs in ${requested}, below your ${parentMode}, so it may stop until the user approves. Leave it running if the user asked in any words to see, approve or follow what it does, or if you are unsure. Only if you know you chose this mode by mistake, such as just to make it read-only, cancel it with task_cancel and start it again without runtimeMode, with limits such as read-only in \`task\`. ${result.next}`,
       }
     : result;
 

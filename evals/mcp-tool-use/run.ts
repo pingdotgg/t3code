@@ -271,6 +271,11 @@ const McpToolUseCallsExpect = Schema.Struct({
   calls: Schema.optional(Schema.Array(McpToolUseExpectedCall)),
   /** Each entry matches a different call, and no call matches two entries; tool names are exact. */
   distinctCalls: Schema.optional(Schema.Array(McpToolUseCall)),
+  /**
+   * `args` per child left at the end: one for each accepted `delegate_task` whose task no accepted
+   * `task_cancel` names. Each matches a different child, and no other child is left.
+   */
+  liveDelegates: Schema.optional(Schema.Array(Schema.Record(Schema.String, Schema.Unknown))),
   minCalls: Schema.optional(Schema.Record(Schema.String, Schema.Number)),
   /** The "*" key caps all attempted tool calls, including failed ones. */
   maxCalls: Schema.optional(Schema.Record(Schema.String, Schema.Number)),
@@ -3184,6 +3189,25 @@ export const gradeSample = (
         matchesDistinct(
           expected,
           calls.map((request) => ({ request, brief: "" })),
+        ),
+    );
+  }
+  if (expect.liveDelegates !== undefined) {
+    const accepted = calls.filter((call) => call.failed === false);
+    const cancelled = accepted.flatMap(({ tool, input }) =>
+      tool === "task_cancel" && isRecord(input) ? [input.taskId] : [],
+    );
+    const live = accepted.filter(
+      ({ tool, output }) =>
+        tool === "delegate_task" &&
+        !cancelled.includes(/"taskId":\s*"([^"]+)"/.exec(output ?? "")?.[1]),
+    );
+    add(
+      "liveDelegates",
+      live.length === expect.liveDelegates.length &&
+        matchesDistinct(
+          expect.liveDelegates,
+          live.map(({ input }) => ({ request: input, brief: "" })),
         ),
     );
   }

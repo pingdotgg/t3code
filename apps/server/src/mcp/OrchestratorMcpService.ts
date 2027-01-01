@@ -186,6 +186,7 @@ import * as SpawnGroup from "./spawnGroup.ts";
 import * as Metrics from "../observability/Metrics.ts";
 import * as HistoryReads from "../diagnostics/HistoryReads.ts";
 import {
+  asksForApprovals,
   interactionModeRank,
   refuseAgentModePick,
   resolveInteractionMode,
@@ -3792,7 +3793,11 @@ const make = Effect.gen(function* () {
           ? undefined
           : PeerForwarding.remoteTarget(callerScope, input.target.environmentId);
       if (input.target !== undefined && environmentId !== undefined) {
-        const { scope, parent } = yield* loadThreadCaller(callerScope, "delegate_task");
+        yield* requireCapability(callerScope);
+        const scope = yield* requireThreadScope(callerScope, "delegate_task");
+        const parent = asksForApprovals(input.runtimeMode)
+          ? yield* loadCallerRecords(scope.thread.threadId, [])
+          : undefined;
         // The task's child runs as an ordinary thread there; this thread keeps the task.
         const { taskId } = yield* remoteDelegation.delegate(scope, {
           ...input,
@@ -3802,7 +3807,9 @@ const make = Effect.gen(function* () {
         const answer = yield* input.mode === "wait"
           ? awaitTask(scope, taskId, taskId, input.timeoutMs)
           : readTask(scope, taskId, "delegate_task");
-        return withNarrowedModeNote(answer, parent.thread.runtimeMode, input.runtimeMode);
+        return parent === undefined
+          ? answer
+          : withNarrowedModeNote(answer, parent.thread.runtimeMode, input.runtimeMode);
       }
       const { scope, parent } = yield* loadThreadCaller(callerScope, "delegate_task");
       const otherProject =
