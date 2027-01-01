@@ -871,6 +871,14 @@ describe("AntigravityAdapter compaction", () => {
           });
           yield* reply(ctrl, "Done.", 2_100);
         }, Effect.orDie),
+        // `/compact` without a usage report leaves only the last turn's, which no longer holds.
+        () => record("CHECKPOINT", "Silent summary.", 2_100),
+        // Stopped in the reply, before it reports the new context's usage.
+        Effect.fn(function* (ctrl) {
+          yield* ctrl.emitSessionUpdate(usage(41_000));
+          yield* record("CHECKPOINT", "Stopped summary.", 41_000);
+          yield* ctrl.emitSessionUpdate(u.msg("Cut off"));
+        }, Effect.orDie),
         // The reply between two compactions is recorded without tokens, like one still unanswered.
         Effect.fn(function* (ctrl) {
           yield* reply(ctrl, "Reading.", 40_000);
@@ -932,6 +940,14 @@ describe("AntigravityAdapter compaction", () => {
       assert.deepEqual(yield* settle(yield* agy.thread.startTurn("Continue.")), {
         rows: ["Reading.", ["Protocol summary.", 20_000, undefined], "Done."],
         used: 2_100,
+      });
+      assert.deepEqual(yield* settle(yield* agy.thread.compact("Compact the conversation.")), {
+        rows: [["Silent summary.", 2_100, undefined]],
+        used: undefined,
+      });
+      assert.deepEqual(yield* settle(yield* agy.thread.startTurn("Stop in the reply.")), {
+        rows: ["Cut off", ["Stopped summary.", 41_000, undefined]],
+        used: undefined,
       });
       assert.deepEqual(yield* settle(yield* agy.thread.startTurn("Stop on a compaction.")), {
         rows: [

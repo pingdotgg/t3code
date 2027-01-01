@@ -2165,6 +2165,7 @@ export const readAntigravityTurnRecord = Effect.fn("readAntigravityTurnRecord")(
       const compactions: Array<AcpRecordedCompaction> = [];
       let model: string | undefined;
       let promptSeen = false;
+      let answered = false;
       let nextReplyTokens: number | undefined;
       let last: TranscriptStep | undefined;
       for (let index = lines.length - 1; index >= 0; index -= 1) {
@@ -2178,14 +2179,16 @@ export const readAntigravityTurnRecord = Effect.fn("readAntigravityTurnRecord")(
         if (step.type === "USER_INPUT") promptSeen = true;
         if (step.type === "PLANNER_RESPONSE") {
           if (!promptSeen) model ??= step.model?.trim() || undefined;
+          answered = true;
           nextReplyTokens = transcriptPromptTokenCount(step);
         }
         if (step.type === "CHECKPOINT") {
           const compaction = inTurn ? transcriptCompaction(step, nextReplyTokens) : undefined;
           if (compaction !== undefined && createdAt !== undefined) {
             const compactionId = `checkpoint:${step.step_index}`;
-            compactions.unshift({ compactionId, createdAt, ...compaction });
+            compactions.unshift({ compactionId, createdAt, answered, ...compaction });
           }
+          answered = false;
           nextReplyTokens = undefined;
         }
         if (
