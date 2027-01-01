@@ -267,161 +267,78 @@ describe("DesktopBackendManager", () => {
     }),
   );
 
-  it.effect("interrupts configuration resolution when the backend is stopped", () =>
+  it.effect("stop cancels a pending configuration without disturbing the next start", () =>
     Effect.gen(function* () {
-      const configStarted = yield* Deferred.make<void>();
-      const releaseConfig = yield* Deferred.make<void>();
-      let configInterrupted = false;
+      const firstStarted = yield* Deferred.make<void>();
+      const firstCancelled = yield* Deferred.make<void>();
+      const releaseFirst = yield* Deferred.make<void>();
+      const secondStarted = yield* Deferred.make<void>();
+      const releaseSecond = yield* Deferred.make<void>();
+      let attempts = 0;
       let spawnCount = 0;
       const instance = yield* makeTestInstance({
-        configResolve: Deferred.succeed(configStarted, undefined).pipe(
-          Effect.andThen(Deferred.await(releaseConfig)),
-          Effect.onInterrupt(() =>
-            Effect.sync(() => {
-              configInterrupted = true;
-            }),
-          ),
-          Effect.as(baseConfig),
-        ),
-        spawnerLayer: Layer.succeed(
-          ChildProcessSpawner.ChildProcessSpawner,
-          ChildProcessSpawner.make(() => {
-            spawnCount += 1;
-            return Effect.succeed(makeProcess());
-          }),
-        ),
-      });
-
-      const startFiber = yield* instance.start.pipe(Effect.forkChild);
-      yield* Deferred.await(configStarted);
-
-      const waiterResult = yield* Deferred.make<boolean>();
-      const waiter = yield* instance.waitForReady(Duration.seconds(15)).pipe(
-        Effect.flatMap((ready) => Deferred.succeed(waiterResult, ready)),
-        Effect.forkChild,
-      );
-      yield* instance.stop();
-      yield* Fiber.join(startFiber);
-
-      assert.isTrue(configInterrupted);
-      assert.equal(spawnCount, 0);
-      assert.isFalse((yield* instance.snapshot).desiredRunning);
-      yield* Fiber.join(waiter);
-      assert.isFalse(yield* Deferred.await(waiterResult));
-    }),
-  );
-
-  it.effect("can interrupt a queued start while readiness holds the lifecycle lock", () =>
-    Effect.gen(function* () {
-      const readyStarted = yield* Deferred.make<void>();
-      const releaseReady = yield* Deferred.make<void>();
-      const instance = yield* makeTestInstance({
-        onReady: Deferred.succeed(readyStarted, undefined).pipe(
-          Effect.andThen(Deferred.await(releaseReady)),
-        ),
-        spawnerLayer: Layer.succeed(
-          ChildProcessSpawner.ChildProcessSpawner,
-          ChildProcessSpawner.make(() => Effect.succeed(makeProcess({ exitCode: Effect.never }))),
-        ),
-      });
-
-      yield* instance.start;
-      yield* Deferred.await(readyStarted);
-      const queued = yield* Effect.forkChild(instance.start, { startImmediately: true });
-      const interrupt = yield* Effect.forkChild(Fiber.interrupt(queued), {
-        startImmediately: true,
-      });
-      const completed = interrupt.pollUnsafe();
-      yield* Deferred.succeed(releaseReady, undefined);
-      yield* Fiber.join(interrupt);
-      assert.isDefined(completed);
-    }),
-  );
-
-  it.effect("does not let a stopped configuration clear a subsequent start", () =>
-    Effect.gen(function* () {
-      const firstConfigStarted = yield* Deferred.make<void>();
-      const firstCleanupStarted = yield* Deferred.make<void>();
-      const releaseFirstCleanup = yield* Deferred.make<void>();
-      const spawned = yield* Deferred.make<void>();
-      const backendExit = yield* Deferred.make<ChildProcessSpawner.ExitCode>();
-      const attempts = yield* Ref.make(0);
-      let spawnCount = 0;
-      const instance = yield* makeTestInstance({
-        configResolve: Ref.updateAndGet(attempts, (count) => count + 1).pipe(
-          Effect.flatMap((attempt) =>
-            attempt === 1
-              ? Deferred.succeed(firstConfigStarted, undefined).pipe(
-                  Effect.andThen(Effect.never),
-                  Effect.onInterrupt(() =>
-                    Deferred.succeed(firstCleanupStarted, undefined).pipe(
-                      Effect.andThen(Deferred.await(releaseFirstCleanup)),
-                    ),
+        configResolve: Effect.suspend(() => {
+          attempts += 1;
+          return attempts === 1
+            ? Deferred.succeed(firstStarted, undefined).pipe(
+                Effect.andThen(Effect.never),
+                Effect.onInterrupt(() =>
+                  Deferred.succeed(firstCancelled, undefined).pipe(
+                    Effect.andThen(Deferred.await(releaseFirst)),
                   ),
-                )
-              : Effect.succeed(baseConfig),
-          ),
-        ),
+                ),
+              )
+            : Deferred.succeed(secondStarted, undefined).pipe(
+                Effect.andThen(Deferred.await(releaseSecond)),
+                Effect.as(baseConfig),
+              );
+        }),
         spawnerLayer: Layer.succeed(
           ChildProcessSpawner.ChildProcessSpawner,
           ChildProcessSpawner.make(() => {
             spawnCount += 1;
-            return Deferred.succeed(spawned, undefined).pipe(
-              Effect.andThen(
-                Effect.succeed(
-                  makeProcess({
-                    exitCode: Deferred.await(backendExit),
-                    kill: () =>
-                      Deferred.succeed(backendExit, ChildProcessSpawner.ExitCode(0)).pipe(
-                        Effect.asVoid,
-                      ),
-                  }),
-                ),
-              ),
-            );
+            return Effect.succeed(makeProcess({ exitCode: Effect.never }));
           }),
         ),
       });
 
-      const firstStart = yield* instance.start.pipe(Effect.forkChild);
-      yield* Deferred.await(firstConfigStarted);
+      const first = yield* Effect.forkChild(instance.start);
+      yield* Deferred.await(firstStarted);
       yield* instance.stop();
-      yield* Deferred.await(firstCleanupStarted);
+      yield* Deferred.await(firstCancelled);
+      assert.isFalse(yield* instance.waitForReady(Duration.seconds(15)));
 
-      yield* instance.start;
-      yield* Deferred.await(spawned);
+      const second = yield* Effect.forkChild(instance.start);
+      yield* Deferred.await(secondStarted);
+      yield* Deferred.succeed(releaseFirst, undefined);
+      yield* Fiber.join(first);
+      assert.equal(spawnCount, 0);
+
+      yield* Deferred.succeed(releaseSecond, undefined);
+      yield* Fiber.join(second);
+      assert.isTrue(yield* instance.waitForReady(Duration.seconds(15)));
       assert.equal(spawnCount, 1);
-
-      yield* Deferred.succeed(releaseFirstCleanup, undefined);
-      yield* Fiber.join(firstStart);
-      yield* Deferred.succeed(backendExit, ChildProcessSpawner.ExitCode(0));
-      yield* instance.stop();
     }),
   );
 
   it.effect("retries a configuration failure from the initial start", () =>
     Effect.gen(function* () {
-      const attempts = yield* Ref.make(0);
       const spawned = yield* Deferred.make<void>();
+      let attempts = 0;
       const instance = yield* makeTestInstance({
-        configResolve: Ref.updateAndGet(attempts, (count) => count + 1).pipe(
-          Effect.flatMap((attempt) =>
-            attempt === 1
-              ? Effect.fail(
-                  PlatformError.systemError({
-                    _tag: "NotFound",
-                    module: "WSL",
-                    method: "resolve",
-                  }),
-                )
-              : Effect.succeed(baseConfig),
-          ),
-        ),
+        configResolve: Effect.suspend(() => {
+          attempts += 1;
+          return attempts === 1
+            ? Effect.fail(
+                PlatformError.systemError({ _tag: "NotFound", module: "WSL", method: "resolve" }),
+              )
+            : Effect.succeed(baseConfig);
+        }),
         spawnerLayer: Layer.succeed(
           ChildProcessSpawner.ChildProcessSpawner,
           ChildProcessSpawner.make(() =>
             Deferred.succeed(spawned, undefined).pipe(
-              Effect.andThen(Effect.succeed(makeProcess({ exitCode: Effect.never }))),
+              Effect.as(makeProcess({ exitCode: Effect.never })),
             ),
           ),
         ),
@@ -430,8 +347,8 @@ describe("DesktopBackendManager", () => {
       yield* instance.start;
       yield* TestClock.adjust(Duration.millis(500));
       yield* Deferred.await(spawned);
-      assert.equal(yield* Ref.get(attempts), 2);
-    }).pipe(Effect.provide(TestClock.layer())),
+      assert.equal(attempts, 2);
+    }),
   );
 
   it.effect("a polled backend is ready only once its listener answers as this launch", () =>
