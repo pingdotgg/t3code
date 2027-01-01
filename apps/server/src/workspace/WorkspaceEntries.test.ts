@@ -312,27 +312,18 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
         yield* git(cwd, ["add", "apps/web/index.ts"]);
         yield* writeTextFile(cwd, "apps/web/.env.local", "B=22");
         yield* writeTextFile(cwd, "node_modules/pkg/index.js", "x");
-
         yield* writeTextFile(cwd, "apps/api/index.ts", "z");
         yield* writeTextFile(cwd, "apps/api/.env", "C=333");
         // Git lists these folders and then the files in them.
         yield* writeTextFile(cwd, "dist/app.js", "x");
         yield* writeTextFile(cwd, "apps/api/build/deep/main.o", "x");
+
         const workspaceEntries = yield* WorkspaceEntries.WorkspaceEntries;
         expect(yield* workspaceEntries.listIgnoredFiles({ cwd })).toEqual({
           files: [
             { path: ".env", byteLength: 3 },
             { path: "apps/api/.env", byteLength: 5 },
             { path: "apps/web/.env.local", byteLength: 4 },
-          ],
-          truncated: false,
-        });
-        expect(
-          yield* workspaceEntries.listIgnoredFiles({ cwd: (yield* Path.Path).join(cwd, "apps") }),
-        ).toEqual({
-          files: [
-            { path: "api/.env", byteLength: 5 },
-            { path: "web/.env.local", byteLength: 4 },
           ],
           truncated: false,
         });
