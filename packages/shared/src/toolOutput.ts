@@ -63,6 +63,7 @@ interface CompactToolOutput {
   linkedCount?: number;
   unlinkedCount?: number;
   created?: boolean;
+  watching?: boolean;
   state?: "open" | "closed" | "merged";
   guides?: Array<{ outcome: "started" | "running" | "failed" }>;
   checks?: Array<{ rerun: boolean }>;
@@ -194,6 +195,7 @@ export function compactDynamicToolOutput(
       if (typeof count === "number" && Number.isSafeInteger(count)) output[key] = count;
     }
     if (typeof data.created === "boolean") output.created = data.created;
+    if (typeof data.watching === "boolean") output.watching = data.watching;
     if (data.state === "open" || data.state === "closed" || data.state === "merged") {
       output.state = data.state;
     }
@@ -398,17 +400,17 @@ export function toolOutputIndicatesFailure(text: string): boolean {
   );
 }
 
-/** Whether a command failed. A reported exit code outranks text in its output. */
+/** A reported exit code or an explicit result outranks text in the output. */
 export function commandIndicatesFailure(command: {
   readonly exitCode?: number | undefined;
   readonly outputIndicatesFailure?: boolean | undefined;
   readonly output?: string | undefined;
 }): boolean {
   if (command.exitCode !== undefined) return command.exitCode !== 0;
+  if (command.outputIndicatesFailure !== undefined) return command.outputIndicatesFailure;
   const output = command.output ?? "";
   // Exit markers print last, so check the tail as well as the head.
   return (
-    command.outputIndicatesFailure === true ||
     toolOutputIndicatesFailure(output.slice(0, 32_768)) ||
     (output.length > 32_768 && toolOutputIndicatesFailure(output.slice(-32_768)))
   );

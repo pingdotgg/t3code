@@ -1070,6 +1070,23 @@ describe("ChatMarkdown model mentions", () => {
     expect(cell.textContent).not.toContain("model:codex/gpt-6.1");
   });
 
+  it("renders a model in curly quotes or before ’s as a chip and keeps the punctuation", async () => {
+    setup();
+    await using screen = await renderText(
+      "Ask “model:codex/gpt-6.1” for model:codex/gpt-6.1’s view.",
+      {
+        environmentId: EnvironmentId.make("models"),
+      },
+    );
+
+    const paragraph = screen.container.querySelector("p")!;
+    await vi.waitFor(() =>
+      expect(buttonsLabelled(paragraph, "Model GPT-6.1. Show details")).toHaveLength(2),
+    );
+    expect(paragraph.textContent).toMatch(/^Ask “.*” for .*’s view\.$/);
+    expect(paragraph.textContent).not.toContain("model:");
+  });
+
   it("reclassifies chips only when the skills change, not on every renderer update", async () => {
     setup();
     const text = "Plain words.\n\n- Use $design here.\n  - Nested item.";
@@ -1747,6 +1764,25 @@ describe("ChatMarkdown copy", () => {
       expect(pasted.querySelectorAll("table th, table td")).toHaveLength(cells);
     },
   );
+
+  it.each([
+    {
+      label: "a raw HTML image and the paragraph after it",
+      source: '<img alt="Shot" src="https://example.com/shot.png">\n\nText after',
+      text: "![Shot](https://example.com/shot.png)\n\nText after",
+    },
+    {
+      label: "a raw HTML image and the rule after it",
+      source: '<img alt="Shot" src="https://example.com/shot.png">\n\n---\n\nText after',
+      text: "![Shot](https://example.com/shot.png)\n\n---\n\nText after",
+    },
+  ])("keeps $label apart when copied", async ({ source, text }) => {
+    setup();
+    await using screen = await renderText(source);
+    const selection = window.getSelection()!;
+    selection.selectAllChildren(screen.container);
+    expect(chatMarkdownClipboardPayload(selection)?.text).toBe(text);
+  });
 
   it("keeps a checkbox cell the selection ends at", async () => {
     setup();

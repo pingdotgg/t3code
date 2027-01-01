@@ -6,7 +6,9 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 
 import { threadShellFromProjection } from "../src/orchestration-v2/ProjectionStore.ts";
+import { limitRecoveryCommand } from "../src/orchestration-v2/usageLimitRecovery.ts";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
+import { projectionOf } from "../testkit/story/ThreadCommands.ts";
 
 describe("Spec: Thread Lifecycle (Settle and Archive)", () => {
   it.effect("rejects settling and expectedEmpty metadata claims while a run is active", () => {
@@ -249,6 +251,40 @@ describe("Spec: Thread Lifecycle (Settle and Archive)", () => {
       Story.when(Thread.send(t1, "check 5", scheduled)),
       ...quietRun(/check 5/),
       lastResultIs(null),
+      Story.when(Thread.markUnread(t1)),
+      Story.rejected("OrchestratorDispatchError", /has no completed run to mark unread/),
+    );
+  });
+
+  it.effect("a scheduled run with no reply keeps an unseen failure of the run before it", () => {
+    const story = Story.make({ name: "lifecycle-quiet-run-keeps-failure" });
+    const t1 = Thread.ref("quiet-run-keeps-failure");
+    const scheduled = { scheduledTaskId: ScheduledTaskId.make("schedule:hosts") };
+    return story(
+      Story.runningTurn(t1, "hello"),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.when(Thread.visit(t1)),
+      Story.advance("1 minute"),
+      Story.when(Thread.send(t1, "check 1", scheduled)),
+      Story.turnStarts(t1, /check 1/),
+      Story.emit(
+        Provider.turnFailed(t1, {
+          message: "Provider failed",
+          class: "provider_error",
+          code: "provider_failed",
+        }),
+      ),
+      Story.advance("1 minute"),
+      Story.when(Thread.send(t1, "check 2", scheduled)),
+      Story.turnStarts(t1, /check 2/),
+      Story.advance("1 minute"),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.projection(t1, (p) => {
+        const shell = threadShellFromProjection(p);
+        assert.isTrue(shell.latestRunQuiet);
+        assert.equal(p.runs[1]?.status, "failed");
+        assert.deepEqual(shell.lastResultAt, p.runs[1]?.completedAt);
+      }),
     );
   });
 
@@ -514,4 +550,140 @@ describe("Spec: Thread Lifecycle (Settle and Archive)", () => {
       );
     },
   );
+
+  it.effect(
+    "[#66252] archiving a thread with a running turn stops it as Stop does and leaves no active turn on unarchive",
+    () => {
+      const story = Story.make({ name: "lifecycle-archive-running-turn" });
+      const t1 = Thread.ref("archive-running-turn");
+      return story(
+        Story.runningTurn(t1, "keep working"),
+        Story.when(Thread.archive(t1)),
+        // Stop's interrupt mode: a detach's plain interrupt leaves a provider's background work running.
+        Story.call(Provider.interruptTurn, { threadId: t1, requestRuntimeRestart: true }),
+        Story.succeed(Provider.interruptTurn),
+        Story.emit(Provider.turnInterrupted(t1)),
+        Story.call(Provider.unloadThread, { threadId: t1 }),
+        Story.succeed(Provider.unloadThread),
+        Story.runs(t1, ["interrupted"]),
+        Story.when(Thread.unarchive(t1)),
+        Story.shell(t1, (shell) => assert.isNull(shell.activeRunId)),
+      );
+    },
+  );
+
+  it.effect(
+    "[#66252] archiving a thread while its turn is starting never starts the provider turn",
+    () => {
+      const story = Story.make({ name: "lifecycle-archive-starting-turn" });
+      const parent = Thread.ref("archive-starting-parent");
+      const fork = Thread.ref("archive-starting-fork");
+      return story(
+        Story.runningTurn(parent, "seed thread"),
+        Story.emit(Provider.turnCompleted(parent)),
+        Story.when(Thread.fork(parent, fork)),
+        Story.when(Thread.send(fork, "start on fork")),
+        Story.call(Provider.forkThread, { threadId: fork }),
+
+        // The fork's run is still starting: startTurn has not been called.
+        Story.when(Thread.archive(fork)),
+        Story.runs(fork, ["interrupted"]),
+        Story.when(Thread.unarchive(fork)),
+        Story.shell(fork, (shell) => assert.isNull(shell.activeRunId)),
+      );
+    },
+  );
+
+  it.effect(
+    "[#66252] archiving a restarting turn that holds a delegated result leaves it interrupted",
+    () => {
+      const story = Story.make({
+        name: "lifecycle-archive-restarting-cohort",
+        providers: {
+          codex: {
+            driver: "codex",
+            capabilities: {
+              turns: { supportsActiveSteering: false, supportsSteeringByInterruptRestart: true },
+            },
+          },
+        },
+      });
+      const parent = Thread.ref("archive-restarting-parent");
+      const child = Thread.ref("archive-restarting-child");
+      return story(
+        Story.runningTurn(parent, "delegate a review"),
+        Story.when(Thread.delegate(parent, "review diff", { as: child, completionWake: "always" })),
+        Story.turnStarts(child),
+        Story.emit(Provider.turnCompleted(child)),
+
+        // The steer puts the run back to starting while its old turn is being interrupted.
+        Story.when(Thread.steer(parent, "redirect")),
+        Story.when(Thread.archive(parent)),
+        Story.call(Provider.interruptTurn, { threadId: parent }),
+        Story.succeed(Provider.interruptTurn),
+        Story.emit(Provider.turnInterrupted(parent)),
+        Story.call(Provider.unloadThread, { threadId: parent }),
+        Story.succeed(Provider.unloadThread),
+        Story.runs(parent, ["interrupted", "cancelled"]),
+        Story.when(Thread.unarchive(parent)),
+        Story.shell(parent, (shell) => assert.isNull(shell.activeRunId)),
+      );
+    },
+  );
+
+  it.effect.each([
+    { away: "24 hours", name: "within a day of the reset", resumes: true },
+    { away: "3 days", name: "days after the reset", resumes: false },
+  ] as const)("a thread unarchived $name keeps its armed auto-resume: $resumes", (row) => {
+    const story = Story.make({ name: `lifecycle-unarchive-limited-${row.away}` });
+    const t1 = Thread.ref(`unarchive-limited-${row.away.replace(" ", "-")}`);
+    // The recovery worker's own command: it arms the resume, then sends it after the reset.
+    const recover = Story.when({
+      _tag: "CommandBuilder",
+      label: "usage-limit recovery",
+      threadId: t1,
+      build: Effect.fn("Story.limitRecovery")(function* (ctx, threadId) {
+        const shell = threadShellFromProjection(yield* projectionOf(ctx.orchestrator, threadId));
+        const now = DateTime.toEpochMillis(yield* DateTime.now);
+        const command = limitRecoveryCommand(shell, true, now);
+        assert.isNotNull(command);
+        return command.type === "thread.metadata.update"
+          ? { ...command, automaticLimitRecovery: true as const }
+          : command;
+      }),
+    });
+    return story(
+      Story.runningTurn(t1, "hit the limit"),
+      Story.emit(
+        Provider.turnFailed(t1, {
+          message: "Plan limit reached.",
+          class: "usage_limit",
+          resetInMs: 60 * 60_000,
+        }),
+      ),
+      recover,
+      Story.when(Thread.archive(t1)),
+      Story.advance(row.away),
+      Story.when(Thread.unarchive(t1)),
+      Story.projection(t1, (p) => {
+        assert.isNull(p.thread.archivedAt);
+        assert.equal(p.thread.limitRecovery?.autoResume, row.resumes);
+      }),
+      ...(row.resumes
+        ? [
+            Story.advance("1 hour"),
+            recover,
+            ...Story.turnStarts(t1, /Continue where you left off/),
+            Story.emit(Provider.turnCompleted(t1)),
+          ]
+        : [
+            // The default stays on, and still must not arm the old limit again.
+            Story.projection(t1, (p) => {
+              const now = DateTime.toEpochMillis(p.thread.updatedAt);
+              assert.isNull(limitRecoveryCommand(threadShellFromProjection(p), true, now));
+            }),
+            Story.runs(t1, ["failed"]),
+          ]),
+    );
+  });
 });
