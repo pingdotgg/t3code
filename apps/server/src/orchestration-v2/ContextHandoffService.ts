@@ -319,33 +319,42 @@ export interface SideChatDigestLine {
   readonly line: string;
 }
 
-/** The child threads of the agents a wake reports on. */
-function wakeAgentThreadIds(item: OrchestrationV2TurnItem): ReadonlyArray<ThreadId> {
-  // An update is a question or progress, not a report.
-  if (item.type !== "notification" || item.outcome === "updated") return [];
-  if (item.source.kind === "system") return [];
-  const child = "childThreadId" in item.source ? item.source.childThreadId : undefined;
-  return [...(child ? [child] : []), ...(item.threads ?? []).map(({ threadId }) => threadId)];
-}
-
-/** Lines for the saved reports of these agents. A workflow saves only that it completed. */
+/**
+ * Lines for the saved reports of the agents a wake is about that `reported` lacks, newest first.
+ * Delegated tasks go by task id: one in a linked environment has no child thread here.
+ */
 const readAgentReports = Effect.fn("orchestrationV2.contextHandoff.readAgentReports")(function* (
   projectionStore: Pick<ProjectionStoreV2Shape, "getThreadRecords">,
   threadId: ThreadId,
-  subagentChildThreadIds: ReadonlyArray<ThreadId>,
+  wake: Extract<OrchestrationV2TurnItem, { readonly type: "notification" }>,
+  reported: Set<string | null>,
 ) {
-  if (subagentChildThreadIds.length === 0) return new Map<ThreadId | null, string>();
-  const { subagents } = yield* projectionStore.getThreadRecords(threadId, ["subagents"], {
-    subagentChildThreadIds,
-  });
-  return new Map(
-    subagents
-      .filter((agent) => agent.workflow === undefined && agent.result?.trim())
-      .map(({ childThreadId, title, prompt, status, result }) => [
-        childThreadId,
-        `- Background agent "${compactText(title ?? prompt, 80)}" [${status}] in child thread ${childThreadId}: ${compactText(result ?? "")}`,
-      ]),
+  const { source, threads = [] } = wake;
+  // An update is a question or progress, not a report.
+  if (wake.outcome === "updated" || source.kind === "system") return [];
+  const delegated = source.kind === "delegated_task";
+  const child = "childThreadId" in source && source.childThreadId ? [source.childThreadId] : [];
+  const { subagents } = yield* projectionStore.getThreadRecords(
+    threadId,
+    ["subagents"],
+    delegated
+      ? { subagentIds: source.taskIds }
+      : { subagentChildThreadIds: [...child, ...threads.map((thread) => thread.threadId)] },
   );
+  const lines: Array<string> = [];
+  for (const agent of subagents.toReversed()) {
+    const key = delegated ? agent.id : agent.childThreadId;
+    // A workflow saves only that it completed.
+    if (agent.workflow !== undefined || !agent.result?.trim() || reported.has(key)) continue;
+    reported.add(key);
+    const thread = agent.remoteChild
+      ? `${agent.remoteChild.threadId} (environmentId ${agent.remoteChild.environmentId})`
+      : agent.childThreadId;
+    lines.push(
+      `- Background agent "${compactText(agent.title ?? agent.prompt, 80)}" [${agent.status}] in child thread ${thread}: ${compactText(agent.result)}`,
+    );
+  }
+  return lines;
 });
 
 /**
@@ -361,7 +370,7 @@ export const readSideChatDigest = Effect.fn("orchestrationV2.contextHandoff.read
     summarizedForkRunId?: RunId,
   ) {
     const lines: Array<SideChatDigestLine> = [];
-    const reported = new Set<ThreadId>();
+    const reported = new Set<string | null>();
     let size = 0;
     const forkWake = summarizedForkRunId === undefined ? [] : [summarizedForkRunId];
     for (const selection of [
@@ -375,20 +384,11 @@ export const readSideChatDigest = Effect.fn("orchestrationV2.contextHandoff.read
           limit: SIDE_CHAT_DIGEST_PAGE_SIZE,
           before,
         });
-        const items = visibleConversationItems(source, page);
-        const reports = yield* readAgentReports(
-          projectionStore,
-          source.thread.id,
-          items.flatMap(wakeAgentThreadIds),
-        );
-        for (const item of items) {
-          const agents = wakeAgentThreadIds(item).filter((id) => !reported.has(id));
-          for (const id of agents) reported.add(id);
-          for (const line of [
-            summarizeDeltaItem(item),
-            ...agents.toReversed().map((id) => reports.get(id)),
-          ]) {
-            if (line == null) continue;
+        for (const item of visibleConversationItems(source, page)) {
+          for (const line of item.type === "notification"
+            ? yield* readAgentReports(projectionStore, source.thread.id, item, reported)
+            : [summarizeDeltaItem(item)]) {
+            if (line === null) continue;
             // A truncated line is a V8 slice that keeps the item's whole text alive. The copy lets
             // the page go, so large messages do not pile up across pages.
             lines.push({
