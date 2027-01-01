@@ -38,6 +38,7 @@ final class VTTerminalViewport: UIView {
   private var decorations: [Decoration] = []
   private var defaultPalette = [GhosttyColorRgb](repeating: GhosttyColorRgb(), count: 256)
   private var graphemeBuffer = [UInt8](repeating: 0, count: 32)
+  private var lifecycleObservers: [NSObjectProtocol] = []
   var onReply: ((String) -> Void)?
 
   var hasTerminal: Bool { terminal != nil }
@@ -92,10 +93,49 @@ final class VTTerminalViewport: UIView {
       return true
     }
     ghostty_terminal_set(terminal, GHOSTTY_TERMINAL_OPT_SIZE, unsafeBitCast(size, to: UnsafeRawPointer.self))
+    installLifecycleObservers()
     return true
   }
 
+  private func installLifecycleObservers() {
+    guard lifecycleObservers.isEmpty else { return }
+    let center = NotificationCenter.default
+    lifecycleObservers.append(
+      center.addObserver(
+        forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main
+      ) { [weak self] _ in
+        self?.compressScrollback()
+      }
+    )
+    lifecycleObservers.append(
+      center.addObserver(
+        forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: .main
+      ) { [weak self] _ in
+        self?.handleMemoryWarning()
+      }
+    )
+  }
+
+  func compressScrollback() {
+    guard let terminal else { return }
+    var result = GHOSTTY_TERMINAL_COMPRESSION_RESULT_UNSUPPORTED
+    _ = ghostty_terminal_compress(terminal, GHOSTTY_TERMINAL_COMPRESSION_MODE_FULL, &result)
+  }
+
+  func handleMemoryWarning() {
+    compressScrollback()
+    glyphCache = Array(repeating: [:], count: styledFonts.count)
+    colorCache.removeAll(keepingCapacity: false)
+    runGlyphs.removeAll(keepingCapacity: false)
+    runPositions.removeAll(keepingCapacity: false)
+    glyphRuns.removeAll(keepingCapacity: false)
+    decorations.removeAll(keepingCapacity: false)
+  }
+
   func reset() {
+    let center = NotificationCenter.default
+    for observer in lifecycleObservers { center.removeObserver(observer) }
+    lifecycleObservers.removeAll()
     syncTimeout?.cancel()
     syncTimeout = nil
     if let mouseEvent { ghostty_mouse_event_free(mouseEvent) }
