@@ -282,7 +282,7 @@ const makeWithGitManager = Effect.fn("GitWorkflowService.makeWithGitManager")(fu
 
   const checkoutScope = yield* Effect.scope;
   // A disconnect cancels a switch that is still waiting. Once Git starts, it keeps the lease until
-  // HEAD has moved: killing it between file writes can leave HEAD and the index on the old branch.
+  // the switch is complete: killing it between file writes can leave HEAD and the index on the old branch.
   const runBranchSwitch = <A>(
     rootPath: string,
     checkout: (options: GitVcsDriver.GitSwitchRefOptions) => Effect.Effect<A, GitCommandError>,

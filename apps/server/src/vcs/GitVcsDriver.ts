@@ -249,7 +249,7 @@ export interface GitCommitOptions {
 }
 
 export interface GitSwitchRefOptions {
-  /** Resolves when nobody waits for the switch: Git still writes every file, but its post-checkout hook is stopped. */
+  /** Resolves when nobody waits for the switch: it still completes, but without waiting for hooks. */
   readonly abandoned?: Effect.Effect<void>;
 }
 

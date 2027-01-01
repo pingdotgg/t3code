@@ -1244,19 +1244,25 @@ function trace2ChildKey(record: Record<string, unknown>): string | null {
 const Trace2Record = Schema.Record(Schema.String, Schema.Unknown);
 const decodeTrace2Record = decodeJsonResult(Trace2Record);
 
-// Git starts this hook after the files, the index and HEAD are written. A filter or hook can run
-// its own checkout, which traces to the same file under another session.
-function startedPostCheckoutHook(trace: string): boolean {
+// A checkout runs these only once the files and the index are written.
+const HOOKS_AFTER_CHECKOUT_WRITES = new Set<unknown>([
+  "post-index-change",
+  "reference-transaction",
+  "post-checkout",
+]);
+
+// A filter or hook can run its own Git, which traces to the same file under another session.
+function startedHookAfterCheckoutWrites(trace: string): boolean {
   const lines = trace.split("\n");
   const first = decodeTrace2Record(lines[0] ?? "");
   if (Result.isFailure(first)) return false;
   return lines.some((line) => {
-    if (!line.includes('"post-checkout"')) return false;
+    if (!line.includes('"hook_name"')) return false;
     const record = decodeTrace2Record(line);
     return (
       Result.isSuccess(record) &&
       record.success.event === "child_start" &&
-      record.success.hook_name === "post-checkout" &&
+      HOOKS_AFTER_CHECKOUT_WRITES.has(record.success.hook_name) &&
       record.success.sid === first.success.sid
     );
   });
@@ -13101,7 +13107,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         );
       }
 
-      // Without a trace file the switch still works; it then waits for the hook once abandoned.
+      // Without a trace file the switch still works; it then waits for its hooks once abandoned.
       const traceFile = options?.abandoned
         ? yield* Effect.acquireRelease(
             fileSystem.makeTempFile({ prefix: "t3code-git-switch-", suffix: ".json" }),
@@ -13123,18 +13129,18 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           writesSharedConfig: checkoutArgs[1] === "--track" || (!localInputExists && !remoteExists),
         },
       );
-      const checkoutResult =
+      const finished =
         options?.abandoned && traceFile !== null
           ? yield* Effect.raceFirst(
               checkout,
               options.abandoned.pipe(
                 Effect.andThen(
                   fileSystem.readFileString(traceFile).pipe(
-                    Effect.map(startedPostCheckoutHook),
+                    Effect.map(startedHookAfterCheckoutWrites),
                     Effect.orElseSucceed(() => false),
                     Effect.repeat({
                       until: (started) => started,
-                      schedule: Schedule.spaced("250 millis"),
+                      schedule: Schedule.spaced("50 millis"),
                     }),
                   ),
                 ),
@@ -13142,7 +13148,14 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
               ),
             )
           : yield* checkout;
-      if (checkoutResult !== null && checkoutResult.exitCode !== 0) {
+      // Git was stopped in a hook, which can be before HEAD moved. The files and the index already
+      // match the target, so the same checkout without hooks only has to move HEAD.
+      const checkoutResult =
+        finished ??
+        (yield* checkout.pipe(
+          Effect.provideService(GitVcsDriver.RepositoryHooks, { _tag: "none" }),
+        ));
+      if (checkoutResult.exitCode !== 0) {
         const reason = classifyGitFailure(checkoutResult.stderr);
         // Git prints control characters in a folder name as `?`, so such a name proves nothing.
         const holder =

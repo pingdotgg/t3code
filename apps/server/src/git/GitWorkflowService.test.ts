@@ -15,7 +15,11 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as TestClock from "effect/testing/TestClock";
 
 import { GitCommandError } from "@t3tools/contracts/git";
-import { withGitCheckoutLease, workspaceKey } from "../workspace/workspaceLease.ts";
+import {
+  withGitCheckoutLease,
+  withTurnStartLease,
+  workspaceKey,
+} from "../workspace/workspaceLease.ts";
 import * as ServerConfig from "../config.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as GitWorkflowService from "./GitWorkflowService.ts";
@@ -118,7 +122,11 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("GitWorkflowServi
     }).pipe(Effect.scoped, Effect.provide(layerGitWorkflow())),
   );
 
-  it.effect("an abandoned switch writes every file but does not wait for a stuck hook", () =>
+  it.effect.each([
+    { hook: "post-checkout", action: "switch" },
+    { hook: "post-index-change", action: "switch" },
+    { hook: "post-index-change", action: "create and switch" },
+  ])("an abandoned $action completes although its $hook hook is stuck", ({ hook, action }) =>
     Effect.gen(function* () {
       if (yield* HostProcess.isWindows) return;
       const fs = yield* FileSystem.FileSystem;
@@ -128,19 +136,20 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("GitWorkflowServi
       const root = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
       const cwd = path.join(root, "repo");
       const run = (...args: string[]) => git.execute({ operation: "test.git", cwd, args });
-      const [filtering, resume, stuck] = ["filtering", "resume", "stuck"].map((name) =>
-        path.join(root, name),
-      ) as [string, string, string];
+      const filtering = path.join(root, "filtering");
+      const resume = path.join(root, "resume");
+      const hooked = path.join(root, "hooked");
+      const stuck = path.join(root, "stuck");
       const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-      yield* spawner.exitCode(ChildProcess.make("mkfifo", [filtering, resume, stuck]));
+      yield* spawner.exitCode(ChildProcess.make("mkfifo", [filtering, resume, hooked, stuck]));
       yield* fs.makeDirectory(cwd);
       yield* run("init", "-b", "main");
       yield* run("config", "user.email", "test@example.com");
       yield* run("config", "user.name", "Test");
       const commit = Effect.fnUntraced(function* (content: string) {
-        yield* fs.writeFileString(path.join(cwd, "a.txt"), content);
         yield* fs.writeFileString(path.join(cwd, "z.slow"), content);
         yield* fs.writeFileString(path.join(cwd, ".gitattributes"), "*.slow filter=slow\n");
+        yield* fs.writeFileString(path.join(cwd, "edited.txt"), "committed");
         yield* run("add", ".");
         yield* run("commit", "-m", content);
       });
@@ -148,31 +157,51 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("GitWorkflowServi
       yield* run("checkout", "-b", "topic");
       yield* commit("topic");
       yield* run("checkout", "main");
+      yield* fs.writeFileString(path.join(cwd, "edited.txt"), "local edit");
       yield* run(
         "config",
         "filter.slow.smudge",
         `echo started > '${filtering}'; cat '${resume}' > /dev/null; cat`,
       );
-      const hook = path.join(cwd, ".git/hooks/post-checkout");
-      yield* fs.writeFileString(hook, `#!/bin/sh\ncat '${stuck}'\n`);
-      yield* fs.chmod(hook, 0o755);
+      const hookPath = path.join(cwd, ".git/hooks", hook);
+      yield* fs.writeFileString(
+        hookPath,
+        `#!/bin/sh\necho started > '${hooked}'\ncat '${stuck}'\n`,
+      );
+      yield* fs.chmod(hookPath, 0o755);
 
       const refreshed = yield* Deferred.make<void>();
-      const active = yield* Effect.forkChild(
-        workflow.switchRef(
-          { cwd, refName: "topic" },
-          { afterCheckout: Deferred.succeed(refreshed, undefined).pipe(Effect.asVoid) },
-        ),
-      );
-      yield* fs.readFileString(filtering);
-      yield* Fiber.interrupt(active);
-      yield* fs.writeFileString(resume, "go");
+      const options = {
+        afterCheckout: Deferred.succeed(refreshed, undefined).pipe(Effect.asVoid),
+      };
+      if (action === "switch") {
+        const active = yield* Effect.forkChild(
+          workflow.switchRef({ cwd, refName: "topic" }, options),
+        );
+        yield* fs.readFileString(filtering);
+        yield* Fiber.interrupt(active);
+        yield* fs.writeFileString(resume, "go");
+        yield* fs.readFileString(hooked);
+      } else {
+        const active = yield* Effect.forkChild(
+          workflow.createRef({ cwd, refName: "created", switchRef: true }, options),
+        );
+        yield* fs.readFileString(hooked);
+        yield* Fiber.interrupt(active);
+      }
 
+      yield* withTurnStartLease(cwd, Effect.void);
       yield* withGitCheckoutLease(cwd, Effect.void);
       yield* Deferred.await(refreshed);
-      assert.equal((yield* run("branch", "--show-current")).stdout.trim(), "topic");
-      assert.equal((yield* run("status", "--porcelain")).stdout, "");
-      assert.equal(yield* fs.readFileString(path.join(cwd, "z.slow")), "topic");
+      yield* fs.remove(hookPath);
+      const target = action === "switch" ? "topic" : "created";
+      assert.equal((yield* run("branch", "--show-current")).stdout.trim(), target);
+      assert.equal((yield* run("status", "--porcelain")).stdout, " M edited.txt\n");
+      assert.equal(
+        yield* fs.readFileString(path.join(cwd, "z.slow")),
+        action === "switch" ? "topic" : "main",
+      );
+      assert.equal(yield* fs.readFileString(path.join(cwd, "edited.txt")), "local edit");
       assert.isFalse(yield* fs.exists(path.join(cwd, ".git/index.lock")));
     }).pipe(Effect.scoped, Effect.provide(layerGitWorkflow()), TestClock.withLive),
   );
