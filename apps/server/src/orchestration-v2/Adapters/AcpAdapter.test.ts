@@ -256,7 +256,7 @@ const u = {
     }) as EffectAcpSchema.SessionUpdate,
   compact: (
     compactionId: string,
-    status: "in_progress" | "completed",
+    status: "in_progress" | "completed" | "failed",
     extra: Record<string, unknown> = {},
   ) =>
     ({
@@ -1396,6 +1396,10 @@ describe("AcpAdapter", () => {
             ]);
             return acpStartResult();
           }),
+          onPrompt: Effect.fn("bareCompact.onPrompt")(function* (_p, _o, ctrl) {
+            yield* emit(ctrl, { sessionUpdate: "usage_update", used: 200, size: 320_000 });
+            return END_TURN;
+          }),
         },
       });
       yield* Deferred.await(commandsReady);
@@ -1416,83 +1420,75 @@ describe("AcpAdapter", () => {
         .filter((i) => i.type === "compaction" && i.status === "completed");
       assert.lengthOf(compactions, 1);
       assert.equal(compactions[0]?.title, "Context compacted");
+      assert.propertyVal(compactions[0]!, "beforeTokenCount", 1234);
     }).pipe(Effect.provide(layerTest)),
   );
 
-  it.effect(
-    "records before and after token counts on ACP compaction items across usage_update orderings",
-    () =>
-      Effect.gen(function* () {
-        let promptOrdinal = 0;
-        const acp = yield* openAcpHarness({
-          runtime: {
-            onPrompt: Effect.fn("compactionTokens.onPrompt")(function* (_p, _o, ctrl) {
-              promptOrdinal += 1;
-              if (promptOrdinal === 1) {
-                yield* emit(
-                  ctrl,
-                  { sessionUpdate: "usage_update", used: 180_000, size: 320_000 },
-                  u.compact("cmp-post", "in_progress"),
-                  { sessionUpdate: "usage_update", used: 0, size: 320_000 },
-                  u.compact("cmp-post", "completed", {
-                    summary: [{ type: "text", text: "Post-usage summary." }],
-                  }),
-                  { sessionUpdate: "usage_update", used: 24_000, size: 320_000 },
-                );
-              } else if (promptOrdinal === 2) {
-                yield* emit(
-                  ctrl,
-                  { sessionUpdate: "usage_update", used: 150_000, size: 320_000 },
-                  u.compact("cmp-pre", "in_progress"),
-                  { sessionUpdate: "usage_update", used: 18_000, size: 320_000 },
-                  u.compact("cmp-pre", "completed", {
-                    summary: [{ type: "text", text: "Pre-usage summary." }],
-                  }),
-                );
-              } else {
-                yield* emit(
-                  ctrl,
-                  { sessionUpdate: "usage_update", used: 120_000, size: 320_000 },
-                  u.compact("cmp-fail", "in_progress"),
-                  {
-                    sessionUpdate: "compaction_update",
-                    compactionId: "cmp-fail",
-                    status: "failed",
-                    error: "overflow",
-                  } as EffectAcpSchema.SessionUpdate,
-                  { sessionUpdate: "usage_update", used: 125_000, size: 320_000 },
-                );
-              }
-              return END_TURN;
-            }),
-          },
-        });
-
-        // 1. Mid-compaction zero usage must not clobber beforeTokenCount; post-compaction usage fills afterTokenCount.
-        const turn1 = yield* acp.thread.turn("first");
-        const c1 = acp.harness.turnItems(turn1.turn).findLast((item) => item.type === "compaction");
+  it.effect("records the token counts on each side of an ACP compaction once", () =>
+    Effect.gen(function* () {
+      const usage = (used: number): EffectAcpSchema.SessionUpdate => ({
+        sessionUpdate: "usage_update",
+        used,
+        size: 320_000,
+      });
+      const turns = [
+        {
+          updates: [
+            usage(180_000),
+            u.compact("reported-after", "in_progress"),
+            usage(0),
+            u.compact("reported-after", "completed"),
+            usage(24_000),
+            usage(30_000),
+            u.compact("reported-after", "completed"),
+          ],
+          expected: ["completed", 180_000, 24_000],
+          contextTokens: 30_000,
+        },
+        {
+          updates: [
+            usage(150_000),
+            u.compact("reported-before", "in_progress"),
+            usage(18_000),
+            u.compact("reported-before", "completed"),
+            usage(21_000),
+            u.compact("reported-before", "completed"),
+          ],
+          expected: ["completed", 150_000, 18_000],
+          contextTokens: 21_000,
+        },
+        {
+          updates: [
+            usage(120_000),
+            u.compact("failed", "in_progress"),
+            u.compact("failed", "failed", { error: "overflow" }),
+            usage(125_000),
+          ],
+          expected: ["failed", 120_000, undefined],
+          contextTokens: 125_000,
+        },
+      ] as const;
+      let promptOrdinal = 0;
+      const acp = yield* openAcpHarness({
+        runtime: {
+          onPrompt: Effect.fn("compactionTokens.onPrompt")(function* (_p, _o, ctrl) {
+            yield* emit(ctrl, ...turns[promptOrdinal++]!.updates);
+            return END_TURN;
+          }),
+        },
+      });
+      for (const { expected, contextTokens } of turns) {
+        const { turn } = yield* acp.thread.turn("Continue.");
+        const item = acp.harness.turnItems(turn).findLast((i) => i.type === "compaction");
         assert.deepEqual(
-          c1?.type === "compaction" ? [c1.status, c1.beforeTokenCount, c1.afterTokenCount] : null,
-          ["completed", 180_000, 24_000],
+          item?.type === "compaction"
+            ? [item.status, item.beforeTokenCount, item.afterTokenCount]
+            : null,
+          [...expected],
         );
-
-        // 2. Codex-style ordering: post-compaction usage_update lands before completed.
-        const turn2 = yield* acp.thread.turn("second");
-        const c2 = acp.harness.turnItems(turn2.turn).findLast((item) => item.type === "compaction");
-        assert.deepEqual(
-          c2?.type === "compaction" ? [c2.status, c2.beforeTokenCount, c2.afterTokenCount] : null,
-          ["completed", 150_000, 18_000],
-        );
-        assert.equal(acp.thread.currentProviderThread().contextUsage?.usedTokens, 18_000);
-
-        // 3. Failed compaction must not attach afterTokenCount from a later usage_update.
-        const turn3 = yield* acp.thread.turn("third");
-        const c3 = acp.harness.turnItems(turn3.turn).findLast((item) => item.type === "compaction");
-        assert.deepEqual(
-          c3?.type === "compaction" ? [c3.status, c3.beforeTokenCount, c3.afterTokenCount] : null,
-          ["failed", 120_000, undefined],
-        );
-      }).pipe(Effect.provide(layerTest)),
+        assert.equal(acp.thread.currentProviderThread().contextUsage?.usedTokens, contextTokens);
+      }
+    }).pipe(Effect.provide(layerTest)),
   );
 
   it.effect.each([
