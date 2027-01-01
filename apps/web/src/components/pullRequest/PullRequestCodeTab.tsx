@@ -879,14 +879,20 @@ function PullRequestCodeTab({
     draftFile !== undefined && sourceContentVersion(draftFile) === draft?.fileVersion
       ? buildFileDiffRenderKey(draftFile)
       : null;
+  const draftAnchor = draft && getReviewPositionAnchor(draft.position);
   // Never show the draft on lines of a changed file. Another comment would erase it, so that waits
-  // while the draft's file may still load.
+  // while the draft's file may still load. A restored one can sit in a hidden test file or on a
+  // hidden whitespace change, with no box to cancel, so it must not hold up other comments.
   const isDraftOpen =
-    draft !== null &&
-    (draftFileKey !== null ||
+    draftAnchor !== null &&
+    ((draftFile !== undefined &&
+      draftFileKey !== null &&
+      (draft !== restored?.anchor ||
+        (files.includes(draftFile) &&
+          isLineInFileDiff(draftFile, draftAnchor.side, draftAnchor.line)))) ||
       (draftFile === undefined && (loadedSlices.length === 0 || nextCursor !== null)));
   const markedLines =
-    draft !== null && draftFileKey !== null
+    isDraftOpen && draft !== null && draftFileKey !== null
       ? { id: draftFileKey, range: draft.range }
       : selectedLines;
   const filePaths = files.map((file) => resolveFileDiffPath(file));

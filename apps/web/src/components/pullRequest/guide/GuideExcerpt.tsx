@@ -87,14 +87,23 @@ const unsentGuideComments: UnsentLineComments<{
 }> = new Map();
 
 /** The comment being written on one diff of the guide, as it was left when that diff reopens. */
-export function useGuideCommentDraft(viewKey: string, file: FileDiffMetadata | null) {
+export function useGuideCommentDraft(
+  viewKey: string,
+  file: FileDiffMetadata | null,
+  isLineDrawn: (side: "additions" | "deletions", line: number) => boolean,
+) {
   const [restored] = useState(() => unsentGuideComments.get(viewKey));
   const [isRestoring, setIsRestoring] = useState(restored !== undefined);
   const [draft, setDraft] = useState<CommentDraft | null>(null);
   if (isRestoring && restored && file) {
     setIsRestoring(false);
-    // Never put it back on lines of a file that changed meanwhile.
-    if (restored.anchor.fileVersion === buildFileDiffContentVersion(file)) {
+    const anchor = getReviewPositionAnchor(restored.anchor.draft.position);
+    // Never put it back on lines of a file that changed meanwhile, or on one that folded again:
+    // without a box to cancel it would block other comments.
+    if (
+      restored.anchor.fileVersion === buildFileDiffContentVersion(file) &&
+      isLineDrawn(toViewerSide(anchor.side), anchor.line)
+    ) {
       setDraft(restored.anchor.draft);
     }
   }
@@ -151,12 +160,13 @@ export function GuideExcerpt({
   onOpenFile: (path: string) => void;
 }) {
   const m = useMessages();
+  const slice = excerptSlice(file, excerpt, m);
   // Keep selections outside ExcerptDiff to survive head reloads.
   const commentDraft = useGuideCommentDraft(
     JSON.stringify([commenting?.draftKey, excerpt.path, excerpt.side, excerpt.start, excerpt.end]),
     file,
+    (side, line) => slice?.drawn[side].has(line) === true,
   );
-  const slice = excerptSlice(file, excerpt, m);
 
   return (
     <figure className="flex min-w-0 flex-col gap-1.5">
