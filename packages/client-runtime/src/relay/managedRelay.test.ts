@@ -9,6 +9,7 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as TestClock from "effect/testing/TestClock";
 import * as Option from "effect/Option";
 import * as ManagedRelay from "./managedRelay.ts";
 import * as RpcHttp from "../rpc/http.ts";
@@ -584,10 +585,29 @@ describe("ManagedRelayClient", () => {
       }).pipe(Effect.provide(layerManagedRelayTest(relay.fetchFn, undefined, store)));
     });
 
+    const makeAppState = (initial: string) => {
+      const listeners = new Set<(state: string) => void>();
+      let current = initial;
+      return {
+        current: () => current,
+        onChange: (listener: (state: string) => void) => {
+          listeners.add(listener);
+          return () => void listeners.delete(listener);
+        },
+        moveTo: (state: string) => {
+          current = state;
+          for (const listener of listeners) listener(state);
+        },
+      };
+    };
+
     it.effect("sends at once in the background, where the clock may not move", () => {
       const relay = makeRelay((ids) => Response.json(connected(ids)));
+      const appState = makeAppState("background");
       return Effect.gen(function* () {
         const client = yield* ManagedRelay.ManagedRelayClient;
+        appState.moveTo("active");
+        appState.moveTo("background");
         yield* client.connectWithSavedAccess({
           accountId: "user-1",
           environmentId: boxes[0]!,
@@ -596,10 +616,36 @@ describe("ManagedRelayClient", () => {
         expect(relay.batches).toEqual([[boxes[0]]]);
       }).pipe(
         Effect.provide(
-          layerManagedRelayTest(relay.fetchFn, undefined, makeStore([deviceEntry]), {
-            current: () => "background",
-            onChange: () => () => undefined,
-          }),
+          layerManagedRelayTest(relay.fetchFn, undefined, makeStore([deviceEntry]), appState),
+        ),
+      );
+    });
+
+    it.effect("shares a request at an Android launch, which starts in the background", () => {
+      const relay = makeRelay((ids) => Response.json(connected(ids)));
+      const launched = boxes.slice(0, 3);
+      return Effect.gen(function* () {
+        const client = yield* ManagedRelay.ManagedRelayClient;
+        // Machines start one after another.
+        const connects = yield* Effect.forEach(
+          launched,
+          (environmentId, index) =>
+            client
+              .connectWithSavedAccess({ accountId: "user-1", environmentId, isConfirmed: true })
+              .pipe(Effect.delay(index)),
+          { concurrency: "unbounded" },
+        ).pipe(Effect.forkChild({ startImmediately: true }));
+        for (let step = 0; step < 4; step += 1) yield* TestClock.adjust("5 millis");
+        yield* Fiber.join(connects);
+        expect(relay.batches).toEqual([launched]);
+      }).pipe(
+        Effect.provide(
+          layerManagedRelayTest(
+            relay.fetchFn,
+            undefined,
+            makeStore([deviceEntry]),
+            makeAppState("background"),
+          ),
         ),
       );
     });

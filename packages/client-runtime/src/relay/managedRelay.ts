@@ -1077,11 +1077,25 @@ export const make = Effect.fn("ManagedRelayClient.make")(function* (
       ) => Effect.Effect<A, ManagedRelayClientError>,
     ) => Effect.Effect<A, ManagedRelayClientError>;
   }
+  // An Android launch reports "background" until its screen attaches, when its connects should share
+  // requests. So that counts only once the app has been on screen, or as a change.
+  const { appState } = options;
+  let hasLaunched = appState?.current() !== "background";
+  if (appState !== undefined) {
+    const stop = appState.onChange(() => {
+      hasLaunched = true;
+    });
+    yield* Effect.addFinalizer(() => Effect.sync(stop));
+  }
+  const batchAppState = appState && {
+    ...appState,
+    current: () => (hasLaunched ? appState.current() : null),
+  };
   const connectBatcher = makeConnectBatcher<
     Result.Result<RelayEnvironmentConnectResponse, ManagedRelayClientError>,
     ManagedRelayClientError
   >({
-    gathered: awaitAppClosed(options.appState).pipe(
+    gathered: awaitAppClosed(batchAppState).pipe(
       Effect.timeoutOption(options.connectBatchWindow ?? CONNECT_BATCH_WINDOW),
       Effect.asVoid,
     ),
