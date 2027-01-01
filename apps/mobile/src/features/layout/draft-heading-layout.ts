@@ -1,6 +1,8 @@
 // Below this (keyboard up on iPad, phone landscape) the heading cannot fit above the composer.
 const SHORT_VIEWPORT_HEIGHT = 380;
 const HEADING_MARGIN = 24;
+/** The heading at the default text size (125) fits above a four-line draft; a taller one may not. */
+export const DEFAULT_HEADING_HEIGHT = 128;
 
 /**
  * Places the new chat heading between the header and the composer. `composerHeight` leaves out the
@@ -13,7 +15,7 @@ export function draftHeadingLayout(input: {
   readonly composerHeight: number;
   /** What the composer stands on: the keyboard or the bottom bar. */
   readonly composerBottom: number;
-  /** Null until the heading is measured. */
+  /** Null until the heading is measured, and while it is no taller than `DEFAULT_HEADING_HEIGHT`. */
   readonly headingHeight: number | null;
 }) {
   const coveredHeight = input.composerBottom + input.composerHeight;

@@ -724,8 +724,8 @@ function ThreadDetailBody(
   // effects when shown, so each show arms a fresh scope.
   const threadScope = useRef(new AbortController());
   const [composerHeight, setComposerHeight] = useState<number | null>(null);
-  // Without the heading's pickers, whose own height must not decide whether they show.
-  const [draftComposerHeight, setDraftComposerHeight] = useState<number | null>(null);
+  // What the heading's pickers add to composerHeight; it must not decide whether they show.
+  const [draftPickersHeight, setDraftPickersHeight] = useState(0);
   const draftControlsHeight = useRef({ shown: 0, withoutPickers: 0 });
   // The composer animates its height and reports a layout every frame. The feed follows those
   // frames on the UI thread through measureComposerOverlay; this is only an estimate, so committing
@@ -740,7 +740,7 @@ function ThreadDetailBody(
       composerHeightSettle.current = null;
       setComposerHeight(height);
       const { shown, withoutPickers } = draftControlsHeight.current;
-      setDraftComposerHeight(height - shown + withoutPickers);
+      setDraftPickersHeight(shown - withoutPickers);
     }, COMPOSER_HEIGHT_SETTLE_MS);
   };
   const handleDraftControlsLayout: ThreadComposerProps["onDraftControlsLayout"] = (height) => {
@@ -1362,7 +1362,7 @@ function ThreadDetailBody(
   const draftLayout = draftHeadingLayout({
     bodyHeight: draftBodyHeight,
     keyboardHeight: liveKeyboardHeight,
-    composerHeight: draftComposerHeight ?? estimatedOverlayHeight,
+    composerHeight: estimatedOverlayHeight - draftPickersHeight,
     composerBottom: draftComposerBottom,
     headingHeight: props.draftMode?.headingHeight ?? null,
   });

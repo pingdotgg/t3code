@@ -17,7 +17,7 @@ import { msg, part, select } from "gt-i18n";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { Platform } from "nitro-ui-core";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
-import { Text, View } from "nitro-ui-renderer";
+import { Text, useRootContext, View } from "nitro-ui-renderer";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { useIsFocused } from "../../lib/screenState.ts";
@@ -60,7 +60,6 @@ import { KeyboardInset } from "../../ui/KeyboardInset.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useIOSChromePosture } from "../../ui/chromePosture.ts";
-import { useScreenSize } from "../thread/embedWidth.ts";
 import { useTheme } from "../../ui/theme.ts";
 import { alert, dismissKeyboard } from "../../ui/uikit.ts";
 import { changeRequestTermKind } from "../pull-requests/pullRequestPresentation.ts";
@@ -156,13 +155,12 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
   // the keyboard's height is not known here.
   const [focused, setFocused] = useState(false);
   const posture = useIOSChromePosture();
-  const { height: screenHeight } = useScreenSize();
+  const controller = useRootContext();
+  const [onShortScreen, setOnShortScreen] = useState(false);
   // A sent draft keeps this layout until the thread replaces it, so the hero never returns.
   const editing =
     (focused || submitting) &&
-    (posture === "duo-folded" ||
-      posture === "duo-unfolded-landscape" ||
-      screenHeight < SHORT_SCREEN_HEIGHT);
+    (posture === "duo-folded" || posture === "duo-unfolded-landscape" || onShortScreen);
   const pendingScratchRef = useRef<AbortController | null>(null);
   useEffect(() => {
     const cancel = () => {
@@ -683,7 +681,10 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
           bottomInset={bottomInset}
           placeholder={m(msg("Ask anything"))}
           accessory={accessory}
-          onFocusChange={setFocused}
+          onFocusChange={(next) => {
+            setFocused(next);
+            if (next) setOnShortScreen(controller.view.getFrame().height < SHORT_SCREEN_HEIGHT);
+          }}
           onEdit={prepareWorktree}
           onSend={send}
         />

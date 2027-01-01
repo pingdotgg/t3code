@@ -3,14 +3,15 @@ import { View } from "react-native";
 
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import { NativeScrollEdgeEffectsContext } from "../../native/NativeScrollViewMarker";
-import type { draftHeadingLayout } from "./draft-heading-layout";
+import { DEFAULT_HEADING_HEIGHT, type draftHeadingLayout } from "./draft-heading-layout";
 
 /** Stays mounted while it does not fit, so the heading is measured again when the text size changes. */
 export function DraftHeadingViewport(props: {
   readonly headerInset: number;
   readonly layout: ReturnType<typeof draftHeadingLayout>;
   readonly keyboardDismissMode: "interactive" | "on-drag";
-  readonly onHeadingHeightChange: (height: number) => void;
+  /** Null for a heading that fits anyway, so opening at ordinary text sizes renders once. */
+  readonly onHeadingHeightChange: (height: number | null) => void;
   readonly children: ReactNode;
 }) {
   const { isTall, isVisible, bottomInset, paddingTop, paddingBottom } = props.layout;
@@ -50,7 +51,10 @@ export function DraftHeadingViewport(props: {
           <View style={{ flexGrow: 1 }} />
           <View
             className="items-center self-stretch"
-            onLayout={(event) => props.onHeadingHeightChange(event.nativeEvent.layout.height)}
+            onLayout={(event) => {
+              const { height } = event.nativeEvent.layout;
+              props.onHeadingHeightChange(height > DEFAULT_HEADING_HEIGHT ? height : null);
+            }}
           >
             {props.children}
           </View>

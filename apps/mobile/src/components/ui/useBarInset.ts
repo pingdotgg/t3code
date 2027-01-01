@@ -12,9 +12,9 @@ import { IOS_NAV_BAR_HEIGHT } from "../../lib/layoutMetrics";
 import { isDuoDevice } from "../../lib/device-type";
 import { useScreenOptionsWriter } from "../../native/StackHeader";
 import {
+  currentNativeLayoutMetrics,
   useDeviceType,
   useNativeColumnLayoutMetrics,
-  useNativeLayoutMetrics,
 } from "../../native/native-layout-metrics";
 import { useToolbarLayout } from "./useToolbarLayout";
 
@@ -26,16 +26,21 @@ import { useToolbarLayout } from "./useToolbarLayout";
 export function useBarInset(): number {
   const headerHeight = use(HeaderHeightContext);
   const columnMetrics = useNativeColumnLayoutMetrics();
-  const windowMetrics = useNativeLayoutMetrics();
   const insets = useSafeAreaInsets();
   const toolbar = useToolbarLayout();
   if (Platform.OS === "android") {
     return toolbar.paddingTop + toolbar.height + toolbar.paddingBottom;
   }
-  // Until the column is measured, a pushed screen starts with the window's insets and then gets
-  // its own, which already include the bar.
-  const barBelowWindowInset = (windowMetrics?.safeArea.top ?? insets.top) + IOS_NAV_BAR_HEIGHT;
-  return headerHeight ?? columnMetrics?.safeArea.top ?? Math.max(insets.top, barBelowWindowInset);
+  return headerHeight ?? columnMetrics?.safeArea.top ?? unmeasuredBarInset(insets.top);
+}
+
+/**
+ * Until its column is measured, a pushed screen starts with the window's insets and then gets its
+ * own, which already include the bar.
+ */
+function unmeasuredBarInset(insetTop: number): number {
+  const windowTop = currentNativeLayoutMetrics()?.safeArea.top ?? insetTop;
+  return Math.max(insetTop, windowTop + IOS_NAV_BAR_HEIGHT);
 }
 
 /**
