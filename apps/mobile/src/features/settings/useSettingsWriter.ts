@@ -15,9 +15,9 @@ import type { ScopedMobileSettingsTarget } from "./settings-scoped-server";
 
 /** Every save that sends a setting whole goes through this, so none is built from older settings. */
 export const queueSettingsSave = createSettingsSaveQueue(
-  (environmentId) => appAtomRegistry.get(serverEnvironment.settingsValueAtom(environmentId)),
+  (environmentId) => appAtomRegistry.get(serverEnvironment.latestSettingsAtom(environmentId)),
   (environmentId, onPush) =>
-    appAtomRegistry.subscribe(serverEnvironment.settingsValueAtom(environmentId), onPush),
+    appAtomRegistry.subscribe(serverEnvironment.latestSettingsAtom(environmentId), onPush),
 );
 
 type SettingsPlan = (targets: readonly ScopedMobileSettingsTarget[]) => readonly {

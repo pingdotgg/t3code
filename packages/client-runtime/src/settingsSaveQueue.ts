@@ -45,7 +45,8 @@ export function createSettingsSaveQueue(
   readSettings: (environmentId: EnvironmentId) => ServerSettings | null,
   /**
    * Hears every push while an echo is outstanding. Looking only when a save starts would take a
-   * value another client restored after our echoes for one of them.
+   * value another client restored after our echoes for one of them. Needs each push on its own,
+   * before any grouping for display.
    */
   subscribe: (
     environmentId: EnvironmentId,
@@ -69,7 +70,11 @@ export function createSettingsSaveQueue(
   };
   const receive = (environmentId: EnvironmentId, settings: ServerSettings | null) => {
     if (settings === null) return;
-    pushesWhileSaving.get(environmentId)?.push(settings);
+    const pushes = pushesWhileSaving.get(environmentId);
+    if (pushes) {
+      pushes.push(settings);
+      return;
+    }
     const pending = pendingEchoes.get(environmentId);
     if (pending) setPending(environmentId, receivePush(pending, settings));
     release(environmentId);
@@ -100,26 +105,34 @@ export function createSettingsSaveQueue(
         const savedCopy = readSettings(environmentId);
         receive(environmentId, savedCopy);
         if (result._tag === "Success" && result.value !== undefined && savedCopy !== null) {
-          let next: PendingEcho | undefined = {
-            settings: result.value,
-            copy,
-            saved: [...(continued?.saved ?? []), result.value].slice(-OWN_ECHO_LIMIT),
-            changedElsewhere: false,
-          };
-          for (const push of pushes) {
-            if (next === undefined) break;
-            const received = receivePush(next, push);
-            // What this save was planned from, sent again, is no change.
-            next =
-              received?.changedElsewhere && Equal.equals(push, settings)
-                ? { ...next, copy: push }
-                : received;
-          }
-          setPending(environmentId, next);
+          // A save that changed nothing has no echo to wait for.
+          const unchanged = continued === undefined && Equal.equals(result.value, settings);
+          setPending(
+            environmentId,
+            unchanged
+              ? undefined
+              : {
+                  settings: result.value,
+                  copy,
+                  saved: [...(continued?.saved ?? []), result.value].slice(-OWN_ECHO_LIMIT),
+                  changedElsewhere: false,
+                },
+          );
         }
         return result;
       } finally {
         pushesWhileSaving.delete(environmentId);
+        let next = pendingEchoes.get(environmentId);
+        for (const push of pushes) {
+          if (next === undefined) break;
+          const received = receivePush(next, push);
+          // What this save was planned from, sent again, is no change.
+          next =
+            received?.changedElsewhere && Equal.equals(push, settings)
+              ? { ...next, copy: push }
+              : received;
+        }
+        setPending(environmentId, next);
         release(environmentId);
       }
     });
