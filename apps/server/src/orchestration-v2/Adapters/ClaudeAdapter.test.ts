@@ -5812,6 +5812,90 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  // regression: #68807 a recovered bypass check must not fail as a model/setting change
+  it.effect("keeps background shell work when a failed bypass check recovers", () =>
+    Effect.gen(function* () {
+      let checks = 0;
+      const h = yield* makeClaudeHarness({
+        resolveSettings: async () => {
+          checks += 1;
+          if (checks === 1) throw new Error("Cannot resolve managed settings");
+          return { effective: {}, provenance: {}, sources: [] };
+        },
+      });
+      yield* h.startTurn("Request 1");
+      const originalOpts = h.claude.latestOptions();
+      assert.equal(originalOpts?.permissionMode, "auto");
+      yield* h.claude.emitAndWait(wakeTaskStarted);
+      yield* h.finishTurn();
+      assert.isTrue(yield* h.hasPendingBackgroundWork);
+
+      yield* h.startTurn("Request 2");
+      yield* h.finishTurn("Understood.");
+      assert.strictEqual(h.claude.latestOptions(), originalOpts);
+      assert.lengthOf(h.claude.offers(), 2);
+      assert.isTrue(yield* h.hasPendingBackgroundWork);
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect(
+    "applies a model change live, then restores Full access, after a bypass check recovers",
+    () =>
+      Effect.gen(function* () {
+        let checks = 0;
+        const h = yield* makeClaudeHarness({
+          resolveSettings: async () => {
+            checks += 1;
+            if (checks === 1) throw new Error("Cannot resolve managed settings");
+            return { effective: {}, provenance: {}, sources: [] };
+          },
+        });
+        const opus: ModelSelection = {
+          instanceId: ClaudeAdapter.CLAUDE_DEFAULT_INSTANCE_ID,
+          model: "claude-opus-5-5",
+        };
+        yield* h.startTurn("Request 1", { modelSelection: opus });
+        const originalOpts = h.claude.latestOptions();
+        yield* h.claude.emitAndWait(wakeTaskStarted);
+        yield* h.finishTurn();
+
+        yield* h.startTurn("Request 2", {
+          modelSelection: { ...opus, model: "claude-sonnet-4-6" },
+        });
+        yield* h.finishTurn();
+        assert.strictEqual(h.claude.latestOptions(), originalOpts);
+        assert.deepInclude(h.claude.selectionWrites(), { model: "claude-sonnet-4-6" });
+
+        // Once the work is over, the next message gets the Full access that was asked for.
+        for (const frame of [wakeNotification, wakeTurnInit, wakeAssistant, wakeResult]) {
+          yield* h.claude.emitAndWait(frame);
+        }
+        yield* h.awaitContinuation(1);
+        yield* h.startWakeTurn();
+        yield* h.awaitTerminal(3);
+        yield* h.startTurn("Request 3");
+        assert.equal(h.claude.latestOptions()?.permissionMode, "bypassPermissions");
+      }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("still refuses a switch from Auto to Full access during background work", () =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness();
+      yield* h.startTurn("Request 1", { runtimePolicy: { runtimeMode: "auto" } });
+      assert.equal(h.claude.latestOptions()?.permissionMode, "auto");
+      yield* h.claude.emitAndWait(wakeTaskStarted);
+      yield* h.finishTurn();
+
+      const refused = yield* h
+        .startTurn("Request 2", { runtimePolicy: { runtimeMode: "full-access" } })
+        .pipe(Effect.flip);
+      assert.instanceOf(
+        refused.cause,
+        ClaudeAdapter.ClaudeBackgroundWorkBlocksQueryReplacementError,
+      );
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   describe("reverting a refused message during background work", () => {
     const reply = "00000000-0000-4000-8000-00000000a001";
     const transcriptLine = (type: "user" | "assistant", uuid: string, text: string) =>
