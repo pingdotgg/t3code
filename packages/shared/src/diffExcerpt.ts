@@ -25,7 +25,7 @@ export function diffChangeMarker(change: DiffExcerptLine["change"]): string {
 export function findDiffExcerpt(
   lines: ReadonlyArray<
     Pick<DiffExcerptLine, "change" | "content"> &
-      Partial<Pick<DiffExcerptLine, "oldLineNumber" | "newLineNumber">>
+      Partial<Pick<DiffExcerptLine, "oldLineNumber" | "newLineNumber" | "oldPosition">>
   >,
   excerpt: string,
   nearIndex: number,
@@ -53,7 +53,7 @@ export function findDiffExcerpt(
   };
   const span = truncated ? Math.max(quoted.length, expectedLineCount ?? 0) : quoted.length;
   const fitsSpan = (index: number) => index + span <= lines.length;
-  const header = /^@@ -(\d+),\d+ \+(\d+),\d+ @@\n([-+ ])/.exec(excerpt);
+  const header = /^@@ -(\d+),(\d+) \+(\d+),\d+ @@\n([-+ ])/.exec(excerpt);
   if (header) {
     const atLine = (side: "oldLineNumber" | "newLineNumber", number: number) => {
       const index =
@@ -62,10 +62,25 @@ export function findDiffExcerpt(
           : lines.findIndex((line) => line[side] === number);
       return index >= 0 && fitsSpan(index) && matchesAt(index) ? index : null;
     };
-    // Each base line occurs once. For context it stays put even when earlier edits shift the new side.
-    const original =
-      (header[3] === "+" ? null : atLine("oldLineNumber", Number(header[1]))) ??
-      (header[3] === "-" ? null : atLine("newLineNumber", Number(header[2])));
+    const uniqueInsertion = (position: number) => {
+      let match: number | null = null;
+      for (let index = 0; fitsSpan(index); index += 1) {
+        if (lines[index]!.oldPosition !== position || !matchesAt(index)) continue;
+        if (match !== null) return null;
+        match = index;
+      }
+      return match;
+    };
+    const [, oldStart, oldCount, newStart, marker] = header;
+    let original =
+      (marker === "+" ? null : atLine("oldLineNumber", Number(oldStart))) ??
+      (marker === "-" ? null : atLine("newLineNumber", Number(newStart)));
+    // A zero-length old range names the line before the insertion. Repeated additions
+    // at that same position still need the new line to distinguish them.
+    const position = Number(oldStart) + 1;
+    if (oldCount === "0" && (original === null || lines[original]!.oldPosition !== position)) {
+      original = uniqueInsertion(position) ?? original;
+    }
     if (original !== null) return { startIndex: original, endIndex: original + span - 1 };
   }
   let match = nearIndex >= 0 && fitsSpan(nearIndex) && matchesAt(nearIndex) ? nearIndex : -1;

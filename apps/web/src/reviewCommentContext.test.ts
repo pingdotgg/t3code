@@ -342,16 +342,18 @@ describe("review comment context parsing", () => {
     const restored = reviewCommentFromRecord(reviewCommentContextRecord(commentOn(3)));
     expect(restoreDiffReviewCommentRange(unmoved, restored)).toEqual(at(3));
 
-    // Undoing an earlier deletion puts the first brace at the second brace's saved line.
-    const braces = ["-old", "+new", " }", " work();", " }"];
+    // Undoing an earlier deletion puts the first pair at the second pair's saved lines.
+    const replacements = ["-a", "+return null;", " }", "-b", "+return null;", " }"];
     const original = patch("deleted", [
       "@@ -10,2 +9,0 @@",
       "-x",
       "-y",
       "@@ -80,4 +78,4 @@",
-      ...braces,
+      ...replacements,
     ]);
-    const refreshed = patch("undone", ["@@ -80,4 +80,4 @@", ...braces]);
+    const refreshed = patch("undone", ["@@ -80,4 +80,4 @@", ...replacements]);
+    const queued = reviewCommentFromRecord(reviewCommentContextRecord(commentOn(80, original)));
+    expect(restoreDiffReviewCommentRange(refreshed, queued)).toEqual(at(82));
     expect(restoreDiffReviewCommentRange(refreshed, commentOn(81, original))).toEqual(at(83));
   });
 

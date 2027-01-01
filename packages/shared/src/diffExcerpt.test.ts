@@ -7,6 +7,19 @@ import {
 } from "./diffExcerpt.ts";
 
 describe("findDiffExcerpt", () => {
+  it("uses the new line to distinguish identical additions at one insertion point", () => {
+    const lines = [80, 81].map((newLineNumber) => ({
+      change: "add" as const,
+      content: "dup",
+      oldPosition: 81,
+      newLineNumber,
+    }));
+    expect(findDiffExcerpt(lines, "@@ -80,0 +81,1 @@\n+dup", 0)).toEqual({
+      startIndex: 1,
+      endIndex: 1,
+    });
+  });
+
   it("follows a truncated excerpt and keeps its full span", () => {
     const lines = [
       { change: "add" as const, content: "inserted" },
@@ -50,6 +63,7 @@ describe("findDiffExcerpt", () => {
 describe("findDiffExcerptInRows", () => {
   it.each([
     ["add", "@@ -80,0 +80,1 @@\n+return null;"],
+    ["add", "@@ -80,0 +78,1 @@\n+return null;"],
     ["delete", "@@ -80,1 +79,0 @@\n-return null;"],
     ["context", "@@ -80,1 +80,1 @@\n return null;"],
     ["context", "@@ -80,1 +78,1 @@\n return null;"],
