@@ -66,6 +66,7 @@ import {
   ThreadRightPanelSurfaceContent,
   ThreadWorkspaceMutationIdProvider,
 } from "./chat/ThreadWorkspaceReaders";
+import { WidgetLayer } from "../widgets/WidgetLayer";
 import {
   filterNonRolledBackSubagentShells,
   hasAnyThreadSubagents,
@@ -2311,6 +2312,24 @@ export default function ChatView(props: ChatViewProps) {
     }
   };
   const sendAppMessageStable = useStableCallback(sendAppMessage);
+  const draftAppMessageStable = useStableCallback((text: string) => {
+    const inserted =
+      composerRef.current?.insertTextAtEnd(text, { ensureLeadingBoundary: true }) === true;
+    if (inserted) {
+      // The app may cover the message box: maximized, or in the sheet a narrow window opens.
+      const panels = useRightPanelStore.getState();
+      panels.setMaximized(routeThreadRef, false);
+      if (prefersPlanSidebarSheet) panels.close(routeThreadRef);
+      scheduleComposerFocusStable();
+    } else {
+      toastManager.add({
+        type: "error",
+        title: gt`Unable to add to chat`,
+        description: gt`The chat isn't ready to accept input right now.`,
+      });
+    }
+    return inserted;
+  });
   const queuedRunsControlRef = useRef<QueuedRunsControlHandle>(null);
   const steerNextQueuedMessage = (repeat = false) =>
     routeKind !== "draft" && queuedRunsControlRef.current?.steerNext(repeat) === true;
@@ -4438,6 +4457,7 @@ export default function ChatView(props: ChatViewProps) {
                   onRevertToTurnCount={onRevertTimelineTurnStable}
                   onUseArtifactTemplate={insertArtifactTemplateStable}
                   onSendAppMessage={sendAppMessageStable}
+                  canPinApps={!embedded}
                   isRevertingCheckpoint={isRevertingCheckpoint}
                   onImageExpand={onExpandTimelineImageStable}
                   onFileOpen={openFileAttachmentStable}
@@ -5068,6 +5088,13 @@ export default function ChatView(props: ChatViewProps) {
           onPendingChange={handleFilePendingChangeStable}
           workspace={threadWorkspace}
           filesHead={filesHead}
+        />
+      )}
+      {embedded || !isServerThread ? null : (
+        <WidgetLayer
+          key={routeThreadKey}
+          threadRef={routeThreadRef}
+          onDraftMessage={draftAppMessageStable}
         />
       )}
       {embedded || backgroundThread || poppedOut ? null : (

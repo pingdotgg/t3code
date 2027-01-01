@@ -181,6 +181,8 @@ import { SettingsProjectOverviewRouteScreen } from "./features/settings/Settings
 import { UsageLimitAccountScreen } from "./features/usage/UsageLimitsPooled";
 import { UsageRouteScreen } from "./features/usage/UsageRouteScreen";
 import { WorkflowRunRouteScreen } from "./features/workflows/WorkflowRunRouteScreen";
+import { ThreadWidgetScreen } from "./features/thread-widgets/ThreadWidgetScreen";
+import { WidgetThreadSheet } from "./features/thread-widgets/WidgetThreadSheet";
 import { WorkflowStepSheet } from "./features/workflows/WorkflowStepSheet";
 import { SettingsAboutRouteScreen } from "./features/settings/SettingsAboutRouteScreen";
 import { SettingsNotificationsRouteScreen } from "./features/settings/SettingsNotificationsRouteScreen";
@@ -947,6 +949,16 @@ const RootStackConfig = createWorkspaceStackNavigator({
       screen: McpAppFullscreenScreen,
       linking: `${THREAD_LINKING_PREFIX}/apps/:itemId`,
       options: { ...modalRoute({ header: "solid" }), gestureEnabled: false },
+    }),
+    ThreadWidget: createNativeStackScreen({
+      screen: ThreadWidgetScreen,
+      linking: `${THREAD_LINKING_PREFIX}/widgets/:widgetId`,
+      // Apps scroll and drag sideways, so only the bar goes back.
+      options: { ...pageRoute({ header: "solid" }), gestureEnabled: false },
+    }),
+    ThreadWidgetThread: createNativeStackScreen({
+      screen: WidgetThreadSheet,
+      options: sheetRoute({ detent: 0.7, androidMaxDetent: 0.95 }),
     }),
     ThreadAttachment: createNativeStackScreen({
       screen: AttachmentFileScreen,

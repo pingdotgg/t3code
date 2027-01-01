@@ -101,6 +101,11 @@ export interface McpAppHostOptions {
   readonly downloadFile: (files: ReadonlyArray<McpAppDownload>) => Promise<void>;
   readonly onRequestTeardown: () => void;
   readonly onSizeChanged: (size: { readonly width?: number; readonly height?: number }) => void;
+  /** Requests beyond the MCP Apps spec, by full method name. */
+  readonly extensions?: ReadonlyMap<
+    string,
+    (params: Readonly<Record<PropertyKey, unknown>>) => Promise<unknown>
+  >;
 }
 
 export interface McpAppHost {
@@ -111,6 +116,7 @@ export interface McpAppHost {
     readonly result: McpAppCallToolResult | undefined;
   }) => void;
   readonly updateHostContext: () => void;
+  readonly notify: (method: string, params: unknown) => void;
   /**
    * Asks the app to wrap up before its document goes away (`ui/resource-teardown`),
    * resolving once it answers or after a short timeout, then disposes the host.
@@ -375,8 +381,11 @@ export function makeMcpAppHost(options: McpAppHostOptions): McpAppHost {
         );
         return;
       }
-      default:
-        fail(id, -32601, `Method not found: ${method}`);
+      default: {
+        const extension = options.extensions?.get(method);
+        if (extension === undefined) fail(id, -32601, `Method not found: ${method}`);
+        else answer(id, () => extension(params));
+      }
     }
   };
 
@@ -415,6 +424,7 @@ export function makeMcpAppHost(options: McpAppHostOptions): McpAppHost {
   };
 
   const hostHandle: McpAppHost = {
+    notify,
     receive: (data) => {
       if (disposed || !Predicate.isObject(data) || data.jsonrpc !== "2.0") return;
       const requestId = isId(data.id) && typeof data.method === "string" ? data.id : undefined;

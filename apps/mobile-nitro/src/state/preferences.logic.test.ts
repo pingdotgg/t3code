@@ -113,6 +113,7 @@ describe("decodePreferences", () => {
       ],
       workingShelfEnabled: false,
       boringSidebarEnabled: true,
+      threadWidgets: { bugs: { muted: true, background: true } },
       foldBackgroundUpdates: true,
       labsWarningAccepted: true,
       useLastProjectForNewThreads: false,

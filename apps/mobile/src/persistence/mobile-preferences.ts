@@ -27,6 +27,7 @@ import {
   HostPressureDismissal,
   type HostPressureDismissals,
 } from "@t3tools/client-runtime/host-pressure-dismissals";
+import { WidgetPhonePreferences } from "@t3tools/client-runtime/thread-widgets/pins";
 import type { AndroidNavigationStyle } from "../lib/androidNavigationStyle";
 import type { MobileFontId, MobileMonoFontId } from "../lib/fontFamilies";
 import type { ComposerEnterBehavior } from "../lib/composerEnterBehavior";
@@ -67,6 +68,7 @@ export const IssueSavedView = Schema.Struct({
 });
 export type IssueSavedView = typeof IssueSavedView.Type;
 const isIssueSavedView = Schema.is(IssueSavedView);
+const isWidgetPhonePreferences = Schema.is(WidgetPhonePreferences);
 const isHostPressureDismissal = Schema.is(HostPressureDismissal);
 const isReviewPromptHistory = Schema.is(ReviewPromptHistory);
 
@@ -183,6 +185,7 @@ export interface Preferences {
   /** Per host, when the newest T3 Connect device this phone has announced first signed in. */
   readonly connectDevicesSeenThrough?: Readonly<Record<string, number>>;
   readonly hostPressureDismissals?: HostPressureDismissals;
+  readonly threadWidgets?: WidgetPhonePreferences;
   /** The store release whose update notice was swiped away. */
   readonly dismissedStoreUpdate?: string;
   readonly openedWrapped2026?: boolean;
@@ -325,6 +328,7 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     collapsedProjectGroups?: readonly string[];
     connectDevicesSeenThrough?: Readonly<Record<string, number>>;
     hostPressureDismissals?: HostPressureDismissals;
+    threadWidgets?: WidgetPhonePreferences;
     dismissedStoreUpdate?: string;
     openedWrapped2026?: boolean;
     reviewPrompt?: ReviewPromptHistory;
@@ -477,6 +481,9 @@ function sanitizePreferences(parsed: Preferences): Preferences {
         (entry): entry is [string, number] => typeof entry[1] === "number",
       ),
     );
+  }
+  if (isWidgetPhonePreferences(parsed.threadWidgets)) {
+    preferences.threadWidgets = parsed.threadWidgets;
   }
   if (Array.isArray(parsed.hostPressureDismissals)) {
     preferences.hostPressureDismissals =

@@ -1,8 +1,14 @@
 import { WS_METHODS } from "@t3tools/contracts/rpc";
+import type { ThreadWidget } from "@t3tools/contracts/threadWidget";
 import type * as Atom from "effect/reactivity/Atom";
+import * as Stream from "effect/Stream";
 
 import type { EnvironmentRegistry } from "../connection/registry.ts";
-import { createEnvironmentRpcCommand, createEnvironmentRpcQueryAtomFamily } from "./runtime.ts";
+import {
+  createEnvironmentRpcCommand,
+  createEnvironmentRpcQueryAtomFamily,
+  createEnvironmentRpcSubscriptionAtomFamily,
+} from "./runtime.ts";
 
 export function createMcpAppEnvironmentAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | R, E>,
@@ -28,6 +34,31 @@ export function createMcpAppEnvironmentAtoms<R, E>(
     updateModelContext: createEnvironmentRpcCommand(runtime, {
       label: "environment-command:mcp-apps:update-model-context",
       tag: WS_METHODS.mcpAppsUpdateModelContext,
+    }),
+    threadWidgets: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+      label: "environment-data:thread-widgets",
+      tag: WS_METHODS.threadWidgetsSubscribe,
+      // A new connection starts with all of them again, so nothing kept here outlives one.
+      transform: Stream.mapAccum(
+        (): ReadonlyArray<ThreadWidget> => [],
+        (known, event) => {
+          const byId = new Map(
+            event.type === "all" ? [] : known.map((widget) => [widget.id, widget]),
+          );
+          for (const widget of event.widgets) byId.set(widget.id, widget);
+          if (event.type === "changed") for (const id of event.removed) byId.delete(id);
+          const widgets = [...byId.values()];
+          return [widgets, [{ widgets }]] as const;
+        },
+      ),
+    }),
+    pinWidget: createEnvironmentRpcCommand(runtime, {
+      label: "environment-command:thread-widgets:pin",
+      tag: WS_METHODS.threadWidgetsPin,
+    }),
+    changeWidget: createEnvironmentRpcCommand(runtime, {
+      label: "environment-command:thread-widgets:change",
+      tag: WS_METHODS.threadWidgetsChange,
     }),
   };
 }

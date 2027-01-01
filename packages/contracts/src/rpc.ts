@@ -509,6 +509,14 @@ import {
   HomeWidgetListResult,
 } from "./homeWidget.ts";
 import {
+  ThreadWidgetChangeInput,
+  ThreadWidgetChangeResult,
+  ThreadWidgetError,
+  ThreadWidgetPinInput,
+  ThreadWidgetsEvent,
+  ThreadWidgetsInput,
+} from "./threadWidget.ts";
+import {
   SecretRequestAnswerInput,
   SecretRequestError,
   SecretStorePastedInput,
@@ -728,6 +736,9 @@ export const WS_METHODS = {
   homeWidgetsSubscribe: "homeWidgets.subscribe",
   homeWidgetsDelete: "homeWidgets.delete",
   homeWidgetsApplyEdits: "homeWidgets.applyEdits",
+  threadWidgetsSubscribe: "threadWidgets.subscribe",
+  threadWidgetsPin: "threadWidgets.pin",
+  threadWidgetsChange: "threadWidgets.change",
   scheduledTasksUpsert: "scheduledTasks.upsert",
   scheduledTasksSetEnabled: "scheduledTasks.setEnabled",
   scheduledTasksDelete: "scheduledTasks.delete",
@@ -2747,6 +2758,25 @@ const WsHomeWidgetsApplyEditsRpc = Rpc.make(WS_METHODS.homeWidgetsApplyEdits, {
   error: Schema.Union([HomeWidgetError, EnvironmentAuthorizationError]),
 });
 
+const WsThreadWidgetsSubscribeRpc = Rpc.make(WS_METHODS.threadWidgetsSubscribe, {
+  payload: ThreadWidgetsInput,
+  success: ThreadWidgetsEvent,
+  error: Schema.Union([ThreadWidgetError, EnvironmentAuthorizationError]),
+  stream: true,
+});
+
+const WsThreadWidgetsPinRpc = Rpc.make(WS_METHODS.threadWidgetsPin, {
+  payload: ThreadWidgetPinInput,
+  success: ThreadWidgetChangeResult,
+  error: Schema.Union([ThreadWidgetError, EnvironmentAuthorizationError]),
+});
+
+const WsThreadWidgetsChangeRpc = Rpc.make(WS_METHODS.threadWidgetsChange, {
+  payload: ThreadWidgetChangeInput,
+  success: ThreadWidgetChangeResult,
+  error: Schema.Union([ThreadWidgetError, EnvironmentAuthorizationError]),
+});
+
 const WsGuestShareCreateRpc = Rpc.make(WS_METHODS.guestShareCreate, {
   payload: GuestShareCreateInput,
   success: GuestShareCreateResult,
@@ -2920,6 +2950,9 @@ export const WsRpcGroup = RpcGroup.make(
   WsHomeWidgetsSubscribeRpc,
   WsHomeWidgetsDeleteRpc,
   WsHomeWidgetsApplyEditsRpc,
+  WsThreadWidgetsSubscribeRpc,
+  WsThreadWidgetsPinRpc,
+  WsThreadWidgetsChangeRpc,
   WsScheduledTasksUpsertRpc,
   WsScheduledTasksSetEnabledRpc,
   WsScheduledTasksDeleteRpc,

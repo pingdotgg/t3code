@@ -261,6 +261,8 @@ export const MCP_APP_DOCUMENT_TIMEOUT_MS = 5_000;
  */
 export function injectMcpAppDocumentBootstrap(html: string, proof?: string): string {
   const bootstrap = `<script>(function(){
+// Keeps these functions out of the app's reach through "caller".
+"use strict";
 var host=window.parent,channel=new MessageChannel(),port=channel.port1,live=true;
 var post=port.postMessage.bind(port),close=port.close.bind(port);
 // document.open() clears document listeners even when the Document object survives.
@@ -291,7 +293,30 @@ port.onmessage=function(event){
     window.dispatchEvent(relayed);
   }
 };
-host.postMessage({t3:${JSON.stringify(MCP_APP_DOCUMENT_MESSAGE)},proof:${JSON.stringify(proof ?? null).replace(/</g, "\\u003c")}},"*",[channel.port2]);
+// The app can reach the port through the events it delivers, but not this key, so it cannot claim
+// a click it did not get.
+var key=crypto.getRandomValues(new Uint32Array(4)).join();
+// Input in another frame is seen neither here nor by the host, but typing there takes the focus.
+// So input counts only while this window has it, and until it leaves.
+var focused=document.hasFocus();
+var apply=Reflect.apply,target=Object.getOwnPropertyDescriptor(Event.prototype,"target").get;
+["focus","blur"].forEach(function(type){
+  window.addEventListener(type,function(event){
+    if(!live||!event.isTrusted||apply(target,event,[])!==window)return;
+    focused=type==="focus";
+    if(!focused)post({left:key});
+  },true);
+});
+["pointerdown","pointerup","click","keydown"].forEach(function(type){
+  window.addEventListener(type,function(event){
+    if(!live||!focused||!event.isTrusted||event.repeat)return;
+    post({input:key});
+    if(event.key!=="Escape"||event.isComposing||document.fullscreenElement||document.querySelector(":modal"))return;
+    // The app may use the key itself.
+    setTimeout(function(){if(live&&!event.defaultPrevented)post({escape:key});});
+  },true);
+});
+host.postMessage({t3:${JSON.stringify(MCP_APP_DOCUMENT_MESSAGE)},proof:${JSON.stringify(proof ?? null).replace(/</g, "\\u003c")},key:key},"*",[channel.port2]);
 })();</script>`;
   // Preserve captured CSP ahead of executable code, including this bootstrap.
   const prefix =

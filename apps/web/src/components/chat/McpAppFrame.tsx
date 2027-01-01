@@ -11,6 +11,14 @@ import {
 } from "@t3tools/client-runtime/mcp-apps";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import { WIDGET_COPY } from "@t3tools/client-runtime/thread-widgets/copy";
+import {
+  makeWidgetExtensions,
+  type WidgetEmit,
+  type WidgetHost,
+  type WidgetWireEvents,
+} from "@t3tools/client-runtime/thread-widgets/features";
+import { widgetThreadInfo } from "@t3tools/client-runtime/thread-widgets/pins";
 import {
   clampMcpAppHeight,
   MCP_APP_COLOR_SCHEME_PARAM,
@@ -20,31 +28,34 @@ import {
   mcpAppFileName,
   type McpAppReference,
 } from "@t3tools/shared/mcpApp";
+import { T3_HOST_EVENT, type T3View } from "@t3tools/shared/mcpAppHostApi";
 import { parseThreadLinkHref, threadLinkCandidates } from "@t3tools/shared/threadLinks";
 import { useNavigate } from "@tanstack/react-router";
 import { useMessages, msg, T, useGT, Var } from "gt-react";
 import { Minimize2Icon } from "lucide-react";
-import { useEffect, useRef, useState, type FocusEvent, type ToggleEvent } from "react";
+import { use, useEffect, useRef, useState, type FocusEvent, type ToggleEvent } from "react";
 import { flushSync } from "react-dom";
 
 import { useLongLivedAssetUrl } from "~/assets/longLivedAssetUrls";
 import { useOpenLink } from "~/browser/useOpenLink";
 import { APP_BASE_NAME, APP_VERSION } from "~/branding";
 import { isConfirmDialogActive, requestConfirmDialog } from "~/confirmDialog";
+import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";
 import { useHtmlRenderTheme } from "~/hooks/useHtmlRenderTheme";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { Button } from "~/components/ui/button";
 import { isElectron } from "~/env";
 
 import { cn, randomUUID } from "~/lib/utils";
-import { useOwnerWindow } from "~/lib/ownerWindow";
+import { isWindowWatched, useOwnerWindow } from "~/lib/ownerWindow";
 import { resolveThreadOpenRoute } from "~/lib/sideChatPane";
-import { readThreadShell } from "~/state/entities";
+import { readThreadShell, useQuietThreadShell } from "~/state/entities";
 import { useEnvironmentQuery } from "~/state/query";
 import { useTurnItemDetail } from "~/state/queries";
 import { mcpAppEnvironment } from "~/state/mcpApps";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { observeResize } from "~/lib/observeResize";
+import { HiddenThreadContext } from "./backgroundThread";
 import { attachMcpAppDocumentLink } from "./mcpAppDocumentLink";
 import { useNativeTitlebarHeight } from "~/lib/windowControlsOverlay";
 import { buildThreadRouteParams } from "~/threadRoutes";
@@ -69,15 +80,19 @@ const PAGE_ACTIVATION_MS = 5_000;
 // Frame input does not bubble here. An app can refocus itself, so focus
 // alone cannot exclude activation from input elsewhere in T3.
 let lastPageInputAt = Number.NEGATIVE_INFINITY;
-if (typeof window !== "undefined") {
+const trackedWindows = new WeakSet<Window>();
+function trackPageInput(view: Window) {
+  if (trackedWindows.has(view)) return;
+  trackedWindows.add(view);
   const note = () => {
     lastPageInputAt = performance.now();
   };
-  if (navigator.userActivation?.isActive) note();
+  if (view.navigator.userActivation?.isActive) note();
   for (const type of ["pointerdown", "pointerup", "touchend", "keydown"] as const) {
-    window.addEventListener(type, note, true);
+    view.addEventListener(type, note, true);
   }
 }
+if (typeof window !== "undefined") trackPageInput(window);
 
 function saveBlob(blob: Blob, name: string) {
   const url = URL.createObjectURL(blob);
@@ -93,12 +108,19 @@ export function McpAppFrame(props: {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
   readonly conversationThreadId: ThreadId;
-  readonly itemId: TurnItemId;
+  /** Null for a widget an agent published: there is no MCP server behind it. */
+  readonly itemId: TurnItemId | null;
   readonly revision: string;
   readonly app: McpAppReference;
   readonly onSendMessage: ((text: string) => Promise<void>) | undefined;
   readonly awaitingUser?: boolean;
   readonly onFullscreenChange?: (fullscreen: boolean) => void;
+  /** Set for a pinned widget: its page fills the box it is in and can use the header icon. */
+  readonly widget?: WidgetHost & { readonly view: T3View };
+  /** Escape pressed inside the app, which left it unused. */
+  readonly onEscape?: (() => void) | undefined;
+  /** A prop, not a call to `widget.pin()`: React Compiler would keep the first call's result. */
+  readonly widgetData?: WidgetWireEvents["data"];
 }) {
   const m = useMessages();
   const { app } = props;
@@ -121,7 +143,7 @@ export function McpAppFrame(props: {
     const stopResize = observeResize(box, ([entry]) => {
       if (entry) setWidth(Math.round(entry.contentRect.width));
       // Full screen reports the viewport, which can change height alone.
-      if (fullscreenSupported && box.matches(":popover-open")) {
+      if (fill || (fullscreenSupported && box.matches(":popover-open"))) {
         hostRef.current?.updateHostContext();
       }
     });
@@ -150,12 +172,16 @@ export function McpAppFrame(props: {
     setAppDocument({ src: url.toString(), proof: asset.mcpAppDocumentProof });
   }
 
-  const detail = useTurnItemDetail({
-    environmentId: props.environmentId,
-    threadId: props.threadId,
-    itemId: props.itemId,
-    revision: props.revision,
-  });
+  const detail = useTurnItemDetail(
+    props.itemId === null
+      ? null
+      : {
+          environmentId: props.environmentId,
+          threadId: props.threadId,
+          itemId: props.itemId,
+          revision: props.revision,
+        },
+  );
   const storedItem = detail.data?.item;
   // Keep tool-call identity stable for the host's delivery effect.
   const toolCall =
@@ -171,21 +197,35 @@ export function McpAppFrame(props: {
   const callTool = useAtomCommand(mcpAppEnvironment.callTool, { reportFailure: false });
   const toolInfo = useAtomCommand(mcpAppEnvironment.toolInfo, { reportFailure: false });
   const toolDefinition = useEnvironmentQuery(
-    mcpAppEnvironment.toolInfoQuery({
-      environmentId: props.environmentId,
-      input: { threadId: props.threadId, itemId: props.itemId, name: app.tool },
-    }),
+    props.itemId === null
+      ? null
+      : mcpAppEnvironment.toolInfoQuery({
+          environmentId: props.environmentId,
+          input: { threadId: props.threadId, itemId: props.itemId, name: app.tool },
+        }),
   ).data?.tool;
   const readResource = useAtomCommand(mcpAppEnvironment.readResource, { reportFailure: false });
   const updateModelContext = useAtomCommand(mcpAppEnvironment.updateModelContext, {
     reportFailure: false,
   });
 
+  const threadShell = useQuietThreadShell(
+    scopeThreadRef(props.environmentId, props.conversationThreadId),
+  );
+  const thread = threadShell === null ? null : widgetThreadInfo(threadShell);
+  const threadTitle = thread?.title;
+  const threadStatus = thread?.status;
+  const widgetView = props.widget?.view ?? "chat";
+  const fill = props.widget !== undefined;
+
   const navigate = useNavigate();
   const view = useOwnerWindow();
   const openLink = useOpenLink(scopeThreadRef(props.environmentId, props.conversationThreadId));
+  // Settings and Usage cover the thread, its apps included.
+  const hiddenThread = use(HiddenThreadContext);
   // Read live values without rebuilding the host and losing the app session.
   const readLive = useStableCallback(() => ({
+    hiddenThread,
     navigate,
     fromPopout: view !== window,
     openLink,
@@ -198,6 +238,8 @@ export function McpAppFrame(props: {
     updateModelContext,
     displayMode,
     toolDefinition,
+    widgetView,
+    thread,
   }));
   const hostRef = useRef<McpAppHost | null>(null);
 
@@ -237,6 +279,8 @@ export function McpAppFrame(props: {
   const attachFrame = useStableCallback((frame: HTMLIFrameElement) => {
     if (appDocument === null) return;
     frameRef.current = frame;
+    trackPageInput(view);
+    const pinned = props.widget;
     const hostContext = (): McpAppHostContext => {
       const current = readLive();
       return {
@@ -247,17 +291,19 @@ export function McpAppFrame(props: {
         containerDimensions:
           current.displayMode === "fullscreen"
             ? {
-                width: frameRef.current?.clientWidth || window.innerWidth,
-                height: frameRef.current?.clientHeight || window.innerHeight,
+                width: frameRef.current?.clientWidth || view.innerWidth,
+                height: frameRef.current?.clientHeight || view.innerHeight,
               }
-            : { width: current.width, maxHeight: MCP_APP_MAX_HEIGHT },
+            : current.props.widget
+              ? { width: current.width, height: boxRef.current?.clientHeight ?? 0 }
+              : { width: current.width, maxHeight: MCP_APP_MAX_HEIGHT },
         platform: isElectron ? "desktop" : "web",
         locale: navigator.language,
         timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
         userAgent: `t3-code/${APP_VERSION}`,
         deviceCapabilities: {
-          touch: window.matchMedia("(pointer: coarse)").matches,
-          hover: window.matchMedia("(hover: hover)").matches,
+          touch: view.matchMedia("(pointer: coarse)").matches,
+          hover: view.matchMedia("(hover: hover)").matches,
         },
         safeAreaInsets: { top: 0, right: 0, bottom: 0, left: 0 },
         ...(current.toolDefinition === undefined
@@ -265,10 +311,16 @@ export function McpAppFrame(props: {
           : { toolInfo: { tool: current.toolDefinition } }),
       };
     };
+    const requireOpen = () => {
+      if (readLive().widgetView === "hidden") {
+        throw new McpAppHostRefusal({ message: m(WIDGET_COPY.closedRefusal) });
+      }
+    };
     // Return inline so approvals stay visible above the app.
     const ask = async (message: string) => {
+      requireOpen();
       flushSync(() => setDisplayMode("inline"));
-      const approved = await requestConfirmDialog(message);
+      const approved = await requestConfirmDialog(message, undefined, view);
       if (approved === undefined) {
         throw new McpAppHostRefusal({ message: "T3 could not ask for approval here." });
       }
@@ -276,6 +328,9 @@ export function McpAppFrame(props: {
     };
     const scope = () => {
       const { environmentId, threadId, itemId } = readLive().props;
+      if (itemId === null) {
+        throw new McpAppHostRefusal({ message: "This app has no MCP server." });
+      }
       return { environmentId, input: { threadId, itemId } };
     };
     const requireCurrentDocument = () => {
@@ -283,6 +338,40 @@ export function McpAppFrame(props: {
         throw new McpAppHostRefusal({ message: "The app document was closed." });
       }
     };
+    const clicked = () =>
+      view.document.activeElement === frameRef.current &&
+      view.navigator.userActivation?.isActive === true;
+    const pageInputIsRecent = () => performance.now() - lastPageInputAt < PAGE_ACTIVATION_MS;
+    let appInputAt = Number.NEGATIVE_INFINITY;
+    // Focus and activation can both be left by input elsewhere. A later click or key in T3 is the
+    // user moving on.
+    const clickWasInThisApp = () =>
+      clicked() &&
+      appInputAt >= lastPageInputAt &&
+      performance.now() - appInputAt < PAGE_ACTIVATION_MS;
+    const sendMessage = async (text: string) => {
+      const { onSendMessage: send, widget } = readLive().props;
+      if (send === undefined)
+        throw new McpAppHostRefusal({ message: "Messages are not available here." });
+      if (widget !== undefined) {
+        requireOpen();
+        if (!clicked()) {
+          throw new McpAppHostRefusal({ message: "Messages send only from a click in the app." });
+        }
+        // The user chose to keep this app, so a click in it is enough.
+        if (clickWasInThisApp()) {
+          await send(text);
+          return;
+        }
+      }
+      const approved = await ask(
+        `${m(msg`Send this message from ${{ server: app.server }}?`)}\n${text}`,
+      );
+      if (approved !== true) throw new McpAppHostRefusal({ message: "Declined by the user." });
+      requireCurrentDocument();
+      await send(text);
+    };
+    const emit: WidgetEmit = (name, value) => host.notify(T3_HOST_EVENT, { name, value });
     const documentLink = attachMcpAppDocumentLink(
       frame,
       appDocument.proof,
@@ -293,6 +382,11 @@ export function McpAppFrame(props: {
         if (reason === "missing") setBridgeMissing(true);
         else setNavigatedAway(true);
         setDisplayMode("inline");
+      },
+      (input) => {
+        if (input === "escape") readLive().props.onEscape?.();
+        else if (input === "left") appInputAt = Number.NEGATIVE_INFINITY;
+        else appInputAt = performance.now();
       },
     );
     const host = makeMcpAppHost({
@@ -331,7 +425,7 @@ export function McpAppFrame(props: {
         return result.value;
       },
       openLink: async (url) => {
-        if (document.activeElement !== frameRef.current || !navigator.userActivation?.isActive) {
+        if (!clicked()) {
           throw new McpAppHostRefusal({ message: "Links open only from a click in the app." });
         }
         const { environmentId } = readLive().props;
@@ -350,18 +444,22 @@ export function McpAppFrame(props: {
         }
         await readLive().openLink(url);
       },
-      sendMessage: async (text) => {
-        const send = readLive().props.onSendMessage;
-        if (send === undefined)
-          throw new McpAppHostRefusal({ message: "Messages are not available here." });
-        const approved = await ask(
-          `${m(msg`Send this message from ${{ server: app.server }}?`)}\n${text}`,
-        );
-        if (approved !== true) throw new McpAppHostRefusal({ message: "Declined by the user." });
-        requireCurrentDocument();
-        await send(text);
-      },
+      sendMessage,
+      extensions: makeWidgetExtensions({
+        view: () => readLive().widgetView,
+        watched: () => isWindowWatched(view) && !readLive().hiddenThread,
+        thread: () => readLive().thread,
+        clicked: clickWasInThisApp,
+        send: sendMessage,
+        confirm: (question) => ask(m(msg`${{ server: app.server }} asks: ${{ question }}`)),
+        copy: async (copied) => (await writeTextToClipboard(copied)) !== false,
+        newId: randomUUID,
+        emit,
+        running: () => hostRef.current === host,
+        widget: pinned,
+      }),
       updateModelContext: async (context) => {
+        requireOpen();
         const { environmentId, input } = scope();
         const result = await readLive().updateModelContext({
           environmentId,
@@ -374,15 +472,14 @@ export function McpAppFrame(props: {
         if (result._tag !== "Success") throw commandFailure(result);
       },
       requestDisplayMode: async (mode) => {
-        const otherFullscreen = document.querySelector("[data-mcp-app-fullscreen]");
+        const otherFullscreen = view.document.querySelector("[data-mcp-app-fullscreen]");
         if (
           mode === "fullscreen" &&
           (!fullscreenSupported ||
-            document.activeElement !== frameRef.current ||
-            !navigator.userActivation?.isActive ||
-            performance.now() - lastPageInputAt < PAGE_ACTIVATION_MS ||
+            !clicked() ||
+            pageInputIsRecent() ||
             readLive().props.awaitingUser === true ||
-            isConfirmDialogActive() ||
+            isConfirmDialogActive(view) ||
             (otherFullscreen !== null && otherFullscreen !== boxRef.current))
         ) {
           return readLive().displayMode;
@@ -444,6 +541,7 @@ export function McpAppFrame(props: {
       void host.teardown();
       host.dispose();
       documentLink.dispose();
+      pinned?.onStop();
     };
   });
 
@@ -452,6 +550,31 @@ export function McpAppFrame(props: {
     hostRef.current?.updateHostContext();
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Context changes trigger a resend.
   }, [theme, width, displayMode, toolDefinition]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tells the app in the iframe where it is now shown
+  useEffect(() => {
+    hostRef.current?.notify(T3_HOST_EVENT, { name: "view", value: widgetView });
+  }, [widgetView]);
+
+  const sharedData = props.widgetData?.data;
+  const sharedVersion = props.widgetData?.version;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- gives the app in the iframe what an agent changed
+  useEffect(() => {
+    if (sharedData === undefined || sharedVersion === undefined) return;
+    hostRef.current?.notify(T3_HOST_EVENT, {
+      name: "data",
+      value: { data: sharedData, version: sharedVersion },
+    });
+  }, [sharedData, sharedVersion]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tells the app in the iframe what its thread is doing
+  useEffect(() => {
+    if (threadTitle === undefined || threadStatus === undefined) return;
+    hostRef.current?.notify(T3_HOST_EVENT, {
+      name: "thread",
+      value: { title: threadTitle, status: threadStatus },
+    });
+  }, [threadTitle, threadStatus]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- sends the current tool call to the MCP app host, again for each new iframe document
   useEffect(() => {
@@ -502,12 +625,13 @@ export function McpAppFrame(props: {
     // Preserve inline row height during fullscreen to prevent timeline jumps.
     <div
       // Content-box keeps the iframe at the height the app reported.
-      className={
-        app.prefersBorder === true
-          ? "box-content overflow-hidden rounded-lg border border-border"
-          : undefined
-      }
-      style={{ height }}
+      className={cn(
+        app.prefersBorder === true &&
+          !fill &&
+          "box-content overflow-hidden rounded-lg border border-border",
+        fill && "h-full",
+      )}
+      style={fill ? undefined : { height }}
     >
       <div
         ref={attachBox}

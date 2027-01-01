@@ -9,6 +9,7 @@ import {
   PullRequestListControls,
   PullRequestSavedView,
 } from "@t3tools/client-runtime/pull-request-list";
+import { WidgetPhonePreferences } from "@t3tools/client-runtime/thread-widgets/pins";
 import { SavedViewIdentity } from "@t3tools/client-runtime/saved-views";
 import { readSearchQueryHistory } from "@t3tools/client-runtime/search-query-history";
 import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
@@ -288,6 +289,7 @@ const Preferences = Schema.Struct({
   issueSavedViews: Schema.Array(IssueSavedView),
   workingShelfEnabled: Schema.Boolean,
   boringSidebarEnabled: Schema.Boolean,
+  threadWidgets: WidgetPhonePreferences,
   foldBackgroundUpdates: Schema.Boolean,
   /** Set once the Labs page's experimental-features notice is dismissed. */
   labsWarningAccepted: Schema.Boolean,
@@ -370,6 +372,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   issueSavedViews: [],
   workingShelfEnabled: true,
   boringSidebarEnabled: false,
+  threadWidgets: {},
   foldBackgroundUpdates: false,
   labsWarningAccepted: false,
   useLastProjectForNewThreads: true,
@@ -566,6 +569,11 @@ export function decodePreferences(raw: string | undefined): Preferences {
     boringSidebarEnabled: boolOr(
       record.boringSidebarEnabled,
       DEFAULT_PREFERENCES.boringSidebarEnabled,
+    ),
+    threadWidgets: fieldOr(
+      WidgetPhonePreferences,
+      record.threadWidgets,
+      DEFAULT_PREFERENCES.threadWidgets,
     ),
     foldBackgroundUpdates: boolOr(
       record.foldBackgroundUpdates,

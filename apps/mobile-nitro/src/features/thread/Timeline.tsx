@@ -130,6 +130,7 @@ import {
 } from "./userMessageText.ts";
 import { HomeWidgetCard } from "./HomeWidgetCard.tsx";
 import { TimelineHtmlRender } from "./HtmlRender.tsx";
+import { WidgetPinButton } from "../thread-widgets/WidgetPinButton.tsx";
 import { TimelineMcpApp } from "./McpApp.tsx";
 import { useMcpSignIn } from "./McpSignInSheet.tsx";
 import { ThreadGuestPendingMessage } from "./ThreadGuestShareBar.tsx";
@@ -2324,15 +2325,24 @@ function McpAppEntry(props: { readonly entry: Extract<ThreadFeedEntry, { type: "
   const { threadRef } = useActions();
   const { entry } = props;
   return (
-    <TimelineMcpApp
-      key={entry.app.attachmentId}
-      environmentId={threadRef.environmentId}
-      threadId={entry.sourceThreadId}
-      conversationThreadId={threadRef.threadId}
-      itemId={entry.itemId}
-      revision={entry.revision}
-      app={entry.app}
-    />
+    <View>
+      <TimelineMcpApp
+        key={entry.app.attachmentId}
+        environmentId={threadRef.environmentId}
+        threadId={entry.sourceThreadId}
+        conversationThreadId={threadRef.threadId}
+        itemId={entry.itemId}
+        revision={entry.revision}
+        app={entry.app}
+      />
+      <WidgetPinButton
+        threadRef={threadRef}
+        sourceThreadId={entry.sourceThreadId}
+        itemId={entry.itemId}
+        revision={entry.revision}
+        app={entry.app}
+      />
+    </View>
   );
 }
 

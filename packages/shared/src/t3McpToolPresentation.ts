@@ -60,6 +60,7 @@ export type T3McpToolSummaryAction =
   | "widget-set"
   | "widget-list"
   | "widget-delete"
+  | "thread-widget"
   | "mcp-server-list"
   | "mcp-server-update"
   | "mcp-server-remove"
@@ -458,6 +459,10 @@ const T3_MCP_TOOL_DEFINITIONS = {
     ["Delete", "Deleting", "Deleted", "a Home Screen widget"],
     "widget-delete",
   ),
+  thread_widget_guide: tool(["Read", "Reading", "Read", "the mini guide"], "thread-widget"),
+  thread_widget_publish: tool(["Publish", "Publishing", "Published", "a mini"], "thread-widget"),
+  thread_widget_read: tool(["Read", "Reading", "Read", "the mini"], "thread-widget"),
+  thread_widget_write: tool(["Update", "Updating", "Updated", "the mini"], "thread-widget"),
   t3_mcp_servers_read: tool(["List", "Listing", "Listed", "MCP servers"], "mcp-server-list"),
   t3_mcp_server_update: tool(
     ["Set up", "Setting up", "Set up", "an MCP server"],

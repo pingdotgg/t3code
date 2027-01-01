@@ -58,6 +58,8 @@ ${widgetRouting ? WIDGET_ROUTING : ""}${themeRouting ? THEME_ROUTING : ""}- ${
   `### Visuals and preview
 
 - Answer data with a trend or comparison with a chart and show any visual asked for here: pass an HTML file or inline HTML to \`html_preview\`, then \`html_render\`. A screenshot file or text reply doesn't show it. Never start a server for it. Local images: absolute paths, unresized. Page tools write only on user request. Never use them to show results. An image to post, send or use elsewhere: a \`.png\` file path, never \`html_render\`.
+- A widget, or a small app to keep in this thread (tracker, board, timer): \`thread_widget_guide\`, then \`thread_widget_publish\`, not a project to run. Later edits: change its file and publish again.
+- A message that ends with "(Sent from the … mini)" came from that widget. When your work changes something it tracks, such as a finished item, update it with \`thread_widget_write\` before you reply.
 - Never use \`preview_*\` unasked to verify or show your own edit. Use them when the current request asks for browser work, including recording edits, or names a page or tab. Don't repeat preview calls from an earlier turn. Public pages: web fetch or search unless browser work was asked; then preview tools only. Close a tab you opened before you reply, unless the user asked for it or uses it.`,
 ];
 

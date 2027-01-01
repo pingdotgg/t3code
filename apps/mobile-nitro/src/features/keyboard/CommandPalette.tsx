@@ -88,6 +88,7 @@ import { ProjectFavicon } from "../../ui/ProjectFavicon.tsx";
 import { useBottomInset } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { useTheme } from "../../ui/theme.ts";
+import { useWidgetPaletteItems } from "../thread-widgets/useWidgetPaletteItems.ts";
 import { useCanMoveThreadWorkspace } from "../thread/useThreadWorkspace.ts";
 import { startTriage } from "../triage/useStartTriage.ts";
 import {
@@ -330,6 +331,7 @@ function OpenCommandPaletteContent() {
       ? environmentThreadShells.quietThreadShellAtom(activeThreadRef)
       : NO_THREAD_SHELL,
   );
+  const widgetItems = useWidgetPaletteItems(activeThreadRef);
   const connectedEnvironments = useMemo(
     () => presentations.filter((entry) => entry.connection.phase === "connected"),
     [presentations],
@@ -592,6 +594,7 @@ function OpenCommandPaletteContent() {
           searchTerms,
           run: () => runCommand(command),
         })),
+        ...widgetItems,
       );
       if (shareWithGuestAllowed) {
         actions.push({
@@ -680,6 +683,7 @@ function OpenCommandPaletteContent() {
   }, [
     activeThread,
     activeThreadRef,
+    widgetItems,
     boringSidebarEnabled,
     canMoveWorkspace,
     shareWithGuestAllowed,

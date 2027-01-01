@@ -56,6 +56,8 @@ const presentations: Partial<Record<keyof TabStackRoutes | keyof SettingsRoutes,
   GitConfirm: fitted(0.55, 0.7),
   ConnectOnboarding: fitted(0.6, 1),
   McpApp: modal,
+  ThreadWidget: modal,
+  ThreadWidgetThread: sheet(0.7),
   // apps/mobile's immersive full-width routes: the browser and device viewers draw their own bar.
   ThreadBrowserPreview: modal,
   ThreadDevicePreview: modal,

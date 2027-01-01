@@ -29,6 +29,7 @@ import { ProposedPlanCard } from "./ProposedPlanCard";
 import { ThreadFindTimelineContext } from "./ThreadFindProvider";
 import { HtmlRenderFrame } from "./HtmlRenderFrame";
 import { McpAppFrame } from "./McpAppFrame";
+import { WidgetPinButton } from "../../widgets/ThreadWidgetBar";
 import { readResponseSubagents, useAssistantMessageText } from "../../state/entities";
 import { MessageCopyButton } from "./MessageCopyButton";
 import { AssistantCitationSource } from "./AssistantCitationSource";
@@ -507,6 +508,15 @@ export function McpAppTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "
         awaitingUser={awaitingUser}
         onFullscreenChange={(fullscreen) => ctx.onAppFullscreenChange(row.id, fullscreen)}
       />
+      {ctx.threadRef && ctx.canPinApps ? (
+        <WidgetPinButton
+          threadRef={ctx.threadRef}
+          sourceThreadId={row.sourceThreadId}
+          itemId={row.itemId}
+          revision={row.revision}
+          app={row.mcpApp}
+        />
+      ) : null}
     </div>
   );
 }

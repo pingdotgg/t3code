@@ -61,6 +61,7 @@ describe("injectMcpAppDocumentBootstrap", () => {
     };
     NodeVM.runInNewContext(script, {
       Event,
+      crypto,
       MessageEvent: class {
         readonly data: unknown;
         constructor(_type: string, init: { data: unknown }) {
@@ -78,6 +79,7 @@ describe("injectMcpAppDocumentBootstrap", () => {
       },
       document: {
         currentScript: { remove: () => {} },
+        hasFocus: () => false,
         addEventListener: (type: string, listener: (event: Event) => void) =>
           listeners.set(type, listener),
         dispatchEvent: (event: Event) => listeners.get(event.type)?.(event),
@@ -115,6 +117,7 @@ describe("injectMcpAppDocumentBootstrap", () => {
     };
     NodeVM.runInNewContext(script, {
       Event,
+      crypto,
       // Firefox: the sandboxed frame's parent is a cross-origin WindowProxy, which this init rejects.
       MessageEvent: class {
         readonly data: unknown;
@@ -136,6 +139,7 @@ describe("injectMcpAppDocumentBootstrap", () => {
       window,
       document: {
         currentScript: { remove: () => {} },
+        hasFocus: () => false,
         addEventListener: (type: string, listener: (event: Event) => void) =>
           listeners.set(type, listener),
         dispatchEvent: (event: Event) => listeners.get(event.type)?.(event),

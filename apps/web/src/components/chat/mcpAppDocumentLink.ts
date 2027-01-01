@@ -7,7 +7,11 @@ export function attachMcpAppDocumentLink(
   proof: string,
   deliver: (data: unknown) => void,
   onStop: (reason: "missing" | "navigated") => void,
+  /** The user clicked or typed in the app, pressed an Escape it left unused, or moved the focus out. */
+  onInput: (input: "input" | "escape" | "left") => void,
 ) {
+  // The app posts to the window it is drawn in, which is a thread pop-out's own.
+  const view = frame.ownerDocument.defaultView ?? window;
   let port: MessagePort | undefined;
   let disposed = false;
   let loaded = false;
@@ -18,7 +22,7 @@ export function attachMcpAppDocumentLink(
   const dispose = () => {
     disposed = true;
     clearTimeout(handshakeTimeout);
-    window.removeEventListener("message", receive);
+    view.removeEventListener("message", receive);
     frame.removeEventListener("load", onLoad);
     if (port !== undefined) {
       port.onmessage = null;
@@ -47,11 +51,17 @@ export function attachMcpAppDocumentLink(
       }
       clearTimeout(handshakeTimeout);
       port = candidate;
+      const key: unknown = event.data.key;
       port.onmessage = (reply: MessageEvent) => {
         if (disposed) return;
         if (reply.data?.closed === true) {
           stop("navigated");
           return;
+        }
+        if (typeof key === "string") {
+          if (reply.data?.input === key) onInput("input");
+          if (reply.data?.escape === key) onInput("escape");
+          if (reply.data?.left === key) onInput("left");
         }
         const probe: unknown = reply.data?.alive;
         if (typeof probe !== "number" || !unconfirmed.has(probe)) return;
@@ -75,7 +85,7 @@ export function attachMcpAppDocumentLink(
     loaded = true;
   };
 
-  window.addEventListener("message", receive);
+  view.addEventListener("message", receive);
   frame.addEventListener("load", onLoad);
   return {
     dispose,

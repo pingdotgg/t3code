@@ -68,6 +68,7 @@ import {
 import { useUiStateStore } from "../uiStateStore";
 import { environmentProjects } from "../state/projects";
 import { primaryEnvironmentIdAtom } from "../state/primaryEnvironment";
+import { isThreadShownByWidget } from "../widgets/widgetThread";
 
 interface NotificationState extends ThreadNotificationObservation {
   readonly raw: OrchestrationV2ThreadShell;
@@ -435,10 +436,19 @@ export function startThreadNotifications(
         to: "/$environmentId/$threadId",
         params: resolveThreadOpenRoute(threadRef, thread, false),
       });
+    const active = activeThread();
+    const windowFocused = document.visibilityState === "visible" && document.hasFocus();
+    if (
+      kind === "completion" &&
+      windowFocused &&
+      active.environmentId === environmentId &&
+      active.threadId !== undefined &&
+      isThreadShownByWidget({ environmentId, threadId: active.threadId }, thread.id)
+    )
+      return;
     if (
       inAppNotificationsEnabled &&
-      document.visibilityState === "visible" &&
-      document.hasFocus() &&
+      windowFocused &&
       // The main window has only a placeholder for a popped-out thread.
       (!isOnScreen(environmentId, thread) || isThreadPoppedOut(threadRef))
     ) {
