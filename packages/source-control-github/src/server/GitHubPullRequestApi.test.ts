@@ -3905,6 +3905,59 @@ layer("GitHubPullRequestApi.layer", (it) => {
     }),
   );
 
+  // regression: #70367 GitHub checks scopes against the query text, so selecting Team fields
+  // refuses the whole read even when no team is requested.
+  it.effect("reads checks with a token that lacks read:org", () =>
+    Effect.gen(function* () {
+      const answer = coreResponse({
+        commits: {
+          nodes: [
+            {
+              commit: {
+                statusCheckRollup: {
+                  state: "FAILURE",
+                  contexts: {
+                    nodes: [checkRun({ name: "ci", conclusion: "FAILURE" })],
+                    pageInfo: { hasNextPage: false, endCursor: null },
+                  },
+                },
+              },
+            },
+          ],
+        },
+      });
+      mockedExecute.mockImplementation((call) => {
+        const selectsTeam =
+          call.kind === "graphql" &&
+          [...call.query.matchAll(/\.\.\.on Team(?:@include\(if:\$(\w+)\))?\{/g)].some(
+            ([, flag]) => flag === undefined || call.variables?.[flag] !== false,
+          );
+        return Effect.succeed(
+          output(
+            encodeJson(
+              selectsTeam
+                ? {
+                    errors: [
+                      {
+                        type: "INSUFFICIENT_SCOPES",
+                        locations: [{ line: 1, column: 183 }],
+                        message:
+                          "Your token has not been granted the required scopes to execute this query. The 'slug' field requires one of the following scopes: ['read:org', 'read:discussion'], but your token has only been granted the: ['repo', 'workflow', 'write:packages'] scopes. Please modify your token's scopes at: https://github.com/settings/tokens.",
+                      },
+                    ],
+                  }
+                : answer,
+            ),
+          ),
+        );
+      });
+      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+      const detail = yield* cli.getPullRequestDetail(pullRequestInput);
+      expect(detail.checks.map((check) => check.name)).toEqual(["ci"]);
+      expect(detail.checksState).toBe("failing");
+    }),
+  );
+
   it.effect.each([false, true])(
     "continues after the first check page without reading it twice (reviewer refusal: %s)",
     (refused) =>
