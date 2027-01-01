@@ -24,6 +24,7 @@ import {
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
+import { IssueTrackerKind } from "@t3tools/contracts/issue";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
   type OrchestrationV2DelegatedFrom,
@@ -2310,6 +2311,47 @@ it.effect(
       yield* assertCount(1);
       yield* emitSubagentItem("b", "completed", ThreadId.make("thread:running-subagent-count:b"));
       yield* assertCount(undefined);
+
+      const workflowThreadId = ThreadId.make("thread:running-subagent-count:workflow");
+      yield* emitSubagentItem("workflow", "running", workflowThreadId);
+      for (const [states, expected] of [
+        [["completed", "running", "queued", "running"], 3],
+        [["completed", "completed"], 1],
+      ] as const) {
+        yield* store.apply({
+          id: EventId.make(`event:running-subagent-count:workflow:${expected}`),
+          type: "subagent.updated",
+          threadId,
+          runId: activeRun.id,
+          occurredAt: at,
+          payload: {
+            id: NodeId.make("node:running-subagent-count:workflow"),
+            threadId,
+            runId: activeRun.id,
+            parentNodeId: NodeId.make("node:running-subagent-count:root"),
+            origin: "provider_native",
+            createdBy: "agent",
+            driver,
+            providerInstanceId,
+            providerThreadId: null,
+            childThreadId: workflowThreadId,
+            nativeTaskRef: null,
+            prompt: "Workflow",
+            title: "Workflow",
+            model: null,
+            workflow: {
+              phases: [],
+              agents: states.map((state, index) => ({ index, label: `agent ${index}`, state })),
+            },
+            status: "running",
+            result: null,
+            startedAt: at,
+            completedAt: null,
+            updatedAt: at,
+          },
+        });
+        yield* assertCount(expected);
+      }
     }).pipe(Effect.provide(layerTest)),
 );
 
@@ -15200,6 +15242,18 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         const sql = yield* SqlClient.SqlClient;
         const now = yield* DateTime.now;
         const threadId = ThreadId.make("thread:active-shell-delegated-from");
+        const issue = {
+          tracker: IssueTrackerKind.make("github"),
+          host: "github.com",
+          scope: "acme/widgets",
+          key: "42",
+          projectId: ProjectId.make("project:active-shell-delegated-from"),
+          url: "https://github.com/acme/widgets/issues/42",
+          source: "agent" as const,
+          linkedAt: DateTime.formatIso(now),
+          displayKey: "#42",
+          title: "Linked issue",
+        };
         const delegatedFrom = {
           environmentId: EnvironmentId.make("env:origin"),
           threadId: ThreadId.make("thread:origin"),
@@ -15209,7 +15263,8 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           threadCreatedEvent(
             "event:active-shell-delegated-from:created",
             makeThread(threadId, now, {
-              projectId: ProjectId.make("project:active-shell-delegated-from"),
+              projectId: issue.projectId,
+              issues: [issue],
               title: "Delegated child",
               lineage: {
                 parentThreadId: null,
@@ -15255,6 +15310,10 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           statement.includes("FROM orchestration_v2_projection_threads t"),
         );
         assert.isDefined(awarenessQuery);
+        const rows = yield* sql.unsafe<{ thread_id: string; payload_json: string }>(awarenessQuery);
+        const row = rows.find((candidate) => candidate.thread_id === threadId)!;
+        assert.notProperty(JSON.parse(row.payload_json), "issues");
+        assert.deepEqual((yield* store.getThreadShell(threadId))?.issues, [issue]);
         const awarenessPlan = (yield* sql.unsafe<{ readonly detail: string }>(
           `EXPLAIN QUERY PLAN ${awarenessQuery}`,
         ))
