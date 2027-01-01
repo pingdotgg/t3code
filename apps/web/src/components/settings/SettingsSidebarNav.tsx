@@ -42,10 +42,12 @@ import { useLocation, useNavigate } from "@tanstack/react-router";
 import { useAtomValue } from "@effect/atom-react";
 import { T, useGT, useMessages, part, plural } from "gt-react";
 
+import { isCommandPaletteOpen } from "../../commandPaletteBus";
 import { mcpFailuresByEnvironmentAtom } from "../../state/presentation";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { updateClientSettings } from "../../hooks/useSettings";
 import { cn } from "../../lib/utils";
+import { isLayerOpenAboveAppModal } from "../chat/composerFocusRedirect";
 import { Button } from "../ui/button";
 import { Kbd } from "../ui/kbd";
 import { PickerRowContent } from "../ui/picker-row-content";
@@ -189,13 +191,16 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
         !event.altKey;
       if (!isFindShortcut && !isSlashShortcut) return;
 
+      if (isCommandPaletteOpen() || isLayerOpenAboveAppModal()) return;
+
       const target = event.target;
       if (
-        target instanceof HTMLElement &&
-        ((isSlashShortcut &&
+        (isSlashShortcut &&
+          target instanceof HTMLElement &&
           (target.tagName === "INPUT" ||
             target.tagName === "TEXTAREA" ||
             target.isContentEditable)) ||
+        (target instanceof Element &&
           target.closest(
             '[role="dialog"]:not([data-app-modal]), [aria-modal="true"]:not([data-app-modal]), [data-slot$="popup"]:not([data-app-modal]), [data-context-menu="true"], [data-keybinding-capture]',
           ) !== null)

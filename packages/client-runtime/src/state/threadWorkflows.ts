@@ -2,10 +2,11 @@ import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import {
   isCompactionCommandMessage,
+  isNativeMaintenanceCommand,
   type OrchestrationV2ProviderCapabilities,
 } from "@t3tools/contracts/orchestrationV2";
 import { copySorted } from "@t3tools/shared/Array";
-import { isNativeMaintenanceCommand, isSlashCommand } from "@t3tools/shared/composerTrigger";
+import { isSlashCommand } from "@t3tools/shared/composerTrigger";
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 

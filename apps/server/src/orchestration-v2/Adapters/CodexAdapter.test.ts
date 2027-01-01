@@ -23,10 +23,11 @@ import {
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import type {
-  OrchestrationV2ProviderThread,
-  OrchestrationV2ProviderTurn,
-  OrchestrationV2RuntimeRequest,
+import {
+  TOOL_STOPPED_AWAITING_APPROVAL,
+  type OrchestrationV2ProviderThread,
+  type OrchestrationV2ProviderTurn,
+  type OrchestrationV2RuntimeRequest,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ProviderApprovalDecision } from "@t3tools/contracts/providerPolicy";
@@ -1533,6 +1534,12 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
       requeuedIfUnread: true,
       end: "completed" as const,
     },
+    {
+      codex: "records it, then fails the request after Stop",
+      recorded: true,
+      rejected: true,
+      end: "interrupted" as const,
+    },
   ])("a steer stays pending until Codex records it: Codex $codex", (scenario) =>
     Effect.gen(function* () {
       const steerMessageId = MessageId.make("message-steer-delivery");
@@ -1593,9 +1600,9 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
           ...("requeuedIfUnread" in scenario ? { requeuedIfUnread: true } : {}),
         })
         .pipe(Effect.exit);
-      assert.equal(Exit.isFailure(steered), scenario.rejected);
+      assert.equal(Exit.isFailure(steered), scenario.rejected && !scenario.recorded);
       assert.equal((yield* turn.awaitTerminal()).status, scenario.end);
-      if (scenario.recorded) {
+      if (scenario.recorded && scenario.end === "completed") {
         const suggestion = yield* harness.awaitEventOf("prompt_suggestion.updated");
         assert.equal(suggestion.runId, turn.runId);
       }
@@ -2996,10 +3003,33 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
 
   it.effect("compacts Codex with the native RPC and completes the compaction turn", () =>
     Effect.gen(function* () {
-      const { harness, thread } = yield* openCodexHarness({
+      const { harness, thread, controller } = yield* openCodexHarness({
         scenario: "native-compaction",
+        models: Effect.succeed([
+          {
+            slug: "gpt-switched-to",
+            name: "GPT",
+            isCustom: false,
+            capabilities: {
+              optionDescriptors: [
+                {
+                  id: "serviceTier",
+                  label: "Service Tier",
+                  type: "select",
+                  options: [{ id: "default", label: "Standard" }],
+                  currentValue: "default",
+                },
+              ],
+            },
+          },
+        ]),
         client: {
           onRequest: (method, params, ctrl, fallback) => {
+            if ((params as { readonly model?: string }).model === "gpt-refused") {
+              return Effect.fail(
+                codexRpcError(method, -32600, "Invalid request: unknown variant `x`, expected `y`"),
+              );
+            }
             if (method !== "thread/compact/start") return fallback();
             const threadId = (params as { readonly threadId: string }).threadId;
             return ctrl
@@ -3049,8 +3079,16 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
           },
         },
       });
-      const turn = yield* thread.compact("/compact");
+      const turn = yield* thread.compact("/compact", {
+        modelSelection: { ...CODEX_TEST_MODEL_SELECTION, model: "gpt-switched-to" },
+      });
       assert.equal((yield* turn.awaitTerminal()).status, "completed");
+      // The compact request names no model, so the switched one has to reach the thread first.
+      const [settings, compact] = controller.requests().slice(-2);
+      assert.equal(settings?.method, "thread/settings/update");
+      assert.propertyVal(settings?.params, "model", "gpt-switched-to");
+      assert.propertyVal(settings?.params, "serviceTier", "default");
+      assert.equal(compact?.method, "thread/compact/start");
       const items = harness
         .eventsOf("turn_item.updated")
         .flatMap((event) => (event.turnItem.type === "compaction" ? [event.turnItem] : []));
@@ -3061,6 +3099,14 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
       assert.equal(items[1]?.beforeTokenCount, 175_000);
       assert.equal(items[1]?.afterTokenCount, 19_000);
       assert.equal(items[0]?.id, items[1]?.id);
+
+      // A refused setting is not a Codex without the request, so nothing compacts on the old model.
+      yield* thread
+        .compact("/compact", {
+          modelSelection: { ...CODEX_TEST_MODEL_SELECTION, model: "gpt-refused" },
+        })
+        .pipe(Effect.flip);
+      assert.equal(controller.requests().at(-1)?.method, "thread/settings/update");
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
@@ -8841,5 +8887,74 @@ describe("CodexAdapter file-change approval paths", () => {
         assert.equal(seen[0]?.kind, "file-change");
         assert.equal(seen[4]?.kind, "file-read");
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("marks only tools that Stop caught before their approval as never run", () =>
+    Effect.gen(function* () {
+      const scope = yield* Effect.scope;
+      let turnIndex = 0;
+      const { harness, thread } = yield* openCodexHarness({
+        scenario: "stopped-before-approval",
+        client: {
+          onTurnStart: ({ threadId, turnId, controller }) =>
+            Effect.gen(function* () {
+              const itemId = `tool-${++turnIndex}`;
+              const kind = turnIndex === 2 ? "commandExecution" : "fileChange";
+              if (kind === "commandExecution") {
+                yield* controller.emitCommand({
+                  threadId,
+                  turnId,
+                  id: itemId,
+                  command: "pnpm install",
+                  status: "inProgress",
+                });
+              } else {
+                yield* emitFileChange(controller, "started", threadId, turnId, itemId, [updateB]);
+              }
+              yield* controller
+                .sendServerRequest(`item/${kind}/requestApproval`, {
+                  threadId,
+                  turnId,
+                  itemId,
+                  startedAtMs: 2,
+                  ...(kind === "commandExecution" ? { command: "pnpm install", cwd: "/w" } : {}),
+                })
+                .pipe(Effect.forkIn(scope));
+            }),
+          onTurnInterrupt: ({ threadId, turnId, controller }) =>
+            controller.completeTurn({ threadId, turnId, status: "interrupted" }),
+        },
+      });
+      for (const approve of [false, false, true]) {
+        const turn = yield* thread.startTurn("Change it", {
+          runtimePolicy: { runtimeMode: "approval-required" },
+        });
+        const request = yield* turn.awaitRequest();
+        if (approve) yield* turn.respond({ requestId: request.id, decision: "accept" });
+        yield* turn.interrupt();
+        assert.equal((yield* turn.awaitTerminal()).status, "interrupted");
+      }
+
+      const stopped = new Map(
+        harness
+          .events()
+          .flatMap((event) =>
+            event.type === "turn_item.updated" && event.turnItem.status === "interrupted"
+              ? [[event.turnItem.nativeItemRef?.nativeId, event.turnItem] as const]
+              : [],
+          ),
+      );
+      assert.deepEqual(
+        ["tool-1", "tool-2", "tool-3"].map((id) => [
+          stopped.get(id)?.type,
+          stopped.get(id)?.toolNonExecutionKind,
+        ]),
+        [
+          ["file_change", TOOL_STOPPED_AWAITING_APPROVAL],
+          ["command_execution", TOOL_STOPPED_AWAITING_APPROVAL],
+          ["file_change", undefined],
+        ],
+      );
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 });
