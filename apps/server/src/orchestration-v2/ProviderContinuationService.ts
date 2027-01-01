@@ -1,9 +1,10 @@
-import { CommandId, type MessageId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import { CommandId, MessageId, type NodeId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import { PROVIDER_SEND_TURN_MAX_INPUT_CHARS } from "@t3tools/contracts/chatAttachment";
 import type {
   OrchestrationV2Run,
   OrchestrationV2ThreadProjection,
 } from "@t3tools/contracts/orchestrationV2";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -11,6 +12,7 @@ import * as Result from "effect/Result";
 import * as Stream from "effect/Stream";
 
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import { backgroundWorkNotification } from "@t3tools/provider-core/server/notification";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
 import { graphemePrefix } from "@t3tools/shared/graphemes";
@@ -22,6 +24,7 @@ import { delegatedCompletionText, isUndeliveredMailboxSteer } from "./Notificati
 import { forkParked } from "../serverActivation.ts";
 
 const CONTINUATION_MESSAGE_TEXT = "Background task completed.";
+const UNREAD_REPORT_INLINE_BYTES = 16_000;
 
 // The provider already has a buffered wake's text, so the stored copy can be cut to fit a message.
 function bufferedWakeText(text: string): string {
@@ -166,8 +169,57 @@ export const layer = Layer.effectDiscard(
       );
     });
 
+    // The ids name one completion, so the command receipt drops a repeat after another restart.
+    const unreadReport = Effect.fn("ProviderContinuationService.unreadReport")(function* (
+      threadId: ThreadId,
+      subagentId: NodeId,
+    ) {
+      const { subagents } = yield* threads.getThreadRecords(threadId, ["subagents"], {
+        subagentIds: [subagentId],
+      });
+      const agent = subagents.find((candidate) => candidate.id === subagentId);
+      if (
+        agent?.status !== "completed" ||
+        !agent.result?.trim() ||
+        agent.completedAt === null ||
+        agent.workflow !== undefined
+      )
+        return undefined;
+      // A nested agent reports to the agent that started it.
+      const parents = yield* threads.getThreadRecords(threadId, ["subagents"], {
+        subagentIds: [agent.parentNodeId],
+      });
+      if (parents.subagents.some((parent) => parent.id === agent.parentNodeId)) return undefined;
+      const title = agent.title?.replace(/\s+/g, " ").trim();
+      const report =
+        Buffer.byteLength(agent.result) <= UNREAD_REPORT_INLINE_BYTES ||
+        agent.childThreadId === null
+          ? `Its report:\n${agent.result}`
+          : `Read its report with t3_thread_read {"threadId":"${agent.childThreadId}"}`;
+      return {
+        messageId: MessageId.make(
+          `message:unread-report:${subagentId}:${DateTime.toEpochMillis(agent.completedAt)}`,
+        ),
+        detail: `[T3 Code: automated notice, not the user.] Background agent${title ? ` "${title}"` : ""} did finish before the previous session ended. Ignore the notice that it didn't, and do not resume or repeat it. ${report}`,
+        notification: backgroundWorkNotification([
+          {
+            kind: "subagent",
+            label: title,
+            outcome: "completed",
+            childThreadId: agent.childThreadId ?? undefined,
+          },
+        ]),
+      };
+    });
+
     const dispatchContinuation = Effect.fn("ProviderContinuationService.dispatchContinuation")(
-      function* (request: ProviderContinuationRequests.ProviderContinuationRequest) {
+      function* (offered: ProviderContinuationRequests.ProviderContinuationRequest) {
+        const unread =
+          offered.unreadReportOf === undefined
+            ? undefined
+            : yield* unreadReport(offered.threadId, offered.unreadReportOf);
+        if (offered.unreadReportOf !== undefined && unread === undefined) return;
+        const request = { ...offered, ...unread };
         // The interrupted turn is already cancelled, so a result sent now would start in its place.
         if (request.delegatedCompletion !== undefined) {
           yield* outbox.awaitRestartContinuations(request.threadId);
