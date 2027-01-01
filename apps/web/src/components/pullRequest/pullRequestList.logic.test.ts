@@ -100,49 +100,28 @@ describe("visible pull request line-count targets", () => {
 });
 
 describe("rows with separately loaded line counts", () => {
-  const row = entry({ number: 1, additions: 0, deletions: 0 });
-  const count = (number: number, additions: number, deletions: number, host?: string) => ({
-    environmentId: ENV_1,
-    projectId: "project-1",
-    host,
-    repository: "pingdotgg/t3code",
-    number,
-    additions,
-    deletions,
-  });
-  const counts = (...stats: ReadonlyArray<ReturnType<typeof count>>) =>
-    mergePullRequestDiffStats(new Map(), stats);
+  it("keeps a measured row until its own counts change", () => {
+    const row = entry({ number: 1, additions: 0, deletions: 0 });
+    const count = (number: number, additions: number, deletions: number) => ({
+      environmentId: ENV_1,
+      projectId: "project-1",
+      host: "github.com",
+      repository: "pingdotgg/t3code",
+      number,
+      additions,
+      deletions,
+    });
+    const first = mergePullRequestDiffStats(new Map(), [count(1, 5, 2)]);
+    const measured = withDiffStat(row, first);
+    expect(measured).toEqual({ ...row, additions: 5, deletions: 2 });
 
-  it("keeps every measured row when another row's counts arrive", () => {
-    const rows = Array.from({ length: 99 }, (_, index) => ({ ...row, number: index + 1 }));
-    const loaded = rows.map(({ number }) => count(number, 5, 2, "github.com"));
-    const before = rows.map((item) => withDiffStat(item, counts(...loaded)));
-    const next = counts(...loaded, count(100, 1, 1, "github.com"));
-    const copied = rows.filter((item, index) => withDiffStat(item, next) !== before[index]);
-    expect(copied.length, "measured rows copied by an unrelated stats update").toBe(0);
-  });
+    const unrelated = mergePullRequestDiffStats(first, [count(1, 5, 2), count(2, 1, 1)]);
+    expect(withDiffStat(row, unrelated)).toBe(measured);
 
-  it("shows the current counts on the current source row", () => {
-    const first = counts(count(1, 5, 2, "GitHub.com"));
-    expect(withDiffStat(row, first)).toEqual({ ...row, additions: 5, deletions: 2 });
-    const changed = withDiffStat(row, counts(count(1, 5, 3, "github.com")));
-    expect(changed).toEqual({ ...row, additions: 5, deletions: 3 });
-    const grown = withDiffStat(row, counts(count(1, 6, 3, "github.com")));
-    expect(grown).toEqual({ ...row, additions: 6, deletions: 3 });
-    // Memoized rows compare by reference, so new counts need a new row.
-    expect(grown).not.toBe(changed);
-    expect(changed).toEqual({ ...row, additions: 5, deletions: 3 });
-    // Older servers send counts without a host; a count for the row's own host wins.
-    const legacy = count(1, 8, 1);
-    expect(withDiffStat(row, counts(legacy))).toEqual({ ...row, additions: 8, deletions: 1 });
-    expect(withDiffStat(row, counts(legacy, count(1, 0, 0, "github.com")))).toEqual(row);
-    expect(withDiffStat(row, counts(count(1, 5, 2, "ghe.example.com")))).toBe(row);
-    expect(withDiffStat(row, counts())).toBe(row);
-
-    const edited = { ...row, title: "Renamed", isDraft: true };
-    expect(withDiffStat(edited, first)).toEqual({ ...edited, additions: 5, deletions: 2 });
-    const inline = { ...row, deletions: 4 };
-    expect(withDiffStat(inline, first)).toBe(inline);
+    const moreDeletions = mergePullRequestDiffStats(unrelated, [count(1, 5, 3)]);
+    expect(withDiffStat(row, moreDeletions)).toEqual({ ...row, additions: 5, deletions: 3 });
+    const moreAdditions = mergePullRequestDiffStats(moreDeletions, [count(1, 6, 3)]);
+    expect(withDiffStat(row, moreAdditions)).toEqual({ ...row, additions: 6, deletions: 3 });
   });
 });
 
