@@ -4,6 +4,7 @@ import { remoteCacheUrl } from "./infra/task-cache/src/remoteCache.ts";
 import { cachedTestTasks } from "./scripts/lib/cached-tests.ts";
 import { cliTestFiles } from "./scripts/lib/cli-test-files.ts";
 import packageConfig from "./vite.package.config.ts";
+import legacyLayoutThrashCssAllowlist from "./oxlint-plugin-t3code/legacy-layout-thrash-css-allowlist.json" with { type: "json" };
 import legacyMockSoupAllowlist from "./oxlint-plugin-t3code/legacy-mock-soup-allowlist.json" with { type: "json" };
 
 // Directories whose tests belong to a package's own test config. desktop also
@@ -559,6 +560,61 @@ export default defineConfig({
           "apps/mobile/**/*.test-support.ts",
         ],
         rules: { "effecttsgo/node-builtin-import": "off" },
+      },
+      {
+        // Keep duplicate/superseded libraries and non-tree-shaken icon barrels out of the web bundle.
+        // Shrink the baseline allowedFiles entries below as existing call sites migrate.
+        files: ["apps/web/src/**/*.{ts,tsx}"],
+        rules: {
+          "t3code/no-duplicate-capability-imports": [
+            "error",
+            {
+              namespaceAllowedFiles: {
+                "lucide-react": ["apps/web/src/lib/lucideIconByName.ts"],
+              },
+              extraBannedPackages: [
+                {
+                  package: "diff",
+                  canonical: "@pierre/diffs",
+                  allowedFiles: ["apps/web/src/lib/toolCallDiff.ts"],
+                },
+                {
+                  package: "saxes",
+                  canonical: "fast-xml-parser",
+                  allowedFiles: [
+                    "apps/web/src/components/files/officeArchive.ts",
+                    "apps/web/src/components/files/officeEncryption.ts",
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+      },
+      {
+        // Keep heavy optional libraries behind dynamic import() boundaries outside eager boot/shell modules.
+        files: [
+          "apps/web/src/main.tsx",
+          "apps/web/src/AppRoot.tsx",
+          "apps/web/src/appInit.tsx",
+          "apps/web/src/routes/**/*.{ts,tsx}",
+          "apps/web/src/components/Sidebar.tsx",
+          "apps/web/src/components/Sidebar.*.{ts,tsx}",
+          "apps/web/src/components/sidebar/**/*.{ts,tsx}",
+          "apps/web/src/components/AppSidebarLayout.tsx",
+        ],
+        excludeFiles: ["**/*.{test,browser.test}.{ts,tsx}"],
+        rules: {
+          "t3code/no-eager-heavy-imports": "error",
+        },
+      },
+      {
+        // Disallow layout-thrashing transition-all in web UI; ratchet down legacy-layout-thrash-css-allowlist.json as files migrate.
+        files: ["apps/web/src/**/*.{ts,tsx}"],
+        excludeFiles: ["**/*.{test,browser.test}.{ts,tsx}", ...legacyLayoutThrashCssAllowlist],
+        rules: {
+          "t3code/no-layout-thrash-css": "error",
+        },
       },
       {
         // Ban vi.mock / vi.doMock / Layer.mock / Proxy doubles / hand-rolled stub bags in tests and testkits; ratchet down the legacy allowlist as suites migrate to Story / scenarios.

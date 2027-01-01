@@ -1,0 +1,9 @@
+[
+  "apps/web/src/components/chat/ComposerPrimaryActions.tsx",
+  "apps/web/src/components/issue/IssueCommentComposer.tsx",
+  "apps/web/src/components/preview/ZoomIndicator.tsx",
+  "apps/web/src/components/sidebar/SidebarProviderUpdatePill.tsx",
+  "apps/web/src/components/ui/dialog-styles.ts",
+  "apps/web/src/components/ui/sheet.tsx",
+  "apps/web/src/components/ui/sidebar.tsx"
+]

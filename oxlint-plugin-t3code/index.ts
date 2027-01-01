@@ -3,6 +3,9 @@ import { definePlugin } from "@oxlint/plugins";
 import maxSettingsDescriptionLength from "./rules/max-settings-description-length.ts";
 import namespaceNodeImports from "./rules/namespace-node-imports.ts";
 import noDomTestEnvironment from "./rules/no-dom-test-environment.ts";
+import noDuplicateCapabilityImports from "./rules/no-duplicate-capability-imports.ts";
+import noEagerHeavyImports from "./rules/no-eager-heavy-imports.ts";
+import noLayoutThrashCss from "./rules/no-layout-thrash-css.ts";
 import noEmDashCopy from "./rules/no-em-dash-copy.ts";
 import noFrameWaitsInBrowserTests from "./rules/no-frame-waits-in-browser-tests.ts";
 import noGlobalProcessRuntime from "./rules/no-global-process-runtime.ts";
@@ -49,6 +52,9 @@ export default definePlugin({
     "max-settings-description-length": maxSettingsDescriptionLength,
     "namespace-node-imports": namespaceNodeImports,
     "no-dom-test-environment": noDomTestEnvironment,
+    "no-duplicate-capability-imports": noDuplicateCapabilityImports,
+    "no-eager-heavy-imports": noEagerHeavyImports,
+    "no-layout-thrash-css": noLayoutThrashCss,
     "no-em-dash-copy": noEmDashCopy,
     "no-frame-waits-in-browser-tests": noFrameWaitsInBrowserTests,
     "no-global-process-runtime": noGlobalProcessRuntime,
