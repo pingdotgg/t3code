@@ -3105,6 +3105,8 @@
   "6b5c7ae770d1cd1c": ["无法添加 ", ["provider"]],
   "d9fa5c9ce5143da4": ["T3 Code 将名称 ", ["name"], " 用于提供方本身。请为此账户选择其他名称。"],
   "964bf1f1730cb384": ["未安装 ", ["provider"]],
+  "3ec291a05872d6fc": "使用电脑时暂缓手机提醒",
+  "cfeaffbcbdad649a": "已完成的轮次最多等待两分钟，若先读过则不再提醒。审批、提问和失败会立即提醒。",
   "a4656c0da1840e7b": ["使用 ", ["names"], " 需要 ", ["providerName"], " ", ["version"], " 或更高版本，但 Homebrew 的 claude-code cask 只有 ", ["latestVersion"], "。请切换到 claude-code@latest cask：", ["command"]],
   "20538d70a2b66a9f": [
     [
@@ -6993,7 +6995,6 @@
   "984d1a8ef47aef2a": "没有匹配的模型。",
   "0bbd6d5274c50a2d": ["显示全部 ", ["count"], " 个模型"],
   "344b046f45cf423f": "折叠后台更新",
-  "4bbbaafe1ee73673": "重新隐藏",
   "602dbc9e83d974ac": "自定义模型",
   "7949e3e9b0d3ddc1": "文本生成器",
   "b7ed9428405781b8": "用量来源",
