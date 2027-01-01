@@ -111,15 +111,38 @@ export function isLineReferenceQuery(query: string): boolean {
   return /[^:]:\d+(?:[-\u2013]\d+)?[^\w/\\]*$/u.test(query);
 }
 
+const PULL_REQUEST_QUERY = String.raw`#([\p{L}\p{N}][\p{L}\p{M}\p{N}_-]*)?$`;
+
 // Pull request chips also start right after full-width punctuation, as in `请看，#123`.
 const PULL_REQUEST_TRIGGER_PATTERN = new RegExp(
-  String.raw`(?:^|\p{Ps}|${SCRIPT_PUNCTUATION.source})#([\p{L}\p{N}][\p{L}\p{M}\p{N}_-]*)?$`,
+  String.raw`(?:^|\p{Ps}|${SCRIPT_PUNCTUATION.source})${PULL_REQUEST_QUERY}`,
+  "u",
+);
+
+// In a word that starts with a mention or path, a bracket before `#` may belong to the name still
+// being spelled (`@docs/a(#123`) and a full-width currency sign starts a skill, so only the other
+// full-width marks start a pull request there.
+const PULL_REQUEST_SEPARATOR = String.raw`(?![\p{Ps}\p{Sc}])${SCRIPT_PUNCTUATION.source}`;
+const SEPARATED_PULL_REQUEST_TRIGGER_PATTERN = new RegExp(
+  `(?<=${PULL_REQUEST_SEPARATOR})${PULL_REQUEST_QUERY}`,
+  "u",
+);
+
+/**
+ * A mention that starts right after full-width punctuation inside a word. It ends the `@` mention
+ * or path before it, which does not come back once the new one is finished (`@src，#123。`).
+ * Each branch reads its own character before looking behind it, so long words are scanned quickly.
+ */
+export const SEPARATED_MENTION_PATTERN = new RegExp(
+  String.raw`(?:[@\p{Sc}]|:(?=[\p{L}\p{N}_-]))(?<=${SCRIPT_PUNCTUATION.source}.)|#(?<=${PULL_REQUEST_SEPARATOR}#)`,
   "u",
 );
 
 function detectComposerPullRequestTrigger(token: string, cursor: number) {
-  if (/^[@\p{Sc}]/u.test(token)) return null;
-  const match = PULL_REQUEST_TRIGGER_PATTERN.exec(token);
+  const pattern = /^[/@\p{Sc}]/u.test(token)
+    ? SEPARATED_PULL_REQUEST_TRIGGER_PATTERN
+    : PULL_REQUEST_TRIGGER_PATTERN;
+  const match = pattern.exec(token);
   if (!match) return null;
   const query = match[1] ?? "";
   return {
@@ -158,9 +181,9 @@ function detectComposerSkillTrigger(token: string, tokenStart: number, cursor: n
 }
 
 // File chips also start after a word-leading `(` or full-width punctuation, as in `请看，@src`,
-// so a later `，@` begins the next mention while full-width marks inside a file name stay in the query.
+// so a later `，@` or `，#` begins the next mention while other full-width marks stay in the file name.
 const PATH_TRIGGER_PATTERN = new RegExp(
-  String.raw`(?:^|(?<=^\()|(?<=${SCRIPT_PUNCTUATION.source}))@((?:(?!${SCRIPT_PUNCTUATION.source}@)\S)*)$`,
+  String.raw`(?:^|(?<=^\()|(?<=${SCRIPT_PUNCTUATION.source}))@((?:(?!${SEPARATED_MENTION_PATTERN.source})\S)*)$`,
   "u",
 );
 
@@ -179,6 +202,14 @@ function detectComposerPathTrigger(token: string, tokenStart: number, cursor: nu
     rangeStart: tokenStart + match.index,
     rangeEnd: cursor,
   };
+}
+
+function detectComposerMentionTrigger(token: string, tokenStart: number, cursor: number) {
+  const pullRequestTrigger = detectComposerPullRequestTrigger(token, cursor);
+  if (pullRequestTrigger) return pullRequestTrigger;
+  const skillTrigger = detectComposerSkillTrigger(token, tokenStart, cursor);
+  if (skillTrigger !== undefined) return skillTrigger;
+  return detectComposerPathTrigger(token, tokenStart, cursor);
 }
 
 const WHITESPACE_SCAN_CHUNK = 1024;
@@ -207,6 +238,11 @@ export function detectComposerTrigger(
 
   const token = text.slice(tokenStart, cursor);
   if (token.startsWith("/")) {
+    // `/tmp/log，@src` mentions a file right after the path.
+    const mention = SEPARATED_MENTION_PATTERN.test(token)
+      ? detectComposerMentionTrigger(token, tokenStart, cursor)
+      : null;
+    if (mention) return mention;
     if (isPathWord(text, tokenStart, cursor, wsCheck)) return null;
     return {
       kind: "slash-command",
@@ -215,11 +251,7 @@ export function detectComposerTrigger(
       rangeEnd: cursor,
     };
   }
-  const pullRequestTrigger = detectComposerPullRequestTrigger(token, cursor);
-  if (pullRequestTrigger) return pullRequestTrigger;
-  const skillTrigger = detectComposerSkillTrigger(token, tokenStart, cursor);
-  if (skillTrigger !== undefined) return skillTrigger;
-  return detectComposerPathTrigger(token, tokenStart, cursor);
+  return detectComposerMentionTrigger(token, tokenStart, cursor);
 }
 
 /** Sending trims the message, so a trigger after only whitespace still starts it. */
