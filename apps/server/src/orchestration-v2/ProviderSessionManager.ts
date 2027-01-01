@@ -1137,7 +1137,7 @@ export const layerWithOptions = (
                 const watches = threadPullRequestsOf(thread).flatMap((link) =>
                   link.watch !== undefined &&
                   pullRequestWatchWillWake(link) &&
-                  !agentEnds.some((end) => AgentPullRequestEnds.endsPullRequest(end, link.number))
+                  !agentEnds.some((end) => AgentPullRequestEnds.endsPullRequest(end, link))
                     ? [link.watch]
                     : [],
                 );
