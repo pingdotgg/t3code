@@ -31,6 +31,7 @@ import {
   OrchestrationV2AppThreadJson as OrchestrationV2AppThreadJsonSchema,
   OrchestrationV2DelegatedCompletionTaskDeliveryState as OrchestrationV2DelegatedCompletionTaskDeliveryStateSchema,
   OrchestrationV2Subagent as OrchestrationV2SubagentSchema,
+  OrchestrationV2RemoteTaskChild,
   OrchestrationV2CheckpointJson as OrchestrationV2CheckpointJsonSchema,
   OrchestrationV2CheckpointScopeJson as OrchestrationV2CheckpointScopeJsonSchema,
   OrchestrationV2ContextHandoffJson as OrchestrationV2ContextHandoffJsonSchema,
@@ -1193,6 +1194,25 @@ export interface ProjectionStoreV2Shape {
     ReadonlyArray<{ readonly parentThreadId: ThreadId; readonly taskId: NodeId }>,
     ProjectionStoreV2Error
   >;
+  /** Undeleted threads, archived ones included, whose `delegatedFrom` names this environment. */
+  readonly listThreadsDelegatedFrom: (
+    environmentId: EnvironmentId,
+  ) => Effect.Effect<ReadonlyArray<OrchestrationV2AppThread>, ProjectionStoreV2Error>;
+  /**
+   * Which of `childThreadIds` a task of this parent runs in. Null when that cannot be told: the
+   * parent is missing or deleted, or one of its task rows cannot be read.
+   */
+  readonly findRecordedRemoteChildren: (
+    parentThreadId: ThreadId,
+    childThreadIds: ReadonlyArray<ThreadId>,
+  ) => Effect.Effect<ReadonlySet<ThreadId> | null, ProjectionStoreV2Error>;
+  /** Whether the one-time recovery of false delegation claims finished for this environment. */
+  readonly hasRecoveredDelegationClaims: (
+    environmentId: EnvironmentId,
+  ) => Effect.Effect<boolean, ProjectionStoreV2Error>;
+  readonly markDelegationClaimsRecovered: (
+    environmentId: EnvironmentId,
+  ) => Effect.Effect<void, ProjectionStoreV2Error>;
   readonly getTurnStartContext: (
     threadId: ThreadId,
     runId: RunId,
@@ -2273,6 +2293,11 @@ const decodeRunAttemptPayload = Schema.decodeUnknownEffect(
 const decodeNodePayload = Schema.decodeUnknownEffect(
   Schema.fromJsonString(OrchestrationV2ExecutionNodeJsonSchema),
 );
+const decodeRemoteTaskChild = Schema.decodeUnknownOption(
+  Schema.fromJsonString(OrchestrationV2RemoteTaskChild),
+);
+const delegationRecoveryMark = (environmentId: EnvironmentId) =>
+  `delegation-recovery:${environmentId}`;
 const decodeSubagentPayload = Schema.decodeUnknownEffect(
   Schema.fromJsonString(OrchestrationV2SubagentJsonSchema),
 );
@@ -14436,6 +14461,77 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       Effect.mapError((cause) => new ProjectionStoreSetupError({ cause })),
     );
 
+    const findRecordedRemoteChildren: ProjectionStoreV2Shape["findRecordedRemoteChildren"] =
+      Effect.fn("ProjectionStore.findRecordedRemoteChildren")(
+        function* (parentThreadId, childThreadIds) {
+          const [parent] = yield* sql<ThreadPayloadRow>`
+            SELECT payload_json, updated_at FROM orchestration_v2_projection_threads
+            WHERE thread_id = ${parentThreadId} AND deleted_at IS NULL
+          `;
+          if (parent === undefined) return null;
+          const thread = yield* Effect.option(decodeThreadRow(parent));
+          if (Option.isNone(thread) || thread.value.deletedAt !== null) return null;
+          // Only where each remote task runs leaves SQLite: a parent's whole task list can
+          // exhaust memory. A damaged row of any kind comes back as null.
+          const rows = yield* sql<{ readonly remote_child: string | null }>`
+            SELECT CASE WHEN json_valid(payload_json) THEN
+              CASE WHEN json_type(payload_json, '$.remoteChild') = 'object'
+                THEN json_extract(payload_json, '$.remoteChild') END
+            END AS remote_child
+            FROM orchestration_v2_projection_subagents
+            WHERE thread_id = ${parentThreadId}
+              AND CASE
+                WHEN NOT json_valid(payload_json) THEN 1
+                WHEN json_type(payload_json) <> 'object' THEN 1
+                ELSE child_thread_id IS NULL AND origin <> 'provider_native'
+              END
+          `;
+          const wanted = new Set(childThreadIds);
+          const recorded = new Set<ThreadId>();
+          for (const row of rows) {
+            const child = decodeRemoteTaskChild(row.remote_child);
+            if (Option.isNone(child)) return null;
+            if (wanted.has(child.value.threadId)) recorded.add(child.value.threadId);
+          }
+          return recorded;
+        },
+        // One snapshot, so a parent deleted meanwhile is not read as one without tasks.
+        sql.withTransaction,
+        (effect, threadId) =>
+          effect.pipe(
+            Effect.mapError((cause) => new ProjectionStoreReadError({ threadId, cause })),
+          ),
+      );
+
+    const hasRecoveredDelegationClaims: ProjectionStoreV2Shape["hasRecoveredDelegationClaims"] = (
+      environmentId,
+    ) =>
+      sql`
+        SELECT 1 FROM orchestration_v2_projection_metadata
+        WHERE projection_name = ${delegationRecoveryMark(environmentId)}
+      `.pipe(
+        Effect.map((rows) => rows.length > 0),
+        Effect.mapError((cause) => new ProjectionStoreSetupError({ cause })),
+      );
+
+    const markDelegationClaimsRecovered: ProjectionStoreV2Shape["markDelegationClaimsRecovered"] = (
+      environmentId,
+    ) =>
+      DateTime.now.pipe(
+        Effect.flatMap(
+          (now) => sql`
+              INSERT OR IGNORE INTO orchestration_v2_projection_metadata (
+                projection_name, schema_version, last_sequence, updated_at
+              ) VALUES (
+                ${delegationRecoveryMark(environmentId)},
+                ${ORCHESTRATION_V2_PROJECTION_SCHEMA_VERSION}, 0, ${DateTime.formatIso(now)}
+              )
+            `,
+        ),
+        Effect.asVoid,
+        Effect.mapError((cause) => new ProjectionStoreSetupError({ cause })),
+      );
+
     // The minute sweeps reread mostly unchanged rows; reuse a thread's decode while its payload digest matches.
     const textEncoder = new TextEncoder();
     const decodedPullRequestThreads = new Map<
@@ -15445,6 +15541,25 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       }));
     }, Effect.mapError(shellSnapshotReadError));
 
+    const listThreadsDelegatedFrom: ProjectionStoreV2Shape["listThreadsDelegatedFrom"] = Effect.fn(
+      "ProjectionStore.listThreadsDelegatedFrom",
+    )(function* (environmentId) {
+      // This index holds the claim of every thread, archived ones too.
+      const rows = yield* sql<ThreadPayloadRow>`
+        SELECT t.payload_json, t.updated_at
+        FROM orchestration_v2_projection_threads t
+          INDEXED BY orchestration_v2_projection_threads_project_settled_idx
+        WHERE t.deleted_at IS NULL
+          AND ${indexedField("$.delegatedFrom.environmentId")} = ${environmentId}
+      `;
+      const threads: Array<OrchestrationV2AppThread> = [];
+      for (const row of rows) {
+        const thread = yield* Effect.option(decodeThreadRow(row));
+        if (Option.isSome(thread)) threads.push(thread.value);
+      }
+      return threads;
+    }, Effect.mapError(shellSnapshotReadError));
+
     const listActiveThreadPage: ProjectionStoreV2Shape["listActiveThreadPage"] = Effect.fn(
       "ProjectionStore.listActiveThreadPage",
     )(function* ({ projectId, archived, cursor, limit, excludeLocalSubagents }) {
@@ -15881,6 +15996,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       getThreadWorktreePaths: readOnReader(getThreadWorktreePaths),
       getWorktreeUse: readOnReader(getWorktreeUse),
       getOpenRemoteDelegatedTasks: getOpenRemoteDelegatedTasks.pipe(NodeSqliteClient.readOnly),
+      listThreadsDelegatedFrom: readOnReader(listThreadsDelegatedFrom),
+      findRecordedRemoteChildren: readOnReader(findRecordedRemoteChildren),
+      hasRecoveredDelegationClaims: readOnReader(hasRecoveredDelegationClaims),
+      markDelegationClaimsRecovered,
       getThreadProjection: readOnReader(getThreadProjection),
       getTurnStartContext: readOnReader(getTurnStartContext),
       getHandoffItems: readOnReader(getHandoffItems),

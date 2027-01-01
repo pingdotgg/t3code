@@ -326,6 +326,7 @@ import {
   isForkableSourceRunStatus,
   ThreadForkServiceV2,
 } from "./ThreadForkService.ts";
+import { hasReleasableDelegationClaim } from "./remoteDelegatedTask.ts";
 import { canShareGroup, newGroupFor } from "./threadGroups.ts";
 import { planThreadDeletion } from "./ThreadDeletion.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -1041,6 +1042,7 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "thread.stop":
     case "thread.handoff.update":
     case "thread.link-origin.adopt":
+    case "thread.delegated-from.release":
     case "provider.switch":
       return command.threadId;
     case "delegated_task.request":
@@ -13121,6 +13123,61 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     },
   );
 
+  /** Makes a thread of its own of one whose claimed parent has no task for it; see the command. */
+  const dispatchThreadDelegatedFromRelease = Effect.fn(
+    "orchestrationV2.dispatch.threadDelegatedFromRelease",
+  )(function* (
+    command: Extract<
+      OrchestrationV2InternalCommand,
+      { readonly type: "thread.delegated-from.release" }
+    >,
+    events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
+  ) {
+    // t3_thread_launch gives the message that starts a thread the thread's own id.
+    const launchMessageId = MessageId.make(command.threadId);
+    const { thread, messages } = yield* projectionStore
+      .getThreadRecords(command.threadId, ["messages"], { messageIds: [launchMessageId] })
+      .pipe(
+        Effect.mapError(
+          (cause) => new OrchestratorProjectionError({ threadId: command.threadId, cause }),
+        ),
+      );
+    const { delegatedFrom, ...released } = thread;
+    if (
+      delegatedFrom == null ||
+      delegatedFrom.environmentId !== command.environmentId ||
+      delegatedFrom.threadId !== command.parentThreadId ||
+      !hasReleasableDelegationClaim(thread)
+    )
+      return;
+    const launch = messages.find((message) => message.id === launchMessageId);
+    const sender = launch?.linkedSender;
+    yield* emit(
+      events,
+      command,
+    )({
+      // Like a group change, this is organization and not activity: it keeps `updatedAt`,
+      // and unlike a metadata update it announces no old result again.
+      type: "thread.tags-updated",
+      threadId: command.threadId,
+      providerInstanceId: thread.providerInstanceId,
+      occurredAt: yield* DateTime.now,
+      payload: {
+        ...released,
+        launchedFrom:
+          sender !== undefined
+            ? {
+                environmentId: sender.environmentId,
+                threadId: sender.threadId,
+                title: sender.title,
+              }
+            : launch?.senderThreadId !== undefined
+              ? { threadId: launch.senderThreadId }
+              : delegatedFrom,
+      },
+    });
+  });
+
   /** Moves a thread through a handoff to a linked environment; see the command. */
   const dispatchThreadHandoffUpdate = Effect.fn("orchestrationV2.dispatch.threadHandoffUpdate")(
     function* (
@@ -20891,6 +20948,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       case "thread.link-origin.adopt":
         yield* dispatchThreadLinkOriginAdopt(command, events);
         break;
+      case "thread.delegated-from.release":
+        yield* dispatchThreadDelegatedFromRelease(command, events);
+        break;
       case "delegated_task.remote.complete":
         updateDelegatedCompletionOnlyRunId = yield* dispatchRemoteDelegatedTaskComplete(
           command,
@@ -21128,6 +21188,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           command.type === "queued-run.reorder" ||
           // A group the thread already has changes nothing; a launch claims its command id this way.
           command.type === "thread.group.set" ||
+          // A claim released before, or one that no longer matches, changes nothing.
+          command.type === "thread.delegated-from.release" ||
           (command.type === "thread.delete" && command.onlyIfUnused === true),
         (_planned) =>
           new OrchestratorDispatchError({

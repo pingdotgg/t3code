@@ -334,6 +334,7 @@ export const make = Effect.gen(function* () {
       threadImport: true,
       scratchHandoffGzip: true,
       runScopedThreadWait: true,
+      delegationClaims: true,
       mcpApprovalCodes: true,
       peerLinkPairingCodes: true,
       mcpHostedApproval: true,
