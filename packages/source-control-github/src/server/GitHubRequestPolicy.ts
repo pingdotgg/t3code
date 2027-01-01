@@ -205,12 +205,14 @@ function rateLimitAttributes(
   return attributes;
 }
 
-function retryAtFrom(
-  headers: Readonly<Record<string, string | undefined>>,
-  now: number,
-): number | undefined {
+function retryAtFrom(answer: GitHubAnswer<unknown>, now: number): number | undefined {
+  const { headers } = answer;
   const fromRetryAfter = SourceControlRateLimit.retryAtFromHeader(headers["retry-after"], now);
   if (fromRetryAfter !== undefined) return fromRetryAfter;
+  // The reset belongs to the primary quota; it says nothing about a secondary limit.
+  if (answer._tag === "SecondaryRateLimited" && headers["x-ratelimit-remaining"] !== "0") {
+    return undefined;
+  }
   const reset = Number(headers["x-ratelimit-reset"]) * 1_000;
   return Number.isFinite(reset) && reset > now ? reset : undefined;
 }
@@ -537,10 +539,18 @@ export const make = Effect.gen(function* () {
           return answer.value;
         case "SecondaryRateLimited":
         case "RateLimited": {
-          const retryAt = retryAtFrom(answer.headers, yield* Clock.currentTimeMillis);
+          const deadline = retryAtFrom(answer, yield* Clock.currentTimeMillis);
           // Only a confirmed primary limit is fully enforced by quota.admit.
           const primary = answer._tag === "RateLimited" && exhausted === input.resource;
-          if (!primary) yield* limits.recordRateLimit({ ...key, lease, retryAt });
+          const retryAt = primary
+            ? deadline
+            : yield* limits.recordRateLimit({
+                ...key,
+                lease,
+                retryAt: deadline,
+                initialCooldown:
+                  answer._tag === "SecondaryRateLimited" ? Duration.minutes(1) : undefined,
+              });
           yield* Effect.annotateCurrentSpan({
             "github.rate_limited": true,
             ...(retryAt === undefined ? {} : { "github.retry_at": retryAt }),
