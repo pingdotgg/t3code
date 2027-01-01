@@ -1,4 +1,5 @@
 import type { AgentMessage, RunResult, SteerAckOutcome } from "@cursor/sdk";
+import { signalProcessGroup } from "@t3tools/provider-core/server/processGroup";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import { trackAgentProcess, AgentScope } from "@t3tools/shared/AgentScope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -97,6 +98,15 @@ function workerExitError(method: string, exitCode: number | undefined, stderr: s
       trimmedStderr.length > 0 ? { cause: new Error(trimmedStderr) } : undefined,
     ),
   });
+}
+
+// The SDK starts each shell in its own process group, which outlives a crashed worker where no
+// agent scope holds it. The recovery note says this work was cancelled, so end it first.
+function killOrphanedShell(pid: number | undefined) {
+  if (pid === undefined) return;
+  try {
+    signalProcessGroup(pid, "SIGKILL");
+  } catch {}
 }
 
 interface SpawnedCursorWorker {
@@ -322,13 +332,14 @@ export const makeCursorAgentSdkProcessRunner = Effect.fn("makeCursorAgentSdkProc
               yield* Deferred.fail(run.waitDeferred, error);
             }
           }
-          // Background shells live in the worker's process tree, so a dead worker ends them too.
+          // Background shells belong to the worker, so a dead worker ends them too.
           const lostShells = new Map<number, Array<string>>();
           for (const [key, shell] of activeBackgroundShells) {
             activeBackgroundShells.delete(key);
             const sessionState = backgroundShellSessions.get(shell.sessionId);
             if (sessionState === undefined || sessionState.closed) continue;
             if (!closing && !sessionState.retired) {
+              if (platform !== "win32") killOrphanedShell(shell.pid);
               const ids = lostShells.get(shell.sessionId) ?? [];
               ids.push(shell.id);
               lostShells.set(shell.sessionId, ids);

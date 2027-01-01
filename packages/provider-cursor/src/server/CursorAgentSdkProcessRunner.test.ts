@@ -1,3 +1,6 @@
+// oxlint-disable effecttsgo/node-builtin-import -- spawns a real detached process group, as the SDK does for shells
+import * as NodeChildProcess from "node:child_process";
+
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import { ProviderSessionId, ThreadId } from "@t3tools/contracts/baseSchemas";
@@ -107,8 +110,8 @@ rl.on("line", (line) => {
     }
     if (mode === "background-shell" && req.listenBackgroundShells) {
       send({ type: "backgroundShell", sessionId: req.sessionId, event: { type: "started", id: "sh-1", pid: 4101, command: "sleep 60" } });
-      send({ type: "backgroundShell", sessionId: req.sessionId, event: { type: "started", id: "sh-2", pid: 4102, command: "tail -f" } });
-      send({ type: "backgroundShell", sessionId: req.sessionId, event: { type: "started", id: "sh-3", pid: 4103, command: "pnpm dev" } });
+      send({ type: "backgroundShell", sessionId: req.sessionId, event: { type: "started", id: "sh-2", pid: Number(process.env.FAKE_SHELL_PID) || undefined, command: "tail -f" } });
+      send({ type: "backgroundShell", sessionId: req.sessionId, event: { type: "started", id: "sh-3", command: "pnpm dev" } });
     }
     return;
   }
@@ -703,11 +706,32 @@ describe("CursorAgentSdkProcessRunner", () => {
           const scriptPath = yield* writeFakeWorker;
           const executable = yield* HostProcess.ExecutablePath;
 
+          // A shell that outlives the worker, in its own process group as the SDK starts it.
+          const orphan =
+            (yield* HostProcess.Platform) === "win32"
+              ? undefined
+              : yield* Effect.acquireRelease(
+                  Effect.sync(() => {
+                    const child = NodeChildProcess.spawn("/bin/sh", ["-c", "exec sleep 600"], {
+                      detached: true,
+                      stdio: "ignore",
+                    });
+                    const exited = new Promise<NodeJS.Signals | null>((resolve) =>
+                      child.once("exit", (_code, signal) => resolve(signal)),
+                    );
+                    return { child, exited };
+                  }),
+                  ({ child }) => Effect.sync(() => child.kill("SIGKILL")),
+                );
+
           const runner = yield* CursorAgentSdkProcessRunner.makeCursorAgentSdkProcessRunner({
             resolveLaunch: Effect.succeed({
               command: executable,
               args: [scriptPath],
-              env: { FAKE_WORKER_MODE: "background-shell" },
+              env: {
+                FAKE_WORKER_MODE: "background-shell",
+                FAKE_SHELL_PID: String(orphan?.child.pid ?? ""),
+              },
             }),
             protocolLoggerFor: () => undefined,
           });
@@ -736,15 +760,15 @@ describe("CursorAgentSdkProcessRunner", () => {
           yield* run.wait;
 
           // Stopping sh-1 triggers a worker-side ended event, then the fake worker crashes to
-          // verify the shells it took are reported together as lost.
+          // verify the shells it took are ended and reported together as lost.
           const stopFirst = yield* Deferred.await(startedFirst);
           stopFirst();
           yield* Deferred.await(bothEnded);
 
           assert.deepEqual(events, [
             { type: "started", id: "sh-1", pid: 4101, command: "sleep 60" },
-            { type: "started", id: "sh-2", pid: 4102, command: "tail -f" },
-            { type: "started", id: "sh-3", pid: 4103, command: "pnpm dev" },
+            { type: "started", id: "sh-2", pid: orphan?.child.pid, command: "tail -f" },
+            { type: "started", id: "sh-3", pid: undefined, command: "pnpm dev" },
             {
               type: "ended",
               id: "sh-1",
@@ -756,6 +780,9 @@ describe("CursorAgentSdkProcessRunner", () => {
             },
             { type: "lost", ids: ["sh-2", "sh-3"] },
           ]);
+          if (orphan !== undefined) {
+            assert.equal(yield* Effect.promise(() => orphan.exited), "SIGKILL");
+          }
           yield* session.close;
 
           // Shutting the runner down on purpose ends shells as stopped.
