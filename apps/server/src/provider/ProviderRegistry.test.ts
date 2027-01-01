@@ -1490,6 +1490,37 @@ it.layer(
         message: "Pi is available, but T3 Code could not refresh its models and commands.",
       } satisfies ServerProvider;
 
+      it("clears thinking when Pi switches its default from GPT-5 to GPT-4.1", () => {
+        const thinking = createModelCapabilities({
+          optionDescriptors: [
+            selectDescriptor(
+              "thinking",
+              "Thinking",
+              ["minimal", "low", "medium", "high"].map((id) => ({ id, label: id })),
+            ),
+          ],
+        });
+        const plain = createModelCapabilities({ optionDescriptors: [] });
+        const models = [
+          { ...currentModel, slug: "openai/gpt-5", name: "GPT-5", capabilities: thinking },
+          { ...currentModel, slug: "openai/gpt-4.1", name: "GPT-4.1", capabilities: plain },
+        ];
+        const snapshot = (capabilities: typeof plain) => ({
+          ...cachedProvider,
+          models: [{ ...defaultModel, capabilities }, ...models],
+        });
+        const previous = snapshot(thinking);
+        assert.deepStrictEqual(
+          ProviderRegistry.mergeProviderSnapshot(previous, failedProvider).models[0]?.capabilities,
+          thinking,
+        );
+        const next = snapshot(plain);
+        assert.deepStrictEqual(
+          ProviderRegistry.mergeProviderSnapshot(previous, next).models,
+          next.models,
+        );
+      });
+
       it("retains Pi inventories during incomplete probes without restoring removed custom models", () => {
         const incompleteProviders = [
           pendingProvider,
