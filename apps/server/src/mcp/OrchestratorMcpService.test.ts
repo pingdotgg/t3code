@@ -2006,6 +2006,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
   it.effect.each([
     { name: "default", timeoutMs: undefined, budgetMs: 30_000 },
     { name: "capped", timeoutMs: 3_600_000, budgetMs: 45_000 },
+    { name: "user-steered", timeoutMs: undefined, budgetMs: 5_000, steerMs: 5_000 },
   ])("returns task and thread handles at the $name wait budget", (scenario) =>
     Effect.gen(function* () {
       const subscribed = yield* Deferred.make<void>();
@@ -2044,7 +2045,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
 
         if (scenario.timeoutMs === undefined) {
           yield* service.waitForThread(scope, { threadId: parentThreadId });
-          assert.deepEqual(yield* Ref.get(threadWaitBudgets), [scenario.budgetMs]);
+          assert.deepEqual(yield* Ref.get(threadWaitBudgets), [30_000]);
         } else {
           const overCap = yield* service
             .waitForThread(scope, { threadId: parentThreadId, timeoutMs: scenario.timeoutMs })
@@ -2111,6 +2112,8 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
                     Stream.drain,
                     Stream.concat(Stream.never),
                   ),
+                awaitUserSteer: () =>
+                  scenario.steerMs === undefined ? Effect.never : Effect.sleep(scenario.steerMs),
                 waitForThread: (input) =>
                   Ref.update(threadWaitBudgets, (budgets) => [...budgets, input.timeoutMs]).pipe(
                     Effect.as({ threadId: parentThreadId, run: null, timedOut: true }),

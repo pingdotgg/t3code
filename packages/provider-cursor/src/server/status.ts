@@ -30,6 +30,15 @@ const EMPTY_CAPABILITIES: ModelCapabilities = createModelCapabilities({
   optionDescriptors: [],
 });
 
+const CURSOR_SLASH_COMMANDS = [
+  COMPACT_SLASH_COMMAND,
+  {
+    name: "goal",
+    description: "Set a goal Grok Build keeps working toward until it is done",
+    input: { hint: "Objective, or pause, resume, clear" },
+  },
+];
+
 const CURSOR_SDK_CATALOG_TIMEOUT_MS = 15_000;
 const CURSOR_SDK_VERSION = packageJson.dependencies["@cursor/sdk"];
 
@@ -60,7 +69,7 @@ export const buildInitialCursorProviderSnapshot = Effect.fn(
     enabled: true,
     checkedAt,
     models,
-    slashCommands: [COMPACT_SLASH_COMMAND],
+    slashCommands: CURSOR_SLASH_COMMANDS,
     probe: {
       installed: true,
       version: null,
@@ -365,7 +374,7 @@ export const checkCursorProviderStatus = Effect.fn("checkCursorProviderStatus")(
       cursorSettings.customModels,
       EMPTY_CAPABILITIES,
     ),
-    slashCommands: [COMPACT_SLASH_COMMAND],
+    slashCommands: CURSOR_SLASH_COMMANDS,
     probe: {
       installed: true,
       version: CURSOR_SDK_VERSION,
