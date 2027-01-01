@@ -40,6 +40,7 @@ import {
 import { selectLatestSubagentsByChildThread } from "@t3tools/client-runtime/state/thread-relationships";
 import type { ThreadId, EnvironmentId, NodeId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import { isOrchestrationV2WorkActive } from "@t3tools/contracts/orchestrationV2";
 import type {
   OrchestrationV2ModelSwitch,
   OrchestrationV2Notification,
@@ -581,8 +582,9 @@ function SubagentTimelineLink(props: {
   const panel = threadId !== null || remoteOpener?.mode === "linked";
   const liveStatus = agent?.status ?? props.status;
   const status = props.event ? props.event.status : liveStatus;
-  const requests = use(TimelineRowCtx)?.subagentRequests;
-  const request = !props.event && threadId ? requests?.get(threadId) : undefined;
+  const timeline = use(TimelineRowCtx);
+  const hideActivity = timeline?.stale && !props.event && isOrchestrationV2WorkActive(liveStatus);
+  const request = !props.event && threadId ? timeline?.subagentRequests?.get(threadId) : undefined;
   const attention = request === "approval" ? gt`Needs approval` : request ? gt`Needs input` : null;
   const statusLabel = props.event?.label ?? attention ?? m(subagentStatusVisual(liveStatus).label);
   const result = (agent?.result ?? props.result)?.trim();
@@ -599,6 +601,7 @@ function SubagentTimelineLink(props: {
   const tooltip = (
     <SubagentTimelineTooltip
       {...props}
+      hideActivity={hideActivity}
       threadId={threadId}
       remote={remote}
       elapsed={
@@ -680,7 +683,7 @@ function SubagentTimelineLink(props: {
 
   const row = {
     "data-v2-item-type": "subagent",
-    "aria-description": statusLabel,
+    "aria-description": hideActivity ? undefined : statusLabel,
     icon: (
       <EnvironmentSubagentAvatar
         environmentId={props.parentRef.environmentId}
@@ -728,7 +731,7 @@ function SubagentTimelineLink(props: {
         ) : null}
       </span>
     ),
-    trailing: (
+    trailing: hideActivity ? null : (
       <span className="flex shrink-0 items-center gap-2 text-xs text-muted-foreground tabular-nums">
         {props.event ? (
           <>
@@ -775,6 +778,7 @@ function SubagentTimelineLink(props: {
 
 function SubagentTimelineTooltip(
   props: Parameters<typeof SubagentTimelineLink>[0] & {
+    hideActivity: boolean;
     model: string | null;
     modelSelection: OrchestrationV2Subagent["modelSelection"];
     elapsed: ReactNode;
@@ -805,6 +809,7 @@ function SubagentTimelineTooltip(
   return (
     <SubagentTooltipContent
       title={formatSubagentDisplayTitle(child?.title ?? props.title)}
+      hideActivity={props.hideActivity}
       model={props.model}
       providerInstanceId={providerInstanceId}
       origin={props.origin}

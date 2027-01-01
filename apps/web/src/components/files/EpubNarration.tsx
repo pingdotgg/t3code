@@ -26,7 +26,12 @@ export function EpubNarration(props: {
     if (!target || !doc?.defaultView) return;
     target.classList.add("t3-epub-narration-active");
     const rect = target.getBoundingClientRect();
-    if (rect.top < 0 || rect.bottom > doc.defaultView.innerHeight)
+    if (
+      rect.top < 0 ||
+      rect.bottom > doc.defaultView.innerHeight ||
+      rect.left < 0 ||
+      rect.right > doc.defaultView.innerWidth
+    )
       target.scrollIntoView({ block: "nearest", inline: "nearest" });
   }
 
