@@ -12,10 +12,13 @@ import type { OrchestrationV2DomainEvent } from "@t3tools/contracts/orchestratio
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { DEFAULT_SERVER_SETTINGS, type ServerSettings } from "@t3tools/contracts/settings";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as McpToolkitSupport from "../../../../testkit/McpToolkitSupport.ts";
 import * as McpSignIn from "../../../mcpApps/McpSignIn.ts";
@@ -23,6 +26,7 @@ import * as EventSink from "../../../orchestration-v2/EventSink.ts";
 import * as ProjectStore from "../../../orchestration-v2/ProjectStore.ts";
 import * as HostResources from "../../../resourceTelemetry/HostResources.ts";
 import * as NativeTelemetryClient from "../../../resourceTelemetry/NativeTelemetryClient.ts";
+import * as WindowsFixedDrives from "../../../resourceTelemetry/windowsFixedDrives.ts";
 import * as SecretRequests from "../../../secrets/SecretRequests.ts";
 import * as Settings from "../../../serverSettings.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
@@ -104,6 +108,7 @@ const layerEnvironment = (
   overrides: {
     readonly consumeSecret?: SecretRequests.SecretRequests["Service"]["consume"];
     readonly settings?: Partial<ServerSettings>;
+    readonly host?: Layer.Layer<never>;
   } = {},
 ) => {
   const layerBase = McpToolkitSupport.makeMcpTestBaseLayer({
@@ -158,6 +163,7 @@ const layerEnvironment = (
         }),
         HostResources.layer.pipe(
           Layer.provide(NativeTelemetryClient.layerTest()),
+          Layer.provide(overrides.host ?? Layer.empty),
           Layer.provide(layerSignIn),
         ),
       ),
@@ -335,6 +341,45 @@ it.effect("t3_mcp_server_update sets how a command server starts, in its own sco
     });
   }).pipe(Effect.provide(layerEnvironment())),
 );
+
+it.effect("t3_environment_read never calls a saturated Windows machine calm", () => {
+  let reads = 0;
+  const saturatedWindows = Layer.mergeAll(
+    Layer.succeed(HostProcess.Platform, "win32"),
+    Layer.succeed(WindowsFixedDrives.NativeModulePath, null),
+    Layer.succeed(HostResources.HostSystemProbes, {
+      statfs: () => Promise.resolve({ bavail: 2 ** 30, blocks: 2 ** 31, bsize: 512 }),
+      realpath: (path) => Promise.resolve(path),
+      // Every CPU is fully busy between readings; Windows always reports a zero load average.
+      cpus: () => {
+        const times = { user: 100 * reads++, nice: 0, sys: 0, idle: 0, irq: 0 };
+        return Array.from({ length: 8 }, () => ({ times }));
+      },
+      totalmem: () => 16 * 1024 ** 3,
+      freemem: () => 64 * 1024 ** 2,
+      loadavg: () => [0, 0, 0],
+      availableParallelism: () => 8,
+    }),
+  );
+  return Effect.gen(function* () {
+    const toolkit = yield* EnvironmentToolkit;
+    const readMachine = Effect.gen(function* () {
+      const fiber = yield* toolkit
+        .handle("t3_environment_read", {})
+        .pipe(Stream.unwrap, Stream.runCollect, Effect.forkChild);
+      yield* TestClock.adjust("5 seconds");
+      const result = (yield* Fiber.join(fiber)).at(-1)?.result;
+      return result !== undefined && "machine" in result ? result.machine : undefined;
+    });
+    yield* readMachine;
+    const machine = yield* readMachine;
+
+    expect(machine?.cpuUsedPercent).toBe(100);
+    expect(machine?.pressure.cpu).not.toBe("none");
+    expect(machine?.pressure.memory).not.toBe("none");
+    expect(machine?.pressure.io).not.toBe("none");
+  }).pipe(Effect.provide(layerEnvironment({ host: saturatedWindows })));
+});
 
 it("preferences cuts writing-style instructions at a whole grapheme", () => {
   const view = (customInstructions: string) =>
