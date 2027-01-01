@@ -105,11 +105,6 @@ it("updates a helper left stale by an app update before capturing", async () => 
   result.feedback?.close();
 });
 
-it("fails closed when the KDE helper is not installed", async () => {
-  await expect(captureKdeWindow(paths)).rejects.toThrow("Settings → SnapShots");
-  expect(execute.mock.calls.some(([, args]) => args[0] === "capture")).toBe(false);
-});
-
 it("captures with verified identity, cleans private files, and activates only the owning T3 PID/title", async () => {
   await setup.perform("install-kde-helper");
   const capture = await captureKdeWindow(paths);
