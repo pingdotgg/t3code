@@ -680,8 +680,26 @@ function normalizeRegistryCommandPath(command: string): ReadonlyArray<string> | 
 }
 
 const TAR_SAFE_ENTRY_MODE = /^[-d][rwxstST-]{9}[+@.]?\s+/u;
-const ZIP_SAFE_ENTRY_MODE = /^[-d?][rwxstSTahsv-]{6,9}\s+/u;
+const TAR_VERBOSE_HARDLINK = /\s+link to\s+\S/u;
+const ZIP_SAFE_ENTRY_MODE = /^[-d][rwxstSTahsv-]{6,9}\s+/u;
 const ZIP_INFO_SUMMARY_HEADER = /^Zip file size: \d+ bytes, number of entries: (\d+)$/u;
+const ARCHIVE_TOOL_ENV_OVERRIDE_KEYS = new Set([
+  "TAR_OPTIONS",
+  "UNZIP",
+  "UNZIPOPT",
+  "ZIPINFO",
+  "ZIPINFOOPT",
+]);
+
+function sanitizeArchiveToolEnvironment(environment: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const sanitized: NodeJS.ProcessEnv = {};
+  for (const [key, value] of Object.entries(environment)) {
+    if (value !== undefined && !ARCHIVE_TOOL_ENV_OVERRIDE_KEYS.has(key.toUpperCase())) {
+      sanitized[key] = value;
+    }
+  }
+  return sanitized;
+}
 
 function parseListingLines(output: string): ReadonlyArray<string> {
   return output.split(/\r?\n/u).filter((line) => line.length > 0);
@@ -697,10 +715,15 @@ export function validateTarArchiveListing(entriesOutput: string, verboseOutput: 
   if (entries.length === 0 || entries.length !== verbose.length) {
     return false;
   }
-  return entries.every(
-    (entry, index) =>
-      isSafeArchiveEntryPath(entry) && TAR_SAFE_ENTRY_MODE.test(verbose[index] ?? ""),
-  );
+  return entries.every((entry, index) => {
+    const verboseLine = verbose[index] ?? "";
+    return (
+      isSafeArchiveEntryPath(entry) &&
+      TAR_SAFE_ENTRY_MODE.test(verboseLine) &&
+      verboseLine.endsWith(` ${entry}`) &&
+      !TAR_VERBOSE_HARDLINK.test(verboseLine)
+    );
+  });
 }
 
 export function validateZipArchiveListing(entriesOutput: string, verboseOutput: string): boolean {
@@ -2150,7 +2173,8 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
         yield* fileSystem.rename(archivePath, targetPath);
       } else {
         const tarCommand = cliArchiveTarCommand(platform, hostEnvironment);
-        const listingOptions = { maxStdoutBytes: MAX_ARCHIVE_LISTING_BYTES };
+        const archiveEnv = sanitizeArchiveToolEnvironment(hostEnvironment);
+        const listingOptions = { env: archiveEnv, maxStdoutBytes: MAX_ARCHIVE_LISTING_BYTES };
         const isPosixZip = kind === "zip" && platform !== "win32";
         const validListing = isPosixZip
           ? validateZipArchiveListing(
@@ -2176,10 +2200,14 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
           });
         }
         if (isPosixZip) {
-          yield* runCommand("unzip", ["-q", archivePath, "-d", extractionRoot]);
+          yield* runCommand("unzip", ["-q", archivePath, "-d", extractionRoot], {
+            env: archiveEnv,
+          });
         } else {
           const extractFlag = kind === "tar_gz" ? "-xzf" : kind === "tar_bz2" ? "-xjf" : "-xf";
-          yield* runCommand(tarCommand, [extractFlag, archivePath, "-C", extractionRoot]);
+          yield* runCommand(tarCommand, [extractFlag, archivePath, "-C", extractionRoot], {
+            env: archiveEnv,
+          });
         }
       }
 

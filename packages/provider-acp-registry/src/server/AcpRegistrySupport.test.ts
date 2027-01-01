@@ -1732,6 +1732,18 @@ describe("archive listing validation", () => {
     ).toBe(false);
     expect(
       AcpRegistrySupport.validateTarArchiveListing(
+        "agent\nhard\n",
+        "-rwxr-xr-x 0 0 0 10 Jan 1 00:00 agent\n-rw-r--r-- 0 0 0 10 Jan 1 00:00 hard link to agent\n",
+      ),
+    ).toBe(false);
+    expect(
+      AcpRegistrySupport.validateTarArchiveListing(
+        "hard\n",
+        "-rw-r--r-- 0 0 0 10 Jan 1 00:00 hard link to dir/a hard\n",
+      ),
+    ).toBe(false);
+    expect(
+      AcpRegistrySupport.validateTarArchiveListing(
         "pipe\n",
         "prw-r--r-- 0 0 0 0 Jan 1 00:00 pipe\n",
       ),
@@ -1756,18 +1768,29 @@ describe("archive listing validation", () => {
   it("validates zipinfo listings and rejects symlinks, special files, and line injection", () => {
     expect(
       AcpRegistrySupport.validateZipArchiveListing(
-        "dir/\nagent\nwin.exe\nzero\n",
+        "dir/\nagent\nwin.exe\n",
         [
           "Archive:  /tmp/agent.zip",
-          "Zip file size: 420 bytes, number of entries: 4",
+          "Zip file size: 420 bytes, number of entries: 3",
           "drwxr-xr-x  2.0 unx        0 b- stor 80-Jan-01 00:00 dir/",
           "-rwxr-xr-x  2.0 unx       18 b- stor 80-Jan-01 00:00 agent",
           "-rw-a--     2.0 fat        2 b- stor 80-Jan-01 00:00 win.exe",
-          "?rw-------  2.0 unx        1 b- stor 80-Jan-01 00:00 zero",
-          "4 files, 21 bytes uncompressed, 21 bytes compressed:  0.0%",
+          "3 files, 20 bytes uncompressed, 20 bytes compressed:  0.0%",
         ].join("\n"),
       ),
     ).toBe(true);
+
+    expect(
+      AcpRegistrySupport.validateZipArchiveListing(
+        "asi-link\n",
+        [
+          "Archive:  /tmp/agent.zip",
+          "Zip file size: 120 bytes, number of entries: 1",
+          "?---------  2.0 unx       10 b- stor 80-Jan-01 00:00 asi-link",
+          "1 file, 10 bytes uncompressed, 10 bytes compressed:  0.0%",
+        ].join("\n"),
+      ),
+    ).toBe(false);
 
     expect(
       AcpRegistrySupport.validateZipArchiveListing(
@@ -1888,77 +1911,88 @@ describe("archive listing validation", () => {
     );
   });
 
-  it.effect("installs a zip archive with regular files including zero unix attributes", () => {
-    const hostPlatform = HostProcess.Platform.defaultValue();
-    const targetPlatform =
-      hostPlatform === "win32"
-        ? "windows-x86_64"
-        : hostPlatform === "darwin"
-          ? "darwin-aarch64"
-          : "linux-x86_64";
-    const arch = hostPlatform === "darwin" ? "arm64" : "x64";
-    const cmdName = hostPlatform === "win32" ? "agent.exe" : "agent";
-    const downloadUrl = "https://registry.test/agent-clean.zip";
-    const agent = makeAgent({
-      binary: { [targetPlatform]: { archive: downloadUrl, cmd: `./${cmdName}` } },
-    });
-
-    return Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const cacheDir = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "t3-acp-zip-valid-",
+  it.effect(
+    "installs a zip archive with regular Unix and FAT entries despite archive tool env overrides",
+    () => {
+      const hostPlatform = HostProcess.Platform.defaultValue();
+      const targetPlatform =
+        hostPlatform === "win32"
+          ? "windows-x86_64"
+          : hostPlatform === "darwin"
+            ? "darwin-aarch64"
+            : "linux-x86_64";
+      const arch = hostPlatform === "darwin" ? "arm64" : "x64";
+      const cmdName = hostPlatform === "win32" ? "agent.exe" : "agent";
+      const downloadUrl = "https://registry.test/agent-clean.zip";
+      const agent = makeAgent({
+        binary: { [targetPlatform]: { archive: downloadUrl, cmd: `./${cmdName}` } },
       });
-      const archive = buildStoreZip([
-        { name: cmdName, content: "#!/bin/sh\necho ok\n", unixMode: 0o100755 },
-        { name: "README.txt", content: "hello\n", unixMode: 0 },
-      ]);
-      const resolver = yield* AcpRegistrySupport.makeAcpRegistryCatalog({
-        cacheDir,
-        toolsDir: path.join(cacheDir, "tools"),
-        registryUrl,
-      }).pipe(
-        Effect.provideService(
-          HttpClient.HttpClient,
-          HttpClient.make((request) =>
-            Effect.succeed(
-              HttpClientResponse.fromWeb(
-                request,
-                request.url === registryUrl
-                  ? new Response(makeRegistry(agent))
-                  : new Response(archive),
+
+      return Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const cacheDir = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "t3-acp-zip-valid-",
+        });
+        const archive = buildStoreZip([
+          { name: cmdName, content: "#!/bin/sh\necho ok\n", unixMode: 0o100755 },
+          { name: "README.txt", content: "hello\n", unixMode: 0, createSystem: 0 },
+        ]);
+        const resolver = yield* AcpRegistrySupport.makeAcpRegistryCatalog({
+          cacheDir,
+          toolsDir: path.join(cacheDir, "tools"),
+          registryUrl,
+        }).pipe(
+          Effect.provideService(
+            HttpClient.HttpClient,
+            HttpClient.make((request) =>
+              Effect.succeed(
+                HttpClientResponse.fromWeb(
+                  request,
+                  request.url === registryUrl
+                    ? new Response(makeRegistry(agent))
+                    : new Response(archive),
+                ),
               ),
             ),
           ),
-        ),
-      );
+        );
 
-      yield* resolver.prepare({ agentId: agent.id });
-      const installed = path.join(
-        cacheDir,
-        "tools",
-        "example-agent",
-        "1.2.3",
-        targetPlatform,
-        cmdName,
-      );
-      expect(yield* fileSystem.readFileString(installed)).toBe("#!/bin/sh\necho ok\n");
-    }).pipe(
-      Effect.scoped,
-      Effect.provide(
-        Layer.mergeAll(
-          NodeServices.layer,
-          NodeCrypto.layer,
-          TestProviderHost.layer().pipe(
-            Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+        yield* resolver.prepare({ agentId: agent.id });
+        const installed = path.join(
+          cacheDir,
+          "tools",
+          "example-agent",
+          "1.2.3",
+          targetPlatform,
+          cmdName,
+        );
+        expect(yield* fileSystem.readFileString(installed)).toBe("#!/bin/sh\necho ok\n");
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          Layer.mergeAll(
+            NodeServices.layer,
+            NodeCrypto.layer,
+            TestProviderHost.layer().pipe(
+              Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+            ),
           ),
         ),
-      ),
-      Effect.provideService(HostProcess.Platform, hostPlatform),
-      Effect.provideService(HostProcess.Architecture, arch),
-      Effect.provideService(HostProcess.LinuxLibc, "gnu"),
-    );
-  });
+        Effect.provideService(HostProcess.Platform, hostPlatform),
+        Effect.provideService(HostProcess.Architecture, arch),
+        Effect.provideService(HostProcess.LinuxLibc, "gnu"),
+        Effect.provideService(HostProcess.Environment, {
+          ...HostProcess.Environment.defaultValue(),
+          TAR_OPTIONS: "--verbose",
+          UNZIP: "-l",
+          UNZIPOPT: "-l",
+          ZIPINFO: "--t",
+          ZIPINFOOPT: "--t",
+        }),
+      );
+    },
+  );
 
   it.effect("rejects a tar archive containing a hardlink entry alongside a valid command", () => {
     const hostPlatform = HostProcess.Platform.defaultValue();
