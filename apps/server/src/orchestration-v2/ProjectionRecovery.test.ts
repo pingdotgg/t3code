@@ -31,6 +31,7 @@ import * as Option from "effect/Option";
 import * as Deferred from "effect/Deferred";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -484,6 +485,64 @@ it.effect("startup keeps other usage limits when one limited thread cannot be de
       ),
     ),
   ),
+);
+
+it.effect("one damaged row costs the visible list at most its own thread", () =>
+  Effect.gen(function* () {
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const sql = yield* SqlClient.SqlClient;
+    const at = DateTime.formatIso(yield* DateTime.now);
+    const createCompleted = Effect.fnUntraced(function* (name: string) {
+      const threadId = yield* createThread(name);
+      yield* createRun(threadId, "completed");
+      return threadId;
+    });
+    const healthy = yield* createCompleted("healthy");
+    const message = yield* createCompleted("message");
+    const roster = yield* createCompleted("roster");
+    const unreadable = yield* createCompleted("unreadable");
+    const fork = yield* createCompleted("fork");
+    const badDate = yield* createCompleted("bad-date");
+    yield* sql`
+      INSERT INTO orchestration_v2_projection_messages
+        (message_id, thread_id, role, streaming, created_at, updated_at, payload_json)
+      VALUES ('message:damaged', ${message}, 'user', 0, ${at}, ${at}, '{')
+    `;
+    yield* sql`
+      INSERT INTO orchestration_v2_projection_provider_threads
+        (provider_thread_id, thread_id, provider, status, updated_at, payload_json)
+      VALUES ('provider-thread:damaged', ${roster}, 'codex', 'idle', ${at}, '{')
+    `;
+    yield* sql`
+      UPDATE orchestration_v2_projection_threads SET payload_json = '{'
+      WHERE thread_id = ${unreadable}
+    `;
+    yield* sql`
+      UPDATE orchestration_v2_projection_threads
+      SET fork_run_ids_json = '{', payload_json = json_set(payload_json, '$.forkedFrom',
+        json_object('type', 'run', 'threadId', ${unreadable}, 'runId', ${`run:${unreadable}:1`}))
+      WHERE thread_id = ${fork}
+    `;
+    yield* sql`
+      UPDATE orchestration_v2_projection_threads
+      SET payload_json = json_set(payload_json, '$.settledAt', 'never')
+      WHERE thread_id = ${badDate}
+    `;
+
+    const listed = (yield* yield* projections.readShellSnapshot({ skipDamaged: true })).threads;
+    const index = yield* projections.listActiveShellIndex();
+    for (const threads of [listed, index]) {
+      assert.sameMembers(
+        threads.map((thread) => thread.id),
+        [healthy, message, roster, fork],
+      );
+    }
+    // Storage cleanup must not take a thread's hidden work, or a hidden thread, for an unused worktree.
+    for (const threadId of [message, roster, unreadable, fork, badDate]) {
+      const read = projections.getShellSnapshot({ threadIds: [threadId] });
+      assert.isTrue(Exit.isFailure(yield* Effect.exit(read)), threadId);
+    }
+  }).pipe(Effect.provide(layerRecoveryTest)),
 );
 
 it.effect("a database failure in a later read still stops startup recovery", () =>

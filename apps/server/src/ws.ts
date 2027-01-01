@@ -67,6 +67,7 @@ import {
   type OrchestrationV2Command,
   type OrchestrationV2SearchThreadInput,
   type OrchestrationV2ThreadProjection,
+  type OrchestrationV2ThreadShell,
   type OrchestrationV2GetArchivedShellSnapshotInput,
   type OrchestrationV2ShellSnapshot,
   type OrchestrationV2ShellStreamItem,
@@ -137,6 +138,7 @@ import {
   KEYBINDINGS_DEFAULTS_DIGEST,
   extractKeybindingOverrides,
 } from "@t3tools/shared/keybindings";
+import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as NodeHttpServerRequest from "@effect/platform-node/NodeHttpServerRequest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -1826,9 +1828,12 @@ const projectLiveShellEvent = (stored: ApplicationStoredEvent) => {
   liveShellEvents.set(stored, compact);
   return compact;
 };
-type ShellRead = ReturnType<
-  ThreadManagementService.ThreadManagementService["Service"]["getThreadShell"]
+/** Null for a deleted thread, undefined for an unreadable one: clients keep the row they have. */
+type ShellRead = Effect.Effect<
+  OrchestrationV2ThreadShell | null | undefined,
+  Orchestrator.OrchestratorV2Error
 >;
+const isReadFailure = <E>(cause: Cause.Cause<E>) => !Cause.hasInterrupts(cause);
 const shellReads = new WeakMap<
   Extract<ShellApplicationEvent, { event: unknown }>["event"],
   ShellRead
@@ -1860,7 +1865,9 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
     const enrichmentChanges = yield* projectEnrichment.subscribeChanges;
     const loadProjectMetadataSnapshot = Effect.fn("ws.orchestrationV2.loadProjectMetadataSnapshot")(
       function* (snapshotSequence: number) {
-        const enriched = yield* enrichProjectShells(yield* projects.listShells());
+        const enriched = yield* enrichProjectShells(
+          yield* projects.listShells({ skipDamaged: true }),
+        );
         return {
           snapshot: {
             schemaVersion: ORCHESTRATION_V2_PROJECTION_SCHEMA_VERSION,
@@ -1880,9 +1887,10 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
         readThreads: (threadIds) =>
           threadManagement.readShellSnapshot({
             location: "active",
+            skipDamaged: true,
             ...(threadIds === undefined ? {} : { threadIds }),
           }),
-        listProjects: projects.listShells(),
+        listProjects: projects.listShells({ skipDamaged: true }),
         latestSequence: applicationEvents.latestApplicationSequence,
         options: {
           omitIdleSubagents: input.omitIdleSubagents === true,
@@ -1947,17 +1955,35 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
                       ),
                     ),
                 ),
-                Effect.orElseSucceed(() => null),
+                Effect.catchCauseIf(isReadFailure, () => Effect.succeed(null)),
               )
             : Effect.succeed(null),
         );
         for (const key of missing) {
           if (shellReads.has(key)) continue;
+          const strictRead = threadManagement.getThreadShell(key.threadId);
           const read = yield* Effect.cached(
             readBatch.pipe(
               Effect.flatMap((batch) =>
                 batch === null
-                  ? threadManagement.getThreadShell(key.threadId)
+                  ? strictRead.pipe(
+                      // One unreadable thread must not end the updates of the others.
+                      Effect.catchCauseIf(isReadFailure, () =>
+                        threadManagement
+                          .readShellSnapshot({ threadIds: [key.threadId], skipDamaged: true })
+                          .pipe(
+                            Effect.flatten,
+                            Effect.flatMap((read) => {
+                              const shell = read.threads[0] ?? read.archivedThreads[0];
+                              if (shell) return Effect.succeed(shell);
+                              // Deleted or unreadable: only a strict read tells.
+                              return strictRead.pipe(
+                                Effect.catchCauseIf(isReadFailure, () => Effect.undefined),
+                              );
+                            }),
+                          ),
+                      ),
+                    )
                   : Effect.succeed(batch.get(key.threadId) ?? null),
               ),
             ),
@@ -1973,10 +1999,10 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
               return yield* projectItem(stored);
             }
             const shell = yield* shellReads.get(stored.event)!;
-            return shellStreamItemFromThreadShell({ stored, shell });
+            return shell === undefined ? null : shellStreamItemFromThreadShell({ stored, shell });
           }),
         { concurrency: 8 },
-      );
+      ).pipe(Effect.map((items) => items.filter((item) => item !== null)));
     });
 
     const toShellStream = <E, R>(stream: Stream.Stream<ShellApplicationEvent, E, R>) =>
@@ -2011,6 +2037,7 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
           const snapshotSequence = yield* applicationEvents.latestApplicationSequence;
           const changedProjects = (yield* projects.listShells({
             workspaceRoots: [...identities.keys()],
+            skipDamaged: true,
           })).map((project) => ({
             ...project,
             repositoryIdentity: identities.get(project.workspaceRoot) ?? null,
@@ -3685,8 +3712,11 @@ const layerWsRpc = (
           function* (input: OrchestrationV2GetArchivedShellSnapshotInput) {
             const { threads, projects, snapshotSequence } = yield* loadShellSnapshotParts({
               sql,
-              readThreads: threadManagement.readShellSnapshot({ location: "archive" }),
-              listProjects: projectStore.listShells(),
+              readThreads: threadManagement.readShellSnapshot({
+                location: "archive",
+                skipDamaged: true,
+              }),
+              listProjects: projectStore.listShells({ skipDamaged: true }),
               latestSequence: applicationEvents.latestApplicationSequence,
             });
             const enriched = yield* enrichProjectShells(projects);
@@ -3787,7 +3817,11 @@ const layerWsRpc = (
               searchOlderSettled: threadSearch.searchOlderSettled,
               sql,
               readThreads: (threadIds) =>
-                threadManagement.readShellSnapshot({ location: "active", threadIds }),
+                threadManagement.readShellSnapshot({
+                  location: "active",
+                  threadIds,
+                  skipDamaged: true,
+                }),
               latestSequence: applicationEvents.latestApplicationSequence,
             }).pipe(
               Effect.mapError(

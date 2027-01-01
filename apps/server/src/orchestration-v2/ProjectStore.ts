@@ -61,6 +61,23 @@ const ProjectDbRow = Schema.Struct({
   scripts: Schema.fromJsonString(Schema.Array(ProjectScript)),
   trackedFolders: Schema.fromJsonString(ProjectTrackedFolders),
 });
+const decodeRows = Schema.decodeUnknownEffect(Schema.Array(ProjectDbRow));
+
+const orIfDamaged = <S extends Schema.Constraint>(schema: S, value: S["Type"]) =>
+  Schema.catchDecoding<S>(() => Effect.succeedSome(value))(schema);
+// For lists a person looks at. Reads that act on a project or write it back stay strict.
+const decodeRowsWithoutDamage = Schema.decodeUnknownEffect(
+  Schema.Array(
+    Schema.Struct({
+      ...ProjectDbRow.fields,
+      title: orIfDamaged(Schema.String, ""),
+      defaultModelSelection: orIfDamaged(ProjectDbRow.fields.defaultModelSelection, null),
+      projectIcon: orIfDamaged(ProjectDbRow.fields.projectIcon, null),
+      scripts: orIfDamaged(ProjectDbRow.fields.scripts, []),
+      trackedFolders: orIfDamaged(ProjectDbRow.fields.trackedFolders, []),
+    }),
+  ),
+);
 
 function toShell(row: ProjectRow): OrchestrationProjectShell {
   return {
@@ -108,6 +125,8 @@ export class ProjectStoreV2 extends Context.Service<
     readonly listShells: (options?: {
       readonly projectIds?: ReadonlyArray<ProjectId>;
       readonly workspaceRoots?: ReadonlyArray<string>;
+      /** Only for lists a person looks at: an unreadable setting reads as unset. */
+      readonly skipDamaged?: boolean;
     }) => Effect.Effect<ReadonlyArray<OrchestrationProjectShell>, ProjectStoreV2Error>;
   }
 >()("t3/orchestration-v2/ProjectStore/ProjectStoreV2") {}
@@ -117,7 +136,7 @@ export const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const encodeRow = Schema.encodeEffect(ProjectDbRow);
 
-  const selectRows = SqlSchema.findAll({
+  const selectStoredRows = SqlSchema.findAll({
     Request: Schema.Struct({
       projectId: Schema.optional(ProjectId),
       projectIds: Schema.optional(Schema.Array(ProjectId)),
@@ -126,7 +145,7 @@ export const make = Effect.gen(function* () {
       includeDeleted: Schema.Boolean,
       page: Schema.optional(ProjectPage),
     }),
-    Result: ProjectDbRow,
+    Result: Schema.Unknown,
     execute: (request) => sql`
       SELECT
         project_id AS "projectId",
@@ -161,6 +180,8 @@ export const make = Effect.gen(function* () {
       ${request.page === undefined ? sql`` : sql`LIMIT ${request.page.limit} OFFSET ${request.page.cursor}`}
     `,
   });
+  const selectRows = (request: Parameters<typeof selectStoredRows>[0]) =>
+    selectStoredRows(request).pipe(Effect.flatMap(decodeRows));
 
   const upsertRow = (row: ProjectRow) =>
     encodeRow(row).pipe(
@@ -335,12 +356,19 @@ export const make = Effect.gen(function* () {
       return get(projectId).pipe(Effect.map(Option.map(toShell)));
     }),
     listShells: Effect.fn("ProjectStoreV2.listShells")(function (options) {
-      return list({
-        ...(options?.projectIds === undefined ? {} : { projectIds: options.projectIds }),
-        ...(options?.workspaceRoots === undefined
-          ? {}
-          : { workspaceRoots: options.workspaceRoots }),
-      }).pipe(Effect.map((rows) => rows.map(toShell)));
+      const { skipDamaged = false, ...filter } = options ?? {};
+      return selectStoredRows({ ...filter, includeDeleted: false }).pipe(
+        Effect.flatMap(skipDamaged ? decodeRowsWithoutDamage : decodeRows),
+        NodeSqliteClient.readOnly,
+        Effect.map((rows) =>
+          rows.map((row) => {
+            if (!skipDamaged || row.title.trim() !== "") return toShell(row);
+            const folder = row.workspaceRoot.split(/[\\/]/).findLast((part) => part !== "");
+            return toShell({ ...row, title: folder ?? row.workspaceRoot });
+          }),
+        ),
+        mapError("list"),
+      );
     }),
   });
 });
