@@ -272,6 +272,8 @@ export const OrchestrationV2AppThreadLineage = Schema.Struct({
   sideChatContextThreadId: Schema.optional(ThreadId),
   /** An agent step of a workflow run, which the thread's `workflowRun` names. */
   workflowStep: Schema.optional(Schema.Boolean),
+  /** A subagent delegated into a project chosen for it, where it stays when its parent moves. */
+  ownProject: Schema.optional(Schema.Boolean),
 });
 export type OrchestrationV2AppThreadLineage = typeof OrchestrationV2AppThreadLineage.Type;
 
@@ -831,15 +833,23 @@ export type OrchestrationV2GoalCommand =
   | { readonly type: "resume" }
   | { readonly type: "set"; readonly objective: string };
 
-/** Reads a `/goal` control message. Messages with attachments are ordinary prompts. */
-export function parseGoalCommand(message: {
-  readonly text: string;
-  readonly attachments?: ReadonlyArray<unknown> | undefined;
-}): OrchestrationV2GoalCommand | null {
+/**
+ * Reads a `/goal` control message. Messages with attachments are ordinary prompts.
+ * Pass `driver` to also read that provider's own spellings.
+ */
+export function parseGoalCommand(
+  message: {
+    readonly text: string;
+    readonly attachments?: ReadonlyArray<unknown> | undefined;
+  },
+  driver?: string,
+): OrchestrationV2GoalCommand | null {
   if ((message.attachments?.length ?? 0) > 0) return null;
   const match = /^\/goal(?:\s+([\s\S]*))?$/u.exec(message.text.trim());
   if (match === null) return null;
   const argument = (match[1] ?? "").trim();
+  // Grok Build documents `/goal status` as another way to show the goal.
+  if (driver === "cursor" && argument.toLowerCase() === "status") return { type: "show" };
   switch (argument.toLowerCase()) {
     case "":
     case "edit":
@@ -4249,6 +4259,8 @@ export const OrchestrationV2Command = Schema.Union([
     ...OrchestrationV2CreationFields,
     commandId: CommandId,
     parentThreadId: ThreadId,
+    /** Set when the task runs in another project than its parent. */
+    projectId: Schema.optional(ProjectId),
     parentRunId: RunId,
     parentNodeId: NodeId,
     task: TrimmedNonEmptyString,

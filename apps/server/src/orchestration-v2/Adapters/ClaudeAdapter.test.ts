@@ -5395,40 +5395,114 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
   );
 
   // regression: #60307 Claude Code starts the next call of a batch as soon as one moves to the background
-  it.effect("keeps a foreground command in place while later calls in its batch wait on it", () =>
-    Effect.gen(function* () {
-      const moves: Array<string> = [];
-      const h = yield* makeClaudeHarness({
-        query: { onBackgroundTasks: (id) => Effect.sync(() => (moves.push(id), true)) },
-      });
-      const turn = yield* h.startTurn("Write result.txt, then read it.");
-      const messageId = "msg-write-read";
-      yield* h.claude.emitAndWait(
-        F.streamDelta({ type: "message_start", message: { id: messageId } }),
-      );
-      yield* h.claude.emitAndWait(
-        F.assistantToolUse(
-          {
-            id: "toolu-batch-write",
-            name: "Bash",
-            input: { command: "sh slow-writer.sh result.txt 'NEW: blue bird'" },
+  it.effect.each([
+    { from: "an agent", first: "Bash", source: "mcp", move: true, quick: "allow", late: "allow" },
+    { from: "a person", first: "Bash", source: "web", move: true, quick: "deny", late: "deny" },
+    // Nothing moved, so the calls behind it stop once the message has waited.
+    { from: "a person", first: "Bash", source: "web", move: false, quick: "allow", late: "deny" },
+    {
+      from: "a person",
+      first: "mcp__x__y",
+      source: "web",
+      move: true,
+      quick: "allow",
+      late: "deny",
+    },
+  ] as const)(
+    "a steer from $from during $first (moves: $move): the next call gets $quick, a later one $late",
+    ({ first, source, move, quick, late }) =>
+      Effect.gen(function* () {
+        const moves: Array<string> = [];
+        const probes: Array<string | undefined> = [];
+        const h = yield* makeClaudeHarness({
+          query: {
+            onBackgroundTasks: (id) =>
+              Effect.gen(function* () {
+                // A call that has not started cannot move, and asking stops none ahead of it.
+                if (id === "late") {
+                  probes.push(yield* start("slow"));
+                  return false;
+                }
+                if (!move) {
+                  return yield* new ClaudeAdapter.ClaudeAgentSdkQueryRunnerError({
+                    method: "backgroundTasks",
+                    cause: "Background tasks are off.",
+                  });
+                }
+                moves.push(id);
+                return true;
+              }),
           },
-          { messageId, userMessageUuids: [h.claude.promptUuid(0)] },
-        ),
-      );
-      yield* h.steerTurn(turn, "hi");
-      yield* TestClock.adjust(0);
-      assert.deepEqual(moves, []);
-      yield* h.claude.emitAndWait(
-        F.assistantToolUse(
-          { id: "toolu-batch-read", name: "Read", input: { file_path: "result.txt" } },
-          { messageId },
-        ),
-      );
-      yield* h.claude.emitAndWait(F.streamDelta({ type: "message_stop" }));
-      yield* TestClock.adjust("10 seconds");
-      assert.deepEqual(moves, []);
-    }).pipe(Effect.provide(layerAdapterTest)),
+        });
+        // Claude asks before each call starts, and calls that wait on each other start in turn.
+        const start = (toolUseId: string, agentId?: string): Effect.Effect<string | undefined> =>
+          Effect.promise((signal) =>
+            h.claude.latestOptions()!.hooks!.PreToolUse![0]!.hooks[0]!(
+              {
+                hook_event_name: "PreToolUse",
+                session_id: NATIVE_SESSION,
+                transcript_path: "/tmp/transcript.jsonl",
+                cwd: "/tmp",
+                tool_name: "Bash",
+                tool_input: {},
+                tool_use_id: toolUseId,
+                ...(agentId === undefined ? {} : { agent_id: agentId }),
+              },
+              toolUseId,
+              { signal },
+            ),
+          ).pipe(
+            Effect.map((output) =>
+              "hookSpecificOutput" in output &&
+              output.hookSpecificOutput?.hookEventName === "PreToolUse"
+                ? output.hookSpecificOutput.permissionDecision
+                : "allow",
+            ),
+          );
+        const call = (id: string, name: string, messageId: string) =>
+          h.claude.emitAndWait(
+            F.assistantToolUse(
+              { id, name, input: { command: `run ${id}` } },
+              { messageId, userMessageUuids: [h.claude.promptUuid(0)] },
+            ),
+          );
+        const turn = yield* h.startTurn("Write result.txt, then read it.");
+        yield* h.claude.emitAndWait(
+          F.streamDelta({ type: "message_start", message: { id: "msg-batch" } }),
+        );
+        yield* call("slow", first, "msg-batch");
+        assert.equal(yield* start("slow"), "allow");
+        yield* h.steerTurn(turn, "hi", { creationSource: source });
+        yield* call("quick", "Edit", "msg-batch");
+        yield* call("late", "Bash", "msg-batch");
+        yield* TestClock.adjust("10 seconds");
+        assert.equal(yield* start("quick"), "allow", "while Claude still writes the reply");
+        yield* h.claude.emitAndWait(F.streamDelta({ type: "message_stop" }));
+        yield* TestClock.adjust("2 seconds");
+        assert.equal(yield* start("quick"), quick);
+        yield* TestClock.adjust("10 seconds");
+        assert.equal(yield* start("late"), late);
+        assert.equal(yield* start("late", "agent-1"), late === "deny" ? "allow" : late);
+        assert.deepEqual(moves, source === "web" && first === "Bash" && move ? ["slow"] : []);
+        assert.equal(probes[0] ?? "allow", "allow");
+        yield* h.claude.emitAndWait(
+          F.toolResult({ toolUseId: "late", content: "Result", isError: late === "deny" }),
+        );
+        yield* h.harness.awaitMatchingEvent(() =>
+          h.harness
+            .events()
+            .some(
+              (e) =>
+                e.type === "turn_item.updated" &&
+                e.turnItem.nativeItemRef?.nativeId === "late" &&
+                e.turnItem.status === (late === "deny" ? "cancelled" : "completed"),
+            ),
+        );
+        // A CLI that never says it read the steer keeps its tools, also when it does not stream.
+        yield* call("next", "mcp__x__y", "msg-next");
+        yield* TestClock.adjust("10 seconds");
+        assert.equal(yield* start("next"), "allow");
+      }).pipe(Effect.provide(layerAdapterTest)),
   );
 
   // regression: #23948 steers stay pending until command_lifecycle: started and keep the turn open
@@ -9865,6 +9939,47 @@ describe("ClaudeAdapter rollback", () => {
         }
         yield* side.runtime.forkThread({ ...fork, message });
         assert.equal(side.claude.forkCalls()[0]?.options.upToMessageId, cursor);
+
+        const notice = (outcome: "cancelled" | "completed") => ({
+          ...message,
+          notification: {
+            source: { kind: "subagent" as const, childThreadId: ThreadId.make("thread-workflow") },
+            outcome,
+            summary: "Workflow ended",
+          },
+        });
+        const turnTokenUsage = { ...boundary.turnTokenUsage!, hasSubagents: true };
+        const earlier = { ...boundary, id: ProviderTurnId.make("earlier-wake"), turnTokenUsage };
+        const forkAfterTwoWakes = (outcome: "cancelled" | "completed") =>
+          side.runtime.forkThread({
+            ...fork,
+            message: notice("cancelled"),
+            sourceProviderTurns: [
+              earlier,
+              { ...boundary, ordinal: 4, turnTokenUsage },
+              { ...active, ordinal: 5 },
+            ],
+            readEarlierTurn: () =>
+              Effect.succeed({
+                messages: [
+                  {
+                    ...notice(outcome),
+                    id: wake.message.messageId,
+                    threadId: wake.threadId,
+                    runId: wake.runId,
+                    nodeId: null,
+                    streaming: false,
+                    createdAt: boundary.startedAt!,
+                    updatedAt: boundary.startedAt!,
+                  },
+                ],
+                previous,
+              }),
+          });
+        yield* forkAfterTwoWakes("cancelled");
+        assert.equal(side.claude.forkCalls()[1]?.options.upToMessageId, cursor);
+        const finishedError = yield* forkAfterTwoWakes("completed").pipe(Effect.flip);
+        assert.instanceOf(finishedError, ProviderAdapter.ProviderAdapterForkThreadError);
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 
