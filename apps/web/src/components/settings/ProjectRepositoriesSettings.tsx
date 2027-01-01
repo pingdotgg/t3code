@@ -2,6 +2,7 @@ import {
   filterFilesystemBrowseEntries,
   getFilesystemBrowsePath,
 } from "@t3tools/client-runtime/state/filesystem";
+import { projectPathWhitespaceMessage } from "@t3tools/client-runtime/operations/projects";
 import {
   appendBrowsePathSegment,
   ensureBrowseDirectoryPath,
@@ -13,7 +14,7 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { PROJECT_TRACKED_FOLDERS_MAX, type ProjectTrackedFolder } from "@t3tools/contracts/project";
 import type { WorkspaceFolderState } from "@t3tools/contracts/workspaceFolders";
 import { FolderIcon, PlusIcon } from "lucide-react";
-import { msg, T, useGT, useMessages, Var, type Msg } from "gt-react";
+import { msg, Plural, T, useGT, useMessages, Var, type Msg } from "gt-react";
 import { useId, useState } from "react";
 
 import { checkProjectAccess, reportProjectFailure } from "../../hooks/useProjectGroupUpdate";
@@ -252,7 +253,7 @@ function CheckoutRepositories({ member }: { member: SidebarProjectGroupMember })
           )}
           canBrowse={access.canReadFiles}
           busy={isSaving || listQuery.isPending}
-          onAdd={(folder) => void addFolder(folder)}
+          onAdd={addFolder}
           onClose={() => setIsAddingFolder(false)}
         />
       ) : null}
@@ -266,10 +267,14 @@ function AddTrackedFolderDialog(props: {
   readonly platform: string;
   readonly canBrowse: boolean;
   readonly busy: boolean;
-  readonly onAdd: (folder: ProjectTrackedFolder) => void;
+  readonly onAdd: (folder: ProjectTrackedFolder) => Promise<void>;
   readonly onClose: () => void;
 }) {
   const inputId = useId();
+  // `props.busy` is also true while the folder list refreshes, which must not lock the path field.
+  const [submitting, setSubmitting] = useState(false);
+  const busy = submitting || props.busy;
+  const m = useMessages();
   // Repositories next to the project folder are the common case, so the listing starts there.
   const [query, setQuery] = useState(
     () =>
@@ -288,16 +293,19 @@ function AddTrackedFolderDialog(props: {
     browseQuery.data?.entries ?? [],
     browsePath.filterQuery,
   );
-  const folder = resolveTrackedFolderInput({
+  const resolved = resolveTrackedFolderInput({
     query,
     listedDirectoryPath: browseQuery.data?.parentPath ?? null,
     exactEntryPath: exactEntry?.fullPath ?? null,
     platform: props.platform,
+    workspaceRoot: props.workspaceRoot,
   });
+  const endsInWhitespace = resolved === "ends-in-whitespace";
+  const folder = endsInWhitespace ? null : resolved;
   const parentPath = browsePath.canBrowseUp ? browsePath.parentPath : null;
   const hiddenCount = Math.max(0, visibleEntries.length - BROWSE_SUGGESTION_LIMIT);
   const rowClassName =
-    "flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-start text-sm outline-none hover:bg-muted/50 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring";
+    "flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-start text-sm outline-none hover:bg-muted/50 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50";
 
   return (
     <Dialog
@@ -311,7 +319,9 @@ function AddTrackedFolderDialog(props: {
           className="flex min-h-0 flex-col"
           onSubmit={(event) => {
             event.preventDefault();
-            if (folder && !props.busy) props.onAdd(folder);
+            if (!folder || busy) return;
+            setSubmitting(true);
+            void props.onAdd(folder).finally(() => setSubmitting(false));
           }}
         >
           <DialogHeader>
@@ -332,6 +342,7 @@ function AddTrackedFolderDialog(props: {
                 spellCheck={false}
                 placeholder="/path/to/repository"
                 value={query}
+                readOnly={submitting}
                 onChange={(event) => setQuery(event.currentTarget.value)}
               />
             </div>
@@ -339,7 +350,12 @@ function AddTrackedFolderDialog(props: {
           <DialogPanel>
             <div className="-mx-2 flex min-h-40 flex-col">
               {parentPath !== null ? (
-                <button type="button" className={rowClassName} onClick={() => setQuery(parentPath)}>
+                <button
+                  type="button"
+                  disabled={submitting}
+                  className={rowClassName}
+                  onClick={() => setQuery(parentPath)}
+                >
                   <FolderIcon className="size-4 shrink-0 text-muted-foreground" />
                   ..
                 </button>
@@ -347,6 +363,7 @@ function AddTrackedFolderDialog(props: {
               {visibleEntries.slice(0, BROWSE_SUGGESTION_LIMIT).map((entry) => (
                 <button
                   key={entry.fullPath}
+                  disabled={submitting}
                   type="button"
                   className={rowClassName}
                   onClick={() =>
@@ -359,7 +376,11 @@ function AddTrackedFolderDialog(props: {
                   </span>
                 </button>
               ))}
-              {browseQuery.error ? (
+              {endsInWhitespace ? (
+                <p role="alert" className="px-2 py-1.5 text-sm text-muted-foreground">
+                  {m(projectPathWhitespaceMessage)}
+                </p>
+              ) : browseQuery.error ? (
                 <p role="alert" className="px-2 py-1.5 text-sm text-muted-foreground">
                   {browseQuery.error}
                 </p>
@@ -370,7 +391,11 @@ function AddTrackedFolderDialog(props: {
               ) : hiddenCount > 0 ? (
                 <p className="px-2 py-1.5 text-xs text-muted-foreground">
                   <T>
-                    <Var>{hiddenCount}</Var> more. Keep typing to narrow the list.
+                    <Var>{hiddenCount}</Var>{" "}
+                    <Plural n={hiddenCount} one="more">
+                      more
+                    </Plural>
+                    . Keep typing to narrow the list.
                   </T>
                 </p>
               ) : !props.canBrowse ? (
@@ -384,7 +409,7 @@ function AddTrackedFolderDialog(props: {
             <Button type="button" variant="outline" onClick={props.onClose}>
               <T>Cancel</T>
             </Button>
-            <Button type="submit" disabled={folder === null || props.busy}>
+            <Button type="submit" disabled={folder === null || busy}>
               <T>Add folder</T>
             </Button>
           </DialogFooter>

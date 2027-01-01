@@ -207,6 +207,41 @@ describe("v2 thread shell lists", () => {
     }
   });
 
+  it("hides every earlier copy of a thread that moved repeatedly once its last copy is gone", () => {
+    const environmentIds = ["a", "b", "c", "d"].map((id) => EnvironmentId.make(id));
+    const [a, b, c, d] = environmentIds as [
+      EnvironmentId,
+      EnvironmentId,
+      EnvironmentId,
+      EnvironmentId,
+    ];
+    const { registry, threads, snapshotAtom, shellStateAtom } = makeHarness(environmentIds);
+    const idIn = (id: EnvironmentId) => ThreadId.make(`thread-${id}`);
+    const departedTo = (id: EnvironmentId): OrchestrationV2ThreadShell["handoff"] => ({
+      state: "departed",
+      handoffId: `handoff-${id}`,
+      environmentId: id,
+      label: id,
+      threadId: idIn(id),
+    });
+    const list = (id: EnvironmentId, shell: Partial<OrchestrationV2ThreadShell>) =>
+      registry.set(snapshotAtom(id), {
+        ...v2ShellSnapshot,
+        threads: [{ ...v2ThreadShell, id: idIn(id), ...shell }],
+      });
+    // A went offline before it heard of its move; C's older server does not send `movedFrom`.
+    list(a, {});
+    list(b, { handoff: departedTo(c), movedFrom: { environmentId: a, threadId: idIn(a) } });
+    list(c, { handoff: departedTo(d) });
+    registry.set(snapshotAtom(d), { ...v2ShellSnapshot, threads: [] });
+    registry.set(shellStateAtom(d), { status: "live", removedAt: new Map([[idIn(d), 1]]) });
+
+    expect(registry.get(threads.visibleThreadShellsAtom)).toEqual([]);
+    expect(registry.get(threads.navigationThreadShellsAtom)).toEqual([]);
+    expect(registry.get(threads.threadShellsAtom)).toHaveLength(3);
+    registry.dispose();
+  });
+
   it("updates cached point and list reads on connection loss and recovery without changing runtime", () => {
     const { registry, threads, snapshotAtom, connectionPhaseAtom } = makeHarness([
       environmentId,
@@ -1356,6 +1391,17 @@ describe("filterVisibleThreadListThreads", () => {
     ]);
     expect(visible.map((entry) => entry.id)).toEqual(["thread-continues"]);
 
+    // The source went offline before this client heard of the move, so only the continuation tells.
+    const stale = thread(here, "thread-stale");
+    const continued = {
+      ...thread(there, "thread-continued"),
+      movedFrom: { environmentId: here, threadId: stale.id },
+    };
+    const ids = (environmentId?: EnvironmentId) =>
+      filterVisibleThreadListThreads([stale, continued], { environmentId }).map(({ id }) => id);
+    expect(ids()).toEqual(["thread-continued"]);
+    expect(ids(here)).toEqual(["thread-stale"]);
+
     // Without the destination's live list, an archived continuation is indistinguishable from an
     // offline one, so the copy left behind stays; display shell lists drop it when the destination
     // lists every unarchived thread.
@@ -1372,6 +1418,42 @@ describe("filterVisibleThreadListThreads", () => {
     const archived = { ...thread(there, "thread-archived-there"), archivedAt: "2026-01-01" };
     expect(filterVisibleThreadListThreads([left, archived]).map((entry) => entry.id)).toEqual([
       "thread-left",
+    ]);
+  });
+
+  it("lists a thread that moved twice once while the machine in between is not connected", () => {
+    const [a, b, c] = ["a", "b", "c"].map((name) => EnvironmentId.make(`environment-${name}`)) as [
+      EnvironmentId,
+      EnvironmentId,
+      EnvironmentId,
+    ];
+    const thread = (environmentId: EnvironmentId, id: string) => ({
+      environmentId,
+      id: ThreadId.make(id),
+      projectId: "project",
+      archivedAt: null,
+      lineage: {
+        rootThreadId: ThreadId.make(id),
+        parentThreadId: null,
+        relationshipToParent: null,
+      },
+    });
+    const first = {
+      ...thread(a, "thread-first"),
+      handoff: {
+        state: "departed" as const,
+        environmentId: b,
+        handoffId: "handoff-1",
+        label: "B",
+        threadId: ThreadId.make("thread-second"),
+      },
+    };
+    const third = {
+      ...thread(c, "thread-third"),
+      movedFrom: { environmentId: b, threadId: ThreadId.make("thread-second") },
+    };
+    expect(filterVisibleThreadListThreads([first, third]).map(({ id }) => id)).toEqual([
+      "thread-third",
     ]);
   });
 });
