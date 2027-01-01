@@ -5,9 +5,11 @@ import type { Root, RootContent } from "mdast";
 import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
+import { SOURCE_CONTROL_MEDIA_ASSET } from "@t3tools/contracts/assets";
 
 import {
   makePullRequestMediaKindAtom,
+  pullRequestMediaResource,
   splitPullRequestBody,
   type PullRequestBodySegment,
 } from "./pullRequestMarkdown.ts";
@@ -16,6 +18,7 @@ import {
   resolveChangeRequestMediaUrl,
   resolveRelativeArtifactLink,
 } from "./pullRequestReferences.ts";
+import { changeRequestMediaHost } from "./sourceControlClients.ts";
 
 const definitionParser = unified().use(remarkParse).use(remarkGfm);
 
@@ -37,6 +40,44 @@ const split = (body: string) =>
     visit(definitionParser.parse(markdown), 0);
     return [...definitions.values()];
   });
+
+describe("pullRequestMediaResource", () => {
+  it("proxies uploads only for the matching Enterprise pull request", () => {
+    const url = "https://ghe.example.com/owner/repo/pull/1";
+    const host = changeRequestMediaHost({ provider: "github", url });
+    const upload = "https://ghe.example.com/user-attachments/assets/abc-123";
+    expect(splitPullRequestBody(upload, () => [], undefined, host)).toMatchObject([
+      { kind: "attachment", media: "unknown", url: upload },
+    ]);
+    expect(pullRequestMediaResource(upload, "/repo", "owner/repo", host)).toMatchObject({
+      host: "ghe.example.com",
+      url: upload,
+      repository: "owner/repo",
+    });
+    expect(pullRequestMediaResource(upload, "/repo", "owner/repo", "other.example")).toBeNull();
+    expect(changeRequestMediaHost({ provider: "forgejo", url })).toBeUndefined();
+    expect(
+      pullRequestMediaResource(
+        upload.replace("ghe.example.com", "acme.ghe.com"),
+        "/repo",
+        "owner/repo",
+        "acme.ghe.com",
+      ),
+    ).toBeNull();
+  });
+
+  it("requests Azure DevOps attachments through the server, which holds the credential", () => {
+    const url =
+      "https://dev.azure.com/org/project/_apis/git/repositories/repo/pullRequests/42/attachments/demo.mp4";
+    expect(pullRequestMediaResource(`${url}?api-version=7.1`, "/repo")).toEqual({
+      _tag: SOURCE_CONTROL_MEDIA_ASSET,
+      cwd: "/repo",
+      url,
+    });
+    expect(pullRequestMediaResource(url.slice("https:".length), "/repo")?.url).toBe(url);
+    expect(pullRequestMediaResource("https://example.test/demo.mp4", "/repo")).toBeNull();
+  });
+});
 
 describe("pull request body segmentation", () => {
   it("lifts a GitHub upload without guessing its type and keeps the prose around it", () => {
