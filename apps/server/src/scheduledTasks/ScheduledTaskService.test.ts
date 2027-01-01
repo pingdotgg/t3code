@@ -25,6 +25,7 @@ import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -2273,5 +2274,36 @@ it.effect("a recurring task runs again after the writes that end its run fail", 
       const runs = (yield* Ref.get(launches)).filter((title) => title === "recurring");
       assert.isAbove(runs.length, 1);
     }).pipe(Effect.provide(layer));
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect("a run that fails to start releases the interrupted run it found", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* Effect.gen(function* () {
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      const { task } = yield* service.upsert({
+        title: "recurring",
+        prompt: "Run task",
+        enabled: true,
+        schedule: { type: "interval", everyMs: 60_000 },
+        projectId: ProjectId.make("project:test"),
+        threadMode: "new_thread",
+        workspaceStrategy: { type: "root" },
+        modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+        runtimeMode: "full-access",
+        interactionMode: "default",
+      });
+      // The row startup recovery leaves when its own write fails.
+      yield* sql`UPDATE scheduled_tasks
+        SET last_run_status = 'running', last_run_at = '2020-01-01T00:00:00.000Z'`;
+      yield* sql`CREATE TRIGGER start_fails BEFORE UPDATE OF last_run_status ON scheduled_tasks
+        WHEN NEW.last_run_status = 'running'
+        BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END`;
+      assert.isTrue(Exit.isFailure(yield* Effect.exit(service.runNow({ id: task.id }))));
+      const released = yield* service.find(task.id);
+      assert.equal(released?.lastRunStatus, "failed");
+      assert.isNotNull(released?.nextRunAt);
+    }).pipe(Effect.provide(makeScheduledTaskServiceLayer({ sql })));
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );

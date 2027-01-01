@@ -1030,14 +1030,14 @@ export const layer = Layer.effect(
     // A failure between markRunning and markCompleted must still write a terminal record:
     // runDueTasks skips 'running' rows forever, and the dispatch may already have gone out,
     // so next_run_at must advance. Pending webhook attempts count only with their completion.
-    const releaseStuckRun = Effect.fn("ScheduledTaskService.releaseStuckRun")(
-      function* (
-        task: ScheduledTask,
-        startedAtIso: string,
-        message: string,
-        keepCadence: boolean,
-        countRun: boolean,
-      ) {
+    const releaseStuckRun = Effect.fn("ScheduledTaskService.releaseStuckRun")(function* (
+      task: ScheduledTask,
+      startedAtIso: string,
+      message: string,
+      keepCadence: boolean,
+      countRun: boolean,
+    ) {
+      const release = Effect.fnUntraced(function* (isRetry: boolean) {
         const now = yield* localNow;
         const runCommandIds = directRunCommandIds(task.id, DateTime.makeUnsafe(startedAtIso));
         // As when a run completes: read the origin first, then read and write the task in
@@ -1049,6 +1049,8 @@ export const layer = Layer.effect(
             if (Result.isSuccess(reread) && reread.success === null) return;
             const source =
               Result.isSuccess(reread) && reread.success !== null ? reread.success : task;
+            // A retry no longer holds activeRuns, so it must leave a newer run alone. A run that
+            // never got marked as running still releases the interrupted one it found.
             yield* sql`
               UPDATE scheduled_tasks
               SET last_run_status = 'failed',
@@ -1058,33 +1060,31 @@ export const layer = Layer.effect(
                   updated_at = ${iso(now)},
                   run_count = run_count + ${countRun ? 1 : 0}
               WHERE task_id = ${task.id} AND last_run_status = 'running'
-                AND last_run_at = ${startedAtIso}
+                ${isRetry ? sql`AND last_run_at IN (${startedAtIso}, ${task.lastRunAt})` : sql``}
             `;
           }),
         );
         yield* notifyChanged;
-      },
-      (release, task, _startedAtIso, _message, _keepCadence, _countRun) =>
-        release.pipe(
-          Effect.catch((cause) =>
-            Effect.logWarning("Could not release stuck schedule task run", {
-              taskId: task.id,
-              cause,
-            }).pipe(
-              Effect.andThen(
-                release.pipe(
-                  // oxlint-disable-next-line t3code/no-unbounded-retry -- a row left running is never due again; ends when storage recovers or the service scope closes
-                  Effect.retry(Schedule.spaced("5 seconds")),
-                  Effect.delay("5 seconds"),
-                  Effect.withSpan("ScheduledTaskService.retryReleaseStuckRun", { root: true }),
-                  Effect.forkIn(serviceScope),
-                ),
+      });
+      yield* release(false).pipe(
+        Effect.catch((cause) =>
+          Effect.logWarning("Could not release stuck schedule task run", {
+            taskId: task.id,
+            cause,
+          }).pipe(
+            Effect.andThen(
+              release(true).pipe(
+                // oxlint-disable-next-line t3code/no-unbounded-retry -- a row left running is never due again; ends when storage recovers or the service scope closes
+                Effect.retry(Schedule.spaced("5 seconds")),
+                Effect.delay("5 seconds"),
+                Effect.withSpan("ScheduledTaskService.retryReleaseStuckRun", { root: true }),
+                Effect.forkIn(serviceScope),
               ),
-              Effect.asVoid,
             ),
           ),
         ),
-    );
+      );
+    });
 
     // Reads only queued runs (and, for fresh-session tasks, any runs awaiting background work)
     // plus their messages, so the cost per due interval stays bounded regardless of run history.
