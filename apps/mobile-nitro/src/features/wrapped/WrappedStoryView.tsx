@@ -6,7 +6,7 @@ import { View } from "nitro-ui-renderer";
 import { useEffect, useMemo, useState } from "react";
 
 import { useLocale, useMessages } from "../../i18n/messages.ts";
-import { t3Platform } from "../../platform/native.ts";
+import { randomUUID, t3Platform } from "../../platform/native.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { decodeDataImageUri } from "../../ui/dataImageUri.ts";
 import { alert, shareBase64File } from "../../ui/uikit.ts";
@@ -25,9 +25,6 @@ function decodeMessage(data: string): StoryMessage {
     return {};
   }
 }
-
-const PNG_CACHE_PATH = "wrapped/share-card.png";
-const PNG_COPY_PATH = "wrapped/share-card-copy.png";
 
 // Large and only needed here, so it stays out of the launch path.
 const loadBundle = () =>
@@ -91,10 +88,15 @@ export function WrappedStoryView(props: {
       const bytes = decodeDataImageUri(dataUrl);
       if (bytes === null) throw new Error("The card is not an image");
       const platform = t3Platform();
-      await platform.writeCacheFileBytes(PNG_CACHE_PATH, bytes);
-      const url = await platform.copyCacheFile(PNG_CACHE_PATH, PNG_COPY_PATH);
-      await saveMediaUrlToLibrary(url, { name, mimeType: "image/png" }, m);
-      await platform.removeCacheFiles("wrapped");
+      const directory = `wrapped/${randomUUID()}`;
+      const path = `${directory}/share-card.png`;
+      try {
+        await platform.writeCacheFileBytes(path, bytes);
+        const url = await platform.copyCacheFile(path, `${directory}/share-card-copy.png`);
+        await saveMediaUrlToLibrary(url, { name, mimeType: "image/png" }, m);
+      } finally {
+        await platform.removeCacheFiles(directory).catch(() => undefined);
+      }
     } catch {
       alert(m(msg("Could not save image")), m(msg("Try again.")));
     }

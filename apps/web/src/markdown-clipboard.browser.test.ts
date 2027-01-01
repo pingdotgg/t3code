@@ -45,6 +45,44 @@ it("keeps checkbox states as text in the rich copy", () => {
   }
 });
 
+it.each(["- [x] **Parent**\n  - Child\n- Next", "- [x] Parent\n\n  - Child\n- Next"])(
+  "copies the parent task marker of %j only with its label",
+  (source) => {
+    const root = document.createElement("div");
+    root.innerHTML = toHtml(
+      wordsHast(source, {
+        math: false,
+        breaks: false,
+        escapeHtml: false,
+        insights: false,
+        extensions: {},
+      }),
+    );
+    document.body.append(root);
+    try {
+      const texts = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+      const textNode = (text: string) => {
+        while (texts.nextNode()) {
+          const node = texts.currentNode as Text;
+          if (node.data.includes(text)) return node;
+        }
+        throw new Error(`No text node contains ${text}`);
+      };
+      const parent = textNode("Parent");
+      const next = textNode("Next");
+      const selection = window.getSelection()!;
+      const copyFrom = (node: Node, offset: number) => {
+        selection.setBaseAndExtent(node, offset, next, next.data.indexOf("Next") + 4);
+        return chatMarkdownClipboardPayload(selection)?.text;
+      };
+      expect(copyFrom(parent, parent.data.indexOf("Parent") + 6)).toBe("- - Child\n- Next");
+      expect(copyFrom(root.querySelector("input")!.nextSibling!, 0)).toContain("- [x] ");
+    } finally {
+      root.remove();
+    }
+  },
+);
+
 describe("restoring pasted Markdown links", () => {
   it.each([
     {
