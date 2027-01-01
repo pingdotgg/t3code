@@ -51,10 +51,10 @@ import {
 import { resizeSnapShotSource } from "../../lib/snapShotSource";
 import { playSnapShotSound } from "../../lib/snapShotSound";
 import {
-  dispatchSnapShotComposerFocus,
-  focusedEmbeddedSnapShotTarget,
+  focusedSideChatTarget,
+  focusSnapShotComposer,
   getDesktopSnapShotBridge,
-  isEmbeddedSnapShotTargetMounted,
+  isSnapShotComposerMounted,
 } from "../../lib/desktopSnapShot";
 import {
   countQuestionRequestAttachments,
@@ -89,10 +89,15 @@ function resolveExistingSnapShotTarget(
   const shell = readThreadShell(target);
   return targetIsCurrentRoute ||
     store.getDraftSessionByRef(target) !== null ||
-    (shell !== null && shell.deletedAt == null) ||
-    isEmbeddedSnapShotTargetMounted(target)
+    // The shell list can leave out an idle subagent that is on screen.
+    (shell ? shell.deletedAt === null : isSnapShotComposerMounted(target))
     ? target
     : null;
+}
+
+/** The conversation in front of the user, when it is not the main chat. */
+function readFocusedTarget(): ScopedThreadRef | null {
+  return workingThreadPopout()?.threadRef ?? focusedSideChatTarget();
 }
 
 // Pin absence too: a later question must never claim an earlier capture.
@@ -183,7 +188,7 @@ async function afterNextPaint(): Promise<void> {
 export async function deliverSnapShot(
   bridge: DesktopBridge,
   item: DesktopPendingSnapShot,
-  resolveTarget: () => CaptureTarget,
+  resolveTarget: () => CaptureTarget | null,
 ): Promise<void> {
   // The window is captured: what joins the draft while it is read and compressed goes behind it.
   const addition = beginAttachmentAddition();
@@ -197,7 +202,7 @@ export async function deliverSnapShot(
 async function deliverSnapShotAddition(
   bridge: DesktopBridge,
   item: DesktopPendingSnapShot,
-  resolveTarget: () => CaptureTarget,
+  resolveTarget: () => CaptureTarget | null,
   addition: AttachmentAddition,
 ): Promise<void> {
   const m = await getMessages();
@@ -223,6 +228,7 @@ async function deliverSnapShotAddition(
   const source = resizeSnapShotSource(capture.source, compressed.imageSize);
   const dataUrl = compressed.recompressed ? await readFileAsDataUrl(file) : capture.dataUrl;
   const target = resolveTarget();
+  if (!target) throw new Error(m(msg("The captured window could not be saved to the draft.")));
   const existingImage = store.getComposerDraft(target)?.images.find(({ id }) => id === capture.id);
   const image: ComposerImageAttachment = existingImage ?? {
     type: "image",
@@ -271,7 +277,6 @@ async function deliverSnapShotAddition(
     await afterNextPaint();
   }
   await bridge.acknowledgeSnapShot(capture.id);
-  dispatchSnapShotComposerFocus(target);
 }
 
 function useSnapShotCaptureState() {
@@ -344,10 +349,9 @@ function Active({
   };
 
   const resolveTarget = async (): Promise<CaptureTarget | null> => {
-    const focusedTarget = workingThreadPopout()?.threadRef ?? focusedEmbeddedSnapShotTarget();
-    if (focusedTarget) {
-      const existingFocused = resolveExistingSnapShotTarget(focusedTarget, routeThreadRef);
-      if (existingFocused) return existingFocused;
+    const focusedTarget = readFocusedTarget();
+    if (focusedTarget && resolveExistingSnapShotTarget(focusedTarget, routeThreadRef)) {
+      return focusedTarget;
     }
     const routeTarget = readLastRouteTarget();
     const lastTarget = readSettledTarget(routeTarget);
@@ -373,6 +377,15 @@ function Active({
   };
 
   const resolveCaptureTarget = () => resolveSnapShotTargetOnce(targetResolutionRef, resolveTarget);
+
+  const resolveLiveTarget = async (id: string): Promise<CaptureTarget | null> => {
+    const target = await resolveSnapShotDeliveryTarget(
+      captureTargetsRef.current,
+      id,
+      resolveCaptureTarget,
+    );
+    return target && resolveExistingSnapShotTarget(target, routeThreadRef);
+  };
 
   const playCaptureSound = (id: string) => {
     if (!captureSound || soundedCaptureIdsRef.current.has(id)) return;
@@ -411,28 +424,13 @@ function Active({
         for (const item of pending) {
           if (!getClientSettings().snapShotEnabled) return;
           playCaptureSound(item.id);
-          let capturedTarget = await resolveSnapShotDeliveryTarget(
-            captureTargetsRef.current,
-            item.id,
-            resolveCaptureTarget,
-          );
-          if (!getClientSettings().snapShotEnabled) return;
-          let target = capturedTarget
-            ? resolveExistingSnapShotTarget(capturedTarget, routeThreadRef)
-            : null;
-          if (!target && capturedTarget) {
-            captureTargetsRef.current.delete(item.id);
-            questionPinsRef.current.delete(item.id);
-            capturedTarget = await resolveSnapShotDeliveryTarget(
-              captureTargetsRef.current,
-              item.id,
-              resolveCaptureTarget,
-            );
-            if (!getClientSettings().snapShotEnabled) return;
-            target = capturedTarget
-              ? resolveExistingSnapShotTarget(capturedTarget, routeThreadRef)
-              : null;
+          let target = await resolveLiveTarget(item.id);
+          // A target still pinned here was deleted. Its question pin stays, so no later question
+          // claims the capture.
+          if (!target && captureTargetsRef.current.delete(item.id)) {
+            target = await resolveLiveTarget(item.id);
           }
+          if (!getClientSettings().snapShotEnabled) return;
           if (!target) {
             if (!defaultProjectFallbackReady) continue;
             await dismissSnapShotAnimation(item.id);
@@ -448,30 +446,23 @@ function Active({
             continue;
           }
 
+          let deliveredTarget = target;
           try {
             // Pending captures may have arrived without a requested event; pin before reading.
             resolveSnapShotAttachmentTarget(questionPinsRef.current, item.id, target);
             // The draft may be sent while the capture is read, so resolve its target again.
             await deliverSnapShot(bridge, item, () => {
-              const liveTarget = resolveExistingSnapShotTarget(target, routeThreadRef);
-              if (liveTarget) {
-                return resolveSnapShotAttachmentTarget(
-                  questionPinsRef.current,
-                  item.id,
-                  liveTarget,
-                );
-              }
-              questionPinsRef.current.delete(item.id);
-              const fallback = routeThreadRef ?? readLastRouteTarget();
-              const existingFallback = fallback
-                ? resolveExistingSnapShotTarget(fallback, routeThreadRef)
-                : null;
-              return resolveSnapShotAttachmentTarget(
-                questionPinsRef.current,
-                item.id,
-                existingFallback ?? target,
-              );
+              const lastTarget = readLastRouteTarget();
+              const liveTarget =
+                resolveExistingSnapShotTarget(deliveredTarget, routeThreadRef) ??
+                (lastTarget && resolveExistingSnapShotTarget(lastTarget, routeThreadRef));
+              if (!liveTarget) return null;
+              deliveredTarget = liveTarget;
+              // A failed save is retried in the draft that already holds the image.
+              captureTargetsRef.current.set(item.id, Promise.resolve(liveTarget));
+              return resolveSnapShotAttachmentTarget(questionPinsRef.current, item.id, liveTarget);
             });
+            focusSnapShotComposer(deliveredTarget);
             captureTargetsRef.current.delete(item.id);
             questionPinsRef.current.delete(item.id);
             soundedCaptureIdsRef.current.delete(item.id);
@@ -519,10 +510,7 @@ function Active({
       switch (event.type) {
         case "requested": {
           // Read now: bringing the main window forward makes it the window last worked in.
-          const current =
-            workingThreadPopout()?.threadRef ??
-            focusedEmbeddedSnapShotTarget() ??
-            readSettledTarget(readLastRouteTarget());
+          const current = readFocusedTarget() ?? readSettledTarget(readLastRouteTarget());
           const target = current ? resolveExistingSnapShotTarget(current, routeThreadRef) : null;
           // Creating a new draft would navigate the renderer before a self-capture finishes.
           if (target) {

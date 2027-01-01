@@ -16,12 +16,11 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { act, render, stubGlobal } from "../../../test/render";
 import {
   COMPOSER_DRAFT_STORAGE_KEY,
-  composerTargetKey,
   DraftId,
   hydrateImagesFromPersisted,
   useComposerDraftStore,
 } from "../../composerDraftStore";
-import { registerSnapShotComposerTarget } from "../../lib/desktopSnapShot";
+import { registerSnapShotComposer } from "../../lib/desktopSnapShot";
 import { LAST_USED_PROJECT_STORAGE_KEY, useHandleNewThread } from "../../hooks/useHandleNewThread";
 import { useThreadRouteTarget } from "../../hooks/useThreadRouteTarget";
 import {
@@ -38,6 +37,7 @@ import {
   resolveSnapShotDeliveryTarget,
   SnapShotCoordinator,
 } from "./SnapShotCoordinator";
+import { toastManager } from "../ui/toast";
 import { type ThreadPopout, useThreadPopoutStore } from "../../threadPopoutStore";
 import {
   beginSnapShotAnimation,
@@ -413,7 +413,7 @@ describe("snapshot destination ownership", () => {
     });
   });
 
-  it("sends a capture to the focused side chat and focuses its composer instead of the main chat", async () => {
+  it("keeps a capture in the main chat when its side chat is deleted while it is read", async () => {
     using _env = setup();
     using _settings = { [Symbol.dispose]: __resetClientSettingsPersistenceForTests };
     __setClientSettingsForTests({
@@ -422,339 +422,97 @@ describe("snapshot destination ownership", () => {
       snapShotAnimations: false,
       snapShotPlaySound: false,
     });
-    const projectRef = scopeProjectRef(environmentId, ProjectId.make("side-chat-project"));
-    const mainThread = scopeThreadRef(environmentId, ThreadId.make("main-chat-thread"));
-    const sideThread = scopeThreadRef(environmentId, ThreadId.make("side-chat-thread"));
-    const store = useComposerDraftStore.getState();
-    store.setProjectDraftThreadId(projectRef, DraftId.make(`draft-${mainThread.threadId}`), {
-      threadId: mainThread.threadId,
-    });
+    const mainThread = scopeThreadRef(environmentId, ThreadId.make("main-thread"));
+    const deletedSideChat = scopeThreadRef(environmentId, ThreadId.make("deleted-side-chat"));
+    const otherSideChat = scopeThreadRef(environmentId, ThreadId.make("other-side-chat"));
     vi.mocked(useThreadRouteTarget).mockReturnValue({ kind: "server", threadRef: mainThread });
     vi.mocked(useHandleNewThread).mockReturnValue({
       activeDraftThread: null,
       activeThread: null,
-      defaultProjectRef: projectRef,
+      defaultProjectRef: null,
       defaultProjectFallbackReady: true,
       handleNewThread: async () => null,
       routeDraftId: null,
       routeThreadRef: mainThread,
     });
-
-    const mainContainer = document.createElement("div");
-    const mainInput = document.createElement("button");
-    mainContainer.append(mainInput);
-    const sideContainer = document.createElement("div");
-    sideContainer.setAttribute("data-side-chat-pane", sideThread.threadId);
-    const sideInput = document.createElement("button");
-    sideContainer.append(sideInput);
-    document.body.append(mainContainer, sideContainer);
-
-    const mainFocus = vi.fn();
-    const sideFocus = vi.fn();
-    const mainKey = composerTargetKey(mainThread);
-    const sideKey = composerTargetKey(sideThread);
-    const unregisterMain = registerSnapShotComposerTarget({
-      view: window,
-      embedded: false,
-      threadRef: mainThread,
-      container: null,
-      matchesTarget: (key) => key === mainKey,
-      focus: mainFocus,
-    });
-    const unregisterSide = registerSnapShotComposerTarget({
-      view: window,
-      embedded: true,
-      threadRef: sideThread,
-      container: sideContainer,
-      matchesTarget: (key) => key === sideKey,
-      focus: sideFocus,
-    });
-    using _cleanup = {
-      [Symbol.dispose]: () => {
-        unregisterMain();
-        unregisterSide();
-        mainContainer.remove();
-        sideContainer.remove();
-      },
+    using cleanup = new DisposableStack();
+    const openSideChat = (target: typeof mainThread) => {
+      const pane = document.createElement("button");
+      document.body.append(pane);
+      const unregister = registerSnapShotComposer({ target, pane, focus: () => pane.focus() });
+      cleanup.defer(() => {
+        unregister();
+        pane.remove();
+      });
+      pane.focus();
+      return unregister;
     };
-
-    const makeCapture = (id: string, name: string) => ({
-      id: id as DesktopSnapShotId,
-      name,
-      dataUrl:
-        "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR4nGP4/x8AAwAB//wl3FEAAAAASUVORK5CYII=",
-      mimeType: "image/png" as const,
-      sizeBytes: 68,
-      source: { kind: "snap-shot" as const, capturedAt: "2026-09-01T00:00:00.000Z" },
-    });
-    const firstCapture = makeCapture("12345678-1234-1234-1234-123456789abf", "side.png");
-    const secondCapture = makeCapture("12345678-1234-1234-1234-123456789ac0", "main.png");
-    let pending: ReturnType<typeof makeCapture>[] = [];
-    let receive: ((event: DesktopSnapShotEvent) => void) | undefined;
-    const acknowledgeSnapShot = vi.fn(async (id: string) => {
-      pending = pending.filter((entry) => entry.id !== id);
-    });
-    using _bridge = stubGlobal("desktopBridge", {
-      onSnapShotEvent: (listener: (event: DesktopSnapShotEvent) => void) => {
-        receive = listener;
-        return () => {
-          receive = undefined;
-        };
-      },
-      listPendingSnapShots: async () => pending,
-      readSnapShot: async (id: string) => pending.find((entry) => entry.id === id)!,
-      acknowledgeSnapShot,
-    });
-    await using _screen = await render(createElement(SnapShotCoordinator));
-
-    sideInput.focus();
-    await act(async () => receive?.({ type: "requested", id: firstCapture.id }));
-    await act(async () => {
-      pending = [firstCapture];
-      receive?.({ type: "ready", id: firstCapture.id });
-    });
-    await vi.waitFor(() => expect(acknowledgeSnapShot).toHaveBeenCalledWith(firstCapture.id));
-
-    expect(store.getComposerDraft(sideThread)?.images.map(({ name }) => name) ?? []).toEqual([
-      "side.png",
-    ]);
-    expect(store.getComposerDraft(mainThread)?.images ?? []).toHaveLength(0);
-    expect(sideFocus).toHaveBeenCalledTimes(1);
-    expect(mainFocus).not.toHaveBeenCalled();
-
-    mainInput.focus();
-    await act(async () => receive?.({ type: "requested", id: secondCapture.id }));
-    await act(async () => {
-      pending = [secondCapture];
-      receive?.({ type: "ready", id: secondCapture.id });
-    });
-    await vi.waitFor(() => expect(acknowledgeSnapShot).toHaveBeenCalledWith(secondCapture.id));
-
-    expect(store.getComposerDraft(mainThread)?.images.map(({ name }) => name) ?? []).toEqual([
-      "main.png",
-    ]);
-    expect(store.getComposerDraft(sideThread)?.images.map(({ name }) => name) ?? []).toEqual([
-      "side.png",
-    ]);
-    expect(mainFocus).toHaveBeenCalledTimes(1);
-    expect(sideFocus).toHaveBeenCalledTimes(1);
-  });
-
-  it("sends a capture to a maximized side chat and routes an open side-chat question draft", async () => {
-    using _env = setup();
-    using _settings = { [Symbol.dispose]: __resetClientSettingsPersistenceForTests };
-    __setClientSettingsForTests({
-      ...DEFAULT_CLIENT_SETTINGS,
-      snapShotEnabled: true,
-      snapShotAnimations: false,
-      snapShotPlaySound: false,
-    });
-    const projectRef = scopeProjectRef(environmentId, ProjectId.make("side-chat-max-project"));
-    const mainThread = scopeThreadRef(environmentId, ThreadId.make("main-chat-max-thread"));
-    const sideThread = scopeThreadRef(environmentId, ThreadId.make("side-chat-max-thread"));
-    const questionDraft = questionAttachmentDraftId(
-      environmentId,
-      sideThread.threadId,
-      "side-request-1",
-      "q1",
-    );
-    const store = useComposerDraftStore.getState();
-    store.setProjectDraftThreadId(projectRef, DraftId.make(`draft-${mainThread.threadId}`), {
-      threadId: mainThread.threadId,
-    });
-    vi.mocked(useThreadRouteTarget).mockReturnValue({ kind: "server", threadRef: mainThread });
-    vi.mocked(useHandleNewThread).mockReturnValue({
-      activeDraftThread: null,
-      activeThread: null,
-      defaultProjectRef: projectRef,
-      defaultProjectFallbackReady: true,
-      handleNewThread: async () => null,
-      routeDraftId: null,
-      routeThreadRef: mainThread,
-    });
-
-    const mainColumn = document.createElement("div");
-    mainColumn.setAttribute("data-chat-column-maximized-away", "true");
-    const panelHeaderButton = document.createElement("button");
-    const sideContainer = document.createElement("div");
-    sideContainer.setAttribute("data-side-chat-pane", sideThread.threadId);
-    document.body.append(mainColumn, panelHeaderButton, sideContainer);
-
-    const sideFocus = vi.fn();
-    const sideKey = composerTargetKey(sideThread);
-    const unregisterSide = registerSnapShotComposerTarget({
-      view: window,
-      embedded: true,
-      threadRef: sideThread,
-      container: sideContainer,
-      matchesTarget: (key) => key === sideKey || key === questionDraft,
-      focus: sideFocus,
-    });
-    const untrackQuestion = trackOpenQuestionAttachmentDraft(sideThread, {
-      draftId: questionDraft,
-      requestKeys: [questionDraft],
-    });
-    using _cleanup = {
-      [Symbol.dispose]: () => {
-        untrackQuestion();
-        unregisterSide();
-        mainColumn.remove();
-        panelHeaderButton.remove();
-        sideContainer.remove();
-      },
-    };
-
-    const capture = {
-      id: "12345678-1234-1234-1234-123456789ac1" as DesktopSnapShotId,
-      name: "side-question.png",
-      dataUrl:
-        "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR4nGP4/x8AAwAB//wl3FEAAAAASUVORK5CYII=",
-      mimeType: "image/png" as const,
-      sizeBytes: 68,
-      source: { kind: "snap-shot" as const, capturedAt: "2026-09-01T00:00:00.000Z" },
-    };
-    let pending = false;
-    let receive: ((event: DesktopSnapShotEvent) => void) | undefined;
-    const acknowledgeSnapShot = vi.fn(async () => {
-      pending = false;
-    });
-    using _bridge = stubGlobal("desktopBridge", {
-      onSnapShotEvent: (listener: (event: DesktopSnapShotEvent) => void) => {
-        receive = listener;
-        return () => {
-          receive = undefined;
-        };
-      },
-      listPendingSnapShots: async () => (pending ? [capture] : []),
-      readSnapShot: async () => capture,
-      acknowledgeSnapShot,
-    });
-    await using _screen = await render(createElement(SnapShotCoordinator));
-
-    panelHeaderButton.focus();
-    await act(async () => receive?.({ type: "requested", id: capture.id }));
-    await act(async () => {
-      pending = true;
-      receive?.({ type: "ready", id: capture.id });
-    });
-    await vi.waitFor(() => expect(acknowledgeSnapShot).toHaveBeenCalledWith(capture.id));
-
-    expect(store.getComposerDraft(questionDraft)?.images.map(({ name }) => name) ?? []).toEqual([
-      "side-question.png",
-    ]);
-    expect(store.getComposerDraft(mainThread)?.images ?? []).toHaveLength(0);
-    expect(store.getComposerDraft(sideThread)?.images ?? []).toHaveLength(0);
-    expect(sideFocus).toHaveBeenCalledTimes(1);
-  });
-
-  it("falls back to the main thread when a focused side chat is removed before capture delivery", async () => {
-    using _env = setup();
-    using _settings = { [Symbol.dispose]: __resetClientSettingsPersistenceForTests };
-    __setClientSettingsForTests({
-      ...DEFAULT_CLIENT_SETTINGS,
-      snapShotEnabled: true,
-      snapShotAnimations: false,
-      snapShotPlaySound: false,
-    });
-    const projectRef = scopeProjectRef(environmentId, ProjectId.make("side-chat-deleted-project"));
-    const mainThread = scopeThreadRef(environmentId, ThreadId.make("main-chat-fallback-thread"));
-    const sideThread = scopeThreadRef(environmentId, ThreadId.make("side-chat-deleted-thread"));
-    const store = useComposerDraftStore.getState();
-    store.setProjectDraftThreadId(projectRef, DraftId.make(`draft-${mainThread.threadId}`), {
-      threadId: mainThread.threadId,
-    });
-    vi.mocked(useThreadRouteTarget).mockReturnValue({ kind: "server", threadRef: mainThread });
-    vi.mocked(useHandleNewThread).mockReturnValue({
-      activeDraftThread: null,
-      activeThread: null,
-      defaultProjectRef: projectRef,
-      defaultProjectFallbackReady: true,
-      handleNewThread: async () => null,
-      routeDraftId: null,
-      routeThreadRef: mainThread,
-    });
-
-    const sideContainer = document.createElement("div");
-    sideContainer.setAttribute("data-side-chat-pane", sideThread.threadId);
-    const sideInput = document.createElement("button");
-    sideContainer.append(sideInput);
-    document.body.append(sideContainer);
-
-    const mainFocus = vi.fn();
-    const sideFocus = vi.fn();
-    const mainKey = composerTargetKey(mainThread);
-    const sideKey = composerTargetKey(sideThread);
-    const unregisterMain = registerSnapShotComposerTarget({
-      view: window,
-      embedded: false,
-      threadRef: mainThread,
-      container: null,
-      matchesTarget: (key) => key === mainKey,
-      focus: mainFocus,
-    });
-    let sideRegistered = true;
-    const unregisterSide = registerSnapShotComposerTarget({
-      view: window,
-      embedded: true,
-      threadRef: sideThread,
-      container: sideContainer,
-      matchesTarget: (key) => key === sideKey,
-      focus: sideFocus,
-    });
-    using _cleanup = {
-      [Symbol.dispose]: () => {
-        unregisterMain();
-        if (sideRegistered) unregisterSide();
-        sideContainer.remove();
-      },
-    };
+    const deleteSideChat = openSideChat(deletedSideChat);
 
     const capture = {
       id: "12345678-1234-1234-1234-123456789ac2" as DesktopSnapShotId,
-      name: "fallback.png",
+      name: "side.png",
       dataUrl:
         "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR4nGP4/x8AAwAB//wl3FEAAAAASUVORK5CYII=",
       mimeType: "image/png" as const,
       sizeBytes: 68,
       source: { kind: "snap-shot" as const, capturedAt: "2026-09-01T00:00:00.000Z" },
     };
+    const question = questionAttachmentDraftId(environmentId, mainThread.threadId, "later", "q1");
     let pending = false;
     let receive: ((event: DesktopSnapShotEvent) => void) | undefined;
-    const acknowledgeSnapShot = vi.fn(async () => {
-      pending = false;
-    });
+    const acknowledgeSnapShot = vi.fn(async () => undefined);
     using _bridge = stubGlobal("desktopBridge", {
       onSnapShotEvent: (listener: (event: DesktopSnapShotEvent) => void) => {
         receive = listener;
-        return () => {
-          receive = undefined;
-        };
+        return () => undefined;
       },
       listPendingSnapShots: async () => (pending ? [capture] : []),
-      readSnapShot: async () => capture,
+      readSnapShot: vi
+        .fn(async () => capture)
+        .mockImplementationOnce(async () => {
+          deleteSideChat();
+          cleanup.defer(
+            trackOpenQuestionAttachmentDraft(mainThread, {
+              draftId: question,
+              requestKeys: [question],
+            }),
+          );
+          return capture;
+        }),
       acknowledgeSnapShot,
+      dismissSnapShotAnimation: async () => undefined,
+    });
+    const reportFailure = vi.spyOn(toastManager, "add");
+    const write = storage.setItem.getMockImplementation()!;
+    cleanup.defer(() => storage.setItem.mockImplementation(write));
+    storage.setItem.mockImplementation(() => {
+      throw new Error("QuotaExceededError");
     });
     await using _screen = await render(createElement(SnapShotCoordinator));
 
-    sideInput.focus();
     await act(async () => receive?.({ type: "requested", id: capture.id }));
-
-    unregisterSide();
-    sideRegistered = false;
-    sideContainer.remove();
-
     await act(async () => {
       pending = true;
       receive?.({ type: "ready", id: capture.id });
     });
-    await vi.waitFor(() => expect(acknowledgeSnapShot).toHaveBeenCalledWith(capture.id));
+    await vi.waitFor(() => expect(reportFailure).toHaveBeenCalled());
+    expect(acknowledgeSnapShot).not.toHaveBeenCalled();
 
-    expect(store.getComposerDraft(mainThread)?.images.map(({ name }) => name) ?? []).toEqual([
-      "fallback.png",
-    ]);
-    expect(store.getComposerDraft(sideThread)?.images ?? []).toHaveLength(0);
-    expect(mainFocus).toHaveBeenCalledTimes(1);
-    expect(sideFocus).not.toHaveBeenCalled();
+    storage.setItem.mockImplementation(write);
+    openSideChat(otherSideChat);
+    await act(async () => receive?.({ type: "ready", id: capture.id }));
+    await vi.waitFor(() => expect(acknowledgeSnapShot).toHaveBeenCalled());
+
+    const store = useComposerDraftStore.getState();
+    const imageNames = (target: typeof mainThread | DraftId) =>
+      store.getComposerDraft(target)?.images.map(({ name }) => name) ?? [];
+    expect({
+      main: imageNames(mainThread),
+      question: imageNames(question),
+      deleted: imageNames(deletedSideChat),
+      other: imageNames(otherSideChat),
+    }).toEqual({ main: ["side.png"], question: [], deleted: [], other: [] });
   });
 
   it("remembers the route's project without starting SnapShot while it is off", async () => {

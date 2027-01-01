@@ -231,8 +231,7 @@ import { DEFAULT_INTERACTION_MODE, type ChatMessage } from "../types";
 import { isCommandPaletteOpen } from "../commandPaletteBus";
 import { useTheme } from "../hooks/useTheme";
 import { copyActiveReference } from "../lib/copyThreadReference";
-import { registerSnapShotComposerTarget } from "../lib/desktopSnapShot";
-import { openQuestionAttachmentDraft } from "../questionAttachments";
+import { registerSnapShotComposer } from "../lib/desktopSnapShot";
 import { useMediaQuery } from "../hooks/useMediaQuery";
 import { FileMetadataThreadProvider } from "../hooks/FileMetadataThreadProvider";
 import { useRightPanelSheetLayout } from "../hooks/useRightPanelSheetLayout";
@@ -2271,33 +2270,15 @@ export default function ChatView(props: ChatViewProps) {
     }
   };
   const onInterruptStable = useStableCallback(onInterrupt);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers this composer with the desktop SnapShot coordinator for embedded capture targeting and focus
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers the mounted composer, which desktop SnapShots pick as destination and focus
   useEffect(() => {
-    if (!composerMounted || hiddenThread) return;
-    const threadRef = routeKind === "server" ? scopeThreadRef(environmentId, threadId) : null;
-    const target: ScopedThreadRef | DraftId | null = threadRef ?? draftId;
-    if (target === null) return;
-    const targetKey = composerTargetKey(target);
-    const container = embedded
-      ? (workspaceLayoutElement?.closest<HTMLElement>("[data-side-chat-pane]") ??
-        workspaceLayoutElement)
-      : null;
-    return registerSnapShotComposerTarget({
-      view,
-      embedded,
-      threadRef,
-      container,
-      matchesTarget: (candidateKey) => {
-        if (candidateKey === targetKey) return true;
-        if (threadRef !== null) {
-          return openQuestionAttachmentDraft(threadRef)?.draftId === candidateKey;
-        }
-        const promoted =
-          draftId !== null
-            ? useComposerDraftStore.getState().getDraftSession(draftId)?.promotedTo
-            : null;
-        return promoted != null && composerTargetKey(promoted) === candidateKey;
-      },
+    const target = routeKind === "server" ? scopeThreadRef(environmentId, threadId) : draftId;
+    if (!composerMounted || hiddenThread || target === null) return;
+    return registerSnapShotComposer({
+      target,
+      pane: embedded
+        ? (workspaceLayoutElement?.closest<HTMLElement>("[data-side-chat-pane]") ?? null)
+        : null,
       focus: focusComposerStable,
     });
   }, [
@@ -2308,7 +2289,6 @@ export default function ChatView(props: ChatViewProps) {
     environmentId,
     threadId,
     draftId,
-    view,
     workspaceLayoutElement,
     focusComposerStable,
   ]);
