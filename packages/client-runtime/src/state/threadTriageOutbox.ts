@@ -361,10 +361,12 @@ export const makeThreadTriageOutbox = Effect.fn("ThreadTriageOutbox.make")(funct
     thread: OrchestrationV2ThreadShell,
     action: PendingThreadTriage["action"],
     queuedAt: DateTime.Utc,
-    lost: boolean,
+    lostCommandId: CommandId | undefined,
     isUndone: () => boolean,
   ) {
-    const commandId = CommandId.make(yield* random.uuidV4());
+    // The server answers a repeated id without applying it again. A wake leaves nothing in the row
+    // to compare, so a new id would snooze a thread that was snoozed and woken in between.
+    const commandId = lostCommandId ?? CommandId.make(yield* random.uuidV4());
     const stored = yield* update((current) => {
       const sameThread = (entry: PendingThreadTriage) =>
         entry.environmentId === environmentId && entry.threadId === thread.id;
@@ -386,7 +388,7 @@ export const makeThreadTriageOutbox = Effect.fn("ThreadTriageOutbox.make")(funct
               queuedAt,
               seen: seenState(thread),
               attempted:
-                lost ||
+                lostCommandId !== undefined ||
                 current.some(
                   (entry) =>
                     sameThread(entry) &&
@@ -416,9 +418,9 @@ export const makeThreadTriageOutbox = Effect.fn("ThreadTriageOutbox.make")(funct
     const row = snapshot?.threads.find((candidate) => candidate.id === thread.threadId);
     const priorCommandId = (yield* pendingFor(thread))?.commandId;
     const session = yield* input.session(thread.environmentId);
-    let sentOn: RpcSession | undefined;
-    return yield* withCommandDispatch(send, (current) => {
-      sentOn = current;
+    let sent: { readonly on: RpcSession; readonly commandId: CommandId } | undefined;
+    return yield* withCommandDispatch(send, (on, commandId) => {
+      sent = { on, commandId };
     }).pipe(
       Effect.map(({ value }) => value),
       // The server now has a newer decision than the action queued before this send.
@@ -427,7 +429,7 @@ export const makeThreadTriageOutbox = Effect.fn("ThreadTriageOutbox.make")(funct
         (cause) => isTransient(cause),
         (cause) =>
           Effect.gen(function* () {
-            const lost = yield* isLost(session, sentOn, cause);
+            const lost = yield* isLost(session, sent?.on, cause);
             const unsent = Option.exists(Cause.findErrorOption(cause), isUnavailable);
             if (
               !(lost || unsent) ||
@@ -443,7 +445,7 @@ export const makeThreadTriageOutbox = Effect.fn("ThreadTriageOutbox.make")(funct
                 row,
                 action,
                 queuedAt,
-                lost,
+                lost ? sent?.commandId : undefined,
                 () => undos.get(key) !== undosBefore,
               ),
             );
