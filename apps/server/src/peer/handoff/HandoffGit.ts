@@ -505,15 +505,17 @@ const make = Effect.gen(function* () {
       const staged = new Map<string, string>();
       const unmerged = new Set<string>();
       const unmergedFiles = new Set<string>();
+      const skipped: Array<string> = [];
       let flagged = false;
       return streamNullRecords(
         repoRoot,
         ["ls-files", "-v", "--stage", "-z", "--full-name"],
         (record) => {
           // A copied index must not let assume-unchanged or skip-worktree hide edits.
-          if (record[0] !== "H") flagged = true;
           const entry = record.slice(2);
           const tab = entry.indexOf("\t");
+          if (record[0] === "S" && !entry.includes("\ufffd")) skipped.push(entry.slice(tab + 1));
+          else if (record[0] !== "H") flagged = true;
           if (tab === -1) return;
           const header = entry.slice(0, tab).split(" ");
           const sha = header[1];
@@ -529,7 +531,24 @@ const make = Effect.gen(function* () {
         },
         { env },
       ).pipe(
-        Effect.map(() => ({
+        Effect.andThen(
+          Effect.gen(function* () {
+            if (flagged || skipped.length === 0) return flagged;
+            // Paths the sparse rules leave out are absent by design, so they hide nothing. The
+            // rules stay on disk once sparse checkout is off, and check-rules still reads them.
+            const sparse = ["config", "--bool", "--default", "false", "core.sparseCheckout"];
+            if ((yield* out(repoRoot, sparse)) !== "true") return true;
+            const included = yield* git(repoRoot, ["sparse-checkout", "check-rules", "-z"], {
+              env,
+              stdin: `${skipped.join("\0")}\0`,
+              outputMode: "truncate",
+              allowNonZeroExit: true,
+            });
+            // Git before 2.41 has no check-rules.
+            return included.exitCode !== 0 || included.stdout !== "";
+          }).pipe(Effect.orElseSucceed(() => true)),
+        ),
+        Effect.map((flagged) => ({
           staged,
           unmerged: [...unmerged].sort(),
           unmergedFiles: [...unmergedFiles].sort(),
@@ -1148,7 +1167,15 @@ const make = Effect.gen(function* () {
     const { topLevel, tip, indexPath } = input;
     const forceAddedPathsFile = `${indexPath}-force-added`;
     return yield* Effect.gen(function* () {
-      const env = { ...input.env, GIT_INDEX_FILE: indexPath, ...IDENTITY };
+      // Split-index writes to the private index can expire the shared index the real one still needs.
+      const env = withGitConfigs(
+        { ...input.env, GIT_INDEX_FILE: indexPath, ...IDENTITY },
+        [
+          ["core.splitIndex", "false"],
+          ["splitIndex.sharedIndexExpire", "never"],
+        ],
+        hostPlatform,
+      );
       const tipTree = yield* out(topLevel, ["rev-parse", `${tip}^{tree}`]);
       const userIndex = yield* outPath(topLevel, [
         "rev-parse",
@@ -2087,25 +2114,53 @@ const make = Effect.gen(function* () {
       );
       // The bundle builds on commits the sender's base remote has; fetch them if missing.
       // This checkout may not track the branch yet, so try its other remotes after that one.
-      if (!(yield* ok(repoRoot, ["bundle", "verify", input.bundlePath]))) {
+      const base = yield* git(repoRoot, ["bundle", "verify", input.bundlePath], {
+        allowNonZeroExit: true,
+      });
+      if (base.exitCode !== 0) {
+        const missing = Array.from(
+          base.stderr.matchAll(/^error: ([0-9a-f]{64}|[0-9a-f]{40})(?:\s|$)/gm),
+          (match) => match[1],
+        );
         const remotes = (yield* out(repoRoot, ["remote"]))
           .split(/\r?\n/)
           .filter((name) => name !== "");
-        const preferred = [yield* readConfiguredRemote(repoRoot, input.branch), "origin"];
-        const candidates = [
-          ...new Set([...preferred.filter((name) => name !== null), ...remotes]),
-        ].filter((name) => remotes.includes(name));
+        const preferred = [
+          ...new Set([yield* readConfiguredRemote(repoRoot, input.branch), "origin"]),
+        ]
+          .filter((name) => name !== null)
+          .filter((name) => remotes.includes(name));
+        const others = remotes.filter((name) => !preferred.includes(name)).map((name) => [name]);
+        // The missing commits alone are a small fetch, and a remote still serves them after
+        // their branch is deleted. Some servers refuse ids, so the whole remote comes next.
+        const attempts = [preferred, ...others].flatMap((names) => [
+          ...(missing.length === 0 ? [] : names.map((name) => ({ name, missing }))),
+          ...names.map((name) => ({ name, missing: null })),
+        ]);
+        const silent = new Set<string>();
         let verified = false;
-        for (const name of candidates) {
+        for (const { name, missing } of attempts) {
+          if (silent.has(name)) continue;
           yield* git(
             repoRoot,
-            [...NO_HOOKS_ARGS, "fetch", "--quiet", "--no-recurse-submodules", name],
-            { allowNonZeroExit: true, env: noHooksEnv },
+            [
+              ...NO_HOOKS_ARGS,
+              "fetch",
+              "--quiet",
+              "--no-recurse-submodules",
+              ...(missing === null ? [] : ["--no-tags", "--stdin"]),
+              name,
+            ],
+            {
+              allowNonZeroExit: true,
+              env: noHooksEnv,
+              ...(missing === null ? {} : { stdin: `${missing.join("\n")}\n` }),
+            },
           ).pipe(
             // A remote that stops answering should not keep the others from being tried.
             Effect.catchIf(
               (error) => isTimeoutError(error.cause),
-              () => Effect.void,
+              () => Effect.sync(() => silent.add(name)),
             ),
           );
           verified = yield* ok(repoRoot, ["bundle", "verify", input.bundlePath]);
@@ -2384,8 +2439,27 @@ const make = Effect.gen(function* () {
           }
           const worktreePath = yield* folderLock.withPermit(
             Effect.gen(function* () {
+              // Git keeps a worktree whose folder was deleted or is on an unplugged drive. Its path
+              // is refused, and the removal below would drop that record with its only commit.
+              const parent = path.dirname(input.worktreePath);
+              yield* fileSystem.makeDirectory(parent, { recursive: true }).pipe(Effect.ignore);
+              const realParent = yield* fileSystem
+                .realPath(parent)
+                .pipe(Effect.orElseSucceed(() => parent));
+              const registered = new Set<string>();
+              yield* streamNullRecords(
+                repoRoot,
+                ["worktree", "list", "--porcelain"],
+                (line) => {
+                  if (line.startsWith("worktree "))
+                    registered.add(path.resolve(line.slice("worktree ".length)).toLowerCase());
+                },
+                { separator: "\n" },
+              );
               const taken = (target: string) =>
-                fileSystem.exists(target).pipe(Effect.orElseSucceed(() => true));
+                registered.has(path.join(realParent, path.basename(target)).toLowerCase())
+                  ? Effect.succeed(true)
+                  : fileSystem.exists(target).pipe(Effect.orElseSucceed(() => true));
               // Chosen under the lock: another move of the same branch may have just taken the folder.
               const worktreePath = (yield* taken(input.worktreePath))
                 ? `${input.worktreePath}-${input.handoffId.slice(0, 8)}`

@@ -5,7 +5,13 @@ import * as NodePath from "node:path";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import { ProviderSessionId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
+  MessageId,
+  ProviderSessionId,
+  ProviderThreadId,
+  ProviderTurnId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
 import {
   ProviderInstanceId,
   type ResolvedProviderInstanceEnvironment,
@@ -13,6 +19,7 @@ import {
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import type { OpenCodeSettings } from "../settings.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -179,6 +186,41 @@ const makeOpenCode2ProjectInstance = (
       });
   });
 
+const readCutSteers = Effect.fn("readCutSteers")(function* (
+  instance: Effect.Success<ReturnType<typeof create>>,
+  messageIds: ReadonlyArray<MessageId>,
+) {
+  const now = yield* DateTime.now;
+  return yield* instance.orchestrationAdapter.readSteers!({
+    cwd: null,
+    providerThread: {
+      id: ProviderThreadId.make("provider-thread:cut"),
+      driver: OpenCodeDriver.driverKind,
+      providerInstanceId: instance.instanceId,
+      providerSessionId: null,
+      appThreadId: ThreadId.make("thread:cut"),
+      ownerNodeId: null,
+      nativeThreadRef: {
+        driver: OpenCodeDriver.driverKind,
+        nativeId: "ses_cut",
+        strength: "strong",
+      },
+      nativeConversationHeadRef: null,
+      status: "idle",
+      firstRunOrdinal: null,
+      lastRunOrdinal: null,
+      handoffIds: [],
+      forkedFrom: null,
+      createdAt: now,
+      updatedAt: now,
+    },
+    steers: messageIds.map((messageId) => ({
+      providerTurnId: ProviderTurnId.make("turn:cut"),
+      messageId,
+    })),
+  });
+});
+
 it.layer(layer)("OpenCodeDriver runtime selection", (it) => {
   it.effect("never starts a 1.x server for an OpenCode 2 instance", () =>
     Effect.gen(function* () {
@@ -195,6 +237,107 @@ it.layer(layer)("OpenCodeDriver runtime selection", (it) => {
         }),
       );
       assert.deepStrictEqual(serverStarts, ["start"]);
+    }),
+  );
+
+  it.effect("asks OpenCode 2 which steers it read before any session opens", () =>
+    Effect.gen(function* () {
+      const replay = replayOpenCodeServer(OPENCODE_2_RESPONSES, "secret");
+      const readId = MessageId.make("message:read");
+      const unreadId = MessageId.make("message:unread");
+      const http = HttpClient.make((request) => {
+        const path = decodeURIComponent(new URL(request.url).pathname);
+        if (!path.startsWith("/api/session/ses_cut/message/")) return replay.execute(request);
+        const messageID = path.slice("/api/session/ses_cut/message/".length);
+        return Effect.succeed(
+          HttpClientResponse.fromWeb(
+            request,
+            messageID === `msg_t3_steer_ses_cut:${readId}`
+              ? Response.json({
+                  data: { id: messageID, type: "user", text: "steered", time: { created: 1 } },
+                })
+              : Response.json(
+                  {
+                    _tag: "MessageNotFoundError",
+                    sessionID: "ses_cut",
+                    messageID,
+                    message: "Message not found",
+                  },
+                  { status: 404 },
+                ),
+          ),
+        );
+      });
+      const instance = yield* create(
+        { serverUrl: "http://127.0.0.1:4096", serverPassword: "secret" },
+        http,
+      );
+      const read = yield* readCutSteers(instance, [unreadId, readId]);
+      assert.deepStrictEqual(read, [readId]);
+    }),
+  );
+
+  it.effect("never lets mise install OpenCode to ask which steers it read", () =>
+    Effect.gen(function* () {
+      const offline: Array<string | undefined> = [];
+      const instance = yield* create({}, noHttp).pipe(
+        Effect.provideService(OpenCodeRuntime.OpenCodeRuntime, {
+          ...openCode2Runtime,
+          // A mise shim whose pinned version is not installed.
+          runOpenCodeCommand: ({ environment }) => {
+            offline.push(environment?.MISE_OFFLINE);
+            return environment?.MISE_OFFLINE === "1"
+              ? Effect.fail(
+                  new OpenCodeRuntime.OpenCodeRuntimeError({
+                    operation: "runOpenCodeCommand",
+                    detail: "opencode is not installed",
+                  }),
+                )
+              : Effect.succeed({ stdout: "opencode v2.7.0\n", stderr: "", code: 0 });
+          },
+        }),
+      );
+      yield* Effect.yieldNow;
+      yield* instance.snapshot.refresh;
+      offline.length = 0;
+
+      const read = yield* readCutSteers(instance, [MessageId.make("message:cut")]);
+
+      assert.deepStrictEqual(read, []);
+      assert.deepStrictEqual(offline, ["1"]);
+    }),
+  );
+
+  it.effect("keeps OpenCode's output out of the log when it cannot ask which steers it read", () =>
+    Effect.gen(function* () {
+      const logged: Array<unknown> = [];
+      const logger = Logger.make(({ message, fiber }) => {
+        logged.push({ message, annotations: fiber.getRef(References.CurrentLogAnnotations) });
+      });
+      const instance = yield* create({}, noHttp).pipe(
+        Effect.provideService(OpenCodeRuntime.OpenCodeRuntime, {
+          ...openCode2Runtime,
+          startOpenCodeServerProcess: () =>
+            Effect.fail(
+              new OpenCodeRuntime.OpenCodeRuntimeError({
+                operation: "startOpenCodeServerProcess",
+                detail: "stderr: database is locked",
+              }),
+            ),
+        }),
+      );
+
+      const read = yield* readCutSteers(instance, [MessageId.make("message:cut")]).pipe(
+        Effect.provide(Logger.layer([logger], { mergeWithExisting: false })),
+      );
+
+      assert.deepStrictEqual(read, []);
+      assert.deepStrictEqual(logged, [
+        {
+          message: ["Could not check which steers OpenCode read."],
+          annotations: { errorTag: "OpenCodeRuntimeError" },
+        },
+      ]);
     }),
   );
 
