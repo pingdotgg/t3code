@@ -67,6 +67,7 @@ export type CursorWorkerRequest =
       readonly operation: CursorAgentSdkOpenInput["operation"];
       readonly agentId?: string;
       readonly storeCwd?: string;
+      readonly forkFrom?: CursorAgentSdkOpenInput["forkFrom"];
       readonly options: CursorAgentSdkOpenInput["options"];
       readonly threadId: ThreadId;
       readonly providerSessionId: OrchestrationV2ProviderSession["id"];
@@ -126,7 +127,7 @@ export type CursorWorkerRequest =
       readonly id: number;
       readonly type: "rewindAfterRun";
       readonly sessionId: number;
-      readonly runId: string;
+      readonly runId: string | null;
     }
   | {
       readonly id: number;

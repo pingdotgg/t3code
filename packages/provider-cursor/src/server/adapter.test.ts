@@ -1,7 +1,7 @@
 // oxlint-disable effecttsgo/node-builtin-import -- A loopback fake of Cursor's backend drives the real SDK.
 import * as NodeHttp from "node:http";
 
-import { Agent, type InteractionUpdate } from "@cursor/sdk";
+import { Agent, createAgentPlatform, type InteractionUpdate } from "@cursor/sdk";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import {
@@ -732,7 +732,7 @@ describe("CursorAdapter", () => {
       const threadId = ThreadId.make("cursor-device-thread");
       const sentMessages: Array<string> = [];
       const sentServers: Array<Record<string, unknown> | undefined> = [];
-      const rewoundAfter: Array<string> = [];
+      const rewoundAfter: Array<string | null> = [];
       let rewindFails = false;
       let nextRunStatus: "finished" | "error" = "finished";
       let nextSummaryCompleted: { readonly failed?: boolean } | undefined;
@@ -764,7 +764,10 @@ describe("CursorAdapter", () => {
                       cause: "store unavailable",
                     }),
                   )
-                : Effect.sync(() => void rewoundAfter.push(runId)),
+                : Effect.sync(() => {
+                    rewoundAfter.push(runId);
+                    return true;
+                  }),
             send: (input) =>
               Effect.suspend(() => {
                 sentMessages.push(
@@ -2165,6 +2168,142 @@ describe("CursorAdapter", () => {
           ],
         );
       }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
+  );
+
+  it.effect("forks a thread into an independent copy that keeps its history on rewind", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "cursor-fork-" });
+      const sourceCwd = path.join(root, "source");
+      const forkCwd = path.join(root, "fork");
+      yield* Effect.acquireRelease(
+        Effect.sync(() => {
+          vi.stubEnv("HOME", root);
+          vi.stubEnv("USERPROFILE", root);
+        }),
+        () => Effect.sync(() => vi.unstubAllEnvs()),
+      );
+      const inspect = (workspaceRef: string) =>
+        Effect.gen(function* () {
+          const store = yield* Effect.acquireRelease(
+            Effect.promise(() => loadCursorSqlite().SqliteLocalAgentStore.open({ workspaceRef })),
+            (store) => Effect.promise(() => store.dispose()),
+          );
+          const platform = yield* Effect.promise(() =>
+            createAgentPlatform({ workspaceRef, localStore: store }),
+          );
+          return { store, platform };
+        });
+      const source = yield* inspect(sourceCwd);
+      const target = yield* inspect(forkCwd);
+
+      // Conversation state fields: 19 names a branch, used as a label here; 32 is an active goal.
+      const activeGoal = protoField(32, Buffer.from([0x20, 1]));
+      const saveRun = async ({ platform }: typeof source, agentId: string, label: string) => {
+        const queued = (await platform.store.listRuns(agentId)).items.find(
+          (run) => run.status === "QUEUED",
+        );
+        const run = queued ?? (await platform.store.createFollowUpRun(agentId, {}));
+        await platform.store.markRunStarting(agentId, run.runId);
+        const state = Buffer.concat([protoField(19, Buffer.from(label)), activeGoal]);
+        const checkpoint = await platform.checkpointStore.saveCheckpoint(agentId, {
+          toBinary: () => state,
+        });
+        await platform.store.patchCheckpoint(agentId, run.runId, checkpoint);
+        return run.runId;
+      };
+      const finishRun = ({ platform }: typeof source, agentId: string, runId: string) =>
+        platform.store.markRunTerminal(agentId, runId, { status: "FINISHED" });
+      const saved = ({ store }: typeof source, agentId: string) =>
+        Effect.promise(async () => {
+          const agent = await store.agents.get({ agentId });
+          const bytes = await store.checkpoints.get({
+            agentId,
+            blobId: agent!.latestCheckpoint!.rootBlobId,
+          });
+          const state = Buffer.from(bytes!);
+          return {
+            label: protoGet(state, 19)?.toString(),
+            goal: protoGet(state, 32) !== undefined,
+            key: agent!.sdkMetadata?.blobEncryptionKey,
+          };
+        });
+
+      const runner = yield* CursorAgentSdk.makeCursorAgentSdkRunner(() => undefined).pipe(
+        Effect.provide(CursorSdk.layer),
+      );
+      const { harness, thread } = yield* openCursorHarness({
+        cwd: sourceCwd,
+        open: (input) =>
+          runner.open({ ...input, options: { local: { cwd: input.options.local!.cwd! } } }).pipe(
+            Effect.map((session) => ({
+              ...session,
+              send: ({ message }: { readonly message: unknown }) =>
+                Effect.promise(async () => {
+                  const side = input.storeCwd === sourceCwd ? source : target;
+                  const label = String(message).split("\n")[0]!;
+                  const runId = await saveRun(side, session.agentId, label);
+                  await finishRun(side, session.agentId, runId);
+                  return {
+                    runId,
+                    agentId: session.agentId,
+                    wait: Effect.succeed(cursorRunResult("finished", { id: runId })),
+                    cancel: Effect.void,
+                  };
+                }),
+            })),
+          ),
+      });
+      const sourceId = thread.currentProviderThread().nativeThreadRef!.nativeId!;
+      const first = yield* thread.turn("one");
+      yield* thread.turn("two");
+      const sourceState = yield* saved(source, sourceId);
+
+      // The source is still working on a later turn.
+      const busyRun = yield* Effect.promise(() => saveRun(source, sourceId, "three"));
+      const forked = yield* thread.fork({
+        providerTurnId: first.terminal.providerTurnId,
+        runtimePolicy: { cwd: forkCwd },
+      });
+      yield* Effect.promise(() => finishRun(source, sourceId, busyRun));
+      const forkId = forked.nativeThreadRef!.nativeId!;
+      assert.notEqual(forkId, sourceId);
+      assert.equal(forked.nativeMetadata?.cursorStoreCwd, forkCwd);
+      assert.deepEqual(forked.forkedFrom, {
+        providerThreadId: thread.currentProviderThread().id,
+        providerTurnId: first.terminal.providerTurnId,
+      });
+      assert.isString(sourceState.key);
+      assert.deepEqual(yield* saved(target, forkId), {
+        label: "one",
+        goal: false,
+        key: sourceState.key,
+      });
+
+      yield* thread.turn("four", { providerThread: forked, runtimePolicy: { cwd: forkCwd } });
+      assert.equal((yield* saved(target, forkId)).label, "four");
+      const rewound = yield* harness.session.rollbackThread({
+        providerThread: forked,
+        target: {
+          type: "thread_start",
+          checkpointId: CheckpointId.make("fork-start"),
+          appRunOrdinal: 0,
+        },
+        providerThreadTurns: [],
+      });
+      assert.equal(rewound.providerThread.nativeThreadRef?.nativeId, forkId);
+      assert.equal((yield* saved(target, forkId)).label, "one");
+      const untouched = yield* saved(source, sourceId);
+      assert.deepEqual([untouched.label, untouched.goal], ["three", true]);
+
+      yield* Effect.promise(() => source.platform.deleteAgent(sourceId));
+      assert.equal((yield* saved(target, forkId)).label, "one");
+      const gone = yield* Effect.flip(
+        thread.fork({ providerTurnId: first.terminal.providerTurnId }),
+      );
+      assert.equal(gone._tag, "ProviderAdapterForkThreadError");
+    }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
   );
 
   it.live("loads ancestor Cursor rules and excludes symlinks to unrelated files", () =>

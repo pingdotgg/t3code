@@ -168,6 +168,7 @@ const runCursorSdkWorkerWithStdio = Effect.fn("CursorAgentSdkWorker.run")(functi
             operation: req.operation,
             ...(req.agentId === undefined ? {} : { agentId: req.agentId }),
             ...(req.storeCwd === undefined ? {} : { storeCwd: req.storeCwd }),
+            ...(req.forkFrom === undefined ? {} : { forkFrom: req.forkFrom }),
             options: req.options,
             threadId: req.threadId,
             providerSessionId: req.providerSessionId,
@@ -495,7 +496,7 @@ const runCursorSdkWorkerWithStdio = Effect.fn("CursorAgentSdkWorker.run")(functi
           });
           return;
         }
-        writeMessage({ type: "response", id: req.id, ok: true, result: null });
+        writeMessage({ type: "response", id: req.id, ok: true, result: exit.value });
         return;
       }
 

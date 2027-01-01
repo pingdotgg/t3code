@@ -3175,6 +3175,7 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
           readonly runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy;
           readonly agentId?: string;
           readonly storeCwd?: string | undefined;
+          readonly forkFrom?: CursorAgentSdk.CursorAgentSdkOpenInput["forkFrom"];
           readonly reportLaunch?: boolean;
           /** Other callers pass the session's opening policy, so only a turn checks its variables. */
           readonly forTurn?: boolean;
@@ -3238,6 +3239,7 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
               operation: openInput.operation,
               ...(openInput.agentId === undefined ? {} : { agentId: openInput.agentId }),
               storeCwd,
+              ...(openInput.forkFrom === undefined ? {} : { forkFrom: openInput.forkFrom }),
               options,
               threadId: openInput.threadId,
               providerSessionId: input.providerSessionId,
@@ -4185,9 +4187,16 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
                   stopBackgroundShells(rollbackInput.providerThread.id),
                 ]);
               const now = yield* DateTime.now;
-              if (target.type === "provider_turn") {
-                const keptRunId = target.providerTurn.nativeTurnRef?.nativeId;
-                if (keptRunId == null) {
+              // A fork starts after the conversation it copied, which it keeps.
+              if (
+                target.type === "provider_turn" ||
+                rollbackInput.providerThread.forkedFrom !== null
+              ) {
+                const keptRunId =
+                  target.type === "provider_turn"
+                    ? target.providerTurn.nativeTurnRef?.nativeId
+                    : null;
+                if (target.type === "provider_turn" && keptRunId == null) {
                   return yield* new ProviderAdapter.ProviderAdapterProtocolError({
                     driver: CursorAgentSdk.CURSOR_PROVIDER,
                     detail: `Provider turn ${target.providerTurn.id} has no Grok Build run id.`,
@@ -4207,20 +4216,21 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
                     detail: "This Cursor SDK session cannot rewind its conversation.",
                   });
                 }
-                yield* agent.session.rewindAfterRun(keptRunId);
-                yield* forgetConversation(agent.nativeThreadId);
-                yield* agent.session.close.pipe(Effect.ignore);
-                yield* Ref.set(liveAgent, null);
-                return {
-                  providerThread: told.save({
-                    ...rollbackInput.providerThread,
-                    providerSessionId: input.providerSessionId,
-                    status: "idle" as const,
-                    updatedAt: now,
-                  }),
-                  messages: [],
-                  runtimeRequests: [],
-                };
+                if (yield* agent.session.rewindAfterRun(keptRunId ?? null)) {
+                  yield* forgetConversation(agent.nativeThreadId);
+                  yield* agent.session.close.pipe(Effect.ignore);
+                  yield* Ref.set(liveAgent, null);
+                  return {
+                    providerThread: told.save({
+                      ...rollbackInput.providerThread,
+                      providerSessionId: input.providerSessionId,
+                      status: "idle" as const,
+                      updatedAt: now,
+                    }),
+                    messages: [],
+                    runtimeRequests: [],
+                  };
+                }
               }
               // The first run starts without a checkpoint, so there is nothing to rewind onto.
               const opened = yield* openAgent({
@@ -4264,14 +4274,69 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
                 ),
               ),
           ),
-          forkThread: (forkInput) =>
-            Effect.fail(
-              new ProviderAdapter.ProviderAdapterForkThreadError({
-                driver: CursorAgentSdk.CURSOR_PROVIDER,
-                providerThreadId: forkInput.sourceProviderThread.id,
-                cause: "Cursor Agent SDK does not expose native agent forks.",
-              }),
-            ),
+          forkThread: Effect.fn("CursorAdapter.forkThread")(
+            function* (forkInput: ProviderAdapter.ProviderAdapterForkThreadInput) {
+              const source = forkInput.sourceProviderThread;
+              const agentId = nativeThreadId(source);
+              // Without a boundary, the copy could take in turns after the one forked from.
+              const afterRunId = forkInput.sourceProviderTurns?.find(
+                (turn) =>
+                  turn.id === forkInput.providerTurnId && turn.providerThreadId === source.id,
+              )?.nativeTurnRef?.nativeId;
+              if (afterRunId == null) {
+                return yield* new ProviderAdapter.ProviderAdapterProtocolError({
+                  driver: CursorAgentSdk.CURSOR_PROVIDER,
+                  detail: "The turn to fork from has no Grok Build run id",
+                });
+              }
+              const runtimePolicy = forkInput.runtimePolicy ?? input.runtimePolicy;
+              const opened = yield* openAgent({
+                operation: "create",
+                forkFrom: {
+                  agentId,
+                  storeCwd:
+                    source.nativeMetadata?.cursorStoreCwd ?? runtimePolicy.cwd ?? process.cwd(),
+                  afterRunId,
+                },
+                threadId: forkInput.targetThreadId,
+                modelSelection: forkInput.modelSelection ?? input.modelSelection,
+                runtimePolicy,
+                reportLaunch: true,
+              });
+              return makeProviderThread({
+                idAllocator,
+                providerInstanceId: adapterOptions.instanceId,
+                appThreadId: forkInput.targetThreadId,
+                providerSessionId: input.providerSessionId,
+                nativeThreadId: opened.nativeThreadId,
+                storeCwd: opened.storeCwd,
+                ownerNodeId: forkInput.ownerNodeId ?? null,
+                forkedFrom: {
+                  providerThreadId: source.id,
+                  ...(forkInput.providerTurnId === undefined
+                    ? {}
+                    : { providerTurnId: forkInput.providerTurnId }),
+                },
+                now: yield* DateTime.now,
+              });
+            },
+            (effect, forkInput) =>
+              effect.pipe(
+                Effect.mapError(
+                  (cause) =>
+                    new ProviderAdapter.ProviderAdapterForkThreadError({
+                      driver: CursorAgentSdk.CURSOR_PROVIDER,
+                      providerThreadId: forkInput.sourceProviderThread.id,
+                      // The fallback notice shows this text to the user.
+                      cause:
+                        CursorAgentSdk.isCursorAgentSdkRunnerError(cause) &&
+                        cause.cause instanceof Error
+                          ? cause.cause.message
+                          : cause,
+                    }),
+                ),
+              ),
+          ),
         };
         return runtime;
       },
