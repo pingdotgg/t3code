@@ -3,7 +3,13 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { OrchestrationProjectShell } from "./orchestrationProject.ts";
 
-import { ProjectFaviconPath, ReceivedProjectIcon } from "./project.ts";
+import {
+  ProjectFaviconPath,
+  ProjectListEntriesError,
+  ProjectSearchContentsError,
+  ProjectSearchEntriesError,
+  ReceivedProjectIcon,
+} from "./project.ts";
 
 const decodeFaviconPath = Schema.decodeUnknownEffect(ProjectFaviconPath);
 
@@ -56,3 +62,19 @@ effectIt.effect("an icon kind from a newer server shows the default icon", () =>
     assert.strictEqual(broken._tag, "Failure");
   }),
 );
+
+effectIt.each([
+  { failure: "workspace_root_not_found", reason: /does not exist/ },
+  { failure: "workspace_root_not_directory", reason: /not a directory/ },
+] as const)("project entry errors explain $failure", ({ failure, reason }) => {
+  const context = { cwd: "/tmp/project", normalizedCwd: "/tmp/project", failure };
+  const search = { ...context, queryLength: 0, limit: 50 };
+  for (const error of [
+    new ProjectSearchEntriesError(search),
+    new ProjectSearchContentsError(search),
+    new ProjectListEntriesError(context),
+  ]) {
+    assert.match(error.message, reason);
+    assert.include(error.message, "/tmp/project");
+  }
+});
