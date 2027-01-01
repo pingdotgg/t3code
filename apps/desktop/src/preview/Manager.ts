@@ -65,6 +65,7 @@ import {
 } from "../ipc/channels.ts";
 import * as DesktopBrowserHost from "./DesktopBrowserHost.ts";
 import { flattenBitmapOntoWhite } from "./flattenOntoWhite.ts";
+import { makeViewportEncoder } from "./ViewportPng.ts";
 import * as PreviewPasskeys from "./Passkeys.ts";
 import * as BrowserSession from "./BrowserSession.ts";
 import {
@@ -570,6 +571,12 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
   const context = yield* Effect.context<never>();
   const runFork = Effect.runForkWith(context);
   const runPromise = Effect.runPromiseWith(context);
+  const encodeViewport = makeViewportEncoder(
+    path.join(__dirname, "preview", "ViewportPngWorker.cjs"),
+  );
+  const encodeViewportPng = async (image: Electron.NativeImage) =>
+    (await runPromise(encodeViewport(image))) ??
+    flattenScreenshotOntoWhite(image.toPNG().toString("base64"));
   const resolvedArtifactDirectory = path.resolve(artifactDirectory);
   // Captures this process saved, by id, with the identity of the file it wrote: the only files
   // readArtifact will open.
@@ -2747,6 +2754,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
           cookiesCleared: () => runPromise(browserSession.cookiesCleared(wc.session)),
           annotating: () => Ref.getUnsafe(pickSessionsRef).has(tabId),
           flattenScreenshot: flattenScreenshotOntoWhite,
+          ...(hostPlatform === "darwin" ? { encodeViewportPng } : {}),
         });
         // CDP cannot recover a failure that happened before it attached.
         const { navStatus } = afterAttach;

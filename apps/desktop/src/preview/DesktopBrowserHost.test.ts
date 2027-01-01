@@ -47,12 +47,13 @@ const command = (
   host: DesktopBrowserHost.DesktopBrowserHost["Service"],
   id: number,
   method: string,
+  params: Record<string, unknown> = { id },
 ) =>
   host.handleCommandLine(
     encodeJson({
       type: "cdp",
       ...key,
-      message: encodeJson({ id, method, params: { id }, sessionId: "t3-preview-page" }),
+      message: encodeJson({ id, method, params, sessionId: "t3-preview-page" }),
     }),
   );
 
@@ -476,48 +477,89 @@ describe("DesktopBrowserHost", () => {
     }),
   );
 
-  it.effect("flattens PNG screenshots onto white and leaves JPEG ones alone", () =>
+  it.effect("only offloads plain viewport PNGs and falls back when a native capture stalls", () =>
     Effect.gen(function* () {
       const host = yield* makeDrawnHost;
       const debuggee = makeDebuggee({
+        capturesStall: () => true,
         answer: (method) =>
           method === "Page.captureScreenshot" ? { data: "captured" } : undefined,
       });
-      host.attach(key, { ...debuggee.tab, flattenScreenshot: (data) => `flattened ${data}` });
+      const frame = { isEmpty: () => false } as Electron.NativeImage;
+      const native = vi.spyOn(debuggee.tab.webContents, "capturePage").mockResolvedValueOnce(frame);
+      const encodeViewportPng = vi.fn(async () => "worker");
+      host.attach(key, {
+        ...debuggee.tab,
+        encodeViewportPng,
+        flattenScreenshot: (data) => `flattened ${data}`,
+      });
       const reader = yield* host.events.pipe(
         Stream.map((line) => decodeEvent(new TextDecoder().decode(line))),
         Stream.filter((event) => event.type === "cdp"),
-        Stream.take(3),
+        Stream.take(6),
         Stream.runCollect,
         Effect.forkScoped,
       );
 
       yield* Effect.yieldNow;
       const screenshot = (id: number, params: Record<string, unknown>) =>
-        host.handleCommandLine(
-          encodeJson({
-            type: "cdp",
-            ...key,
-            message: encodeJson({
-              id,
-              method: "Page.captureScreenshot",
-              params,
-              sessionId: "t3-preview-page",
-            }),
-          }),
-        );
+        command(host, id, "Page.captureScreenshot", params);
       yield* screenshot(1, { format: "png" });
       yield* screenshot(2, {});
       yield* screenshot(3, { format: "jpeg", quality: 80 });
+      yield* screenshot(4, {
+        format: "png",
+        clip: { x: 1, y: 1, width: 10, height: 10, scale: 1 },
+      });
+      yield* screenshot(5, { format: "png" });
+      yield* settle;
+      expect(native).toHaveBeenCalledTimes(2);
+      expect(encodeViewportPng).toHaveBeenCalledExactlyOnceWith(frame);
+      yield* TestClock.adjust("1 second");
+      // The timed-out native copy and its paint nudge are both still pending.
+      yield* screenshot(6, { format: "png" });
       const replies = (yield* Fiber.join(reader)).map((event) =>
         decodeScreenshotReply((event as { message: string }).message),
       );
 
       expect(replies).toEqual([
-        { id: 1, result: { data: "flattened captured" } },
+        { id: 1, result: { data: "worker" } },
         { id: 2, result: { data: "flattened captured" } },
         { id: 3, result: { data: "captured" } },
+        { id: 4, result: { data: "flattened captured" } },
+        { id: 5, result: { data: "flattened captured" } },
+        { id: 6, result: { data: "flattened captured" } },
       ]);
+      expect(native).toHaveBeenCalledTimes(3);
+    }),
+  );
+
+  it.effect("uses Chromium's emulated viewport until the device override clears", () =>
+    Effect.gen(function* () {
+      const host = yield* makeDrawnHost;
+      const debuggee = makeDebuggee({ answer: () => ({ data: "cdp" }) });
+      const native = vi.spyOn(debuggee.tab.webContents, "capturePage").mockResolvedValue({
+        isEmpty: () => false,
+      } as Electron.NativeImage);
+      host.attach(key, { ...debuggee.tab, encodeViewportPng: async () => "worker" });
+      const replies = yield* watchReplies(host);
+      const screenshot = (id: number) =>
+        command(host, id, "Page.captureScreenshot", { format: "png" });
+      yield* command(host, 1, "Emulation.setDeviceMetricsOverride", {
+        width: 390,
+        height: 734,
+        deviceScaleFactor: 2,
+        mobile: true,
+      });
+      expect(yield* Queue.take(replies)).toBe(1);
+      yield* screenshot(2);
+      expect(yield* Queue.take(replies)).toBe(2);
+      expect(native).not.toHaveBeenCalled();
+      yield* command(host, 3, "Emulation.clearDeviceMetricsOverride", {});
+      expect(yield* Queue.take(replies)).toBe(3);
+      yield* screenshot(4);
+      expect(yield* Queue.take(replies)).toBe(4);
+      expect(native).toHaveBeenCalledOnce();
     }),
   );
 
