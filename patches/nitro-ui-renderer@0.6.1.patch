@@ -3901,7 +3901,7 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..83cf7446f48468b39a7da4e5aad0b500
        val shell = ListViewShell(AndroidHost.context)
        val state = ViewState(shell)
 diff --git a/android/src/main/java/com/margelo/nitro/renderer/HybridTextInput.kt b/android/src/main/java/com/margelo/nitro/renderer/HybridTextInput.kt
-index c9b2da4d758a340dc79f65dce072599e1d92e8fa..40c214bbef101577fe5904e4ffee7735ee2388d2 100644
+index c9b2da4d758a340dc79f65dce072599e1d92e8fa..e3315ad47af65affe6a92414522b76bb05ac7370 100644
 --- a/android/src/main/java/com/margelo/nitro/renderer/HybridTextInput.kt
 +++ b/android/src/main/java/com/margelo/nitro/renderer/HybridTextInput.kt
 @@ -1,8 +1,9 @@
@@ -3929,7 +3929,7 @@ index c9b2da4d758a340dc79f65dce072599e1d92e8fa..40c214bbef101577fe5904e4ffee7735
          try {
            callback.callSync(edit)
          } catch (error: Throwable) {
-@@ -40,6 +41,16 @@ private constructor(
+@@ -40,6 +41,18 @@ private constructor(
        }
      }
      editor.onNativeChange = ::didChange
@@ -3937,6 +3937,8 @@ index c9b2da4d758a340dc79f65dce072599e1d92e8fa..40c214bbef101577fe5904e4ffee7735
 +    // a switch. A key event is a hardware keyboard's, which can focus it.
 +    if (!multiline) {
 +      editor.setOnEditorActionListener { _, action, event ->
++        // A single line never inserts Return, so the callback hears it with the text unchanged.
++        if (event == null || event.repeatCount == 0) editor.decideEdit?.invoke(text, text, "\n")
 +        if (event != null) return@setOnEditorActionListener false
 +        val next = if (action == EditorInfo.IME_ACTION_NEXT) editor.focusSearch(View.FOCUS_DOWN) else null
 +        if (next?.onCheckIsTextEditor() != true || !next.requestFocus()) blur()
@@ -3946,7 +3948,7 @@ index c9b2da4d758a340dc79f65dce072599e1d92e8fa..40c214bbef101577fe5904e4ffee7735
    }
  
    override val text: String
-@@ -67,6 +78,62 @@ private constructor(
+@@ -67,6 +80,62 @@ private constructor(
        contentSizeChanged()
      }
  
@@ -4009,7 +4011,7 @@ index c9b2da4d758a340dc79f65dce072599e1d92e8fa..40c214bbef101577fe5904e4ffee7735
    override val isFocused: Boolean
      get() = editor.hasFocus()
  
-@@ -90,8 +157,11 @@ private constructor(
+@@ -90,8 +159,11 @@ private constructor(
    }
  
    override fun focus(): Boolean {
@@ -4021,7 +4023,7 @@ index c9b2da4d758a340dc79f65dce072599e1d92e8fa..40c214bbef101577fe5904e4ffee7735
        val keyboard = editor.context.getSystemService(InputMethodManager::class.java)
        keyboard.showSoftInput(editor, InputMethodManager.SHOW_IMPLICIT)
      }
-@@ -162,7 +232,6 @@ private constructor(
+@@ -162,7 +234,6 @@ private constructor(
    companion object : HybridTextInputSpec.Companion {
      fun create(multiline: Boolean): HybridTextInput {
        val editor = NativeTextInputView(AndroidHost.context)
@@ -4029,6 +4031,15 @@ index c9b2da4d758a340dc79f65dce072599e1d92e8fa..40c214bbef101577fe5904e4ffee7735
        editor.textSize = 17f
        editor.includeFontPadding = false
        editor.minWidth = 0
+@@ -171,6 +242,8 @@ private constructor(
+         if (multiline) InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+         else InputType.TYPE_CLASS_TEXT
+       editor.setSingleLine(multiline == false)
++      // A single line would cut its text at 5,000 characters.
++      editor.filters = emptyArray()
+       editor.gravity =
+         if (multiline) Gravity.TOP or Gravity.START else Gravity.CENTER_VERTICAL or Gravity.START
+       val measure = textMeasure(editor)
 diff --git a/android/src/main/java/com/margelo/nitro/renderer/HybridViewController.kt b/android/src/main/java/com/margelo/nitro/renderer/HybridViewController.kt
 index 0b230f0fe6b88ff2fae3830f334e3affc6bf7723..07c9100e590bc06f677b1c1b80ed9672d8026039 100644
 --- a/android/src/main/java/com/margelo/nitro/renderer/HybridViewController.kt

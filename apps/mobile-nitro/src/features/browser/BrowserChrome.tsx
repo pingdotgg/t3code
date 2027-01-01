@@ -104,7 +104,8 @@ function BrowserBar(
           <TextInput
             // A new page resets what the field shows; typing keeps its draft until then.
             key={props.url}
-            multiline
+            // Android reports Return from a single line too; a long address would wrap out of the field.
+            multiline={Platform.OS !== "android"}
             defaultValue={props.url}
             placeholder={m(msg("Enter a URL"))}
             // Return submits instead of adding a line; pasted line breaks are stripped.
@@ -113,7 +114,15 @@ function BrowserBar(
               if (result.submit !== null) props.onSubmit(result.submit);
               return result.nextText;
             }}
-            layout={{ flex: 1, height: FIELD_HEIGHT, paddingTop: 12, paddingBottom: 10 }}
+            layout={{
+              flex: 1,
+              // Android centers a single line in a taller field; its own height keeps it at the top.
+              height: Platform.OS === "android" ? undefined : FIELD_HEIGHT,
+              maxHeight: FIELD_HEIGHT,
+              alignSelf: "flex-start",
+              paddingTop: 12,
+              paddingBottom: 10,
+            }}
           />
         ) : (
           <Text
