@@ -105,9 +105,8 @@ export function useScheduledTaskBranches(
   cwd: string | null,
   query: string,
   m?: MessageResolver,
-  options?: { readonly refKind?: VcsListRefsInput["refKind"] },
+  refKind?: VcsListRefsInput["refKind"],
 ) {
-  const refKind = options?.refKind;
   const targetKey =
     environmentId === null || cwd === null || cwd === ""
       ? null
@@ -136,8 +135,6 @@ export function useScheduledTaskBranches(
                     },
                   }),
                 ),
-              ),
-            ),
               ),
             ),
           ),
@@ -203,13 +200,14 @@ export function ScheduledTaskBranchScreen() {
     project?.workspaceRoot ?? null,
     sanitizedQuery,
     m,
-    { refKind: "local" },
+    "local",
   );
   const automaticBaseRef = session !== null && !trimAsciiWhitespace(session.draft.baseRef);
   const automaticBaseRefs = useScheduledTaskBranches(
     session?.environmentId ?? null,
     automaticBaseRef ? (project?.workspaceRoot ?? null) : null,
     "",
+    m,
   );
 
   if (session === null) return <MissingDraft />;
