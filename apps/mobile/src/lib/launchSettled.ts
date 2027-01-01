@@ -1,6 +1,11 @@
+import { AppState } from "react-native";
+
+import { launchQuiet } from "./launchQuiet";
+
 interface LaunchSettledState {
   readonly settled: Promise<void>;
   readonly settle: () => void;
+  quiet?: Promise<void>;
 }
 
 // Kept on globalThis so a Fast Refresh of this module after the splash hid does not leave
@@ -29,4 +34,15 @@ export function whenLaunchSettled(): Promise<void> {
 
 export function markLaunchSettled(): void {
   state.settle();
+}
+
+/** Resolves once a launch has had time to connect and show live rows, for work nobody waits for. */
+export function whenLaunchQuiet(): Promise<void> {
+  return (state.quiet ??= launchQuiet(state.settled, {
+    current: () => AppState.currentState,
+    onChange: (listener) => {
+      const subscription = AppState.addEventListener("change", listener);
+      return () => subscription.remove();
+    },
+  }));
 }

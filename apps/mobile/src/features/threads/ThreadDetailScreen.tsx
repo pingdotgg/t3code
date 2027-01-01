@@ -178,6 +178,7 @@ import {
 import { editPendingThreadMessage } from "../../state/edit-pending-thread-message";
 import { environmentCatalog } from "../../connection/catalog";
 import { useThreadDevicePreviewCount } from "../../state/device";
+import { launchQuietAtom } from "../../state/launch-quiet";
 import { ThreadBrowserFloat } from "../browser/ThreadBrowserFloat";
 import { previewEnvironment, useThreadServerBrowserTabCount } from "../../state/preview";
 import { useHtmlRenderTheme } from "./HtmlRenderWebView";
@@ -404,10 +405,11 @@ function ThreadViewEffects(props: { readonly threadRef: ScopedThreadRef | null }
   const threadRef = screenIsFocused && appIsActive ? props.threadRef : null;
   const config = useEnvironmentServerConfig(threadRef?.environmentId ?? null);
   const theme = useHtmlRenderTheme();
+  const launchQuiet = useAtomValue(launchQuietAtom, AsyncResult.isSuccess);
   useAtomMount(threadStreamHaptics(threadRef));
   useAtomMount(
     previewEnvironment.htmlPreviewTheme(
-      config?.environment.capabilities.htmlPreviewTheme === true ? threadRef : null,
+      launchQuiet && config?.environment.capabilities.htmlPreviewTheme === true ? threadRef : null,
       theme,
     ),
   );

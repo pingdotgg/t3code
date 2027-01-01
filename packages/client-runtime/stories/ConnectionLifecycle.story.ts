@@ -5,10 +5,12 @@ import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 
 import { setBackgroundUse } from "../src/connection/backgroundUse.ts";
+import { HeaderAddressStore } from "../src/connection/headerAddressStore.ts";
 import * as ClientCapabilities from "../src/platform/capabilities.ts";
 import * as Story from "../testkit/story/Story.ts";
 
 const { Auth, Connection, Onboarding, Shell } = Story;
+type HostRef = ReturnType<typeof Story.Host.define>;
 
 describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
   it.effect(
@@ -163,8 +165,45 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
     },
   );
 
-  // Whatever a host does with header sockets, they may only cost a connect two seconds. The token
-  // for the ticket goes out at once, while the address has just shown that it is the host's.
+  it.effect("a launch checks the T3 Connect status only of machines it does not connect to", () => {
+    const [live, down, added] = ["live", "down", "added"].map((name) =>
+      Story.Host.define(`env-launch-${name}`, {
+        label: name,
+        httpBaseUrl: `https://launch-${name}.example.test`,
+      }),
+    ) as [HostRef, HostRef, HostRef];
+    return Story.make({
+      name: "launch-status-checks",
+      connection: { skipConnectedStatusChecks: true },
+      initialCloudAccount: { accountId: "account-1" },
+      hosts: [live, down, added],
+    })(
+      ...[live, down].flatMap((box) => [
+        Story.Relay.linkHost(box),
+        Story.Client.registerRelay(box),
+        Story.Client.awaitConnected(box, { minGeneration: 1 }),
+      ]),
+      Connection.setEndpoint(down, { failSocketOpen: true }),
+      Story.Relay.linkHost(added),
+      Story.do("forget the checks before the restart", (state) => {
+        state.relay.statusCalls.length = 0;
+      }),
+      Story.Client.restart(),
+      Story.Client.awaitConnected(live, { minGeneration: 1 }),
+      // The list waits this long for the platform's own machines.
+      Story.advance("10 seconds"),
+      Story.Client.awaitConnected(added, { minGeneration: 1 }),
+      Story.advance("3 seconds"),
+      Story.do("the live machine was not checked", (state) => {
+        expect(state.relay.statusCalls.map(({ environmentId }) => environmentId).sort()).toEqual([
+          added.environmentId,
+          down.environmentId,
+        ]);
+      }),
+    );
+  });
+
+  // Whatever a host does with header sockets, they may only cost a connect two seconds.
   for (const headerSockets of ["ignored", "closed", "silent"] as const) {
     it.effect(
       `a host with ${headerSockets} header sockets connects with a ticket soon after`,
@@ -174,22 +213,38 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
           httpBaseUrl: "http://192.168.1.61:3773",
           dpopEnabled: true,
         });
+        const fresh = Story.Host.define(`env-${headerSockets}-fresh`, {
+          label: "Never Took Headers",
+          httpBaseUrl: "http://192.168.1.65:3773",
+          dpopEnabled: true,
+        });
+        const tickets = (count: number) => ({
+          httpRequests: { pathname: "/api/auth/websocket-ticket/rpc", count },
+        });
         return Story.make({
           name: `header-sockets-${headerSockets}`,
           connection: { directWebSocketHeaders: "dpop" },
-          hosts: [box],
+          hosts: [box, fresh],
         })(
+          // Headers have not worked here yet, so the ticket is asked for beside them.
+          Connection.setEndpoint(fresh, { headerSockets }),
+          Story.Client.pair(fresh),
+          Story.advance("400 millis"),
+          Connection.expectTransport(fresh, tickets(1)),
+          Connection.stepUntil(fresh, { step: "100 millis", maxSteps: 30, connected: true }),
+          Connection.expectState(fresh, { phase: "connected" }),
+
           Story.Client.pair(box),
           Story.Client.awaitConnected(box, { minGeneration: 1 }),
+          Connection.expectTransport(box, tickets(1)),
           Connection.setEndpoint(box, { headerSockets }),
           Story.Host.dropSockets(box, { code: 1012 }),
           Story.Client.awaitPhase(box, "backoff"),
           Story.advance("400 millis"),
-          Connection.expectTransport(box, {
-            httpRequests: { pathname: "/api/auth/websocket-ticket/rpc", count: 2 },
-          }),
+          Connection.expectTransport(box, tickets(1)),
           Connection.stepUntil(box, { step: "100 millis", maxSteps: 30, connected: true }),
           Connection.expectState(box, { phase: "connected" }),
+          Connection.expectTransport(box, tickets(2)),
 
           // Android stops the timers of a closed app, so nothing waits for one there.
           Story.advance("1 hour"),
@@ -202,6 +257,52 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
       },
     );
   }
+
+  it.effect(
+    "an address that took headers before gets no ticket request, also after a restart",
+    () => {
+      const box = Story.Host.define("env-took-headers", {
+        label: "Took Headers",
+        httpBaseUrl: "http://192.168.1.66:3773",
+        dpopEnabled: true,
+      });
+      const tickets = { pathname: "/api/auth/websocket-ticket/rpc" };
+      const saved = new Map<string, boolean>();
+      return Story.make({
+        name: "header-upgrade-without-ticket",
+        connection: { directWebSocketHeaders: "dpop" },
+        hosts: [box],
+      })(
+        Story.Client.pair(box),
+        Story.Client.awaitConnected(box, { minGeneration: 1 }),
+        Connection.expectTransport(box, { socketCount: 1, httpRequests: { ...tickets, count: 0 } }),
+        Story.Host.dropSockets(box, { code: 1012 }),
+        Story.Client.awaitPhase(box, "backoff"),
+        Story.Client.retryNow(box),
+        Story.Client.awaitConnected(box, { minGeneration: 2 }),
+        Connection.expectTransport(box, { socketCount: 2, httpRequests: { ...tickets, count: 0 } }),
+
+        // A refusal asks for the ticket at once, and the next launch for one beside the headers.
+        Connection.setEndpoint(box, { headerSockets: "refused" }),
+        Story.Host.dropSockets(box, { code: 1012 }),
+        Story.Client.awaitPhase(box, "backoff"),
+        Story.Client.retryNow(box),
+        Story.Client.awaitConnected(box, { minGeneration: 3 }),
+        Connection.expectTransport(box, { socketCount: 4, httpRequests: { ...tickets, count: 1 } }),
+        Story.do("the address is no longer saved as one that takes headers", () => {
+          expect([...saved]).toEqual([["http://192.168.1.66:3773/", false]]);
+        }),
+      ).pipe(
+        Effect.provideService(HeaderAddressStore, {
+          load: Effect.succeed(["http://192.168.1.66:3773/"]),
+          set: (_environmentId, httpBaseUrl, opens) =>
+            Effect.sync(() => {
+              saved.set(httpBaseUrl, opens);
+            }),
+        }),
+      );
+    },
+  );
 
   it.effect("a slow host that ignores header sockets connects within the setup time", () => {
     const box = Story.Host.define("env-slow-setup", {
@@ -228,14 +329,14 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
       Story.Network.setStatus("online"),
       Story.Client.awaitPhase(box, "connecting"),
 
-      // The descriptor, a new token and a ticket take 14.9 of the 15 s for setup. The ticket is in
-      // time, so its socket may open later than that.
+      // The descriptor and a new token take 14.4 of the 15 s for setup. The socket with headers is in
+      // time, so the ticket and its socket may come later than that.
       Story.advance("5 seconds"),
       Connection.setEndpoint(box, { httpDelay: "5400 millis" }),
       Story.advance("4 seconds"),
       Connection.setEndpoint(box, { httpDelay: "500 millis" }),
       Story.advance("5400 millis"),
-      Connection.stepUntil(box, { step: "100 millis", maxSteps: 14, connected: true }),
+      Connection.stepUntil(box, { step: "100 millis", maxSteps: 24, connected: true }),
       Connection.expectState(box, { phase: "connected" }),
     );
   });
@@ -285,7 +386,7 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
       Story.Client.awaitPhase(box, "backoff"),
       Connection.stepUntil(box, { step: "50 millis", maxSteps: 20, phase: "connecting" }),
       Connection.expectTransport(box, {
-        httpRequests: { pathname: "/api/auth/websocket-ticket/rpc", count: 2 },
+        httpRequests: { pathname: "/api/auth/websocket-ticket/rpc", count: 1 },
       }),
 
       // The address may be another machine's now, and only the old one has shown who it is.

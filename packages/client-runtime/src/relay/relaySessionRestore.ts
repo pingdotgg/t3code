@@ -4,6 +4,7 @@ import { type ConnectionCatalogEntry } from "../connection/catalog.ts";
 import { hasRelayRoute } from "../connection/routes.ts";
 import {
   announceClerkHandover,
+  managedRelaySessionAtom,
   type ManagedRelaySessionInput,
   setManagedRelaySession,
 } from "./managedRelayState.ts";
@@ -29,9 +30,13 @@ export interface RelaySessionRestore {
   readonly restore: (entries: Iterable<ConnectionCatalogEntry>) => boolean;
   /**
    * Clerk named the signed-in account, before anything else runs for it. Another account's
-   * restored session ends here, so a failure while the new one is prepared cannot keep it.
+   * restored session ends here, so a failure while the new one is prepared cannot keep it. The
+   * same account's session gets the readers, if given, without waiting for that preparation.
    */
-  readonly observe: (accountId: string) => void;
+  readonly observe: (
+    accountId: string,
+    readers?: Pick<ManagedRelaySessionInput, "readClerkToken" | "readSignIn">,
+  ) => void;
   /**
    * Records the signed-in account for the next launch and hands its reader to waiting reads.
    * Returns the reader for that account's session: a restored session keeps the one it has, so a
@@ -59,6 +64,12 @@ export function createRelaySessionRestore(
   const dropRestored = () => {
     restoredSession?.handOver(readNoToken);
     restoredSession = undefined;
+    awaitsClerk = false;
+  };
+  const handOver = (read: ClerkTokenReader) => {
+    restoredSession?.handOver(read);
+    if (awaitsClerk) announceClerkHandover(registry);
+    awaitsClerk = false;
   };
   const forgetSaved = () => {
     try {
@@ -102,9 +113,25 @@ export function createRelaySessionRestore(
       setManagedRelaySession(registry, { accountId, readClerkToken: read });
       return true;
     },
-    observe(accountId) {
+    observe(accountId, readers) {
       clerkLoaded = true;
-      if (restoredSession === undefined || restoredSession.accountId === accountId) return;
+      if (restoredSession === undefined) return;
+      if (restoredSession.accountId === accountId) {
+        if (
+          readers === undefined ||
+          registry.get(managedRelaySessionAtom)?.accountId !== accountId
+        ) {
+          return;
+        }
+        // The sign-in first: a token issued without it cannot renew while T3 Connect is out.
+        setManagedRelaySession(registry, {
+          ...readers,
+          accountId,
+          readClerkToken: restoredSession.read,
+        });
+        handOver(readers.readClerkToken);
+        return;
+      }
       dropRestored();
       setManagedRelaySession(registry, null);
       forgetSaved();
@@ -113,11 +140,9 @@ export function createRelaySessionRestore(
       clerkLoaded = true;
       // Another account's reads never get this account's token.
       const keepsReader = restoredSession?.accountId === accountId;
-      restoredSession?.handOver(keepsReader ? read : readNoToken);
       const sessionReader = keepsReader ? restoredSession!.read : read;
-      if (!keepsReader) restoredSession = undefined;
-      else if (awaitsClerk) announceClerkHandover(registry);
-      awaitsClerk = false;
+      if (keepsReader) handOver(read);
+      else dropRestored();
       try {
         if (storage.get() !== accountId) storage.set(accountId);
       } catch {

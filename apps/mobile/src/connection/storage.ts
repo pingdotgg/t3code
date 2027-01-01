@@ -7,6 +7,7 @@ import {
   removeConnectionFromCatalog,
   setConnectionEnabledInCatalog,
   setConnectionPinnedInCatalog,
+  setHeaderAddressInCatalog,
   setLastConnectedRouteInCatalog,
   setRoutesInCatalog,
   removeCatalogValue,
@@ -18,6 +19,7 @@ import { TokenStore } from "@t3tools/client-runtime/authorization";
 import {
   ConnectionTransientError,
   CredentialStore,
+  HeaderAddressStore,
   ProfileStore,
   PullRequestRoutingPermissions,
   makePullRequestRoutingPermissions,
@@ -28,6 +30,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 
 import { mobileThreadTriageOutboxStore } from "../state/thread-triage-outbox-storage";
+import { appState } from "./background-activity";
 import * as CatalogStore from "./catalog-store";
 
 function targetPersistenceError(
@@ -50,7 +53,7 @@ function targetPersistenceError(
 
 export const layer = Layer.effectContext(
   Effect.gen(function* () {
-    const catalog = yield* CatalogStore.make();
+    const catalog = yield* CatalogStore.make(appState);
     const githubRoutingPermissions = yield* makePullRequestRoutingPermissions({
       read: catalog.read.pipe(Effect.map((document) => document.githubRoutingPermissions ?? [])),
       write: (githubRoutingPermissions) =>
@@ -127,7 +130,9 @@ export const layer = Layer.effectContext(
         "Persistence.ConnectionRegistrationStore.setLastConnectedRoute",
       )((environmentId, routeId) =>
         catalog
-          .update((document) => setLastConnectedRouteInCatalog(document, environmentId, routeId))
+          .updateSoon((document) =>
+            setLastConnectedRouteInCatalog(document, environmentId, routeId),
+          )
           .pipe(Effect.mapError((error) => targetPersistenceError("set-connection-routes", error))),
       ),
     });
@@ -164,8 +169,9 @@ export const layer = Layer.effectContext(
             ),
           ),
         ),
+      // Only renewals: a host still renews the token this one replaces.
       put: (connectionId, credential) =>
-        catalog.update((document) => ({
+        catalog.updateSoon((document) => ({
           ...document,
           credentials: replaceCatalogValue(document.credentials, (value) => value.connectionId, {
             connectionId,
@@ -191,9 +197,11 @@ export const layer = Layer.effectContext(
             ),
           ),
         ),
-      put: (token) => catalog.update((document) => putRemoteDpopTokenInCatalog(document, token)),
+      // Removals are saved before they end. T3 Connect replaces any other lost change.
+      put: (token) =>
+        catalog.updateSoon((document) => putRemoteDpopTokenInCatalog(document, token)),
       markTunnelFailed: (environmentId, tunnelUrl) =>
-        catalog.update((document) =>
+        catalog.updateSoon((document) =>
           markDpopTunnelFailedInCatalog(document, environmentId, tunnelUrl),
         ),
       remove: (environmentId) =>
@@ -207,6 +215,19 @@ export const layer = Layer.effectContext(
         })),
     });
     return Context.make(Persistence.ConnectionTargetStore, targetStore).pipe(
+      Context.add(HeaderAddressStore, {
+        load: catalog.read.pipe(
+          Effect.map((document) => document.headerAddresses ?? []),
+          Effect.map((addresses) => addresses.map((entry) => entry.httpBaseUrl)),
+          Effect.orElseSucceed(() => []),
+        ),
+        set: (environmentId, httpBaseUrl, opens) =>
+          catalog
+            .updateSoon((document) =>
+              setHeaderAddressInCatalog(document, environmentId, httpBaseUrl, opens),
+            )
+            .pipe(Effect.ignore),
+      }),
       Context.add(PullRequestRoutingPermissions, githubRoutingPermissions),
       Context.add(Persistence.ConnectionRegistrationStore, registrationStore),
       Context.add(ProfileStore.ConnectionProfileStore, profileStore),

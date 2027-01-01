@@ -7,6 +7,7 @@ import {
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
@@ -222,6 +223,28 @@ describe("createRelaySessionRestore", () => {
       restore.forget();
       expect(saved()).toBeNull();
       expect(restore.restore([relayMachine])).toBe(false);
+    }),
+  );
+
+  it.effect("gives the restored session Clerk's readers as soon as Clerk names its account", () =>
+    Effect.gen(function* () {
+      const { restore } = launch("user-1");
+      restore.restore([relayMachine]);
+      const restored = registry.get(managedRelaySessionAtom)!;
+      const token = yield* Effect.forkChild(restored.readClerkToken());
+      yield* Effect.yieldNow;
+      // The account is not prepared yet, which can take a while or fail.
+      restore.observe("user-1", {
+        readClerkToken: async () => "token-1",
+        readSignIn: () => ({ id: "sign-in-1", readToken: async () => null }),
+      });
+      expect(yield* Fiber.join(token)).toBe("token-1");
+      expect(Option.getOrNull(yield* restored.signIn)?.id).toBe("sign-in-1");
+      expect(registry.get(managedRelaySessionAtom)).toBe(restored);
+
+      restore.observe("user-2", { readClerkToken: async () => "token-2" });
+      expect(registry.get(managedRelaySessionAtom)).toBeNull();
+      expect(yield* restored.readClerkToken()).toBeNull();
     }),
   );
 

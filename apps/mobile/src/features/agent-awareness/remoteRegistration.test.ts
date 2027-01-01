@@ -208,6 +208,8 @@ vi.mock("react-native", () => ({
   },
 }));
 
+vi.mock("../../lib/launchSettled", () => ({ whenLaunchQuiet: () => Promise.resolve() }));
+
 vi.mock("../../lib/runtime", () => ({
   runtime: {
     runPromiseExit: (operation: unknown) =>

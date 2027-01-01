@@ -1,3 +1,4 @@
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { RelayEnvironmentStatusResponse } from "@t3tools/contracts/relay";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -183,7 +184,15 @@ const adoptDiscoveredEnvironments = Effect.fn("connection.adoptDiscoveredEnviron
 export type ConnectionLayerOptions = RpcSession.RpcSessionOptions &
   RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorizationOptions & {
     readonly routeOrder?: ConnectionDriver.RouteOrder;
+    /**
+     * Leaves machines that connected out of the first T3 Connect status check. Only for a client
+     * that shows nothing about the tunnel of a machine it reaches directly.
+     */
+    readonly skipConnectedStatusChecks?: boolean;
   };
+
+// Then a machine that is still connecting is checked beside its attempt.
+const CONNECT_SETTLE_TIMEOUT = "3 seconds";
 
 export function layerWithOptions(options: ConnectionLayerOptions) {
   const layerDriver = ConnectionDriver.layer.pipe(
@@ -203,6 +212,23 @@ export function layerWithOptions(options: ConnectionLayerOptions) {
       const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
       return yield* RelayEnvironmentDiscovery.make({
         readRelayGeneration: registry.relayGeneration,
+        ...(options.skipConnectedStatusChecks === true
+          ? {
+              isConnected: Effect.fnUntraced(function* (environmentId: EnvironmentId) {
+                const saved = (yield* SubscriptionRef.get(registry.entries)).get(environmentId);
+                if (saved?.enabled !== true) return false;
+                return yield* registry.stateChanges(environmentId).pipe(
+                  Stream.filter((state) => state.phase !== "connecting"),
+                  Stream.runHead,
+                  Effect.timeoutOption(CONNECT_SETTLE_TIMEOUT),
+                  Effect.map((state) =>
+                    Option.exists(Option.flatten(state), ({ phase }) => phase === "connected"),
+                  ),
+                  Effect.orElseSucceed(() => false),
+                );
+              }),
+            }
+          : {}),
       });
     }),
   ).pipe(Layer.provide(layerRegistry));

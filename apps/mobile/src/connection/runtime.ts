@@ -61,6 +61,7 @@ const layerProvidedClientConnection = layerClientState.pipe(
     Connection.layerWithOptions({
       routeOrder: Platform.OS === "android" ? "saved" : "responsive",
       ...serverConfigOptions,
+      skipConnectedStatusChecks: true,
       // Bearer pairings keep tickets: they connect today through proxies that drop upgrade headers.
       ...(NativeWebSocket.supportsHeaders ? { directWebSocketHeaders: "dpop" as const } : {}),
       // Halves idle pings.

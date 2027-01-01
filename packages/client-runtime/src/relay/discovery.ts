@@ -1,5 +1,6 @@
 import { msg } from "gt-i18n";
 import { translatableDetail } from "../errors/translatable.ts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
   RelayClientEnvironmentRecord,
   RelayEnvironmentStatusResponse,
@@ -12,7 +13,6 @@ import {
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
-import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import type * as Scope from "effect/Scope";
@@ -123,6 +123,11 @@ const FOCUS_CHECK_COOLDOWN_MS = 30_000;
 
 export interface RelayEnvironmentDiscoveryOptions {
   readonly readRelayGeneration?: Effect.Effect<number>;
+  /**
+   * Whether this device is connected to a machine, once an attempt under way has ended. The first
+   * list after launch or sign-in asks T3 Connect nothing more about those: they are online.
+   */
+  readonly isConnected?: (environmentId: EnvironmentId) => Effect.Effect<boolean>;
 }
 
 /** @public */
@@ -146,6 +151,8 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* (
   /** The account the last refresh began with. */
   const refreshedIdentity = yield* Ref.make(Option.none<ClientCapabilities.CloudSessionIdentity>());
   const refreshGeneration = yield* Ref.make(0);
+  /** No list has arrived since launch or the last account change. */
+  const awaitsFirstList = yield* Ref.make(true);
   const offlineReportFingerprints = yield* Ref.make<ReadonlyMap<string, string>>(new Map());
 
   const clearOfflineReport = Effect.fn("RelayEnvironmentDiscovery.clearOfflineReport")(function* (
@@ -348,9 +355,21 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* (
         listed: true,
       }));
 
+      const isConnected = (yield* Ref.getAndSet(awaitsFirstList, false))
+        ? options?.isConnected
+        : undefined;
       yield* Effect.forEach(
         environments,
-        (environment) => refreshStatus(generation, clerkToken, environment),
+        Effect.fnUntraced(function* (environment) {
+          const { environmentId } = environment;
+          if (isConnected !== undefined && (yield* isConnected(environmentId))) {
+            return yield* updateEnvironment(generation, environmentId, (current) => ({
+              ...current,
+              availability: "online",
+            }));
+          }
+          yield* refreshStatus(generation, clerkToken, environment);
+        }),
         {
           concurrency: "unbounded",
           discard: true,
@@ -506,6 +525,7 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* (
             }
             yield* Ref.update(accountGeneration, (current) => current + 1);
             yield* Ref.set(activeAccountId, Option.none());
+            yield* Ref.set(awaitsFirstList, true);
             yield* Ref.set(offlineReportFingerprints, new Map());
             yield* SubscriptionRef.set(state, EMPTY_RELAY_ENVIRONMENT_DISCOVERY_STATE);
             yield* refresh.pipe(Effect.forkScoped);
@@ -522,5 +542,3 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* (
 
   return RelayEnvironmentDiscovery.of({ state, refresh });
 });
-
-export const layer = Layer.effect(RelayEnvironmentDiscovery, make());

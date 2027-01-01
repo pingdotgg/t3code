@@ -23,6 +23,7 @@ import type {
 } from "./model.ts";
 import { ConnectionTransientError } from "./model.ts";
 import { isHostCredentialRefusal, mapRemoteEnvironmentError } from "./errors.ts";
+import { HeaderAddressStore } from "./headerAddressStore.ts";
 import * as ConnectionResolver from "./resolver.ts";
 import {
   connectionRouteId,
@@ -466,6 +467,25 @@ export const make = Effect.gen(function* () {
     return false;
   });
 
+  const headerAddressStore = yield* HeaderAddressStore;
+  // Read by the first connect, when a store in the connection catalog has loaded anyway.
+  const headerAddresses = yield* headerAddressStore.load.pipe(
+    Effect.map((addresses) => new Set(addresses)),
+    Effect.uninterruptible,
+    Effect.cached,
+  );
+  const recordHeaderAddress = Effect.fnUntraced(function* (
+    { environmentId }: ConnectionTarget,
+    address: string,
+    opens: boolean,
+  ) {
+    const known = yield* headerAddresses;
+    if (known.has(address) === opens) return;
+    if (opens) known.add(address);
+    else known.delete(address);
+    yield* headerAddressStore.set(environmentId, address, opens);
+  });
+
   const dpopToken = ({ httpAuthorization }: PreparedConnection) =>
     httpAuthorization?._tag === "Dpop" ? httpAuthorization.accessToken : undefined;
 
@@ -501,6 +521,12 @@ export const make = Effect.gen(function* () {
       }),
     );
 
+  interface HeaderRoute {
+    readonly target: ConnectionTarget;
+    readonly address: string;
+    readonly keepsItsHost: boolean;
+    readonly network: Deferred.Deferred<void>;
+  }
   type ReportProgress = (progress: ConnectionDriverProgress) => Effect.Effect<void>;
 
   const open = Effect.fnUntraced(function* (
@@ -532,31 +558,37 @@ export const make = Effect.gen(function* () {
 
   // No request has shown that the host accepts a DPoP credential before an upgrade carries it, and
   // a refused upgrade does not say why. So the ticket path runs as it does without headers, and
-  // only its socket waits, until the one with headers has failed or is slow.
+  // only its socket waits, until the one with headers has failed or is slow. At an address where
+  // headers have worked before, the whole ticket path waits: it would be a wasted request.
   const openWithHeadersOrTicket = Effect.fnUntraced(function* (
     reportProgress: ReportProgress,
-    address: string,
-    network: Deferred.Deferred<void>,
+    { target, address, keepsItsHost, network }: HeaderRoute,
     { withHeaders, withTicket }: RemoteEnvironmentAuthorization.HeadersOrTicket<PreparedConnection>,
   ) {
     const scope = yield* Scope.Scope;
     const headerScope = yield* Scope.fork(scope);
     const ticketScope = yield* Scope.fork(scope);
+    const headersWork = (yield* headerAddresses).has(address);
     let first: RouteConnection | undefined;
     let ticketOpens = false;
-    // First, so that it signs and leaves at the moment it would without headers. "synchronizing"
-    // gives the attempt more time, once per route. It is reported when the ticket is there, as
-    // without headers, and not again for the socket that uses it.
-    const ticket = yield* withTicket.pipe(
-      Effect.tap((prepared) =>
-        reportProgress({
+    // "synchronizing" gives the attempt more time, once per route. It is reported when the ticket
+    // is there, as without headers, or when a socket leaves before its ticket was asked for.
+    let synchronizing = false;
+    const reportSynchronizing = (prepared: PreparedConnection) =>
+      Effect.suspend(() => {
+        if (synchronizing) return Effect.void;
+        synchronizing = true;
+        return reportProgress({
           stage: "synchronizing",
           prepared,
           ...(first === undefined ? {} : { session: first.session }),
-        }),
-      ),
-      Effect.forkIn(ticketScope, { startImmediately: true }),
-    );
+        });
+      });
+    const requestTicket = withTicket.pipe(Effect.tap(reportSynchronizing));
+    // First, so that it signs and leaves at the moment it would without headers.
+    const ticket = headersWork
+      ? undefined
+      : yield* requestTicket.pipe(Effect.forkIn(ticketScope, { startImmediately: true }));
     const socketScope = yield* Scope.fork(headerScope);
     const headerSocket = yield* Effect.gen(function* () {
       const prepared = yield* withHeaders;
@@ -565,6 +597,7 @@ export const make = Effect.gen(function* () {
       const session = yield* sessions.connect(prepared).pipe(Scope.provide(socketScope));
       first = { prepared, session };
       yield* reportProgress({ stage: "opening", prepared, session });
+      if (ticket === undefined) yield* reportSynchronizing(prepared);
       yield* session.socketOpened;
       return Option.some(first);
     }).pipe(
@@ -588,17 +621,45 @@ export const make = Effect.gen(function* () {
       ),
       Effect.catch(() => Effect.succeedNone),
       Effect.flatMap((ready) => (Option.isNone(ready) ? Clock.monotonicTimeNanos : Effect.never)),
-      Effect.map((now) => {
+      Effect.flatMap((now) => {
         // Leaving the network says nothing about the headers.
-        if (!Deferred.isDoneUnsafe(network)) ticketAddresses.set(address, now);
+        if (Deferred.isDoneUnsafe(network)) return Effect.void;
+        ticketAddresses.set(address, now);
+        return recordHeaderAddress(target, address, false);
       }),
       // A closed Android app has no timers, so there the socket with the ticket does not wait.
       Effect.raceFirst(appClosed),
     );
+    // The token leaves later than the check of its address, so a plain http one is checked again.
+    const lateTicket = failedOrSlow.pipe(
+      Effect.andThen(
+        keepsItsHost
+          ? Effect.succeed("answered" as const)
+          : checkDescriptor(address, target.environmentId, keepsItsHost),
+      ),
+      Effect.filterOrFail(
+        (check) => check === "answered",
+        () =>
+          new ConnectionTransientError({
+            reason: "transport",
+            ...translatableDetail(
+              msg`${{ host: target.label }} could not establish a WebSocket connection.`,
+            ),
+          }),
+      ),
+      // A socket that is only slow can still open.
+      Effect.tapError(() =>
+        Fiber.join(headerSocket).pipe(Effect.andThen(Effect.never), Effect.ignore),
+      ),
+      Effect.andThen(requestTicket),
+    );
     const ticketSocket = Effect.gen(function* () {
-      const [prepared] = yield* Effect.all([Fiber.join(ticket), failedOrSlow], {
-        concurrency: "unbounded",
-      });
+      const prepared =
+        ticket === undefined
+          ? yield* lateTicket
+          : (yield* Effect.all([Fiber.join(ticket), failedOrSlow], {
+              concurrency: "unbounded",
+            }))[0];
       // A token that had to be replaced was the reason, not the headers.
       if (first !== undefined && dpopToken(prepared) !== dpopToken(first.prepared)) {
         ticketAddresses.delete(address);
@@ -622,7 +683,10 @@ export const make = Effect.gen(function* () {
       ),
     );
     yield* Scope.close(loser, Exit.void);
-    if (loser === ticketScope) ticketAddresses.delete(address);
+    if (loser === ticketScope) {
+      ticketAddresses.delete(address);
+      yield* recordHeaderAddress(target, address, true);
+    }
     yield* opened.session.ready;
     return opened;
   });
@@ -658,7 +722,11 @@ export const make = Effect.gen(function* () {
           !Deferred.isDoneUnsafe(network) &&
           // There the socket with the ticket does not wait, so this one would be wasted.
           appState?.current() !== "background"
-            ? yield* openWithHeadersOrTicket(reportProgress, address, network, socket)
+            ? yield* openWithHeadersOrTicket(
+                reportProgress,
+                { target, address, keepsItsHost: routeKeepsItsHost(route), network },
+                socket,
+              )
             : yield* open(reportProgress, yield* ConnectionResolver.withTicket(socket));
         // The server closes a socket when its session expires, unless the same key renewed it.
         if (prepared.httpAuthorization?._tag === "Dpop") {

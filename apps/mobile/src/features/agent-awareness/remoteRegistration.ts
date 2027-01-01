@@ -27,6 +27,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 
 import { environmentCatalog } from "../../connection/catalog";
+import { whenLaunchQuiet } from "../../lib/launchSettled";
 import { runtime } from "../../lib/runtime";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { environmentServerConfigsAtom } from "../../state/server";
@@ -288,9 +289,11 @@ export function setAgentAwarenessRelayTokenProvider(
       );
     });
   }
-  runRegistrationInBackground(
-    refreshActiveLiveActivityRemoteRegistration(),
-    "active live activity registration after cloud sign-in failed",
+  void whenLaunchQuiet().then(() =>
+    runRegistrationInBackground(
+      refreshActiveLiveActivityRemoteRegistration(),
+      "active live activity registration after cloud sign-in failed",
+    ),
   );
   // A pending filter refresh registers the device itself before reading the replacement card.
   if (pendingFilterChange && pendingFilterChange !== "snapshot") return;
@@ -738,6 +741,8 @@ function startPendingDeviceRegistration(): void {
   };
   activeDeviceRegistration = registration;
   registration.operation = (async () => {
+    // The relay still has the registration from the last launch.
+    await whenLaunchQuiet();
     const result = await settleAsyncResult(() =>
       runtime.runPromiseExit(registerDevice(next.input, generation)),
     );
