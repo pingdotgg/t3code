@@ -396,6 +396,15 @@ export function useThreadStatus(ref: ScopedThreadRef | null): EnvironmentThreadS
   );
 }
 
+const NOT_CATCHING_UP_ATOM = Atom.make(false).pipe(Atom.withLabel("web:not-catching-up"));
+
+/** Whether a sync that can still add messages is under way, a copy reopened from memory included. */
+export function useThreadCatchingUp(ref: ScopedThreadRef | null): boolean {
+  return useAtomValue(
+    ref === null ? NOT_CATCHING_UP_ATOM : environmentThreadDetails.catchingUpAtom(ref),
+  );
+}
+
 export function useThreadError(ref: ScopedThreadRef | null): ThreadSyncError | null {
   return useAtomValue(
     ref === null ? EMPTY_THREAD_ERROR_ATOM : environmentThreadDetails.errorAtom(ref),

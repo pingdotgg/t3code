@@ -1,5 +1,4 @@
 import { useMessages } from "gt-react";
-import { hiddenSettingsVisible } from "@t3tools/client-runtime/hidden-settings";
 import { phoneAlertHoldTargets } from "@t3tools/client-runtime/phone-alert-hold";
 import { hasFeatureFlag } from "@t3tools/client-runtime/state/server";
 import { AuthEnvironmentMaintainScope } from "@t3tools/contracts/auth";
@@ -13,7 +12,6 @@ import { useEnvironments, usePrimaryEnvironmentId } from "~/state/environments";
 import { usePeerLinkHosts } from "~/state/peerLinks";
 import { useEnvironmentQuery } from "~/state/query";
 import { useEnvironmentScope } from "~/state/session";
-import { useHiddenSettingsState } from "./useHiddenSettings";
 import { isWslSettingsRowVisible } from "./ConnectionsSettings.logic";
 import { isProviderSettingsEnvironmentAvailable } from "@t3tools/client-runtime/provider-instance-settings";
 import {
@@ -67,7 +65,6 @@ export function useAvailableSettingsSearchItems() {
         environment.serverConfig.managedPolicy?.limits?.providers?.allowedDrivers === undefined,
     ) === true;
   const hasSecretProvidersEnvironment = useHasSecretProvidersEnvironment();
-  const showsHiddenSettings = hiddenSettingsVisible(useHiddenSettingsState());
   const hasThreadAutoSettlement =
     getThreadAutoSettlementSearchAvailability(environments).eligibleEnvironmentIds.length > 0;
   const primaryEnvironmentId = usePrimaryEnvironmentId();
@@ -107,7 +104,6 @@ export function useAvailableSettingsSearchItems() {
     hasFastWorktreeCheckoutEnvironment,
     hasDeleteOldToolCallsEnvironment,
     hasPhoneAlertHoldEnvironment,
-    hiddenSettingsVisible: showsHiddenSettings,
     hasAgentFeedbackEnvironment,
     hasTextGeneratorsEnvironment,
     hasPrimaryEnvironment: primaryEnvironmentId !== null,

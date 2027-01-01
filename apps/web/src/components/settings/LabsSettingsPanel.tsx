@@ -4,7 +4,6 @@ import {
 } from "@t3tools/client-runtime/contract-labels";
 import { useAuth } from "@clerk/react";
 import { TriangleAlertIcon, XIcon } from "lucide-react";
-import { hiddenSettingInUse, hiddenSettingsVisible } from "@t3tools/client-runtime/hidden-settings";
 import { T, useGT, useMessages } from "gt-react";
 
 import { hasCloudPublicConfig } from "~/cloud/publicConfig";
@@ -21,7 +20,6 @@ import { Button } from "../ui/button";
 import { Switch } from "../ui/switch";
 import { ScopedSwitch } from "./ScopedSwitch";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
-import { useHiddenSettingsState } from "./useHiddenSettings";
 import { useSearchableSetting, useSettingsSubsection } from "./settingsSearch";
 import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings";
 import { useOptionalSettingsScope, useSettingsScope } from "./SettingsScopeContext";
@@ -45,33 +43,11 @@ export function LabsSettingsPanel() {
         {isElectron && !isMacPlatform(navigator.platform) ? <KeepRunningInTrayRow /> : null}
         <DeleteOldToolCallsRow />
       </SettingsSection>
-      <HiddenSettingsSection />
+      <SettingsSection {...subsection("really-early")}>
+        <CaptainsRow />
+        <FoldBackgroundUpdatesRow />
+      </SettingsSection>
     </SettingsPageContainer>
-  );
-}
-
-function HiddenSettingsSection() {
-  const subsection = useSettingsSubsection();
-  const settings = useHiddenSettingsState();
-  if (!hiddenSettingsVisible(settings)) return null;
-  return (
-    <SettingsSection
-      {...subsection("hidden-settings")}
-      headerAction={
-        !hiddenSettingInUse(settings) ? (
-          <Button
-            size="xs"
-            variant="ghost-muted"
-            onClick={() => void updateClientSettings({ hiddenSettingsUnlocked: false })}
-          >
-            <T>Hide again</T>
-          </Button>
-        ) : null
-      }
-    >
-      <CaptainsRow />
-      <FoldBackgroundUpdatesRow />
-    </SettingsSection>
   );
 }
 
