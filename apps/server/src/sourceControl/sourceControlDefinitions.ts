@@ -36,9 +36,12 @@ const COMMAND_KEYWORDS = new Set([
 interface PrefixSpec {
   readonly valueFlags: ReadonlySet<string>;
   readonly valueShortFlags?: ReadonlySet<string>;
+  readonly optionalValueShortFlags?: ReadonlySet<string>;
   readonly allowEnvAssignments?: boolean;
   readonly positionalCount?: number;
+  readonly abortFlags?: ReadonlySet<string>;
   readonly abortShortFlags?: ReadonlySet<string>;
+  readonly consumesStdin?: boolean;
   readonly pathQualified?: boolean;
 }
 
@@ -149,6 +152,35 @@ const PREFIX_SPECS: ReadonlyMap<string, PrefixSpec> = new Map<string, PrefixSpec
     {
       valueFlags: new Set(["-i", "--input", "-o", "--output", "-e", "--error"]),
       valueShortFlags: new Set(["i", "o", "e"]),
+      pathQualified: true,
+    },
+  ],
+  [
+    "xargs",
+    {
+      valueFlags: new Set([
+        "-a",
+        "--arg-file",
+        "-d",
+        "--delimiter",
+        "-E",
+        "-I",
+        "-J",
+        "-L",
+        "-n",
+        "--max-args",
+        "-P",
+        "--max-procs",
+        "-R",
+        "-S",
+        "-s",
+        "--max-chars",
+        "--process-slot-var",
+      ]),
+      valueShortFlags: new Set(["a", "d", "E", "I", "J", "L", "n", "P", "R", "S", "s"]),
+      optionalValueShortFlags: new Set(["e", "i", "l"]),
+      abortFlags: new Set(["--help", "--version"]),
+      consumesStdin: true,
       pathQualified: true,
     },
   ],
@@ -308,12 +340,17 @@ const commandBasename = (word: string): string => {
   return /\.(?:exe|cmd|bat)$/iu.test(base) ? base.slice(0, -4).toLowerCase() : base;
 };
 
-const shortClusterConsumesNext = (word: string, valueShortFlags: ReadonlySet<string>): boolean => {
-  if (!/^-[A-Za-z]/u.test(word)) return false;
+const shortClusterConsumesNext = (
+  word: string,
+  valueShortFlags: ReadonlySet<string>,
+  optionalValueShortFlags?: ReadonlySet<string>,
+): boolean => {
+  if (!/^-[A-Za-z0-9]/u.test(word)) return false;
   const body = word.slice(1);
   for (let i = 0; i < body.length; i += 1) {
     const ch = body[i];
     if (ch === undefined || ch === "=") return false;
+    if (optionalValueShortFlags?.has(ch) === true) return false;
     if (valueShortFlags.has(ch)) return i === body.length - 1;
   }
   return false;
@@ -464,10 +501,13 @@ const extractEnvSplitString = (
   return undefined;
 };
 
-const stripCommandPrefixes = (initialWords: ReadonlyArray<string>): ReadonlyArray<string> => {
+const stripCommandPrefixes = (
+  initialWords: ReadonlyArray<string>,
+): { readonly words: ReadonlyArray<string>; readonly consumesStdin: boolean } => {
   let words = initialWords;
   let i = 0;
   let envSplits = 0;
+  let consumesStdin = false;
   while (i < words.length) {
     const word = words[i];
     if (word === undefined) break;
@@ -490,7 +530,7 @@ const stripCommandPrefixes = (initialWords: ReadonlyArray<string>): ReadonlyArra
         i += 1;
         break;
       }
-      if (hasAbortShortFlag(flag, spec.abortShortFlags)) {
+      if (spec.abortFlags?.has(flag) === true || hasAbortShortFlag(flag, spec.abortShortFlags)) {
         aborted = true;
         break;
       }
@@ -509,7 +549,8 @@ const stripCommandPrefixes = (initialWords: ReadonlyArray<string>): ReadonlyArra
       }
       if (
         spec.valueFlags.has(flag) ||
-        (spec.valueShortFlags !== undefined && shortClusterConsumesNext(flag, spec.valueShortFlags))
+        (spec.valueShortFlags !== undefined &&
+          shortClusterConsumesNext(flag, spec.valueShortFlags, spec.optionalValueShortFlags))
       ) {
         i += 2;
       } else if (
@@ -521,12 +562,18 @@ const stripCommandPrefixes = (initialWords: ReadonlyArray<string>): ReadonlyArra
         break;
       }
     }
-    if (aborted) return prefixStart === 0 ? words : words.slice(prefixStart);
+    if (aborted) {
+      return {
+        words: prefixStart === 0 ? words : words.slice(prefixStart),
+        consumesStdin,
+      };
+    }
+    if (spec.consumesStdin === true) consumesStdin = true;
     if (spec.positionalCount !== undefined) {
       i += spec.positionalCount;
     }
   }
-  return i === 0 ? words : words.slice(i);
+  return { words: i === 0 ? words : words.slice(i), consumesStdin };
 };
 
 /**
@@ -1219,10 +1266,10 @@ const parseCommands = (
     const heredoc = stdinHeredoc;
     stdinHeredoc = undefined;
     if (current.length > 0) {
-      const stripped = stripCommandPrefixes(current);
+      const { words: stripped, consumesStdin } = stripCommandPrefixes(current);
       current = [];
       if (stripped.length > 0) {
-        if (heredoc !== undefined && isStdinShellCommand(stripped)) {
+        if (!consumesStdin && heredoc !== undefined && isStdinShellCommand(stripped)) {
           heredoc.executeAsShell = true;
         }
         const wrapperScript = extractShellWrapperScript(stripped);
