@@ -417,12 +417,43 @@ export function MessagesTimeline(props: MessagesTimelineProps) {
   );
   const find = useContext(ThreadFindTimelineContext);
   const findOpen = find?.findOpen ?? props.findOpen;
+  const liveFollowEnabled = !findOpen && props.liveFollowEnabled;
+  // Entries that replace a syncing copy as the sync ends are its catch-up, not live growth: a
+  // followed end follows them instantly, as it does while syncing, until the list has laid them
+  // out. Tracked here so a sync re-renders the timeline only for such a catch-up.
+  const ownerWindow = useOwnerWindow();
+  const syncing = props.syncing === true;
+  const listKey = props.displayThreadKey ?? props.routeThreadKey;
+  const entries = props.timelineEntries;
+  const [syncingCopy, setSyncingCopy] = useState(() => (syncing ? { listKey, entries } : null));
+  const [catchingUp, setCatchingUp] = useState(false);
+  if (
+    syncing
+      ? syncingCopy?.listKey !== listKey || syncingCopy.entries !== entries
+      : syncingCopy !== null
+  ) {
+    setSyncingCopy(syncing ? { listKey, entries } : null);
+    const caughtUp =
+      !syncing &&
+      syncingCopy?.listKey === listKey &&
+      syncingCopy.entries !== entries &&
+      props.isWorking &&
+      liveFollowEnabled;
+    if (caughtUp !== catchingUp) setCatchingUp(caughtUp);
+  }
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- LegendList lays the catch-up rows out in its layout effects and reports nothing when their total size is unchanged; the next frame sees them laid out
+  useLayoutEffect(() => {
+    if (!catchingUp) return;
+    const frame = ownerWindow.requestAnimationFrame(() => setCatchingUp(false));
+    return () => ownerWindow.cancelAnimationFrame(frame);
+  }, [catchingUp, ownerWindow]);
   return (
     <McpServerIconsProvider environmentId={props.activeThreadEnvironmentId}>
       <ConversationTimeline
         {...props}
         {...find}
-        liveFollowEnabled={!findOpen && props.liveFollowEnabled}
+        liveFollowEnabled={liveFollowEnabled}
+        catchingUp={catchingUp}
       />
     </McpServerIconsProvider>
   );
@@ -442,6 +473,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   onReplyToResponse,
   isWorking,
   syncing = false,
+  catchingUp = false,
   runlessWorkActive = false,
   activeTurnStartedAt = null,
   providerStartingLabel = null,
@@ -513,7 +545,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   emptyPlaceholderInset,
   topFadeEnabled = false,
   historyControls,
-}: MessagesTimelineProps) {
+}: MessagesTimelineProps & { readonly catchingUp?: boolean }) {
   const m = useMessages();
   const windowsHost = useAtomValue(
     serverEnvironment.configValueAtom(activeThreadEnvironmentId),
@@ -830,21 +862,6 @@ const ConversationTimeline = memo(function ConversationTimeline({
     });
   }
   const insetSettling = insetShrink.rows === rows;
-  // Rows that replace a syncing copy as the sync ends are its catch-up, not live growth: the
-  // end follows them instantly, as it does while syncing, until the list has laid them out.
-  const [syncingRows, setSyncingRows] = useState(syncing ? rows : null);
-  const [catchingUp, setCatchingUp] = useState(false);
-  if (syncing ? syncingRows !== rows : syncingRows !== null) {
-    setSyncingRows(syncing ? rows : null);
-    const caughtUp = !syncing && !identityChanged && syncingRows !== rows;
-    if (caughtUp !== catchingUp) setCatchingUp(caughtUp);
-  }
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- LegendList lays the catch-up rows out in its layout effects and reports nothing when their total size is unchanged; the next frame sees them laid out
-  useLayoutEffect(() => {
-    if (!catchingUp) return;
-    const frame = ownerWindow.requestAnimationFrame(() => setCatchingUp(false));
-    return () => ownerWindow.cancelAnimationFrame(frame);
-  }, [catchingUp, ownerWindow]);
   const readAloudSettings = useClientSettings((settings) => settings.readAloud);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Lends the read-aloud player a way back to a reply that virtualization unmounted.
   useEffect(
