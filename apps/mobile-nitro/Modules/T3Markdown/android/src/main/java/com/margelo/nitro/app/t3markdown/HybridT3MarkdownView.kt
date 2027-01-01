@@ -1319,7 +1319,9 @@ private constructor(
         }
 
         // Unordered or ordered list block
-        if (UL_ITEM_RE.matches(line) || OL_ITEM_RE.matches(line)) {
+        if (UL_RE.matches(line) || OL_RE.matches(line) ||
+          (!isIndentedCode(line) && (UL_ITEM_RE.matches(line) || OL_ITEM_RE.matches(line)))
+        ) {
           beginText()
           val listStart = sb.length
           var itemStart = -1
