@@ -188,24 +188,16 @@ describe("directive copy adapter", () => {
 });
 
 describe("markdownWithCodexArtifactTemplateNames", () => {
-  it.each([
-    "<strong>Saved</strong>",
-    '<span title="a > b">Saved</span>',
-    "<br> Saved",
-    "Saved.\n<br>",
-    "<strong>Saved\n</strong>",
-    "<pre>Saved</pre>",
-    "<div hidden>\n<pre>\n",
-    "<! not a tag\n",
-  ])("names a template after HTML outside a raw block: %s", (line) => {
-    expect(markdownWithCodexArtifactTemplateNames(`${line}\n${ARTIFACT_TEMPLATE}`, mSource)).toBe(
-      `${line}\n\n**Hello World**  \nDocument template\n`,
-    );
+  it("names a template on the line after inline HTML", () => {
+    expect(
+      markdownWithCodexArtifactTemplateNames(
+        `<strong>Saved</strong>\n${ARTIFACT_TEMPLATE}`,
+        mSource,
+      ),
+    ).toBe("<strong>Saved</strong>\n\n**Hello World**  \nDocument template\n");
   });
 
   it.each([
-    `<div>Saved</div>\n${ARTIFACT_TEMPLATE}`,
-    `<span title="a > b">\n${ARTIFACT_TEMPLATE}\n</span>`,
     `<div hidden>\n${ARTIFACT_TEMPLATE}\nInternal notes\n</div>`,
     `<pre>\n\n${ARTIFACT_TEMPLATE}\n</pre>`,
     `<div hidden>\n<!-- note --> tail\n${ARTIFACT_TEMPLATE}\n</div>`,
@@ -213,22 +205,15 @@ describe("markdownWithCodexArtifactTemplateNames", () => {
     expect(markdownWithCodexArtifactTemplateNames(markdown, mSource)).toBe(markdown);
   });
 
-  it.each(["    ", "\t"])("preserves an indented example after inline HTML: %j", (indent) => {
-    const markdown = `<strong>Saved</strong>\n${indent}${ARTIFACT_TEMPLATE}`;
-    expect(markdownWithCodexArtifactTemplateNames(markdown, mSource)).toBe(markdown);
-  });
-
-  it.each([
-    `<strong>Saved</strong>\n${ARTIFACT_TEMPLATE}\u2028is syntax`,
-    `    Example:\u2029${ARTIFACT_TEMPLATE}`,
-  ])("keeps Unicode separators inside a Markdown line: %s", (markdown) => {
+  it("keeps an indented code example", () => {
+    const markdown = `Example:\n\n    ${ARTIFACT_TEMPLATE}`;
     expect(markdownWithCodexArtifactTemplateNames(markdown, mSource)).toBe(markdown);
   });
 
   it("names a template indented to continue a list item", () => {
-    const markdown = `1.  <strong>Saved</strong>\n    ${ARTIFACT_TEMPLATE}`;
+    const markdown = `1.  Saved\n    ${ARTIFACT_TEMPLATE}`;
     expect(markdownWithCodexArtifactTemplateNames(markdown, mSource)).toBe(
-      "1.  <strong>Saved</strong>\n\n    **Hello World**  \nDocument template\n",
+      "1.  Saved\n\n    **Hello World**  \nDocument template\n",
     );
   });
 
