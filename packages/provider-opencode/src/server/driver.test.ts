@@ -5,7 +5,13 @@ import * as NodePath from "node:path";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import { ProviderSessionId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
+  MessageId,
+  ProviderSessionId,
+  ProviderThreadId,
+  ProviderTurnId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
 import {
   ProviderInstanceId,
   type ResolvedProviderInstanceEnvironment,
@@ -13,6 +19,7 @@ import {
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import type { OpenCodeSettings } from "../settings.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -195,6 +202,72 @@ it.layer(layer)("OpenCodeDriver runtime selection", (it) => {
         }),
       );
       assert.deepStrictEqual(serverStarts, ["start"]);
+    }),
+  );
+
+  it.effect("asks OpenCode 2 which steers it read before any session opens", () =>
+    Effect.gen(function* () {
+      const replay = replayOpenCodeServer(OPENCODE_2_RESPONSES, "secret");
+      const readId = MessageId.make("message:read");
+      const unreadId = MessageId.make("message:unread");
+      const http = HttpClient.make((request) => {
+        const path = decodeURIComponent(new URL(request.url).pathname);
+        if (!path.startsWith("/api/session/ses_cut/message/")) return replay.execute(request);
+        const messageID = path.slice("/api/session/ses_cut/message/".length);
+        return Effect.succeed(
+          HttpClientResponse.fromWeb(
+            request,
+            messageID === `msg_t3_steer_ses_cut:${readId}`
+              ? Response.json({
+                  data: { id: messageID, type: "user", text: "steered", time: { created: 1 } },
+                })
+              : Response.json(
+                  {
+                    _tag: "MessageNotFoundError",
+                    sessionID: "ses_cut",
+                    messageID,
+                    message: "Message not found",
+                  },
+                  { status: 404 },
+                ),
+          ),
+        );
+      });
+      const instance = yield* create(
+        { serverUrl: "http://127.0.0.1:4096", serverPassword: "secret" },
+        http,
+      );
+      const now = yield* DateTime.now;
+      const providerTurnId = ProviderTurnId.make("turn:cut");
+      const read = yield* instance.orchestrationAdapter.readSteers!({
+        cwd: null,
+        providerThread: {
+          id: ProviderThreadId.make("provider-thread:cut"),
+          driver: OpenCodeDriver.driverKind,
+          providerInstanceId: instance.instanceId,
+          providerSessionId: null,
+          appThreadId: ThreadId.make("thread:cut"),
+          ownerNodeId: null,
+          nativeThreadRef: {
+            driver: OpenCodeDriver.driverKind,
+            nativeId: "ses_cut",
+            strength: "strong",
+          },
+          nativeConversationHeadRef: null,
+          status: "idle",
+          firstRunOrdinal: null,
+          lastRunOrdinal: null,
+          handoffIds: [],
+          forkedFrom: null,
+          createdAt: now,
+          updatedAt: now,
+        },
+        steers: [
+          { providerTurnId, messageId: unreadId },
+          { providerTurnId, messageId: readId },
+        ],
+      });
+      assert.deepStrictEqual(read, [readId]);
     }),
   );
 

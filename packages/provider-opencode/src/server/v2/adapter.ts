@@ -8134,6 +8134,35 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     planSelectionTransition: Effect.fn("OpencodeAdapter.planSelectionTransition")(function () {
       return Effect.succeed(turnScopedSelectionTransition());
     }),
+    readSteers: Effect.fn("OpenCode2Adapter.readSteers")(
+      function* ({ providerThread, steers }) {
+        const sessionId = providerThread.nativeThreadRef?.nativeId;
+        if (sessionId == null) return [];
+        // A steer OpenCode has not read is in its inbox, not its messages.
+        const read = yield* server.withConnection(({ client }) =>
+          Effect.filter(steers, ({ messageId }) =>
+            client.session.message
+              .get({
+                sessionID: Session.ID.make(sessionId),
+                messageID: steerPromptId(sessionId, messageId),
+              })
+              .pipe(
+                Effect.as(true),
+                Effect.catchTags({
+                  MessageNotFoundError: () => Effect.succeed(false),
+                  SessionNotFoundError: () => Effect.succeed(false),
+                }),
+              ),
+          ),
+        );
+        return read.map(({ messageId }) => messageId);
+      },
+      // Startup waits for this, and it can start a server.
+      Effect.timeout(REQUEST_REPLY_TIMEOUT),
+      Effect.catch((cause) =>
+        Effect.logWarning("Could not check which steers OpenCode read.", cause).pipe(Effect.as([])),
+      ),
+    ),
     // The session borrows the instance's server for as long as it is open, so a
     // spawned server is not idle-stopped under a long tool call.
     openSession: Effect.fn("OpenCode2Adapter.borrowAndOpenSession")(
