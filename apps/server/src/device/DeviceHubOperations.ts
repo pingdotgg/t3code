@@ -46,6 +46,7 @@ const ADB_DEVICES_TIMEOUT = Duration.seconds(10);
 const ANDROID_SPAWN_REGISTER_TIMEOUT = Duration.seconds(30);
 // Let the hub's 30 s simctl timeout report its cause first.
 const LIST_TIMEOUT_SECONDS = 40;
+const SIMCTL_LIST_TIMEOUT_MS = 30_000;
 // expo-device-hub 0.19.1 reports a failed simulator listing only as text; its error ids are hashes.
 const SIMULATOR_LIST_FAILED =
   /^\[apple-utils\] (?:Failed to (?:run `xcrun simctl list devices|parse JSON output:|list devices:)|`xcrun simctl list devices --json` did not respond within )/;
@@ -75,16 +76,17 @@ const HubDeviceList = Schema.Struct({
     Schema.Array(Schema.Struct({ message: Schema.String, error: Schema.optional(Schema.String) })),
   ),
 });
-const IosGridDeviceList = Schema.Struct({
-  devices: Schema.Array(
-    Schema.Struct({
-      device: Schema.String,
-      name: Schema.String,
-      runtime: Schema.String,
-      state: Schema.String,
-    }),
-  ),
-});
+const SimctlDeviceList = Schema.fromJsonString(
+  Schema.Struct({
+    devices: Schema.Record(
+      Schema.String,
+      Schema.Array(
+        Schema.Struct({ udid: Schema.String, name: Schema.String, state: Schema.String }),
+      ),
+    ),
+  }),
+);
+const decodeSimctlDeviceList = Schema.decodeUnknownOption(SimctlDeviceList);
 const HubActionResult = Schema.Struct({
   ok: Schema.Boolean,
   id: Schema.optional(Schema.String),
@@ -223,15 +225,43 @@ export const makeDeviceHubOperations = (options: {
     );
   });
 
+  // /api/devices omits simulators that were never booted. serve-sim's grid lists them, but
+  // answers a failed or slow `simctl` with an empty list, as if no runtime were installed.
+  const listSimulators = Effect.gen(function* () {
+    if (!(yield* options.platformAvailable("ios"))) return [];
+    const listed = yield* run("xcrun", ["simctl", "list", "devices", "available", "--json"], {
+      timeoutMs: SIMCTL_LIST_TIMEOUT_MS,
+    });
+    if (listed.code !== 0) return undefined;
+    const decoded = Option.getOrUndefined(decodeSimctlDeviceList(listed.stdout));
+    if (!decoded) return undefined;
+    return Object.entries(decoded.devices).flatMap(([runtime, simulators]) => {
+      const version = /\.SimRuntime\.iOS-(\d+(?:-\d+)*)$/.exec(runtime)?.[1];
+      if (version === undefined) return [];
+      return simulators.map((simulator): HostDevice => ({
+        id: simulator.udid,
+        name: simulator.name,
+        version: `iOS ${version.replaceAll("-", ".")}`,
+        platform: "ios",
+        booted: simulator.state === "Booted",
+        physical: false,
+      }));
+    });
+  });
+
   const list: DeviceOperations["list"] = Effect.gen(function* () {
-    const listed = yield* fetchJson(
-      HttpClientRequest.get(`${origin}/api/devices`),
-      HubDeviceList,
-    ).pipe(
-      Effect.mapError(
-        (cause) => new DeviceOperationError({ operation: "list", reason: "request_failed", cause }),
-      ),
-      Effect.timeoutOption(Duration.seconds(LIST_TIMEOUT_SECONDS)),
+    const [listed, simulators] = yield* Effect.all(
+      [
+        fetchJson(HttpClientRequest.get(`${origin}/api/devices`), HubDeviceList).pipe(
+          Effect.mapError(
+            (cause) =>
+              new DeviceOperationError({ operation: "list", reason: "request_failed", cause }),
+          ),
+          Effect.timeoutOption(Duration.seconds(LIST_TIMEOUT_SECONDS)),
+        ),
+        listSimulators,
+      ],
+      { concurrency: "unbounded" },
     );
     if (Option.isNone(listed)) {
       return {
@@ -265,42 +295,18 @@ export const makeDeviceHubOperations = (options: {
         const head = errorHead(error.error ?? "");
         return boundDiagnostics(head ? `${error.message} ${head}` : error.message);
       }) ?? [];
-    let iosDiscoveryIncomplete = false;
-    if (yield* options.platformAvailable("ios")) {
-      // /api/devices omits simulators with no usage history; the grid still lists them.
-      // serve-sim returns HTTP 200 with [] when `simctl list` fails, so an empty grid is incomplete.
-      const grid = yield* hubJson(
-        HttpClientRequest.get(`${origin}${vendorPrefix("ios")}/grid/api`),
-        IosGridDeviceList,
-        "list",
-      ).pipe(Effect.result);
-      if (grid._tag === "Failure" || grid.success.devices.length === 0) {
-        iosDiscoveryIncomplete = true;
+    const simulatorsUnlisted =
+      hubList.simulators.length === 0 &&
+      (hubList.errors ?? []).some((error) => SIMULATOR_LIST_FAILED.test(error.message));
+    if (simulators === undefined) {
+      if (!simulatorsUnlisted) {
         details.push(
-          "Could not list all iOS simulators. Recently used simulators remain available.",
+          "Could not list all iOS simulators (xcrun simctl list devices). Recently used simulators remain available.",
         );
-      } else {
-        for (const device of grid.success.devices) {
-          if (
-            !/^iOS-\d+(?:-\d+)*$/.test(device.runtime) ||
-            devices.some(
-              (listed) =>
-                listed.platform === "ios" &&
-                listed.id.toUpperCase() === device.device.toUpperCase(),
-            )
-          ) {
-            continue;
-          }
-          devices.push({
-            id: device.device,
-            name: device.name,
-            version: device.runtime.replace("iOS-", "iOS ").replaceAll("-", "."),
-            platform: "ios",
-            booted: device.state === "Booted",
-            physical: false,
-          });
-        }
       }
+    } else {
+      const listedIds = new Set(hubList.simulators.map((device) => device.id));
+      devices.push(...simulators.filter((device) => !listedIds.has(device.id)));
     }
     let androidDiscoveryIncomplete = false;
     if (androidAvailable) {
@@ -339,14 +345,11 @@ export const makeDeviceHubOperations = (options: {
         }
       }
     }
-    const simulatorsUnlisted =
-      hubList.simulators.length === 0 &&
-      (hubList.errors ?? []).some((error) => SIMULATOR_LIST_FAILED.test(error.message));
     return {
       devices,
       detail: details.join("\n") || undefined,
       androidDiscoveryIncomplete,
-      ...(iosDiscoveryIncomplete || simulatorsUnlisted
+      ...(simulators === undefined || simulatorsUnlisted
         ? { incompletePlatforms: ["ios"] as const }
         : {}),
     };
