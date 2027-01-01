@@ -264,7 +264,7 @@ const ThreadListTool = Tool.make("t3_thread_list", {
 
 const ThreadReadTool = Tool.make("t3_thread_read", {
   description:
-    "Read any thread by id. View `messages` (default) or `activity` (all items). Newest first; older: `beforePosition=earlierPosition`; from the start: `afterPosition=-1`, then `nextPosition`. Cut-off text: `itemId`, `textOffset=nextTextOffset`. Reading a child's final result marks it delivered. In your reply, name it as its `link` verbatim.",
+    "Read by thread ID. `messages` (default) or `activity` (yours omits successful thread reads; fetch by `itemId`). Newest first; older: `beforePosition=earlierPosition`; forward: `afterPosition=-1`, then `nextPosition`. Resume `itemId` via `textOffset=nextTextOffset`. Reading a child's final result marks it delivered. Cite `link` verbatim.",
   parameters: OrchestratorMcpThreadReadInput,
   success: OrchestratorMcpThreadReadPage,
   failure: OrchestratorMcpFailure,
