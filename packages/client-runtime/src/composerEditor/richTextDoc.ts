@@ -475,8 +475,7 @@ function codeBlockSource(
   }
   // Close before a following block so rebuilding does not absorb it as code.
   if (!close && followed) close = `\n${fence}`;
-  const newline = content || attrs.hasBodyLine ? "\n" : "";
-  return { open: `${fence}${language}${newline}`, content, close };
+  return { open: `${fence}${language}${content || attrs.hasBodyLine ? "\n" : ""}`, content, close };
 }
 
 const ComposerListItemExtension = ListItem.extend({
