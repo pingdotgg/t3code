@@ -37,6 +37,8 @@ export interface ProviderAuthController {
     methodId?: string,
     returnUrl?: string,
     callbackMode?: "server" | "client",
+    /** Completes once a provider that began signed out is verified as signed in some other way. */
+    signedInElsewhere?: Effect.Effect<void>,
   ) => Effect.Effect<ProviderAuthState, ProviderSetupError>;
   readonly complete: (
     ownerSessionId: string,
