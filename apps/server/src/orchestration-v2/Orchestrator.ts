@@ -62,6 +62,7 @@ import {
   isListedThreadLineage,
   sameThreadGroup,
   ORCHESTRATION_V2_HANDOFF_BLOCKING_RUN_STATUSES,
+  ORCHESTRATION_V2_BACKGROUND_WORK_RUNNING_CODE,
   ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE,
   idleCompactionOf,
   isCompactionCommandMessage,
@@ -21818,6 +21819,54 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
     }
   });
+  // The sending agent was told "started" before the provider refused to end its background work, so
+  // it hears that the message was lost. Only the run's current message: a restarted run also holds
+  // ones an earlier attempt delivered.
+  const notifyRefusedMessageSender = Effect.fn("Orchestrator.notifyRefusedMessageSender")(
+    function* (threadId: ThreadId, run: OrchestrationV2Run) {
+      const { thread, messages, turnItems } = yield* projectionStore.getThreadRecords(
+        threadId,
+        ["messages", "turnItems"],
+        {
+          messageIds: [run.userMessageId],
+          turnItemTypes: ["error"],
+          turnItemRunIds: [run.id],
+        },
+      );
+      const message = messages[0];
+      const senderThreadId = message?.senderThreadId;
+      if (
+        message === undefined ||
+        senderThreadId === undefined ||
+        senderThreadId === threadId ||
+        // A parent hears of its follow-up as that task's failed result.
+        (run.delegatedTaskId !== undefined && senderThreadId === thread.lineage.parentThreadId) ||
+        latestRootProviderFailure(run, turnItems)?.code !==
+          ORCHESTRATION_V2_BACKGROUND_WORK_RUNNING_CODE
+      )
+        return;
+      const sender = yield* projectionStore.getThreadShell(senderThreadId);
+      if (sender === null || sender.archivedAt !== null) return;
+      const key = `${threadId}:${message.id}`;
+      yield* dispatchWithReceipt({
+        type: "message.dispatch",
+        commandId: CommandId.make(`server:refused-message:${key}`),
+        threadId: senderThreadId,
+        messageId: MessageId.make(`message:refused-message:${key}`),
+        text: `Your message to thread ${threadId} was not delivered: that thread has background or scheduled work that starting this turn would have cancelled. T3 Code will not retry it. Sending it again now would likely fail the same way. Wait until that work ends, then send it again with t3_thread_send if it still matters: "${message.text}"`,
+        notification: {
+          source: { kind: "system" },
+          outcome: "failed",
+          summary: "Message not delivered",
+          threads: [{ threadId }],
+        },
+        attachments: [],
+        dispatchMode: { type: "queue_after_active" },
+        createdBy: "agent",
+        creationSource: "server",
+      });
+    },
+  );
   // Only these reactions tell a parent about its child before a restart; a dropped one leaves its task running.
   const updateDelegatedParentTask = Effect.fn("Orchestrator.updateDelegatedParentTask")(function* (
     childThreadId: ThreadId,
@@ -21952,6 +22001,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             Effect.logWarning("Failed to tell a sender its steer was dropped", { threadId, cause }),
           ),
         );
+        if (run.status === "failed") {
+          yield* notifyRefusedMessageSender(threadId, run).pipe(
+            Effect.catchCause((cause) =>
+              Effect.logWarning("Failed to tell a sender its message was refused", {
+                threadId,
+                cause,
+              }),
+            ),
+          );
+        }
       }
       yield* parentUpdates.run(threadId, updateDelegatedParentTask(threadId, run.id));
     },
