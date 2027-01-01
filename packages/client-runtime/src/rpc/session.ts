@@ -309,6 +309,8 @@ export interface RpcSession {
   readonly probe: Effect.Effect<void, ConnectionAttemptError>;
   /** Frames received so far: proof the socket is alive that needs no reply. */
   readonly inboundFrames: Effect.Effect<number>;
+  /** Resolves immediately once inboundFrames exceeds afterCount (event-driven, no polling). */
+  readonly awaitNextFrame?: (afterCount: number) => Effect.Effect<void>;
   /** Whether a request went out after the last frame came in. */
   readonly awaitingReply: Effect.Effect<boolean>;
   /** Wakes the supervisor on the first request after a frame, including one already sent. */
@@ -587,12 +589,18 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
     // The protocol never reopens its socket, so every frame counted here came
     // from this session's one socket.
     let inboundFrames = 0;
+    const frameWaiters = new Set<() => void>();
     const awaitingReply = yield* Latch.make();
     const countingWebSocketConstructor: typeof webSocketConstructor = (url, options) => {
       const socket = webSocketConstructor(url, options);
       socket.addEventListener("message", () => {
         inboundFrames += 1;
         awaitingReply.closeUnsafe();
+        if (frameWaiters.size > 0) {
+          const waiters = Array.from(frameWaiters);
+          frameWaiters.clear();
+          for (const wake of waiters) wake();
+        }
       });
       return socket;
     };
@@ -1150,6 +1158,18 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
       probe,
       socketOpened,
       inboundFrames: Effect.sync(() => inboundFrames),
+      awaitNextFrame: (afterCount) =>
+        Effect.callback<void>((resume) => {
+          if (inboundFrames > afterCount) {
+            resume(Effect.void);
+            return;
+          }
+          const wake = () => resume(Effect.void);
+          frameWaiters.add(wake);
+          return Effect.sync(() => {
+            frameWaiters.delete(wake);
+          });
+        }),
       awaitingReply: Effect.sync(() => awaitingReply.isOpen()),
       awaitRequest: awaitingReply.await,
       // The config stream also fails on disconnect, and only it can report a decode failure.

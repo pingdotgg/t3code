@@ -129,11 +129,19 @@ const subscribeVisibility =
 export const subscribeWindowInView = subscribeVisibility(windowListeners);
 export const subscribePageInView = subscribeVisibility(pageListeners);
 
-/** Fires each time the main window's page comes back into view. */
+/** Fires each time the main window's page comes back into view or restores from bfcache. */
 export function subscribePageReturn(listener: () => void): () => void {
-  return subscribePageInView(() => {
+  const stopVisibility = subscribePageInView(() => {
     if (isPageInView(window)) listener();
   }, window);
+  const onPageShow = (event: PageTransitionEvent) => {
+    if (event.persisted && isPageInView(window)) listener();
+  };
+  window.addEventListener("pageshow", onPageShow);
+  return () => {
+    window.removeEventListener("pageshow", onPageShow);
+    stopVisibility();
+  };
 }
 
 /**

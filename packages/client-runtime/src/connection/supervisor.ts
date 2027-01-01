@@ -1404,7 +1404,13 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       case "RetryRequested":
         return QUICK_CONNECTION_PROBE_TIMEOUT;
       case "NetworkChanged":
-        return next.network === "offline" ? QUICK_CONNECTION_PROBE_TIMEOUT : undefined;
+        if (next.network === "offline") return QUICK_CONNECTION_PROBE_TIMEOUT;
+        if (next.network === "online") {
+          return answersQuickly(routeKind)
+            ? QUICK_CONNECTION_PROBE_TIMEOUT
+            : CONNECTION_PROBE_TIMEOUT;
+        }
+        return undefined;
       case "Wakeup":
         if (next.reason === "application-active") {
           return CONNECTION_PROBE_TIMEOUT;
@@ -1458,13 +1464,16 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     const socketSilent = lease.session.inboundFrames.pipe(
       Effect.map((frames) => frames === framesBefore),
     );
-    // The session only counts frames, so a host check slower than the probe
-    // deadline would otherwise hide a frame until after the socket is replaced.
-    const frameArrives = Effect.sleep(FRAME_CHECK_EVERY).pipe(
-      Effect.andThen(socketSilent),
-      Effect.repeat({ while: (silent) => silent }),
-      Effect.as("alive" as const),
-    );
+    // Wake immediately on the next inbound frame when the session supports event-driven
+    // frame notifications, avoiding up to 100ms polling lag and repeated timer wakeups.
+    const frameArrives =
+      lease.session.awaitNextFrame !== undefined
+        ? lease.session.awaitNextFrame(framesBefore).pipe(Effect.as("alive" as const))
+        : Effect.sleep(FRAME_CHECK_EVERY).pipe(
+            Effect.andThen(socketSilent),
+            Effect.repeat({ while: (silent) => silent }),
+            Effect.as("alive" as const),
+          );
     const hostAnswersWhileSilent = Effect.gen(function* () {
       // A radio still waking up or a stale pooled connection can fail one check.
       let checkedAt = yield* Clock.monotonicTimeNanos;

@@ -33,6 +33,7 @@ function isSurrogatePairAt(text: string, index: number, code: number): boolean {
 // No JSON message starts with a record separator. It marks every part but the last.
 const PART_PREFIX = "\u001e";
 const LONG_ASCII_RUN = 16;
+const HAS_NON_ASCII = /[^\0-\x7f]/;
 
 /** Every part of a split message but its last. */
 export const isSocketFramePart = (frame: string): boolean => frame.startsWith(PART_PREFIX);
@@ -59,10 +60,22 @@ export function splitSocketFrame(
 ): Arr.NonEmptyReadonlyArray<string> {
   // UTF-8 spends at most 3 bytes on a UTF-16 code unit.
   if (frame.length * 3 <= partBytes) return [frame];
+  const payload = partBytes - PART_PREFIX.length;
+  // Pure ASCII frames map 1:1 from UTF-16 code units to UTF-8 bytes, avoiding per-char scans
+  // for both 16-48 KiB single-part JSON frames and large multi-part ASCII snapshots/diffs.
+  if (Number.isInteger(payload) && payload > 0 && !HAS_NON_ASCII.test(frame)) {
+    if (frame.length <= partBytes) return [frame];
+    const parts: Array<string> = [];
+    let start = 0;
+    while (frame.length - start > partBytes) {
+      parts.push(PART_PREFIX + frame.slice(start, start + payload));
+      start += payload;
+    }
+    return Arr.append(parts, frame.slice(start));
+  }
   const parts: Array<string> = [];
   let start = 0;
   let index = 0;
-  const payload = partBytes - PART_PREFIX.length;
   const nonAscii = Number.isInteger(payload) && payload > 0 ? /[^\0-\x7f]/g : null;
   // Short ASCII runs stay in the byte loop, so dense non-Latin text never pays for a
   // regex call. 0 (never reached by the counter) disables the skip; Infinity would
@@ -125,16 +138,17 @@ export function splitLargeSocketFrames(socket: Socket.Socket): Socket.Socket {
 export function joinSocketFrameParts(socket: Socket.Socket): Socket.Socket {
   return Socket.make({
     reader: Effect.map(socket.reader, (reader) => {
-      let pending = "";
+      const pendingParts: Array<string> = [];
       const join = (frame: string | Uint8Array) => {
         if (typeof frame !== "string") return frame;
         if (isSocketFramePart(frame)) {
-          pending += frame.slice(PART_PREFIX.length);
+          pendingParts.push(frame.slice(PART_PREFIX.length));
           return PART_RECEIVED_FRAME;
         }
-        if (pending === "") return frame;
-        const whole = pending + frame;
-        pending = "";
+        if (pendingParts.length === 0) return frame;
+        pendingParts.push(frame);
+        const whole = pendingParts.join("");
+        pendingParts.length = 0;
         return whole;
       };
       return {

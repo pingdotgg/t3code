@@ -1740,16 +1740,20 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
             threadError(`Failed to prepare orchestration V2 thread ${input.threadId} replay`),
           ),
         );
+      // An idle thread's cursor sits at its own high-water: nothing was missed, so skip
+      // prunedThroughSequence, getAgentReplayStats, and loadReplayThrough completely.
+      if (input.afterSequence === highWater) {
+        return initialThenLive([], highWater);
+      }
+      if (input.afterSequence > highWater) {
+        return yield* snapshotThenLive();
+      }
       const prunedThrough = yield* applicationEvents.prunedThroughSequence.pipe(
         Effect.mapError(
           threadError(`Failed to prepare orchestration V2 thread ${input.threadId} replay`),
         ),
       );
-      // An idle thread's cursor sits at its own high-water: nothing was missed, so replay nothing.
-      if (
-        input.afterSequence > highWater ||
-        (input.afterSequence < highWater && input.afterSequence < prunedThrough)
-      ) {
+      if (input.afterSequence < prunedThrough) {
         return yield* snapshotThenLive();
       }
       const stats = yield* applicationEvents

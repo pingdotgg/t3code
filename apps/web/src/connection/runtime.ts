@@ -63,7 +63,7 @@ const layerProvidedClientConnection = layerClientState.pipe(
   Layer.provideMerge(
     Connection.layerWithOptions({
       ...WEB_SERVER_CONFIG_SUBSCRIPTION_OPTIONS,
-      pingInterval: "10 seconds",
+      pingInterval: "5 seconds",
     }),
   ),
   Layer.provideMerge(
