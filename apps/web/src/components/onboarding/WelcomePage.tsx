@@ -304,7 +304,9 @@ export function WelcomePage({
   };
   const cancelable = onCancel !== undefined;
   const cancel = useEffectEvent((event: KeyboardEvent) => {
-    if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return;
+    if (event.key !== "Escape" || event.defaultPrevented || event.repeat) return;
+    if (event.isComposing || event.keyCode === 229) return;
+    if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
     if (isImporting || holdPageRef.current) return;
     onCancel?.();
   });
