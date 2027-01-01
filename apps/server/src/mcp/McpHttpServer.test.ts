@@ -1100,25 +1100,22 @@ it.effect("runs work after a written tool reply, never after a cancelled call's 
         capabilities: new Set(["orchestration"]),
       });
       const held = yield* Deferred.make<void>();
-      const written = yield* Deferred.make<void>();
-      const ran: Array<{ hold: boolean; replyWritten: boolean; tag?: string }> = [];
+      const ran = yield* Queue.unbounded<{ hold: boolean; replyWritten: boolean }>();
       const ProbeToolkit = Toolkit.make(
         Tool.make("probe", {
           description: "Defers work until its reply is written.",
-          parameters: Schema.Struct({
-            hold: Schema.Boolean,
-            tag: Schema.optional(Schema.String),
-          }),
+          parameters: Schema.Struct({ hold: Schema.Boolean }),
           success: Schema.Struct({ ok: Schema.Boolean }),
           dependencies: [McpInvocationContext.McpInvocationContext],
         }),
       );
       const layerServer = McpHttpServer.layerMcpTransport(
-        Layer.mergeAll(
+        Layer.merge(
+          McpHttpServer.layerToolSearch,
           McpHttpServer.toolkitRegistration(
             ProbeToolkit,
             McpToolAccess.toLayer(ProbeToolkit, {
-              probe: McpToolAccess.reads(({ hold, tag }) =>
+              probe: McpToolAccess.reads(({ hold }) =>
                 Effect.gen(function* () {
                   const scope = yield* McpInvocationContext.McpInvocationContext;
                   const request = Option.getOrThrow(
@@ -1126,18 +1123,9 @@ it.effect("runs work after a written tool reply, never after a cancelled call's 
                   );
                   const reply = NodeHttpServerRequest.toServerResponse(request);
                   yield* scope.afterResponseSent!(
-                    Effect.sync(() =>
-                      ran.push({
-                        hold,
-                        replyWritten: reply.writableFinished,
-                        ...(tag === undefined ? {} : { tag }),
-                      }),
-                    ).pipe(
-                      Effect.andThen(
-                        tag === "direct" ? Deferred.succeed(written, undefined) : Effect.void,
-                      ),
-                      Effect.asVoid,
-                    ),
+                    Effect.suspend(() =>
+                      Queue.offer(ran, { hold, replyWritten: reply.writableFinished }),
+                    ).pipe(Effect.asVoid),
                   );
                   if (hold) {
                     yield* Deferred.succeed(held, undefined);
@@ -1148,7 +1136,6 @@ it.effect("runs work after a written tool reply, never after a cancelled call's 
               ),
             }),
           ),
-          McpHttpServer.layerToolSearch,
         ),
       ).pipe(
         Layer.provide(ServerSettings.layerTest()),
@@ -1181,16 +1168,9 @@ it.effect("runs work after a written tool reply, never after a cancelled call's 
         "mcp-session-id": initialize.headers["mcp-session-id"]!,
         "mcp-protocol-version": "2025-06-18",
       };
-      const call = (id: number, hold: boolean, tag?: string) =>
+      const call = (id: number, hold: boolean) =>
         post(
-          {
-            id,
-            method: "tools/call",
-            params: {
-              name: "probe",
-              arguments: { hold, ...(tag === undefined ? {} : { tag }) },
-            },
-          },
+          { id, method: "tools/call", params: { name: "probe", arguments: { hold } } },
           session,
         ).pipe(
           Effect.flatMap((response) =>
@@ -1203,14 +1183,17 @@ it.effect("runs work after a written tool reply, never after a cancelled call's 
       yield* post({ method: "notifications/cancelled", params: { requestId: 2 } }, session);
       expect(yield* Fiber.join(cancelled)).toEqual({ status: 200, text: "" });
 
-      // Stateless 2026-07-28 requests have no McpServerClient; tool_call must forward requestId.
+      expect((yield* call(3, false)).text).toContain('"ok":true');
+      expect(yield* Queue.take(ran)).toEqual({ hold: false, replyWritten: true });
+
+      // Stateless requests carry no McpServerClient, so tool_call builds one for the inner call.
       const proxied = yield* post(
         {
-          id: "proxy-2026",
+          id: 4,
           method: "tools/call",
           params: {
             name: "tool_call",
-            arguments: { name: "probe", arguments: { hold: false, tag: "proxy-2026" } },
+            arguments: { name: "probe", arguments: { hold: false } },
             _meta: {
               "io.modelcontextprotocol/protocolVersion": "2026-07-28",
               "io.modelcontextprotocol/clientCapabilities": {},
@@ -1224,15 +1207,9 @@ it.effect("runs work after a written tool reply, never after a cancelled call's 
           "mcp-name": "tool_call",
           "t3-tool-exposure": "deferred-proxy",
         },
-      ).pipe(Effect.flatMap((response) => response.text));
-      expect(proxied).toContain('"ok":true');
-
-      expect((yield* call(3, false, "direct")).text).toContain('"ok":true');
-      yield* Deferred.await(written);
-      expect(ran).toEqual([
-        { hold: false, replyWritten: true, tag: "proxy-2026" },
-        { hold: false, replyWritten: true, tag: "direct" },
-      ]);
+      );
+      expect(yield* proxied.text).toContain('"ok":true');
+      expect(yield* Queue.take(ran)).toEqual({ hold: false, replyWritten: true });
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );

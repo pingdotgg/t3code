@@ -301,34 +301,14 @@ describe("orchestrator MCP toolkit", () => {
           capabilities: new Set(["orchestration"]),
           issuedAt: 1,
         };
-        const invoke = <E = never>(
-          name: string,
-          args: Record<string, unknown>,
-          scope = invocation,
-          beforeAfterSend?: Effect.Effect<void, E>,
-        ) =>
-          Effect.gen(function* () {
-            const afterSend: Array<Effect.Effect<void>> = [];
-            const result = yield* server.callTool({ name, arguments: args }).pipe(
-              Effect.provideService(McpInvocationContext.McpInvocationContext, {
-                ...scope,
-                afterResponseSent: (work) =>
-                  Effect.sync(() => {
-                    afterSend.push(work);
-                  }),
-              }),
-              Effect.provideService(McpSchema.McpServerClient, client),
-            );
-            if (beforeAfterSend !== undefined) {
-              yield* beforeAfterSend;
-            }
-            if (!result.isError) {
-              for (const work of afterSend) {
-                yield* work;
-              }
-            }
-            return result;
-          });
+        const invoke = (name: string, args: Record<string, unknown>, scope = invocation) =>
+          server.callTool({ name, arguments: args }).pipe(
+            Effect.provideService(McpInvocationContext.McpInvocationContext, {
+              afterResponseSent: (work) => work,
+              ...scope,
+            }),
+            Effect.provideService(McpSchema.McpServerClient, client),
+          );
 
         const delegationStartSequence = yield* orchestrator.getThreadEventSequence(parentThreadId);
         const delegatedCall = yield* invoke("delegate_task", {
@@ -744,12 +724,8 @@ describe("orchestrator MCP toolkit", () => {
         }
         let text = finalItem!.text ?? "";
         let nextTextOffset = finalItem?.nextTextOffset ?? null;
+        let acknowledge = Effect.void;
         while (nextTextOffset !== null) {
-          const beforeContinuation = yield* orchestrator.getThreadProjection(parentThreadId);
-          expect(
-            beforeContinuation.subagents.find((task) => task.id === queuedFollowup.taskId)
-              ?.completionDelivery?.state,
-          ).toBe("claimed");
           const continuation = yield* invoke(
             "t3_thread_read",
             {
@@ -758,21 +734,26 @@ describe("orchestrator MCP toolkit", () => {
               textOffset: nextTextOffset,
               maxCharsPerItem: 50_000,
             },
-            invocation,
-            // Even on the final chunk, acknowledgement waits until the reply is written.
-            Effect.gen(function* () {
-              const beforeWrite = yield* orchestrator.getThreadProjection(parentThreadId);
-              expect(
-                beforeWrite.subagents.find((task) => task.id === queuedFollowup.taskId)
-                  ?.completionDelivery?.state,
-              ).toBe("claimed");
-            }),
+            {
+              ...invocation,
+              afterResponseSent: (work) =>
+                Effect.sync(() => {
+                  acknowledge = work;
+                }),
+            },
           ).pipe(Effect.withTracer(tracer));
+          // Even the page that completes the result leaves the wake claimed until its reply is written.
+          const beforeWrite = yield* orchestrator.getThreadProjection(parentThreadId);
+          expect(
+            beforeWrite.subagents.find((task) => task.id === queuedFollowup.taskId)
+              ?.completionDelivery?.state,
+          ).toBe("claimed");
           const nextPage = yield* decodeThreadRead(continuation.structuredContent);
           text += nextPage.items[0]?.text ?? "";
           nextTextOffset = nextPage.items[0]?.nextTextOffset ?? null;
         }
         expect(text).toBe(result);
+        yield* acknowledge.pipe(Effect.withTracer(tracer));
         // The acknowledgement reads the task and its spawning run by id, not the parent's history.
         expect(acknowledgementReads.length).toBeGreaterThan(0);
         expect(
