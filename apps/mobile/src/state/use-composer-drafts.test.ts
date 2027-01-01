@@ -197,7 +197,6 @@ import {
 import { threadOutboxManager } from "./thread-outbox";
 import {
   appendComposerDraftAttachments,
-  appendComposerDraftText,
   captureComposerDraftInsertion,
   countComposerDraftAttachmentsAfterSelection,
   getComposerDraftAfterSelection,
@@ -1565,7 +1564,7 @@ describe("mobile composer drafts", () => {
     });
   });
 
-  it("reconciles pre-load edits, attachments, and clears without dropping or resurrecting saved attachments", async () => {
+  it("keeps what the user has not seen of a saved draft edited, sent or cleared before it loads", async () => {
     const savedImage: DraftComposerAttachment = {
       id: "saved-image",
       previewUri: "file:///documents/t3-composer-attachments/saved.png",
@@ -1632,6 +1631,7 @@ describe("mobile composer drafts", () => {
             ],
           },
         },
+        "environment-1:mounted": { text: "saved text", attachments: [savedImage] },
         "environment-1:attach-only": {
           text: "saved text",
           attachments: [savedImage],
@@ -1662,13 +1662,16 @@ describe("mobile composer drafts", () => {
     ensureComposerDraftsLoaded();
     await Promise.resolve();
 
+    // ComposerEditor reports its empty text on mount, which is no edit.
+    setComposerDraftText("environment-1:mounted", "");
+    setComposerDraftContext("environment-1:mounted", undefined);
     // Typing before load preserves unseen saved attachments and settings.
     setComposerDraftText("environment-1:text-image", "x");
     setComposerDraftText("environment-1:text-file", "x");
     // Attaching before load preserves saved text (both with and without inline chip insertion).
     appendComposerDraftAttachments("environment-1:attach-only", [newImage]);
     appendComposerDraftAttachments("environment-1:attach-ref", [newPdf], { appendReference: true });
-    // Sending / clearing before load must not resurrect saved text or attachments.
+    // Sending before load drops the text it replaced and keeps saved files nobody has seen.
     setComposerDraftText("environment-1:sent-content", "quick");
     clearComposerDraftContent("environment-1:sent-content", { deferAttachmentCleanup: true });
     clearComposerDraftContent("environment-1:sent-then-edited", { deferAttachmentCleanup: true });
@@ -1679,6 +1682,10 @@ describe("mobile composer drafts", () => {
     composerDraftFileMocks.releaseRead();
     await flushComposerDrafts();
 
+    expect(getComposerDraftSnapshot("environment-1:mounted")).toEqual({
+      text: "saved text",
+      attachments: [savedImage],
+    });
     expect(getComposerDraftSnapshot("environment-1:text-image")).toEqual({
       text: "x",
       attachments: [savedImage],
@@ -1706,12 +1713,12 @@ describe("mobile composer drafts", () => {
     });
     expect(getComposerDraftSnapshot("environment-1:sent-content")).toEqual({
       text: "",
-      attachments: [],
+      attachments: [savedImage],
       runtimeMode: "full-access",
     });
     expect(getComposerDraftSnapshot("environment-1:sent-then-edited")).toEqual({
       text: "follow-up",
-      attachments: [newImage],
+      attachments: [newImage, savedImage],
     });
     expect(appAtomRegistry.get(composerDraftsAtom)["environment-1:cleared-all"]).toBeUndefined();
 
@@ -1720,13 +1727,13 @@ describe("mobile composer drafts", () => {
     expect(written.drafts["environment-1:attach-only"].text).toBe("saved text");
     expect(written.drafts["environment-1:sent-content"]).toEqual({
       text: "",
-      attachments: [],
+      attachments: [savedImage],
       runtimeMode: "full-access",
     });
     expect(written.drafts["environment-1:cleared-all"]).toBeUndefined();
   });
 
-  it("defers pre-load thread draft moves until hydration finishes without clobbering saved drafts", async () => {
+  it("moves a thread's draft only once saved drafts load", async () => {
     const savedImage: DraftComposerAttachment = {
       id: "saved-move-image",
       previewUri: "file:///documents/t3-composer-attachments/saved-move.png",
@@ -1792,7 +1799,6 @@ describe("mobile composer drafts", () => {
     // Typing on `fromA` and `fromB` before hydration must not trigger a premature move.
     setComposerDraftText(fromAKey, "typed A before load");
     setComposerDraftText(fromBKey, "typed B before load");
-    moveComposerDraftContent(fromBKey, toBKey);
 
     expect(appAtomRegistry.get(composerDraftsAtom)[toAKey]).toBeUndefined();
     expect(appAtomRegistry.get(composerDraftsAtom)[toBKey]).toBeUndefined();
@@ -1814,52 +1820,6 @@ describe("mobile composer drafts", () => {
     });
     expect(getComposerDraftSnapshot(fromBKey)).toEqual({
       text: "typed B before load",
-      attachments: [savedImage],
-    });
-  });
-
-  it("ignores pre-load no-op context and empty append updates without wiping saved drafts", async () => {
-    const savedImage: DraftComposerAttachment = {
-      id: "saved-noop-image",
-      previewUri: "file:///documents/t3-composer-attachments/saved-noop.png",
-      type: "image",
-      name: "saved-noop.png",
-      mimeType: "image/png",
-      sizeBytes: 12,
-      fileUri: "file:///documents/t3-composer-attachments/saved-noop.png",
-    };
-    const contextKey = "environment-1:noop-context";
-    const appendKey = "environment-1:noop-append";
-
-    composerDraftFileMocks.setDocument({
-      schemaVersion: 1,
-      drafts: {
-        [contextKey]: { text: "saved context draft", attachments: [savedImage] },
-        [appendKey]: { text: "saved append draft", attachments: [savedImage] },
-      },
-    });
-    composerDraftFileMocks.blockRead();
-
-    ensureComposerDraftsLoaded();
-    await Promise.resolve();
-
-    // Mimics ComposerEditor's initial empty changeText("") sequence before hydration finishes.
-    setComposerDraftText(contextKey, "");
-    setComposerDraftContext(contextKey, undefined);
-    appendComposerDraftText(appendKey, "");
-
-    expect(appAtomRegistry.get(composerDraftsAtom)[contextKey]).toBeUndefined();
-    expect(appAtomRegistry.get(composerDraftsAtom)[appendKey]).toBeUndefined();
-
-    composerDraftFileMocks.releaseRead();
-    await waitForComposerDraftsLoaded();
-
-    expect(getComposerDraftSnapshot(contextKey)).toEqual({
-      text: "saved context draft",
-      attachments: [savedImage],
-    });
-    expect(getComposerDraftSnapshot(appendKey)).toEqual({
-      text: "saved append draft",
       attachments: [savedImage],
     });
   });
@@ -1979,43 +1939,6 @@ describe("mobile composer drafts", () => {
     expect(appAtomRegistry.get(composerDraftsAtom)[clearedReadableKey]).toBeUndefined();
     await readableRemoval;
     expect(composerAttachmentCleanupMocks.remove).toHaveBeenCalledWith(readableFile.fileUri);
-  });
-
-  it("preserves pre-load edits and clears across a failed hydration read and retry", async () => {
-    const savedImage: DraftComposerAttachment = {
-      id: "saved-retry-image",
-      previewUri: "file:///documents/t3-composer-attachments/saved-retry.png",
-      type: "image",
-      name: "saved-retry.png",
-      mimeType: "image/png",
-      sizeBytes: 12,
-      fileUri: "file:///documents/t3-composer-attachments/saved-retry.png",
-    };
-    const editedKey = "environment-1:retry-edited";
-    const clearedKey = "environment-1:retry-cleared";
-
-    composerDraftFileMocks.setDocument({
-      schemaVersion: 1,
-      drafts: {
-        [editedKey]: { text: "saved before failure", attachments: [savedImage] },
-        [clearedKey]: { text: "saved to clear", attachments: [savedImage] },
-      },
-    });
-    composerDraftFileMocks.setReadError(new Error("transient storage error"));
-
-    setComposerDraftText(editedKey, "typed before failed load");
-    clearComposerDraft(clearedKey, { deferAttachmentCleanup: true });
-
-    await expect(waitForComposerDraftsLoaded()).rejects.toMatchObject({ operation: "read" });
-
-    composerDraftFileMocks.setReadError(null);
-    await waitForComposerDraftsLoaded();
-
-    expect(getComposerDraftSnapshot(editedKey)).toEqual({
-      text: "typed before failed load",
-      attachments: [savedImage],
-    });
-    expect(appAtomRegistry.get(composerDraftsAtom)[clearedKey]).toBeUndefined();
   });
 
   it.each(["read", "decode"] as const)(

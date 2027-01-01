@@ -360,7 +360,7 @@ export function setNewChatTarget(
   const key = `${target.environmentId}:${target.threadId}`;
   update(
     key,
-    ({ files: _files, newChatFromCache: _newChatFromCache, ...draft }) => ({
+    ({ files: _files, ...draft }) => ({
       ...draft,
       newChat: target,
       newChatPicks: picks,
@@ -437,6 +437,9 @@ export function composerDraftContext(
 }
 
 export function clearComposerDraft(key: string): void {
+  const draft = readComposerDraft(key);
+  // Before the saved drafts load, an empty draft may still have saved text to clear.
+  if (appAtomRegistry.get(state).ready && draft.text === "" && draft.records.length === 0) return;
   update(
     key,
     ({ text: _text, records: _records, ...newChat }) => ({ ...EMPTY_DRAFT, ...newChat }),
@@ -467,7 +470,7 @@ export function moveComposerDraft(from: string, to: string): void {
     ["files", "merge"],
     "newChat",
     "newChatFromCache",
-    draft.newChatPicks === undefined ? "newChatPicks" : ["newChatPicks", "merge"],
+    "newChatPicks",
   ]);
   clearComposerDraft(from);
 }

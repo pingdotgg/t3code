@@ -757,7 +757,6 @@ let unreadableDrafts: ReadonlyArray<UnreadableSavedDraft> = [];
 let loadPromise: Promise<void> | null = null;
 let persistTimer: ReturnType<typeof setTimeout> | null = null;
 let persistRetryNeeded = false;
-let pendingDraftMoves: Array<readonly [from: string, to: string]> = [];
 type ComposerDraftField = keyof ComposerDraft;
 const preLoadDraftEdits = createDraftHydrationTracker<ComposerDraftField>();
 const persistenceQueue = new SerializedAsyncQueue();
@@ -789,7 +788,8 @@ function recordPreLoadClearContent(
   recordPreLoadDraftEdits(draftKey, [
     "text",
     "context",
-    "attachments",
+    // The composer cannot show saved files before they load, so a send leaves them in the draft.
+    ["attachments", "merge"],
     "importedShareIds",
     "project",
     "group",
@@ -805,7 +805,6 @@ export function resetComposerDraftsLoadState(): void {
     persistTimer = null;
   }
   unreadableDrafts = [];
-  pendingDraftMoves = [];
   appAtomRegistry.set(composerDraftsLoadedAtom, false);
   persistRetryNeeded = false;
   preLoadDraftEdits.reset();
@@ -1457,10 +1456,7 @@ export function ensureComposerDraftsLoaded(): void {
           // Document files render only as inline chips; restore chips for saved documents kept
           // alongside text edited before hydration completed.
           const next =
-            draftEdits !== undefined &&
-            draftEdits.fields.get("attachments") !== "replace" &&
-            draftEdits.fields.get("text") === "replace" &&
-            saved.attachments.length > 0
+            draftEdits?.fields.get("text") === "replace" && saved.attachments.length > 0
               ? restoreMissingComposerFileReferences(
                   draft,
                   saved.attachments.filter(
@@ -1474,50 +1470,14 @@ export function ensureComposerDraftsLoaded(): void {
           return isEmptyDraft(next) && next.project === undefined ? undefined : next;
         },
       });
-      const mergedFileKeys = new Set(
-        Object.values(merged).flatMap((draft) =>
-          draft.attachments.flatMap((attachment) =>
-            attachment.fileUri !== undefined
-              ? [composerAttachmentFileReferenceKey(attachment.fileUri)]
-              : [],
-          ),
-        ),
-      );
-      const mergedUploadKeys = new Set(
-        Object.values(merged).flatMap((draft) =>
-          draft.attachments.flatMap((attachment) =>
-            attachment.uploadEnvironmentId !== undefined &&
-            attachment.uploadedAttachmentId !== undefined
-              ? [
-                  composerAttachmentUploadKey(
-                    attachment.uploadEnvironmentId,
-                    attachment.uploadedAttachmentId,
-                  ),
-                ]
-              : [],
-          ),
-        ),
-      );
-      for (const [key, savedDraft] of Object.entries(persisted.drafts)) {
-        if (!edits.has(key)) continue;
+      for (const key of edits.keys()) {
+        const savedDraft = persisted.drafts[key];
+        if (!savedDraft) continue;
         shouldPersist = true;
-        for (const attachment of savedDraft.attachments) {
-          const unreferencedFile =
-            attachment.fileUri !== undefined &&
-            !mergedFileKeys.has(composerAttachmentFileReferenceKey(attachment.fileUri));
-          const unreferencedUpload =
-            attachment.uploadEnvironmentId !== undefined &&
-            attachment.uploadedAttachmentId !== undefined &&
-            !mergedUploadKeys.has(
-              composerAttachmentUploadKey(
-                attachment.uploadEnvironmentId,
-                attachment.uploadedAttachmentId,
-              ),
-            );
-          if (unreferencedFile || unreferencedUpload) {
-            droppedAttachments.push(attachment);
-          }
-        }
+        const kept = new Set(merged[key]?.attachments.map((attachment) => attachment.id));
+        droppedAttachments.push(
+          ...savedDraft.attachments.filter((attachment) => !kept.has(attachment.id)),
+        );
       }
       appAtomRegistry.set(composerDraftsAtom, merged);
     }
@@ -1541,13 +1501,6 @@ export function ensureComposerDraftsLoaded(): void {
     }
     appAtomRegistry.set(composerDraftsLoadedAtom, true);
     preLoadDraftEdits.reset();
-    if (pendingDraftMoves.length > 0) {
-      const moves = pendingDraftMoves;
-      pendingDraftMoves = [];
-      for (const [from, to] of moves) {
-        moveComposerDraftContent(from, to);
-      }
-    }
     if (shouldPersist) {
       schedulePersistComposerState();
     }
@@ -2215,11 +2168,6 @@ export const unsentComposerDraftKeysAtom = Atom.make((get) => {
  * attachment uploaded to `from`'s machine uploads again when sent from `to`.
  */
 export function moveComposerDraftContent(from: string, to: string): void {
-  if (!appAtomRegistry.get(composerDraftsLoadedAtom)) {
-    pendingDraftMoves.push([from, to]);
-    ensureComposerDraftsLoaded();
-    return;
-  }
   const existing = getComposerDraftSnapshot(to);
   if (
     existing.text.length > 0 ||
