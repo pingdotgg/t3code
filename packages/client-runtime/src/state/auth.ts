@@ -8,8 +8,10 @@ import type {
   AuthRevokeClientSessionInput,
   AuthRevokePairingLinkInput,
 } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 import * as Effect from "effect/Effect";
+import * as Latch from "effect/Latch";
 import * as Option from "effect/Option";
 import type * as HttpClient from "effect/http/HttpClient";
 import * as Stream from "effect/Stream";
@@ -19,7 +21,7 @@ import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import { ManagedRelayDpopSigner } from "../relay/managedRelay.ts";
-import { subscribe } from "../rpc/client.ts";
+import { subscribeDynamic } from "../rpc/client.ts";
 import { executeConnectedEnvironmentHttpRequest } from "./environmentHttpAuth.ts";
 import { createEnvironmentCommand, createEnvironmentSubscriptionAtomFamily } from "./runtime.ts";
 
@@ -102,10 +104,70 @@ export function rereadAuthAccess<E>(
   return event?.type === "snapshot" ? event.payload : null;
 }
 
+type AccessTarget = { readonly environmentId: EnvironmentId; readonly input: null };
+
+/**
+ * One access list per host, for a client that watches them all and another reader that cannot
+ * wait. On each new socket, also one swapped in beside a live one, the list waits for
+ * `beforeWatched` or for a reader. It waits in the stream because an idle atom, which nothing
+ * mounts any more, still follows its host to a new socket.
+ */
+function createWatchedAccessAtoms<A>(
+  createList: (
+    beforeSubscribe: (environmentId: EnvironmentId) => Effect.Effect<void>,
+  ) => (target: AccessTarget) => Atom.Atom<A>,
+  beforeWatched: Effect.Effect<void>,
+) {
+  const latches = new Map<EnvironmentId, Latch.Latch>();
+  const readLatch = (environmentId: EnvironmentId) => {
+    const latch = latches.get(environmentId) ?? Latch.makeUnsafe();
+    latches.set(environmentId, latch);
+    return latch;
+  };
+  const watched = createList((environmentId) =>
+    Effect.raceFirst(beforeWatched, readLatch(environmentId).await),
+  );
+  // Apart from the list, so that an update of the list does not close the latch.
+  const reading = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make((get) => {
+      const latch = readLatch(environmentId);
+      latch.openUnsafe();
+      get.addFinalizer(() => latch.closeUnsafe());
+    }),
+  );
+  const read = Atom.family((environmentId: EnvironmentId) => {
+    const list = watched({ environmentId, input: null });
+    return Atom.readable(
+      (get) => {
+        get(reading(environmentId));
+        return get(list);
+      },
+      (refresh) => refresh(list),
+    );
+  });
+  return { watched, read: ({ environmentId }: AccessTarget) => read(environmentId) };
+}
+
 /** Access management runs on the chosen environment with this client's own session there. */
 export function createAuthEnvironmentAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | HttpClient.HttpClient | R, E>,
+  options?: {
+    /** What `watchedAccessChanges` waits for on each new socket. */
+    readonly beforeWatchedAccess?: Effect.Effect<void>;
+  },
 ) {
+  const createList = (beforeSubscribe: (environmentId: EnvironmentId) => Effect.Effect<void>) =>
+    createEnvironmentSubscriptionAtomFamily(runtime, {
+      label: "environment-data:server:auth-access-changes",
+      subscribe: (_input: null, environmentId) =>
+        subscribeDynamic(WS_METHODS.subscribeAuthAccess, () =>
+          beforeSubscribe(environmentId).pipe(Effect.as({})),
+        ).pipe(Stream.mapAccum(() => EMPTY_AUTH_ACCESS_SNAPSHOT, projectAuthAccessSnapshot)),
+    });
+  const beforeWatched = options?.beforeWatchedAccess;
+  const access =
+    beforeWatched === undefined ? undefined : createWatchedAccessAtoms(createList, beforeWatched);
+  const accessChanges = access?.read ?? createList(() => Effect.void);
   return {
     /** This client's device key, which an environment knows it by; null while unknown. */
     deviceKeyAtom: runtime
@@ -188,12 +250,8 @@ export function createAuthEnvironmentAtoms<R, E>(
           request: ({ client, headers }) => client.revokeConnectDevice({ headers, payload: input }),
         }),
     }),
-    accessChanges: createEnvironmentSubscriptionAtomFamily(runtime, {
-      label: "environment-data:server:auth-access-changes",
-      subscribe: (_input: null) =>
-        subscribe(WS_METHODS.subscribeAuthAccess, {}).pipe(
-          Stream.mapAccum(() => EMPTY_AUTH_ACCESS_SNAPSHOT, projectAuthAccessSnapshot),
-        ),
-    }),
+    accessChanges,
+    /** The same list, for a reader that can wait for `beforeWatchedAccess`. */
+    watchedAccessChanges: access?.watched ?? accessChanges,
   };
 }

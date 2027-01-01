@@ -1,11 +1,22 @@
 import { describe, expect, it } from "@effect/vitest";
 import { AuthAccessTokenType } from "@t3tools/contracts/auth";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
+import * as Deferred from "effect/Deferred";
 import type * as Duration from "effect/Duration";
+import * as Effect from "effect/Effect";
 import * as Base64Url from "effect/encoding/Base64Url";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import { BearerConnectionTarget, RelayConnectionTarget } from "../src/connection/model.ts";
 import { fakeClerkToken } from "../testkit/FakePlatform.ts";
-import type { StoryStep } from "../testkit/story/Runner.ts";
+import { createAuthEnvironmentAtoms } from "../src/state/auth.ts";
+import {
+  makeAtomRuntime,
+  reconnectHost,
+  recordRpcStream,
+  type RpcStreamRecorder,
+  type StoryStep,
+} from "../testkit/story/Runner.ts";
 import * as Story from "../testkit/story/Story.ts";
 
 const { Auth } = Story;
@@ -1129,4 +1140,99 @@ describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
       );
     },
   );
+
+  it.effect("a watched access list waits on each new socket, unless Settings reads it", () => {
+    const box = Story.Host.define("env-access-list", {
+      label: "Access List",
+      httpBaseUrl: "http://192.168.1.68:3773",
+    });
+    const launchQuiet = Deferred.makeUnsafe<void>();
+    const registry = AtomRegistry.make();
+    const target = { environmentId: box.environmentId, input: null };
+    let atoms!: ReturnType<typeof createAuthEnvironmentAtoms>;
+    let lists!: RpcStreamRecorder<unknown>;
+    let unwatch = () => {};
+    let leaveSettings = () => {};
+    const watch = Story.do("the watcher mounts", () => {
+      unwatch = registry.mount(atoms.watchedAccessChanges(target));
+    });
+    /** As the watcher's component does, which shows only for a connected host. */
+    const reconnect = (generation: number) => [
+      Story.do("the host disconnects, and the watcher goes", (state) => {
+        unwatch();
+        return reconnectHost(state, box, { minGeneration: generation });
+      }),
+      watch,
+    ];
+    const expectLists = (total: number, active: number) => [
+      Story.settle(12),
+      Story.do(`${total} access lists asked for, ${active} open`, () => {
+        expect([lists.all.length, lists.activeCount()]).toEqual([total, active]);
+      }),
+    ];
+    return Story.make({ name: "watched-access-list", hosts: [box] })(
+      Story.do("set up", (state) =>
+        Effect.gen(function* () {
+          lists = yield* recordRpcStream(state.host(box), WS_METHODS.subscribeAuthAccess);
+          atoms = createAuthEnvironmentAtoms(yield* makeAtomRuntime(state), {
+            beforeWatchedAccess: Effect.all(
+              [Deferred.await(launchQuiet), Effect.sleep("2 seconds")],
+              { concurrency: "unbounded", discard: true },
+            ),
+          });
+        }),
+      ),
+      // A cold launch.
+      Story.Client.registerBearer(box),
+      Story.Client.awaitConnected(box, { minGeneration: 1 }),
+      watch,
+      Story.advance("5 seconds"),
+      ...expectLists(0, 0),
+      Story.do("the launch is quiet", () => Deferred.succeed(launchQuiet, undefined)),
+      ...expectLists(1, 1),
+
+      // A short trip to the background, with a socket that is still there.
+      Story.Network.wakeup("application-active-probe"),
+      Story.advance("5 seconds"),
+      Story.Client.expectConnected(box, { generation: 1 }),
+      ...expectLists(1, 1),
+
+      // The idle atom follows the host to its new socket also before the watcher is back.
+      ...reconnect(2),
+      Story.advance("1900 millis"),
+      ...expectLists(1, 0),
+      // Gone again before the list was asked for: the wait starts over.
+      ...reconnect(3),
+      Story.advance("1900 millis"),
+      ...expectLists(1, 0),
+      Story.advance("100 millis"),
+      ...expectLists(2, 1),
+
+      // A resume can replace the socket while the host stays connected, and the watcher mounted.
+      Story.Host.setProbeBehavior(box, { mode: "ok", delay: "5 seconds" }),
+      Story.Network.wakeup("application-active-probe"),
+      Story.advance("200 millis"),
+      Story.Client.awaitConnected(box, { minGeneration: 4 }),
+      Story.Host.setProbeBehavior(box, { mode: "ok" }),
+      ...expectLists(2, 0),
+
+      // Settings does not wait, and the watcher then shares its list.
+      Story.do("Settings opens", () => {
+        leaveSettings = registry.mount(atoms.accessChanges(target));
+      }),
+      ...expectLists(3, 1),
+      Story.advance("5 seconds"),
+      ...expectLists(3, 1),
+      ...reconnect(5),
+      ...expectLists(4, 1),
+      Story.do("Settings closes", () => leaveSettings()),
+      ...reconnect(6),
+      ...expectLists(4, 0),
+
+      // Nothing is left waiting.
+      Story.do("the app closes", () => registry.dispose()),
+      Story.advance("5 seconds"),
+      ...expectLists(4, 0),
+    );
+  });
 });
