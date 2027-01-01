@@ -701,6 +701,9 @@ export const make = Effect.gen(function* () {
                         version: installed.version,
                         previousVersion: active?.executable.version,
                       });
+                      // A route restart can still be waiting for registration. In that case
+                      // hand off from the working client, without stacking another replacement.
+                      if (active) yield* restoreSupersededConnector(active);
                       yield* handoffConnector(
                         desiredConfig,
                         Ref.getAndSet(activeRef, null),
@@ -765,6 +768,10 @@ export const make = Effect.gen(function* () {
       yield* Effect.sleep(CONNECTOR_REGISTRATION_TIMEOUT);
       if (yield* Deferred.isDone(connector.registered)) return true;
       if (connector.automaticHttp2) {
+        if ((yield* Ref.get(connector.superseded)) !== null) {
+          yield* Effect.forkIn(abandonUnregistered(connector), runtimeScope);
+          return true;
+        }
         yield* Effect.logWarning("Relay client has not registered over HTTP/2; restarting it", {
           pid: Number(connector.child.pid),
           tunnelId: connector.config.tunnelId,
@@ -805,6 +812,27 @@ export const make = Effect.gen(function* () {
       tunnelId: connector.config.tunnelId,
       tunnelName: connector.config.tunnelName,
     });
+    if (yield* restoreSupersededConnector(connector)) return;
+    // A failed relay update can restore a working older client. Retrying the
+    // route with the newly installed executable must not discard that fallback.
+    if (
+      needsPinnedRelayClient(connector.executable) &&
+      (yield* Deferred.isDone(connector.registered))
+    ) {
+      yield* handoffConnector(connector.config, Ref.getAndSet(activeRef, null));
+      return route;
+    }
+    yield* connector.child
+      .kill({ forceKillAfter: RELAY_CLIENT_FORCE_KILL_AFTER })
+      .pipe(Effect.ignore);
+  }, reconcileSemaphore.withPermits(1));
+
+  // A late registration during termination must not retire the working fallback.
+  // Resolve the handoff first, outside the scope that the rollback can close.
+  const abandonUnregistered = Effect.fnUntraced(function* (connector: ActiveConnector) {
+    if (shutdownSignalReceived || (yield* Ref.get(activeRef)) !== connector) return;
+    if (yield* restoreSupersededConnector(connector)) return;
+    if (yield* Deferred.isDone(connector.registered)) return;
     yield* connector.child
       .kill({ forceKillAfter: RELAY_CLIENT_FORCE_KILL_AFTER })
       .pipe(Effect.ignore);
@@ -816,6 +844,9 @@ export const make = Effect.gen(function* () {
     initialRoute: Fiber.Fiber<string | null>,
   ) {
     let routeSource = yield* Fiber.join(initialRoute);
+    // After trying a handoff, skip one repeat attempt on the same route.
+    // A different route can retry immediately.
+    let lastHandoffRoute: string | undefined;
     // Bound the wait for a missing metrics address by the same timeout as the request.
     const requestReadiness = Deferred.await(connector.metricsAddress).pipe(
       Effect.flatMap((address) => httpClient.get("http://" + address + "/ready")),
@@ -837,11 +868,19 @@ export const make = Effect.gen(function* () {
       if (
         routeSource !== null &&
         currentRouteSource !== null &&
-        currentRouteSource !== routeSource
+        currentRouteSource !== routeSource &&
+        currentRouteSource !== lastHandoffRoute
       ) {
-        yield* restartOnRouteChange(connector, routeSource);
+        // A failed handoff can close the old connector. Run the decision in
+        // the runtime scope so it can also interrupt this watcher.
+        const restart = yield* Effect.forkIn(
+          restartOnRouteChange(connector, routeSource),
+          runtimeScope,
+        );
+        lastHandoffRoute = yield* Fiber.join(restart);
         continue;
       }
+      lastHandoffRoute = undefined;
       if (Option.isNone(status)) continue;
       if (status.value === 200 || status.value === 503) {
         const ready = status.value === 200;
@@ -862,6 +901,10 @@ export const make = Effect.gen(function* () {
         notReadyChecksBeforeRestartRef,
         Math.min(threshold * 2, CONNECTOR_NOT_READY_CHECKS_MAX),
       );
+      if ((yield* Ref.get(connector.superseded)) !== null) {
+        yield* Effect.forkIn(abandonUnregistered(connector), runtimeScope);
+        continue;
+      }
       yield* Effect.logWarning("Relay client has no tunnel connection; restarting it", {
         pid: Number(connector.child.pid),
         notReadyChecks: threshold,
@@ -1140,6 +1183,9 @@ export const make = Effect.gen(function* () {
     yield* stopActive;
 
     const executable = yield* relayClient.resolve;
+    // Resolving the executable can outlast a shutdown request.
+    if (shutdownSignalReceived) return { status: "disabled" };
+
     if (needsPinnedRelayClient(executable)) {
       yield* ensurePinnedRelayClient;
       yield* startPinnedRelayClientRetries;
@@ -1346,6 +1392,7 @@ export const make = Effect.gen(function* () {
       "Cloudflare has no live connection from the relay client; restarting it",
       { pid, tunnelId: active.config.tunnelId, tunnelName: active.config.tunnelName },
     );
+    if (yield* restoreSupersededConnector(active)) return true;
     // The supervisor starts the replacement with its usual crash-loop backoff.
     return yield* active.child.kill({ forceKillAfter: RELAY_CLIENT_FORCE_KILL_AFTER }).pipe(
       Effect.as(true),

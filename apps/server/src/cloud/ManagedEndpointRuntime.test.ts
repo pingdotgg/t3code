@@ -601,6 +601,251 @@ describe("CloudManagedEndpointRuntime", () => {
     }),
   );
 
+  const startUpdatingRelay = Effect.fnUntraced(function* (
+    options: {
+      failFirst?: boolean;
+      beforeRetry?: Effect.Effect<void>;
+      delayStop?: boolean;
+      automaticHttp2?: boolean;
+      unavailable?: boolean;
+    } = {},
+  ) {
+    const { failFirst, beforeRetry = Effect.void } = options;
+    let first = true;
+    const fixture = yield* makeTransportSpawner(failFirst ? { failSpawn: 1 } : {});
+    const spawner = ChildProcessSpawner.make((command) =>
+      fixture.spawner.spawn(command).pipe(
+        Effect.map((child) =>
+          ChildProcessSpawner.makeHandle({
+            ...child,
+            isRunning: Effect.map(
+              Deferred.isDone(fixture.exits[Number(child.pid) - 800]!),
+              (done) => !done,
+            ),
+            kill: options.delayStop
+              ? () => Effect.sleep(Duration.seconds(1)).pipe(Effect.andThen(child.kill()))
+              : child.kill,
+          }),
+        ),
+      ),
+    );
+    const readiness = options.unavailable
+      ? HttpClient.make((request) =>
+          Effect.succeed(
+            HttpClientResponse.fromWeb(
+              request,
+              Response.json({ readyConnections: 0 }, { status: 503 }),
+            ),
+          ),
+        )
+      : readyClient;
+    const older = {
+      status: "available",
+      executablePath: "/managed/older/cloudflared",
+      source: "managed",
+      version: "2025.9.0",
+    } as const;
+    const pinned = {
+      ...older,
+      executablePath: "/managed/pinned/cloudflared",
+      version: RelayClient.CLOUDFLARED_VERSION,
+    };
+    const release = yield* Deferred.make<void>();
+    let installed = false;
+    const install = Deferred.await(release).pipe(
+      Effect.andThen(
+        Effect.sync(() => {
+          installed = true;
+          return pinned;
+        }),
+      ),
+    );
+    let address = "192.0.2.1";
+    let routeReads = 0;
+    const runtime = yield* buildCloudManagedEndpointRuntime(
+      spawner,
+      Layer.succeed(
+        RelayClient.RelayClient,
+        RelayClient.RelayClient.of({
+          resolve: Effect.suspend(() => {
+            const wait = first ? Effect.void : beforeRetry;
+            first = false;
+            return Effect.as(wait, installed ? pinned : older);
+          }),
+          install,
+          installWithProgress: () => install,
+          pruneManagedVersions: Effect.void,
+        }),
+      ),
+      readiness,
+    ).pipe(
+      Effect.provideService(
+        ManagedEndpointRuntime.TunnelEdgeRouteSource,
+        Effect.sync(() => {
+          routeReads++;
+          return address;
+        }),
+      ),
+    );
+    yield* runtime.applyConfig(tunnelConfig);
+    expect(yield* Queue.take(fixture.started)).toBe(0);
+    yield* fixture.emit(
+      0,
+      options.automaticHttp2
+        ? metricsAndRegistration.replace("protocol=quic", "protocol=http2")
+        : metricsAndRegistration,
+    );
+    yield* Stream.runHead(runtime.tunnelConnected);
+    address = "192.0.2.2";
+
+    return {
+      fixture,
+      runtime,
+      install: Deferred.succeed(release, undefined),
+      routeReads: () => routeReads,
+      moveAgain: () => {
+        address = "192.0.2.3";
+      },
+    };
+  });
+
+  it.effect.each(["spawn failure", "early exit", "repeat failure", "new route"] as const)(
+    "keeps a restored client until the next registration (%s)",
+    (failure) =>
+      Effect.gen(function* () {
+        const { fixture, runtime, install, moveAgain } = yield* startUpdatingRelay({
+          failFirst: failure !== "early exit",
+        });
+        yield* install;
+        if (failure === "early exit") {
+          expect(yield* Queue.take(fixture.started)).toBe(1);
+          yield* Deferred.succeed(fixture.exits[1]!, ChildProcessSpawner.ExitCode(1));
+        }
+        yield* TestClock.adjust(Duration.seconds(1));
+        expect(yield* runtime.applyConfig(tunnelConfig)).toMatchObject({ pid: 800 });
+        yield* TestClock.adjust(Duration.seconds(30));
+        expect(fixture.killed).not.toContain(800);
+        expect(fixture.spawned).toHaveLength(3);
+        let replacement = 2;
+        if (failure === "repeat failure" || failure === "new route") {
+          yield* Deferred.succeed(fixture.exits[2]!, ChildProcessSpawner.ExitCode(1));
+          if (failure === "new route") moveAgain();
+          yield* TestClock.adjust(Duration.seconds(30));
+          if (failure === "repeat failure") {
+            expect(fixture.spawned).toHaveLength(3);
+            yield* TestClock.adjust(Duration.seconds(30));
+          }
+          expect(fixture.killed).not.toContain(800);
+          replacement = 3;
+          expect(fixture.spawned).toHaveLength(replacement + 1);
+        }
+        yield* fixture.emit(replacement, metricsAndRegistration);
+        yield* Stream.runHead(runtime.tunnelConnected);
+        yield* TestClock.adjust(Duration.seconds(1));
+        expect(fixture.killed).toContain(800);
+        expect(yield* runtime.applyConfig(tunnelConfig)).toMatchObject({ pid: 800 + replacement });
+        yield* runtime.applyConfig(null);
+      }),
+  );
+
+  it.effect(
+    "keeps only one pending replacement if an install finishes during a route restart",
+    () =>
+      Effect.gen(function* () {
+        const { fixture, runtime, install } = yield* startUpdatingRelay();
+        yield* TestClock.adjust(Duration.seconds(30));
+        expect(fixture.killed).toEqual([]);
+        expect(yield* Queue.take(fixture.started)).toBe(1);
+        yield* install;
+        expect(yield* Queue.take(fixture.started)).toBe(2);
+        expect(fixture.killed).toEqual([801]);
+        expect(fixture.spawned[2]?.command).toBe("/managed/pinned/cloudflared");
+        yield* Deferred.succeed(fixture.exits[2]!, ChildProcessSpawner.ExitCode(1));
+        yield* TestClock.adjust(Duration.seconds(1));
+        expect(yield* runtime.applyConfig(tunnelConfig)).toMatchObject({ pid: 800 });
+        yield* runtime.applyConfig(null);
+      }),
+  );
+
+  it.effect.each(["before checking", "during resolution"] as const)(
+    "does not start a route replacement after shutdown (%s)",
+    (when) =>
+      Effect.gen(function* () {
+        const before = new Set(process.listeners("SIGINT"));
+        let retries = 0;
+        const shutdown = () => {
+          const listeners = process.listeners("SIGINT").filter((listener) => !before.has(listener));
+          expect(listeners).toHaveLength(1);
+          listeners[0]!("SIGINT");
+        };
+        const { fixture } = yield* startUpdatingRelay({
+          beforeRetry: Effect.sync(() => {
+            retries++;
+            if (when === "during resolution") shutdown();
+          }),
+        });
+        if (when === "before checking") shutdown();
+        yield* TestClock.adjust(Duration.seconds(31));
+        expect(retries).toBe(when === "before checking" ? 0 : 1);
+        expect(fixture.spawned).toHaveLength(1);
+      }),
+  );
+
+  it.effect.each(["route", "readiness", "requested", "registration timer"] as const)(
+    "keeps the original if a stopping replacement reports a late registration (%s)",
+    (trigger) =>
+      Effect.gen(function* () {
+        const { runtime, fixture, install, moveAgain } = yield* startUpdatingRelay({
+          delayStop: true,
+          unavailable: trigger === "readiness",
+          automaticHttp2: trigger === "registration timer",
+        });
+        // Keep the registration deadline separate from the original connector’s route poll.
+        if (trigger === "registration timer") yield* TestClock.adjust(Duration.seconds(2));
+        yield* install;
+        expect(yield* Queue.take(fixture.started)).toBe(1);
+        if (trigger === "registration timer") expect(fixture.spawned[1]!.args).toContain("http2");
+        else yield* fixture.emit(1, "INF Starting metrics server on 127.0.0.1:20242/metrics\n");
+        yield* TestClock.adjust(Duration.zero);
+        if (trigger === "route") moveAgain();
+        if (trigger === "requested") {
+          yield* runtime.restartConnector(801, Effect.succeed(true)).pipe(Effect.forkChild);
+        } else {
+          yield* TestClock.adjust(Duration.seconds(trigger === "route" ? 30 : 180));
+        }
+        yield* TestClock.adjust(Duration.millis(250));
+        if (!fixture.killed.includes(801))
+          yield* fixture.emit(
+            1,
+            trigger === "registration timer" ? http2Registered : metricsAndRegistration,
+          );
+        yield* TestClock.adjust(Duration.seconds(2));
+        expect(fixture.killed).toContain(801);
+        expect(fixture.killed).not.toContain(800);
+        expect(yield* runtime.applyConfig(tunnelConfig)).toMatchObject({ pid: 800 });
+        yield* runtime.applyConfig(null);
+      }),
+  );
+
+  it.effect("stops checking routes if the fallback exits during a failed handoff", () =>
+    Effect.gen(function* () {
+      const { fixture, runtime, routeReads } = yield* startUpdatingRelay({
+        failFirst: true,
+        beforeRetry: Effect.sleep(Duration.seconds(2)),
+      });
+      yield* TestClock.adjust(Duration.millis(30500));
+      const duringLookup = fixture.killed.slice();
+      yield* Deferred.succeed(fixture.exits[0]!, ChildProcessSpawner.ExitCode(1));
+      yield* TestClock.adjust(Duration.seconds(2));
+      expect(duringLookup).toEqual([]);
+      expect(fixture.spawned).toHaveLength(2);
+      yield* runtime.applyConfig(null);
+      const reads = routeReads();
+      yield* TestClock.adjust(Duration.seconds(65));
+      expect(routeReads()).toBe(reads);
+    }),
+  );
+
   it.effect("restarts a ready tunnel after a route change, including across offline gaps", () =>
     Effect.gen(function* () {
       for (const beforeVpn of [[], [null, "192.168.1.20", null]]) {
@@ -1416,6 +1661,7 @@ describe("CloudManagedEndpointRuntime", () => {
         address = "10.8.0.2";
         yield* TestClock.adjust(Duration.seconds(30));
         expect(Option.isNone(yield* Deferred.poll(olderStopped))).toBe(true);
+        expect(yield* Queue.size(spawned)).toBe(0);
 
         // The detached process still reports output while the replacement registers.
         const stale = yield* Stream.runHead(runtime.recoveryRequests).pipe(Effect.forkChild);
