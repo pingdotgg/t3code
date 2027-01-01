@@ -67,6 +67,7 @@ const cursorSdkMock = vi.hoisted(() => {
     send,
     close: agentClose,
   }));
+  const createAgentPlatform = vi.fn(async (_options?: unknown) => ({ createAgent: create }));
   const resumeTurn = vi.fn<NonNullable<SDKAgent["resumeTurn"]>>();
   const resume = vi.fn(async () => ({
     agentId: "agent-cursor-agent-sdk-test",
@@ -98,6 +99,7 @@ const cursorSdkMock = vi.hoisted(() => {
     cancelRun,
     closeExecutionOrder,
     create,
+    createAgentPlatform,
     listRuns,
     resume,
     resumeTurn,
@@ -127,7 +129,7 @@ vi.mock("./sdk.ts", () => ({
         list: vi.fn(async () => []),
       },
     },
-    createAgentPlatform: vi.fn(),
+    createAgentPlatform: cursorSdkMock.createAgentPlatform,
   }),
   loadCursorSqlite: () => ({ SqliteLocalAgentStore: { open: cursorSdkMock.sqliteOpen } }),
 }));
@@ -577,7 +579,7 @@ describe("CursorAgentSdkRunner", () => {
   );
 
   it.effect(
-    "ref-counts one disposable SqliteLocalAgentStore with run-event persistence disabled per workspace",
+    "shares a disposable workspace store and model-validation platform until the last session closes",
     () =>
       Effect.gen(function* () {
         const dispose = vi.fn(async () => {});
@@ -593,23 +595,25 @@ describe("CursorAgentSdkRunner", () => {
         cursorSdkMock.sqliteOpen.mockClear();
         cursorSdkMock.sqliteOpen.mockResolvedValueOnce(fakeStore);
         cursorSdkMock.create.mockClear();
+        cursorSdkMock.createAgentPlatform.mockClear();
 
         const runner = yield* CursorAgentSdk.CursorAgentSdkRunner;
-        const session = yield* runner.open({
-          operation: "create",
-          options: { local: { cwd: "/workspace/cursor-store-test" } },
-          threadId: ThreadId.make("thread-cursor-agent-sdk-store"),
-          providerSessionId: ProviderSessionId.make("provider-session-cursor-agent-sdk-store"),
-        });
-        const peer = yield* runner.open({
-          operation: "create",
-          options: { local: { cwd: "/workspace/cursor-store-test" } },
-          threadId: ThreadId.make("thread-cursor-agent-sdk-store-peer"),
-          providerSessionId: ProviderSessionId.make("provider-session-cursor-agent-sdk-store-peer"),
+        const open = (id: string, cwd = "/workspace/cursor-store-test") =>
+          runner.open({
+            operation: "create",
+            options: { local: { cwd } },
+            threadId: ThreadId.make(id),
+            providerSessionId: ProviderSessionId.make(id),
+          });
+        const [session, peer] = yield* Effect.all([open("session"), open("peer")], {
+          concurrency: "unbounded",
         });
 
         assert.deepStrictEqual(cursorSdkMock.sqliteOpen.mock.calls, [
           [{ workspaceRef: "/workspace/cursor-store-test" }],
+        ]);
+        assert.deepStrictEqual(cursorSdkMock.createAgentPlatform.mock.calls, [
+          [{ workspaceRef: "/workspace/cursor-store-test", localStore: fakeStore }],
         ]);
         const passedOptions = cursorSdkMock.create.mock.calls[0]?.[0] as
           | { readonly local?: { readonly store?: { readonly persistRunEvents?: boolean } } }
@@ -645,6 +649,35 @@ describe("CursorAgentSdkRunner", () => {
           .pipe(Effect.exit);
         assert(Exit.isFailure(failed));
         assert.equal(failingDispose.mock.calls.length, 1);
+
+        cursorSdkMock.createAgentPlatform.mockClear();
+        cursorSdkMock.sqliteOpen.mockResolvedValueOnce(fakeStore);
+        const reopened = yield* open("reopened");
+        assert.equal(cursorSdkMock.createAgentPlatform.mock.calls.length, 1);
+        yield* reopened.close;
+        assert.equal(dispose.mock.calls.length, 2);
+
+        const retryDispose = vi.fn(async () => {});
+        const retryStore = { ...fakeStore, dispose: retryDispose };
+        cursorSdkMock.sqliteOpen.mockResolvedValueOnce(retryStore);
+        const keeper = yield* runner.open({
+          operation: "resume",
+          agentId: "agent-cursor-agent-sdk-test",
+          options: { local: { cwd: "/workspace/cursor-platform-retry" } },
+          threadId: ThreadId.make("thread-cursor-agent-sdk-keeper"),
+          providerSessionId: ProviderSessionId.make("provider-session-cursor-agent-sdk-keeper"),
+        });
+        const platformFailure = new Error("platform initialization failed");
+        cursorSdkMock.createAgentPlatform.mockRejectedValueOnce(platformFailure);
+        const failure = yield* open("failed", "/workspace/cursor-platform-retry").pipe(Effect.flip);
+        assert.strictEqual(failure.cause, platformFailure);
+        assert.equal(retryDispose.mock.calls.length, 0);
+
+        const retried = yield* open("retry", "/workspace/cursor-platform-retry");
+        yield* retried.close;
+        assert.equal(retryDispose.mock.calls.length, 0);
+        yield* keeper.close;
+        assert.equal(retryDispose.mock.calls.length, 1);
       }).pipe(Effect.provide(layerTest)),
   );
 });
