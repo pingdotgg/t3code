@@ -18779,8 +18779,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                   wakeAbsorbed ||
                   (!context.nativeWakeStarted &&
                     (hasOpaqueTaskNotification ||
-                      onlyStoppedWorkflows ||
-                      (querySession.streamEnded && !turnInput.resume)))
+                      ((onlyStoppedWorkflows || querySession.streamEnded) && !turnInput.resume)))
                 ) {
                   const completedAt = yield* DateTime.now;
                   yield* finalizeActiveTurn({ context, status: "completed", completedAt });
