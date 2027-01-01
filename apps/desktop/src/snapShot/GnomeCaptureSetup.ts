@@ -34,6 +34,15 @@ const decodeMetadata = Schema.decodeUnknownSync(Schema.fromJsonString(Metadata))
 
 type SetupPaths = { readonly bundle: string; readonly dataHome: string };
 
+function readInstalledMetadata(path: string) {
+  return NodeFSP.readFile(path, "utf8")
+    .then(decodeMetadata)
+    .catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== "ENOENT") throw error;
+      return undefined;
+    });
+}
+
 export async function installGnomeCaptureBundle({ bundle, dataHome }: SetupPaths) {
   const metadata = decodeMetadata(
     await NodeFSP.readFile(NodePath.join(bundle, "metadata.json"), "utf8"),
@@ -50,10 +59,8 @@ export async function installGnomeCaptureBundle({ bundle, dataHome }: SetupPaths
       "The extension installation is not a regular directory. Manage it in GNOME Extensions instead.",
     );
   if (existing) {
-    const installed = decodeMetadata(
-      await NodeFSP.readFile(NodePath.join(target, "metadata.json"), "utf8"),
-    );
-    if (installed.version > metadata.version)
+    const installed = await readInstalledMetadata(NodePath.join(target, "metadata.json"));
+    if (installed && installed.version > metadata.version)
       throw new Error("A newer extension is installed. Update T3 Code instead of replacing it.");
   }
   const staged = await NodeFSP.mkdtemp(NodePath.join(parent, ".t3-capture-install-"));
@@ -149,7 +156,7 @@ export class GnomeCaptureSetup {
         NodeFSP.readFile(NodePath.join(this.paths.bundle, "metadata.json"), "utf8").then(
           decodeMetadata,
         ),
-        NodeFSP.readFile(
+        readInstalledMetadata(
           NodePath.join(
             this.paths.dataHome,
             "gnome-shell",
@@ -157,13 +164,7 @@ export class GnomeCaptureSetup {
             GNOME_CAPTURE_UUID,
             "metadata.json",
           ),
-          "utf8",
-        )
-          .then(decodeMetadata)
-          .catch((error: NodeJS.ErrnoException) => {
-            if (error.code !== "ENOENT") throw error;
-            return undefined;
-          }),
+        ),
       ]);
       const major = properties.ShellVersion.value.split(".")[0]!;
       if (!bundled["shell-version"].includes(major))

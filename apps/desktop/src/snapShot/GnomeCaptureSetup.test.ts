@@ -68,6 +68,37 @@ it("installs exactly the bundled payload offline and leaves other extensions alo
   expect(await NodeFSP.readFile(NodePath.join(other, "keep.txt"), "utf8")).toBe("keep");
 });
 
+it("backs up a partial install without metadata and installs the bundle", async () => {
+  const { setup } = fixture();
+  await NodeFSP.mkdir(installedPath(), { recursive: true });
+  await NodeFSP.writeFile(NodePath.join(installedPath(), "partial.js"), "original");
+  expect((await setup.state()).status).toBe("not-installed");
+  await setup.perform("install-extension");
+  expect((await setup.state()).status).toBe("restart-required");
+  setup.close();
+
+  expect((await NodeFSP.readdir(installedPath())).sort()).toEqual([...GNOME_CAPTURE_FILES].sort());
+  const backups = NodePath.join(dataHome, "t3code", "extension-backups");
+  const [backup] = await NodeFSP.readdir(backups);
+  const original = NodePath.join(backups, backup!, GNOME_CAPTURE_UUID, "partial.js");
+  expect(await NodeFSP.readFile(original, "utf8")).toBe("original");
+});
+
+it("refuses to replace a newer installed extension", async () => {
+  await NodeFSP.mkdir(installedPath(), { recursive: true });
+  const metadata = JSON.stringify({
+    uuid: GNOME_CAPTURE_UUID,
+    version: 999,
+    "shell-version": ["50"],
+  });
+  const path = NodePath.join(installedPath(), "metadata.json");
+  await NodeFSP.writeFile(path, metadata);
+  await expect(installGnomeCaptureBundle({ bundle, dataHome })).rejects.toThrow(
+    "A newer extension is installed",
+  );
+  expect(await NodeFSP.readFile(path, "utf8")).toBe(metadata);
+});
+
 it.each([
   [{ state: 1, version: 3 }, "enabled"],
   [{ state: 1, version: 2, shell: "51.0" }, "update-required"],
