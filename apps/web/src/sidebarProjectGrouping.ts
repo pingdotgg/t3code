@@ -94,46 +94,40 @@ export function getSidebarProjectSettingsKey(
   );
 }
 
-export function resolveSidebarProjectScopeKey(input: {
-  readonly groups: ReadonlyArray<SidebarProjectSnapshot>;
-  readonly key: string | null;
-  readonly settings?: ProjectGroupingSettings;
-  readonly canClearMissingScope?: boolean;
-}): string | null {
-  if (input.key === null) return null;
-  const group =
-    input.groups.find((candidate) => candidate.projectKey === input.key) ??
-    input.groups.find(
-      (candidate) =>
-        candidate.isScratch &&
-        resolveScratchProjectScopeKey(input.key, candidate.memberProjects, input.settings) ===
-          candidate.projectKey,
-    );
-  return group?.projectKey ?? (input.canClearMissingScope ? null : input.key);
-}
-
-export function resolveSidebarProjectScopeKeys(input: {
+interface SidebarProjectScopeInput {
   readonly groups: ReadonlyArray<SidebarProjectSnapshot>;
   readonly keys: ReadonlyArray<string>;
   readonly settings?: ProjectGroupingSettings;
   readonly canClearMissingScope?: boolean;
-}): string[] {
-  return [...resolveProjectScopeKeySet(input)];
 }
 
-function resolveProjectScopeKeySet(input: Parameters<typeof resolveSidebarProjectScopeKeys>[0]) {
-  const resolved = new Set<string>();
-  // A single selection needs no index. Only scratch aliases need a fallback search.
+/** Resolves each of `keys` to its current group key without rescanning every group per key. */
+export function createSidebarProjectScopeKeyResolver(
+  input: SidebarProjectScopeInput,
+): (key: string) => string | null {
+  // The sidebar resolves on every render, so the usual zero or one key skips the index.
   const known =
     input.keys.length > 1 ? new Set(input.groups.map((group) => group.projectKey)) : null;
-  const groups = known ? input.groups.filter((group) => group.isScratch) : input.groups;
-  for (const key of input.keys) {
-    const current = known?.has(key)
-      ? key
-      : resolveSidebarProjectScopeKey({ ...input, groups, key });
-    if (current !== null) resolved.add(current);
-  }
-  return resolved;
+  const scratchGroups = known ? input.groups.filter((group) => group.isScratch) : input.groups;
+  return (key) => {
+    if (known ? known.has(key) : input.groups.some((group) => group.projectKey === key)) return key;
+    const scratch = scratchGroups.find(
+      (group) =>
+        group.isScratch &&
+        resolveScratchProjectScopeKey(key, group.memberProjects, input.settings) ===
+          group.projectKey,
+    );
+    return scratch?.projectKey ?? (input.canClearMissingScope ? null : key);
+  };
+}
+
+function resolveProjectScopeKeySet(input: SidebarProjectScopeInput): Set<string> {
+  const resolveKey = createSidebarProjectScopeKeyResolver(input);
+  return new Set(input.keys.flatMap((key) => resolveKey(key) ?? []));
+}
+
+export function resolveSidebarProjectScopeKeys(input: SidebarProjectScopeInput): string[] {
+  return [...resolveProjectScopeKeySet(input)];
 }
 
 export function filterSidebarProjectScopeKeysByEnvironment(input: {
@@ -152,14 +146,11 @@ export function filterSidebarProjectScopeKeysByEnvironment(input: {
       )
       .map((group) => group.projectKey),
   );
-  return input.keys.filter(
-    (key) => !hidden.has(resolveSidebarProjectScopeKey({ ...input, key }) ?? key),
-  );
+  const resolveKey = createSidebarProjectScopeKeyResolver(input);
+  return input.keys.filter((key) => !hidden.has(resolveKey(key) ?? key));
 }
 
-export function resolveSidebarProjectScope(
-  input: Parameters<typeof resolveSidebarProjectScopeKeys>[0],
-) {
+export function resolveSidebarProjectScope(input: SidebarProjectScopeInput) {
   const selected = resolveProjectScopeKeySet(input);
   if (selected.size > 0) {
     for (const group of input.groups) {
