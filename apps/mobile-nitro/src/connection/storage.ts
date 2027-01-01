@@ -10,6 +10,7 @@ import {
   ConnectionCatalogDocument,
   EMPTY_CONNECTION_CATALOG_DOCUMENT,
   lastConnectedRoutesFromCatalog,
+  makeConnectionCatalogDecoder,
   Persistence,
   markDpopTunnelFailedInCatalog,
   putRemoteDpopTokenInCatalog,
@@ -40,6 +41,7 @@ import { markStartupPhase } from "../platform/startupTrace.ts";
 import { nitroThreadTriageOutboxStore } from "../state/threadTriageOutboxStore.ts";
 
 const CONNECTION_CATALOG_KEY = "t3code.connection-catalog.v1";
+const UNREADABLE_CATALOG_ENTRIES_KEY = "t3code.connection-catalog.v1.unreadable";
 
 // Re-pairing and relay sign-out both erase removal records. Bind queued chats to one
 // registration instead, keeping its id through route changes but not removal.
@@ -51,7 +53,7 @@ const NitroCatalog = Schema.Struct({
 });
 type NitroCatalog = typeof NitroCatalog.Type;
 const CatalogJson = Schema.fromJsonString(NitroCatalog);
-const decodeCatalog = Schema.decodeEffect(CatalogJson);
+const decodeCatalog = makeConnectionCatalogDecoder(NitroCatalog);
 const encodeCatalog = Schema.encodeEffect(CatalogJson);
 
 const CATALOG_ERROR_MESSAGES = {
@@ -70,7 +72,25 @@ const catalogError = (action: keyof typeof CATALOG_ERROR_MESSAGES) => (cause: un
 /** The whole catalog is one Keychain item, cached in memory and written under a lock. */
 const makeCatalog = Effect.gen(function* () {
   const cached = yield* Ref.make(Option.none<NitroCatalog>());
+  // Entries only the stored catalog still holds, until a save sets them aside.
+  const unreadableEntries = yield* Ref.make<string | null>(null);
   const lock = yield* Semaphore.make(1);
+
+  const setAsideUnreadableEntries = Effect.gen(function* () {
+    const entries = yield* Ref.get(unreadableEntries);
+    if (entries === null) return;
+    yield* Effect.try({
+      try: () => {
+        const earlier = t3Platform().getSecureItem(UNREADABLE_CATALOG_ENTRIES_KEY);
+        t3Platform().setSecureItem(
+          UNREADABLE_CATALOG_ENTRIES_KEY,
+          earlier === undefined ? entries : `${earlier}\n${entries}`,
+        );
+      },
+      catch: catalogError("save"),
+    });
+    yield* Ref.set(unreadableEntries, null);
+  });
 
   const load = Effect.gen(function* () {
     const current = yield* Ref.get(cached);
@@ -87,7 +107,18 @@ const makeCatalog = Effect.gen(function* () {
     const document: NitroCatalog =
       raw === undefined || raw.trim() === ""
         ? EMPTY_CONNECTION_CATALOG_DOCUMENT
-        : yield* decodeCatalog(raw).pipe(Effect.mapError(catalogError("decode")));
+        : yield* decodeCatalog(raw).pipe(
+            Effect.mapError(catalogError("decode")),
+            Effect.tap(({ unreadable }) =>
+              unreadable === null
+                ? Effect.void
+                : Effect.logWarning(
+                    "Leaving out unreadable connection catalog entries",
+                    unreadable.error,
+                  ).pipe(Effect.andThen(Ref.set(unreadableEntries, unreadable.entries))),
+            ),
+            Effect.map(({ document }) => document),
+          );
     yield* Ref.set(cached, Option.some(document));
     markStartupPhase("Connection catalog decoded");
     return document;
@@ -99,6 +130,7 @@ const makeCatalog = Effect.gen(function* () {
       Effect.gen(function* () {
         const next = transform(yield* load);
         const raw = yield* encodeCatalog(next).pipe(Effect.mapError(catalogError("encode")));
+        yield* setAsideUnreadableEntries;
         yield* Effect.try({
           try: () => t3Platform().setSecureItem(CONNECTION_CATALOG_KEY, raw),
           catch: catalogError("save"),

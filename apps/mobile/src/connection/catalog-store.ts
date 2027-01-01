@@ -2,6 +2,7 @@ import {
   ConnectionCatalogDocument,
   type ConnectionCatalogDocument as ConnectionCatalogDocumentType,
   EMPTY_CONNECTION_CATALOG_DOCUMENT,
+  makeConnectionCatalogDecoder,
 } from "@t3tools/client-runtime/platform";
 import { ConnectionTransientError } from "@t3tools/client-runtime/connection";
 import * as Effect from "effect/Effect";
@@ -16,6 +17,7 @@ import * as MobileSecureStorage from "../persistence/mobile-secure-storage";
 import { migrateLegacyConnectionCatalog } from "./migration";
 
 export const CONNECTION_CATALOG_KEY = "t3code.connection-catalog.v1";
+export const UNREADABLE_CATALOG_ENTRIES_KEY = "t3code.connection-catalog.v1.unreadable";
 export const LEGACY_CONNECTIONS_KEY = "t3code.connections";
 
 const CATALOG_ERROR_MESSAGES = {
@@ -41,7 +43,7 @@ function catalogError(operation: keyof typeof CATALOG_ERROR_MESSAGES, cause: unk
 }
 
 const ConnectionCatalogDocumentJson = Schema.fromJsonString(ConnectionCatalogDocument);
-const decodeConnectionCatalogDocument = Schema.decodeEffect(ConnectionCatalogDocumentJson);
+const decodeConnectionCatalogDocument = makeConnectionCatalogDecoder(ConnectionCatalogDocument);
 const encodeConnectionCatalogDocument = Schema.encodeEffect(ConnectionCatalogDocumentJson);
 
 const decodeCatalog = Effect.fn("mobile.connectionStorage.decodeCatalog")(function* (raw: string) {
@@ -74,7 +76,20 @@ export const make = Effect.fn("mobile.connectionStorage.makeCatalogStore")(funct
   const deleteItem = (key: string) =>
     storage.removeItem(key).pipe(Effect.mapError((cause) => catalogError("delete", cause)));
   const state = yield* Ref.make<Option.Option<ConnectionCatalogDocumentType>>(Option.none());
+  // Entries only the stored catalog still holds, until a save sets them aside.
+  const unreadableEntries = yield* Ref.make<string | null>(null);
   const lock = yield* Semaphore.make(1);
+
+  const setAsideUnreadableEntries = Effect.gen(function* () {
+    const entries = yield* Ref.get(unreadableEntries);
+    if (entries === null) return;
+    const earlier = yield* getItem(UNREADABLE_CATALOG_ENTRIES_KEY);
+    yield* setItem(
+      UNREADABLE_CATALOG_ENTRIES_KEY,
+      earlier === null ? entries : `${earlier}\n${entries}`,
+    );
+    yield* Ref.set(unreadableEntries, null);
+  });
 
   const loadLegacyCatalog = Effect.fn("mobile.connectionStorage.loadLegacyCatalog")(function* () {
     const legacyRaw = yield* getItem(LEGACY_CONNECTIONS_KEY);
@@ -106,6 +121,15 @@ export const make = Effect.fn("mobile.connectionStorage.makeCatalogStore")(funct
     let catalog: ConnectionCatalogDocumentType;
     if (raw !== null && raw.trim() !== "") {
       catalog = yield* decodeCatalog(raw).pipe(
+        Effect.tap(({ unreadable }) =>
+          unreadable === null
+            ? Effect.void
+            : Effect.logWarning(
+                "Leaving out unreadable mobile connection catalog entries",
+                unreadable.error,
+              ).pipe(Effect.andThen(Ref.set(unreadableEntries, unreadable.entries))),
+        ),
+        Effect.map(({ document }) => document),
         Effect.catch((error) =>
           Effect.logWarning("Discarding corrupt mobile connection catalog", error).pipe(
             Effect.andThen(deleteItem(CONNECTION_CATALOG_KEY)),
@@ -127,6 +151,7 @@ export const make = Effect.fn("mobile.connectionStorage.makeCatalogStore")(funct
         Effect.gen(function* () {
           const next = transform(yield* loadUnlocked());
           const encoded = yield* encodeCatalog(next);
+          yield* setAsideUnreadableEntries;
           yield* setItem(CONNECTION_CATALOG_KEY, encoded);
           yield* Ref.set(state, Option.some(next));
         }),

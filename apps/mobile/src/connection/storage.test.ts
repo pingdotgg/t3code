@@ -12,7 +12,12 @@ vi.mock("expo-secure-store", () => ({
   setItemAsync: vi.fn(),
 }));
 
-import { CONNECTION_CATALOG_KEY, LEGACY_CONNECTIONS_KEY, make } from "./catalog-store";
+import {
+  CONNECTION_CATALOG_KEY,
+  LEGACY_CONNECTIONS_KEY,
+  make,
+  UNREADABLE_CATALOG_ENTRIES_KEY,
+} from "./catalog-store";
 import * as MobileSecureStorage from "../persistence/mobile-secure-storage";
 
 function makeStorage(initial: Readonly<Record<string, string>>) {
@@ -63,6 +68,55 @@ describe("mobile connection catalog storage", () => {
       yield* catalog.update((document) => document);
       expect(memory.values.has(CONNECTION_CATALOG_KEY)).toBe(true);
       expect(memory.values.has(LEGACY_CONNECTIONS_KEY)).toBe(false);
+    }),
+  );
+
+  it.effect("sets aside an unreadable entry and keeps the readable environments", () =>
+    Effect.gen(function* () {
+      const target = { _tag: "RelayConnectionTarget", environmentId: "one", label: "one" };
+      const unknown = { ...target, _tag: "UnknownConnectionTarget", environmentId: "two" };
+      const stored = JSON.stringify({
+        schemaVersion: 1,
+        targets: [target, unknown],
+        profiles: [],
+        credentials: [],
+        remoteDpopTokens: [],
+      });
+      const earlier = '{"targets":["earlier"]}';
+      const memory = makeStorage({
+        [CONNECTION_CATALOG_KEY]: stored,
+        [UNREADABLE_CATALOG_ENTRIES_KEY]: earlier,
+      });
+      let failSetAside = true;
+      const storage = MobileSecureStorage.MobileSecureStorage.of({
+        ...memory.storage,
+        setItem: (key, value) =>
+          failSetAside && key === UNREADABLE_CATALOG_ENTRIES_KEY
+            ? Effect.fail(
+                new MobileSecureStorage.MobileSecureStorageError({
+                  operation: "write",
+                  key,
+                  cause: "locked",
+                }),
+              )
+            : memory.storage.setItem(key, value),
+      });
+      const catalog = yield* make().pipe(
+        Effect.provideService(MobileSecureStorage.MobileSecureStorage, storage),
+      );
+
+      expect((yield* catalog.read).targets).toMatchObject([target]);
+      yield* Effect.flip(catalog.update((document) => document));
+      expect(memory.values.get(CONNECTION_CATALOG_KEY)).toBe(stored);
+
+      failSetAside = false;
+      yield* catalog.update((document) => document);
+      yield* catalog.update((document) => document);
+      expect((yield* catalog.read).targets).toMatchObject([target]);
+      expect(memory.deleted).toEqual([]);
+      expect(memory.values.get(UNREADABLE_CATALOG_ENTRIES_KEY)).toBe(
+        `${earlier}\n${JSON.stringify({ targets: [unknown] })}`,
+      );
     }),
   );
 });
