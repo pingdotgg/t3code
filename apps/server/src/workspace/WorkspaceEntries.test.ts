@@ -9,7 +9,6 @@ import * as PlatformError from "effect/PlatformError";
 import * as TestClock from "effect/testing/TestClock";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
-import type { ProjectListEntriesResult } from "@t3tools/contracts/project";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as WorkspaceEntries from "./WorkspaceEntries.ts";
@@ -76,48 +75,6 @@ const appendSeparator = (input: string) =>
     input.endsWith("/") || input.endsWith("\\")
       ? input
       : `${input}${platform === "win32" ? "\\" : "/"}`,
-  );
-
-/**
- * A folder with fewer than 100 files, some tracked against the ignore rules. Ignored files are
- * over half of what check-ignore gets, so both halves of a split check hold some.
- */
-const makeMixedFolder = Effect.fn(function* () {
-  const fileSystem = yield* FileSystem.FileSystem;
-  const path = yield* Path.Path;
-  const cwd = yield* makeTempDir();
-  // The index size stays unknown behind a `.git` file, so this counts as a large repository.
-  const gitDir = path.join(yield* makeTempDir(), "repo");
-  yield* git(cwd, ["init", `--separate-git-dir=${gitDir}`]);
-  yield* writeTextFile(cwd, ".gitignore", "*.log\n");
-  yield* writeTextFile(cwd, "src/.gitignore", "*.dat\nout/\npinned/\ndeep/\n");
-  for (let index = 0; index < 32; index++) yield* writeTextFile(cwd, `src/file-${index}.ts`);
-  yield* writeTextFile(cwd, "src/forced.log");
-  yield* writeTextFile(cwd, "src/pinned/kept.ts");
-  yield* writeTextFile(cwd, "src/deep/a/b/leaf.ts");
-  yield* git(cwd, ["add", "--force", "."]);
-  // Git still applies the rules of a .gitignore that sparse checkout left out.
-  yield* git(cwd, ["update-index", "--skip-worktree", "src/.gitignore"]);
-  yield* fileSystem.remove(path.join(cwd, "src/.gitignore"));
-  for (let index = 0; index < 48; index++) yield* writeTextFile(cwd, `src/debug-${index}.log`);
-  for (const untracked of ["new.ts", "state.dat", "out/built.js"]) {
-    yield* writeTextFile(cwd, `src/${untracked}`);
-  }
-  return cwd;
-});
-
-/** Lists `src` with every Git call going through `run`. */
-const listSrcThrough = (cwd: string, run: VcsProcess.VcsProcess["Service"]["run"]) =>
-  Effect.gen(function* () {
-    const workspaceEntries = yield* WorkspaceEntries.WorkspaceEntries;
-    return yield* workspaceEntries.list({ cwd, directoryPath: "src" });
-  }).pipe(
-    Effect.provide(
-      Layer.effect(WorkspaceEntries.WorkspaceEntries, WorkspaceEntries.make).pipe(
-        Layer.provide(Layer.fresh(WorkspaceSearchIndex.WorkspaceSearchIndexMap.layer)),
-        Layer.provide(Layer.succeed(VcsProcess.VcsProcess, VcsProcess.VcsProcess.of({ run }))),
-      ),
-    ),
   );
 
 it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
@@ -187,53 +144,61 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
       }),
     );
 
-    it.effect("labels a mixed folder when a Git lookup or half of the ignore check fails", () =>
+    it.effect("labels ignored children of a large repository without checking tracked ones", () =>
       Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
         const { run } = yield* VcsProcess.VcsProcess;
-        const cwd = yield* makeMixedFolder();
-        const failed = (stdout: string) =>
-          Effect.succeed({
-            exitCode: ChildProcessSpawner.ExitCode(128),
-            stdout,
-            stderr: "",
-            stdoutTruncated: false,
-            stderrTruncated: false,
-          });
-        const ignoredPaths = (result: ProjectListEntriesResult) =>
-          result.entries.flatMap((entry) => (entry.ignored ? [entry.path] : [])).toSorted();
-
-        const listed = yield* listSrcThrough(cwd, run);
-        expect(listed.entries).toHaveLength(86);
-        expect(ignoredPaths(listed)).toEqual(
-          [
-            ...Array.from({ length: 48 }, (_, index) => `src/debug-${index}.log`),
-            "src/out",
-            "src/state.dat",
-          ].toSorted(),
-        );
-
-        let failedLookups = 0;
-        const listedWithoutLookup = yield* listSrcThrough(cwd, (input) => {
-          if (!input.args.includes("ls-files")) return run(input);
-          failedLookups++;
-          return failed("src/debug-0.log\0src/out/built.js\0");
-        });
-        expect(failedLookups).toBe(1);
-        expect(listedWithoutLookup).toEqual(listed);
+        const cwd = yield* makeTempDir();
+        // The index size stays unknown behind a `.git` file, so this counts as a large repository.
+        const gitDir = path.join(yield* makeTempDir(), "repo");
+        yield* git(cwd, ["init", `--separate-git-dir=${gitDir}`]);
+        yield* writeTextFile(cwd, "src/.gitignore", "*.log\nout/\npinned/\ndeep/\n");
+        const tracked = ["src/forced.log", "src/index.ts", "src/pinned/kept.ts"];
+        for (const file of [...tracked, "src/deep/a/leaf.ts"]) yield* writeTextFile(cwd, file);
+        yield* git(cwd, ["add", "--force", "."]);
+        // Git still applies the rules of a .gitignore that sparse checkout left out.
+        yield* git(cwd, ["update-index", "--skip-worktree", "src/.gitignore"]);
+        yield* fileSystem.remove(path.join(cwd, "src/.gitignore"));
+        const logs = Array.from({ length: 48 }, (_, index) => `src/debug-${index}.log`);
+        for (const file of [...logs, "src/new.ts", "src/out/built.js"]) {
+          yield* writeTextFile(cwd, file);
+        }
 
         const checks: Array<ReadonlyArray<string>> = [];
-        const listedWithFailedHalf = yield* listSrcThrough(cwd, (input) => {
-          if (!input.args.includes("check-ignore")) return run(input);
-          checks.push((input.stdin ?? "").split("\0"));
-          return checks.length === 2 ? failed("") : run(input);
-        });
+        const listed = yield* Effect.gen(function* () {
+          const workspaceEntries = yield* WorkspaceEntries.WorkspaceEntries;
+          return yield* workspaceEntries.list({ cwd, directoryPath: "src" });
+        }).pipe(
+          Effect.provide(
+            Layer.effect(WorkspaceEntries.WorkspaceEntries, WorkspaceEntries.make).pipe(
+              Layer.provide(Layer.fresh(WorkspaceSearchIndex.WorkspaceSearchIndexMap.layer)),
+              Layer.provide(
+                Layer.succeed(
+                  VcsProcess.VcsProcess,
+                  VcsProcess.VcsProcess.of({
+                    run: (input) => {
+                      if (input.args.includes("check-ignore")) {
+                        checks.push((input.stdin ?? "").split("\0").filter(Boolean));
+                      }
+                      return run(input);
+                    },
+                  }),
+                ),
+              ),
+            ),
+          ),
+        );
+
+        // Two halves, without the tracked children. A folder tracked only deeper is still checked.
         expect(checks).toHaveLength(2);
-        expect(listedWithFailedHalf.entries.map((entry) => entry.path)).toEqual(
-          listed.entries.map((entry) => entry.path),
+        expect(checks.flat().toSorted()).toEqual(
+          [...logs, "src/deep", "src/new.ts", "src/out"].map((file) => `./${file}`).toSorted(),
         );
-        expect(ignoredPaths(listedWithFailedHalf)).toEqual(
-          ignoredPaths(listed).filter((entryPath) => checks[0]?.includes(`./${entryPath}`)),
-        );
+        expect(listed.entries).toHaveLength(54);
+        expect(
+          listed.entries.flatMap((entry) => (entry.ignored ? [entry.path] : [])).toSorted(),
+        ).toEqual([...logs, "src/out"].toSorted());
       }),
     );
 

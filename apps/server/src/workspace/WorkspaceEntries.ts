@@ -718,8 +718,8 @@ export const make = Effect.gen(function* () {
           plainPaths.push(entry.path);
           if (entry.kind === "file") plainFileCount++;
         }
-        // check-ignore scans the index per path. A single glob lists only direct tracked files,
-        // even at the root. Keep the index for the rest: it can hold skip-worktree .gitignore files.
+        // check-ignore scans the index per path, so leave out the children one ls-files scan finds
+        // tracked. Keep the index for the rest: it can hold skip-worktree .gitignore files.
         const isWide = plainFileCount >= MIN_FILES_FOR_TRACKED_LOOKUP;
         let splitCheck = false;
         if (
@@ -780,6 +780,7 @@ export const make = Effect.gen(function* () {
         let checkFailed = false;
         yield* Effect.forEach(
           checkChunks,
+          // Untraced: each Git process already has its own span.
           Effect.fnUntraced(function* (chunk) {
             if (checkFailed) return;
             const result = yield* checkIgnore(chunk);
