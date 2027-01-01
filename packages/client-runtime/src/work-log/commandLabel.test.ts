@@ -10,6 +10,25 @@ import {
 } from "./commandLabel.ts";
 
 describe("summarizeRunningCommand", () => {
+  it("keeps the command intent when ACP reports a generic completion title", () => {
+    expect(
+      summarizeRunningCommand(
+        'rg -n "normalizeTag" src --glob "*.ts"',
+        undefined,
+        "Ran command",
+        true,
+      ),
+    ).toBe("Searching src for “normalizeTag”");
+    expect(
+      summarizeRunningCommand(
+        "pnpm test -- src/tags.test.ts --reporter=dot",
+        undefined,
+        "Ran command",
+        true,
+      ),
+    ).toBe("Running tests · src/tags.test.ts");
+  });
+
   it.each([
     ["bash -lc 'cd app && env CI=1 pnpm run test --watch'", "Running tests"],
     ["git -C '/tmp/my project' diff --stat | head", "Reviewing changes"],

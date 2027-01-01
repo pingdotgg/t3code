@@ -77,7 +77,7 @@ export function usableCommandDescription(
     intent !== code.trim() &&
     (displayCode === undefined || intent !== displayCode) &&
     /\p{L}/u.test(intent) &&
-    !/^(?:searching files|running (?:command|ps)|reading files|listing files|command)$/iu.test(
+    !/^(?:searching files|(?:run|ran|running|executed) command|running ps|reading files|listing files|command)$/iu.test(
       intent,
     ) &&
     !/[\p{Cc}\p{Cf}{}`$|;<>]|(?:^|\s)--?\w|(?:password|secret|token|api[_-]?key|bearer|authorization)\s*[:= ]|[\w-]{32}/iu.test(
