@@ -48,7 +48,7 @@ function textSource(
   if (start === undefined || end === undefined || node.type !== "text") return undefined;
   const raw = markdown.slice(start, end);
   // Math changes the characters; an autolink's text is its URL.
-  if (raw.includes("$") || math.some((range) => range.start < end && start < range.end))
+  if (raw.includes("$") || math.some((range) => range.start <= start && end <= range.end))
     return undefined;
   if (parent?.type === "link" && !markdown.startsWith("[", parent.position?.start.offset ?? 0))
     return undefined;
@@ -109,7 +109,8 @@ export function highlightAssistantCitation(
   citation: Pick<AssistantCitation, "text" | "start" | "end" | "prefix" | "suffix">,
 ): string | null {
   const pieces: Piece[] = [];
-  collectPieces(parser.parse(markdown), null, markdown, markdownMathRanges(markdown), pieces);
+  const math = markdownMathRanges(markdown);
+  collectPieces(parser.parse(markdown), null, markdown, math, pieces);
 
   // Whitespace collapses as in the citation's own offsets; `rawIndex` maps back to the pieces.
   let normalized = "";
@@ -143,10 +144,15 @@ export function highlightAssistantCitation(
       edits.push({ start, end, content: `==${markdown.slice(start, end)}==` });
     } else if (piece.source?.kind === "escaped" && piece.text.includes("==")) {
       const { start, end } = piece.source;
-      // Escape each bare `==`, stepping over the escapes already there.
+      // Escape each bare `==`, stepping over formulas and the escapes already there.
       const content = markdown
         .slice(start, end)
-        .replace(/(\\.)|={2,}/g, (run, escape) => escape ?? "\\=".repeat(run.length));
+        .replace(/(\\.)|={2,}/g, (run, escape, offset) =>
+          escape ||
+          math.some((range) => range.start <= start + offset && start + offset < range.end)
+            ? run
+            : "\\=".repeat(run.length),
+        );
       edits.push({ start, end, content });
     } else if (piece.source?.kind === "text" && (marked || piece.text.includes("=="))) {
       // Literal `==` would also become a mark once highlighting is on, so it is escaped.
