@@ -51,6 +51,7 @@ import {
 } from "@t3tools/contracts/orchestrationV2";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ProviderApprovalDecision } from "@t3tools/contracts/providerPolicy";
+import type { ServerProviderUsageWindow } from "@t3tools/contracts/providerUsageLimits";
 import type * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
@@ -793,7 +794,8 @@ const claudeUsageLimit = (message: string | undefined) =>
 
 // OpenCode types an empty balance as provider.quota too, but it answers
 // that with HTTP 402 and it never resets. Usage windows and budgets are 429.
-const isUsageLimit = (error: {
+// An exhausted OpenCode Go allowance (monthly, weekly, or rolling) reports provider.go-limit.
+export const isUsageLimit = (error: {
   readonly type: string;
   readonly status?: number | undefined;
   readonly message: string;
@@ -801,6 +803,7 @@ const isUsageLimit = (error: {
 }) =>
   (error.type === "provider.quota" && error.status !== 402) ||
   (error.type === "provider.rate-limit" && !isServerFault(error.response?.body)) ||
+  error.type === "provider.go-limit" ||
   claudeUsageLimit(error.message) !== undefined;
 
 // ChatGPT-backed OpenAI models put the usage-limit reset in the 429 body as Unix seconds.
@@ -814,13 +817,36 @@ const usageLimitResetAt = (body: string | undefined) =>
     Option.getOrNull,
   );
 
-const executionFailure = (error: EventOf<"session.execution.failed">["data"]["error"]) =>
-  makeProviderFailure({
-    message: readableProviderErrorMessage(error.message, error.status, error.response?.body),
-    code: error.type,
-    class: isUsageLimit(error) ? "usage_limit" : "provider_error",
-    resetAt: claudeUsageLimit(error.message)?.resetAt ?? usageLimitResetAt(error.response?.body),
-  });
+// A Go limit's message names its window ("monthly", "weekly", "5 hour").
+const goWindowIdOf = (message: string) =>
+  /\bmonthly\b/i.test(message)
+    ? "go_monthly"
+    : /\bweekly\b/i.test(message)
+      ? "go_weekly"
+      : /\b(?:5[ -]?hour|rolling)\b/i.test(message)
+        ? "go_rolling"
+        : undefined;
+
+/** The reset a usage-limit failure carries when the error names none: the window its message
+ * names, else the exhausted window that resets last, else nothing. */
+export const usageWindowResetAt = (
+  message: string,
+  windows: Iterable<ServerProviderUsageWindow>,
+): string | null => {
+  const readable = [...windows].filter(
+    (window) => window.resetsAt !== undefined && Number.isFinite(Date.parse(window.resetsAt)),
+  );
+  const want = goWindowIdOf(message);
+  const matched = want === undefined ? undefined : readable.find((window) => window.id === want);
+  const exhausted =
+    matched ??
+    readable
+      .filter((window) => window.usedPercent >= 100)
+      .toSorted(
+        (left, right) => Date.parse(right.resetsAt ?? "") - Date.parse(left.resetsAt ?? ""),
+      )[0];
+  return exhausted?.resetsAt ?? null;
+};
 
 const INTERRUPT_TIMEOUT = 10_000;
 const INSTRUCTIONS_KEY = "t3-code";
@@ -1098,6 +1124,32 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         : shouldHoldTurn(state, turn);
     let client = connection.client;
     const sessionScope = yield* Effect.scope;
+
+    /** A usage limit whose error carries no reset reads it from the provider's usage windows. */
+    const usageWindowReset = Effect.fn("OpenCode2Adapter.usageWindowReset")(function* (
+      directory: string | undefined,
+      message: string,
+    ) {
+      const limits = yield* connection.usageLimits(directory);
+      return usageWindowResetAt(message, limits?.windows ?? []);
+    });
+
+    const executionFailure = Effect.fn("OpenCode2Adapter.executionFailure")(function* (
+      directory: string | undefined,
+      error: EventOf<"session.execution.failed">["data"]["error"],
+    ) {
+      const usageLimit = isUsageLimit(error);
+      const knownReset =
+        claudeUsageLimit(error.message)?.resetAt ?? usageLimitResetAt(error.response?.body);
+      return makeProviderFailure({
+        message: readableProviderErrorMessage(error.message, error.status, error.response?.body),
+        code: error.type,
+        class: usageLimit ? "usage_limit" : "provider_error",
+        resetAt:
+          knownReset ?? (usageLimit ? yield* usageWindowReset(directory, error.message) : null),
+      });
+    });
+
     const platform = yield* HostProcess.Platform;
     const directoryKey = (directory: string) => {
       const normalized =
@@ -4286,7 +4338,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           return yield* endExecution(
             state,
             turn,
-            { status: "failed", failure: executionFailure(event.data.error) },
+            {
+              status: "failed",
+              failure: yield* executionFailure(state.directory, event.data.error),
+            },
             { idleID: SessionMessage.ID.fromEvent(event.id), seq: event.durable.seq },
           );
         default:
@@ -5685,7 +5740,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                                 "OpenCode ended the turn with an error while T3 Code was reconnecting.",
                               class: "provider_error",
                             })
-                          : executionFailure(ended.error),
+                          : yield* executionFailure(state.directory, ended.error),
                     }
                   : { status: "interrupted" });
             if (
