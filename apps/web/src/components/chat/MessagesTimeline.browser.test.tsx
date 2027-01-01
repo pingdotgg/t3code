@@ -3546,20 +3546,22 @@ it("keeps turn shortcuts working when the minimap is hidden", async () => {
     setAtEnd(atEnd: boolean): void;
     step(direction: "previous" | "next"): boolean;
   }>();
-  await using screen = await render(
+  await using _screen = await render(
     <TimelineMinimap
       ref={ref}
+      environmentId={ENVIRONMENT_ID}
       hasPersistentGutter
       hitStrip={{ left: 0, width: 24 }}
       scrollNode={document.body}
       items={items}
       visible={false}
       stripMap={new Map()}
+      onMarksRegroup={() => {}}
       onSelect={onSelect}
     />,
     { router: false },
   );
-  expect(screen.container.querySelector('[data-testid="timeline-minimap"]')).toBeNull();
+  expect(document.querySelector('[data-testid="timeline-minimap"]')).toBeNull();
   await act(() => ref.current?.setCurrentIndex(1));
   expect(ref.current?.step("next")).toBe(true);
   expect(onSelect).toHaveBeenLastCalledWith(items[2]);
