@@ -42,7 +42,7 @@ import {
   useState,
   type RefObject,
 } from "react";
-import { Keyboard, Platform, View } from "react-native";
+import { Keyboard, Platform, ScrollView, View } from "react-native";
 import { composerImageGallery } from "../../lib/composerImageGallery";
 import { filePreviewGallery } from "../../lib/filePreviewGallery";
 import { FilePreviewModal, type FilePreviewSource } from "../../components/ui/FilePreviewModal";
@@ -178,10 +178,15 @@ export interface ThreadComposerProps {
   readonly promptSuggestion?: OrchestrationV2PromptSuggestion;
   readonly contentMaxWidth?: number;
   readonly draftControls?: ReactNode;
-  readonly compactDraftControls?: ReactNode;
-  readonly onDraftBaseHeightChange?: (height: number) => void;
-  readonly availableDraftEditorHeight?: number;
-  readonly singleLineDraftEditor?: boolean;
+  /** The pickers of a heading that does not fit, above `draftControls`. */
+  readonly draftPickers?: ReactNode;
+  /** What the controls take of the composer's height, and would take without the pickers. */
+  readonly onDraftControlsLayout?: (
+    height: { readonly shown: number } | { readonly withoutPickers: number },
+  ) => void;
+  /** The room the whole composer has; its controls scroll once it is used up. */
+  readonly draftMaxHeight?: number;
+  readonly draftEditorMaxHeight?: number;
   readonly commandMenuStyle?: ComponentProps<typeof Animated.View>["style"];
   readonly bottomInset?: number;
   /** The editor row, and its height on the UI thread, which leads the row's layout while it animates. */
@@ -687,6 +692,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   // Animate only while typing; a thread switch or restored draft lands in place.
   const compactEditor = useCompactComposerEditor(
     bodyText,
+    draftMessage,
     draftMessage.length > 0 || offeredPromptSuggestion !== null,
     Platform.OS === "ios" && isFocused,
     // Kept through a clear too: the editor reports the offer's own height only frames later.
@@ -695,8 +701,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       replacedSuggestion.rowWidth === compactRowWidth
       ? replacedSuggestion.height
       : 0,
-    props.availableDraftEditorHeight,
-    props.singleLineDraftEditor,
+    props.draftEditorMaxHeight,
   );
   useAnimatedReaction(
     () => compactEditor.rowHeight.get(),
@@ -957,7 +962,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     </>
   ) : null;
 
-  const showsModelLabel = compactEditor.isExpanded && !props.singleLineDraftEditor;
+  const showsModelLabel = compactEditor.isExpanded && !compactEditor.showsOneLine;
   const modelControl = (
     // Only the expanded label can truncate; shrinking the icon-only control clips the icon.
     <View className={showsModelLabel ? "min-w-0 shrink" : "shrink-0"}>
@@ -1023,24 +1028,40 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
         }
         pointerEvents="none"
       />
-      {props.compactDraftControls ? (
-        <View className="w-full self-center" style={{ maxWidth: props.contentMaxWidth }}>
-          {props.compactDraftControls}
-        </View>
-      ) : null}
       <Animated.View
         className="relative w-full self-center"
         style={{ maxWidth: props.contentMaxWidth }}
-        onLayout={
-          props.onDraftBaseHeightChange
-            ? (event) =>
-                props.onDraftBaseHeightChange?.(
-                  event.nativeEvent.layout.height + topPadding + bottomPadding,
-                )
-            : undefined
-        }
       >
-        {props.draftControls}
+        {props.draftControls ? (
+          <ScrollView
+            alwaysBounceVertical={false}
+            contentInsetAdjustmentBehavior="never"
+            keyboardShouldPersistTaps="handled"
+            onLayout={(event) =>
+              props.onDraftControlsLayout?.({ shown: event.nativeEvent.layout.height })
+            }
+            style={{
+              flexGrow: 0,
+              maxHeight: Math.max(
+                44,
+                (props.draftMaxHeight ?? Infinity) -
+                  topPadding -
+                  bottomPadding -
+                  2 * surfacePaddingVertical -
+                  compactEditor.settledRowHeight,
+              ),
+            }}
+          >
+            {props.draftPickers}
+            <View
+              onLayout={(event) =>
+                props.onDraftControlsLayout?.({ withoutPickers: event.nativeEvent.layout.height })
+              }
+            >
+              {props.draftControls}
+            </View>
+          </ScrollView>
+        ) : null}
         {showsCommandMenu || showDictationLevel ? (
           <ComposerPopoverAnchor passthrough={!showsCommandMenu}>
             <Animated.View

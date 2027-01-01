@@ -274,21 +274,19 @@ import { threadOpens } from "../../state/threadOpens";
 import { reviewPrompt } from "../app-store/reviewPrompt";
 import { McpServerIconsProvider } from "./McpServerIconsContext";
 
-import { draftHeadingFits } from "../layout/draft-heading-fit";
+import { draftHeadingLayout } from "../layout/draft-heading-layout";
 
 export interface ThreadDetailScreenProps {
   readonly draftMode?: {
     readonly content: (
       headerInset: number,
-      bottomInset: number,
-      viewportHeight: number,
-      availableHeight: number,
-      visible: boolean,
+      layout: ReturnType<typeof draftHeadingLayout>,
     ) => React.ReactNode;
     readonly controls: React.ReactNode;
-    readonly compactControls: React.ReactNode;
+    /** The heading's pickers, for the composer while the heading does not fit. */
+    readonly pickers: React.ReactNode;
     readonly headingHeight: number | null;
-    readonly usesLargeText: boolean;
+    readonly hasLargeText: boolean;
     readonly editorRef: React.RefObject<ComposerEditorHandle | null>;
     readonly sendBlockedReason: string | null;
     readonly interactionLocked: boolean;
@@ -726,7 +724,9 @@ function ThreadDetailBody(
   // effects when shown, so each show arms a fresh scope.
   const threadScope = useRef(new AbortController());
   const [composerHeight, setComposerHeight] = useState<number | null>(null);
-  const [draftBaseComposerHeight, setDraftBaseComposerHeight] = useState<number | null>(null);
+  // Without the heading's pickers, whose own height must not decide whether they show.
+  const [draftComposerHeight, setDraftComposerHeight] = useState<number | null>(null);
+  const draftControlsHeight = useRef({ shown: 0, withoutPickers: 0 });
   // The composer animates its height and reports a layout every frame. The feed follows those
   // frames on the UI thread through measureComposerOverlay; this is only an estimate, so committing
   // each frame would re-render the whole screen for the length of the animation.
@@ -739,7 +739,12 @@ function ThreadDetailBody(
     composerHeightSettle.current = setTimeout(() => {
       composerHeightSettle.current = null;
       setComposerHeight(height);
+      const { shown, withoutPickers } = draftControlsHeight.current;
+      setDraftComposerHeight(height - shown + withoutPickers);
     }, COMPOSER_HEIGHT_SETTLE_MS);
+  };
+  const handleDraftControlsLayout: ThreadComposerProps["onDraftControlsLayout"] = (height) => {
+    Object.assign(draftControlsHeight.current, height);
   };
   const [anchorMessageId, setAnchorMessageId] = useState<MessageId | null>(null);
   const [isAtEnd, setIsAtEnd] = useState(true);
@@ -1348,24 +1353,19 @@ function ThreadDetailBody(
     );
   };
   const screenAreaHeight = screenHeight ?? windowHeight;
-  const draftViewportHeight = screenAreaHeight - navigationHeaderHeight - liveKeyboardHeight;
-  const draftKeyboardLift =
-    keyboardStickyEnabled && liveKeyboardHeight > 0
+  const draftBodyHeight = screenAreaHeight - navigationHeaderHeight;
+  const draftComposerBottom =
+    controlInsets.bottom +
+    (keyboardStickyEnabled && liveKeyboardHeight > 0
       ? liveKeyboardHeight - composerKeyboardOffset
-      : 0;
-  // Measure the composer without the fallback pickers, so adding them cannot affect the fit test.
-  const draftHeadingBottomInset =
-    Platform.OS === "ios"
-      ? controlInsets.bottom +
-        draftKeyboardLift +
-        (draftBaseComposerHeight ?? estimatedOverlayHeight)
-      : liveKeyboardHeight + estimatedOverlayHeight + 24;
-  const draftHeadingAvailableHeight =
-    screenAreaHeight - navigationHeaderHeight - draftHeadingBottomInset;
-  const draftHeadingVisible =
-    Platform.OS === "ios"
-      ? draftHeadingFits(draftHeadingAvailableHeight, props.draftMode?.headingHeight ?? null)
-      : draftViewportHeight >= 380;
+      : 0);
+  const draftLayout = draftHeadingLayout({
+    bodyHeight: draftBodyHeight,
+    keyboardHeight: liveKeyboardHeight,
+    composerHeight: draftComposerHeight ?? estimatedOverlayHeight,
+    composerBottom: draftComposerBottom,
+    headingHeight: props.draftMode?.headingHeight ?? null,
+  });
   const { height: keyboardTranslation, progress: keyboardProgress } =
     useReanimatedKeyboardAnimation();
   // Match KeyboardStickyView's translation so the menu stays below the header as the keyboard moves.
@@ -1948,13 +1948,7 @@ function ThreadDetailBody(
       <ThreadViewEffects threadRef={props.selectedThreadDetailRef} />
       {!usesNativeWorkspaceColumns ? <NativeLayoutObserver onChange={setScreenMetrics} /> : null}
       {props.draftMode ? (
-        props.draftMode.content(
-          navigationHeaderHeight,
-          draftHeadingBottomInset,
-          draftViewportHeight,
-          draftHeadingAvailableHeight,
-          draftHeadingVisible,
-        )
+        props.draftMode.content(navigationHeaderHeight, draftLayout)
       ) : showContent ? (
         <View
           style={{ flex: 1 }}
@@ -2364,18 +2358,12 @@ function ThreadDetailBody(
                         }
                         contentMaxWidth={contentMaxWidth}
                         draftControls={props.draftMode?.controls}
-                        compactDraftControls={
-                          draftHeadingVisible ? undefined : props.draftMode?.compactControls
-                        }
-                        onDraftBaseHeightChange={
-                          props.draftMode && Platform.OS === "ios"
-                            ? setDraftBaseComposerHeight
-                            : undefined
-                        }
-                        singleLineDraftEditor={props.draftMode?.usesLargeText}
-                        availableDraftEditorHeight={
-                          props.draftMode && Platform.OS === "ios"
-                            ? draftViewportHeight * 0.3
+                        draftPickers={draftLayout.isVisible ? null : props.draftMode?.pickers}
+                        onDraftControlsLayout={handleDraftControlsLayout}
+                        draftMaxHeight={draftBodyHeight - draftComposerBottom}
+                        draftEditorMaxHeight={
+                          props.draftMode?.hasLargeText
+                            ? (draftBodyHeight - liveKeyboardHeight) * 0.3
                             : undefined
                         }
                         commandMenuStyle={commandMenuStyle}

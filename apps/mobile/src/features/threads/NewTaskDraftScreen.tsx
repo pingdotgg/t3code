@@ -2,10 +2,8 @@ import { createWorktreeWhileTyping } from "@t3tools/client-runtime/state/vcs";
 import { T, useGT, useMessages, Var } from "gt-react-native";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { DraftEnvironmentControl } from "./DraftEnvironmentControl";
-import {
-  DraftHeadingViewport,
-  useDraftCheckoutLabelIsCompact,
-} from "../layout/DraftHeadingViewport";
+import { DraftHeadingViewport } from "../layout/DraftHeadingViewport";
+import type { draftHeadingLayout } from "../layout/draft-heading-layout";
 import { DraftThreadHeader } from "./DraftThreadHeader";
 import { useComposerAttachmentActions } from "../../state/use-composer-attachment-actions";
 import { useWorkspaceBackNavigation } from "../layout/workspace/useAndroidWorkspaceNavigation";
@@ -40,7 +38,8 @@ import {
   useRoute,
 } from "@react-navigation/native";
 import { useEffect, useRef, useState } from "react";
-import { Platform, Pressable, View } from "react-native";
+import { cn } from "../../lib/cn";
+import { Platform, Pressable, useWindowDimensions, View } from "react-native";
 import { KeyboardController, KeyboardStickyView } from "react-native-keyboard-controller";
 
 import { ComposerEditor, type ComposerEditorHandle } from "../../components/ComposerEditor";
@@ -114,6 +113,9 @@ import { mobilePreferencesAtom } from "../../state/preferences";
 
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
 
+// The first accessibility text size. The pickers no longer share one row, nor does a full-height
+// editor leave them room above the keyboard.
+const LARGE_TEXT_SCALE = 1.5;
 const NO_CONNECTION_PHASE_ATOM = Atom.make(undefined);
 const HEADING_PROJECT_SLOT = "\uE000";
 
@@ -200,7 +202,7 @@ export function NewTaskDraftScreen(props: {
 }) {
   const gt = useGT();
   const m = useMessages();
-  const usesLargeText = useDraftCheckoutLabelIsCompact();
+  const hasLargeText = useWindowDimensions().fontScale >= LARGE_TEXT_SCALE;
   const [headingHeight, setHeadingHeight] = useState<number | null>(null);
   const [creationMetadata] = useState(makeTurnCommandMetadata);
   const projects = useProjects();
@@ -931,21 +933,12 @@ export function NewTaskDraftScreen(props: {
       {shareUnavailableNotice}
     </View>
   );
-  const renderHeadingViewport = (
-    headerInset: number,
-    bottomInset: number,
-    viewportHeight: number,
-    availableHeight: number,
-    visible: boolean,
-  ) => (
+  const heroViewport = (headerInset: number, layout: ReturnType<typeof draftHeadingLayout>) => (
     <DraftHeadingViewport
       headerInset={headerInset}
-      bottomInset={bottomInset}
-      viewportHeight={viewportHeight}
-      availableHeight={availableHeight}
-      visible={visible}
-      headingHeight={headingHeight}
-      onHeightChange={setHeadingHeight}
+      layout={layout}
+      keyboardDismissMode={Platform.OS === "ios" ? "interactive" : "on-drag"}
+      onHeadingHeightChange={setHeadingHeight}
     >
       {hero}
     </DraftHeadingViewport>
@@ -955,9 +948,10 @@ export function NewTaskDraftScreen(props: {
     ? gt`No project`
     : (selectedProjectLabel ?? selectedProject.title);
   const contextControls = (
-    <View className={usesLargeText ? "px-2" : "flex-row items-center gap-1 px-2"}>
+    <View className={cn("flex-row items-center gap-x-1 px-2", hasLargeText && "flex-wrap")}>
       <View className="min-w-0 shrink">
         <ComposerInlineControl
+          growsWithText
           accessibilityHint={gt`Opens the project picker`}
           accessibilityLabel={gt`Project: ${{ project: contextProjectLabel }}`}
           chevronDirection="right"
@@ -970,6 +964,7 @@ export function NewTaskDraftScreen(props: {
       </View>
       <View className="min-w-0 shrink">
         <ComposerInlineControl
+          growsWithText
           accessibilityLabel={
             machineLocked
               ? showsOffline
@@ -1009,8 +1004,9 @@ export function NewTaskDraftScreen(props: {
   const offersRepositoryChoice =
     startsNewWorktree && (flow.worktreeRepositoryChoices?.length ?? 0) > 0;
   const workspaceControls = (
-    <View className={usesLargeText ? "px-2" : "flex-row flex-wrap items-center gap-x-1 px-2"}>
+    <View className="flex-row flex-wrap items-center gap-x-1 px-2">
       <ComposerInlineControl
+        growsWithText
         accessibilityHint={
           flow.workspaceMode === "local"
             ? gt`Switches to a new worktree`
@@ -1025,11 +1021,7 @@ export function NewTaskDraftScreen(props: {
             size={size}
           />
         )}
-        label={
-          usesLargeText && flow.workspaceMode === "local" && !flow.selectedWorktreePath
-            ? `${gt`Current`}…`
-            : workspaceLabel
-        }
+        label={workspaceLabel}
         maxWidth="100%"
         onPress={() => flow.setWorkspaceMode(flow.workspaceMode === "local" ? "worktree" : "local")}
         showChevron={false}
@@ -1038,6 +1030,7 @@ export function NewTaskDraftScreen(props: {
       {offersRepositoryChoice ? (
         <View className="min-w-0 shrink">
           <ComposerInlineControl
+            growsWithText
             accessibilityHint={gt`Chooses the repositories the new worktree holds`}
             accessibilityLabel={gt`Repositories in the new worktree: ${{ selection: flow.worktreeRepositorySelection.label }}`}
             chevronDirection="right"
@@ -1062,6 +1055,7 @@ export function NewTaskDraftScreen(props: {
       ) : (
         <View className="min-w-0 shrink">
           <ComposerInlineControl
+            growsWithText
             accessibilityLabel={
               startsNewWorktree
                 ? gt`Base branch: ${{ branch: selectedBranchLabel }}`
@@ -1163,11 +1157,11 @@ export function NewTaskDraftScreen(props: {
           <DraftThreadHeader thread={thread} project={selectedProject} cwd={flow.workspaceCwd} />
         }
         draftMode={{
-          content: renderHeadingViewport,
+          content: heroViewport,
           controls: draftControls,
-          compactControls: contextControls,
+          pickers: contextControls,
           headingHeight,
-          usesLargeText,
+          hasLargeText,
           editorRef: promptInputRef,
           sendBlockedReason: setupBlockReason,
           interactionLocked: isComposerInteractionLocked,

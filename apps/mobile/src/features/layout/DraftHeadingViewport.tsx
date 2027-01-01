@@ -1,61 +1,38 @@
 import type { ReactNode } from "react";
-import { Platform, useWindowDimensions, View } from "react-native";
+import { View } from "react-native";
 
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import { NativeScrollEdgeEffectsContext } from "../../native/NativeScrollViewMarker";
-import { draftHeadingLayout } from "./draft-heading-layout";
+import type { draftHeadingLayout } from "./draft-heading-layout";
 
-const HEADING_BOTTOM_PADDING = 24;
-
-export function useDraftCheckoutLabelIsCompact() {
-  const { fontScale } = useWindowDimensions();
-  return Platform.OS === "ios" && fontScale >= 1.5;
-}
-
-export function DraftHeadingViewport({
-  headerInset,
-  bottomInset,
-  viewportHeight,
-  availableHeight,
-  visible,
-  headingHeight,
-  onHeightChange,
-  children,
-}: {
-  headerInset: number;
-  bottomInset: number;
-  viewportHeight: number;
-  availableHeight: number;
-  visible: boolean;
-  headingHeight: number | null;
-  onHeightChange: (height: number) => void;
-  children: ReactNode;
+/** Stays mounted while it does not fit, so the heading is measured again when the text size changes. */
+export function DraftHeadingViewport(props: {
+  readonly headerInset: number;
+  readonly layout: ReturnType<typeof draftHeadingLayout>;
+  readonly keyboardDismissMode: "interactive" | "on-drag";
+  readonly onHeadingHeightChange: (height: number) => void;
+  readonly children: ReactNode;
 }) {
-  const { paddingTop, keyboardDismissMode, useSpacers } = draftHeadingLayout(
-    headerInset,
-    viewportHeight,
-    availableHeight - (headingHeight ?? 0) - HEADING_BOTTOM_PADDING,
-  );
-
-  if (useSpacers && !visible) return null;
-
+  const { isTall, isVisible, bottomInset, paddingTop, paddingBottom } = props.layout;
+  if (!isTall) return null;
+  // The nested scroll view does not receive UIKit's automatic navigation inset in split columns.
   return (
     <NativeScrollEdgeEffectsContext
       value={{ top: "hidden", bottom: "hidden", left: "hidden", right: "hidden" }}
     >
       <View
-        accessibilityElementsHidden={!visible}
-        importantForAccessibility={visible ? "auto" : "no-hide-descendants"}
-        pointerEvents={visible ? "auto" : "none"}
+        accessibilityElementsHidden={!isVisible}
+        importantForAccessibility={isVisible ? "auto" : "no-hide-descendants"}
+        pointerEvents={isVisible ? "auto" : "none"}
         collapsable={false}
         style={{
           position: "absolute",
-          top: headerInset,
+          top: props.headerInset,
           bottom: bottomInset,
           left: 0,
           right: 0,
           overflow: "hidden",
-          opacity: visible ? 1 : 0,
+          opacity: isVisible ? 1 : 0,
         }}
       >
         <ScreenScrollView
@@ -63,25 +40,21 @@ export function DraftHeadingViewport({
           className="flex-1"
           contentInsetAdjustmentBehavior="never"
           contentContainerClassName="grow items-center"
-          contentContainerStyle={{ paddingTop, paddingBottom: HEADING_BOTTOM_PADDING }}
-          keyboardDismissMode={keyboardDismissMode}
+          contentContainerStyle={{ paddingTop, paddingBottom }}
+          keyboardDismissMode={props.keyboardDismissMode}
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
           style={{ flex: 1 }}
           testID="new-task-hero-scroll"
         >
-          {useSpacers ? <View style={{ flexGrow: 1 }} /> : null}
-          {useSpacers ? (
-            children
-          ) : (
-            <View
-              className="self-stretch items-center"
-              onLayout={(event) => onHeightChange(event.nativeEvent.layout.height)}
-            >
-              {children}
-            </View>
-          )}
-          {useSpacers ? <View style={{ flexGrow: 2 }} /> : null}
+          <View style={{ flexGrow: 1 }} />
+          <View
+            className="items-center self-stretch"
+            onLayout={(event) => props.onHeadingHeightChange(event.nativeEvent.layout.height)}
+          >
+            {props.children}
+          </View>
+          <View style={{ flexGrow: 2 }} />
         </ScreenScrollView>
       </View>
     </NativeScrollEdgeEffectsContext>
