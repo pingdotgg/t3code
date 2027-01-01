@@ -85,7 +85,7 @@ export function UseInAnotherAppDialog({ requested }: { readonly requested: Envir
                 title={
                   environment === null
                     ? gt("Connect to an environment first.")
-                    : gt("T3 Connect is not available in this build.")
+                    : gt("AgentVela Connect is not available in this build.")
                 }
               />
             </WizardPanel>
@@ -495,7 +495,7 @@ function GateScreen({
               {tunnelLimit !== null ? (
                 <>
                   <p className="text-sm text-destructive-foreground">
-                    <T>Your T3 Connect account is out of tunnels.</T>
+                    <T>Your AgentVela Connect account is out of tunnels.</T>
                   </p>
                   <ManageAccessButton environment={environment} label={gt("Manage tunnels")} />
                 </>
