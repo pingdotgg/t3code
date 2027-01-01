@@ -1164,13 +1164,22 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
         content:
           "The following is a <SYSTEM_MESSAGE>...\n\n<SYSTEM_MESSAGE>\n[Message] timestamp=2026-11-26T01:33:52Z sender=root priority=MESSAGE_PRIORITY_HIGH content=Also check CHANGELOG.md\n</SYSTEM_MESSAGE>",
       },
-      { step_index: 10, source: "SYSTEM", type: "CHECKPOINT", status: "DONE" },
+      {
+        step_index: 10,
+        source: "SYSTEM",
+        type: "CHECKPOINT",
+        status: "DONE",
+        content: "Fixing a typo in README.md.",
+        input_tokens: 500,
+        cache_read_tokens: 2_500,
+      },
       {
         step_index: 11,
         source: "MODEL",
         type: "PLANNER_RESPONSE",
         status: "DONE",
         created_at: "2026-11-26T01:33:55Z",
+        input_tokens: 1_200,
         content: "Fixed the typo in README.md and checked CHANGELOG.md.",
       },
       {
@@ -1197,9 +1206,16 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
       "tool",
       "tool",
       "user_message",
+      "compaction",
       "assistant_message",
       "error",
     ]);
+    expect(live[8]).toMatchObject({
+      itemId: "step:10:compaction",
+      summary: "Fixing a typo in README.md.",
+      beforeTokenCount: 3_000,
+      afterTokenCount: 1_200,
+    });
 
     const reasoning = live[0];
     expect(reasoning?.kind === "reasoning" && reasoning.text).toBe(
@@ -1254,7 +1270,7 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
     expect(followUpUser?.kind === "user_message" && followUpUser.text).toBe(
       "Also check CHANGELOG.md",
     );
-    const assistant = live[8];
+    const assistant = live[9];
     expect(assistant?.kind === "assistant_message" && assistant.text).toBe(
       "Fixed the typo in README.md and checked CHANGELOG.md.",
     );
@@ -1290,7 +1306,8 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
     const checkpointEntries = transcriptToSubagentEntries(checkpointMidToolTranscript, {
       prompt: "Read a.ts",
     });
-    expect(checkpointEntries).toHaveLength(1);
+    // A compaction between a tool call and its result follows the paired tool.
+    expect(checkpointEntries.map((entry) => entry.kind)).toEqual(["tool", "compaction"]);
     expect(checkpointEntries[0]?.kind === "tool" && checkpointEntries[0].toolCall).toMatchObject({
       kind: "read",
       status: "completed",

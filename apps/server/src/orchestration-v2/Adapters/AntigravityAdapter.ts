@@ -40,10 +40,10 @@ import {
   readAntigravityBackgroundTaskToolCallId,
   readAntigravityChildrenAtWork,
   readAntigravityDetachedChildrenAtWork,
-  readAntigravityExecutedModel,
   readAntigravityPendingReply,
   readAntigravityPromptBackgroundActivity,
   readAntigravitySubagentTranscript,
+  readAntigravityTurnRecord,
 } from "../../provider/acp/AntigravityChildWork.ts";
 import { readAntigravityClientTextFile } from "../../provider/acp/AntigravityClientFiles.ts";
 import { antigravitySessionBelongsToOtherWorkspace } from "../../provider/acp/AntigravitySessionFiles.ts";
@@ -614,8 +614,8 @@ export function makeAntigravityAcpAdapterFlavor(
               rootSessionId: sessionId,
               agentStartedAt,
             }),
-          executedModel: (sessionId: string) =>
-            readAntigravityExecutedModel({ profileDirectory, sessionId }),
+          readTurnRecord: (sessionId, options) =>
+            readAntigravityTurnRecord({ profileDirectory, sessionId, ...options }),
         }),
   };
 }

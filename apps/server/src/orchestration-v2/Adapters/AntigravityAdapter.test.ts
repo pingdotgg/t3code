@@ -803,6 +803,137 @@ describe("AntigravityAdapter compaction", () => {
         );
       }).pipe(Effect.provide(layerSession)),
   );
+
+  it.effect("shows the compactions agy records once and drops the usage they replaced", () =>
+    Effect.gen(function* () {
+      const profile = yield* makeAgyProfile("t3-agy-checkpoint-");
+      const steps: Array<ReturnType<typeof tStep>> = [];
+      const record = Effect.fn(function* (type: string, content: string, input_tokens?: number) {
+        const created_at = DateTime.formatIso(yield* DateTime.now);
+        steps.push(tStep(steps.length, type, content, { input_tokens, created_at }));
+        yield* profile.writeTranscript(SESSION_ID, steps);
+      }, Effect.orDie);
+      const usage = (used: number) => ({ ...AGY_USAGE, used });
+      const reply = (ctrl: FakeAcpRuntimeController, text: string, used: number) =>
+        ctrl
+          .emitSessionUpdate(u.msg(text))
+          .pipe(Effect.andThen(ctrl.emitSessionUpdate(usage(used))));
+      // agy reports the old context's usage for a compaction, and only then writes it down.
+      const compact = (
+        ctrl: FakeAcpRuntimeController,
+        summary: string,
+        used: number,
+        recorded: number | null = used,
+      ) =>
+        ctrl
+          .emitSessionUpdate(usage(used))
+          .pipe(Effect.andThen(record("CHECKPOINT", summary, recorded ?? undefined)));
+      const prompts: ReadonlyArray<(ctrl: FakeAcpRuntimeController) => Effect.Effect<void>> = [
+        Effect.fn(function* (ctrl) {
+          yield* reply(ctrl, "Reading.", 40_000);
+          yield* compact(ctrl, "First summary.", 41_000);
+          yield* record("PLANNER_RESPONSE", "Going on.", 3_500);
+          yield* reply(ctrl, "Going on.", 3_600);
+          // Token counts are optional in the record.
+          yield* compact(ctrl, "Second summary.", 41_000, null);
+          // The reply reaches ACP before agy writes it down.
+          yield* reply(ctrl, "Done.", 3_600);
+        }, Effect.orDie),
+        // `/compact` ends before agy writes the compaction down.
+        Effect.fn(function* (ctrl) {
+          yield* ctrl.emitSessionUpdate(usage(10_000));
+          yield* Effect.sleep("40 millis").pipe(
+            TestClock.withLive,
+            Effect.andThen(record("CHECKPOINT", "Manual summary.", 10_000)),
+            Effect.forkDetach,
+          );
+        }, Effect.orDie),
+        // A later agy may also report the compaction over ACP.
+        Effect.fn(function* (ctrl) {
+          yield* reply(ctrl, "Reading.", 20_000);
+          yield* compact(ctrl, "Recorded summary.", 20_000);
+          yield* ctrl.emitSessionUpdate({
+            sessionUpdate: "compaction_update",
+            compactionId: "protocol-1",
+            status: "completed",
+            summary: [{ type: "text", text: "Protocol summary." }],
+          });
+          yield* reply(ctrl, "Done.", 2_100);
+        }, Effect.orDie),
+        // Stopped in the reply, before it reports the new context's usage.
+        Effect.fn(function* (ctrl) {
+          yield* compact(ctrl, "Stopped summary.", 41_000);
+          yield* ctrl.emitSessionUpdate(u.msg("Cut off"));
+        }, Effect.orDie),
+        // Starts in the second the last turn's compaction was recorded in.
+        (ctrl) => reply(ctrl, "Plain.", 5_000).pipe(Effect.orDie),
+      ];
+      let prompt = 0;
+      const agy = yield* openAgyHarness({
+        profileDirectory: profile.dir,
+        runtime: {
+          onStart: (ctrl) =>
+            ctrl
+              .emitAvailableCommands([{ name: "compact", description: "Compact" }])
+              .pipe(Effect.as(agyStartResult())),
+          onPrompt: (_payload, _options, ctrl) =>
+            prompts[prompt++]!(ctrl).pipe(Effect.as(END_TURN)),
+        },
+      });
+      const settle = Effect.fn(function* (turn: AdapterHarness.TurnHandle, pause = true) {
+        assert.equal((yield* turn.awaitTerminal()).status, "completed");
+        if (pause) yield* TestClock.adjust("1 minute");
+        const rows = new Map(
+          agy.harness
+            .turnItems(turn)
+            .flatMap((item) =>
+              item.type === "compaction" || item.type === "assistant_message"
+                ? [[item.id, item] as const]
+                : [],
+            ),
+        );
+        return {
+          rows: [...rows.values()]
+            .toSorted((a, b) => a.ordinal - b.ordinal)
+            .map((row) =>
+              row.type === "compaction"
+                ? [row.summary, row.beforeTokenCount, row.afterTokenCount]
+                : row.text,
+            ),
+          used: agy.thread.currentProviderThread().contextUsage?.usedTokens,
+        };
+      });
+
+      assert.deepEqual(yield* settle(yield* agy.thread.startTurn("Start work.")), {
+        rows: [
+          "Reading.Going on.Done.",
+          ["First summary.", 41_000, 3_500],
+          ["Second summary.", undefined, undefined],
+        ],
+        used: 3_600,
+      });
+      assert.deepEqual(yield* settle(yield* agy.thread.compact("Compact the conversation.")), {
+        rows: [["Manual summary.", 10_000, undefined]],
+        used: undefined,
+      });
+      assert.deepEqual(yield* settle(yield* agy.thread.startTurn("Continue.")), {
+        rows: ["Reading.", ["Protocol summary.", 20_000, undefined], "Done."],
+        used: 2_100,
+      });
+      assert.deepEqual(yield* settle(yield* agy.thread.startTurn("Stop in the reply."), false), {
+        rows: ["Cut off", ["Stopped summary.", 41_000, undefined]],
+        used: undefined,
+      });
+      assert.deepEqual(yield* settle(yield* agy.thread.startTurn("Go on.")), {
+        rows: ["Plain."],
+        used: 5_000,
+      });
+      assert.include(
+        encodeJson(agy.controller().prompts().at(4)?.prompt),
+        "T3 Code interaction mode: Default",
+      );
+    }).pipe(Effect.provide(layerSession)),
+  );
 });
 
 describe("AntigravityAdapter profile MCP wait", () => {

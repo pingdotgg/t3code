@@ -3173,7 +3173,7 @@ describe("AcpAdapter", () => {
           flavor: {
             deferFinalizeForBackgroundWork: true,
             hasPendingReply: () => Effect.succeed(true),
-            executedModel: () => sendLate.pipe(Effect.as(undefined)),
+            readTurnRecord: () => sendLate.pipe(Effect.as({ compactions: [] })),
           },
           runtime: {
             onPrompt: Effect.fn("lateTerminal.onPrompt")(function* (_p, _o, ctrl) {
