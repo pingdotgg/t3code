@@ -140,9 +140,35 @@ async function recordingMicrophone(
     },
     deliverLate: (samples: number, amplitude: number) =>
       port!.onmessage?.({ data: new Float32Array(samples).fill(amplitude) }),
+    deferStop: () => {
+      port!.postMessage = () => {};
+      return () => port!.onmessage?.({ data: "stopped" });
+    },
     [Symbol.dispose]: () => resources.dispose(),
   };
 }
+
+it("releases the microphone on Stop and keeps audio that arrives just after the timeout", async () => {
+  using microphone = await recordingMicrophone();
+  microphone.speak(1_600, 0.1);
+  const acknowledge = microphone.deferStop();
+  const stopping = microphone.recorder.stop();
+  expect(microphone.track.stop).toHaveBeenCalledOnce();
+  await vi.advanceTimersByTimeAsync(5_100);
+  microphone.deliverLate(800, 0.1);
+  acknowledge();
+  await stopping;
+  const saved = await fetch(microphone.recorder.uri!).then((response) => response.arrayBuffer());
+  expect(saved.byteLength).toBe(2_400 * Float32Array.BYTES_PER_ELEMENT);
+
+  using stalled = await recordingMicrophone();
+  stalled.speak(1_600, 0.1);
+  stalled.deferStop();
+  const failed = expect(stalled.recorder.stop()).rejects.toThrow("Microphone capture did not stop");
+  await vi.advanceTimersByTimeAsync(5_200);
+  await failed;
+  expect(stalled.recorder.uri).toBeNull();
+});
 
 it("reports a failure when the microphone track mutes mid-recording", async () => {
   using microphone = await recordingMicrophone();
