@@ -176,6 +176,68 @@ it("offers Details for a task the line already shows only when the line is cut o
   await expect.element(details.getByText("Command output stream")).toBeVisible();
 });
 
+it("shows how long a background command has run in Details once its turn item completed", async () => {
+  await using screen = await render(
+    <ThreadNow
+      attention={null}
+      goal={null}
+      work={
+        backgroundWorkNowItems({
+          environmentId: EnvironmentId.make("test"),
+          threadId: ThreadId.make("thread"),
+          locale: "en",
+          tasks: [
+            {
+              taskId: "shell-task",
+              nativeItemId: "shell-native",
+              itemId: TurnItemId.make("shell-item"),
+              kind: "command",
+              description: "Sleep then echo done",
+              command: "sleep 60; echo done",
+              awaited: true,
+            },
+          ],
+          // Claude completes the item as soon as the command moves to the background.
+          turnItems: [
+            {
+              id: TurnItemId.make("shell-item"),
+              threadId: ThreadId.make("thread"),
+              runId: null,
+              nodeId: null,
+              providerThreadId: null,
+              providerTurnId: null,
+              nativeItemRef: {
+                driver: ProviderDriverKind.make("claudeAgent"),
+                nativeId: "shell-native",
+                strength: "strong",
+              },
+              parentItemId: null,
+              ordinal: 1,
+              status: "completed",
+              title: null,
+              startedAt: DateTime.makeUnsafe("2026-11-09T00:00:00Z"),
+              completedAt: DateTime.makeUnsafe("2026-11-09T00:00:01Z"),
+              updatedAt: DateTime.makeUnsafe("2026-11-09T00:00:01Z"),
+              type: "command_execution",
+              input: "sleep 60; echo done",
+            },
+          ],
+          stopDisabled: false,
+          stopping: false,
+          onStop: async () => undefined,
+          onOpenThread: () => undefined,
+        }).background
+      }
+    />,
+  );
+  const timer = /^\d.*[dhms]$/;
+  await expect.element(page.getByText(timer)).toBeVisible();
+  await screen.getByRole("button", { name: "Details", exact: true }).click();
+  const details = page.getByRole("region", { name: "Background work" });
+  await expect.element(details.getByText("sleep 60; echo done")).toBeVisible();
+  await expect.element(details.getByText(timer)).toBeVisible();
+});
+
 it("keeps the ticking timer out of the alert that says a task waits on you", async () => {
   await using _screen = await render(
     <ThreadNow
