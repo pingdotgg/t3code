@@ -400,14 +400,16 @@ export function runningRemoteChildRef(
  * inherited from its parent, so its own record wins.
  */
 export function withCurrentSubagentModel<
-  Agent extends Pick<Subagent, "providerInstanceId"> &
+  Agent extends Pick<Subagent, "providerInstanceId" | "status"> &
     Partial<Pick<Subagent, "origin" | "model" | "modelSelection" | "executedModel">>,
 >(
   subagent: Agent,
   childShell: Pick<OrchestrationV2ThreadShell, "modelSelection"> | null | undefined,
 ): Agent {
   const selection = childShell?.modelSelection;
-  if (subagent.origin !== "app_owned" || selection === undefined) return subagent;
+  // A queued follow-up keeps its delegated model; the child switches only when its run starts.
+  const queued = ["pending", "idle"].includes(normalizeSubagentStatus(subagent.status));
+  if (queued || subagent.origin !== "app_owned" || selection === undefined) return subagent;
   if (
     selection.instanceId === subagent.providerInstanceId &&
     selection.model === (subagent.modelSelection?.model ?? subagent.model)
