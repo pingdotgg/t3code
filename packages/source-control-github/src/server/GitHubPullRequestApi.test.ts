@@ -1118,15 +1118,21 @@ layer("GitHubPullRequestApi.layer", (it) => {
               matches(call, "PullRequestMergeState")
                 ? coreResponse({
                     mergeStateStatus:
-                      call.kind === "graphql" && call.variables?.["number"] === 9
-                        ? "UNSTABLE"
-                        : "BLOCKED",
+                      call.kind === "graphql" && call.variables?.["number"] === 8
+                        ? "BLOCKED"
+                        : "UNSTABLE",
+                    // Ten was retargeted without a push, so this answer is about another base.
+                    baseRefName:
+                      call.kind === "graphql" && call.variables?.["number"] === 10
+                        ? "release"
+                        : "main",
                   })
                 : {
                     data: {
                       _0_repository: { pullRequest: node(7) },
                       _1_repository: { pullRequest: node(8) },
                       _2_repository: { pullRequest: node(9) },
+                      _3_repository: { pullRequest: node(10) },
                     },
                   },
             ),
@@ -1136,7 +1142,7 @@ layer("GitHubPullRequestApi.layer", (it) => {
       const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
 
       const reads = yield* Effect.forEach(
-        [7, 8, 9],
+        [7, 8, 9, 10],
         (number) =>
           cli.getPullRequestSummary({
             cwd: "/w",
@@ -1147,7 +1153,7 @@ layer("GitHubPullRequestApi.layer", (it) => {
         { concurrency: "unbounded" },
       ).pipe(Effect.forkChild);
       yield* TestClock.adjust("10 millis");
-      const [seven, eight, nine] = yield* Fiber.join(reads);
+      const [seven, eight, nine, ten] = yield* Fiber.join(reads);
 
       assert.deepStrictEqual(
         {
@@ -1175,11 +1181,12 @@ layer("GitHubPullRequestApi.layer", (it) => {
       assert.strictEqual(eight?.checksState, "pending");
       // GitHub would merge nine as it is, so it does not enforce the saved required check.
       assert.strictEqual(nine?.checksState, "passing");
+      assert.strictEqual(ten?.checksState, "pending");
       assert.deepStrictEqual(
         [seven?.stack, eight?.stack],
         [{ number: 3, size: 2, base: "main", position: 1 }, null],
       );
-      expect(mockedExecute).toHaveBeenCalledTimes(3);
+      expect(mockedExecute).toHaveBeenCalledTimes(4);
       expect(queryAt(0)).toContain(
         "_0_repository:repository(owner:$_0_owner name:$_0_name){pullRequest(number:$_0_number)",
       );
@@ -3784,6 +3791,68 @@ layer("GitHubPullRequestApi.layer", (it) => {
       expect(detail.checks).toEqual([]);
       const refresh = yield* cli.getPullRequestChecks(pullRequestInput);
       expect(refresh?.checks).toEqual([]);
+    }),
+  );
+
+  it.effect("asks once more for a merge state GitHub has not computed yet", () =>
+    Effect.gen(function* () {
+      const states = ["UNKNOWN", "CLEAN", "UNKNOWN", "CLEAN", "UNKNOWN", "UNKNOWN"];
+      mockedExecute.mockImplementation((call) =>
+        Effect.succeed(
+          output(
+            encodeJson(
+              coreResponse({
+                mergeStateStatus: matches(call, "PullRequestMergeState")
+                  ? states.shift()
+                  : "BLOCKED",
+                baseRef: {
+                  compare: null,
+                  refUpdateRule: null,
+                  rules: branchRules([requiredChecksRule("legacy-ci")]),
+                },
+                commits: { nodes: [{ commit: { statusCheckRollup: null } }] },
+              }),
+            ),
+          ),
+        ),
+      );
+      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+      const settled = Effect.fnUntraced(function* <A, E, R>(read: Effect.Effect<A, E, R>) {
+        const fiber = yield* Effect.forkChild(read);
+        yield* TestClock.adjust("350 millis");
+        return yield* Fiber.join(fiber);
+      });
+      expect((yield* settled(cli.getPullRequestDetail(pullRequestInput))).checks).toEqual([]);
+      expect((yield* settled(cli.getPullRequestChecks(pullRequestInput)))?.checks).toEqual([]);
+      // Still unknown: the check stays, marked so the answer is not reused as settled.
+      expect(yield* settled(cli.getPullRequestChecks(pullRequestInput))).toMatchObject({
+        checksUndecided: true,
+        checks: [{ name: "legacy-ci", status: "pending" }],
+      });
+      expect(states).toEqual([]);
+    }),
+  );
+
+  it.effect("keeps a required check when the merge state is about another base", () =>
+    Effect.gen(function* () {
+      const retargeted = coreResponse({ mergeStateStatus: "CLEAN", baseRefName: "release" });
+      route(
+        ["PullRequestMergeState", retargeted],
+        [
+          "query PullRequestChecks",
+          coreResponse({
+            baseRef: {
+              compare: null,
+              refUpdateRule: null,
+              rules: branchRules([requiredChecksRule("build")]),
+            },
+            commits: { nodes: [{ commit: { statusCheckRollup: null } }] },
+          }),
+        ],
+      );
+      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+      const refresh = yield* cli.getPullRequestChecks(pullRequestInput);
+      expect(refresh?.checks.map((check) => check.name)).toEqual(["build"]);
     }),
   );
 

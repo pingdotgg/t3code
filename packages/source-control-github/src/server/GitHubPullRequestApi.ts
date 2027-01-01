@@ -2179,18 +2179,28 @@ export const make = Effect.gen(function* () {
       })
       .pipe(toleratingRefusedCheckSuites(decodePullRequestCheckContexts));
 
-  // GitHub computes the merge state on request, so only a read that found a required check
-  // unreported asks for it. A push in between leaves the answer about another head.
-  const mergesNow = Effect.fn("GitHubPullRequestApi.mergesNow")(function* (
+  // GitHub computes the merge state on request and answers UNKNOWN until it has, which one later
+  // read usually settles. Only a read that found a required check unreported pays for either.
+  const rereadMergeState = Effect.fn("GitHubPullRequestApi.rereadMergeState")(function* (subject: {
+    readonly owner: string;
+    readonly name: string;
+    readonly number: number;
+  }) {
+    yield* Effect.sleep("350 millis");
+    return (yield* client.PullRequestMergeState(subject)).repository?.pullRequest ?? null;
+  });
+
+  /** Null when a push or a retarget in between leaves the answer about another pull request. */
+  const mergeStateOf = Effect.fn("GitHubPullRequestApi.mergeStateOf")(function* (
     input: { readonly repository: string; readonly number: number },
-    headSha: string | null | undefined,
+    read: { readonly headSha: string | null | undefined; readonly baseBranch: string | undefined },
   ) {
-    const { owner, name } = parseRepositorySelector(input.repository);
-    const result = yield* client.PullRequestMergeState({ owner, name, number: input.number });
-    const pr = result.repository?.pullRequest;
-    return (
-      pr != null && pr.headRefOid === headSha && IMMEDIATELY_MERGEABLE.has(pr.mergeStateStatus)
-    );
+    const subject = { ...parseRepositorySelector(input.repository), number: input.number };
+    const first = (yield* client.PullRequestMergeState(subject)).repository?.pullRequest ?? null;
+    const pr = first?.mergeStateStatus === "UNKNOWN" ? yield* rereadMergeState(subject) : first;
+    return pr !== null && pr.headRefOid === read.headSha && pr.baseRefName === read.baseBranch
+      ? pr.mergeStateStatus
+      : null;
   });
 
   const getPullRequestChecks: GitHubPullRequestApi["Service"]["getPullRequestChecks"] = Effect.fn(
@@ -2211,12 +2221,18 @@ export const make = Effect.gen(function* () {
       })
       .pipe(
         toleratingRefusedCheckSuites(decodePullRequestChecks),
-        Effect.map(toPullRequestChecksRead),
         Effect.flatMap(
-          Effect.fnUntraced(function* (read) {
+          Effect.fnUntraced(function* (result) {
+            const read = toPullRequestChecksRead(result);
             if (!read?.checks.some((check) => check.unreported === true)) return read;
-            if (!(yield* mergesNow(input, read.headSha))) return read;
-            return { ...read, checks: read.checks.filter((check) => check.unreported !== true) };
+            const state = yield* mergeStateOf(input, {
+              headSha: read.headSha,
+              baseBranch: result.repository?.pullRequest?.baseRefName,
+            });
+            if (state === "UNKNOWN") return { ...read, checksUndecided: true as const };
+            return state !== null && IMMEDIATELY_MERGEABLE.has(state)
+              ? { ...read, checks: read.checks.filter((check) => check.unreported !== true) }
+              : read;
           }),
         ),
         // The detail read knows what to show, and remembers the refusal.
@@ -2332,10 +2348,31 @@ export const make = Effect.gen(function* () {
         first?.nextCursor != null
           ? yield* readAllCheckContexts(input, legacy, first)
           : (first ?? undefined);
-      const core = {
-        ...(yield* found(target)(toPullRequestCore(result, all))),
-        workflowRuns: parts?.workflowRuns,
-      };
+      let converted = toPullRequestCore(result, all);
+      const unsettled = result.repository?.pullRequest;
+      if (
+        result.repository != null &&
+        unsettled != null &&
+        "mergeStateStatus" in unsettled &&
+        unsettled.mergeStateStatus === "UNKNOWN" &&
+        converted?.checks.some((check) => check.unreported === true)
+      ) {
+        const state = yield* rereadMergeState({ owner, name, number: input.number });
+        const settled =
+          state !== null &&
+          state.mergeStateStatus !== "UNKNOWN" &&
+          state.headRefOid === unsettled.headRefOid &&
+          state.baseRefName === unsettled.baseRefName;
+        if (settled) {
+          result = {
+            repository: { ...result.repository, pullRequest: { ...unsettled, ...state } },
+          };
+        }
+        converted = settled
+          ? toPullRequestCore(result, all)
+          : { ...converted, checksUndecided: true };
+      }
+      const core = { ...(yield* found(target)(converted)), workflowRuns: parts?.workflowRuns };
       return { core, repository: result.repository };
     });
 
@@ -2696,10 +2733,12 @@ export const make = Effect.gen(function* () {
       if (!("headRefOid" in pullRequest)) return summary;
       if (summary.checksState === "pending") {
         const reported = toPullRequestSummary(pullRequest, true);
-        return reported.checksState !== "pending" &&
-          (yield* mergesNow(input, pullRequest.headRefOid))
-          ? reported
-          : summary;
+        if (reported.checksState === "pending") return summary;
+        const state = yield* mergeStateOf(input, {
+          headSha: pullRequest.headRefOid,
+          baseBranch: pullRequest.baseRefName,
+        });
+        return state !== null && IMMEDIATELY_MERGEABLE.has(state) ? reported : summary;
       }
       if (summary.checksState !== undefined) return summary;
       const detail = yield* getPullRequestDetail(input);

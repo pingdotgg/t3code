@@ -1309,6 +1309,8 @@ export interface GitHubPullRequestCore extends GitHubPullRequestDetail {
   readonly comparison: GitHubBaseComparison | null;
   readonly checksTruncated: boolean;
   readonly checksMergeSha?: string;
+  /** GitHub had not yet said whether it enforces a required check that has not reported. */
+  readonly checksUndecided?: true;
   /** The head's workflow runs, when they came with the checks. Absent, they are still to be read. */
   readonly workflowRuns?: GitHubHeadWorkflowRuns | undefined;
 }
@@ -1551,6 +1553,7 @@ export interface GitHubPullRequestChecksRead extends Pick<
   | "checks"
   | "workflowRuns"
   | "checksMergeSha"
+  | "checksUndecided"
 > {}
 
 /** Null when one page of checks does not tell the whole story. */
