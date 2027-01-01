@@ -2072,30 +2072,45 @@ const make = Effect.gen(function* () {
     "ThreadManagementService.awaitUserSteer",
   )(
     function* (threadId) {
-      const isUserSteer = (item: OrchestrationV2TurnItem) =>
+      const isUserSteer = (
+        item: OrchestrationV2TurnItem,
+      ): item is Extract<OrchestrationV2TurnItem, { readonly type: "user_message" }> =>
         item.type === "user_message" &&
         (item.inputIntent === "steer" || item.inputIntent === "promoted_queued_to_steer") &&
+        // The record of an answer that already reached the agent.
+        !item.messageId.startsWith("async-answer:") &&
         isDirectUserMessage(item);
       // Taken before the read, so a steer sent in between still arrives below.
       const afterSequence = yield* orchestrator.getThreadEventSequence(threadId);
+      const { runs } = yield* orchestrator.getThreadRecords(threadId, ["runs"], {
+        runStatuses: ACTIVE_RUN_STATUSES,
+      });
       const { turnItems } = yield* orchestrator.getThreadRecords(threadId, ["turnItems"], {
         turnItemTypes: ["user_message"],
-        turnItemStatuses: ["pending"],
+        turnItemRunIds: runs.map((run) => run.id),
       });
+      const known = turnItems.filter(isUserSteer);
       const now = yield* Clock.currentTimeMillis;
-      // A provider that reads steers only when its turn ends would otherwise end every wait at once.
-      const unread = turnItems.some(
-        (item) =>
-          isUserSteer(item) &&
-          item.startedAt !== null &&
-          now - DateTime.toEpochMillis(item.startedAt) < UNREAD_STEER_ENDS_WAITS_MS,
-      );
+      let unread = false;
+      for (const { messageId, startedAt } of known) {
+        // A CLI that never reports reading a steer would otherwise end every wait at once.
+        if (
+          startedAt !== null &&
+          now - DateTime.toEpochMillis(startedAt) < UNREAD_STEER_ENDS_WAITS_MS
+        ) {
+          unread ||= yield* orchestrator.hasUnreadSteer(threadId, messageId);
+        }
+      }
       if (!unread) {
+        const knownIds = new Set(known.map((item) => item.id));
         yield* orchestrator
           .streamStoredEventsFrom({ threadId, afterSequence, eventType: "turn-item.updated" })
           .pipe(
             Stream.filter(
-              ({ event }) => event.type === "turn-item.updated" && isUserSteer(event.payload),
+              ({ event }) =>
+                event.type === "turn-item.updated" &&
+                isUserSteer(event.payload) &&
+                !knownIds.has(event.payload.id),
             ),
             Stream.runHead,
           );

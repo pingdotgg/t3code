@@ -835,7 +835,14 @@ it.effect.each([
   { steer: "arrives during the wait", unread: false, from: {}, gaveUpAt: 1_000 },
   { steer: "is still unread", unread: true, from: {}, gaveUpAt: 0 },
   { steer: "comes from an agent", unread: false, from: { createdBy: "agent" }, gaveUpAt: 45_000 },
+  // Its agent reading it at last is no new message either.
   { steer: "stays unread for long", unread: true, age: 60_000, from: {}, gaveUpAt: 45_000 },
+  {
+    steer: "only records an answer",
+    unread: false,
+    from: { messageId: MessageId.make("async-answer:request") },
+    gaveUpAt: 45_000,
+  },
 ] as const)("a wait on another thread gives up at $gaveUpAt ms when a steer $steer", (scenario) =>
   Effect.gen(function* () {
     const threads = yield* ThreadManagementService.ThreadManagementService;
@@ -882,7 +889,17 @@ it.effect.each([
       );
     if (scenario.gaveUpAt > 0) {
       yield* TestClock.adjust(1_000);
-      if (!scenario.unread) yield* sink.write({ events: [steer] });
+      yield* sink.write({
+        events: [
+          scenario.unread
+            ? turnItemUpdatedEvent("user-steer-read", {
+                ...makeUserSteer(caller.id, run.id, now),
+                status: "completed",
+                completedAt: now,
+              })
+            : steer,
+        ],
+      });
       if (scenario.gaveUpAt === 45_000) yield* TestClock.adjust(44_000);
     }
     expect(yield* Fiber.join(waiter)).toEqual({ timedOut: true, after: scenario.gaveUpAt });

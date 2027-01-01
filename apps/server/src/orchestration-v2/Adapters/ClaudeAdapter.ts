@@ -6672,13 +6672,10 @@ interface ActiveClaudeTurnContext {
       readonly requeuedIfUnread: boolean;
       readonly direct: boolean;
       /**
-       * When calls that have not started stop starting, so a direct steer is read sooner. Unset
-       * until a fully written batch runs while it waits. Infinite after that batch: a steer stops
-       * calls once, as a CLI that never reports reading it would otherwise run no more tools.
+       * The batch, by assistant message id, whose waiting calls a direct steer stops, and from when.
+       * Only one: a CLI that never reports reading the steer would otherwise stop calls all turn.
        */
-      stopsCallsAt?: number;
-      /** Calls moved for this steer. Later calls in the batch may need their results, so none start. */
-      readonly movedCalls: Set<string>;
+      stop?: { readonly batch: string; readonly at: number };
       readonly liveQuery: ClaudeLiveQueryContext;
       readonly pdfReservation: Effect.Success<ReturnType<typeof reserveClaudePdfBudget>>;
       readonly appContextOffered: ReadonlyMap<string, string> | undefined;
@@ -6688,8 +6685,8 @@ interface ActiveClaudeTurnContext {
   // Claude may settle a turn with a result that echoes only a steer's uuid.
   readonly steerUuids: Set<string>;
   readonly steerBackgroundMoves: Map<string, Latch.Latch>;
-  /** Calls T3 asked Claude to move for a steer; the agent was waiting on their results. */
-  readonly movedForSteer: Set<string>;
+  /** Calls T3 asked Claude to move for a steer, and their batch; the agent was waiting on their results. */
+  readonly movedForSteer: Map<string, string | undefined>;
   /** Calls turned away unrun so Claude reads a steer first. */
   readonly skippedForSteer: Set<string>;
   // Top-level tool uses without a result yet, in arrival order, keyed to their assistant message id.
@@ -12417,20 +12414,34 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           context.heldResult = undefined;
         };
 
-        /** The direct steers that can still stop calls of the running batch. */
-        const steersStoppingCalls = (context: ActiveClaudeTurnContext) =>
-          Array.from(context.pendingSteers.values()).filter(
-            (steer) => steer.direct && steer.stopsCallsAt !== Number.POSITIVE_INFINITY,
-          );
-
         // While Claude still writes the reply, turning a call away only makes it write the call again.
-        const startSteerGrace = Effect.fnUntraced(function* (context: ActiveClaudeTurnContext) {
-          if (context.reasoning.messageId !== null || context.unresolvedToolUseBatches.size === 0) {
-            return;
+        const stopBatchForSteers = Effect.fnUntraced(function* (context: ActiveClaudeTurnContext) {
+          const batch = [...context.unresolvedToolUseBatches.values()].at(-1);
+          if (context.reasoning.messageId !== null || batch === undefined) return;
+          const at = (yield* Clock.currentTimeMillis) + STEER_QUEUED_CALL_GRACE_MS;
+          for (const steer of context.pendingSteers.values()) {
+            if (steer.direct) steer.stop ??= { batch, at };
           }
-          const stopsCallsAt = (yield* Clock.currentTimeMillis) + STEER_QUEUED_CALL_GRACE_MS;
-          for (const steer of steersStoppingCalls(context)) steer.stopsCallsAt ??= stopsCallsAt;
         });
+
+        const isCallStopped = (
+          context: ActiveClaudeTurnContext,
+          toolUseId: string,
+          now: number,
+        ) => {
+          const batch = context.unresolvedToolUseBatches.get(toolUseId);
+          if (batch === undefined) return false;
+          const waiting = [...context.unresolvedToolUseBatches.keys()];
+          for (const [moved, movedBatch] of context.movedForSteer) {
+            // A moved call leaves `waiting` once its placeholder result arrives.
+            if (movedBatch === batch && waiting.indexOf(moved) < waiting.indexOf(toolUseId)) {
+              return true;
+            }
+          }
+          return [...context.pendingSteers.values()].some(
+            ({ stop }) => stop?.batch === batch && now >= stop.at,
+          );
+        };
 
         // Claude Code starts the next call of a batch as soon as one moves to the background, so a
         // call that later calls in its batch wait on has to finish in the foreground, unless a
@@ -12488,17 +12499,21 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               ) {
                 return;
               }
-              const stopping = steersStoppingCalls(context);
-              if (stopping.length === 0 && hasLaterCallInBatch(context, toolUseId)) return;
+              const batch = context.unresolvedToolUseBatches.get(toolUseId);
+              if (
+                hasLaterCallInBatch(context, toolUseId) &&
+                ![...context.pendingSteers.values()].some(({ stop }) => stop?.batch === batch)
+              ) {
+                return;
+              }
               // Claude can list the moved command or start the next call before it answers this
               // request.
-              context.movedForSteer.add(toolUseId);
-              for (const steer of stopping) steer.movedCalls.add(toolUseId);
-              const moved = yield* live.query.backgroundTasks(toolUseId);
-              if (!moved) {
-                context.movedForSteer.delete(toolUseId);
-                for (const steer of stopping) steer.movedCalls.delete(toolUseId);
-              }
+              context.movedForSteer.set(toolUseId, batch);
+              const notMoved = Effect.sync(() => context.movedForSteer.delete(toolUseId));
+              const moved = yield* live.query
+                .backgroundTasks(toolUseId)
+                .pipe(Effect.tapError(() => notMoved));
+              if (!moved) yield* notMoved;
               if (moved && isForeground()) yield* onMoved;
               return moved;
             });
@@ -14655,12 +14670,6 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 yield* clearPinnedConversationHead(context);
               }
               reasoning.messageId = event.message.id;
-              // The batch before this reply is over.
-              for (const steer of steersStoppingCalls(context)) {
-                if (steer.stopsCallsAt !== undefined || steer.movedCalls.size > 0) {
-                  steer.stopsCallsAt = Number.POSITIVE_INFINITY;
-                }
-              }
               reasoning.streamBlocks.clear();
               context.assistant.streamBlocks.clear();
               context.streamToolBlocks.clear();
@@ -14681,7 +14690,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               if (reasoning.messageId !== null) {
                 context.assistant.abandonedMessageIds.add(reasoning.messageId);
                 reasoning.messageId = null;
-                yield* startSteerGrace(context);
+                yield* stopBatchForSteers(context);
                 yield* scheduleSteerBackgroundMoves(context, liveQuery);
               }
             } else if (event.type === "message_delta") {
@@ -15749,8 +15758,6 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           for (const toolUse of toolUses) {
             if (message.type === "assistant" && parentToolUseIdFromSdkMessage(message) === null) {
               context.unresolvedToolUseBatches.set(toolUse.id, message.message.id);
-              // A reply that was not streamed has no message_stop to start it.
-              yield* startSteerGrace(context);
             }
             const nativeToolInput = claudeNativeToolInputFromUnknown(toolUse.input);
             if (toolUse.name === "Agent") {
@@ -15797,6 +15804,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             (toolUses.length > 0 ||
               (message.type === "system" && message.subtype === "task_started"))
           ) {
+            // A reply that was not streamed has no message_stop.
+            yield* stopBatchForSteers(context);
             yield* scheduleSteerBackgroundMoves(context, liveQuery);
           }
 
@@ -17485,11 +17494,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 const context = yield* Ref.get(activeTurn);
                 if (context === null) return {};
                 const now = yield* Clock.currentTimeMillis;
-                const stopped = steersStoppingCalls(context).some(
-                  ({ stopsCallsAt, movedCalls }) =>
-                    movedCalls.size > 0 || (stopsCallsAt !== undefined && now >= stopsCallsAt),
-                );
-                if (!stopped) return {};
+                if (!isCallStopped(context, hookInput.tool_use_id, now)) return {};
                 context.skippedForSteer.add(hookInput.tool_use_id);
                 return {
                   hookSpecificOutput: {
@@ -18500,7 +18505,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               pendingSteers: new Map(),
               steerUuids: new Set(),
               steerBackgroundMoves: new Map(),
-              movedForSteer: new Set(),
+              movedForSteer: new Map(),
               skippedForSteer: new Set(),
               unresolvedToolUseBatches: new Map(),
               blockedToolCalls: new Map(),
@@ -19112,13 +19117,12 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 text: turnInput.message.text,
                 requeuedIfUnread,
                 direct,
-                movedCalls: new Set(),
                 liveQuery: existing,
                 pdfReservation,
                 appContextOffered,
                 appContextBefore,
               });
-              yield* startSteerGrace(currentTurn);
+              yield* stopBatchForSteers(currentTurn);
               yield* emitSteerStatus(currentTurn, messageId, "pending");
               const command = claudeCommandName(userMessage);
               if (command !== undefined && hookSkills.has(command)) existing.hasSkillHooks = true;

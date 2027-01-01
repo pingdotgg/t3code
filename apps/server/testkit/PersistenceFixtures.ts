@@ -20,6 +20,7 @@ import type {
   OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as DateTime from "effect/DateTime";
 
 import { CodexProviderCapabilities } from "../src/orchestration-v2/Adapters/CodexAdapterSupport.ts";
@@ -238,14 +239,15 @@ export function makeUserSteer(
   runId: RunId,
   now: DateTime.Utc,
 ): TurnItemOf<"user_message"> {
-  return makeTurnItem(threadId, TurnItemId.make(`item:steer:${runId}`), now, {
+  const messageId = MessageId.make(`message:steer:${runId}`);
+  return makeTurnItem(threadId, IdAllocator.derive.userTurnItem({ messageId }), now, {
     type: "user_message",
     status: "pending",
     completedAt: null,
     runId,
     createdBy: "user",
     creationSource: "web",
-    messageId: MessageId.make(`message:steer:${runId}`),
+    messageId,
     inputIntent: "steer",
     text: "Stop waiting.",
     attachments: [],

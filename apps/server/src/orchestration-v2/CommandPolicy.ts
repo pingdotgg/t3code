@@ -153,7 +153,6 @@ export function resolveMessageDispatchIntent(
     : mode;
 }
 
-/** A run that still owns the thread's provider turn. */
 /** A person typed it into a client; agents, schedules and the server send the rest. */
 export function isDirectUserMessage(
   message: Pick<OrchestrationV2ConversationMessage, "createdBy" | "creationSource"> & {
@@ -167,6 +166,7 @@ export function isDirectUserMessage(
   );
 }
 
+/** A run that still owns the thread's provider turn. */
 export function isActiveRun(run: OrchestrationV2Run): boolean {
   return (
     run.status === "preparing" ||
