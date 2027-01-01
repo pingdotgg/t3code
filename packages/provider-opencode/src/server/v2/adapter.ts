@@ -357,6 +357,10 @@ interface ThreadState {
   lateStart: boolean;
   /** Stopped after the stream was resubscribed: its end, and maybe its start, are still to be read. */
   stoppedEndAhead: boolean;
+  /** User Stop set `stoppedEndAhead`, so launches seen before its end must also be stopped. */
+  stopChildrenAhead: boolean;
+  /** Incremented when User Stop runs while reconnecting; stop work this reconnect discovers. */
+  stopDuringReconnect: number;
   /** Execution starts seen; lets a check that awaited OpenCode notice a run that began meanwhile. */
   starts: number;
   /** Sends cut off before OpenCode queued them, by ID. True once it queued one after its turn ended. */
@@ -1299,10 +1303,20 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     // Call this right before each stop or unload, with no wait in between.
     const ownedBy = (sessionId: string, owner: OrchestrationV2ProviderThread["appThreadId"]) =>
       threads.get(sessionId)?.providerThread.appThreadId === owner;
-    const markUnsettled = (state: ThreadState, stoppedEndAhead = false) => {
+    const markUnsettled = (
+      state: ThreadState,
+      stoppedEndAhead = false,
+      stopChildrenAhead = false,
+    ) => {
       state.unsettled = true;
       state.stoppedEndAhead = stoppedEndAhead;
+      state.stopChildrenAhead = stoppedEndAhead && stopChildrenAhead;
       state.unsettledStarted = busy.has(state.sessionId);
+    };
+    const clearUnsettled = (state: ThreadState) => {
+      state.unsettled = false;
+      state.stoppedEndAhead = false;
+      state.stopChildrenAhead = false;
     };
 
     const newThreadState = (
@@ -1327,6 +1341,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       unsettledStarted: false,
       lateStart: false,
       stoppedEndAhead: false,
+      stopChildrenAhead: false,
+      stopDuringReconnect: 0,
       starts: 0,
       abortedSends: new Map(),
       directory,
@@ -2881,7 +2897,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               output: "",
               cursor: 0,
               // The running turn's history, read next, names the call.
-              ...(owner.active === undefined ? {} : { unplaced: true }),
+              ...(owner.active === undefined && rootOf(owner).stopDuringReconnect === 0
+                ? {}
+                : { unplaced: true }),
             });
           }
         }
@@ -2953,7 +2971,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                   )
                     yield* emitShell(id, "running");
                 }
-                yield* syncRosterAncestors(state);
+                if (rootOf(state).stopDuringReconnect === 0) yield* syncRosterAncestors(state);
               }),
             ),
           ),
@@ -4850,7 +4868,34 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       }
       if (event.type === "shell.created") {
         const sessionId = stringField(event.data.info.metadata, "sessionID");
-        if (sessionId !== undefined && ownerOf(sessionId) !== undefined) {
+        const strayCaller = sessionId === undefined ? undefined : strays.get(sessionId);
+        const owner = strayCaller ?? (sessionId === undefined ? undefined : ownerOf(sessionId));
+        if (sessionId !== undefined && owner !== undefined) {
+          const root = rootOf(owner);
+          const stopAhead =
+            strayCaller !== undefined ||
+            (owner.active === undefined &&
+              root.active === undefined &&
+              root.unsettled &&
+              root.stoppedEndAhead &&
+              root.stopChildrenAhead);
+          if (stopAhead) {
+            if (
+              !owner.stoppedChildren.has(event.data.info.id) &&
+              !root.stoppedChildren.has(event.data.info.id)
+            ) {
+              root.stoppedChildren.add(event.data.info.id);
+              const directory = event.location?.directory ?? owner.directory;
+              yield* client.shell
+                .remove({ id: Shell.ID.make(event.data.info.id), location: { directory } })
+                .pipe(
+                  Effect.timeout(INVENTORY_TIMEOUT),
+                  Effect.ignore({ log: true }),
+                  Effect.forkIn(sessionScope),
+                );
+            }
+            return;
+          }
           // A queued launch can outlive both the bounded shell cache and its completion report.
           if (event.location !== undefined) {
             holderOf(sessionId)
@@ -4938,7 +4983,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           if (state !== undefined) {
             state.starts += 1;
             state.lateStart = !state.unsettledStarted;
-            if (state.unsettledStarted) state.unsettled = false;
+            if (state.unsettledStarted) clearUnsettled(state);
             state.unsettledStarted = true;
           }
           busy.add(sessionId);
@@ -4954,10 +4999,30 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         const strayCaller = strays.get(event.data.parentID);
         if (strayCaller !== undefined) {
           strays.set(event.data.sessionID, strayCaller);
+          yield* Effect.forkIn(stopStrays(rootOf(strayCaller)), sessionScope);
           return;
         }
         const owner = ownerOf(event.data.parentID);
         if (owner !== undefined) {
+          const root = rootOf(owner);
+          if (
+            owner.active === undefined &&
+            root.active === undefined &&
+            root.unsettled &&
+            root.stoppedEndAhead &&
+            root.stopChildrenAhead
+          ) {
+            if (
+              root.stoppedChildren.has(event.data.sessionID) ||
+              strays.has(event.data.sessionID)
+            ) {
+              return;
+            }
+            root.stoppedChildren.add(event.data.sessionID);
+            strays.set(event.data.sessionID, owner);
+            yield* Effect.forkIn(stopStrays(root), sessionScope);
+            return;
+          }
           childOwners.set(event.data.sessionID, owner);
           announced.set(event.data.sessionID, event.data);
           holderOf(event.data.parentID)?.wakes.at(-1)?.children.add(event.data.sessionID);
@@ -4992,7 +5057,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           ? threads.get(sessionId ?? "")
           : undefined;
       if (ended?.unsettled === true) {
-        ended.unsettled = false;
+        clearUnsettled(ended);
         return;
       }
       if (event.type === "unreadable.execution.started") {
@@ -5304,6 +5369,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       sessionId: string,
       state: ThreadState,
       running: boolean,
+      discovered?: {
+        readonly children: Map<string, ThreadState>;
+        readonly shells: Set<ThreadState>;
+      },
     ) {
       const turn = state.active;
       if (turn === undefined) return undefined;
@@ -5321,12 +5390,44 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       );
       return yield* lock.withPermit(
         Effect.gen(function* () {
-          if (state.active !== turn) return undefined;
-          if (read === null) return { outcome: "missing" as const };
+          if (read === null)
+            return state.active === turn ? { outcome: "missing" as const } : undefined;
           // Without this turn's start in history, all retrieved turns are older.
           const found = start === null || read.at(-1)?.id === start;
           if (!found) return undefined;
           const recent = before !== undefined && before !== null ? read.slice(0, -1) : read;
+          if (state.active !== turn) {
+            const root = rootOf(state);
+            if (discovered !== undefined && root.stopDuringReconnect > 0) {
+              for (const message of recent) {
+                if (message.type !== "assistant") continue;
+                for (const part of message.content) {
+                  if (part.type !== "tool") continue;
+                  if (
+                    part.name === "subagent" &&
+                    (part.state.status === "running" ||
+                      (part.state.status === "completed" &&
+                        part.state.metadata?.["status"] === "running"))
+                  ) {
+                    const childId = stringField(part.state.metadata, "sessionID");
+                    if (childId !== undefined) discovered.children.set(childId, root);
+                  } else if (part.name === "shell" && part.state.status === "completed") {
+                    const launched = launchedShellId(part.state.metadata);
+                    if (launched !== undefined && !shells.has(launched)) {
+                      discovered.shells.add(state);
+                    }
+                  } else if (
+                    part.name === "execute" &&
+                    part.state.status === "completed" &&
+                    stringField(part.state.metadata, "jobID") !== undefined
+                  ) {
+                    state.pendingScriptDiscovery ??= new Set();
+                  }
+                }
+              }
+            }
+            return undefined;
+          }
           const idle = recent.find((message) => message.type === "idle");
           // Another run followed the failed one, and its answer is replayed below.
           if (running || (idle !== undefined && idle.id !== turn.heldEnd?.marker?.idleID)) {
@@ -5594,7 +5695,136 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       );
     });
 
-    const reconcile = Effect.fn("OpenCode2Adapter.reconcile")(function* (serverExited: boolean) {
+    const stopRecoveredBackground = Effect.fn("OpenCode2Adapter.stopRecoveredBackground")(
+      function* (
+        activeSessions: Record<string, unknown>,
+        handledStops: Map<ThreadState, number>,
+        discovered?: {
+          readonly children: ReadonlyMap<string, ThreadState>;
+          readonly shells: ReadonlySet<ThreadState>;
+        },
+      ) {
+        const stoppedRoots = [...threads.values()].filter(
+          (state) =>
+            state.subagent === undefined &&
+            state.stopDuringReconnect > (handledStops.get(state) ?? 0),
+        );
+        if (stoppedRoots.length === 0) return;
+        for (const root of stoppedRoots) {
+          handledStops.set(root, root.stopDuringReconnect);
+        }
+        const stoppedSet = new Set(stoppedRoots);
+        if (discovered !== undefined) {
+          for (const state of discovered.shells) {
+            if (stoppedSet.has(rootOf(state))) {
+              yield* recoverShells(state).pipe(Effect.ignore({ log: true }));
+            }
+          }
+        }
+        for (const root of stoppedRoots) {
+          const callers = sessionsOf(root);
+          for (const [id, shell] of shells) {
+            if (!shell.running || !callers.includes(shell.state)) continue;
+            yield* lock.withPermit(stopShell(id)).pipe(Effect.ignore({ log: true }));
+          }
+          for (const caller of callers) {
+            for (const id of caller.scriptJobs) {
+              yield* lock.withPermit(stopScript(caller, id)).pipe(Effect.ignore({ log: true }));
+            }
+          }
+        }
+        const targets = new Map<string, ThreadState>();
+        if (discovered !== undefined) {
+          for (const [childId, root] of discovered.children) {
+            if (stoppedSet.has(root)) targets.set(childId, root);
+          }
+        }
+        const parentCache = new Map<string, string | undefined>();
+        const parentOf = (sessionId: string): Effect.Effect<string | undefined> => {
+          if (parentCache.has(sessionId)) return Effect.succeed(parentCache.get(sessionId));
+          return client.session.get({ sessionID: Session.ID.make(sessionId) }).pipe(
+            Effect.timeout(INVENTORY_TIMEOUT),
+            Effect.map((info) => info.parentID),
+            Effect.catch(() => Effect.undefined),
+            Effect.tap((parentId) =>
+              Effect.sync(() => {
+                parentCache.set(sessionId, parentId);
+              }),
+            ),
+          );
+        };
+        const rootForSession = Effect.fnUntraced(function* (sessionId: string) {
+          let current = sessionId;
+          const seen = new Set<string>();
+          while (true) {
+            const knownRoot = targets.get(current);
+            if (knownRoot !== undefined) return knownRoot;
+            const owner = ownerOf(current);
+            if (owner !== undefined) {
+              const root = rootOf(owner);
+              return stoppedSet.has(root) ? root : undefined;
+            }
+            if (seen.has(current)) return undefined;
+            seen.add(current);
+            const parentId = yield* parentOf(current);
+            if (parentId === undefined) return undefined;
+            current = parentId;
+          }
+        });
+        for (const sessionId of Object.keys(activeSessions)) {
+          // Root threads are interrupted directly by interruptTurn, not as child subagents.
+          const existing = threads.get(sessionId);
+          if (existing !== undefined && existing.subagent === undefined) continue;
+          if (targets.has(sessionId)) continue;
+          const root = yield* rootForSession(sessionId);
+          if (root !== undefined) targets.set(sessionId, root);
+        }
+        for (const root of stoppedRoots) {
+          for (const call of runningCalls(root)) {
+            if (call.stopped || (!call.background && call.child === undefined)) continue;
+            for (const childId of childrenOf(call)) {
+              if (!targets.has(childId)) targets.set(childId, root);
+            }
+          }
+        }
+        const reached = new Set<string>();
+        for (const [childId, root] of targets) {
+          if (yield* stopChild(root, childId)) {
+            delete activeSessions[Session.ID.make(childId)];
+            reached.add(childId);
+            strays.delete(childId);
+          } else {
+            strays.set(childId, root);
+          }
+        }
+        yield* lock.withPermit(
+          Effect.gen(function* () {
+            for (const root of stoppedRoots) {
+              for (const call of runningCalls(root)) {
+                const kids = childrenOf(call);
+                if (kids.length > 0 && kids.every((childId) => reached.has(childId))) {
+                  call.stopped = true;
+                  yield* settleCall(call, "interrupted");
+                }
+              }
+              const callers = sessionsOf(root);
+              for (const caller of callers) {
+                for (const report of caller.reports.values()) {
+                  caller.stoppedChildren.add(report.childId);
+                }
+                discardWakes(caller, caller.wakes.splice(0));
+              }
+              yield* syncRosterAncestors(root);
+            }
+          }),
+        );
+      },
+    );
+
+    const reconcile = Effect.fn("OpenCode2Adapter.reconcile")(function* (
+      serverExited: boolean,
+      handledStops: Map<ThreadState, number>,
+    ) {
       // Read deepest sessions first; subagent turns end before their waiting parents.
       const running = [...threads]
         .filter(([, state]) => state.active !== undefined)
@@ -5603,7 +5833,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         (state) =>
           state.subagent === undefined && (hasBackground(state) || state.lostTasks.length > 0),
       );
-      const marked = [...threads.values()].some((state) => state.unsettled);
+      const marked = [...threads.values()].some(
+        (state) => state.unsettled || state.stopDuringReconnect > 0,
+      );
       if (
         running.length === 0 &&
         background.length === 0 &&
@@ -5658,12 +5890,16 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         }
         for (const session of sessions.toReversed()) yield* syncRoster(session);
       });
+      const discovered = {
+        children: new Map<string, ThreadState>(),
+        shells: new Set<ThreadState>(),
+      };
       for (const [sessionId, state] of running) {
         const turn = state.active;
         if (turn === undefined) continue;
         turn.missedEvents = true;
-        const ended = yield* backfill(sessionId, state, sessionId in active);
-        yield* placeRemainingShells([state]);
+        const ended = yield* backfill(sessionId, state, sessionId in active, discovered);
+        if (rootOf(state).stopDuringReconnect === 0) yield* placeRemainingShells([state]);
         if (ended?.outcome === "missing") {
           delete active[Session.ID.make(sessionId)];
           busy.delete(sessionId);
@@ -5729,6 +5965,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         );
       }
       for (const state of threads.values()) yield* recoverJobs(state);
+      yield* stopRecoveredBackground(active, handledStops, discovered);
       yield* lock.withPermit(
         Effect.gen(function* () {
           for (const state of background) {
@@ -5744,7 +5981,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       const listed = new Map<string, Set<string>>();
       for (const sessionId of Object.keys(active)) {
         const owner = ownerOf(sessionId);
-        if (owner === undefined) continue;
+        if (owner === undefined || strays.has(sessionId)) continue;
         const turn = requestTurn(sessionId)?.turn;
         // Replies may settle during these reads; an older snapshot must not ask again.
         const known = new Set([...pending.values()].map((entry) => entry.native.id));
@@ -5815,7 +6052,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       currentScope = scope;
       resubscribed = true;
       // A retry replaces the stream that was to bring a stopped run's end.
-      for (const state of threads.values()) state.stoppedEndAhead = false;
+      for (const state of threads.values()) {
+        state.stoppedEndAhead = false;
+        state.stopChildrenAhead = false;
+      }
       yield* Scope.close(previous, Exit.void);
       // A restarted server forgot T3's MCP servers; the next turn adds them again.
       // The user's stay tracked for removal: a server that only dropped its stream still holds them.
@@ -5842,14 +6082,15 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       for (const state of threads.values()) {
         yield* recoverShells(state).pipe(Effect.ignore({ log: true }));
       }
+      const handledStops = new Map<ThreadState, number>();
       // An owned process's exit, rather than a read deadline, bounds recovery; the bounded retry
       // below then borrows a restarted server. HTTP waits stay outside the event lock so Stop can still settle.
       yield* next.processExit === undefined
-        ? reconcile(serverExited).pipe(Effect.timeout(RECONCILE_TIMEOUT))
-        : whileAlive(next.processExit, reconcile(serverExited));
+        ? reconcile(serverExited, handledStops).pipe(Effect.timeout(RECONCILE_TIMEOUT))
+        : whileAlive(next.processExit, reconcile(serverExited, handledStops));
       // A turn stopped during recovery is not read, so its shells keep their own rows.
       yield* placeRemainingShells([...threads.values()]);
-      return stream;
+      return { stream, handledStops };
     }).pipe(
       // Retry and the session failure in follow only see typed errors.
       Effect.catchDefect((cause) =>
@@ -5943,10 +6184,25 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                 failAll("The OpenCode event stream was lost and could not reconnect."),
               );
             }
+            while (
+              [...threads.values()].some(
+                (state) =>
+                  state.subagent === undefined &&
+                  state.stopDuringReconnect > (next.value.handledStops.get(state) ?? 0),
+              )
+            ) {
+              const active = yield* client.session.active().pipe(
+                Effect.timeout(ACTIVE_CHECK_TIMEOUT),
+                Effect.map((sessions): Record<string, unknown> => ({ ...sessions })),
+                Effect.orElseSucceed((): Record<string, unknown> => ({})),
+              );
+              yield* stopRecoveredBackground(active, next.value.handledStops);
+            }
             yield* lock.withPermit(
               Effect.gen(function* () {
                 streamFailure = undefined;
                 for (const state of threads.values()) {
+                  state.stopDuringReconnect = 0;
                   const turn = state.active;
                   if (turn?.heldEnd?.marker !== undefined) yield* reconcileSteers(state, turn);
                 }
@@ -5956,7 +6212,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             reconnected = yield* Deferred.make<void>();
             yield* Deferred.succeed(done, undefined);
             return yield* follow(
-              next.value,
+              next.value.stream,
               Duration.isZero(delay)
                 ? RECONNECT_DELAY
                 : Duration.min(Duration.times(delay, 2), MAX_REOPEN_DELAY),
@@ -7027,7 +7283,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           yield* Effect.forkIn(stopStrays(state), sessionScope);
           const wake = state.wakes.shift()!;
           if (wake.after !== undefined) turn.before = wake.after;
-          if (wake.running) state.unsettled = false;
+          if (wake.running) clearUnsettled(state);
           applyWakeRef(turn, wake);
           yield* publishTurnStart(state, turn);
           yield* replay(wake);
@@ -7656,7 +7912,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                       ));
                   }
                 }
-                if (!stillStopping) state.unsettled = false;
+                if (!stillStopping) clearUnsettled(state);
               }
               const promptId = turnPromptId(sessionId, turnInput.attemptId, yield* DateTime.now);
               const begin = beginTurn(state, turnInput, promptId, afterUnsettled).pipe(
@@ -7972,6 +8228,12 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           const turn = state.active;
           // User Stop must end background children and their report execution; steering leaves them running.
           if (interruptInput.requestRuntimeRestart === true) {
+            if (
+              streamFailure !== undefined &&
+              ownedBy(sessionId, interruptInput.providerThread.appThreadId)
+            ) {
+              rootOf(state).stopDuringReconnect += 1;
+            }
             if (turn?.providerTurn.id === interruptInput.providerTurnId) {
               turn.stoppedJobs ??= new Set();
             }
@@ -8032,7 +8294,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               Effect.gen(function* () {
                 if (state.active !== turn) return;
                 // Only a stream already open when Stop was sent is sure to bring the run's end.
-                markUnsettled(state, resubscribed && currentScope === sentOn);
+                markUnsettled(
+                  state,
+                  resubscribed && currentScope === sentOn,
+                  interruptInput.requestRuntimeRestart === true,
+                );
                 yield* finishTurn(state, { status: "interrupted" });
               }),
             );

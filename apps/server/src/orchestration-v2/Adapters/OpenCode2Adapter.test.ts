@@ -8579,4 +8579,218 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       assert.deepEqual(stoppedEdits, [TOOL_STOPPED_AWAITING_APPROVAL, undefined]);
     }),
   );
+
+  it.effect.each(["stream", "goal", "active", "history"] as const)(
+    "[#70640] stops a background subagent and command started while disconnected when Stop lands during %s",
+    (stage) =>
+      Effect.gen(function* () {
+        const offers: Array<ProviderContinuationRequests.ProviderContinuationRequest> = [];
+        const [reached, resume] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()];
+        let subscriptions = 0;
+        let goalCalls = 0;
+        let activeCalls = 0;
+        const shellJob = {
+          kind: "shell",
+          shellID: "sh_gap",
+          sessionID: SESSION,
+          command: "sleep 600",
+          status: "running",
+        };
+        const shellDiscovery = [
+          ...req(
+            "job.list",
+            { sessionID: SESSION, kind: "shell", descendants: "true" },
+            { data: [shellJob] },
+          ),
+          ...req("shell.get", { id: "sh_gap" }, dirResp(shellInfo("sh_gap"))),
+          ...shellOut("", 0, 0, { id: "sh_gap" }),
+        ];
+        const shellStop = [
+          ...shellOut("", 0, 0, { id: "sh_gap" }),
+          ...req("shell.remove", { id: "sh_gap", "location[directory]": WORK }),
+        ];
+        const activeSessions =
+          stage === "stream"
+            ? { [CHILD]: { type: "running" } }
+            : { [SESSION]: { type: "running" }, [CHILD]: { type: "running" } };
+        const historyMsg = {
+          id: "msg_assistant_gap",
+          time: { created: 2 },
+          type: "assistant",
+          agent: "build",
+          model: defaultModel,
+          content: [
+            {
+              type: "tool",
+              id: "call_sub_gap",
+              name: "subagent",
+              executed: true,
+              state: {
+                status: "completed",
+                input: { description: "Work", prompt: "work", background: true },
+                content: [{ type: "text", text: "Started." }],
+                metadata: { sessionID: CHILD, status: "running" },
+              },
+              time: { created: 2, ran: 2, completed: 2 },
+            },
+          ],
+          finish: "tool-calls",
+        };
+        const { harness, thread } = yield* openResumed(
+          [
+            ...promptSeq("<any>", PROMPT_ID),
+            { type: "runtime_exit", status: "success" },
+            out("event.subscribe"),
+            ...(stage === "stream" ? interruptSeq() : []),
+            ...req("rpc.call", "<any>", { output: null }),
+            ...(stage === "goal" ? interruptSeq() : []),
+            ...shellDiscovery,
+            ...activeSeq(activeSessions),
+            ...(stage === "active" ? [...shellStop, ...interruptSeq()] : []),
+            ...(stage === "history"
+              ? [
+                  ...msgList([historyMsg, userMsg(PROMPT_ID, "hi")], { limit: "50" }),
+                  ...shellStop,
+                  ...interruptSeq(),
+                ]
+              : []),
+            ...(stage === "stream" || stage === "goal" ? shellStop : []),
+            ...(stage === "history"
+              ? []
+              : reqData(
+                  "session.get",
+                  { sessionID: CHILD },
+                  sessionInfo({ id: CHILD, parentID: SESSION }),
+                )),
+            ...interruptSeq(CHILD),
+            ...(stage === "stream" ? [] : openRequests()),
+            ...(stage === "stream" ? [] : [execInt()]),
+            subagentReport("msg_child_cancel", "Subagent cancelled", {
+              child: CHILD,
+              state: "cancelled",
+            }),
+            execStart(),
+            ...interruptSeq(),
+            execInt(),
+            modelSel(SESSION, "after"),
+          ],
+          {
+            version: "2.2.6",
+            beforeResponse: (path) => {
+              if (path.endsWith("/event")) {
+                subscriptions += 1;
+                if (stage === "stream" && subscriptions === 2) {
+                  return Deferred.succeed(reached, undefined).pipe(
+                    Effect.andThen(Deferred.await(resume)),
+                  );
+                }
+              }
+              if (path.startsWith("/api/rpc/")) {
+                goalCalls += 1;
+                if (stage === "goal" && goalCalls === 2) {
+                  return Deferred.succeed(reached, undefined).pipe(
+                    Effect.andThen(Deferred.await(resume)),
+                  );
+                }
+              }
+              if (path.endsWith("/session/active")) {
+                activeCalls += 1;
+                if (stage === "active" && activeCalls === 2) {
+                  return Deferred.succeed(reached, undefined).pipe(
+                    Effect.andThen(Deferred.await(resume)),
+                  );
+                }
+              }
+              if (stage === "history" && path.endsWith("/message")) {
+                return Deferred.succeed(reached, undefined).pipe(
+                  Effect.andThen(Deferred.await(resume)),
+                );
+              }
+              return Effect.void;
+            },
+          },
+        ).pipe(offerLayer((r) => Effect.sync(() => void offers.push(r))));
+
+        const turn = yield* thread.startTurn("hi");
+        yield* Deferred.await(reached);
+        yield* turn.interrupt({ requestRuntimeRestart: true });
+        assert.equal((yield* turn.awaitTerminal()).status, "interrupted");
+        yield* Deferred.succeed(resume, undefined);
+        yield* harness.awaitEventOf(
+          "provider_thread.updated",
+          (e) => e.providerThread.nativeMetadata?.modelSelection?.model === "opencode/after",
+        );
+        assert.lengthOf(offers, 0);
+        const latest = harness.eventsOf("provider_thread.updated").at(-1);
+        assert.isFalse(latest?.pendingBackgroundWork);
+      }),
+  );
+
+  it.effect(
+    "[#70640] stops nested children discovered on reconnect without touching unrelated active sessions",
+    () =>
+      Effect.gen(function* () {
+        const GRANDCHILD = "ses_grandchild_gap";
+        const UNRELATED = "ses_unrelated_gap";
+        const [reached, resume] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()];
+        let subscriptions = 0;
+        const { harness, thread } = yield* openResumed(
+          [
+            ...promptSeq("<any>", PROMPT_ID),
+            { type: "runtime_exit", status: "success" },
+            out("event.subscribe"),
+            ...interruptSeq(),
+            ...req("rpc.call", "<any>", { output: null }),
+            ...req(
+              "job.list",
+              { sessionID: SESSION, kind: "shell", descendants: "true" },
+              { data: [] },
+            ),
+            ...activeSeq({
+              [GRANDCHILD]: { type: "running" },
+              [CHILD]: { type: "running" },
+              [UNRELATED]: { type: "running" },
+            }),
+            ...reqData(
+              "session.get",
+              { sessionID: GRANDCHILD },
+              sessionInfo({ id: GRANDCHILD, parentID: CHILD }),
+            ),
+            ...reqData(
+              "session.get",
+              { sessionID: CHILD },
+              sessionInfo({ id: CHILD, parentID: SESSION }),
+            ),
+            ...reqData("session.get", { sessionID: UNRELATED }, sessionInfo({ id: UNRELATED })),
+            ...interruptSeq(GRANDCHILD),
+            ...interruptSeq(CHILD),
+            modelSel(SESSION, "after"),
+          ],
+          {
+            version: "2.2.6",
+            beforeResponse: (path) => {
+              if (path.endsWith("/event")) {
+                subscriptions += 1;
+                if (subscriptions === 2) {
+                  return Deferred.succeed(reached, undefined).pipe(
+                    Effect.andThen(Deferred.await(resume)),
+                  );
+                }
+              }
+              return Effect.void;
+            },
+          },
+        );
+        const turn = yield* thread.startTurn("hi");
+        yield* Deferred.await(reached);
+        yield* turn.interrupt({ requestRuntimeRestart: true });
+        assert.equal((yield* turn.awaitTerminal()).status, "interrupted");
+        yield* Deferred.succeed(resume, undefined);
+        yield* harness.awaitEventOf(
+          "provider_thread.updated",
+          (e) => e.providerThread.nativeMetadata?.modelSelection?.model === "opencode/after",
+        );
+        assert.isFalse(harness.eventsOf("provider_thread.updated").at(-1)?.pendingBackgroundWork);
+      }),
+  );
 });
