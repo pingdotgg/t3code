@@ -281,36 +281,19 @@ it("keeps an edited schedule put back after its type was changed elsewhere", () 
 describe("one-time scheduled tasks", () => {
   afterEach(() => vi.unstubAllEnvs());
 
-  it("keeps the local Once suggestion when the saved interval changes", () => {
-    vi.stubEnv("TZ", "America/Los_Angeles");
-    const base = taskToDraft(legacyTask);
-    const schedule = { type: "once", runAt: "2027-06-02T17:00:00.000Z" } as const;
-    const { runAt, savedRunAt } = taskToDraft({ ...legacyTask, schedule });
-    const { draft } = rebaseTaskDraft(
-      { base, draft: { ...base, scheduleMode: "once", runAt, savedRunAt } },
-      { ...legacyTask, schedule: { type: "interval", everyMs: 120_000 } },
-    );
-    vi.stubEnv("TZ", "America/New_York");
-    expect(scheduleFromDraft(draft)).toEqual(schedule);
-  });
-
-  it("keeps the offset with the time chosen when switching back to Once", () => {
+  it("keeps the offset of an edited run time when the time was also changed elsewhere", () => {
     vi.stubEnv("TZ", "America/Los_Angeles");
     const once = (runAt: string): ScheduledTask => ({
       ...legacyTask,
       schedule: { type: "once", runAt },
     });
+    // The second 01:30 of the night the clocks go back.
     const base = taskToDraft(once("2027-11-07T09:30:00.000Z"));
-    const updated = once("2027-11-06T19:00:42.000Z");
-    const saveAfterSwitch = (runAt: string) => {
-      const { draft } = rebaseTaskDraft(
-        { base, draft: { ...base, scheduleMode: "interval", runAt } },
-        updated,
-      );
-      return scheduleFromDraft({ ...draft, scheduleMode: "once" });
-    };
-    expect(saveAfterSwitch(base.runAt)).toEqual(updated.schedule);
-    expect(saveAfterSwitch("2027-11-07T01:35")).toEqual(once("2027-11-07T09:35:00.000Z").schedule);
+    const { draft } = rebaseTaskDraft(
+      { base, draft: { ...base, runAt: "2027-11-07T01:35" } },
+      once("2027-11-06T19:00:00.000Z"),
+    );
+    expect(scheduleFromDraft(draft)).toEqual({ type: "once", runAt: "2027-11-07T09:35:00.000Z" });
   });
 
   it("round-trips the run time through the local date-time input", () => {

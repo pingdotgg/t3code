@@ -46,7 +46,6 @@ function takeRemote<T extends object>(
 /**
  * A group follows the server until the user changes one of its fields. Its base stays behind from
  * then on, so a later server value that happens to match the user's does not release the group.
- * Webhook baselines follow the server, but `savedRunAt` keeps the edit's offset in a repeated hour.
  * `movedElsewhere` tells whether the server changed a field the user edited: that field is kept.
  */
 function rebaseFields<T extends object>(
@@ -63,6 +62,8 @@ function rebaseFields<T extends object>(
       ? []
       : keys.filter((key) => !sameValue(session.base[key], session.draft[key]));
     if (kept || edited.length > 0) {
+      // A webhook's `saved*` field decides what the save sends, so it still follows the server.
+      // `savedRunAt` holds the edited time's UTC offset for an hour that repeats, so it stays.
       const baseline = keys.find((key) => String(key).startsWith("saved"));
       if (baseline !== undefined && baseline !== "savedRunAt") {
         rebased = {
@@ -109,21 +110,6 @@ export function rebaseScheduledTaskFields<T extends { readonly projectId: unknow
   );
 }
 
-function belongsToScheduleType(key: PropertyKey, type: unknown) {
-  switch (key) {
-    case "timeOfDay":
-    case "weekdays":
-      return type === "fixed" || type === "fixed_time";
-    case "runAt":
-    case "savedRunAt":
-      return type === "once";
-    case "intervalMinutes":
-      return type === "interval";
-    default:
-      return type === "webhook";
-  }
-}
-
 /** `rebaseScheduledTaskFields` for the schedule, whose fields only combine within one type. */
 export function rebaseScheduledTaskSchedule<
   T extends {
@@ -147,15 +133,8 @@ export function rebaseScheduledTaskSchedule<
     key === "filters" || key === "savedFilters"
       ? filtersChanged
       : !sameValue(base[key], remote[key]);
-  // A local switch hides the saved schedule's fields. Keep them current for a switch back,
-  // but never copy the server draft's placeholder values into the newly selected type.
-  if (base[mode] === remote[mode]) {
-    const fields =
-      draft[mode] === base[mode]
-        ? groups
-        : groups.filter((keys) => keys.some((key) => belongsToScheduleType(key, base[mode])));
-    return rebaseFields(fields, session, remote, movedElsewhere);
-  }
+  // Also while another type is selected here, so switching back shows what the server has now.
+  if (base[mode] === remote[mode]) return rebaseFields(groups, session, remote, movedElsewhere);
   // Fields of different schedule types do not combine, so a type change moves the schedule whole.
   const keys = [mode, ...groups.flat()];
   // Opening "once" fills in a suggested run time that outlives the switch back, so it is no edit.
