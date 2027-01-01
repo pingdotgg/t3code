@@ -829,6 +829,14 @@ const ConversationTimeline = memo(function ConversationTimeline({
     });
   }
   const insetSettling = insetShrink.rows === rows;
+  // The commit that ends a sync brings everything the old copy missed, so the end follows
+  // instantly until those rows are laid out.
+  const [catchUp, setCatchUp] = useState({
+    syncing,
+    rows: null as ReadonlyArray<MessagesTimelineRow> | null,
+  });
+  if (catchUp.syncing !== syncing) setCatchUp({ syncing, rows: syncing ? null : rows });
+  const catchUpSettling = catchUp.rows === rows;
   const readAloudSettings = useClientSettings((settings) => settings.readAloud);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Lends the read-aloud player a way back to a reply that virtualization unmounted.
   useEffect(
@@ -1309,10 +1317,14 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const dispatchHistoryAutoLoadStable = useStableCallback(dispatchHistoryAutoLoad);
 
   const handleScroll = () => {
-    if (restoringThreadPosition || listRef.current?.getState?.().data !== rows) return;
-    const isAtEnd = rememberPosition(liveFollowEnabled && !anchoredEndSpace);
-    if (isAtEnd !== undefined && !citationPositioning) {
-      onIsAtEndChange(isAtEnd);
+    const state = listRef.current?.getState?.();
+    if (restoringThreadPosition || state?.data !== rows) return;
+    // An old copy that fits the screen is at its end wherever the reader left the thread.
+    const endUnknown =
+      syncing && !liveFollowEnabled && resolveTimelineIsAtEnd({ ...state, scroll: 0 }) === true;
+    if (!endUnknown) {
+      const isAtEnd = rememberPosition(liveFollowEnabled && !anchoredEndSpace);
+      if (isAtEnd !== undefined && !citationPositioning) onIsAtEndChange(isAtEnd);
     }
     scheduleMinimapRefresh();
     if (historyControls !== undefined || historyAutoLoadRef.current.phase !== "idle") {
@@ -1320,6 +1332,12 @@ const ConversationTimeline = memo(function ConversationTimeline({
     }
   };
   const handleScrollStable = useStableCallback(handleScroll);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- end reports are held while a short old copy syncs, and a sync that adds nothing emits no scroll event
+  useEffect(() => {
+    if (syncing) return;
+    const frame = ownerWindow.requestAnimationFrame(handleScrollStable);
+    return () => ownerWindow.cancelAnimationFrame(frame);
+  }, [handleScrollStable, ownerWindow, syncing]);
   const historyHasMore = historyControls?.hasMoreHistory ?? false;
   const historyLoading = historyControls?.loading ?? false;
   const historyError = historyControls?.error ?? null;
@@ -1430,6 +1448,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     // frame the previous thread scheduled laid out the previous thread's rows.
     if (laidOutData === rows) {
       setSettlingListIdentity((current) => (current === listIdentityKey ? null : current));
+      setCatchUp((current) => (current.rows === rows ? { ...current, rows: null } : current));
       if (historyAutoLoadRef.current.phase === "settling") {
         cancelAutoLoadSettleFrame();
         dispatchHistoryAutoLoad("layout-settled");
@@ -1448,7 +1467,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
           !syncing &&
           !prefersReducedMotion &&
           settlingListIdentity === null &&
-          !insetSettling
+          !insetSettling &&
+          !catchUpSettling
         ? TIMELINE_MAINTAIN_SCROLL_AT_END_SMOOTH
         : TIMELINE_MAINTAIN_SCROLL_AT_END;
   // Legend animates every end pin of an animated list and queues resize pins behind a running

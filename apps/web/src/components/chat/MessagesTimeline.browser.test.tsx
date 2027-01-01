@@ -1798,7 +1798,7 @@ describe("MessagesTimeline citations", () => {
     const prompt = message("Do the task", {}, "reopen-prompt");
     rememberTimelinePosition(
       routeThreadKey,
-      { rowId: prompt.id, offsetWithinRow: 0, scrollOffset: 0, atEnd },
+      { rowId: prompt.id, offsetWithinRow: -12, scrollOffset: 0, atEnd },
       atEnd,
     );
     const timeline = (key: string, entries: Entry[], syncing: boolean) => (
@@ -1818,16 +1818,21 @@ describe("MessagesTimeline citations", () => {
     using scrollTo = vi.spyOn(viewport, "scrollTo");
     await screen.rerender(timeline(routeThreadKey, [prompt], true));
     await expect.element(screen.getByText("Do the task", { exact: true })).toBeVisible();
-    const note = message("Looking", { role: "assistant" }, "reopen-note");
-    await screen.rerender(timeline(routeThreadKey, [prompt, note], true));
-    await expect.element(screen.getByText("Looking", { exact: true })).toBeVisible();
+    const nextPrompt = message("Then check it", {}, "reopen-next-prompt");
+    await screen.rerender(timeline(routeThreadKey, [prompt, nextPrompt], true));
+    // The minimap marks rows in view only once the saved position is restored.
+    await vi.waitFor(() =>
+      expect(screen.container.querySelector('[data-in-view="true"]')).not.toBeNull(),
+    );
     expect(viewport.scrollHeight).toBe(viewport.clientHeight);
+    viewport.dispatchEvent(new Event("scroll"));
 
     await screen.rerender(
       timeline(
         routeThreadKey,
         [
           prompt,
+          nextPrompt,
           message("A long answer.\n\n".repeat(140), { role: "assistant" }, "reopen-result"),
           message("Look again", {}, "reopen-follow-up"),
         ],
