@@ -383,16 +383,20 @@ export const make = Effect.gen(function* () {
 
   const firstOnPath = Effect.gen(function* () {
     if (windows) {
-      // A new terminal inherits the machine and user PATH, not the desktop's startup snapshot.
-      // Drop the inherited PATH from this helper so an old snapshot cannot hide a newer order.
+      // A new terminal gets the machine and user PATH, not the desktop's startup snapshot, so
+      // leave the inherited PATH out.
       const registryPath = yield* readWindowsRegistryPath({ ...env, PATH: "" }).pipe(
         Effect.provideService(WindowsPathRegistry, windowsPathRegistry),
       );
-      const currentPath =
-        registryPath ??
-        [env.PATH ?? env.Path ?? env.path, yield* readUserPath.pipe(Effect.orElseSucceed(() => ""))]
-          .filter(Boolean)
-          .join(";");
+      let currentPath = registryPath;
+      if (currentPath === undefined) {
+        // The snapshot lacks an entry added since startup. Reading the user PATH can start
+        // PowerShell, so do it only when this app added one.
+        const userPath = (yield* exists(ownedPathMarker))
+          ? yield* readUserPath.pipe(Effect.orElseSucceed(() => ""))
+          : "";
+        currentPath = [env.PATH ?? env.Path ?? env.path, userPath].filter(Boolean).join(";");
+      }
       const [first] = yield* resolveCommandPaths("t3", {
         env: { ...env, PATH: currentPath },
         until: () => true,

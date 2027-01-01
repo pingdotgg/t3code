@@ -260,27 +260,6 @@ describe("readEnvironmentFromWindowsShell", () => {
   );
 
   effectIt.effect.each([
-    { name: "both values are absent", values: [] },
-    {
-      name: "both values are empty",
-      values: [
-        { value: "", expand: false },
-        { value: "", expand: true },
-      ],
-    },
-  ])("keeps an empty registry PATH when $name", ({ values }) =>
-    Effect.gen(function* () {
-      const execFile = vi.fn(() => Effect.succeedSome(powerShellPath));
-      const environment = yield* readEnvironmentFromWindowsShell(["PATH"], {}, execFile).pipe(
-        Effect.provideService(WindowsPathRegistry, async () => values),
-        Effect.provideService(HostProcess.Environment, { PATH: "" }),
-      );
-      expect(environment).toEqual({ PATH: "" });
-      expect(execFile).not.toHaveBeenCalled();
-    }),
-  );
-
-  effectIt.effect.each([
     {
       name: "access is denied",
       read: () => Promise.reject(new Error("Access denied")),

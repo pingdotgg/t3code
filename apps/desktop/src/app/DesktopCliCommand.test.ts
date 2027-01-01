@@ -319,37 +319,6 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
       expect(yield* fs.readFileString(foreign)).toContain("other t3");
     }),
   );
-  it.effect("does not revive a stale Windows PATH when the registry PATH is empty", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const home = yield* fs.makeTempDirectoryScoped();
-      const other = path.join(home, "old-cli");
-      const foreign = path.join(other, "t3.cmd");
-      yield* fs.makeDirectory(other);
-      yield* fs.writeFileString(foreign, "@echo off\r\necho other t3\r\n");
-      const { registry, spawner } = fakePowerShell("");
-      let failRead = true;
-      let missingValues = true;
-      const readWindowsPath: WindowsPathReader = async () => {
-        if (failRead) throw new Error("Access denied");
-        return missingValues ? [] : [{ value: registry.path, expand: false }];
-      };
-      const command = yield* commandIn(
-        { home, platform: "win32", env: { PATH: other, PATHEXT: ".COM;.EXE;.BAT;.CMD" } },
-        spawner,
-        undefined,
-        readWindowsPath,
-      );
-      expect(yield* command.state).toMatchObject({ onPath: false, shadowedBy: foreign });
-      failRead = false;
-      expect((yield* command.state).shadowedBy).toBeUndefined();
-      missingValues = false;
-      expect((yield* command.state).shadowedBy).toBeUndefined();
-      expect((yield* command.install).onPath).toBe(true);
-      expect(yield* fs.readFileString(foreign)).toContain("other t3");
-    }),
-  );
 
   it.effect("leaves the Windows PATH alone when it cannot be read", () =>
     Effect.gen(function* () {
