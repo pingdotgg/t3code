@@ -2316,6 +2316,10 @@ export default function ChatView(props: ChatViewProps) {
     const inserted =
       composerRef.current?.insertTextAtEnd(text, { ensureLeadingBoundary: true }) === true;
     if (inserted) {
+      // The app may cover the message box: maximized, or in the sheet a narrow window opens.
+      const panels = useRightPanelStore.getState();
+      panels.setMaximized(routeThreadRef, false);
+      if (prefersPlanSidebarSheet) panels.close(routeThreadRef);
       scheduleComposerFocusStable();
     } else {
       toastManager.add({
