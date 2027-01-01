@@ -157,7 +157,7 @@ interface AttachedTab {
   readonly debuggee: DesktopBrowserTabDebugger;
   relay: CdpRelayConnection | null;
   navigation: number;
-  screenshotTurn: object | null;
+  screenshotTurn: { readonly clipped: boolean } | null;
   /** Each keeps the guest painting while whoever queued it still waits, and focused while `held`. */
   readonly waitingScreenshots: Array<{
     readonly start: () => void;
@@ -177,7 +177,12 @@ interface AttachedTab {
    * but over some cross-site frames, such as a rounded one, only after the send has returned.
    */
   relayedPresses: number;
-  readonly onLocalInput: (event: Electron.Event, input: { readonly type: string }) => void;
+  /** The guest's last press was made at this window, not relayed for the agent or a viewer. */
+  pressedLocally: boolean;
+  readonly onLocalInput: (
+    event: Electron.Event,
+    input: { readonly type: string; readonly button?: string },
+  ) => void;
   focusEmulated: boolean;
   focusChange: Promise<void> | null;
   /** The server's streamed viewer size, which the renderer gives the webview while it hides it. */
@@ -257,6 +262,8 @@ export class DesktopBrowserHost extends Context.Service<
     readonly personTookPage: (source: Electron.WebContents) => void;
     /** Whether what the page does now follows the agent's input, not a viewer's. */
     readonly agentLedPage: (source: Electron.WebContents) => boolean;
+    /** Whether a person at this window made the page's last press; true for a page nothing relays to. */
+    readonly pressedLocally: (source: Electron.WebContents) => boolean;
     readonly placeDownload: (
       source: Electron.WebContents,
       item: Electron.DownloadItem,
@@ -335,6 +342,7 @@ export const make = Effect.gen(function* () {
   const takeScreenshot = (
     tab: AttachedTab,
     relay: CdpRelayConnection,
+    clipped: boolean,
     ownerLive: () => boolean,
     /** Sends only while `current` holds; holds focus only while `held`. */
     capture: (current: () => boolean, held: boolean) => Promise<unknown>,
@@ -348,7 +356,7 @@ export const make = Effect.gen(function* () {
             nextScreenshot(tab);
             return;
           }
-          const turn = {};
+          const turn = { clipped };
           tab.screenshotTurn = turn;
           capture(() => tab.screenshotTurn === turn && live(), waiting.held)
             .finally(() => {
@@ -588,10 +596,29 @@ export const make = Effect.gen(function* () {
     syncPainting(tab);
   };
 
+  /** The manager's debugger outlives a relay, and so would the domains that relay turned on. */
+  const resetDebugger = (tab: AttachedTab) => {
+    const reset = (method: string, params?: Record<string, unknown>) =>
+      void tab.debuggee.debugger.sendCommand(method, params).catch(() => {});
+    // Detaches child sessions and releases their debugger pauses.
+    reset("Target.setAutoAttach", {
+      autoAttach: false,
+      waitForDebuggerOnStart: false,
+      flatten: true,
+    });
+    if (tab.screencasts.size > 0) reset("Page.stopScreencast");
+    reset("Page.setDownloadBehavior", { behavior: "default" });
+    reset("Fetch.disable");
+  };
+
   const dropRelay = (tab: AttachedTab) => {
+    if (tab.relay !== null) resetDebugger(tab);
     tab.relay = null;
     tab.downloadCompletions.clear();
     tab.screencasts.clear();
+    tab.downloadDirectory = null;
+    tab.pendingDownloadGuid = null;
+    tab.leave = null;
     tab.agentUsed = false;
     setViewerSize(tab, null);
     dropFocusHolds(tab);
@@ -690,10 +717,8 @@ export const make = Effect.gen(function* () {
         pressSent = true;
         tab.relayedPresses += 1;
       };
-      // Pointer input can wait its turn, and a person's press until then is still theirs.
-      if (method === "Input.dispatchMouseEvent" || method === "Input.dispatchTouchEvent")
-        checkInput();
-      else beforeDispatch();
+      // Input can wait its turn or be refused, and a person's press until then is still theirs.
+      checkInput();
       if (sessionId === undefined) {
         const blocked = tab.leave?.state === "blocked" ? tab.leave : null;
         if (blocked && method === "Page.handleJavaScriptDialog") {
@@ -784,6 +809,7 @@ export const make = Effect.gen(function* () {
             ? takeScreenshot(
                 tab,
                 relay,
+                sessionId === undefined && params["clip"] !== undefined,
                 () => owner === undefined || !detachedOwners.has(owner),
                 (current, held) =>
                   held
@@ -841,7 +867,7 @@ export const make = Effect.gen(function* () {
         title: () => webContents.getTitle(),
         userAgent: () => webContents.getUserAgent(),
         setDownloadDirectory: (directory) => {
-          tab.downloadDirectory = directory;
+          if (tab.relay === relay) tab.downloadDirectory = directory;
         },
       },
       (message) => {
@@ -853,17 +879,7 @@ export const make = Effect.gen(function* () {
       // replay the same oversized event, so the tab stays detached.
       () => {
         if (tab.relay !== relay || tabs.get(keyOf(tab.key)) !== tab) return;
-        // Disabling auto-attach detaches child sessions and releases their debugger pauses.
-        void debuggee
-          .sendCommand("Target.setAutoAttach", {
-            autoAttach: false,
-            waitForDebuggerOnStart: false,
-            flatten: true,
-          })
-          .catch(() => {});
-        if (tab.screencasts.size > 0) {
-          void debuggee.sendCommand("Page.stopScreencast").catch(() => {});
-        }
+        resetDebugger(tab);
         setFocusEmulation(tab, false);
         detach(tab.key);
       },
@@ -953,8 +969,12 @@ export const make = Effect.gen(function* () {
       agentLedAt: Number.NEGATIVE_INFINITY,
       agentOwnsPage: false,
       relayedPresses: 0,
+      pressedLocally: false,
       onLocalInput: (_event, input) => {
-        if (LOCAL_PRESS.has(input.type) && tab.relayedPresses === 0) tab.agentOwnsPage = false;
+        // The press without a button only hands the keyboard back; nobody pressed the page.
+        if (!LOCAL_PRESS.has(input.type) || input.button === "none") return;
+        tab.pressedLocally = tab.relayedPresses === 0;
+        if (tab.pressedLocally) tab.agentOwnsPage = false;
       },
       focusEmulated: false,
       focusChange: null,
@@ -1034,6 +1054,13 @@ export const make = Effect.gen(function* () {
         dropFocusHolds(tab);
         // A press taken after the navigation started still aimed at the document it replaced.
         tab.navigation++;
+        if (tab.screenshotTurn?.clipped) {
+          // Chromium emulates the old viewport for a clipped capture. If navigation drops
+          // its reply, the new document keeps that size even when the webview resizes.
+          void debuggee.debugger
+            .sendCommand("Emulation.clearDeviceMetricsOverride")
+            .catch(() => {});
+        }
         if (tab.screenshotTurn !== null) nextScreenshot(tab);
       },
       stopWaiting: null,
@@ -1170,6 +1197,12 @@ export const make = Effect.gen(function* () {
     return tab !== undefined && performance.now() - tab.agentLedAt <= AGENT_INPUT_WINDOW_MS;
   };
 
+  const pressedLocally = (source: Electron.WebContents) => {
+    const tab = [...tabs.values()].find((candidate) => candidate.debuggee.webContents === source);
+    return tab === undefined || tab.pressedLocally;
+  };
+
+  let latestSubscription = 0;
   const announceAll = Effect.suspend(() => {
     // A new backend: the old one's turns ended without telling us.
     agentTurns.clear();
@@ -1193,18 +1226,20 @@ export const make = Effect.gen(function* () {
     events: Stream.unwrap(
       Effect.gen(function* () {
         const subscription = yield* PubSub.subscribe(outbox);
+        yield* Effect.acquireRelease(
+          Effect.sync(() => ++latestSubscription),
+          (id) =>
+            Effect.sync(() => {
+              // A newer backend may already drive these tabs.
+              if (id !== latestSubscription) return;
+              agentTurns.clear();
+              for (const tab of tabs.values()) dropRelay(tab);
+            }),
+        );
         yield* announceAll;
         return Stream.fromSubscription(subscription);
       }),
-    ).pipe(
-      Stream.map((event) => lineEncoder.encode(`${encodeEvent(event)}\n`)),
-      // The backend that asked for these sizes has gone.
-      Stream.ensuring(
-        Effect.sync(() => {
-          for (const tab of tabs.values()) setViewerSize(tab, null);
-        }),
-      ),
-    ),
+    ).pipe(Stream.map((event) => lineEncoder.encode(`${encodeEvent(event)}\n`))),
     handleCommandLine,
     attach,
     detach,
@@ -1217,6 +1252,7 @@ export const make = Effect.gen(function* () {
     humanStartedDownload,
     personTookPage,
     agentLedPage,
+    pressedLocally,
   });
 });
 

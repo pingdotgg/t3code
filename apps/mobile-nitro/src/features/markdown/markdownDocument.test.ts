@@ -426,6 +426,17 @@ describe("inline markdown image extraction and rewriting", () => {
     expect(rewriteInlineMarkdownImageUrls(markdown, new Map([["f", "signed"]]))).toBe(markdown);
   });
 
+  it("signs a linked thumbnail without changing the link or lifting it out of prose", () => {
+    const image =
+      "https://dev.azure.com/org/project/_apis/git/repositories/repo/pullRequests/42/attachments/demo.gif";
+    const text = `See [![demo](${image})](https://example.com/details) here.`;
+    expect(markdownParts(text)).toEqual([{ kind: "markdown", line: 0, text }]);
+    expect(extractInlineMarkdownImageUrls(text, { includeLinked: true })).toEqual([image]);
+    expect(rewriteInlineMarkdownImageUrls(text, new Map([[image, "https://env/signed"]]))).toBe(
+      "See [![demo](<https://env/signed>)](https://example.com/details) here.",
+    );
+  });
+
   it("extracts and rewrites nested images in lists and tables without touching code", () => {
     const markdown = [
       "- ![Shot](/Users/julius/a.png)",

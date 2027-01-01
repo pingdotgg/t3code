@@ -1,3 +1,4 @@
+import { updateNewChat } from "../../state/newChat.ts";
 import { leadingBoundary } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import { useAtomValue } from "@effect/atom-react";
 import {
@@ -74,6 +75,7 @@ import {
   isClearComposerCommand,
   isForkComposerCommand,
   isTriggerAtPromptStart,
+  parseCaptainCommand,
   parseSideChatCommand,
   replaceTextRange,
 } from "@t3tools/shared/composerTrigger";
@@ -105,6 +107,7 @@ import { Text, View, type ViewRef } from "nitro-ui-renderer";
 
 import { useIsSplitExpanded } from "../../navigation/splitView.ts";
 import { openAppLink } from "../../navigation/rootNavigation.ts";
+import { Button } from "../../ui/Button.tsx";
 import { useIOSChromePosture, usesLargeIOSComposerControls } from "../../ui/chromePosture.ts";
 
 import { openModelPicker, useModelSummary, useThreadPicks } from "../modelPicker/ModelPicker.tsx";
@@ -498,6 +501,7 @@ function ComposerNotice(props: {
   readonly text: string;
   readonly detail?: string;
   readonly tone?: "danger";
+  readonly onRetry?: (() => void) | undefined;
   readonly onDismiss?: () => void;
 }) {
   const theme = useTheme();
@@ -524,6 +528,11 @@ function ComposerNotice(props: {
           </Text>
         ) : null}
       </View>
+      {props.onRetry ? (
+        <View>
+          <Button label={m(msg("Retry"))} compact onPress={props.onRetry} />
+        </View>
+      ) : null}
       {props.onDismiss ? (
         <Pressable
           onPress={props.onDismiss}
@@ -1098,7 +1107,7 @@ export const Composer = memo(function Composer(props: {
     dictationEnabled && maxAudioBytes !== undefined && picks.current?.supportsAudioInput === true;
   const canEdit = !uploading && !savingEdit && !handingOff;
   const dictation = useDictation({
-    disabled: !canEdit,
+    disabled: !canEdit || savingPaste,
     ownerKey: composerKey,
     recordingHandler:
       acceptsAudio && rawAudioEnabled
@@ -1286,6 +1295,7 @@ export const Composer = memo(function Composer(props: {
     codexFeedback: local.codexFeedback && !redirectsApproval,
     fork: local.handlesFork,
     freshSession: local.offersFreshSession && !redirectsApproval,
+    captain: local.becomeCaptain !== undefined,
   });
   const presentation = resolveComposerSendPresentation(
     {
@@ -1612,8 +1622,8 @@ export const Composer = memo(function Composer(props: {
   const send = async (followUp?: ActiveTurnComposerAction) => {
     if (!canSend || sendInFlightRef.current || !attachmentsCurrent()) return;
     const sending = attachments;
-    const typed = draftRef.current;
-    const text = trimMessageText(typed);
+    let typed = draftRef.current;
+    let text = trimMessageText(typed);
     const records = composerDraftContext(draftKey, text);
     const sendingReviewCommentIds = new Set(
       appAtomRegistry
@@ -1632,6 +1642,23 @@ export const Composer = memo(function Composer(props: {
     setSendInFlight(true);
     let handOffSucceeded = false;
     try {
+      const captainCommand = local.becomeCaptain ? parseCaptainCommand(text) : null;
+      if (captainCommand && local.becomeCaptain) {
+        const became = await local.becomeCaptain();
+        if (!became || draftRef.current !== typed || !attachmentsCurrent()) return;
+        // The role is set, so only the words after the command are left to send, now or on a retry.
+        typed = captainCommand.prompt;
+        text = captainCommand.prompt;
+        replaceDraft(text);
+        if (
+          text === "" &&
+          sending.length === 0 &&
+          records.length === 0 &&
+          sendingReviewCommentIds.size === 0
+        ) {
+          return;
+        }
+      }
       handOffSucceeded =
         (await performSend(followUp, sending, typed, text, records, sendingReviewCommentIds)) ===
         true;
@@ -1934,7 +1961,9 @@ export const Composer = memo(function Composer(props: {
               ? m(msg("Preparing voice input"))
               : phase === "recording"
                 ? m(msg("Stop voice input"))
-                : m(msg("Start dictation"))
+                : dictation.state.hasRetainedRetry
+                  ? m(msg("Retry dictation"))
+                  : m(msg("Start dictation"))
           }
           onPress={phase === "recording" ? dictation.stop : () => void startVoiceInput()}
           filled={false}
@@ -2132,6 +2161,17 @@ export const Composer = memo(function Composer(props: {
           onDismiss={() => setFreshSessionPending(composerKey, false)}
         />
       ) : null}
+      {local.startsAsCaptain ? (
+        <ComposerNotice
+          icon="square.stack.3d.up"
+          text={m(
+            msg(
+              "This thread starts as a captain. It runs other threads for you and messages you when it matters.",
+            ),
+          )}
+          onDismiss={() => updateNewChat({ captain: false })}
+        />
+      ) : null}
       {usageOpenedAt === null ? null : (
         <ComposerUsageLimits
           threadRef={props.threadRef}
@@ -2149,6 +2189,7 @@ export const Composer = memo(function Composer(props: {
             icon="exclamationmark.circle"
             text={dictation.state.error}
             tone="danger"
+            onRetry={dictation.canRetry ? dictation.start : undefined}
             onDismiss={dictation.cancel}
           />
         )

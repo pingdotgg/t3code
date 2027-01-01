@@ -1,4 +1,5 @@
 import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedProjectRef } from "@t3tools/contracts/environment";
 import {
   isListedThreadLineage,
   isOlderSettledThreadShell,
@@ -544,13 +545,11 @@ export function createProjectHasThreadsAtom(sources: {
     environmentId: EnvironmentId,
   ) => Atom.Atom<{ readonly counts: ReadonlyMap<ProjectId, number> } | null>;
 }) {
-  return Atom.family((environmentId: EnvironmentId) =>
-    Atom.family((projectId: ProjectId) =>
-      Atom.make(
-        (get) =>
-          (get(sources.olderSettled(environmentId))?.counts.get(projectId) ?? 0) > 0 ||
-          (get(sources.threadRefsByProject(environmentId)).get(projectId)?.length ?? 0) > 0,
-      ).pipe(Atom.withLabel(`project-has-threads:${environmentId}:${projectId}`)),
-    ),
+  return Atom.family(({ environmentId, projectId }: ScopedProjectRef) =>
+    Atom.make(
+      (get) =>
+        (get(sources.olderSettled(environmentId))?.counts.get(projectId) ?? 0) > 0 ||
+        (get(sources.threadRefsByProject(environmentId)).get(projectId)?.length ?? 0) > 0,
+    ).pipe(Atom.withLabel(`project-has-threads:${environmentId}:${projectId}`)),
   );
 }
