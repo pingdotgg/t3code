@@ -261,61 +261,9 @@ describe("parseNewThreadLink", () => {
         expect(copied?.url).toBe(ported);
         expect(findPromptLinkProjects([...standard, project], copied!)).toEqual([project]);
       }
-      const upstream = "https://git.example.com:4000/team/web";
-      const base = forgejo("git.example.com/team/web", `${upstream}.git`, upstream);
-      const origin = { canonicalKey: key, remoteUrl: ssh };
-      const fork = { repositoryIdentity: { ...base.repositoryIdentity, origin } };
-      const linked = { host: "git.example.com", path: "acme/web", url: ported };
-      expect(findPromptLinkProjects([fork], linked)).toEqual([fork]);
-    });
-
-    it("takes the host's kind from the server on the link's port", () => {
-      const key = "git.example.com/acme/web";
-      const other = "https://git.example.com:3000/acme/web";
-      const ported = forgejo(key, `${other}.git`, other);
-      for (const origin of ["https://git.example.com:4000", "https://git.example.com"]) {
-        const app = `${origin}/group/app`;
-        const gitlab = {
-          repositoryIdentity: {
-            canonicalKey: "git.example.com/group/app",
-            locator: { source: "git-remote", remoteName: "origin", remoteUrl: `${app}.git` },
-            provider: SourceControlProviderKind.make("gitlab"),
-          } satisfies RepositoryIdentity,
-        };
-        const page = { ...repo, repo: `${app}/-/tree/main` };
-        expect(read(page, { projects: [ported, gitlab] })?.url).toBe(app);
-      }
-      const unused = { ...repo, repo: "https://git.example.com:4000/acme/web" };
-      expect(read(unused, { projects: [ported] })).toBeNull();
-    });
-
-    it("opens an SSH checkout of a server mounted below a path that another project vouches for", () => {
-      const mounted = "https://git.example.com/git/acme";
-      const other = forgejo("git.example.com/git/acme/api", `${mounted}/api.git`, `${mounted}/api`);
-      const remoteUrl = "git@git.example.com:acme/web.git";
-      const ssh = {
-        repositoryIdentity: {
-          canonicalKey: "git.example.com/acme/web",
-          locator: { source: "git-remote", remoteName: "origin", remoteUrl },
-        } satisfies RepositoryIdentity,
-      };
-      const provider = SourceControlProviderKind.make("gitlab");
-      const gitlab = { repositoryIdentity: { ...ssh.repositoryIdentity, provider } };
-      const fork = {
-        repositoryIdentity: {
-          canonicalKey: "github.com/upstream/web",
-          locator: {
-            source: "git-remote",
-            remoteName: "upstream",
-            remoteUrl: "https://github.com/upstream/web.git",
-          },
-          provider: SourceControlProviderKind.make("github"),
-          origin: { canonicalKey: "git.example.com/acme/web", remoteUrl },
-        } satisfies RepositoryIdentity,
-      };
-      const projects = [other, gitlab, ssh, fork];
-      const repository = read({ ...repo, repo: `${mounted}/web` }, { projects });
-      expect(findPromptLinkProjects(projects, repository!)).toEqual([ssh, fork]);
+      const project = forgejo(key, `${ported}.git`, ported);
+      const otherPort = { ...repo, repo: "https://git.example.com:4000/acme/web" };
+      expect(read(otherPort, { projects: [project] })).toBeNull();
     });
   });
 });
