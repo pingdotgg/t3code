@@ -1523,10 +1523,11 @@ const hasTableContent = (element: Element): boolean =>
   Boolean(element.textContent?.trim()) ||
   element.querySelector("img, [data-markdown-copy], input") !== null;
 
+const COPIED_ELEMENT = "img, [data-markdown-copy], input, code:not(:empty)";
 const hasCopiedContent = (node: Node): boolean =>
-  isElementNode(node)
-    ? node.matches("img, [data-markdown-copy], input, code:not(:empty)") || hasTableContent(node)
-    : isTextNode(node) && Boolean(node.data.trim());
+  Boolean(node.textContent?.trim()) ||
+  (isElementNode(node) &&
+    (node.matches(COPIED_ELEMENT) || node.querySelector(COPIED_ELEMENT) !== null));
 
 // An endpoint can clone empty item or table wrappers at any nesting depth.
 function emptyListBoundary(
