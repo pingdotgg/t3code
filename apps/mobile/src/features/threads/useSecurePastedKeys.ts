@@ -49,8 +49,15 @@ export function useSecurePastedKeys(input: {
 
   const takeOut = (paste: Paste, next: string) => {
     const { draftKey } = input;
+    // A transcript can land before the key is taken out.
     const left = removePastedSecrets(getComposerDraftSnapshot(draftKey).text, next, paste);
-    if (left === null) return null;
+    if (left === null) {
+      Dialog.alert(
+        gt`Could not save the secret. Try again.`,
+        gt`Your edit is still in the composer.`,
+      );
+      return null;
+    }
     setComposerDraftText(draftKey, left.text);
     rememberComposerDraftSelection(draftKey, left.text, { start: left.caret, end: left.caret });
     return left;
@@ -58,15 +65,8 @@ export function useSecurePastedKeys(input: {
 
   const secure = async (paste: Paste, next: string) => {
     const { draftKey } = input;
-    // A transcript can land while the dialog is up.
     const left = takeOut(paste, next);
-    if (left === null) {
-      Dialog.alert(
-        gt`Could not save the secret. Try again.`,
-        gt`Your edit is still in the composer.`,
-      );
-      return;
-    }
+    if (left === null) return;
     const { text: removed, caret } = left;
     const taken = new Set(pastedSecretReferenceFiles(removed).map((ref) => ref.name));
     const references: string[] = [];
@@ -125,10 +125,13 @@ export function useSecurePastedKeys(input: {
       only !== undefined &&
       paste.secrets.length === 1 &&
       paste.text === "" &&
-      fillPendingSecretRequest(input.environmentId, input.threadId, only.value)
+      fillPendingSecretRequest(
+        input.environmentId,
+        input.threadId,
+        only.value,
+        () => takeOut(paste, next) !== null,
+      )
     ) {
-      // The native editor drops an edit made inside its own change event, so remove it a frame later.
-      requestAnimationFrame(() => takeOut(paste, next));
       return;
     }
     if (!input.canStore) return;

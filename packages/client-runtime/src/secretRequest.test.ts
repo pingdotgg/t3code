@@ -361,6 +361,7 @@ describe("pastedSecretsInEdit", () => {
       caret: 14,
     });
     expect(removePastedSecrets("intro", next, paste)).toBeNull();
+    expect(removePastedSecrets(`${key} ${key}Longer`, next, paste)).toBeNull();
   });
 });
 
