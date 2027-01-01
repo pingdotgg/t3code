@@ -469,9 +469,14 @@ const syncAntigravityUserSkillsConfig = Effect.fn("syncAntigravityUserSkillsConf
         .remove(profileAgentsSkills, { recursive: true })
         .pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.void));
       if (yield* isType(userAgentsSkills, "Directory")) {
-        yield* Effect.promise(() =>
-          NodeFSP.cp(userAgentsSkills, profileAgentsSkills, { recursive: true, dereference: true }),
-        );
+        yield* Effect.tryPromise({
+          try: () =>
+            NodeFSP.cp(userAgentsSkills, profileAgentsSkills, {
+              recursive: true,
+              dereference: true,
+            }),
+          catch: (cause) => new AntigravitySkillLinkError({ link: profileAgentsSkills, cause }),
+        });
       }
       let inheritedSkillsJson = userSkillsJson;
       let rewrittenListsCopy = false;

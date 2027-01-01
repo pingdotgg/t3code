@@ -564,6 +564,12 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
       expect(inheritedText).not.toContain(agentsSkills);
       expect(inheritedText).toContain(path.join(profileDirectory, "agents-skills"));
 
+      const blocked = path.join(agentsSkills, "keep", "secret.bin");
+      yield* fs.writeFileString(blocked, "nope");
+      yield* fs.chmod(blocked, 0o000);
+      yield* prepareAntigravityProfile({ profileDirectory, userHome });
+      yield* fs.chmod(blocked, 0o600);
+
       yield* fs.makeDirectory(configSkills, { recursive: true });
       yield* fs.writeFileString(userSkillsJson, '{"entries":[]}');
       const filteredInheritance = `${JSON.stringify({
