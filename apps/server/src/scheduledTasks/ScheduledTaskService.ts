@@ -1026,6 +1026,9 @@ export const layer = Layer.effect(
     `;
     const recoveredWebhookThread = recoveredThread([]);
 
+    // Retry failed bookkeeping on the scheduler's next poll, without replaying the dispatch.
+    const pendingRecoveries = new Set<Effect.Effect<boolean>>();
+
     // A failure between markRunning and markCompleted must still write a terminal record:
     // runDueTasks skips 'running' rows forever, and the dispatch may already have gone out,
     // so next_run_at must advance. Pending webhook attempts count only with their completion.
@@ -1059,7 +1062,7 @@ export const layer = Layer.effect(
                     SELECT 1 FROM scheduled_task_webhook_pending
                     WHERE delivery_id = ${pendingDeliveryId ?? null} AND state = 'running'
                   ) THEN 0 ELSE 1 END
-              WHERE task_id = ${task.id} AND last_run_status = 'running'
+              WHERE task_id = ${task.id} AND last_run_status = 'running' AND last_run_at = ${startedAtIso}
             `;
           }),
         );
@@ -1067,12 +1070,13 @@ export const layer = Layer.effect(
       },
       (effect, task, _startedAtIso, _message, _keepCadence, _pendingDeliveryId) =>
         effect.pipe(
-          Effect.catch((cause) =>
-            Effect.logWarning("Could not release stuck schedule task run", {
+          Effect.catch((cause) => {
+            pendingRecoveries.add(Effect.isSuccess(effect));
+            return Effect.logWarning("Could not release stuck schedule task run", {
               taskId: task.id,
               cause,
-            }),
-          ),
+            });
+          }),
         ),
     );
 
@@ -2174,6 +2178,9 @@ export const layer = Layer.effect(
 
     const runDueTasks = Effect.fn("ScheduledTaskService.runDueTasks", { attributes: routineSpan })(
       function* () {
+        for (const recovery of pendingRecoveries) {
+          if (yield* recovery) pendingRecoveries.delete(recovery);
+        }
         const nowMs = yield* Clock.currentTimeMillis;
         const now = DateTime.setZone(DateTime.makeUnsafe(nowMs), DateTime.zoneMakeLocal());
         const zone = DateTime.zoneToString(now.zone);

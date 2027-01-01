@@ -230,6 +230,44 @@ it.effect("loads only due tasks and skips corrupt due rows without decoding sett
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
+it.effect("reschedules a task after its release write fails", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const now = "2026-09-09T12:00:00.000Z";
+    yield* TestClock.setTime(Date.parse(now));
+    yield* insertRow(
+      sql,
+      { id: "blocked", next: "2026-09-09T12:01:00.000Z", enabled: 1, status: "never" },
+      now,
+    );
+    yield* sql`CREATE TRIGGER fail_write BEFORE UPDATE OF last_run_status ON scheduled_tasks
+      WHEN OLD.task_id = 'blocked' AND OLD.last_run_status = 'running'
+      BEGIN SELECT RAISE(ABORT, 'disk full'); END`;
+    const read = sql<{ status: string; next: string | null; count: number }>`
+      SELECT last_run_status AS status, next_run_at AS next, run_count AS count
+      FROM scheduled_tasks WHERE task_id = 'blocked'
+    `;
+    yield* Effect.gen(function* () {
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      yield* service.runNow({ id: ScheduledTaskId.make("blocked") }).pipe(Effect.exit);
+      assert.equal((yield* read)[0]?.status, "running");
+      yield* sql`DROP TRIGGER fail_write`;
+      yield* TestClock.adjust("10 seconds");
+      const [recovered] = yield* read;
+      assert.equal(recovered?.status, "failed");
+      assert.equal(recovered?.count, 1);
+      assert.isAbove(Date.parse(recovered?.next ?? ""), Date.parse(now));
+    }).pipe(
+      Effect.provide(
+        makeScheduledTaskServiceLayer({
+          sql,
+          decorateLaunch: (real) => ({ ...real, launch: () => Effect.die("launch failed") }),
+        }),
+      ),
+    );
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
 it.effect(
   "releases interrupted runs on startup and still executes due tasks, skipping corrupt rows",
   () =>
