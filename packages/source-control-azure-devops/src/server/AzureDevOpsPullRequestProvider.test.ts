@@ -3,8 +3,16 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import * as TestClock from "effect/testing/TestClock";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import { SpawnExecutableResolution } from "@t3tools/shared/shell";
+import * as SourceControlHost from "@t3tools/source-control-core/server/SourceControlHost";
+import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
 import type { PullRequestCheck, PullRequestCheckStatus } from "@t3tools/contracts/pullRequest";
 
+import { AzureCliInstallLocation } from "./azureCliLauncher.ts";
 import * as AzureDevOpsCli from "./AzureDevOpsCli.ts";
 import * as AzureDevOpsPullRequestCli from "./AzureDevOpsPullRequestCli.ts";
 import { make, MAX_DIFF_SPAWNS } from "./AzureDevOpsPullRequestProvider.ts";
@@ -610,5 +618,111 @@ describe("what one diff slice spends", () => {
       expect(read.slice.nextCursor).toBe(`${ITERATION.id}:2`);
       expect(new Set(read.reads)).toEqual(new Set(["a.ts", "b.ts", "c.ts", "d.ts"]));
     }),
+  );
+});
+
+describe("background reads through az", () => {
+  it.effect("share processes for every read of the watched pull requests", () =>
+    Effect.gen(function* () {
+      const repository = { cwd: "/w", repository: "web/api", host: "dev.azure.com" };
+      const spawned: Array<number> = [];
+      const answer = (args: ReadonlyArray<string>) => {
+        const option = (name: string) => args[args.indexOf(name) + 1];
+        if (args[1] === "invoke") {
+          return option("--resource") === "pullRequestIterations"
+            ? {
+                value: [
+                  {
+                    id: 1,
+                    sourceRefCommit: { commitId: "head" },
+                    commonRefCommit: { commitId: "base" },
+                  },
+                ],
+              }
+            : option("--resource") === "pullRequestIterationChanges"
+              ? { changeEntries: [] }
+              : { value: [] };
+        }
+        if (args[2] === "policy") return [];
+        return {
+          pullRequestId: Number(option("--id")),
+          title: "Watched",
+          status: "active",
+          sourceRefName: "refs/heads/feature",
+          targetRefName: "refs/heads/main",
+          creationDate: "2026-07-01T00:00:00Z",
+          repository: {
+            name: "api",
+            webUrl: "https://dev.azure.com/acme/web/_git/api",
+            project: { name: "web" },
+          },
+        };
+      };
+      const support = Layer.mergeAll(
+        NodeServices.layer,
+        TestSourceControlHost.layer({
+          process: {
+            run: (input) =>
+              Effect.sync(() => {
+                const output = {
+                  exitCode: ChildProcessSpawner.ExitCode(0),
+                  stderr: "",
+                  stdoutTruncated: false,
+                  stderrTruncated: false,
+                };
+                if (input.command === "git") {
+                  const stdout = "origin\thttps://dev.azure.com/acme/web/_git/api (fetch)\n";
+                  return { ...output, stdout };
+                }
+                const batch: ReadonlyArray<ReadonlyArray<string>> = JSON.parse(input.stdin ?? "[]");
+                spawned.push(batch.length);
+                const end = `${input.args.at(-1)} 0\n`;
+                return {
+                  ...output,
+                  stdout: batch.map((args) => `${JSON.stringify(answer(args))}\n${end}`).join(""),
+                  stderr: batch.map(() => end).join(""),
+                };
+              }),
+          },
+        }),
+        Layer.succeed(HostProcess.Platform, "linux"),
+        Layer.succeed(HostProcess.Environment, {}),
+        Layer.succeed(SpawnExecutableResolution, async () => "/usr/bin/az"),
+        Layer.succeed(AzureCliInstallLocation, () => ({
+          interpreter: "/opt/azure-cli/bin/python",
+          isolated: false,
+        })),
+      );
+      const provider = yield* make.pipe(
+        Effect.provide(
+          AzureDevOpsPullRequestCli.layer.pipe(
+            Layer.provide(AzureDevOpsCli.layer),
+            Layer.provide(support),
+          ),
+        ),
+      );
+      const watched = yield* Effect.forEach(
+        [1, 2, 3],
+        (number) =>
+          Effect.all(
+            [
+              provider.getChangeRequest({ ...repository, number }),
+              provider.getChangeRequestActivity({ ...repository, number }),
+            ],
+            { concurrency: 2 },
+          ),
+        { concurrency: "unbounded" },
+      ).pipe(
+        Effect.provideService(SourceControlHost.Background, true),
+        Effect.forkChild({ startImmediately: true }),
+      );
+      for (let step = 0; step < 5; step += 1) yield* TestClock.adjust("10 millis");
+      const details = yield* Fiber.join(watched);
+      expect(
+        details.map(([detail, activity]) => [detail.headSha, activity.commentsTruncated]),
+      ).toEqual([1, 2, 3].map(() => ["head", false]));
+      // The pull requests, then all that needs their location, then the changes.
+      expect(spawned).toEqual([3, 12, 3]);
+    }).pipe(Effect.scoped),
   );
 });

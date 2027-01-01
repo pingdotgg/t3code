@@ -138,6 +138,17 @@ describe("makeAzureDevOpsRest", () => {
     }),
   );
 
+  it.effect("leaves a login that cannot list the projects to az, whatever else it can read", () =>
+    Effect.gen(function* () {
+      const { rest, requests } = yield* setup({
+        login: Effect.succeed(login("entra")),
+        respond: (url) => (url.pathname.endsWith("/_apis/projects") ? json({}, 403) : json({})),
+      });
+      expect(yield* rest.read({ args: show() })).toBeNull();
+      expect(requests).toEqual([]);
+    }),
+  );
+
   it.effect("drops a token az issued before it changed accounts", () =>
     Effect.gen(function* () {
       const first = yield* Deferred.make<AzureLogin>();

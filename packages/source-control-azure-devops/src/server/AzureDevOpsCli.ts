@@ -651,6 +651,7 @@ class BatchedRead extends Request.Class<
   {
     readonly cwd: string;
     readonly args: ReadonlyArray<string>;
+    readonly maxOutputBytes: number;
     readonly run: Effect.Effect<SourceControlHost.SourceControlProcessOutput, AzureDevOpsCliError>;
   },
   SourceControlHost.SourceControlProcessOutput,
@@ -702,14 +703,17 @@ export const make = Effect.gen(function* () {
     }),
     Effect.orElseSucceed(() => "none"),
   );
-  const rest = Option.isNone(httpClient)
-    ? null
-    : yield* makeAzureDevOpsRest({
-        httpClient: httpClient.value,
-        readLogin,
-        readAccount,
-        environmentPat: environment.AZURE_DEVOPS_EXT_PAT,
-      });
+  // An unrecognized `az` may be Windows' own under WSL or a container's, with a profile elsewhere:
+  // its login could change unseen.
+  const rest =
+    Option.isNone(httpClient) || invocation.batch === undefined
+      ? null
+      : yield* makeAzureDevOpsRest({
+          httpClient: httpClient.value,
+          readLogin,
+          readAccount,
+          environmentPat: environment.AZURE_DEVOPS_EXT_PAT,
+        });
   const readPrimaryRemote = (cwd: string, timeoutMs = AZ_TIMEOUT_MS) =>
     process
       .run({
@@ -805,7 +809,11 @@ export const make = Effect.gen(function* () {
               entries,
               (entry, index) => {
                 const output = answered[index];
-                return (output === undefined ? entry.request.run : Effect.succeed(output)).pipe(
+                const { maxOutputBytes, run } = entry.request;
+                // Alone, the host applies the read's own limit.
+                const withinLimit =
+                  output !== undefined && Buffer.byteLength(output.stdout) <= maxOutputBytes;
+                return (!withinLimit ? run : Effect.succeed(output)).pipe(
                   Effect.exit,
                   Effect.map((exit) => entry.completeUnsafe(exit)),
                 );
@@ -870,7 +878,11 @@ export const make = Effect.gen(function* () {
         !detectsScope(args) &&
         (yield* SourceControlHost.Background)
       ) {
-        return yield* Effect.request(new BatchedRead({ cwd: input.cwd, args, run }), batchedReads);
+        const maxOutputBytes = input.maxOutputBytes ?? BATCH_OUTPUT_BYTES_PER_COMMAND;
+        return yield* Effect.request(
+          new BatchedRead({ cwd: input.cwd, args, maxOutputBytes, run }),
+          batchedReads,
+        );
       }
       return yield* run;
     },

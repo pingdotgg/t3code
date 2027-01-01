@@ -21,6 +21,8 @@ const TOKEN_RENEW_MARGIN_MS = 5 * 60_000;
 const LOGIN_RETRY_MS = 5 * 60_000;
 const ORGANIZATION_RETRY_MS = 10 * 60_000;
 const PROJECT_ID_CAPACITY = 1024;
+/** The request by which az's extension decides whether an organization takes the login. */
+const LOGIN_CHECK = "_apis/projects?stateFilter=all&$top=1&$skip=0&api-version=5.0";
 const NO_REDIRECT: RequestInit = { redirect: "manual" };
 
 /** Only these hosts may receive a credential. */
@@ -253,7 +255,7 @@ export const makeAzureDevOpsRest = Effect.fnUntraced(function* (input: {
   let signedOut = false;
   let loginRetryAt = 0;
   let account: string | undefined;
-  let preparing = new Set<string>();
+  const preparing = new Set<string>();
   const reachable = new Set<string>();
   const azOnlyUntil = new Map<string, number>();
   const projectIds = new Map<string, string>();
@@ -266,7 +268,6 @@ export const makeAzureDevOpsRest = Effect.fnUntraced(function* (input: {
     held = null;
     signedOut = false;
     loginRetryAt = 0;
-    preparing = new Set();
     reachable.clear();
     azOnlyUntil.clear();
   });
@@ -289,13 +290,25 @@ export const makeAzureDevOpsRest = Effect.fnUntraced(function* (input: {
     const expiresAt = token.value.expires_on * 1000;
     // `az` may hand out its cached token again, so a late renewal is not repeated at once.
     loginRetryAt = now + LOGIN_RETRY_MS;
+    const header = `Bearer ${token.value.accessToken}`;
+    if (header !== held?.header) reachable.clear();
     held = {
-      header: `Bearer ${token.value.accessToken}`,
+      header,
       renewAt: expiresAt - TOKEN_RENEW_MARGIN_MS,
       expiresAt,
     };
   });
 
+  const leaveToAz = (key: string, startedFor: string | undefined) =>
+    Effect.map(Clock.currentTimeMillis, (now) => {
+      if (startedFor !== account) return null;
+      for (const [other, until] of azOnlyUntil) if (until <= now) azOnlyUntil.delete(other);
+      azOnlyUntil.set(key, now + ORGANIZATION_RETRY_MS);
+      reachable.delete(key);
+      return null;
+    });
+
+  /** The answer, its body only for one `az` would print, or null from now on left to `az`. */
   const send = Effect.fnUntraced(function* (
     key: string,
     url: string,
@@ -303,14 +316,6 @@ export const makeAzureDevOpsRest = Effect.fnUntraced(function* (input: {
     maxBytes: number,
   ) {
     const startedFor = account;
-    const leaveToAz = Effect.gen(function* () {
-      const now = yield* Clock.currentTimeMillis;
-      if (startedFor !== account) return null;
-      for (const [other, until] of azOnlyUntil) if (until <= now) azOnlyUntil.delete(other);
-      azOnlyUntil.set(key, now + ORGANIZATION_RETRY_MS);
-      reachable.delete(key);
-      return null;
-    });
     return yield* client
       .execute(
         HttpClientRequest.get(url).pipe(
@@ -322,77 +327,95 @@ export const makeAzureDevOpsRest = Effect.fnUntraced(function* (input: {
         Effect.provideService(FetchHttpClient.RequestInit, NO_REDIRECT),
         Effect.provideService(HttpClient.TracerDisabledWhen, () => true),
         Effect.flatMap((response) => {
+          const { status } = response;
           const isJson = (response.headers["content-type"] ?? "").includes("json");
           // Azure answers a credential it does not accept with its sign-in page or a way to it.
-          if ([203, 302, 401].includes(response.status) || (response.status === 200 && !isJson)) {
-            return leaveToAz;
+          if ([203, 302, 401].includes(status) || (status === 200 && !isJson)) {
+            return leaveToAz(key, startedFor);
           }
-          if (startedFor === account) reachable.add(key);
           // `az` asks again and names the failure.
-          if (response.status !== 200) return Effect.succeed(null);
+          if (status !== 200) return Effect.succeed({ status, body: null });
           let bytes = 0;
           return response.stream.pipe(
             Stream.takeWhile((chunk) => (bytes += chunk.byteLength) <= maxBytes),
             Stream.runCollect,
-            Effect.map((chunks) =>
-              bytes > maxBytes ? null : Buffer.concat(chunks).toString("utf8"),
-            ),
+            Effect.map((chunks) => ({
+              status,
+              body: bytes > maxBytes ? null : Buffer.concat(chunks).toString("utf8"),
+            })),
           );
         }),
         Effect.scoped,
         Effect.timeoutOption(REST_TIMEOUT_MS),
-        Effect.flatMap((body) => (Option.isNone(body) ? leaveToAz : Effect.succeed(body.value))),
+        Effect.flatMap((answer) =>
+          Option.isNone(answer) ? leaveToAz(key, startedFor) : Effect.succeed(answer.value),
+        ),
         // A proxy or certificate only `az` is set up for would fail every read the same way.
-        Effect.catch(() => leaveToAz),
+        Effect.catch(() => leaveToAz(key, startedFor)),
       );
   });
 
+  const logIn = loginLock.withPermits(1)(
+    Effect.gen(function* () {
+      yield* followAccount;
+      const now = yield* Clock.currentTimeMillis;
+      if (now >= (held?.renewAt ?? 0) && now >= loginRetryAt) yield* renewLogin;
+    }),
+  );
+
   /** One at a time for an organization, and one login for all of them. */
-  const prepare = (key: string, url: string, maxBytes: number) => {
-    const running = preparing;
-    if (running.has(key)) return Effect.void;
-    running.add(key);
-    return loginLock
-      .withPermits(1)(
-        Effect.gen(function* () {
-          const now = yield* Clock.currentTimeMillis;
-          if (now >= (held?.renewAt ?? 0) && now >= loginRetryAt) yield* renewLogin;
-        }),
-      )
-      .pipe(
-        Effect.andThen(
-          Effect.suspend(() => {
-            const authorization = held?.header ?? (signedOut ? patHeader : null);
-            return authorization === null || running !== preparing || reachable.has(key)
-              ? Effect.void
-              : send(key, url, authorization, maxBytes);
-          }),
-        ),
-        Effect.ensuring(Effect.sync(() => running.delete(key))),
-        Effect.forkIn(scope),
+  const prepare = (organization: string, url: string) => {
+    const key = organization.toLowerCase();
+    if (preparing.has(key)) return Effect.void;
+    preparing.add(key);
+    return Effect.gen(function* () {
+      yield* logIn;
+      if (reachable.has(key)) return;
+      const startedFor = account;
+      const token = held;
+      const authorization = token?.header ?? (signedOut ? patHeader : null);
+      if (authorization === null) return;
+      // `az` takes another tenant or a PAT over a login that cannot list the projects.
+      const answer = yield* send(
+        key,
+        token === null ? url : `${organization}/${LOGIN_CHECK}`,
+        authorization,
+        DEFAULT_MAX_OUTPUT_BYTES,
       );
+      if (answer === null || startedFor !== account || token !== held) return;
+      if (token !== null && answer.status !== 200) yield* leaveToAz(key, startedFor);
+      else reachable.add(key);
+    }).pipe(Effect.ensuring(Effect.sync(() => preparing.delete(key))), Effect.forkIn(scope));
+  };
+
+  const authorizationFor = (key: string, now: number) => {
+    if (!reachable.has(key)) return null;
+    if (held !== null) return now < held.expiresAt ? held.header : null;
+    return signedOut ? patHeader : null;
   };
 
   const get = Effect.fnUntraced(function* (organization: string, url: string, maxBytes: number) {
     const key = organization.toLowerCase();
-    // Checked once a slot is free: the account or the organization's answer may have changed.
-    yield* followAccount;
     const now = yield* Clock.currentTimeMillis;
     if ((azOnlyUntil.get(key) ?? 0) > now) return null;
-    const token = held !== null && now < held.expiresAt ? held : null;
-    const authorization = token?.header ?? (signedOut ? patHeader : null);
-    if (authorization === null || !reachable.has(key)) {
-      const canPrepare = authorization !== null || now >= loginRetryAt;
-      if (canPrepare) yield* prepare(key, url, maxBytes);
-      return null;
+    const usable = authorizationFor(key, now) !== null;
+    if (!usable || (held !== null && now >= held.renewAt && now >= loginRetryAt)) {
+      yield* prepare(organization, url);
     }
-    if (token !== null && now >= token.renewAt && now >= loginRetryAt) {
-      yield* prepare(key, url, maxBytes);
-    }
-    return yield* send(key, url, authorization, maxBytes);
+    if (!usable) return null;
+    return yield* slots.withPermits(1)(
+      Effect.gen(function* () {
+        // Checked once a slot is free: the account or the organization's answer may have changed.
+        yield* followAccount;
+        const authorization = authorizationFor(key, yield* Clock.currentTimeMillis);
+        if (authorization === null) return null;
+        return (yield* send(key, url, authorization, maxBytes))?.body ?? null;
+      }),
+    );
   });
 
-  const getJson = Effect.fnUntraced(function* (
+  /** What `az` would print for the read, or null. */
+  const getOutput = Effect.fnUntraced(function* (
     read: RestRead & { readonly path: string },
     maxBytes: number,
   ) {
@@ -400,14 +423,17 @@ export const makeAzureDevOpsRest = Effect.fnUntraced(function* (input: {
       ...read.query.map(([name, value]) => [name, value]),
       ["api-version", read.apiVersion],
     ]);
-    const body = yield* slots.withPermits(1)(
-      get(read.organization, `${read.organization}/${read.path}?${query}`, maxBytes),
+    const body = yield* get(
+      read.organization,
+      `${read.organization}/${read.path}?${query}`,
+      maxBytes,
     );
-    const json = body === null ? null : decodeJson(body);
-    if (json === null || Exit.isFailure(json)) return null;
-    const value = read.unwrap ? (isList(json.value) ? json.value.value : null) : json.value;
-    if (value === null) return null;
-    for (const row of Array.isArray(value) ? value : [value]) {
+    if (body === null || (!read.unwrap && read.shows === undefined)) return body;
+    const json = decodeJson(body);
+    if (Exit.isFailure(json)) return null;
+    const rows = read.unwrap ? (isList(json.value) ? json.value.value : null) : [json.value];
+    if (rows === null) return null;
+    for (const row of rows) {
       if (!isPullRequest(row)) continue;
       const key = `${read.organization.toLowerCase()} ${row.pullRequestId}`;
       projectIds.delete(key);
@@ -416,7 +442,7 @@ export const makeAzureDevOpsRest = Effect.fnUntraced(function* (input: {
         projectIds.delete(projectIds.keys().next().value!);
       }
     }
-    return value;
+    return read.unwrap ? encodeJson(rows) : body;
   });
 
   /** Lets the policies read beside a pull request take its project from it. */
@@ -451,7 +477,7 @@ export const makeAzureDevOpsRest = Effect.fnUntraced(function* (input: {
         if (!projectIds.has(key)) {
           const pending = pendingShows.get(key);
           yield* pending === undefined
-            ? getJson(showRead(read.organization, number), maxBytes)
+            ? getOutput(showRead(read.organization, number), maxBytes)
             : Deferred.await(pending);
         }
         const projectId = projectIds.get(key);
@@ -463,11 +489,10 @@ export const makeAzureDevOpsRest = Effect.fnUntraced(function* (input: {
         ];
       }
       if (path === null) return null;
-      const json = getJson({ ...read, path, query }, maxBytes);
-      const value = yield* read.shows === undefined
-        ? json
-        : announceShow(`${read.organization.toLowerCase()} ${read.shows}`, json);
-      return value === null ? null : encodeJson(value);
+      const output = getOutput({ ...read, path, query }, maxBytes);
+      return yield* read.shows === undefined
+        ? output
+        : announceShow(`${read.organization.toLowerCase()} ${read.shows}`, output);
     }),
   };
 });

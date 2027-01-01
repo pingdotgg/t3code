@@ -408,6 +408,7 @@ export const make = Effect.gen(function* () {
   }): Effect.Effect<A, AzureDevOpsPullRequestCliError> =>
     executeJson({
       cwd: input.cwd,
+      batchable: true,
       ...(input.maxOutputBytes === undefined ? {} : { maxOutputBytes: input.maxOutputBytes }),
       args: [
         "devops",

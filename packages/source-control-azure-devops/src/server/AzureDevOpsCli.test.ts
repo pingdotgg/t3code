@@ -531,53 +531,94 @@ describe("AzureDevOpsCli batchable reads", () => {
 });
 
 describe("AzureDevOpsCli over REST", () => {
-  it.effect("asks az again at once after an external logout", () =>
-    Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const config = yield* fileSystem.makeTempDirectoryScoped();
-      const profile = `${config}/azureProfile.json`;
-      yield* fileSystem.writeFileString(profile, '{"subscriptions":[{"user":"a"}]}');
-      const answered = yield* Queue.unbounded<string>();
-      const support = Layer.mergeAll(
-        NodeServices.layer,
-        TestSourceControlHost.layer({
-          process: {
-            run: (input) =>
-              input.args.includes("get-access-token")
-                ? Effect.succeed(
-                    processOutput(JSON.stringify({ accessToken: "a", expires_on: 86_400 })),
-                  )
-                : Effect.succeed(processOutput("az")),
-          },
-        }),
-        Layer.succeed(HostProcess.Platform, "linux"),
-        Layer.succeed(HostProcess.Environment, { AZURE_CONFIG_DIR: config }),
-        Layer.succeed(AzureCliInstallLocation, () => undefined),
-        Layer.succeed(
-          HttpClient.HttpClient,
-          HttpClient.make((request) =>
-            Queue.offer(answered, request.url).pipe(
-              Effect.as(HttpClientResponse.fromWeb(request, Response.json("rest"))),
-            ),
+  const setup = Effect.fnUntraced(function* (install: AzureCliInstall | undefined) {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const config = yield* fileSystem.makeTempDirectoryScoped();
+    const setProfile = (profile: string) =>
+      fileSystem.writeFileString(`${config}/azureProfile.json`, profile);
+    yield* setProfile('{"subscriptions":[{"user":"a"}]}');
+    const spawned: Array<string> = [];
+    const requested = yield* Queue.unbounded<string>();
+    const support = Layer.mergeAll(
+      NodeServices.layer,
+      TestSourceControlHost.layer({
+        process: {
+          run: (input) =>
+            Effect.sync(() => {
+              spawned.push(input.operation);
+              return processOutput(
+                input.args.includes("get-access-token")
+                  ? JSON.stringify({ accessToken: "a", expires_on: 86_400 })
+                  : "az",
+              );
+            }),
+        },
+      }),
+      Layer.succeed(HostProcess.Platform, "linux"),
+      Layer.succeed(HostProcess.Environment, { AZURE_CONFIG_DIR: config }),
+      Layer.succeed(SpawnExecutableResolution, async () => "/usr/bin/az"),
+      Layer.succeed(AzureCliInstallLocation, () => install),
+      Layer.succeed(
+        HttpClient.HttpClient,
+        HttpClient.make((request) =>
+          Queue.offer(requested, request.url).pipe(
+            Effect.as(HttpClientResponse.fromWeb(request, Response.json("rest"))),
           ),
         ),
-      );
-      yield* Effect.gen(function* () {
-        const az = yield* AzureDevOpsCli.AzureDevOpsCli;
-        const read = az
-          .execute({
-            cwd: "/repo",
-            remoteUrl: "https://dev.azure.com/acme/web/_git/api",
-            args: ["repos", "pr", "show", "--detect", "true", "--id", "7", "--output", "json"],
-          })
-          .pipe(Effect.map(({ stdout }) => stdout));
-        expect(yield* read).toBe("az");
-        yield* Queue.take(answered);
-        yield* TestClock.adjust(0);
-        expect(yield* read).toBe('"rest"');
-        yield* fileSystem.writeFileString(profile, '{"subscriptions":[]}');
-        expect(yield* read).toBe("az");
-      }).pipe(Effect.provide(AzureDevOpsCli.layer.pipe(Layer.provide(support))));
+      ),
+    );
+    const context = yield* Layer.build(AzureDevOpsCli.layer.pipe(Layer.provide(support)));
+    const read = AzureDevOpsCli.AzureDevOpsCli.use((az) =>
+      az.execute({
+        cwd: "/repo",
+        remoteUrl: "https://dev.azure.com/acme/web/_git/api",
+        args: [
+          "devops",
+          "invoke",
+          "--detect",
+          "true",
+          "--area",
+          "git",
+          "--resource",
+          "pullRequestThreads",
+          "--output",
+          "json",
+          "--route-parameters",
+          "project=web",
+          "repositoryId=api",
+          "pullRequestId=7",
+        ],
+      }),
+    ).pipe(
+      Effect.map(({ stdout }) => stdout),
+      Effect.provide(context),
+    );
+    return { read, requested, setProfile, spawned };
+  });
+
+  it.effect("asks az again at once after an external logout", () =>
+    Effect.gen(function* () {
+      const { read, requested, setProfile } = yield* setup({
+        interpreter: "/opt/az/bin/python3",
+        isolated: true,
+      });
+      expect(yield* read).toBe("az");
+      expect(yield* Queue.take(requested)).toContain("/_apis/projects?");
+      yield* TestClock.adjust(0);
+      expect(yield* read).toBe('"rest"');
+      yield* setProfile('{"subscriptions":[]}');
+      expect(yield* read).toBe("az");
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  // Under WSL it may be Windows' `az`, whose logout leaves the profile here as it was.
+  it.effect("borrows no login from an az whose profile it cannot place", () =>
+    Effect.gen(function* () {
+      const { read, spawned } = yield* setup(undefined);
+      yield* read;
+      yield* TestClock.adjust(0);
+      yield* read;
+      expect(spawned).toEqual(["AzureDevOpsCli.execute", "AzureDevOpsCli.execute"]);
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 });
