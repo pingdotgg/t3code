@@ -108,17 +108,7 @@ function parseHostedThreadLinkPath(path: string): ThreadLink | null {
   }
 }
 
-// First path segments the web app or its server serve as something other than `/$env/$thread`.
-const NON_THREAD_SEGMENTS = new Set([
-  "api",
-  "assets",
-  "attachments",
-  "draft",
-  "mcp",
-  "oauth",
-  "projects",
-  "settings",
-]);
+const isGeneratedEnvironmentId = Schema.is(Schema.String.check(Schema.isUUID(4)));
 
 function parseAppThreadLink(href: string, appOrigins: ReadonlyArray<string>): ThreadLink | null {
   const url = parseUrl(href);
@@ -128,10 +118,9 @@ function parseAppThreadLink(href: string, appOrigins: ReadonlyArray<string>): Th
   if (url.pathname.startsWith("/threads/")) {
     return parseHostedThreadLinkPath(url.pathname.slice("/threads/".length));
   }
-  const path = url.pathname.slice(1);
-  return NON_THREAD_SEGMENTS.has(path.slice(0, path.indexOf("/")))
-    ? null
-    : parseHostedThreadLinkPath(path);
+  // A proxy can also serve paths like /builds/app.apk. T3 servers generate v4 UUIDs for environments.
+  const link = parseHostedThreadLinkPath(url.pathname.slice(1));
+  return link && isGeneratedEnvironmentId(link.environmentId) ? link : null;
 }
 
 /**

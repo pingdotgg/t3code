@@ -625,6 +625,8 @@ it("loads a host image through the page's own route when there is no environment
 it("treats a thread link on the app's own origin as a thread, not a web page", async () => {
   setup();
   const origin = window.location.origin;
+  const download = `${origin}/builds/Reader.apk`;
+  const environmentId = "11111111-1111-4111-8111-111111111111";
   const otherPort = new URL(origin);
   otherPort.port = String(Number(otherPort.port || 80) + 1);
   await using screen = await render(
@@ -632,9 +634,10 @@ it("treats a thread link on the app's own origin as a thread, not a web page", a
       cwd={undefined}
       text={[
         "- [Hosted](https://app.t3.codes/threads/env-1/thread-1)",
-        `- [Short](${origin}/env-1/thread-1)`,
+        `- [Short](${origin}/${environmentId}/thread-1)`,
         `- [Canonical](${origin}/threads/env-1/thread-1)`,
         `- [Elsewhere](${otherPort.origin}/threads/env-1/thread-1)`,
+        `- [Download](${download})`,
       ].join("\n")}
     />,
   );
@@ -642,7 +645,10 @@ it("treats a thread link on the app's own origin as a thread, not a web page", a
   const webLinks = [...screen.container.querySelectorAll("a[target=_blank]")].map(
     (anchor) => anchor.textContent,
   );
-  expect(webLinks).toEqual(["Elsewhere"]);
+  expect(webLinks).toEqual(["Elsewhere", "Download"]);
+  await expect
+    .element(screen.getByRole("link", { name: "Download" }))
+    .toHaveAttribute("href", download);
 });
 
 it("keeps a relative workflow run link in the app instead of opening a new window", async () => {

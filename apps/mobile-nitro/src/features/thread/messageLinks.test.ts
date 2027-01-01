@@ -22,12 +22,15 @@ const known = (...refs: ReadonlyArray<ScopedThreadRef>) => ({
 describe("messageLinkTarget", () => {
   it("opens a thread route on the environment's own server as a thread", () => {
     const origins = ["https://t3.example.com:8443/"];
+    const environmentId = "11111111-1111-4111-8111-111111111111";
     expect(
-      messageLinkTarget("https://t3.example.com:8443/env-there/thread-1", false, origins),
-    ).toMatchObject({ kind: "thread", link: { environmentId: there } });
+      messageLinkTarget(`https://t3.example.com:8443/${environmentId}/thread-1`, false, origins),
+    ).toMatchObject({ kind: "thread", link: { environmentId } });
     expect(
       messageLinkTarget("https://t3.example.com:8443/api/environment", false, origins).kind,
     ).toBe("web");
+    const url = "https://t3.example.com:8443/builds/Reader.apk";
+    expect(messageLinkTarget(url, false, origins)).toEqual({ kind: "web", url });
   });
 
   it("routes each kind of link a message can hold", () => {
