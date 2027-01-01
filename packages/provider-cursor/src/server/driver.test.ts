@@ -229,24 +229,32 @@ it.layer(layerTest)("CursorDriver", (it) => {
     Effect.gen(function* () {
       const instanceId = ProviderInstanceId.make("cursor-turn-start-scope");
       let closed = 0;
+      let openedWith: Record<string, string> = {};
       const instance = yield* CursorDriver.create({
         instanceId,
         displayName: "Grok Build",
         enabled: true,
-        environment: [{ name: "CURSOR_API_KEY", value: "turn-start-scope-key", sensitive: true }],
+        environment: [
+          { name: "CURSOR_API_KEY", value: "turn-start-scope-key", sensitive: true },
+          { name: "T3_ENV_PROBE", value: "hello", sensitive: false },
+        ],
         config: CursorDriver.defaultConfig(),
       }).pipe(
         Effect.provideService(CursorAgentSdk.CursorAgentSdkRunner, {
           assertComplete: Effect.void,
-          open: () =>
-            Effect.succeed({
+          open: (request) => {
+            openedWith = ProviderAdapter.runtimePolicyEnvironment({
+              environment: request.env ?? {},
+            });
+            return Effect.succeed({
               agentId: "turn-start-scope-agent",
               listMessages: Effect.succeed([]),
               send: () => Effect.die("This test only opens a session"),
               close: Effect.sync(() => {
                 closed += 1;
               }),
-            }),
+            });
+          },
         }),
       );
       const threadId = ThreadId.make("cursor-turn-start-scope-thread");
@@ -265,6 +273,8 @@ it.layer(layerTest)("CursorDriver", (it) => {
       // ProviderTurnStartService.start opens the thread inside a scope that ends once the turn starts.
       yield* runtime.ensureThread({ threadId, modelSelection, runtimePolicy }).pipe(Effect.scoped);
       expect(closed).toBe(0);
+      // Only the instance's own variables go to the worker, which adds the host's.
+      expect(openedWith).toEqual({ CURSOR_API_KEY: "turn-start-scope-key", T3_ENV_PROBE: "hello" });
     }),
   );
 
