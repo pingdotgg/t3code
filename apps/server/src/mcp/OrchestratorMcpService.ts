@@ -70,6 +70,7 @@ import {
   type OrchestratorMcpThreadTimelineItem,
   type OrchestratorMcpThreadWaitInput,
   type OrchestratorMcpThreadWaitResult,
+  ORCHESTRATOR_MCP_HELD_SEND_NEXT,
   orchestratorMcpQueueSendNext,
 } from "@t3tools/contracts/orchestratorMcp";
 import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
@@ -4882,18 +4883,20 @@ const make = Effect.gen(function* () {
         delivery: result.delivery,
         ...(result.read === undefined ? {} : { read: result.read }),
         // Fresh and result-asking sends always wait for their own turn, so nothing can deliver them sooner.
-        ...(input.mode === "queue" &&
-        !input.freshContext &&
-        input.outputSchema === undefined &&
-        input.threadId !== parent?.thread.id
-          ? {
-              next: orchestratorMcpQueueSendNext(result.delivery, {
-                ...(scope.client?.linked === true ? { environmentId: scope.environmentId } : {}),
-                threadId: input.threadId,
-                queuedRunId: result.run.id,
-              }),
-            }
-          : {}),
+        ...(result.run.status === "queued" && result.run.queueHeld === true
+          ? { next: ORCHESTRATOR_MCP_HELD_SEND_NEXT }
+          : input.mode === "queue" &&
+              !input.freshContext &&
+              input.outputSchema === undefined &&
+              input.threadId !== parent?.thread.id
+            ? {
+                next: orchestratorMcpQueueSendNext(result.delivery, {
+                  ...(scope.client?.linked === true ? { environmentId: scope.environmentId } : {}),
+                  threadId: input.threadId,
+                  queuedRunId: result.run.id,
+                }),
+              }
+            : {}),
       } satisfies OrchestratorMcpThreadSendResult;
     }),
     waitForThread: Effect.fn("OrchestratorMcpService.waitForThread")(function* (scope, input) {

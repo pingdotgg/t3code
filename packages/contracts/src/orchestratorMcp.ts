@@ -755,6 +755,9 @@ export type OrchestratorMcpThreadSendInput = typeof OrchestratorMcpThreadSendInp
  * `next` for a `queue` send. Agents repeat the mode of their earlier sends, so the result is where
  * one that queued an urgent message can still deliver it, and where the habit is broken.
  */
+export const ORCHESTRATOR_MCP_HELD_SEND_NEXT =
+  "Not delivered yet: the thread's queue is held until a later turn there completes. Do not send this again. If its last turn failed on a full context window, send it `/compact`.";
+
 export const orchestratorMcpQueueSendNext = (
   delivery: string,
   promote: {

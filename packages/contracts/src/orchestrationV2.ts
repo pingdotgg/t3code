@@ -588,6 +588,9 @@ const OrchestrationV2LastTitleRegeneration = Schema.Struct({
 
 export const WORKSPACE_MISSING_ERROR_CODE = "t3_workspace_missing";
 
+/** The session is full and its provider will not compact it on the next turn. */
+export const CONTEXT_WINDOW_FULL_ERROR_CODE = "context_window_full";
+
 const MISSING_WORKSPACE_MESSAGE_PREFIX =
   "This thread's workspace folder no longer exists or is not a directory: ";
 const LEGACY_MISSING_WORKSPACE_MESSAGE_SUFFIX =
