@@ -635,7 +635,8 @@ export function resolveThemeLabelCollisions(
     try {
       const label = truncateThemeName(name);
       const id = themeIdFromName(label);
-      return renameTheme(theme, label, isReservedThemeId(id) ? `${id}-vscode` : id);
+      const renamed = renameTheme(theme, label, isReservedThemeId(id) ? `${id}-vscode` : id);
+      return theme.collection ? { ...renamed, collection: theme.collection } : renamed;
     } catch {
       return null;
     }
