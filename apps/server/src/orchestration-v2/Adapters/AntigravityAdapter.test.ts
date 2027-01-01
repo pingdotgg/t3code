@@ -851,14 +851,7 @@ describe("AntigravityAdapter compaction", () => {
           yield* reply(ctrl, "Done.", 3_600);
         }, Effect.orDie),
         // `/compact` ends before agy writes the compaction down.
-        Effect.fn(function* (ctrl) {
-          yield* ctrl.emitSessionUpdate(usage(10_000));
-          yield* Effect.sleep("40 millis").pipe(
-            TestClock.withLive,
-            Effect.andThen(record("CHECKPOINT", "Manual summary.", 10_000)),
-            Effect.forkDetach,
-          );
-        }, Effect.orDie),
+        (ctrl) => ctrl.emitSessionUpdate(usage(10_000)).pipe(Effect.orDie),
         // A later agy may also report the compaction over ACP.
         Effect.fn(function* (ctrl) {
           yield* reply(ctrl, "Reading.", 20_000);
@@ -871,6 +864,8 @@ describe("AntigravityAdapter compaction", () => {
           });
           yield* reply(ctrl, "Done.", 2_100);
         }, Effect.orDie),
+        // `/compact` with its compaction already written down, and no usage report.
+        () => record("CHECKPOINT", "Silent summary.", 2_100),
         // Stopped in the reply, before it reports the new context's usage. A tool ran first.
         Effect.fn(function* (ctrl) {
           yield* reply(ctrl, "Reading.", 40_000);
@@ -926,13 +921,21 @@ describe("AntigravityAdapter compaction", () => {
         ],
         used: 3_600,
       });
-      assert.deepEqual(yield* settle(yield* agy.thread.compact("Compact the conversation.")), {
-        rows: [["Manual summary.", 10_000, undefined]],
+      const manual = yield* agy.thread.compact("Compact the conversation.");
+      assert.deepEqual(yield* settle(manual), {
+        rows: [[undefined, 3_600, undefined]],
         used: undefined,
       });
+      yield* record("CHECKPOINT", "Manual summary.", 10_000);
       assert.deepEqual(yield* settle(yield* agy.thread.startTurn("Continue.")), {
-        rows: ["Reading.", ["Protocol summary.", 20_000, undefined], "Done."],
+        rows: ["Reading.", ["Protocol summary.", 20_000, 2_100], "Done."],
         used: 2_100,
+      });
+      // The next read attaches the late record to the row `/compact` already showed.
+      assert.deepEqual((yield* settle(manual)).rows, [["Manual summary.", 10_000, undefined]]);
+      assert.deepEqual(yield* settle(yield* agy.thread.compact("Compact the conversation.")), {
+        rows: [["Silent summary.", 2_100, undefined]],
+        used: undefined,
       });
       assert.deepEqual(yield* settle(yield* agy.thread.startTurn("Stop in the reply."), false), {
         rows: ["Reading.", "Cut off", ["Stopped summary.", 41_000, undefined]],
@@ -943,7 +946,7 @@ describe("AntigravityAdapter compaction", () => {
         used: 5_000,
       });
       assert.include(
-        encodeJson(agy.controller().prompts().at(4)?.prompt),
+        encodeJson(agy.controller().prompts().at(5)?.prompt),
         "T3 Code interaction mode: Default",
       );
     }).pipe(Effect.provide(layerSession)),

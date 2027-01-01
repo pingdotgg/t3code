@@ -2104,8 +2104,6 @@ async function stoppedSwarmWorker(
 
 const TURN_RECORD_REPLY = /"(?:CHECKPOINT|PLANNER_RESPONSE)"/;
 const CHECKPOINT_MARK = '"CHECKPOINT"';
-const TURN_RECORD_RETRIES = 5;
-const TURN_RECORD_RETRY_MILLIS = 20;
 const TURN_START_PROBE_LINES = 64;
 
 /**
@@ -2117,8 +2115,6 @@ export const readAntigravityTurnRecord = Effect.fn("readAntigravityTurnRecord")(
   readonly profileDirectory: string;
   readonly sessionId: string;
   readonly since: DateTime.Utc;
-  /** agy ends a `/compact` prompt just before it writes the step, so look again for a moment. */
-  readonly expectsCompaction: boolean;
 }) {
   const empty: AcpTurnRecord = { compactions: [] };
   if (!NATIVE_ID.test(input.sessionId)) return empty;
@@ -2133,21 +2129,21 @@ export const readAntigravityTurnRecord = Effect.fn("readAntigravityTurnRecord")(
     const newline = contents.indexOf("\n", from);
     return newline === -1 ? contents.length : newline;
   };
-  /** The context size of the first reply after a compaction, when this chunk holds it. */
-  const replyTokensAfter = (contents: string, from: number) => {
-    for (let lineStart = from + 1; lineStart < contents.length;) {
+  /** The first reply or compaction from `from` on: what reports the context a compaction left. */
+  const firstReply = (contents: string, from: number) => {
+    for (let lineStart = from; lineStart < contents.length;) {
       const lineEnd = lineEndAt(contents, lineStart);
       const line = contents.slice(lineStart, lineEnd);
       const step = TURN_RECORD_REPLY.test(line) ? decode(line) : undefined;
-      if (step?.type === "PLANNER_RESPONSE") return transcriptPromptTokenCount(step);
-      if (step?.type === "CHECKPOINT") return undefined;
+      if (step?.type === "PLANNER_RESPONSE") return { tokens: transcriptPromptTokenCount(step) };
+      if (step?.type === "CHECKPOINT") return { tokens: undefined };
       lineStart = lineEnd + 1;
     }
     return undefined;
   };
   const read = async () => {
     const profileRoot = await antigravityProfileRoot(input.profileDirectory);
-    if (profileRoot === undefined) return undefined;
+    if (profileRoot === undefined) return empty;
     const transcript = await antigravityManagedPath(
       profileRoot,
       [
@@ -2160,22 +2156,24 @@ export const readAntigravityTurnRecord = Effect.fn("readAntigravityTurnRecord")(
       ],
       "file",
     );
-    if (transcript === undefined) return undefined;
+    if (transcript === undefined) return empty;
     const handle = await NodeFSP.open(
       transcript.path,
       NodeFS.constants.O_RDONLY | (NodeFS.constants.O_NOFOLLOW ?? 0),
     );
     try {
       const stat = await handle.stat();
-      if (!stat.isFile()) return undefined;
+      if (!stat.isFile()) return empty;
       const compactions: Array<AcpRecordedCompaction> = [];
       let model: string | undefined;
       let modelSettled = false;
+      // From the chunks after the one being scanned.
+      let laterReply: ReturnType<typeof firstReply>;
       const recordCompaction = (step: TranscriptStep, contents: string, lineEnd: number) => {
         const compaction = transcriptCompaction(step);
         const createdAt = parseTranscriptTimestamp(step.created_at);
         if (compaction === undefined || createdAt === undefined) return;
-        const afterTokenCount = replyTokensAfter(contents, lineEnd);
+        const afterTokenCount = (firstReply(contents, lineEnd + 1) ?? laterReply)?.tokens;
         compactions.unshift({
           compactionId: `checkpoint:${step.step_index}`,
           createdAt,
@@ -2227,7 +2225,7 @@ export const readAntigravityTurnRecord = Effect.fn("readAntigravityTurnRecord")(
         return true;
       };
       // A long turn writes more than one tail after it compacts, so follow it back to its start.
-      let carry: Buffer = Buffer.alloc(0);
+      const carry: Array<Buffer> = [];
       for (
         let end = stat.size, scanned = 0;
         end > 0 && scanned < MAX_SCAN_BYTES;
@@ -2241,37 +2239,23 @@ export const readAntigravityTurnRecord = Effect.fn("readAntigravityTurnRecord")(
         // The chunk starts inside a step that the chunk before it completes.
         const cut = start === 0 ? -1 : chunk.indexOf(0x0a);
         if (start > 0 && cut === -1) {
-          carry = Buffer.concat([chunk, carry]);
+          carry.unshift(chunk);
           continue;
         }
-        const contents = Buffer.concat([chunk.subarray(cut + 1), carry]).toString("utf8");
-        carry = chunk.subarray(0, Math.max(0, cut));
+        const contents = Buffer.concat([chunk.subarray(cut + 1), ...carry]).toString("utf8");
+        carry.length = 0;
+        if (cut > 0) carry.push(chunk.subarray(0, cut));
         if (scan(contents)) break;
+        laterReply = firstReply(contents, 0) ?? laterReply;
       }
       const record: AcpTurnRecord = { ...(model === undefined ? {} : { model }), compactions };
-      return { record, path: transcript.path, size: stat.size };
+      return record;
     } finally {
       await handle.close();
     }
   };
-  const readRecorded = async () => {
-    let seen = await read();
-    for (
-      let attempt = 0;
-      input.expectsCompaction &&
-      seen !== undefined &&
-      seen.record.compactions.length === 0 &&
-      attempt < TURN_RECORD_RETRIES;
-      attempt += 1
-    ) {
-      // oxlint-disable-next-line effecttsgo/global-timers -- waits on another process inside plain promise code.
-      await new Promise((resolve) => setTimeout(resolve, TURN_RECORD_RETRY_MILLIS));
-      if ((await NodeFSP.stat(seen.path)).size !== seen.size) seen = await read();
-    }
-    return seen?.record ?? empty;
-  };
   return yield* Effect.tryPromise({
-    try: readRecorded,
+    try: read,
     catch: (cause) => new AntigravityChildWorkReadError({ cause }),
   }).pipe(Effect.orElseSucceed(() => empty));
 });
