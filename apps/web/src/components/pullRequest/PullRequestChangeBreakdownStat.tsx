@@ -1,4 +1,3 @@
-import { formatDiffCount } from "@t3tools/client-runtime/diff-count";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { PullRequestRef } from "@t3tools/contracts/pullRequest";
 import { T } from "gt-react";
@@ -23,7 +22,6 @@ export function PullRequestChangeBreakdownStat({
   deletions,
   className,
   eager = false,
-  formatCount = formatDiffCount,
 }: {
   environmentId: EnvironmentId;
   reference: PullRequestRef;
@@ -31,7 +29,6 @@ export function PullRequestChangeBreakdownStat({
   deletions: number;
   className: string;
   eager?: boolean;
-  formatCount?: (count: number) => string;
 }) {
   const [requested, setRequested] = useState(eager);
   const query = useEnvironmentQuery(
@@ -50,18 +47,13 @@ export function PullRequestChangeBreakdownStat({
               additions={additions}
               deletions={deletions}
               className={className}
-              formatCount={formatCount}
             />
           </span>
         }
       />
       {breakdown ? (
         <TooltipPopup side="bottom">
-          <ChangeBreakdownGrid
-            breakdown={breakdown}
-            total={{ additions, deletions }}
-            formatCount={formatCount}
-          />
+          <ChangeBreakdownGrid breakdown={breakdown} total={{ additions, deletions }} />
         </TooltipPopup>
       ) : query.isPending ? (
         <TooltipPopup side="bottom">
@@ -77,12 +69,10 @@ export function PullRequestChangeBreakdownStat({
  * details card. It reads on mount, so it costs the host a request only once the card opens.
  */
 export function PullRequestChangeBreakdownRows({
-  formatCount,
   environmentId,
   reference,
   className,
 }: {
-  formatCount: (count: number) => string;
   environmentId: EnvironmentId;
   reference: PullRequestRef;
   className: string;
@@ -93,7 +83,7 @@ export function PullRequestChangeBreakdownRows({
   if (!query.data) return null;
   return (
     <div className={className}>
-      <ChangeBreakdownGrid formatCount={formatCount} breakdown={query.data} />
+      <ChangeBreakdownGrid breakdown={query.data} />
     </div>
   );
 }

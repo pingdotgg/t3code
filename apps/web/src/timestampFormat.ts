@@ -42,7 +42,9 @@ function readHostSystemLocale(): string | null {
   return window.desktopBridge?.getSystemLocale?.() ?? null;
 }
 
-const timestampLocale = resolveTimestampLocale(readHostSystemLocale());
+/** The OS regional locale on desktop, where Intl's own default is pinned to en-US; else undefined. */
+export const hostSystemLocale = resolveTimestampLocale(readHostSystemLocale());
+const timestampLocale = hostSystemLocale;
 
 const WEEKDAY_INDEXES = [0, 1, 2, 3, 4, 5, 6] as const;
 type WeekdayIndex = (typeof WEEKDAY_INDEXES)[number];
