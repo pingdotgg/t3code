@@ -1371,16 +1371,19 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     };
     let replaying: Wake | undefined;
 
+    const owesReport = (state: ThreadState) =>
+      state.wakes.length > 0 ||
+      // OpenCode can park these reports on interrupt or start a wake to deliver them.
+      // Keep them for routing without counting cancelled work as live.
+      state.reports.values().some((entry) => !state.stoppedChildren.has(entry.childId));
+
     const owesWork = (state: ThreadState) =>
       state.pendingScriptDiscovery !== undefined ||
       state.scriptJobs.size > 0 ||
       state.awaitedShellReports.size > 0 ||
       [...shells.values()].some((shell) => shell.state === state && shell.running) ||
       [...state.imageJobs.values()].some((job) => job.status === "running") ||
-      state.wakes.length > 0 ||
-      // OpenCode can park these reports on interrupt or start a wake to deliver them.
-      // Keep them for routing without counting cancelled work as live.
-      state.reports.values().some((entry) => !state.stoppedChildren.has(entry.childId)) ||
+      owesReport(state) ||
       (state.subagent !== undefined && busy.has(state.sessionId)) ||
       [...state.calls.values()].some((call) => call.background);
 
@@ -5770,10 +5773,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       const busyHere =
         state !== undefined &&
         ((stopped === undefined &&
-          (state.active !== undefined ||
-            busy.has(sessionId) ||
-            state.wakes.length > 0 ||
-            state.reports.size > 0)) ||
+          (state.active !== undefined || busy.has(sessionId) || owesReport(state))) ||
           (verb === "roll back" && hasBackground(state)));
       const busyThere =
         !busyHere &&
@@ -5789,8 +5789,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           yield* finishLostTurn(state);
         }),
       );
-      if (sourceBusy || state.wakes.length > 0 || state.reports.size > 0)
-        return yield* stillWorking;
+      if (sourceBusy || owesReport(state)) return yield* stillWorking;
     });
 
     const cancelStrandedSteers = Effect.fnUntraced(function* (state: ThreadState) {
