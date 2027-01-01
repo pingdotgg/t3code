@@ -1,4 +1,5 @@
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import type { ProjectId } from "@t3tools/contracts/baseSchemas";
@@ -82,10 +83,11 @@ export const make = Effect.gen(function* () {
       service: ProviderTextGeneration,
       modelSelection: ModelSelection,
     ) => Effect.Effect<A, TextGenerationError>,
-    failures?: Map<ProviderInstanceId, TextGenerationError>,
+    failed?: Map<ProviderInstanceId, TextGenerationError>,
   ): Effect.fn.Return<A, TextGenerationError> {
-    const textGenerator = yield* textGenerators.runner(selection.instanceId);
+    const first = failed?.values().next().value;
     const rejectedId = selection.instanceId;
+    const textGenerator = first ? undefined : yield* textGenerators.runner(rejectedId);
     if (textGenerator !== undefined && operation !== "generateReviewGuide") {
       return yield* invoke(
         TextGenerationOperations.fromRunner("TextGenerator", textGenerator),
@@ -116,9 +118,9 @@ export const make = Effect.gen(function* () {
             ?.supportsTextGeneration === false ||
           (selected.status === "error" &&
             (!selected.installed || selected.auth.status === "unauthenticated"))));
-    if (failures?.size || unusable || exhaustedUsageWindow(selected, now, selection.model)) {
+    if (first || unusable || exhaustedUsageWindow(selected, now, selection.model)) {
       const settings = yield* serverSettings.getSettings.pipe(
-        Effect.map((s) => (failures ? resolveProjectSettings(s, projectId ?? null).settings : s)),
+        Effect.map((s) => (failed ? resolveProjectSettings(s, projectId ?? null).settings : s)),
         Effect.mapError(
           (cause) =>
             new TextGenerationError({
@@ -128,24 +130,21 @@ export const make = Effect.gen(function* () {
             }),
         ),
       );
-      const project = projectId ? settings.projectSettingsOverrides[projectId] : undefined;
       const rejected = selection;
-      const gemini = "gemini-4-neon";
-      const fallbackWhere = (sameInstance: boolean, neon = false) =>
+      const neon = "gemini-4-neon";
+      const fallbackWhere = (sameInstance: boolean, preferNeon = false) =>
         fallbackTextGenerationModelSelection(
           settings.providerInstances,
-          (instanceId, driver, model) => {
+          (instanceId, _driver, model) => {
             const provider = snapshots.find((candidate) => candidate.instanceId === instanceId);
-            if (neon && !provider?.models.some((m) => m.slug === gemini)) return false;
-            if (neon) model = gemini;
+            if (failed?.has(instanceId)) return false;
+            if (preferNeon) {
+              if (_driver !== "antigravity" || !provider?.models.some((m) => m.slug === neon))
+                return false;
+              model = neon;
+            }
             return (
-              !failures?.has(instanceId) &&
-              (!failures?.size ||
-                settings.defaultModelSelection?.instanceId === instanceId ||
-                project?.providerInstances?.[instanceId]?.enabled === true ||
-                settings.providerInstances[instanceId]?.enabled === true) &&
-              (!neon || driver === "antigravity") &&
-              (neon ||
+              (preferNeon ||
                 (sameInstance ? model !== rejected.model : instanceId !== rejected.instanceId)) &&
               provider?.enabled === true &&
               resolveProjectProviderInstanceEnabled(settings, projectId ?? null, instanceId) &&
@@ -162,11 +161,10 @@ export const make = Effect.gen(function* () {
           },
           { defaultModelSelection: settings.defaultModelSelection },
         );
-      const neon = failures && fallbackWhere(false, true);
-      if (neon) selection = { instanceId: neon.instanceId, model: gemini };
+      const preferred = failed && fallbackWhere(false, true);
+      if (preferred) selection = { instanceId: preferred.instanceId, model: neon };
       else selection = fallbackWhere(false) ?? fallbackWhere(true) ?? selection;
-      const failed = failures?.get(selection.instanceId);
-      if (failed) return yield* failed;
+      if (first && failed?.has(selection.instanceId)) return yield* first;
     }
     if (cannotInvestigate && selection.instanceId === rejectedId) {
       return yield* new TextGenerationError({
@@ -182,23 +180,23 @@ export const make = Effect.gen(function* () {
           "No text generation provider is available. Enable a provider that can generate text in Settings → Providers.",
       });
     }
-    const id = selection.instanceId;
     const attempt = installationGate.execute(
-      id,
+      selection.instanceId,
       Effect.gen(function* () {
-        if (failures?.size) {
-          const settings = yield* serverSettings.getSettings.pipe(Effect.orElseSucceed(() => null));
-          if (!settings || !resolveProjectProviderInstanceEnabled(settings, projectId ?? null, id))
-            return yield* new TextGenerationError({ operation, detail: "Backup unavailable." });
+        const id = selection.instanceId;
+        if (first) {
+          const live = yield* serverSettings.getSettings.pipe(Effect.orElseSucceed(() => null));
+          if (!live || !resolveProjectProviderInstanceEnabled(live, projectId ?? null, id))
+            return yield* first;
         }
         return yield* invoke(yield* resolveInstance(registry, operation, id), selection);
       }),
     );
-    if (!failures || !selected) return yield* attempt;
+    if (!failed || (!first && !selected)) return yield* attempt;
     const result = yield* Effect.result(attempt);
     if (result._tag === "Success") return result.success;
-    failures.set(id, result.failure);
-    return yield* run(operation, selection, projectId, invoke, failures);
+    failed.set(selection.instanceId, result.failure);
+    return yield* run(operation, selection, projectId, invoke, failed);
   });
   return TextGeneration.of({
     generateCommitMessage: Effect.fn("TextGeneration.generateCommitMessage")(function (input) {
@@ -218,19 +216,26 @@ export const make = Effect.gen(function* () {
       );
     }),
     generateBranchName: Effect.fn("TextGeneration.generateBranchName")(function* (input) {
-      const deadline = Effect.never.pipe(
+      // The provider starts its own limit only once the installation gate lets the call in, so the
+      // wait for a provider update needs one too.
+      const admitted = yield* Deferred.make<void>();
+      const admissionTimeout = Deferred.await(admitted).pipe(
         TextGenerationOperations.timeoutResponse({
           operation: "generateBranchName",
           responseTimeout: input.responseTimeout,
         }),
+        Effect.andThen(Effect.never),
       );
       return yield* generate(
         "generateBranchName",
         input.modelSelection,
         input.projectId,
-        (service, modelSelection) => service.generateBranchName({ ...input, modelSelection }),
+        (service, modelSelection) =>
+          Deferred.succeed(admitted, undefined).pipe(
+            Effect.andThen(service.generateBranchName({ ...input, modelSelection })),
+          ),
         input.attachments?.length || input.naming?.mode === "custom" ? undefined : new Map(),
-      ).pipe(Effect.raceFirst(deadline));
+      ).pipe(Effect.raceFirst(admissionTimeout));
     }),
     generateReviewGuide: Effect.fn("TextGeneration.generateReviewGuide")(function (input) {
       return generate(
@@ -252,16 +257,17 @@ export const make = Effect.gen(function* () {
       );
     }),
     generateThreadTitle: Effect.fn("TextGeneration.generateThreadTitle")(function (input) {
+      const { cwd, message, previousTitle, instructions, attachments } = input;
+      const retry = message.trim() && !previousTitle && !instructions && !attachments?.length;
+      const failed = new Map<ProviderInstanceId, TextGenerationError>();
       return generate(
         "generateThreadTitle",
         input.modelSelection,
         input.projectId,
         (textGeneration, modelSelection) =>
           Effect.gen(function* () {
-            if (modelSelection !== input.modelSelection) {
-              const { cwd, message } = input;
+            if (failed.size)
               return yield* textGeneration.generateThreadTitle({ cwd, message, modelSelection });
-            }
             const linkedContext =
               input.linkedContext ??
               (yield* ThreadTitleLinks.resolveThreadTitleLinks(input).pipe(
@@ -276,9 +282,7 @@ export const make = Effect.gen(function* () {
               modelSelection,
             });
           }),
-        input.previousTitle || input.instructions?.trim() || input.attachments?.length
-          ? undefined
-          : new Map(),
+        retry ? failed : undefined,
       );
     }),
   });
