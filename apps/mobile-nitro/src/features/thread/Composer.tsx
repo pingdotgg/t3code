@@ -241,19 +241,16 @@ const TEXT_INSET = (BUTTON - LINE_HEIGHT) / 2;
 const MIN_MEASURABLE_WIDTH = 3 * FONT_SIZE;
 // An expanded draft's text clears the pill's rounded edge.
 const EXPANDED_TEXT_INSET = 14;
-// The row's width as the last composer measured it, 0 before any has.
-let knownRowWidth = 0;
-
+const COMPOSER_MARGIN = 12;
 /**
- * The size a saved draft opens at. The editor reports its own a few frames after it mounts, and
- * growing then moves everything placed above the composer.
+ * The size a saved draft opens at in a composer `contentWidth` wide. The editor reports its own a
+ * few frames after it mounts, and growing then moves everything placed above the composer.
  */
-function restoredTextSize(draft: string) {
-  // Before any row was measured only the draft's own line breaks are counted on.
+function restoredTextSize(draft: string, contentWidth: number) {
+  const textWidth = contentWidth - 2 * (COMPOSER_MARGIN + EXPANDED_TEXT_INSET);
+  // A screen that has no frame yet can only count on the draft's own line breaks.
   const charactersPerLine =
-    knownRowWidth > 0
-      ? Math.max(1, Math.floor((2 * (knownRowWidth - 2 * EXPANDED_TEXT_INSET)) / FONT_SIZE))
-      : 120;
+    textWidth > 0 ? Math.max(1, Math.floor((2 * textWidth) / FONT_SIZE)) : 120;
   const lines = estimateDraftLines(draft, charactersPerLine, 6);
   return { height: lines * LINE_HEIGHT, expanded: lines > 1, inlineWidth: 0 };
 }
@@ -813,7 +810,7 @@ export const Composer = memo(function Composer(props: {
     useAtomValue(preferencesAtom);
   // The draft's fitted text height, whether it has its own row above the controls (apps/mobile's
   // expanded editor), and the width it had inline, so a draft that fits there collapses again.
-  const [textSize, setTextSize] = useState(() => restoredTextSize(draft));
+  const [textSize, setTextSize] = useState(() => restoredTextSize(draft, sides.contentWidth));
   const savingEdit = useQueuedRunEditSaving(props.threadRef);
   const editExitNotice = useQueuedEditExitNotice(props.run ? props.threadRef : null);
   // Resolved once and shared, so the command menu and its hooks don't each subscribe again.
@@ -2000,8 +1997,8 @@ export const Composer = memo(function Composer(props: {
   const outerLayout = useMemo(
     () => ({
       position: "absolute" as const,
-      left: sides.left + 12,
-      right: sides.right + 12,
+      left: sides.left + COMPOSER_MARGIN,
+      right: sides.right + COMPOSER_MARGIN,
       bottom: composerBottom,
       gap: 6,
     }),
@@ -2295,7 +2292,6 @@ export const Composer = memo(function Composer(props: {
                   // The editor changes width when it expands. Only a resize of the whole row
                   // invalidates both the suggestion and the saved inline width.
                   const rowWidth = pillRow.current?.getFrame().width ?? 0;
-                  if (rowWidth > 0) knownRowWidth = rowWidth;
                   const resized = Math.abs(measuredRowWidth.current - rowWidth) > 1;
                   if (resized) {
                     measuredRowWidth.current = rowWidth;

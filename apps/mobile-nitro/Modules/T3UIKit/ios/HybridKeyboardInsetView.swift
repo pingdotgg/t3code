@@ -135,13 +135,34 @@ final class KeyboardInsetHostView: UIView {
       composer.transform = targetTransform
     }
     // The composer's frame includes its transform, so this follows the keyboard and a growing draft.
-    let rise = max(0, bounds.height - (composer?.frame.minY ?? bounds.height)) * contentRise
-    let contentTransform = CGAffineTransform(translationX: 0, y: -rise)
-    for child in children.dropLast() where child.transform != contentTransform {
-      child.transform = contentTransform
+    let covered = max(0, bounds.height - (composer?.frame.minY ?? bounds.height))
+    var fits = true
+    for child in children.dropLast() {
+      let spacers = contentRise > 0 ? contentSpacers(of: child) : nil
+      // Content stops at the top of its own box; rising further would carry it under the bar.
+      let limit = spacers?.leading.frame.height ?? .greatestFiniteMagnitude
+      let contentTransform = CGAffineTransform(
+        translationX: 0, y: -min(covered * contentRise, limit))
+      if child.transform != contentTransform {
+        child.transform = contentTransform
+      }
+      guard let spacers else { continue }
+      // What stands in for hidden content makes the composer taller; that must not keep it hidden.
+      let fitCovered = max(0, covered - fitAllowance)
+      // The child's frame carries its transform, so its resting top comes from its center.
+      let restingTop = child.center.y - child.bounds.height / 2
+      let bottom = restingTop + spacers.trailing.frame.minY - min(fitCovered * contentRise, limit)
+      // Stopped at the top and still reaching under the composer, the content has no room: it is
+      // hidden before it can overlap, and the screen hears so it can offer the same controls elsewhere.
+      let childFits = bottom <= bounds.height - fitCovered
+      if !childFits { fits = false }
+      for part in child.subviews.dropFirst().dropLast() where part.isHidden == childFits {
+        part.isHidden = !childFits
+      }
     }
-    if contentRise > 0 {
-      applyContentFit(children.dropLast(), composerTop: composer?.frame.minY ?? bounds.height)
+    if fits != contentFits {
+      contentFits = fits
+      onContentFitChange?.callAndForget(fits)
     }
     let composerChanged = composer !== observedComposer
     observeComposer(composer)
@@ -178,33 +199,14 @@ final class KeyboardInsetHostView: UIView {
     applyInset(totalInset, indicator: overlap, searching: children.dropLast())
   }
 
-  /// Raised content sits between a leading and a trailing spacer. Once the rise would carry it past
-  /// the leading spacer's top or leave it under the composer, it has no room: it is hidden before it
-  /// can overlap anything, and the screen hears so it can offer the same controls elsewhere.
-  private func applyContentFit(_ raised: ArraySlice<UIView>, composerTop: CGFloat) {
-    // What stands in for hidden content makes the composer taller; that must not keep it hidden.
-    let top = min(bounds.height, composerTop + fitAllowance)
-    let rise = (bounds.height - top) * contentRise
-    // Only a child that spans the screen holds such content; a bar above it does not.
-    let holders = raised.filter {
-      $0.subviews.count >= 3 && $0.bounds.height > bounds.height / 2
-        && ($0.subviews.last?.frame.maxY ?? 0) > 0
-    }
-    var fits = true
-    for child in holders {
-      guard let leading = child.subviews.first, let trailing = child.subviews.last else { continue }
-      // The child's frame carries its transform, so its resting top comes from its center.
-      let restingTop = child.center.y - child.bounds.height / 2
-      if rise > leading.frame.height || restingTop + trailing.frame.minY - rise > top {
-        fits = false
-      }
-      for part in child.subviews.dropFirst().dropLast() where part.isHidden == fits {
-        part.isHidden = !fits
-      }
-    }
-    guard fits != contentFits else { return }
-    contentFits = fits
-    onContentFitChange?.callAndForget(fits)
+  /// Raised content sits between a leading and a trailing spacer in a child that spans the screen;
+  /// a bar above it holds none.
+  private func contentSpacers(of child: UIView) -> (leading: UIView, trailing: UIView)? {
+    let parts = child.subviews
+    guard parts.count >= 3, child.bounds.height > bounds.height / 2,
+      let leading = parts.first, let trailing = parts.last, trailing.frame.maxY > 0
+    else { return nil }
+    return (leading, trailing)
   }
 
   /// How far to lower the composer so it ends level with the iPhone Duo's rail tab platter, where

@@ -112,9 +112,8 @@ import { mobilePreferencesAtom } from "../../state/preferences";
 
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
 
-// Below this (keyboard up on iPad, phone landscape) the hero cannot fit above the composer,
-// so the project and environment pickers move into the composer controls instead.
-const SHORT_DRAFT_VIEWPORT_HEIGHT = 380;
+// The room the hero keeps above and below it.
+const HERO_MARGIN = 24;
 const NO_CONNECTION_PHASE_ATOM = Atom.make(undefined);
 const HEADING_PROJECT_SLOT = "\uE000";
 
@@ -318,6 +317,9 @@ export function NewTaskDraftScreen(props: {
     });
   const queuesInsteadOfStarting = !environmentConnected || attachmentsUploading;
   const promptInputRef = useRef<ComposerEditorHandle>(null);
+  const [heroFits, setHeroFits] = useState(true);
+  const heroRoom = useRef<{ hero: number | null; room: number | null }>({ hero: null, room: null });
+  const pickersHeight = useRef(0);
   const loadedBranchesProjectKeyRef = useRef<string | null>(null);
   const [isReturningToProjectPicker, setIsReturningToProjectPicker] = useState(false);
   const incomingShare = props.incomingShareId ? getShare(props.incomingShareId) : null;
@@ -930,42 +932,62 @@ export function NewTaskDraftScreen(props: {
       {shareUnavailableNotice}
     </View>
   );
+  // A hero with no room between the header and the composer (keyboard up on a short phone, a tall
+  // draft, larger text) gives its pickers to the composer controls. It stays mounted, unseen, so
+  // both heights are still measured; only a changed answer renders.
+  const measureHero = (measured: { readonly hero: number } | { readonly room: number }) => {
+    Object.assign(heroRoom.current, measured);
+    const { hero, room } = heroRoom.current;
+    if (hero === null || room === null) return;
+    const fits = hero + 2 * HERO_MARGIN <= room;
+    if (fits) pickersHeight.current = 0;
+    setHeroFits(fits);
+  };
   // The nested hero scroll view does not receive UIKit's automatic navigation inset in split columns.
-  const heroViewport = (headerInset: number, bottomInset: number, viewportHeight: number) =>
-    viewportHeight < SHORT_DRAFT_VIEWPORT_HEIGHT ? null : (
-      <NativeScrollEdgeEffectsContext
-        value={{ top: "hidden", bottom: "hidden", left: "hidden", right: "hidden" }}
+  const heroViewport = (headerInset: number, bottomInset: number) => (
+    <NativeScrollEdgeEffectsContext
+      value={{ top: "hidden", bottom: "hidden", left: "hidden", right: "hidden" }}
+    >
+      <View
+        accessibilityElementsHidden={!heroFits}
+        importantForAccessibility={heroFits ? "auto" : "no-hide-descendants"}
+        pointerEvents={heroFits ? "auto" : "none"}
+        collapsable={false}
+        onLayout={(event) => measureHero({ room: event.nativeEvent.layout.height })}
+        style={{
+          position: "absolute",
+          top: headerInset,
+          bottom: bottomInset,
+          left: 0,
+          right: 0,
+          overflow: "hidden",
+          opacity: heroFits ? 1 : 0,
+        }}
       >
-        <View
-          collapsable={false}
-          style={{
-            position: "absolute",
-            top: headerInset,
-            bottom: bottomInset,
-            left: 0,
-            right: 0,
-            overflow: "hidden",
-          }}
+        <ScrollView
+          alwaysBounceVertical={false}
+          className="flex-1"
+          contentInsetAdjustmentBehavior="never"
+          contentContainerClassName="grow items-center"
+          contentContainerStyle={{ paddingVertical: HERO_MARGIN }}
+          keyboardDismissMode={Platform.OS === "ios" ? "interactive" : "on-drag"}
+          keyboardShouldPersistTaps="handled"
+          showsVerticalScrollIndicator={false}
+          style={{ flex: 1 }}
+          testID="new-task-hero-scroll"
         >
-          <ScrollView
-            alwaysBounceVertical={false}
-            className="flex-1"
-            contentInsetAdjustmentBehavior="never"
-            contentContainerClassName="grow items-center"
-            contentContainerStyle={{ paddingVertical: 24 }}
-            keyboardDismissMode={Platform.OS === "ios" ? "interactive" : "on-drag"}
-            keyboardShouldPersistTaps="handled"
-            showsVerticalScrollIndicator={false}
-            style={{ flex: 1 }}
-            testID="new-task-hero-scroll"
+          <View style={{ flexGrow: 1 }} />
+          <View
+            className="items-center self-stretch"
+            onLayout={(event) => measureHero({ hero: event.nativeEvent.layout.height })}
           >
-            <View style={{ flexGrow: 1 }} />
             {hero}
-            <View style={{ flexGrow: 2 }} />
-          </ScrollView>
-        </View>
-      </NativeScrollEdgeEffectsContext>
-    );
+          </View>
+          <View style={{ flexGrow: 2 }} />
+        </ScrollView>
+      </View>
+    </NativeScrollEdgeEffectsContext>
+  );
 
   const contextProjectLabel = flow.isScratchDraft
     ? gt`No project`
@@ -1091,7 +1113,7 @@ export function NewTaskDraftScreen(props: {
     </View>
   );
 
-  const draftControls = (viewportHeight: number) => (
+  const draftControls = (
     <View className="pb-1">
       {projectClone && projectClone.phase !== "done" && selectedProject ? (
         <View className="px-1 pb-2">
@@ -1117,7 +1139,15 @@ export function NewTaskDraftScreen(props: {
           />
         </View>
       ) : null}
-      {viewportHeight < SHORT_DRAFT_VIEWPORT_HEIGHT ? contextControls : null}
+      {heroFits ? null : (
+        <View
+          onLayout={(event) => {
+            pickersHeight.current = event.nativeEvent.layout.height;
+          }}
+        >
+          {contextControls}
+        </View>
+      )}
       {flow.canChooseWorkspace ? workspaceControls : null}
     </View>
   );
@@ -1178,6 +1208,7 @@ export function NewTaskDraftScreen(props: {
         draftMode={{
           content: heroViewport,
           controls: draftControls,
+          pickersHeight,
           editorRef: promptInputRef,
           sendBlockedReason: setupBlockReason,
           interactionLocked: isComposerInteractionLocked,

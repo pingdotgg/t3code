@@ -58,6 +58,37 @@ function estimateDraftSize(draft: string, text: ScaledTextRole) {
   return lines > 1 ? { width: rowWidth, height: lines * text.lineHeight } : { width: 0, height: 0 };
 }
 
+function editorInset(text: ScaledTextRole): number {
+  return Platform.OS === "android" ? COLLAPSED_EDITOR_DEFAULT_INSET : collapsedEditorInset(text);
+}
+
+/** The editor row's height around `contentHeight` of text, compact and expanded. */
+function editorRowHeights(text: ScaledTextRole, contentHeight: number) {
+  const inset = editorInset(text);
+  const minimum = Math.max(INLINE_EDITOR_HEIGHT, Math.ceil(text.lineHeight) + 2 * inset);
+  const height = Math.max(
+    minimum,
+    Math.min(text.lineHeight * 4 + 2 * inset, contentHeight + 2 * inset),
+  );
+  return {
+    minimum,
+    height,
+    compactRowHeight: Math.max(44, minimum),
+    expandedRowHeight: height + EXPANDED_EDITOR_BOTTOM,
+  };
+}
+
+/**
+ * How much taller than its one-line row the composer opens for a saved draft, for what is placed
+ * above it before it reports its height.
+ */
+export function estimateDraftRowGrowth(draft: string, text: ScaledTextRole): number {
+  const { height } = estimateDraftSize(draft, text);
+  if (height === 0) return 0;
+  const rows = editorRowHeights(text, height);
+  return rows.expandedRowHeight - rows.compactRowHeight;
+}
+
 /** `hasContent`: a draft, or a placeholder that wraps (`placeholderHint`), so it may need the row. */
 export function useCompactComposerEditor(
   text: ScaledTextRole,
@@ -72,12 +103,10 @@ export function useCompactComposerEditor(
   const rowWidth = useSharedValue(0);
   const editorX = useSharedValue(0);
   const editorWidth = useSharedValue(0);
-  const inset =
-    Platform.OS === "android" ? COLLAPSED_EDITOR_DEFAULT_INSET : collapsedEditorInset(text);
-  const minimum = Math.max(INLINE_EDITOR_HEIGHT, Math.ceil(text.lineHeight) + 2 * inset);
-  const height = Math.max(
-    minimum,
-    Math.min(text.lineHeight * 4 + 2 * inset, contentHeight + 2 * inset),
+  const inset = editorInset(text);
+  const { minimum, height, compactRowHeight, expandedRowHeight } = editorRowHeights(
+    text,
+    contentHeight,
   );
   // A line that fits the expanded editor may still overflow its compact slot.
   // Compare its measured width too so widening cannot trigger a collapse loop.
@@ -86,10 +115,8 @@ export function useCompactComposerEditor(
     (expandedSuggestionHeight > 0 ||
       contentHeight > text.lineHeight * 1.5 ||
       (compactWidth > 0 && contentSize.width > compactWidth));
-  const compactRowHeight = Math.max(44, minimum);
   const compactBottom = (compactRowHeight - minimum) / 2;
   const isRTL = I18nManager.isRTL;
-  const expandedRowHeight = height + EXPANDED_EDITOR_BOTTOM;
   const target = isExpanded ? 1 : 0;
   const expansion = useSharedValue(target);
   const expansionTarget = useSharedValue(target);

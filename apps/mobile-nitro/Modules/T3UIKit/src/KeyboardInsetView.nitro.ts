@@ -29,8 +29,9 @@ export declare class KeyboardInsetView extends View {
   fitAllowance: number;
   /**
    * With `contentRise`, a raised child holds its content between a leading and a trailing spacer.
-   * Content the rise would push past either spacer's far edge has no room above the last child:
-   * it is hidden here, in the same layout pass, and the listener hears when that changes.
+   * The rise stops at the leading spacer's top. Content that still reaches under the last child
+   * from there has no room: it is hidden here, in the same layout pass, and the listener hears
+   * when that changes.
    */
   setOnContentFitChange(listener: ((fits: boolean) => void) | undefined): void;
 }
