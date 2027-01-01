@@ -10873,10 +10873,16 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 // Codex keeps the MCP servers of an unsubscribed thread, with its cwd, for many
                 // minutes. An archive ends them before it answers; the session stays in the user's
                 // history because it is unarchived again.
-                yield* client.request("thread/archive", { threadId: nativeThreadId });
-                // No thread/closed follows an archive.
-                yield* closeNativeThread(nativeThreadId);
-                yield* client.request("thread/unarchive", { threadId: nativeThreadId });
+                const stopped = yield* Effect.gen(function* () {
+                  yield* client.request("thread/archive", { threadId: nativeThreadId });
+                  // No thread/closed follows an archive.
+                  yield* closeNativeThread(nativeThreadId);
+                  yield* client
+                    .request("thread/unarchive", { threadId: nativeThreadId })
+                    .pipe(Effect.retry({ times: 2 }));
+                  // A caller that stops waiting must not leave the session archived.
+                }).pipe(Effect.forkIn(scope));
+                yield* Fiber.join(stopped);
               } else {
                 const closing = yield* unsubscribeNativeThread(nativeThreadId);
                 if (unloadInput.awaitClosed === true) yield* Deferred.await(closing);

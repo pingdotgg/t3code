@@ -4083,25 +4083,48 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
   // regression: #27018 Codex keeps an unsubscribed thread's MCP servers, and their cwd, alive
   it.effect("ends an unsubscribed thread's processes once and keeps it in Codex's history", () =>
     Effect.gen(function* () {
+      const archiveSent = yield* Deferred.make<void>();
+      const releaseArchive = yield* Deferred.make<void>();
+      const restored = yield* Deferred.make<void>();
+      let unarchives = 0;
       const { harness, thread, controller } = yield* openCodexHarness({
         scenario: "stop-unsubscribed-thread",
         client: {
           onRequest: (method, _params, _ctrl, fallback) => {
             if (method === "thread/unsubscribe") return Effect.succeed({ status: "unsubscribed" });
-            return method === "thread/archive" ? Effect.succeed({}) : fallback();
+            if (method === "thread/archive") {
+              return Deferred.succeed(archiveSent, undefined).pipe(
+                Effect.andThen(Deferred.await(releaseArchive)),
+                Effect.as({}),
+              );
+            }
+            if (method === "thread/unarchive") {
+              return ++unarchives === 1
+                ? Effect.fail(codexRpcError(method, -32603, "busy"))
+                : Deferred.succeed(restored, undefined).pipe(Effect.andThen(fallback()));
+            }
+            return fallback();
           },
         },
       });
       const providerThread = thread.currentProviderThread();
       yield* harness.session.unloadThread!({ providerThread });
       const before = controller.requests().length;
-      yield* harness.session.unloadThread!({ providerThread, stopProcesses: true });
+      const unload = yield* harness.session.unloadThread!({
+        providerThread,
+        stopProcesses: true,
+      }).pipe(Effect.forkScoped);
+      yield* Deferred.await(archiveSent);
+      // The session manager stops waiting after a timeout.
+      yield* Fiber.interrupt(unload);
+      yield* Deferred.succeed(releaseArchive, undefined);
+      yield* Deferred.await(restored);
       assert.deepEqual(
         controller
           .requests()
           .slice(before)
           .map((request) => request.method),
-        ["thread/archive", "thread/unarchive"],
+        ["thread/archive", "thread/unarchive", "thread/unarchive"],
       );
       yield* harness.session.unloadThread!({ providerThread, stopProcesses: true });
       assert.equal(controller.requests().filter((r) => r.method === "thread/archive").length, 1);
