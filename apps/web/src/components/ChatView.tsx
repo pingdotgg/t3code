@@ -365,6 +365,7 @@ import {
   useThreadStatus,
   useThreadHistory,
   useDescendantSubagentShells,
+  useWorkflowAgentCounts,
   useExcludedSubagentIds,
   useQuietThreadShell,
   useQuietThreadShellSelector,
@@ -1410,7 +1411,6 @@ export default function ChatView(props: ChatViewProps) {
     workspaceRecovery.data?.entries[0]?.kind !== "directory"
       ? {
           path: workspacePath,
-          canLeaveProject: activeThreadShell?.lineage.sideChat !== true,
           changeProject: !activeThread?.worktreePath && activeProject?.isScratch !== true,
           canMove:
             canMoveWorkspace &&
@@ -2437,6 +2437,7 @@ export default function ChatView(props: ChatViewProps) {
         shells: childSubagentShells,
         excludedChildIds,
       }));
+  const workflowAgents = useWorkflowAgentCounts(isServerThread ? activeThreadRef : null);
   // Built only from hook outputs that keep their identity, so the compiler reuses the map and
   // timeline rows skip a render each time this view does.
   let subagentRequests: ReadonlyMap<ThreadId, "approval" | "user_input"> | undefined;
@@ -4435,6 +4436,7 @@ export default function ChatView(props: ChatViewProps) {
                   {...(canForkInView ? { onForkFromRun: onForkFromRunStable } : {})}
                   onOpenThread={onOpenRelatedThreadStable}
                   subagentRequests={subagentRequests}
+                  workflowAgents={workflowAgents}
                   parentThreadLink={timelineOriginLink}
                   workflowOpening={workflowOpening}
                   supportsConversationRollback={supportsConversationRollback}

@@ -51,6 +51,7 @@ import {
 } from "@t3tools/contracts/baseSchemas";
 import { ComposerContextId } from "@t3tools/contracts/composerContext";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import { ScheduledTaskError } from "@t3tools/contracts/scheduledTask";
 import type {
   OrchestrationV2Run,
   OrchestrationV2ThreadProjection,
@@ -6043,16 +6044,25 @@ const SCRATCH_ROOT = "/tmp/runtime-layer-promotion-scratch";
 const SCRATCH_PROJECT_ID = ProjectId.make("runtime-layer-promotion-scratch");
 const layerScratchPromotionTest = ThreadWorkspaceService.layer.pipe(
   Layer.provide(
-    Layer.succeed(ManagedProjectFolders.ManagedProjectFolders, {
-      scratchRoot: Effect.succeedSome(SCRATCH_ROOT),
-      settledScratchRoot: Effect.succeedSome(SCRATCH_ROOT),
-      relocateScratchProject: Effect.void,
-      ensureScratchProject: Effect.succeed({ projectId: SCRATCH_PROJECT_ID }),
-      isScratchProject: (projectId) => Effect.succeed(projectId === SCRATCH_PROJECT_ID),
-      folderForThread: () => Effect.succeedNone,
-      namedProjectsRoot: "/projects",
-      createNamedProject: () => Effect.die("unused createNamedProject"),
-    }),
+    Layer.effect(
+      ManagedProjectFolders.ManagedProjectFolders,
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const recoveryFolder = yield* fs.makeTempDirectoryScoped({
+          prefix: "t3-scratch-recovery-",
+        });
+        return ManagedProjectFolders.ManagedProjectFolders.of({
+          scratchRoot: Effect.succeedSome(SCRATCH_ROOT),
+          settledScratchRoot: Effect.succeedSome(SCRATCH_ROOT),
+          relocateScratchProject: Effect.void,
+          ensureScratchProject: Effect.succeed({ projectId: SCRATCH_PROJECT_ID }),
+          isScratchProject: (projectId) => Effect.succeed(projectId === SCRATCH_PROJECT_ID),
+          folderForThread: () => Effect.succeedSome(recoveryFolder),
+          namedProjectsRoot: "/projects",
+          createNamedProject: () => Effect.die("unused createNamedProject"),
+        });
+      }),
+    ),
   ),
   Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
   Layer.provideMerge(layerProjectDeletionTest),
@@ -6141,6 +6151,55 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
       assert.equal(saved?.projectId, projectId);
       assert.deepEqual(yield* promotion.promote({ threadId }), { projectId });
     }),
+  );
+
+  it.effect("lets a side chat continue in No project only when its folder is missing", () =>
+    Effect.gen(function* () {
+      const workspace = yield* ThreadWorkspaceService.ThreadWorkspaceService;
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const fs = yield* FileSystem.FileSystem;
+      const { folder, createThread } = yield* setup("side-recovery");
+      const parentId = yield* createThread("parent", folder);
+      const { projectId } = yield* workspace.promote({ threadId: parentId });
+      const worktree = yield* fs.makeTempDirectoryScoped({ prefix: "t3-side-worktree-" });
+      yield* workspace.moveWorkspace({
+        threadId: parentId,
+        target: { type: "directory", path: worktree },
+      });
+      const threadId = ThreadId.make("side-recovery");
+      yield* orchestrator.dispatch({
+        type: "thread.fork",
+        commandId: CommandId.make("side-recovery"),
+        sourceThreadId: parentId,
+        targetThreadId: threadId,
+        sourcePoint: { type: "latest_stable" },
+        sideChat: true,
+        createdBy: "user",
+        creationSource: "web",
+      });
+
+      const recover = workspace.moveWorkspace({ threadId, target: { type: "scratch" } });
+      assert.match((yield* Effect.flip(recover)).message, /Side chats cannot change projects/);
+      yield* fs.remove(worktree, { recursive: true });
+      const tasks = yield* ScheduledTaskService.ScheduledTaskService;
+      const moveTasks = vi
+        .spyOn(tasks, "moveThreadTasks")
+        .mockReturnValueOnce(
+          Effect.fail(new ScheduledTaskError({ message: "Task update failed." })),
+        );
+      yield* Effect.addFinalizer(() => Effect.sync(() => moveTasks.mockRestore()));
+      assert.match((yield* Effect.flip(recover)).message, /Retry the move/);
+      const recoveryFolder = (yield* shellOf(threadId))?.worktreePath;
+      const moved = yield* recover;
+      const side = yield* shellOf(threadId);
+      assert.equal(moveTasks.mock.calls.length, 2);
+      assert.equal(moved.cwd, recoveryFolder);
+      assert.equal(side?.projectId, SCRATCH_PROJECT_ID);
+      assert.equal(side?.worktreePath, moved.cwd);
+      assert.equal(side?.lineage.parentThreadId, parentId);
+      assert.isTrue(side?.lineage.sideChat);
+      assert.equal((yield* shellOf(parentId))?.projectId, projectId);
+    }).pipe(Effect.scoped),
   );
 
   it.effect("moves a thread and its schedule and starts the next run in the destination", () =>

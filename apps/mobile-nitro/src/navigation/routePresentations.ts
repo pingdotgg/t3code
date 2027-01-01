@@ -38,7 +38,7 @@ const presentations: Partial<Record<keyof TabStackRoutes | keyof SettingsRoutes,
   ThreadReviewComment: sheet(0.55),
   // apps/mobile draws this as a sheet over its terminal.
   ThreadTerminalOutput: sheet(0.75),
-  ThreadAgents: fitted(0.5, 1),
+  ThreadAgents: { ...fitted(0.5, 1), presentation: "inspectorSheet" },
   WorkflowStep: sheet(0.6),
   ThreadArtifacts: sheet(0.82),
   ThreadBackgroundWork: sheet(0.82),
