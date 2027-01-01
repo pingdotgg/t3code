@@ -308,10 +308,6 @@ const read = (path: string, operation: Operation) =>
     try: () => t3Platform().readCacheFile(path),
     catch: persistenceError(operation),
   });
-const unlessCleared =
-  (environmentId: EnvironmentId) =>
-  <A, E, R>(load: Effect.Effect<Option.Option<A>, E, R>) =>
-    clearOrder.read(environmentId, load);
 const orderedWrite = (environmentId: EnvironmentId, path: string, run: () => Promise<void>) =>
   clearOrder.write(environmentId, path, clearOrder.generation(environmentId), run);
 const write = (
@@ -336,6 +332,13 @@ const remove = (path: string, operation: Operation) =>
   Effect.tryPromise({
     try: () => t3Platform().removeCacheFiles(path),
     catch: persistenceError(operation),
+  });
+
+/** Removes a thread's file, and the write of it a running clear still holds back. */
+const removeThreadFile = (environmentId: EnvironmentId, path: string, operation: Operation) =>
+  Effect.suspend(() => {
+    clearOrder.cancelHeld(environmentId, path);
+    return remove(path, operation);
   });
 
 /** Decodes a cached record, dropping the file when it no longer decodes (an older schema). */
@@ -394,7 +397,6 @@ export const layer = Layer.sync(Persistence.EnvironmentCacheStore, () => {
             remove(paths.shell(environmentId), "load-shell"),
           );
         }),
-        unlessCleared(environmentId),
       ),
     ),
     saveShell: Effect.fn("NitroCache.saveShell")(function* (environmentId, snapshot, origin) {
@@ -417,7 +419,7 @@ export const layer = Layer.sync(Persistence.EnvironmentCacheStore, () => {
           stored.environmentId === environmentId && stored.threadId === threadId
             ? Option.some(stored.snapshot)
             : Option.none(),
-      }).pipe(unlessCleared(environmentId)),
+      }),
     ),
     saveThread: Effect.fn("NitroCache.saveThread")(function* (environmentId, snapshot) {
       const threadId = snapshot.projection.thread.id;
@@ -435,7 +437,7 @@ export const layer = Layer.sync(Persistence.EnvironmentCacheStore, () => {
           const path = paths.thread(environmentId, threadId);
           // A thread now too large to keep must not reopen from an older copy.
           yield* Option.match(encoded, {
-            onNone: () => remove(path, "save-thread"),
+            onNone: () => removeThreadFile(environmentId, path, "save-thread"),
             onSome: (payload) => writeThread(environmentId, path, payload),
           });
         }),
@@ -460,7 +462,11 @@ export const layer = Layer.sync(Persistence.EnvironmentCacheStore, () => {
     ),
     removeThread: Effect.fn("NitroCache.removeThread")((environmentId, threadId) => {
       threadWriteOrder.removeThread(environmentId, threadId);
-      return remove(paths.thread(environmentId, threadId), "remove-thread");
+      return removeThreadFile(
+        environmentId,
+        paths.thread(environmentId, threadId),
+        "remove-thread",
+      );
     }),
     loadServerConfig: Effect.fn("NitroCache.loadServerConfig")((environmentId) =>
       read(paths.serverConfig(environmentId), "load-server-config").pipe(
@@ -475,7 +481,6 @@ export const layer = Layer.sync(Persistence.EnvironmentCacheStore, () => {
             remove(paths.serverConfig(environmentId), "load-server-config"),
           );
         }),
-        unlessCleared(environmentId),
       ),
     ),
     saveServerConfig: Effect.fn("NitroCache.saveServerConfig")(function* (environmentId, config) {

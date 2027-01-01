@@ -7,24 +7,18 @@ import * as Option from "effect/Option";
  * already started and holds back the ones that arrive while it deletes; nothing else waits.
  */
 export function makeCacheClearOrder() {
-  let allGeneration = 0;
   const generations = new Map<string, number>();
   const inFlight = new Map<string, Set<Promise<void>>>();
-  /** The environment each running clear covers; `null` covers all of them. */
-  const clearing = new Set<{ readonly environmentId: string | null }>();
+  /** Running clears per environment. */
+  const clearing = new Map<string, number>();
   const held = new Map<
     string,
     { readonly environmentId: string; readonly generation: number; readonly run: () => unknown }
   >();
 
-  const generation = (environmentId: string) =>
-    allGeneration + (generations.get(environmentId) ?? 0);
-  const isClearing = (environmentId: string) => {
-    for (const clear of clearing) {
-      if (clear.environmentId === null || clear.environmentId === environmentId) return true;
-    }
-    return false;
-  };
+  const generation = (environmentId: string) => generations.get(environmentId) ?? 0;
+  const isClearing = (environmentId: string) => clearing.has(environmentId);
+  const slotKey = (environmentId: string, slot: string) => `${environmentId}\u0000${slot}`;
 
   const start = (environmentId: string, run: () => unknown): Promise<void> => {
     const result = Promise.resolve().then(run);
@@ -54,12 +48,9 @@ export function makeCacheClearOrder() {
     }
   };
 
-  const drain = (environmentId: string | null): Effect.Effect<void> =>
+  const drain = (environmentId: string): Effect.Effect<void> =>
     Effect.suspend(() => {
-      const writes =
-        environmentId === null
-          ? [...inFlight.values()].flatMap((set) => [...set])
-          : [...(inFlight.get(environmentId) ?? [])];
+      const writes = [...(inFlight.get(environmentId) ?? [])];
       return writes.length === 0
         ? Effect.void
         : Effect.forEach(writes, (write) => Effect.promise(() => write), { discard: true }).pipe(
@@ -68,7 +59,7 @@ export function makeCacheClearOrder() {
     });
 
   return {
-    /** Changes when a clear covering the environment starts. */
+    /** Changes when a clear of the environment starts. */
     generation,
     /**
      * Starts `run` unless a clear has covered the environment since `writeGeneration` was read.
@@ -84,7 +75,7 @@ export function makeCacheClearOrder() {
     ): Promise<void> => {
       if (writeGeneration !== generation(environmentId)) return Promise.resolve();
       if (isClearing(environmentId)) {
-        held.set(`${environmentId}\u0000${slot}`, {
+        held.set(slotKey(environmentId, slot), {
           environmentId,
           generation: writeGeneration,
           run,
@@ -93,7 +84,11 @@ export function makeCacheClearOrder() {
       }
       return start(environmentId, run);
     },
-    /** None while a clear covering the environment runs, or when one started during the read. */
+    /** Drops a held write of `slot`: what it would write has since been removed. */
+    cancelHeld: (environmentId: string, slot: string) => {
+      held.delete(slotKey(environmentId, slot));
+    },
+    /** None while a clear of the environment runs, or when one started during the read. */
     read: <A, E, R>(
       environmentId: string,
       load: Effect.Effect<Option.Option<A>, E, R>,
@@ -105,21 +100,21 @@ export function makeCacheClearOrder() {
           readGeneration === generation(environmentId) ? value : Option.none(),
         );
       }),
-    /** Runs `remove` for one environment, or for all of them when `environmentId` is null. */
+    /** Runs `remove`, which deletes the environment's records. */
     clear: <A, E, R>(
-      environmentId: string | null,
+      environmentId: string,
       remove: Effect.Effect<A, E, R>,
     ): Effect.Effect<A, E, R> =>
       Effect.suspend(() => {
-        if (environmentId === null) allGeneration += 1;
-        else generations.set(environmentId, (generations.get(environmentId) ?? 0) + 1);
-        const clear = { environmentId };
-        clearing.add(clear);
+        generations.set(environmentId, generation(environmentId) + 1);
+        clearing.set(environmentId, (clearing.get(environmentId) ?? 0) + 1);
         return drain(environmentId).pipe(
           Effect.andThen(remove),
           Effect.ensuring(
             Effect.sync(() => {
-              clearing.delete(clear);
+              const running = (clearing.get(environmentId) ?? 1) - 1;
+              if (running === 0) clearing.delete(environmentId);
+              else clearing.set(environmentId, running);
               releaseHeld();
             }),
           ),

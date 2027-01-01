@@ -1,4 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
+import { makeCacheClearOrder } from "@t3tools/client-runtime/platform";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -116,6 +117,32 @@ describe("createEnvironmentQueryStore", () => {
       expect(yield* queryStore.store.load(envA, "key")).toEqual(Option.none());
       yield* fresh.opened;
       expect([...files.keys()]).toEqual([queryCachePath(envA, "fresh")]);
+    }),
+  );
+
+  it.effect("a record removed during a clear is not written back by a save the clear held", () =>
+    Effect.gen(function* () {
+      const order = makeCacheClearOrder();
+      const written: Array<string> = [];
+      const removal = gate();
+      const kept = gate();
+      const clear = yield* order
+        .clear(envA, removal.opened)
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      yield* Effect.promise(() =>
+        order.write(envA, "thread", order.generation(envA), () => written.push("thread")),
+      );
+      yield* Effect.promise(() =>
+        order.write(envA, "kept", order.generation(envA), () => {
+          written.push("kept");
+          kept.open();
+        }),
+      );
+      order.cancelHeld(envA, "thread");
+      removal.open();
+      yield* Fiber.join(clear);
+      yield* kept.opened;
+      expect(written).toEqual(["kept"]);
     }),
   );
 

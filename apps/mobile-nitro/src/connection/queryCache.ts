@@ -130,7 +130,7 @@ export function createEnvironmentQueryStore(backend: QueryStoreBackend) {
       if (memory.get(fullKey) !== payload) return;
       yield* Effect.tryPromise({
         try: () =>
-          clearOrder.write(environmentId, key, generation, () =>
+          clearOrder.write(environmentId, queryCachePath(environmentId, key), generation, () =>
             backend.writeFile(
               queryCachePath(environmentId, key),
               encodeStoredQueryEntry({ key, payload }),
