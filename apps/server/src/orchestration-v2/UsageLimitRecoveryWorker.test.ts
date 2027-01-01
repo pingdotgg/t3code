@@ -3,6 +3,7 @@ import {
   CommandId,
   EnvironmentId,
   MessageId,
+  NodeId,
   ProjectId,
   RunId,
   ThreadId,
@@ -44,6 +45,7 @@ import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProviderRuntimeRecovery from "./ProviderRuntimeRecoveryService.ts";
+import * as ThreadManagement from "./ThreadManagementService.ts";
 import * as UsageLimitRecoveryWorker from "./UsageLimitRecoveryWorker.ts";
 import {
   makeRun,
@@ -474,6 +476,147 @@ it.effect.each([
       yield* TestClock.adjust("130 seconds");
       assert.lengthOf((yield* getThread).runs, 3 + earlyTries);
     }).pipe(Effect.provide(layerTest));
+  }),
+);
+
+it.effect("a resume names only the Claude subagents that failed with the limited turn", () =>
+  Effect.gen(function* () {
+    const startMs = Date.parse("2026-07-01T09:00:00.000Z");
+    yield* TestClock.setTime(startMs);
+    const at = (seconds: number) => DateTime.makeUnsafe(startMs + seconds * 1_000);
+    const settings = { autoResumeLimitedThreads: true, snoozeLimitedThreads: false };
+    const baseRuntime = ProviderReplayHarness.layerWithRegistry(
+      { name: "usage-limit-stopped-subagents" },
+      ProviderAdapterRegistry.layerFromAdapters([]),
+      { databaseLayer: SqlitePersistence.layerMemory, runEffectWorker: false, settings },
+    );
+    const threadId = ThreadId.make("thread:stopped-subagents");
+    const launchRunId = RunId.make("run:launch");
+    const limitedRunId = RunId.make("run:limited-wake");
+    const claude = ProviderDriverKind.make("claudeAgent");
+    const resetAt = DateTime.formatIso(at(60));
+    const item = { threadId, nodeId: null, providerThreadId: null, providerTurnId: null } as const;
+    const subagent = (
+      name: string,
+      endedAt: number,
+      overrides: { status?: "failed" | "cancelled"; origin?: "provider_native" | "app_owned" } = {},
+    ) =>
+      turnItemUpdatedEvent(`event:${name}`, {
+        ...item,
+        id: TurnItemId.make(`item:${name}`),
+        // The turn that launched them had already ended when the limit hit.
+        runId: launchRunId,
+        nativeItemRef: { driver: claude, nativeId: `agent-${name}`, strength: "strong" },
+        parentItemId: null,
+        ordinal: endedAt,
+        status: overrides.status ?? "failed",
+        title: name,
+        startedAt: at(0),
+        completedAt: at(endedAt),
+        updatedAt: at(endedAt),
+        type: "subagent",
+        subagentId: NodeId.make(`node:${name}`),
+        origin: overrides.origin ?? "provider_native",
+        driver: claude,
+        providerInstanceId: ProviderInstanceId.make("claudeAgent"),
+        childThreadId: null,
+        prompt: name,
+        result: null,
+      });
+
+    yield* Effect.gen(function* () {
+      const sink = yield* EventSink.EventSinkV2;
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      yield* sink.write({
+        events: [
+          threadCreatedEvent(
+            "event:thread",
+            makeThread(threadId, at(0), {
+              limitRecovery: { runId: limitedRunId, resetAt, autoResume: true },
+            }),
+            at(0),
+          ),
+          runEvent(
+            "event:launch",
+            "run.created",
+            makeRun(threadId, launchRunId, at(0), { status: "completed", completedAt: at(10) }),
+            at(10),
+          ),
+          subagent("earlier", 5),
+          subagent("limited", 20),
+          subagent("user-stopped", 21, { status: "cancelled" }),
+          subagent("delegated", 22, { origin: "app_owned" }),
+          runEvent(
+            "event:limited-run",
+            "run.created",
+            makeRun(threadId, limitedRunId, at(20), {
+              ordinal: 2,
+              status: "failed",
+              rootNodeId: null,
+              completedAt: at(30),
+            }),
+            at(30),
+          ),
+          turnItemUpdatedEvent("event:error", {
+            ...item,
+            id: TurnItemId.make("item:error"),
+            runId: limitedRunId,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: 30,
+            status: "failed",
+            title: null,
+            startedAt: at(30),
+            completedAt: at(30),
+            updatedAt: at(30),
+            type: "error",
+            failure: {
+              class: "usage_limit",
+              message: "Limit reached",
+              code: null,
+              retryable: null,
+              resetAt,
+            },
+          }),
+        ],
+      });
+      const resumed = yield* Deferred.make<string>();
+      const management = yield* ThreadManagement.ThreadManagementService;
+      yield* Layer.build(
+        UsageLimitRecoveryWorker.layer.pipe(
+          Layer.provide(
+            Layer.succeed(ThreadManagement.ThreadManagementService, {
+              ...management,
+              dispatch: (command) =>
+                (command.type === "message.dispatch"
+                  ? Deferred.succeed(resumed, command.text)
+                  : Effect.void
+                ).pipe(Effect.andThen(Effect.die("captured"))),
+            }),
+          ),
+          Layer.provide(Layer.succeed(ProjectionStore.ProjectionStoreV2, store)),
+        ),
+      );
+      yield* TestClock.adjust("65 seconds");
+      assert.equal(
+        yield* Deferred.await(resumed),
+        [
+          "Note: the usage limit was reached, and this background work was cancelled before it finished. It will not report back on its own, so resume or restart what you still need and wait for its result:",
+          "- subagent: limited (id agent-limited; resume it with SendMessage to 'agent-limited')",
+          "",
+          "Continue where you left off.",
+        ].join("\n"),
+      );
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          baseRuntime,
+          Scheduler.layer,
+          ProviderRegistry.layerEmpty,
+          ServerSettings.layerTest(settings),
+        ),
+      ),
+    );
   }),
 );
 
