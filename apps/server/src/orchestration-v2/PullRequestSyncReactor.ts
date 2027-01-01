@@ -51,9 +51,7 @@ const SLOW_SYNC_INTERVAL_MS = 15 * 60 * 1_000;
 // requested refreshes, watches and a host CLI's merge command still read it at once.
 export const QUIET_AFTER_MS = 30 * 60 * 1_000;
 export const QUIET_SYNC_INTERVAL_MS = 5 * 60 * 1_000;
-// A pull request closed this long ago is rarely reopened, so the sweep stops reading it, as it
-// does merged ones. A reader that sees it open, or a requested refresh, still reads it at once.
-const CLOSED_FINAL_AFTER_MS = 24 * 60 * 60 * 1_000;
+type ObservedState = NonNullable<PullRequestService.PullRequestStateChange["observed"]>;
 // A link whose host read failed waits a sweep, then twice as long after each further failure.
 const FAILED_READ_BACKOFF_MS = 60 * 1_000;
 
@@ -529,8 +527,9 @@ export const make = Effect.gen(function* () {
 
   const lastSyncedAt = new Map<string, number>();
   const requested = new Set<string>();
-  // Requests arriving during a host read wait for the next sweep.
-  const pendingRequests = new Set<string>();
+  // Requests arriving during a host read wait for the next sweep. A detail read that published
+  // what it saw leaves that here, and a request that has to read the host leaves null.
+  const pendingRequests = new Map<string, ObservedState | null>();
   // PR keys wait in `pendingRequests` for one queued sweep, so a burst of links (an agent
   // linking dozens of pull requests) is read together and shares the summary batches.
   let requestedSweepQueued = false;
@@ -556,7 +555,7 @@ export const make = Effect.gen(function* () {
       snapshot?.state === "merged"
         ? snapshot.mergedAt != null
         : snapshot?.state === "closed" &&
-          nowMs - Date.parse(snapshot.closedAt ?? "") >= CLOSED_FINAL_AFTER_MS;
+          nowMs - Date.parse(snapshot.closedAt ?? "") >= PullRequestService.CLOSED_FINAL_AFTER_MS;
     if (active.every(isFinal)) return false;
     const open = active.filter((entry) => entry.link.snapshot?.state === "open");
     if (open.length > 0) {
@@ -607,7 +606,22 @@ export const make = Effect.gen(function* () {
 
     // A host-level refresh reaches every project, each retaining its own pending retry.
     for (const [key, entries] of groups) {
-      if (!pendingRequests.has(threadPullRequestKeyOf(entries[0]!.link))) continue;
+      const observed = pendingRequests.get(threadPullRequestKeyOf(entries[0]!.link));
+      if (observed === undefined) continue;
+      // The first detail read after a start publishes what every link already stores. Reading
+      // the host again for it would also drop the detail that was just read.
+      if (
+        observed !== null &&
+        entries.every(
+          ({ link: { snapshot } }) =>
+            snapshot !== null &&
+            snapshot.state === observed.state &&
+            snapshot.isDraft === (observed.isDraft ?? false) &&
+            (snapshot.state !== "merged" || snapshot.mergedAt != null),
+        )
+      ) {
+        continue;
+      }
       requested.add(key);
       // A new request reads at once; a failure after it backs off further, not from the start.
       const failed = failedReads.get(key);
@@ -1020,11 +1034,14 @@ export const make = Effect.gen(function* () {
         ),
       );
     const stateChanges = Stream.merge(
-      yield* pullRequests.subscribeStateChanges,
-      yield* git.subscribePullRequestStateChanges,
+      Stream.map(yield* pullRequests.subscribeStateChanges, (change) => ({
+        key: change,
+        observed: change.observed ?? null,
+      })),
+      Stream.map(yield* git.subscribePullRequestStateChanges, (key) => ({ key, observed: null })),
     );
     yield* forkParked(
-      Stream.runForEach(stateChanges, requestSync).pipe(
+      Stream.runForEach(stateChanges, ({ key, observed }) => request(key, observed)).pipe(
         Effect.catchCause(logSkipped("pull request state change stream failed", {})),
       ),
     );
@@ -1082,13 +1099,26 @@ export const make = Effect.gen(function* () {
     );
   });
 
-  const requestSync: PullRequestSyncReactor["Service"]["requestSync"] = (key) =>
+  const request = (key: ThreadPullRequestKey, observed: ObservedState | null) =>
     Effect.suspend(() => {
-      pendingRequests.add(threadPullRequestKeyOf(key));
+      const pendingKey = threadPullRequestKeyOf(key);
+      // Anything but the same observation again needs the host's answer.
+      const pending = pendingRequests.get(pendingKey);
+      pendingRequests.set(
+        pendingKey,
+        pending === undefined ||
+          (pending !== null &&
+            observed !== null &&
+            pending.state === observed.state &&
+            pending.isDraft === observed.isDraft)
+          ? observed
+          : null,
+      );
       if (requestedSweepQueued) return Effect.void;
       requestedSweepQueued = true;
       return worker.enqueue("requested");
     });
+  const requestSync: PullRequestSyncReactor["Service"]["requestSync"] = (key) => request(key, null);
 
   return { start, drain: worker.drain, requestSync } satisfies PullRequestSyncReactor["Service"];
 });

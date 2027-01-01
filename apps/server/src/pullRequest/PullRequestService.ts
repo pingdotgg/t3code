@@ -125,6 +125,11 @@ export interface PullRequestMergeEvent extends PullRequestRef {
   readonly mergedAt: string;
 }
 
+export interface PullRequestStateChange extends ThreadPullRequestKey {
+  /** What this server just read from the host. Absent when the change is only reported. */
+  readonly observed?: Pick<PullRequestSummary, "state" | "isDraft">;
+}
+
 type PullRequestReading = Pick<
   PullRequestSummary,
   "state" | "isDraft" | "updatedAt" | "observedAt"
@@ -150,6 +155,29 @@ const MERGED_DETAIL_CACHE_TTL = Duration.minutes(10);
 const detailTimeToLive = (state: PullRequestState | undefined) =>
   state === "merged" ? MERGED_DETAIL_CACHE_TTL : DETAIL_CACHE_TTL;
 const CHECKS_CACHE_TTL = Duration.seconds(15);
+// A pull request closed this long ago is rarely reopened, so sync stops reading it, as it does
+// merged ones. A reader that sees it open, or a requested refresh, still reads it at once.
+export const CLOSED_FINAL_AFTER_MS = 24 * 60 * 60 * 1_000;
+// An ended pull request whose checks all passed has nothing left to wait for, so its detail and
+// checks are held this long. A refresh, a write or a finished turn still drops them at once.
+const SETTLED_CACHE_TTL = Duration.hours(6);
+const hasEnded = (
+  state: PullRequestState,
+  closedAt: string | null | undefined,
+  nowMs: number,
+): boolean =>
+  state === "merged" ||
+  (state === "closed" && nowMs - Date.parse(closedAt ?? "") >= CLOSED_FINAL_AFTER_MS);
+// A failed or cancelled check can be run again and a placeholder stands for an unread one, so
+// only checks that passed count. No checks at all is for the caller to tell from a failed read.
+const checksPassed = (read: Pick<PullRequestChecks, "checks" | "workflowApprovalsRequired">) =>
+  (read.workflowApprovalsRequired ?? 0) === 0 &&
+  read.checks.every(
+    (check) =>
+      (check.status === "success" || check.status === "neutral" || check.status === "skipped") &&
+      check.placeholder !== true &&
+      check.unreported !== true,
+  );
 const REPORTED_STATE_DEDUPE_MS = 5 * 60 * 1_000;
 const DIFF_CACHE_TTL = Duration.seconds(60);
 const EVERY_READ_SCOPE = "all";
@@ -164,6 +192,8 @@ const isPullRequestProviderError = Schema.is(PullRequestProviderError);
 const LIST_CACHE_CAPACITY = 64;
 const LIST_STATS_CACHE_CAPACITY = 32;
 const DETAIL_CACHE_CAPACITY = 128;
+// Threads keep their merged pull requests linked, and every row shown reads detail and checks.
+const LINKED_READ_CAPACITY = 512;
 const DIFF_CACHE_CAPACITY = 128;
 // Each holder stays within this UTF-16 patch budget as well as its entry-count bound.
 const DIFF_CACHE_PATCH_BUDGET_BYTES = 32 * 1024 * 1024;
@@ -262,7 +292,7 @@ export class PullRequestService extends Context.Service<
       Scope.Scope
     >;
     readonly subscribeStateChanges: Effect.Effect<
-      Stream.Stream<ThreadPullRequestKey>,
+      Stream.Stream<PullRequestStateChange>,
       never,
       Scope.Scope
     >;
@@ -946,7 +976,7 @@ const observeRead = Effect.fnUntraced(function* <A, E, R>(read: Effect.Effect<A,
 
 const make = Effect.gen(function* () {
   const mergedPullRequests = yield* PubSub.sliding<PullRequestMergeEvent>(64);
-  const stateChanges = yield* PubSub.sliding<ThreadPullRequestKey>(64);
+  const stateChanges = yield* PubSub.sliding<PullRequestStateChange>(64);
   const pullRequestRefreshEvents = yield* PubSub.sliding<PullRequestRefreshEvent>(64);
   let latestRefreshEvent: PullRequestRefreshEvent | null = null;
   let refreshSequence = 0;
@@ -3670,8 +3700,8 @@ const make = Effect.gen(function* () {
     };
     return { peek: (key: string) => held.get(key)?.value, read, record, serveHeld };
   };
-  const lastGoodSummary = makeLastGoodRead<PullRequestSummary>(DETAIL_CACHE_CAPACITY);
-  const lastGoodDetail = makeLastGoodRead<PullRequestDetail>(DETAIL_CACHE_CAPACITY);
+  const lastGoodSummary = makeLastGoodRead<PullRequestSummary>(LINKED_READ_CAPACITY);
+  const lastGoodDetail = makeLastGoodRead<PullRequestDetail>(LINKED_READ_CAPACITY);
 
   // A shared monotonic counter prevents evicted scopes reusing epochs held by old entries.
   let epochCounter = 0;
@@ -4075,7 +4105,10 @@ const make = Effect.gen(function* () {
     );
   };
 
-  /** `checksAskedAt` only sets when the entry expires. Clients compare `observedAt`. */
+  /**
+   * `checksAskedAt` marks checks taken from a detail read and only sets when the entry expires.
+   * Clients compare `observedAt`.
+   */
   type HeldChecks = PullRequestChecks & {
     readonly observedAt: number;
     readonly [checksAskedAt]?: number;
@@ -4104,6 +4137,18 @@ const make = Effect.gen(function* () {
         ...(workflowApprovalsRequired === undefined ? {} : { workflowApprovalsRequired }),
       };
     });
+  // Checks of ended pull requests that all passed, so showing one again asks the host nothing.
+  // A finished turn empties it, because a command in it may have started them again, and a
+  // read from before the turn ended settles nothing: a merged pull request keeps its key.
+  const settledChecks = new Map<string, HeldChecks>();
+  let lastTurnRefreshAt = Number.NEGATIVE_INFINITY;
+  // A detail read can answer a failed checks read with no checks, so an empty list from one
+  // settles only once a checks read, which fails instead, has found none either.
+  const isSettledDetail = (key: string, detail: PullRequestDetail, nowMs: number) =>
+    hasEnded(detail.state, detail.closedAt, nowMs) &&
+    (detail.observedAt ?? nowMs) > lastTurnRefreshAt &&
+    checksPassed(detail) &&
+    (detail.checks.length > 0 || settledChecks.has(key));
   const checksCache = yield* Cache.makeWith(
     (key: string) => {
       const input = refOfCacheKey(key);
@@ -4137,7 +4182,7 @@ const make = Effect.gen(function* () {
       );
     },
     {
-      capacity: DETAIL_CACHE_CAPACITY,
+      capacity: LINKED_READ_CAPACITY,
       // Expire from the read's start so checks seeded from a slow detail read keep their age.
       timeToLive: (exit) =>
         !Exit.isSuccess(exit)
@@ -4198,6 +4243,7 @@ const make = Effect.gen(function* () {
                 state: value.state,
                 checks: value.checks,
                 observedAt: value.observedAt,
+                [checksAskedAt]: value.observedAt,
                 ...(value.workflowApprovalsRequired === undefined
                   ? {}
                   : { workflowApprovalsRequired: value.workflowApprovalsRequired }),
@@ -4220,11 +4266,64 @@ const make = Effect.gen(function* () {
       );
     },
     {
-      capacity: DETAIL_CACHE_CAPACITY,
-      timeToLive: (exit) =>
-        Exit.isSuccess(exit) ? detailTimeToLive(exit.value.state) : Duration.zero,
+      capacity: LINKED_READ_CAPACITY,
+      timeToLive: (exit, key) => {
+        if (!Exit.isSuccess(exit)) return Duration.zero;
+        const now = clock.currentTimeMillisUnsafe();
+        return isSettledDetail(key, exit.value, now)
+          ? Duration.millis(
+              Math.max(
+                0,
+                (exit.value.observedAt ?? now) + Duration.toMillis(SETTLED_CACHE_TTL) - now,
+              ),
+            )
+          : detailTimeToLive(exit.value.state);
+      },
     },
   );
+  const checks = (input: CredentialRef) => {
+    const key = refCacheKey(input);
+    return Effect.suspend(() => {
+      const held = settledChecks.get(key);
+      const startedAt = clock.currentTimeMillisUnsafe();
+      if (
+        held !== undefined &&
+        startedAt - held.observedAt < Duration.toMillis(SETTLED_CACHE_TTL)
+      ) {
+        return Effect.succeed<HeldChecks | null>(held);
+      }
+      return Cache.get(checksCache, key).pipe(
+        Effect.tap(
+          Effect.fnUntraced(function* (value) {
+            if (
+              value === null ||
+              (value.checks.length === 0 && value[checksAskedAt] !== undefined) ||
+              value.observedAt <= lastTurnRefreshAt ||
+              !checksPassed(value) ||
+              !hasEnded(
+                value.state,
+                lastGoodSummary.peek(key)?.closedAt,
+                clock.currentTimeMillisUnsafe(),
+              )
+            ) {
+              return;
+            }
+            settledChecks.delete(key);
+            if (settledChecks.size >= LINKED_READ_CAPACITY) {
+              const oldest = settledChecks.keys().next().value;
+              if (oldest !== undefined) settledChecks.delete(oldest);
+            }
+            settledChecks.set(key, value);
+            // The detail read before these checks was stored on the short lifetime; storing it
+            // again gives it the settled one, so it is not read a second time.
+            const detail = yield* Cache.getSuccess(detailCache, key);
+            if (Option.isNone(detail) || detail.value.checks.length > 0) return;
+            yield* Cache.set(detailCache, key, detail.value);
+          }),
+        ),
+      );
+    });
+  };
   const summaryFromDetail = (
     detail: PullRequestDetail,
     previous: PullRequestSummary | undefined,
@@ -4278,6 +4377,7 @@ const make = Effect.gen(function* () {
             host: ref.host,
             repository: ref.repository,
             number: ref.number,
+            observed: { state: next.state, isDraft: next.isDraft },
           })
         : Effect.void;
     });
@@ -4894,6 +4994,7 @@ const make = Effect.gen(function* () {
     yield* readCache.invalidate(EVERY_READ_SCOPE);
     listingsEpoch = ++epochCounter;
     everyRefEpoch = listingsEpoch;
+    settledChecks.clear();
     everyFileRevisionEpoch = ++epochCounter;
     clearFullWorkspaceRepoIndex();
     viewersByHost = new Map();
@@ -4920,6 +5021,8 @@ const make = Effect.gen(function* () {
     // The epochs below move only this project's repositories, and the pull request a turn
     // edited with the host's CLI can be in any other, also one this project has no remote for.
     yield* Cache.invalidateAll(detailCache);
+    lastTurnRefreshAt = yield* Clock.currentTimeMillis;
+    settledChecks.clear();
     const indexFresh = yield* isWorkspaceRepoIndexFresh();
     const affectedProjectIds = new Set<ProjectId>([projectId]);
     const repositories: Array<PullRequestRefreshRepository> = [];
@@ -5382,7 +5485,7 @@ const make = Effect.gen(function* () {
     notifyLinkedThreadsChanged,
     refreshAfterTurn,
     detail: credentialCached(detail),
-    checks: credentialCached((input) => Cache.get(checksCache, refCacheKey(input))),
+    checks: credentialCached(checks),
     pollsChecks: (kind) =>
       registry
         .loaded()

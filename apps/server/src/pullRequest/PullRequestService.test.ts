@@ -210,6 +210,216 @@ it.effect("asks the host, not the provider's own copy, once a cached detail has 
   }),
 );
 
+function endedPullRequestHost(kind: string) {
+  const host = {
+    state: "merged" as "merged" | "closed",
+    closedAt: null as string | null,
+    checks: [{ name: "Test", status: "success", description: null, url: null }] as ReadonlyArray<{
+      readonly name: string;
+      readonly status: "success" | "failure" | "pending";
+      readonly description: null;
+      readonly url: null;
+    }>,
+    checksUnreadable: false,
+    body: "Body",
+    detailReads: 0,
+    checksReads: 0,
+  };
+  const provider = fakePullRequestProvider(SourceControlProviderKind.make(kind), {
+    getChangeRequest: () =>
+      Effect.sync(() => {
+        host.detailReads += 1;
+        return {
+          ...hostedChangeRequest(host.body),
+          state: host.state,
+          mergedAt: host.state === "merged" ? "2026-07-03T00:00:00Z" : null,
+          closedAt: host.closedAt,
+          // Like Bitbucket and Cursor Origin, whose detail answers a failed checks read with none.
+          checks: host.checksUnreadable ? [] : host.checks,
+        };
+      }),
+    getChangeRequestChecks: () =>
+      Effect.suspend(() => {
+        host.checksReads += 1;
+        return host.checksUnreadable
+          ? Effect.fail(requestFailed)
+          : Effect.succeed({ state: host.state, checks: host.checks });
+      }),
+  });
+  return { host, provider };
+}
+
+function endedPullRequestService(kind: "bitbucket" | "github" = "bitbucket") {
+  const { host, provider } = endedPullRequestHost(kind);
+  const endedRef = {
+    projectId: "p1" as ProjectId,
+    host: kind === "github" ? "github.com" : "bitbucket.org",
+    repository: "acme/web",
+    number: 1,
+    allowStale: false,
+  };
+  return makeService({
+    projects: [
+      project({
+        id: "p1",
+        title: "web",
+        workspaceRoot: "/a",
+        repository: "acme/web",
+        host: endedRef.host,
+        provider: kind,
+      }),
+    ],
+    providers: [provider],
+  }).pipe(Effect.map((service) => ({ host, service, endedRef })));
+}
+
+it.effect.each([
+  { name: "merged", state: "merged" as const, closedAt: null },
+  { name: "closed for a day", state: "closed" as const, closedAt: "1970-01-01T00:00:00Z" },
+  { name: "merged without checks", state: "merged" as const, closedAt: null, noChecks: true },
+])("reads a pull request that is $name once, however often it is shown", (ended) =>
+  Effect.gen(function* () {
+    const { host, service, endedRef } = yield* endedPullRequestService();
+    host.state = ended.state;
+    host.closedAt = ended.closedAt;
+    if (ended.noChecks === true) host.checks = [];
+    yield* TestClock.setTime(Date.parse("1970-01-03T00:00:00Z"));
+    for (let shown = 0; shown < 3; shown += 1) {
+      yield* service.detail(endedRef);
+      yield* service.checks(endedRef);
+      yield* TestClock.adjust("11 minutes");
+    }
+    assert.deepStrictEqual(
+      { detailReads: host.detailReads, checksReads: host.checksReads },
+      { detailReads: 1, checksReads: 1 },
+    );
+    // The lifetime is bounded, so an edit made on the host's website still arrives.
+    yield* TestClock.adjust("6 hours");
+    yield* service.detail(endedRef);
+    yield* service.checks(endedRef);
+    assert.deepStrictEqual(
+      { detailReads: host.detailReads, checksReads: host.checksReads },
+      { detailReads: 2, checksReads: 2 },
+    );
+  }),
+);
+
+it.effect("keeps 200 merged pull requests shown together without reading any again", () =>
+  Effect.gen(function* () {
+    const { host, service, endedRef } = yield* endedPullRequestService();
+    const show = Effect.forEach(
+      Array.from({ length: 200 }, (_, index) => ({ ...endedRef, number: index + 1 })),
+      (ref) => Effect.andThen(service.detail(ref), service.checks(ref)),
+      { discard: true },
+    );
+    yield* show;
+    yield* TestClock.adjust("11 minutes");
+    yield* show;
+    assert.deepStrictEqual(
+      { detailReads: host.detailReads, checksReads: host.checksReads },
+      { detailReads: 200, checksReads: 200 },
+    );
+  }),
+);
+
+it.effect.each([
+  { name: "a failed check, which can be run again", status: "failure" as const },
+  { name: "a running check", status: "pending" as const },
+])("keeps reading a merged pull request with $name", ({ status }) =>
+  Effect.gen(function* () {
+    const { host, service, endedRef } = yield* endedPullRequestService();
+    host.checks = [{ name: "Test", status, description: null, url: null }];
+    assert.equal((yield* service.detail(endedRef)).checks[0]?.status, status);
+    assert.equal((yield* service.checks(endedRef))?.checks[0]?.status, status);
+    // Someone presses Re-run on the host's website and the run passes.
+    host.checks = [{ name: "Test", status: "success", description: null, url: null }];
+    yield* TestClock.adjust("16 seconds");
+    assert.equal((yield* service.checks(endedRef))?.checks[0]?.status, "success");
+    yield* TestClock.adjust("10 minutes");
+    assert.equal((yield* service.detail(endedRef)).checks[0]?.status, "success");
+  }),
+);
+
+it.effect("reads a closed pull request again while it may still be reopened", () =>
+  Effect.gen(function* () {
+    const { host, service, endedRef } = yield* endedPullRequestService();
+    host.state = "closed";
+    host.closedAt = "1970-01-02T23:00:00Z";
+    yield* TestClock.setTime(Date.parse("1970-01-03T00:00:00Z"));
+    yield* service.detail(endedRef);
+    yield* service.checks(endedRef);
+    yield* TestClock.adjust("61 seconds");
+    yield* service.detail(endedRef);
+    yield* service.checks(endedRef);
+    assert.deepStrictEqual(
+      { detailReads: host.detailReads, checksReads: host.checksReads },
+      { detailReads: 2, checksReads: 2 },
+    );
+  }),
+);
+
+it.effect("does not hold a merged pull request whose checks the host could not list", () =>
+  Effect.gen(function* () {
+    const { host, service, endedRef } = yield* endedPullRequestService();
+    host.checksUnreadable = true;
+    assert.deepStrictEqual((yield* service.detail(endedRef)).checks, []);
+    assert.isTrue(Exit.isFailure(yield* Effect.exit(service.checks(endedRef))));
+    host.checksUnreadable = false;
+    yield* TestClock.adjust("11 minutes");
+    assert.equal((yield* service.detail(endedRef)).checks[0]?.status, "success");
+    assert.equal((yield* service.checks(endedRef))?.checks[0]?.status, "success");
+  }),
+);
+
+it.effect("reads a held merged pull request again after a turn, a refresh or a write", () =>
+  Effect.gen(function* () {
+    const { host, service, endedRef } = yield* endedPullRequestService("github");
+    const read = Effect.gen(function* () {
+      const detail = yield* service.detail(endedRef);
+      const checks = yield* service.checks(endedRef);
+      return [detail.body, detail.checks[0]?.status, checks?.checks[0]?.status];
+    });
+    const change = (body: string, status: "success" | "failure") => {
+      host.body = body;
+      host.checks = [{ name: "Test", status, description: null, url: null }];
+    };
+    assert.deepStrictEqual(yield* read, ["Body", "success", "success"]);
+    // An agent's `gh run rerun` and `gh pr edit`, or a project script that runs them.
+    change("After a turn", "failure");
+    yield* service.refreshAfterTurn(endedRef.projectId);
+    // A checks read from just before the turn ended is served for its 15 seconds, then dropped.
+    assert.deepStrictEqual(yield* read, ["After a turn", "failure", "success"]);
+    yield* TestClock.adjust("16 seconds");
+    assert.deepStrictEqual(yield* read, ["After a turn", "failure", "failure"]);
+    change("After a refresh", "success");
+    yield* service.invalidate({ reference: endedRef });
+    assert.deepStrictEqual(yield* read, ["After a refresh", "success", "success"]);
+    change("After every refresh", "success");
+    yield* service.invalidate({});
+    assert.deepStrictEqual(yield* read, ["After every refresh", "success", "success"]);
+  }),
+);
+
+it.effect("tells state change subscribers what the first detail read of a pull request saw", () =>
+  Effect.gen(function* () {
+    const { service, endedRef } = yield* endedPullRequestService();
+    const changes = yield* service.subscribeStateChanges;
+    yield* service.detail(endedRef);
+    yield* service.detail(endedRef);
+    yield* service.reportState({ reference: { ...endedRef, number: 2 }, state: "open" });
+    const events = yield* Stream.runCollect(
+      changes.pipe(Stream.takeUntil((event) => event.number === 2)),
+    );
+    assert.deepStrictEqual(
+      events.map((event) => [event.number, event.observed]),
+      [
+        [1, { state: "merged", isDraft: false }],
+        [2, undefined],
+      ],
+    );
+  }),
+);
+
 function unusable(provider: SourceControlProviderKind, reason: "missing-tool" | "unauthenticated") {
   return new PullRequestProviderError({
     provider,

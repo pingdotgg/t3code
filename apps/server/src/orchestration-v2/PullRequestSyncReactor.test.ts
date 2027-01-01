@@ -22,7 +22,6 @@ import {
 } from "@t3tools/contracts/pullRequest";
 import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import type {
-  ThreadPullRequestKey,
   ThreadPullRequestLink,
   ThreadPullRequestSnapshot,
 } from "@t3tools/contracts/threadPullRequest";
@@ -188,7 +187,7 @@ const makeHarness = Effect.fn("makePullRequestSyncHarness")(function* (options: 
   const summaryCalls = yield* Ref.make<ReadonlyArray<PullRequestRef>>([]);
   const stackCalls = yield* Ref.make<ReadonlyArray<PullRequestRef>>([]);
   const domainEvents = yield* Queue.unbounded<OrchestrationV2DomainEvent>();
-  const stateChanges = yield* Queue.unbounded<ThreadPullRequestKey>();
+  const stateChanges = yield* Queue.unbounded<PullRequestService.PullRequestStateChange>();
 
   const summary: PullRequestService.PullRequestService["Service"]["summary"] = (
     input,
@@ -568,6 +567,47 @@ describe("PullRequestSyncReactor", () => {
         );
       }).pipe(Effect.provide(fixture.layer));
     }),
+  );
+
+  it.effect(
+    "does not ask the host again for a state a reader saw that every link already stores",
+    () =>
+      Effect.gen(function* () {
+        const invalidated = yield* Ref.make<ReadonlyArray<number>>([]);
+        const merged = { state: "merged", mergedAt: NOW } as const;
+        const fixture = yield* makeHarness({
+          threads: [
+            makeSyncThread("agent", { pullRequests: [makeLink(7, merged), makeLink(8, merged)] }),
+          ],
+          summary: (input) => Effect.succeed(makeSummary(input, merged)),
+          invalidate: ({ reference }) =>
+            Ref.update(invalidated, (numbers) => [...numbers, reference?.number ?? -1]),
+        });
+
+        yield* Effect.gen(function* () {
+          const reactor = yield* startAndSweep(fixture);
+          const key = { host: "github.com", repository: "owner/repository" };
+          // The first detail read after a start reports the stored state; 8 was seen reopened.
+          yield* Queue.offer(fixture.stateChanges, {
+            ...key,
+            number: 7,
+            observed: { state: "merged", isDraft: false },
+          });
+          yield* Queue.offer(fixture.stateChanges, {
+            ...key,
+            number: 8,
+            observed: { state: "open", isDraft: false },
+          });
+          yield* Queue.take(fixture.snapshotReads);
+          yield* reactor.drain;
+
+          assert.deepStrictEqual(yield* Ref.get(invalidated), [8]);
+          assert.deepStrictEqual(
+            (yield* Ref.get(fixture.summaryCalls)).map((call) => call.number),
+            [8],
+          );
+        }).pipe(Effect.provide(fixture.layer));
+      }),
   );
 
   it.effect("syncs a pull request a reader saw merge without waiting for the sweep", () =>
