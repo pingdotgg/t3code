@@ -113,7 +113,14 @@ describe("Spec: Thread Detail State, History Paging, and Deferred Turn Resolutio
           occurredAt: THREAD.updatedAt,
         }),
         Thread.acceptSub(box, { without: ["afterSequence"] }),
+        // The new network is not ready at first, so the page is asked for again.
+        Connection.setEndpoint(box, { httpNetworkError: true, socketSilent: true }),
         ...replaceSilentSocket,
+        Story.advance("100 millis"),
+        Story.advance("300 millis"),
+        Connection.setEndpoint(box, { httpNetworkError: false, socketSilent: false }),
+        Story.advance("300 millis"),
+        Story.advance("300 millis"),
         Thread.await(box, THREAD_ID, { title: "Newest page", sequence: 9 }),
         Story.Client.expectConnected(box, { generation: 1 }),
         Story.advance("1 second"),
@@ -139,7 +146,7 @@ describe("Spec: Thread Detail State, History Paging, and Deferred Turn Resolutio
         Story.advance("1 second"),
         Story.Client.awaitConnected(box, { minGeneration: 3 }),
         Thread.await(box, THREAD_ID, { visibleItems: [olderItem.id], title: "After the page" }),
-        Thread.expectHost(box, { boundedRequests: 1 }),
+        Thread.expectHost(box, { boundedRequests: 3 }),
       );
     },
   );
@@ -180,6 +187,21 @@ describe("Spec: Thread Detail State, History Paging, and Deferred Turn Resolutio
       Thread.acceptSub(box, { match: { afterSequence: 7 } }),
       Thread.push(box, Thread.synced()),
 
+      // The same for a check made while the device was offline.
+      Story.Network.setStatus("offline"),
+      Story.Host.dropSockets(box, { code: 1012 }),
+      Story.Client.awaitPhase(box, "offline"),
+      Story.Client.retryNow(box),
+      ...wait("200 millis"),
+      Story.Network.setStatus("online"),
+      ...wait("500 millis"),
+      ...wait("200 millis"),
+      Thread.expectHost(box, { boundedRequests: 0 }),
+      ...wait("2 seconds"),
+      Story.Client.awaitConnected(box, { minGeneration: 3 }),
+      Thread.acceptSub(box, { match: { afterSequence: 7 } }),
+      Thread.push(box, Thread.synced()),
+
       // The next check allows it again, and a move cancels the request under way.
       Auth.setHostFault(box, { wsTicket: null }),
       Connection.setEndpoint(box, { httpDelay: "200 millis" }),
@@ -193,7 +215,7 @@ describe("Spec: Thread Detail State, History Paging, and Deferred Turn Resolutio
       Thread.expect(box, THREAD_ID, { sequence: 7 }),
       Thread.expectHost(box, { boundedRequests: 1 }),
       ...wait("2 seconds"),
-      Story.Client.awaitConnected(box, { minGeneration: 3 }),
+      Story.Client.awaitConnected(box, { minGeneration: 4 }),
       Thread.acceptSub(box, { match: { afterSequence: 7 } }),
       Thread.push(box, Thread.synced()),
 
@@ -205,7 +227,8 @@ describe("Spec: Thread Detail State, History Paging, and Deferred Turn Resolutio
       ...wait("200 millis"),
       ...wait("200 millis"),
       Thread.expectHost(box, { boundedRequests: 2 }),
-      Story.Network.wakeup("network-changed"),
+      Story.Network.setStatus("offline"),
+      ...wait("500 millis"),
       ...wait("500 millis"),
       Story.Client.awaitPhase(box, "connecting"),
       ...wait("2 seconds"),
