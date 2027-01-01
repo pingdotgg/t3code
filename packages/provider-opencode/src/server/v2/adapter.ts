@@ -5380,11 +5380,24 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                   block,
                   part.type,
                   (text, entry) => {
-                    delete entry.replay;
-                    if (!open) return part.text;
+                    const prior = entry.replay;
+                    if (!open) {
+                      delete entry.replay;
+                      return part.text;
+                    }
                     if (!part.text.startsWith(text)) return text;
                     const gap = part.text.slice(text.length);
-                    if (gap) entry.replay = { gap, pending: "" };
+                    if (prior?.pending) {
+                      entry.replay = {
+                        gap: gap || prior.gap,
+                        pending: prior.pending,
+                        ...(prior.matched === undefined ? {} : { matched: prior.matched }),
+                      };
+                    } else if (gap) {
+                      entry.replay = { gap, pending: "" };
+                    } else {
+                      delete entry.replay;
+                    }
                     return part.text;
                   },
                   !open,
