@@ -51,6 +51,7 @@ import type {
   ReviewDiffPreviewSource,
 } from "@t3tools/contracts/review";
 import { T3_PROJECT_FILE_NAME } from "@t3tools/contracts/t3ProjectFile";
+import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import { createLegacyTextEncodingDetector } from "@t3tools/shared/filePreview";
 import { isOriginRefShadowedByLocal, refSearchMatcher } from "@t3tools/shared/git";
 import { unquoteGitPatchPath } from "@t3tools/shared/gitPatchPath";
@@ -12522,6 +12523,151 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     ]);
   });
 
+  // One deleted by hand has only Git's registration, one removed by T3 only the saved ref.
+  const findDeletedWorktreeHead = Effect.fn("GitVcsDriver.findDeletedWorktreeHead")(
+    function* (input: { readonly cwd: string; readonly path: string }) {
+      const operation = "GitVcsDriver.findDeletedWorktreeHead";
+      const { stdout } = yield* executeWorktreeList(operation, input.cwd, []);
+      const key = yield* workspaceKey(input.path);
+      const saved = yield* findSavedWorktreeHead(input);
+      let found = saved && { savedRef: saved.savedRef, commit: saved.savedRef };
+      for (const record of stdout.split("\0\0")) {
+        const fields = record.split("\0");
+        const value = (name: string) =>
+          fields.find((field) => field.startsWith(`${name} `))?.slice(name.length + 1);
+        const worktree = value("worktree");
+        const commit = value("HEAD");
+        // An unborn branch lists an all-zero commit.
+        if (worktree === undefined || commit === undefined || /^0+$/.test(commit)) continue;
+        if ((yield* workspaceKey(worktree)) !== key) continue;
+        const name = value("branch")?.slice("refs/".length) ?? "detached";
+        found = { savedRef: `${yield* savedHeadPrefix(input.path)}${name}`, commit };
+      }
+      if (found === null) return null;
+      const args = ["ls-tree", "--full-tree", found.commit, "--", ".gitmodules"];
+      return (yield* runGitStdout(operation, input.cwd, args)) === "" ? { ...found, saved } : null;
+    },
+  );
+
+  // No file goes in the worktree's own folder until Git has written all of them. A copy stopped
+  // halfway is kept: a person can add files or a lock to it between any check and its removal.
+  const restoreDeletedWorktree: GitVcsDriver.GitVcsDriver["Service"]["restoreDeletedWorktree"] =
+    Effect.fn("GitVcsDriver.restoreDeletedWorktree")(
+      function* (input) {
+        const operation = "GitVcsDriver.restoreDeletedWorktree";
+        const { cwd, path: worktreePath } = input;
+        const head = yield* findDeletedWorktreeHead(input);
+        if (head === null) return false;
+        const { link, lstat, mkdir, readdir, readlink, rmdir, stat, symlink, unlink } =
+          NodeFS.promises;
+        const attempt = <A>(run: () => Promise<A>) =>
+          Effect.tryPromise({ try: run, catch: (cause) => new Cause.UnknownError(cause) });
+        const inPlace = yield* Effect.promise(() => lstat(worktreePath).catch(() => null));
+        const names = inPlace?.isDirectory() ? yield* fileSystem.readDirectory(worktreePath) : [];
+        const args = ["ls-tree", "--full-tree", "--name-only", head.commit, "--", ...names];
+        const tracked = names.length === 0 ? "" : yield* runGitStdout(operation, cwd, args);
+        // What is there stays, and a link's folder is somebody else's.
+        if (tracked !== "" || inPlace?.isSymbolicLink())
+          return yield* PlatformError.systemError({
+            _tag: "AlreadyExists",
+            module: "GitVcsDriver",
+            method: "restoreDeletedWorktree",
+            pathOrDescriptor: path.join(worktreePath, tracked.split("\n")[0] ?? ""),
+          });
+        const quiet = ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false"];
+        // Saved before the registration goes, so a crash in between does not lose the commit.
+        if (head.commit !== head.savedRef) {
+          if (head.saved !== null && head.saved.savedRef !== head.savedRef)
+            yield* forgetWorktreeHead({ cwd, saved: head.saved });
+          yield* runGit(operation, cwd, [...quiet, "update-ref", head.savedRef, head.commit]);
+        }
+        yield* pruneWorktrees({ ...input, keepsFiles: true });
+        const held = yield* findDeletedWorktreeHead(input);
+        if (held === null || held.saved === null || held.commit !== held.savedRef)
+          return yield* new GitCommandError({
+            ...gitCommandContext({ operation, cwd, args: ["worktree", "remove"] }),
+            detail:
+              "Git still has the deleted worktree registered. It can be locked or hold staged changes.",
+          });
+        const { saved } = held;
+        const sparsePatterns = yield* readWorktreeSparsePatterns(cwd, saved.savedRef);
+        // Next to the worktree, on the same disk. Detached: one left behind must not hold the branch.
+        const suffix = `${GitVcsDriver.STAGED_RESTORE}${yield* random.uuidV4()}`;
+        const staged = `${worktreePath}${suffix}`;
+        const add = ["worktree", "add", "--detach", "--no-checkout", "--", staged, saved.savedRef];
+        yield* runGit(operation, cwd, [...quiet, ...add], {
+          runsAgainAfter: STOPPED_AT_UNFINISHED_WORKTREE,
+        });
+        if (sparsePatterns !== null) {
+          const args = ["sparse-checkout", "set", "--no-cone", "--stdin"];
+          const options = { stdin: sparsePatterns, writesSharedConfig: true };
+          yield* runGit(operation, staged, args, options);
+        }
+        const checkout = {
+          fallbackErrorDetail: "git checkout failed",
+          timeoutMs: null,
+          appendTruncationMarker: true,
+        };
+        const checkOut = (target: readonly string[]) =>
+          executeGitWithStableDiagnostics(
+            operation,
+            staged,
+            [...quiet, "checkout", ...target],
+            checkout,
+          );
+        // Only a branch another worktree has can be left out: other failures can leave half the files.
+        yield* checkOut(saved.refName === saved.savedRef ? [] : [saved.refName, "--"]).pipe(
+          Effect.catchIf(
+            ({ reason }) => reason === "branch_checked_out_in_worktree",
+            () => checkOut([]),
+          ),
+        );
+        // Registered at its final path first: `git worktree move` renames before it records that.
+        const adminDir = yield* Effect.fromOption(yield* linkedAdminDir(staged));
+        const filePath = path.join(adminDir, "gitdir");
+        const registered = yield* fileSystem.readFileString(filePath);
+        const contents = registered.replace(`${suffix}/.git`, "/.git");
+        yield* writeFileStringAtomically({ filePath, contents });
+        if (inPlace === null) yield* fileSystem.makeDirectory(worktreePath);
+        // A rename can replace what somebody put there meanwhile, these fail on a taken name.
+        const move = async (from: string, to: string): Promise<void> => {
+          const entry = await lstat(from);
+          if (entry.isDirectory()) {
+            await mkdir(to);
+            for (const name of await readdir(from))
+              await move(path.join(from, name), path.join(to, name));
+            return rmdir(from);
+          }
+          if (entry.isSymbolicLink()) {
+            const target = await readlink(from);
+            const isFolder = (at: string) =>
+              stat(at).then(
+                (info) => info.isDirectory(),
+                () => false,
+              );
+            // Windows needs the type, and what it points to can have moved already.
+            const folder =
+              (await isFolder(from)) || (await isFolder(path.resolve(path.dirname(to), target)));
+            await symlink(target, to, folder ? "dir" : "file");
+          } else await link(from, to);
+          await unlink(from);
+        };
+        // `.git` goes last: no message runs in a folder with files but without it.
+        yield* attempt(async () => {
+          const names = (await readdir(staged)).filter((name) => name !== ".git");
+          for (const name of [...names, ".git"])
+            await move(path.join(staged, name), path.join(worktreePath, name));
+        }).pipe(Effect.uninterruptible);
+        yield* attempt(() => rmdir(staged)).pipe(Effect.ignore({ log: true }));
+        yield* forgetWorktreeHead({ cwd, saved }).pipe(Effect.ignore({ log: true }));
+        // With the files in place this only runs the post-checkout hook.
+        yield* executeGitWithStableDiagnostics(operation, worktreePath, ["checkout"], checkout);
+        return true;
+      },
+      Effect.provideService(FileSystem.FileSystem, fileSystem),
+      Effect.provideService(Path.Path, path),
+    );
+
   // Runs in the worktree itself: Git can refuse the bare repository behind it, and another
   // repository's worktree at this path must not touch the record of the one it replaced.
   const dropSavedHead = Effect.fnUntraced(function* (worktreePath: string) {
@@ -12857,6 +13003,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       adminDir: string,
       reason: string,
       legacyReason: string,
+      keepsFiles = false,
     ) {
       if (Option.isSome(yield* fileSystem.readLink(target).pipe(Effect.option))) return;
       if (yield* fileSystem.exists(target)) {
@@ -12874,7 +13021,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       // It holds files, or another restore of it finished before the lock.
       if (
         (yield* fileSystem.exists(target)) &&
-        (yield* fileSystem.readDirectory(target)).length > 0
+        (yield* fileSystem.readDirectory(target)).some((name) => !keepsFiles || name === ".git")
       ) {
         return yield* runGit(operation, cwd, ["worktree", "unlock", "--", target]);
       }
@@ -12934,7 +13081,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       if (stderr.includes("/.git' does not exist") || interrupted) {
         yield* withWorktreeCreationLock(
           reason,
-          forgetEmptied(input.cwd, target, adminDir, reason, legacyReason),
+          forgetEmptied(input.cwd, target, adminDir, reason, legacyReason, input.keepsFiles),
         );
       }
     });
@@ -13515,6 +13662,12 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     }),
     removeKeepingHead,
     findSavedWorktreeHead,
+    holdsDeletedWorktreeHead: Effect.fnUntraced(function* (input) {
+      return (yield* findDeletedWorktreeHead(input)) !== null;
+    }),
+    restoreDeletedWorktree: Effect.fnUntraced(function* (input) {
+      return yield* withListRefsInvalidation(input.cwd, restoreDeletedWorktree(input));
+    }),
     forgetWorktreeHead,
     deleteLocalBranch: Effect.fnUntraced(function* (input) {
       return yield* withListRefsInvalidation(input.cwd, deleteLocalBranch(input));
