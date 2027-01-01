@@ -14,6 +14,7 @@ import type {
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerProvider } from "@t3tools/contracts/server";
+import { applyUsageLimitsUpdate } from "@t3tools/provider-core/server/usageLimits";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
 import * as Clock from "effect/Clock";
@@ -199,6 +200,17 @@ it.effect.each([
     readings: [[100], [20]],
     betweenSweeps: true,
   },
+  {
+    name: "reads usage itself to find the refill",
+    readings: [[72]],
+    rereads: [[100], [0]],
+  },
+  {
+    name: "resumes early once a full read confirms a streamed refill",
+    readings: [[100]],
+    rereads: [[0]],
+    streamed: true,
+  },
   { name: "waits while the window stays near its limit", readings: [[100], [99]], waits: true },
   { name: "waits when the readings miss the limit", readings: [[40], [41]], waits: true },
   {
@@ -214,13 +226,17 @@ it.effect.each([
   },
 ])("a thread armed until the reset $name", (row) =>
   Effect.gen(function* () {
-    const { readings, refusedWithoutReset, newLimit, manualSnooze, betweenSweeps, waits } = row;
+    const { readings, rereads, streamed, refusedWithoutReset, newLimit, manualSnooze } = row;
+    const { betweenSweeps, waits } = row;
     const now = yield* DateTime.now;
     const resetAt = DateTime.formatIso(DateTime.add(now, { hours: 4 }));
     const driver = ProviderDriverKind.make("codex");
     const instanceId = ProviderInstanceId.make("codex");
     const usage = yield* SubscriptionRef.make<ReadonlyArray<ServerProvider>>([]);
-    const read = Effect.fnUntraced(function* (usedPercents: ReadonlyArray<number>) {
+    const read = Effect.fnUntraced(function* (
+      usedPercents: ReadonlyArray<number>,
+      settle = !betweenSweeps,
+    ) {
       const checkedAt = DateTime.formatIso(yield* DateTime.now);
       yield* SubscriptionRef.set(usage, [
         {
@@ -247,14 +263,21 @@ it.effect.each([
           },
         },
       ]);
-      if (!betweenSweeps) yield* TestClock.adjust("10 seconds");
+      if (settle) yield* TestClock.adjust("10 seconds");
     });
+    const pendingReads = [...(rereads ?? [])];
+    let reads = 0;
     const layerRegistry = Layer.effect(
       ProviderRegistry.ProviderRegistry,
       Effect.map(ProviderRegistry.ProviderRegistry, (empty) => ({
         ...empty,
         getProviders: SubscriptionRef.get(usage),
         streamChanges: SubscriptionRef.changes(usage),
+        refreshUsageLimits: () =>
+          Effect.suspend(() => {
+            reads++;
+            return rereads ? read(pendingReads.shift() ?? [0], false) : Effect.void;
+          }),
       })),
     ).pipe(Layer.provide(ProviderRegistry.layerEmpty));
     const layerTest = Layer.mergeAll(
@@ -354,6 +377,36 @@ it.effect.each([
       yield* TestClock.adjust(betweenSweeps ? "1 second" : "1 minute");
       assert.isTrue((yield* getThread).thread.limitRecovery?.autoResume);
       for (const usedPercents of readings) yield* read(usedPercents);
+      if (rereads) {
+        assert.equal(reads, 0);
+        if (streamed) {
+          const [provider] = yield* SubscriptionRef.get(usage);
+          const checkedAt = DateTime.formatIso(yield* DateTime.now);
+          yield* SubscriptionRef.set(usage, [
+            {
+              ...provider!,
+              usageLimits: applyUsageLimitsUpdate({
+                previous: provider!.usageLimits,
+                update: { windows: [{ ...provider!.usageLimits!.windows[0]!, usedPercent: 0 }] },
+                checkedAt,
+              })!,
+            },
+          ]);
+          yield* TestClock.adjust("30 seconds");
+          assert.lengthOf((yield* getThread).runs, 1);
+        }
+        yield* TestClock.adjust("2 minutes");
+        if (!streamed) {
+          assert.equal(reads, 1);
+          assert.lengthOf((yield* getThread).runs, 1);
+          yield* TestClock.adjust("5 minutes");
+        }
+        assert.equal(reads, rereads.length);
+        assert.lengthOf((yield* getThread).runs, 2);
+        yield* TestClock.adjust("30 minutes");
+        assert.equal(reads, rereads.length);
+        return;
+      }
       if (betweenSweeps) yield* TestClock.adjust("10 seconds");
       const { runs, thread } = yield* getThread;
       assert.lengthOf(runs, waits ? 1 : 2);

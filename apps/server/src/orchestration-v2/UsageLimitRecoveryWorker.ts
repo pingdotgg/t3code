@@ -1,9 +1,13 @@
 import * as DateTime from "effect/DateTime";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationV2DomainEvent } from "@t3tools/contracts/orchestrationV2";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import { resolveServerBackgroundActivitySettings } from "@t3tools/shared/backgroundActivitySettings";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as DueHint from "../scheduling/DueHint.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
@@ -40,6 +44,7 @@ const makeSweep = Effect.gen(function* () {
   const orchestrator = yield* Orchestrator.OrchestratorV2;
   const settings = yield* ServerSettings.ServerSettingsService;
   const registry = yield* ProviderRegistry.ProviderRegistry;
+  const scope = yield* Effect.scope;
   // Null while no thread waits for a reset, so provider updates cost nothing then.
   let refills: ReturnType<typeof makeRefillTracker> | null = null;
   // Early tries per thread, read only while its latest one stands refused ahead of the same reset.
@@ -61,15 +66,44 @@ const makeSweep = Effect.gen(function* () {
     ),
   );
   yield* forkParked(Stream.runForEach(settings.streamChanges, () => due.invalidate));
-  yield* forkParked(
-    Stream.runForEach(registry.streamChanges, (providers) =>
-      Effect.gen(function* () {
-        if (!refills?.observe(providers, DateTime.toEpochMillis(yield* DateTime.now))) return;
-        refillsSeen++;
-        yield* due.invalidate;
-      }),
-    ),
-  );
+  // Idle accounts report no usage, so the worker asks while threads wait on them.
+  const rereads = new Map<ProviderInstanceId, { atMs: number; running: boolean }>();
+  // The latest failure per instance whose threads could still resume early.
+  let waitingSince = new Map<ProviderInstanceId, number>();
+  let minIntervalMs = 0;
+  let nextAt = Infinity;
+  const rereadAt = (instanceId: ProviderInstanceId, sinceMs: number, nowMs: number) => {
+    const attempt = rereads.get(instanceId);
+    return attempt?.running || refills === null
+      ? Infinity
+      : refills.rereadAt(instanceId, sinceMs, attempt?.atMs ?? -Infinity, minIntervalMs, nowMs);
+  };
+  const observe = Effect.fnUntraced(function* (providers: ReadonlyArray<ServerProvider>) {
+    const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
+    if (refills?.observe(providers, nowMs)) {
+      refillsSeen++;
+      yield* due.invalidate;
+    } else if (
+      waitingSince.entries().some(([id, sinceMs]) => rereadAt(id, sinceMs, nowMs) < nextAt)
+    )
+      yield* due.invalidate;
+  });
+  yield* forkParked(Stream.runForEach(registry.streamChanges, observe));
+  const reread = Effect.fnUntraced(function* (instanceId: ProviderInstanceId, atMs: number) {
+    const attempt = { atMs, running: true };
+    rereads.set(instanceId, attempt);
+    yield* registry.refreshUsageLimits(instanceId).pipe(
+      Effect.ignoreCause({ log: true }),
+      Effect.andThen(Effect.flatMap(registry.getProviders, observe)),
+      Effect.ensuring(
+        Effect.suspend(() => {
+          attempt.running = false;
+          return due.invalidate;
+        }),
+      ),
+      Effect.forkIn(scope),
+    );
+  });
   return Effect.fn("UsageLimitRecoveryWorker.sweep", { attributes: routineSpan })(function* () {
     const now = yield* DateTime.now;
     const nowMs = DateTime.toEpochMillis(now);
@@ -80,29 +114,44 @@ const makeSweep = Effect.gen(function* () {
     const preferences = yield* settings.getSettings;
     const candidates = yield* projections.getLimitRecoveryCandidates({
       now,
-      includePendingResumes: checkRefills,
+      includePendingResumes: true,
       autoResume: preferences.autoResumeLimitedThreads,
       snooze: preferences.snoozeLimitedThreads,
     });
     let acted = false;
+    const waiting = new Map<ProviderInstanceId, number>();
     for (const thread of candidates) {
       const tries =
         thread.refusedContinuationOfRunId === undefined ? 0 : (earlyTries.get(thread.id) ?? 0);
       // Another refusal without a reset would lose the one this thread still waits for.
-      const refilled =
-        checkRefills &&
-        refills !== null &&
-        !thread.refusedWithoutReset &&
-        tries < MAX_EARLY_TRIES &&
-        refills.hasRefilled(thread, nowMs);
-      const command = limitRecoveryCommand(
-        thread,
-        preferences.autoResumeLimitedThreads,
-        nowMs,
-        preferences.snoozeLimitedThreads,
-        refilled,
+      const mayResumeEarly = !thread.refusedWithoutReset && tries < MAX_EARLY_TRIES;
+      const commandFor = (refilled: boolean) =>
+        limitRecoveryCommand(
+          thread,
+          preferences.autoResumeLimitedThreads,
+          nowMs,
+          preferences.snoozeLimitedThreads,
+          refilled,
+        );
+      const command = commandFor(
+        checkRefills && mayResumeEarly && refills?.hasRefilled(thread, nowMs) === true,
       );
-      if (command === null) continue;
+      if (command === null) {
+        const { providerInstanceId, latestRunCompletedAt } = thread;
+        if (
+          mayResumeEarly &&
+          latestRunCompletedAt != null &&
+          commandFor(true)?.type === "message.dispatch"
+        )
+          waiting.set(
+            providerInstanceId,
+            Math.max(
+              waiting.get(providerInstanceId) ?? -Infinity,
+              DateTime.toEpochMillis(latestRunCompletedAt),
+            ),
+          );
+        continue;
+      }
       // A failed early send waits for the reset or another refill instead of repeating every tick.
       const early =
         command.type === "message.dispatch" && Date.parse(thread.usageLimitResetAt ?? "") > nowMs;
@@ -134,7 +183,19 @@ const makeSweep = Effect.gen(function* () {
     if (wakeAt !== null) yield* followRefills;
     // A thread that began waiting during this sweep keeps its readings.
     else if ((yield* due.version) === readVersion) refills = null;
-    yield* due.record(readVersion, wakeAt ?? Infinity, nowMs);
+    waitingSince = waiting;
+    minIntervalMs = Duration.toMillis(
+      resolveServerBackgroundActivitySettings(preferences).providerHealthRefreshInterval,
+    );
+    nextAt = wakeAt ?? Infinity;
+    for (const [instanceId, attempt] of rereads)
+      if (!attempt.running && !waiting.has(instanceId)) rereads.delete(instanceId);
+    for (const [instanceId, sinceMs] of waiting) {
+      const at = rereadAt(instanceId, sinceMs, nowMs);
+      if (at <= nowMs) yield* reread(instanceId, nowMs);
+      else nextAt = Math.min(nextAt, at);
+    }
+    yield* due.record(readVersion, nextAt, nowMs);
   });
 });
 

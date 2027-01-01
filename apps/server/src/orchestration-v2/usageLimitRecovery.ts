@@ -6,6 +6,7 @@ import type {
 } from "@t3tools/contracts/orchestrationV2";
 import type { ServerProviderUsageWindow } from "@t3tools/contracts/providerUsageLimits";
 import type { ServerProvider } from "@t3tools/contracts/server";
+import { usageProbeTime, usageReports } from "@t3tools/provider-core/server/usageLimits";
 import {
   isRefusedContinuationRetry,
   REFUSED_CONTINUATION_BACKOFF_MINUTES,
@@ -21,6 +22,11 @@ import type * as ProjectionStore from "./ProjectionStore.ts";
 
 export const MAX_OVERDUE_ARM_MS = 24 * 60 * 60 * 1000;
 
+const MINUTE_MS = 60_000;
+const HOUR_MS = 60 * MINUTE_MS;
+// Claude's usage endpoint can take up to two minutes to show the limit that stopped a run.
+const FIRST_REREAD_MS = 2 * MINUTE_MS;
+
 /**
  * Follows provider readings in memory for used-up windows that clear before their reset, so only
  * such a refill makes recovery look at threads still waiting for one.
@@ -30,6 +36,8 @@ export const makeRefillTracker = () => {
     ServerProvider["instanceId"],
     {
       provider: ServerProvider;
+      /** A streamed update shows a refill that the last full reading does not. */
+      unconfirmed: boolean;
       /** Last seen at the limit. One a later reading omits stays here: it has not cleared. */
       readonly usedUp: Map<string, ServerProviderUsageWindow>;
       readonly refilled: Map<
@@ -39,7 +47,7 @@ export const makeRefillTracker = () => {
     }
   >();
   return {
-    /** Records the readings; true when a used-up window cleared early. */
+    /** Records the readings; true when a used-up window cleared early or may have. */
     observe: (providers: ReadonlyArray<ServerProvider>, nowMs: number) => {
       let cleared = false;
       const current = new Set(providers.map((provider) => provider.instanceId));
@@ -49,6 +57,7 @@ export const makeRefillTracker = () => {
       for (const provider of providers) {
         const seen = instances.get(provider.instanceId) ?? {
           provider,
+          unconfirmed: false,
           usedUp: new Map(),
           refilled: new Map(),
         };
@@ -57,6 +66,9 @@ export const makeRefillTracker = () => {
         for (const [id, window] of seen.usedUp) if (pastReset(window)) seen.usedUp.delete(id);
         for (const [id, { window }] of seen.refilled)
           if (pastReset(window)) seen.refilled.delete(id);
+        const probe = usageReports(provider).find((report) => !report.partial)?.usageLimits;
+        const probed = probe?.unavailable ? [] : (probe?.windows ?? []);
+        let unconfirmed = false;
         for (const window of provider.usageLimits?.windows ?? []) {
           if (window.usedPercent >= 100) {
             if (!pastReset(window)) seen.usedUp.set(window.id, window);
@@ -66,12 +78,56 @@ export const makeRefillTracker = () => {
           const before = seen.usedUp.get(window.id);
           // Well below its limit: readings lag, and a refused try would start the next one.
           if (before === undefined || window.usedPercent >= 80) continue;
+          // Only a full reading lifts a delegate's quota hold, so an early resume waits for one.
+          if ((probed.find(({ id }) => id === window.id)?.usedPercent ?? 0) >= 80) {
+            unconfirmed = true;
+            continue;
+          }
           seen.usedUp.delete(window.id);
           seen.refilled.set(window.id, { window: before, atMs: nowMs });
           cleared = true;
         }
+        cleared ||= unconfirmed && !seen.unconfirmed;
+        seen.unconfirmed = unconfirmed;
       }
       return cleared;
+    },
+    /** When to read the instance's usage again for threads waiting since `sinceMs`. */
+    rereadAt: (
+      instanceId: ServerProvider["instanceId"],
+      sinceMs: number,
+      attemptedAtMs: number,
+      minIntervalMs: number,
+      nowMs: number,
+    ) => {
+      const seen = instances.get(instanceId);
+      const limits = seen?.provider.usageLimits;
+      if (
+        seen === undefined ||
+        !seen.provider.enabled ||
+        limits === undefined ||
+        limits.needsUsageAccess ||
+        limits.unavailable?.reason === "unsupported"
+      )
+        return Infinity;
+      const probeTime = usageProbeTime(seen.provider);
+      const probedAtMs = probeTime === undefined ? -Infinity : Date.parse(probeTime);
+      const readAtMs = Math.max(probedAtMs, attemptedAtMs);
+      const waitedMs = nowMs - sinceMs;
+      // Most limits are lifted soon after they hit. Slower reads later spare rate-limited endpoints.
+      const intervalMs = Math.max(minIntervalMs, (waitedMs < HOUR_MS ? 5 : 15) * MINUTE_MS);
+      if (seen.unconfirmed)
+        return Math.max(
+          probedAtMs + MINUTE_MS,
+          attemptedAtMs + (attemptedAtMs > probedAtMs ? intervalMs : FIRST_REREAD_MS),
+        );
+      if (minIntervalMs <= 0) return Infinity;
+      const firstAtMs = sinceMs + FIRST_REREAD_MS;
+      if (readAtMs < firstAtMs) return firstAtMs;
+      // Without a used-up window there is no refill to see. Failed reads get a few more tries.
+      if (seen.usedUp.size === 0 && (probedAtMs >= firstAtMs || waitedMs > HOUR_MS))
+        return Infinity;
+      return readAtMs + intervalMs;
     },
     /** Whether a refill since the thread's run ended lifted the last limit on its model. */
     hasRefilled: (thread: ProjectionStore.LimitRecoveryRow, nowMs: number) => {
