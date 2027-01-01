@@ -20,11 +20,10 @@ function makeCommandPermissions<R, E>(
 ) {
   const sessions = createEnvironmentSessionAtoms(runtime);
   const requiredScopes = (input?: unknown) => clientRpcRequiredScopes(method, input);
-  const atomsByEnvironment = Atom.family((environmentId: EnvironmentId | null) =>
-    Atom.family((scopeKey: string) =>
+  const permissions = Atom.family(
+    ([environmentId, scopes]: readonly [EnvironmentId | null, readonly AuthEnvironmentScope[]]) =>
       Atom.make((get) => {
         if (environmentId === null) return false;
-        const scopes = scopeKey.split(",").filter(Boolean) as AuthEnvironmentScope[];
         if (scopes.length === 0) return true;
         const result = get(sessions.sessionStateAtom(environmentId));
         const session = AsyncResult.getOrElse(result, () => null);
@@ -34,10 +33,9 @@ function makeCommandPermissions<R, E>(
           scopes.every((scope) => sessionGrantsScope(session, scope))
         );
       }),
-    ),
   );
   const permissionAtom = (environmentId: EnvironmentId | null, input?: unknown) =>
-    atomsByEnvironment(environmentId)(requiredScopes(input).join(","));
+    permissions([environmentId, requiredScopes(input)]);
   const authorize = (
     registry: AtomRegistry.AtomRegistry,
     environmentId: EnvironmentId,
