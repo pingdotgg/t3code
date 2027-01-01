@@ -415,22 +415,24 @@ function contributionOf(
     const gained = periodsGainedElsewhere(environment, own, environments, claims, sourceKey);
     if (gained.length === 0) continue;
 
-    let keptSessions = 0;
-    const before = buckets.length;
-    buckets = buckets.filter((bucket) => {
-      if (bucket.provider !== fingerprint.provider) return true;
-      if (bucket.sourcePath !== fingerprint.resolvedHomePath) return true;
-      const period = periodOf(bucket);
+    const overlaps = (period: string) => {
       const [first, last] = accountFill.spans?.[period] ?? [period, period];
-      if (gained.some((other) => other >= first && other <= last)) return false;
-      keptSessions += bucket.sessions;
-      return true;
-    });
-    if (buckets.length < before && keptSessions < fill.distinctSessions) {
+      return gained.some((other) => other >= first && other <= last);
+    };
+    buckets = buckets.filter(
+      (bucket) =>
+        bucket.provider !== fingerprint.provider ||
+        bucket.sourcePath !== fingerprint.resolvedHomePath ||
+        !overlaps(periodOf(bucket)),
+    );
+    let lostSessions = 0;
+    for (const { count, periods } of accountFill.sessions) {
+      if (periods.every(overlaps)) lostSessions += count;
+    }
+    if (lostSessions > 0) {
       sessionsByProvider = new Map(sessionsByProvider).set(
         fingerprint.provider,
-        (sessionsByProvider.get(fingerprint.provider) ?? 0) -
-          (fill.distinctSessions - keptSessions),
+        (sessionsByProvider.get(fingerprint.provider) ?? 0) - lostSessions,
       );
     }
   }

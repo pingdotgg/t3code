@@ -1,5 +1,5 @@
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import type { UsageProviderKind, UsageSource } from "@t3tools/contracts/usage";
+import type { UsageModelFilter, UsageProviderKind, UsageSource } from "@t3tools/contracts/usage";
 import {
   parseTimestampMs,
   tokenCount,
@@ -13,10 +13,9 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { usagePeriodOf, usageTimestampFilter } from "./usageAggregation.ts";
+import { keepsUsageRecord, usagePeriodOf, usageTimestampFilter } from "./usageAggregation.ts";
 
-// Allows for this machine's clock differing from the provider's. Events land seconds into a turn,
-// so matching each to the one turn around it would count back-to-back turns twice under skew.
+/** How far this machine's clock may differ from the provider's. */
 const CLOCK_MARGIN_MS = 5 * 60 * 1000;
 
 type AccountHistory = NonNullable<ProviderUsageScan["accountHistory"]>;
@@ -164,10 +163,92 @@ function hasTimeBetween(times: readonly number[] | undefined, fromMs: number, to
   return low < times.length && times[low]! <= toMs;
 }
 
+/** How far `timeMs` lies outside the turn; 0 inside it. */
+const distanceMs = ({ record, endedAtMs }: RecordedTurn, timeMs: number) =>
+  Math.max(0, record.timestampMs - timeMs, timeMs - endedAtMs);
+
+/** The turn around `timeMs`, else the closest one. Turns of a session follow one another. */
+function nearestTurn(turns: readonly RecordedTurn[], timeMs: number) {
+  let low = 0;
+  let high = turns.length;
+  while (low < high) {
+    const middle = (low + high) >>> 1;
+    if (turns[middle]!.record.timestampMs <= timeMs) low = middle + 1;
+    else high = middle;
+  }
+  const before = turns[low - 1];
+  const after = turns[low];
+  if (before === undefined || after === undefined) return before ?? after;
+  return distanceMs(before, timeMs) <= distanceMs(after, timeMs) ? before : after;
+}
+
+const totalsKey = ({ totals }: UsageRecord) =>
+  `${totalTokens(totals) - totals.outputTokens}:${totals.outputTokens}`;
+
+/**
+ * Turns that events of their own session report. Each event reports one turn: the turn with its
+ * exact token totals, else the turn it falls in, else the closest. Exact matches, which most
+ * events are, also reveal how far the clocks differ, so the rest land in the right turn.
+ */
+function reportedTurns(events: readonly UsageRecord[], turns: readonly RecordedTurn[]) {
+  const sessions = new Map<string, { turns: RecordedTurn[]; events: UsageRecord[] }>();
+  for (const turn of turns) {
+    const { sessionId } = turn.record;
+    if (sessionId === "") continue;
+    const session = sessions.get(sessionId);
+    if (session === undefined) sessions.set(sessionId, { turns: [turn], events: [] });
+    else session.turns.push(turn);
+  }
+  for (const event of events) sessions.get(event.sessionId)?.events.push(event);
+
+  const reported = new Set<RecordedTurn>();
+  const unmatched: Array<{ turns: RecordedTurn[]; event: UsageRecord }> = [];
+  let minShift = -CLOCK_MARGIN_MS;
+  let maxShift = CLOCK_MARGIN_MS;
+  for (const session of sessions.values()) {
+    if (session.events.length === 0) continue;
+    session.turns.sort((a, b) => a.record.timestampMs - b.record.timestampMs);
+    session.events.sort((a, b) => a.timestampMs - b.timestampMs);
+    const byTotals = Map.groupBy(session.turns, (turn) => totalsKey(turn.record));
+    for (const event of session.events) {
+      let match: RecordedTurn | undefined;
+      for (const turn of byTotals.get(totalsKey(event)) ?? []) {
+        const distance = distanceMs(turn, event.timestampMs);
+        if (
+          !reported.has(turn) &&
+          distance <= CLOCK_MARGIN_MS &&
+          (match === undefined || distance < distanceMs(match, event.timestampMs))
+        ) {
+          match = turn;
+        }
+      }
+      if (match === undefined) {
+        unmatched.push({ turns: session.turns, event });
+        continue;
+      }
+      reported.add(match);
+      const low = Math.max(minShift, match.record.timestampMs - event.timestampMs);
+      const high = Math.min(maxShift, match.endedAtMs - event.timestampMs);
+      if (low <= high) {
+        minShift = low;
+        maxShift = high;
+      }
+    }
+  }
+  const shift = Math.min(Math.max(0, minShift), maxShift);
+  for (const { turns: candidates, event } of unmatched) {
+    const timeMs = event.timestampMs + shift;
+    const turn = nearestTurn(candidates, timeMs);
+    if (turn !== undefined && distanceMs(turn, timeMs) <= CLOCK_MARGIN_MS) reported.add(turn);
+  }
+  return reported;
+}
+
 /**
  * Turns the account's history has no event for. Each turn is checked on its own, because a
- * history can stop and still list the odd later event. An event covers a turn when it falls
- * inside it and names the same session, in any account, or names no session in this one.
+ * history can stop and still list the odd later event. An instance can switch accounts, so
+ * events of the same session in other accounts count too. Events naming no session cover any
+ * turn of this account running then.
  */
 function unreportedTurns(
   history: AccountHistory,
@@ -175,27 +256,20 @@ function unreportedTurns(
   otherEvents: readonly UsageRecord[],
   turns: readonly RecordedTurn[],
 ) {
-  const unnamed: number[] = [];
-  const eventTimes = new Map<string, number[]>();
-  for (const { record } of turns) {
-    if (record.sessionId !== "") eventTimes.set(record.sessionId, []);
-  }
-  for (const { sessionId, timestampMs } of events) {
-    (sessionId === "" ? unnamed : eventTimes.get(sessionId))?.push(timestampMs);
-  }
-  // An instance can switch accounts; its earlier turns stay in the old account's history.
-  for (const { sessionId, timestampMs } of otherEvents) {
-    eventTimes.get(sessionId)?.push(timestampMs);
-  }
-  for (const times of [unnamed, ...eventTimes.values()]) times.sort((a, b) => a - b);
-  return turns.filter(({ endedAtMs, record: { timestampMs, sessionId } }) => {
+  const reported = reportedTurns(
+    otherEvents.length === 0 ? events : [...events, ...otherEvents],
+    turns,
+  );
+  const unnamed = events
+    .flatMap(({ sessionId, timestampMs }) => (sessionId === "" ? [timestampMs] : []))
+    .sort((a, b) => a - b);
+  return turns.filter((turn) => {
+    const { timestampMs } = turn.record;
     // Outside the fetched range the history is unknown, not empty.
-    if (timestampMs < history.sinceMs || endedAtMs > history.untilMs) return false;
-    const fromMs = timestampMs - CLOCK_MARGIN_MS;
-    const toMs = endedAtMs + CLOCK_MARGIN_MS;
+    if (timestampMs < history.sinceMs || turn.endedAtMs > history.untilMs) return false;
     return (
-      !hasTimeBetween(eventTimes.get(sessionId), fromMs, toMs) &&
-      !hasTimeBetween(unnamed, fromMs, toMs)
+      !reported.has(turn) &&
+      !hasTimeBetween(unnamed, timestampMs - CLOCK_MARGIN_MS, turn.endedAtMs + CLOCK_MARGIN_MS)
     );
   });
 }
@@ -216,14 +290,17 @@ export const fillAccountGaps = Effect.fn("fillAccountGaps")(function* (input: {
   readonly otherEvents: readonly UsageRecord[];
   readonly sinceMs: number;
   readonly window: Parameters<typeof usagePeriodOf>[0];
+  readonly modelFilter: UsageModelFilter | undefined;
 }) {
   const inWindow = usageTimestampFilter(input.window);
   const periodOf = usagePeriodOf(input.window);
   const accountEvents: Record<string, number> = {};
-  for (const { timestampMs } of input.events) {
-    if (!inWindow(timestampMs)) continue;
-    const period = periodOf(timestampMs);
+  const reportedSessions = new Set<string>();
+  for (const event of input.events) {
+    if (!inWindow(event.timestampMs)) continue;
+    const period = periodOf(event.timestampMs);
     accountEvents[period] = (accountEvents[period] ?? 0) + 1;
+    if (keepsUsageRecord(input.modelFilter, event)) reportedSessions.add(event.sessionId);
   }
   const turns = yield* readRecordedTurns({
     ...input,
@@ -249,13 +326,31 @@ export const fillAccountGaps = Effect.fn("fillAccountGaps")(function* (input: {
     if (first < from || last > to)
       spans[period] = [first < from ? first : from, last > to ? last : to];
   }
+  // Clients add up sources' sessions, so a session the account history has is counted there.
+  const sessionPeriods = new Map<string, Set<string>>();
+  for (const { record } of missing) {
+    if (record.sessionId === "" || reportedSessions.has(record.sessionId)) continue;
+    if (!keepsUsageRecord(input.modelFilter, record)) continue;
+    const periods = sessionPeriods.get(record.sessionId) ?? new Set<string>();
+    sessionPeriods.set(record.sessionId, periods.add(periodOf(record.timestampMs)));
+  }
+  const groups = new Map<string, { count: number; periods: string[] }>();
+  for (const periods of sessionPeriods.values()) {
+    const sorted = [...periods].sort();
+    const key = sorted.join(" ");
+    const group = groups.get(key);
+    if (group === undefined) groups.set(key, { count: 1, periods: sorted });
+    else group.count += 1;
+  }
   const accountFill: NonNullable<UsageSource["accountFill"]> = {
     account: input.account,
     ...(Object.keys(spans).length === 0 ? {} : { spans }),
+    sessions: [...groups.values()],
   };
   return {
     accountEvents,
     accountFill,
+    distinctSessions: sessionPeriods.size,
     // Null when the recorded turns could not be read.
     records: turns === null ? null : missing.map(({ record }) => record),
   };

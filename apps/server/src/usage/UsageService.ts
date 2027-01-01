@@ -1657,6 +1657,7 @@ export const make = Effect.gen(function* () {
     readonly accountHistory?: ProviderUsageScan["accountHistory"];
     readonly accountEvents?: UsageSource["accountEvents"];
     readonly accountFill?: UsageSource["accountFill"];
+    readonly distinctSessions?: number;
   }
 
   const scanTranscriptDir = Effect.fn("UsageService.scanTranscriptDir")(function* (
@@ -2151,7 +2152,7 @@ export const make = Effect.gen(function* () {
         scannedDirs.push(collected);
         continue;
       }
-      const { accountEvents, accountFill, records } = yield* fillAccountGaps({
+      const { accountEvents, accountFill, distinctSessions, records } = yield* fillAccountGaps({
         driver: owner.driver.driverKind,
         provider,
         rateModel: owner.reader.rateModel,
@@ -2165,6 +2166,7 @@ export const make = Effect.gen(function* () {
         ),
         sinceMs: Math.max(windowStartMs, retentionCutoffMs),
         window: { ...input, ...hourlyWindow },
+        modelFilter: input.modelFilter,
       }).pipe(Effect.provideService(SqlClient.SqlClient, sql));
       scannedDirs.push({ ...collected, accountEvents });
       if (records?.length === 0) continue;
@@ -2174,6 +2176,7 @@ export const make = Effect.gen(function* () {
         dir: fillDir,
         volumeId: yield* Effect.promise(() => readDirectoryVolumeId(config.stateDir)),
         accountFill,
+        distinctSessions,
         ...(records === null
           ? {
               files: [],
@@ -2509,7 +2512,6 @@ export const make = Effect.gen(function* () {
       return rollup;
     };
 
-    const accountSessions = new Map<string, ReadonlySet<string>>();
     for (const [
       index,
       {
@@ -2524,6 +2526,7 @@ export const make = Effect.gen(function* () {
         hostId: sourceHostId,
         accountEvents,
         accountFill,
+        distinctSessions,
       },
     ] of scannedDirs.entries()) {
       let scannedFiles = 0;
@@ -2629,15 +2632,6 @@ export const make = Effect.gen(function* () {
         if (provider === "claude") previousClaude = records;
       }
 
-      // Clients add up sources' sessions; a session the account history has is counted there.
-      if (accountEvents !== undefined) accountSessions.set(dir, sessionIds);
-      const reported = accountFill && accountSessions.get(accountFill.account);
-      if (reported !== undefined) {
-        for (const sessionId of sessionIds) {
-          if (reported.has(sessionId)) sessionIds.delete(sessionId);
-        }
-      }
-
       const sourceMessage =
         message ?? (files === null ? "No transcript directory on this environment." : null);
       sources.push({
@@ -2659,7 +2653,7 @@ export const make = Effect.gen(function* () {
         scannedFiles,
         skippedFiles,
         malformedRecords,
-        distinctSessions: sessionIds.size,
+        distinctSessions: distinctSessions ?? sessionIds.size,
         message:
           malformedRecords > 0
             ? [sourceMessage, formatMalformedUsageWarning(malformedRecords)]

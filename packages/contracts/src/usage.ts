@@ -126,6 +126,10 @@ export const UsageSource = Schema.Struct({
       spans: Schema.optionalKey(
         Schema.Record(Schema.String, Schema.Tuple([Schema.String, Schema.String])),
       ),
+      /** This source's distinct sessions, grouped by the periods they were counted in. */
+      sessions: Schema.Array(
+        Schema.Struct({ count: NonNegativeInt, periods: Schema.Array(Schema.String) }),
+      ),
     }),
   ),
 });

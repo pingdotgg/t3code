@@ -1730,6 +1730,12 @@ describe("UsageService", () => {
           outputTokens: 20,
         });
         yield* seedCursorTurn({
+          id: "next",
+          sessionId,
+          startedAtMs: CURSOR_NOW - HOUR_MS / 2 + 3 * 60_000,
+          outputTokens: 40,
+        });
+        yield* seedCursorTurn({
           id: "hidden",
           sessionId: "conversation-2",
           startedAtMs: CURSOR_NOW - 2 * HOUR_MS,
@@ -1742,17 +1748,18 @@ describe("UsageService", () => {
           empty.buckets.map(({ model, totals }) => [model, totals.outputTokens]),
           [
             ["grok-4.7", 10],
-            ["grok-4.7", 20],
+            ["grok-4.7", 60],
           ],
         );
         // A turn sums many requests, so its total does not reach the long-context rate.
         assert.closeTo(empty.buckets[0]!.costUsd, 1, 1e-9);
         assert.strictEqual(empty.buckets[0]!.t3CostUsd, 1);
 
+        // The event replaces only its own turn, not the one that followed two minutes later.
         cursor.state.events = [reported];
         yield* TestClock.adjust(Duration.minutes(2));
         const filled = yield* service.readSummary(read);
-        assert.strictEqual(totalOutputTokens(filled), 30);
+        assert.strictEqual(totalOutputTokens(filled), 70);
         assert.strictEqual(
           filled.sources.reduce((sum, source) => sum + source.distinctSessions, 0),
           1,
@@ -1760,7 +1767,11 @@ describe("UsageService", () => {
         return empty;
       }).pipe(Effect.provide(layer("cursor-turns-a")));
 
-      // Another machine already read the event for the newer turn.
+      // Another machine already read the events for both newer turns.
+      cursor.state.events = [
+        reported,
+        { timestampMs: reported.timestampMs + 3 * 60_000, outputTokens: 40 },
+      ];
       const fresh = yield* Effect.gen(function* () {
         const service = yield* makeWithCursor(cursor.read);
         return yield* service.readSummary(read);
@@ -1772,7 +1783,7 @@ describe("UsageService", () => {
         ],
         fresh.contractVersion,
       );
-      assert.strictEqual(merged.outputTokens, 30);
+      assert.strictEqual(merged.outputTokens, 70);
     }),
   );
 
