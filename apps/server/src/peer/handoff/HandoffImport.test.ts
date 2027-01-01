@@ -53,6 +53,8 @@ it.effect("relinks the images a reply shows and leaves the rest of its text alon
     const relink = yield* HandoffMedia.loadRelink;
     const targets = new Map([
       ["/tmp/shot.png", "/Users/Jo Doe/shot.png"],
+      ["/tmp/clip.mp4#t=30,45&track=a", "/Users/Jo Doe/clip.mp4"],
+      ["/tmp/logo.svg#logo", "/Users/Jo Doe/logo.svg"],
       ["/tmp/dark.png", "/Users/Jo Doe/a/longer/folder/dark.png"],
       ["/tmp/light.png", "/Users/Jo Doe/a/longer/folder/light.png"],
     ]);
@@ -74,6 +76,10 @@ it.effect("relinks the images a reply shows and leaves the rest of its text alon
           "/Users/Jo%20Doe/a/longer/folder/light.png",
           "/Users/Jo%20Doe/shot.png",
         ),
+      ],
+      [
+        '![clip](/tmp/clip.mp4#t=30,45&track=a) <img src="/tmp/logo.svg#logo">',
+        '![clip](</Users/Jo%20Doe/clip.mp4#t=30,45&amp;track=a>) <img src="/Users/Jo%20Doe/logo.svg#logo">',
       ],
       ["```\n![a](/tmp/shot.png)\n```", "```\n![a](/tmp/shot.png)\n```"],
       ["![gone](/tmp/gone.png)", "![gone](/tmp/gone.png)"],

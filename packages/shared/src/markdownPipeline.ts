@@ -512,48 +512,60 @@ interface ChatMarkdownImage {
   readonly end: number | undefined;
 }
 
-/**
- * Collect the fallback and every theme variant so images are available to all viewers.
- */
-export function chatMarkdownImages(markdown: string): Array<ChatMarkdownImage> {
+/** Visits the fallback and every theme variant of each image, with the node that writes it. */
+function visitChatMarkdownImages(
+  markdown: string,
+  found: (source: string, image: ImageSourceNode, writtenAt: ImageSourceNode) => void,
+) {
   // Every image starts as `![` or raw HTML; no plugin in this pipeline synthesizes one.
-  if (!markdown.includes("!") && !markdown.includes("<")) return [];
-  const images: Array<ChatMarkdownImage> = [];
-  // The parser drops a byte order mark before it counts offsets.
-  const skipped = markdown.startsWith("\uFEFF") ? 1 : 0;
-  const offset = (at: number | undefined) => (at === undefined ? undefined : at + skipped);
+  if (!markdown.includes("!") && !markdown.includes("<")) return;
   const visit = (node: ImageSourceNode, picture: ImageSourceNode | undefined) => {
     if (node.type === "element" && node.tagName === "img") {
       const properties = node.properties;
-      const title = properties?.dataMarkdownTitle ?? properties?.title;
-      const add = (source: string, at: ImageSourceNode) =>
-        images.push({
-          source,
-          title: typeof title === "string" ? title : undefined,
-          start: offset(at.position?.start.offset),
-          end: offset(at.position?.end.offset),
-        });
       const fallback = chatMarkdownImageSource(properties);
-      if (fallback) add(fallback.classifiedSrc, node);
+      if (fallback) found(fallback.classifiedSrc, node, node);
       for (const [theme, variant] of [
         ["dark", properties?.dataDarkSrc],
         ["light", properties?.dataLightSrc],
       ] as const) {
         if (typeof variant !== "string") continue;
         const source = chatMarkdownImageSource(properties, theme);
-        if (source) add(source.classifiedSrc, picture ?? node);
+        if (source) found(source.classifiedSrc, node, picture ?? node);
       }
     }
+    if (!node.children) return;
     const within = node.tagName === "picture" ? node : picture;
-    node.children?.forEach((child) => visit(child, within));
+    for (const child of node.children) visit(child, within);
   };
   const processor = (imageSourceProcessor ??= createImageSourceProcessor());
   visit(processor.runSync(processor.parse(markdown)) as ImageSourceNode, undefined);
-  return images;
 }
 
+/**
+ * Collect the fallback and every theme variant so images are available to all viewers.
+ */
 export function chatMarkdownImageSources(markdown: string): Array<string> {
-  return chatMarkdownImages(markdown).map((image) => image.source);
+  const sources: Array<string> = [];
+  visitChatMarkdownImages(markdown, (source) => sources.push(source));
+  return sources;
+}
+
+/** The same images with their titles and where the markdown writes them, for rewriting it. */
+export function chatMarkdownImages(markdown: string): Array<ChatMarkdownImage> {
+  const images: Array<ChatMarkdownImage> = [];
+  // The parser drops a byte order mark before it counts offsets.
+  const skipped = markdown.startsWith("\uFEFF") ? 1 : 0;
+  const offset = (at: number | undefined) => (at === undefined ? undefined : at + skipped);
+  visitChatMarkdownImages(markdown, (source, { properties }, { position }) => {
+    const title = properties?.dataMarkdownTitle ?? properties?.title;
+    images.push({
+      source,
+      title: typeof title === "string" ? title : undefined,
+      start: offset(position?.start.offset),
+      end: offset(position?.end.offset),
+    });
+  });
+  return images;
 }
 
 function createLinkDestinationProcessor() {

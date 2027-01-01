@@ -10,6 +10,7 @@ import { chatMarkdownImageSource } from "@t3tools/shared/markdownHast";
 import {
   classifyMarkdownImageSource,
   safeDecodeURIComponent,
+  splitMarkdownLinkSearchAndHash,
   viewedImageMarkdownSource,
 } from "@t3tools/shared/markdownLinks";
 import { mediaKindFromPath } from "@t3tools/shared/mediaPreview";
@@ -123,10 +124,15 @@ export const loadRelink = Effect.promise(() => import("@t3tools/shared/markdownP
     let linked = text;
     for (const { source, title, file, start, end } of images) {
       // The folder here may hold what would end a destination, a srcset URL or a table cell.
-      const target = viewedImageMarkdownSource(file.replaceAll("\\", "/")).replace(
+      const moved = viewedImageMarkdownSource(file.replaceAll("\\", "/")).replace(
         /[\s<>"&|]/g,
         encodeURIComponent,
       );
+      // A fragment picks a clip's time range or an SVG's view; `&` separates its parts.
+      const fragment = splitMarkdownLinkSearchAndHash(source)
+        .hash.replace(/[\s<>"|\\]/g, encodeURIComponent)
+        .replaceAll("&", "&amp;");
+      const target = moved + fragment;
       const next = linked.startsWith("![", start)
         ? linked.slice(0, start) +
           markdownImage(linked.slice(start, end), target, title) +
