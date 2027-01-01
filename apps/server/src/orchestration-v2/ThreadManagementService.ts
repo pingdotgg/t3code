@@ -2812,6 +2812,13 @@ const make = Effect.gen(function* () {
     ReturnType<ThreadManagementServiceShape["stopDelegatedTasks"]>
   >;
 
+  const linkedWorkRefusal = ({ commandId }: StopDelegatedTasksInput) =>
+    new Orchestrator.OrchestratorDispatchError({
+      commandId,
+      commandType: "thread.stop",
+      cause: "It delegated work to a linked machine. Stop this task with its own `taskId`.",
+    });
+
   /** Stops the work still running below a thread, and lists the finished remote tasks it passes. */
   const stopRunningDelegatedTasks: (
     input: StopDelegatedTasksInput,
@@ -2853,8 +2860,12 @@ const make = Effect.gen(function* () {
         // A task in a linked environment ends here; its follower then stops it there.
         // One with its result keeps it, but its thread there may run follow-up work.
         if (task.remoteChild === undefined) continue;
+        if (input.bulk !== undefined) {
+          // Delegated after the check in stopDelegatedTasks: still not this stop's to end.
+          if (task.result === null) failures.push(linkedWorkRefusal(input));
+          continue;
+        }
         if (task.result !== null) {
-          if (input.bulk !== undefined) continue;
           walk.finishedRemoteTasks.push({ ...input, taskId: task.id });
           continue;
         }
@@ -2967,11 +2978,7 @@ const make = Effect.gen(function* () {
     "ThreadManagementService.stopDelegatedTasks",
   )(function* (input) {
     if (input.bulk && (yield* hasOpenLinkedTask(input.threadId, input.bulk.runIds))) {
-      return yield* new Orchestrator.OrchestratorDispatchError({
-        commandId: input.commandId,
-        commandType: "thread.stop",
-        cause: "It delegated work to a linked machine. Stop this task with its own `taskId`.",
-      });
+      return yield* linkedWorkRefusal(input);
     }
     const walk: Parameters<typeof stopRunningDelegatedTasks>[1] = {
       failures: [],
