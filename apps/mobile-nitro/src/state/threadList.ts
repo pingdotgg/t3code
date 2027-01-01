@@ -13,6 +13,7 @@ import { createThreadListEnvironmentsAtom } from "@t3tools/client-runtime/state/
 import {
   createThreadSearchResultsAtomFamily,
   makeThreadSearchKey,
+  retainThreadSearch,
   THREAD_SEARCH_SETTLE_MS,
   visibleThreadSearch,
   type EnvironmentThreadSearchMatch,
@@ -178,8 +179,10 @@ const EMPTY_SEARCH_ATOM = Atom.make<ThreadSearchResultsState>({
   rows: [],
 });
 
-function useDebouncedValue<A>(value: A, delayMs: number): A {
+function useDebouncedValue<A>(value: A, delayMs: number, isCleared: (value: A) => boolean): A {
   const [debounced, setDebounced] = useState(value);
+  if (isCleared(value) && !isCleared(debounced)) setDebounced(value);
+
   useEffect(() => {
     const timer = setTimeout(() => setDebounced(value), delayMs);
     return () => clearTimeout(timer);
@@ -215,18 +218,19 @@ export function useThreadSearch(
       : environmentIds.filter(
           (environmentId) => (projectIdsByEnvironment[environmentId]?.length ?? 0) > 0,
         );
-  const debouncedQuery = useDebouncedValue(
-    normalizedQuery,
-    scopedEnvironmentIds.length > 1
-      ? THREAD_SEARCH_MULTI_ENV_DEBOUNCE_MS
-      : THREAD_SEARCH_DEBOUNCE_MS,
-  );
   const anyOlderSettled = useAtomValue(anyOlderSettledAtom(JSON.stringify(scopedEnvironmentIds)));
   // Messages need a word of three or more letters; older settled titles match from two.
   const canSearch =
     scopedEnvironmentIds.length > 0 &&
     ((scope.titlesOnly !== true && messageSearchTokens(normalizedQuery).long.length > 0) ||
       (anyOlderSettled && normalizedQuery.length >= 2));
+  const debouncedQuery = useDebouncedValue(
+    canSearch ? normalizedQuery : "",
+    scopedEnvironmentIds.length > 1
+      ? THREAD_SEARCH_MULTI_ENV_DEBOUNCE_MS
+      : THREAD_SEARCH_DEBOUNCE_MS,
+    (value) => value === "",
+  );
   const settledQuery = canSearch && normalizedQuery === debouncedQuery ? debouncedQuery : null;
   const searchKeyOf = (searchQuery: string) =>
     makeThreadSearchKey(environmentIds, searchQuery, scope);
@@ -237,16 +241,14 @@ export function useThreadSearch(
   const isPending = canSearch && (normalizedQuery !== debouncedQuery || result.isLoading);
   const failed = settledQuery !== null && !result.isLoading && result.failed;
   const ready =
-    settledQuery !== null &&
-    (!result.isLoading || result.matches.length > 0 || result.rows.length > 0)
-      ? { query: settledQuery, matches: result.matches }
+    searchKey !== null && (!result.isLoading || result.matches.length > 0 || result.rows.length > 0)
+      ? { key: searchKey, query: normalizedQuery, matches: result.matches }
       : null;
   const [previous, setPrevious] = useState<SettledThreadSearch | null>(null);
-  if (ready !== null && previous?.matches !== ready.matches) setPrevious(ready);
-  const visible = canSearch
-    ? visibleThreadSearch(normalizedQuery, ready, previous)
-    : { query: "", matches: NO_MATCHES };
-  const shownKey = visible.query === "" ? null : searchKeyOf(visible.query);
+  const retained = canSearch ? retainThreadSearch(previous, ready, searchKeyOf) : null;
+  if (retained !== previous) setPrevious(retained);
+  const visible = visibleThreadSearch(normalizedQuery, retained);
+  const shownKey = visible.key;
   const [settledKey, setSettledKey] = useState<string | null>(null);
   if (settledKey !== null && settledKey !== shownKey) setSettledKey(null);
   // By query, not key: the key changes when another environment connects, and touched rows stay put.

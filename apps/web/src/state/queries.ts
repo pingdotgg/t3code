@@ -8,6 +8,7 @@ import {
 import {
   createThreadSearchResultsAtomFamily,
   makeThreadSearchKey,
+  retainThreadSearch,
   THREAD_SEARCH_SETTLE_MS,
   visibleThreadSearch,
   type EnvironmentThreadSearchMatch,
@@ -150,18 +151,19 @@ export function useThreadSearch(
       : environmentIds.filter(
           (environmentId) => (scope.projectIdsByEnvironment?.[environmentId]?.length ?? 0) > 0,
         );
-  const debouncedQuery = useDebouncedValue(
-    normalizedQuery,
-    scopedEnvironmentIds.length > 1
-      ? THREAD_SEARCH_MULTI_ENV_DEBOUNCE_MS
-      : THREAD_SEARCH_DEBOUNCE_MS,
-  );
   const anyOlderSettled = useAtomValue(anyOlderSettledAtom(JSON.stringify(scopedEnvironmentIds)));
   // Messages need a word of three or more letters; older settled titles match from two.
   const canSearch =
     scopedEnvironmentIds.length > 0 &&
     ((scope.titlesOnly !== true && messageSearchTokens(normalizedQuery).long.length > 0) ||
       (anyOlderSettled && normalizedQuery.length >= 2));
+  const debouncedQuery = useDebouncedValue(
+    canSearch ? normalizedQuery : "",
+    scopedEnvironmentIds.length > 1
+      ? THREAD_SEARCH_MULTI_ENV_DEBOUNCE_MS
+      : THREAD_SEARCH_DEBOUNCE_MS,
+    (value) => value === "",
+  );
   const settledQuery = canSearch && normalizedQuery === debouncedQuery ? debouncedQuery : null;
   const searchKeyOf = (searchQuery: string) =>
     makeThreadSearchKey(environmentIds, searchQuery, scope);
@@ -173,18 +175,15 @@ export function useThreadSearch(
   // What fast environments returned shows without waiting for a slow one;
   // callers keep shown rows in place with `nextShownOrder`.
   const ready =
-    settledQuery !== null &&
-    (!result.isLoading || result.matches.length > 0 || result.rows.length > 0)
-      ? { query: settledQuery, matches: result.matches }
+    searchKey !== null && (!result.isLoading || result.matches.length > 0 || result.rows.length > 0)
+      ? { key: searchKey, query: normalizedQuery, matches: result.matches }
       : null;
   // Kept from earlier renders: React's pattern for information from previous renders.
   const [previous, setPrevious] = useState<SettledThreadSearch | null>(null);
-  if (ready !== null && previous?.matches !== ready.matches) setPrevious(ready);
-  const visible = canSearch
-    ? visibleThreadSearch(normalizedQuery, ready, previous)
-    : { query: "", matches: EMPTY_THREAD_SEARCH_MATCHES };
-  // The shown results' rows stay mounted until newer results replace them.
-  const shownKey = visible.query === "" ? null : searchKeyOf(visible.query);
+  const retained = canSearch ? retainThreadSearch(previous, ready, searchKeyOf) : null;
+  if (retained !== previous) setPrevious(retained);
+  const visible = visibleThreadSearch(normalizedQuery, retained);
+  const shownKey = visible.key;
   const [mountedKey, setMountedKey] = useState<string | null>(null);
   // Rows reach callers' shells only once mounted, so the search stays pending until then.
   const isPending =

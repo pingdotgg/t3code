@@ -308,8 +308,12 @@ it("keeps ordering unlocked through the final environment response and resets af
   };
   let latestSearch: ReturnType<typeof useThreadSearch> | null = null;
   let latestOrder: ShownOrder | null = null;
-  function Probe({ query }: { readonly query: string }) {
-    const search = useThreadSearch([envA, envB], query);
+  function Probe({ query, onlyB }: { readonly query: string; readonly onlyB: boolean }) {
+    const search = useThreadSearch(
+      [envA, envB],
+      query,
+      onlyB ? { projectIdsByEnvironment: { [envB]: [projectB] } } : {},
+    );
     const [shownOrder, setShownOrder] = useState<ShownOrder | null>(null);
     // Rank envB ahead of envA to verify the final response can take slot 0 before locking.
     const ranked = [...search.matches]
@@ -325,11 +329,11 @@ it("keeps ordering unlocked through the final environment response and resets af
     });
     return null;
   }
-  const render = (query: string) =>
+  const render = (query: string, onlyB = false) =>
     act(() =>
       root.render(
         <RegistryContext.Provider value={registry}>
-          <Probe query={query} />
+          <Probe query={query} onlyB={onlyB} />
         </RegistryContext.Provider>,
       ),
     );
@@ -371,8 +375,23 @@ it("keeps ordering unlocked through the final environment response and resets af
   });
   render("");
   render("redis");
+  expect(latestSearch!.query).toBe("");
   act(() => vi.advanceTimersByTime(180));
   expect(latestSearch!.isSettled).toBe(false);
   act(() => vi.advanceTimersByTime(2_000));
   expect(latestSearch!.isSettled).toBe(true);
+
+  render("red");
+  expect(latestSearch!.query).toBe("redis");
+  render("red", true);
+  expect(latestSearch!.matches).toEqual([]);
+  act(() => vi.advanceTimersByTime(120));
+  expect(latestSearch!.matches).toEqual([]);
+
+  render("redis");
+  act(() => vi.advanceTimersByTime(180));
+  expect(latestSearch!.query).toBe("redis");
+  render("");
+  render("red");
+  expect(latestSearch!.query).toBe("");
 });

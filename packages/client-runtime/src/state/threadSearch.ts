@@ -561,28 +561,34 @@ export function nextShownOrder(
 }
 
 export interface SettledThreadSearch {
+  readonly key: string;
   readonly query: string;
   readonly matches: ReadonlyArray<EnvironmentThreadSearchMatch>;
 }
 
-/**
- * What a search box shows for `query`: its own results once they arrive
- * (`ready`), else the previous results if `query` refines or widens their
- * query, so result rows do not blink out and back on every keystroke.
- * Results for an unrelated query clear.
- */
-export function visibleThreadSearch(
-  query: string,
-  ready: SettledThreadSearch | null,
+/** Keep a pending search's rows only if their original key still names the same scope. */
+export function retainThreadSearch(
   previous: SettledThreadSearch | null,
-): SettledThreadSearch {
-  if (ready !== null) return ready;
+  ready: SettledThreadSearch | null,
+  searchKeyOf: (query: string) => string,
+): SettledThreadSearch | null {
+  if (ready !== null) {
+    return previous?.key === ready.key && previous.matches === ready.matches ? previous : ready;
+  }
+  return previous !== null && previous.key === searchKeyOf(previous.query) ? previous : null;
+}
+
+const emptyThreadSearch = { key: null, query: "", matches: [] } as const;
+
+/** Keep rows visible while the user refines or widens the same search. */
+export function visibleThreadSearch(query: string, previous: SettledThreadSearch | null) {
+  if (previous === null) return emptyThreadSearch;
+  if (previous.query === query) return previous;
   const current = foldSearchQuery(query);
-  const before = foldSearchQuery(previous?.query ?? "");
-  return previous !== null &&
-    current.length > 0 &&
+  const before = foldSearchQuery(previous.query);
+  return current.length > 0 &&
     before.length > 0 &&
     (current.startsWith(before) || before.startsWith(current))
     ? previous
-    : { query: "", matches: [] };
+    : emptyThreadSearch;
 }
