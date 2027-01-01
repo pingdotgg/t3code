@@ -1612,11 +1612,10 @@ function cloneWithListMarkers(range: Range, container: Element): void {
   for (const [depth, source] of chain.entries()) {
     clone = clone?.firstChild ?? null;
     if (!isElementNode(clone) || !isElementNode(source)) continue;
-    const firstCopiedNode = chain[depth + 1] ?? source.childNodes[range.startOffset];
-    const firstCopied =
-      isTextNode(firstCopiedNode) && !firstCopiedNode.data.trim()
-        ? firstCopiedNode.nextElementSibling
-        : firstCopiedNode;
+    let firstCopied = chain[depth + 1] ?? source.childNodes[range.startOffset] ?? null;
+    while (isTextNode(firstCopied) && !firstCopied.data.trim()) {
+      firstCopied = firstCopied.nextSibling;
+    }
     if (source.tagName === "TR" && isElementNode(firstCopied)) {
       rowPadding.push([clone, firstCopied]);
     }
