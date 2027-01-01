@@ -10746,8 +10746,10 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               const unsentNotes = (turnInput.appContext ?? []).filter(
                 (entry) => sentContext?.[entry.key]?.value !== entry.text,
               );
-              // Register before sending: Codex can record the steer before it answers the request.
               const clientUserMessageId = turnInput.message.messageId;
+              // Codex can record a steer it answered with an error; a retry would send it twice.
+              if (activeTurn.lastRecordedSteer?.messageId === clientUserMessageId) return;
+              // Register before sending: Codex can record the steer before it answers the request.
               const pendingSteers = (activeTurn.pendingSteers ??= new Map());
               const pendingSteer = {
                 type: "steer.updated",
@@ -10776,13 +10778,22 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   threadId,
                 })
                 .pipe(
-                  // A refused steer stays pending: the caller retries it, and the end of the run
-                  // requeues one Codex never took.
-                  Effect.onError(() =>
-                    pendingSteers.delete(clientUserMessageId) && turnInput.requeuedIfUnread === true
-                      ? emitProviderEvent({ ...pendingSteer, status: "cancelled" })
-                      : Effect.void,
-                  ),
+                  // A refused steer stays pending with its receipt: the caller retries it, and the end
+                  // of the run requeues one Codex never took. Nothing requeues a plain server notice.
+                  Effect.onError(() => {
+                    const { createdBy, creationSource, delegatedCompletion } = turnInput.message;
+                    const settled =
+                      turnInput.requeuedIfUnread === true
+                        ? "cancelled"
+                        : createdBy === "agent" &&
+                            creationSource === "server" &&
+                            delegatedCompletion === undefined
+                          ? "completed"
+                          : undefined;
+                    return settled !== undefined && pendingSteers.delete(clientUserMessageId)
+                      ? emitProviderEvent({ ...pendingSteer, status: settled })
+                      : Effect.void;
+                  }),
                 );
               if (unsentNotes.length > 0) {
                 yield* Ref.update(additionalContextByThread, (current) => {
