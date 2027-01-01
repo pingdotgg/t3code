@@ -8398,7 +8398,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
-  it.effect.each(["error", "timeout", "timeout-first"] as const)(
+  it.effect.each(["error", "timeout", "timeout-first", "timeout-then-error"] as const)(
     "settles a turn stopped during prompt preparation when session.interrupt ends with %s",
     (outcome) =>
       Effect.gen(function* () {
@@ -8407,11 +8407,13 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         const releasePrep = yield* Deferred.make<void>();
         const releaseInterrupt = yield* Deferred.make<void>();
         const prompts: Array<unknown> = [];
-        const prepPath =
-          outcome === "timeout-first" ? `/api/session/${SESSION}/message` : "/api/skill";
+        let interruptCalls = 0;
+        const blocksPrepAcrossTimeout =
+          outcome === "timeout-first" || outcome === "timeout-then-error";
+        const prepPath = blocksPrepAcrossTimeout ? `/api/session/${SESSION}/message` : "/api/skill";
         const { harness, thread, session } = yield* openResumed(
           [
-            ...(outcome === "timeout-first"
+            ...(blocksPrepAcrossTimeout
               ? [...req("command.list", "<any>", dirResp([{ name: "review" }])), ...msgList([])]
               : req(
                   "skill.list",
@@ -8426,7 +8428,16 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
                   { sessionID: SESSION },
                   { status: 500, body: { _tag: "UnknownError", message: "interrupt failed" } },
                 )
-              : interruptSeq(SESSION, false)),
+              : outcome === "timeout-then-error"
+                ? [
+                    ...interruptSeq(SESSION, false),
+                    ...req(
+                      "session.interrupt",
+                      { sessionID: SESSION },
+                      { status: 500, body: { _tag: "UnknownError", message: "interrupt failed" } },
+                    ),
+                  ]
+                : interruptSeq(SESSION, false)),
             ...promptSeq(),
             execStart(),
             textEnded("msg_after", "Recovered."),
@@ -8434,23 +8445,28 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           ],
           {
             onPrompt: (input) => prompts.push(input),
-            beforeResponse: (path) =>
-              path === prepPath
-                ? Deferred.succeed(looking, undefined).pipe(
-                    Effect.andThen(Deferred.await(releasePrep)),
-                  )
-                : path.endsWith("/interrupt")
-                  ? Deferred.succeed(interrupting, undefined).pipe(
-                      Effect.andThen(
-                        outcome === "error" ? Deferred.await(releaseInterrupt) : Effect.never,
-                      ),
-                    )
-                  : Effect.void,
+            beforeResponse: (path) => {
+              if (path === prepPath) {
+                return Deferred.succeed(looking, undefined).pipe(
+                  Effect.andThen(Deferred.await(releasePrep)),
+                );
+              }
+              if (path.endsWith("/interrupt")) {
+                interruptCalls += 1;
+                if (outcome === "timeout-then-error" && interruptCalls > 1) return Effect.void;
+                return Deferred.succeed(interrupting, undefined).pipe(
+                  Effect.andThen(
+                    outcome === "error" ? Deferred.await(releaseInterrupt) : Effect.never,
+                  ),
+                );
+              }
+              return Effect.void;
+            },
           },
         );
 
         const starting = yield* thread
-          .startTurn(outcome === "timeout-first" ? "/review" : "$greet hi")
+          .startTurn(blocksPrepAcrossTimeout ? "/review" : "$greet hi")
           .pipe(Effect.forkScoped);
         const { providerTurn } = yield* harness.awaitEventOf("provider_turn.updated");
         yield* Deferred.await(looking);
@@ -8463,7 +8479,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           .pipe(Effect.exit, Effect.forkScoped);
         yield* Deferred.await(interrupting);
 
-        if (outcome === "timeout-first") {
+        if (blocksPrepAcrossTimeout) {
           yield* TestClock.adjust("11 seconds");
           const stopExit = yield* Fiber.join(stop);
           assert.propertyVal(
@@ -8471,6 +8487,15 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
             "_tag",
             "ProviderAdapterInterruptTimeoutError",
           );
+          if (outcome === "timeout-then-error") {
+            const secondStopExit = yield* session
+              .interruptTurn({
+                providerThread: thread.currentProviderThread(),
+                providerTurnId: providerTurn.id,
+              })
+              .pipe(Effect.exit);
+            assert.isTrue(Exit.isFailure(secondStopExit));
+          }
           yield* Deferred.succeed(releasePrep, undefined);
         } else {
           // Prompt preparation finishes while session.interrupt is still in flight.
@@ -8489,7 +8514,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           return assert.fail("stopped turn should settle instead of hanging");
         }
         assert.equal(settled.value.status, "interrupted");
-        if (outcome !== "timeout-first") {
+        if (!blocksPrepAcrossTimeout) {
           assert.isTrue(Exit.isSuccess(yield* Fiber.join(stop)));
         }
         assert.lengthOf(prompts, 0);

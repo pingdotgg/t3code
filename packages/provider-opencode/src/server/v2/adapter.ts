@@ -228,6 +228,8 @@ interface ActiveTurn {
   interrupted: boolean;
   interruptAttempts: number;
   interruptConfirmed: boolean;
+  /** A Stop attempt timed out or was cancelled, so its effect on OpenCode is unknown. */
+  interruptOutcomeUnknown: boolean;
   /** Never decreases, unlike `interruptAttempts`: a Stop that found nothing running still counts. */
   stopRequests: number;
   /** Set while a user's Stop ends this turn: the shells and scripts it already tried to stop. */
@@ -2289,6 +2291,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       interrupted: false,
       interruptAttempts: 0,
       interruptConfirmed: false,
+      interruptOutcomeUnknown: false,
       stopRequests: 0,
       stoppedJobs: undefined,
       stoppedAwaitingApproval: undefined,
@@ -7049,17 +7052,13 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       return mentions.filter((name) => known.has(name));
     });
 
-    const settleAbortedUnsentLocked = (
-      state: ThreadState,
-      turn: ActiveTurn,
-      allowDuringInterrupt = false,
-    ) => {
+    const settleAbortedUnsentLocked = (state: ThreadState, turn: ActiveTurn) => {
       if (
         state.active !== turn ||
         !turn.abortedBeforeSend ||
         busy.has(state.sessionId) ||
         turn.interruptConfirmed ||
-        (!allowDuringInterrupt && turn.interruptAttempts > 0)
+        turn.interruptAttempts > 0
       ) {
         return Effect.void;
       }
@@ -7080,14 +7079,13 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         turn.unsent = false;
         return true;
       };
-      const finishUnsent = (markUnsent = false) =>
+      const finishUnsent = () =>
         lock.withPermit(
           Effect.suspend(() => {
             if (state.active !== turn) return Effect.void;
-            if (markUnsent) turn.unsent = true;
             turn.abortedBeforeSend = true;
             turn.interrupted = true;
-            return settleAbortedUnsentLocked(state, turn, markUnsent);
+            return settleAbortedUnsentLocked(state, turn);
           }),
         );
       const finishControl = lock.withPermit(
@@ -7259,8 +7257,14 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         images,
         Effect.fnUntraced(function* ({ images, leftOut, refusal }) {
           if ((refusal !== undefined && turn.stopRequests !== stopRequests) || !sending()) {
-            // Stop found a refused prompt in flight or intercepted prompt prep before send.
-            return yield* finishUnsent(refusal !== undefined);
+            if (refusal === undefined) return yield* finishUnsent();
+            // Stop found the refused prompt in flight, so it may not settle the turn itself.
+            turn.unsent = true;
+            return yield* lock.withPermit(
+              Effect.suspend(() =>
+                state.active === turn ? finishTurn(state, { status: "interrupted" }) : Effect.void,
+              ),
+            );
           }
           const appNotes = turnInput.resume
             ? []
@@ -7855,20 +7859,25 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             (native.tool.turn.stoppedAwaitingApproval ??= new Set()).add(native.tool.id);
           }
           let attemptReleased = false;
-          const releaseInterruptAttempt = (keepInterrupted = false) => {
+          const releaseInterruptAttempt = (outcomeUnknown = false) => {
             if (attemptReleased) return;
             attemptReleased = true;
             turn.interruptAttempts -= 1;
-            if (!keepInterrupted && !turn.interruptConfirmed && turn.interruptAttempts === 0) {
+            if (outcomeUnknown) turn.interruptOutcomeUnknown = true;
+            if (
+              !turn.interruptOutcomeUnknown &&
+              !turn.interruptConfirmed &&
+              turn.interruptAttempts === 0
+            ) {
               if (!turn.abortedBeforeSend) turn.interrupted = false;
               turn.stoppedJobs = undefined;
               turn.stoppedAwaitingApproval = undefined;
             }
           };
-          const settleIfAborted = (keepInterrupted = false) =>
+          const settleIfAborted = (outcomeUnknown = false) =>
             lock.withPermit(
               Effect.gen(function* () {
-                releaseInterruptAttempt(keepInterrupted);
+                releaseInterruptAttempt(outcomeUnknown);
                 const wasActive = state.active === turn;
                 yield* settleAbortedUnsentLocked(state, turn);
                 return wasActive && state.active !== turn;
