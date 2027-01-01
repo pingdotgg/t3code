@@ -149,10 +149,17 @@ export const allReachableShellsLiveAtom = Atom.make((get) => {
   if (!catalogIsComplete(catalog, expectsPrimaryEnvironment())) return false;
   for (const environmentId of enabledEnvironmentIds(catalog)) {
     const shell = get(environmentShell.stateValueAtom(environmentId));
-    if (shell.status === "live" && Option.isSome(shell.snapshot)) continue;
     const state = AsyncResult.value(get(environmentCatalog.stateAtom(environmentId)));
     if (Option.isNone(state)) return false;
     const connection = state.value;
+    // A shell can be live while its connection still opens, when it takes no new project yet.
+    if (
+      connection.phase === "connected" &&
+      shell.status === "live" &&
+      Option.isSome(shell.snapshot)
+    ) {
+      continue;
+    }
     const settledOffline =
       connection.phase === "offline" ||
       connection.phase === "blocked" ||

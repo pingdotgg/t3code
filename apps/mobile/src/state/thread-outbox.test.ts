@@ -466,6 +466,15 @@ describe("thread outbox", () => {
   });
 
   it("only removes a missing-thread message after shell synchronization is live", () => {
+    // A shell goes live before its config says whether it leaves threads out.
+    expect(
+      resolveThreadOutboxDeliveryAction({
+        isCreation: false,
+        threadExists: false,
+        shellStatus: "live",
+        environmentConnected: false,
+      }),
+    ).toBe("wait");
     expect(
       resolveThreadOutboxDeliveryAction({
         isCreation: false,

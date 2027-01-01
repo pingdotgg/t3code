@@ -121,8 +121,8 @@ const bootstrapSessionState = Effect.fn("EnvironmentSessions.bootstrapSessionSta
     return Option.none<AuthSessionState>();
   }
   return yield* bootstrap.received.pipe(
-    Effect.map(({ session }) => session),
     Effect.timeoutOption(SESSION_BOOTSTRAP_TIMEOUT),
+    Effect.map(Option.flatMap(({ session }) => Option.fromUndefinedOr(session))),
     Effect.orElseSucceed(() => Option.none<AuthSessionState>()),
   );
 });

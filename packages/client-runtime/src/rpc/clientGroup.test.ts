@@ -4,6 +4,7 @@ import {
   OrchestrationV2ShellStreamItem,
   OrchestrationV2ThreadShell,
 } from "@t3tools/contracts/orchestrationV2";
+import * as DateTime from "effect/DateTime";
 import * as Predicate from "effect/Predicate";
 import * as RpcSchema from "effect/rpc/RpcSchema";
 import * as Schema from "effect/Schema";
@@ -51,6 +52,45 @@ describe("WsRpcClientGroup shell stream", () => {
     expect(
       decodeChunk([{ kind: "synchronized" }, { kind: "synchronized", throughSequence: 10_900 }]),
     ).toEqual([{ kind: "synchronized" }, { kind: "synchronized", throughSequence: 10_900 }]);
+  });
+
+  it("drops a bootstrap session from a newer host and keeps the rest", () => {
+    const session = {
+      authenticated: true,
+      auth: {
+        policy: "remote-reachable",
+        bootstrapMethods: [],
+        sessionMethods: [],
+        sessionCookieName: "session",
+      },
+      sessionMethod: "dpop-access-token",
+      expiresAt: "2027-01-31T00:00:00.000Z",
+    };
+    const bootstrap = {
+      kind: "bootstrap",
+      environmentId: "environment-1",
+      serverVersion: "1.0.0",
+      omitIdleSubagents: true,
+      omitOlderSettled: true,
+      session,
+      serverTime: "2026-12-31T00:00:00.000Z",
+      eventLogId: "log-1",
+      headSequence: 7,
+    };
+    const decodeSession = (wire: unknown) => {
+      const [item] = decodeChunk([wire]);
+      if (!Predicate.hasProperty(item, "kind") || item.kind !== "bootstrap") {
+        throw new Error("expected bootstrap");
+      }
+      return Predicate.hasProperty(item, "session") ? item.session : undefined;
+    };
+    expect(decodeSession(bootstrap)).toMatchObject({
+      sessionMethod: "dpop-access-token",
+      expiresAt: DateTime.makeUnsafe("2027-01-31T00:00:00.000Z"),
+    });
+    expect(
+      decodeSession({ ...bootstrap, session: { ...session, sessionMethod: "passkey" } }),
+    ).toBeUndefined();
   });
 
   it("decodes compact shell snapshots, compact thread.updated with reuse, thread.patched, and cursor", () => {

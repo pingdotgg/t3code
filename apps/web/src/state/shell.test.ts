@@ -16,6 +16,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { environmentCatalog } from "../connection/catalog";
 import {
   allEnvironmentShellsBootstrappedAtom,
+  allReachableShellsLiveAtom,
   createAllEnvironmentProjectSnapshotsReadyAtom,
   environmentShell,
 } from "./shell";
@@ -140,6 +141,7 @@ describe("all environment shells bootstrapped", () => {
     catalog: EnvironmentCatalogState,
     connections: Partial<Record<EnvironmentId, SupervisorConnectionState>> = {},
     live: readonly EnvironmentId[] = [],
+    atom = allEnvironmentShellsBootstrappedAtom,
   ): boolean {
     const registry = AtomRegistry.make({
       initialValues: [
@@ -157,7 +159,7 @@ describe("all environment shells bootstrapped", () => {
       ],
     });
     try {
-      return registry.get(allEnvironmentShellsBootstrappedAtom);
+      return registry.get(atom);
     } finally {
       registry.dispose();
     }
@@ -177,6 +179,19 @@ describe("all environment shells bootstrapped", () => {
         LOCAL,
       ]),
     ).toBe(true);
+  });
+
+  // A link opened sooner fails for good: no machine can take a project until it is connected.
+  it("opens links only once a live shell's environment is connected", () => {
+    const linksOpen = (phase: SupervisorConnectionState["phase"]) =>
+      bootstrapped(
+        catalogState([LOCAL]),
+        { [LOCAL]: connectionState(phase) },
+        [LOCAL],
+        allReachableShellsLiveAtom,
+      );
+    expect(linksOpen("connecting")).toBe(false);
+    expect(linksOpen("connected")).toBe(true);
   });
 
   it("settles with no environments when no primary is expected", () => {

@@ -40,7 +40,8 @@ export function resolveThreadOutboxDeliveryAction(input: {
     return input.environmentConnected && input.shellStatus === "live" ? "send" : "wait";
   }
   if (!input.threadExists) {
-    return input.shellStatus === "live" &&
+    return input.environmentConnected &&
+      input.shellStatus === "live" &&
       (input.familyRead === undefined || input.familyRead === "settled")
       ? "remove"
       : "wait";

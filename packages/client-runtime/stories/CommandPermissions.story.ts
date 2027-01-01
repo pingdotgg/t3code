@@ -216,6 +216,11 @@ describe("Spec: Command Permissions and Scope Enforcement", () => {
       // A host that does not send the bootstrap it advertises is asked over HTTP.
       Story.advance("1 second"),
       Commands.expectSession(box, { permissions: [], requests: 2 }),
+      // So is one whose session this client cannot read, at once.
+      Shell.reconnect(box, { minGeneration: 4 }),
+      Shell.acceptSub(box),
+      Shell.pushBootstrap(box, { session: undefined }),
+      Commands.expectSession(box, { permissions: [], requests: 3 }),
 
       Commands.prepareSession(older, granted),
       Shell.open(older),

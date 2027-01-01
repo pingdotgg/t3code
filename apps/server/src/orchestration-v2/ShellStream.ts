@@ -909,13 +909,14 @@ export const composeCurrentShellStream = <
       initial: Stream.empty,
       tail: Stream.unwrap(
         Effect.gen(function* () {
-          // Live rows wait for one try: without the ids, each transcript update rebuilds a row.
+          // Live rows wait briefly for one try: without the ids, each transcript update rebuilds a
+          // row. The client is told it is synchronized, so nothing else would end a longer wait.
           const tried = yield* Deferred.make<void>();
           yield* retryForSynchronizedShell(
             "active subagents",
             Effect.ensuring(input.addActiveSubagents, Deferred.succeed(tried, undefined)),
           ).pipe(Effect.forkScoped);
-          yield* Deferred.await(tried);
+          yield* Deferred.await(tried).pipe(Effect.timeoutOption("1 second"));
           return input.live;
         }),
       ),

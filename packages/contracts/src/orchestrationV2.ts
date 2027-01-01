@@ -14,6 +14,7 @@ import {
   AgentFeedbackTrace,
 } from "./agentFeedback.ts";
 import {
+  ForwardCompatibleOptional,
   GitRefName,
   CheckpointId,
   CheckpointRef,
@@ -3199,9 +3200,10 @@ export const OrchestrationV2ShellBootstrap = Schema.Struct({
   omitOlderSettled: Schema.Boolean,
   /**
    * What `GET /api/auth/session` answers for the credential that opened this socket. The socket
-   * keeps these grants until it closes, so it holds for no other connection.
+   * keeps these grants until it closes, so it holds for no other connection. Absent when a newer
+   * host sends one this client cannot read, which must not fail its thread list.
    */
-  session: AuthSessionState,
+  session: ForwardCompatibleOptional(Schema.toCodecJson(AuthSessionState)),
   serverTime: IsoDateTime,
   eventLogId: Schema.String,
   /** The newest committed sequence when the client subscribed. */

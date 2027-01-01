@@ -26,6 +26,7 @@ import {
   applyShellStreamWireOptions,
   bufferShellLiveStream,
   coalesceShellApplicationEvents,
+  composeCurrentShellStream,
   composeShellStreamWithEnrichment,
   dedupeShellEnrichment,
   diffThreadShell,
@@ -383,6 +384,27 @@ describe("guardShellChains", () => {
     }),
   );
 });
+
+it.effect(
+  "live rows follow the marker of a current shell when its subagent read never settles",
+  () =>
+    Effect.gen(function* () {
+      const items = yield* Queue.unbounded<OrchestrationV2ShellStreamItem>();
+      yield* composeCurrentShellStream({
+        answer: [{ kind: "synchronized" }],
+        addActiveSubagents: Effect.never,
+        loadIdentities: Effect.succeed(Stream.empty),
+        live: Stream.make({ kind: "cursor" as const, sequence: 2 }),
+        enrichment: Stream.empty,
+      }).pipe(
+        Stream.runForEach((item) => Queue.offer(items, item)),
+        Effect.forkScoped,
+      );
+      expect(yield* Queue.take(items)).toEqual({ kind: "synchronized" });
+      yield* TestClock.adjust("1 second");
+      expect(yield* Queue.take(items)).toEqual({ kind: "cursor", sequence: 2 });
+    }),
+);
 
 describe("loadSubscriberShellSnapshot", () => {
   const settled = (index: number, overrides: Partial<OrchestrationV2ThreadShell> = {}) => {
