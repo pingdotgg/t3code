@@ -120,6 +120,43 @@ describe("environment grouping", () => {
     expect(scope.scopedProjectKeys).toEqual(new Set(["env-remote:project-1"]));
   });
 
+  it("keeps saved scope order while showing pinned projects first and resolving scratch aliases", () => {
+    const groups = buildSidebarProjectSnapshots({
+      projects: [
+        makeProject(),
+        makeProject({ id: ProjectId.make("scratch"), workspaceRoot: "/scratch", isScratch: true }),
+        makeProject({
+          id: ProjectId.make("pin"),
+          workspaceRoot: "/pin",
+          pinnedAt: "2026-01-01T00:00:00Z",
+        }),
+        makeProject({
+          id: ProjectId.make("old"),
+          workspaceRoot: "/old",
+          archivedAt: "2026-01-01T00:00:00Z",
+        }),
+      ],
+      groupScratchProjects: true,
+      settings: defaultGroupingSettings,
+      primaryEnvironmentId,
+      resolveEnvironmentLabel: () => null,
+    });
+    const scratch = groups.find((group) => group.isScratch)!;
+    const keys = [
+      "missing",
+      "env-primary:/scratch",
+      "env-primary:/old",
+      "env-primary:/pin",
+      scratch.projectKey,
+    ];
+    const scope = resolveSidebarProjectScope({ groups, keys });
+    expect(scope.projectScopeKeys).toEqual(["missing", scratch.projectKey, "env-primary:/pin"]);
+    expect(scope.projectGroups.map((group) => group.id)).toEqual(["pin", "scratch"]);
+    expect(
+      resolveSidebarProjectScope({ groups, keys, canClearMissingScope: true }).projectScopeKeys,
+    ).toEqual([scratch.projectKey, "env-primary:/pin"]);
+  });
+
   it("dedupes stale project rows before logical grouping", () => {
     const staleWithoutRepositoryIdentity = makeProject({
       id: ProjectId.make("project-stale"),
