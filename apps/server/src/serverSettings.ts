@@ -726,12 +726,15 @@ type SkippedRawEntries = ReadonlyArray<readonly [string, unknown]>;
 interface SkippedProviderInstances {
   readonly ids: ReadonlyArray<string>;
   readonly topLevel: ReadonlyArray<readonly [ProviderInstanceMapKey, SkippedRawEntries]>;
+  /** Legacy `providers` entries that cannot migrate until the skipped instance is repaired. */
+  readonly legacyProviders: SkippedRawEntries;
   readonly projectProviderInstances: ReadonlyArray<readonly [string, SkippedRawEntries]>;
 }
 
 const EMPTY_SKIPPED_PROVIDER_INSTANCES: SkippedProviderInstances = {
   ids: [],
   topLevel: [],
+  legacyProviders: [],
   projectProviderInstances: [],
 };
 
@@ -799,7 +802,19 @@ function skipInvalidProviderInstances(file: unknown): {
   if (skippedIds.size === 0) return { file, skipped: EMPTY_SKIPPED_PROVIDER_INSTANCES };
   return {
     file: nextFile,
-    skipped: { ids: [...skippedIds], topLevel, projectProviderInstances },
+    skipped: {
+      ids: [...skippedIds],
+      topLevel,
+      legacyProviders: isPlainRecord(file.providers)
+        ? Object.entries(file.providers).filter(([id]) =>
+            topLevel.some(
+              ([key, entries]) =>
+                key === "providerInstances" && entries.some(([skippedId]) => skippedId === id),
+            ),
+          )
+        : [],
+      projectProviderInstances,
+    },
   };
 }
 
@@ -824,6 +839,9 @@ function restoreSkippedProviderInstances(
   for (const [key, entries] of skipped.topLevel) {
     next[key] = mergeSkippedEntries(next[key], entries);
   }
+  if (skipped.legacyProviders.length > 0) {
+    next.providers = Object.fromEntries(skipped.legacyProviders);
+  }
   if (skipped.projectProviderInstances.length > 0) {
     const mergedProjects = new Map<string, unknown>(
       Object.entries(
@@ -841,6 +859,32 @@ function restoreSkippedProviderInstances(
     next.projectSettingsOverrides = Object.fromEntries(mergedProjects);
   }
   return next;
+}
+
+/** The id of a skipped entry that `requested` would overwrite before the user has repaired it. */
+function findReplacedSkippedId(
+  current: ServerSettings,
+  requested: ServerSettings,
+  skipped: SkippedProviderInstances,
+): string | undefined {
+  const findAdded = (
+    before: object | null | undefined,
+    after: object | null | undefined,
+    raw: SkippedRawEntries,
+  ) => raw.find(([id]) => Object.hasOwn(after ?? {}, id) && !Object.hasOwn(before ?? {}, id))?.[0];
+  for (const [key, entries] of skipped.topLevel) {
+    const id = findAdded(current[key], requested[key], entries);
+    if (id !== undefined) return id;
+  }
+  for (const [projectId, entries] of skipped.projectProviderInstances) {
+    const id = findAdded(
+      current.projectSettingsOverrides[ProjectId.make(projectId)]?.providerInstances,
+      requested.projectSettingsOverrides[ProjectId.make(projectId)]?.providerInstances,
+      entries,
+    );
+    if (id !== undefined) return id;
+  }
+  return undefined;
 }
 
 /** Drivers read `config.binaryPath` only, so one written beside `driver` moves into `config`. */
@@ -969,6 +1013,7 @@ function migrateLegacyProviderSettings(
     readonly providerName: string;
     readonly providerInstanceId: string | null;
   }>,
+  skippedInstanceIds: ReadonlySet<string>,
 ): ServerSettings {
   const usedProviders = new Set<string>(providerHistory.map(({ providerName }) => providerName));
   const usedProviderInstances = new Set<string>(
@@ -998,6 +1043,7 @@ function migrateLegacyProviderSettings(
     if (Array.isArray(blob)) continue;
     const driver = kind;
     const instanceId = defaultInstanceIdForDriver(driver);
+    if (skippedInstanceIds.has(instanceId)) continue;
     const { enabled: rawEnabled, ...config } = blob as Record<string, unknown>;
     const existing = providerInstances[instanceId];
     if (existing !== undefined) {
@@ -1433,7 +1479,16 @@ const make = Effect.gen(function* () {
       normalizeProviderInstances(
         legacyProviders === undefined
           ? settings
-          : migrateLegacyProviderSettings(settings, legacyProviders, yield* readProviderHistory),
+          : migrateLegacyProviderSettings(
+              settings,
+              legacyProviders,
+              yield* readProviderHistory,
+              new Set(
+                skippedProviderInstances.topLevel.flatMap(([key, entries]) =>
+                  key === "providerInstances" ? entries.map(([id]) => id) : [],
+                ),
+              ),
+            ),
       ),
     );
     const folded = settingsFileTrusted
@@ -1467,9 +1522,14 @@ const make = Effect.gen(function* () {
     const migrated = settingsFileTrusted
       ? yield* moveInlineSettingsSecrets(sourceControlMigration.settings)
       : folded;
+    // Entries held for a skipped instance stay in the file, so they alone must not rewrite it.
+    const heldLegacyProviderCount = skippedProviderInstances.legacyProviders.length;
+    const onlyHeldLegacyProviders =
+      heldLegacyProviderCount > 0 &&
+      heldLegacyProviderCount === Object.keys(legacyProviders ?? {}).length;
     if (
       migrated !== loaded ||
-      (settingsFileTrusted && legacyProviders !== undefined) ||
+      (settingsFileTrusted && legacyProviders !== undefined && !onlyHeldLegacyProviders) ||
       hasLegacySourceControl
     ) {
       yield* writeSettingsAtomically(migrated, skippedProviderInstances);
@@ -1801,15 +1861,7 @@ const make = Effect.gen(function* () {
           if (!guard(snapshot)) return snapshot;
         }
         const requested = yield* update(current);
-        // Saving a skipped entry's id would overwrite the raw entry the user has yet to repair.
-        const replacedId = skippedProviderInstances.topLevel
-          .flatMap(([key, entries]) => (key === "providerInstances" ? entries : []))
-          .map(([id]) => id)
-          .find(
-            (id) =>
-              Object.hasOwn(requested.providerInstances, id) &&
-              !Object.hasOwn(current.providerInstances, id),
-          );
+        const replacedId = findReplacedSkippedId(current, requested, skippedProviderInstances);
         if (replacedId !== undefined) {
           return yield* new ServerSettingsError({
             settingsPath,
