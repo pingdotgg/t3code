@@ -1565,9 +1565,7 @@ export const layer = Layer.effect(
             : null;
       // A shell can still start in a removed checkout that holds only build leftovers.
       const cwd =
-        thread !== null &&
-        root !== undefined &&
-        Option.isSome(yield* findRemovedWorktree(thread, "thread"))
+        thread && root !== undefined && Option.isSome(yield* findRemovedWorktree(thread, "thread"))
           ? root
           : (worktreePath ?? root);
       if (cwd === undefined) return "Could not find the project folder for the gate script.";

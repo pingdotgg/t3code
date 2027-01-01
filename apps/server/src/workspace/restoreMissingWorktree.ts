@@ -124,27 +124,26 @@ export const makeFindRemovedWorktree = Effect.fn("makeFindRemovedWorktree")(func
         ? Option.some(worktreePath)
         : Option.none<string>();
     }
-    const checkouts = [
-      ...(taskFolder.projectIsWorktree ? [taskFolder.projectPath] : []),
-      ...taskFolder.repositories.map((entry) => entry.worktreePath),
-    ];
+    let matches = isRemoved;
     if (scope === "thread") {
       if (!(yield* isRemoved(worktreePath))) return Option.none<string>();
-      if (checkouts.includes(worktreePath)) return Option.some(worktreePath);
-      // Git can register the resolved path of a checkout under a symlinked worktrees directory.
+      // Git can register the resolved path under a symlinked worktrees directory.
       const key = yield* workspaceKey(worktreePath);
-      return yield* Effect.findFirst(checkouts, (checkout) =>
-        workspaceKey(checkout).pipe(Effect.map((candidate) => candidate === key)),
-      );
-    }
-    // A project folder that is not a checkout itself may hold nothing but its repositories' links.
-    if (
+      matches = (checkout) => Effect.map(workspaceKey(checkout), (candidate) => candidate === key);
+    } else if (
+      // A project folder that is not a checkout itself may hold nothing but its repositories' links.
       !taskFolder.projectIsWorktree &&
       !(yield* fileSystem.exists(taskFolder.projectPath).pipe(Effect.orElseSucceed(() => true)))
     ) {
       return Option.some(taskFolder.projectPath);
     }
-    return yield* Effect.findFirst(checkouts, isRemoved);
+    return yield* Effect.findFirst(
+      [
+        ...(taskFolder.projectIsWorktree ? [taskFolder.projectPath] : []),
+        ...taskFolder.repositories.map((entry) => entry.worktreePath),
+      ],
+      matches,
+    );
   });
 });
 
