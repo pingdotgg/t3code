@@ -437,22 +437,24 @@ export const removeLinkedWorktree = Effect.fn("WorktreeRemoval.removeLinkedWorkt
       );
   }
 
-  const failedToDelete = (cause: unknown, reason = "") =>
-    refuse(`failed to delete '${worktreePath}'${reason}`, cause);
+  const failedToDelete = (cause: unknown) => refuse(`failed to delete '${worktreePath}'`, cause);
   const folderFailure = yield* runRemovalWorker([
     "__remove-worktree-contents",
     worktreePath,
     path.join(adminDir, REMOVAL_MARK),
     String(process.pid),
   ]).pipe(
-    Effect.mapError((cause) => failedToDelete(cause)),
+    Effect.mapError(failedToDelete),
     // Synchronous spawn throws (such as E2BIG) arrive as defects.
     Effect.catchDefect((cause) => Effect.fail(failedToDelete(cause))),
   );
   if (folderFailure !== undefined) {
     // A failed move also names where the files were headed, which is gone once they are back.
     const reason = /^\w*Error: (.+?)(?: -> '.*)?$/m.exec(folderFailure)?.[1];
-    return yield* failedToDelete(folderFailure, reason && `: ${reason}`);
+    return yield* refuse(
+      `failed to delete '${worktreePath}'${reason === undefined ? "" : `: ${reason}`}`,
+      folderFailure,
+    );
   }
   // The folder is gone, so Git only drops the worktree's metadata. The caller's `cwd` may
   // have been inside it; the common Git directory survives, and is named explicitly
