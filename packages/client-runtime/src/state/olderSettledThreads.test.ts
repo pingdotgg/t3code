@@ -22,6 +22,7 @@ import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import * as TestClock from "effect/testing/TestClock";
 
+import type { ConnectionCatalogEntry } from "../connection/catalog.ts";
 import {
   AVAILABLE_CONNECTION_STATE,
   PrimaryConnectionTarget,
@@ -265,11 +266,15 @@ const makeAtoms = Effect.fn(function* () {
     _environmentId,
     stream,
   ) => Stream.provideService(stream, EnvironmentSupervisor.EnvironmentSupervisor, supervisor);
+  const entries = yield* SubscriptionRef.make<ReadonlyMap<EnvironmentId, ConnectionCatalogEntry>>(
+    new Map([[environmentId, { target: TARGET, profile: Option.none(), enabled: true }]]),
+  );
   const runtime = Atom.runtime(
     Layer.mergeAll(
       Layer.succeed(
         EnvironmentRegistry.EnvironmentRegistry,
         EnvironmentRegistry.EnvironmentRegistry.of({
+          entries,
           run,
           followStream,
         } as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"]),
@@ -345,6 +350,60 @@ const patched = (
   }) as unknown as ShellStreamEvent;
 
 describe("createOlderSettledThreadAtoms", () => {
+  it.effect("counts and pages only the delegated tasks of environments this client lacks", () =>
+    Effect.gen(function* () {
+      const { replies, requests, atoms, registry, setShell, until } = yield* makeAtoms();
+      const elsewhere = EnvironmentId.make("env-elsewhere");
+      const task = (id: string, from: EnvironmentId) => ({
+        ...row(id, { settledDay: 20 }),
+        delegatedFrom: { environmentId: from, threadId: ThreadId.make("parent"), title: "P" },
+      });
+      const snapshot = liveSnapshot([]);
+      setShell({
+        generation: 1,
+        snapshot: Option.some({
+          ...snapshot,
+          olderSettled: {
+            before,
+            asOfSequence: 3,
+            counts: [{ projectId: project, count: 1 }],
+            delegatedCounts: [
+              { environmentId, projectId: project, count: 5 },
+              { environmentId: elsewhere, projectId: project, count: 2 },
+            ],
+          },
+        }),
+      });
+      const scope = { environmentId, projectIds: null };
+      const listed = atoms.olderSettledAtom(environmentId);
+      registry.mount(listed);
+      const older = yield* until(listed, (value) => value?.delegatedFrom !== undefined);
+      const threads = [{ environmentId, source: task("orphan", elsewhere) }];
+      const unloaded = (value: OlderSettled | null) =>
+        unloadedOlderSettledCount({ olderSettled: () => value, scopes: [scope], threads });
+      expect(unloaded(older)).toBe(2);
+      // Removing the project deletes the hidden tasks too.
+      expect(unloaded(registry.get(atoms.withAllDelegatedAtom(environmentId)))).toBe(7);
+
+      yield* Queue.offer(
+        replies,
+        Effect.succeed({ snapshotSequence: 3, threads: [task("orphan", elsewhere)], counts: [] }),
+      );
+      const pages = atoms.pagesAtom(scope, 1);
+      registry.mount(pages);
+      yield* until(pages, (value) => value.reads.length === 1);
+      expect(requests).toEqual([
+        {
+          before: { settledAt: before },
+          delegatedFromEnvironmentIds: [elsewhere],
+          limit: 25,
+          compactShell: true,
+          compactIds: true,
+        },
+      ]);
+    }),
+  );
+
   it.effect("reads pages in order until a short one, and retries a failed page", () =>
     Effect.gen(function* () {
       const { replies, requests, atoms, registry, setShell, until } = yield* makeAtoms();

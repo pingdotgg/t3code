@@ -69,7 +69,7 @@ export function readUnloadedThreadCount(
 ): number {
   return unloadedOlderSettledCount({
     olderSettled: (environmentId) =>
-      appAtomRegistry.get(olderSettledThreads.olderSettledAtom(environmentId)),
+      appAtomRegistry.get(olderSettledThreads.withAllDelegatedAtom(environmentId)),
     scopes: [...new Set(members.map((member) => member.environmentId))].map((environmentId) => ({
       environmentId,
       projectIds: members.flatMap((member) =>
@@ -152,7 +152,7 @@ export const environmentThreadShells = createEnvironmentThreadShellAtoms({
 });
 export const projectHasThreadsAtom = createProjectHasThreadsAtom({
   threadRefsByProject: environmentThreadShells.environmentThreadRefsByProjectAtom,
-  olderSettled: olderSettledThreads.olderSettledAtom,
+  olderSettled: olderSettledThreads.withAllDelegatedAtom,
 });
 
 // Kept outside the atom, so a rebuild of it does not look like a return to the steady rows.
