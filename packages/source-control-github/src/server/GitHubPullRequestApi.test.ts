@@ -3753,6 +3753,27 @@ layer("GitHubPullRequestApi.layer", (it) => {
     }),
   );
 
+  // A private repository on GitHub Free keeps listing its saved rulesets without enforcing them.
+  it.effect("does not wait for a required check GitHub does not enforce", () =>
+    Effect.gen(function* () {
+      const answer = coreResponse({
+        mergeStateStatus: "CLEAN",
+        baseRef: {
+          compare: null,
+          refUpdateRule: null,
+          rules: branchRules([requiredChecksRule("legacy-ci")]),
+        },
+        commits: { nodes: [{ commit: { statusCheckRollup: null } }] },
+      });
+      mockedExecute.mockReturnValue(Effect.succeed(output(encodeJson(answer))));
+      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+      const detail = yield* cli.getPullRequestDetail(pullRequestInput);
+      expect(detail.checks).toEqual([]);
+      const refresh = yield* cli.getPullRequestChecks(pullRequestInput);
+      expect(refresh?.checks).toEqual([]);
+    }),
+  );
+
   it.effect("uses the test merge commit's checks without changing the PR head", () =>
     Effect.gen(function* () {
       const rollup = (name: string) => ({
