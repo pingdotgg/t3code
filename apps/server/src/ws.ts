@@ -5052,24 +5052,24 @@ const layerWsRpc = (
                 ),
               ),
           [WS_METHODS.vcsCreateRef]: (input) =>
-            (input.switchRef
+            input.switchRef
               ? captureBeforeCheckout("GitWorkflowService.createRef", input.cwd).pipe(
                   Effect.flatMap((beforeCheckout) =>
-                    gitWorkflow.createRef(input, { beforeCheckout }),
+                    gitWorkflow.createRef(input, {
+                      beforeCheckout,
+                      afterCheckout: vcsStatusBroadcaster.refreshAfterCheckout(input.cwd),
+                    }),
                   ),
                 )
-              : gitWorkflow.createRef(input)
-            ).pipe(
-              Effect.tap(() =>
-                input.switchRef
-                  ? vcsStatusBroadcaster.refreshAfterCheckout(input.cwd)
-                  : refreshStatusForCwd(input.cwd),
-              ),
-            ),
+              : gitWorkflow.createRef(input).pipe(Effect.tap(() => refreshStatusForCwd(input.cwd))),
           [WS_METHODS.vcsSwitchRef]: (input) =>
             captureBeforeCheckout("GitWorkflowService.switchRef", input.cwd).pipe(
-              Effect.flatMap((beforeCheckout) => gitWorkflow.switchRef(input, { beforeCheckout })),
-              Effect.tap(() => vcsStatusBroadcaster.refreshAfterCheckout(input.cwd)),
+              Effect.flatMap((beforeCheckout) =>
+                gitWorkflow.switchRef(input, {
+                  beforeCheckout,
+                  afterCheckout: vcsStatusBroadcaster.refreshAfterCheckout(input.cwd),
+                }),
+              ),
             ),
           [WS_METHODS.vcsInit]: (input) =>
             vcsProvisioning

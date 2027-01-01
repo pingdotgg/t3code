@@ -248,6 +248,11 @@ export interface GitCommitOptions {
   };
 }
 
+export interface GitSwitchRefOptions {
+  /** Resolves when nobody waits for the switch: it still completes, but without waiting for hooks. */
+  readonly abandoned?: Effect.Effect<void>;
+}
+
 export interface GitDeleteLocalBranchInput {
   readonly cwd: string;
   readonly refName: string;
@@ -695,9 +700,11 @@ export class GitVcsDriver extends Context.Service<
     ) => Effect.Effect<GitRenameBranchResult, GitCommandError>;
     readonly createRef: (
       input: VcsCreateRefInput & { readonly startPoint?: string },
+      options?: GitSwitchRefOptions,
     ) => Effect.Effect<VcsCreateRefResult, GitCommandError>;
     readonly switchRef: (
       input: VcsSwitchRefInput,
+      options?: GitSwitchRefOptions,
     ) => Effect.Effect<VcsSwitchRefResult, GitCommandError>;
     readonly initRepo: (input: VcsInitInput) => Effect.Effect<void, GitCommandError>;
     /** Drops cached refs after something outside this driver changed them, such as a clone into `cwd`. */
