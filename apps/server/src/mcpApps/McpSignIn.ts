@@ -711,7 +711,7 @@ const make = Effect.gen(function* () {
     // Only one that can use the grant: the same client and registration mode, not just the address.
     for (const server of theirs) {
       if (server.transport.type !== "http" || server.transport.url !== url) continue;
-      if (Option.isSome(oauth) && (yield* oauth.value.holdsToken(server))) return true;
+      if (Option.isSome(oauth) && (yield* oauth.value.signsIn(server))) return true;
     }
     return false;
   });
