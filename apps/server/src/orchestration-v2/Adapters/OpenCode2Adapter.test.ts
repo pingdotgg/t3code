@@ -4728,15 +4728,11 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       yield* turn.interrupt({ requestRuntimeRestart: true });
       assert.equal((yield* turn.awaitTerminal()).status, "interrupted");
       yield* Deferred.succeed(resume, undefined);
-      const stopped = yield* Deferred.await(childInterrupted).pipe(
-        Effect.timeoutOption("2 seconds"),
-        TestClock.withLive,
-      );
-      assert.isTrue(Option.isSome(stopped), "the subagent was never interrupted");
       yield* harness.awaitEventOf(
         "provider_thread.updated",
         (e) => e.providerThread.nativeMetadata?.modelSelection?.model === "opencode/after",
       );
+      assert.isTrue(yield* Deferred.isDone(childInterrupted), "the subagent was never interrupted");
       assert.lengthOf(offers, 0);
     }),
   );
@@ -4768,10 +4764,9 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           ...req("rpc.call", "<any>", { output: null }),
           ...recovered,
           ...activeSeq(),
-          ...recovered,
-          ...activeSeq(),
           ...shellOut("", 0),
           ...req("shell.remove", { id: "sh_gap", "location[directory]": WORK }),
+          ...activeSeq(),
           execInt(),
           modelSel(SESSION, "after"),
         ],
