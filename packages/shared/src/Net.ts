@@ -6,7 +6,12 @@ import * as Context from "effect/Context";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 
-import { isWildcardHost, listensOnLoopback, normalizeHostname } from "./hostClassification.ts";
+import {
+  formatHostForUrl,
+  isWildcardHost,
+  listensOnLoopback,
+  normalizeHostname,
+} from "./hostClassification.ts";
 
 const WILDCARD_PORT_ATTEMPTS = 8;
 
@@ -22,7 +27,7 @@ export class NetListenError extends Schema.TaggedError<NetListenError>()("NetLis
   cause: Schema.Defect(),
 }) {
   override get message(): string {
-    return `Cannot listen on ${this.host}:${this.port} (${this.code}).`;
+    return `Cannot listen on ${formatHostForUrl(this.host)}:${this.port} (${this.code}).`;
   }
 }
 
