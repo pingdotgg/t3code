@@ -817,10 +817,14 @@ type CheckRules = Partial<PullRequestRefUpdateRule> & {
 
 // GitHub's rollup only lists checks that reported. Compare the raw names before deduplication
 // qualifies jobs with their workflow names. A skipped matrix can leave every shard unreported.
+// A plan without protected branches keeps listing saved rules it does not enforce, and no field
+// says so. A pull request GitHub would merge now is not held by any check that has yet to report.
 function missingRequiredChecks(
   ref: CheckRules | null | undefined,
   reported: ReadonlyArray<CheckFields>,
+  mergeStateStatus: string,
 ): ReadonlyArray<CheckFields> {
+  if (IMMEDIATELY_MERGEABLE.has(mergeStateStatus)) return [];
   const missing = new Set<string>();
   for (const context of ref?.refUpdateRule?.requiredStatusCheckContexts ?? []) {
     const name = trimmed(context);
@@ -1206,7 +1210,7 @@ function linkedChecksState(pr: LinkedPullRequest) {
   const reported = nodesOf(contexts).filter(
     (node) => node.__typename === "CheckRun" || node.__typename === "StatusContext",
   );
-  if (missingRequiredChecks(pr.baseRef, reported).length === 0) return rollup;
+  if (missingRequiredChecks(pr.baseRef, reported, pr.mergeStateStatus).length === 0) return rollup;
   // A rollup without its contexts cannot establish which required checks reported.
   if (source.statusCheckRollup !== null && contexts === undefined) return null;
   return contexts?.pageInfo.hasNextPage ? undefined : "pending";
@@ -1363,7 +1367,7 @@ export function toPullRequestCore(
   const reported = all?.contexts ?? toCheckContexts(nodesOf(contexts));
   const missing =
     pr.state === "OPEN" && "mergeStateStatus" in pr && !checksTruncated
-      ? missingRequiredChecks(pr.baseRef, reported)
+      ? missingRequiredChecks(pr.baseRef, reported, pr.mergeStateStatus)
       : [];
   const removal = "mergeQueueRemovals" in pr ? nodesOf(pr.mergeQueueRemovals).at(-1) : undefined;
   return {
@@ -1554,7 +1558,10 @@ export function toPullRequestChecksRead(
   const page = toPullRequestCheckContextsPage(result);
   if (pr == null || page === null || page.truncated || pr.baseRef?.rules?.pageInfo.hasNextPage)
     return null;
-  const missing = pr.state === "OPEN" ? missingRequiredChecks(pr.baseRef, page.contexts) : [];
+  const missing =
+    pr.state === "OPEN"
+      ? missingRequiredChecks(pr.baseRef, page.contexts, pr.mergeStateStatus)
+      : [];
   return {
     state: toState(pr),
     headSha: page.headSha,

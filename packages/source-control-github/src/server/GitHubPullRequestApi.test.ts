@@ -1109,6 +1109,7 @@ layer("GitHubPullRequestApi.layer", (it) => {
         },
         stack: number === 7 ? { number: 3, size: 2, baseRefName: "main" } : null,
         stackEntry: number === 7 ? { position: 1 } : null,
+        mergeStateStatus: number === 9 ? "UNSTABLE" : "BLOCKED",
       });
       mockedExecute.mockReturnValueOnce(
         Effect.succeed(
@@ -1117,6 +1118,7 @@ layer("GitHubPullRequestApi.layer", (it) => {
               data: {
                 _0_repository: { pullRequest: node(7) },
                 _1_repository: { pullRequest: node(8) },
+                _2_repository: { pullRequest: node(9) },
               },
             }),
           ),
@@ -1125,7 +1127,7 @@ layer("GitHubPullRequestApi.layer", (it) => {
       const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
 
       const reads = yield* Effect.forEach(
-        [7, 8],
+        [7, 8, 9],
         (number) =>
           cli.getPullRequestSummary({
             cwd: "/w",
@@ -1136,7 +1138,7 @@ layer("GitHubPullRequestApi.layer", (it) => {
         { concurrency: "unbounded" },
       ).pipe(Effect.forkChild);
       yield* TestClock.adjust("10 millis");
-      const [seven, eight] = yield* Fiber.join(reads);
+      const [seven, eight, nine] = yield* Fiber.join(reads);
 
       assert.deepStrictEqual(
         {
@@ -1162,6 +1164,8 @@ layer("GitHubPullRequestApi.layer", (it) => {
       );
       assert.strictEqual(eight?.headBranch, "feat/8");
       assert.strictEqual(eight?.checksState, "pending");
+      // GitHub would merge nine as it is, so it does not enforce the saved required check.
+      assert.strictEqual(nine?.checksState, "passing");
       assert.deepStrictEqual(
         [seven?.stack, eight?.stack],
         [{ number: 3, size: 2, base: "main", position: 1 }, null],
@@ -1325,6 +1329,7 @@ layer("GitHubPullRequestApi.layer", (it) => {
                       baseRefName: "main",
                       headRefName: "feat/eight",
                       headRefOid: "abc123",
+                      mergeStateStatus: "CLEAN",
                       state: "OPEN",
                       isDraft: false,
                       mergeable: "MERGEABLE",
