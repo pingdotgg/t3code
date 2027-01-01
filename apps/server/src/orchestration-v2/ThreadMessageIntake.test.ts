@@ -343,6 +343,7 @@ it.effect("switches a user send to another provider only on a user-created threa
               resolveClientWorkspaceStrategy: () => Effect.succeed({ type: "root" }),
               retryPreparation: () => Effect.die("unused"),
               prepareRun: () => Effect.void,
+              admitChild: () => Effect.undefined,
             }),
           ),
           Effect.exit,
