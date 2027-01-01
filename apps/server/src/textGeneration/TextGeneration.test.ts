@@ -101,6 +101,7 @@ const PREFLIGHT_PRIMARY_STATES = [
   "all fail",
   "exhausted",
   "only third-party allowance exhausted",
+  "missing generator",
   "not installed",
   "disabled",
   "disabled, thread default model cannot generate text",
@@ -115,7 +116,7 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
     const fallback = ProviderInstanceId.make("claude_work");
     const projectId = ProjectId.make("project-a");
     const selection = {
-      instanceId: primary,
+      instanceId: primaryState === "missing generator" ? ProviderInstanceId.make("local") : primary,
       model: "chat-model",
       options: [{ id: "effort", value: "high" }],
     };
@@ -127,7 +128,11 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
     const calls: ModelSelection[] = [];
     const retry = primaryState === "two failures" || primaryState === "all fail";
     const gemini = ProviderInstanceId.make("antigravity");
-    const ids = retry || split ? [primary, fallback, gemini] : [primary, fallback];
+    // The ready built-in Claude account was never enabled or selected for this project.
+    const ids =
+      retry || split
+        ? [primary, ProviderInstanceId.make("claudeAgent"), fallback, gemini]
+        : [primary, fallback];
     const instances: ProviderInstance[] = ids.map((instanceId) => {
       const driver = ProviderDriverKind.make(instanceId === fallback ? "claudeAgent" : instanceId);
       const snapshot: ServerProvider = {
@@ -257,7 +262,10 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
       expect(Exit.isSuccess(generated)).toBe(primaryState === "two failures");
       return;
     }
-    if (primaryState === "disabled, fallback disabled for project") {
+    if (
+      primaryState === "missing generator" ||
+      primaryState === "disabled, fallback disabled for project"
+    ) {
       expect(Exit.isFailure(generated)).toBe(true);
       expect(calls).toEqual([]);
       return;

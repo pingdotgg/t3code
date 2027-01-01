@@ -6,9 +6,16 @@ import * as Layer from "effect/Layer";
 import type { ProjectId } from "@t3tools/contracts/baseSchemas";
 import { TextGenerationError } from "@t3tools/contracts/git";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import {
+  defaultInstanceIdForDriver,
+  type ProviderInstanceId,
+} from "@t3tools/contracts/providerInstance";
 import { isProviderAvailable, isProviderTextGenerationCapable } from "@t3tools/contracts/server";
-import { resolveProjectProviderInstanceEnabled } from "@t3tools/contracts/settings";
+import {
+  type ServerSettings as Settings,
+  providerInstanceConfigEnabledFlag,
+  resolveProjectProviderInstanceEnabled,
+} from "@t3tools/contracts/settings";
 import * as DateTime from "effect/DateTime";
 import {
   isAttachmentOnlyBootstrapPrompt,
@@ -98,7 +105,13 @@ export const make = Effect.gen(function* () {
     ) => Effect.Effect<A, TextGenerationError>,
     naming?: Pick<BranchNameGenerationInput, "message" | "responseTimeout">,
   ) {
-    const textGenerator = yield* textGenerators.runner(selection.instanceId);
+    const textGenerator = yield* textGenerators
+      .runner(selection.instanceId)
+      .pipe(
+        Effect.mapError(
+          (cause) => new TextGenerationError({ operation, detail: cause.detail, cause }),
+        ),
+      );
     const rejected = selection;
     if (textGenerator !== undefined && operation !== "generateReviewGuide") {
       return yield* invoke(
@@ -132,6 +145,24 @@ export const make = Effect.gen(function* () {
             (!selected.installed || selected.auth.status === "unauthenticated"))));
     // A retry can see the same account as both a default and a configured instance.
     const tried = new Set<ProviderInstanceId>();
+    const canUse = (settings: Settings, id: ProviderInstanceId) => {
+      if (!resolveProjectProviderInstanceEnabled(settings, projectId ?? null, id)) return false;
+      // Keep the existing preflight. After an error, a discovered login alone is not a backup.
+      if (tried.size === 0) return true;
+      const instance = settings.providerInstances[id];
+      const project = projectId ? settings.projectSettingsOverrides[projectId] : undefined;
+      const chosen =
+        project?.defaultModelSelection === undefined
+          ? settings.defaultModelSelection
+          : project.defaultModelSelection;
+      return (
+        chosen?.instanceId === id ||
+        project?.providerInstances?.[id]?.enabled === true ||
+        instance?.enabled === true ||
+        providerInstanceConfigEnabledFlag(instance?.config) === true ||
+        (instance !== undefined && id !== defaultInstanceIdForDriver(instance.driver))
+      );
+    };
     const next = Effect.gen(function* () {
       const settings = yield* serverSettings.getSettings.pipe(
         Effect.mapError(
@@ -150,7 +181,7 @@ export const make = Effect.gen(function* () {
           !tried.has(id) &&
           provider?.enabled === true &&
           provider.installed &&
-          resolveProjectProviderInstanceEnabled(settings, projectId ?? null, id) &&
+          canUse(settings, id) &&
           provider.auth.status !== "unauthenticated" &&
           provider.status !== "error" &&
           isProviderAvailable(provider) &&
@@ -210,7 +241,8 @@ export const make = Effect.gen(function* () {
         Effect.flatMap((service) => invoke(service, choice, text)),
       );
     const runPrimary = installationGate.execute(selection.instanceId, attempt(selection));
-    if (!naming) return yield* runPrimary;
+    // An unknown id can belong to a local generator removed since the caller read settings.
+    if (!naming || !selected) return yield* runPrimary;
 
     const primary = skipPrimary ? undefined : yield* Effect.result(runPrimary);
     if (primary?._tag === "Success") return primary.success;
@@ -233,18 +265,15 @@ export const make = Effect.gen(function* () {
           const settings = yield* serverSettings.getSettings.pipe(Effect.mapError(() => failure));
           const current = yield* isCurrent;
           if (!current) return yield* failure;
-          if (
-            !resolveProjectProviderInstanceEnabled(settings, projectId ?? null, choice.instanceId)
-          )
-            return;
+          if (!canUse(settings, choice.instanceId)) return;
           return yield* Effect.result(attempt(choice, text));
         }),
       );
     const backups = Effect.gen(function* () {
       if (primary) tried.add(rejected.instanceId);
       for (let choice = primary ? yield* next : selection; choice; choice = yield* next) {
-        tried.add(choice.instanceId);
         const result = yield* attemptBackup(choice);
+        tried.add(choice.instanceId);
         if (result?._tag === "Success") return result.success;
       }
       return yield* failure;
