@@ -111,8 +111,7 @@ const BADGE_PRESSABLE_LAYOUT = {
   marginRight: -10,
   padding: 10,
 };
-const FADE_OPACITY = 0.55;
-const FADE_STYLE = { opacity: FADE_OPACITY } as const;
+const TITLE_DIMMED_STYLE = { opacity: 0.55 } as const;
 const HIGHLIGHTED_TITLE_LAYOUT = {
   flexDirection: "row" as const,
   overflow: "hidden" as const,
@@ -174,8 +173,6 @@ export interface ThreadRowItemContent {
   readonly titleDimmed?: boolean;
   /** The list's search; the title shows its matches bold. */
   readonly searchQuery?: string;
-  /** Dims the whole card while its thread is busy. */
-  readonly fade?: boolean;
   readonly project: {
     readonly title: string;
     readonly workspaceRoot: string | null;
@@ -213,23 +210,14 @@ function isTextItem(token: SidebarRowToken): boolean {
 }
 
 /** apps/mobile's ThreadWorktreeSymbol: a folder with a branch badge, for a thread in a worktree. */
-function WorktreeIcon(props: {
-  readonly size: number;
-  readonly color: string;
-  readonly opacity: number;
-}) {
+function WorktreeIcon(props: { readonly size: number; readonly color: string }) {
   const badgeSize = Math.max(7, Math.round((9 * props.size) / 16));
   const offset = -Math.round(props.size / 6);
   return (
     <View layout={{ width: props.size, height: props.size }}>
-      <Icon name="folder" size={props.size} color={props.color} opacity={props.opacity} />
+      <Icon name="folder" size={props.size} color={props.color} />
       <View layout={{ position: "absolute", right: offset, bottom: offset }}>
-        <Icon
-          name="arrow.triangle.branch"
-          size={badgeSize}
-          color={props.color}
-          opacity={props.opacity}
-        />
+        <Icon name="arrow.triangle.branch" size={badgeSize} color={props.color} />
       </View>
     </View>
   );
@@ -242,9 +230,6 @@ export function renderThreadRowToken(
   theme: Theme,
   m: MessageResolver = mNow,
 ): ReactNode {
-  const fade = content.fade === true;
-  const opacity = fade ? FADE_OPACITY : 1;
-  const dimStyle = fade ? FADE_STYLE : undefined;
   const foreground = content.tone?.foreground ?? theme.foreground;
   const tertiary = content.tone?.tertiary ?? theme.tertiary;
 
@@ -255,8 +240,8 @@ export function renderThreadRowToken(
         return (
           <HighlightedTitle
             parts={parts}
-            color={foreground}
-            style={content.titleDimmed || fade ? FADE_STYLE : undefined}
+            color={content.titleColor ?? foreground}
+            style={content.titleDimmed ? TITLE_DIMMED_STYLE : undefined}
           />
         );
       }
@@ -269,7 +254,7 @@ export function renderThreadRowToken(
           numberOfLines={token.form === "truncate" ? 1 : 2}
           ellipsizeMode="tail"
           {...(TITLE_TEXT_LAYOUT === undefined ? {} : { layout: TITLE_TEXT_LAYOUT })}
-          style={content.titleDimmed || fade ? FADE_STYLE : undefined}
+          style={content.titleDimmed ? TITLE_DIMMED_STYLE : undefined}
         >
           {content.title}
         </Text>
@@ -284,7 +269,6 @@ export function renderThreadRowToken(
           faviconPath={content.project.faviconPath}
           projectIcon={content.project.projectIcon}
           size={PROJECT_ICON_SIZE}
-          opacity={opacity}
           {...(content.projectIconFallbacks === undefined
             ? {}
             : { fallbackProjects: content.projectIconFallbacks })}
@@ -300,7 +284,6 @@ export function renderThreadRowToken(
           numberOfLines={1}
           iosRenderer="core-text"
           ellipsizeMode="tail"
-          style={dimStyle}
         >
           {content.projectDisplayName}
         </Text>
@@ -311,11 +294,11 @@ export function renderThreadRowToken(
         ? MACHINE_SYMBOLS[content.environmentMachine]
         : "desktopcomputer";
       if (token.form === "compact") {
-        return <Icon name={iconName} size={13} color={tertiary} opacity={opacity} />;
+        return <Icon name={iconName} size={13} color={tertiary} />;
       }
       return (
         <View layout={INLINE_ROW_LAYOUT}>
-          <Icon name={iconName} size={13} color={tertiary} opacity={opacity} />
+          <Icon name={iconName} size={13} color={tertiary} />
           <Text
             fontSize={13}
             lineHeight={METADATA_LINE_HEIGHT}
@@ -324,7 +307,6 @@ export function renderThreadRowToken(
             iosRenderer="core-text"
             ellipsizeMode="tail"
             layout={FLEX_SHRINK_LAYOUT}
-            style={dimStyle}
           >
             {content.environmentLabel}
           </Text>
@@ -335,9 +317,9 @@ export function renderThreadRowToken(
       const branchLabel = content.branch || (content.isWorktree ? m(msg("Detached HEAD")) : null);
       if (!branchLabel) return null;
       const branchIcon = content.isWorktree ? (
-        <WorktreeIcon size={13} color={tertiary} opacity={opacity} />
+        <WorktreeIcon size={13} color={tertiary} />
       ) : (
-        <Icon name="arrow.triangle.branch" size={13} color={tertiary} opacity={opacity} />
+        <Icon name="arrow.triangle.branch" size={13} color={tertiary} />
       );
       if (token.form === "compact") return branchIcon;
       return (
@@ -351,7 +333,6 @@ export function renderThreadRowToken(
             iosRenderer="core-text"
             ellipsizeMode="tail"
             layout={FLEX_SHRINK_LAYOUT}
-            style={dimStyle}
           >
             {branchLabel}
           </Text>
@@ -363,8 +344,8 @@ export function renderThreadRowToken(
       const pr = content.pr;
       const badge = (
         <View layout={INLINE_ROW_LAYOUT}>
-          <Icon name={pr.icon} size={12} color={pr.color} opacity={opacity} />
-          <Text fontSize={13} lineHeight={METADATA_LINE_HEIGHT} color={pr.color} style={dimStyle}>
+          <Icon name={pr.icon} size={12} color={pr.color} />
+          <Text fontSize={13} lineHeight={METADATA_LINE_HEIGHT} color={pr.color}>
             {pr.label}
           </Text>
         </View>
@@ -377,14 +358,13 @@ export function renderThreadRowToken(
       if (!issues || !first) return null;
       const badge = (
         <View layout={INLINE_ROW_LAYOUT}>
-          <Icon name="git.issue" size={12} color={tertiary} opacity={opacity} />
+          <Icon name="git.issue" size={12} color={tertiary} />
           <Text
             fontSize={13}
             lineHeight={METADATA_LINE_HEIGHT}
             color={tertiary}
             numberOfLines={1}
             iosRenderer="core-text"
-            style={dimStyle}
           >
             {issues.length === 1 ? first.displayKey.replace(/^#/, "") : `+${issues.length}`}
           </Text>
@@ -406,7 +386,7 @@ export function renderThreadRowToken(
           {historyDrivers.map((driver, index) => (
             // oxlint-disable-next-line react/no-array-index-key -- positional history slots
             <View key={index} layout={HISTORY_ICON_LAYOUT}>
-              <ProviderIcon driver={driver} size={12} opacity={0.3 * opacity} />
+              <ProviderIcon driver={driver} size={12} opacity={0.3} />
             </View>
           ))}
           <ProviderInstanceIcon
@@ -416,7 +396,6 @@ export function renderThreadRowToken(
             displayName={instance.displayName}
             accentColor={instance.accentColor}
             showBadge={instance.showBadge}
-            opacity={opacity}
           />
           {nameLabel === null ? null : (
             <Text
@@ -426,7 +405,6 @@ export function renderThreadRowToken(
               iosRenderer="core-text"
               ellipsizeMode="tail"
               layout={PROVIDER_NAME_LAYOUT}
-              style={dimStyle}
             >
               {nameLabel}
             </Text>
@@ -438,8 +416,8 @@ export function renderThreadRowToken(
       if (content.subagents <= 0) return null;
       return (
         <View layout={INLINE_ROW_LAYOUT}>
-          <Icon name="robot" size={12} color={tertiary} opacity={opacity} />
-          <Text fontSize={13} lineHeight={METADATA_LINE_HEIGHT} color={tertiary} style={dimStyle}>
+          <Icon name="robot" size={12} color={tertiary} />
+          <Text fontSize={13} lineHeight={METADATA_LINE_HEIGHT} color={tertiary}>
             {String(content.subagents)}
           </Text>
         </View>
@@ -453,7 +431,6 @@ export function renderThreadRowToken(
           color={content.tone?.time ?? theme.tertiary}
           numberOfLines={1}
           iosRenderer="core-text"
-          style={dimStyle}
         >
           {content.timeLabel}
         </Text>

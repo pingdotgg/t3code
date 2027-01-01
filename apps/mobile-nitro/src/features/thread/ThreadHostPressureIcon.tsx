@@ -59,7 +59,6 @@ export function showThreadHostPressureNote(note: ThreadHostPressureNote): void {
 export function ThreadHostPressureIcon(props: {
   readonly note: ThreadHostPressureNote;
   readonly color?: string;
-  readonly opacity?: number;
 }) {
   const theme = useTheme();
   return (
@@ -72,7 +71,6 @@ export function ThreadHostPressureIcon(props: {
         name="exclamationmark.triangle"
         size={11}
         color={props.color ?? theme.warningForeground}
-        opacity={props.opacity}
       />
     </Pressable>
   );
