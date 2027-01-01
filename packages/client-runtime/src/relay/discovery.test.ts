@@ -64,6 +64,7 @@ function status(
 
 const makeHarness = Effect.fn("RelayDiscoveryTest.makeHarness")(function* (
   reportsFirstNetworkStatus = true,
+  options?: RelayEnvironmentDiscovery.RelayEnvironmentDiscoveryOptions,
 ) {
   const networkStatus = yield* SubscriptionRef.make<NetworkStatus>("online");
   const listCalls = yield* Ref.make(0);
@@ -145,7 +146,10 @@ const makeHarness = Effect.fn("RelayDiscoveryTest.makeHarness")(function* (
       Stream.drop(reportsFirstNetworkStatus ? 0 : 1),
     ),
   });
-  const layer = RelayEnvironmentDiscovery.layer.pipe(
+  const layer = Layer.effect(
+    RelayEnvironmentDiscovery.RelayEnvironmentDiscovery,
+    RelayEnvironmentDiscovery.make(options),
+  ).pipe(
     Layer.provide(
       Layer.mergeAll(
         Layer.succeed(ManagedRelay.ManagedRelayClient, client),
@@ -319,6 +323,97 @@ describe("RelayEnvironmentDiscovery", () => {
           "offline",
         );
         expect(complete.refreshing).toBe(false);
+      }).pipe(Effect.provide(harness.layer));
+    }),
+  );
+
+  it.effect("a return to the app or to the network checks only machines without a connection", () =>
+    Effect.gen(function* () {
+      const [connected, other] = environments;
+      const harness = yield* makeHarness(true, {
+        isConnected: (environmentId) => Effect.succeed(environmentId === connected!.environmentId),
+      });
+      yield* Effect.gen(function* () {
+        const discovery = yield* RelayEnvironmentDiscovery.RelayEnvironmentDiscovery;
+        const requests = yield* Ref.get(harness.statusRequests);
+        for (const environment of environments) {
+          yield* Deferred.succeed(
+            requests.get(environment.environmentId)!,
+            status(environment, "offline"),
+          );
+        }
+        /** Lists the account again, and ends once every machine of that list has its answer. */
+        const relists = Effect.fnUntraced(function* (count: number) {
+          yield* harness.awaitListCalls(count);
+          yield* TestClock.adjust("1 second");
+          const { environments: listed, refreshing } = yield* SubscriptionRef.get(discovery.state);
+          expect(refreshing).toBe(false);
+          expect(listed.get(connected!.environmentId)?.availability).toBe("online");
+          expect(listed.get(other!.environmentId)?.availability).toBe("offline");
+        });
+        yield* discovery.refresh;
+        yield* relists(1);
+        expect(yield* Ref.get(harness.statusCalls)).toBe(1);
+
+        yield* harness.wake("application-active-long");
+        yield* relists(2);
+        expect(yield* Ref.get(harness.statusCalls)).toBe(2);
+
+        // As Android reports a network it had blocked in the background.
+        yield* SubscriptionRef.set(harness.networkStatus, "offline");
+        yield* TestClock.adjust("1 second");
+        yield* SubscriptionRef.set(harness.networkStatus, "online");
+        yield* relists(3);
+        expect(yield* Ref.get(harness.statusCalls)).toBe(3);
+
+        // Settings asks about all of them.
+        yield* discovery.refresh;
+        expect(yield* Ref.get(harness.statusCalls)).toBe(5);
+      }).pipe(Effect.provide(harness.layer));
+    }),
+  );
+
+  it.effect("checks only machines without a connection after launch, and all of them later", () =>
+    Effect.gen(function* () {
+      const [connected, other] = environments;
+      const connects = yield* Deferred.make<void>();
+      const harness = yield* makeHarness(true, {
+        // Still connecting when the list arrives.
+        isConnected: (environmentId) =>
+          environmentId === connected!.environmentId
+            ? Deferred.await(connects).pipe(Effect.as(true))
+            : Effect.succeed(false),
+      });
+      yield* Effect.gen(function* () {
+        const discovery = yield* RelayEnvironmentDiscovery.RelayEnvironmentDiscovery;
+        const requests = yield* Ref.get(harness.statusRequests);
+        for (const environment of environments) {
+          yield* Deferred.succeed(
+            requests.get(environment.environmentId)!,
+            status(environment, "offline"),
+          );
+        }
+        const availability = (environment: RelayClientEnvironmentRecord) =>
+          SubscriptionRef.get(discovery.state).pipe(
+            Effect.map((state) => state.environments.get(environment.environmentId)?.availability),
+          );
+        const launch = yield* Effect.forkChild(discovery.refresh);
+        // A machine that is not connected does not wait for the one that is.
+        yield* SubscriptionRef.changes(discovery.state).pipe(
+          Stream.filter(
+            (state) => state.environments.get(other!.environmentId)?.availability === "offline",
+          ),
+          Stream.runHead,
+        );
+        expect(yield* availability(connected!)).toBe("checking");
+        yield* Deferred.succeed(connects, undefined);
+        yield* Fiber.join(launch);
+        expect(yield* availability(connected!)).toBe("online");
+        expect(yield* Ref.get(harness.statusCalls)).toBe(1);
+
+        yield* discovery.refresh;
+        expect(yield* availability(connected!)).toBe("offline");
+        expect(yield* Ref.get(harness.statusCalls)).toBe(3);
       }).pipe(Effect.provide(harness.layer));
     }),
   );

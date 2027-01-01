@@ -1,3 +1,4 @@
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { RelayEnvironmentStatusResponse } from "@t3tools/contracts/relay";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -183,7 +184,16 @@ const adoptDiscoveredEnvironments = Effect.fn("connection.adoptDiscoveredEnviron
 export type ConnectionLayerOptions = RpcSession.RpcSessionOptions &
   RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorizationOptions & {
     readonly routeOrder?: ConnectionDriver.RouteOrder;
+    /**
+     * Leaves machines that are connected out of the T3 Connect status checks at launch, on a
+     * return to the app and after an outage. Only for a client that shows nothing about the tunnel
+     * of a machine it reaches directly.
+     */
+    readonly skipConnectedStatusChecks?: boolean;
   };
+
+// Then a machine that is still connecting is checked beside its attempt.
+const CONNECT_SETTLE_TIMEOUT = "3 seconds";
 
 export function layerWithOptions(options: ConnectionLayerOptions) {
   const layerDriver = ConnectionDriver.layer.pipe(
@@ -203,6 +213,24 @@ export function layerWithOptions(options: ConnectionLayerOptions) {
       const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
       return yield* RelayEnvironmentDiscovery.make({
         readRelayGeneration: registry.relayGeneration,
+        ...(options.skipConnectedStatusChecks === true
+          ? {
+              isConnected: Effect.fnUntraced(function* (environmentId: EnvironmentId) {
+                const saved = (yield* SubscriptionRef.get(registry.entries)).get(environmentId);
+                // The account's list still offers one that is only paired directly.
+                if (saved?.enabled !== true || !hasRelayRoute(saved)) return false;
+                return yield* registry.stateChanges(environmentId).pipe(
+                  Stream.filter((state) => state.phase !== "connecting"),
+                  Stream.runHead,
+                  Effect.timeoutOption(CONNECT_SETTLE_TIMEOUT),
+                  Effect.map((state) =>
+                    Option.exists(Option.flatten(state), ({ phase }) => phase === "connected"),
+                  ),
+                  Effect.orElseSucceed(() => false),
+                );
+              }),
+            }
+          : {}),
       });
     }),
   ).pipe(Layer.provide(layerRegistry));
