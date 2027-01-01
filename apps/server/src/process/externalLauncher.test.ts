@@ -460,6 +460,9 @@ it.effect.skipIf(windowsHost)(
             platform: "linux",
             env: { PATH: binDir, DISPLAY: ":0" },
             onSpawn: (command) => spawned.push(command),
+            // The shared `zeditor` stub must identify as stable Zed to be claimed.
+            spawnResult: (command) =>
+              command.args.includes("--version") ? { stdout: "Zed 0.200.0\n" } : undefined,
           }),
         ),
         Effect.provideService(HostProcess.Environment, { PATH: binDir, DISPLAY: ":0" }),
@@ -473,8 +476,11 @@ it.effect.skipIf(windowsHost)(
           ["--new-window", colonProject],
           [exactFile],
           [exactFile],
+          ["--version"],
           [exactFile],
+          ["--version"],
           [`${positionedFile}:5:3`],
+          ["--version"],
           [positionedFile],
           [`${project}/exponent:1e3`],
           ["--line", "5", "--column", "2", exactFile],
@@ -1323,9 +1329,11 @@ it.effect.skipIf(windowsHost)(
       const zedBin = path.join(binDir, "zed");
       yield* fs.writeFileString(zedBin, "#!/bin/sh\n");
       yield* fs.chmod(zedBin, 0o755);
-      const editor = EDITORS.find((editor) => editor.id === "zed")!;
-      const resolveWithVersionOutput = (stdout: ReadonlyArray<string>) =>
-        resolveEditorCommand(editor, { HOME: home, PATH: binDir }).pipe(
+      const resolveWithVersionOutput = (id: string, stdout: ReadonlyArray<string>) =>
+        resolveEditorCommand(
+          EDITORS.find((editor) => editor.id === id)!,
+          { HOME: home, PATH: binDir },
+        ).pipe(
           Effect.provideService(HostProcess.Platform, "linux"),
           Effect.provideService(Path.Path, withSystemBin(path, systemBin)),
           Effect.provideService(
@@ -1335,59 +1343,86 @@ it.effect.skipIf(windowsHost)(
         );
 
       assert.deepEqual(
-        yield* resolveWithVersionOutput(["Z", "ed 0.170.0\n"]),
+        yield* resolveWithVersionOutput("zed", ["Z", "ed 0.170.0\n"]),
         Option.some({ command: "zed", baseArgs: [] }),
       );
-      assert.deepEqual(yield* resolveWithVersionOutput(["NotZed 1.0.0\n"]), Option.none());
+      assert.deepEqual(yield* resolveWithVersionOutput("zed", ["NotZed 1.0.0\n"]), Option.none());
+      // A shared PATH binary is claimed only by the channel its version line names.
+      const previewLine = ["Zed preview 0.170.0 – /home/user/.local/zed-preview.app/bin/zed\n"];
+      assert.deepEqual(yield* resolveWithVersionOutput("zed", previewLine), Option.none());
+      assert.deepEqual(
+        yield* resolveWithVersionOutput("zed-preview", previewLine),
+        Option.some({ command: "zed", baseArgs: [] }),
+      );
+      assert.deepEqual(
+        yield* resolveWithVersionOutput("zed-preview", ["Zed 0.170.0\n"]),
+        Option.none(),
+      );
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
-it.effect.skipIf(windowsHost)(
-  "finds Zed Preview, Nightly, and Dev macOS bundles, preferring stable",
-  () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-zed-macos-" });
-      const systemBin = path.join(home, "system-bin");
-      yield* fs.makeDirectory(systemBin, { recursive: true });
-      const editor = EDITORS.find((editor) => editor.id === "zed")!;
-      const resolve = () =>
-        resolveEditorCommand(editor, { HOME: home, PATH: path.join(home, "empty") }).pipe(
-          Effect.provideService(HostProcess.Platform, "darwin"),
-          Effect.provideService(Path.Path, withSystemBin(path, systemBin)),
-        );
-      const install = (bundle: string) =>
-        Effect.gen(function* () {
-          const cli = path.join(home, "Applications", bundle, "Contents/MacOS/cli");
-          yield* fs.makeDirectory(path.dirname(cli), { recursive: true });
-          yield* fs.writeFileString(cli, "#!/bin/sh\n");
-          yield* fs.chmod(cli, 0o755);
-          return cli;
-        });
+it.effect.skipIf(windowsHost)("resolves each Zed channel's own macOS bundle", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-zed-macos-" });
+    const systemBin = path.join(home, "system-bin");
+    yield* fs.makeDirectory(systemBin, { recursive: true });
+    const resolve = (id: string) =>
+      resolveEditorCommand(
+        EDITORS.find((editor) => editor.id === id)!,
+        { HOME: home, PATH: path.join(home, "empty") },
+      ).pipe(
+        Effect.provideService(HostProcess.Platform, "darwin"),
+        Effect.provideService(Path.Path, withSystemBin(path, systemBin)),
+      );
+    const install = (bundle: string) =>
+      Effect.gen(function* () {
+        const cli = path.join(home, "Applications", bundle, "Contents/MacOS/cli");
+        yield* fs.makeDirectory(path.dirname(cli), { recursive: true });
+        yield* fs.writeFileString(cli, "#!/bin/sh\n");
+        yield* fs.chmod(cli, 0o755);
+        return cli;
+      });
 
-      const preview = yield* install("Zed Preview.app");
-      assert.deepEqual(yield* resolve(), Option.some({ command: preview, baseArgs: [] }));
+    const preview = yield* install("Zed Preview.app");
+    assert.deepEqual(yield* resolve("zed"), Option.none());
+    assert.deepEqual(
+      yield* resolve("zed-preview"),
+      Option.some({ command: preview, baseArgs: [] }),
+    );
+    assert.deepEqual(yield* resolve("zed-nightly"), Option.none());
 
-      const stable = yield* install("Zed.app");
-      assert.deepEqual(yield* resolve(), Option.some({ command: stable, baseArgs: [] }));
+    const stable = yield* install("Zed.app");
+    assert.deepEqual(yield* resolve("zed"), Option.some({ command: stable, baseArgs: [] }));
+    assert.deepEqual(
+      yield* resolve("zed-preview"),
+      Option.some({ command: preview, baseArgs: [] }),
+    );
 
-      yield* fs.remove(preview);
-      yield* fs.remove(stable);
-      const nightly = yield* install("Zed Nightly.app");
-      assert.deepEqual(yield* resolve(), Option.some({ command: nightly, baseArgs: [] }));
+    yield* fs.remove(preview);
+    yield* fs.remove(stable);
+    const nightly = yield* install("Zed Nightly.app");
+    assert.deepEqual(yield* resolve("zed"), Option.none());
+    assert.deepEqual(
+      yield* resolve("zed-nightly"),
+      Option.some({ command: nightly, baseArgs: [] }),
+    );
 
-      yield* fs.remove(nightly);
-      const dev = yield* install("Zed Dev.app");
-      assert.deepEqual(yield* resolve(), Option.some({ command: dev, baseArgs: [] }));
+    yield* fs.remove(nightly);
+    const dev = yield* install("Zed Dev.app");
+    assert.deepEqual(yield* resolve("zed"), Option.none());
+    assert.deepEqual(yield* resolve("zed-preview"), Option.none());
+    assert.deepEqual(yield* resolve("zed-nightly"), Option.none());
+    assert.deepEqual(yield* resolve("zed-dev"), Option.some({ command: dev, baseArgs: [] }));
+    yield* fs.remove(dev);
 
-      yield* fs.remove(dev);
-      const numbered = yield* install("Zed 2.app");
-      assert.deepEqual(yield* resolve(), Option.some({ command: numbered, baseArgs: [] }));
+    const numbered = yield* install("Zed 2.app");
+    assert.deepEqual(yield* resolve("zed"), Option.some({ command: numbered, baseArgs: [] }));
 
-      yield* fs.remove(numbered);
-      assert.deepEqual(yield* resolve(), Option.none());
-    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+    yield* fs.remove(numbered);
+    assert.deepEqual(yield* resolve("zed"), Option.none());
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
 it.effect.skipIf(windowsHost)(
@@ -1707,7 +1742,9 @@ it.effect.skipIf(windowsHost)("finds Linux editors installed on PATH since the l
           platform: "linux",
           env: { HOME: home, PATH: binDirs.join(":"), DISPLAY: ":0" },
           path: withSystemBin(path, path.join(home, "system-bin")),
-          spawnResult: () => ({ stdout: "files.desktop\n" }),
+          spawnResult: (command) => ({
+            stdout: command.args.includes("--version") ? "Zed 0.200.0\n" : "files.desktop\n",
+          }),
         }),
       ),
     );

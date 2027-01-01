@@ -12,15 +12,36 @@ import { isCommandAvailable, resolveCommandPath, resolveCommandPaths } from "./s
 
 type Editor = (typeof EDITORS)[number];
 
+// One editor entry per Zed channel, named after upstream's `ReleaseChannel` display names.
 // The nearest Zed folder identifies the channel, even below a user named zedpreview.
-const isPrereleaseZedPath = (filePath: string) => {
+type ZedChannel = "zed" | "zed-preview" | "zed-nightly" | "zed-dev";
+const zedChannelOfPath = (filePath: string): ZedChannel | undefined => {
   const install = filePath
     .split(/[\\/]/)
     .slice(0, -1)
     .findLast((folder) => folder.toLowerCase().includes("zed"))
     ?.toLowerCase();
-  return install !== undefined && (install.includes("nightly") || install.includes("preview"));
+  if (install === undefined) return undefined;
+  if (install.includes("nightly")) return "zed-nightly";
+  if (install.includes("preview")) return "zed-preview";
+  if (install.includes("dev")) return "zed-dev";
+  return "zed";
 };
+
+// `cli --version` prints "Zed preview <version> – <path>" on Linux/Windows and
+// "Zed <version> – <bundle path>" on macOS; stable carries no channel marker.
+const zedChannelOfVersion = (line: string): ZedChannel | undefined => {
+  if (!line.startsWith("Zed")) return undefined;
+  const word = line.trim().split(/\s+/)[1]?.toLowerCase();
+  if (word === "preview") return "zed-preview";
+  if (word === "nightly") return "zed-nightly";
+  if (word === "dev") return "zed-dev";
+  const path = line.split("–").at(-1);
+  return (path !== undefined && path !== line ? zedChannelOfPath(path.trim()) : undefined) ?? "zed";
+};
+
+const isZedEditor = (id: Editor["id"]) =>
+  id === "zed" || id === "zed-preview" || id === "zed-nightly" || id === "zed-dev";
 
 const installNames: Partial<Record<Editor["id"], ReadonlyArray<string>>> = {
   vscode: ["Visual Studio Code"],
@@ -30,7 +51,10 @@ const installNames: Partial<Record<Editor["id"], ReadonlyArray<string>>> = {
   idea: ["IntelliJ IDEA", "IntelliJ IDEA CE", "IntelliJ IDEA Ultimate"],
   pycharm: ["PyCharm", "PyCharm CE"],
   rider: ["Rider", "JetBrains Rider"],
-  zed: ["Zed", "Zed Preview", "Zed Nightly", "Zed Dev"],
+  zed: ["Zed"],
+  "zed-preview": ["Zed Preview"],
+  "zed-nightly": ["Zed Nightly"],
+  "zed-dev": ["Zed Dev"],
 };
 
 // Prefix-only matches could select Insiders when resolving stable VS Code.
@@ -40,8 +64,9 @@ const isVersionedBundle = (entry: string, name: string) => {
 };
 
 // OpenZFS's event daemon is also named zed, and the Cursor Agent CLI installs a cursor script
-// that fails without an IDE behind it; both reject `--version` instead of starting.
-const isEditorCommand = Effect.fn("editor.isEditorCommand")(
+// that fails without an IDE behind it; both reject `--version` instead of starting. The caller
+// reads Zed's channel out of the version line, so keep enough of it to hold the trailing path.
+const probeEditorCommand = Effect.fn("editor.probeEditorCommand")(
   function* (command: string, isZed: boolean) {
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
     const handle = yield* spawner.spawn(
@@ -51,27 +76,30 @@ const isEditorCommand = Effect.fn("editor.isEditorCommand")(
         forceKillAfter: "1 second",
       }),
     );
-    // Drain stdout so the probe sees a prefix split across writes, but keep only that prefix.
-    const [prefix, exitCode] = yield* Effect.all(
+    // Drain stdout so the probe sees text split across writes, but keep only that prefix.
+    const [line, exitCode] = yield* Effect.all(
       [
         handle.stdout.pipe(
           Stream.decodeText(),
           Stream.runFold(
             () => "",
-            (head, text) => (head + text).slice(0, "Zed".length),
+            (head, text) => (head + text).slice(0, 512),
           ),
         ),
         handle.exitCode,
       ],
       { concurrency: "unbounded" },
     );
-    return exitCode === 0 && (!isZed || prefix === "Zed");
+    return { ok: exitCode === 0 && (!isZed || line.startsWith("Zed")), line };
   },
   Effect.scoped,
   // A slow first start after an update must not hide a working Cursor.
   (probe, _command, isZed) =>
-    Effect.timeoutOrElse(probe, { duration: "2 seconds", orElse: () => Effect.succeed(!isZed) }),
-  Effect.catchCause(() => Effect.succeed(false)),
+    Effect.timeoutOrElse(probe, {
+      duration: "2 seconds",
+      orElse: () => Effect.succeed({ ok: !isZed, line: "" }),
+    }),
+  Effect.catchCause(() => Effect.succeed({ ok: false, line: "" })),
 );
 
 // The IDE launcher's `bin` sits beside or in `resources/app`; only Kiro's router needs `ide`.
@@ -110,28 +138,30 @@ export const resolveEditorCommand = Effect.fn("editor.resolveEditorCommand")(fun
   if (editor.commands === null) return Option.none();
   const baseArgs = "baseArgs" in editor ? editor.baseArgs : [];
   const platform = yield* HostProcess.Platform;
+  const zedEditor = isZedEditor(editor.id);
   // Prefer Zed's macOS bundle because OpenZFS also installs a zed executable.
-  const preferBundle = platform === "darwin" && editor.id === "zed";
-  const preferZeditor = platform === "linux" && editor.id === "zed";
+  const preferBundle = platform === "darwin" && zedEditor;
+  const preferZeditor = platform === "linux" && zedEditor;
   const probeCursor = editor.id === "cursor" && platform !== "win32";
   // Under WSL the Windows launcher downloads Cursor Server before it answers `--version`, and a
   // killed probe leaves the archive behind. A launcher in the IDE's install layout is not run.
   const isWsl =
     platform === "linux" && (env.WSL_DISTRO_NAME !== undefined || env.WSL_INTEROP !== undefined);
-  if (platform === "win32" && editor.id === "zed") {
-    const isStable = (resolved: string) => !isPrereleaseZedPath(resolved);
-    let firstCommand: string | undefined;
+  if (platform === "win32" && zedEditor) {
+    // Every channel installs the same `zed`/`zeditor` names; only this channel's PATH hit
+    // counts, and a hit behind another channel's install launches by absolute path.
     for (const command of editor.commands) {
-      const matches = yield* resolveCommandPaths(command, { env, until: isStable });
-      const stable = matches.find(isStable);
-      // Bypass PATH only when stable is behind a prerelease install.
-      if (stable !== undefined) {
-        const isFirst = firstCommand === undefined && stable === matches[0];
-        return Option.some({ command: isFirst ? command : stable, baseArgs });
+      // A PATH hit outside any recognizable install folder counts as stable, as before.
+      const channelOf = (resolved: string) => zedChannelOfPath(resolved) ?? "zed";
+      const matches = yield* resolveCommandPaths(command, {
+        env,
+        until: (resolved) => channelOf(resolved) === editor.id,
+      });
+      const match = matches.find((resolved) => channelOf(resolved) === editor.id);
+      if (match !== undefined) {
+        return Option.some({ command: match === matches[0] ? command : match, baseArgs });
       }
-      if (firstCommand === undefined && matches.length > 0) firstCommand = command;
     }
-    if (firstCommand !== undefined) return Option.some({ command: firstCommand, baseArgs });
   } else if (!preferBundle && !preferZeditor && !probeCursor) {
     for (const command of editor.commands) {
       // Launch the uncached match that was classified, so a newer PATH entry cannot swap it.
@@ -174,8 +204,8 @@ export const resolveEditorCommand = Effect.fn("editor.resolveEditorCommand")(fun
       for (const bundle of bundles) {
         const contents = path.join(root, bundle, "Contents");
         candidates.push(
-          ...(jetbrains || editor.id === "zed"
-            ? [path.join(contents, "MacOS", editor.id === "zed" ? "cli" : command)]
+          ...(jetbrains || zedEditor
+            ? [path.join(contents, "MacOS", zedEditor ? "cli" : command)]
             : [
                 path.join(contents, "Resources/app/bin", command),
                 path.join(contents, "Resources/app/bin/code"),
@@ -183,7 +213,7 @@ export const resolveEditorCommand = Effect.fn("editor.resolveEditorCommand")(fun
         );
       }
     }
-    if (editor.id === "zed") {
+    if (zedEditor) {
       // Channel before folder: a user-folder Preview must not shadow a system-wide stable Zed.
       const channel = (cli: string) => {
         const bundle = path.basename(path.dirname(path.dirname(path.dirname(cli))));
@@ -221,8 +251,8 @@ export const resolveEditorCommand = Effect.fn("editor.resolveEditorCommand")(fun
           }
         }
       }
-    } else if (editor.id === "zed") {
-      // Channel before folder: a user-folder Preview must not shadow a system-wide stable Zed.
+    } else if (zedEditor) {
+      // Scoped to this channel's install name by `installNames` above.
       for (const name of names) {
         for (const root of roots) {
           const install = path.join(root, name);
@@ -260,6 +290,12 @@ export const resolveEditorCommand = Effect.fn("editor.resolveEditorCommand")(fun
       dirs.push(toolbox.dir);
     }
     if (preferZeditor) {
+      // The official installer keeps each channel in its own `~/.local/zed[-channel].app`;
+      // the shared `~/.local/bin` symlink belongs to whichever channel installed last.
+      if (home) {
+        const suffix = editor.id === "zed" ? "" : editor.id.slice("zed".length);
+        candidates.push(path.join(home, `.local/zed${suffix}.app/bin/zed`));
+      }
       // Linux packages use zeditor because OpenZFS owns the zed command.
       for (const name of ["zeditor", "zed"]) {
         candidates.push(name, ...dirs.map((dir) => path.join(dir, name)));
@@ -291,21 +327,26 @@ export const resolveEditorCommand = Effect.fn("editor.resolveEditorCommand")(fun
   }
   // Older Linux distributions and some setups expose only the `bin/idea.sh`-style shell launcher.
   if (platform === "linux" && jetbrains) candidates.push(`${command}.sh`);
-  const probeZed = editor.id === "zed" && platform !== "win32";
+  const probeZed = zedEditor && platform !== "win32";
   const rejected = new Set<string>();
   for (const candidate of candidates) {
     // An earlier PATH entry can hold OpenZFS zed or the Cursor Agent CLI's cursor script.
+    // Bare zed/zeditor names resolve to every PATH match so each can be channel-classified.
     const matches =
-      (probeZed || probeCursor) && candidate === command
+      (probeZed || probeCursor) && (candidate === command || candidate === "zeditor")
         ? yield* resolveCommandPaths(candidate, { env, until: () => false })
         : [yield* resolveCommandPath(candidate, { env })];
     for (const resolved of matches) {
       if (resolved === null || rejected.has(resolved)) continue;
-      const probed = probeCursor || (probeZed && path.basename(candidate) === "zed");
-      const accepted =
-        !probed ||
-        (probeCursor && isWsl && (yield* isIdeLauncher(resolved))) ||
-        (yield* isEditorCommand(resolved, probeZed));
+      const binary = path.basename(candidate);
+      const probed = probeCursor || (probeZed && (binary === "zed" || binary === "zeditor"));
+      let accepted = !probed;
+      if (!accepted && probeCursor && isWsl) accepted = yield* isIdeLauncher(resolved);
+      if (!accepted && probed) {
+        const probe = yield* probeEditorCommand(resolved, probeZed);
+        // A shared PATH binary belongs to exactly one channel; claim it only for that entry.
+        accepted = probe.ok && (!probeZed || zedChannelOfVersion(probe.line) === editor.id);
+      }
       if (!accepted) {
         rejected.add(resolved);
         continue;
