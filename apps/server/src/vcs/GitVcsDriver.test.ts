@@ -2149,7 +2149,7 @@ it.effect.each([
       const move = (from: string, to: string) =>
         fs.rename(path.join(cwd, from), path.join(cwd, to));
       const source = Array.from({ length: 40 }, (_, line) => `line ${line}\n`).join("");
-      yield* write(".gitignore", "data/\n*.local\n");
+      yield* write(".gitignore", "data/\ncache/\n*.local\n");
       yield* write("src/a.ts", source);
       yield* write("settings.sample", source);
       yield* write("seed.db", "seed\n");
@@ -2159,6 +2159,8 @@ it.effect.each([
       yield* write("data/app \u00e9.db", "rows\n");
       yield* write("data/.gitconfig", "mine\n");
       yield* write("data/copy.db", "seed\n");
+      yield* write("data/hidden.txt", "mine\n");
+      yield* write("cache/app.db", "rows\n");
       yield* write("data/pair-1.bin", "pair\n");
       yield* fs.link(path.join(cwd, "data/pair-1.bin"), path.join(cwd, "data/pair-2.bin"));
       yield* write("config.local", `${source}mine\n`);
@@ -2167,6 +2169,10 @@ it.effect.each([
 
       yield* move("data", "data-v2");
       yield* move("config.local", "config.txt");
+      // The turn can also move the rule, so the capture before the restore lacks the file.
+      yield* move("cache", "cache-v2");
+      yield* write(".gitignore", "data/\ncache-v2/\n*.local\n");
+      yield* write("cache-v2/turn.txt", "turn\n");
       yield* move("notes", "notes-v2");
       yield* move("src", "lib");
       // Git calls config.txt a rename of this file, though one line is only there.
@@ -2180,6 +2186,11 @@ it.effect.each([
       // An installed package is a hard link to an older file, which stays where it came from.
       yield* fs.link(path.join(cwd, ".git/config"), path.join(cwd, "linked.txt"));
       if (staged) yield* git(["add", "-A"]);
+      // The restore removes this rule, which then no longer hides the file from clean.
+      yield* write("data-v2/.gitignore", "hidden.*\n*-shm\n");
+      yield* write("data-v2/hidden.turn", "turn\n");
+      yield* write("data-v2/copy.db-shm", "recent rows\n");
+      yield* fs.link(path.join(cwd, ".git/config"), path.join(cwd, "data-v2/hidden.link"));
       // Git cannot add a repository without a commit, so the capture leaves it out.
       if (incomplete) yield* git(["init", "-q", "nested"]);
 
@@ -2193,12 +2204,15 @@ it.effect.each([
         (file) => file.includes(".") && !/^(?:\.git|nested)/.test(file),
       );
       assert.sameMembers(files, [
+        "cache-v2/app.db",
         "config.txt",
         "data-v2/.gitconfig",
         "data-v2/app \u00e9.db",
         "data-v2/app \u00e9.db-wal",
         "data-v2/copy.db",
+        "data-v2/copy.db-shm",
         "data-v2/copy.db-wal",
+        "data-v2/hidden.txt",
         "data-v2/pair-1.bin",
         "data-v2/pair-2.bin",
         "file.txt",
