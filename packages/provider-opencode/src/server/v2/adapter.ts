@@ -6812,25 +6812,22 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       );
     });
 
-    const stopBackgroundShells = (state: ThreadState, stoppedJobs: Set<string> | undefined) => {
+    const stopBackground = Effect.fnUntraced(function* (
+      state: ThreadState,
+      stoppedJobs: Set<string> | undefined,
+    ) {
       const sessions = sessionsOf(state);
       const running = [...shells].flatMap(([id, shell]) =>
         shell.running && sessions.includes(shell.state) ? [id] : [],
       );
       for (const id of running) stoppedJobs?.add(id);
       // A shell that does not answer takes two timeouts, so one must not add to the next one's wait.
-      return lock.withPermit(
+      yield* lock.withPermit(
         Effect.forEach(running, (id) => stopShell(id).pipe(Effect.ignore({ log: true })), {
           concurrency: "unbounded",
           discard: true,
         }),
       );
-    };
-
-    const stopBackground = Effect.fnUntraced(function* (
-      state: ThreadState,
-      stoppedJobs: Set<string> | undefined,
-    ) {
       // OpenCode can still be creating an unnamed call's child, so the marked turn's end stops it.
       const calls = runningCalls(state).filter(
         (call) => call.background && (call.child !== undefined || stoppedJobs === undefined),
@@ -7668,23 +7665,18 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           const turn = state.active;
           const current = turn?.providerTurn.id === interruptInput.providerTurnId;
           // User Stop must end background children and their report execution; steering leaves them running.
-          const shellStops =
+          const stops =
             interruptInput.requestRuntimeRestart === true
-              ? yield* stopBackgroundShells(
+              ? yield* stopBackground(
                   state,
                   current ? (turn.stoppedJobs ??= new Set()) : turn?.stoppedJobs,
                 ).pipe(Effect.forkChild({ startImmediately: true }))
               : undefined;
-          // Shells that do not answer must not keep Stop from the agent, so its interrupt goes first.
-          const overdue =
-            shellStops !== undefined &&
-            current &&
-            Option.isNone(
-              yield* Fiber.join(shellStops).pipe(Effect.timeoutOption(BACKGROUND_STOP_GRACE)),
+          // Background work that does not answer must not keep Stop from the agent, so its interrupt goes first.
+          if (stops !== undefined) {
+            yield* Fiber.join(stops).pipe(
+              current ? Effect.timeoutOption(BACKGROUND_STOP_GRACE) : Effect.asVoid,
             );
-          if (shellStops !== undefined && !overdue) {
-            yield* Fiber.join(shellStops);
-            yield* stopBackground(state, turn?.stoppedJobs);
           }
           const interrupted = yield* Effect.exit(
             Effect.gen(function* () {
@@ -7790,11 +7782,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               }
             }),
           );
-          if (shellStops !== undefined && overdue) {
-            yield* Fiber.join(shellStops);
-            // A turn that ended meanwhile stopped what it had launched; the rest is a Stop without one.
-            yield* stopBackground(state, state.active === turn ? turn?.stoppedJobs : undefined);
-          }
+          if (stops !== undefined) yield* Fiber.join(stops);
           return yield* interrupted;
         },
         (effect, interruptInput) =>

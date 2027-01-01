@@ -2238,51 +2238,63 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
   );
 
   // regression: #70643
-  it.effect("interrupts the turn promptly on Stop when background commands do not answer", () =>
-    Effect.gen(function* () {
-      const ids = ["sh_one", "sh_two"];
-      let withheld = false;
-      const interruptSent = yield* Deferred.make<void>();
-      const { harness, thread } = yield* openResumed(
-        [
-          ...promptSeq(),
-          execStart(),
-          ...ids.flatMap((id) => [
-            ...toolOk(
-              `call-${id}`,
-              "shell",
-              { command: "sleep 600", background: true },
-              [{ type: "text", text: "Launched" }],
-              { shellID: id },
+  it.effect.each(["commands", "scripts"] as const)(
+    "interrupts the turn promptly on Stop when background %s do not answer",
+    (kind) =>
+      Effect.gen(function* () {
+        const ids = kind === "commands" ? ["sh_one", "sh_two"] : ["cm_one", "cm_two"];
+        let withheld = false;
+        const interruptSent = yield* Deferred.make<void>();
+        const { harness, thread } = yield* openResumed(
+          [
+            ...promptSeq(),
+            execStart(),
+            ...ids.flatMap((id) =>
+              kind === "commands"
+                ? [
+                    ...toolOk(
+                      `call-${id}`,
+                      "shell",
+                      { command: "sleep 600", background: true },
+                      [{ type: "text", text: "Launched" }],
+                      { shellID: id },
+                    ),
+                    ...shellOut("", 0),
+                  ]
+                : toolOk(
+                    `call-${id}`,
+                    "execute",
+                    { code: "work()" },
+                    [{ type: "text", text: "Running" }],
+                    { jobID: id },
+                  ),
             ),
-            ...shellOut("", 0),
-          ]),
-          ...interruptSeq(),
-          execInt(),
-        ],
-        {
-          beforeRequest: (path) => {
-            if (withheld && path.startsWith("/api/shell/")) return Effect.never;
-            return path.endsWith("/interrupt")
-              ? Deferred.succeed(interruptSent, undefined)
-              : Effect.void;
+            ...interruptSeq(),
+            execInt(),
+          ],
+          {
+            beforeRequest: (path) => {
+              if (withheld && /^\/api\/(shell|experimental\/job)\//.test(path)) return Effect.never;
+              return path.endsWith("/interrupt")
+                ? Deferred.succeed(interruptSent, undefined)
+                : Effect.void;
+            },
           },
-        },
-      );
-      const turn = yield* thread.startTurn("hi");
-      yield* harness.awaitEventOf(
-        "provider_thread.updated",
-        (e) => e.providerThread.pendingBackgroundTasks?.length === ids.length,
-      );
-      withheld = true;
-      const stop = yield* turn.interrupt({ requestRuntimeRestart: true }).pipe(Effect.forkScoped);
-      yield* TestClock.adjust("1 second");
-      yield* Deferred.await(interruptSent);
-      // The server gives a Stop 15 seconds, however many commands do not answer.
-      yield* TestClock.adjust("13 seconds");
-      yield* Fiber.join(stop);
-      assert.equal((yield* turn.awaitTerminal()).status, "interrupted");
-    }),
+        );
+        const turn = yield* thread.startTurn("hi");
+        yield* harness.awaitEventOf(
+          "provider_thread.updated",
+          (e) => e.providerThread.pendingBackgroundTasks?.length === ids.length,
+        );
+        withheld = true;
+        const stop = yield* turn.interrupt({ requestRuntimeRestart: true }).pipe(Effect.forkScoped);
+        yield* TestClock.adjust("1 second");
+        yield* Deferred.await(interruptSent);
+        // The server gives a Stop 15 seconds, however many of them do not answer.
+        yield* TestClock.adjust("13 seconds");
+        yield* Fiber.join(stop);
+        assert.equal((yield* turn.awaitTerminal()).status, "interrupted");
+      }),
   );
 
   it.effect("stops a command on the next Stop when its first removal failed late", () =>
