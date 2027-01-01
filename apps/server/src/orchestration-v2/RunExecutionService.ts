@@ -3492,6 +3492,7 @@ export const layer: Layer.Layer<
             }),
           ),
           Effect.ignoreCause,
+          Effect.ensuring(turnWatch.close),
           Effect.forkIn(scope),
         );
         yield* Effect.andThen(shouldStart, startTurn).pipe(
