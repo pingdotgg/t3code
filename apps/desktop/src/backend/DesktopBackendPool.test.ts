@@ -38,6 +38,7 @@ import * as DesktopWindow from "../window/DesktopWindow.ts";
 import * as DesktopWslEnvironment from "../wsl/DesktopWslEnvironment.ts";
 import * as DesktopBackendConfiguration from "./DesktopBackendConfiguration.ts";
 import * as DesktopBackendPool from "./DesktopBackendPool.ts";
+import * as DesktopServerExposure from "./DesktopServerExposure.ts";
 import type { DesktopBackendStartConfig } from "./DesktopBackendManager.ts";
 
 // These backends use synthetic PIDs; never spawn the native recovery worker against them.
@@ -229,7 +230,18 @@ function layerPool(
           updateCancellations: Stream.empty,
         }),
         DesktopBrowserHost.layer,
-        Layer.mock(NetService.NetService, {}),
+        Layer.mock(NetService.NetService, {
+          canListenOnHost: () => Effect.succeed(true),
+        }),
+        Layer.mock(DesktopServerExposure.DesktopServerExposure, {
+          backendConfig: Effect.succeed({
+            port: 3773,
+            bindHost: "127.0.0.1",
+            httpBaseUrl: new URL("http://127.0.0.1:3773"),
+            tailscaleServeEnabled: false,
+            tailscaleServePort: 443,
+          }),
+        }),
         Layer.succeed(DesktopBackendConfiguration.DesktopBackendConfiguration, {
           resolvePrimary:
             options.resolvePrimary ??

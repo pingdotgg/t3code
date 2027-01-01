@@ -1,5 +1,6 @@
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -18,6 +19,10 @@ import * as DesktopWslEnvironment from "./DesktopWslEnvironment.ts";
 export const WSL_INSTANCE_ID_PREFIX = "wsl:";
 const WSL_DEFAULT_DISTRO_ID = `${WSL_INSTANCE_ID_PREFIX}default`;
 const MAX_TCP_PORT = 65_535;
+const WSL_PORT_INITIAL_RETRY_MS = 50;
+const WSL_PORT_MAX_RETRY_MS = 250;
+// Killing wsl.exe returns before the Linux server exits via launcherWatch and wslrelay unbinds.
+export const WSL_PREFERRED_PORT_WAIT_BUDGET = Duration.seconds(5);
 
 export class DesktopWslBackend extends Context.Service<
   DesktopWslBackend,
@@ -41,13 +46,64 @@ const isWslInstanceId = (id: DesktopBackendPool.BackendInstanceId): boolean =>
 const buildLabel = (distro: string | null): string =>
   distro === null ? "WSL (default distro)" : `WSL (${distro})`;
 
+const probeWslPort = Effect.fn("desktop.wslBackend.probeWslPort")(function* (
+  net: NetService.NetService["Service"],
+  port: number,
+) {
+  const available = yield* net
+    .probeListenOnHost(port, "127.0.0.1")
+    .pipe(Effect.catchTags({ NetListenError: () => Effect.succeed("error" as const) }));
+  if (available === true) return "available" as const;
+  if (available === "error") return "error" as const;
+  // Under WSL2 mirrored networking, TIME_WAIT keeps Windows bind() returning EADDRINUSE
+  // even when no listener exists and WSL can immediately re-bind 0.0.0.0:<port>.
+  const hasListener = yield* Effect.zipWith(
+    net.hasListenerOnHost(port, "127.0.0.1"),
+    net.hasListenerOnHost(port, "::1"),
+    (ipv4, ipv6) => ipv4 || ipv6,
+  );
+  return hasListener ? ("busy" as const) : ("available" as const);
+});
+
 // WSL auto-forwards loopback ports, so only IPv4 loopback availability matters.
 const scanForWslPort = Effect.fn("desktop.wslBackend.scanForWslPort")(function* (
   startPort: number,
 ): Effect.fn.Return<number, NetService.NetError, NetService.NetService> {
+  if (startPort > MAX_TCP_PORT) {
+    return yield* new NetService.NetError({
+      message: `No loopback port available for WSL backend between ${startPort} and ${MAX_TCP_PORT}.`,
+    });
+  }
+
   const net = yield* NetService.NetService;
-  for (let port = startPort; port <= MAX_TCP_PORT; port += 1) {
-    if (yield* net.canListenOnHost(port, "127.0.0.1")) {
+  const initialProbe = yield* probeWslPort(net, startPort);
+  if (initialProbe === "available") {
+    return startPort;
+  }
+
+  if (initialProbe === "busy") {
+    const reclaimed = yield* Effect.gen(function* () {
+      let retryDelayMs = WSL_PORT_INITIAL_RETRY_MS;
+      while (true) {
+        yield* Effect.sleep(Duration.millis(retryDelayMs));
+        const probe = yield* probeWslPort(net, startPort);
+        if (probe === "available") return true;
+        if (probe === "error") return false;
+        retryDelayMs = Math.min(retryDelayMs * 2, WSL_PORT_MAX_RETRY_MS);
+      }
+    }).pipe(
+      Effect.timeoutOrElse({
+        duration: WSL_PREFERRED_PORT_WAIT_BUDGET,
+        orElse: () => Effect.succeed(false),
+      }),
+    );
+    if (reclaimed) {
+      return startPort;
+    }
+  }
+
+  for (let port = startPort + 1; port <= MAX_TCP_PORT; port += 1) {
+    if ((yield* probeWslPort(net, port)) === "available") {
       return port;
     }
   }

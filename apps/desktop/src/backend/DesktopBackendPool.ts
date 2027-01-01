@@ -28,6 +28,7 @@ import * as DesktopBackendConfiguration from "./DesktopBackendConfiguration.ts";
 import * as DesktopBackendManager from "./DesktopBackendManager.ts";
 import * as DesktopBackendRecoveryProcess from "./DesktopBackendRecoveryProcess.ts";
 import * as DesktopHomeOwner from "./DesktopHomeOwner.ts";
+import * as DesktopServerExposure from "./DesktopServerExposure.ts";
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as DesktopLifecycle from "../app/DesktopLifecycle.ts";
 import * as DesktopObservability from "../app/DesktopObservability.ts";
@@ -44,6 +45,8 @@ import { m } from "../i18n/messages.ts";
 
 const { logInfo: logBackendPoolInfo, logWarning: logBackendPoolWarning } =
   DesktopObservability.makeComponentLogger("desktop-backend-pool");
+const WINDOWS_FALLBACK_PORT_PROBE_HOSTS = ["127.0.0.1", "0.0.0.0", "::"] as const;
+const MAX_TCP_PORT = 65_535;
 
 const makeRecovery = Effect.gen(function* () {
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
@@ -151,6 +154,8 @@ export const layer = Layer.effect(
     const environment = yield* DesktopEnvironment.DesktopEnvironment;
     const fileSystem = yield* FileSystem.FileSystem;
     const configuration = yield* DesktopBackendConfiguration.DesktopBackendConfiguration;
+    const serverExposure = yield* DesktopServerExposure.DesktopServerExposure;
+    const net = yield* NetService.NetService;
     const desktopWindow = yield* DesktopWindow.DesktopWindow;
     const electronDialog = yield* ElectronDialog.ElectronDialog;
     const electronApp = yield* ElectronApp.ElectronApp;
@@ -214,6 +219,37 @@ export const layer = Layer.effect(
       return desktopWindow.runMainContentsCommand("reload");
     });
 
+    const canListenNatively = Effect.fn("desktop.backendPool.canListenNatively")(function* (
+      port: number,
+    ) {
+      for (const host of WINDOWS_FALLBACK_PORT_PROBE_HOSTS) {
+        if (!(yield* net.canListenOnHost(port, host))) {
+          return false;
+        }
+      }
+      return true;
+    });
+
+    // A WSL primary may have reclaimed a port whose Windows bind is still in TIME_WAIT.
+    const revalidatePrimaryPortForWindowsFallback = Effect.fn(
+      "desktop.backendPool.revalidatePrimaryPortForWindowsFallback",
+    )(function* () {
+      if (Option.isSome(environment.configuredBackendPort)) return;
+      const { port } = yield* serverExposure.backendConfig;
+      if (port <= 0 || (yield* canListenNatively(port))) return;
+      for (let candidate = port + 1; candidate <= MAX_TCP_PORT; candidate += 1) {
+        if (yield* canListenNatively(candidate)) {
+          reloadMainOnReady = true;
+          yield* serverExposure.configureFromSettings({ port: candidate });
+          yield* logBackendPoolWarning("reassigned backend port before Windows fallback", {
+            previousPort: port,
+            port: candidate,
+          });
+          return;
+        }
+      }
+    });
+
     // Persist fatal Windows fallbacks; transient transport failures must preserve the user's WSL preference.
     const handlePrimaryPreflightFailure = Effect.fn("desktop.backendPool.primaryPreflightFailed")(
       function* (failure: DesktopBackendManager.PreflightFailure) {
@@ -229,6 +265,7 @@ export const layer = Layer.effect(
             `${reason}\n\n${m(msg("T3 Code will use the Windows backend for this launch and retry WSL the next time the app starts."))}`,
           );
           yield* appSettings.useWindowsForLaunch;
+          yield* revalidatePrimaryPortForWindowsFallback();
           return true;
         }
 
@@ -251,6 +288,7 @@ export const layer = Layer.effect(
             ).pipe(Effect.andThen(appSettings.applyWslWindowsFallbackInMemory)),
           ),
         );
+        yield* revalidatePrimaryPortForWindowsFallback();
         return true;
       },
     );

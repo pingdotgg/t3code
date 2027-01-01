@@ -89,6 +89,14 @@ import * as AppleSpeech from "../speech/AppleSpeech.ts";
 
 interface StubbedDesktop {
   readonly localEnvironmentEnabled: boolean;
+  readonly settings?: Partial<DesktopAppSettings.DesktopSettings>;
+  readonly wslAvailable?: boolean;
+  readonly probeListenOnHost?: (
+    port: number,
+    host: string,
+  ) => Effect.Effect<boolean, NetService.NetListenError>;
+  readonly hasListenerOnHost?: (port: number, host: string) => Effect.Effect<boolean>;
+  readonly onConfiguredPort?: (port: number) => void;
   readonly environment: Partial<DesktopEnvironment.DesktopEnvironment["Service"]>;
   readonly fileSystem: Layer.Layer<FileSystem.FileSystem>;
   readonly record: (event: string) => Effect.Effect<void>;
@@ -150,6 +158,7 @@ const runStubbedDesktop = (stub: StubbedDesktop) =>
           DesktopAppSettings.layerTest({
             ...DesktopAppSettings.DEFAULT_DESKTOP_SETTINGS,
             localEnvironmentEnabled: stub.localEnvironmentEnabled,
+            ...stub.settings,
           }),
         ),
         Effect.provideService(DesktopLifecycle.DesktopLifecycle, {
@@ -197,6 +206,7 @@ const runStubbedDesktop = (stub: StubbedDesktop) =>
           quitting,
         } as DesktopState.DesktopState["Service"]),
         Effect.provideService(DesktopWindow.DesktopWindow, {
+          showConnectingSplash: stub.record("splash"),
           ensureMain: stub
             .record("window")
             .pipe(Effect.andThen(Deferred.succeed(stub.windowStarted, undefined))),
@@ -212,7 +222,10 @@ const runStubbedDesktop = (stub: StubbedDesktop) =>
           list: Effect.succeed(stub.backends ?? []),
         } as unknown as DesktopBackendPool.DesktopBackendPool["Service"]),
         Effect.provideService(DesktopServerExposure.DesktopServerExposure, {
-          configureFromSettings: () => Effect.succeed({ mode: "local-only" }),
+          configureFromSettings: ({ port }: { readonly port: number }) => {
+            stub.onConfiguredPort?.(port);
+            return Effect.succeed({ mode: "local-only" });
+          },
           backendConfig: Effect.succeed({ httpBaseUrl: new URL("http://127.0.0.1:3773") }),
           disableRetiredTailscaleServe: stub.record("serve-retired"),
         } as unknown as DesktopServerExposure.DesktopServerExposure["Service"]),
@@ -262,7 +275,9 @@ const runStubbedDesktop = (stub: StubbedDesktop) =>
           Layer.mock(DesktopTelemetryPublisher.DesktopTelemetryPublisher, {}),
           Layer.mock(DesktopThreadNotifications.DesktopThreadNotifications, {}),
           Layer.mock(DesktopWebLinks.DesktopWebLinks, {}),
-          Layer.mock(DesktopWslEnvironment.DesktopWslEnvironment, {}),
+          Layer.mock(DesktopWslEnvironment.DesktopWslEnvironment, {
+            isAvailable: Effect.succeed(stub.wslAvailable ?? false),
+          }),
           Layer.mock(ElectronMenu.ElectronMenu, {}),
           Layer.mock(ElectronShell.ElectronShell, {}),
           Layer.mock(ElectronTheme.ElectronTheme, {}),
@@ -276,7 +291,10 @@ const runStubbedDesktop = (stub: StubbedDesktop) =>
             },
           }),
           stub.fileSystem,
-          Layer.mock(NetService.NetService, {}),
+          Layer.mock(NetService.NetService, {
+            ...(stub.probeListenOnHost ? { probeListenOnHost: stub.probeListenOnHost } : {}),
+            ...(stub.hasListenerOnHost ? { hasListenerOnHost: stub.hasListenerOnHost } : {}),
+          }),
           Path.layer,
           Layer.succeed(
             HttpClient.HttpClient,
@@ -478,4 +496,97 @@ it.effect.each(["Turn off and open", "Quit"])(
       assert.equal(events.includes("window"), choice === "Turn off and open");
       assert.equal(events.includes("quit"), choice === "Quit");
     }).pipe(Effect.provide(Layer.mergeAll(DesktopShutdown.layer, NodeServices.layer))),
+);
+
+it.effect("reclaims port 3773 across WSL2 TIME_WAIT and brief restarts before falling back", () =>
+  Effect.gen(function* () {
+    const startWithPort = (options: {
+      readonly settings?: Partial<DesktopAppSettings.DesktopSettings>;
+      readonly wslAvailable?: boolean;
+      readonly probeListenOnHost: (
+        port: number,
+        host: string,
+      ) => Effect.Effect<boolean, NetService.NetListenError>;
+      readonly hasListenerOnHost?: (port: number, host: string) => Effect.Effect<boolean>;
+    }) =>
+      Effect.gen(function* () {
+        const shutdown = yield* DesktopShutdown.DesktopShutdown;
+        const windowStarted = yield* Deferred.make<void>();
+        let configuredPort: number | undefined;
+        const app = yield* runStubbedDesktop({
+          localEnvironmentEnabled: true,
+          ...(options.settings ? { settings: options.settings } : {}),
+          ...(options.wslAvailable !== undefined ? { wslAvailable: options.wslAvailable } : {}),
+          probeListenOnHost: options.probeListenOnHost,
+          hasListenerOnHost: options.hasListenerOnHost ?? (() => Effect.succeed(false)),
+          onConfiguredPort: (port) => {
+            configuredPort = port;
+          },
+          environment: { configuredBackendPort: Option.none() },
+          fileSystem: FileSystem.layerNoop({}),
+          record: () => Effect.void,
+          windowStarted,
+          registerLinuxUrlHandler: Effect.void,
+        });
+        return {
+          getPort: () => configuredPort,
+          finish: Deferred.await(windowStarted).pipe(
+            Effect.andThen(shutdown.request),
+            Effect.andThen(Fiber.join(app)),
+            Effect.map(() => configuredPort),
+          ),
+        };
+      }).pipe(Effect.provide(DesktopShutdown.layer));
+
+    const fastPath = yield* startWithPort({ probeListenOnHost: () => Effect.succeed(true) });
+    assert.equal(yield* fastPath.finish, 3773, "free 3773 should be claimed immediately");
+
+    const wslTimeWait = yield* startWithPort({
+      settings: { wslBackendEnabled: true, wslOnly: true },
+      wslAvailable: true,
+      probeListenOnHost: (port) => Effect.succeed(port !== 3773),
+      hasListenerOnHost: () => Effect.succeed(false),
+    });
+    assert.equal(
+      yield* wslTimeWait.finish,
+      3773,
+      "WSL-only startup should reclaim 3773 immediately when EADDRINUSE has no active listener",
+    );
+
+    let listenerActive = true;
+    const wslRestart = yield* startWithPort({
+      settings: { wslBackendEnabled: true, wslOnly: true },
+      wslAvailable: true,
+      probeListenOnHost: (port) => Effect.succeed(port !== 3773),
+      hasListenerOnHost: (port) => Effect.succeed(port === 3773 && listenerActive),
+    });
+    yield* TestClock.adjust("3 seconds");
+    assert.isUndefined(
+      wslRestart.getPort(),
+      "WSL-only restart should keep waiting while the prior server still listens on 3773",
+    );
+    listenerActive = false;
+    yield* TestClock.adjust("250 millis");
+    assert.equal(yield* wslRestart.finish, 3773, "WSL-only restart should reclaim 3773 once quiet");
+
+    const excludedPort = yield* startWithPort({
+      settings: { wslBackendEnabled: true, wslOnly: true },
+      wslAvailable: true,
+      probeListenOnHost: (port, host) =>
+        port === 3773
+          ? Effect.fail(new NetService.NetListenError({ host, port, code: "EACCES", cause: null }))
+          : Effect.succeed(true),
+    });
+    assert.equal(
+      yield* excludedPort.finish,
+      3774,
+      "non-EADDRINUSE bind failures such as EACCES should fall back to 3774 without waiting",
+    );
+
+    const occupied = yield* startWithPort({
+      probeListenOnHost: (port) => Effect.succeed(port !== 3773),
+    });
+    yield* TestClock.adjust("2 seconds");
+    assert.equal(yield* occupied.finish, 3774, "occupied 3773 should fall back to 3774");
+  }),
 );
