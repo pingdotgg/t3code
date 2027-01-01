@@ -411,6 +411,7 @@ import {
   runtimeModeLimitsTarget,
   useProviderRuntimeModeLimits,
 } from "../../state/runtimeModeLimits";
+import type { AutoBalanceMachine } from "./useAutoBalanceMachines";
 import { useComposerProviderModel } from "./useComposerProviderModel";
 import { useComposerImageGroups } from "./useComposerImageGroups";
 import { type QueuedMessageStashMove, useComposerStash } from "./useComposerStash";
@@ -600,6 +601,8 @@ export interface ChatComposerProps {
 
   lockedProvider: ProviderDriverKind | null;
   providerStatuses: ServerProvider[];
+  /** Machines automatic routing may use, whose models the picker lists too. */
+  pickerMachines: ReadonlyArray<AutoBalanceMachine>;
   providerCatalogKnown: boolean;
   activeProjectDefaultModelSelection: ModelSelection | null | undefined;
   activeThreadModelSelection: ModelSelection | null | undefined;
@@ -3605,6 +3608,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         lockedProvider={lockedProvider}
         lockedContinuationGroupKey={lockedContinuationGroupKey}
         providerInstanceEntries={providerInstanceEntries}
+        pickerMachines={props.pickerMachines}
         keybindings={keybindings}
         modelOptionsByInstance={modelOptionsByInstance}
         terminalOpen={terminalOpen}

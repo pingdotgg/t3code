@@ -2217,6 +2217,7 @@ export default function ChatView(props: ChatViewProps) {
   );
 
   const {
+    pickerMachines,
     needsLoadBalancing,
     loadBalancing,
     refreshBeforeSend,
@@ -3673,6 +3674,7 @@ export default function ChatView(props: ChatViewProps) {
     activeProjectSettings,
     settings,
     providerStatuses,
+    pickerMachines,
     lockedProvider,
     supportsProviderSwitchingViaHandoff,
     multipleModelSelections,
@@ -4679,6 +4681,7 @@ export default function ChatView(props: ChatViewProps) {
                                 defaultRuntimeMode={defaultRuntimeMode}
                                 lockedProvider={modelPickerLockedProvider}
                                 providerStatuses={providerStatuses as ServerProvider[]}
+                                pickerMachines={pickerMachines}
                                 providerCatalogKnown={serverConfig !== null}
                                 activeProjectDefaultModelSelection={
                                   activeProjectDefaultModelSelection

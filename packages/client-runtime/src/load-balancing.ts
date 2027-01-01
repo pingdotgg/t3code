@@ -1,4 +1,112 @@
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { HostResourcesSnapshot } from "@t3tools/contracts/resourceTelemetry";
+import { resolveSelectableModel } from "@t3tools/shared/model";
+
+interface InstanceEntry {
+  readonly instanceId: ProviderInstanceId;
+  readonly driverKind: ProviderDriverKind;
+}
+
+interface ModelOption {
+  readonly slug: string;
+  readonly name: string;
+  readonly aliases?: ReadonlyArray<string>;
+  readonly isCustom?: boolean;
+  readonly isUnavailable?: boolean;
+}
+
+/** A machine automatic routing may use, with the provider instances that can run there now. */
+export interface MachineModels<
+  Entry extends InstanceEntry = InstanceEntry,
+  Option extends ModelOption = ModelOption,
+> {
+  readonly environmentId: EnvironmentId;
+  readonly instances: ReadonlyArray<{
+    readonly entry: Entry;
+    readonly options: ReadonlyArray<Option>;
+  }>;
+}
+
+/** The machines that offer every selected model, or none when no machine does. */
+export function environmentsOfferingModels(
+  machines: ReadonlyArray<MachineModels>,
+  selections: ReadonlyArray<Pick<ModelSelection, "instanceId" | "model">>,
+  currentEnvironmentId: EnvironmentId | null,
+): EnvironmentId[] {
+  if (selections.length === 0) return [];
+  // A selection names only the instance; its driver is the one the current machine gives that id.
+  const drivers = new Map(
+    machines
+      .find(({ environmentId }) => environmentId === currentEnvironmentId)
+      ?.instances.map(({ entry }) => [entry.instanceId, entry.driverKind]),
+  );
+  const offering = (exact: boolean) =>
+    machines
+      .filter(({ instances }) =>
+        selections.every(({ instanceId, model }) =>
+          instances.some(({ entry, options }) => {
+            if (
+              entry.instanceId !== instanceId ||
+              (drivers.get(instanceId) ?? entry.driverKind) !== entry.driverKind
+            )
+              return false;
+            const resolved = resolveSelectableModel(entry.driverKind, model, options);
+            return exact ? resolved === model : resolved !== null;
+          }),
+        ),
+      )
+      .map(({ environmentId }) => environmentId);
+  // An alias can name a different model on another machine, so the model itself wins.
+  const exact = offering(true);
+  return exact.length > 0 ? exact : offering(false);
+}
+
+/** Adds what the other machines offer to the current machine's picker lists. */
+export function mergeMachineModels<Entry extends InstanceEntry, Option extends ModelOption>(input: {
+  readonly environmentId: EnvironmentId;
+  readonly entries: ReadonlyArray<Entry>;
+  readonly optionsByInstance: ReadonlyMap<ProviderInstanceId, ReadonlyArray<Option>>;
+  readonly machines: ReadonlyArray<MachineModels<Entry, Option>>;
+  /** Models hidden on the current machine stay hidden when another machine shows them. */
+  readonly hiddenModels: (instanceId: ProviderInstanceId) => ReadonlyArray<string>;
+}) {
+  const entries = new Map(input.entries.map((entry) => [entry.instanceId, entry]));
+  const optionsByInstance = new Map(input.optionsByInstance);
+  const runnable = new Set(
+    input.machines
+      .find(({ environmentId }) => environmentId === input.environmentId)
+      ?.instances.map(({ entry }) => entry.instanceId),
+  );
+  for (const { environmentId, instances } of input.machines) {
+    if (environmentId === input.environmentId) continue;
+    for (const { entry, options } of instances) {
+      const { instanceId } = entry;
+      const known = entries.get(instanceId);
+      // A selection names only the instance, so one id cannot stand for two drivers.
+      if (known && known.driverKind !== entry.driverKind) continue;
+      const hidden = new Set(input.hiddenModels(instanceId));
+      const offered = options.filter((option) => option.isCustom || !hidden.has(option.slug));
+      if (!runnable.has(instanceId)) {
+        runnable.add(instanceId);
+        entries.set(instanceId, entry);
+        optionsByInstance.set(instanceId, offered);
+        continue;
+      }
+      const offeredSlugs = new Set(offered.map(({ slug }) => slug));
+      const listed = (optionsByInstance.get(instanceId) ?? []).filter(
+        ({ isUnavailable, slug }) => !isUnavailable || !offeredSlugs.has(slug),
+      );
+      const listedSlugs = new Set(listed.map(({ slug }) => slug));
+      optionsByInstance.set(instanceId, [
+        ...listed,
+        ...offered.filter(({ slug }) => !listedSlugs.has(slug)),
+      ]);
+    }
+  }
+  return { entries: [...entries.values()], optionsByInstance };
+}
 
 /** Callers supply only connected machines hosting the project and selected provider. */
 export function chooseLoadBalancedEnvironment(

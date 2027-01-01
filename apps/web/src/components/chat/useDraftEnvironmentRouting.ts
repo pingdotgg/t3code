@@ -2,6 +2,8 @@ import { useMessages, msg, useGT } from "gt-react";
 import { pastedSecretReferenceFiles } from "@t3tools/client-runtime/secret-request";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 
+import { useAtomValue } from "@effect/atom-react";
+import { environmentsOfferingModels } from "@t3tools/client-runtime/load-balancing";
 import { useLoadBalancedEnvironment } from "../../hooks/useLoadBalancedEnvironment";
 import { useLogicalProjectEnvironments } from "../../hooks/useLogicalProjectEnvironments";
 import { useScratchProject } from "../../hooks/useScratchProject";
@@ -10,7 +12,6 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ThreadContextRecord } from "@t3tools/contracts/composerContext";
 import type { ScopedProjectRef } from "@t3tools/contracts/environment";
 import { type ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import { resolveReportedProviderEnabled } from "@t3tools/contracts/settings";
 import {
   scopedThreadKey,
   scopeProjectRef,
@@ -46,6 +47,7 @@ import { readInitialBranchRefs } from "../../state/queries";
 import { resolveDefaultWorktreeBaseBranch } from "@t3tools/client-runtime/state/vcs";
 import { seedDraftModelSelection } from "../../lib/seedDraftModelSelection";
 import { draftFanoutSelectionsAtom } from "./chatViewSend";
+import { NO_AUTO_BALANCE_MACHINES, useAutoBalanceMachines } from "./useAutoBalanceMachines";
 
 interface DraftEnvironmentRoutingInput {
   readonly draftId: DraftId | null;
@@ -138,46 +140,43 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
   const readRefs = useAtomCommand(vcsEnvironment.readRefs, { reportFailure: false });
   const { openScratchProject } = useScratchProject();
   const balancedId = draftThread?.loadBalancedEnvironmentId;
-  const needsLoadBalancing =
-    automaticEnvironment &&
-    (!balancedId ||
-      (!composerHasAttachments &&
-        !draftThread?.promotedTo &&
-        environmentById.get(balancedId)?.connection.phase !== "connected"));
-  const eligibleEnvironmentIds = automaticEnvironment
-    ? logicalProjectEnvironments
-        .filter((candidate) => {
-          const environment = environmentById.get(candidate.environmentId);
-          return (
-            environment?.connection.phase === "connected" &&
-            (loadBalancingSettings.loadBalancingWeights[candidate.environmentId] ?? 50) > 0 &&
-            providersByEnvironment
-              .get(candidate.environmentId)
-              ?.some(
-                (provider) =>
-                  (activeProviderInstanceId === null ||
-                    provider.instanceId === activeProviderInstanceId) &&
-                  provider.driver === selectedProvider &&
-                  (environment.serverConfig?.settings
-                    ? resolveReportedProviderEnabled(
-                        environment.serverConfig.settings,
-                        candidate.projectId,
-                        provider,
-                      )
-                    : provider.enabled) &&
-                  provider.installed &&
-                  provider.status !== "error" &&
-                  provider.auth.status !== "unauthenticated" &&
-                  provider.availability !== "unavailable",
-              )
-          );
-        })
-        .toSorted((a, b) => {
-          if (a.isPrimary !== b.isPrimary) return a.isPrimary ? -1 : 1;
-          return a.label.localeCompare(b.label) || a.environmentId.localeCompare(b.environmentId);
-        })
-        .map((candidate) => candidate.environmentId)
-    : [];
+  const machines = useAutoBalanceMachines({
+    enabled: automaticEnvironment,
+    logicalProjectEnvironments,
+    environmentById,
+    providersByEnvironment,
+    weights: loadBalancingSettings.loadBalancingWeights,
+  });
+  // The draft's own pick: the composer shows another model while this machine lacks it.
+  const draftSelection = useComposerDraftStore((store) => {
+    const draft = draftId ? store.getComposerDraft(draftId) : null;
+    return (draft?.activeProvider && draft.modelSelectionByProvider[draft.activeProvider]) || null;
+  });
+  const fanoutSelections = useAtomValue(
+    draftFanoutSelectionsAtom(
+      draftThread
+        ? scopedThreadKey(scopeThreadRef(draftThread.environmentId, draftThread.threadId))
+        : "",
+    ),
+  );
+  const modelEnvironmentIds = environmentsOfferingModels(
+    machines,
+    fanoutSelections ?? (draftSelection ? [draftSelection] : []),
+    draftThread?.environmentId ?? null,
+  );
+  const eligibleEnvironmentIds =
+    modelEnvironmentIds.length > 0
+      ? modelEnvironmentIds
+      : machines
+          .filter(({ instances }) =>
+            instances.some(
+              ({ entry }) =>
+                (activeProviderInstanceId === null ||
+                  entry.instanceId === activeProviderInstanceId) &&
+                entry.driverKind === selectedProvider,
+            ),
+          )
+          .map(({ environmentId }) => environmentId);
   const draftEnvironmentId = automaticEnvironment ? (draftThread?.environmentId ?? null) : null;
   const linkedEnvironments = useLinkedEnvironments(draftEnvironmentId);
   const loadBalancingCandidates = environmentsReadingEveryThread({
@@ -186,6 +185,31 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
     draftEnvironmentId,
     linkedEnvironments,
   });
+  const lacksSelectedModel =
+    balancedId != null &&
+    providersByEnvironment.has(balancedId) &&
+    modelEnvironmentIds.length > 0 &&
+    !modelEnvironmentIds.includes(balancedId) &&
+    loadBalancingCandidates.length > 0;
+  const needsLoadBalancing =
+    automaticEnvironment &&
+    (!balancedId ||
+      (!composerHasAttachments &&
+        !draftThread?.promotedTo &&
+        (lacksSelectedModel || environmentById.get(balancedId)?.connection.phase !== "connected")));
+  // Attachments keep the draft on its machine, so only that machine's models can be picked.
+  const pickerEnvironmentIds = composerHasAttachments
+    ? []
+    : environmentsReadingEveryThread({
+        threadContexts: referencedThreadContexts,
+        candidateEnvironmentIds: machines.map(({ environmentId }) => environmentId),
+        draftEnvironmentId,
+        linkedEnvironments,
+      });
+  const pickerMachines =
+    pickerEnvironmentIds.length === 0
+      ? NO_AUTO_BALANCE_MACHINES
+      : machines.filter(({ environmentId }) => pickerEnvironmentIds.includes(environmentId));
   const loadBalancing = useLoadBalancedEnvironment(
     needsLoadBalancing ? loadBalancingCandidates : [],
     loadBalancingSettings.loadBalancingWeights,
@@ -680,6 +704,7 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
   const onEnvironmentChangeStable = useStableCallback(onEnvironmentChange);
 
   return {
+    pickerMachines,
     needsLoadBalancing,
     loadBalancing,
     refreshBeforeSend,

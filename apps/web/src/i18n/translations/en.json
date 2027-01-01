@@ -4051,6 +4051,8 @@
   "868c5460ca1ae356": "Could not copy thread ID",
   "134dda79db45a126": "Copy ID",
   "faa445c38ffaeb3f": "Dismiss feedback notice",
+  "d9b599243773590d": "No machine offers all of these models",
+  "e7c95e1944919e38": "Select models that are available on the same machine.",
   "aca49af80df5d1da": ["Permissions: ", ["mode"], ". ", ["description"]],
   "a780c1b51c861343": ["Permissions: ", ["mode"]],
   "77a5a402f217da4b": "Permissions",

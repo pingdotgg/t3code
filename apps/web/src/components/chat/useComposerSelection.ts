@@ -1,4 +1,5 @@
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import { environmentsOfferingModels } from "@t3tools/client-runtime/load-balancing";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
@@ -27,6 +28,7 @@ import {
   isSameModel,
   useComposerDraftStore,
 } from "../../composerDraftStore";
+import type { AutoBalanceMachine } from "./useAutoBalanceMachines";
 import { cancelHeldComposerSend } from "./preparingComposerImages";
 import {
   getStartedThreadModelChangeBlockReason,
@@ -44,6 +46,7 @@ interface ComposerSelectionInput {
   };
   readonly settings: UnifiedSettings;
   readonly providerStatuses: ReadonlyArray<ServerProvider>;
+  readonly pickerMachines: ReadonlyArray<AutoBalanceMachine>;
   readonly lockedProvider: ReturnType<typeof deriveLockedProvider>;
   readonly supportsProviderSwitchingViaHandoff: boolean;
   readonly multipleModelSelections: ReadonlyArray<ModelSelection> | null;
@@ -75,8 +78,9 @@ export function useComposerSelection(input: ComposerSelectionInput) {
     activeThread,
     activeRuntime,
     activeProjectSettings,
-    settings,
-    providerStatuses,
+    settings: environmentSettings,
+    providerStatuses: environmentProviders,
+    pickerMachines,
     lockedProvider,
     supportsProviderSwitchingViaHandoff,
     multipleModelSelections,
@@ -140,6 +144,17 @@ export function useComposerSelection(input: ComposerSelectionInput) {
   ) => {
     if (!activeThread) return;
     cancelHeldComposerSend(composerTargetKey(composerDraftTarget));
+    // Only another machine may list the model; automatic routing then moves the draft there.
+    const offering = environmentsOfferingModels(
+      pickerMachines,
+      [{ instanceId, model }],
+      environmentId,
+    );
+    const owner = offering.includes(environmentId)
+      ? undefined
+      : pickerMachines.find((machine) => machine.environmentId === offering[0]);
+    const providerStatuses = owner?.providers ?? environmentProviders;
+    const settings = owner?.settings ?? environmentSettings;
     const entry = providerStatuses.find((snapshot) => snapshot.instanceId === instanceId);
     const resolvedDriverKind = entry?.driver ?? null;
     if (

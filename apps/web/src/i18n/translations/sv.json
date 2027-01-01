@@ -4303,6 +4303,8 @@
   "868c5460ca1ae356": "Kunde inte kopiera tråd-ID",
   "134dda79db45a126": "Kopiera ID",
   "faa445c38ffaeb3f": "Stäng feedbackmeddelandet",
+  "d9b599243773590d": "Ingen dator erbjuder alla dessa modeller",
+  "e7c95e1944919e38": "Välj modeller som är tillgängliga på samma dator.",
   "aca49af80df5d1da": ["Behörigheter: ", ["mode"], ". ", ["description"]],
   "a780c1b51c861343": ["Behörigheter: ", ["mode"]],
   "77a5a402f217da4b": "Behörigheter",

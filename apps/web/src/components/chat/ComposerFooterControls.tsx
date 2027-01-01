@@ -1,12 +1,20 @@
+import {
+  environmentsOfferingModels,
+  mergeMachineModels,
+} from "@t3tools/client-runtime/load-balancing";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import { createModelSelection, normalizeSelectionOptions } from "@t3tools/shared/model";
-import { T, useGT, useMessages } from "gt-react";
+import { msg, T, useGT, useMessages } from "gt-react";
 import { type ComponentProps, memo, use, useId, useRef, useState } from "react";
 
 import { Menu as MenuPrimitive } from "@base-ui/react/menu";
+import { useEnvironmentModelPreferences } from "../../hooks/useSettings";
+import type { AppModelOption } from "../../modelSelection";
 import { Menu, MenuPopup, MenuTrigger } from "../ui/menu";
+import { toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { ComposerControl, ComposerControlIcon } from "./ComposerControl";
 import { focusRequestedPermission, useComposerMenuProps } from "./composerEventScope";
@@ -15,6 +23,7 @@ import { resolveModelPickerSelectedModel } from "./ModelPickerContent";
 import { ProviderModelPicker } from "./ProviderModelPicker";
 import { rememberedModelOptions } from "./useComposerSelection";
 import { resolveRuntimeModeOption } from "./runtimeModeConfig";
+import type { AutoBalanceMachine } from "./useAutoBalanceMachines";
 import { useComposerMenuState } from "./useComposerMenuState";
 import {
   RuntimeModeLimitsTargetContext,
@@ -284,11 +293,23 @@ export function ComposerModelPicker({
   onMultipleModelSelectionsChange,
   selectedModelSelection,
   onProviderModelSelect,
+  environmentId,
+  machines,
+  instanceEntries: environmentEntries,
+  modelOptionsByInstance: environmentOptions,
   ...pickerProps
 }: Omit<
   ComponentProps<typeof ProviderModelPicker>,
-  "selectedModels" | "onToggleModel" | "onInstanceModelChange"
+  | "selectedModels"
+  | "onToggleModel"
+  | "onInstanceModelChange"
+  | "modelOptionsByInstance"
+  | "environmentId"
 > & {
+  readonly environmentId: EnvironmentId;
+  /** The machines automatic routing may use; their models are listed too. */
+  readonly machines: ReadonlyArray<AutoBalanceMachine>;
+  readonly modelOptionsByInstance: ReadonlyMap<ProviderInstanceId, ReadonlyArray<AppModelOption>>;
   readonly multipleModelsEnabled: boolean;
   readonly multipleModelSelections: ReadonlyArray<ModelSelection> | null;
   readonly onMultipleModelSelectionsChange: (
@@ -301,16 +322,32 @@ export function ComposerModelPicker({
     options?: { focusComposer?: boolean },
   ) => void;
 }) {
-  const { instanceEntries, modelOptionsByInstance } = pickerProps;
+  const messages = useMessages();
+  const { providerModelPreferences } = useEnvironmentModelPreferences(environmentId);
+  const { entries: instanceEntries, optionsByInstance: modelOptionsByInstance } =
+    mergeMachineModels({
+      environmentId,
+      entries: environmentEntries,
+      optionsByInstance: environmentOptions,
+      machines,
+      hiddenModels: (instanceId) => providerModelPreferences[instanceId]?.hiddenModels ?? [],
+    });
   const toggleModel = (instanceId: ProviderInstanceId, model: string) => {
     const current = multipleModelSelections ?? [selectedModelSelection];
-    const entry = instanceEntries.find((entry) => entry.instanceId === instanceId);
+    const offering = environmentsOfferingModels(machines, [{ instanceId, model }], environmentId);
+    const onlyElsewhere = offering.length > 0 && !offering.includes(environmentId);
+    const entry =
+      (onlyElsewhere
+        ? machines
+            .find((machine) => machine.environmentId === offering[0])
+            ?.instances.find((instance) => instance.entry.instanceId === instanceId)?.entry
+        : undefined) ?? instanceEntries.find((entry) => entry.instanceId === instanceId);
     const matchesModel = (selection: ModelSelection) => {
       if (selection.instanceId !== instanceId) return false;
       const resolvedModel = resolveModelPickerSelectedModel({
         driverKind: entry?.driverKind,
         model: selection.model,
-        options: modelOptionsByInstance?.get(selection.instanceId) ?? [],
+        options: modelOptionsByInstance.get(selection.instanceId) ?? [],
       });
       return (resolvedModel?.slug ?? selection.model) === model;
     };
@@ -326,6 +363,19 @@ export function ComposerModelPicker({
             current.findLast((selection) => selection.instanceId === instanceId),
           ),
         ];
+    if (
+      !exists &&
+      next.length > 1 &&
+      onlyElsewhere &&
+      environmentsOfferingModels(machines, next, environmentId).length === 0
+    ) {
+      toastManager.add({
+        type: "warning",
+        title: messages(msg("No machine offers all of these models")),
+        description: messages(msg("Select models that are available on the same machine.")),
+      });
+      return;
+    }
     if (next.length > 1) {
       onMultipleModelSelectionsChange(next);
     } else {
@@ -339,6 +389,9 @@ export function ComposerModelPicker({
   return (
     <ProviderModelPicker
       {...pickerProps}
+      environmentId={environmentId}
+      instanceEntries={instanceEntries}
+      modelOptionsByInstance={modelOptionsByInstance}
       {...(multipleModelsEnabled
         ? {
             ...(multipleModelSelections !== null

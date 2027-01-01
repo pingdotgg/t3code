@@ -4570,6 +4570,8 @@
   "868c5460ca1ae356": "Impossible de copier l’ID du fil",
   "134dda79db45a126": "Copier l’ID",
   "faa445c38ffaeb3f": "Ignorer l’avis de commentaires",
+  "d9b599243773590d": "Aucune machine ne propose tous ces modèles",
+  "e7c95e1944919e38": "Sélectionnez des modèles disponibles sur la même machine.",
   "aca49af80df5d1da": ["Autorisations : ", ["mode"], ". ", ["description"]],
   "a780c1b51c861343": ["Autorisations : ", ["mode"]],
   "77a5a402f217da4b": "Autorisations",

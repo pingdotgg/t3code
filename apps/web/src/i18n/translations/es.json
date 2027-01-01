@@ -4539,6 +4539,8 @@
   "868c5460ca1ae356": "No se pudo copiar el ID del hilo",
   "134dda79db45a126": "Copiar ID",
   "faa445c38ffaeb3f": "Descartar aviso de comentarios",
+  "d9b599243773590d": "Ninguna máquina ofrece todos estos modelos",
+  "e7c95e1944919e38": "Selecciona modelos que estén disponibles en la misma máquina.",
   "aca49af80df5d1da": ["Permisos: ", ["mode"], ". ", ["description"]],
   "a780c1b51c861343": ["Permisos: ", ["mode"]],
   "77a5a402f217da4b": "Permisos",
