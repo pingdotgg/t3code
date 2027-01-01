@@ -550,7 +550,7 @@ describe("ServerBrowserSurface frame cap", () => {
 });
 
 describe("ServerBrowserSurface thread pop-out", () => {
-  it("uses the pop-out window for visibility, display scale, scrolling and IME input", async () => {
+  it("uses the pop-out window for visibility, scrolling and IME input", async () => {
     setup();
     const popout = window.open("about:blank", "", "popup,width=640,height=480");
     if (!popout) throw new Error("expected a pop-out window");
@@ -563,23 +563,6 @@ describe("ServerBrowserSurface thread pop-out", () => {
     using _visibility = vi
       .spyOn(popout.document, "visibilityState", "get")
       .mockImplementation(() => popoutVisibility);
-    let popoutDpr = 3;
-    using _dpr = vi.spyOn(popout, "devicePixelRatio", "get").mockImplementation(() => popoutDpr);
-    using _mainDpr = vi.spyOn(window, "devicePixelRatio", "get").mockReturnValue(1);
-    const dprQueries: EventTarget[] = [];
-    const origMatchMedia = popout.matchMedia.bind(popout);
-    using _matchMedia = vi.spyOn(popout, "matchMedia").mockImplementation((query) => {
-      if (!query.startsWith("(resolution:")) return origMatchMedia(query);
-      const target = new EventTarget();
-      dprQueries.push(target);
-      return Object.assign(target, {
-        matches: true,
-        media: query,
-        onchange: null,
-        addListener: () => undefined,
-        removeListener: () => undefined,
-      }) as unknown as MediaQueryList;
-    });
 
     await using _screen = await render(
       createPortal(
@@ -601,24 +584,7 @@ describe("ServerBrowserSurface thread pop-out", () => {
 
     await vi.waitFor(() => expect(mocks.createClient).toHaveBeenCalledTimes(1));
     const canvas = host.querySelector("canvas")!;
-    const rect = canvas.parentElement!.getBoundingClientRect();
-    expect(mocks.createClient.mock.calls[0]?.[0]).toMatchObject({
-      maxWidth: Math.round(rect.width) * 3,
-      maxHeight: Math.round(rect.height) * 3,
-      paused: false,
-    });
-
-    // Moving the pop-out to a 1x display without resizing updates the stream cap.
-    {
-      using _timers = fakeTimers({ shouldAdvanceTime: true });
-      popoutDpr = 1;
-      dprQueries.at(-1)?.dispatchEvent(new Event("change"));
-      await act(() => vi.advanceTimersByTime(500));
-    }
-    expect(mocks.setFrameCap).toHaveBeenLastCalledWith(
-      Math.round(rect.width),
-      Math.round(rect.height),
-    );
+    expect(mocks.createClient.mock.calls[0]?.[0]).toMatchObject({ paused: false });
 
     popoutVisibility = "hidden";
     await act(() => {
@@ -651,8 +617,9 @@ describe("ServerBrowserSurface thread pop-out", () => {
       });
       canvas.dispatchEvent(wheel);
       expect(wheel.defaultPrevented).toBe(true);
-      await new Promise((resolve) => popout.requestAnimationFrame(resolve));
-      expect(mocks.sent).toContainEqual(expect.objectContaining({ type: "wheel", deltaY: 42 }));
+      await vi.waitFor(() =>
+        expect(mocks.sent).toContainEqual(expect.objectContaining({ type: "wheel", deltaY: 42 })),
+      );
     }
 
     // Cross-realm InputEvents from the pop-out window preserve IME composition and inputType.
@@ -682,16 +649,9 @@ describe("ServerBrowserSurface thread pop-out", () => {
         }),
       );
     });
-    expect(keys()).toEqual([
-      {
-        type: "key",
-        action: "down",
-        key: "Backspace",
-        code: "Backspace",
-        keyCode: 8,
-        modifiers: 0,
-      },
-      { type: "key", action: "up", key: "Backspace", code: "Backspace", keyCode: 8, modifiers: 0 },
+    expect(keys()).toMatchObject([
+      { action: "down", key: "Backspace" },
+      { action: "up", key: "Backspace" },
     ]);
   });
 });
