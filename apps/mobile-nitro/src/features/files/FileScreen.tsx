@@ -1,16 +1,18 @@
 import type { VideoPlayerView as NativeVideoPlayerView } from "app-t3uikit";
-import { projectEntryPath } from "@t3tools/client-runtime/project-entry-path";
+import { projectEntryPath, projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
 import { useAtomValue } from "@effect/atom-react";
 import type { AssetResource } from "@t3tools/contracts/assets";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { ProjectReadFileError } from "@t3tools/contracts/project";
 import { filePreviewDelimiter, parseDelimitedPreview } from "@t3tools/shared/delimitedPreview";
+import { resolveMarkdownLinkPath } from "@t3tools/shared/fileLinks";
 import { filePreviewKind, isWorkspaceImagePreviewPath } from "@t3tools/shared/filePreview";
 import {
   fileBasename,
   isAbsolutePath,
   isWindowsAbsolutePath,
   resolveWorkspaceFilePath,
+  workspaceRelativeFilePath,
 } from "@t3tools/shared/path";
 import {
   buildReviewCommentTarget,
@@ -40,6 +42,7 @@ import type { DetailRoutes } from "../../routes.ts";
 import { useAssetUrl } from "../../state/assets.ts";
 import { useFilesystemReadAccess } from "../../state/filesystem.ts";
 import { formatQueryError } from "../../state/forge.ts";
+import { useOptionalAtomValue } from "../../state/optionalAtom.ts";
 import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { addReviewComment } from "../../state/reviewComments.ts";
@@ -64,7 +67,7 @@ import { DelimitedFilePreview } from "./DelimitedFilePreview.tsx";
 import { EpubFilePreview } from "./EpubFilePreview.tsx";
 import { FittedImage, urlMenuItems } from "./FilePreviews.tsx";
 import { HtmlFilePreview } from "./HtmlFilePreview.tsx";
-import { ThreadFilesInspectorPane } from "./FilesScreen.tsx";
+import { ThreadFilesBrowser, ThreadFilesInspectorPane } from "./FilesScreen.tsx";
 import { PdfFilePreview } from "./PdfFilePreview.tsx";
 import {
   buildSourceCommentLines,
@@ -138,6 +141,15 @@ export function ThreadFileScreen() {
   const m = useMessages();
   const canUseInspector = useCanUseSplitInspector();
   const split = useOptionalSplitView();
+  const targetPath = cwd === null ? null : resolveMarkdownLinkPath(params.path, cwd);
+  const metadata = useOptionalAtomValue(
+    access.canReadFiles && targetPath !== null
+      ? projectEnvironment.fileMetadata({
+          environmentId: params.environmentId,
+          input: { path: targetPath },
+        })
+      : null,
+  );
   const title = fileBasename(params.path);
   const entryPath = projectEntryPath(params.path);
   const parent = entryPath.includes("/") ? entryPath.slice(0, entryPath.lastIndexOf("/")) : "";
@@ -205,6 +217,28 @@ export function ThreadFileScreen() {
       </View>
     );
   }
+  // A link does not say whether its path is a folder.
+  if (
+    targetPath !== null &&
+    metadata !== null &&
+    AsyncResult.getOrElse(metadata, () => null)?.kind === "directory"
+  ) {
+    return (
+      <ThreadFilesBrowser
+        {...threadRef}
+        initialDirectory=""
+        linkedDirectory={targetPath}
+        onOpenFile={(entry) => {
+          const file = resolveMarkdownLinkPath(entry, targetPath);
+          const relative = workspaceRelativeFilePath(file, cwd);
+          navigation.push("ThreadFile", {
+            ...threadRef,
+            path: relative === null ? file : projectPanelPath(relative),
+          });
+        }}
+      />
+    );
+  }
   const view = fileView(params.path);
   const fileProps = {
     threadRef,
@@ -224,6 +258,7 @@ export function ThreadFileScreen() {
           key={params.path}
           {...fileProps}
           kind={view}
+          checkingPath={metadata?._tag === "Initial"}
           {...(params.line === undefined ? {} : { line: params.line })}
         />
       )}
@@ -297,7 +332,14 @@ function AssetFile(props: FileProps & { readonly view: AssetViewKind }) {
 }
 
 /** A text file as highlighted source, Markdown, CSV/TSV table, or SVG vector preview. */
-function TextFile(props: FileProps & { readonly kind: TextView; readonly line?: number }) {
+function TextFile(
+  props: FileProps & {
+    readonly kind: TextView;
+    /** The path may be a folder, so a failed read is not shown yet. */
+    readonly checkingPath: boolean;
+    readonly line?: number;
+  },
+) {
   const theme = useTheme();
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
@@ -428,7 +470,7 @@ function TextFile(props: FileProps & { readonly kind: TextView; readonly line?: 
   const fileDirectory = separator > 0 ? absolutePath.slice(0, separator) : cwd;
 
   const fileError =
-    fileResult._tag === "Failure"
+    fileResult._tag === "Failure" && !props.checkingPath
       ? (() => {
           const error = Cause.squash(fileResult.cause);
           return isProjectReadFileError(error) && error.failure === "binary_file"
