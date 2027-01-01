@@ -24,15 +24,20 @@ function parseCloneUrl(url: string): {
   const trimmed = decodeGitRemotePathSeparators(url.trim());
   if (isWindowsDrivePath(trimmed)) return null;
   const ssh = SSH_URL.exec(trimmed);
-  if (ssh)
-    return { protocol: "ssh", host: ssh[1]!, path: ssh[3]!, customPort: !!ssh[2], scp: false };
+  if (ssh) {
+    const host = ssh[1]!;
+    const port = ssh[2] ? Number(ssh[2].slice(1)) : 22;
+    const customPort = port !== 22 && !(port === 443 && SSH_ONLY_HOSTS.has(host.toLowerCase()));
+    return { protocol: "ssh", host, path: ssh[3]!, customPort, scp: false };
+  }
   const https = HTTPS_URL.exec(trimmed);
   if (https)
     return {
       protocol: "https",
       host: https[1]!,
       path: https[3]!,
-      customPort: !!https[2],
+      customPort:
+        !!https[2] && (!trimmed.startsWith("https:") || Number(https[2].slice(1)) !== 443),
       scp: false,
     };
   const scp = SCP_LIKE_URL.exec(trimmed);
