@@ -7,8 +7,13 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { useGT } from "gt-react";
 
-import { cloudLinkStateAtom } from "../../cloud/cloudLinkState";
+import {
+  cloudLinkStateAtom,
+  refreshCloudLinkState,
+  useCloudLinkStatePoll,
+} from "../../cloud/cloudLinkState";
 import { isCloudSignInBlockedByOrigin } from "../../cloud/publicConfig";
+import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { environmentPresentations } from "../../state/presentation";
 import { serverEnvironment } from "../../state/server";
 import { environmentSession, sessionHasScope } from "../../state/session";
@@ -29,11 +34,14 @@ const needsHostLinkAtom = Atom.family((environmentId: EnvironmentId) =>
   }).pipe(Atom.withLabel(`t3-connect-needs-host-link:${environmentId}`)),
 );
 
-const anyNeedsHostLinkAtom = Atom.make((get) =>
-  [...get(environmentPresentations.presentationsAtom)].some(
-    ([environmentId, { connection }]) =>
-      connection.phase === "connected" && get(needsHostLinkAtom(environmentId)),
+const connectedEnvironmentIdsAtom = Atom.make((get) =>
+  [...get(environmentPresentations.presentationsAtom)].flatMap(([environmentId, { connection }]) =>
+    connection.phase === "connected" ? [environmentId] : [],
   ),
+).pipe(Atom.withLabel("t3-connect-host-guidance:connected"));
+
+const anyNeedsHostLinkAtom = Atom.make((get) =>
+  get(connectedEnvironmentIdsAtom).some((environmentId) => get(needsHostLinkAtom(environmentId))),
 ).pipe(Atom.withLabel("t3-connect-needs-host-link"));
 
 export function T3ConnectHostGuidanceRow() {
@@ -59,5 +67,11 @@ function UnlinkedHostGuidance({ environmentId }: { readonly environmentId: Envir
   const needsHostLink = useAtomValue(
     environmentId === null ? anyNeedsHostLinkAtom : needsHostLinkAtom(environmentId),
   );
+  // Linking happens in a terminal, so the host's answer changes while this page stays open.
+  useCloudLinkStatePoll(() => {
+    const environmentIds =
+      environmentId === null ? appAtomRegistry.get(connectedEnvironmentIdsAtom) : [environmentId];
+    for (const id of environmentIds) refreshCloudLinkState({ environmentId: id });
+  }, 30_000);
   return needsHostLink ? <T3ConnectHostGuidanceRow /> : null;
 }
