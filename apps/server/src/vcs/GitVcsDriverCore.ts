@@ -12588,6 +12588,12 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           remoteNames.includes(remoteName) && merge.startsWith("refs/heads/")
             ? { remoteName, branchName: merge.slice("refs/heads/".length) }
             : null;
+      } else if (input.refName.startsWith("refs/remotes/")) {
+        target = parseRemoteRefWithRemoteNames(
+          input.refName.slice("refs/remotes/".length),
+          remoteNames,
+        );
+        if (!target) return null;
       } else {
         target = parseRemoteRefWithRemoteNames(input.refName, remoteNames);
       }

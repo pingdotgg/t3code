@@ -12136,7 +12136,13 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           commitSha: remoteHead,
           remoteRefName: "upstream/release",
         });
-        yield* git(cwd, ["update-ref", "-d", "refs/remotes/upstream/release"]);
+        const qualifiedRef = "refs/remotes/upstream/release";
+        yield* git(cwd, ["update-ref", qualifiedRef, localHead]);
+        assert.deepEqual(yield* driver.fetchWorktreeBaseCommit({ cwd, refName: qualifiedRef }), {
+          commitSha: remoteHead,
+          remoteRefName: "upstream/release",
+        });
+        yield* git(cwd, ["update-ref", "-d", qualifiedRef]);
         assert.deepEqual(
           yield* driver.fetchWorktreeBaseCommit({ cwd, refName: "upstream/release" }),
           { commitSha: remoteHead, remoteRefName: "upstream/release" },
@@ -12187,6 +12193,12 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           "release",
         );
         assert.equal(changes.baseRef, "upstream/release");
+
+        yield* git(cwd, ["switch", "-c", qualifiedRef, "--track", "origin/stable"]);
+        assert.deepEqual(yield* driver.fetchWorktreeBaseCommit({ cwd, refName: qualifiedRef }), {
+          commitSha: localHead,
+          remoteRefName: "origin/stable",
+        });
       }),
     );
 
