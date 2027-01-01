@@ -3453,6 +3453,17 @@ const make = Effect.gen(function* () {
   const logDisposeFailure = (taskId: NodeId) => (cause: Cause.Cause<unknown>) =>
     Effect.logWarning("orchestrator-mcp.cancel-task.delivery-dispose-failed", { taskId, cause });
 
+  // A usage limit fails the task, yet its thread runs again at the reset unless it is stopped.
+  const resumesAtReset = (
+    status: OrchestratorMcpDelegateTaskResult["status"],
+    childThreadId: ThreadId | null,
+  ) =>
+    status === "failed" && childThreadId !== null
+      ? threadManagement
+          .resumesAfterUsageLimit(childThreadId)
+          .pipe(Effect.mapError(threadManagementFailure))
+      : Effect.succeed(false);
+
   /**
    * Checks a local task and decides how it stops: `done` when it settles without a child stop.
    * A task with its result is still stopped, since its child can run work for another turn.
@@ -3461,7 +3472,11 @@ const make = Effect.gen(function* () {
     cancel: LocalTaskCancel,
     selection: "thread" | "batch",
   ): Effect.fn.Return<PlannedTaskCancel, OrchestratorMcpFailure> {
-    if (selection === "batch" && isTerminalTaskStatus(cancel.current.status)) {
+    if (
+      selection === "batch" &&
+      isTerminalTaskStatus(cancel.current.status) &&
+      !(yield* resumesAtReset(cancel.current.status, cancel.childThreadId))
+    ) {
       if (yield* cancelOrphanTask(cancel, threadManagement.dispatch)) {
         return { done: { taskId: cancel.taskId, status: "cancelled" } };
       }
@@ -4524,9 +4539,17 @@ const make = Effect.gen(function* () {
         ownedDelegatedTasks(subagents, scope.thread.threadId).map((task) => [task.id, task]),
       );
       const key = yield* requestKey(input.clientRequestId);
-      const openTaskIds = [...owned.values()]
-        .filter((task) => !isTerminalTaskStatus(task.status))
-        .map((task) => task.id);
+      const openTaskIds =
+        input.taskIds !== undefined
+          ? []
+          : (yield* Effect.filter(
+              [...owned.values()],
+              (task) =>
+                isTerminalTaskStatus(task.status)
+                  ? resumesAtReset(task.status, task.childThreadId)
+                  : Effect.succeed(true),
+              { concurrency: BULK_CANCEL_CONCURRENCY },
+            )).map((task) => task.id);
       // A retry of `all` stops the tasks the first call chose, not ones delegated since.
       const taskIds =
         input.taskIds !== undefined

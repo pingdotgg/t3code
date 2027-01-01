@@ -748,6 +748,10 @@ export interface OrchestratorV2Shape {
     never,
     R | R2
   >;
+  /** Whether a usage limit ended the thread's latest run and T3 continues it at the reset. */
+  readonly resumesAfterUsageLimit: (
+    threadId: ThreadId,
+  ) => Effect.Effect<boolean, OrchestratorProjectionError>;
   readonly delegatedTaskResultPending: (
     childThreadId: ThreadId,
     taskId?: NodeId,
@@ -19777,7 +19781,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   /** Whether usage-limit recovery is armed for the thread's limited run, or its next sweep arms it. */
   const resumesAfterUsageLimit = Effect.fn("Orchestrator.resumesAfterUsageLimit")(function* (
     threadId: ThreadId,
-    limitedRunId: RunId,
+    limitedRunId?: RunId,
   ) {
     const settings = yield* serverSettings.getSettings.pipe(Effect.orDie);
     const now = yield* DateTime.now;
@@ -19812,7 +19816,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     return (
       arm?.type === "thread.metadata.update" &&
       arm.limitRecovery?.autoResume === true &&
-      !(yield* projectionStore.hasRunInterruptRequest(threadId, limitedRunId))
+      !(yield* projectionStore.hasRunInterruptRequest(
+        threadId,
+        limitedRunId ?? arm.limitRecovery.runId,
+      ))
     );
   });
 
@@ -22632,9 +22639,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         let ownedIds: Set<RunId | null> | undefined;
         if (selection === "batch") {
           const active = before.runs.find(isLiveRun);
-          if (task === undefined) return { alreadyFinished: true as const };
+          // The limit already settled the task, but its turn still continues at the reset.
+          const resumes =
+            awaitingRun?.status === "failed" &&
+            latestExecutedRun(before.runs)?.id === awaitingRun.id &&
+            (yield* resumesAfterUsageLimit(command.threadId, awaitingRun.id).pipe(
+              mapDispatchError(command),
+            ));
+          if (task === undefined && !resumes) return { alreadyFinished: true as const };
           // A follow-up can queue several steps behind a sibling. Cancel them in one receipt.
           if (
+            task !== undefined &&
             selected?.status === "queued" &&
             !awaitsWork &&
             !hasProviderWorkFor(before, (id) => id == null || owned.some((run) => run.id === id))
@@ -22658,6 +22673,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           }
           if (
             !unsettled &&
+            !resumes &&
             !(selected !== undefined
               ? yield* childAwaitsFollowUp(before, owned, selected).pipe(mapDispatchError(command))
               : yield* Effect.forEach(before.runs, awaitsRestartContinuation).pipe(
@@ -22694,7 +22710,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             const message = before.messages.find((row) => row.id === run.userMessageId);
             if (
               run.delegatedTaskId === input.taskId ||
-              message?.senderThreadId === task.threadId ||
+              message?.senderThreadId === before.thread.lineage.parentThreadId ||
               message?.senderThreadId === command.threadId ||
               run.userMessageId.startsWith("async-answer:")
             )
@@ -22964,6 +22980,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     recoverDelegatedTask,
     cancelDelegatedTask,
     cancelDelegatedTasks,
+    resumesAfterUsageLimit: Effect.fn("OrchestratorV2.resumesAfterUsageLimit")(function (threadId) {
+      return resumesAfterUsageLimit(threadId).pipe(
+        Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })),
+      );
+    }),
     delegatedTaskResultPending,
     delegatedWaitState: readDelegatedWaitState,
     interruptRunFollowingRestart,
