@@ -476,20 +476,16 @@ export function evaluatePullRequestWatch(
   if (actionable.length > 0) changes.push({ kind: "remarks", remarks: actionable });
   let dismissedReviewIds = watch.dismissedReviewIds;
   if (remarks !== null) {
-    const dismissed = remarks.filter(isDismissedPullRequestReview);
-    const knownDismissed = new Set(watch.dismissedReviewIds ?? []);
-    const reportedIds = new Set(actionable.map((remark) => remark.id));
-    if (watch.dismissedReviewIds !== undefined) {
-      const newlyDismissed = dismissed.filter(
-        (review) => !knownDismissed.has(review.id) && !reportedIds.has(review.id),
-      );
-      if (newlyDismissed.length > 0) {
-        changes.push({ kind: "reviews-dismissed", reviews: newlyDismissed });
-      }
+    const known = new Set(watch.dismissedReviewIds);
+    const dismissed = remarks.filter(
+      (remark) => isDismissedPullRequestReview(remark) && !known.has(remark.id),
+    );
+    // A review first seen already dismissed is told once, as a remark.
+    const untold = dismissed.filter((review) => !actionable.includes(review));
+    if (watch.dismissedReviewIds !== undefined && untold.length > 0) {
+      changes.push({ kind: "reviews-dismissed", reviews: untold });
     }
-    dismissedReviewIds = [
-      ...new Set([...knownDismissed, ...dismissed.map((review) => review.id)]),
-    ].toSorted();
+    dismissedReviewIds = [...known, ...dismissed.map((review) => review.id)];
   }
   const latest = Math.max(through, ...fresh.map((remark) => Date.parse(activeAt(remark))));
   const atLatest = fresh.filter((remark) => Date.parse(activeAt(remark)) === latest);
@@ -531,7 +527,10 @@ export function evaluatePullRequestWatch(
   // Null records an empty baseline; historical IDs are saved without waking the watch.
   const mergeQueueRemovalId = removal?.id ?? watch.mergeQueueRemovalId ?? null;
 
-  const commentsOnly = changes.length > 0 && changes.every((change) => change.kind === "remarks");
+  // Bots replace their reviews as they reply, so a dismissal must not reset the reply-loop limit.
+  const commentsOnly =
+    changes.length > 0 &&
+    changes.every((change) => change.kind === "remarks" || change.kind === "reviews-dismissed");
   const progress = headMoved || (changes.length > 0 && !commentsOnly);
   const wakes = (progress ? 0 : watch.wakes) + (commentsOnly ? 1 : 0);
   return {

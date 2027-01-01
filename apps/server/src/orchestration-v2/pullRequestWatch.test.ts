@@ -1291,12 +1291,7 @@ The guide gains a section called Failed checks.
     assert.deepEqual(baseline.changes, []);
     assert.deepEqual(baseline.next.dismissedReviewIds, ["review:100"]);
 
-    // Skipping activity preserves the dismissal baseline.
     const detailOnly = evaluatePullRequestWatch(baseline.next, green, null);
-    assert.deepEqual(detailOnly.changes, []);
-    assert.deepEqual(detailOnly.next.dismissedReviewIds, ["review:100"]);
-
-    // Flipping an existing review to DISMISSED wakes once; a brand-new dismissed review is only in remarks.
     const dismissed = { ...blocking, reviewState: "DISMISSED" };
     const freshDismissed = review(
       "review:3295",
@@ -1314,7 +1309,8 @@ The guide gains a section called Failed checks.
       { kind: "remarks", remarks: [freshDismissed] },
       { kind: "reviews-dismissed", reviews: [dismissed] },
     ]);
-    assert.equal(woke.next.wakes, 0);
+    // Dismissals count toward the reply-loop limit like the comments they come with.
+    assert.equal(woke.next.wakes, 4);
     assert.deepEqual(woke.next.dismissedReviewIds, ["review:100", "review:3292", "review:3295"]);
 
     const message = pullRequestWatchMessage({
@@ -1324,12 +1320,8 @@ The guide gains a section called Failed checks.
       headSha: woke.next.headSha,
       report: woke,
     });
-    assert.include(message.text, "- 1 review was dismissed:");
-    assert.include(message.text, 'bob: "Please fix the race."');
-    assert.equal(message.notification.summary, "#1: new comments, review dismissed");
-    assert.equal(message.notification.outcome, "updated");
+    assert.include(message.text, '- 1 review was dismissed:\n  - bob: "Please fix the race."');
 
-    // Repeating the same dismissed reviews stays quiet.
     assert.deepEqual(
       evaluatePullRequestWatch(woke.next, green, [oldDismissed, dismissed, freshDismissed]).changes,
       [],

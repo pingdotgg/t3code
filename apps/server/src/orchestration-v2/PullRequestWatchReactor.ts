@@ -282,8 +282,8 @@ function watchesEqual(left: ThreadPullRequestWatch, right: ThreadPullRequestWatc
     (left.awaitingApproval ?? []).join("\n") === (right.awaitingApproval ?? []).join("\n") &&
     left.remarksThrough === right.remarksThrough &&
     left.remarkIds.join("\n") === right.remarkIds.join("\n") &&
-    (left.dismissedReviewIds === undefined) === (right.dismissedReviewIds === undefined) &&
-    (left.dismissedReviewIds ?? []).join("\n") === (right.dismissedReviewIds ?? []).join("\n") &&
+    // An empty baseline differs from a missing one and has to be saved.
+    left.dismissedReviewIds?.join("\n") === right.dismissedReviewIds?.join("\n") &&
     left.reportedPreMergeFailures?.remarkId === right.reportedPreMergeFailures?.remarkId &&
     left.reportedPreMergeFailures?.digest === right.reportedPreMergeFailures?.digest &&
     left.conflicting === right.conflicting &&
@@ -885,7 +885,7 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
             return false;
           });
           reread = snapshot.length !== remarks.length || pending.fingerprint !== stamp;
-          // Without a host date, every remark is deferred, so do not baseline dismissals on [].
+          // Without a host date every remark is deferred; an empty list would baseline no dismissals.
           remarks = startedAt === 0 && snapshot.length !== remarks.length ? null : snapshot;
           pending = undefined;
         }
