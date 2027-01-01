@@ -736,11 +736,15 @@ export interface ViewedImage {
 export function workEntriesViewedImages(
   entries: ReadonlyArray<WorkLogPresentationEntry>,
 ): ViewedImage[] {
-  const approvalPaths = entries.flatMap((entry) =>
-    entry.itemType === "approval_request" && entry.requestKind === "file-read"
+  const approvalPaths = entries.flatMap((entry) => {
+    if (entry.itemType !== "approval_request") return [];
+    const payload = entry.structuredPayload;
+    const requestKind =
+      entry.requestKind ?? (payload?.type === "approval_request" ? payload.requestKind : undefined);
+    return requestKind === "file-read"
       ? (viewedImagePreviewPath(entry.detail)?.replaceAll("\\", "/") ?? [])
-      : [],
-  );
+      : [];
+  });
   const imagesByPath = new Map<string, ViewedImage>();
   for (const entry of entries) {
     const path =

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import { ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
+import { RuntimeRequestId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
 import {
   TOOL_STOPPED_AWAITING_APPROVAL,
   type OrchestrationV2TurnItem,
@@ -148,6 +148,31 @@ function commandItem(
     updatedAt: DateTime.makeUnsafe("2026-09-08T00:00:00.000Z"),
     type: "command_execution",
     input: 'rg "command not found"',
+    ...fields,
+  };
+}
+
+function approvalRequestItem(
+  fields: Partial<Extract<OrchestrationV2TurnItem, { type: "approval_request" }>> = {},
+): Extract<OrchestrationV2TurnItem, { type: "approval_request" }> {
+  return {
+    id: TurnItemId.make("approval"),
+    threadId: ThreadId.make("thread"),
+    runId: null,
+    nodeId: null,
+    providerThreadId: null,
+    providerTurnId: null,
+    nativeItemRef: null,
+    parentItemId: null,
+    ordinal: 1,
+    status: "completed",
+    title: null,
+    startedAt: null,
+    completedAt: null,
+    updatedAt: DateTime.makeUnsafe("2026-09-08T00:00:00.000Z"),
+    type: "approval_request",
+    requestId: RuntimeRequestId.make("request"),
+    requestKind: "file-read",
     ...fields,
   };
 }
@@ -348,6 +373,33 @@ describe("workEntriesViewedImages", () => {
       ).toEqual(images);
     },
   );
+
+  it("matches an approval request kind from the structured payload", () => {
+    expect(
+      workEntriesViewedImages([
+        {
+          id: "read",
+          createdAt: "2026-01-01T00:00:00.000Z",
+          label: "Read",
+          tone: "tool",
+          itemType: "dynamic_tool",
+          toolTitle: "Read",
+          toolData: { input: { path: "/repo/shot.png" } },
+          toolLifecycleStatus: "completed",
+        },
+        {
+          id: "approval",
+          createdAt: "2026-01-01T00:00:00.000Z",
+          label: "Approval requested",
+          tone: "tool",
+          itemType: "approval_request",
+          detail: "/repo/shot.png",
+          toolLifecycleStatus: "completed",
+          structuredPayload: approvalRequestItem(),
+        },
+      ]),
+    ).toEqual([{ path: "/repo/shot.png", pending: false }]);
+  });
 });
 
 describe("summarizeToolGroup read counts", () => {
