@@ -31,6 +31,11 @@ import {
 import * as ConnectionProfileStore from "../src/connection/profileStore.ts";
 import { connectionRouteId } from "../src/connection/routes.ts";
 import {
+  EMPTY_CONNECTION_CATALOG_DOCUMENT,
+  markDpopTunnelFailedInCatalog,
+  routesWithoutConnect,
+} from "../src/platform/storageDocument.ts";
+import {
   makePullRequestRoutingPermissions,
   PullRequestRoutingPermissions,
   type StoredPullRequestRoutingPermission,
@@ -81,11 +86,18 @@ export interface InMemoryStorage {
     vcsRefsClears: number;
   };
   prRoutingPermissions: ReadonlyArray<StoredPullRequestRoutingPermission>;
+  /** For a store that can name a config without reading it. */
+  serverConfigs?:
+    | Pick<Persistence.EnvironmentCacheStore["Service"], "knownServerConfig" | "keepServerConfigs">
+    | undefined;
   beforeProfileGet?:
     | ((connectionId: string) => Effect.Effect<void, ConnectionAttemptError>)
     | undefined;
   beforeLoadThread?:
     | ((environmentId: EnvironmentId, threadId: ThreadId) => Effect.Effect<void>)
+    | undefined;
+  beforeLoadQuery?:
+    | ((environmentId: EnvironmentId, key: string) => Effect.Effect<void>)
     | undefined;
   beforeSaveShell?:
     | ((
@@ -136,6 +148,7 @@ export const makeInMemoryStorage = (): InMemoryStorage => {
   const targetsByEnv = new Map<EnvironmentId, Array<PersistedConnectionTarget>>();
   const disabledEnvs = new Set<EnvironmentId>();
   const removedEnvs = new Set<EnvironmentId>();
+  const unlistedEnvs = new Set<EnvironmentId>();
   const pinnedEnvs = new Set<EnvironmentId>();
   const lastConnectedRoutes = new Map<EnvironmentId, string>();
   const lastConnectedRouteWaiters = new Set<() => void>();
@@ -212,6 +225,7 @@ export const makeInMemoryStorage = (): InMemoryStorage => {
           }),
           listDisabled: Effect.sync(() => Array.from(disabledEnvs)),
           listRemoved: Effect.sync(() => Array.from(removedEnvs)),
+          listUnlisted: Effect.sync(() => Array.from(unlistedEnvs)),
           listPinned: Effect.sync(() => Array.from(pinnedEnvs)),
           listLastConnectedRoutes: Effect.sync(
             () => new Map<EnvironmentId, string>(lastConnectedRoutes),
@@ -247,6 +261,7 @@ export const makeInMemoryStorage = (): InMemoryStorage => {
               }
               targetsByEnv.set(environmentId, [...routes]);
               removedEnvs.delete(environmentId);
+              unlistedEnvs.delete(environmentId);
               if ("profile" in registration && registration.profile !== undefined) {
                 profiles.set(registration.profile.connectionId, registration.profile);
               }
@@ -298,20 +313,30 @@ export const makeInMemoryStorage = (): InMemoryStorage => {
               yield* storage.beforeRegistrationRemove(environmentId);
             }
             const prevRoutes = targetsByEnv.get(environmentId) ?? [];
+            const kept =
+              options?.connectOnly === true
+                ? routesWithoutConnect(prevRoutes, (connectionId) => profiles.get(connectionId))
+                : [];
             for (const prev of prevRoutes) {
+              if (kept.includes(prev)) continue;
               if (prev._tag === "BearerConnectionTarget" || prev._tag === "SshConnectionTarget") {
                 profiles.delete(prev.connectionId);
                 credentials.delete(prev.connectionId);
               }
             }
+            if (kept.length > 0) {
+              targetsByEnv.set(environmentId, [...kept]);
+              dpopTokens.delete(environmentId);
+              return;
+            }
             targetsByEnv.delete(environmentId);
             disabledEnvs.delete(environmentId);
             dpopTokens.delete(environmentId);
             lastConnectedRoutes.delete(environmentId);
-            removedEnvs.add(environmentId);
             if (options?.preservePin !== true) {
               pinnedEnvs.delete(environmentId);
             }
+            (options?.connectOnly === true ? unlistedEnvs : removedEnvs).add(environmentId);
           }),
           setEnabled: (environmentId, enabled) =>
             Effect.sync(() => {
@@ -320,6 +345,7 @@ export const makeInMemoryStorage = (): InMemoryStorage => {
             }),
           forgetRemoved: Effect.sync(() => {
             removedEnvs.clear();
+            unlistedEnvs.clear();
           }),
           setPinned: (environmentId, pinned) =>
             Effect.sync(() => {
@@ -389,6 +415,17 @@ export const makeInMemoryStorage = (): InMemoryStorage => {
             Effect.sync(() => {
               dpopTokens.set(token.environmentId, token);
             }),
+          markTunnelFailed: (environmentId, tunnelUrl) =>
+            Effect.sync(() => {
+              const document = {
+                ...EMPTY_CONNECTION_CATALOG_DOCUMENT,
+                remoteDpopTokens: [...dpopTokens.values()],
+              };
+              for (const token of markDpopTunnelFailedInCatalog(document, environmentId, tunnelUrl)
+                .remoteDpopTokens) {
+                dpopTokens.set(token.environmentId, token);
+              }
+            }),
           remove: (environmentId) =>
             Effect.sync(() => {
               dpopTokens.delete(environmentId);
@@ -451,6 +488,10 @@ export const makeInMemoryStorage = (): InMemoryStorage => {
             }),
           loadServerConfig: (environmentId) =>
             Effect.sync(() => Option.fromNullishOr(serverConfigCache.get(environmentId))),
+          knownServerConfig: (environmentId) =>
+            storage.serverConfigs?.knownServerConfig?.(environmentId) ?? Effect.undefined,
+          keepServerConfigs: (environmentId) =>
+            storage.serverConfigs?.keepServerConfigs?.(environmentId) ?? (() => {}),
           saveServerConfig: (environmentId, config) =>
             Effect.sync(() => {
               counters.serverConfigSaves += 1;
@@ -494,7 +535,11 @@ export const makeInMemoryStorage = (): InMemoryStorage => {
 
       const queryStore = Layer.succeed(EnvironmentQueryStore, {
         load: (environmentId, key) =>
-          Effect.sync(() => Option.fromNullishOr(queryCache.get(queryKey(environmentId, key)))),
+          (storage.beforeLoadQuery?.(environmentId, key) ?? Effect.void).pipe(
+            Effect.andThen(
+              Effect.sync(() => Option.fromNullishOr(queryCache.get(queryKey(environmentId, key)))),
+            ),
+          ),
         save: (environmentId, key, payload) =>
           Effect.sync(() => {
             queryCache.set(queryKey(environmentId, key), payload);
@@ -548,6 +593,8 @@ export interface FakePlatform {
     registrations: ReadonlyArray<PlatformConnectionRegistration>,
   ) => Effect.Effect<void>;
   readonly signInCloud: (accountId: string, clerkToken?: string) => void;
+  /** Clerk stops proving the sign-in. This device has not noticed, and still shows the account. */
+  readonly signOutElsewhere: () => void;
   readonly signOutCloud: () => void;
   readonly setCloudPending: () => void;
   readonly setDeviceId: (deviceId: string | null) => void;
@@ -588,6 +635,13 @@ export interface FakePlatform {
   >;
 }
 
+/** An unsigned token in the shape Clerk issues, naming its account. */
+export const fakeClerkToken = (accountId: string) =>
+  [{ alg: "RS256" }, { sub: accountId }]
+    .map((part) => btoa(JSON.stringify(part)).replace(/=+$/u, ""))
+    .concat("c2ln")
+    .join(".");
+
 /** Deterministic Random (returns 1.0 for max jitter) so backoff math is exact under TestClock. */
 export const layerDeterministicRandom = Layer.succeed(Random.Random, {
   nextDoubleUnsafe: () => 1,
@@ -627,9 +681,12 @@ export const makeFakePlatform = Effect.fn("ClientTestkit.makeFakePlatform")(func
       ? {
           kind: "signed-in",
           identity: { accountId: options.initialCloudAccount.accountId },
-          clerkToken: options.initialCloudAccount.clerkToken ?? "clerk-token-1",
+          clerkToken:
+            options.initialCloudAccount.clerkToken ??
+            fakeClerkToken(options.initialCloudAccount.accountId),
         }
       : { kind: "signed-out" };
+  let signedOutElsewhere = false;
   let deviceId: string | null = "device-1";
   let primaryBearerToken: string | null = null;
 
@@ -695,6 +752,16 @@ export const makeFakePlatform = Effect.fn("ClientTestkit.makeFakePlatform")(func
           identity: Effect.sync(() =>
             cloudState.kind === "signed-in" ? Option.some(cloudState.identity) : Option.none(),
           ),
+          signIn: Effect.sync(() =>
+            cloudState.kind === "signed-in"
+              ? Option.some({
+                  id: "sign-in-1",
+                  proveLive: Effect.sync(() =>
+                    signedOutElsewhere ? Option.none() : Option.some("live-sign-in-1"),
+                  ),
+                })
+              : Option.none(),
+          ),
           clerkToken: Effect.suspend(() =>
             cloudState.kind === "signed-in"
               ? Effect.succeed(cloudState.clerkToken)
@@ -750,8 +817,11 @@ export const makeFakePlatform = Effect.fn("ClientTestkit.makeFakePlatform")(func
     emitWakeup: (wakeup) => PubSub.publish(wakeupsPubSub, wakeup),
     setPlatformRegistrations: (registrations) =>
       SubscriptionRef.set(platformRegistrationsRef, registrations),
-    signInCloud: (accountId, clerkToken = `clerk-token-${accountId}`) => {
+    signInCloud: (accountId, clerkToken = fakeClerkToken(accountId)) => {
       cloudState = { kind: "signed-in", identity: { accountId }, clerkToken };
+    },
+    signOutElsewhere: () => {
+      signedOutElsewhere = true;
     },
     signOutCloud: () => {
       cloudState = { kind: "signed-out" };

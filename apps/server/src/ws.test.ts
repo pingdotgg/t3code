@@ -147,6 +147,7 @@ import * as UsageLimitSources from "./usage/UsageLimitSources.ts";
 import * as Keybindings from "./keybindings.ts";
 import * as EventLoopMonitor from "./observability/EventLoopMonitor.ts";
 import * as RpcInstrumentation from "./observability/RpcInstrumentation.ts";
+import { RPC_WEBSOCKET_OPTIONS } from "./rpcFrameSocket.ts";
 import * as HostResources from "./resourceTelemetry/HostResources.ts";
 import * as SecretResolver from "./secrets/SecretResolver.ts";
 import { USAGE_LIMITS_COMMAND } from "@t3tools/shared/usageLimits";
@@ -458,7 +459,7 @@ const makeLayerConfigSources = () => {
           diskTotalBytes: null,
         }),
         pressure: Stream.never,
-        readPressure: Effect.succeed(CALM_HOST_PRESSURE),
+        readPressure: Effect.succeed({ ...CALM_HOST_PRESSURE, unmeasured: [] }),
       }),
     ),
     Layer.succeed(
@@ -1688,7 +1689,7 @@ const serveWebSocketRoute = (subject: string) =>
           NodeHttpServer.layer(NodeHttp.createServer, {
             host: "127.0.0.1",
             port: 0,
-            websocket: { perMessageDeflate: true },
+            websocket: RPC_WEBSOCKET_OPTIONS,
           }),
         ),
         Layer.provide(services),
@@ -1717,6 +1718,19 @@ it.live.each([
         }),
     );
     assert.equal(socket.extensions, extensions);
+
+    const frames = yield* Effect.callback<number>((resume) => {
+      let count = 0;
+      let answers = 0;
+      socket.on("message", (data) => {
+        count += 1;
+        answers += RpcSerialization.json.makeUnsafe().decode(String(data)).length;
+        if (answers === 40) resume(Effect.succeed(count));
+      });
+      socket.send(JSON.stringify(Array.from({ length: 40 }, () => ({ _tag: "Ping" }))));
+    });
+    if (extensions === "") assert.equal(frames, 40);
+    else assert.isBelow(frames, 10);
   }).pipe(Effect.scoped),
 );
 

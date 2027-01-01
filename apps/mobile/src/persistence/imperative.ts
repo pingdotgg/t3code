@@ -25,6 +25,8 @@ const runPreferences = <A, E>(
 export const loadPreferences = () => runPreferences((store) => store.load);
 export const savePreferencesPatch = (patch: Partial<MobilePreferences.Preferences>) =>
   runPreferences((store) => store.savePatch(patch));
+export const saveNoticedPreferences = (patch: Partial<MobilePreferences.Preferences>) =>
+  runPreferences((store) => store.saveNoticed(patch));
 export const updatePreferences = (
   transform: (current: MobilePreferences.Preferences) => Partial<MobilePreferences.Preferences>,
 ) => runPreferences((store) => store.update(transform));
