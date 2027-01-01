@@ -1,7 +1,7 @@
 // oxlint-disable effecttsgo/node-builtin-import -- A loopback fake of Cursor's backend drives the real SDK.
 import * as NodeHttp from "node:http";
 
-import { Agent, type InteractionUpdate, type ToolApprovalRequest } from "@cursor/sdk";
+import { type InteractionUpdate, type ToolApprovalRequest } from "@cursor/sdk";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import {
@@ -2489,49 +2489,70 @@ describe("CursorAdapter", () => {
     }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
   );
 
-  it.live("loads ancestor Cursor rules and excludes symlinks to unrelated files", () =>
-    Effect.gen(function* () {
-      const { fileSystem, path, home, backend } = yield* liveCursorEnv("cursor-ancestor-rules-");
-      const workspace = path.join(home, "repo");
-      const rules = path.join(home, ".cursor", "rules");
-      yield* fileSystem.makeDirectory(workspace);
-      yield* fileSystem.makeDirectory(rules, { recursive: true });
-      yield* fileSystem.writeFileString(path.join(home, "AGENTS.md"), "Ancestor markdown fixture.");
-      yield* fileSystem.writeFileString(
-        path.join(rules, "always.mdc"),
-        "---\nalwaysApply: true\n---\nAncestor Cursor fixture.",
-      );
-      if (symlinksSupported) {
-        const outside = path.join(home, "unrelated.mdc");
+  it.live.each(["full-access", "auto"] as const)(
+    "loads Cursor rules in %s mode and excludes symlinks to unrelated files",
+    (runtimeMode) =>
+      Effect.gen(function* () {
+        const { fileSystem, path, home, backend } = yield* liveCursorEnv("cursor-ancestor-rules-");
+        const workspace = path.join(home, "repo");
+        const rules = path.join(home, ".cursor", "rules");
+        yield* fileSystem.makeDirectory(path.join(workspace, ".cursor"), { recursive: true });
+        yield* fileSystem.makeDirectory(rules, { recursive: true });
         yield* fileSystem.writeFileString(
-          outside,
-          "---\nalwaysApply: true\n---\nUnrelated fixture.",
+          path.join(home, "AGENTS.md"),
+          "Ancestor markdown fixture.",
         );
-        yield* fileSystem.symlink(outside, path.join(rules, "external.mdc"));
-      }
-      const store = yield* Effect.acquireRelease(
-        Effect.promise(() =>
-          loadCursorSqlite().SqliteLocalAgentStore.open({ workspaceRef: workspace }),
-        ),
-        (store) => Effect.promise(() => store.dispose()),
-      );
-      const options = liveAgentOptions(
-        "composer-2",
-        workspace,
-        "cursor-ancestor-rules-thread",
-        "full-access",
-      );
-      const agent = yield* Effect.acquireRelease(
-        Effect.promise(() => Agent.create({ ...options, local: { ...options.local, store } })),
-        (agent) => Effect.sync(() => agent.close()),
-      );
-      yield* Effect.promise(() => agent.send("What is 17 + 25?"));
+        yield* fileSystem.writeFileString(path.join(workspace, "AGENTS.md"), "Project fixture.");
+        yield* fileSystem.writeFileString(
+          path.join(rules, "always.mdc"),
+          "---\nalwaysApply: true\n---\nAncestor Cursor fixture.",
+        );
+        yield* fileSystem.writeFileString(
+          path.join(rules, "hidden.mdc"),
+          "---\nalwaysApply: true\n---\nIgnored fixture.",
+        );
+        yield* fileSystem.writeFileString(path.join(home, ".cursorignore"), "hidden.mdc\n");
+        yield* fileSystem.writeFileString(
+          path.join(workspace, ".cursor", "hooks.json"),
+          JSON.stringify({ version: 1, hooks: { beforeSubmitPrompt: [{ command: "exit 0" }] } }),
+        );
+        if (symlinksSupported) {
+          const outside = path.join(home, "unrelated.mdc");
+          yield* fileSystem.writeFileString(
+            outside,
+            "---\nalwaysApply: true\n---\nUnrelated fixture.",
+          );
+          yield* fileSystem.symlink(outside, path.join(rules, "external.mdc"));
+        }
+        const runner = yield* CursorAgentSdk.makeCursorAgentSdkRunner(() => undefined).pipe(
+          Effect.provide(CursorSdk.layer),
+        );
+        const { thread } = yield* openCursorHarness({
+          model: "composer-2",
+          cwd: workspace,
+          environment: { CURSOR_API_KEY: "synthetic-cursor-api-key" },
+          runtimePolicy: { runtimeMode },
+          open: (openInput) => {
+            // No sandbox choice: skips the prewarm store and needs no sandbox support.
+            const { sandboxOptions: _, ...local } = openInput.options.local ?? {};
+            return runner.open({ ...openInput, options: { ...openInput.options, local } });
+          },
+        });
+        yield* thread.startTurn("What is 17 + 25?");
 
-      const context = yield* Deferred.await(backend.requestContext);
-      assert.isTrue(context.includes("Ancestor markdown fixture."));
-      assert.isTrue(context.includes("Ancestor Cursor fixture."));
-      assert.isFalse(context.includes("Unrelated fixture."));
-    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+        const context = yield* Deferred.await(backend.requestContext);
+        assert.isTrue(context.includes("Project fixture."));
+        assert.isTrue(context.includes("Ancestor markdown fixture."));
+        assert.isTrue(context.includes("Ancestor Cursor fixture."));
+        assert.isFalse(context.includes("Unrelated fixture."));
+        // The SDK's own discovery skips the .cursorignore check for regular .mdc files.
+        if (runtimeMode === "auto") assert.isFalse(context.includes("Ignored fixture."));
+        // hooksConfig (28) names the project's configured hook steps.
+        assert.equal(
+          protoGet(context, 28)?.includes("beforeSubmitPrompt") === true,
+          runtimeMode === "full-access",
+        );
+      }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
   );
 
   it.live("keeps T3 instructions in the request context and out of the user message", () =>
