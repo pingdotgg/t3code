@@ -460,7 +460,6 @@ query PullRequestChecks(
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
       ...HeadChecks
-      mergeStateStatus
       baseRef {
         ...PullRequestRefUpdateRule
         rules(first: 100) {

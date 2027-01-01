@@ -1109,18 +1109,27 @@ layer("GitHubPullRequestApi.layer", (it) => {
         },
         stack: number === 7 ? { number: 3, size: 2, baseRefName: "main" } : null,
         stackEntry: number === 7 ? { position: 1 } : null,
-        mergeStateStatus: number === 9 ? "UNSTABLE" : "BLOCKED",
       });
-      mockedExecute.mockReturnValueOnce(
+      // Only a pull request with a required check unreported has its merge state read.
+      mockedExecute.mockImplementation((call) =>
         Effect.succeed(
           output(
-            encodeJson({
-              data: {
-                _0_repository: { pullRequest: node(7) },
-                _1_repository: { pullRequest: node(8) },
-                _2_repository: { pullRequest: node(9) },
-              },
-            }),
+            encodeJson(
+              matches(call, "PullRequestMergeState")
+                ? coreResponse({
+                    mergeStateStatus:
+                      call.kind === "graphql" && call.variables?.["number"] === 9
+                        ? "UNSTABLE"
+                        : "BLOCKED",
+                  })
+                : {
+                    data: {
+                      _0_repository: { pullRequest: node(7) },
+                      _1_repository: { pullRequest: node(8) },
+                      _2_repository: { pullRequest: node(9) },
+                    },
+                  },
+            ),
           ),
         ),
       );
@@ -1170,7 +1179,7 @@ layer("GitHubPullRequestApi.layer", (it) => {
         [seven?.stack, eight?.stack],
         [{ number: 3, size: 2, base: "main", position: 1 }, null],
       );
-      expect(mockedExecute).toHaveBeenCalledOnce();
+      expect(mockedExecute).toHaveBeenCalledTimes(3);
       expect(queryAt(0)).toContain(
         "_0_repository:repository(owner:$_0_owner name:$_0_name){pullRequest(number:$_0_number)",
       );
@@ -1329,7 +1338,6 @@ layer("GitHubPullRequestApi.layer", (it) => {
                       baseRefName: "main",
                       headRefName: "feat/eight",
                       headRefOid: "abc123",
-                      mergeStateStatus: "CLEAN",
                       state: "OPEN",
                       isDraft: false,
                       mergeable: "MERGEABLE",

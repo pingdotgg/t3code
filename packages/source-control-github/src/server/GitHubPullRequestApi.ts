@@ -2179,6 +2179,20 @@ export const make = Effect.gen(function* () {
       })
       .pipe(toleratingRefusedCheckSuites(decodePullRequestCheckContexts));
 
+  // GitHub computes the merge state on request, so only a read that found a required check
+  // unreported asks for it. A push in between leaves the answer about another head.
+  const mergesNow = Effect.fn("GitHubPullRequestApi.mergesNow")(function* (
+    input: { readonly repository: string; readonly number: number },
+    headSha: string | null | undefined,
+  ) {
+    const { owner, name } = parseRepositorySelector(input.repository);
+    const result = yield* client.PullRequestMergeState({ owner, name, number: input.number });
+    const pr = result.repository?.pullRequest;
+    return (
+      pr != null && pr.headRefOid === headSha && IMMEDIATELY_MERGEABLE.has(pr.mergeStateStatus)
+    );
+  });
+
   const getPullRequestChecks: GitHubPullRequestApi["Service"]["getPullRequestChecks"] = Effect.fn(
     "GitHubPullRequestApi.getPullRequestChecks",
   )(function* (input) {
@@ -2198,6 +2212,13 @@ export const make = Effect.gen(function* () {
       .pipe(
         toleratingRefusedCheckSuites(decodePullRequestChecks),
         Effect.map(toPullRequestChecksRead),
+        Effect.flatMap(
+          Effect.fnUntraced(function* (read) {
+            if (!read?.checks.some((check) => check.unreported === true)) return read;
+            if (!(yield* mergesNow(input, read.headSha))) return read;
+            return { ...read, checks: read.checks.filter((check) => check.unreported !== true) };
+          }),
+        ),
         // The detail read knows what to show, and remembers the refusal.
         Effect.catchIf(isRefusedCheckContexts, () => Effect.succeed(null)),
         graphql({
@@ -2672,7 +2693,15 @@ export const make = Effect.gen(function* () {
     function* (input) {
       const pullRequest = yield* readPullRequestSummary(input);
       const summary = toPullRequestSummary(pullRequest);
-      if (summary.checksState !== undefined || !("headRefOid" in pullRequest)) return summary;
+      if (!("headRefOid" in pullRequest)) return summary;
+      if (summary.checksState === "pending") {
+        const reported = toPullRequestSummary(pullRequest, true);
+        return reported.checksState !== "pending" &&
+          (yield* mergesNow(input, pullRequest.headRefOid))
+          ? reported
+          : summary;
+      }
+      if (summary.checksState !== undefined) return summary;
       const detail = yield* getPullRequestDetail(input);
       if (
         summary.baseBranch !== detail.baseBranch ||

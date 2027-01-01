@@ -118,7 +118,6 @@ query PullRequestSummaryWithStacks(
     pullRequest(number: $number) {
       ...PullRequestSummaryFields
       headRefOid
-      mergeStateStatus
       baseRef {
         ...PullRequestRefUpdateRule
         rules(first: 100) {

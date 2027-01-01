@@ -1246,6 +1246,27 @@ The guide gains a section called Failed checks.
     assert.deepEqual(anHourLater(watch({ headSha: "aaaaaaaaaa" }), withoutChecks).flat(), []);
   });
 
+  it("stops waiting when the only check expected on a head is withdrawn", () => {
+    const expected = { ...check("legacy-ci", "pending"), required: true, unreported: true };
+    const waiting = evaluatePullRequestWatch(watch(), detail({ checks: [expected] }), noRemarks);
+    assert.isTrue(waiting.next.checksPending);
+    const kinds = anHourLater(waiting.next, detail({ checks: [] }));
+    assert.deepEqual(kinds.flat(), ["no-checks"]);
+    assert.deepEqual(kinds[0], []);
+    const settled = evaluate(waiting.next, detail({ checks: [] }), noRemarks, 0).next;
+    assert.isFalse(
+      evaluate(settled, detail({ checks: [] }), noRemarks, 20 * 60_000).next.checksPending,
+    );
+
+    const unavailable = detail({
+      checks: [{ ...check("approval", "pending"), placeholder: true }],
+    });
+    assert.deepEqual(anHourLater(waiting.next, unavailable).flat(), []);
+    const silentHost = detail({ capabilities: capabilities(false), checks: [] });
+    assert.deepEqual(anHourLater(waiting.next, silentHost).flat(), []);
+    assert.isTrue(evaluate(waiting.next, silentHost, noRemarks, 60 * 60_000).next.checksPending);
+  });
+
   it("tells an agent that holds its thread until merge that no checks reported on any host", () => {
     const host = { capabilities: capabilities(false) };
     assert.deepEqual(
