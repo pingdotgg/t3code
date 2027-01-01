@@ -35,7 +35,12 @@ const localHtmlAtom = Atom.family((uri: string) =>
   ).pipe(Atom.withLabel("local-html-preview")),
 );
 
-export function WorkspaceFileWebPreview(props: LoadHandlers & { readonly uri: string | null }) {
+export function WorkspaceFileWebPreview(
+  props: LoadHandlers & {
+    readonly uri: string | null;
+    readonly onRetry?: () => void;
+  },
+) {
   const gt = useGT();
   if (props.uri === null) {
     return <FilePreviewLoading message={gt`Preparing preview...`} background="card" />;
@@ -47,7 +52,9 @@ export function WorkspaceFileWebPreview(props: LoadHandlers & { readonly uri: st
   return <DocumentWebPreview key={props.uri} {...props} uri={props.uri} />;
 }
 
-function LocalHtmlPreview(props: LoadHandlers & { readonly uri: string }) {
+function LocalHtmlPreview(
+  props: LoadHandlers & { readonly uri: string; readonly onRetry?: () => void },
+) {
   const gt = useGT();
   const html = useAtomValue(localHtmlAtom(props.uri));
   if (AsyncResult.isInitial(html)) {
@@ -66,7 +73,11 @@ function isOtherSiteWebLink(url: string, documentUri: string): boolean {
 }
 
 function DocumentWebPreview(
-  props: LoadHandlers & { readonly uri: string; readonly html?: string | null },
+  props: LoadHandlers & {
+    readonly uri: string;
+    readonly html?: string | null;
+    readonly onRetry?: () => void;
+  },
 ) {
   const headerInset = useContentTopInset();
   const bottomInset = useUnadjustedBottomInset();
@@ -94,7 +105,7 @@ function DocumentWebPreview(
     return (
       <View className="flex-1" style={{ paddingTop: headerInset }}>
         <View className="flex-1 bg-card" style={{ paddingBottom: bottomInset }}>
-          <PdfPreview uri={props.uri} />
+          <PdfPreview uri={props.uri} onRetry={props.onRetry} />
         </View>
       </View>
     );

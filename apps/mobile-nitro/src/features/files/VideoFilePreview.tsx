@@ -322,6 +322,8 @@ interface VideoFilePreviewProps {
   readonly cornerRadius?: number;
   /** A message's only video: the frame takes the video's own shape, up to this width. */
   readonly loneMaxWidth?: number;
+  /** Replaces the local replay with the owner's re-mint, for files that may have changed. */
+  readonly onRetry?: () => void;
 }
 
 /** Native video player for workspace files, attachments, and inline markdown/forge videos. */
@@ -471,6 +473,10 @@ function VideoFile(
             label={m(msg("Try again"))}
             tone="secondary"
             onPress={() => {
+              if (props.onRetry) {
+                props.onRetry();
+                return;
+              }
               setError(null);
               setAttempt((value) => value + 1);
             }}

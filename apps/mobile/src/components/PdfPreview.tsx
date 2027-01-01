@@ -12,6 +12,8 @@ export interface PdfPreviewProps {
   readonly refreshUri?: () => Promise<string | null>;
   /** Android: replaces the error when the URL serves something else, such as a web page. */
   readonly onNotPdf?: (error: unknown) => void;
+  /** Hands Retry to the owner, which re-mints the file's URL and remounts the preview. */
+  readonly onRetry?: () => void;
 }
 
 export function PdfPreview(props: PdfPreviewProps) {

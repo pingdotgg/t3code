@@ -21,22 +21,47 @@ function pdfInitialPage(url: string): number {
 }
 
 /** Native PDF viewer (PDFKit on iOS, PdfRenderer on Android) with password unlock support. */
-export function PdfFilePreview(props: { readonly url: string | null }) {
-  const file = useUnloadedAssetUrl(props.url);
-  return <PdfDocument key={file.url} url={file.url} onLoaded={file.setLoaded} />;
+export function PdfFilePreview(props: {
+  readonly url: string | null;
+  readonly contentKey?: string | null;
+  readonly onRetry?: () => void;
+}) {
+  // Kept across URL reloads so an edited encrypted PDF unlocks without re-prompting.
+  const [password, setPassword] = useState("");
+  return (
+    <OpenPdfFile
+      key={props.contentKey}
+      url={props.url}
+      password={password}
+      onPasswordSubmit={setPassword}
+      onRetry={props.onRetry}
+    />
+  );
 }
 
-function PdfDocument(props: {
-  readonly url: string | null;
-  readonly onLoaded: (loaded: boolean) => void;
-}) {
+interface PdfFileSessionProps {
+  readonly password: string;
+  readonly onPasswordSubmit: (password: string) => void;
+  readonly onRetry: (() => void) | undefined;
+}
+
+function OpenPdfFile(props: PdfFileSessionProps & { readonly url: string | null }) {
+  const file = useUnloadedAssetUrl(props.url);
+  return <PdfDocument key={file.url} {...props} url={file.url} onLoaded={file.setLoaded} />;
+}
+
+function PdfDocument(
+  props: PdfFileSessionProps & {
+    readonly url: string | null;
+    readonly onLoaded: (loaded: boolean) => void;
+  },
+) {
   const theme = useTheme();
   const m = useMessages();
   const bottomInset = useUnadjustedBottomInset();
   const [attempt, setAttempt] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [password, setPassword] = useState("");
   const [passwordPrompt, setPasswordPrompt] = useState<{ readonly incorrect: boolean } | null>(
     null,
   );
@@ -78,6 +103,10 @@ function PdfDocument(props: {
           label={m(msg("Try again"))}
           tone="secondary"
           onPress={() => {
+            if (props.onRetry) {
+              props.onRetry();
+              return;
+            }
             setError(null);
             setLoading(true);
             setPasswordPrompt(null);
@@ -93,7 +122,7 @@ function PdfDocument(props: {
       <PdfView
         key={`${props.url}:${attempt}`}
         url={props.url}
-        password={password}
+        password={props.password}
         initialPage={pdfInitialPage(props.url)}
         layout={{ flex: 1 }}
         onLoadEnd={() => {
@@ -123,11 +152,11 @@ function PdfDocument(props: {
           <FilePasswordPrompt
             incorrect={passwordPrompt.incorrect}
             onSubmit={(submitted) => {
-              if (submitted === password) {
+              if (submitted === props.password) {
                 setPasswordPrompt({ incorrect: true });
                 return;
               }
-              setPassword(submitted);
+              props.onPasswordSubmit(submitted);
               setPasswordPrompt(null);
               setLoading(true);
             }}
