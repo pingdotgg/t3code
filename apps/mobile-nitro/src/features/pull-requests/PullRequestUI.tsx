@@ -5,6 +5,7 @@ import { type ColorValue, Text, View } from "nitro-ui-renderer";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { RemoteImage } from "../../ui/RemoteImage.tsx";
+import { useFormattingLocale } from "../../i18n/messages.ts";
 import { useDiffCountColors } from "../review/useDiffColors.ts";
 import { useTheme } from "../../ui/theme.ts";
 
@@ -199,9 +200,10 @@ export function SkeletonBar(props: {
 }
 
 const DIFF_STATS_LAYOUT = { flexDirection: "row" as const, gap: 4 };
-const countFormatter = new Intl.NumberFormat();
-function formatCount(value: number): string {
-  return value < 1000 && value > -1000 ? String(value) : countFormatter.format(value);
+function formatCount(value: number, locale: string): string {
+  return value < 1000 && value > -1000
+    ? String(value)
+    : new Intl.NumberFormat(locale).format(value);
 }
 
 export const DiffStats = memo(function DiffStats(props: {
@@ -209,13 +211,14 @@ export const DiffStats = memo(function DiffStats(props: {
   readonly deletions: number;
 }) {
   const diffColors = useDiffCountColors();
+  const locale = useFormattingLocale();
   return (
     <View layout={DIFF_STATS_LAYOUT}>
       <Text fontSize={12} fontWeight="medium" color={diffColors.added}>
-        {`+${formatCount(props.additions)}`}
+        {`+${formatCount(props.additions, locale)}`}
       </Text>
       <Text fontSize={12} fontWeight="medium" color={diffColors.removed}>
-        {`−${formatCount(props.deletions)}`}
+        {`−${formatCount(props.deletions, locale)}`}
       </Text>
     </View>
   );

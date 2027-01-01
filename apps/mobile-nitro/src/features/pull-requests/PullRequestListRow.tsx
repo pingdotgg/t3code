@@ -2,6 +2,7 @@ import { memo } from "react";
 import { Text, View } from "nitro-ui-renderer";
 
 import { Icon } from "../../ui/Icon.tsx";
+import { useFormattingLocale } from "../../i18n/messages.ts";
 import { useDiffCountColors } from "../review/useDiffColors.ts";
 import { useTheme } from "../../ui/theme.ts";
 import { ForgeListRow } from "../forge/ForgeListRow.tsx";
@@ -38,9 +39,10 @@ const STACK_ROW_LAYOUT = {
   marginLeft: 6,
 };
 
-const countFormatter = new Intl.NumberFormat();
-function formatCount(value: number): string {
-  return value < 1000 && value > -1000 ? String(value) : countFormatter.format(value);
+function formatCount(value: number, locale: string): string {
+  return value < 1000 && value > -1000
+    ? String(value)
+    : new Intl.NumberFormat(locale).format(value);
 }
 
 /** apps/mobile's compact diff stats: each side only when it changed something. */
@@ -49,12 +51,13 @@ const DiffStats = memo(function DiffStats(props: {
   readonly deletions: number;
 }) {
   const diffColors = useDiffCountColors();
+  const locale = useFormattingLocale();
   const hasAdd = props.additions > 0;
   const hasDel = props.deletions > 0;
   return (
     <View layout={hasAdd || hasDel ? DIFF_STATS_LAYOUT : COLLAPSED_LAYOUT}>
       <Text fontSize={11} fontWeight="medium" color={diffColors.added}>
-        {hasAdd ? `+${formatCount(props.additions)}` : ""}
+        {hasAdd ? `+${formatCount(props.additions, locale)}` : ""}
       </Text>
       <Text
         fontSize={11}
@@ -62,7 +65,7 @@ const DiffStats = memo(function DiffStats(props: {
         color={diffColors.removed}
         layout={hasAdd && hasDel ? MARGIN_LEFT_8_LAYOUT : undefined}
       >
-        {hasDel ? `−${formatCount(props.deletions)}` : ""}
+        {hasDel ? `−${formatCount(props.deletions, locale)}` : ""}
       </Text>
     </View>
   );
