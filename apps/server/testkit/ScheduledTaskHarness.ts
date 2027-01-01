@@ -280,6 +280,9 @@ function makeScheduledTaskDepsLayer(options: ScheduledTaskDepsOptions = {}) {
           Effect.map(Effect.service(SecretRequests.SecretRequests), options.decorateSecretRequests),
         ).pipe(Layer.provide(layerBaseSecretRequests));
 
+  const layerTaskFolderStore = TaskFolderStore.layer.pipe(
+    Layer.provide(Layer.merge(layerDatabase, layerNode)),
+  );
   const layerTaskFolders = TaskFolders.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
@@ -288,7 +291,7 @@ function makeScheduledTaskDepsLayer(options: ScheduledTaskDepsOptions = {}) {
         layerVcsDriverRegistry,
         layerProjectService,
         layerWorkspacePaths,
-        TaskFolderStore.layer,
+        layerTaskFolderStore,
         LayoutCommandApprovals.layer,
         ProjectStore.layer,
         layerVcsProcess,
@@ -384,6 +387,7 @@ function makeScheduledTaskDepsLayer(options: ScheduledTaskDepsOptions = {}) {
   const base = Layer.mergeAll(
     layerDatabase,
     layerConfig,
+    layerTaskFolderStore,
     layerTaskFolders,
     layerNode,
     layerScheduler,

@@ -21,7 +21,7 @@ import { scratchFolderRoot } from "../project/ManagedProjectFolders.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import { makeIsManagedWorktreePath } from "../worktreesDirectory.ts";
 import { isWithinRoot } from "./KnownWorkspaces.ts";
-import { withWorkspaceLease } from "./workspaceLease.ts";
+import { withWorkspaceLease, workspaceKey } from "./workspaceLease.ts";
 import * as TaskFolders from "./TaskFolders.ts";
 import { TerminalCwdRecovery } from "../terminal/Manager.ts";
 
@@ -114,6 +114,7 @@ export const makeFindRemovedWorktree = Effect.fn("makeFindRemovedWorktree")(func
   const isRemoved = (worktreePath: string) => isRemovedWorktree(fileSystem, path, worktreePath);
   return Effect.fn("findRemovedWorktree")(function* (
     thread: Pick<WorktreeThread, "worktreePath" | "branch">,
+    scope: "taskFolder" | "thread" = "taskFolder",
   ) {
     const { worktreePath } = thread;
     if (worktreePath === null || thread.branch === null) return Option.none<string>();
@@ -123,6 +124,19 @@ export const makeFindRemovedWorktree = Effect.fn("makeFindRemovedWorktree")(func
         ? Option.some(worktreePath)
         : Option.none<string>();
     }
+    const checkouts = [
+      ...(taskFolder.projectIsWorktree ? [taskFolder.projectPath] : []),
+      ...taskFolder.repositories.map((entry) => entry.worktreePath),
+    ];
+    if (scope === "thread") {
+      if (!(yield* isRemoved(worktreePath))) return Option.none<string>();
+      if (checkouts.includes(worktreePath)) return Option.some(worktreePath);
+      // Git can register the resolved path of a checkout under a symlinked worktrees directory.
+      const key = yield* workspaceKey(worktreePath);
+      return yield* Effect.findFirst(checkouts, (checkout) =>
+        workspaceKey(checkout).pipe(Effect.map((candidate) => candidate === key)),
+      );
+    }
     // A project folder that is not a checkout itself may hold nothing but its repositories' links.
     if (
       !taskFolder.projectIsWorktree &&
@@ -130,13 +144,7 @@ export const makeFindRemovedWorktree = Effect.fn("makeFindRemovedWorktree")(func
     ) {
       return Option.some(taskFolder.projectPath);
     }
-    return yield* Effect.findFirst(
-      [
-        ...(taskFolder.projectIsWorktree ? [taskFolder.projectPath] : []),
-        ...taskFolder.repositories.map((entry) => entry.worktreePath),
-      ],
-      isRemoved,
-    );
+    return yield* Effect.findFirst(checkouts, isRemoved);
   });
 });
 

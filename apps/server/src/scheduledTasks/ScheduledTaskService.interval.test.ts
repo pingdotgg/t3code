@@ -22,6 +22,7 @@ import * as ServerConfig from "../config.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import { ServerActivation } from "../serverActivation.ts";
+import { TaskFolderStore } from "../workspace/TaskFolderStore.ts";
 import {
   makeScheduledTaskServiceLayer,
   makeStubLaunchResult,
@@ -365,14 +366,57 @@ it.effect("starts a timed run only after its gate script exits 0", () =>
   }),
 );
 
-it.effect.each([
-  { worktreePath: "/worktree", expected: "/worktree" },
-  { worktreePath: null, expected: "/project" },
-  { worktreePath: "/cleaned-up", expected: "/project" },
-  { worktreePath: "leftovers", expected: "/project" },
-])(
-  "checks a bound thread's gate script in $expected when its worktree is $worktreePath",
-  ({ worktreePath: folder, expected }) =>
+const gateFolders = [
+  { folder: "/worktree", expected: "worktree" },
+  { folder: null, expected: "project" },
+  { folder: "/cleaned-up", expected: "project" },
+  { folder: "leftovers", expected: "project" },
+  { folder: "both removed", expected: "project" },
+  { folder: "sibling removed", expected: "worktree" },
+  { folder: "symlinked leftovers", expected: "project" },
+  { folder: "untracked folder", expected: "worktree" },
+] as const;
+
+const gateWorktree = Effect.fnUntraced(function* (folder: (typeof gateFolders)[number]["folder"]) {
+  if (folder === null || folder === "/worktree" || folder === "/cleaned-up") return folder;
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const { worktreesDir } = yield* ServerConfig.ServerConfig;
+  if (folder === "leftovers") {
+    const checkout = path.join(worktreesDir, "repo", "feature");
+    yield* fs.makeDirectory(path.join(checkout, "node_modules"), { recursive: true });
+    return checkout;
+  }
+
+  let directory = worktreesDir;
+  if (folder === "symlinked leftovers") {
+    directory = path.join(worktreesDir, "..", "linked");
+    yield* fs.symlink(worktreesDir, directory);
+  }
+  const root = path.join(directory, "task");
+  const app = path.join(root, "app");
+  const store = yield* TaskFolderStore;
+  yield* store.put({
+    root,
+    projectId: ProjectId.make("ctx"),
+    projectRoot: "/ctx",
+    anchor: "/",
+    projectPath: path.join(root, "ctx"),
+    projectIsWorktree: true,
+    repositories: [{ name: "app", repositoryPath: "/project", worktreePath: app }],
+  });
+  if (folder === "symlinked leftovers") {
+    yield* fs.makeDirectory(path.join(root, "ctx", ".git"), { recursive: true });
+  }
+  const checkout = folder === "untracked folder" ? path.join(root, "other") : app;
+  const entry = folder === "sibling removed" ? ".git" : "node_modules";
+  yield* fs.makeDirectory(path.join(checkout, entry), { recursive: true });
+  return yield* fs.realPath(checkout);
+});
+
+it.effect.each(gateFolders)(
+  "checks a bound thread's gate script in the $expected folder ($folder)",
+  ({ folder, expected }) =>
     Effect.gen(function* () {
       yield* TestClock.setTime(Date.parse("2026-11-01T08:00:00.000Z"));
       const gateCwds = yield* Queue.unbounded<string | undefined>();
@@ -408,14 +452,7 @@ it.effect.each([
           updated_at: "2026-11-01T08:00:00.000Z",
         })}`;
         const threadId = ThreadId.make("thread-gated");
-        let worktreePath = folder;
-        if (folder === "leftovers") {
-          const fs = yield* FileSystem.FileSystem;
-          const path = yield* Path.Path;
-          const { worktreesDir } = yield* ServerConfig.ServerConfig;
-          worktreePath = path.join(worktreesDir, "repo", folder);
-          yield* fs.makeDirectory(path.join(worktreePath, "node_modules"), { recursive: true });
-        }
+        const worktreePath = yield* gateWorktree(folder);
         yield* eventSink.write({
           events: [
             {
@@ -431,7 +468,7 @@ it.effect.each([
                 modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
                 runtimeMode: "full-access",
                 interactionMode: "default",
-                branch: folder === "leftovers" ? "feature" : null,
+                branch: worktreePath === null ? null : "feature",
                 worktreePath,
                 activeProviderThreadId: null,
                 lineage: {
@@ -463,7 +500,9 @@ it.effect.each([
           }),
         );
         yield* TestClock.adjust("66 seconds");
-        expect(yield* Queue.take(gateCwds)).toBe(expected);
+        expect(yield* Queue.take(gateCwds)).toBe(
+          expected === "worktree" ? worktreePath : "/project",
+        );
       }).pipe(Effect.provide(gatedLayer));
     }),
 );

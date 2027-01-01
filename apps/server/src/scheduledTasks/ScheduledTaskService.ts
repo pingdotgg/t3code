@@ -1563,13 +1563,11 @@ export const layer = Layer.effect(
           : task.workspaceStrategy.type === "existing_worktree"
             ? task.workspaceStrategy.worktreePath
             : null;
-      // A leftover folder can still start a shell. Only fall back for the gate's own
-      // checkout, not when a different repository in the task folder is missing.
+      // A shell can still start in a removed checkout that holds only build leftovers.
       const cwd =
         thread !== null &&
         root !== undefined &&
-        worktreePath !== null &&
-        Option.contains(yield* findRemovedWorktree(thread), worktreePath)
+        Option.isSome(yield* findRemovedWorktree(thread, "thread"))
           ? root
           : (worktreePath ?? root);
       if (cwd === undefined) return "Could not find the project folder for the gate script.";
