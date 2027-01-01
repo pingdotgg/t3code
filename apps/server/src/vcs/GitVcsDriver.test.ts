@@ -2506,8 +2506,15 @@ it.effect("a capture after a timed-out one does not filter unchanged files again
     assert.strictEqual(yield* fs.readFileString(filtered), "");
     assert.isFalse(copied);
     // A new thread must not borrow the failed scope's stale index either.
+    const untracked = path.join(cwd, "untracked.bin");
+    yield* fs.writeFileString(untracked, "new asset\n");
+    yield* fs.utimes(untracked, 1_700_000_300, 1_700_000_300);
     yield* checkpoint(1, "new-thread");
+    assert.strictEqual(yield* fs.readFileString(filtered), "run\n");
+    // The failed scope can now borrow the new thread's index, including its untracked file.
+    yield* fs.writeFileString(filtered, "");
     yield* checkpoint(5);
+    yield* runGit(cwd, ["cat-file", "-e", "refs/t3/checkpoints/filtered/turn/5:untracked.bin"]);
     assert.isTrue(yield* copy(5, 6));
     assert.strictEqual(yield* fs.readFileString(filtered), "");
   }).pipe(Effect.scoped, Effect.provide(layerGitContract)),

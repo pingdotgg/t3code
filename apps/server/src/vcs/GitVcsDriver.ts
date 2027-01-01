@@ -2530,12 +2530,11 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
                 }),
               };
         const claimed =
-          captureIndex === undefined ||
-          input.rebuildIndex === true ||
-          failedPreparations.has(captureIndex.location.directory)
+          captureIndex === undefined || input.rebuildIndex === true
             ? undefined
             : yield* captureIndexes.claim({
                 ...captureIndex,
+                canRead: (directory) => !failedPreparations.has(directory),
                 topLevel: topLevel!,
                 prefix,
                 excludePaths: input.excludePaths ?? [],

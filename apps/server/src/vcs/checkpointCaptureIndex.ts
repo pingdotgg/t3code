@@ -384,6 +384,7 @@ export const make = (
   const claim = Effect.fn("GitVcsDriver.checkpoints.claimCaptureIndex")(
     function* (input: {
       readonly location: Location;
+      readonly canRead: (directory: string) => boolean;
       readonly fingerprint: string;
       readonly topLevel: string;
       readonly prefix: string;
@@ -395,11 +396,12 @@ export const make = (
     }) {
       const { location } = input;
       const recent = lastSaved.get(location.cwd);
-      const readSource = (source: Location) =>
-        fileSystem.readFileString(path.join(source.directory, "meta.json")).pipe(
-          Effect.flatMap(decodeMeta),
-          Effect.map((meta) => ({ source, meta })),
-        );
+      // A failed scope may borrow another thread's index, but never serve as a fallback.
+      const readSource = Effect.fnUntraced(function* (source: Location) {
+        if (!input.canRead(source.directory)) return yield* Effect.fail(source.directory);
+        const text = yield* fileSystem.readFileString(path.join(source.directory, "meta.json"));
+        return { source, meta: yield* decodeMeta(text) };
+      });
       const readOwn = readSource(location);
       const { source, meta } = yield* recent === undefined ||
       recent.directory === location.directory ||
