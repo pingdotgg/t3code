@@ -525,7 +525,8 @@ const measureConfigCheckStampCacheWrites = Effect.fn("reactivityBenchmark.config
           yield* Effect.addFinalizer(() => Effect.sync(unmount));
 
           yield* awaitAtom(state.atomRegistry, configAtom, (r) => AsyncResult.isSuccess(r));
-          yield* TestClock.adjust("1 second");
+          // The first save after connecting, which is not part of the count.
+          yield* TestClock.adjust("4 seconds");
           const savesBefore = state.storage.counters.serverConfigSaves;
           const providerInstanceId = state.host(host).serverConfig.providers[0]!.instanceId;
 

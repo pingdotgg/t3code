@@ -221,6 +221,32 @@ it.layer(layer)("handing a thread's git work to another checkout", (it) => {
           "export const version = 9;\n",
         );
         assert.deepEqual(yield* status(worktree), [" M app.ts"]);
+
+        // Only paths the sparse rules leave out may skip the working tree.
+        yield* sh(sparseLaptop, ["update-index", "--skip-worktree", "old.ts"]);
+        yield* fileSystem.remove(path.join(sparseLaptop, "old.ts"));
+        const hidden = yield* handoff.pack({ cwd: sparseLaptop, handoffId: "hidden", outDir });
+        assert.equal(
+          yield* sh(sparseLaptop, [
+            "diff-tree",
+            "-r",
+            "--name-status",
+            hidden.tip,
+            hidden.snapshot,
+          ]),
+          "M\tapp.ts\nD\told.ts",
+        );
+
+        // Turning sparse checkout off leaves its rules on disk, where they no longer apply.
+        const excluded = path.join(".repos", "ref", "README.md");
+        yield* sh(sparseLaptop, ["sparse-checkout", "disable"]);
+        yield* sh(sparseLaptop, ["update-index", "--skip-worktree", excluded]);
+        yield* fileSystem.writeFileString(path.join(sparseLaptop, excluded), "edited\n");
+        const full = yield* handoff.pack({ cwd: sparseLaptop, handoffId: "full", outDir });
+        assert.equal(
+          yield* sh(sparseLaptop, ["show", `${full.snapshot}:.repos/ref/README.md`]),
+          "edited",
+        );
       }),
     ),
   );
@@ -559,8 +585,13 @@ it.layer(layer)("handing a thread's git work to another checkout", (it) => {
         const path = yield* Path.Path;
         const handoff = yield* HandoffGit.HandoffGit;
         const { laptop, outDir } = yield* repos;
-        const pointer = `version https://git-lfs.github.com/spec/v1\noid sha256:${"c".repeat(64)}\nsize 42\n`;
-        // More small files than one `git grep` takes, so the pointer is in a later batch.
+        const pointer = `version https://hawser.github.com/spec/v1\r\noid sha256:${"c".repeat(64)}\r\nsize 42`;
+        // Binary data and an empty blob must not shift the next pointer's byte boundaries.
+        yield* fileSystem.writeFile(
+          path.join(laptop, "binary"),
+          new Uint8Array([0xff, 0, 10, 0x80]),
+        );
+        yield* fileSystem.writeFileString(path.join(laptop, "empty"), "");
         yield* fileSystem.makeDirectory(path.join(laptop, "many"));
         for (let index = 0; index < 300; index++) {
           yield* fileSystem.writeFileString(
@@ -568,10 +599,10 @@ it.layer(layer)("handing a thread's git work to another checkout", (it) => {
             `export const n = ${index};\n`,
           );
         }
-        // A pointer is under 1024 bytes, so a larger file quoting one is not a pointer.
+        // A pointer is strictly under 1024 bytes.
         yield* fileSystem.writeFileString(
           path.join(laptop, "lfs-notes.md"),
-          `${pointer}${"padding\n".repeat(200)}`,
+          `${pointer}\n`.padEnd(1024, "x"),
         );
         yield* fileSystem.writeFileString(path.join(laptop, "zz-pointer.bin"), pointer);
 
@@ -583,6 +614,31 @@ it.layer(layer)("handing a thread's git work to another checkout", (it) => {
         yield* fileSystem.remove(path.join(laptop, "zz-pointer.bin"));
         const packed = yield* handoff.pack({ cwd: laptop, handoffId: "lfs-quoted", outDir });
         assert.isTrue(packed.bundleBytes > 0);
+      }),
+    ),
+  );
+
+  it.effect("refuses a move when a blob cannot be checked for an LFS pointer", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const handoff = yield* HandoffGit.HandoffGit;
+        const { laptop, outDir } = yield* repos;
+        yield* fileSystem.writeFileString(path.join(laptop, "lost.txt"), "lost\n");
+        yield* sh(laptop, ["add", "lost.txt"]);
+        yield* sh(laptop, ["commit", "-m", "lost"]);
+        const blob = yield* sh(laptop, ["rev-parse", "HEAD:lost.txt"]);
+        yield* fileSystem.remove(
+          path.join(laptop, ".git", "objects", blob.slice(0, 2), blob.slice(2)),
+        );
+        // Packing stores the working file again, so it must differ from the lost blob.
+        yield* fileSystem.writeFileString(path.join(laptop, "lost.txt"), "edited\n");
+
+        const refused = yield* Effect.flip(
+          handoff.pack({ cwd: laptop, handoffId: "lost-blob", outDir }),
+        );
+        assert.match(refused.message, /could not be checked for Git LFS files/);
       }),
     ),
   );
@@ -1795,6 +1851,22 @@ it.layer(layer)("handing a thread's git work to another checkout", (it) => {
         assert.equal(yield* sh(box, ["rev-parse", "main"]), boxMain);
         assert.deepEqual(yield* status(box), [" M old.ts"]);
 
+        // Its folder is away, as on an unplugged drive, when the next thread on main arrives.
+        yield* fileSystem.rename(worktree, `${worktree}-away`);
+        const next = yield* handoff.apply({
+          repoRoot: box,
+          worktreePath: worktree,
+          handoffId: "h-main",
+          bundlePath: packed.bundlePath,
+          branch: packed.branch,
+          tip: packed.tip,
+          snapshot: packed.snapshot,
+        });
+        assert.equal(next.worktreePath, `${worktree}-h-main`);
+        yield* fileSystem.rename(`${worktree}-away`, worktree);
+        assert.equal(yield* sh(worktree, ["rev-parse", "HEAD"]), packed.tip);
+        assert.deepEqual(yield* status(worktree), [" M app.ts"]);
+
         yield* applied.undo;
         assert.equal(yield* sh(box, ["rev-parse", "main"]), boxMain);
         assert.deepEqual(yield* status(box), [" M old.ts"]);
@@ -2116,6 +2188,38 @@ it.layer(layer)("handing a thread's git work to another checkout", (it) => {
           .pipe(Effect.flip);
         assert.equal(tooLarge._tag, "HandoffTooLargeError");
         assert.isFalse(yield* fileSystem.exists(path.join(outDir, "h5.bundle")));
+      }),
+    ),
+  );
+
+  it.effect("moves a branch its remote deleted, without fetching every remote", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const handoff = yield* HandoffGit.HandoffGit;
+        const { laptop, box, outDir, root, origin } = yield* repos;
+        yield* workOnLaptop(laptop);
+        // Merged and deleted there; the laptop still has the remote-tracking branch.
+        yield* sh(laptop, ["push", "--quiet", "origin", "fix/login"]);
+        yield* sh(root, ["--git-dir", origin, "update-ref", "-d", "refs/heads/fix/login"]);
+        yield* sh(box, ["remote", "add", "fork", path.join(root, "seed")]);
+        // Asked first, and lacks the commit.
+        yield* sh(box, ["config", "branch.fix/login.remote", "fork"]);
+
+        const packed = yield* handoff.pack({ cwd: laptop, handoffId: "deleted", outDir });
+        const worktree = path.join(root, "box-worktree");
+        const applied = yield* handoff.apply({
+          repoRoot: box,
+          worktreePath: worktree,
+          handoffId: "deleted",
+          bundlePath: packed.bundlePath,
+          branch: packed.branch,
+          tip: packed.tip,
+          snapshot: packed.snapshot,
+        });
+        assert.equal(applied.branch, "fix/login");
+        assert.equal(yield* sh(worktree, ["rev-parse", "HEAD"]), packed.tip);
+        assert.equal(yield* sh(box, ["for-each-ref", "refs/remotes/fork"]), "");
       }),
     ),
   );
