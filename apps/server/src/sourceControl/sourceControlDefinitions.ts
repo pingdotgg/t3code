@@ -7,32 +7,161 @@ export const isChangeRequestCloseCommand = (command: string) =>
     (definition) => definition.changeRequestCloseCommand?.test(command) === true,
   );
 
-// A quoted piece, redirection operator, or bare shell word fragment. Adjacent word fragments are
-// joined into one shell word (so `-b"Fix bug"`, `--id="19"`, and `"Fix for "19` keep their real
-// shell argv boundaries), while redirection operators (`2>&1`, `>/tmp/out`, `&>/dev/null`) stay
-// outside command arguments so fd digits and redirect paths never spoof PR numbers or eat flags.
-const SHELL_TOKEN =
-  /"((?:\\[\s\S]|[^"\\])*)"?|'([^']*)'?|((?:(?<=^|\s)\d+)?[<>]&(?:\d+|-))|((?:(?<=^|\s)(?:\d+|&))?(?:>>?|<<?-?))|((?:\\[\s\S]|[^\s"'\\<>])+)/gu;
 // A whole word that names one, so a number inside `--subject "Release 20"` does not. Of the
 // hosts' close commands only Azure's selects one with a flag, so `--subject=2026` and
 // `--body=<pull request URL>` are option text.
 const NAMED_CHANGE_REQUEST = /^(?:--id=)?#?(\d+)$|^(?!-)\S*\/(?:pulls?|merge_requests)\/(\d+)\/?$/u;
-// Codex runs a command as `<shell> -lc <script>`, quoting the script in pieces such as
-// `"gh pr merge --body \"it's done"'!"'`, so the words are read from the script the shell gets.
-const SHELL_WRAPPER = /^\S+ -l?c ((?:"(?:\\[\s\S]|[^"\\])*"|'[^']*')+)$/u;
-
 const FALSE_FLAG_VALUE = /^(?:false|0|f|no|n|off)$/iu;
 const BOOLEAN_FLAG_VALUE = /^(?:true|false|1|0|t|f|yes|no|y|n|on|off)$/iu;
+const ENV_ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/u;
+
+const SHELL_NAMES = new Set([
+  "sh",
+  "bash",
+  "zsh",
+  "dash",
+  "ksh",
+  "ash",
+  "mksh",
+  "fish",
+  "csh",
+  "tcsh",
+]);
+const SHELL_VALUE_FLAGS = new Set(["-o", "+o", "-O", "+O", "--rcfile", "--init-file"]);
+const COMMAND_KEYWORDS = new Set([
+  "{",
+  "!",
+  "if",
+  "then",
+  "elif",
+  "else",
+  "while",
+  "until",
+  "do",
+  "coproc",
+  "builtin",
+]);
+
+interface PrefixSpec {
+  readonly valueFlags: ReadonlySet<string>;
+  readonly valueShortFlags?: ReadonlySet<string>;
+  readonly allowEnvAssignments?: boolean;
+  readonly positionalCount?: number;
+  readonly abortShortFlags?: ReadonlySet<string>;
+  readonly pathQualified?: boolean;
+}
+
+const PREFIX_SPECS: Readonly<Record<string, PrefixSpec>> = {
+  command: { valueFlags: new Set(), abortShortFlags: new Set(["v", "V"]) },
+  env: {
+    valueFlags: new Set([
+      "-u",
+      "--unset",
+      "-C",
+      "--chdir",
+      "-P",
+      "-S",
+      "--split-string",
+      "-a",
+      "--argv0",
+      "--default-signal",
+      "--ignore-signal",
+      "--block-signal",
+    ]),
+    valueShortFlags: new Set(["u", "C", "P", "S", "a"]),
+    allowEnvAssignments: true,
+    pathQualified: true,
+  },
+  sudo: {
+    valueFlags: new Set([
+      "-u",
+      "--user",
+      "-g",
+      "--group",
+      "-C",
+      "--close-from",
+      "-p",
+      "--prompt",
+      "-h",
+      "--host",
+      "-r",
+      "--role",
+      "-t",
+      "--type",
+      "-T",
+      "--command-timeout",
+      "-D",
+      "--chdir",
+      "-R",
+      "--chroot",
+      "-U",
+      "--other-user",
+    ]),
+    valueShortFlags: new Set(["u", "g", "C", "p", "h", "r", "t", "T", "D", "R", "U"]),
+    allowEnvAssignments: true,
+    pathQualified: true,
+  },
+  timeout: {
+    valueFlags: new Set(["-k", "--kill-after", "-s", "--signal"]),
+    valueShortFlags: new Set(["k", "s"]),
+    positionalCount: 1,
+    pathQualified: true,
+  },
+  nice: {
+    valueFlags: new Set(["-n", "--adjustment"]),
+    valueShortFlags: new Set(["n"]),
+    pathQualified: true,
+  },
+  time: {
+    valueFlags: new Set(["-f", "--format", "-o", "--output"]),
+    valueShortFlags: new Set(["f", "o"]),
+    pathQualified: true,
+  },
+  exec: {
+    valueFlags: new Set(["-a"]),
+    valueShortFlags: new Set(["a"]),
+  },
+  nohup: {
+    valueFlags: new Set(),
+    pathQualified: true,
+  },
+  setsid: {
+    valueFlags: new Set(),
+    pathQualified: true,
+  },
+  stdbuf: {
+    valueFlags: new Set(["-i", "--input", "-o", "--output", "-e", "--error"]),
+    valueShortFlags: new Set(["i", "o", "e"]),
+    pathQualified: true,
+  },
+};
+
+const MAX_PARSE_DEPTH = 16;
+
+const ANCHORED_CLOSE_COMMANDS = sourceControlDefinitions.definitions.flatMap((definition) =>
+  definition.changeRequestCloseCommand === undefined
+    ? []
+    : [
+        {
+          kind: definition.kind,
+          anchored: new RegExp(
+            `^(?:${definition.changeRequestCloseCommand.source})`,
+            definition.changeRequestCloseCommand.flags,
+          ),
+        },
+      ],
+);
 
 const GITHUB_VALUE_LONG_FLAGS = new Set([
   "--author-email",
   "--body",
   "--body-file",
+  "--comment",
   "--match-head-commit",
   "--repo",
   "--subject",
 ]);
-const GITHUB_VALUE_SHORT_FLAGS = new Set(["A", "b", "F", "R", "t"]);
+const GITHUB_VALUE_SHORT_FLAGS = new Set(["A", "b", "c", "F", "R", "t"]);
 
 const GITLAB_VALUE_LONG_FLAGS = new Set(["--message", "--repo", "--sha", "--squash-message"]);
 const GITLAB_VALUE_SHORT_FLAGS = new Set(["m", "R"]);
@@ -56,236 +185,100 @@ const AZURE_VALUE_LONG_FLAGS = new Set([
 ]);
 const AZURE_VALUE_SHORT_FLAGS = new Set(["d", "o", "p", "r", "s", "t"]);
 
-const isCommentStart = (text: string, index: number): boolean => {
-  if (text[index] !== "#") return false;
-  if (index > 0 && !/[\s;&|(\n]/u.test(text[index - 1] ?? "")) return false;
-  // `#42` after a command word can be an unquoted PR number; at line/command start it is a comment.
-  const atCommandStart = /(?:^|[;&|(\n])[ \t]*$/u.test(text.slice(0, index));
-  return atCommandStart || !/^#\d+(?:$|[\s;&|)`\n])/u.test(text.slice(index));
+const VALUE_FLAGS_BY_KIND: Readonly<
+  Record<
+    string,
+    {
+      readonly long: ReadonlySet<string>;
+      readonly short: ReadonlySet<string>;
+    }
+  >
+> = {
+  github: { long: GITHUB_VALUE_LONG_FLAGS, short: GITHUB_VALUE_SHORT_FLAGS },
+  gitlab: { long: GITLAB_VALUE_LONG_FLAGS, short: GITLAB_VALUE_SHORT_FLAGS },
 };
 
-/** Returns any unclosed quote and backtick context active at `limit` in `command`. */
-const enclosingContext = (
-  command: string,
-  limit: number,
-): { readonly quote: '"' | "'" | null; readonly backtick: boolean } => {
-  let quote: '"' | "'" | null = null;
-  let backtick = false;
-  for (let i = 0; i < limit; i += 1) {
-    const ch = command[i];
-    if (quote === null) {
-      if (ch === "\\") {
-        i += 1;
-      } else if (ch === '"' || ch === "'") {
-        quote = ch;
-      } else if (ch === "`") {
-        backtick = !backtick;
-      } else if (isCommentStart(command, i)) {
-        const newline = command.indexOf("\n", i);
-        if (newline === -1) break;
-        i = newline;
-      }
-    } else if (quote === '"') {
-      if (ch === "\\") i += 1;
-      else if (ch === '"') quote = null;
-      else if (ch === "`") backtick = !backtick;
-    } else if (ch === "'") {
-      quote = null;
-    }
+interface PendingHeredoc {
+  readonly delimiter: string;
+  readonly stripTabs: boolean;
+  readonly quoted: boolean;
+}
+
+type CaseState = "expect_word" | "expect_in" | "pattern_start" | "pattern" | "body";
+
+interface CaseFrame {
+  state: CaseState;
+  patternParens: number;
+}
+
+const isDigit = (ch: string | undefined): boolean => ch !== undefined && ch >= "0" && ch <= "9";
+
+const skipHorizontalSpace = (source: string, index: number, end: number): number => {
+  let i = index;
+  while (i < end) {
+    const ch = source[i];
+    if (ch === " " || ch === "\t" || ch === "\r") i += 1;
+    else if (ch === "\\" && source[i + 1] === "\n") i += 2;
+    else break;
   }
-  return { quote, backtick };
+  return i;
+};
+
+const isWordDelimiter = (source: string, index: number): boolean => {
+  const ch = source[index];
+  if (ch === undefined) return true;
+  if (ch === "<" || ch === ">") return source[index + 1] !== "(";
+  return /[\s;&|()]/u.test(ch);
 };
 
 /**
- * Extracts one shell command from `start` up to its separator, comment, enclosing `)`/````, or
- * nested `-lc` quote, returning `endIndex` in `command` so inner argument/comment matches skip.
+ * Consumes a redirection operator at `index` (plus an optional single-digit `IO_NUMBER` `0`-`9`,
+ * or a multi-digit fd close such as `10>&-` / `10<&-`). Multi-digit PR numbers attached to `>`
+ * (such as `4880>/dev/null`) stay PR arguments followed by `>`.
  */
-const commandSegment = (
-  command: string,
-  start: number,
-): { readonly segment: string; readonly endIndex: number } => {
-  const { quote: outer, backtick: outerBacktick } = enclosingContext(command, start);
-  let rawLimit = command.length;
-  if (outer !== null) {
-    for (let i = start; i < command.length; i += 1) {
-      const ch = command[i];
-      if (outer === '"' && ch === "\\") {
-        i += 1;
-        continue;
-      }
-      if (ch === outer) {
-        rawLimit = i;
-        break;
+const consumeRedirectionOperator = (
+  source: string,
+  index: number,
+  end: number,
+): { readonly nextIndex: number; readonly heredoc?: "normal" | "strip-tabs" } | undefined => {
+  let i = index;
+  if (isDigit(source[i])) {
+    let digitsEnd = i;
+    while (digitsEnd < end && isDigit(source[digitsEnd])) digitsEnd += 1;
+    const op = source[digitsEnd];
+    const opNext = source[digitsEnd + 1];
+    if (digitsEnd === i + 1 && (op === "<" || op === ">") && opNext !== "(") {
+      i = digitsEnd;
+    } else if (digitsEnd > i + 1 && (op === "<" || op === ">") && opNext === "&") {
+      const targetStart = skipHorizontalSpace(source, digitsEnd + 2, end);
+      if (source[targetStart] === "-" && isWordDelimiter(source, targetStart + 1)) {
+        i = digitsEnd;
       }
     }
   }
-
-  let text: string;
-  let rawOffsets: Array<number> | null = null;
-  if (outer === '"') {
-    const chars: Array<string> = [];
-    rawOffsets = [];
-    for (let i = start; i < rawLimit; i += 1) {
-      const ch = command[i];
-      const next = command[i + 1];
-      if (ch === "\\" && i + 1 < rawLimit && next !== undefined && /[\\"$`]/u.test(next)) {
-        rawOffsets.push(i);
-        chars.push(next);
-        i += 1;
-      } else if (ch !== undefined) {
-        rawOffsets.push(i);
-        chars.push(ch);
-      }
-    }
-    text = chars.join("");
-  } else {
-    text = command.slice(start, rawLimit);
+  const ch = source[i];
+  const next = source[i + 1];
+  if (ch === "&" && next === ">") {
+    return { nextIndex: source[i + 2] === ">" ? i + 3 : i + 2 };
   }
-  const rawOffset = (i: number) => (rawOffsets === null ? start + i : (rawOffsets[i] ?? rawLimit));
-
-  let quote: '"' | "'" | null = null;
-  let parenDepth = 0;
-  let nestedBacktick = false;
-  let out = "";
-  for (let i = 0; i < text.length; i += 1) {
-    const ch = text[i];
-    if (ch === undefined) continue;
-    if (quote === null) {
-      if (ch === "\\") {
-        if (text[i + 1] === "\n") {
-          i += 1;
-          continue;
-        }
-        out += ch;
-        if (i + 1 < text.length) {
-          out += text[i + 1];
-          i += 1;
-        }
-        continue;
-      }
-      if (ch === '"' || ch === "'") {
-        quote = ch;
-        out += ch;
-        continue;
-      }
-      if (ch === "`") {
-        if (nestedBacktick) {
-          nestedBacktick = false;
-          out += ch;
-          continue;
-        }
-        if (outerBacktick && parenDepth === 0) {
-          return { segment: out, endIndex: rawOffset(i) };
-        }
-        nestedBacktick = true;
-        out += ch;
-        continue;
-      }
-      if (ch === "(") {
-        parenDepth += 1;
-        out += ch;
-        continue;
-      }
-      if (ch === ")") {
-        if (parenDepth === 0) {
-          return { segment: out, endIndex: rawOffset(i) };
-        }
-        parenDepth -= 1;
-        out += ch;
-        continue;
-      }
-      if (parenDepth === 0 && !nestedBacktick) {
-        if (isCommentStart(text, i)) {
-          const newline = text.indexOf("\n", i);
-          return {
-            segment: out,
-            endIndex: newline === -1 ? rawLimit : rawOffset(newline),
-          };
-        }
-        if (ch === ";" || ch === "|" || ch === "\n") {
-          return { segment: out, endIndex: rawOffset(i) };
-        }
-        if (ch === "&") {
-          const prev = i > 0 ? text[i - 1] : undefined;
-          const next = text[i + 1];
-          if (prev !== ">" && prev !== "<" && next !== ">") {
-            return { segment: out, endIndex: rawOffset(i) };
-          }
-        }
-      }
-      out += ch;
-    } else if (quote === '"') {
-      if (ch === "\\") {
-        if (text[i + 1] === "\n") {
-          i += 1;
-          continue;
-        }
-        out += ch;
-        if (i + 1 < text.length) {
-          out += text[i + 1];
-          i += 1;
-        }
-        continue;
-      }
-      if (ch === '"') quote = null;
-      out += ch;
-    } else {
-      if (ch === "'") quote = null;
-      out += ch;
+  if (ch === "<" && next !== "(") {
+    if (next === "<") {
+      if (source[i + 2] === "-") return { nextIndex: i + 3, heredoc: "strip-tabs" };
+      if (source[i + 2] === "<") return { nextIndex: i + 3 };
+      return { nextIndex: i + 2, heredoc: "normal" };
     }
+    return { nextIndex: next === "&" || next === ">" ? i + 2 : i + 1 };
   }
-  return { segment: out, endIndex: rawLimit };
-};
-
-const parseShellWords = (args: string): Array<string> => {
-  const words: Array<string> = [];
-  let current: string | undefined;
-  let end = -1;
-  let skipNextWord = false;
-  const flush = () => {
-    if (current === undefined) return;
-    if (skipNextWord) {
-      skipNextWord = false;
-    } else {
-      words.push(current);
-    }
-    current = undefined;
-  };
-  for (const {
-    0: fragment,
-    1: double,
-    2: single,
-    3: fdDup,
-    4: fileRedir,
-    5: bare,
-    index,
-  } of args.matchAll(SHELL_TOKEN)) {
-    const continues = index === end;
-    end = index + fragment.length;
-    if (fdDup !== undefined || fileRedir !== undefined) {
-      flush();
-      if (fileRedir !== undefined) skipNextWord = true;
-      continue;
-    }
-    if (!continues) {
-      flush();
-    }
-    const piece =
-      double !== undefined
-        ? double.replace(/\\([\\"$`])/gu, "$1")
-        : single !== undefined
-          ? single
-          : (bare?.replace(/\\([\s\S])/gu, "$1") ?? "");
-    current = current === undefined ? piece : current + piece;
+  if (ch === ">" && next !== "(") {
+    return { nextIndex: next === ">" || next === "&" || next === "|" ? i + 2 : i + 1 };
   }
-  flush();
-  return words;
-};
-
-const longFlagValue = (word: string, name: string): string | true | undefined => {
-  if (word === name) return true;
-  if (word.startsWith(`${name}=`)) return word.slice(name.length + 1);
   return undefined;
+};
+
+const commandBasename = (word: string): string => {
+  const slash = Math.max(word.lastIndexOf("/"), word.lastIndexOf("\\"));
+  const base = slash === -1 ? word : word.slice(slash + 1);
+  return /\.(?:exe|cmd|bat)$/iu.test(base) ? base.slice(0, -4).toLowerCase() : base;
 };
 
 const shortClusterConsumesNext = (word: string, valueShortFlags: ReadonlySet<string>): boolean => {
@@ -297,6 +290,946 @@ const shortClusterConsumesNext = (word: string, valueShortFlags: ReadonlySet<str
     if (valueShortFlags.has(ch)) return i === body.length - 1;
   }
   return false;
+};
+
+const hasAbortShortFlag = (
+  word: string,
+  abortShortFlags: ReadonlySet<string> | undefined,
+): boolean => {
+  if (abortShortFlags === undefined || !/^-[A-Za-z]+$/u.test(word)) return false;
+  for (let i = 1; i < word.length; i += 1) {
+    const ch = word[i];
+    if (ch !== undefined && abortShortFlags.has(ch)) return true;
+  }
+  return false;
+};
+
+const stripCommandPrefixes = (words: ReadonlyArray<string>): ReadonlyArray<string> => {
+  let i = 0;
+  while (i < words.length) {
+    const word = words[i];
+    if (word === undefined) break;
+    if (ENV_ASSIGNMENT.test(word) || COMMAND_KEYWORDS.has(word)) {
+      i += 1;
+      continue;
+    }
+    const base = commandBasename(word);
+    const spec =
+      PREFIX_SPECS[word] ??
+      (base !== word && PREFIX_SPECS[base]?.pathQualified === true
+        ? PREFIX_SPECS[base]
+        : undefined);
+    if (spec === undefined) break;
+    const prefixStart = i;
+    i += 1;
+    let aborted = false;
+    while (i < words.length) {
+      const flag = words[i] ?? "";
+      if (flag === "--") {
+        i += 1;
+        break;
+      }
+      if (hasAbortShortFlag(flag, spec.abortShortFlags)) {
+        aborted = true;
+        break;
+      }
+      if (
+        spec.valueFlags.has(flag) ||
+        (spec.valueShortFlags !== undefined && shortClusterConsumesNext(flag, spec.valueShortFlags))
+      ) {
+        i += 2;
+      } else if (
+        flag.startsWith("-") ||
+        (spec.allowEnvAssignments === true && ENV_ASSIGNMENT.test(flag))
+      ) {
+        i += 1;
+      } else {
+        break;
+      }
+    }
+    if (aborted) return prefixStart === 0 ? words : words.slice(prefixStart);
+    if (spec.positionalCount !== undefined) {
+      i += spec.positionalCount;
+    }
+  }
+  return i === 0 ? words : words.slice(i);
+};
+
+/** Extracts the inline script argument from `<shell> -c <script>`, `<shell> -lc <script>`, or `eval`. */
+const extractShellWrapperScript = (words: ReadonlyArray<string>): string | undefined => {
+  const first = words[0];
+  if (first === undefined) return undefined;
+  if (first === "eval") {
+    const rest = words[1] === "--" ? words.slice(2) : words.slice(1);
+    return rest.length > 0 ? rest.join(" ") : undefined;
+  }
+  if (!SHELL_NAMES.has(commandBasename(first))) return undefined;
+  let hasCFlag = false;
+  for (let i = 1; i < words.length; i += 1) {
+    const word = words[i];
+    if (word === undefined) break;
+    if (word === "--") return hasCFlag ? words[i + 1] : undefined;
+    if (SHELL_VALUE_FLAGS.has(word)) {
+      i += 1;
+    } else if ((word.startsWith("-") || word.startsWith("+")) && word.length > 1) {
+      if (word.startsWith("-") && !word.startsWith("--") && /^-[A-Za-z]*c[A-Za-z]*$/u.test(word)) {
+        hasCFlag = true;
+      }
+      if (/^[-+][A-Za-z]*[oO]$/u.test(word)) {
+        i += 1;
+      }
+    } else {
+      return hasCFlag ? word : undefined;
+    }
+  }
+  return undefined;
+};
+
+const ANSI_C_ESCAPES: Readonly<Record<string, string>> = {
+  "\\": "\\",
+  "'": "'",
+  '"': '"',
+  "?": "?",
+  a: "\x07",
+  b: "\b",
+  e: "\x1b",
+  E: "\x1b",
+  f: "\f",
+  n: "\n",
+  r: "\r",
+  t: "\t",
+  v: "\v",
+};
+
+const readAnsiCQuote = (
+  source: string,
+  start: number,
+  end: number,
+): { readonly text: string; readonly nextIndex: number } => {
+  let i = start;
+  let text = "";
+  let terminated = false;
+  const append = (value: string) => {
+    if (!terminated) text += value;
+  };
+  while (i < end) {
+    const ch = source[i];
+    if (ch === "'") return { text, nextIndex: i + 1 };
+    if (ch === "\\" && i + 1 < end) {
+      const esc = source[i + 1] ?? "";
+      const simple = ANSI_C_ESCAPES[esc];
+      if (simple !== undefined) {
+        append(simple);
+        i += 2;
+        continue;
+      }
+      if (esc === "x" || esc === "u" || esc === "U") {
+        const maxDigits = esc === "x" ? 2 : esc === "u" ? 4 : 8;
+        let hexEnd = i + 2;
+        while (
+          hexEnd < end &&
+          hexEnd < i + 2 + maxDigits &&
+          /[0-9a-fA-F]/u.test(source[hexEnd] ?? "")
+        ) {
+          hexEnd += 1;
+        }
+        if (hexEnd > i + 2) {
+          const code = Number.parseInt(source.slice(i + 2, hexEnd), 16);
+          if (code === 0) {
+            terminated = true;
+          } else if (code <= 0x10ffff) {
+            append(String.fromCodePoint(code));
+          }
+          i = hexEnd;
+          continue;
+        }
+      }
+      if (esc >= "0" && esc <= "7") {
+        let octEnd = i + 1;
+        while (
+          octEnd < end &&
+          octEnd < i + 4 &&
+          (source[octEnd] ?? "") >= "0" &&
+          (source[octEnd] ?? "") <= "7"
+        ) {
+          octEnd += 1;
+        }
+        const code = Number.parseInt(source.slice(i + 1, octEnd), 8) & 0xff;
+        if (code === 0) terminated = true;
+        else append(String.fromCharCode(code));
+        i = octEnd;
+        continue;
+      }
+      if (esc === "c" && i + 2 < end) {
+        const ctrl = source[i + 2] ?? "";
+        const advance = ctrl === "\\" && i + 3 < end && source[i + 3] === "\\" ? 4 : 3;
+        const code = ctrl === "?" ? 0x7f : ctrl.charCodeAt(0) & 0x1f;
+        if (code === 0) terminated = true;
+        else append(String.fromCharCode(code));
+        i += advance;
+        continue;
+      }
+      append(`\\${esc}`);
+      i += 2;
+      continue;
+    }
+    if (ch !== undefined) append(ch);
+    i += 1;
+  }
+  return { text, nextIndex: i };
+};
+
+const readDoubleQuoted = (
+  source: string,
+  start: number,
+  end: number,
+  commands: Array<ReadonlyArray<string>>,
+  depth: number,
+): { readonly text: string; readonly nextIndex: number } => {
+  let i = start;
+  let text = "";
+  while (i < end && source[i] !== '"') {
+    const inner = source[i];
+    if (inner === "\\") {
+      const next = source[i + 1];
+      if (next === "\n") {
+        i += 2;
+      } else if (
+        next !== undefined &&
+        (next === "\\" || next === '"' || next === "$" || next === "`")
+      ) {
+        text += next;
+        i += 2;
+      } else {
+        text += "\\";
+        i += 1;
+      }
+    } else if (inner === "$" && source[i + 1] === "(") {
+      text += "\0";
+      i = readDollarParen(source, i, end, commands, depth);
+    } else if (inner === "$" && source[i + 1] === "{") {
+      text += "\0";
+      i =
+        depth < MAX_PARSE_DEPTH
+          ? readParameterExpansion(source, i + 2, end, true, commands, depth + 1)
+          : i + 2;
+    } else if (inner === "`") {
+      text += "\0";
+      i = readBacktick(source, i + 1, end, true, commands, depth);
+    } else {
+      if (inner !== undefined) text += inner;
+      i += 1;
+    }
+  }
+  if (source[i] === '"') i += 1;
+  return { text, nextIndex: i };
+};
+
+/**
+ * Reads `${...}` parameter expansion starting right after `${`, respecting nested quotes, escapes,
+ * `${...}`, `$(...)`, and backticks so nested `"${foo:-"it's"}"` never corrupts outer quote state.
+ */
+const readParameterExpansion = (
+  source: string,
+  start: number,
+  end: number,
+  inDoubleQuotes: boolean,
+  commands: Array<ReadonlyArray<string>>,
+  depth: number,
+): number => {
+  let i = start;
+  while (i < end) {
+    const ch = source[i];
+    if (ch === "}") return i + 1;
+    if (ch === "\\") {
+      i += i + 1 < end ? 2 : 1;
+      continue;
+    }
+    if (ch === "$" && source[i + 1] === "(") {
+      i = readDollarParen(source, i, end, commands, depth);
+      continue;
+    }
+    if (ch === "$" && source[i + 1] === "{") {
+      i =
+        depth < MAX_PARSE_DEPTH
+          ? readParameterExpansion(source, i + 2, end, inDoubleQuotes, commands, depth + 1)
+          : i + 2;
+      continue;
+    }
+    if (ch === "`") {
+      i = readBacktick(source, i + 1, end, inDoubleQuotes, commands, depth);
+      continue;
+    }
+    if (ch === '"') {
+      i =
+        depth < MAX_PARSE_DEPTH
+          ? readDoubleQuoted(source, i + 1, end, commands, depth + 1).nextIndex
+          : i + 1;
+      continue;
+    }
+    if (ch === "$" && source[i + 1] === "'") {
+      i = readAnsiCQuote(source, i + 2, end).nextIndex;
+      continue;
+    }
+    if (!inDoubleQuotes && ch === "'") {
+      i += 1;
+      while (i < end && source[i] !== "'") i += 1;
+      if (source[i] === "'") i += 1;
+      continue;
+    }
+    i += 1;
+  }
+  return i;
+};
+
+/**
+ * Parses `$((...))` or `((...))`: arithmetic when the inner `(` closes immediately before `)`,
+ * collecting any nested command substitutions inside it; otherwise falls back to command
+ * substitution or subshell parsing (e.g. `$((gh pr close 20); echo done)` or
+ * `((gh pr close 20); echo done)`).
+ */
+const readDoubleParen = (
+  source: string,
+  contentStart: number,
+  fallbackStart: number,
+  end: number,
+  commands: Array<ReadonlyArray<string>>,
+  depth: number,
+  sharedHeredocs?: Array<PendingHeredoc>,
+): number => {
+  if (depth >= MAX_PARSE_DEPTH) return fallbackStart;
+  let i = contentStart;
+  let parenDepth = 1;
+  const arithCommands: Array<ReadonlyArray<string>> = [];
+  while (i < end && parenDepth > 0) {
+    const ch = source[i];
+    if (ch === "\\") {
+      i += i + 1 < end ? 2 : 1;
+      continue;
+    }
+    if (ch === '"') {
+      i = readDoubleQuoted(source, i + 1, end, arithCommands, depth + 1).nextIndex;
+      continue;
+    }
+    if (ch === "$" && source[i + 1] === "'") {
+      i = readAnsiCQuote(source, i + 2, end).nextIndex;
+      continue;
+    }
+    if (ch === "'") {
+      i += 1;
+      while (i < end && source[i] !== "'") i += 1;
+      if (source[i] === "'") i += 1;
+      continue;
+    }
+    if (ch === "$" && source[i + 1] === "(") {
+      i = readDollarParen(source, i, end, arithCommands, depth + 1);
+      continue;
+    }
+    if (ch === "$" && source[i + 1] === "{") {
+      i = readParameterExpansion(source, i + 2, end, false, arithCommands, depth + 1);
+      continue;
+    }
+    if (ch === "`") {
+      i = readBacktick(source, i + 1, end, false, arithCommands, depth + 1);
+      continue;
+    }
+    if (ch === "(") parenDepth += 1;
+    else if (ch === ")") parenDepth -= 1;
+    i += 1;
+  }
+  if (parenDepth === 0 && source[i] === ")") {
+    commands.push(...arithCommands);
+    return i + 1;
+  }
+  if (parenDepth === 0) {
+    return parseCommands(source, fallbackStart, end, "rparen", commands, depth + 1, sharedHeredocs);
+  }
+  commands.push(...arithCommands);
+  return i;
+};
+
+const readDollarParen = (
+  source: string,
+  index: number,
+  end: number,
+  commands: Array<ReadonlyArray<string>>,
+  depth: number,
+): number => {
+  if (source[index + 2] === "(") {
+    return readDoubleParen(source, index + 3, index + 2, end, commands, depth);
+  }
+  return depth < MAX_PARSE_DEPTH
+    ? parseCommands(source, index + 2, end, "rparen", commands, depth + 1)
+    : index + 2;
+};
+
+const readBacktick = (
+  source: string,
+  index: number,
+  end: number,
+  inDoubleQuotes: boolean,
+  commands: Array<ReadonlyArray<string>>,
+  depth: number,
+): number => {
+  let i = index;
+  let body = "";
+  while (i < end) {
+    const ch = source[i];
+    if (ch === "`") {
+      i += 1;
+      break;
+    }
+    if (ch === "\\") {
+      const next = source[i + 1];
+      if (next === "\n") {
+        i += 2;
+        continue;
+      }
+      if (
+        next !== undefined &&
+        (next === "\\" || next === "$" || next === "`" || (inDoubleQuotes && next === '"'))
+      ) {
+        body += next;
+        i += 2;
+        continue;
+      }
+    }
+    if (ch !== undefined) body += ch;
+    i += 1;
+  }
+  if (depth < MAX_PARSE_DEPTH && body.length > 0) {
+    parseCommands(body, 0, body.length, "eof", commands, depth + 1);
+  }
+  return i;
+};
+
+const readHeredocDelimiter = (
+  source: string,
+  start: number,
+  end: number,
+):
+  | { readonly delimiter: string; readonly quoted: boolean; readonly nextIndex: number }
+  | undefined => {
+  let i = start;
+  let delimiter = "";
+  let quoted = false;
+  let hasContent = false;
+  while (i < end && !isWordDelimiter(source, i)) {
+    const ch = source[i];
+    if (ch === undefined) break;
+    if (ch === "\\") {
+      if (source[i + 1] === "\n") {
+        i += 2;
+        continue;
+      }
+      quoted = true;
+      hasContent = true;
+      delimiter += source[i + 1] ?? "";
+      i += i + 1 < end ? 2 : 1;
+    } else if (ch === "'") {
+      quoted = true;
+      hasContent = true;
+      i += 1;
+      while (i < end && source[i] !== "'") {
+        delimiter += source[i] ?? "";
+        i += 1;
+      }
+      if (source[i] === "'") i += 1;
+    } else if (ch === "$" && source[i + 1] === "'") {
+      quoted = true;
+      hasContent = true;
+      const ansi = readAnsiCQuote(source, i + 2, end);
+      delimiter += ansi.text;
+      i = ansi.nextIndex;
+    } else if (ch === "$" && source[i + 1] === '"') {
+      i += 1;
+    } else if (ch === '"') {
+      quoted = true;
+      hasContent = true;
+      i += 1;
+      while (i < end && source[i] !== '"') {
+        const inner = source[i];
+        if (inner === "\\") {
+          const next = source[i + 1];
+          if (next === "\n") {
+            i += 2;
+          } else if (next === "\\" || next === '"' || next === "$" || next === "`") {
+            delimiter += next;
+            i += 2;
+          } else {
+            delimiter += "\\";
+            i += 1;
+          }
+        } else {
+          if (inner !== undefined) delimiter += inner;
+          i += 1;
+        }
+      }
+      if (source[i] === '"') i += 1;
+    } else {
+      delimiter += ch;
+      hasContent = true;
+      i += 1;
+    }
+  }
+  return hasContent ? { delimiter, quoted, nextIndex: i } : undefined;
+};
+
+const scanUnquotedHeredocBody = (
+  source: string,
+  start: number,
+  end: number,
+  commands: Array<ReadonlyArray<string>>,
+  depth: number,
+): void => {
+  let i = start;
+  while (i < end) {
+    const ch = source[i];
+    if (ch === "\\") {
+      const next = source[i + 1];
+      if (next === "\\" || next === "$" || next === "`" || next === "\n") {
+        i += 2;
+        continue;
+      }
+      i += 1;
+      continue;
+    }
+    if (ch === "$" && source[i + 1] === "(") {
+      i = readDollarParen(source, i, end, commands, depth);
+      continue;
+    }
+    if (ch === "$" && source[i + 1] === "{") {
+      i =
+        depth < MAX_PARSE_DEPTH
+          ? readParameterExpansion(source, i + 2, end, true, commands, depth + 1)
+          : i + 2;
+      continue;
+    }
+    if (ch === "`") {
+      i = readBacktick(source, i + 1, end, false, commands, depth);
+      continue;
+    }
+    i += 1;
+  }
+};
+
+const consumeHeredocBody = (
+  source: string,
+  start: number,
+  end: number,
+  heredoc: PendingHeredoc,
+  commands: Array<ReadonlyArray<string>>,
+  depth: number,
+): number => {
+  let i = start;
+  const bodyStart = start;
+  while (i < end) {
+    const lineStart = i;
+    const nl = source.indexOf("\n", i);
+    const lineEnd = nl === -1 || nl >= end ? end : nl;
+    const rawEnd = lineEnd > lineStart && source[lineEnd - 1] === "\r" ? lineEnd - 1 : lineEnd;
+    let cmpStart = lineStart;
+    if (heredoc.stripTabs) {
+      while (cmpStart < rawEnd && source[cmpStart] === "\t") cmpStart += 1;
+    }
+    const nextLine = lineEnd < end ? lineEnd + 1 : end;
+    if (source.slice(cmpStart, rawEnd) === heredoc.delimiter) {
+      if (!heredoc.quoted && lineStart > bodyStart) {
+        scanUnquotedHeredocBody(source, bodyStart, lineStart, commands, depth);
+      }
+      return nextLine;
+    }
+    i = nextLine;
+  }
+  if (!heredoc.quoted && end > bodyStart) {
+    scanUnquotedHeredocBody(source, bodyStart, end, commands, depth);
+  }
+  return end;
+};
+
+/**
+ * Reads one complete shell word, joining adjacent bare, quoted, and substitution pieces.
+ * Executable substitutions (`$(...)`, backticks, `<(...)`, `>(...)`) are recursively parsed into
+ * `commands` and represented as `\0` in the returned outer word so their inner tokens never leak
+ * into the outer command's flags or PR numbers.
+ */
+const readWord = (
+  source: string,
+  start: number,
+  end: number,
+  commands: Array<ReadonlyArray<string>>,
+  depth: number,
+): { readonly word: string; readonly quoted: boolean; readonly nextIndex: number } | undefined => {
+  let i = start;
+  let word = "";
+  let hasContent = false;
+  let quoted = false;
+  while (i < end && !isWordDelimiter(source, i)) {
+    const ch = source[i];
+    if (ch === undefined) break;
+    if (ch === "\\") {
+      if (source[i + 1] === "\n") {
+        i += 2;
+        continue;
+      }
+      word += source[i + 1] ?? "";
+      i += i + 1 < end ? 2 : 1;
+      hasContent = true;
+      quoted = true;
+    } else if (ch === "'") {
+      hasContent = true;
+      quoted = true;
+      i += 1;
+      while (i < end && source[i] !== "'") {
+        word += source[i] ?? "";
+        i += 1;
+      }
+      if (source[i] === "'") i += 1;
+    } else if (ch === '"') {
+      hasContent = true;
+      quoted = true;
+      const dq = readDoubleQuoted(source, i + 1, end, commands, depth);
+      word += dq.text;
+      i = dq.nextIndex;
+    } else if (ch === "$" && source[i + 1] === "'") {
+      hasContent = true;
+      quoted = true;
+      const ansi = readAnsiCQuote(source, i + 2, end);
+      word += ansi.text;
+      i = ansi.nextIndex;
+    } else if (ch === "$" && source[i + 1] === '"') {
+      quoted = true;
+      i += 1;
+    } else if (ch === "$" && source[i + 1] === "(") {
+      hasContent = true;
+      word += "\0";
+      i = readDollarParen(source, i, end, commands, depth);
+    } else if (ch === "$" && source[i + 1] === "{") {
+      hasContent = true;
+      word += "\0";
+      i =
+        depth < MAX_PARSE_DEPTH
+          ? readParameterExpansion(source, i + 2, end, false, commands, depth + 1)
+          : i + 2;
+    } else if (ch === "`") {
+      hasContent = true;
+      word += "\0";
+      i = readBacktick(source, i + 1, end, false, commands, depth);
+    } else if ((ch === "<" || ch === ">") && source[i + 1] === "(") {
+      hasContent = true;
+      word += "\0";
+      i =
+        depth < MAX_PARSE_DEPTH
+          ? parseCommands(source, i + 2, end, "rparen", commands, depth + 1)
+          : i + 2;
+    } else {
+      word += ch;
+      hasContent = true;
+      i += 1;
+    }
+  }
+  return hasContent ? { word, quoted, nextIndex: i } : undefined;
+};
+
+const canPrecedeCaseKeyword = (words: ReadonlyArray<string>): boolean => {
+  let i = 0;
+  while (i < words.length) {
+    const word = words[i];
+    if (word === undefined) break;
+    if (COMMAND_KEYWORDS.has(word)) {
+      i += 1;
+    } else if (word === "time") {
+      i += 1;
+      while (i < words.length && (words[i] === "-p" || words[i] === "--")) i += 1;
+    } else {
+      return false;
+    }
+  }
+  return true;
+};
+
+/**
+ * Parses executable simple commands from `source`, descending into subshells `(...)`, command
+ * substitutions `$(...)` / backticks (including inside double quotes), process substitutions
+ * `<(...)` / `>(...)`, and inline `<shell> -c <script>` / `eval` wrappers while ignoring comments,
+ * heredoc bodies (except substitutions in unquoted heredocs), and literal quoted option text.
+ */
+const parseCommands = (
+  source: string,
+  start: number,
+  end: number,
+  stopAt: "eof" | "rparen",
+  commands: Array<ReadonlyArray<string>>,
+  depth: number,
+  sharedHeredocs?: Array<PendingHeredoc>,
+): number => {
+  let i = start;
+  let current: Array<string> = [];
+  let nested: Array<ReadonlyArray<string>> = [];
+  const pendingHeredocs = sharedHeredocs ?? [];
+  const caseStack: Array<CaseFrame> = [];
+  const flush = () => {
+    if (current.length > 0) {
+      const stripped = stripCommandPrefixes(current);
+      current = [];
+      if (stripped.length > 0) {
+        const wrapperScript = extractShellWrapperScript(stripped);
+        if (wrapperScript !== undefined && depth < MAX_PARSE_DEPTH) {
+          parseCommands(wrapperScript, 0, wrapperScript.length, "eof", commands, depth + 1);
+        } else {
+          commands.push(stripped);
+        }
+      }
+    }
+    if (nested.length > 0) {
+      commands.push(...nested);
+      nested = [];
+    }
+  };
+
+  while (i < end) {
+    i = skipHorizontalSpace(source, i, end);
+    if (i >= end) break;
+    const ch = source[i];
+    if (ch === undefined) break;
+
+    const topCase = caseStack.at(-1);
+    const inCasePattern =
+      topCase !== undefined && (topCase.state === "pattern_start" || topCase.state === "pattern");
+
+    if (ch === ")" && topCase !== undefined && inCasePattern) {
+      if (topCase.patternParens > 0) {
+        topCase.patternParens -= 1;
+      } else {
+        current = [];
+        if (nested.length > 0) {
+          commands.push(...nested);
+          nested = [];
+        }
+        topCase.state = "body";
+      }
+      i += 1;
+      continue;
+    }
+    if (stopAt === "rparen" && ch === ")") {
+      flush();
+      return i + 1;
+    }
+    if (ch === "\n") {
+      flush();
+      i += 1;
+      if (pendingHeredocs.length > 0) {
+        const queued = pendingHeredocs.splice(0);
+        for (const heredoc of queued) {
+          i = consumeHeredocBody(source, i, end, heredoc, commands, depth);
+        }
+      }
+      continue;
+    }
+    if (ch === ";") {
+      flush();
+      if (source[i + 1] === ";") {
+        i += source[i + 2] === "&" ? 3 : 2;
+        if (topCase?.state === "body") {
+          topCase.state = "pattern_start";
+          topCase.patternParens = 0;
+        }
+      } else if (source[i + 1] === "&") {
+        i += 2;
+        if (topCase?.state === "body") {
+          topCase.state = "pattern_start";
+          topCase.patternParens = 0;
+        }
+      } else {
+        i += 1;
+      }
+      continue;
+    }
+    if (ch === "|") {
+      if (topCase !== undefined && inCasePattern) {
+        topCase.state = "pattern";
+        i += 1;
+        continue;
+      }
+      flush();
+      i += source[i + 1] === "|" || source[i + 1] === "&" ? 2 : 1;
+      continue;
+    }
+    if (ch === "&" && source[i + 1] !== ">") {
+      flush();
+      i += source[i + 1] === "&" ? 2 : 1;
+      continue;
+    }
+    if (ch === "(") {
+      if (topCase !== undefined && inCasePattern) {
+        if (topCase.state === "pattern_start") {
+          topCase.state = "pattern";
+        } else {
+          topCase.patternParens += 1;
+        }
+        i += 1;
+        continue;
+      }
+      flush();
+      if (source[i + 1] === "(") {
+        i = readDoubleParen(source, i + 2, i + 1, end, commands, depth, pendingHeredocs);
+      } else {
+        i =
+          depth < MAX_PARSE_DEPTH
+            ? parseCommands(source, i + 1, end, "rparen", commands, depth + 1, pendingHeredocs)
+            : i + 1;
+      }
+      continue;
+    }
+    if (ch === ")") {
+      flush();
+      i += 1;
+      continue;
+    }
+    if (ch === "#") {
+      // `#42` alone at the end of a command line can be an unquoted PR number; otherwise `#` starts
+      // a shell comment through the end of the line.
+      let isTrailingPrNumber = false;
+      if (current.length > 0) {
+        let j = i + 1;
+        while (j < end && isDigit(source[j])) j += 1;
+        if (j > i + 1) {
+          const afterDigits = skipHorizontalSpace(source, j, end);
+          isTrailingPrNumber = afterDigits >= end || source[afterDigits] === "\n";
+        }
+      }
+      if (!isTrailingPrNumber) {
+        flush();
+        const newline = source.indexOf("\n", i);
+        i = newline === -1 || newline >= end ? end : newline;
+        continue;
+      }
+    }
+
+    const redir = consumeRedirectionOperator(source, i, end);
+    if (redir !== undefined) {
+      i = skipHorizontalSpace(source, redir.nextIndex, end);
+      if (redir.heredoc !== undefined) {
+        const delim = readHeredocDelimiter(source, i, end);
+        if (delim !== undefined) {
+          pendingHeredocs.push({
+            delimiter: delim.delimiter,
+            stripTabs: redir.heredoc === "strip-tabs",
+            quoted: delim.quoted,
+          });
+          i = delim.nextIndex;
+        }
+      } else {
+        const target = readWord(source, i, end, nested, depth);
+        if (target !== undefined) i = target.nextIndex;
+      }
+      continue;
+    }
+
+    const parsed = readWord(source, i, end, nested, depth);
+    if (parsed !== undefined) {
+      i = parsed.nextIndex;
+      const word = parsed.word;
+      if (topCase?.state === "expect_word") {
+        topCase.state = "expect_in";
+        continue;
+      }
+      if (topCase?.state === "expect_in") {
+        if (!parsed.quoted && word === "in") {
+          topCase.state = "pattern_start";
+          topCase.patternParens = 0;
+        }
+        continue;
+      }
+      if (topCase?.state === "pattern_start") {
+        if (!parsed.quoted && word === "esac") {
+          caseStack.pop();
+        } else {
+          topCase.state = "pattern";
+        }
+        continue;
+      }
+      if (topCase?.state === "pattern") {
+        continue;
+      }
+      if (topCase?.state === "body" && !parsed.quoted && word === "esac" && current.length === 0) {
+        caseStack.pop();
+        continue;
+      }
+      if (!parsed.quoted && word === "case" && canPrecedeCaseKeyword(current)) {
+        flush();
+        caseStack.push({ state: "expect_word", patternParens: 0 });
+        continue;
+      }
+      current.push(word);
+    } else {
+      i += 1;
+    }
+  }
+  flush();
+  return i;
+};
+
+const longFlagValue = (word: string, name: string): string | true | undefined => {
+  if (word === name) return true;
+  if (word.startsWith(`${name}=`)) return word.slice(name.length + 1);
+  return undefined;
+};
+
+const azureStatusValue = (words: ReadonlyArray<string>): string | undefined => {
+  let status: string | undefined;
+  let skipNext = false;
+  for (let i = 0; i < words.length; i += 1) {
+    const word = words[i];
+    if (word === undefined) continue;
+    if (skipNext) {
+      skipNext = false;
+      continue;
+    }
+    if (word === "--") break;
+    const value = longFlagValue(word, "--status");
+    if (value !== undefined) {
+      if (value === true) {
+        status = words[i + 1];
+        i += 1;
+      } else {
+        status = value;
+      }
+      continue;
+    }
+    if (
+      AZURE_VALUE_LONG_FLAGS.has(word) ||
+      shortClusterConsumesNext(word, AZURE_VALUE_SHORT_FLAGS)
+    ) {
+      skipNext = true;
+    }
+  }
+  return status;
+};
+
+const matchCloseCommand = (
+  words: ReadonlyArray<string>,
+): { readonly kind: string; readonly matchedCommand: string } | undefined => {
+  const first = words[0];
+  if (first === undefined) return undefined;
+  // Normalize binary path on word 0 and sanitize multi-word/separator option values so anchored
+  // host close regexes (such as Azure's `--status completed`) never split on or false-match
+  // inside quoted message text.
+  const head = [
+    commandBasename(first),
+    ...words.slice(1).map((word) => (word === "" || /[\s;&|\0]/u.test(word) ? "_" : word)),
+  ].join(" ");
+  for (const { kind, anchored } of ANCHORED_CLOSE_COMMANDS) {
+    const match = anchored.exec(head);
+    if (match === null) continue;
+    if (kind === "azure-devops") {
+      const status = azureStatusValue(words);
+      if (status !== "completed" && status !== "abandoned") continue;
+      return { kind, matchedCommand: `az repos pr update --status ${status}` };
+    }
+    return { kind, matchedCommand: match[0] };
+  }
+  return undefined;
 };
 
 /**
@@ -421,52 +1354,89 @@ const isDeferredAutoMerge = (
   return false;
 };
 
+const azurePullRequestId = (words: ReadonlyArray<string>): string | undefined => {
+  let id: string | undefined;
+  let skipNext = false;
+  for (let i = 0; i < words.length; i += 1) {
+    const word = words[i];
+    if (word === undefined) continue;
+    if (skipNext) {
+      skipNext = false;
+      continue;
+    }
+    if (word === "--") break;
+    const idValue = longFlagValue(word, "--id");
+    if (idValue !== undefined) {
+      const raw = idValue === true ? words[i + 1] : idValue;
+      if (idValue === true) i += 1;
+      const match = raw !== undefined ? /^#?(\d+)$/u.exec(raw) : null;
+      id = match?.[1];
+      continue;
+    }
+    if (
+      AZURE_VALUE_LONG_FLAGS.has(word) ||
+      shortClusterConsumesNext(word, AZURE_VALUE_SHORT_FLAGS)
+    ) {
+      skipNext = true;
+    }
+  }
+  return id;
+};
+
+const extractChangeRequestTarget = (
+  kind: string,
+  words: ReadonlyArray<string>,
+): string | undefined => {
+  if (kind === "azure-devops") {
+    return azurePullRequestId(words);
+  }
+  const valueFlags = VALUE_FLAGS_BY_KIND[kind];
+  let afterDoubleDash = false;
+  let skipNext = false;
+  for (const word of words) {
+    if (skipNext) {
+      skipNext = false;
+      continue;
+    }
+    if (!afterDoubleDash) {
+      if (word === "--") {
+        afterDoubleDash = true;
+        continue;
+      }
+      if (
+        valueFlags !== undefined &&
+        (valueFlags.long.has(word) || shortClusterConsumesNext(word, valueFlags.short))
+      ) {
+        skipNext = true;
+        continue;
+      }
+    }
+    const [, number, url] = NAMED_CHANGE_REQUEST.exec(word) ?? [];
+    const target = number ?? url;
+    if (target !== undefined) return target;
+  }
+  return undefined;
+};
+
 /**
  * The change request numbers a merge or close command ends itself, "any" when an immediate one
  * names none (as a bare `gh pr merge` on the checked-out branch or `gh stack merge` does), or
  * `undefined` when every matched command only changes auto-merge state.
  */
 export function changeRequestsClosedBy(input: string): ReadonlySet<number> | "any" | undefined {
-  const [, script] = SHELL_WRAPPER.exec(input) ?? [];
-  const command =
-    script === undefined
-      ? input
-      : Array.from(
-          script.matchAll(SHELL_TOKEN),
-          ([, double, single]) => double?.replace(/\\([\\"$`])/gu, "$1") ?? single,
-        ).join("");
-  const matches: Array<{
-    readonly kind: string;
-    readonly matchedCommand: string;
-    readonly index: number;
-  }> = [];
-  for (const { kind, changeRequestCloseCommand: close } of sourceControlDefinitions.definitions) {
-    if (close === undefined) continue;
-    for (const match of command.matchAll(new RegExp(close.source, `${close.flags}g`))) {
-      matches.push({ kind, matchedCommand: match[0], index: match.index });
-    }
-  }
-  matches.sort((left, right) => left.index - right.index);
+  const commands: Array<ReadonlyArray<string>> = [];
+  parseCommands(input, 0, input.length, "eof", commands, 0);
 
   let matchedImmediate = false;
   let closesAny = false;
-  let coveredUntil = -1;
   const named = new Set<number>();
-  for (const { kind, matchedCommand, index } of matches) {
-    if (index < coveredUntil) continue;
-    // From the match's start, since Azure's match runs through `--id` to `--status`.
-    const { segment, endIndex } = commandSegment(command, index);
-    coveredUntil = Math.max(coveredUntil, endIndex);
-    const words = parseShellWords(segment);
-    if (isDeferredAutoMerge(kind, matchedCommand, words)) continue;
+  for (const words of commands) {
+    const matched = matchCloseCommand(words);
+    if (matched === undefined) continue;
+    if (isDeferredAutoMerge(matched.kind, matched.matchedCommand, words)) continue;
     matchedImmediate = true;
     // Every host's merge and close takes one change request, so any later one is option text.
-    let target: string | undefined;
-    for (const word of words) {
-      const [, number, url] = NAMED_CHANGE_REQUEST.exec(word) ?? [];
-      target = number ?? url;
-      if (target !== undefined) break;
-    }
+    const target = extractChangeRequestTarget(matched.kind, words);
     if (target === undefined) {
       closesAny = true;
     } else {
