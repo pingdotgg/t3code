@@ -202,7 +202,7 @@ export function useProviderInstanceEditor(
         ],
       );
       if (error === null) return true;
-      alert(m(msg("Could not save settings")), error);
+      alert(error.title, error.message);
       return false;
     }, false);
   }
