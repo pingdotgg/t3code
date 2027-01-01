@@ -4248,6 +4248,50 @@ it.effect("preview_open returns when the desktop reports this reveal is off scre
   ).pipe(Effect.provide(layer)),
 );
 
+it.effect("preview_open and status distinguish hidden tabs and popups from offscreen tabs", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const invoke = (yield* Broker.PreviewAutomationBroker).invoke<PreviewAutomationStatus>;
+      yield* ServerBrowser.ServerBrowser;
+      yield* Effect.yieldNow;
+      const opened = yield* invoke({
+        scope,
+        operation: "open",
+        input: { reuseExistingTab: false, open: false },
+      });
+      const tabId = PreviewTabId.make(opened.tabId!);
+      const status = (id: PreviewTabId) =>
+        invoke({ scope, tabId: id, operation: "status", input: {} });
+      const expectBackground = (result: PreviewAutomationStatus) => {
+        expect(result.visible).toBe(false);
+        expect(result.notVisibleReason).toMatch(
+          /background.*hidden.*browser panel.*preview_open.*tabId.*open: true/,
+        );
+        expect(result.notVisibleReason).not.toContain("opening it again will not show it");
+      };
+      expectBackground(opened);
+      expectBackground(yield* status(tabId));
+
+      const events = yield* (yield* Manager.PreviewManager).subscribeEvents;
+      contexts[0]!.page.emit("popup", makeContext().page);
+      let event = yield* PubSub.take(events);
+      while (event.type !== "opened") event = yield* PubSub.take(events);
+      expectBackground(yield* status(event.snapshot.tabId));
+
+      const reopen = (open: boolean) =>
+        invoke({ scope, tabId, operation: "open", input: { open } });
+      const reveal = yield* reopen(true).pipe(Effect.forkScoped);
+      do event = yield* PubSub.take(events);
+      while (event.type !== "navigated" || !event.snapshot.revealRequest);
+      yield* TestClock.adjust("1 second");
+      const revealed = yield* Fiber.join(reveal);
+      expect(revealed.visible).toBe(false);
+      expect(revealed.notVisibleReason).toContain("No client has this tab on screen");
+      expect((yield* reopen(false)).notVisibleReason).toBe(revealed.notVisibleReason);
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
 it.effect("preview_open reports a tab it shows as visible once the client attaches", () =>
   Effect.scoped(
     Effect.gen(function* () {

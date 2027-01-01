@@ -185,6 +185,8 @@ const REVEAL_VIEWER_WAIT_MS = 1000;
 const REVEAL_DESKTOP_SHOWN_WAIT_MS = 3000;
 const NOT_VISIBLE_REASON =
   "No client has this tab on screen: the user is not looking at this thread, or its browser panel shows something else. The tab stays in this thread's browser panel. If the user should see it, tell them to open it there; opening it again will not show it.";
+const BACKGROUND_NOT_VISIBLE_REASON =
+  "This tab is in the background and hidden from the thread's browser panel on desktop and web. If the user should see it, call preview_open with this tabId and open: true.";
 
 const DESKTOP_MISSED_WARNING =
   "The desktop app did not take this tab, usually because no T3 Code window is open. It runs in T3's separate headless browser, which does not share the desktop app's sign-ins or cookies, and some sites refuse to sign in there. If the page needs the user's accounts, ask them to open the T3 Code window, then open the page again in a new tab (reuseExistingTab false).";
@@ -477,6 +479,7 @@ interface ServerTab {
   readonly desktopMissed: boolean;
   readonly profileId: string | undefined;
   readonly openerTabId: string | undefined;
+  revealed: boolean;
 
   readonly downloads: Array<ServerDownload>;
   fileChooser: {
@@ -1412,6 +1415,7 @@ const make = Effect.gen(function* () {
       desktopMissed: adopted?.desktopMissed ?? (desktopChannel.available && desktop === null),
       profileId: snapshot.profileId,
       openerTabId: adopted?.openerTabId,
+      revealed: snapshot.reveal !== false,
       downloads: [],
       fileChooser: null,
       dialog: null,
@@ -2552,7 +2556,9 @@ const make = Effect.gen(function* () {
     return {
       available: true,
       visible,
-      ...(visible ? {} : { notVisibleReason: NOT_VISIBLE_REASON }),
+      ...(visible
+        ? {}
+        : { notVisibleReason: tab.revealed ? NOT_VISIBLE_REASON : BACKGROUND_NOT_VISIBLE_REASON }),
       ...(tab.desktopMissed ? { profileWarning: DESKTOP_MISSED_WARNING } : {}),
       tabId: tab.tabId,
       url: statusUrl,
@@ -3273,6 +3279,7 @@ const make = Effect.gen(function* () {
                   force: reveal === true,
                 }),
               );
+              tab.revealed = true;
               if (reveal === true && !isVisible(tab, true)) {
                 const remainingMs = Math.max(0, deadlineMs - performance.now());
                 const { promise, resolve } = Promise.withResolvers<void>();
