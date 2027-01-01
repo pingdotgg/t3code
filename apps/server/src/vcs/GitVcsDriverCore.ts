@@ -7607,21 +7607,25 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         if (!claimed) yield* Fiber.await(pending.fiber);
       }
     }
-    const beforeSha = yield* runGitStdout(
-      "GitVcsDriver.pullCurrentBranch.beforeSha",
-      cwd,
-      ["rev-parse", "HEAD"],
-      true,
-    ).pipe(Effect.map((stdout) => stdout.trim()));
-    const hostEnv = yield* HostProcess.Environment;
     const mergeOptionsKey = `branch.${refName}.mergeOptions`;
-    // `git config` alone reads only the file `GIT_CONFIG` names, and a pull reads all of them.
-    const mergeOptions = yield* executeGit(
-      "GitVcsDriver.pullCurrentBranch.mergeOptions",
-      cwd,
-      ["config", "--get", mergeOptionsKey],
-      { allowNonZeroExit: true, env: { GIT_CONFIG: undefined } },
-    ).pipe(Effect.map(({ stdout }) => trimAsciiWhitespace(stdout)));
+    const [beforeSha, mergeOptions] = yield* Effect.all(
+      [
+        runGitStdout(
+          "GitVcsDriver.pullCurrentBranch.beforeSha",
+          cwd,
+          ["rev-parse", "HEAD"],
+          true,
+        ).pipe(Effect.map((stdout) => stdout.trim())),
+        // `git config` alone reads only the file `GIT_CONFIG` names, and a pull reads all of them.
+        executeGit(
+          "GitVcsDriver.pullCurrentBranch.mergeOptions",
+          cwd,
+          ["config", "--get", mergeOptionsKey],
+          { allowNonZeroExit: true, env: { GIT_CONFIG: undefined } },
+        ).pipe(Effect.map(({ stdout }) => trimAsciiWhitespace(stdout))),
+      ],
+      { concurrency: 2 },
+    );
     // After a successful pull, HEAD before and after decides the result, so its output is not
     // needed. A large fast-forward's diffstat can exceed the output cap, which must not fail a
     // pull Git applied.
@@ -7633,7 +7637,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       // Git overwrites an ignored file the new commits track, and no copy is left. Pull has no flag
       // against that, but its merge reads these options. Git before 2.31 ignores this.
       env: gitConfigEnv(
-        hostEnv,
+        yield* HostProcess.Environment,
         mergeOptionsKey,
         `${mergeOptions} --no-overwrite-ignore`.trim(),
         hostPlatform,
