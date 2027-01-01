@@ -858,7 +858,7 @@ function findLineImages(
     if (ch === "`") {
       let ticks = 1;
       while (pos + ticks < line.length && line[pos + ticks] === "`") ticks += 1;
-      const close = line.indexOf("`".repeat(ticks), pos + ticks);
+      const close = closingBacktickRun(line, pos + ticks, ticks);
       if (close >= 0) {
         pos = close + ticks;
         continue;
@@ -1207,7 +1207,7 @@ export function rewriteInlineMarkdownImageUrls(
       if (ch === "`") {
         let ticks = 1;
         while (pos + ticks < line.length && line[pos + ticks] === "`") ticks += 1;
-        const close = line.indexOf("`".repeat(ticks), pos + ticks);
+        const close = closingBacktickRun(line, pos + ticks, ticks);
         if (close >= 0) {
           pos = close + ticks;
           continue;
