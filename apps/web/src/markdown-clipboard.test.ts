@@ -211,7 +211,7 @@ describe("serializeRenderedMarkdownFragment", () => {
     expect(serializeRenderedMarkdownFragment(asNode(container))).toBe("first line\nsecond line");
   });
 
-  it("keeps line breaks in commands copied with surrounding prose", () => {
+  it("keeps line breaks in preformatted commands copied with surrounding prose", () => {
     const container = new FakeElement("DIV").append(
       new FakeElement("P").append(new FakeText("Run")),
       new FakeElement("PRE").append(
@@ -219,18 +219,11 @@ describe("serializeRenderedMarkdownFragment", () => {
         new FakeElement("BR"),
         new FakeText("npm test"),
       ),
-      new FakeElement("P").append(
-        new FakeText("or "),
-        new FakeElement("CODE").append(
-          new FakeText("pnpm install"),
-          new FakeElement("BR"),
-          new FakeText("pnpm test"),
-        ),
-      ),
+      new FakeElement("P").append(new FakeText("Done")),
     );
 
     expect(serializeRenderedMarkdownFragment(asNode(container))).toBe(
-      "Run\n\nnpm install\nnpm test\n\nor `pnpm install\npnpm test`",
+      "Run\n\nnpm install\nnpm test\n\nDone",
     );
   });
 

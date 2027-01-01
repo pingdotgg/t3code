@@ -143,17 +143,17 @@ function outsideCode(markdown: string, tidy: (prose: string) => string): string 
     .join("");
 }
 
-// textContent and Range.toString() skip <br>, which raw HTML code uses to break its lines.
-function codeText(node: Node): string {
+// textContent and Range.toString() skip <br>. Only in a <pre> does a newline after one show as a second break.
+function preformattedText(node: Node): string {
   if (isTextNode(node)) return node.textContent ?? "";
   if (!isElementNode(node)) return "";
   if (node.tagName === "BR") return "\n";
   if (!node.querySelector("br")) return node.textContent ?? "";
-  return Array.from(node.childNodes, codeText).join("");
+  return Array.from(node.childNodes, preformattedText).join("");
 }
 
 function serializeCodeBlock(pre: Element): string {
-  const text = codeText(pre);
+  const text = preformattedText(pre);
   if (pre.closest("[data-footnotes]")) {
     const language = pre.closest("[data-language]")?.getAttribute("data-language") ?? null;
     return protectVerbatim(serializeCodeBlockToMarkdown(text, language));
@@ -756,7 +756,10 @@ function serializeNodes(
             startsLine(group.node) ? "" : precedings[i]!,
           )
         : group.marker === "`"
-          ? serializeInlineCode(group.nodes.map(codeText).join(""), inTableCell)
+          ? serializeInlineCode(
+              group.nodes.map((element) => element.textContent ?? "").join(""),
+              inTableCell,
+            )
           : wrapInlineMarker(
               serializeNodes(
                 group.nodes.flatMap((element) => [...element.childNodes]),
@@ -854,7 +857,7 @@ function serializeNode(
     case "PRE":
       return escapeTablePipes(serializeCodeBlock(element), inTableCell);
     case "CODE": {
-      const content = codeText(element);
+      const content = element.textContent ?? "";
       return content ? protectVerbatim(escapeTablePipes(content, inTableCell)) : "";
     }
     case "SUP":
@@ -969,8 +972,8 @@ export function serializeRenderedMarkdownFragment(container: Node): string {
   const scan: SoleCodeScan = { code: null, other: false };
   scanForSoleCode(container, scan, true);
   if (!scan.other && scan.code) {
-    const text = codeText(scan.code);
-    return scan.code.tagName === "PRE" ? text.replace(/\n$/, "") : text;
+    if (scan.code.tagName === "PRE") return preformattedText(scan.code).replace(/\n$/, "");
+    return scan.code.textContent ?? "";
   }
   return tidyMarkdown(serializeChildren(container));
 }
@@ -1713,7 +1716,7 @@ export function chatMarkdownClipboardPayload(
     }
     // A range inside one code element clones only its text, which would otherwise be escaped as prose.
     if (ancestorElement?.closest("pre, code")) {
-      const text = codeText(container);
+      const text = ancestorElement.closest("pre") ? preformattedText(container) : range.toString();
       if (text) {
         texts.push(text);
         htmls.push(sanitizedHtmlFrom(container));
