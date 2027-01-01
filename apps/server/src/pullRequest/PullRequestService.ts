@@ -103,6 +103,7 @@ import {
   type ProviderChangeRequest,
   type ProviderChangeRequestDetail,
   type ProviderChangeRequestActivity,
+  type ProviderChangeRequestPage,
   type ProviderRemarkCursor,
   type ProviderCheckLog,
   type ProviderCheckRerun,
@@ -141,6 +142,8 @@ function supersedesReading(current: PullRequestReading | undefined, next: PullRe
 const DEFAULT_REPOSITORY_LIST_LIMIT = 99;
 const REPOSITORY_CONCURRENCY = 12;
 const REPOSITORY_SEARCH_CHUNK = 100;
+// Unlike a search, a request for independent pages can return the full limit per repository.
+const REPOSITORY_PAGE_CHUNK = 10;
 const FILTERED_LIST_READS = 5;
 
 // Host reads spawn CLIs and hit low quotas; briefly share results and identical in-flight reads.
@@ -649,6 +652,7 @@ function withRateLimitBackoff(
     operation: string,
     effect: Effect.Effect<A, PullRequestProviderError>,
     alwaysInteractive: boolean,
+    countsAsRead?: (value: A) => boolean,
   ) =>
     SourceControlRateLimit.Interactive.pipe(
       Effect.map((callerInteractive) => alwaysInteractive || callerInteractive),
@@ -668,7 +672,11 @@ function withRateLimitBackoff(
           Effect.flatMap((lease) =>
             effect.pipe(
               Effect.provideService(SourceControlRateLimit.Interactive, allowPaused),
-              Effect.tap(() => limits.recordSuccess({ ...key, lease })),
+              Effect.tap((value) =>
+                countsAsRead?.(value) === false
+                  ? Effect.void
+                  : limits.recordSuccess({ ...key, lease }),
+              ),
               Effect.tapError((error) =>
                 error.reason === "rate-limited" && error.rateLimitResource === undefined
                   ? limits.recordRateLimit({
@@ -688,9 +696,10 @@ function withRateLimitBackoff(
       operation: string,
       call: (...args: Args) => Effect.Effect<A, PullRequestProviderError>,
       alwaysInteractive = false,
+      countsAsRead?: (value: A) => boolean,
     ) =>
     (...args: Args) =>
-      protect(operation, call(...args), alwaysInteractive);
+      protect(operation, call(...args), alwaysInteractive, countsAsRead);
   const interactive = <Args extends ReadonlyArray<unknown>, A>(
     operation: string,
     call: (...args: Args) => Effect.Effect<A, PullRequestProviderError>,
@@ -722,6 +731,17 @@ function withRateLimitBackoff(
       ? {}
       : { withVerifiedCredential: api.withVerifiedCredential }),
     listChangeRequests: wrap("listChangeRequests", api.listChangeRequests),
+    ...(api.listChangeRequestPages === undefined
+      ? {}
+      : {
+          // A host that needs individual reads hasn't answered the list yet. Keep its backoff.
+          listChangeRequestPages: wrap(
+            "listChangeRequestPages",
+            api.listChangeRequestPages,
+            false,
+            (pages) => pages.size > 0,
+          ),
+        }),
     ...(api.listChangeRequestsAcross === undefined
       ? {}
       : {
@@ -1877,39 +1897,19 @@ const make = Effect.gen(function* () {
     const cursorOf = (project: SupportedProject): ListCursor | undefined =>
       continuation?.get(project.cursorKey);
 
-    const readSlice = (
+    type PageRead = Effect.Effect<
+      { readonly value: ProviderChangeRequestPage; readonly observedAt: number },
+      PullRequestProviderError
+    >;
+    const readRepository = (
       project: SupportedProject,
-      cursor: ListCursor | undefined,
       viewer: string,
+      firstPage?: PageRead,
     ): Effect.Effect<RepositoryBatch> => {
-      {
-        const key = project.cursorKey;
-        return project.api
-          .listChangeRequests({
-            cwd: project.project.workspaceRoot,
-            repository: project.repository,
-            host: project.host,
-            state: input.state,
-            involvement,
-            viewer,
-            limit,
-            query: input.query,
-            filters: input.filters,
-            brief: input.brief,
-            ...(cursor === undefined
-              ? {}
-              : {
-                  cursor: {
-                    updatedBefore: cursor.updatedBefore,
-                    delivered: cursor.delivered,
-                    seenAt: cursor.seenAt,
-                    resumeAfter: cursor.resumeAfter,
-                  },
-                }),
-          })
-          .pipe(
-            observeRead,
-            requests.withPermit,
+      const key = project.cursorKey;
+      const readSlice = (cursor: ListCursor | undefined, initial?: PageRead) => {
+        const toBatch = (read: PageRead) =>
+          read.pipe(
             Effect.map(({ value: page, observedAt }): RepositoryBatch => {
               // The boundary instant was asked for inclusively, so the rows already sent at it
               // come back with the slice. Dropping them here rather than asking for strictly
@@ -1961,16 +1961,37 @@ const make = Effect.gen(function* () {
               }),
             ),
           );
-      }
-    };
 
-    // Filters a host cannot apply thin out the slices it hands over, so a repository keeps
-    // reading until it has a page's worth or runs out. The reads are bounded: a filter that
-    // matches nothing would otherwise walk the repository's whole history in one request.
-    const readRepository = (
-      project: SupportedProject,
-      viewer: string,
-    ): Effect.Effect<RepositoryBatch> => {
+        if (initial !== undefined) return toBatch(initial);
+        return project.api
+          .listChangeRequests({
+            cwd: project.project.workspaceRoot,
+            repository: project.repository,
+            host: project.host,
+            state: input.state,
+            involvement,
+            viewer,
+            limit,
+            query: input.query,
+            filters: input.filters,
+            brief: input.brief,
+            ...(cursor === undefined
+              ? {}
+              : {
+                  cursor: {
+                    updatedBefore: cursor.updatedBefore,
+                    delivered: cursor.delivered,
+                    seenAt: cursor.seenAt,
+                    resumeAfter: cursor.resumeAfter,
+                  },
+                }),
+          })
+          .pipe(observeRead, requests.withPermit, toBatch);
+      };
+
+      // Filters a host cannot apply thin out the slices it hands over, so a repository keeps
+      // reading until it has a page's worth or runs out. The reads are bounded: a filter that
+      // matches nothing would otherwise walk the repository's whole history in one request.
       const fill = (batch: RepositoryBatch, reads: number): Effect.Effect<RepositoryBatch> => {
         const cursor = batch.nextCursor === null ? null : parseListCursor(batch.nextCursor);
         if (
@@ -1982,7 +2003,7 @@ const make = Effect.gen(function* () {
         ) {
           return Effect.succeed(batch);
         }
-        return readSlice(project, cursor, viewer).pipe(
+        return readSlice(cursor).pipe(
           Effect.flatMap((next) =>
             // A slice that failed keeps the cursor before it, so the reader can try again.
             next.errors.length > 0
@@ -1991,7 +2012,7 @@ const make = Effect.gen(function* () {
           ),
         );
       };
-      return readSlice(project, cursorOf(project), viewer).pipe(
+      return readSlice(cursorOf(project), firstPage).pipe(
         Effect.flatMap((batch) => fill(batch, 1)),
       );
     };
@@ -2002,14 +2023,15 @@ const make = Effect.gen(function* () {
     ): Effect.Effect<ReadonlyArray<RepositoryBatch>> => {
       const first = chunk[0]!;
       const readAcross = first.api.listChangeRequestsAcross;
+      const readPages = first.api.listChangeRequestPages;
       const separately = () =>
         Effect.forEach(chunk, (project) => readRepository(project, viewer), {
           concurrency: REPOSITORY_CONCURRENCY,
         });
-      if (readAcross === undefined) return separately();
+      if (readAcross === undefined && chunk.length === 1) return separately();
 
       const cursor = cursorOf(first);
-      return readAcross({
+      const query = {
         cwd: first.project.workspaceRoot,
         host: first.host,
         repositories: chunk.map((project) => project.repository),
@@ -2020,6 +2042,35 @@ const make = Effect.gen(function* () {
         query: input.query,
         filters: input.filters,
         brief: input.brief,
+      };
+      if (readPages !== undefined && cursor === undefined) {
+        return readPages(query).pipe(
+          observeRead,
+          requests.withPermit,
+          Effect.exit,
+          Effect.flatMap((result) =>
+            Effect.forEach(
+              chunk,
+              (project) => {
+                if (Exit.isFailure(result))
+                  return readRepository(project, viewer, Effect.failCause(result.cause));
+                const { value: pages, observedAt } = result.value;
+                const page = pages.get(project.repository);
+                return readRepository(
+                  project,
+                  viewer,
+                  page === undefined ? undefined : Effect.succeed({ value: page, observedAt }),
+                );
+              },
+              { concurrency: REPOSITORY_CONCURRENCY },
+            ),
+          ),
+        );
+      }
+      if (readAcross === undefined) return separately();
+
+      return readAcross({
+        ...query,
         ...(cursor === undefined
           ? {}
           : {
@@ -2092,19 +2143,27 @@ const make = Effect.gen(function* () {
     const together = new Map<string, Array<SupportedProject>>();
     const separate: Array<SupportedProject> = [];
     for (const project of selected) {
-      if (project.api.listChangeRequestsAcross === undefined) {
+      if (
+        project.api.listChangeRequestsAcross === undefined &&
+        (project.api.listChangeRequestPages === undefined || cursorOf(project) !== undefined)
+      ) {
         separate.push(project);
         continue;
       }
-      const key = `${credentialKey(project.host, project.credentialScope)}\n${cursorOf(project)?.updatedBefore ?? ""}`;
+      const key = `${project.api.kind}\n${accountOf(project)}\n${cursorOf(project)?.updatedBefore ?? ""}`;
       const group = together.get(key);
       if (group === undefined) together.set(key, [project]);
       else group.push(project);
     }
     const chunks = separate.map((project) => [project]);
     for (const group of together.values()) {
-      for (let start = 0; start < group.length; start += REPOSITORY_SEARCH_CHUNK) {
-        chunks.push(group.slice(start, start + REPOSITORY_SEARCH_CHUNK));
+      // Fill the available request slots before asking a host to return larger pages.
+      const size =
+        group[0]!.api.listChangeRequestPages === undefined
+          ? REPOSITORY_SEARCH_CHUNK
+          : Math.min(REPOSITORY_PAGE_CHUNK, Math.ceil(group.length / REPOSITORY_CONCURRENCY));
+      for (let start = 0; start < group.length; start += size) {
+        chunks.push(group.slice(start, start + size));
       }
     }
     // Account lookups and searches share the same limit. A search waits only for its own viewer.
@@ -2125,6 +2184,19 @@ const make = Effect.gen(function* () {
     for (const result of results) {
       if ("viewer" in result) viewerResults.push(result);
       else batches.push(...result);
+    }
+    // Ties are settled by slice order. Keep individual pages in project order before searches,
+    // even when a read grouped non-adjacent projects on the same host.
+    if (selected.some((project) => project.api.listChangeRequestPages !== undefined)) {
+      const positions = new Map(
+        selected
+          .filter((project) => project.api.listChangeRequestsAcross === undefined)
+          .map(({ cursorKey }, index) => [cursorKey, index]),
+      );
+      batches.sort(
+        (a, b) =>
+          (positions.get(a.key) ?? selected.length) - (positions.get(b.key) ?? selected.length),
+      );
     }
     const viewerByAccount = new Map<string, string>();
     // The first account read on each host, for a client that predates rows carrying their own

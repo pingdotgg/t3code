@@ -2,6 +2,7 @@ import { removeAgentCredits } from "@t3tools/source-control-core/server/mergeMes
 import type {
   PullRequestActor,
   PullRequestCapabilities,
+  PullRequestInvolvement,
   PullRequestReaction,
   PullRequestThreadComment,
   PullRequestViewerPermissions,
@@ -11,7 +12,9 @@ import { VcsProcessExitError } from "@t3tools/contracts/vcs";
 import * as Cache from "effect/Cache";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as Exit from "effect/Exit";
+import * as Hash from "effect/Hash";
 import * as Schema from "effect/Schema";
 
 import * as GitLabPullRequestCli from "./GitLabPullRequestCli.ts";
@@ -20,6 +23,7 @@ import {
   PullRequestProviderError,
   type PullRequestProviderFailure,
   type ProviderChangeRequestActivity,
+  type ProviderChangeRequestPage,
   type ProviderChangeRequestDetail,
   type PullRequestProviderApi,
 } from "@t3tools/source-control-core/server/PullRequestProvider";
@@ -107,6 +111,23 @@ const READ_CACHE_CAPACITY = 256;
 /** A host's GitLab version only changes on upgrade. */
 const GRAPHQL_LIST_SUPPORT_TTL = Duration.hours(1);
 
+// Only the version probe is shared. The checkout tells glab where to run it.
+class ListHost {
+  readonly host: string;
+  readonly cwd: string;
+
+  constructor({ host, cwd }: { readonly host: string; readonly cwd: string }) {
+    this.host = host;
+    this.cwd = cwd;
+  }
+  [Equal.symbol](that: unknown): boolean {
+    return that instanceof ListHost && that.host === this.host;
+  }
+  [Hash.symbol](): number {
+    return Hash.string(this.host);
+  }
+}
+
 const isVcsProcessExitError = Schema.is(VcsProcessExitError);
 
 function gitLabProviderFailure(
@@ -165,22 +186,26 @@ export const make = Effect.gen(function* () {
     },
   );
   const graphqlListSupport = yield* Cache.makeWith(
-    (key: string) => {
-      const [cwd, host] = JSON.parse(key) as [string, string | undefined];
-      // A host whose version read fails keeps failing it; remember REST rather than ask each poll.
+    ({ cwd, host }: ListHost) => {
+      // A hidden version can stay on REST. A temporary outage should only coalesce that poll.
       return cli.supportsGraphqlList({ cwd, host }).pipe(
         Effect.catchIf(
           (cause) =>
             cause._tag !== "GitLabCliUnavailableError" &&
             cause._tag !== "GitLabCliAuthenticationError" &&
             cause._tag !== "GitLabCliRateLimitError",
-          () => Effect.succeed(false),
+          () => Effect.succeed(null),
         ),
       );
     },
     {
       capacity: READ_CACHE_CAPACITY,
-      timeToLive: (exit) => (Exit.isSuccess(exit) ? GRAPHQL_LIST_SUPPORT_TTL : Duration.zero),
+      timeToLive: (exit) =>
+        Exit.isFailure(exit)
+          ? Duration.zero
+          : exit.value === null
+            ? Duration.seconds(5)
+            : GRAPHQL_LIST_SUPPORT_TTL,
     },
   );
   const projectMergeCapabilities = yield* Cache.makeWith(
@@ -385,10 +410,32 @@ export const make = Effect.gen(function* () {
 
     getViewer: (input) => cli.getViewerUsername(input).pipe(Effect.mapError(fail("getViewer"))),
 
+    listChangeRequestPages: Effect.fn("GitLabPullRequestProvider.listChangeRequestPages")(
+      function* (input) {
+        const pages = new Map<string, ProviderChangeRequestPage>();
+        if (!(yield* Cache.get(graphqlListSupport, new ListHost(input)))) return pages;
+        const batches = yield* cli.listMergeRequestPages(input);
+        for (const [path, batch] of batches) {
+          pages.set(path, listPage(input, batch, batch.listStates));
+        }
+        return pages;
+      },
+      // A missing working directory or a host that rejects this query must not hide its peers.
+      Effect.catchIf(
+        (error) =>
+          error._tag !== "GitLabCliRateLimitError" && error._tag !== "GitLabCliAuthenticationError",
+        () => Effect.succeed(new Map<string, ProviderChangeRequestPage>()),
+      ),
+      Effect.mapError(fail("listChangeRequestPages")),
+    ),
+
     listChangeRequests: (input) =>
-      Cache.get(graphqlListSupport, JSON.stringify([input.cwd, input.host])).pipe(
-        // Without a known version the REST list still answers, only with fewer filters.
-        Effect.orElseSucceed(() => false),
+      (input.cursor === undefined
+        ? Cache.get(graphqlListSupport, new ListHost(input))
+        : Effect.succeed(input.cursor.resumeAfter !== undefined)
+      ).pipe(
+        // A shared probe may have run in a checkout that no longer exists.
+        Effect.catchTags({ GitLabCliUnavailableError: () => Effect.succeed(false) }),
         Effect.flatMap((graphql) =>
           cli.listMergeRequests({
             cwd: input.cwd,
@@ -401,41 +448,19 @@ export const make = Effect.gen(function* () {
             query: input.query,
             cursor: input.cursor,
             filters: input.filters,
-            graphql,
+            graphql: graphql === true,
           }),
         ),
-        Effect.flatMap(({ listStates: carried, ...batch }) =>
-          (carried === undefined
+        Effect.flatMap((batch) =>
+          (batch.listStates === undefined
             ? listStates({
                 cwd: input.cwd,
                 host: input.host,
                 repository: input.repository,
                 numbers: batch.items.map((item) => item.number),
               })
-            : Effect.succeed(carried)
-          ).pipe(
-            Effect.map((states) => {
-              // GitLab's reviewer filter also answers with merge requests the viewer has reviewed.
-              const items =
-                input.involvement === "reviewing"
-                  ? batch.items.filter(
-                      (item) =>
-                        !states
-                          .get(item.number)
-                          ?.reviewedLogins?.some((login) => sameLogin(login, input.viewer)),
-                    )
-                  : batch.items;
-              return {
-                ...batch,
-                items: items.map((item) => withListState(item, states)),
-                // A GraphQL slice without a cursor cannot go on: its row count is no REST offset.
-                thinned:
-                  items.length < batch.items.length &&
-                  (carried === undefined || batch.resumeAfter !== undefined),
-                continues: true,
-              };
-            }),
-          ),
+            : Effect.succeed(batch.listStates)
+          ).pipe(Effect.map((states) => listPage(input, batch, states))),
         ),
         Effect.mapError(fail("listChangeRequests")),
       ),
@@ -857,6 +882,32 @@ export const make = Effect.gen(function* () {
 
   return provider;
 });
+
+function listPage(
+  input: { readonly involvement: PullRequestInvolvement; readonly viewer: string },
+  { listStates: carried, ...batch }: GitLabPullRequestCli.GitLabMergeRequestListBatch,
+  states: ReadonlyMap<number, GitLabMergeRequestListState>,
+): ProviderChangeRequestPage {
+  // GitLab's reviewer filter also answers with merge requests the viewer has reviewed.
+  const items =
+    input.involvement === "reviewing"
+      ? batch.items.filter(
+          (item) =>
+            !states
+              .get(item.number)
+              ?.reviewedLogins?.some((login) => sameLogin(login, input.viewer)),
+        )
+      : batch.items;
+  return {
+    ...batch,
+    items: items.map((item) => withListState(item, states)),
+    // A GraphQL slice without a cursor cannot go on: its row count is no REST offset.
+    thinned:
+      items.length < batch.items.length &&
+      (carried === undefined || batch.resumeAfter !== undefined),
+    continues: true,
+  };
+}
 
 function sameLogin(left: string, right: string): boolean {
   return left.toLowerCase() === right.toLowerCase();

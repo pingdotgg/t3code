@@ -1983,19 +1983,19 @@ const RawGraphqlListNodeSchema = Schema.Struct({
   ),
 });
 
+const RawListPage = Schema.Struct({
+  pageInfo: Schema.Struct({
+    hasNextPage: Schema.Boolean,
+    endCursor: Schema.optional(Schema.NullOr(Schema.String)),
+  }),
+  nodes: Schema.Array(Schema.Unknown),
+});
+
 // GitLab answers `project: null` for a project the reader cannot see, which REST reports as an error.
 const RawGraphqlListSchema = Schema.Struct({
   data: Schema.Struct({
     metadata: RawMetadataSchema,
-    project: Schema.Struct({
-      mergeRequests: Schema.Struct({
-        pageInfo: Schema.Struct({
-          hasNextPage: Schema.Boolean,
-          endCursor: Schema.optional(Schema.NullOr(Schema.String)),
-        }),
-        nodes: Schema.Array(Schema.Unknown),
-      }),
-    }),
+    project: Schema.Struct({ mergeRequests: RawListPage }),
   }),
 });
 
@@ -2018,8 +2018,42 @@ export function decodeMergeRequestGraphqlListJson(
   if (!Result.isSuccess(decoded)) {
     return Result.fail(decoded.failure);
   }
-  const page = decoded.success.data.project.mergeRequests;
-  const enterprise = decoded.success.data.metadata?.enterprise;
+  const { project, metadata } = decoded.success.data;
+  return Result.succeed(toGraphqlListPage(project.mergeRequests, metadata?.enterprise));
+}
+
+const decodeListProjects = decodeJsonResult(
+  Schema.Struct({
+    data: Schema.Struct({
+      metadata: RawMetadataSchema,
+      projects: Schema.Struct({ nodes: Schema.Array(Schema.Unknown) }),
+    }),
+  }),
+);
+const decodeListProject = Schema.decodeUnknownExit(
+  Schema.Struct({ fullPath: Schema.String, mergeRequests: RawListPage }),
+);
+
+export function decodeMergeRequestProjectsJson(raw: string) {
+  return Result.map(decodeListProjects(raw), ({ data }) => {
+    const pages = new Map<string, GitLabMergeRequestGraphqlPage>();
+    for (const entry of data.projects.nodes) {
+      const project = decodeListProject(entry);
+      if (!Exit.isSuccess(project)) continue;
+      const { fullPath, mergeRequests } = project.value;
+      pages.set(
+        fullPath.toLowerCase(),
+        toGraphqlListPage(mergeRequests, data.metadata?.enterprise),
+      );
+    }
+    return pages;
+  });
+}
+
+function toGraphqlListPage(
+  page: typeof RawListPage.Type,
+  enterprise: boolean | null | undefined,
+): GitLabMergeRequestGraphqlPage {
   const items: GitLabMergeRequestListItem[] = [];
   const states = new Map<number, GitLabMergeRequestListState>();
   for (const entry of page.nodes) {
@@ -2068,13 +2102,13 @@ export function decodeMergeRequestGraphqlListJson(
     });
     states.set(number, toListState(node, enterprise));
   }
-  return Result.succeed({
+  return {
     items,
     states,
     rawCount: page.nodes.length,
     hasNextPage: page.pageInfo.hasNextPage,
     endCursor: trimmed(page.pageInfo.endCursor),
-  });
+  };
 }
 
 export const SERVER_VERSION_GRAPHQL_QUERY = "{ metadata { version } }";

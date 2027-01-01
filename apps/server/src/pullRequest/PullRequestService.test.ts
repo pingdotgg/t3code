@@ -26,6 +26,7 @@ import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
 import { driver as bitbucketDriver } from "@t3tools/source-control-bitbucket/server/driver";
+import { driver as gitlabDriver } from "@t3tools/source-control-gitlab/server/driver";
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
 import {
@@ -1898,6 +1899,109 @@ it.effect("close, reopen, and manual refresh invalidate the state returned to re
     yield* service.invalidate({}, { notifyReaders: true });
     assert.strictEqual((yield* service.summary(reference)).state, "closed");
   }),
+);
+
+it.effect(
+  "shares GitLab's first read, retries omitted projects and resumes each cursor separately",
+  () =>
+    Effect.gen(function* () {
+      let versions = 0;
+      const groups: string[][] = [];
+      const reads: Array<ReadonlyArray<string | null>> = [];
+      const names = Array.from({ length: 24 }, (_, i) => "project" + i);
+      const page = (fullPath: string, after: string | null = null) => ({
+        fullPath,
+        mergeRequests: {
+          pageInfo: { hasNextPage: !after, endCursor: after ? null : fullPath.split("/")[1] },
+          nodes: [
+            {
+              iid: after ? "2" : "1",
+              title: fullPath,
+              webUrl: `https://gitlab.com/${fullPath}/-/merge_requests/${after ? 2 : 1}`,
+              sourceBranch: "feature",
+              targetBranch: "main",
+              createdAt: "2026-07-01T00:00:00Z",
+              updatedAt: "2026-07-02T00:00:00Z",
+            },
+          ],
+        },
+      });
+      const rateLimits = yield* SourceControlRateLimit.make;
+      const { pullRequests } = yield* gitlabDriver.make.pipe(
+        Effect.provideService(SourceControlRateLimit.SourceControlRateLimit, rateLimits),
+        Effect.provideService(
+          HttpClient.HttpClient,
+          HttpClient.make(() => Effect.die("unexpected HTTP")),
+        ),
+        Effect.provide(
+          TestSourceControlHost.layer({
+            process: {
+              run: ({ args, stdin, maxOutputBytes }) => {
+                const send = (data: unknown) =>
+                  Effect.succeed(TestSourceControlHost.processOutput(JSON.stringify(data)));
+                if (args[1] === "user") return send({ username: "bilal" });
+                const { query, variables } = JSON.parse(stdin ?? "{}") as {
+                  query: string;
+                  variables: { fullPaths: string[] } | { fullPath: string; after: string | null };
+                };
+                if (query.includes("version")) {
+                  versions++;
+                  return send({ data: { metadata: { version: "17.9.0" } } });
+                }
+                // A continuation can be as large as the page in the grouped response.
+                if ("fullPaths" in variables || variables.after !== null) {
+                  expect(maxOutputBytes ?? 0).toBeGreaterThan(1_000_000);
+                }
+                if ("fullPaths" in variables) {
+                  groups.push(variables.fullPaths);
+                  const nodes = variables.fullPaths
+                    .toReversed()
+                    .filter((name) => name !== "team/project0")
+                    .map((name) => page(name));
+                  return send({ data: { projects: { nodes } } });
+                }
+                reads.push([variables.fullPath, variables.after]);
+                return send({ data: { project: page(variables.fullPath, variables.after) } });
+              },
+            },
+          }),
+        ),
+      );
+      assert.isNotNull(pullRequests);
+      const service = yield* makeService({
+        projects: names.map((id) =>
+          project({
+            id,
+            title: id,
+            provider: "gitlab",
+            workspaceRoot: "/" + id,
+            repository: "team/" + id,
+          }),
+        ),
+        providers: [pullRequests],
+        rateLimits,
+      });
+      const first = yield* service.list({ state: "open", limit: 1 });
+      expect(versions).toBe(1);
+      expect(groups).toHaveLength(12);
+      expect(groups.flat().toSorted()).toEqual(names.map((id) => "team/" + id).toSorted());
+      expect(reads).toEqual([["team/project0", null]]);
+      expect(first.entries).toHaveLength(names.length);
+      for (const row of first.entries) expect(row.repository).toBe(row.title);
+      const next = yield* service.list({ state: "open", limit: 1, cursors: first.nextCursors });
+      expect(reads.slice(1).toSorted()).toEqual(names.map((id) => ["team/" + id, id]).toSorted());
+      expect(next.entries.map((row) => row.number)).toEqual(names.map(() => 2));
+      expect(next.nextCursors).toEqual({});
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          NodeServices.layer,
+          NodeCrypto.layer,
+          FeatureFlags.layerTest(),
+          ConfigProvider.layer(ConfigProvider.fromUnknown({})),
+        ),
+      ),
+    ),
 );
 
 it.effect("reads a host's repositories in one search, and files the rows back under each", () =>

@@ -1041,7 +1041,7 @@ describe("review decisions", () => {
         expect(listed).not.toHaveProperty("listStates");
         expect(listed.items[0]?.reviewDecision).toBe("changes-requested");
 
-        // An unreadable version leaves the list on REST rather than failing it, and stays known.
+        // Checkouts share the REST fallback on this poll. The next can retry a broken response.
         const unreadable = yield* providerReading(
           Effect.fail(
             new GitLabPullRequestCli.GitLabMergeRequestReadError({
@@ -1054,9 +1054,12 @@ describe("review decisions", () => {
         );
         versionReads = 0;
         yield* unreadable.listChangeRequests(listing);
-        yield* unreadable.listChangeRequests(listing);
+        yield* unreadable.listChangeRequests({ ...listing, cwd: "/api", repository: "acme/api" });
         expect(graphqlFlags).toEqual([true, false, false]);
         expect(versionReads).toBe(1);
+        yield* TestClock.adjust("6 seconds");
+        yield* unreadable.listChangeRequests(listing);
+        expect(versionReads).toBe(2);
       }),
   );
 

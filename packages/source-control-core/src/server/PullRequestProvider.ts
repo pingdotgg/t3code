@@ -206,6 +206,19 @@ export interface ProviderBatchedChangeRequest extends ProviderChangeRequest {
   readonly repository: string;
 }
 
+export interface ProviderListPagesInput {
+  readonly cwd: string;
+  readonly host: string;
+  readonly repositories: ReadonlyArray<string>;
+  readonly state: PullRequestListState;
+  readonly involvement: PullRequestInvolvement;
+  readonly viewer: string;
+  readonly limit: number;
+  readonly query?: string | undefined;
+  readonly filters?: PullRequestListFilters | undefined;
+  readonly brief?: boolean | undefined;
+}
+
 export interface ProviderBatchedChangeRequestPage {
   readonly items: ReadonlyArray<ProviderBatchedChangeRequest>;
   readonly truncated: boolean;
@@ -470,22 +483,22 @@ export interface PullRequestProviderApi {
   ) => Effect.Effect<ProviderChangeRequestPage, PullRequestProviderError>;
 
   /**
+   * Independent first pages for repositories read as the same viewer, keyed by repository.
+   * Each has its own limit and cursor. An absent key asks for a separate read.
+   */
+  readonly listChangeRequestPages?: (
+    input: ProviderListPagesInput,
+  ) => Effect.Effect<ReadonlyMap<string, ProviderChangeRequestPage>, PullRequestProviderError>;
+
+  /**
    * Newest `limit` rows total across repositories, under one cursor boundary. Every repository
    * named reads as the same viewer, which grouping by `credentialScope` ensures.
    */
-  readonly listChangeRequestsAcross?: (input: {
-    readonly cwd: string;
-    readonly host: string;
-    readonly repositories: ReadonlyArray<string>;
-    readonly state: PullRequestListState;
-    readonly involvement: PullRequestInvolvement;
-    readonly viewer: string;
-    readonly limit: number;
-    readonly query?: string | undefined;
-    readonly cursor?: ProviderAcrossListCursor | undefined;
-    readonly filters?: PullRequestListFilters | undefined;
-    readonly brief?: boolean | undefined;
-  }) => Effect.Effect<ProviderBatchedChangeRequestPage, PullRequestProviderError>;
+  readonly listChangeRequestsAcross?: (
+    input: ProviderListPagesInput & {
+      readonly cursor?: ProviderAcrossListCursor | undefined;
+    },
+  ) => Effect.Effect<ProviderBatchedChangeRequestPage, PullRequestProviderError>;
 
   /**
    * For a provider that keeps what belongs to a row of a listing until the row moves. Called when
