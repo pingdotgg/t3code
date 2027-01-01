@@ -45,6 +45,7 @@ import {
   setNewChatTarget,
   waitForComposerDraftsLoaded,
 } from "./composerDrafts.ts";
+import type { PastedFiles } from "../ui/ComposerEditor.tsx";
 
 const {
   registry,
@@ -226,9 +227,8 @@ it("keeps a pasted picture ahead of a text pasted while the picture was copied",
   const picture = addPastedImages({
     key,
     environmentId,
-    existingCount: 0,
-    fileURLs: ["file:///tmp/picture.png"],
-    providerFailed: false,
+    readExistingCount: () => 0,
+    load: Promise.resolve({ fileURLs: ["file:///tmp/picture.png"], providerFailed: false }),
     onFailure: () => {},
   });
   await addPastedTextAttachment({ key, environmentId, text: "a long paste" });
@@ -264,9 +264,8 @@ it("keeps a moved draft's text ahead of a picture still being copied when it mov
   const picture = addPastedImages({
     key: "moved-order-edit",
     environmentId,
-    existingCount: 0,
-    fileURLs: ["file:///tmp/picture.png"],
-    providerFailed: false,
+    readExistingCount: () => 0,
+    load: Promise.resolve({ fileURLs: ["file:///tmp/picture.png"], providerFailed: false }),
     onFailure: () => {},
   });
   moveDraftAttachments("moved-order-edit", "moved-order-thread", environmentId);
@@ -450,12 +449,14 @@ it("attaches a document pasted on iOS under its original name, within the server
   await addPastedImages({
     key: "paste-file-draft",
     environmentId,
-    existingCount: 0,
-    fileURLs: [
-      `file:///tmp/t3-composer-paste/${staged}-Q3%20report%20100%25.pdf`,
-      `file:///tmp/t3-composer-paste/${staged}-scan.pdf`,
-    ],
-    providerFailed: false,
+    readExistingCount: () => 0,
+    load: Promise.resolve({
+      fileURLs: [
+        `file:///tmp/t3-composer-paste/${staged}-Q3%20report%20100%25.pdf`,
+        `file:///tmp/t3-composer-paste/${staged}-scan.pdf`,
+      ],
+      providerFailed: false,
+    }),
     onFailure,
   });
 
@@ -606,4 +607,46 @@ it("saves without the queued file and mention whose chips were deleted", async (
   expect(await saveQueuedRunEdit(ref, text, [], composerDraftContext(key, text))).toBeNull();
   expect(saved?.edit?.attachments).toEqual([]);
   expect(saved?.edit?.context?.records).toEqual([]);
+});
+
+it("moves or drops a pasted picture the system is still loading with its draft", async () => {
+  const { environmentId } = environment("paste-loading", "reconnecting", {
+    environment: { capabilities: {} },
+  });
+  const loads = ["loading-moved", "loading-canceled"].map((key) => {
+    const { promise: load, resolve } = Promise.withResolvers<PastedFiles>();
+    const paste = addPastedImages({
+      key,
+      environmentId,
+      readExistingCount: () => 0,
+      load,
+      onFailure: () => {},
+    });
+    return { paste, resolve };
+  });
+  moveDraftAttachments("loading-moved", "loading-thread", environmentId);
+  clearDraftAttachments("loading-canceled", environmentId);
+  importAttachmentFiles.mockResolvedValueOnce({
+    attachments: [
+      {
+        path: "attachments/picture.png",
+        kind: "image",
+        name: "picture.png",
+        mimeType: "image/png",
+        sizeBytes: 12,
+        width: 1,
+        height: 1,
+        thumbnailPath: "",
+      },
+    ],
+    failedNames: [],
+  });
+  for (const { resolve } of loads) {
+    resolve({ fileURLs: ["file:///tmp/picture.png"], providerFailed: false });
+  }
+  await Promise.all(loads.map(({ paste }) => paste));
+
+  expect(readDraftAttachments("loading-thread").map(({ name }) => name)).toEqual(["picture.png"]);
+  expect(readDraftAttachments("loading-moved")).toEqual([]);
+  expect(readDraftAttachments("loading-canceled")).toEqual([]);
 });

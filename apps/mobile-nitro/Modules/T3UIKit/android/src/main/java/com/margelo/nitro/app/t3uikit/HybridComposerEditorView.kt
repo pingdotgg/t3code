@@ -341,11 +341,11 @@ private constructor(
   }
 
   override fun setOnPasteImages(
-    listener: Callback<(urls: Array<String>, loading: Boolean, providerFailed: Boolean) -> Unit>?,
+    listener: Callback<(pasteId: Double, loading: Boolean, urls: Array<String>, providerFailed: Boolean) -> Unit>?,
   ) {
     editor.onImagePaste = listener?.let {
-      { urls, loading, providerFailed ->
-        it.callAndForget(urls.toTypedArray(), loading, providerFailed)
+      { pasteId, loading, urls, providerFailed ->
+        it.callAndForget(pasteId, loading, urls.toTypedArray(), providerFailed)
       }
     }
   }
@@ -487,11 +487,12 @@ class ComposerEditText(context: Context) : EditText(context) {
   var onSelection: (() -> Unit)? = null
   var onChipTapped: ((ComposerChip) -> Unit)? = null
   var onLargeTextPaste: ((String) -> Unit)? = null
-  var onImagePaste: ((List<String>, Boolean, Boolean) -> Unit)? = null
+  var onImagePaste: ((Double, Boolean, List<String>, Boolean) -> Unit)? = null
   private val mainHandler = Handler(Looper.getMainLooper())
 
   // An IME revokes its content URIs once their payload is garbage collected, so hold it while copying.
-  private val loadingPastes = ArrayList<Any>()
+  private val loadingPastes = HashMap<Double, Any>()
+  private var lastPasteId = 0.0
 
   private var activeChips: Array<ComposerChip> = emptyArray()
   private var downX = 0f
@@ -701,7 +702,7 @@ class ComposerEditText(context: Context) : EditText(context) {
   }
 
   private fun pasteImages(clip: ClipData, retained: Any = clip): Boolean {
-    // The listener a paste starts with knows the draft the images belong to.
+    // The listener a paste starts with waits for it even if the editor has since gone away.
     val listener = onImagePaste ?: return false
     val images = (0 until clip.itemCount).mapNotNull { index ->
       val uri = clip.getItemAt(index).uri ?: return@mapNotNull null
@@ -709,13 +710,15 @@ class ComposerEditText(context: Context) : EditText(context) {
       if (mime.startsWith("image/")) uri to mime else null
     }
     if (images.isEmpty()) return false
-    loadingPastes.add(retained)
-    listener(emptyList(), true, false)
+    lastPasteId += 1
+    val pasteId = lastPasteId
+    loadingPastes[pasteId] = retained
+    listener(pasteId, true, emptyList(), false)
     pasteIoExecutor.execute {
       val urls = images.mapNotNull { (uri, mime) -> copyImageUriToTempFile(uri, mime) }
       mainHandler.post {
-        loadingPastes.remove(retained)
-        listener(urls, loadingPastes.isNotEmpty(), urls.size < images.size)
+        loadingPastes.remove(pasteId)
+        listener(pasteId, false, urls, urls.size < images.size)
       }
     }
     return true

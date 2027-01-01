@@ -86,10 +86,10 @@ final class HybridComposerEditorView: HybridComposerEditorViewSpec {
     view.onSubmit = listener
   }
 
-  func setOnPasteImages(listener: (any Callback<([String], Bool, Bool), Void>)?) throws {
+  func setOnPasteImages(listener: (any Callback<(Double, Bool, [String], Bool), Void>)?) throws {
     view.textView.onPasteImages = listener.map { listener in
-      { urls, loading, providerFailed in
-        listener.callAndForget(urls, loading, providerFailed)
+      { pasteId, loading, urls, providerFailed in
+        listener.callAndForget(pasteId, loading, urls, providerFailed)
       }
     }
   }
@@ -232,8 +232,8 @@ final class ComposerTextView: UITextView {
   )
   private static let stalePastedImageAge: TimeInterval = 60 * 60
 
-  var onPasteImages: (([String], Bool, Bool) -> Void)?
-  private var pendingImageLoads = 0
+  var onPasteImages: ((Double, Bool, [String], Bool) -> Void)?
+  private var lastPasteId: Double = 0
   var onPasteText: ((String) -> Void)?
   var onSubmit: ((Bool) -> Void)?
   var textPasteThresholdBytes = 0
@@ -415,15 +415,13 @@ final class ComposerTextView: UITextView {
   }
 
   /// Returns the call that ends the load. It reports to the listener the paste began with, which
-  /// knows the draft the images belong to even if the composer has since moved to another.
+  /// waits for it even if the editor has since gone away.
   private func beginImageLoad() -> (_ urls: [String], _ failed: Bool) -> Void {
     let listener = onPasteImages
-    pendingImageLoads += 1
-    listener?([], true, false)
-    return { [weak self] urls, failed in
-      self?.pendingImageLoads -= 1
-      listener?(urls, (self?.pendingImageLoads ?? 0) > 0, failed)
-    }
+    lastPasteId += 1
+    let pasteId = lastPasteId
+    listener?(pasteId, true, [], false)
+    return { urls, failed in listener?(pasteId, false, urls, failed) }
   }
 
   private func stageImages(_ images: [UIImage]) {
