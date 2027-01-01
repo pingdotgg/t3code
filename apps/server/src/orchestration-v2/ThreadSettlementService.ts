@@ -1,6 +1,5 @@
 import {
   backgroundWorkHoldsCompletion,
-  isPullRequestWatchTask,
   turnItemUpdateCanEndBackgroundWork,
 } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { resolveProjectScripts, settleProjectScript } from "@t3tools/shared/projectScripts";
@@ -272,10 +271,11 @@ export function isAutoSettlementCandidate(
   // A guest is waiting on the owner; settling would hide the Request.
   if ((thread.pendingGuestMessageCount ?? 0) > 0) return false;
   if (thread.activityRunStatus != null) return false;
-  const pendingTasks = thread.pendingBackgroundTasks ?? [];
-  if (backgroundWorkHoldsCompletion(pendingTasks)) return false;
-  // Settling ends a watch, which would silently drop a reviewer's later comments.
-  if (pendingTasks.some(isPullRequestWatchTask)) return false;
+  if (backgroundWorkHoldsCompletion(thread.pendingBackgroundTasks ?? [])) return false;
+  // Settling ends a watch, which would silently drop a reviewer's later comments. Read the links:
+  // pending tasks leave watches out while a run is queued.
+  if (visibleThreadPullRequests(thread.pullRequests ?? []).some((link) => link.watch !== undefined))
+    return false;
   return !threadHasQueuedTurnStart(thread, nowMs);
 }
 
