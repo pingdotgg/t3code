@@ -19,6 +19,7 @@ import type {
   ProjectSearchEntriesInput,
   ProjectSearchEntriesResult,
 } from "@t3tools/contracts";
+import { WORKSPACE_UPLOAD_PART_SUFFIX } from "@t3tools/contracts";
 import { HostProcessPlatform } from "@t3tools/shared/hostProcess";
 import { isExplicitRelativePath, isWindowsAbsolutePath } from "@t3tools/shared/path";
 import { normalizeSearchQuery } from "@t3tools/shared/searchRanking";
@@ -305,6 +306,7 @@ export const make = Effect.gen(function* () {
             const children = await NodeFSP.readdir(directory, { withFileTypes: true });
             return children.flatMap((child): ProjectEntry[] => {
               if (child.name === ".git" || (!child.isDirectory() && !child.isFile())) return [];
+              if (child.isFile() && child.name.endsWith(WORKSPACE_UPLOAD_PART_SUFFIX)) return [];
               return [
                 {
                   path: target.relativePath ? `${target.relativePath}/${child.name}` : child.name,

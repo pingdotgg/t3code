@@ -165,6 +165,10 @@ import {
   ProjectWriteFileError,
   ProjectWriteFileInput,
   ProjectWriteFileResult,
+  ProjectCancelUploadInput,
+  ProjectCreateUploadInput,
+  ProjectCreateUploadResult,
+  ProjectUploadError,
 } from "./project.ts";
 import {
   TerminalAttachInput,
@@ -284,6 +288,8 @@ export const WS_METHODS = {
   projectsSearchContents: "projects.searchContents",
   projectsSearchEntries: "projects.searchEntries",
   projectsWriteFile: "projects.writeFile",
+  projectsCreateUpload: "projects.createUpload",
+  projectsCancelUpload: "projects.cancelUpload",
 
   // Shell methods
   shellOpenInEditor: "shell.openInEditor",
@@ -989,6 +995,17 @@ const WsAssetsCreateUrlRpc = Rpc.make(WS_METHODS.assetsCreateUrl, {
   error: Schema.Union([AssetAccessError, EnvironmentAuthorizationError]),
 });
 
+const WsProjectsCreateUploadRpc = Rpc.make(WS_METHODS.projectsCreateUpload, {
+  payload: ProjectCreateUploadInput,
+  success: ProjectCreateUploadResult,
+  error: Schema.Union([ProjectUploadError, EnvironmentAuthorizationError]),
+});
+
+const WsProjectsCancelUploadRpc = Rpc.make(WS_METHODS.projectsCancelUpload, {
+  payload: ProjectCancelUploadInput,
+  error: EnvironmentAuthorizationError,
+});
+
 const WsAttachmentsCreateUploadUrlRpc = Rpc.make(WS_METHODS.attachmentsCreateUploadUrl, {
   payload: AttachmentCreateUploadUrlInput,
   success: AttachmentCreateUploadUrlResult,
@@ -1469,6 +1486,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsProjectsSearchContentsRpc,
   WsProjectsSearchEntriesRpc,
   WsProjectsWriteFileRpc,
+  WsProjectsCreateUploadRpc,
+  WsProjectsCancelUploadRpc,
   WsShellOpenInEditorRpc,
   WsFilesystemBrowseRpc,
   WsAgentSessionsScanRpc,

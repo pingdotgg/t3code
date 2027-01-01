@@ -2,6 +2,8 @@ import * as Schema from "effect/Schema";
 import {
   NonNegativeInt,
   PositiveInt,
+  ProjectId,
+  ThreadId,
   TrimmedNonEmptyString,
   TrimmedString,
 } from "./baseSchemas.ts";
@@ -305,3 +307,70 @@ export class ProjectWriteFileError extends Schema.TaggedError<ProjectWriteFileEr
     } as any);
   }
 }
+
+/**
+ * Bytes a client sends per workspace upload request. T3 Connect tunnels run
+ * through Cloudflare, which rejects request bodies over 100 MB, and Node ends a
+ * request after 300 seconds, so one chunk must fit both on a slow link.
+ */
+export const WORKSPACE_UPLOAD_CHUNK_BYTES = 16 * 1024 * 1024;
+/** Suffix of the hidden file an upload writes before it is published; listings skip these. */
+export const WORKSPACE_UPLOAD_PART_SUFFIX = ".t3upload";
+/** An upload that receives no bytes for this long is cancelled and its partial file removed. */
+export const WORKSPACE_UPLOAD_IDLE_TTL_MS = 30 * 60_000;
+
+/**
+ * Starts streaming one file into a folder on the environment. `directory` is an
+ * absolute folder, or a path relative to the thread's worktree or the project's
+ * root ("" is the root itself). `path` is the file name, and may carry
+ * "/"-separated folders so a folder upload keeps its structure.
+ */
+export const ProjectCreateUploadInput = Schema.Struct({
+  projectId: Schema.optional(ProjectId),
+  threadId: Schema.optional(ThreadId),
+  directory: TrimmedString.check(Schema.isMaxLength(4096)),
+  path: TrimmedNonEmptyString.check(Schema.isMaxLength(1024)),
+  sizeBytes: NonNegativeInt,
+});
+export type ProjectCreateUploadInput = typeof ProjectCreateUploadInput.Type;
+
+export const ProjectCreateUploadResult = Schema.Struct({
+  uploadId: TrimmedNonEmptyString,
+  /** Send each chunk as `POST <relativeUrl>?offset=<receivedBytes>`; `GET` returns the status. */
+  relativeUrl: TrimmedNonEmptyString,
+  chunkSizeBytes: PositiveInt,
+});
+export type ProjectCreateUploadResult = typeof ProjectCreateUploadResult.Type;
+
+/** JSON body of every workspace upload HTTP response. `path` is set once the file is in place. */
+export const WorkspaceUploadStatus = Schema.Struct({
+  receivedBytes: NonNegativeInt,
+  sizeBytes: NonNegativeInt,
+  path: Schema.optional(TrimmedNonEmptyString),
+});
+export type WorkspaceUploadStatus = typeof WorkspaceUploadStatus.Type;
+
+export const ProjectCancelUploadInput = Schema.Struct({
+  uploadId: TrimmedNonEmptyString.check(Schema.isMaxLength(256)),
+});
+export type ProjectCancelUploadInput = typeof ProjectCancelUploadInput.Type;
+
+export const ProjectUploadFailure = Schema.Literals([
+  "workspace-not-found",
+  "outside-workspace",
+  "invalid-path",
+  "not-a-directory",
+  "insufficient-space",
+  "too-many-uploads",
+  "filesystem",
+]);
+export type ProjectUploadFailure = typeof ProjectUploadFailure.Type;
+
+export class ProjectUploadError extends Schema.TaggedError<ProjectUploadError>()(
+  "ProjectUploadError",
+  {
+    failure: ProjectUploadFailure,
+    message: TrimmedNonEmptyString,
+    cause: Schema.optional(Schema.Defect()),
+  },
+) {}

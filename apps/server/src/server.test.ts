@@ -165,6 +165,7 @@ import * as RepositoryIdentityResolver from "./project/RepositoryIdentityResolve
 import * as ServerEnvironment from "./environment/ServerEnvironment.ts";
 import * as WorkspaceEntries from "./workspace/WorkspaceEntries.ts";
 import * as WorkspaceFileSystem from "./workspace/WorkspaceFileSystem.ts";
+import * as WorkspaceUploads from "./workspace/WorkspaceUploads.ts";
 import * as WorkspacePaths from "./workspace/WorkspacePaths.ts";
 import * as GitVcsDriver from "./vcs/GitVcsDriver.ts";
 import * as VcsDriver from "./vcs/VcsDriver.ts";
@@ -717,6 +718,10 @@ const buildAppUnderTest = (options?: {
       WorkspacePaths.layer,
       workspaceEntriesLayer,
       WorkspaceFileSystem.layer.pipe(
+        Layer.provide(WorkspacePaths.layer),
+        Layer.provide(workspaceEntriesLayer),
+      ),
+      WorkspaceUploads.layer.pipe(
         Layer.provide(WorkspacePaths.layer),
         Layer.provide(workspaceEntriesLayer),
       ),
@@ -5911,6 +5916,63 @@ it.layer(NodeServices.layer)("server router seam", (it) => {
             assert.equal(response.status, 200);
             assert.equal(response.headers["content-type"], "text/html; charset=utf-8");
             assert.equal(yield* response.text, "<p>draft</p>");
+          }),
+        ),
+      );
+    }).pipe(Effect.provide(NodeHttpServer.layerTest)),
+  );
+
+  it.effect("streams a workspace upload in chunks through the upload route", () =>
+    Effect.gen(function* () {
+      yield* buildAppUnderTest();
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const wsUrl = yield* getWsServerUrl("/ws");
+      const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-upload-route-" });
+
+      yield* Effect.scoped(
+        withWsRpcClient(wsUrl, (client) =>
+          Effect.gen(function* () {
+            const created = yield* client[WS_METHODS.projectsCreateUpload]({
+              directory,
+              path: "raw/IMG_0001.CR3",
+              sizeBytes: 6,
+            });
+            const post = (offset: string, body: Uint8Array) =>
+              HttpClient.post(`${created.relativeUrl}?offset=${offset}`, {
+                headers: { origin: crossOriginClientOrigin },
+                body: HttpBody.uint8Array(body, "application/octet-stream"),
+              });
+
+            const first = yield* post("0", new Uint8Array([1, 2, 3]));
+            assert.equal(first.status, 200);
+            assertBrowserApiCorsResponseHeaders(first.headers);
+            assert.deepEqual(yield* first.json, { receivedBytes: 3, sizeBytes: 6 });
+
+            assert.equal((yield* post("0", new Uint8Array([1, 2, 3]))).status, 409);
+            assert.equal((yield* post("-1", new Uint8Array([4]))).status, 400);
+            const status = yield* HttpClient.get(created.relativeUrl);
+            assert.deepEqual(yield* status.json, { receivedBytes: 3, sizeBytes: 6 });
+
+            const last = yield* post("3", new Uint8Array([4, 5, 6]));
+            const finalPath = path.join(
+              yield* fileSystem.realPath(directory),
+              "raw",
+              "IMG_0001.CR3",
+            );
+            assert.deepEqual(yield* last.json, { receivedBytes: 6, sizeBytes: 6, path: finalPath });
+            assert.deepEqual([...(yield* fileSystem.readFile(finalPath))], [1, 2, 3, 4, 5, 6]);
+            assert.equal((yield* HttpClient.get(created.relativeUrl)).status, 404);
+
+            const cancelled = yield* client[WS_METHODS.projectsCancelUpload]({
+              uploadId: (yield* client[WS_METHODS.projectsCreateUpload]({
+                directory,
+                path: "cancel-me.bin",
+                sizeBytes: 1,
+              })).uploadId,
+            });
+            assert.isUndefined(cancelled);
+            assert.deepEqual((yield* fileSystem.readDirectory(directory)).toSorted(), ["raw"]);
           }),
         ),
       );

@@ -3,6 +3,7 @@ import {
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
   EnvironmentHttpApi,
+  WORKSPACE_UPLOAD_CHUNK_BYTES,
 } from "@t3tools/contracts";
 import { isDevProxiedPath } from "@t3tools/shared/devProxy";
 import { decodeOtlpTraceRecords } from "@t3tools/shared/observability";
@@ -36,6 +37,7 @@ import {
   storeAttachmentUpload,
   validateAttachmentUploadToken,
 } from "./assets/AttachmentUpload.ts";
+import * as WorkspaceUploads from "./workspace/WorkspaceUploads.ts";
 import * as BrowserTraceCollector from "./observability/BrowserTraceCollector.ts";
 import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
 import { traceRelayRequest } from "./cloud/traceRelayRequest.ts";
@@ -456,6 +458,97 @@ export const attachmentUploadRouteLayer = HttpRouter.add(
       ? HttpServerResponse.empty({ status: 204 })
       : HttpServerResponse.text(stored.detail, { status: stored.status });
   }),
+);
+
+const workspaceUploadHeaders = { "cache-control": "no-store" };
+
+/**
+ * Workspace uploads, addressed by the id `projects.createUpload` returned.
+ * `GET` reports progress so a client can resume; `POST ?offset=N` appends one chunk.
+ */
+const handleWorkspaceUploadRequest = Effect.gen(function* () {
+  const request = yield* HttpServerRequest.HttpServerRequest;
+  const url = HttpServerRequest.toURL(request);
+  if (Option.isNone(url)) {
+    return HttpServerResponse.text("Bad Request", { status: 400 });
+  }
+  const uploadId = url.value.pathname.slice(
+    `${WorkspaceUploads.WORKSPACE_UPLOAD_ROUTE_PREFIX}/`.length,
+  );
+  if (!/^[\w-]{1,256}$/.test(uploadId)) {
+    return HttpServerResponse.text("Not Found", { status: 404 });
+  }
+  const uploads = yield* WorkspaceUploads.WorkspaceUploads;
+  const notFound = HttpServerResponse.text("Upload not found or expired.", {
+    status: 404,
+    headers: workspaceUploadHeaders,
+  });
+
+  if (request.method === "GET") {
+    const status = yield* uploads.status(uploadId);
+    return status
+      ? HttpServerResponse.jsonUnsafe(status, { headers: workspaceUploadHeaders })
+      : notFound;
+  }
+
+  const offsetParam = url.value.searchParams.get("offset");
+  const offset = offsetParam === null || offsetParam === "" ? Number.NaN : Number(offsetParam);
+  if (!Number.isSafeInteger(offset) || offset < 0) {
+    return HttpServerResponse.text("offset must be a non-negative integer.", { status: 400 });
+  }
+  const contentLength = Number(request.headers["content-length"]);
+  if (contentLength > WORKSPACE_UPLOAD_CHUNK_BYTES) {
+    return HttpServerResponse.text(
+      `A chunk may carry at most ${WORKSPACE_UPLOAD_CHUNK_BYTES} bytes.`,
+      {
+        status: 413,
+      },
+    );
+  }
+
+  // Keep the request stream in the route scope until the response is sent.
+  const bodyPull = yield* Stream.toPull(request.stream);
+  const result = yield* uploads.appendChunk({
+    uploadId,
+    offset,
+    body: Stream.fromPull(Effect.succeed(bodyPull)).pipe(
+      Stream.mapError((cause) => new WorkspaceUploads.WorkspaceUploadBodyError({ cause })),
+    ),
+  });
+  switch (result._tag) {
+    case "NotFound":
+      return notFound;
+    case "Accepted":
+      return HttpServerResponse.jsonUnsafe(result.status, { headers: workspaceUploadHeaders });
+    case "Conflict":
+      return HttpServerResponse.jsonUnsafe(result.status, {
+        status: 409,
+        headers: workspaceUploadHeaders,
+      });
+    case "TooLarge":
+      return HttpServerResponse.jsonUnsafe(result.status, {
+        status: 413,
+        headers: workspaceUploadHeaders,
+      });
+    case "Failed":
+      return HttpServerResponse.jsonUnsafe(result.status, {
+        status: 500,
+        headers: workspaceUploadHeaders,
+      });
+  }
+});
+
+export const workspaceUploadRouteLayer = Layer.mergeAll(
+  HttpRouter.add(
+    "GET",
+    `${WorkspaceUploads.WORKSPACE_UPLOAD_ROUTE_PREFIX}/*`,
+    handleWorkspaceUploadRequest,
+  ),
+  HttpRouter.add(
+    "POST",
+    `${WorkspaceUploads.WORKSPACE_UPLOAD_ROUTE_PREFIX}/*`,
+    handleWorkspaceUploadRequest,
+  ),
 );
 
 const decodeBuildManifest = Schema.decodeUnknownEffect(

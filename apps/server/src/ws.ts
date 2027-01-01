@@ -55,6 +55,7 @@ import {
   ProjectSearchContentsError,
   ProjectSearchEntriesError,
   ProjectWriteFileError,
+  ProjectUploadError,
   ProviderUploadFeedbackError,
   ProviderSetupError,
   RelayClientInstallFailedError,
@@ -132,6 +133,7 @@ import { deletePendingAttachment, issueAttachmentUploadUrl } from "./assets/Atta
 import * as PortScanner from "./preview/PortScanner.ts";
 import * as WorkspaceEntries from "./workspace/WorkspaceEntries.ts";
 import * as WorkspaceFileSystem from "./workspace/WorkspaceFileSystem.ts";
+import * as WorkspaceUploads from "./workspace/WorkspaceUploads.ts";
 import { readWorkflowScript } from "./orchestration/workflowScriptQuery.ts";
 import * as WorkspacePaths from "./workspace/WorkspacePaths.ts";
 import * as VcsStatusBroadcaster from "./vcs/VcsStatusBroadcaster.ts";
@@ -578,6 +580,7 @@ const makeWsRpcLayer = (
       const startup = yield* ServerRuntimeStartup.ServerRuntimeStartup;
       const workspaceEntries = yield* WorkspaceEntries.WorkspaceEntries;
       const workspaceFileSystem = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+      const workspaceUploads = yield* WorkspaceUploads.WorkspaceUploads;
       const canReplayPersistedRange = Effect.fnUntraced(function* (
         afterSequence: number,
         headSequence: number,
@@ -3127,6 +3130,49 @@ const makeWsRpcLayer = (
                   }),
               ),
             ),
+            { "rpc.aggregate": "workspace" },
+          ),
+        [WS_METHODS.projectsCreateUpload]: (input) =>
+          observeRpcEffect(
+            WS_METHODS.projectsCreateUpload,
+            Effect.gen(function* () {
+              const missing = (cause?: unknown) =>
+                new ProjectUploadError({
+                  failure: "workspace-not-found",
+                  message: "The upload's project or thread no longer exists.",
+                  ...(cause === undefined ? {} : { cause }),
+                });
+              // A thread uploads into its worktree; a project into its root.
+              let workspaceRoot: string | undefined;
+              let projectId = input.projectId;
+              if (input.threadId !== undefined) {
+                const thread = yield* projectionSnapshotQuery
+                  .getThreadShellById(input.threadId)
+                  .pipe(Effect.mapError(missing));
+                if (Option.isNone(thread)) return yield* missing();
+                workspaceRoot = thread.value.worktreePath ?? undefined;
+                projectId = thread.value.projectId;
+              }
+              if (workspaceRoot === undefined && projectId !== undefined) {
+                const project = yield* projectionSnapshotQuery
+                  .getProjectShellById(projectId)
+                  .pipe(Effect.mapError(missing));
+                if (Option.isNone(project)) return yield* missing();
+                workspaceRoot = project.value.workspaceRoot;
+              }
+              return yield* workspaceUploads.create({
+                workspaceRoot,
+                directory: input.directory,
+                path: input.path,
+                sizeBytes: input.sizeBytes,
+              });
+            }),
+            { "rpc.aggregate": "workspace" },
+          ),
+        [WS_METHODS.projectsCancelUpload]: (input) =>
+          observeRpcEffect(
+            WS_METHODS.projectsCancelUpload,
+            workspaceUploads.cancel(input.uploadId),
             { "rpc.aggregate": "workspace" },
           ),
         [WS_METHODS.shellOpenInEditor]: (input) =>

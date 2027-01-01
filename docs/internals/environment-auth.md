@@ -73,6 +73,15 @@ load sibling assets; directory-scoped workspace previews are a separate grant.
 Clients should share the authored file reference so they do not disclose the
 temporary URL's credential.
 
+Workspace uploads follow the same rules in the write direction. A relative
+folder must resolve inside the project after following symlinks, and an
+absolute folder is written in place. The upload URL names a session the
+[server holds](../../apps/server/src/workspace/WorkspaceUploads.ts), not a path,
+so it cannot be pointed somewhere else. Bytes go to a hidden part file beside
+the destination, because a rename from T3 home onto another drive would fail.
+Publishing never replaces an existing file. Uploads arrive in chunks because T3
+Connect tunnels cap request bodies at 100 MB.
+
 Host videos can change in place. Their [HTTP
 responses](../../apps/server/src/http.ts) omit cache validators because file
 metadata cannot prove byte-for-byte identity for `If-Range`. Adding weak
