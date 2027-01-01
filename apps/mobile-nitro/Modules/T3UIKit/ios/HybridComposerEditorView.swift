@@ -89,6 +89,7 @@ final class HybridComposerEditorView: HybridComposerEditorViewSpec {
 
   func setOnPasteImages(listener: (any Callback<([String], Bool, Bool), Void>)?) throws {
     view.onPasteImages = listener
+    view.textView.hasImagePasteHandler = listener != nil
   }
 
   func setOnPasteText(listener: (any Callback<(String, ComposerEditorState), Void>)?) throws {
@@ -230,6 +231,7 @@ final class ComposerTextView: UITextView {
   private static let stalePastedImageAge: TimeInterval = 60 * 60
 
   var onPasteImages: (([String], Bool, Bool) -> Void)?
+  var hasImagePasteHandler = false
   var documentId: Double = 0
   private var pendingImageLoads = 0
   var onPasteText: ((String) -> Void)?
@@ -435,9 +437,11 @@ final class ComposerTextView: UITextView {
           return
         }
         self.pendingImageLoads -= 1
-        if self.documentId != startedDocumentId {
+        if self.documentId != startedDocumentId || !self.hasImagePasteHandler {
           Self.removeTemporaryFilesAsync(urls)
-          self.onPasteImages?([], self.pendingImageLoads > 0, false)
+          if self.hasImagePasteHandler {
+            self.onPasteImages?([], self.pendingImageLoads > 0, false)
+          }
           return
         }
         self.onPasteImages?(urls, self.pendingImageLoads > 0, failed)
@@ -514,9 +518,11 @@ final class ComposerTextView: UITextView {
         return
       }
       self.pendingImageLoads -= 1
-      if self.documentId != startedDocumentId {
+      if self.documentId != startedDocumentId || !self.hasImagePasteHandler {
         Self.removeTemporaryFilesAsync(urls)
-        self.onPasteImages?([], self.pendingImageLoads > 0, false)
+        if self.hasImagePasteHandler {
+          self.onPasteImages?([], self.pendingImageLoads > 0, false)
+        }
         return
       }
       self.onPasteImages?(urls, self.pendingImageLoads > 0, urls.count != providers.count)

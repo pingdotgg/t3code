@@ -9,6 +9,8 @@ import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
 import android.text.Editable
 import android.text.InputType
 import android.text.SpannableStringBuilder
@@ -491,6 +493,7 @@ class ComposerEditText(context: Context) : EditText(context) {
   var onChipTapped: ((ComposerChip) -> Unit)? = null
   var onLargeTextPaste: ((String) -> Unit)? = null
   var onImagePaste: ((List<String>, Boolean, Boolean) -> Unit)? = null
+  private val mainHandler = Handler(Looper.getMainLooper())
   private var pendingImageLoads = 0
 
   private var activeChips: Array<ComposerChip> = emptyArray()
@@ -729,9 +732,9 @@ class ComposerEditText(context: Context) : EditText(context) {
         @Suppress("UNUSED_EXPRESSION")
         keepAlive
       }
-      post {
+      mainHandler.post {
         pendingImageLoads -= 1
-        if (documentId != startedDocumentId) {
+        if (documentId != startedDocumentId || !hasImagePasteHandler) {
           if (urls.isNotEmpty()) {
             pasteIoExecutor.execute {
               urls.forEach { url ->
@@ -739,7 +742,9 @@ class ComposerEditText(context: Context) : EditText(context) {
               }
             }
           }
-          onImagePaste?.invoke(emptyList(), pendingImageLoads > 0, false)
+          if (hasImagePasteHandler) {
+            onImagePaste?.invoke(emptyList(), pendingImageLoads > 0, false)
+          }
           return@post
         }
         onImagePaste?.invoke(urls, pendingImageLoads > 0, failed)

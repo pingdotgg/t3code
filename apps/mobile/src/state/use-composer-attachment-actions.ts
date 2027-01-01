@@ -85,28 +85,27 @@ export function useComposerAttachmentActions(props: {
       return { target, attachments, warnings, moved, edit, text };
     };
     let resolved = resolveTarget();
-    const upgraded = await collectLegacyPastedImageDigestUpgrades(
-      getComposerDraftSnapshot(resolved.target).attachments,
-      resolved.attachments,
-    );
-    if (operation.signal.aborted) {
-      await removeFiles(prepared);
-      return { rejected: 0, problems: [] };
+    let digests = new Map<string, string>();
+    let attemptedIds = new Set<string>();
+    for (;;) {
+      const unseen = getComposerDraftSnapshot(resolved.target).attachments.filter(
+        (attachment) => !attemptedIds.has(attachment.id),
+      );
+      if (unseen.length === 0) break;
+      for (const attachment of unseen) attemptedIds.add(attachment.id);
+      const batch = await collectLegacyPastedImageDigestUpgrades(unseen, resolved.attachments);
+      if (operation.signal.aborted) {
+        await removeFiles(prepared);
+        return { rejected: 0, problems: [] };
+      }
+      for (const [id, digest] of batch) digests.set(id, digest);
+      const next = resolveTarget();
+      if (next.target !== resolved.target) {
+        digests = new Map();
+        attemptedIds = new Set();
+      }
+      resolved = next;
     }
-    const previousTarget = resolved.target;
-    resolved = resolveTarget();
-    const digests =
-      resolved.target === previousTarget
-        ? upgraded
-        : await collectLegacyPastedImageDigestUpgrades(
-            getComposerDraftSnapshot(resolved.target).attachments,
-            resolved.attachments,
-          );
-    if (operation.signal.aborted) {
-      await removeFiles(prepared);
-      return { rejected: 0, problems: [] };
-    }
-    if (resolved.target !== previousTarget) resolved = resolveTarget();
     upgradeLegacyPastedImageDigests(resolved.target, digests);
     const { edit } = resolved;
     const rejected = appendComposerDraftAttachments(resolved.target, resolved.attachments, {
