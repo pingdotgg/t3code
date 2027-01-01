@@ -149,6 +149,9 @@ it("moves saved drafts' files out of the cache, and tries again after a failed c
   setComposerDraftFiles("env:sent-photo", EnvironmentId.make("env"), []);
   setComposerDraftText("env:sent-text", "quick");
   clearComposerDraft("env:sent-text");
+  // A queued message's edit, opened and cancelled.
+  setComposerDraftText("env:cancelled~queued-edit~run-4", "Queued message");
+  clearComposerDraft("env:cancelled~queued-edit~run-4");
   const preLoadTarget = {
     threadId: ThreadId.make("forgotten"),
     environmentId: EnvironmentId.make("env"),
@@ -187,6 +190,7 @@ it("moves saved drafts' files out of the cache, and tries again after a failed c
   };
   raceDocument.drafts["env:sent-photo"] = unseen;
   raceDocument.drafts["env:sent-text"] = unseen;
+  raceDocument.drafts["env:cancelled~queued-edit~run-4"] = { text: "Old edit" };
   raceDocument.drafts["env:forgotten"] = {
     ...savedNewChat("saved new chat", "forgotten-old"),
     newChat: preLoadTarget,
@@ -253,6 +257,10 @@ it("moves saved drafts' files out of the cache, and tries again after a failed c
     [["composer-attachments/picked.txt"]],
     [["composer-attachments/picked.txt"]],
   ]);
+  expect(writeDocumentFile).toHaveBeenCalled();
+  for (const call of writeDocumentFile.mock.calls) {
+    expect(JSON.stringify(call)).not.toContain("Old edit");
+  }
 });
 
 it("sends the renamed thread's record for a chip written before the rename", () => {

@@ -223,7 +223,13 @@ function load() {
       // thread's composer when that is empty and is dropped otherwise.
       for (const [key, draft] of Object.entries(saved)) {
         const marker = key.indexOf(QUEUED_EDIT_MARKER);
-        if (marker === -1 || key in current) continue;
+        if (marker === -1) continue;
+        // Each edit starts over from its message, so one opened or cancelled since replaces it.
+        const live = current[key];
+        if (live) {
+          drafts[key] = live;
+          continue;
+        }
         delete drafts[key];
         const threadKey = key.slice(0, marker);
         // Attachment chips with no record are the queued message's own, which stay with it.

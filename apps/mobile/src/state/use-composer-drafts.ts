@@ -1408,7 +1408,6 @@ export function ensureComposerDraftsLoaded(): void {
     if (unreadableDrafts.length > 0) {
       console.warn("[composer-drafts] kept drafts this build cannot read", unreadableDrafts.length);
     }
-    let shouldPersist = droppedUnreadable.length > 0;
     const droppedAttachments: ComposerAttachmentOwnership[] = droppedUnreadable.flatMap(
       ({ draft }) => unreadableOwnership(draft).attachments,
     );
@@ -1440,14 +1439,8 @@ export function ensureComposerDraftsLoaded(): void {
           return isEmptyDraft(next) && next.project === undefined ? undefined : next;
         },
       });
-      for (const key of edits.keys()) {
-        const savedDraft = persisted.drafts[key];
-        if (!savedDraft) continue;
-        shouldPersist = true;
-        const kept = new Set(merged[key]?.attachments.map((attachment) => attachment.id));
-        droppedAttachments.push(
-          ...savedDraft.attachments.filter((attachment) => !kept.has(attachment.id)),
-        );
+      for (const [key, { cleared }] of edits) {
+        if (cleared) droppedAttachments.push(...(persisted.drafts[key]?.attachments ?? []));
       }
       appAtomRegistry.set(composerDraftsAtom, merged);
     }
@@ -1471,9 +1464,6 @@ export function ensureComposerDraftsLoaded(): void {
     }
     appAtomRegistry.set(composerDraftsLoadedAtom, true);
     preLoadDraftEdits.reset();
-    if (shouldPersist) {
-      schedulePersistComposerState();
-    }
     if (droppedAttachments.length > 0) {
       scheduleUnusedComposerAttachmentCleanup(droppedAttachments);
     }
@@ -2465,6 +2455,8 @@ export function clearComposerDraft(
   markComposerDraftReset(draftKey);
   if (!appAtomRegistry.get(composerDraftsLoadedAtom)) {
     preLoadDraftEdits.clearDraft(draftKey);
+    // The save waits for the load, and a draft only on disk changes nothing below that would save.
+    schedulePersistComposerState();
   }
   const previousAttachments = getComposerDraftSnapshot(draftKey).attachments;
   updateComposerDrafts((current) => {
