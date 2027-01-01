@@ -18,6 +18,11 @@ export interface BunnyModelOption {
   readonly selection: ModelSelection;
 }
 
+export function selectionKey(selection: ModelSelection | null | undefined): string {
+  if (!selection) return "";
+  return `${selection.instanceId}::${selection.model}`;
+}
+
 export function collectBunnyModelOptions(
   providers: ReadonlyArray<ServerProvider>,
 ): ReadonlyArray<BunnyModelOption> {
@@ -37,10 +42,6 @@ export function collectBunnyModelOptions(
     }
   }
   return options;
-}
-
-export function formatBunnyModelLabel(selection: ModelSelection | null): string | null {
-  return selection?.model ?? null;
 }
 
 export function useBunnySnapshot(environmentId: EnvironmentId | null): BunnySnapshot | null {

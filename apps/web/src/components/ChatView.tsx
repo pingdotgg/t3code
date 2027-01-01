@@ -400,7 +400,11 @@ import { ProviderSubagentBar } from "./chat/ProviderSubagentBar";
 import { getTriggerDisplayModelName } from "./chat/providerIconUtils";
 import { resolveScrollToEndClearance } from "./composerFooterLayout";
 import { ChatHeader } from "./chat/ChatHeader";
-import { BunnyWorkspaceBar } from "./bunny/BunnyWorkspaceBar";
+import { BunnyComposerStatusBar } from "./bunny/BunnyComposerStatusBar";
+import { useBunnySnapshot } from "./bunny/bunnyHooks";
+import { BunnyOpeningView } from "./bunny/BunnyOpeningView";
+import { BunnySettingsDialog } from "./bunny/BunnySettingsDialog";
+import { BunnyHeaderControls, BunnyWorkbenchPanel } from "./bunny/BunnyWorkbenchPanel";
 import { useSideChat } from "./chat/useSideChat";
 import { sideThreadComposer, sideThreadKindOf } from "@t3tools/client-runtime/side-thread";
 import { useOpenSurfaceInMainView } from "../hooks/useOpenSurfaceInMainView";
@@ -1126,6 +1130,12 @@ export default function ChatView(props: ChatViewProps) {
         ? serverThread
         : { ...serverThread, modelSelection: serverThreadModelSelection }
       : localDraftThread;
+  const bunnySnapshot = useBunnySnapshot(activeThread?.environmentId ?? null);
+  const isBunnyMainThread = Boolean(
+    activeThread && bunnySnapshot?.initialized && bunnySnapshot.mainThreadId === activeThread.id,
+  );
+  const [bunnyWorkbenchOpen, setBunnyWorkbenchOpen] = useState(true);
+  const [bunnySettingsOpen, setBunnySettingsOpen] = useState(false);
   const serverLatestRun = serverRunState?.latestRun ?? null;
   const serverActivityRun = serverRunState?.activityRun ?? null;
   const serverRuntime = serverRunState?.runtime ?? null;
@@ -4216,6 +4226,11 @@ export default function ChatView(props: ChatViewProps) {
     worktreePath: detailsWorktreePath,
   } = activeThread;
   const detailsTaskList = embedded ? null : findLatestTaskList(serverProjection);
+  const showBunnyOpening =
+    isBunnyMainThread &&
+    (serverProjection?.messages.length ?? 0) === 0 &&
+    !isWorking &&
+    !threadDetailLoading;
 
   const content = (
     <div
@@ -4290,9 +4305,19 @@ export default function ChatView(props: ChatViewProps) {
                 : {})}
               {...(threadFindEnabled ? { onFindInThread: openThreadFindStable } : {})}
             />
+            {isBunnyMainThread && bunnySnapshot ? (
+              <BunnyHeaderControls
+                snapshot={bunnySnapshot}
+                panelOpen={bunnyWorkbenchOpen}
+                reserveTitlebarControls={
+                  !bunnyWorkbenchOpen && !rightPanelOpen && !shouldUsePlanSidebarSheet
+                }
+                onTogglePanel={() => setBunnyWorkbenchOpen((open) => !open)}
+                onOpenSettings={() => setBunnySettingsOpen(true)}
+              />
+            ) : null}
           </header>
         )}
-        <BunnyWorkspaceBar environmentId={activeThread.environmentId} threadId={activeThread.id} />
 
         <div className="relative flex min-h-0 min-w-0 flex-1">
           <ThreadFindCanvas
@@ -4457,7 +4482,7 @@ export default function ChatView(props: ChatViewProps) {
                   onIsAtEndChange={onIsAtEndChangeStable}
                   onViewportAttach={attachTimelineViewport}
                   onFooterGrow={onTimelineFooterGrowStable}
-                  hideEmptyPlaceholder={isDraftHeroState || threadDetailLoading}
+                  hideEmptyPlaceholder={isDraftHeroState || threadDetailLoading || showBunnyOpening}
                   emptyPlaceholderInset={composerReservedHeight}
                   topFadeEnabled={!hasTimelineTopBanner}
                   {...(threadHistoryControls === undefined
@@ -4465,6 +4490,17 @@ export default function ChatView(props: ChatViewProps) {
                     : { historyControls: threadHistoryControls })}
                 />
               </ThreadWorkspaceMutationIdProvider>
+
+              {showBunnyOpening ? (
+                <div className="pointer-events-auto absolute inset-0 z-10 overflow-y-auto bg-background pb-44">
+                  <BunnyOpeningView
+                    onSelectPrompt={(text) => {
+                      composerRef.current?.insertTextAtEnd(text, { ensureLeadingBoundary: true });
+                      scheduleComposerFocusStable();
+                    }}
+                  />
+                </div>
+              ) : null}
 
               {showScrollToBottom && (
                 <ScrollToEndButton
@@ -4531,6 +4567,13 @@ export default function ChatView(props: ChatViewProps) {
                       threadRef={activeThreadRef}
                       onOpenThread={onOpenRelatedThreadStable}
                     />
+                    {isBunnyMainThread && bunnySnapshot ? (
+                      <BunnyComposerStatusBar
+                        environmentId={activeThread.environmentId}
+                        snapshot={bunnySnapshot}
+                        onOpenThread={onOpenRelatedThreadStable}
+                      />
+                    ) : null}
                     <div className="relative">
                       <ComposerSurface.Shell contextRow={showComposerContextStrip}>
                         <ComposerSurface.Host
@@ -5080,6 +5123,26 @@ export default function ChatView(props: ChatViewProps) {
         threadKey={routeThreadKey}
         onAttachFile={canAttachPreviewFile ? onAttachPreviewFile : undefined}
       />
+      {isBunnyMainThread && bunnySnapshot && !embedded ? (
+        <>
+          <BunnyWorkbenchPanel
+            open={bunnyWorkbenchOpen}
+            isMobile={shouldUsePlanSidebarSheet}
+            reserveTitlebarControls={!rightPanelOpen && !shouldUsePlanSidebarSheet}
+            environmentId={activeThread.environmentId}
+            snapshot={bunnySnapshot}
+            onOpenThread={onOpenRelatedThreadStable}
+            onClose={() => setBunnyWorkbenchOpen(false)}
+          />
+          <BunnySettingsDialog
+            open={bunnySettingsOpen}
+            onOpenChange={setBunnySettingsOpen}
+            environmentId={activeThread.environmentId}
+            snapshot={bunnySnapshot}
+            projects={activeProject ? [{ id: activeProject.id, title: activeProject.title }] : []}
+          />
+        </>
+      ) : null}
     </div>
   );
   return (

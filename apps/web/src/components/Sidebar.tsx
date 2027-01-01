@@ -1137,9 +1137,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const { handleNewThread } = newThreadContext;
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const bunnySnapshot = useBunnySnapshot(primaryEnvironmentId);
-  const bunnyWorkerThreadIds = new Set(
-    (bunnySnapshot?.tasks ?? []).map((task) => task.workerThreadId),
-  );
+  const bunnyHiddenThreadIds = new Set([
+    ...(bunnySnapshot?.tasks ?? []).map((task) => task.workerThreadId),
+    ...(bunnySnapshot?.mainThreadId ? [bunnySnapshot.mainThreadId] : []),
+  ]);
   const clearSelection = useThreadSelectionStore((s) => s.clearSelection);
   const toggleThreadSelection = useThreadSelectionStore((s) => s.toggleThread);
   const rangeSelectTo = useThreadSelectionStore((s) => s.rangeSelectTo);
@@ -4397,7 +4398,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         const listed = threadByKey.get(item.key)!;
                         if (
                           listed.environmentId === primaryEnvironmentId &&
-                          bunnyWorkerThreadIds.has(listed.id)
+                          bunnyHiddenThreadIds.has(listed.id)
                         ) {
                           continue;
                         }
@@ -4425,7 +4426,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           for (const thread of folder.threads) {
                             if (
                               thread.environmentId === primaryEnvironmentId &&
-                              bunnyWorkerThreadIds.has(thread.id)
+                              bunnyHiddenThreadIds.has(thread.id)
                             ) {
                               continue;
                             }

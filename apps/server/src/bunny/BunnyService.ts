@@ -700,7 +700,7 @@ const make = Effect.gen(function* () {
           .launch({
             commandId: CommandId.make(`bunny:init:${yield* random.uuidV4()}`),
             projectId: input.projectId,
-            title: "Bunny Chief",
+            title: "Bunny",
             titleRenamed: true,
             generateTitle: false,
             modelSelection: chiefModel,
