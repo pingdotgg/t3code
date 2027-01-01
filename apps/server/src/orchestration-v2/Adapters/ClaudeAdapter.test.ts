@@ -14920,7 +14920,12 @@ describe("ClaudeAdapter subagents, workflows & native goals", () => {
       );
       assert.deepInclude(
         h.publishedRoster().find((t) => t.taskId === "member-build"),
-        { command, itemId: item!.id, sourceThreadId: threadId! },
+        {
+          command,
+          itemId: item!.id,
+          sourceThreadId: threadId!,
+          startedAt: DateTime.formatIso(item!.startedAt!),
+        },
       );
     }).pipe(Effect.provide(layerAdapterTest)),
   );

@@ -730,8 +730,10 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
       });
 
       const pendingItem = (shell: string) => {
-        const nativeItemId = projection.backgroundCommandItem(shell);
-        return nativeItemId === undefined ? {} : { nativeItemId };
+        const item = projection.backgroundCommandItem(shell);
+        return item === undefined
+          ? {}
+          : { nativeItemId: item.nativeItemId, startedAt: DateTime.formatIso(item.startedAt) };
       };
 
       const publishThread = Effect.fnUntraced(function* (state: ThreadState) {

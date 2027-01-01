@@ -45,6 +45,7 @@ import {
 import { unsentManualContinuationSource } from "@t3tools/shared/orchestrationV2ManualContinuation";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import * as DateTime from "effect/DateTime";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import {
@@ -1022,6 +1023,20 @@ export function makeBackgroundWorkTurnItemsSelector(
     }
     return matches;
   };
+}
+
+/**
+ * When listed background work started. It runs for as long as it is listed: Claude completes the
+ * turn item as soon as a command moves to the background, so the item's status and end say nothing.
+ */
+export function backgroundWorkStartedAt(
+  task: Pick<OrchestrationV2PendingBackgroundTask, "startedAt"> | undefined,
+  item: Pick<ThreadStructureTurnItem, "startedAt"> | null | undefined,
+): DateTime.Utc | null {
+  if (item?.startedAt) return item.startedAt;
+  return task?.startedAt === undefined
+    ? null
+    : Option.getOrNull(Option.map(DateTime.make(task.startedAt), DateTime.toUtc));
 }
 
 export function presentPendingBackgroundWork(

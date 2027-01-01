@@ -238,6 +238,44 @@ it("shows how long a background command has run in Details once its turn item co
   await expect.element(details.getByText(timer)).toBeVisible();
 });
 
+it("shows how long a subagent's background command has run without its turn item", async () => {
+  await using screen = await render(
+    <ThreadNow
+      attention={null}
+      goal={null}
+      work={
+        backgroundWorkNowItems({
+          environmentId: EnvironmentId.make("test"),
+          threadId: ThreadId.make("thread"),
+          locale: "en",
+          tasks: [
+            {
+              taskId: "shell-task",
+              nativeItemId: "shell-native",
+              itemId: TurnItemId.make("shell-item"),
+              sourceThreadId: ThreadId.make("subagent-thread"),
+              startedAt: "2026-11-09T00:00:00.000Z",
+              kind: "command",
+              description: "Sleep then echo done",
+              command: "sleep 60; echo done",
+            },
+          ],
+          turnItems: [],
+          stopDisabled: false,
+          stopping: false,
+          onStop: async () => undefined,
+          onOpenThread: () => undefined,
+        }).background
+      }
+    />,
+  );
+  const timer = /^\d.*[dhms]$/;
+  await expect.element(page.getByText(timer)).toBeVisible();
+  await screen.getByRole("button", { name: "Details", exact: true }).click();
+  const details = page.getByRole("region", { name: "Background work" });
+  await expect.element(details.getByText(timer)).toBeVisible();
+});
+
 it("keeps the ticking timer out of the alert that says a task waits on you", async () => {
   await using _screen = await render(
     <ThreadNow

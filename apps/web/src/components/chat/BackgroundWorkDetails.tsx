@@ -2,6 +2,7 @@ import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { ThreadStructure } from "@t3tools/client-runtime/state/shell";
 import type { CommandOutputView } from "@t3tools/client-runtime/state/command-output";
 import { commandDisplayText } from "@t3tools/client-runtime/work-log/command-label";
+import { backgroundWorkStartedAt } from "@t3tools/client-runtime/state/thread-execution";
 import { formatSubagentDisplayTitle } from "@t3tools/client-runtime/state/subagent-display";
 import type { EnvironmentId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationV2PendingBackgroundTask } from "@t3tools/contracts/orchestrationV2";
@@ -322,6 +323,7 @@ function BackgroundWorkDetailsContent(
               {other.map(({ task, title, command, commandAsTitle, outputItemId, item }, index) => {
                 const isLast = index === other.length - 1 && watches.length === 0;
                 const waiting = item?.status === "waiting" || backgroundWorkHoldsCompletion([task]);
+                const startedAt = backgroundWorkStartedAt(task, item);
                 const status = (
                   <BackgroundWorkStatus
                     environmentId={props.environmentId}
@@ -331,10 +333,10 @@ function BackgroundWorkDetailsContent(
                         : gt({ context: "status of background work" })`Running`
                     }
                     timing={
-                      item?.startedAt
+                      startedAt
                         ? {
-                            status: waiting && item.status === "running" ? "waiting" : item.status,
-                            startedAt: DateTime.formatIso(item.startedAt),
+                            status: waiting ? "waiting" : "running",
+                            startedAt: DateTime.formatIso(startedAt),
                             completedAt: null,
                           }
                         : null

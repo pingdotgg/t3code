@@ -405,7 +405,7 @@ export function makeCopilotProjection(options: {
   });
 
   /** The item of the call that started a shell, while its command is still running. */
-  const backgroundCommandItem = (shell: string) => backgroundCommands.get(shell)?.tool.nativeItemId;
+  const backgroundCommandItem = (shell: string) => backgroundCommands.get(shell)?.tool;
 
   const appendBackgroundOutput = Effect.fnUntraced(function* (toolCallId: string, chunk: string) {
     for (const { lane, tool } of backgroundCommands.values()) {

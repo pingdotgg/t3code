@@ -1403,6 +1403,8 @@ const PendingBackgroundTaskFields = {
   parentTaskId: Schema.optional(TrimmedNonEmptyString),
   /** Native id of the turn item that started this work, when it is not `taskId`. */
   nativeItemId: Schema.optional(TrimmedNonEmptyString),
+  /** When the work started. A subagent's turn item, which also says so, is in the child thread. */
+  startedAt: Schema.optional(IsoDateTime),
   /** The run that was executing when the work first appeared, stamped by the projection. */
   runId: Schema.optional(RunId),
   /**

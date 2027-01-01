@@ -1,5 +1,6 @@
 import { assert } from "@effect/vitest";
 import type { ProviderReplayTranscript } from "@t3tools/contracts/orchestrationV2";
+import * as DateTime from "effect/DateTime";
 
 import type { OrchestratorV2ScenarioResult } from "../../OrchestratorScenario.ts";
 import {
@@ -32,6 +33,8 @@ export function assertClaudeBackgroundMonitorWakeOutput(
     (item) => item.nativeItemRef?.nativeId === "toolu_019b4EUbhEcYP4TS7vZn27N1",
   );
   assert.isDefined(monitorItem);
+  assert.isNotNull(monitorItem.startedAt);
+  const startedAt = DateTime.formatIso(monitorItem.startedAt);
 
   const rosterTasks = result.domainEvents
     .flatMap((event) =>
@@ -52,6 +55,7 @@ export function assertClaudeBackgroundMonitorWakeOutput(
       command: "sleep 8 && echo MONITOR_DONE",
       itemId: monitorItem?.id,
       sourceThreadId: monitorItem?.threadId,
+      startedAt,
     });
   }
   assert.deepEqual(projection.providerThreads[0]?.pendingBackgroundTasks ?? [], []);
