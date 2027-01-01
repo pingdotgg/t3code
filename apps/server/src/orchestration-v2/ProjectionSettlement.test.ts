@@ -405,7 +405,7 @@ it.effect("sql: a held queued user message keeps its thread out of the settlemen
       });
       return threadId;
     });
-    yield* queueBehindStoppedRun("held-user-message", "user");
+    const heldByUser = yield* queueBehindStoppedRun("held-user-message", "user");
     // Settling cancels automatic messages instead of refusing, so they must not hold the thread.
     const automatic = yield* queueBehindStoppedRun("held-automatic-message", "agent");
 
@@ -424,6 +424,24 @@ it.effect("sql: a held queued user message keeps its thread out of the settlemen
       settling.map((thread) => thread.id),
       [automatic],
     );
+
+    // A damaged queued row, even on a thread the sweep skips, must not stop the others.
+    const sql = yield* SqlClient.SqlClient;
+    const damagedRun = yield* queueBehindStoppedRun("damaged-run", "user");
+    const damagedMessage = yield* queueBehindStoppedRun("damaged-message", "user");
+    yield* sql`UPDATE orchestration_v2_projection_runs SET payload_json = '{'
+      WHERE thread_id = ${damagedRun} AND status = 'queued'`;
+    yield* sql`UPDATE orchestration_v2_projection_messages SET payload_json = '{'
+      WHERE thread_id = ${damagedMessage}`;
+    yield* sql`UPDATE orchestration_v2_projection_threads SET archived_at = updated_at
+      WHERE thread_id = ${damagedMessage}`;
+    const swept = yield* store.getSettlementCandidates();
+    assert.sameMembers(
+      swept.map((thread) => thread.id),
+      [automatic, damagedRun],
+    );
+    assert.isEmpty(yield* store.getSettlementCandidates(heldByUser));
+    assert.lengthOf(yield* store.getSettlementCandidates(automatic), 1);
   }).pipe(Effect.provide(layerSql)),
 );
 

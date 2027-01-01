@@ -14522,16 +14522,17 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 WHERE active.thread_id = t.thread_id
                   AND active.status IN ('preparing', 'starting', 'running', 'waiting')
               )
-              -- thread.auto-settle refuses these; it cancels automatic queued messages instead.
-              AND NOT EXISTS (
-                SELECT 1 FROM orchestration_v2_projection_runs queued
-                JOIN orchestration_v2_projection_messages message
-                  ON message.message_id = json_extract(queued.payload_json, '$.userMessageId')
-                WHERE queued.thread_id = t.thread_id AND queued.status = 'queued'
-                  AND json_extract(message.payload_json, '$.createdBy') = 'user'
-                  AND json_extract(message.payload_json, '$.scheduledTaskId') IS NULL
-                  AND json_extract(message.payload_json, '$.notification') IS NULL
-                  AND json_extract(message.payload_json, '$.delegatedCompletion') IS NULL
+              -- thread.auto-settle refuses a queued user message; it cancels automatic ones instead.
+              -- Uncorrelated, so a sweep reads the few queued runs once, not once per thread.
+              AND t.thread_id NOT IN (
+                SELECT queued.thread_id FROM (${recoveryRuns}) queued
+                CROSS JOIN orchestration_v2_projection_messages message
+                  ON message.message_id = json_extract(${readableRunPayload("queued")}, '$.userMessageId')
+                WHERE queued.status = 'queued'${threadId === undefined ? sql`` : sql` AND queued.thread_id = ${threadId}`}
+                  AND json_extract(${readableRunPayload("message")}, '$.createdBy') = 'user'
+                  AND json_extract(${readableRunPayload("message")}, '$.scheduledTaskId') IS NULL
+                  AND json_extract(${readableRunPayload("message")}, '$.notification') IS NULL
+                  AND json_extract(${readableRunPayload("message")}, '$.delegatedCompletion') IS NULL
               )
               AND NOT EXISTS (
                 SELECT 1 FROM orchestration_v2_projection_runtime_requests request
