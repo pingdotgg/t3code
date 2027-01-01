@@ -129,12 +129,11 @@ export const makeRefillTracker = () => {
       const waitedMs = nowMs - sinceMs;
       // Most limits are lifted soon after they hit. Slower reads later spare rate-limited endpoints.
       const intervalMs = Math.max(minIntervalMs, (waitedMs < HOUR_MS ? 5 : 15) * MINUTE_MS);
-      if (seen.unconfirmed)
-        return Math.max(
-          probedAtMs + MINUTE_MS,
-          attemptedAtMs + (attemptedAtMs > probedAtMs ? intervalMs : FIRST_REREAD_MS),
-        );
       if (minIntervalMs <= 0) return Infinity;
+      if (seen.unconfirmed)
+        return minIntervalMs > 5 * MINUTE_MS || attemptedAtMs > probedAtMs
+          ? readAtMs + intervalMs
+          : Math.max(probedAtMs + MINUTE_MS, attemptedAtMs + FIRST_REREAD_MS);
       const firstAtMs = sinceMs + FIRST_REREAD_MS;
       if (readAtMs < firstAtMs) return firstAtMs;
       // Without a used-up window there is no refill to see. Failed reads get a few more tries.
