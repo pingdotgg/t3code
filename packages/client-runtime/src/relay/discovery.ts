@@ -143,6 +143,8 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* (
   const hasRefreshed = yield* Ref.make(false);
   const accountGeneration = yield* Ref.make(0);
   const activeAccountId = yield* Ref.make<Option.Option<string>>(Option.none());
+  /** The account the last refresh began with. */
+  const refreshedIdentity = yield* Ref.make(Option.none<ClientCapabilities.CloudSessionIdentity>());
   const refreshGeneration = yield* Ref.make(0);
   const offlineReportFingerprints = yield* Ref.make<ReadonlyMap<string, string>>(new Map());
 
@@ -262,6 +264,7 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* (
   const refresh = refreshLock.withPermits(1)(
     Effect.gen(function* () {
       yield* Ref.set(hasRefreshed, true);
+      yield* Ref.set(refreshedIdentity, yield* session.identity);
       if ((yield* connectivity.status) === "offline") {
         yield* SubscriptionRef.update(state, (current) => ({
           ...current,
@@ -469,16 +472,38 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* (
             refreshing: false,
             offline: true,
           }))
-        : Ref.get(hasRefreshed).pipe(
-            Effect.flatMap((shouldRefresh) => (shouldRefresh ? refresh : Effect.void)),
-          ),
+        : Effect.gen(function* () {
+            // An online status can also be the first one, which is no reconnect. A list still
+            // running has yet to say whether it found the device offline, so wait for it.
+            const current = yield* refreshLock.withPermits(1)(SubscriptionRef.get(state));
+            const failed =
+              current.offline ||
+              Option.isSome(current.error) ||
+              Array.from(current.environments.values()).some(
+                (entry) => entry.availability === "error",
+              );
+            if (failed && (yield* Ref.get(hasRefreshed))) {
+              yield* refresh;
+            }
+          }),
     ),
     Effect.forkScoped,
   );
   yield* wakeups.changes.pipe(
     Stream.runForEach((reason) =>
-      reason === "credentials-changed"
+      reason === "credentials-changed" || reason === "credentials-loaded"
         ? Effect.gen(function* () {
+            // A launch can restore the account before the first list asks for it. That list
+            // already has this account, so another would check every machine a second time.
+            const identity = yield* session.identity;
+            if (
+              reason === "credentials-loaded" &&
+              Option.isSome(identity) &&
+              Option.getOrUndefined(yield* Ref.get(refreshedIdentity)) === identity.value &&
+              Option.isNone((yield* SubscriptionRef.get(state)).error)
+            ) {
+              return;
+            }
             yield* Ref.update(accountGeneration, (current) => current + 1);
             yield* Ref.set(activeAccountId, Option.none());
             yield* Ref.set(offlineReportFingerprints, new Map());
