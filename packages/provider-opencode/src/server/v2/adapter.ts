@@ -212,13 +212,13 @@ interface ActiveTurn {
   readonly models: Set<string>;
   reportedModel: string | undefined;
   lastStep: Tokens | undefined;
-  initialContextTokens: number | undefined;
+  contextTokens: number | undefined;
   before: string | null | undefined;
   compaction:
     | {
         readonly nativeId: string;
         readonly startedAt: DateTime.Utc;
-        readonly beforeTokenCount?: number | undefined;
+        readonly beforeTokenCount: number | undefined;
       }
     | undefined;
   pendingCompaction: Extract<OrchestrationV2TurnItem, { type: "compaction" }> | undefined;
@@ -328,7 +328,6 @@ interface OpenBlock {
 interface ThreadState {
   readonly sessionId: string;
   providerThread: OrchestrationV2ProviderThread;
-  lastContextTokens?: number | undefined;
   publishedBackgroundWork?: boolean;
   sessionScopedBackground?: boolean;
   readonly scriptJobs: Set<string>;
@@ -2100,10 +2099,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       // The pre-compaction step would otherwise settle the turn as its newest usage.
       if (status === "completed") {
         turn.lastStep = undefined;
-        state.lastContextTokens = undefined;
-        turn.pendingCompaction = compaction.beforeTokenCount === undefined ? undefined : turnItem;
-      } else if (status !== "running") {
-        turn.pendingCompaction = undefined;
+        turn.contextTokens = undefined;
+        turn.pendingCompaction = turnItem;
       }
       if (status === "completed" && state.providerThread.contextUsage !== null) {
         state.providerThread = {
@@ -2288,7 +2285,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       models: new Set(),
       reportedModel: undefined,
       lastStep: undefined,
-      initialContextTokens: undefined,
+      contextTokens: undefined,
       before: undefined,
       compaction: undefined,
       pendingCompaction: undefined,
@@ -3452,7 +3449,6 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           },
         });
       }
-      turn.pendingCompaction = undefined;
       yield* emitCompaction(state, turn, terminal.status === "failed" ? "failed" : "interrupted");
       yield* emitRetry(
         state,
@@ -4210,20 +4206,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           return;
         }
         case "session.compaction.started": {
-          const startedAt = yield* DateTime.now;
-          const beforeCandidate =
-            turn.lastStep !== undefined
-              ? stepTokenUsage(turn.lastStep, undefined, startedAt).usedTokens
-              : (state.lastContextTokens ??
-                turn.initialContextTokens ??
-                state.providerThread.contextUsage?.usedTokens);
-          const beforeTokenCount =
-            beforeCandidate !== undefined && beforeCandidate > 0 ? beforeCandidate : undefined;
           turn.pendingCompaction = undefined;
           turn.compaction = {
             nativeId: `${turn.providerTurn.id}:compaction:${turn.compactions++}`,
-            startedAt,
-            ...(beforeTokenCount === undefined ? {} : { beforeTokenCount }),
+            startedAt: yield* DateTime.now,
+            beforeTokenCount: turn.contextTokens,
           };
           return yield* emitCompaction(state, turn, "running");
         }
@@ -4257,14 +4244,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           if (stepWindow === undefined) {
             yield* startModelRefresh(directoryOf(turn.input.runtimePolicy.cwd));
           }
-          // A long turn, like a subagent's only one, would otherwise show no context usage until it ends.
           const now = yield* DateTime.now;
           const stepUsage = stepTokenUsage(tokens, stepWindow, now);
-          if (stepUsage.usedTokens > 0) {
-            state.lastContextTokens = stepUsage.usedTokens;
-          }
-          if (turn.pendingCompaction !== undefined && stepUsage.usedTokens > 0) {
-            const pendingCompaction = turn.pendingCompaction;
+          turn.contextTokens = stepUsage.usedTokens;
+          const pendingCompaction = turn.pendingCompaction;
+          if (pendingCompaction !== undefined) {
             turn.pendingCompaction = undefined;
             yield* emit({
               type: "turn_item.updated",
@@ -4276,6 +4260,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               },
             });
           }
+          // A long turn, like a subagent's only one, would otherwise show no context usage until it ends.
           return yield* emitProviderTurn(turn, {
             ...turn.providerTurn,
             tokenUsage: stepUsage,
@@ -6816,7 +6801,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         scope: `${turnInput.attemptId}:`,
         awaitingStart,
       });
-      turn.initialContextTokens = turnInput.providerThread.contextUsage?.usedTokens;
+      turn.contextTokens = turnInput.providerThread.contextUsage?.usedTokens;
       if (!isContinuation(turnInput)) {
         turn.promptId = nativeId;
         turn.awaitingFirstMessage = true;

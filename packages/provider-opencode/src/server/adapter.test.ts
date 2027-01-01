@@ -1384,7 +1384,7 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
       }),
   );
 
-  it.effect("records before and after token counts on compaction items", () =>
+  it.effect("counts the context before and after an auto-compaction", () =>
     Effect.gen(function* () {
       const { harness, thread, push, promptIds } = yield* openHarness({
         suffix: "compaction-tokens",
@@ -1399,9 +1399,13 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
           reasoning: 0,
           cache: { read: 0, write: 0 },
         }),
+        ev.user("msg_compact", "root", 2),
+        ev.asst("summary", "root", "msg_compact", undefined, 2),
+        ev.step("summary-step", "summary"),
+        ev.user("msg_continue", "root", 2),
         ev.compacted(),
-        ev.asst("post-asst", "root", promptIds[0]!, 3, 2),
-        ev.step("after", "post-asst", {
+        ev.asst("resumed", "root", "msg_continue", undefined, 2),
+        ev.step("after", "resumed", {
           input: 22_000,
           output: 10,
           reasoning: 0,
