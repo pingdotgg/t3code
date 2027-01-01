@@ -2687,7 +2687,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       }
     });
 
-    const settleMissingShells = Effect.fnUntraced(function* (missing: Map<string, TrackedShell>) {
+    const settleMissingShells = Effect.fn("OpenCode2Adapter.settleMissingShells")(function* (
+      missing: Map<string, TrackedShell>,
+    ) {
       const exited = new Map<ThreadState, Set<string>>();
       for (const [id, shell] of missing) {
         if (shell.serverExited !== true) continue;
