@@ -13,6 +13,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { DATABASE_MIGRATION_PROGRESS_MESSAGE } from "@t3tools/shared/databaseMigrationLog";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NetService from "@t3tools/shared/Net";
+import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
@@ -38,7 +39,12 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { captureLauncher, captureLauncherFor, runLauncher } from "./launcherTestHarness.ts";
 import * as SshAuth from "./auth.ts";
 import { remoteStateKey } from "./command.ts";
-import { SshCommandError, SshPasswordPromptError, SshReadinessError } from "./errors.ts";
+import {
+  isSshApprovalError,
+  SshCommandError,
+  SshPasswordPromptError,
+  SshReadinessError,
+} from "./errors.ts";
 import * as SshTunnel from "./tunnel.ts";
 
 const isSshCommandError = Schema.is(SshCommandError);
@@ -844,7 +850,7 @@ describe("ssh tunnel scripts", () => {
   );
 
   it.effect.each([{ browserOpens: true }, { browserOpens: false }])(
-    "keeps an unapproved Tailscale link out of the logs, browser opens: $browserOpens",
+    "keeps an unapproved Tailscale link out of logs and traces, browser opens: $browserOpens",
     ({ browserOpens }) =>
       Effect.gen(function* () {
         const url = "https://login.tailscale.com/a/abc123example";
@@ -894,8 +900,12 @@ describe("ssh tunnel scripts", () => {
               Effect.forkChild,
             );
           yield* Deferred.await(opened);
-          yield* TestClock.adjust(Duration.minutes(2));
-          assert.include((yield* Fiber.join(ensure)).message, url);
+          // Without a browser the failure must not wait for the forward timeout.
+          if (browserOpens) yield* TestClock.adjust(Duration.minutes(2));
+          const failure = yield* Fiber.join(ensure);
+          assert(isSshApprovalError(failure));
+          assert.equal(failure.approvalUrl, url);
+          assert.notInclude(Cause.pretty(Cause.fail(failure)), "abc123example");
           const logged = NodeUtil.inspect(warnings, { depth: null });
           assert.include(logged, "ssh.environment.tunnel.create.failed");
           assert.notInclude(logged, "abc123example");

@@ -163,18 +163,14 @@ const MAX_TAILSCALE_CHECK_LINE_LENGTH = 256;
 
 export const makeTailscaleCheck = (): TailscaleCheck => ({ url: null, partialLine: "" });
 
-export function redactTailscaleCheckUrls(text: string): string {
+// Messages and stderr reach logs and traces, so only `approvalUrl` on the error keeps the link.
+export function redactTailscaleCheck({ url }: TailscaleCheck, text: string): string {
+  if (url === null) return text;
   return text.replace(
     /https:\/\/login\.tailscale\.com\/a\/[A-Za-z0-9_-]+/gu,
     "https://login.tailscale.com/a/[redacted]",
   );
 }
-
-const tailscaleCheckMessage = (url: string) =>
-  `Tailscale SSH requires approval. Open ${url} to continue.`;
-
-export const withTailscaleCheckMessage = (message: string, { url }: TailscaleCheck): string =>
-  url === null ? message : `${message}\n${tailscaleCheckMessage(url)}`;
 
 // With an ACL "check" rule, Tailscale SSH prints an approval link on stderr and holds the
 // session until it is approved. Untraced because it runs for every stderr chunk.
@@ -200,7 +196,8 @@ export const watchTailscaleCheck = Effect.fnUntraced(function* (
     command: ["ssh"],
     exitCode: null,
     stderr: "",
-    message: tailscaleCheckMessage(url),
+    message: "Could not open a browser for the Tailscale SSH approval link.",
+    approvalUrl: url,
   });
 });
 
@@ -391,15 +388,16 @@ const runSshCommandInScope = Effect.fn("ssh/command.runSshCommand.inScope")(func
     ),
   );
 
-  const { stdout, stderr } = output;
+  const { stdout } = output;
   if (exitCode !== 0) {
+    const stderr = redactTailscaleCheck(output.tailscaleCheck, output.stderr);
     const diagnosticStdout = redactSshErrorOutput(stdout, input.keepErrorOutputTail);
     yield* Effect.logWarning("ssh.command.failed", {
       ...sshTargetLogFields(target),
       command: ["ssh", ...args],
       exitCode,
       stdout: diagnosticStdout,
-      stderr: redactTailscaleCheckUrls(stderr),
+      stderr,
     });
     return yield* new SshCommandError({
       command: ["ssh", ...args],
@@ -418,6 +416,7 @@ const runSshCommandInScope = Effect.fn("ssh/command.runSshCommand.inScope")(func
           stderr,
           fallbackMessage: `SSH command failed for ${hostSpec} (exit ${exitCode}).`,
         }),
+      approvalUrl: output.tailscaleCheck.url ?? undefined,
     });
   }
 
@@ -425,7 +424,7 @@ const runSshCommandInScope = Effect.fn("ssh/command.runSshCommand.inScope")(func
     ...sshTargetLogFields(target),
     command: ["ssh", ...args],
   });
-  return { stdout, stderr };
+  return { stdout, stderr: output.stderr };
 });
 
 export const runSshCommand = Effect.fn("ssh/command.runSshCommand")(function* (
@@ -451,7 +450,7 @@ export const runSshCommand = Effect.fn("ssh/command.runSshCommand")(function* (
         // The enclosing operation owns the span for this inline handler.
         onNone: Effect.fnUntraced(function* () {
           const diagnosticStdout = redactSshErrorOutput(output.stdout, input.keepErrorOutputTail);
-          const { stderr } = output;
+          const stderr = redactTailscaleCheck(output.tailscaleCheck, output.stderr);
           yield* Effect.logWarning("ssh.command.timedOut", {
             ...sshTargetLogFields(target),
             timeoutMs: input.timeoutMs ?? DEFAULT_SSH_COMMAND_TIMEOUT_MS,
@@ -459,17 +458,15 @@ export const runSshCommand = Effect.fn("ssh/command.runSshCommand")(function* (
             preHostArgs: input.preHostArgs ?? [],
             hasStdin: input.stdin !== undefined,
             stdout: diagnosticStdout,
-            stderr: redactTailscaleCheckUrls(stderr),
+            stderr,
           });
           return yield* new SshCommandError({
             command: ["ssh"],
             exitCode: null,
             stdout: diagnosticStdout,
             stderr,
-            message: withTailscaleCheckMessage(
-              `SSH command timed out after ${input.timeoutMs ?? DEFAULT_SSH_COMMAND_TIMEOUT_MS}ms.`,
-              output.tailscaleCheck,
-            ),
+            message: `SSH command timed out after ${input.timeoutMs ?? DEFAULT_SSH_COMMAND_TIMEOUT_MS}ms.`,
+            approvalUrl: output.tailscaleCheck.url ?? undefined,
           });
         }),
       }),

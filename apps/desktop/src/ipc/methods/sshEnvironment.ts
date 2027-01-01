@@ -16,8 +16,10 @@ import {
 } from "@t3tools/contracts/environmentHttp";
 import {
   DesktopDiscoveredSshHostSchema,
+  DesktopSshApprovalRequiredType,
   DesktopSshBearerBootstrapInputSchema,
   DesktopSshBearerRequestInputSchema,
+  DesktopSshEnvironmentDisconnectResultSchema,
   DesktopSshEnvironmentEnsureInputSchema,
   DesktopSshEnvironmentEnsureResultSchema,
   DesktopSshEnvironmentTargetSchema,
@@ -25,7 +27,7 @@ import {
   DesktopSshPasswordPromptCancelledType,
   DesktopSshPasswordPromptResolutionInputSchema,
 } from "@t3tools/contracts/ipc";
-import { SshHttpBridgeError } from "@t3tools/ssh/errors";
+import { isSshApprovalError, SshHttpBridgeError, type SshApprovalError } from "@t3tools/ssh/errors";
 import { resolveLoopbackSshHttpBaseUrl } from "@t3tools/ssh/tunnel";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -111,6 +113,12 @@ const withLoopbackSshApi =
       ),
     );
 
+const approvalRequiredResult = (error: SshApprovalError) =>
+  Effect.succeed({
+    type: DesktopSshApprovalRequiredType,
+    message: `${error.message}\nTailscale SSH requires approval. Open ${error.approvalUrl} to continue.`,
+  });
+
 export const discoverSshHosts = DesktopIpc.makeIpcMethod({
   channel: IpcChannels.DISCOVER_SSH_HOSTS_CHANNEL,
   payload: Schema.Void,
@@ -160,6 +168,7 @@ export const ensureSshEnvironment = DesktopIpc.makeIpcMethod({
           message: error.message,
         }),
       ),
+      Effect.catchIf(isSshApprovalError, approvalRequiredResult),
     );
   }),
 });
@@ -177,10 +186,12 @@ export const releaseSshTunnelClaim = DesktopIpc.makeIpcMethod({
 export const disconnectSshEnvironment = DesktopIpc.makeIpcMethod({
   channel: IpcChannels.DISCONNECT_SSH_ENVIRONMENT_CHANNEL,
   payload: DesktopSshEnvironmentTargetSchema,
-  result: Schema.Void,
+  result: DesktopSshEnvironmentDisconnectResultSchema,
   handler: Effect.fn("desktop.ipc.sshEnvironment.disconnectEnvironment")(function* (target) {
     const sshEnvironment = yield* DesktopSshEnvironment.DesktopSshEnvironment;
-    yield* sshEnvironment.disconnectEnvironment(target);
+    return yield* sshEnvironment
+      .disconnectEnvironment(target)
+      .pipe(Effect.catchIf(isSshApprovalError, approvalRequiredResult));
   }),
 });
 

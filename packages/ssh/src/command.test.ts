@@ -236,7 +236,8 @@ describe("ssh command", () => {
       yield* TestClock.adjust("1 second");
       const failure = yield* Fiber.join(fiber);
       assert.include(failure.message, "SSH command timed out after 1000ms.");
-      assert.equal(failure.message.includes(url), opens);
+      assert.instanceOf(failure, SshCommandError);
+      assert.equal(failure.approvalUrl, opens ? url : undefined);
     }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 
@@ -252,7 +253,8 @@ describe("ssh command", () => {
         username: null,
         port: null,
       }).pipe(Effect.flip);
-      assert.include(failure.message, url);
+      assert.instanceOf(failure, SshCommandError);
+      assert.equal(failure.approvalUrl, url);
     }).pipe(
       Effect.provideService(SshAuthUrlOpener, () => Effect.succeed(false)),
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),

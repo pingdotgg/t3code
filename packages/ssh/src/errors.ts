@@ -22,6 +22,7 @@ export class SshCommandError extends Schema.TaggedError<SshCommandError>()("SshC
   stderr: Schema.String,
   stdout: Schema.optional(Schema.String),
   cause: Schema.optional(Schema.Defect()),
+  approvalUrl: Schema.optional(Schema.String),
 }) {}
 
 export class SshLaunchError extends Schema.TaggedError<SshLaunchError>()("SshLaunchError", {
@@ -49,6 +50,7 @@ export class SshReadinessError extends Schema.TaggedError<SshReadinessError>()(
   "SshReadinessError",
   {
     message: Schema.String,
+    approvalUrl: Schema.optional(Schema.String),
     cause: Schema.optional(Schema.Defect()),
   },
 ) {}
@@ -60,3 +62,12 @@ export class SshPasswordPromptError extends Schema.TaggedError<SshPasswordPrompt
     cause: Schema.optional(Schema.Defect()),
   },
 ) {}
+
+export type SshApprovalError = (SshCommandError | SshReadinessError) & {
+  readonly approvalUrl: string;
+};
+
+const isApprovalCapableError = Schema.is(Schema.Union([SshCommandError, SshReadinessError]));
+
+export const isSshApprovalError = (error: unknown): error is SshApprovalError =>
+  isApprovalCapableError(error) && error.approvalUrl !== undefined;
