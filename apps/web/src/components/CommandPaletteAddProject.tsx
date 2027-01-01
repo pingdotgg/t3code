@@ -13,7 +13,6 @@ import { FolderGit2Icon, LinkIcon } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { T, useGT } from "gt-react";
 
-import { cn } from "~/lib/utils";
 import { sourceControlIcon } from "~/sourceControlPresentation";
 import { ITEM_ICON_CLASS } from "./CommandPalette.logic";
 import { EnvironmentMachineIcon } from "./EnvironmentMachineIcon";
@@ -215,25 +214,20 @@ export function BrowseEnvironmentSwitcher(props: {
       {props.options.map((option) => {
         const selected = option.environmentId === props.selectedEnvironmentId;
         return (
-          <button
+          <Button
             key={option.environmentId}
-            type="button"
+            size="xs"
+            variant={selected ? "secondary" : "ghost-muted"}
             aria-pressed={selected}
             disabled={props.disabled}
             onMouseDown={(event) => {
               event.preventDefault();
             }}
             onClick={() => props.onSelect(option.environmentId)}
-            className={cn(
-              "inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-sm border px-2 py-1 text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50",
-              selected
-                ? "border-border bg-accent font-medium text-accent-foreground"
-                : "border-transparent text-muted-foreground hover:bg-accent/50 hover:text-foreground",
-            )}
           >
-            <EnvironmentMachineIcon kind={option.machine} className="size-3.5 shrink-0" />
+            <EnvironmentMachineIcon kind={option.machine} aria-hidden />
             <span className="truncate">{option.label}</span>
-          </button>
+          </Button>
         );
       })}
     </div>

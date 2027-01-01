@@ -490,35 +490,75 @@ it("reuses an in-flight add after switching environments away and back", async (
   );
 });
 
-it("does not open or close when an in-flight add resolves after switching environments", async () => {
+it.each(["switch", "clear"] as const)(
+  "does not open or close when an in-flight add resolves after %s leaves the environment",
+  async (mode) => {
+    setup();
+    scopes.hasRemote = true;
+    const reply = Promise.withResolvers<void>();
+    scopes.addProject.mockImplementation(async (command) => {
+      if (!command) throw new Error("Missing create command");
+      await reply.promise;
+      return { _tag: "Success", value: { id: command.input.projectId } };
+    });
+    await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+    await act(() => openCommandPalette({ open: "add-project" }));
+    const combobox = page.getByRole("combobox");
+    const switcher = page.getByRole("group", { name: "Environments" });
+    if (mode === "switch") {
+      await combobox.fill("/workspace/slow-off-view");
+      await userEvent.keyboard("{Enter}");
+      await vi.waitFor(() => expect(scopes.addProject).toHaveBeenCalledOnce());
+
+      await switcher.getByRole("button", { name: "Build machine" }).click();
+      await expect
+        .element(switcher.getByRole("button", { name: "Build machine" }))
+        .toHaveAttribute("aria-pressed", "true");
+      await expect.element(combobox).toHaveValue("/workspace/slow-off-view");
+    } else {
+      await combobox.fill("/");
+      await switcher.getByRole("button", { name: "Build machine" }).click();
+      await expect
+        .element(switcher.getByRole("button", { name: "Build machine" }))
+        .toHaveAttribute("aria-pressed", "true");
+      await combobox.fill("/remote/slow-clear");
+      await userEvent.keyboard("{Enter}");
+      await vi.waitFor(() => expect(scopes.addProject).toHaveBeenCalledOnce());
+
+      await combobox.fill("");
+      await combobox.fill("/");
+      await expect
+        .element(switcher.getByRole("button", { name: "This device" }))
+        .toHaveAttribute("aria-pressed", "true");
+    }
+
+    await act(async () => {
+      reply.resolve();
+      await reply.promise;
+    });
+    await expect.element(combobox).toBeVisible();
+    expect(scopes.openDraft).not.toHaveBeenCalled();
+  },
+);
+
+it("swaps an untouched Local folder default on switch, but preserves an explicitly retyped path", async () => {
   setup();
   scopes.hasRemote = true;
-  const reply = Promise.withResolvers<void>();
-  scopes.addProject.mockImplementation(async (command) => {
-    if (!command) throw new Error("Missing create command");
-    await reply.promise;
-    return { _tag: "Success", value: { id: command.input.projectId } };
-  });
   await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
   await act(() => openCommandPalette({ open: "add-project" }));
+  await page.getByRole("option", { name: /This device/ }).click();
+  await page.getByText("Local folder", { exact: true }).click();
   const combobox = page.getByRole("combobox");
-  await combobox.fill("/workspace/slow-off-view");
-  await userEvent.keyboard("{Enter}");
-  await vi.waitFor(() => expect(scopes.addProject).toHaveBeenCalledOnce());
+  await expect.element(combobox).toHaveValue("/workspace/");
 
   const switcher = page.getByRole("group", { name: "Environments" });
   await switcher.getByRole("button", { name: "Build machine" }).click();
-  await expect
-    .element(switcher.getByRole("button", { name: "Build machine" }))
-    .toHaveAttribute("aria-pressed", "true");
-  await expect.element(combobox).toHaveValue("/workspace/slow-off-view");
+  await expect.element(combobox).toHaveValue("/remote/");
 
-  await act(async () => {
-    reply.resolve();
-    await reply.promise;
-  });
-  await expect.element(combobox).toBeVisible();
-  expect(scopes.openDraft).not.toHaveBeenCalled();
+  await combobox.fill("/remote/sub");
+  await combobox.fill("/remote/");
+  await switcher.getByRole("button", { name: "This device" }).click();
+  await expect.element(combobox).toHaveValue("/remote/");
 });
 
 it("does not silently redirect a browse add when the default environment disconnects", async () => {

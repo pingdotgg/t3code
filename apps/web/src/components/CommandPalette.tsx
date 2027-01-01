@@ -480,7 +480,11 @@ function OpenCommandPaletteDialog(props: {
   });
   const { query, views: viewStack } = searchState;
   const viewGeneration = useRef(0);
-  const setQuery = (query: string) => dispatchSearch({ type: "query", query });
+  const [browseInitialQueryUntouched, setBrowseInitialQueryUntouched] = useState(false);
+  const setQuery = (query: string) => {
+    setBrowseInitialQueryUntouched(false);
+    dispatchSearch({ type: "query", query });
+  };
   const lazyQuery = useDeferredValue(query);
   // Enter and numbered shortcuts apply the typed text at once, so they never run a row that older
   // text left on screen.
@@ -1156,6 +1160,7 @@ function OpenCommandPaletteDialog(props: {
 
   const pushPaletteView = useStableCallback((view: CommandPaletteView): void => {
     viewGeneration.current += 1;
+    setBrowseInitialQueryUntouched(Boolean(view.initialQuery));
     browseNavigation.invalidate();
     setPendingBrowseItemValue(null);
     dispatchSearch({ type: "push", view });
@@ -1165,6 +1170,7 @@ function OpenCommandPaletteDialog(props: {
 
   const popView = useStableCallback((): void => {
     viewGeneration.current += 1;
+    setBrowseInitialQueryUntouched(false);
     browseNavigation.invalidate();
     setPendingBrowseItemValue(null);
     cloneLookupGeneration.current += 1;
@@ -1213,6 +1219,9 @@ function OpenCommandPaletteDialog(props: {
       !currentView?.initialQuery &&
       currentView?.groups[0]?.value.startsWith("sources:") !== true
     ) {
+      viewGeneration.current += 1;
+      addProjectSubmission.current = null;
+      latestProjectOpen.delete(addProjectDraftId);
       setAddProjectEnvironmentId(null);
     }
     setQuery(resolvedQuery);
@@ -3009,7 +3018,7 @@ function OpenCommandPaletteDialog(props: {
       query,
       sourcePlatform: browseEnvironmentPlatform,
       targetPlatform: nextPlatform,
-      sourceInitialQuery: currentView?.initialQuery
+      sourceInitialQuery: browseInitialQueryUntouched
         ? getAddProjectInitialQueryForEnvironment(browseEnvironmentId)
         : undefined,
       targetInitialQuery: getAddProjectInitialQueryForEnvironment(nextEnvironmentId),
@@ -3022,7 +3031,7 @@ function OpenCommandPaletteDialog(props: {
     setPendingBrowseItemValue(null);
     setHighlightedItemValue(null);
     setAddProjectEnvironmentId(nextEnvironmentId);
-    setQuery(nextQuery);
+    dispatchSearch({ type: "query", query: nextQuery });
     setBrowseGeneration((generation) => generation + 1);
   };
   const selectedNewProjectEnvironment =
