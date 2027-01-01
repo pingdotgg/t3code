@@ -1784,6 +1784,7 @@ describe("UsageService", () => {
         fresh.contractVersion,
       );
       assert.strictEqual(merged.outputTokens, 70);
+      assert.strictEqual(merged.sessions, 1);
     }),
   );
 

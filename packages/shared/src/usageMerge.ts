@@ -427,7 +427,8 @@ function contributionOf(
     );
     let lostSessions = 0;
     for (const { count, periods } of accountFill.sessions) {
-      if (periods.every(overlaps)) lostSessions += count;
+      // The events that replaced a session's turns in one period likely count that session.
+      if (periods.some(overlaps)) lostSessions += count;
     }
     if (lostSessions > 0) {
       sessionsByProvider = new Map(sessionsByProvider).set(
