@@ -107,7 +107,7 @@ function makeFakeCodexBinary(dir: string, input: FakeCodexInput) {
         '  process.stderr.write(message + "\\n");',
         "  process.exit(code);",
         "}",
-        "if (check.failure) fail(check.failure, 1);",
+        'if (check.failure) fail(check.failure.replace("<output>", outputPath), 1);',
         "// Like Codex: a later mcp_servers={...} override replaces servers earlier -c flags defined.",
         "const servers = new Map();",
         "for (let index = 0; index < args.length; index += 1) {",
@@ -260,6 +260,22 @@ it.layer(layerCodexTextGenerationTest)("CodexTextGeneration", (it) => {
     [
       'ERROR: unexpected status 429 Too Many Requests: {"error":{"type":"usage_limit_reached"}}',
       true,
+    ],
+    [
+      "ERROR: You’ve hit your usage limit.\nWarning: no last agent message; wrote empty content to <output>",
+      true,
+    ],
+    [
+      'ERROR: unexpected status 429 Too Many Requests: {"error":{"code":"subscription_sharing_usage_limit_exceeded"}}\nWarning: no last agent message; wrote empty content to <output>',
+      true,
+    ],
+    [
+      "user\nQuota exceeded\nERROR: 429 Too Many Requests\nWarning: no last agent message; wrote empty content to <output>",
+      false,
+    ],
+    [
+      "ERROR: You’ve hit your usage limit.\nWarning: no last agent message; wrote empty content to /another/file",
+      false,
     ],
     ["ERROR: You’ve hit your usage limit. Try again later.", true],
     [

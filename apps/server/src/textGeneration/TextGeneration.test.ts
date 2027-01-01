@@ -227,7 +227,10 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
           }
         : {}),
     });
-    const service = yield* TextGeneration.make.pipe(
+    const [service, settings] = yield* Effect.all([
+      TextGeneration.make,
+      ServerSettings.ServerSettingsService,
+    ]).pipe(
       Effect.provide(
         Layer.mergeAll(
           layerProviderInstanceRegistry(instances),
@@ -305,6 +308,24 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
           ),
         );
         expect(yield* Effect.flip(generate)).toBe(original);
+        const backupBranch = vi.spyOn(backup, "generateBranchName");
+        const refused = yield* service
+          .generateBranchName({
+            cwd: "/root",
+            message: "hello",
+            modelSelection: selection,
+            projectId,
+            responseTimeout: "20 seconds",
+            resolveNamingBackup: () => Effect.succeed(threadModelSelection),
+            backupCwd: settings
+              .updateProjectSettingsOverrides(projectId, () => ({
+                providerInstances: { [fallback]: { enabled: false } },
+              }))
+              .pipe(Effect.orDie, Effect.as("/worktree")),
+          })
+          .pipe(Effect.flip);
+        expect(refused).toBe(original);
+        expect(backupBranch).not.toHaveBeenCalled();
       }
       return;
     }

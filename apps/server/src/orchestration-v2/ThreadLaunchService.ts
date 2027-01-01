@@ -781,9 +781,9 @@ const make = Effect.gen(function* () {
     const projectCommandsNow = projectCommandsFor(input, threadId);
     yield* Effect.gen(function* () {
       const initialMessage = input.initialMessage;
-      // Only a backup waits for checkout. The primary can still overlap fetching the base.
+      // Blocking setup can configure the run's login. The primary can still start early.
       const branchCheckout =
-        input.workspaceStrategy.type === "worktree" && initialMessage
+        input.workspaceStrategy.type !== "root" && initialMessage
           ? yield* Deferred.make<string>()
           : undefined;
       const generateBranchNameFor = Effect.fn("ThreadLaunchService.generateBranchNameFor")(
@@ -1105,7 +1105,6 @@ const make = Effect.gen(function* () {
                 );
         yield* Scope.close(checkoutScope, Exit.void);
         worktreePath = worktree.path;
-        if (branchCheckout) yield* Deferred.succeed(branchCheckout, worktreePath);
         branch = worktree.refName;
         createdWorktreePath = worktreePath;
         createdBranch = branch;
@@ -1368,6 +1367,8 @@ const make = Effect.gen(function* () {
       } else {
         yield* setupTracker.stageStatus(threadId, "setup-script", "skipped");
       }
+      if (branchCheckout && worktreePath !== null)
+        yield* Deferred.succeed(branchCheckout, worktreePath);
       // The agent must start on the branch name the thread will show.
       if (branchRename !== null) yield* Fiber.join(branchRename);
       yield* setupTracker.markUncancellable(threadId);

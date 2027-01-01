@@ -183,15 +183,26 @@ const make = Effect.gen(function* () {
 
   // The thread may have switched providers since its first message, so the run decides.
   const initialRunModel = Effect.fn("ThreadTitleRegenerationService.initialRunModel")(
-    function* (threadId: ThreadId, messageId: MessageId, worktree: string | null) {
+    function* (
+      threadId: ThreadId,
+      messageId: MessageId,
+      requestId: CommandId,
+      projectId: OrchestrationV2AppThread["projectId"],
+      worktree: string | null,
+    ) {
       const { thread, runs } = yield* threads.getThreadRecords(threadId, ["runs"], {
         runForMessageId: messageId,
       });
       const run = runs.find((candidate) => candidate.userMessageId === messageId);
-      // A pending or missing checkout can select a different account from the project root.
+      // A move, manual rename or unfinished setup can invalidate the original destination.
+      const workspace = run?.workspacePreparation;
       if (
+        thread.titleRegeneration?.requestId !== requestId ||
+        thread.projectId !== projectId ||
         thread.worktreePath !== worktree ||
-        (worktree === null && run?.workspacePreparation?.type === "worktree")
+        (workspace?.type === "existing_worktree" && workspace.worktreePath !== worktree) ||
+        (workspace?.type === "worktree" && worktree === null) ||
+        (run?.status === "preparing" && worktree !== null)
       )
         return undefined;
       return run?.modelSelection;
@@ -291,6 +302,8 @@ const make = Effect.gen(function* () {
                 return initialRunModel(
                   input.threadId,
                   kind.messageId,
+                  input.requestId,
+                  projection.thread.projectId,
                   worktreeExists ? worktreePath : null,
                 );
               },

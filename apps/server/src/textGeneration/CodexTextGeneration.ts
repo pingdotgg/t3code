@@ -449,7 +449,11 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
       if (exitCode !== 0) {
         const stderrDetail = stderr.trim();
         const stdoutDetail = stdout.trim();
-        const detail = stderrDetail.length > 0 ? stderrDetail : stdoutDetail;
+        // Codex can append this after the actual refusal when --output-last-message is empty.
+        const warning = `\nWarning: no last agent message; wrote empty content to ${outputPath}`;
+        const detail = stderrDetail.endsWith(warning)
+          ? stderrDetail.slice(0, -warning.length).trimEnd()
+          : stderrDetail || stdoutDetail;
         return yield* new TextGenerationError({
           operation,
           usageLimit: codexUsageLimit(detail),
