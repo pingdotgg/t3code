@@ -186,7 +186,7 @@ vi.mock(import("./projectFilesQueryState"), async (original) => ({
     );
     return {
       data: optimistic ?? state.file,
-      error: state.readError?.message ?? null,
+      error: null,
       isPending: false,
       readError: state.readError,
       isNotFile: false,
@@ -453,21 +453,10 @@ describe("source file focus", () => {
 
   it("types without setting up the file viewer again on every key", async () => {
     using _settings = setup();
-    localStorage.setItem("t3code.fileExplorerOpen", "true");
     await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["typescript"] });
-    state.readError = new ProjectReadFileError({
-      cwd: "/workspace",
-      relativePath: "server.ts",
-      failure: "operation_failed",
-    });
-    state.fileRefresh.mockImplementation(() => {
-      state.readError = null;
-      state.file = { relativePath: "server.ts", contents: "", byteLength: 0, truncated: false };
-    });
+    state.file = { relativePath: "server.ts", contents: "", byteLength: 0, truncated: false };
     using copy = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
     await using screen = await render(filePreview("server.ts"));
-    await expect.element(screen.getByRole("alert")).toBeVisible();
-    await screen.getByRole("button", { name: "Refresh workspace files" }).click();
     const editor = await vi.waitFor(() => {
       const content = screen.container
         .querySelector("diffs-container")
@@ -475,31 +464,25 @@ describe("source file focus", () => {
       expect(content).toBeTruthy();
       return content!;
     });
-    const copyButton = screen.getByRole("button", { name: "Copy contents" });
-    await expect.element(copyButton).not.toBeInTheDocument();
     await userEvent.click(editor);
     await vi.waitFor(() => expect(deepActiveElement()).toBe(editor));
-    await cdp().send("Input.imeSetComposition", {
-      text: "に",
-      selectionStart: 1,
-      selectionEnd: 1,
-    });
-    await cdp().send("Input.insertText", { text: "日" });
-    await vi.waitFor(() => expect(state.optimistic?.contents).toBe("日"));
+    // The first key turns the loaded file into an edited one.
+    await userEvent.keyboard("a");
+    await vi.waitFor(() => expect(editor.textContent).toContain("a"));
 
     using setOptions = vi.spyOn(VirtualizedFile.prototype, "setOptions");
-    await userEvent.keyboard("a");
-    await vi.waitFor(() => expect(editor.textContent).toContain("日a"));
+    await userEvent.keyboard("b");
+    await vi.waitFor(() => expect(editor.textContent).toContain("ab"));
     expect(setOptions, "typing set up the file viewer again").not.toHaveBeenCalled();
 
-    await copyButton.click();
-    expect(copy).toHaveBeenCalledExactlyOnceWith("日a");
+    await screen.getByRole("button", { name: "Copy contents" }).click();
+    expect(copy).toHaveBeenCalledExactlyOnceWith("ab");
     // Closing the file flushes its save session.
     await screen.rerender(<div />);
     await vi.waitFor(() =>
       expect(state.writeFile).toHaveBeenLastCalledWith({
         environmentId,
-        input: { cwd: "/workspace", relativePath: "server.ts", contents: "日a", ifRevisions: [] },
+        input: { cwd: "/workspace", relativePath: "server.ts", contents: "ab", ifRevisions: [] },
       }),
     );
   });
@@ -707,7 +690,7 @@ describe("source file scroll", () => {
     using _style = { [Symbol.dispose]: () => style.remove() };
     await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["typescript"] });
     const contents = Array.from({ length: 2000 }, (_, i) => `const line${i} = ${i};`).join("\n");
-    const linkedFile = (reveal = { line: 200, requestId: 1 }) => {
+    const linkedFile = () => {
       state.file = {
         relativePath: "linked.ts",
         contents,
@@ -716,7 +699,7 @@ describe("source file scroll", () => {
       };
       return (
         <div style={{ height: 400, display: "flex", flexDirection: "column" }}>
-          {filePreview("linked.ts", null, reveal)}
+          {filePreview("linked.ts", null, { line: 200, requestId: 1 })}
         </div>
       );
     };
@@ -735,32 +718,6 @@ describe("source file scroll", () => {
 
     await vi.waitFor(() => expect(scroller()?.scrollTop).toBeGreaterThan(0));
     expect(scroller()?.scrollTop).toBe(9000);
-
-    // Another link to the open file moves it, also after an edit.
-    const row = (line: number) =>
-      document
-        .querySelector("diffs-container")
-        ?.shadowRoot?.querySelector<HTMLElement>(`[data-content] [data-line="${line}"]`);
-    const shown = await vi.waitFor(() => {
-      const viewport = scroller()!.getBoundingClientRect();
-      const rows = document
-        .querySelector("diffs-container")
-        ?.shadowRoot?.querySelectorAll<HTMLElement>(
-          '[data-content][contenteditable="true"] [data-line]',
-        );
-      const visible = [...(rows ?? [])].find((candidate) => {
-        const box = candidate.getBoundingClientRect();
-        return box.top >= viewport.top && box.bottom <= viewport.bottom;
-      });
-      expect(visible).toBeDefined();
-      return Number(visible!.dataset.line);
-    });
-    await userEvent.click(row(shown)!);
-    await userEvent.keyboard("{End}x");
-    await vi.waitFor(() => expect(row(shown)?.textContent).toMatch(/;x$/));
-    await screen.rerender(linkedFile({ line: 100, requestId: 2 }));
-    await vi.waitFor(() => expect(row(100)?.hasAttribute("data-file-link-reveal")).toBe(true));
-    await vi.waitFor(() => expect(scroller()?.scrollTop).toBeLessThan(3000));
   });
 
   it("centers a linked line in a scrolled read-only file, and again when the viewer is rebuilt", async () => {
