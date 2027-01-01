@@ -1,9 +1,9 @@
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { modelId } from "expo-device";
-import { Platform } from "react-native";
+import { Dimensions, Platform } from "react-native";
 
-import { launchIsSettled, whenLaunchSettled } from "../lib/launchSettled";
-import { savePreferencesPatch } from "../persistence/imperative";
+import { launchIsSettled, whenLaunchQuietOnScreen, whenLaunchSettled } from "../lib/launchSettled";
+import { saveNoticedPreferences } from "../persistence/imperative";
 import { appAtomRegistry } from "../state/atom-registry";
 import { mobilePreferencesAtom } from "../state/preferences";
 import { createHingeMemory } from "./hinge-memory";
@@ -18,7 +18,10 @@ export const { knownWithoutHinge, receiveLayoutMetrics } = createHingeMemory({
       : undefined;
   },
   saveModel: (hingelessDeviceModel) =>
-    void savePreferencesPatch({ hingelessDeviceModel }).catch(() => undefined),
+    void saveNoticedPreferences({ hingelessDeviceModel }).catch(() => undefined),
+  isNarrow: () => Dimensions.get("window").width < 600,
   launchIsSettled,
   whenLaunchSettled,
+  // Not `whenLaunchQuiet`, which also ends when the app is left: a hinge can still show up then.
+  whenHingeDecided: whenLaunchQuietOnScreen,
 });

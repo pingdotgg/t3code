@@ -5,7 +5,6 @@ import { AppState, Dimensions, Platform } from "react-native";
 
 import { environmentCatalog } from "../../../connection/catalog";
 import { deriveLayout } from "../../../lib/layout";
-import { knownWithoutHinge } from "../../../native/deviceHinge";
 import {
   NATIVE_METRICS_TIMEOUT_MS,
   nativeWorkspaceColumnsSupportedFor,
@@ -192,8 +191,7 @@ export function settingsLinkPage() {
 export function launchOpensOnList(): boolean {
   if (!REMEMBERS) return true;
   const knownWidth = currentNativeLayoutMetrics()?.width ?? Dimensions.get("window").width;
-  // A phone on its side can be wider, but without a hinge it never has columns.
-  return !(Platform.OS === "ios" && Platform.isPad) && (knownWidth < 600 || knownWithoutHinge());
+  return !(Platform.OS === "ios" && Platform.isPad) && knownWidth < 600;
 }
 
 /**

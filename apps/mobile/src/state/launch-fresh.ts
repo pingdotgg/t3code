@@ -27,6 +27,10 @@ const NOTHING_WAITS_ATOM = Atom.make(true).pipe(Atom.withLabel("mobile:launch-fr
 export const useLaunchFresh = (waits = true): boolean =>
   useAtomValue(waits ? launchFreshAtom : NOTHING_WAITS_ATOM);
 
+// Their session is loaded, so to go on reading it costs nothing. Letting go when the last queued
+// message is sent would stop what else the answer allowed, such as an upload for a draft.
+const askedDuringLaunch = new Set<EnvironmentId>();
+
 /**
  * The environments whose session grants `scope`. Each session is an HTTP request, so a launch asks
  * only the `urgent` ones, which have queued messages to send, until its live rows are in.
@@ -40,7 +44,10 @@ export function environmentsGranting(
   const fresh = get(launchFreshAtom);
   const granting = new Set<EnvironmentId>();
   for (const environmentId of environmentIds) {
-    if (!fresh && !urgent.has(environmentId)) continue;
+    if (!fresh) {
+      if (urgent.has(environmentId)) askedDuringLaunch.add(environmentId);
+      if (!askedDuringLaunch.has(environmentId)) continue;
+    }
     if (sessionHasScope(get(environmentSession.sessionStateAtom(environmentId)), scope)) {
       granting.add(environmentId);
     }

@@ -290,6 +290,7 @@ const layerPersistenceTest = Layer.merge(
         catch: (cause) => new MobilePreferencesLoadError({ cause }),
       }),
       savePatch: unexpectedStorage,
+      saveNoticed: unexpectedStorage,
       update: unexpectedStorage,
     }),
   ),
