@@ -37,6 +37,8 @@ const oauthServer = (
     readonly discovery?: "standard" | "oidc-appended" | "challenge";
     /** Metadata past the size T3 reads. */
     readonly oversizedMetadata?: boolean;
+    /** Each query is its own resource, named at the well-known address that keeps it. */
+    readonly queryScoped?: boolean;
   } = {},
 ) =>
   Effect.acquireRelease(
@@ -68,11 +70,11 @@ const oauthServer = (
                 response.writeHead(status, { "content-type": "application/json" });
                 response.end(JSON.stringify(value));
               };
-              const path = (request.url ?? "").split("?")[0] ?? "";
+              const { pathname: path, search } = new URL(request.url ?? "", base);
               const issuer =
                 options.issuer ?? (discovery === "oidc-appended" ? `${base}/tenant` : base);
               const resourceDocument = {
-                resource: `${base}/mcp`,
+                resource: `${base}/mcp${options.queryScoped ? search : ""}`,
                 authorization_servers: [options.authorizationServer ?? issuer],
               };
               if (path.startsWith("/.well-known/oauth-protected-resource")) {
@@ -530,7 +532,7 @@ it.effect(
     }).pipe(Effect.scoped, Effect.provide(layer)),
 );
 
-it.effect("signs in a server whose metadata names its endpoint without the query", () =>
+it.effect("signs in a server whose URL has a query, as the resource its metadata names", () =>
   Effect.gen(function* () {
     const mock = yield* oauthServer();
     const oauth = yield* McpClientOAuth.McpClientOAuth;
@@ -553,6 +555,14 @@ it.effect("signs in a server whose metadata names its endpoint without the query
       transport: { type: "http", url: `${mock.base}/other?tools=3p`, headers: [] },
     };
     assert.strictEqual(yield* oauth.status(elsewhere), "noSignIn");
+
+    const scoped = yield* oauthServer({ queryScoped: true });
+    const url = `${scoped.url}?tools=3p`;
+    const started = yield* oauth.start({
+      name: "query-scoped",
+      transport: { type: "http", url, headers: [] },
+    });
+    assert.strictEqual(new URL(started.authorizationUrl).searchParams.get("resource"), url);
   }).pipe(Effect.scoped, Effect.provide(layer)),
 );
 
