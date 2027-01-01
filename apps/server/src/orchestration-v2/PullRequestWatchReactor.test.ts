@@ -1428,6 +1428,14 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
         { headSha: watch?.headSha, failedChecks: watch?.failedChecks, wakes: watch?.wakes },
         { headSha: "abc1234def", failedChecks: ["lint"], wakes: 1 },
       );
+      // Later sweeps in this file would read it too.
+      yield* orchestrator.dispatch({
+        type: "thread.pull-request.watch",
+        commandId: CommandId.make(`pr-watch-wake-end-${name}`),
+        threadId,
+        ...key,
+        watching: false,
+      });
     }),
   );
 
@@ -2244,6 +2252,13 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
       );
       assert.equal((yield* link)?.snapshot?.state, "open");
       assert.isNull((yield* orchestrator.getThreadShell(threadId))?.settledOverride);
+      yield* orchestrator.dispatch({
+        type: "thread.pull-request.watch",
+        commandId: CommandId.make(`${threadId}-end`),
+        threadId,
+        ...key,
+        watching: false,
+      });
     }),
   );
 
