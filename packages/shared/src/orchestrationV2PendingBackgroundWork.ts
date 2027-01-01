@@ -92,6 +92,13 @@ export function hasPendingBackgroundSubagent(
   );
 }
 
+/** The roster without work that may already have ended unreported. */
+export function liveBackgroundTasks(
+  tasks: ReadonlyArray<PendingBackgroundWorkTask> | undefined,
+): ReadonlyArray<PendingBackgroundWorkTask> {
+  return (tasks ?? []).filter((task) => task.unconfirmed !== true);
+}
+
 export function backgroundWorkHoldsCompletion(
   tasks: ReadonlyArray<Pick<PendingBackgroundWorkTask, "kind" | "awaited">>,
 ): boolean {
@@ -319,7 +326,7 @@ export function derivePendingBackgroundWork(input: {
       : input.providerThreads.filter((thread) => thread.id === input.activeProviderThreadId);
 
   for (const providerThread of providerThreads) {
-    for (const task of providerThread.pendingBackgroundTasks ?? []) {
+    for (const task of liveBackgroundTasks(providerThread.pendingBackgroundTasks)) {
       if (task.taskId.length === 0) {
         continue;
       }

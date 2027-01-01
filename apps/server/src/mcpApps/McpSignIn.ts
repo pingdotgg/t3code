@@ -31,6 +31,7 @@ import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
+import { liveBackgroundTasks } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -268,7 +269,7 @@ const make = Effect.gen(function* () {
           records.providerThreads.some(
             (providerThread) =>
               providerThread.providerSessionId === providerSessionId &&
-              (providerThread.pendingBackgroundTasks ?? []).length > 0,
+              liveBackgroundTasks(providerThread.pendingBackgroundTasks).length > 0,
           )
         );
       }).pipe(Effect.orElseSucceed(() => true));

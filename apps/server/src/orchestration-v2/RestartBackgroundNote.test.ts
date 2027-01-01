@@ -20,6 +20,7 @@ import type {
 import * as DateTime from "effect/DateTime";
 
 import {
+  cancelledRosterTaskWork,
   cancelledTurnItemWork,
   delegatedDeliveryFailedBeforePrompt,
   delegatedDeliveryStartRetry,
@@ -28,6 +29,7 @@ import {
   pendingStoppedDelegatedTasks,
   pendingStoppedPullRequestWatches,
   previousTurnInterruptedOnFailure,
+  restartCancelledBackgroundWorkNote,
   restartContinuationNote,
   stoppedDelegatedTasksNote,
   stoppedPullRequestWatchesNote,
@@ -527,5 +529,22 @@ it("computes per-task bounded backoff for delegated completion wakes that fail b
       turnItems: [errorItem(mixedAttempt2.id, "provider_error")],
     }),
     { retryTaskIds: new Set([taskB, taskC]), delayMs: 30_000 },
+  );
+});
+
+it("does not claim that work with an unknown end was cut short", () => {
+  const unconfirmed = cancelledRosterTaskWork({
+    taskId: "process-1",
+    kind: "command",
+    description: "npm run build",
+    unconfirmed: true,
+  });
+  assert.strictEqual(
+    restartCancelledBackgroundWorkNote([unconfirmed]),
+    "Note: the T3 server restarted, which terminated this background work if it was still running. It was last reported running and may have finished before that, so check whether it finished before you start it again:\n- shell: npm run build (id process-1)",
+  );
+  assert.match(
+    restartCancelledBackgroundWorkNote([unconfirmed, ...lost]),
+    /cancelled before it finished\.[^]*\n- subagent: Background subagent test\n\nNote: [^]*\n- shell: npm run build/,
   );
 });

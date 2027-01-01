@@ -63,6 +63,20 @@ describe("derivePendingBackgroundWork", () => {
     expect(tasks).toEqual([{ taskId: "roster-item", kind: "subagent", providerInstanceId: owner }]);
   });
 
+  it("leaves out work whose end the provider never reports", () => {
+    const tasks = derivePendingBackgroundWork({
+      latestRun: { id: "run-1" as never, ordinal: 1, status: "completed" },
+      providerThreads: [
+        {
+          id: ProviderThreadId.make("pt-owner"),
+          pendingBackgroundTasks: [{ taskId: "process-1", kind: "command", unconfirmed: true }],
+        },
+      ],
+      turnItems: [],
+    });
+    expect(tasks).toEqual([]);
+  });
+
   it("returns empty while the latest run is not settled", () => {
     const tasks = derivePendingBackgroundWork({
       latestRun: { id: "run-1" as never, ordinal: 1, status: "running" },

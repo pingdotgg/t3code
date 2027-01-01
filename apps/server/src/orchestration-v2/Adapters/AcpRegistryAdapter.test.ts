@@ -1760,6 +1760,8 @@ describe("AcpRegistryAdapter", () => {
             u.tool("call-1", {
               status: "completed",
               content: [{ type: "terminal", terminalId: "term-1" }],
+              // The snapshot is authoritative: this must not keep the terminal listed.
+              rawOutput: { processId: "term-1", status: "running" },
             }),
             u.state("running", { background: listed }),
             u.chunk("Launched.", "reply-1"),
@@ -1898,6 +1900,7 @@ describe("AcpRegistryAdapter", () => {
           nativeItemId: "start",
           kind: "command" as const,
           description: "sleep 60",
+          unconfirmed: true as const,
         },
       ];
       const first = yield* reg.thread.startTurn("test prompt");
@@ -1910,11 +1913,68 @@ describe("AcpRegistryAdapter", () => {
       yield* Deferred.succeed(release, undefined);
       yield* first.awaitTerminal();
       assert.deepEqual(roster(), listed);
-      assert.isTrue(yield* reg.harness.session.hasPendingBackgroundWork!);
+      // v1 never reports the end, so the report holds neither the session nor a user's change.
+      assert.isFalse(yield* reg.harness.session.hasPendingBackgroundWork!);
 
       yield* reg.thread.turn("next prompt");
       assert.deepEqual(roster(), []);
-      assert.isFalse(yield* reg.harness.session.hasPendingBackgroundWork!);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("starts a fresh session after a reported process whose end is unknown", () =>
+    Effect.gen(function* () {
+      const reg = yield* openRegistryHarness({
+        settings: { source: "local", commandPath: "/opt/bin/local-acp" },
+        runtime: {
+          initializeResult: defaultAcpInitializeResult({
+            protocolVersion: 1,
+            agentCapabilities: { loadSession: true },
+          }),
+          onPrompt: emitPrompt({
+            sessionUpdate: "tool_call",
+            toolCallId: "start",
+            title: "Process",
+            kind: "execute",
+            status: "completed",
+            rawInput: { command: "sleep 5" },
+            rawOutput: { processId: "process-1", status: "running" },
+          }),
+        },
+      });
+      yield* reg.thread.turn("test prompt");
+      yield* reg.harness.session.ensureThread({
+        threadId: reg.threadId,
+        modelSelection: reg.modelSelection,
+        runtimePolicy: reg.harness.defaultRuntimePolicy,
+        forceNewNativeThread: true,
+      });
+      yield* reg.controller().terminate(acpTransportError("Injected fixture process exit"));
+      assert.lengthOf(reg.harness.eventsOf("background_work.lost"), 0);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("does not take over running processes a command only lists", () =>
+    Effect.gen(function* () {
+      const reg = yield* openRegistryHarness({
+        settings: { source: "local", commandPath: "/opt/bin/local-acp" },
+        runtime: {
+          initializeResult: defaultAcpInitializeResult({
+            protocolVersion: 1,
+            agentCapabilities: { loadSession: true },
+          }),
+          onPrompt: emitPrompt({
+            sessionUpdate: "tool_call",
+            toolCallId: "list",
+            title: "Process",
+            kind: "execute",
+            status: "completed",
+            rawInput: { command: "supervisorctl status" },
+            rawOutput: { processes: [{ processId: "web", status: "running" }] },
+          }),
+        },
+      });
+      yield* reg.thread.turn("test prompt");
+      assert.lengthOf(reg.thread.currentProviderThread().pendingBackgroundTasks ?? [], 0);
     }).pipe(Effect.provide(layerTest)),
   );
 

@@ -1,5 +1,8 @@
 import { makeAssistantStreamingFilter, streamedThreadId } from "./assistantStreaming.ts";
-import { derivePendingBackgroundWork } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
+import {
+  derivePendingBackgroundWork,
+  liveBackgroundTasks,
+} from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import {
   CommandId,
@@ -2794,7 +2797,7 @@ export const layer: Layer.Layer<
               yield* Ref.set(latestProviderThread, event.providerThread);
               rootSnapshotPendingWork =
                 event.pendingBackgroundWork === true ||
-                (event.providerThread.pendingBackgroundTasks?.length ?? 0) > 0;
+                liveBackgroundTasks(event.providerThread.pendingBackgroundTasks).length > 0;
             } else if (event.providerThread.id !== input.providerThread.id) {
               if (event.pendingBackgroundWork === true) {
                 childSnapshotPendingWork.add(event.providerThread.id);

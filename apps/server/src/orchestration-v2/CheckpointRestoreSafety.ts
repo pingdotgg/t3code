@@ -7,6 +7,7 @@ import {
   type OrchestrationV2ThreadShell,
 } from "@t3tools/contracts/orchestrationV2";
 import type { TaskFolder } from "@t3tools/contracts/workspaceFolders";
+import { liveBackgroundTasks } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as Effect from "effect/Effect";
 import type * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
@@ -172,7 +173,7 @@ export const isCheckpointRestoreIsolated = Effect.fn("orchestrationV2.isCheckpoi
             providerThreads.some(
               (providerThread) =>
                 providerThread.status === "active" ||
-                (providerThread.pendingBackgroundTasks?.length ?? 0) > 0,
+                liveBackgroundTasks(providerThread.pendingBackgroundTasks).length > 0,
             )
           ) {
             return false;
@@ -189,7 +190,7 @@ export const isCheckpointRestoreIsolated = Effect.fn("orchestrationV2.isCheckpoi
               providers.some(
                 (provider) =>
                   provider.providerInstanceId === task.providerInstanceId &&
-                  (provider.pendingBackgroundTasks?.length ?? 0) > 0,
+                  liveBackgroundTasks(provider.pendingBackgroundTasks).length > 0,
               )
             ) {
               return false;

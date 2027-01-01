@@ -49,6 +49,7 @@ import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
 import { AgentScope, AgentScopeThreadId } from "@t3tools/shared/AgentScope";
 import { parseGrepOutput } from "@t3tools/shared/grepOutput";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { liveBackgroundTasks } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { HTML_RENDER_TOOL_NAME } from "@t3tools/shared/htmlRender";
 import {
   modelSelectionsEqual,
@@ -1643,21 +1644,6 @@ function commandExitCode(value: unknown): number | undefined {
     }
   }
   return undefined;
-}
-
-/** ACP v1 cannot list background work, so a tool result naming a process and its state is the only report of it. */
-function acpReportedProcesses(
-  toolCall: AcpToolCallState,
-): ReadonlyArray<{ readonly processId: string; readonly running: boolean }> {
-  const output = unknownRecord(toolCall.data.rawOutput);
-  if (output === undefined) return [];
-  const listed = Array.isArray(output.processes) ? output.processes.map(unknownRecord) : [];
-  return [output, ...listed].flatMap((entry) => {
-    const processId = typeof entry?.processId === "string" ? entry.processId.trim() : "";
-    return processId === "" || typeof entry?.status !== "string"
-      ? []
-      : [{ processId, running: entry.status === "running" }];
-  });
 }
 
 /**
@@ -3256,8 +3242,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         > | null = null;
         // The root's last `state_update` background snapshot; null while the agent reports none.
         let agentBackgroundWork: ReadonlyArray<EffectAcpSchema.BackgroundWork> | null = null;
-        // Processes the root's finished commands left running, by the agent's process id.
-        const agentProcesses = new Map<string, OrchestrationV2PendingBackgroundTask>();
+        // Processes a finished ACP v1 command last reported running. v1 never reports their end, so
+        // they only inform a restart note and never count as live work.
+        const reportedProcesses = new Map<string, OrchestrationV2PendingBackgroundTask>();
         // The root's last reportForegroundWork state; undefined until the agent reports one.
         let rootForegroundWork: "running" | "idle" | undefined;
         const agentRequests = new Set<object>();
@@ -3385,7 +3372,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           );
           agentWork = null;
           agentBackgroundWork = null;
-          agentProcesses.clear();
+          reportedProcesses.clear();
           rootForegroundWork = undefined;
           agentRequests.clear();
           nativeChildren.clear();
@@ -3892,11 +3879,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               agentTerminalsById.get(sessionScopedId(sessionId, work.terminalId))?.exitStatus ===
                 undefined,
           );
-        const pendingAgentBackgroundCommands = (
+        const pendingAgentBackgroundTerminals = (
           sessionId: string,
-        ): ReadonlyArray<OrchestrationV2PendingBackgroundTask> => [
-          ...agentProcesses.values(),
-          ...liveAgentBackgroundWork(sessionId).flatMap((work) => {
+        ): ReadonlyArray<OrchestrationV2PendingBackgroundTask> =>
+          liveAgentBackgroundWork(sessionId).flatMap((work) => {
             if (work.type !== "terminal" || typeof work.terminalId !== "string") return [];
             const taskId = work.terminalId.trim();
             if (taskId === "") return [];
@@ -3911,8 +3897,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 ...(description === undefined ? {} : { description }),
               },
             ];
-          }),
-        ];
+          });
         // Parked subagents sit at idle but can wake the agent to continue its goal. Listing them
         // shows what the goal waits on, and Stop only reaches a settled run that lists work.
         const parkedGoalTasks = (
@@ -3990,7 +3975,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           const pendingBackgroundTasks = [
             // Awaited tool calls leave the roster on their own schedule.
             ...(previous.pendingBackgroundTasks ?? []).filter((task) => task.awaited === true),
-            ...pendingAgentBackgroundCommands(sessionId),
+            ...pendingAgentBackgroundTerminals(sessionId),
           ];
           if (Equal.equals(previous.pendingBackgroundTasks ?? [], pendingBackgroundTasks)) return;
           const refreshed: OrchestrationV2ProviderThread = {
@@ -4009,39 +3994,50 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             providerThread: refreshed,
           });
         });
-        // Listed while the turn still runs: a restart reads the stored roster to tell the agent what it lost.
-        const trackReportedProcesses = Effect.fnUntraced(function* (
+        // Published while the turn runs, since a restart can cut it short and reads the stored roster.
+        const trackReportedProcess = Effect.fnUntraced(function* (
           context: ActiveAcpTurn,
           toolCall: AcpToolCallState,
         ) {
-          const reported = acpReportedProcesses(toolCall);
-          if (reported.length === 0) return;
+          if (followsAgentWorkState) return;
           const sessionId = context.nativeThreadId;
           if (sessionId !== (yield* Ref.get(activeSessionId))) return;
-          const changed = new Set<string>();
-          for (const { processId, running } of reported) {
-            if (!running) {
-              if (agentProcesses.delete(processId)) changed.add(processId);
-            } else if (toolCall.command !== undefined && !agentProcesses.has(processId)) {
-              const description = toolCall.command.trim();
-              agentProcesses.set(processId, {
-                taskId: processId,
-                nativeItemId: toolCall.toolCallId,
-                kind: "command",
-                ...(description === "" ? {} : { description }),
-              });
-              changed.add(processId);
+          const output = unknownRecord(toolCall.data.rawOutput);
+          const reportedId = typeof output?.processId === "string" ? output.processId.trim() : "";
+          const starts =
+            reportedId !== "" &&
+            output?.status === "running" &&
+            toolCall.command !== undefined &&
+            !reportedProcesses.has(reportedId);
+          if (!starts && reportedProcesses.size === 0) return;
+          const ended = new Set<string>();
+          // A list can name processes the agent never started, so it only ends known ones.
+          const listed = Array.isArray(output?.processes) ? output.processes : [];
+          for (const entry of [output, ...listed.map(unknownRecord)]) {
+            if (typeof entry?.processId !== "string" || typeof entry.status !== "string") continue;
+            const processId = entry.processId.trim();
+            if (entry.status !== "running" && reportedProcesses.delete(processId)) {
+              ended.add(processId);
             }
           }
+          if (starts) {
+            const description = toolCall.command?.trim();
+            reportedProcesses.set(reportedId, {
+              taskId: reportedId,
+              nativeItemId: toolCall.toolCallId,
+              kind: "command",
+              ...(description ? { description } : {}),
+              unconfirmed: true,
+            });
+          }
           const previous = (yield* Ref.get(providerThreadByNativeSessionId)).get(sessionId);
-          if (changed.size === 0 || previous === undefined) return;
+          if ((!starts && ended.size === 0) || previous === undefined) return;
+          const started = starts ? reportedProcesses.get(reportedId) : undefined;
           const refreshed: OrchestrationV2ProviderThread = {
             ...previous,
             pendingBackgroundTasks: [
-              ...(previous.pendingBackgroundTasks ?? []).filter(
-                (task) => !changed.has(task.taskId),
-              ),
-              ...[...agentProcesses.values()].filter((task) => changed.has(task.taskId)),
+              ...(previous.pendingBackgroundTasks ?? []).filter((task) => !ended.has(task.taskId)),
+              ...(started === undefined ? [] : [started]),
             ],
             updatedAt: yield* DateTime.now,
           };
@@ -4333,7 +4329,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             Effect.gen(function* () {
               yield* Ref.update(continuationGeneration, (value) => value + 1);
               agentBackgroundWork = null;
-              agentProcesses.clear();
+              reportedProcesses.clear();
               yield* Ref.set(wakeBuffer, []);
               yield* Ref.set(wakeReports, noWakeReports);
               yield* Ref.set(continuationRequested, false);
@@ -4355,7 +4351,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           );
           yield* terminalizeCarryoverSubagents(previousCarryover, "failed");
           for (const thread of (yield* Ref.get(providerThreadByNativeSessionId)).values()) {
-            const lostTasks = thread.pendingBackgroundTasks ?? [];
+            // Losing work wakes the agent, which a process that may have finished must not do.
+            const lostTasks = liveBackgroundTasks(thread.pendingBackgroundTasks);
             if (
               thread.ownerNodeId !== null ||
               thread.appThreadId === null ||
@@ -7567,7 +7564,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             toolCall.status === "completed" &&
             previous?.data.rawOutput !== toolCall.data.rawOutput
           ) {
-            yield* trackReportedProcesses(context, toolCall);
+            yield* trackReportedProcess(context, toolCall);
           }
           if (
             turnItem.type === "command_execution" &&
@@ -11391,7 +11388,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               yield* Ref.update(continuationGeneration, (value) => value + 1);
               yield* Ref.set(stoppedRunQuarantine, true);
               agentBackgroundWork = null;
-              agentProcesses.clear();
+              reportedProcesses.clear();
               holdExpiredCommandIds.clear();
               yield* Ref.set(wakeBuffer, []);
               yield* Ref.set(wakeReports, noWakeReports);
@@ -11724,7 +11721,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               ? [
                   ...(yield* pendingDetachedAwaitedTasks(context.nativeThreadId, context)),
                   ...(context.nativeThreadId === (yield* Ref.get(activeSessionId))
-                    ? pendingAgentBackgroundCommands(context.nativeThreadId)
+                    ? pendingAgentBackgroundTerminals(context.nativeThreadId)
                     : []),
                 ]
               : [];
@@ -11742,6 +11739,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               parkedTasks.length > 0 ||
               (yield* goalHasPendingWork(subagentsRequiringCarryover)));
           if (goalContinues) pendingBackgroundTasks.push(...parkedTasks);
+          if (context.nativeThreadId === (yield* Ref.get(activeSessionId))) {
+            pendingBackgroundTasks.push(...reportedProcesses.values());
+          }
           const hadPendingBackgroundTasks =
             (context.input.providerThread.pendingBackgroundTasks?.length ?? 0) > 0 ||
             (previousProviderThread?.pendingBackgroundTasks?.length ?? 0) > 0;
@@ -14148,8 +14148,6 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           ) {
             return true;
           }
-          // Closing the session ends these, and Stop only ends settled work reported here.
-          if (rootSessionId !== null && agentProcesses.size > 0) return true;
           if (!postSettleContinuationEnabled && !followsAgentWorkState) return false;
           // Stop and idle release both read this; a settled goal still waits on this process.
           if (
@@ -15074,7 +15072,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   itemIdentityVersion = 2;
                   agentWork = null;
                   agentBackgroundWork = null;
-                  agentProcesses.clear();
+                  reportedProcesses.clear();
                   rootForegroundWork = undefined;
                   agentRequests.clear();
                   nativeChildren.clear();

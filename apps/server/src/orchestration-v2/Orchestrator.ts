@@ -162,6 +162,7 @@ import {
   backgroundWorkHoldsCompletion,
   backgroundWorkNeedsUserAction,
   derivePendingBackgroundWork,
+  liveBackgroundTasks,
   hasPendingBackgroundSubagent,
   isPullRequestWatchTask,
   pendingBackgroundTurnItems,
@@ -17966,7 +17967,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           owner.id === providerTurn?.providerThreadId ||
           owner.providerSessionId === null ||
           additionalInterrupts.has(owner.id) ||
-          (owner.pendingBackgroundTasks?.length ?? 0) === 0
+          liveBackgroundTasks(owner.pendingBackgroundTasks).length === 0
         )
           continue;
         const turn = yield* latestProviderTurn(owner.id);
@@ -18351,7 +18352,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           (child.runs.length === 0 &&
             !child.providerThreads.some(
               (thread) =>
-                thread.status === "active" || (thread.pendingBackgroundTasks?.length ?? 0) > 0,
+                thread.status === "active" ||
+                liveBackgroundTasks(thread.pendingBackgroundTasks).length > 0,
             ) &&
             child.runtimeRequests.length === 0 &&
             child.turnItems.length === 0 &&
@@ -19329,7 +19331,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           // timer keeps their process pinned.
           if (
             progress.state !== "result_available" ||
-            child.providerThreads.some((thread) => (thread.pendingBackgroundTasks ?? []).length > 0)
+            child.providerThreads.some(
+              (thread) => liveBackgroundTasks(thread.pendingBackgroundTasks).length > 0,
+            )
           )
             return;
           const { providerSessions } = yield* projectionStore.getThreadRecords(childThreadId, [
@@ -22413,7 +22417,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         event.type === "provider-turn.updated" && event.payload.status === "running";
       const rosterEmpty =
         event.type === "provider-thread.updated" &&
-        (event.payload.pendingBackgroundTasks?.length ?? 0) === 0;
+        liveBackgroundTasks(event.payload.pendingBackgroundTasks).length === 0;
       if (!turnRunning && !rosterEmpty) return;
       yield* threadReactions.run(
         threadId,

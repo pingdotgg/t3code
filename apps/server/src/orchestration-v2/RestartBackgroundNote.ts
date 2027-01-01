@@ -143,6 +143,7 @@ export function cancelledRosterTaskWork(task: OrchestrationV2PendingBackgroundTa
       ) ?? "background task",
     id: task.taskId,
     ...(task.awaited === true ? { awaited: true as const } : {}),
+    ...(task.unconfirmed === true ? { unconfirmed: true as const } : {}),
     ...owner,
   };
 }
@@ -179,12 +180,30 @@ export function restartCancelledBackgroundWorkNote(
   work: ReadonlyArray<Work>,
   cause: BackgroundWorkLossCause = "server_restart",
 ): string {
-  const omitted = work.length - MAX_NOTE_ENTRIES;
+  const event =
+    cause === "provider_exit" ? "the agent runtime process exited" : "the T3 server restarted";
+  const section = (heading: string, entries: ReadonlyArray<Work>) => {
+    const omitted = entries.length - MAX_NOTE_ENTRIES;
+    return entries.length === 0
+      ? []
+      : [
+          [
+            heading,
+            ...entries.slice(0, MAX_NOTE_ENTRIES).map((entry) => `- ${entry.kind}: ${entry.label}`),
+            ...(omitted > 0 ? [`- and ${omitted} more`] : []),
+          ].join("\n"),
+        ];
+  };
   return [
-    `Note: ${cause === "provider_exit" ? "the agent runtime process exited" : "the T3 server restarted"}, and this background work was cancelled before it finished. It will not report back on its own, so resume or restart what you still need and wait for its result:`,
-    ...work.slice(0, MAX_NOTE_ENTRIES).map((entry) => `- ${entry.kind}: ${entry.label}`),
-    ...(omitted > 0 ? [`- and ${omitted} more`] : []),
-  ].join("\n");
+    ...section(
+      `Note: ${event}, and this background work was cancelled before it finished. It will not report back on its own, so resume or restart what you still need and wait for its result:`,
+      work.filter((entry) => entry.unconfirmed !== true),
+    ),
+    ...section(
+      `Note: ${event}, which terminated this background work if it was still running. It was last reported running and may have finished before that, so check whether it finished before you start it again:`,
+      work.filter((entry) => entry.unconfirmed === true),
+    ),
+  ].join("\n\n");
 }
 
 /** The run's delegated tasks may include ones a Stop interrupted. */
