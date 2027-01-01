@@ -758,6 +758,41 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
       ]),
     );
 
+    // The relay leads the replacement, and its handshake never ends here.
+    const homeWithStalledRelay = (
+      name: string,
+      beforeWifi: ReadonlyArray<ReturnType<typeof Story.advance>>,
+    ) =>
+      onLan(name, [
+        setLanSilent(true),
+        Story.Network.wakeup("network-changed"),
+        ...relayWithin(700),
+        Story.advance("31 seconds"),
+        Connection.watchPhases(box),
+        Connection.setEndpoint(box, { origin: RELAY, socketSilent: true, socketOpenSilent: true }),
+        ...beforeWifi,
+        setLanSilent(false),
+        Story.Network.setStatus("online"),
+        Story.Network.wakeup("network-changed"),
+        Connection.stepUntil(box, { step: "50 millis", maxSteps: 6, preparedUrl: LAN }),
+        Connection.expectState(box, { generation: 3, prepared: { httpBaseUrl: LAN } }),
+        Connection.expectWatchedPhases(box, { all: "connected" }),
+      ]);
+
+    it.effect("goes to the LAN when it was offline just before", () =>
+      homeWithStalledRelay("comes-home-after-offline", [
+        Story.Network.setStatus("offline"),
+        Story.advance("250 millis"),
+      ]),
+    );
+
+    it.effect("goes to the LAN while a check from the old network still waits for it", () =>
+      homeWithStalledRelay("comes-home-during-old-check", [
+        Story.Network.wakeup("application-active-probe"),
+        Story.advance("250 millis"),
+      ]),
+    );
+
     it.effect("keeps a session that still answers", () =>
       onLan("network-change-keeps-live-session", [
         Story.Host.setProbeBehavior(box, { mode: "ok", delay: "80 millis" }),
@@ -859,6 +894,24 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
         ...Array.from({ length: 5 }, () => Story.advance("50 millis")),
         Connection.expectTransport(box, { socketCount: 3 }),
         Connection.stepUntil(box, { step: "50 millis", maxSteps: 10, connected: true }),
+        Connection.expectState(box, { phase: "connected", prepared: { httpBaseUrl: LAN } }),
+      ]),
+    );
+
+    it.effect("does not wait for that second try once every silent route was checked", () =>
+      onLan("stalled-relay-retry-gives-up", [
+        setLanSilent(true),
+        Auth.setHostFault(box, { wsTicket: { status: 503, once: true } }),
+        Connection.setEndpoint(box, { origin: RELAY, socketOpenSilent: true }),
+        Story.Host.dropSockets(box),
+        Story.Client.awaitPhase(box, "backoff"),
+        Story.Client.retryNow(box),
+        ...Array.from({ length: 30 }, () => Story.advance("100 millis")),
+        // The second try is stuck in its handshake when the Wi-Fi comes back.
+        Connection.expectTransport(box, { socketCount: 2 }),
+        setLanSilent(false),
+        Story.Network.wakeup("network-changed"),
+        Connection.stepUntil(box, { step: "50 millis", maxSteps: 4, connected: true }),
         Connection.expectState(box, { phase: "connected", prepared: { httpBaseUrl: LAN } }),
       ]),
     );

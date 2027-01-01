@@ -862,6 +862,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
   });
 
   const betterRouteChecks = yield* Queue.dropping<ConnectedLease>(1);
+  let betterRouteCheckOutdated = Deferred.makeUnsafe<void>();
   const httpOriginChecks = yield* Queue.sliding<ConnectedLease>(1);
   const requestBetterRouteCheck = (lease: ConnectedLease) =>
     routeIndex(lease).pipe(
@@ -869,6 +870,13 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         index > 0 ? Queue.offer(betterRouteChecks, lease).pipe(Effect.asVoid) : Effect.void,
       ),
     );
+  // A check that began on another network can wait long for an address that answers by now.
+  const restartBetterRouteCheck = (lease: ConnectedLease) =>
+    Effect.suspend(() => {
+      const outdated = betterRouteCheckOutdated;
+      betterRouteCheckOutdated = Deferred.makeUnsafe();
+      return Deferred.succeed(outdated, undefined);
+    }).pipe(Effect.andThen(requestBetterRouteCheck(lease)));
   const retryHttpOriginCheck = (lease: ConnectedLease) =>
     isLiveLease(lease).pipe(
       Effect.flatMap((live) =>
@@ -1334,6 +1342,10 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
   const isNetworkChange = (signal: ConnectedLeaseSignal) =>
     signal._tag === "Wakeup" && signal.reason === "network-changed";
 
+  const mayOpenBetterRoute = (signal: ConnectedLeaseSignal) =>
+    (signal._tag === "NetworkChanged" && signal.network !== "offline") ||
+    (signal._tag === "Wakeup" && ConnectionWakeups.resetsRetryBackoff(signal.reason));
+
   const answersQuickly = (routeKind: ConnectionRouteKind | undefined) =>
     routeKind === "loopback" || routeKind === "lan";
 
@@ -1473,12 +1485,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       if (end !== undefined) {
         return end === "reset";
       }
-      if (
-        (next._tag === "NetworkChanged" && next.network !== "offline") ||
-        (next._tag === "Wakeup" && ConnectionWakeups.resetsRetryBackoff(next.reason))
-      ) {
-        yield* requestBetterRouteCheck(lease);
-      }
+      if (mayOpenBetterRoute(next)) yield* restartBetterRouteCheck(lease);
       const probeTimeout = probeTimeoutFor(next, routeKind);
       if (probeTimeout === undefined) {
         continue;
@@ -1646,6 +1653,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
           yield* stopSilentSocketCheck;
           return endDuringProbe === "reset";
         }
+        if (mayOpenBetterRoute(probeEvent.signal)) yield* restartBetterRouteCheck(lease);
         resuming ||= isResume(probeEvent.signal);
         const signalTimeout = probeTimeoutFor(probeEvent.signal, routeKind);
         if (signalTimeout !== undefined) {
@@ -2233,7 +2241,12 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
   );
   yield* keepRunning(
     "better-route-checker",
-    Queue.take(betterRouteChecks).pipe(Effect.flatMap(checkBetterRoutes), Effect.forever),
+    Queue.take(betterRouteChecks).pipe(
+      Effect.flatMap((lease) =>
+        checkBetterRoutes(lease).pipe(Effect.raceFirst(Deferred.await(betterRouteCheckOutdated))),
+      ),
+      Effect.forever,
+    ),
   );
   yield* keepRunning(
     "http-origin-checker",

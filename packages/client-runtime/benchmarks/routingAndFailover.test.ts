@@ -16,10 +16,10 @@ interface RoutingBenchmarkMetric {
 }
 
 const ROUTING_CEILINGS = {
-  "failover-lan-to-tailnet-ms": 4_000,
-  // Tailnet intentionally uses CONNECTION_PROBE_TIMEOUT (15s) on blackhole to tolerate DERP spikes;
-  // this ceiling guards that failover adds <= 1s of overhead on top of that 15s probe.
-  "failover-tailnet-to-relay-ms": 16_000,
+  // A network change dials a replacement at once, so neither waits for the old socket's probe
+  // (3s on a LAN, 15s on a tailnet). The relay also waits out the tailnet's 500ms head start.
+  "failover-lan-to-tailnet-ms": 700,
+  "failover-tailnet-to-relay-ms": 1_200,
   "failover-open-sockets": 1,
   "flapping-lan-drops-in-10m": 2,
   "refused-lan-http-requests-in-30m": 15,

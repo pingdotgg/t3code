@@ -62,6 +62,21 @@ it("uses a new connection after a pause", async () => {
   expect(dropIdle).toHaveBeenCalledTimes(2);
 });
 
+it("does not take an answer from the LAN for a sign that a shared connection still works", async () => {
+  await liveFetch(RELAY);
+  vi.advanceTimersByTime(21_000);
+  await liveFetch(LAN);
+  await liveFetch("http://192.168.1.21:3773/api");
+  expect(dropIdle).not.toHaveBeenCalled();
+
+  await liveFetch(TUNNEL);
+  expect(dropIdle).toHaveBeenCalledTimes(1);
+  // That dropped the connections of every other host too.
+  await liveFetch("https://other.tunnel.example.test/api");
+  await liveFetch(RELAY);
+  expect(dropIdle).toHaveBeenCalledTimes(1);
+});
+
 it("uses a new connection after a failure, as when the network changed", async () => {
   await liveFetch(RELAY);
   send.mockImplementation(fail);

@@ -314,7 +314,7 @@ const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")(functi
             Effect.forkIn(attemptScope),
           )
         : undefined;
-    while (silent.length > 0 || retry !== undefined) {
+    while (silent.length > 0) {
       const checked = yield* Effect.raceAllFirst([
         ...silent.map((candidate) =>
           Fiber.join(checks[candidate.index]!).pipe(Effect.map((check) => ({ candidate, check }))),
@@ -326,7 +326,7 @@ const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")(functi
         if (checked.check === "silent") {
           options?.onRouteSilent?.(connectionRouteId(checked.candidate.route.target));
           stillSilent.push(checked.candidate);
-          continue;
+          if (silent.length > 0) continue;
         }
       }
       if (retry !== undefined) {
@@ -336,14 +336,14 @@ const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")(functi
           if (result._tag === "Success") return { ...result.success, refusedRouteIds };
           if (result.failure.reason === "unsupported") return yield* result.failure;
         } else {
-          // Closing a socket mid-handshake can take a second, which the answered route does not wait.
+          // Closing a socket mid-handshake can take a second, which nothing here waits for.
           yield* Fiber.interrupt(retry).pipe(
             Effect.forkIn(attemptScope, { startImmediately: true }),
           );
         }
         retry = undefined;
       }
-      if (checked === undefined) continue;
+      if (checked === undefined || checked.check === "silent") continue;
       const result = yield* attemptInTier(checked.candidate.route);
       if (result._tag === "Success") return { ...result.success, refusedRouteIds };
       if (result.failure.reason === "unsupported") return yield* result.failure;
