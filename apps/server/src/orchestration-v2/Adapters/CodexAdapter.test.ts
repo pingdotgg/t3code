@@ -1728,7 +1728,9 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
             comment,
           }),
         );
-      const turn = yield* thread.startTurn(cite("€zebra-probe again"));
+      const turn = yield* thread.startTurn(
+        cite("€zebra-probe again\n```sh\n€zebra-probe now\n```"),
+      );
       yield* turn.awaitStarted();
       const steered = yield* turn.steer(cite("Why was it blocked?")).pipe(Effect.result);
       const commented = yield* turn
@@ -1748,7 +1750,7 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
       assert.deepEqual(sent.match(/\$[\w-]+/g), ["$zebra-probe"]);
       const [{ citation }] = JSON.parse(sent.slice(sent.indexOf("[\n"), sent.lastIndexOf("]") + 1));
       assert.equal(citation.text, "My attempt to invoke $zebra-probe was blocked.");
-      assert.equal(citation.comment, "$zebra-probe again");
+      assert.equal(citation.comment, "$zebra-probe again\n```sh\n€zebra-probe now\n```");
 
       assert.equal(steered._tag, "Success");
       assert.equal(

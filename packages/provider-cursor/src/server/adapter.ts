@@ -13,6 +13,7 @@ import {
   splitsSurrogatePair,
   userTextSegmentsOfExpandedCitations,
 } from "@t3tools/shared/assistantCitations";
+import { SKILL_SIGIL } from "@t3tools/shared/composerInlineTokens";
 import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
 import { formatReadToolLabel, formatSearchToolLabel } from "@t3tools/shared/toolActivity";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -3092,9 +3093,11 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
             return rawText;
           const skillsByName = yield* Cache.get(cursorSkills, cwd);
           const skillNames = new Set(skillsByName.keys());
-          const text = rewriteUserTextOfExpandedCitations(ownText, (segment) =>
-            rewriteCursorSkillMentions(segment, skillNames),
-          );
+          const text = SKILL_SIGIL.test(ownText)
+            ? rewriteUserTextOfExpandedCitations(ownText, (segment) =>
+                rewriteCursorSkillMentions(segment, skillNames),
+              )
+            : ownText;
           const invokedNames = new Set(
             userTextSegmentsOfExpandedCitations(text).flatMap((segment) =>
               cursorSlashSkillNames(

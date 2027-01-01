@@ -97,6 +97,7 @@ describe("planClaudeSkillDispatch", () => {
       planClaudeSkillDispatch(expandAssistantCitationsForProvider(text), SKILLS);
     expect(plan(`${quote()} What does this mean?`)).toBeUndefined();
     expect(plan(quote("```\n$review\n```"))).toBeUndefined();
+    expect(plan(quote("Explain `echo $review now\ncontinued`"))).toBeUndefined();
 
     const prose = expandAssistantCitationsForProvider(`$implement ${quote()}`);
     expect(planClaudeSkillDispatch(prose, SKILLS)).toEqual({

@@ -12,6 +12,7 @@ import {
   userTextSegmentsOfExpandedCitations,
   withAssistantCitationComment,
 } from "./assistantCitations.ts";
+import { replaceSkillMentions } from "./composerInlineTokens.ts";
 
 const citation: AssistantCitation = {
   version: 1,
@@ -155,6 +156,22 @@ describe("assistant citation references", () => {
     expect(rewritten.endsWith("</assistant_citations>\n\nThen /review")).toBe(true);
     expect(readProviderContext(rewritten)).toEqual([
       { id: "assistant-quote-1", citation: { ...quote, comment: "```sh\n/review" } },
+    ]);
+  });
+
+  it("keeps code that spans lines in a comment inert and as written", () => {
+    const comment = "$review, not `echo $deploy now\r\ncontinued`\n```\n$deploy\n```";
+    const expanded = expandAssistantCitationsForProvider(
+      serializeAssistantCitation({ ...citation, comment }),
+    );
+    const rewritten = rewriteUserTextOfExpandedCitations(expanded, (text) =>
+      replaceSkillMentions(text, (name) => `/${name}`),
+    );
+    expect(readProviderContext(rewritten)).toEqual([
+      {
+        id: "assistant-quote-1",
+        citation: { ...citation, comment: comment.replace("$review", "/review") },
+      },
     ]);
   });
 

@@ -67,8 +67,8 @@ export function planClaudeSkillDispatch(
     )
     .at(-1);
   const lastInComment = comments
-    .flatMap((text) =>
-      knownMentions(text).map(({ name, end }) => ({ name, trailing: text.slice(end) })),
+    .flatMap(({ text, scan }) =>
+      knownMentions(scan).map(({ name, end }) => ({ name, trailing: text.slice(end) })),
     )
     .at(-1);
   const last = lastInProse ?? lastInComment;

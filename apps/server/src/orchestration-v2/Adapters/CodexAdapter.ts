@@ -109,6 +109,7 @@ import {
 } from "@t3tools/shared/assistantCitations";
 import {
   matchSkillMentions,
+  replaceSkillMentions,
   SKILL_MENTION_PATTERN,
   SKILL_SIGIL,
 } from "@t3tools/shared/composerInlineTokens";
@@ -566,17 +567,19 @@ function codexItemStatus(status: "inProgress" | "completed" | "failed" | "declin
   }
 }
 
+const OTHER_SKILL_SIGIL = /(?!\$)\p{Sc}/u;
+
 /**
  * The composers let a skill be typed with any currency sigil (`€review`), but
  * Codex only parses `$name` as a skill mention, and would do so in a quoted reply too.
  */
 function codexSkillMentionText(text: string): string {
-  if (!SKILL_SIGIL.test(text)) return text;
-  return escapeAssistantCitationQuoteSigils(
-    rewriteUserTextOfExpandedCitations(text, (segment) =>
-      segment.replace(SKILL_MENTION_PATTERN, "$1$$$2"),
-    ),
-  );
+  const normalized = OTHER_SKILL_SIGIL.test(text)
+    ? rewriteUserTextOfExpandedCitations(text, (segment) =>
+        replaceSkillMentions(segment, (name) => `$${name}`),
+      )
+    : text;
+  return escapeAssistantCitationQuoteSigils(normalized);
 }
 
 function mentionsCodexSkill(text: string, skillNames: ReadonlySet<string>): boolean {
@@ -585,8 +588,11 @@ function mentionsCodexSkill(text: string, skillNames: ReadonlySet<string>): bool
 
 /** A skill named only in a quoted reply is not invoked. */
 function steerInvokesCodexSkill(text: string, skillNames: ReadonlySet<string>): boolean {
-  return userTextSegmentsOfExpandedCitations(text).some((segment) =>
-    mentionsCodexSkill(segment, skillNames),
+  return (
+    SKILL_SIGIL.test(text) &&
+    userTextSegmentsOfExpandedCitations(text).some((segment) =>
+      mentionsCodexSkill(segment, skillNames),
+    )
   );
 }
 

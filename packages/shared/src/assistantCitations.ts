@@ -8,6 +8,8 @@ import {
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
+import { inlineCodeRanges } from "./markdownLinks.ts";
+
 const CITATION_PROTOCOL = "t3-citation:";
 const CITATION_HREF_PREFIX = `${CITATION_PROTOCOL}//v1/`;
 // Percent encoding needs up to nine characters per UTF-16 code unit; 1k covers keys and offsets.
@@ -171,14 +173,6 @@ export function neutralizeAssistantCitationSlashCommands(
   );
 }
 
-/** Codex loads any `$skill` it finds in the prompt. As a JSON escape the quote still reads the same. */
-export function escapeAssistantCitationQuoteSigils(prompt: string): string {
-  if (!prompt.includes("<assistant_citations>")) return prompt;
-  return prompt.replace(CITATIONS_BLOCK, (block) =>
-    block.replace(QUOTED_CITATION_FIELD, (field) => field.replaceAll("$", "\\u0024")),
-  );
-}
-
 function encodeExpandedCitations(
   citations: ReadonlyArray<{ readonly id: string; readonly citation: AssistantCitation }>,
 ): string {
@@ -223,25 +217,55 @@ const decodeExpandedCitations = Schema.decodeUnknownOption(
 
 function expandedCitationBlocks(prompt: string) {
   if (!prompt.includes("<assistant_citations>")) return [];
-  return Array.from(prompt.matchAll(EXPANDED_CITATIONS)).flatMap((match) =>
-    Option.match(decodeExpandedCitations(match[1]), {
+  return Array.from(prompt.matchAll(EXPANDED_CITATIONS)).flatMap((match) => {
+    const block = { source: match[0], data: match[1]!, start: match.index };
+    // Only a comment holds user text, so other quotes need no decoding.
+    if (!block.data.includes('"comment": ')) return [{ ...block, entries: [] }];
+    return Option.match(decodeExpandedCitations(block.data), {
       onNone: () => [],
-      onSome: (entries) => [{ source: match[0], data: match[1]!, start: match.index, entries }],
-    }),
+      onSome: (entries) => [{ ...block, entries }],
+    });
+  });
+}
+
+/** Codex loads any `$skill` it finds in the prompt. As a JSON escape the quote still reads the same. */
+export function escapeAssistantCitationQuoteSigils(prompt: string): string {
+  return prompt.replace(EXPANDED_CITATIONS, (block) =>
+    block.replace(QUOTED_CITATION_FIELD, (field) => field.replaceAll("$", "\\u0024")),
   );
 }
 
 /**
+ * Skill matching knows only inline code that closes on its own line, so line breaks inside a
+ * comment's code spans become other whitespace of the same length.
+ */
+function joinInlineCodeLines(comment: string): string {
+  if (!/`[^`]*[\r\n]/.test(comment)) return comment;
+  let joined = "";
+  let cursor = 0;
+  for (const [start, end] of inlineCodeRanges(comment)) {
+    const code = comment.slice(start, end).replaceAll("\n", "\v").replaceAll("\r", "\f");
+    joined += comment.slice(cursor, start) + code;
+    cursor = end;
+  }
+  return joined + comment.slice(cursor);
+}
+
+/**
  * What the user wrote in an expanded prompt, without the quotes. Each piece is its own Markdown, so
- * a code fence left open in one does not reach the next.
+ * a code fence left open in one does not reach the next. Match skills in a comment's `scan`, whose
+ * offsets are those of its `text`.
  */
 export function userTextOfExpandedCitations(prompt: string) {
   const prose: { text: string; start: number }[] = [];
-  const comments: string[] = [];
+  const comments: { text: string; scan: string }[] = [];
   let cursor = 0;
   for (const { source, start, entries } of expandedCitationBlocks(prompt)) {
     prose.push({ text: prompt.slice(cursor, start), start: cursor });
-    for (const { citation } of entries) if (citation.comment) comments.push(citation.comment);
+    for (const { citation } of entries) {
+      const text = citation.comment;
+      if (text) comments.push({ text, scan: joinInlineCodeLines(text) });
+    }
     cursor = start + source.length;
   }
   prose.push({ text: prompt.slice(cursor), start: cursor });
@@ -250,7 +274,7 @@ export function userTextOfExpandedCitations(prompt: string) {
 
 export function userTextSegmentsOfExpandedCitations(prompt: string): string[] {
   const { prose, comments } = userTextOfExpandedCitations(prompt);
-  return [...prose.map(({ text }) => text), ...comments];
+  return [...prose.map(({ text }) => text), ...comments.map(({ scan }) => scan)];
 }
 
 /** Rewrites the segments above and leaves the quotes as they are. */
@@ -266,10 +290,12 @@ export function rewriteUserTextOfExpandedCitations(
     const rewritten = entries.map((entry) => {
       const { comment } = entry.citation;
       if (!comment) return entry;
-      const next = rewrite(comment);
-      if (next === comment) return entry;
+      const scan = joinInlineCodeLines(comment);
+      const next = rewrite(scan);
+      if (next === scan) return entry;
       changed = true;
-      return { ...entry, citation: { ...entry.citation, comment: next } };
+      const restored = scan === comment ? next : next.replaceAll("\v", "\n").replaceAll("\f", "\r");
+      return { ...entry, citation: { ...entry.citation, comment: restored } };
     });
     text += changed
       ? source.replace(data, () => `${encodeExpandedCitations(rewritten)}\n`)

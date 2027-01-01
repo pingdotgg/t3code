@@ -1203,7 +1203,7 @@ describe("PiAdapter", () => {
           end: 16,
           prefix: "",
           suffix: "",
-          comment: "$review this, not `echo $deploy now`",
+          comment: "$review this, not `echo $deploy\nnow`",
         }),
       );
       const own = `$review \`echo $deploy now\` ${cited}`;

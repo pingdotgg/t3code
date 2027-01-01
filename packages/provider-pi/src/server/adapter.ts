@@ -820,10 +820,10 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
               skips.push(start + code.start, start + code.end);
             proseEnd = start + text.length;
           }
-          commentMentions = comments.flatMap((text) =>
+          commentMentions = comments.flatMap(({ scan }) =>
             excludeMarkdownCode(
-              text,
-              Array.from(text.matchAll(PI_SKILL_MENTION_PATTERN), (match) => ({
+              scan,
+              Array.from(scan.matchAll(PI_SKILL_MENTION_PATTERN), (match) => ({
                 source: match[0],
                 start: match.index,
                 end: match.index + match[0].length,
