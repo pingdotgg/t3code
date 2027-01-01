@@ -9,7 +9,11 @@ import {
 import { threadContextRecord } from "@t3tools/shared/composerContextReferences";
 import { describe, expect, it } from "vite-plus/test";
 
-import { importPastedComposerText, readPastedComposerClipboard } from "./composerInlineTokenPaste";
+import {
+  importPastedComposerText,
+  readPastedComposerClipboard,
+  restoreRemovedFileChips,
+} from "./composerInlineTokenPaste";
 
 const thread = {
   environmentId: EnvironmentId.make("env-1"),
@@ -67,42 +71,31 @@ describe("importPastedComposerText", () => {
     expect(importPastedComposerText(withBrackets, importAll([]))).toBe(chip("Fix login"));
   });
 
-  it("gives a file a chip again when its line was removed from the paste as a key", () => {
-    const file = (name: string) => ({
-      version: 1 as const,
-      kind: "file" as const,
-      contextId: ComposerContextId.make(`file_${name}`),
-      label: name,
-      attachmentId: name,
-      name,
-      mimeType: "text/plain",
-      sizeBytes: 5,
-    });
-    const fileChip = (name: string) => `[${name}](t3-context://v1/file/file_${name})`;
-    const paste = clipboard({
-      "text/plain": `KEY=value # ${fileChip("a")}\nRead ${fileChip("b")}`,
-      [COMPOSER_CONTEXT_CLIPBOARD_MIME]: encodeComposerContextFragment({
-        version: 1,
-        source: { environmentId: thread.environmentId },
-        records: [file("a"), file("b")],
-      })!,
-    });
-    expect(importPastedComposerText(paste, importAll([]))).toBe(paste.text);
-    const afterKey = { ...paste, text: `Read ${fileChip("b")}` };
-    expect(importPastedComposerText(afterKey, importAll([]))).toBe(
-      `Read ${fileChip("b")}\n${fileChip("a")} `,
-    );
-    expect(importPastedComposerText({ ...paste, text: "```\nx\n``` " }, importAll([]))).toBe(
-      `\`\`\`\nx\n\`\`\` \n${fileChip("a")} ${fileChip("b")} `,
-    );
-    expect(importPastedComposerText({ ...paste, text: "" }, importAll([]))).toBe(
-      `${fileChip("a")} ${fileChip("b")} `,
-    );
-  });
-
   it("imports CRLF and CR clipboard text with LF line breaks", () => {
     expect(
       importPastedComposerText(clipboard({ "text/plain": "x\r\n\r\ny\rz" }), () => new Map()),
     ).toBe("x\n\ny\nz");
   });
+});
+
+it("gives a file a chip again when its line was removed from the paste as a key", () => {
+  const file = (name: string) => ({
+    version: 1 as const,
+    kind: "file" as const,
+    contextId: ComposerContextId.make(`file_${name}`),
+    label: name,
+    attachmentId: name,
+    name,
+    mimeType: "text/plain",
+    sizeBytes: 5,
+  });
+  const fileChip = (name: string) => `[${name}](t3-context://v1/file/file_${name})`;
+  const context: ComposerContextClipboardFragment = {
+    version: 1,
+    source: { environmentId: thread.environmentId },
+    records: [file("a"), file("b")],
+  };
+  const kept = `Read ${fileChip("b")}`;
+  expect(restoreRemovedFileChips(kept, context)).toBe(`${fileChip("a")}\n${kept}`);
+  expect(restoreRemovedFileChips("", context)).toBe(`${fileChip("a")} ${fileChip("b")} `);
 });

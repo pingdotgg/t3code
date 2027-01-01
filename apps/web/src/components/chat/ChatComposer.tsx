@@ -30,6 +30,7 @@ import {
   type PastedComposerClipboard,
   readPastedComposerClipboard,
   readPastedPlainText,
+  restoreRemovedFileChips,
 } from "../composerInlineTokenPaste";
 import {
   createPendingUserInputVoicePersistentDraft,
@@ -4220,7 +4221,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       if (!paste.text) return true;
     }
     const remaining = importPastedComposerText(
-      { ...clipboard, text: paste.text },
+      {
+        ...clipboard,
+        // A question answer keeps its files without chips.
+        text: questionAttachmentTarget
+          ? paste.text
+          : restoreRemovedFileChips(paste.text, clipboard.context),
+      },
       importContextFragment,
     );
     if (selection && (remaining || selection.start !== selection.end)) {

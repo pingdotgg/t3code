@@ -70,6 +70,24 @@ export function readPastedComposerClipboard(
 
 export type PastedComposerClipboard = ReturnType<typeof readPastedComposerClipboard>;
 
+/** Gives a file whose chip went out with a pasted key's line a new one; a file without one leaves the draft. */
+export function restoreRemovedFileChips(
+  remainingText: string,
+  context: PastedComposerClipboard["context"],
+): string {
+  const keptIds = new Set<string>(
+    collectComposerContextReferences(remainingText).map((occurrence) => occurrence.contextId),
+  );
+  const chips = (context?.records ?? []).flatMap((record) =>
+    record.kind === "file" && !keptIds.has(record.contextId)
+      ? [formatComposerContextReference({ ...record, kind: "file" })]
+      : [],
+  );
+  if (chips.length === 0) return remainingText;
+  // Before the text: after it, a chip could land inside an open code block or undo a closing fence.
+  return `${chips.join(" ")}${remainingText ? "\n" : " "}${remainingText}`;
+}
+
 export function importPastedComposerText(
   { text: pastedText, context: fragment }: PastedComposerClipboard,
   importContextFragment?: (
@@ -78,17 +96,6 @@ export function importPastedComposerText(
 ): string {
   const rewrittenIds =
     fragment && fragment.records.length > 0 ? importContextFragment?.(fragment) : null;
-  // A removed key line can take a file's chip with it, and a file without one leaves the draft.
-  const keptIds = new Set<string>(
-    collectComposerContextReferences(pastedText).map((occurrence) => occurrence.contextId),
-  );
-  // A new line, because a chip after a closing code fence would reopen the code block.
-  let separator = !pastedText || pastedText.endsWith("\n") ? "" : "\n";
-  for (const record of fragment?.records ?? []) {
-    if (record.kind !== "file" || keptIds.has(record.contextId)) continue;
-    pastedText += `${separator}${formatComposerContextReference({ ...record, kind: "file" })} `;
-    separator = "";
-  }
   if (!rewrittenIds || rewrittenIds.size === 0) return pastedText;
   const nextId = (contextId: string) => {
     const id = rewrittenIds.get(contextId);
