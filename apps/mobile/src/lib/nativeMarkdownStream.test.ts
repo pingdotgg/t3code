@@ -58,6 +58,13 @@ const replies = {
     "See /Users/me/x.ts[docs](https://x.dev/a).",
     "And /tmp/b.ts too.",
   ].join("\n\n"),
+  "file links without a slash between plain blocks": [
+    "Plain **opening** text.",
+    "See C:\\work\\a.ts[notes](#a).",
+    "Run `app.ts:42` first.",
+    "> Plain quote",
+    "Then C:\\work\\b.ts too.",
+  ].join("\n\n"),
   "CRLF line endings": "One `src/a.ts`\r\n\r\ntwo https://example.com\r\n",
 };
 
@@ -79,6 +86,20 @@ describe("nativeMarkdown", () => {
       expect(streamed.markdown).toBe(whole.markdown);
       expect([...streamed.fileHrefs]).toEqual([...whole.fileHrefs]);
     }
+  });
+
+  it("links drive paths and bare file names in a reply without a slash", () => {
+    const reply = replies["file links without a slash between plain blocks"];
+    const { markdown } = nativeMarkdown(reply, { fileLink, math: false, fileEmbedLabel });
+    expect(markdown).toBe(
+      [
+        "Plain **opening** text.",
+        String.raw`See [C:\\work\\a.ts](<C:\\work\\a.ts>)[notes](#a).`,
+        "Run [app.ts:42](<app.ts:42>) first.",
+        "> Plain quote",
+        String.raw`Then [C:\\work\\b.ts](<C:\\work\\b.ts>) too.`,
+      ].join("\n\n"),
+    );
   });
 
   it("prepares a finished block once while the reply grows", () => {
