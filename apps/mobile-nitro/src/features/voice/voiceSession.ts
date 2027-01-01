@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
   VoiceInputController,
+  retriesKeptDictation,
   resolveVoiceInputState,
   VoiceTranscriptionError,
   throwIfVoiceTranscriptionAborted,
@@ -220,8 +221,9 @@ class GlobalVoiceSession {
   }
 
   start(target: VoiceInputTarget): Promise<void> {
-    const recordingHandler =
-      target.recordingHandler ?? this.controller?.retryHandler(target.ownerKey) ?? null;
+    const recordingHandler = retriesKeptDictation(this.snapshot, target.ownerKey)
+      ? null
+      : (target.recordingHandler ?? this.controller?.retryHandler(target.ownerKey) ?? null);
     const rawAudio = recordingHandler !== null;
     if (!canStartVoice(rawAudio)) return Promise.resolve();
     const controller = this.ensureController();

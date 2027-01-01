@@ -55,6 +55,7 @@ import { appAtomRegistry } from "./atom-registry";
 import { restoredNewTaskDraftKey } from "./new-task-draft-key";
 import {
   clearPendingThreadCreationOutcome,
+  launchingCreationIds,
   pendingThreadCreationOutcomesAtom,
   recordPendingThreadCreationOutcome,
 } from "./pending-thread-creation";
@@ -63,7 +64,8 @@ import { environmentProjects } from "./projects";
 import { environmentServerConfigsAtom, serverEnvironment } from "./server";
 import { uploadComposerAttachmentShared } from "./composer-attachment-uploads";
 import { gitEnvironment } from "./git";
-import { environmentSession, readEnvironmentScope, sessionHasScope } from "./session";
+import { environmentsGranting } from "./launch-fresh";
+import { readEnvironmentScope } from "./session";
 import {
   confirmThreadOutboxMessageQueued,
   threadOutboxManager,
@@ -184,6 +186,7 @@ function beginDispatchingQueuedMessage(queuedMessageId: MessageId): void {
 }
 
 function finishDispatchingQueuedMessage(queuedMessageId: MessageId): void {
+  launchingCreationIds.delete(queuedMessageId);
   const { [queuedMessageId]: _finished, ...others } = appAtomRegistry.get(
     dispatchingQueuedMessageIdsAtom,
   );
@@ -686,26 +689,21 @@ const preserveUploadedAttachmentsForEditor = Effect.fn(
 
 const deliveryInputsAtom = Atom.make((get) => {
   const connectedEnvironments = get(workspaceConnections.environmentsAtom);
-  const operableEnvironments = new Set<EnvironmentId>();
-  for (const { environmentId } of connectedEnvironments) {
-    if (
-      sessionHasScope(
-        get(environmentSession.sessionStateAtom(environmentId)),
-        AuthOrchestrationOperateScope,
-      )
-    ) {
-      operableEnvironments.add(environmentId);
-    }
-  }
+  const shellStatuses = get(threadOutboxShellStatusesAtom);
   return {
     editingQueuedMessageIds: get(editingQueuedMessageIdsAtom),
     queuedMessagesByThreadKey: get(threadOutboxManager.queuedMessagesByThreadKeyAtom),
-    shellStatuses: get(threadOutboxShellStatusesAtom),
+    shellStatuses,
     threads: get(environmentThreadShells.threadShellsAtom),
     projects: get(environmentProjects.projectsAtom),
     serverConfigs: get(environmentServerConfigsAtom),
     connectedEnvironments,
-    operableEnvironments,
+    operableEnvironments: environmentsGranting(
+      get,
+      AuthOrchestrationOperateScope,
+      connectedEnvironments.map(({ environmentId }) => environmentId),
+      shellStatuses,
+    ),
   };
 }).pipe(Atom.withLabel("mobile:thread-outbox:delivery-inputs"));
 
@@ -1268,6 +1266,7 @@ export function createThreadOutboxDelivery(): {
     }
     const launch = { revision: deliveryRevision, workspace };
     launchedCreations.set(persistedMessage.messageId, launch);
+    launchingCreationIds.add(persistedMessage.messageId);
     const deliveryResult = yield* deliveryCommand(threadEnvironment.startTurn, {
       environmentId: queuedMessage.environmentId,
       input: buildProjectThreadStartTurnInput(
@@ -1613,7 +1612,13 @@ export function createThreadOutboxDelivery(): {
               error,
             }).pipe(Effect.as(false)),
           ),
-          Effect.ensuring(Effect.sync(() => finishDispatchingQueuedMessage(step.messageId))),
+          Effect.ensuring(
+            Effect.sync(() => {
+              // An accepted message whose removal failed stays locked: editing it would send it twice.
+              if (acknowledgedExistingThreadMessageIds.has(step.messageId)) return;
+              finishDispatchingQueuedMessage(step.messageId);
+            }),
+          ),
           Effect.uninterruptible,
         );
         if (sent) clearRetry(step.messageId);
@@ -1673,7 +1678,9 @@ export function createThreadOutboxDelivery(): {
 
     const queuedMessageIds = new Set(queued.map((message) => message.messageId));
     for (const messageId of acknowledgedExistingThreadMessageIds) {
-      if (!queuedMessageIds.has(messageId)) acknowledgedExistingThreadMessageIds.delete(messageId);
+      if (queuedMessageIds.has(messageId)) continue;
+      acknowledgedExistingThreadMessageIds.delete(messageId);
+      finishDispatchingQueuedMessage(messageId);
     }
     for (const messageId of launchedCreations.keys()) {
       if (!queuedMessageIds.has(messageId)) launchedCreations.delete(messageId);

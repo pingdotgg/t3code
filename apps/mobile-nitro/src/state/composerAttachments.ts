@@ -1,9 +1,16 @@
 import { useAtomValue } from "@effect/atom-react";
 import { ConnectionTransientError } from "@t3tools/client-runtime/connection";
+import {
+  errorDisplayMessage,
+  resolveMarkedText,
+  translatableDetail,
+  translatableError,
+} from "@t3tools/client-runtime/errors";
 import { decodeUndeclaredUtf8Html } from "@t3tools/client-runtime/file-preview";
 import { IMAGE_ATTACHMENT_MAX_EDGE } from "@t3tools/client-runtime/image-attachment-size";
 import {
   ATTACHMENT_UPLOADS_PER_ENVIRONMENT,
+  attachmentUploadAdvice,
   attachmentUploadError,
   type AttachmentUploadStatus,
   createAttachmentUploadRegistry,
@@ -59,7 +66,7 @@ import { randomUUID, t3Platform } from "../platform/native.ts";
 import { showAlert, showCameraError } from "../ui/uikit.ts";
 import { discardAttachmentFiles } from "./attachmentCache.ts";
 import { assetEnvironment } from "./assets.ts";
-import { readComposerDraft, setNewChatTarget } from "./composerDrafts.ts";
+import { readComposerDraft, setComposerDraftFiles, setNewChatTarget } from "./composerDrafts.ts";
 import { environmentPresentations } from "./environments.ts";
 import { readPreferences } from "./preferences.ts";
 import { appAtomRegistry } from "./registry.ts";
@@ -310,8 +317,10 @@ async function transfer(
     if (signal.aborted) throw cause;
     onTransportFailure();
     // Native rejections carry the platform's full error dump (NSError userInfo, stack traces).
-    throw new Error(
-      mNow(msg`Could not upload '${{ name: attachment.name }}'. Check the connection and retry.`),
+    throw Object.assign(
+      translatableError(
+        msg`Could not upload '${{ name: attachment.name }}'. Check the connection and retry.`,
+      ),
       { cause },
     );
   } finally {
@@ -319,10 +328,16 @@ async function transfer(
     signal.removeEventListener("abort", cancel);
   }
   if (status < 200 || status >= 300) {
-    const detail = `Upload failed for '${attachment.name}' (${status}).`;
+    const detail =
+      attachmentUploadAdvice(status) ??
+      msg`Upload failed for '${{ name: attachment.name }}' (${{ status: String(status) }}).`;
     throw RETRYABLE_UPLOAD_STATUSES.has(status)
-      ? new ConnectionTransientError({ reason: "remote-unavailable", httpStatus: status, detail })
-      : new Error(detail);
+      ? new ConnectionTransientError({
+          reason: "remote-unavailable",
+          httpStatus: status,
+          ...translatableDetail(detail),
+        })
+      : translatableError(detail);
   }
 }
 
@@ -459,7 +474,12 @@ function setDraft(
   // An unsent new chat saves its files with its picks, including imports that finish after it closed.
   const { newChat, newChatPicks } = readComposerDraft(key);
   if (newChat && newChatPicks) setNewChatTarget(newChat, { ...newChatPicks, attachments });
+  else
+    setComposerDraftFiles(key, environmentId, [...(sendingFiles.get(key) ?? []), ...attachments]);
 }
+
+/** A thread's files on their way out. Its saved draft names them until the send settles. */
+const sendingFiles = new Map<string, ReadonlyArray<DraftAttachment>>();
 
 export function readDraftAttachments(key: string): ReadonlyArray<DraftAttachment> {
   return appAtomRegistry.get(draftsAtom)[key]?.attachments ?? EMPTY;
@@ -522,6 +542,8 @@ export function takeDraftAttachments(
 ): () => void {
   const releases = attachments.map((attachment) => uploads().hold({ environmentId, attachment }));
   const ids = new Set(attachments.map((attachment) => attachment.id));
+  const sending = [...(sendingFiles.get(key) ?? []), ...attachments];
+  if (attachments.length > 0) sendingFiles.set(key, sending);
   // Keep the saved files until the outbox write succeeds and resetNewChat retires the draft.
   setLiveDraft(
     key,
@@ -529,10 +551,18 @@ export function takeDraftAttachments(
     readDraftAttachments(key).filter((attachment) => !ids.has(attachment.id)),
   );
   // A failed send releases before it restores, so let go only once the restored draft holds them.
-  return () =>
+  return () => {
+    // A thread's saved draft named them until the send settled, so a kill mid-send keeps them.
+    const left = (sendingFiles.get(key) ?? []).filter((attachment) => !ids.has(attachment.id));
+    if (left.length > 0) sendingFiles.set(key, left);
+    else sendingFiles.delete(key);
+    if (!readComposerDraft(key).newChat) {
+      setComposerDraftFiles(key, environmentId, [...left, ...readDraftAttachments(key)]);
+    }
     queueMicrotask(() => {
       for (const release of releases) release();
     });
+  };
 }
 
 /** apps/mobile's composerAttachmentUploadBlockReason: a failed upload blocks send until retried. */
@@ -547,11 +577,16 @@ export function attachmentSendBlockReason(
       msg`Remove attachments until there are at most ${{ max: PROVIDER_SEND_TURN_MAX_ATTACHMENTS }}.`,
     );
   }
-  return attachments.some(
-    (attachment) => statuses[uploadKey(environmentId, attachment.id)]?.status === "failed",
-  )
-    ? resolve(msg("Retry or remove the failed attachment"))
-    : null;
+  for (const attachment of attachments) {
+    const status = statuses[uploadKey(environmentId, attachment.id)];
+    if (status?.status === "failed") {
+      return resolveMarkedText(
+        status.i18nMessage ?? [msg("Retry or remove the failed attachment")],
+        resolve,
+      );
+    }
+  }
+  return null;
 }
 
 export function useAttachmentUploadStatuses() {
@@ -619,7 +654,7 @@ export async function uploadAttachmentsForSend(
         onSuccess: (references) => ({ _tag: "Ready" as const, references }),
         onFailure: (error) => ({
           _tag: "Failed" as const,
-          message: error.message,
+          message: errorDisplayMessage(error, mNow) ?? error.message,
           // Only a typed transient failure: native file errors carry the filename in their text.
           temporary: isConnectionTransientError(error.cause),
         }),

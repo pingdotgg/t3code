@@ -1,5 +1,6 @@
 import {
   VoiceInputController,
+  retriesKeptDictation,
   voiceInputBlocksSubmission,
   type VoiceDraftSnapshot,
   type VoiceInputControllerDependencies,
@@ -261,8 +262,9 @@ export class VoiceInputSession {
   }
 
   start(target: VoiceInputTarget): Promise<void> {
-    const recordingHandler =
-      target.recordingHandler ?? this.controller.retryHandler(target.ownerKey);
+    const recordingHandler = retriesKeptDictation(this.snapshot, target.ownerKey)
+      ? null
+      : (target.recordingHandler ?? this.controller.retryHandler(target.ownerKey));
     const rawAudio = Boolean(recordingHandler);
     if (!this.dependencies.canStart(rawAudio)) return Promise.resolve();
     if (voiceInputBlocksSubmission(this.controller.currentState)) return Promise.resolve();
