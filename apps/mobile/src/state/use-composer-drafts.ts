@@ -1583,6 +1583,9 @@ export async function restoreCloudComposerDrafts(accountId: string): Promise<voi
   await waitForComposerDraftsLoaded();
   const cloud = appAtomRegistry.get(composerCloudDraftsAtom);
   const saved = cloud.signedOut[accountId];
+  // Most launches: the same account, with nothing to restore or save.
+  if (!saved && cloud.accountId === accountId && persistTimer === null && !persistRetryNeeded)
+    return;
   if (saved) {
     if (!(await threadOutboxManager.load()))
       throw new Error((await getMessages())(msg("Could not restore queued messages.")));
