@@ -4783,6 +4783,23 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
             expected: { instanceId: codexInstanceId, model: "config-fast" },
           },
           {
+            name: "an inherited option gives way to a picked one it cannot run with",
+            parent: {
+              instanceId: codexInstanceId,
+              model: "partial-model",
+              options: [{ id: "contextWindow", value: "1m" }],
+            },
+            target: { options: { fastMode: true } },
+            expected: {
+              instanceId: codexInstanceId,
+              model: "partial-model",
+              options: [
+                { id: "contextWindow", value: "300k" },
+                { id: "fastMode", value: true },
+              ],
+            },
+          },
+          {
             name: "a configured Flex tier still applies",
             target: { model: "config-flex" },
             expected: { instanceId: codexInstanceId, model: "config-flex" },
@@ -4825,6 +4842,29 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
                   ],
                 },
               })),
+              {
+                slug: "partial-model",
+                name: "partial-model",
+                isCustom: false,
+                capabilities: {
+                  optionDescriptors: [
+                    {
+                      id: "contextWindow",
+                      label: "Context",
+                      type: "select",
+                      options: [
+                        { id: "300k", label: "300K" },
+                        {
+                          id: "1m",
+                          label: "1M",
+                          conflictsWith: [{ id: "fastMode", value: true }],
+                        },
+                      ],
+                    },
+                    { id: "fastMode", label: "Fast", type: "boolean" },
+                  ],
+                },
+              },
               {
                 slug: "ultracode-model",
                 name: "ultracode-model",
@@ -4891,6 +4931,13 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
             ],
           },
         ];
+        const refused = yield* Effect.flip(
+          OrchestratorMcpService.validateModelOptions(providers[0]!, "partial-model", [
+            { id: "contextWindow", value: "1m" },
+            { id: "fastMode", value: true },
+          ]),
+        );
+        assert.include(refused.message, "contextWindow=1m cannot run with fastMode=true.");
         for (const testCase of cases) {
           const commands: Array<OrchestrationV2ServerCommand> = [];
           const parent: ModelSelection = "parent" in testCase ? testCase.parent : inherited;
