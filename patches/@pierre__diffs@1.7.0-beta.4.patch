@@ -872,28 +872,28 @@ index 39d2805..e7c759c 100644
  				bufferAfter: Math.max(0, (lineCount - startingLine - renderedLines) * lineHeight)
  			};
 diff --git a/dist/utils/getFiletypeFromFileName.js b/dist/utils/getFiletypeFromFileName.js
-index c9b75f3..4519516 100644
+index c9b75f3..ed5fb4b 100644
 --- a/dist/utils/getFiletypeFromFileName.js
 +++ b/dist/utils/getFiletypeFromFileName.js
-@@ -369,6 +369,8 @@
- function matchFiletypeFromName(fileName) {
- 	if (CUSTOM_EXTENSION_TO_FILE_FORMAT.has(fileName)) return CUSTOM_EXTENSION_TO_FILE_FORMAT.get(fileName) ?? "text";
- 	if (Object.hasOwn(EXTENSION_TO_FILE_FORMAT, fileName)) return EXTENSION_TO_FILE_FORMAT[fileName] ?? null;
-+	// An .env variant is dotenv whatever its suffix, so .env.local and .env.example match too.
-+	if (/(?:^|[/\\])\.env\.[^/\\]*$/i.test(fileName)) return "dotenv";
- 	const compoundMatch = fileName.match(/\.([^/\\]+\.[^/\\]+)$/);
- 	if (compoundMatch != null) {
- 		if (CUSTOM_EXTENSION_TO_FILE_FORMAT.has(compoundMatch[1])) return CUSTOM_EXTENSION_TO_FILE_FORMAT.get(compoundMatch[1]) ?? "text";
+@@ -376,7 +376,7 @@
+ 	}
+ 	const simpleMatch = fileName.match(/\.([^.]+)$/)?.[1] ?? "";
+ 	if (CUSTOM_EXTENSION_TO_FILE_FORMAT.has(simpleMatch)) return CUSTOM_EXTENSION_TO_FILE_FORMAT.get(simpleMatch) ?? "text";
+-	return Object.hasOwn(EXTENSION_TO_FILE_FORMAT, simpleMatch) ? EXTENSION_TO_FILE_FORMAT[simpleMatch] ?? "text" : null;
++	return Object.hasOwn(EXTENSION_TO_FILE_FORMAT, simpleMatch) ? EXTENSION_TO_FILE_FORMAT[simpleMatch] ?? "text" : /(?:^|[/\\])\.env\.[^/\\]+$/.test(fileName) ? "dotenv" : null;
+ }
+ function replaceCustomExtensions(version, map) {
+ 	if (version <= customExtensionsVersion) return false;
 diff --git a/dist/worker/workerHandlers-YqMSd-dU.js b/dist/worker/workerHandlers-YqMSd-dU.js
-index b42d634..f40e442 100644
+index b42d634..6069a8d 100644
 --- a/dist/worker/workerHandlers-YqMSd-dU.js
 +++ b/dist/worker/workerHandlers-YqMSd-dU.js
-@@ -458,6 +458,8 @@
- function matchFiletypeFromName(fileName) {
- 	if (CUSTOM_EXTENSION_TO_FILE_FORMAT.has(fileName)) return CUSTOM_EXTENSION_TO_FILE_FORMAT.get(fileName) ?? "text";
- 	if (Object.hasOwn(EXTENSION_TO_FILE_FORMAT, fileName)) return EXTENSION_TO_FILE_FORMAT[fileName] ?? null;
-+	// An .env variant is dotenv whatever its suffix, so .env.local and .env.example match too.
-+	if (/(?:^|[/\\])\.env\.[^/\\]*$/i.test(fileName)) return "dotenv";
- 	const compoundMatch = fileName.match(/\.([^/\\]+\.[^/\\]+)$/);
- 	if (compoundMatch != null) {
- 		if (CUSTOM_EXTENSION_TO_FILE_FORMAT.has(compoundMatch[1])) return CUSTOM_EXTENSION_TO_FILE_FORMAT.get(compoundMatch[1]) ?? "text";
+@@ -465,7 +465,7 @@
+ 	}
+ 	const simpleMatch = fileName.match(/\.([^.]+)$/)?.[1] ?? "";
+ 	if (CUSTOM_EXTENSION_TO_FILE_FORMAT.has(simpleMatch)) return CUSTOM_EXTENSION_TO_FILE_FORMAT.get(simpleMatch) ?? "text";
+-	return Object.hasOwn(EXTENSION_TO_FILE_FORMAT, simpleMatch) ? EXTENSION_TO_FILE_FORMAT[simpleMatch] ?? "text" : null;
++	return Object.hasOwn(EXTENSION_TO_FILE_FORMAT, simpleMatch) ? EXTENSION_TO_FILE_FORMAT[simpleMatch] ?? "text" : /(?:^|[/\\])\.env\.[^/\\]+$/.test(fileName) ? "dotenv" : null;
+ }
+ function replaceCustomExtensions(version, map) {
+ 	if (version <= customExtensionsVersion) return false;
