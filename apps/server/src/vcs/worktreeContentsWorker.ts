@@ -39,6 +39,18 @@ function refuseProtected(fs: typeof NodeFS, path: string, dev: number, stat = fs
 const isSubvolumeOrMount = (fs: typeof NodeFS, folder: NodeFS.Stats, parentDev: number) =>
   folder.dev !== parentDev && fs.existsSync("/proc/self/mountinfo");
 
+// Nothing can be renamed out of or deleted from such a folder, such as one copied from the Nix store,
+// until its owner makes it writable. An empty one can be deleted as it is.
+const isReadOnly = (fs: typeof NodeFS, folder: string, { mode } = fs.lstatSync(folder)) => {
+  if (mode & 0o200) return false;
+  try {
+    fs.accessSync(folder, fs.constants.W_OK);
+    return false;
+  } catch (cause) {
+    return (cause as NodeJS.ErrnoException).code === "EACCES" && fs.readdirSync(folder).length > 0;
+  }
+};
+
 const holdsFiles = (fs: typeof NodeFS, folder: string): boolean =>
   fs
     .readdirSync(folder, { withFileTypes: true })
@@ -92,6 +104,7 @@ export function removeWorktreeContents(worktreePath: string, mark: string, serve
   };
   // Links move as links, so nothing outside the tree is followed. `from` goes only once empty.
   const movedLinks: string[] = [];
+  const movedReadOnly: string[] = [];
   let movingBack = false;
   let leftAside = 0;
   const moveTree = (from: string, to: string, { mode, dev } = fs.lstatSync(from)) => {
@@ -109,12 +122,16 @@ export function removeWorktreeContents(worktreePath: string, mark: string, serve
       const folder = entry.isDirectory() ? fs.lstatSync(source) : undefined;
       // Files cannot be renamed out of a subvolume, but the subvolume itself can be renamed. One
       // without files needs neither, and an empty read-only snapshot would fail `moveWhole`.
+      // A read-only folder also moves as one piece, so a killed move never leaves it split.
       const whole =
-        folder !== undefined && isSubvolumeOrMount(fs, folder, dev) && holdsFiles(fs, source);
+        folder !== undefined &&
+        ((isSubvolumeOrMount(fs, folder, dev) && holdsFiles(fs, source)) ||
+          isReadOnly(fs, source, folder));
       // Only a real directory is entered: a link in its place can lead outside the worktree.
       if (existing && (whole || !(folder && existing.isDirectory()))) leftAside++;
       else if (whole && !movingBack) moveWhole(source, target);
-      else if (folder && !whole) moveTree(source, target, folder);
+      else if (whole) renameWhole(source, target);
+      else if (folder) moveTree(source, target, folder);
       else {
         fs.renameSync(source, target);
         if (entry.isSymbolicLink()) movedLinks.push(target);
@@ -123,11 +140,25 @@ export function removeWorktreeContents(worktreePath: string, mark: string, serve
     if (created) fs.chmodSync(to, mode);
     if (leftAside === leftAsideBefore) fs.rmdirSync(from);
   };
+  // A folder must be writable to get another parent. It keeps its mode, also when the move fails.
+  const renameWhole = (from: string, to: string) => {
+    const stat = fs.lstatSync(from);
+    if (!isReadOnly(fs, from, stat)) return fs.renameSync(from, to);
+    let folder = from;
+    fs.chmodSync(from, stat.mode | 0o200);
+    try {
+      fs.renameSync(from, to);
+      folder = to;
+    } finally {
+      fs.chmodSync(folder, stat.mode);
+    }
+  };
   // Deleting what moved as one piece must not stop partway, so whatever would have refused to
   // move refuses here.
   const moveWhole = (from: string, to: string) => {
     refuseMountPoints(fs, from);
     const links: string[] = [];
+    const readOnly: string[] = [];
     const inspect = (directory: string, parentDev?: number) => {
       const folder = fs.lstatSync(directory);
       const dev =
@@ -136,7 +167,11 @@ export function removeWorktreeContents(worktreePath: string, mark: string, serve
           : parentDev;
       refuseProtected(fs, directory, dev, folder);
       const entries = fs.readdirSync(directory, { withFileTypes: true });
-      if (entries.length > 0) fs.accessSync(directory, fs.constants.W_OK | fs.constants.X_OK);
+      if (isReadOnly(fs, directory, folder)) {
+        fs.accessSync(directory, fs.constants.X_OK);
+        readOnly.push(NodePath.join(to, NodePath.relative(from, directory)));
+      } else if (entries.length > 0)
+        fs.accessSync(directory, fs.constants.W_OK | fs.constants.X_OK);
       for (const entry of entries) {
         const source = NodePath.join(directory, entry.name);
         if (entry.isDirectory()) inspect(source, dev);
@@ -147,8 +182,9 @@ export function removeWorktreeContents(worktreePath: string, mark: string, serve
     };
     inspect(from);
     stopWithServer();
-    fs.renameSync(from, to);
+    renameWhole(from, to);
     for (const link of links) movedLinks.push(link);
+    for (const folder of readOnly) movedReadOnly.push(folder);
   };
   // Beside the worktree, so the moves stay on its filesystem.
   const prefix = `${worktreePath}.removing-`;
@@ -194,6 +230,8 @@ export function removeWorktreeContents(worktreePath: string, mark: string, serve
     }
     throw cause;
   }
+  // Only now that nothing moves back. `moveWhole` has shown that these accept a new mode.
+  for (const folder of movedReadOnly) fs.chmodSync(folder, fs.lstatSync(folder).mode | 0o200);
   // A link into the worktree, such as a junction Next.js keeps in `.next`, now points nowhere.
   // Electron 44's rmSync on Windows returns without deleting anything from a tree that holds one.
   for (const link of movedLinks) fs.unlinkSync(link);
