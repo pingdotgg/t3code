@@ -3841,29 +3841,32 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           if (awaitedIds.size === 0) return [];
           const tasks: Array<OrchestrationV2PendingBackgroundTask> = [];
           const seen = new Set<string>();
-          const appendIfRunning = (toolCallId: string, tool: AcpToolCallState | undefined) => {
+          const appendIfRunning = (toolCallId: string, owner: ActiveAcpTurn) => {
+            const tool = owner.tools.get(toolCallId);
             if (seen.has(toolCallId) || tool === undefined) return;
             const status = toolStatus(tool.status);
             if (status !== "pending" && status !== "running") return;
             seen.add(toolCallId);
             const description = tool.command?.trim() || tool.title?.trim() || undefined;
+            const startedAt = owner.toolStartedAt.get(toolCallId);
             tasks.push({
               taskId: toolCallId,
               kind: "command",
               ...(description === undefined ? {} : { description }),
+              ...(startedAt === undefined ? {} : { startedAt: DateTime.formatIso(startedAt) }),
               awaited: true,
             });
           };
           if (activeContext !== undefined && activeContext.nativeThreadId === nativeThreadId) {
             for (const toolCallId of awaitedIds.keys()) {
-              appendIfRunning(toolCallId, activeContext.tools.get(toolCallId));
+              appendIfRunning(toolCallId, activeContext);
             }
           }
           const detached = yield* Ref.get(detachedUnawaitedTools);
           for (const toolCallId of awaitedIds.keys()) {
             const owner = detached.get(toolCallId);
             if (owner === undefined || owner.nativeThreadId !== nativeThreadId) continue;
-            appendIfRunning(toolCallId, owner.tools.get(toolCallId));
+            appendIfRunning(toolCallId, owner);
           }
           return tasks;
         });

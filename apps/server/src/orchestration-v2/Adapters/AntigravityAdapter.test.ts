@@ -3952,8 +3952,10 @@ describe("AntigravityAdapter mid-turn restart recovery", () => {
           "running",
         );
         assert.deepEqual(
-          agy.harness.eventsOf("provider_thread.updated").at(-1)?.providerThread
-            .pendingBackgroundTasks,
+          agy.harness
+            .eventsOf("provider_thread.updated")
+            .at(-1)
+            ?.providerThread.pendingBackgroundTasks?.map(({ startedAt: _, ...task }) => task),
           pendingTask,
         );
         assert.isTrue(yield* agy.harness.session.hasPendingBackgroundWork!);
@@ -3977,8 +3979,10 @@ describe("AntigravityAdapter mid-turn restart recovery", () => {
         assert.isTrue(yield* Deferred.isDone(agy.prompts[1]!.released!));
         assert.isTrue(yield* agy.harness.session.hasPendingBackgroundWork!);
         assert.deepEqual(
-          agy.harness.eventsOf("provider_thread.updated").at(-1)?.providerThread
-            .pendingBackgroundTasks,
+          agy.harness
+            .eventsOf("provider_thread.updated")
+            .at(-1)
+            ?.providerThread.pendingBackgroundTasks?.map(({ startedAt: _, ...task }) => task),
           pendingTask,
         );
 
@@ -4392,9 +4396,20 @@ describe("AntigravityAdapter mid-turn restart recovery", () => {
       assert.equal((yield* turn2.awaitTerminal()).status, "completed");
       const pending = agy.harness.eventsOf("provider_thread.updated").at(-1)
         ?.providerThread.pendingBackgroundTasks;
+      // Counted from the launch three hours before this turn, not from the wait.
+      const launched = agy.harness
+        .eventsOf("turn_item.updated")
+        .find((e) => e.turnItem.type === "command_execution")?.turnItem.startedAt;
+      assert.isDefined(launched);
       assert.deepEqual(
-        pending?.map(({ taskId, awaited }) => ({ taskId, awaited })),
-        [{ taskId: agy.command.toolCallId, awaited: true }],
+        pending?.map(({ taskId, awaited, startedAt }) => ({ taskId, awaited, startedAt })),
+        [
+          {
+            taskId: agy.command.toolCallId,
+            awaited: true,
+            startedAt: DateTime.formatIso(launched!),
+          },
+        ],
       );
     }).pipe(Effect.provide(layerSession)),
   );
@@ -4772,14 +4787,17 @@ describe("AntigravityAdapter mid-turn restart recovery", () => {
         const lost = afterExit[lostIndex];
         assert.equal(lost?.type, "background_work.lost");
         if (lost?.type === "background_work.lost") {
-          assert.deepEqual(lost.tasks, [
-            {
-              taskId: agy.command.toolCallId,
-              kind: "command",
-              description: agy.command.title,
-              awaited: true,
-            },
-          ]);
+          assert.deepEqual(
+            lost.tasks.map(({ startedAt: _, ...task }) => task),
+            [
+              {
+                taskId: agy.command.toolCallId,
+                kind: "command",
+                description: agy.command.title,
+                awaited: true,
+              },
+            ],
+          );
         }
         assert.equal(clearedThread.providerThread.status, reason === "exits" ? "idle" : "active");
       }).pipe(Effect.provide(layerSession)),
