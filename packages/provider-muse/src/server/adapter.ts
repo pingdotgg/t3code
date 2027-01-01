@@ -456,7 +456,9 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
         return status === "running" &&
           item.kind === "subagent" &&
           item.controlStatus === "resultReady"
-          ? "completed"
+          ? item.result?.errorKind
+            ? "failed"
+            : "completed"
           : status;
       };
       const publishChildRoot = Effect.fnUntraced(function* (

@@ -1240,6 +1240,21 @@ describe("MuseAdapter", () => {
         (event) => event.message.threadId === childThreadId && event.message.role === "assistant",
       );
       assert.strictEqual(result.message.text, "All done");
+      // A failed child ends like a finished one; only `errorKind` tells them apart.
+      yield* fake.emit("item/started", {
+        turnId: nativeId,
+        item: subagentItem(nativeId, {
+          itemId: "sub-2",
+          childSessionId: "child-session-2",
+          controlStatus: "resultReady",
+          result: { summary: "Child task failed: API error 400", errorKind: "failed" },
+        }),
+      });
+      const failed = yield* harness.awaitEventOf(
+        "subagent.updated",
+        (event) => event.subagent.nativeTaskRef?.nativeId === "child-session-2",
+      );
+      assert.strictEqual(failed.subagent.status, "failed");
       yield* fake.emit("turn/completed", { turnId: nativeId, terminal: "completed" });
       assert.strictEqual((yield* turn.awaitTerminal()).status, "completed");
     }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),

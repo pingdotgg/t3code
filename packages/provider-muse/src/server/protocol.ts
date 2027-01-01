@@ -52,7 +52,12 @@ export const MuseItem = Schema.Struct({
   role: Schema.optional(Schema.String),
   controlStatus: Schema.optional(Schema.String),
   result: Schema.optional(
-    Schema.Struct({ summary: Schema.String, text: Schema.optional(Schema.String) }),
+    Schema.Struct({
+      summary: Schema.String,
+      text: Schema.optional(Schema.String),
+      /** Present when the child failed; its item still says `inProgress` and `resultReady`. */
+      errorKind: Schema.optional(Schema.String),
+    }),
   ),
   usage: Schema.optional(MuseUsage),
   outcome: Schema.optional(Schema.String),
