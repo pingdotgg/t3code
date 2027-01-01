@@ -147,7 +147,7 @@ export const copyFile = makeIpcMethod({
         const created = yield* fs.makeTempDirectory({ directory: root, prefix: "copy-" });
         directory = created;
         const target = path.join(created, copiedFileName(input.name, platform));
-        yield* download(input.url, target).pipe(
+        const downloadAndMark = download(input.url, target).pipe(
           // Not every file system can hold the mark, and the copy is still what was asked for.
           Effect.andThen(
             markDownloaded(target).pipe(
@@ -156,6 +156,8 @@ export const copyFile = makeIpcMethod({
               ),
             ),
           ),
+        );
+        yield* (original === null ? downloadAndMark : fs.copyFile(original, target)).pipe(
           Effect.andThen(writeFileToClipboard(target)),
           Effect.onError(() =>
             fs.remove(created, { recursive: true, force: true }).pipe(Effect.ignore),
