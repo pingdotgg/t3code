@@ -26,6 +26,7 @@ import {
   CURSOR_TOOL_APPROVAL_UNAVAILABLE,
   type CursorToolApprovalHandler,
 } from "./CursorAgentSdk.ts";
+import { type CursorQuestionHandler, cursorQuestionFlow } from "./questions.ts";
 
 export const T3_MCP_SERVER = "t3-code";
 
@@ -159,9 +160,35 @@ function toolApprovalDecision(
   }
 }
 
+type TurnItemOf<Type> = Extract<OrchestrationV2TurnItem, { type: Type }>;
+
+/** What one request shows the user. */
+type RequestCard =
+  | Pick<
+      TurnItemOf<"approval_request">,
+      "type" | "requestKind" | "prompt" | "reason" | "appName" | "options"
+    >
+  | Pick<TurnItemOf<"user_input_request">, "type" | "questions">;
+
+function approvalCard(approval: CursorApproval): RequestCard {
+  const reason = approval.reason?.trim();
+  return {
+    type: "approval_request",
+    requestKind: approval.requestKind,
+    prompt: approval.prompt,
+    ...(reason ? { reason } : {}),
+    ...(approval.appName ? { appName: approval.appName } : {}),
+    options: APPROVAL_OPTIONS,
+  };
+}
+
+type Response = ProviderAdapter.ProviderAdapterRuntimeRequestResponseInput;
+
 interface PendingApproval {
   readonly owner: ApprovalOwner;
-  readonly answer: Deferred.Deferred<ToolApprovalDecision>;
+  readonly isQuestion: boolean;
+  /** Undefined once withdrawn. */
+  readonly answer: Deferred.Deferred<Response | undefined>;
   readonly withdraw: Effect.Effect<void>;
 }
 
@@ -182,7 +209,7 @@ interface ApprovalTurn {
   readonly onCancel: () => void;
 }
 
-/** The approval requests of one provider session, shown as T3 runtime requests. */
+/** The approval requests and questions of one provider session, shown as T3 runtime requests. */
 export function makeCursorApprovals(deps: {
   readonly idAllocator: IdAllocator.IdAllocatorV2["Service"];
   readonly providerSessionId: OrchestrationV2ProviderSession["id"];
@@ -202,9 +229,10 @@ export function makeCursorApprovals(deps: {
   const ask = Effect.fnUntraced(function* (
     owner: ApprovalOwner,
     turn: ApprovalTurn,
-    approval: CursorApproval,
+    card: RequestCard,
   ) {
     const { input, providerTurnId } = turn;
+    const isQuestion = card.type === "user_input_request";
     const requestId = yield* idAllocator.allocate
       .runtimeRequest({ driver: CURSOR_PROVIDER, providerTurnId })
       .pipe(Effect.orDie);
@@ -224,13 +252,12 @@ export function makeCursorApprovals(deps: {
       id: idAllocator.derive.approvalNode({ requestId }),
       parentNodeId: input.rootNodeId,
       rootNodeId: input.rootNodeId,
-      kind: "approval_request",
+      kind: card.type,
       status: "waiting",
       countsForRun: false,
       runtimeRequestId: requestId,
       checkpointScopeId: null,
     };
-    const reason = approval.reason?.trim();
     const turnItem: OrchestrationV2TurnItem = {
       ...shared,
       id: idAllocator.derive.approvalTurnItem({ requestId }),
@@ -240,25 +267,20 @@ export function makeCursorApprovals(deps: {
       status: "waiting",
       title: null,
       updatedAt: now,
-      type: "approval_request",
+      ...card,
       requestId,
-      requestKind: approval.requestKind,
-      prompt: approval.prompt,
-      ...(reason ? { reason } : {}),
-      ...(approval.appName ? { appName: approval.appName } : {}),
-      options: APPROVAL_OPTIONS,
     };
     const runtimeRequest: OrchestrationV2RuntimeRequest = {
       id: requestId,
       nodeId: node.id,
       providerTurnId,
       nativeRequestRef: null,
-      kind: approval.requestKind,
+      kind: isQuestion ? "user_input" : card.requestKind,
       status: "pending",
       responseCapability: {
         type: "live",
         providerSessionId: deps.providerSessionId,
-        supportsFeedback: true,
+        ...(isQuestion ? {} : { supportsFeedback: true }),
       },
       createdAt: now,
       resolvedAt: null,
@@ -281,11 +303,11 @@ export function makeCursorApprovals(deps: {
         ),
       );
 
-    const answer = Deferred.makeUnsafe<ToolApprovalDecision>();
+    const answer = Deferred.makeUnsafe<Response | undefined>();
     // An answered request is already gone: the server records the user's answer itself.
     const close = Effect.suspend(() => {
       if (!pending.delete(requestId)) return Effect.void;
-      Deferred.doneUnsafe(answer, Exit.succeed(CURSOR_TOOL_APPROVAL_UNAVAILABLE));
+      Deferred.doneUnsafe(answer, Exit.succeed(undefined));
       return Effect.flatMap(DateTime.now, (closedAt) =>
         publish(
           { ...runtimeRequest, status: "cancelled", resolvedAt: closedAt },
@@ -297,8 +319,8 @@ export function makeCursorApprovals(deps: {
 
     return yield* Effect.uninterruptibleMask((restore) =>
       Effect.suspend(() => {
-        if (!owner.open) return Effect.succeed(CURSOR_TOOL_APPROVAL_UNAVAILABLE);
-        pending.set(requestId, { owner, answer, withdraw: close });
+        if (!owner.open) return Effect.undefined;
+        pending.set(requestId, { owner, isQuestion, answer, withdraw: close });
         return publish(runtimeRequest, node, turnItem).pipe(
           Effect.andThen(restore(Deferred.await(answer))),
           Effect.ensuring(close),
@@ -349,11 +371,28 @@ export function makeCursorApprovals(deps: {
                 reason: "T3 Code cannot ask for approval of this kind of action.",
               });
             }
-            return ask(owner, turn, approval);
+            return ask(owner, turn, approvalCard(approval)).pipe(
+              Effect.map((response) =>
+                response?.decision === undefined
+                  ? CURSOR_TOOL_APPROVAL_UNAVAILABLE
+                  : toolApprovalDecision(response.decision, response.feedback),
+              ),
+            );
           }),
+        );
+      const askQuestions: CursorQuestionHandler = (request) =>
+        Deferred.await(opened).pipe(
+          Effect.flatMap((turn) =>
+            cursorQuestionFlow(request, (questions) =>
+              turn === undefined || !owner.open
+                ? Effect.undefined
+                : ask(owner, turn, { type: "user_input_request", questions }),
+            ),
+          ),
         );
       return {
         decide,
+        askQuestions,
         open: (turn: ApprovalTurn) =>
           Effect.suspend(() => {
             owner.onCancel = turn.onCancel;
@@ -363,13 +402,10 @@ export function makeCursorApprovals(deps: {
         close: owner.close,
       };
     },
-    respond: Effect.fn("CursorApprovals.respond")(function* ({
-      requestId,
-      decision,
-      feedback,
-    }: ProviderAdapter.ProviderAdapterRuntimeRequestResponseInput) {
+    respond: Effect.fn("CursorApprovals.respond")(function* (response: Response) {
+      const { requestId, decision } = response;
       const entry = pending.get(requestId);
-      if (entry === undefined || decision === undefined) {
+      if (entry === undefined || (decision === undefined && !entry.isQuestion)) {
         return yield* new ProviderAdapter.ProviderAdapterRuntimeRequestResponseError({
           driver: CURSOR_PROVIDER,
           requestId,
@@ -383,11 +419,11 @@ export function makeCursorApprovals(deps: {
         });
       }
       pending.delete(requestId);
-      if (decision === "cancel") {
+      if (decision === "cancel" && !entry.isQuestion) {
         entry.owner.onCancel();
         yield* entry.owner.close;
       }
-      yield* Deferred.succeed(entry.answer, toolApprovalDecision(decision, feedback));
+      yield* Deferred.succeed(entry.answer, response);
     }, Effect.uninterruptible),
   };
 }

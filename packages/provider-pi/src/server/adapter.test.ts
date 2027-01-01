@@ -2453,6 +2453,52 @@ describe("PiAdapter", () => {
   );
 
   piTest(
+    "hands over the rest of a partly shown sentence before the command it introduces",
+    Effect.gen(function* () {
+      const { fake, harness, thread } = yield* openPi();
+      yield* thread.startTurn("Hello pi");
+      yield* fake.takeRequest("prompt");
+      yield* fake.emitAll(
+        pi.promptAck(),
+        pi.agentStart,
+        pi.assistantStart,
+        pi.textDelta("I'll run "),
+        pi.status("read", "done", "read"),
+      );
+      // The status shows that Pi's chunk was read before the clock passes the flush.
+      yield* harness.awaitEventOf("provider_session.updated", (e) =>
+        (e.providerSession.extensionStatuses ?? []).some((s) => s.key === "read"),
+      );
+      yield* TestClock.adjust(Duration.millis(60));
+      yield* harness.awaitEventOf(
+        "turn_item.updated",
+        (e) => e.turnItem.type === "assistant_message",
+      );
+      yield* fake.emitAll(pi.textDelta("the tests."), {
+        type: "message_update",
+        assistantMessageEvent: {
+          type: "toolcall_start",
+          contentIndex: 1,
+          id: "call_1",
+          toolName: "bash",
+        },
+      });
+      yield* harness.awaitEventOf(
+        "turn_item.updated",
+        (e) => e.turnItem.type === "command_execution",
+      );
+      assert.deepEqual(
+        harness
+          .eventsOf("turn_item.updated")
+          .map((e) =>
+            e.turnItem.type === "assistant_message" ? e.turnItem.text : e.turnItem.type,
+          ),
+        ["I'll run ", "I'll run the tests.", "command_execution"],
+      );
+    }),
+  );
+
+  piTest(
     "does not reconcile a replacement session tree as a native rewind",
     Effect.gen(function* () {
       const { fake, harness, thread } = yield* openPi({
