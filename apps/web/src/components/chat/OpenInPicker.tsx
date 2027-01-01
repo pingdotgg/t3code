@@ -208,7 +208,7 @@ export const OpenInPicker = memo(function OpenInPicker({
   );
 
   const openAndAnnounce = async (editor: EditorId) => {
-    const label = editorLabelForPlatform(editor, navigator.platform, messages);
+    const label = editorLabelForPlatform(editor, navigator.platform, messages, shiftHeld);
     if (await openInEditor(editor)) announce(gt`Opened in ${{ editor: label }}`);
   };
 
