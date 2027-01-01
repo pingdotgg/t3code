@@ -3236,9 +3236,10 @@ const make = Effect.gen(function* () {
             ),
           ));
         const reveal = open.open ?? open.show;
-        const revealPendingAuth = (candidate: ServerTab) =>
-          !candidate.revealed && candidate.dialog?.type === "auth" && !url && reveal !== false;
-        if (existing?.dialog && !revealPendingAuth(existing))
+        // Only the user can answer a sign-in prompt, so a hidden tab must still be revealable.
+        const revealsPendingAuth = () =>
+          !tab.revealed && tab.dialog?.type === "auth" && !url && reveal !== false;
+        if (existing?.dialog && !revealsPendingAuth())
           throw new BrowserControlInterrupted({
             message:
               "A browser dialog is pending. Read preview_status and use preview_dialog first.",
@@ -3248,7 +3249,7 @@ const make = Effect.gen(function* () {
           request.agentSessionId,
           async () => {
             // A new tab's first page may already show a dialog; report it.
-            if (tab.dialog && existing && !revealPendingAuth(tab))
+            if (tab.dialog && existing && !revealsPendingAuth())
               throw new BrowserControlInterrupted({
                 message:
                   "A browser dialog is pending. Read preview_status and use preview_dialog first.",

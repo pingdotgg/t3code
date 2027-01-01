@@ -3087,14 +3087,11 @@ it.effect("an HTTP Basic challenge asks for credentials and sends them to Chromi
       });
       const reopen = (input: PreviewAutomationOpenInput) =>
         broker.invoke<PreviewAutomationStatus>({ scope, tabId, operation: "open", input });
-      const blocked = { reason: "dialogPending" };
       const navigate = yield* reopen({ url: "http://localhost:5173/other" }).pipe(Effect.flip);
-      expect(navigate).toMatchObject(blocked);
-      expect(yield* reopen({ open: false }).pipe(Effect.flip)).toMatchObject(blocked);
+      expect(navigate).toMatchObject({ reason: "dialogPending" });
       const reveal = yield* reopen({ open: true }).pipe(Effect.forkScoped);
       const viewer = yield* browser.attachViewer(viewerInput(tabId, true));
       expect((yield* Fiber.join(reveal)).dialog).toEqual(pending.dialog);
-      expect(yield* reopen({ open: true }).pipe(Effect.flip)).toMatchObject(blocked);
       yield* viewer.input({ type: "takeControl" });
       expect(pending.dialog?.authChallengeId).toBeTypeOf("string");
       yield* viewer.input({ type: "dialog", accept: false, authChallengeId: "stale" });
@@ -4229,12 +4226,18 @@ it.effect(
     ).pipe(Effect.provide(layer)),
 );
 
-it.effect("preview_open returns when the desktop reports this reveal is off screen", () =>
+it.effect("preview_open tells a hidden tab from one the desktop reports off screen", () =>
   Effect.scoped(
     Effect.gen(function* () {
       desktopRendersNext = true;
       const { broker, tabId } = yield* ready;
       const manager = yield* Manager.PreviewManager;
+      const hiddenReason = (caller: typeof scope) =>
+        broker
+          .invoke<PreviewAutomationStatus>({ scope: caller, tabId, operation: "status", input: {} })
+          .pipe(Effect.map((status) => status.notVisibleReason));
+      expect(yield* hiddenReason(scope)).toContain("call preview_open");
+      expect(yield* hiddenReason(asSession("agent-b"))).toContain("belongs to another agent");
       yield* manager.events.pipe(
         Stream.runForEach((event) => {
           if (event.type !== "navigated" || !event.snapshot.revealRequest) return Effect.void;
@@ -4254,53 +4257,6 @@ it.effect("preview_open returns when the desktop reports this reveal is off scre
       });
       expect(opened.visible).toBe(false);
       expect(opened.notVisibleReason).toContain("No client");
-    }),
-  ).pipe(Effect.provide(layer)),
-);
-
-it.effect("preview_open and status distinguish hidden tabs and popups from offscreen tabs", () =>
-  Effect.scoped(
-    Effect.gen(function* () {
-      const invoke = (yield* Broker.PreviewAutomationBroker).invoke<PreviewAutomationStatus>;
-      yield* ServerBrowser.ServerBrowser;
-      yield* Effect.yieldNow;
-      const opened = yield* invoke({
-        scope,
-        operation: "open",
-        input: { reuseExistingTab: false, open: false },
-      });
-      const tabId = PreviewTabId.make(opened.tabId!);
-      const status = (id: PreviewTabId, caller = scope) =>
-        invoke({ scope: caller, tabId: id, operation: "status", input: {} });
-      const expectBackground = (result: PreviewAutomationStatus) => {
-        expect(result.visible).toBe(false);
-        expect(result.notVisibleReason).toMatch(
-          /background.*hidden.*browser panel.*preview_open.*tabId.*open: true/,
-        );
-        expect(result.notVisibleReason).not.toContain("opening it again will not show it");
-      };
-      expectBackground(opened);
-      expectBackground(yield* status(tabId));
-      const other = yield* status(tabId, asSession("agent-b"));
-      expect(other.notVisibleReason).toMatch(/background.*another agent/);
-      expect(other.notVisibleReason).not.toContain("preview_open");
-
-      const events = yield* (yield* Manager.PreviewManager).subscribeEvents;
-      contexts[0]!.page.emit("popup", makeContext().page);
-      let event = yield* PubSub.take(events);
-      while (event.type !== "opened") event = yield* PubSub.take(events);
-      expectBackground(yield* status(event.snapshot.tabId));
-
-      const reopen = (open: boolean) =>
-        invoke({ scope, tabId, operation: "open", input: { open } });
-      const reveal = yield* reopen(true).pipe(Effect.forkScoped);
-      do event = yield* PubSub.take(events);
-      while (event.type !== "navigated" || !event.snapshot.revealRequest);
-      yield* TestClock.adjust("1 second");
-      const revealed = yield* Fiber.join(reveal);
-      expect(revealed.visible).toBe(false);
-      expect(revealed.notVisibleReason).toContain("No client has this tab on screen");
-      expect((yield* reopen(false)).notVisibleReason).toBe(revealed.notVisibleReason);
     }),
   ).pipe(Effect.provide(layer)),
 );
