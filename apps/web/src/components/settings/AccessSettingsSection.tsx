@@ -295,14 +295,19 @@ function AccessSwitch(props: {
       outcome.failed.map(({ environment }) => [environment.environmentId, environment]),
     );
     // One that got the value another way is done: a retry could only undo what was picked after.
-    const release = appAtomRegistry.subscribe(settingsAtom, (entries) => {
-      for (const entry of entries) {
-        if (accessSettingTarget(id, entry)?.on === on) {
-          unsaved.delete(entry.environment.environmentId);
+    const release = appAtomRegistry.subscribe(
+      settingsAtom,
+      (entries) => {
+        for (const entry of entries) {
+          if (accessSettingTarget(id, entry)?.on === on) {
+            unsaved.delete(entry.environment.environmentId);
+          }
         }
-      }
-      if (unsaved.size === 0) toastManager.close(toastId);
-    });
+        if (unsaved.size === 0) toastManager.close(toastId);
+      },
+      { immediate: true },
+    );
+    if (unsaved.size === 0) return release();
     toastManager.add({
       id: toastId,
       onClose: release,
