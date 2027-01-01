@@ -857,6 +857,7 @@ export function AddProjectDestinationScreen() {
         environment.environmentId,
         await resolveHomePath(resolved.path),
         remoteUrl,
+        params.prompt,
       ))
     ) {
       setSubmitting(false);
