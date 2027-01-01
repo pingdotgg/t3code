@@ -554,6 +554,13 @@ export const PullRequestLinkedThreadsResult = Schema.Struct({
 });
 export type PullRequestLinkedThreadsResult = typeof PullRequestLinkedThreadsResult.Type;
 
+export const PullRequestPreviewInput = Schema.Struct({
+  ...PullRequestRef.fields,
+  /** Find out queue membership too, which can take host reads that a plain preview never waits for. */
+  mergeQueue: Schema.optional(Schema.Boolean),
+});
+export type PullRequestPreviewInput = typeof PullRequestPreviewInput.Type;
+
 export const PullRequestPreview = Schema.Struct({
   projectId: ProjectId,
   repository: TrimmedNonEmptyString,

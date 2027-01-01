@@ -312,6 +312,8 @@ export function toPullRequestPreview(
   const pullRequest = result.repository?.pullRequest;
   if (pullRequest == null) return null;
   return {
+    // A server without the field has no merge queues.
+    isInMergeQueue: false,
     ...pullRequest,
     author: toActor(pullRequest.author),
     state: toState(pullRequest),

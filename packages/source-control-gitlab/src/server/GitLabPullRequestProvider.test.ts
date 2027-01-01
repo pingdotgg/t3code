@@ -1085,25 +1085,34 @@ describe("review decisions", () => {
     }),
   );
 
-  it.effect("previews an armed merge request with its merge train", () =>
+  it.effect("reads the merge train of a preview only when asked, apart from the preview", () =>
     Effect.gen(function* () {
-      const previewed = (autoMergeEnabled: boolean) =>
-        providerWith(() => Effect.die("a preview needs no list state"), {
-          getMergeRequestPreview: () => Effect.succeed({ ...detail, autoMergeEnabled }),
-          getProjectMergeCapabilities: () =>
-            autoMergeEnabled
-              ? Effect.succeed({
-                  merge: true,
-                  squash: true,
-                  rebase: false,
-                  mergeTrainsEnabled: true,
-                })
-              : Effect.die("only an armed merge request can be in a train"),
-          getMergeTrainEntry: () => Effect.succeed({ state: "queued", position: 1 }),
-        }).pipe(Effect.flatMap((provider) => provider.getChangeRequestPreview!(reference)));
+      let limited = false;
+      const provider = yield* providerWith(() => Effect.die("a preview needs no list state"), {
+        getMergeRequestPreview: () => Effect.succeed({ ...detail, autoMergeEnabled: true }),
+        getProjectMergeCapabilities: () =>
+          Effect.succeed({ merge: true, squash: true, rebase: false, mergeTrainsEnabled: true }),
+        getMergeTrainEntry: () =>
+          limited
+            ? Effect.fail(
+                new GitLabCli.GitLabCliRateLimitError({
+                  operation: "execute",
+                  command: "glab",
+                  cwd: "/w",
+                  cause: null,
+                }),
+              )
+            : Effect.succeed({ state: "queued", position: 1 }),
+      });
+      const preview = provider.getChangeRequestPreview!;
 
-      expect((yield* previewed(true)).isInMergeQueue).toBe(true);
-      expect((yield* previewed(false)).isInMergeQueue).toBe(false);
+      expect((yield* preview({ ...reference, mergeQueue: true })).isInMergeQueue).toBe(true);
+      limited = true;
+      expect(yield* preview(reference)).toMatchObject({ title: detail.title });
+      expect((yield* preview(reference)).isInMergeQueue).toBeUndefined();
+      // Still reported, so the host's requests pause.
+      const error = yield* Effect.flip(preview({ ...reference, mergeQueue: true }));
+      expect(error.reason).toBe("rate-limited");
     }),
   );
 });

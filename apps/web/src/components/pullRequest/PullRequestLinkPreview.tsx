@@ -70,6 +70,15 @@ export function PullRequestLinkPreview({
         })
       : null,
   );
+  const preview = previewQuery.data;
+  const queueQuery = useEnvironmentQuery(
+    open && preview?.state === "open" && preview.isInMergeQueue === undefined
+      ? pullRequestEnvironment.previewQueue({
+          environmentId: target.environmentId,
+          input: target.input,
+        })
+      : null,
+  );
   // A link to a comment or commit shows that, read from the activity the panel shares.
   const namesSubject =
     parsePullRequestAnchor(originalUrl)?.kind === "timeline" ||
@@ -116,7 +125,6 @@ export function PullRequestLinkPreview({
           },
         })
       : link;
-  const preview = previewQuery.data;
   const card = preview ?? summary;
   const showCard = card !== null || (previewQuery.error !== null && fallback !== undefined);
   const showUrlTooltip = open && previewQuery.error !== null && !showCard;
@@ -127,7 +135,10 @@ export function PullRequestLinkPreview({
           {
             state: card.state,
             isDraft: card.isDraft ?? false,
-            isInMergeQueue: preview?.isInMergeQueue ?? summary?.mergeQueue !== undefined,
+            isInMergeQueue:
+              preview?.isInMergeQueue ??
+              queueQuery.data?.isInMergeQueue ??
+              summary?.mergeQueue !== undefined,
           },
           messages,
         );

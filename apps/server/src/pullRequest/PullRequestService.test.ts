@@ -2254,41 +2254,56 @@ it.effect("keeps routed reads separate when the GitHub account changes", () =>
   }),
 );
 
-it.effect("previews a listed row from the host only when it could be queued", () =>
+it.effect("keeps a listed row as the preview while its queue state is read", () =>
   Effect.gen(function* () {
-    for (const listsOmitMergeQueue of [true, undefined] as const) {
-      const previewed: Array<number> = [];
+    for (const mergeQueues of [true, undefined] as const) {
+      let reads = 0;
+      let failing = true;
       const service = yield* makeService({
         projects: [
           project({ id: "p1", title: "web", workspaceRoot: "/a", repository: "acme/web" }),
         ],
         providers: [
           fakePullRequestProvider(SourceControlProviderKind.make("github"), {
-            ...(listsOmitMergeQueue ? { listsOmitMergeQueue } : {}),
+            ...(mergeQueues ? { mergeQueues } : {}),
             listChangeRequests: () =>
               Effect.succeed({
-                items: [
-                  changeRequest(1, "2026-07-02T00:00:00Z"),
-                  { ...changeRequest(2, "2026-07-01T00:00:00Z"), state: "merged" },
-                ],
+                items: [changeRequest(1, "2026-07-02T00:00:00Z")],
                 truncated: false,
                 continues: false,
               }),
-            getChangeRequestPreview: ({ number }) =>
-              Effect.sync(() => {
-                previewed.push(number);
-                return { ...changeRequest(number, "2026-07-02T00:00:00Z"), isInMergeQueue: true };
+            getChangeRequestPreview: () =>
+              Effect.suspend(() => {
+                reads += 1;
+                return failing
+                  ? Effect.fail(requestFailed)
+                  : Effect.succeed({
+                      ...changeRequest(1, "2026-07-02T00:00:00Z"),
+                      isInMergeQueue: true,
+                    });
               }),
           }),
         ],
       });
-      const { entries } = yield* service.list({ state: "all" });
-      assert.strictEqual(entries.length, 2);
-      const queued: Array<boolean | undefined> = [];
-      for (const entry of entries) queued.push((yield* service.preview(entry)).isInMergeQueue);
+      const [entry] = (yield* service.list({ state: "open" })).entries;
+      assert.isDefined(entry);
+      const queue = service.preview({ ...entry, mergeQueue: true });
 
-      assert.deepStrictEqual(previewed, listsOmitMergeQueue ? [1] : []);
-      assert.strictEqual(queued[0], listsOmitMergeQueue);
+      if (mergeQueues === undefined) {
+        assert.strictEqual((yield* queue).isInMergeQueue, false);
+        assert.strictEqual(reads, 0);
+        continue;
+      }
+      yield* Effect.flip(queue);
+      const listed = yield* service.preview(entry);
+      assert.strictEqual(listed.url, entry.url);
+      assert.strictEqual(listed.isInMergeQueue, undefined);
+      assert.strictEqual(reads, 1);
+
+      failing = false;
+      assert.strictEqual((yield* queue).isInMergeQueue, true);
+      assert.strictEqual((yield* service.preview(entry)).isInMergeQueue, true);
+      assert.strictEqual(reads, 2);
     }
   }),
 );
