@@ -2,6 +2,7 @@ import { requireOptionalNativeModule } from "expo";
 import { Platform } from "react-native";
 import { useDeadlinePassed } from "../lib/clock";
 import type { NativeLayoutMetrics } from "../lib/reserved-regions";
+import { knownWithoutHinge } from "./deviceHinge";
 import { useNativeLayoutMetrics, useNativeLayoutMetricsDeadline } from "./native-layout-metrics";
 
 export { NATIVE_METRICS_TIMEOUT_MS } from "./native-layout-metrics";
@@ -27,7 +28,8 @@ export function useNativeWorkspaceColumnsReady() {
   const waiting =
     !(Platform.OS === "ios" && Platform.isPad) &&
     !!nativeControls?.ViewPrototypes?.T3NativeControls_LayoutMetrics &&
-    metrics === null;
+    metrics === null &&
+    !knownWithoutHinge();
   // Without metrics by the deadline, use the compact navigator rather than staying blank.
   const timedOut = useDeadlinePassed(waiting ? metricsDeadline : null);
   return !waiting || timedOut;

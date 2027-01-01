@@ -15,6 +15,7 @@ import type {
   PreviewAutomationSelectResult,
   PreviewAutomationSnapshot,
   PreviewAutomationSnapshotMetadata,
+  PreviewAutomationSnapshotPixels,
   PreviewAutomationSnapshotStage,
   PreviewAutomationTypeInput,
   PreviewAutomationUploadInput,
@@ -32,6 +33,8 @@ const isBrowserControlInterrupted = Schema.is(BrowserControlInterrupted);
 
 const MAX_EVALUATION_BYTES = 64_000;
 const MAX_VISIBLE_TEXT_LENGTH = 20_000;
+/** How much of the page tree to read: twice what a snapshot returns, since redacting shortens it. */
+const TREE_READ_LENGTH = 2 * MAX_VISIBLE_TEXT_LENGTH;
 const MAX_SCREENSHOT_WIDTH = 1280;
 // Two attempts must fit in a snapshot's 10-second deadline.
 const SCREENSHOT_TIMEOUT_MS = 3_000;
@@ -177,7 +180,6 @@ export type PointerReporter = (
   point: { readonly x: number; readonly y: number },
   phase: "move" | "click",
 ) => Promise<void>;
-const noPointer: PointerReporter = async () => {};
 
 // Locator.scrollIntoViewIfNeeded resolves its node once and fails when the page replaces it; the
 // input actions after it re-resolve, so the scroll does too, within the same timeout.
@@ -210,7 +212,24 @@ const targetPoint = async (
   return { x: (viewport?.width ?? 0) / 2, y: (viewport?.height ?? 0) / 2 };
 };
 
+/** Finding a locator's point costs a scroll and a box read, which the input action then repeats. */
+const pointAt = async (
+  pointer: PointerReporter | undefined,
+  phase: "move" | "click",
+  ...target: Parameters<typeof targetPoint>
+) => {
+  if (pointer) await pointer(await targetPoint(...target), phase);
+};
+
 const SNAPSHOT_SCRIPT = rawAsset("preview/snapshot.raw.js");
+const RESOURCE_TIMINGS_SCRIPT = `[...performance.getEntriesByType("navigation"), ...performance.getEntriesByType("resource")].map(
+  (timing) => ({
+    url: timing.name,
+    initiator: timing.initiatorType,
+    status: timing.responseStatus,
+    endedAt: performance.timeOrigin + timing.startTime + timing.duration,
+  }),
+)`;
 
 const MASKED_VALUE = "••••••••";
 
@@ -317,6 +336,59 @@ const answered = <A>(promise: Promise<A>, limitMs = FRAME_ANSWER_MS) => {
     timer = setTimeout(() => resolve(undefined), limitMs);
   });
   return Promise.race([promise.catch(() => undefined), late]).finally(() => clearTimeout(timer));
+};
+
+/**
+ * What the page requested before Playwright listened, which CDP does not replay: its resource
+ * timings minus the `recorded` requests. A request under way at that moment appears once it ends.
+ */
+export const earlierRequests = async (
+  page: Page,
+  recorded: ReadonlyArray<PreviewAutomationNetworkEntry>,
+): Promise<ReadonlyArray<PreviewAutomationNetworkEntry> | undefined> => {
+  const timings = await answered(
+    page.evaluate(RESOURCE_TIMINGS_SCRIPT) as Promise<
+      ReadonlyArray<{ url: string; initiator: string; status: number; endedAt: number }>
+    >,
+  );
+  const messages = timings && (await answered(page.consoleMessages({ filter: "all" })));
+  if (!messages) return undefined;
+  const withoutHash = (url: string) => url.replace(/#.*/s, "");
+  const seen = new Map<string, number>();
+  for (const { url } of recorded) seen.set(withoutHash(url), (seen.get(withoutHash(url)) ?? 0) + 1);
+  // A timing hides why a request failed and the status of a cross-origin one; Chromium logs both.
+  const failures = new Map<string, { status: number | null; errorText?: string }>();
+  for (const message of messages) {
+    const [, errorText, status] =
+      /^Failed to load resource: (?:(net::\w+)|the server responded with a status of (\d+))/.exec(
+        message.text(),
+      ) ?? [];
+    const url = withoutHash(message.location().url);
+    if (errorText) failures.set(url, { status: null, errorText });
+    else if (status) failures.set(url, { status: Number(status) });
+  }
+  const earlier: Array<PreviewAutomationNetworkEntry> = [];
+  // Newest first, so the recorded requests for a URL stand for its latest timings.
+  for (const { url, initiator, status, endedAt } of timings.toReversed()) {
+    if (!/^https?:/.test(url)) continue;
+    const key = withoutHash(url);
+    const count = seen.get(key) ?? 0;
+    if (count > 0) {
+      seen.set(key, count - 1);
+      continue;
+    }
+    const failure = status === 0 ? failures.get(key) : undefined;
+    earlier.push({
+      url,
+      // A timing does not tell the method of a request a script made.
+      method: /^(?:fetch|xmlhttprequest|beacon)$/.test(initiator) ? "unknown" : "GET",
+      status: failure?.status ?? (status || null),
+      failed: failure?.errorText !== undefined,
+      ...(failure?.errorText === undefined ? {} : { errorText: failure.errorText }),
+      timestamp: new Date(endedAt).toISOString(),
+    });
+  }
+  return earlier.reverse();
 };
 
 /** Isolated worlds prevent spoofing; desktop out-of-process frames use page worlds. Missing own-frame reads or changed frames fail; other missing reads return undefined. */
@@ -801,6 +873,7 @@ type SnapshotInput = {
   readonly cdp: CDPSession;
   /** Headless pages render at the scale the server set; a desktop page at its display's. */
   readonly renderScale: number | "display";
+  readonly zoomFactor: number;
   readonly fullScreenshot?: boolean | undefined;
   readonly consoleEntries: ReadonlyArray<PreviewAutomationConsoleEntry>;
   readonly networkEntries: ReadonlyArray<PreviewAutomationNetworkEntry>;
@@ -824,12 +897,19 @@ const renderingOf = async (input: SnapshotInput) => {
   };
 };
 
+type ImageSize = { readonly width: number; readonly height: number };
+type CapturedPng = { readonly data: string; readonly full: string | undefined };
+
+type SnapshotParts = "all" | "metadata" | "pixels";
+
 const capture = async (
   input: SnapshotInput,
   deadline: number,
   stages: SnapshotStages,
-  metadataOnly: boolean,
-) => {
+  parts: SnapshotParts,
+  wholeTree = false,
+): Promise<unknown> => {
+  const metadataOnly = parts === "metadata";
   const { running } = stages;
   const track = async <A>(stage: SnapshotStage, operation: () => Promise<A>) => {
     running.set(stage, (running.get(stage) ?? 0) + 1);
@@ -846,10 +926,29 @@ const capture = async (
       else running.set(stage, count);
     }
   };
+  if (parts === "pixels") {
+    // Returns no refs, so the ones the agent already holds stay valid.
+    const state = refsFor(input.page);
+    const { generation } = state;
+    const [url, data] = await Promise.all([
+      track("page state", () => input.page.evaluate("location.href") as Promise<string>),
+      track("screenshot", () => captureViewport(input.cdp, { format: "png" })),
+    ]);
+    if (state.generation !== generation) throw pageChanged();
+    return {
+      url: withoutDataPayload(url),
+      screenshot: { mimeType: "image/png" as const, data, ...pngSize(data) },
+    };
+  }
   const { renderScale, viewport } = await track("metrics", () => renderingOf(input));
   // A late metrics reply must not begin a capture after viewers have resumed.
   if (Date.now() >= deadline) throw snapshotTimedOut();
   const scale = Math.min(1, MAX_SCREENSHOT_WIDTH / (viewport.width * renderScale));
+  // Only an unzoomed headless page has a size that is known to match its PNG's.
+  const knownSize =
+    metadataOnly && input.renderScale !== "display" && input.zoomFactor === 1
+      ? { width: viewport.width * renderScale, height: viewport.height * renderScale }
+      : undefined;
   const state = refsFor(input.page);
   invalidateRefs(input.page);
   const generation = state.generation;
@@ -864,32 +963,35 @@ const capture = async (
           Pick<PreviewAutomationSnapshot, "url" | "title" | "loading" | "visibleText">
         >,
     ),
-    // A cheap real frame still sizes the screenshot; computing it from metrics drifted from the PNG.
-    track("screenshot", () =>
-      metadataOnly
-        ? captureViewport(input.cdp, { format: "jpeg", quality: 10 }).then((data) => ({
-            data,
-            full: undefined,
-          }))
-        : captureViewport(input.cdp, { format: "png" }).then(async (full) =>
-            scale < 1
-              ? {
-                  data: await shrinkPng(input.cdp, full, scale),
-                  full: input.fullScreenshot ? full : undefined,
-                }
-              : { data: full, full: undefined },
-          ),
-    ),
+    // Elsewhere a cheap real frame sizes it; computing it from metrics drifted from the PNG.
+    knownSize ??
+      track("screenshot", async (): Promise<ImageSize | CapturedPng> => {
+        if (metadataOnly)
+          return jpegSize(await captureViewport(input.cdp, { format: "jpeg", quality: 10 }));
+        const full = await captureViewport(input.cdp, { format: "png" });
+        return scale < 1
+          ? {
+              data: await shrinkPng(input.cdp, full, scale),
+              full: input.fullScreenshot ? full : undefined,
+            }
+          : { data: full, full: undefined };
+      }),
   ]);
   void pageAndScreenshot.catch(Function.constVoid);
   // Leaves time for the second read; a frame that never loads holds the tree until then.
-  const tree = await track("accessibility tree", () =>
+  const rendered = await track("accessibility tree", () =>
     input.page.ariaSnapshot({
       mode: "ai",
       boxes: true,
+      ...(wholeTree ? {} : { minLength: TREE_READ_LENGTH }),
       timeout: Math.max(1, deadline - Date.now() - 2_000),
     }),
   );
+  // Only the first TREE_READ_LENGTH characters are sure to have nothing missing between them.
+  const partial = !wholeTree && rendered.length >= TREE_READ_LENGTH;
+  const tree = partial
+    ? rendered.slice(0, Math.max(0, rendered.lastIndexOf("\n", TREE_READ_LENGTH)))
+    : rendered;
   const [after, viewportTree] = await Promise.all([
     track("frames", () => read(before)),
     track("frames", () => withViewportBoxes(input.page, tree)),
@@ -910,13 +1012,17 @@ const capture = async (
     void iframe.dispose().catch(Function.constVoid);
     if (frame && unread.includes(frame)) throw frameUnanswered();
   }
-  const [page, { full, data }] = await pageAndScreenshot;
+  const [page, shot] = await pageAndScreenshot;
   if (state.generation !== generation) throw pageChanged();
   const mask = (text: string) => (dotted ? text.replace(dotted, MASKED_VALUE) : text);
   // Redacted before the cut, so a payload crossing it can't leave its start showing, and before
   // masking, which could hide the `data:` scheme behind a password value's dots.
   const redacted = withoutTreeDataPayloads(viewportTree);
-  const accessibilityTree = (dotted ? maskTree(redacted, dotted) : redacted)
+  const masked = dotted ? maskTree(redacted, dotted) : redacted;
+  // Redacting can shorten the part that was read below what a snapshot returns.
+  if (partial && masked.length < MAX_VISIBLE_TEXT_LENGTH)
+    return capture(input, deadline, stages, parts, true);
+  const accessibilityTree = masked
     .slice(0, MAX_VISIBLE_TEXT_LENGTH)
     .replace(/\[ref=((?:f\d+)?e\d+)\]/g, (_match, nativeRef: string) => {
       const ref = `t3-${generation}-${nativeRef}`;
@@ -933,17 +1039,21 @@ const capture = async (
     networkEntries: [...input.networkEntries],
     actionTimeline: [...input.actionTimeline],
     // Reports the size the PNG path would have shrunk to.
-    screenshot: metadataOnly
-      ? scaledSize(jpegSize(data), scale)
-      : { mimeType: "image/png" as const, data, ...pngSize(data) },
-    ...(full !== undefined ? { fullScreenshot: { data: full, ...pngSize(full) } } : {}),
+    ...("data" in shot
+      ? {
+          screenshot: { mimeType: "image/png" as const, data: shot.data, ...pngSize(shot.data) },
+          ...(shot.full !== undefined
+            ? { fullScreenshot: { data: shot.full, ...pngSize(shot.full) } }
+            : {}),
+        }
+      : { screenshot: scaledSize(shot, scale) }),
   };
 };
 
 /** Snapshots begun per page; observers' snapshots aren't queued, so two can overlap. */
 const snapshotTurns = new WeakMap<Page, number>();
 
-const runSnapshot = async (input: SnapshotInput, metadataOnly: boolean) => {
+const runSnapshot = async (input: SnapshotInput, parts: SnapshotParts) => {
   const deadline = Date.now() + SNAPSHOT_TIMEOUT_MS;
   const stages: SnapshotStages = { running: new Map(), timedOut: new Set() };
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -953,11 +1063,11 @@ const runSnapshot = async (input: SnapshotInput, metadataOnly: boolean) => {
   const turn = (snapshotTurns.get(input.page) ?? 0) + 1;
   snapshotTurns.set(input.page, turn);
   // Retry only before the deadline and the next snapshot, whose refs a later retry would revoke.
-  const captured = capture(input, deadline, stages, metadataOnly).catch((cause: unknown) =>
+  const captured = capture(input, deadline, stages, parts).catch((cause: unknown) =>
     Date.now() < deadline &&
     snapshotTurns.get(input.page) === turn &&
     !(cause instanceof Error && cause.message === VALUE_TOO_LONG)
-      ? capture(input, deadline, stages, metadataOnly)
+      ? capture(input, deadline, stages, parts)
       : Promise.reject(cause),
   );
   try {
@@ -970,10 +1080,14 @@ const runSnapshot = async (input: SnapshotInput, metadataOnly: boolean) => {
 };
 
 export const snapshot = (input: SnapshotInput) =>
-  runSnapshot(input, false) as Promise<PreviewAutomationSnapshot>;
+  runSnapshot(input, "all") as Promise<PreviewAutomationSnapshot>;
 
 export const snapshotMetadata = (input: SnapshotInput) =>
-  runSnapshot(input, true) as Promise<PreviewAutomationSnapshotMetadata>;
+  runSnapshot(input, "metadata") as Promise<PreviewAutomationSnapshotMetadata>;
+
+/** The page's URL and uncapped PNG; costs the same however large the document is. */
+export const snapshotPixels = (input: SnapshotInput) =>
+  runSnapshot(input, "pixels") as Promise<PreviewAutomationSnapshotPixels>;
 
 /** Ends the wait when a dialog opens; `work` itself stays blocked until the dialog is answered. */
 export const orDialog = async <A, B>(
@@ -991,17 +1105,34 @@ export const orDialog = async <A, B>(
   }
 };
 
+const interruptedPresses = new WeakMap<Page, Promise<void>>();
+
+/** A press a dialog interrupted holds its modifiers until the page resumes; later input would inherit them. */
+const interruptedPressReleased = async (page: Page, remaining: () => number) => {
+  const released = interruptedPresses.get(page);
+  if (released === undefined) return;
+  await orDialog(page, pageAnswer(released, remaining()), () => {
+    throw new BrowserControlInterrupted({
+      message: "A browser dialog is pending. Read preview_status and use preview_dialog first.",
+      reason: "dialogPending",
+    });
+  });
+  interruptedPresses.delete(page);
+};
+
 export const click = async (
   page: Page,
   input: PreviewAutomationClickInput,
-  pointer: PointerReporter = noPointer,
-): Promise<{ readonly x: number; readonly y: number }> => {
+  /** Left out when nobody sees the cursor. */
+  pointer?: PointerReporter,
+): Promise<void> => {
   // One deadline across steps keeps the reply inside the broker's grace; Playwright reads 0 as none.
   const deadline = Date.now() + (input.timeoutMs ?? DEFAULT_TIMEOUT_MS);
   const remaining = () => Math.max(1, deadline - Date.now());
+  await interruptedPressReleased(page, remaining);
   const locator = targetLocator(page, input);
   try {
-    return await clickTarget(page, locator, input, remaining, pointer);
+    await clickTarget(page, locator, input, remaining, pointer);
   } catch (cause) {
     throw locator === null ? cause : await namedTargetTimeout("click", locator, cause);
   }
@@ -1040,17 +1171,15 @@ const clickTarget = async (
   locator: Locator | null,
   input: PreviewAutomationClickInput,
   timeout: () => number,
-  pointer: PointerReporter,
+  pointer: PointerReporter | undefined,
 ) => {
-  const point = await targetPoint(page, locator, input, timeout);
-  await pointer(point, "click");
+  await pointAt(pointer, "click", page, locator, input, timeout);
   const options = { button: input.button ?? "left", clickCount: input.clickCount ?? 1 } as const;
   const clicked =
     locator === null
-      ? page.mouse.click(point.x, point.y, options)
+      ? page.mouse.click(input.x ?? 0, input.y ?? 0, options)
       : locator.click({ ...options, timeout: timeout() });
   await orDialog(page, clicked, Function.constVoid);
-  return point;
 };
 
 type FocusCandidate = EventTarget & {
@@ -1331,6 +1460,7 @@ export const type = async (page: Page, input: PreviewAutomationTypeInput) => {
   const timeoutMs = input.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const deadline = Date.now() + timeoutMs;
   const remaining = () => Math.max(1, deadline - Date.now());
+  await interruptedPressReleased(page, remaining);
   const locator = targetLocator(page, input);
   const timeout = remaining();
   await using field =
@@ -1441,13 +1571,14 @@ export const type = async (page: Page, input: PreviewAutomationTypeInput) => {
 export const hover = async (
   page: Page,
   input: PreviewAutomationHoverInput,
-  pointer: PointerReporter = noPointer,
+  pointer?: PointerReporter,
 ) => {
   const deadline = Date.now() + (input.timeoutMs ?? DEFAULT_TIMEOUT_MS);
   const remaining = () => Math.max(1, deadline - Date.now());
+  await interruptedPressReleased(page, remaining);
   const locator = targetLocator(page, input);
   try {
-    await pointer(await targetPoint(page, locator, input, remaining), "move");
+    await pointAt(pointer, "move", page, locator, input, remaining);
     if (locator === null) {
       await page.mouse.move(input.x ?? 0, input.y ?? 0);
       return;
@@ -1506,21 +1637,24 @@ export const select = async (
 export const drag = async (
   page: Page,
   input: PreviewAutomationDragInput,
-  pointer: PointerReporter = noPointer,
+  pointer?: PointerReporter,
 ) => {
   const deadline = Date.now() + (input.timeoutMs ?? DEFAULT_TIMEOUT_MS);
   const remaining = () => Math.max(1, deadline - Date.now());
+  await interruptedPressReleased(page, remaining);
   const source = targetLocator(page, { locator: input.source })!;
   const target = targetLocator(page, { locator: input.target })!;
-  await pointer(await targetPoint(page, source, {}, remaining), "move");
+  await pointAt(pointer, "move", page, source, {}, remaining);
   // Observe drag rejection immediately; an unhandled rejection during cursor movement exits the server.
   // Chromium delivers a single move before dragstart; steps give the page mousemoves during the drag.
   const dragFailure = source.dragTo(target, { timeout: remaining(), steps: 5 }).then(
     () => null,
     (error: unknown) => ({ error }),
   );
-  const end = await target.boundingBox({ timeout: remaining() }).catch(() => null);
-  if (end) await pointer({ x: end.x + end.width / 2, y: end.y + end.height / 2 }, "move");
+  if (pointer) {
+    const end = await target.boundingBox({ timeout: remaining() }).catch(() => null);
+    if (end) await pointer({ x: end.x + end.width / 2, y: end.y + end.height / 2 }, "move");
+  }
   const failure = await dragFailure;
   if (failure) throw failure.error;
 };
@@ -1539,6 +1673,7 @@ export const press = async (
 ) => {
   const deadline = Date.now() + timeoutMs;
   const remaining = () => Math.max(1, deadline - Date.now());
+  await interruptedPressReleased(page, remaining);
   if (page.frames().length > 1 && !holdsFocus(await activeTagName(page.mainFrame(), remaining))) {
     const frame = await focusedChildFrame(page, remaining);
     if (frame !== null) await focusFrameChain(page, frame, remaining);
@@ -1551,7 +1686,10 @@ export const press = async (
       detail: { reason },
     });
   }
-  await page.keyboard.press([...(input.modifiers ?? []), input.key].join("+"));
+  const pressed = page.keyboard.press([...(input.modifiers ?? []), input.key].join("+"));
+  await orDialog(page, pressed, () => {
+    interruptedPresses.set(page, pressed.then(Function.constVoid, Function.constVoid));
+  });
 };
 
 export const scroll = async (page: Page, input: PreviewAutomationScrollInput, timeout: number) => {
