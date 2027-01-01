@@ -59,10 +59,12 @@ const AttachmentSendTool = Tool.make("t3_thread_send_attachments", {
     threadId: Schema.optional(ThreadId),
     clientRequestId: Schema.optional(OrchestratorMcpClientRequestId),
     message: Schema.optional(Schema.String.check(Schema.isMaxLength(120000))),
-    attachments: Schema.Array(McpAttachmentInput).check(
-      Schema.isMinLength(1),
-      Schema.isMaxLength(8),
-    ),
+    attachments: Schema.Array(McpAttachmentInput)
+      .check(Schema.isMinLength(1), Schema.isMaxLength(8))
+      .annotate({
+        description:
+          "Fresh t3_attachment_prepare_upload ids, not sent ones, unless sent in the target thread.",
+      }),
   }),
   success: Schema.Struct({
     threadId: ThreadId,
