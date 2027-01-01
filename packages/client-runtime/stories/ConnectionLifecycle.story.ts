@@ -2271,26 +2271,24 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
       return Story.make({ name: "short-sessions-backoff", hosts: [box] })(
         Story.Client.registerBearer(box),
         Story.Client.awaitConnected(box, { minGeneration: 1 }),
-        // No session here lasts the 30 seconds that reset the delay.
+        // No session here lasts the 30 seconds that reset the delay. The host is back before the
+        // first retry of the first outage, and two seconds into each later one.
         ...Array.from({ length: 10 }, (_, outage) => [
           Story.advance("15 seconds"),
-          Connection.setEndpoint(box, { failSocketOpen: true }),
+          Connection.setEndpoint(box, { failSocketOpen: outage > 0 }),
           Story.do("count the sockets before the outage", (state) => {
             socketsBefore = state.host(box).sockets.length;
           }),
           Story.Host.dropSockets(box, { code: 1012 }),
-          ...Array.from({ length: 5 }, () => Story.advance("1 second")),
-          Story.do(
-            "the first outages retry twice within 5 seconds, the last only at once",
-            (state) => {
-              const retries = state.host(box).sockets.length - socketsBefore;
-              if (outage < 6) expect(retries).toBe(2);
-              if (outage > 7) expect(retries).toBe(1);
-            },
-          ),
-          ...Array.from({ length: 5 }, () => Story.advance("1 second")),
+          Story.advance("1 second"),
+          Story.advance("1 second"),
+          Story.do("the first outages retry at once, the last ones wait", (state) => {
+            const retries = state.host(box).sockets.length - socketsBefore;
+            if (outage < 5) expect(retries).toBe(1);
+            if (outage > 6) expect(retries).toBe(0);
+          }),
           Connection.setEndpoint(box, { failSocketOpen: false }),
-          Connection.stepUntil(box, { step: "500 millis", maxSteps: 70, connected: true }),
+          Connection.stepUntil(box, { step: "500 millis", maxSteps: 20, connected: true }),
           Connection.expectState(box, { phase: "connected" }),
         ]).flat(),
         Story.do("count the sockets so far", (state) => {

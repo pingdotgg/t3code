@@ -102,11 +102,12 @@ const REMOTE_SILENT_SOCKET_MIN_NANOS = Duration.toNanosUnsafe("1 second");
 const REMOTE_SILENT_SOCKET_HOST_CHECKS = 5n;
 const REMOTE_SILENT_SOCKET_MAX_NANOS = Duration.toNanosUnsafe("2500 millis");
 const BACKOFF_RESET_AFTER_MS = 30_000;
-// A session this long after failed attempts ends their outage. A host that crashes on each
-// connection does not get there, so it still sees fewer and fewer attempts.
+// A session this long ends the outage before it. A host that crashes on each connection does not
+// get there, so it still sees fewer and fewer attempts.
 const OUTAGE_OVER_AFTER_MS = 5_000;
 // Outages that keep coming with no stable session between them may be the host's own trouble. After
-// this many, each next one waits a step longer between retries, up to the maximum.
+// this many, the first retry is no longer immediate and each next outage waits a step longer
+// between retries, up to the maximum.
 const QUICK_RECOVERIES = 5;
 const MAX_REPEAT_OUTAGE_STEPS = 2;
 // Long enough for a message sent right before leaving the app, or once its upload is done.
@@ -211,7 +212,7 @@ type AttemptOutcome =
       readonly _tag: "Failure";
       readonly established: boolean;
       readonly stable: boolean;
-      /** The session followed failed attempts and lasted long enough to forget them. */
+      /** The session lasted long enough to forget the failures before it. */
       readonly endedOutage?: boolean;
       readonly failure: TracedAttemptFailure;
     };
@@ -1985,7 +1986,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     yield* logUnexpectedFailure("attempt", connectedExit.cause);
     const outcome = {
       ...failureFromCause(target, connectedExit.cause, true, stable),
-      endedOutage: lastFailure !== null && connectedForMs >= OUTAGE_OVER_AFTER_MS,
+      endedOutage: connectedForMs >= OUTAGE_OVER_AFTER_MS,
     };
     yield* Effect.void.pipe(
       Effect.withSpan("EnvironmentSupervisor.connectionLost", {
@@ -2140,12 +2141,11 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
           resetRetryLadder();
         } else if (outcome._tag === "Failure" && outcome.endedOutage) {
           repeatOutages += 1;
-          // The first retry stays immediate, so a momentary drop still recovers at once.
-          failureCount = 0;
           backoffFailures = Math.min(
             Math.max(repeatOutages - QUICK_RECOVERIES, 0),
             MAX_REPEAT_OUTAGE_STEPS,
           );
+          failureCount = backoffFailures;
         }
       }
       if (outcome._tag === "Interrupted") {
