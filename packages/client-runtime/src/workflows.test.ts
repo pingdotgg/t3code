@@ -451,6 +451,8 @@ describe("workflowOneLine", () => {
     expect(workflowOneLine("- See [the issue](https://x.test/2) first")).toBe(
       "See the issue first",
     );
+    expect(workflowOneLine("+ Plus item")).toBe("Plus item");
+    expect(workflowOneLine("1) Parenthesis item")).toBe("Parenthesis item");
     expect(workflowOneLine("See [the issue](https://example.com/file(test)). Fixed.")).toBe(
       "See the issue.",
     );
