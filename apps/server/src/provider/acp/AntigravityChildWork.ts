@@ -2102,14 +2102,16 @@ async function stoppedSwarmWorker(
   return messages !== undefined && stoppedByNotice(profileRoot, childId, messages, stoppedAt, step);
 }
 
-const TURN_RECORD_STEP = /"(?:CHECKPOINT|PLANNER_RESPONSE|USER_INPUT)"/;
+const TURN_RECORD_REPLY = /"(?:CHECKPOINT|PLANNER_RESPONSE)"/;
+const CHECKPOINT_MARK = '"CHECKPOINT"';
 const TURN_RECORD_RETRIES = 5;
 const TURN_RECORD_RETRY_MILLIS = 20;
+const TURN_START_PROBE_LINES = 64;
 
 /**
- * From the tail of the session's `transcript.jsonl`: the model named on the latest
- * `PLANNER_RESPONSE` since the last user prompt, and the compactions recorded since `since`.
- * agy reports neither over ACP.
+ * From the session's `transcript.jsonl`: the model named on the latest `PLANNER_RESPONSE` since the
+ * last user prompt in its tail, and the compactions recorded since `since`. agy reports neither
+ * over ACP.
  */
 export const readAntigravityTurnRecord = Effect.fn("readAntigravityTurnRecord")(function* (input: {
   readonly profileDirectory: string;
@@ -2122,9 +2124,30 @@ export const readAntigravityTurnRecord = Effect.fn("readAntigravityTurnRecord")(
   if (!NATIVE_ID.test(input.sessionId)) return empty;
   // `created_at` has whole seconds.
   const sinceMillis = Math.floor(DateTime.toEpochMillis(input.since) / 1000) * 1000;
-  const read = async (): Promise<AcpTurnRecord> => {
+  const decode = (line: string) => Option.getOrUndefined(decodeTranscriptLine(line));
+  const inTurn = (step: TranscriptStep) => {
+    const createdAt = parseTranscriptTimestamp(step.created_at);
+    return createdAt === undefined ? undefined : DateTime.toEpochMillis(createdAt) >= sinceMillis;
+  };
+  const lineEndAt = (contents: string, from: number) => {
+    const newline = contents.indexOf("\n", from);
+    return newline === -1 ? contents.length : newline;
+  };
+  /** The context size of the first reply after a compaction, when this chunk holds it. */
+  const replyTokensAfter = (contents: string, from: number) => {
+    for (let lineStart = from + 1; lineStart < contents.length;) {
+      const lineEnd = lineEndAt(contents, lineStart);
+      const line = contents.slice(lineStart, lineEnd);
+      const step = TURN_RECORD_REPLY.test(line) ? decode(line) : undefined;
+      if (step?.type === "PLANNER_RESPONSE") return transcriptPromptTokenCount(step);
+      if (step?.type === "CHECKPOINT") return undefined;
+      lineStart = lineEnd + 1;
+    }
+    return undefined;
+  };
+  const read = async () => {
     const profileRoot = await antigravityProfileRoot(input.profileDirectory);
-    if (profileRoot === undefined) return empty;
+    if (profileRoot === undefined) return undefined;
     const transcript = await antigravityManagedPath(
       profileRoot,
       [
@@ -2137,79 +2160,115 @@ export const readAntigravityTurnRecord = Effect.fn("readAntigravityTurnRecord")(
       ],
       "file",
     );
-    if (transcript === undefined) return empty;
+    if (transcript === undefined) return undefined;
     const handle = await NodeFSP.open(
       transcript.path,
       NodeFS.constants.O_RDONLY | (NodeFS.constants.O_NOFOLLOW ?? 0),
     );
     try {
       const stat = await handle.stat();
-      if (!stat.isFile()) return empty;
-      const start = Math.max(0, stat.size - TRANSCRIPT_BYTE_CAP);
-      const buffer = Buffer.alloc(stat.size - start);
-      const { bytesRead } = await handle.read(buffer, 0, buffer.length, start);
-      const contents = buffer.toString("utf8", 0, bytesRead);
-      const lines = contents.split("\n");
-      // Most turns never compact: without a checkpoint in the tail the scan ends at the model.
-      const earliestCheckpoint = contents.indexOf('"CHECKPOINT"');
+      if (!stat.isFile()) return undefined;
       const compactions: Array<AcpRecordedCompaction> = [];
       let model: string | undefined;
       let modelSettled = false;
-      let nextReplyTokens: number | undefined;
-      let offset = contents.length;
-      for (let index = lines.length - 1; index >= 0; index -= 1) {
-        const line = lines[index]!;
-        offset -= line.length + 1;
-        if (
-          modelSettled &&
-          (earliestCheckpoint === -1 || offset + line.length < earliestCheckpoint)
-        )
-          break;
-        // Tool output is most of a transcript and says nothing here.
-        if (modelSettled && !TURN_RECORD_STEP.test(line)) continue;
-        const step = Option.getOrUndefined(decodeTranscriptLine(line));
-        if (step === undefined) continue;
+      const recordCompaction = (step: TranscriptStep, contents: string, lineEnd: number) => {
+        const compaction = transcriptCompaction(step);
         const createdAt = parseTranscriptTimestamp(step.created_at);
-        const inTurn = createdAt !== undefined && DateTime.toEpochMillis(createdAt) >= sinceMillis;
-        if (step.type === "USER_INPUT") modelSettled = true;
-        if (step.type === "PLANNER_RESPONSE") {
-          if (!modelSettled) {
+        if (compaction === undefined || createdAt === undefined) return;
+        const afterTokenCount = replyTokensAfter(contents, lineEnd);
+        compactions.unshift({
+          compactionId: `checkpoint:${step.step_index}`,
+          createdAt,
+          ...compaction,
+          ...(afterTokenCount === undefined ? {} : { afterTokenCount }),
+        });
+      };
+      /** Newest step first. True once a step from before the turn shows the turn's start was passed. */
+      const scan = (contents: string): boolean => {
+        let offset = contents.length;
+        while (!modelSettled && offset > 0) {
+          const lineStart = contents.lastIndexOf("\n", offset - 1) + 1;
+          const lineEnd = offset;
+          offset = Math.max(0, lineStart - 1);
+          const step = decode(contents.slice(lineStart, lineEnd));
+          if (step === undefined) continue;
+          if (step.type === "USER_INPUT") modelSettled = true;
+          if (step.type === "PLANNER_RESPONSE") {
             model = step.model?.trim() || undefined;
             modelSettled = model !== undefined;
           }
-          nextReplyTokens = transcriptPromptTokenCount(step);
-        }
-        if (step.type === "CHECKPOINT") {
-          const compaction = inTurn ? transcriptCompaction(step) : undefined;
-          if (compaction !== undefined && createdAt !== undefined) {
-            compactions.unshift({
-              compactionId: `checkpoint:${step.step_index}`,
-              createdAt,
-              ...compaction,
-              ...(nextReplyTokens === undefined ? {} : { afterTokenCount: nextReplyTokens }),
-            });
+          if (step.type === "CHECKPOINT" && inTurn(step) === true) {
+            recordCompaction(step, contents, lineEnd);
           }
-          nextReplyTokens = undefined;
+          if (modelSettled && inTurn(step) === false) return true;
         }
-        if (modelSettled && createdAt !== undefined && !inTurn) break;
+        // Main read the model from the tail only, and most turns never compact: past the model,
+        // only lines that name a checkpoint are decoded.
+        modelSettled = true;
+        for (let mark = contents.lastIndexOf(CHECKPOINT_MARK, offset); mark !== -1;) {
+          const lineStart = contents.lastIndexOf("\n", mark) + 1;
+          const lineEnd = lineEndAt(contents, mark);
+          const step = decode(contents.slice(lineStart, lineEnd));
+          const within = step === undefined ? undefined : inTurn(step);
+          if (within === false) return true;
+          if (step?.type === "CHECKPOINT" && within === true) {
+            recordCompaction(step, contents, lineEnd);
+          }
+          mark = lineStart === 0 ? -1 : contents.lastIndexOf(CHECKPOINT_MARK, lineStart - 1);
+        }
+        for (let probed = 0, from = 0; probed < TURN_START_PROBE_LINES; probed += 1) {
+          if (from >= contents.length) break;
+          const lineEnd = lineEndAt(contents, from);
+          const step = decode(contents.slice(from, lineEnd));
+          const within = step === undefined ? undefined : inTurn(step);
+          if (within !== undefined) return !within;
+          from = lineEnd + 1;
+        }
+        return true;
+      };
+      // A long turn writes more than one tail after it compacts, so follow it back to its start.
+      let carry: Buffer = Buffer.alloc(0);
+      for (
+        let end = stat.size, scanned = 0;
+        end > 0 && scanned < MAX_SCAN_BYTES;
+        scanned += TRANSCRIPT_BYTE_CAP
+      ) {
+        const start = Math.max(0, end - TRANSCRIPT_BYTE_CAP);
+        const buffer = Buffer.alloc(end - start);
+        const { bytesRead } = await handle.read(buffer, 0, buffer.length, start);
+        const chunk = buffer.subarray(0, bytesRead);
+        end = start;
+        // The chunk starts inside a step that the chunk before it completes.
+        const cut = start === 0 ? -1 : chunk.indexOf(0x0a);
+        if (start > 0 && cut === -1) {
+          carry = Buffer.concat([chunk, carry]);
+          continue;
+        }
+        const contents = Buffer.concat([chunk.subarray(cut + 1), carry]).toString("utf8");
+        carry = chunk.subarray(0, Math.max(0, cut));
+        if (scan(contents)) break;
       }
-      return { ...(model === undefined ? {} : { model }), compactions };
+      const record: AcpTurnRecord = { ...(model === undefined ? {} : { model }), compactions };
+      return { record, path: transcript.path, size: stat.size };
     } finally {
       await handle.close();
     }
   };
   const readRecorded = async () => {
-    let record = await read();
+    let seen = await read();
     for (
       let attempt = 0;
-      input.expectsCompaction && record.compactions.length === 0 && attempt < TURN_RECORD_RETRIES;
+      input.expectsCompaction &&
+      seen !== undefined &&
+      seen.record.compactions.length === 0 &&
+      attempt < TURN_RECORD_RETRIES;
       attempt += 1
     ) {
       // oxlint-disable-next-line effecttsgo/global-timers -- waits on another process inside plain promise code.
       await new Promise((resolve) => setTimeout(resolve, TURN_RECORD_RETRY_MILLIS));
-      record = await read();
+      if ((await NodeFSP.stat(seen.path)).size !== seen.size) seen = await read();
     }
-    return record;
+    return seen?.record ?? empty;
   };
   return yield* Effect.tryPromise({
     try: readRecorded,

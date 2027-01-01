@@ -2286,7 +2286,9 @@ interface ActiveAcpTurn {
   unsettledReplyVerifyFiber: Fiber.Fiber<void> | undefined;
   /** `replyEndsWithUsageUpdate`: output arrived and its closing `usage_update` has not. */
   replyOpen: boolean;
-  /** `replyEndsWithUsageUpdate`: the turn's latest `usage_update` closed a reply that had output. */
+  /** `replyEndsWithUsageUpdate`: reply text or a thought arrived since the last `usage_update`. */
+  replyTextSinceUsage: boolean;
+  /** `replyEndsWithUsageUpdate`: the turn's latest `usage_update` closed a reply with text or a thought. */
   usageClosedReply: boolean;
   /** The agent's own id for this turn's prompt, from `forkFromTurn.nativeTurnId`. */
   nativePromptId: string | undefined;
@@ -2487,7 +2489,8 @@ function acpSubagentTranscriptEntryFingerprint(entry: AcpSubagentTranscriptEntry
     case "error":
       return JSON.stringify([entry.kind, entry.message]);
     case "compaction":
-      return JSON.stringify([entry.kind, compactionCounts(entry)]);
+      // The summary and the count before belong to the recorded step and never change.
+      return JSON.stringify([entry.kind, entry.afterTokenCount ?? null]);
     case "tool":
       return JSON.stringify([
         entry.kind,
@@ -8533,8 +8536,16 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 yield* Ref.update(wakeBuffer, (current) => [...current, notification]);
               }
             } else if (context.nativeThreadId === notification.sessionId) {
+              if (
+                update.sessionUpdate === "agent_message_chunk" ||
+                update.sessionUpdate === "agent_thought_chunk"
+              ) {
+                context.replyTextSinceUsage = true;
+              }
               if (update.sessionUpdate === "usage_update") {
-                context.usageClosedReply = context.replyOpen;
+                // Tool updates also open a reply, and a compaction's own report can follow one.
+                context.usageClosedReply = context.replyTextSinceUsage;
+                context.replyTextSinceUsage = false;
                 context.replyOpen = false;
                 yield* reconcileOutlivingSubagents(context);
                 yield* rearmDeferredFinalize(context);
@@ -11556,9 +11567,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           ) {
             yield* markSessionCompacted(context.nativeThreadId);
           }
-          const reportedCompaction = context.tools
-            .keys()
-            .some((id) => id.startsWith("acp-compaction:"));
+          const reportedCompaction = () =>
+            context.tools.keys().some((id) => id.startsWith("acp-compaction:"));
           const ranCompactCommand =
             compactsContext &&
             isCompactionMessage(context.input.message) &&
@@ -11568,7 +11578,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               (yield* SubscriptionRef.get(advertisedCommandNames))
                 .get(context.nativeThreadId)
                 ?.has("compact") === true) &&
-            !reportedCompaction;
+            !reportedCompaction();
           const turnRecord =
             flavor.readTurnRecord === undefined
               ? undefined
@@ -11588,7 +11598,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             recordedCompactionIds.set(context.nativeThreadId, newestRecorded.compactionId);
           }
           // An agent that reports compactions over ACP has already shown the ones it also records.
-          const recordedCompactions = reportedCompaction ? [] : newlyRecorded;
+          const recordedCompactions =
+            newlyRecorded.length > 0 && reportedCompaction() ? [] : newlyRecorded;
           const lastRecordedCompaction = recordedCompactions.at(-1);
           const now = yield* DateTime.now;
           const usedTokens = context.contextUsage?.usedTokens;
@@ -13399,6 +13410,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               unsettledReplyVerifyGeneration: 0,
               unsettledReplyVerifyFiber: undefined,
               replyOpen: false,
+              replyTextSinceUsage: false,
               usageClosedReply: false,
               nativePromptId: undefined,
               lastProgressAt: 0,

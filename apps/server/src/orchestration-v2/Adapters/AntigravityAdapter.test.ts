@@ -832,6 +832,17 @@ describe("AntigravityAdapter compaction", () => {
         Effect.fn(function* (ctrl) {
           yield* reply(ctrl, "Reading.", 40_000);
           yield* compact(ctrl, "First summary.", 41_000);
+          // The turn goes on for more transcript than one tail read holds.
+          const created_at = DateTime.formatIso(yield* DateTime.now);
+          for (let pair = 0; pair < 80; pair += 1) {
+            steps.push(
+              tStep(steps.length, "PLANNER_RESPONSE", "Working.", {
+                input_tokens: 3_500,
+                created_at,
+              }),
+              tStep(steps.length + 1, "VIEW_FILE", "o".repeat(4_000), { created_at }),
+            );
+          }
           yield* record("PLANNER_RESPONSE", "Going on.", 3_500);
           yield* reply(ctrl, "Going on.", 3_600);
           // Token counts are optional in the record.
@@ -860,8 +871,11 @@ describe("AntigravityAdapter compaction", () => {
           });
           yield* reply(ctrl, "Done.", 2_100);
         }, Effect.orDie),
-        // Stopped in the reply, before it reports the new context's usage.
+        // Stopped in the reply, before it reports the new context's usage. A tool ran first.
         Effect.fn(function* (ctrl) {
+          yield* reply(ctrl, "Reading.", 40_000);
+          yield* ctrl.emitSessionUpdate(u.tc("read-1", "Read a.ts", "read", "in_progress"));
+          yield* ctrl.emitSessionUpdate(u.tcu("read-1", "completed"));
           yield* compact(ctrl, "Stopped summary.", 41_000);
           yield* ctrl.emitSessionUpdate(u.msg("Cut off"));
         }, Effect.orDie),
@@ -921,7 +935,7 @@ describe("AntigravityAdapter compaction", () => {
         used: 2_100,
       });
       assert.deepEqual(yield* settle(yield* agy.thread.startTurn("Stop in the reply."), false), {
-        rows: ["Cut off", ["Stopped summary.", 41_000, undefined]],
+        rows: ["Reading.", "Cut off", ["Stopped summary.", 41_000, undefined]],
         used: undefined,
       });
       assert.deepEqual(yield* settle(yield* agy.thread.startTurn("Go on.")), {
