@@ -38,6 +38,8 @@ Dates are inclusive UTC. Check `unpricedRecords` for missing prices and `accessR
 
 Use `/usage-limits` for the current model. Pure API keys rarely report quotas. Antigravity can count the same Google account once per environment. **Use reset** spends banked Codex or Claude reset credits where supported.
 
+**Settings → Threads → Switch to an account with usage left** (off by default) moves new work to another account when yours runs out, preferring the same model. This can replace a model you picked. Agent sends keep the provider and model, and scheduled tasks keep their saved selection. A run stopped by a limit continues only on the same model. If no account takes over within ten minutes, it waits for the reset.
+
 ## Connect a CLIProxyAPI hub
 
 Open **Settings → Providers → Usage sources → Add source → CLIProxyAPI hub** (**Add usage source** on mobile), choose the environment, and enter the hub URL and management key. Pools Codex, Claude, and Grok accounts under **Usage → Limits** (including Codex **Use reset**). Configure the provider's endpoint to the same URL if you want threads to display that hub's limits.

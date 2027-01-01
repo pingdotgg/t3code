@@ -10,6 +10,7 @@ import {
   GuestMessageId,
   GuestShareId,
   MessageId,
+  ProjectId,
   RunId,
   RuntimeRequestId,
   ThreadId,
@@ -19,6 +20,8 @@ import type {
   OrchestrationV2Command,
   OrchestrationV2ServerCommand,
 } from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -33,10 +36,12 @@ import {
 import * as ServerConfig from "../config.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as DocumentText from "../provider/DocumentText.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as EventSink from "./EventSink.ts";
 import { OrchestratorDispatchError } from "./Orchestrator.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
+import * as ThreadLaunch from "./ThreadLaunchService.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import * as ThreadMessageIntake from "./ThreadMessageIntake.ts";
 import {
@@ -57,6 +62,7 @@ const layerIntakeTest = ServerConfig.layerTest(process.cwd(), {
 }).pipe(
   Layer.provideMerge(DocumentText.layer.pipe(Layer.provideMerge(NodeServices.layer))),
   Layer.provideMerge(ServerSettings.layerTest()),
+  Layer.provideMerge(ProviderRegistry.layerEmpty),
 );
 
 function makeIntakeRuntime(captured: Array<OrchestrationV2ServerCommand>) {
@@ -253,6 +259,115 @@ it.effect("sends a guest message with the guest's files, never ones the client n
       expect((yield* send)._tag).toBe("AttachmentClaimError");
       expect(captured).toHaveLength(1);
     }).pipe(Effect.provide(makeIntakeRuntime(captured)));
+  }).pipe(Effect.provide(layerIntakeTest)),
+);
+
+it.effect("switches a user send to another provider only on a user-created thread", () =>
+  Effect.gen(function* () {
+    const account = (id: "claudeAgent" | "codex", usedPercent: number): ServerProvider => ({
+      instanceId: ProviderInstanceId.make(id),
+      driver: ProviderDriverKind.make(id),
+      enabled: true,
+      installed: true,
+      version: null,
+      status: "ready",
+      auth: { status: "authenticated" },
+      checkedAt: "2026-09-13T00:00:00.000Z",
+      models: [{ slug: "claude-opus-5-5", name: "Opus 5.5", isCustom: false, capabilities: null }],
+      slashCommands: [],
+      skills: [],
+      usageLimits: {
+        checkedAt: "2026-09-13T00:00:00.000Z",
+        windows: [{ id: "five_hour", kind: "session", label: "Session", usedPercent }],
+      },
+    });
+    const captured: OrchestrationV2ServerCommand[] = [];
+    const launched: string[] = [];
+    const selection = {
+      instanceId: ProviderInstanceId.make("claudeAgent"),
+      model: "claude-opus-5-5",
+    };
+    yield* Effect.gen(function* () {
+      const now = yield* DateTime.now;
+      const sink = yield* EventSink.EventSinkV2;
+      for (const createdBy of ["user", "agent"] as const) {
+        const threadId = ThreadId.make(`thread-limited-${createdBy}`);
+        yield* sink.write({
+          events: [
+            threadCreatedEvent(
+              `intake:limited:${createdBy}`,
+              makeThread(threadId, now, {
+                modelSelection: selection,
+                providerInstanceId: selection.instanceId,
+                createdBy,
+              }),
+              now,
+            ),
+          ],
+        });
+        yield* dispatchCommand({
+          type: "message.dispatch",
+          commandId: CommandId.make(`send-limited-${createdBy}`),
+          threadId,
+          messageId: MessageId.make(`message-limited-${createdBy}`),
+          text: "go",
+          attachments: [],
+          dispatchMode: { type: "start_immediately" },
+          createdBy: "user",
+          creationSource: "web",
+        }).pipe(Effect.result);
+      }
+      for (const text of ["go", "/logout"]) {
+        yield* ThreadMessageIntake.launchThread({
+          commandId: CommandId.make(`launch-limited-${text}`),
+          projectId: ProjectId.make("project-limited"),
+          title: "Limited",
+          modelSelection: selection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          workspaceStrategy: { type: "root" },
+          initialMessage: { text, attachments: [] },
+          createdBy: "user",
+          creationSource: "web",
+        }).pipe(
+          Effect.provideService(
+            ThreadLaunch.ThreadLaunchService,
+            ThreadLaunch.ThreadLaunchService.of({
+              launch: (input) => {
+                launched.push(input.modelSelection.instanceId);
+                return Effect.die("Stop after intake");
+              },
+              checkWorktreeBase: () => Effect.void,
+              isNonGitProject: () => Effect.succeed(false),
+              childWorktreeRepositories: () => Effect.undefined,
+              resolveClientWorkspaceStrategy: () => Effect.succeed({ type: "root" }),
+              retryPreparation: () => Effect.die("unused"),
+              prepareRun: () => Effect.void,
+              admitChild: () => Effect.undefined,
+            }),
+          ),
+          Effect.exit,
+        );
+      }
+    }).pipe(
+      Effect.updateService(ProviderRegistry.ProviderRegistry, (registry) => ({
+        ...registry,
+        getProviders: Effect.succeed([account("claudeAgent", 100), account("codex", 30)]),
+      })),
+      Effect.provide(
+        Layer.merge(
+          makeIntakeRuntime(captured),
+          ServerSettings.layerTest({ fallbackToAvailableAccounts: true }),
+        ),
+      ),
+    );
+    expect(captured).toHaveLength(2);
+    expect(captured[0]).toMatchObject({
+      modelSelection: { instanceId: "codex", model: selection.model },
+    });
+    expect(captured[1]).not.toHaveProperty("modelSelection");
+    // A sign-out stays on the account it names.
+    expect(launched).toEqual(["codex", "claudeAgent"]);
   }).pipe(Effect.provide(layerIntakeTest)),
 );
 

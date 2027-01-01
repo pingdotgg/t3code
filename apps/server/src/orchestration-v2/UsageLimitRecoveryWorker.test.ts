@@ -4,12 +4,15 @@ import {
   EnvironmentId,
   MessageId,
   ProjectId,
+  ProviderThreadId,
   RunId,
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationV2DomainEvent } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
 import * as Clock from "effect/Clock";
@@ -27,9 +30,11 @@ import * as OrchestratorMcpService from "../mcp/OrchestratorMcpService.ts";
 import type { McpInvocationScope } from "../mcp/McpInvocationContext.ts";
 import { descriptorOf } from "../peer/PeerLinks.testkit.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { ClaudeProviderCapabilities } from "./Adapters/ClaudeAdapter.ts";
+import { AccountFallback } from "./CommandPolicy.ts";
 import * as EffectWorker from "./EffectWorker.ts";
 import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
@@ -46,6 +51,7 @@ import {
 } from "../../testkit/PersistenceFixtures.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import { limitRecoveryCommand } from "./usageLimitRecovery.ts";
+import * as ThreadManagement from "./ThreadManagementService.ts";
 
 it.effect("idle sweeps skip SQL until the next wake time or a relevant event", () =>
   Effect.gen(function* () {
@@ -178,7 +184,12 @@ const failedThread = (failedAgoMs: number, resetAgoMs: number) => {
   const failedAt = DateTime.makeUnsafe(nowMs - failedAgoMs);
   const candidate: ProjectionStore.ProjectionLimitRecoveryCandidate = {
     id: ThreadId.make("thread:limited"),
-    providerInstanceId: ProviderInstanceId.make("claudeAgent"),
+    providerInstanceId: ProviderInstanceId.make("claude_work"),
+    projectId: ProjectId.make("project:limited"),
+    modelSelection: {
+      instanceId: ProviderInstanceId.make("claude_work"),
+      model: "claude-opus-5-5",
+    },
     status: "failed",
     lastErrorClass: "usage_limit",
     usageLimitResetAt: DateTime.formatIso(DateTime.makeUnsafe(nowMs - resetAgoMs)),
@@ -196,8 +207,26 @@ const failedThread = (failedAgoMs: number, resetAgoMs: number) => {
       relationshipToParent: null,
     },
   };
-  return candidate;
+  return { ...candidate, latestRunModel: candidate.modelSelection.model };
 };
+
+const claude = (id: string, usedPercent: number): ServerProvider => ({
+  instanceId: ProviderInstanceId.make(id),
+  driver: ProviderDriverKind.make("claudeAgent"),
+  enabled: true,
+  installed: true,
+  version: null,
+  status: "ready",
+  auth: { status: "authenticated" },
+  checkedAt: "2026-10-19T11:00:00.000Z",
+  models: [{ slug: "claude-opus-5-5", name: "Opus 5.5", isCustom: false, capabilities: null }],
+  slashCommands: [],
+  skills: [],
+  usageLimits: {
+    checkedAt: "2026-10-19T11:00:00.000Z",
+    windows: [{ id: "five_hour", kind: "session", label: "Session", usedPercent }],
+  },
+});
 
 describe("limitRecoveryCommand arming", () => {
   it("does not freshly arm a failure whose reset passed days ago", () => {
@@ -218,6 +247,7 @@ describe("limitRecoveryCommand arming", () => {
     { cancel: "after a long limit", cancelStatus: "failed", resumed: false },
     { cancel: "before a successful retry", cancelStatus: "failed", resumed: false },
     { cancel: "never", cancelStatus: null, resumed: true },
+    { cancel: "never, with a spare account", cancelStatus: null, resumed: false },
   ] as const)(
     "a delegated child whose task is cancelled $cancel resumes at the reset: $resumed",
     ({ cancel, cancelStatus, resumed }) =>
@@ -225,10 +255,12 @@ describe("limitRecoveryCommand arming", () => {
         const driver = ProviderDriverKind.make("claudeAgent");
         const instanceId = ProviderInstanceId.make("claudeAgent");
         const modelSelection = { instanceId, model: "claude-test" };
+        const spareId = ProviderInstanceId.make("claude_spare");
+        const switches = cancel === "never, with a spare account";
         const cwd = yield* checkpointWorkspace("task-cancel-usage-limit");
         let limitInFlight: Effect.Effect<void> = Effect.void;
         const turns: Array<McpToolkitSupport.ScriptedStartedTurn> = [];
-        const adapter = McpToolkitSupport.makeScriptedProviderAdapter({
+        const adapterOptions = {
           instanceId,
           driver,
           model: modelSelection.model,
@@ -236,19 +268,50 @@ describe("limitRecoveryCommand arming", () => {
           capabilities: ClaudeProviderCapabilities,
           turns,
           onInterrupt: () => Effect.suspend(() => limitInFlight),
+        };
+        const adapter = McpToolkitSupport.makeScriptedProviderAdapter(adapterOptions);
+        const spareAdapter = McpToolkitSupport.makeScriptedProviderAdapter({
+          ...adapterOptions,
+          instanceId: spareId,
         });
         const sweeps = new Map<string, Effect.Effect<void>>();
         const base = McpToolkitSupport.makeMcpTestBaseLayer({
           prefix: "t3-task-cancel-usage-limit-",
           name: "task-cancel-usage-limit",
-          adapterRegistry: ProviderAdapterRegistry.layerSingle({
-            ...adapter,
-            openSession: (input) =>
-              adapter
-                .openSession(input)
-                .pipe(Effect.map((session) => ({ ...session, isUsageLoginCurrent: () => true }))),
-          }),
-          settings: { autoResumeLimitedThreads: true },
+          adapterRegistry: ProviderAdapterRegistry.layerFromAdapters([
+            {
+              ...adapter,
+              openSession: (input) =>
+                adapter
+                  .openSession(input)
+                  .pipe(Effect.map((session) => ({ ...session, isUsageLoginCurrent: () => true }))),
+            },
+            {
+              ...spareAdapter,
+              openSession: (input) =>
+                spareAdapter.openSession(input).pipe(
+                  Effect.map((session) => ({
+                    ...session,
+                    ensureThread: (thread) =>
+                      session.ensureThread(thread).pipe(
+                        Effect.map((ensured) => ({
+                          ...ensured,
+                          id: ProviderThreadId.make(`${ensured.id}:spare`),
+                        })),
+                      ),
+                  })),
+                ),
+            },
+          ]),
+          providerRegistry: ProviderRegistry.layerEmpty,
+          settings: {
+            autoResumeLimitedThreads: true,
+            fallbackToAvailableAccounts: switches,
+            providerInstances: {
+              [instanceId]: { driver, enabled: true },
+              [spareId]: { driver, enabled: true },
+            },
+          },
           environmentDescriptor: descriptorOf(
             EnvironmentId.make("environment:task-cancel-limit"),
             "Task Cancel Limit",
@@ -257,6 +320,15 @@ describe("limitRecoveryCommand arming", () => {
         const layerTest = Layer.merge(
           OrchestratorMcpService.layer,
           UsageLimitRecoveryWorker.layer.pipe(
+            Layer.updateService(ProviderRegistry.ProviderRegistry, (registry) => ({
+              ...registry,
+              getProviders: Effect.succeed(
+                [claude(instanceId, 40), claude(spareId, 20)].map((provider) => ({
+                  ...provider,
+                  models: [{ ...provider.models[0]!, slug: modelSelection.model }],
+                })),
+              ),
+            })),
             Layer.provide(
               Layer.succeed(Scheduler.Scheduler, {
                 register: <E, R>(name: string, work: Effect.Effect<void, E, R>) =>
@@ -480,6 +552,190 @@ describe("limitRecoveryCommand arming", () => {
           }
           yield* Fiber.join(childFailed);
           yield* worker.drain();
+          if (switches) {
+            const startTurn = Effect.fnUntraced(function* <E, R>(
+              start: Effect.Effect<unknown, E, R>,
+            ) {
+              const running = yield* turnRunning();
+              yield* start;
+              yield* worker.drain();
+              yield* Fiber.join(running);
+              return turns.findLast((entry) => entry.turn.threadId === childThreadId)!;
+            });
+            const endTurn = Effect.fnUntraced(function* (
+              { turn, events }: McpToolkitSupport.ScriptedStartedTurn,
+              status: "completed" | "failed",
+            ) {
+              const providerTurn = (yield* orchestrator.getThreadProjection(
+                turn.threadId,
+              )).providerTurns.find((item) => item.runAttemptId === turn.attemptId)!;
+              const ended = yield* watch(
+                (event) =>
+                  event.type === "run.updated" &&
+                  event.payload.id === turn.runId &&
+                  event.payload.status === status,
+              );
+              const terminal = {
+                type: "turn.terminal",
+                driver,
+                providerThreadId: providerTurn.providerThreadId,
+                providerTurnId: providerTurn.id,
+                runOrdinal: turn.runOrdinal,
+                threadDisposition: "reusable",
+              } as const;
+              yield* Queue.offer(
+                events,
+                status === "completed"
+                  ? { ...terminal, status, failure: null }
+                  : {
+                      ...terminal,
+                      status,
+                      failureItemOrdinal: 1,
+                      failure: {
+                        class: "usage_limit",
+                        message: "Limit reached",
+                        resetAt: DateTime.formatIso(
+                          DateTime.add(yield* DateTime.now, { minutes: 1 }),
+                        ),
+                        code: null,
+                        retryable: null,
+                      },
+                    },
+              );
+              yield* Fiber.join(ended);
+              yield* worker.drain();
+            });
+            const next = yield* startTurn(sweep);
+            assert.equal(next.turn.modelSelection.instanceId, spareId);
+            yield* endTurn(next, "completed");
+            // The parent already heard about the limit, so the work done since is a new result.
+            const { subagents } = yield* orchestrator.getThreadProjection(parentThreadId);
+            assert.deepEqual(
+              subagents.map((item) => [item.status, item.result !== null, item.completionWake]),
+              [
+                ["failed", true, "always"],
+                ["completed", true, "always"],
+              ],
+            );
+            const run = (yield* orchestrator.getThreadProjection(childThreadId)).runs.at(-1);
+            assert.equal(run?.manualContinuationOfRunId, child.turn.runId);
+            assert.equal(run?.delegatedTaskId, subagents[1]!.id);
+            // Another agent's follow-up stays quiet, and one still open keeps its task.
+            yield* TestClock.adjust("2 minutes");
+            const taskOf = Effect.fnUntraced(function* (runId: RunId) {
+              const { runs } = yield* orchestrator.getThreadProjection(childThreadId);
+              const id = runs.find((item) => item.id === runId)?.delegatedTaskId;
+              const { subagents } = yield* orchestrator.getThreadProjection(parentThreadId);
+              return subagents.find((item) => item.id === id)!;
+            });
+            const switchAccount = Effect.fnUntraced(function* (
+              runId: RunId,
+              accountId: ProviderInstanceId,
+            ) {
+              const commandId = CommandId.make(`switch:${runId}`);
+              const { modelSelection: threadSelection } = (yield* orchestrator.getThreadProjection(
+                childThreadId,
+              )).thread;
+              return yield* startTurn(
+                orchestrator
+                  .dispatch({
+                    type: "message.dispatch",
+                    commandId,
+                    threadId: childThreadId,
+                    messageId: MessageId.make(commandId),
+                    manualContinuationOfRunId: runId,
+                    modelSelection: { ...threadSelection, instanceId: accountId },
+                    text: "Continue where you left off.",
+                    attachments: [],
+                    dispatchMode: { type: "start_immediately" },
+                    createdBy: "agent",
+                    creationSource: "server",
+                  })
+                  .pipe(
+                    Effect.provideService(AccountFallback, {
+                      commandId,
+                      threadSelection,
+                      requestedSelection: undefined,
+                    }),
+                  ),
+              );
+            });
+            for (const [open, accountId] of [
+              [false, instanceId],
+              [true, spareId],
+            ] as const) {
+              const followup = yield* startTurn(
+                orchestrator.dispatch({
+                  type: "message.dispatch",
+                  commandId: CommandId.make(`peer-follow-up:${open}`),
+                  threadId: childThreadId,
+                  messageId: MessageId.make(`message:peer-follow-up:${open}`),
+                  senderThreadId: ThreadId.make("thread:peer"),
+                  text: "One more question",
+                  attachments: [],
+                  dispatchMode: { type: "start_immediately" },
+                  createdBy: "agent",
+                  creationSource: "mcp",
+                }),
+              );
+              const limitedRunId = followup.turn.runId!;
+              assert.isUndefined((yield* taskOf(limitedRunId)).completionWake);
+              if (open) {
+                // Work the follow-up delegated itself keeps its task waiting.
+                yield* orchestrator.dispatch({
+                  ...delegation,
+                  commandId: CommandId.make("delegate-nested"),
+                  parentThreadId: childThreadId,
+                  parentRunId: limitedRunId,
+                  parentNodeId: followup.turn.rootNodeId,
+                });
+                yield* worker.drain();
+              }
+              yield* endTurn(followup, "failed");
+              const limitedTask = yield* taskOf(limitedRunId);
+              assert.equal(limitedTask.result === null, open);
+              const switched = yield* switchAccount(limitedRunId, accountId);
+              const task = yield* taskOf(switched.turn.runId!);
+              assert.equal(task.id === limitedTask.id, open);
+              assert.isUndefined(task.completionWake);
+              yield* endTurn(switched, "completed");
+              if (!open) continue;
+              // The nested result starts a run that belongs to the follow-up only through its message.
+              const nested = turns.findLast(
+                (entry) => entry.turn.threadId !== childThreadId && entry !== turns[0],
+              )!;
+              yield* endTurn(nested, "completed");
+              const owner = (yield* orchestrator.getThreadProjection(childThreadId)).runs.find(
+                (item) => item.id === limitedRunId,
+              )!;
+              const delivery = owner.delegatedCompletion!.delivery!;
+              const wake = yield* startTurn(
+                orchestrator.dispatch({
+                  type: "message.dispatch",
+                  commandId: CommandId.make("nested-result"),
+                  threadId: childThreadId,
+                  messageId: delivery.messageId,
+                  text: "Nested work finished",
+                  attachments: [],
+                  dispatchMode: { type: "queue_after_active" },
+                  createdBy: "agent",
+                  creationSource: "server",
+                  delegatedCompletion: {
+                    parentRunId: limitedRunId,
+                    generation: delivery.generation,
+                    taskIds: delivery.taskIds,
+                  },
+                }),
+              );
+              assert.isUndefined(yield* taskOf(wake.turn.runId!));
+              yield* endTurn(wake, "failed");
+              const continued = yield* switchAccount(wake.turn.runId!, instanceId);
+              const continuedTask = yield* taskOf(continued.turn.runId!);
+              assert.isUndefined(continuedTask.completionWake);
+              yield* endTurn(continued, "completed");
+            }
+            return;
+          }
           if (cancel === "never") {
             // The child's own wake waits for the reset; the task and a linked parent's wait do not.
             const status = yield* service.taskStatus(scope, task.id);
@@ -704,5 +960,248 @@ describe("limitRecoveryCommand arming", () => {
           );
         }).pipe(Effect.provide(layerTest));
       }),
+  );
+});
+
+describe("limitSwitchCommand", () => {
+  const settings = {
+    ...DEFAULT_SERVER_SETTINGS,
+    fallbackToAvailableAccounts: true,
+    providerInstances: Object.fromEntries(
+      ["claude_work", "claude_personal"].map((id) => [
+        ProviderInstanceId.make(id),
+        { driver: ProviderDriverKind.make("claudeAgent"), enabled: true },
+      ]),
+    ),
+  };
+  // The work account's bars are stale: the turn that just failed is the proof it is spent.
+  const providers = [claude("claude_work", 40), claude("claude_personal", 20)];
+  const input = { providers, settings, nowMs, excludedInstances: new Set<ProviderInstanceId>() };
+  const justLimited = failedThread(60_000, -HOUR_MS);
+
+  it("waits for reset when every same-model account reports exhausted", () => {
+    assert.isFalse(
+      UsageLimitRecoveryWorker.hasPotentialSameModelAccount(
+        justLimited,
+        providers.map((provider) => ({
+          ...provider,
+          usageLimits: {
+            checkedAt: provider.checkedAt,
+            windows: [{ id: "five_hour", kind: "session", label: "Session", usedPercent: 100 }],
+          },
+        })),
+        settings,
+        nowMs,
+      ),
+    );
+    assert.isTrue(
+      UsageLimitRecoveryWorker.hasPotentialSameModelAccount(
+        justLimited,
+        providers,
+        settings,
+        nowMs,
+      ),
+    );
+    assert.isTrue(
+      UsageLimitRecoveryWorker.hasPotentialSameModelAccount(
+        justLimited,
+        [providers[0]!, { ...providers[1]!, usageLimits: undefined }],
+        settings,
+        nowMs,
+      ),
+    );
+    const model = providers[1]!.models[0]!;
+    assert.isTrue(
+      UsageLimitRecoveryWorker.hasPotentialSameModelAccount(
+        justLimited,
+        [
+          providers[0]!,
+          { ...providers[1]!, models: [{ ...model, slug: "opus", aliases: [model.slug] }] },
+        ],
+        settings,
+        nowMs,
+      ),
+    );
+    // An account the project turned off cannot take the thread over.
+    assert.isFalse(
+      UsageLimitRecoveryWorker.hasPotentialSameModelAccount(
+        justLimited,
+        providers,
+        {
+          ...settings,
+          projectSettingsOverrides: {
+            [justLimited.projectId]: {
+              providerInstances: {
+                [ProviderInstanceId.make("claude_personal")]: { enabled: false },
+              },
+            },
+          },
+        },
+        nowMs,
+      ),
+    );
+  });
+
+  it("continues the same model on another account, never a different model", () => {
+    assert.deepInclude(UsageLimitRecoveryWorker.limitSwitchCommand(justLimited, input), {
+      type: "message.dispatch",
+      createdBy: "agent",
+      manualContinuationOfRunId: RunId.make("run:limited"),
+      modelSelection: {
+        instanceId: ProviderInstanceId.make("claude_personal"),
+        model: "claude-opus-5-5",
+      },
+    });
+    assert.isNull(UsageLimitRecoveryWorker.limitSwitchCommand(failedThread(60_000, 0), input));
+    // The user chose to wait for the reset; an automatic resume does not hold the switch.
+    for (const explicitResume of [true, false]) {
+      const command = UsageLimitRecoveryWorker.limitSwitchCommand(
+        {
+          ...justLimited,
+          limitRecovery: {
+            runId: justLimited.latestRunId!,
+            resetAt: justLimited.usageLimitResetAt!,
+            autoResume: true,
+            explicitResume,
+          },
+        },
+        input,
+      );
+      assert.equal(command === null, explicitResume);
+    }
+    // A workflow retries its own steps.
+    assert.isNull(
+      UsageLimitRecoveryWorker.limitSwitchCommand(
+        { ...justLimited, lineage: { ...justLimited.lineage, workflowStep: true } },
+        input,
+      ),
+    );
+    assert.isNull(
+      UsageLimitRecoveryWorker.limitSwitchCommand(
+        { ...justLimited, latestRunModel: "sonnet" },
+        input,
+      ),
+    );
+
+    const model = providers[0]!.models[0]!;
+    const opus = { ...model, aliases: ["default"] };
+    const sonnet = { ...opus, slug: "sonnet" };
+    const viaDefault = {
+      ...justLimited,
+      modelSelection: { ...justLimited.modelSelection, model: "default" },
+      latestRunModel: "default",
+    };
+    const work = { ...providers[0]!, models: [opus] };
+    // Each login resolves "default" independently. Keep the model that ran.
+    const cases: ReadonlyArray<
+      readonly [typeof justLimited, ServerProvider, ServerProvider["models"], string | null]
+    > = [
+      [justLimited, providers[0]!, [{ ...model, slug: "sonnet" }], null],
+      [justLimited, providers[0]!, [{ ...model, slug: "opus", aliases: [model.slug] }], model.slug],
+      [viaDefault, work, [sonnet, model], model.slug],
+      [viaDefault, work, [sonnet], null],
+      [viaDefault, work, [opus], "default"],
+    ];
+    for (const [thread, source, models, expected] of cases) {
+      const result = UsageLimitRecoveryWorker.limitSwitchCommand(thread, {
+        ...input,
+        providers: [source, { ...providers[1]!, models }],
+      });
+      if (expected === null) assert.isNull(result);
+      else
+        assert.deepInclude(result?.modelSelection, {
+          instanceId: providers[1]!.instanceId,
+          model: expected,
+        });
+    }
+  });
+
+  it.effect("retries a burst and a missing target before snoozing", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(nowMs);
+      const dispatched = yield* Queue.unbounded<readonly [string, string]>();
+      const armed = yield* Queue.unbounded<string>();
+      const first = failedThread(60_000, -30_000);
+      const second = {
+        ...first,
+        id: ThreadId.make("thread:second"),
+        latestRunId: RunId.make("run:second"),
+      };
+      // A model picked since the failure skips the switch, not the usual recovery,
+      // and its account still counts as spent, also once recovery snoozes it.
+      const personal = ProviderInstanceId.make("claude_personal");
+      const changed = {
+        ...first,
+        id: ThreadId.make("thread:changed"),
+        providerInstanceId: personal,
+        modelSelection: { instanceId: personal, model: "sonnet" },
+      };
+      const snoozed = {
+        ...changed,
+        snoozedUntil: DateTime.makeUnsafe(nowMs + HOUR_MS),
+        limitRecovery: {
+          runId: changed.latestRunId!,
+          resetAt: changed.usageLimitResetAt!,
+          autoResume: true,
+        },
+      };
+      const spare = ProviderInstanceId.make("claude_spare");
+      const runtime = ProviderReplayHarness.layerWithRegistry(
+        { name: "account-recovery" },
+        ProviderAdapterRegistry.layerFromAdapters([]),
+        { databaseLayer: SqlitePersistence.layerMemory, runEffectWorker: false },
+      );
+      const layer = UsageLimitRecoveryWorker.layer.pipe(
+        Layer.updateService(ProjectionStore.ProjectionStoreV2, (store) => ({
+          ...store,
+          getLimitRecoveryCandidates: () =>
+            Clock.currentTimeMillis.pipe(
+              Effect.map((now) => (now === nowMs ? [first, second, changed] : [second, snoozed])),
+            ),
+          getLimitRecoveryWakeAt: () => Effect.succeed(null),
+        })),
+        Layer.updateService(Orchestrator.OrchestratorV2, (orchestrator) => ({
+          ...orchestrator,
+          autoArmLimitRecovery: (command) =>
+            Queue.offer(armed, command.threadId).pipe(Effect.asVoid),
+        })),
+        Layer.updateService(ThreadManagement.ThreadManagementService, (threads) => ({
+          ...threads,
+          dispatch: (command) =>
+            command.type === "message.dispatch"
+              ? Queue.offer(dispatched, [
+                  command.threadId,
+                  command.modelSelection!.instanceId,
+                ] as const).pipe(Effect.as({} as never))
+              : Effect.die("Expected an account-switch message dispatch"),
+        })),
+        Layer.updateService(ProviderRegistry.ProviderRegistry, (registry) => ({
+          ...registry,
+          getProviders: Effect.succeed([...providers, claude(spare, 30)]),
+        })),
+        Layer.provideMerge(
+          Layer.mergeAll(
+            runtime,
+            Scheduler.layer,
+            ProviderRegistry.layerEmpty,
+            ServerSettings.layerTest({
+              ...settings,
+              providerInstances: {
+                ...settings.providerInstances,
+                [spare]: { driver: ProviderDriverKind.make("claudeAgent"), enabled: true },
+              },
+              snoozeLimitedThreads: true,
+              autoResumeLimitedThreads: true,
+            }),
+          ),
+        ),
+      );
+      yield* Effect.gen(function* () {
+        assert.deepEqual(yield* Queue.take(dispatched), [first.id, spare]);
+        yield* TestClock.adjust("5 seconds");
+        assert.deepEqual(yield* Queue.takeAll(armed), [changed.id]);
+        assert.deepEqual(yield* Queue.takeAll(dispatched), [[second.id, spare]]);
+      }).pipe(Effect.provide(layer));
+    }),
   );
 });
