@@ -1444,6 +1444,52 @@ it.effect("an update waits for a busy shared runtime to close before replacing i
   }).pipe(Effect.provide(ProviderInstallationGate.layer)),
 );
 
+it.effect("a late resume from a released runtime does not mark its replacement loaded", () =>
+  Effect.gen(function* () {
+    const state = yield* Ref.make(emptyState);
+    const resumeStarted = yield* Deferred.make<void>();
+    const resumeRelease = yield* Deferred.make<void>();
+    const resumeCalls = yield* Ref.make(0);
+    const resume = (
+      threadInput: Parameters<ProviderAdapter.ProviderAdapterSessionRuntime["resumeThread"]>[0],
+    ) =>
+      Effect.gen(function* () {
+        const call = yield* Ref.updateAndGet(resumeCalls, (count) => count + 1);
+        if (call === 1) {
+          yield* Deferred.succeed(resumeStarted, undefined);
+          yield* Deferred.await(resumeRelease);
+        }
+        return threadInput.providerThread;
+      });
+    yield* Effect.gen(function* () {
+      const eventSink = yield* EventSink.EventSinkV2;
+      const idAllocator = yield* IdAllocator.IdAllocatorV2;
+      const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+      const now = yield* DateTime.now;
+      const threadId = ThreadId.make("thread-provider-stale-load");
+      const providerSessionId = idAllocator.derive.providerSession({
+        providerInstanceId: modelSelection.instanceId,
+      });
+      yield* eventSink.write({
+        events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+      });
+      const input = { threadId, providerSessionId, modelSelection, runtimePolicy };
+      const providerThread = makeProviderThread({ idAllocator, threadId, providerSessionId, now });
+      const runtime = yield* manager.open(input);
+      const oldResume = yield* runtime
+        .resumeThread({ providerThread })
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      yield* Deferred.await(resumeStarted);
+      yield* manager.close(providerSessionId);
+      const replacement = yield* manager.open(input);
+      yield* Deferred.succeed(resumeRelease, undefined);
+      yield* Fiber.join(oldResume);
+      yield* replacement.resumeThread({ providerThread });
+      assert.equal(yield* Ref.get(resumeCalls), 2);
+    }).pipe(Effect.provide(layerTest({ state, runtime: { resumeThread: resume } })));
+  }),
+);
+
 it.effect(
   "an update waiting on background work closes a viewed runtime at the next idle check",
   () =>
