@@ -1,5 +1,9 @@
 import type { ProjectId, RunId } from "@t3tools/contracts/baseSchemas";
-import type { GitCommandError, VcsListRefsInput, VcsListRefsResult } from "@t3tools/contracts/git";
+import {
+  GitCommandError,
+  type VcsListRefsInput,
+  type VcsListRefsResult,
+} from "@t3tools/contracts/git";
 import {
   WorktreeMcpFailure,
   type WorktreeMcpHandoffInput,
@@ -13,6 +17,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import type * as PlatformError from "effect/PlatformError";
+import * as Schema from "effect/Schema";
 
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
@@ -59,12 +64,20 @@ const asOperationFailed = (prefix: string) =>
     failure("operation_failed", `${prefix}: ${errorMessage(error)}`),
   );
 
+const isGitCommandError = Schema.is(GitCommandError);
+
 function mapPromotionError(
   error: ThreadWorktreePromotionService.ThreadWorktreePromotionError,
 ): WorktreeMcpFailure {
   const code: WorktreeMcpFailure["code"] =
     error.code === "promotion_in_progress" ? "handoff_in_progress" : error.code;
-  return failure(code, error.reason);
+  // The app's text for an unrecognized Git failure leaves out what Git was doing.
+  return failure(
+    code,
+    isGitCommandError(error.cause) && error.cause.reason === undefined
+      ? `${error.reason.replace(/\.$/, "")}: ${error.cause.detail}`
+      : error.reason,
+  );
 }
 
 const make = Effect.gen(function* () {
