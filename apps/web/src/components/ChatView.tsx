@@ -193,7 +193,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { BackgroundThreadContext } from "./chat/backgroundThread";
+import { BackgroundThreadContext, HiddenThreadContext } from "./chat/backgroundThread";
 import { useLocation, useNavigate } from "@tanstack/react-router";
 import {
   assistantCitationFromLocation,
@@ -231,7 +231,8 @@ import { DEFAULT_INTERACTION_MODE, type ChatMessage } from "../types";
 import { isCommandPaletteOpen } from "../commandPaletteBus";
 import { useTheme } from "../hooks/useTheme";
 import { copyActiveReference } from "../lib/copyThreadReference";
-import { subscribeSnapShotComposerFocus } from "../lib/desktopSnapShot";
+import { registerSnapShotComposerTarget } from "../lib/desktopSnapShot";
+import { openQuestionAttachmentDraft } from "../questionAttachments";
 import { useMediaQuery } from "../hooks/useMediaQuery";
 import { FileMetadataThreadProvider } from "../hooks/FileMetadataThreadProvider";
 import { useRightPanelSheetLayout } from "../hooks/useRightPanelSheetLayout";
@@ -2067,6 +2068,7 @@ export default function ChatView(props: ChatViewProps) {
   const filesHead = gitStatusQuery.data?.headSha ?? gitStatusQuery.data?.refName ?? null;
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const backgroundThread = use(BackgroundThreadContext);
+  const hiddenThread = use(HiddenThreadContext);
   const ownerDocument = view.document;
   const scriptKeybindings =
     environmentById.get(environmentId)?.serverConfig?.keybindings ?? DEFAULT_RESOLVED_KEYBINDINGS;
@@ -2269,11 +2271,47 @@ export default function ChatView(props: ChatViewProps) {
     }
   };
   const onInterruptStable = useStableCallback(onInterrupt);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- window listener for the desktop snapshot event that focuses the composer
-  useEffect(
-    () => (embedded ? undefined : subscribeSnapShotComposerFocus(view, focusComposerStable)),
-    [embedded, view, focusComposerStable],
-  );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers this composer with the desktop SnapShot coordinator for embedded capture targeting and focus
+  useEffect(() => {
+    if (!composerMounted || hiddenThread) return;
+    const threadRef = routeKind === "server" ? scopeThreadRef(environmentId, threadId) : null;
+    const target: ScopedThreadRef | DraftId | null = threadRef ?? draftId;
+    if (target === null) return;
+    const targetKey = composerTargetKey(target);
+    const container = embedded
+      ? (workspaceLayoutElement?.closest<HTMLElement>("[data-side-chat-pane]") ??
+        workspaceLayoutElement)
+      : null;
+    return registerSnapShotComposerTarget({
+      view,
+      embedded,
+      threadRef,
+      container,
+      matchesTarget: (candidateKey) => {
+        if (candidateKey === targetKey) return true;
+        if (threadRef !== null) {
+          return openQuestionAttachmentDraft(threadRef)?.draftId === candidateKey;
+        }
+        const promoted =
+          draftId !== null
+            ? useComposerDraftStore.getState().getDraftSession(draftId)?.promotedTo
+            : null;
+        return promoted != null && composerTargetKey(promoted) === candidateKey;
+      },
+      focus: focusComposerStable,
+    });
+  }, [
+    composerMounted,
+    hiddenThread,
+    embedded,
+    routeKind,
+    environmentId,
+    threadId,
+    draftId,
+    view,
+    workspaceLayoutElement,
+    focusComposerStable,
+  ]);
   const insertArtifactTemplate = (template: CodexArtifactTemplate) => {
     const composer = composerRef.current;
     if (!composer) return;

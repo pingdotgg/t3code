@@ -21,6 +21,7 @@ import {
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
+import type { DesktopSnapShotEvent, DesktopSnapShotId } from "@t3tools/contracts/ipc";
 import {
   ORCHESTRATION_V2_WS_METHODS,
   type OrchestrationV2ProviderThread,
@@ -52,7 +53,11 @@ import { cdp, commands, page, userEvent } from "vite-plus/test/browser";
 import "~/components/ChatView";
 import { deriveTimelineWorking } from "~/components/ChatView.logic";
 import { environmentCatalog } from "~/connection/catalog";
-import { __setClientSettingsForTests } from "~/hooks/useSettings";
+import {
+  __resetClientSettingsPersistenceForTests,
+  __setClientSettingsForTests,
+  updateClientSettings,
+} from "~/hooks/useSettings";
 import { isModelPickerOpen } from "~/modelPickerVisibility";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { environmentThreadDetails } from "~/state/threads";
@@ -2149,4 +2154,109 @@ it("keeps an unused side chat with an unsent draft when closing its tab", async 
   await vi.waitFor(() =>
     expect(dispatchedCommands().map((command) => command.type)).toContain("thread.delete"),
   );
+});
+
+it("attaches a desktop SnapShot to the focused side chat and keeps focus there", async () => {
+  await page.viewport(1400, 900);
+  using _settings = { [Symbol.dispose]: __resetClientSettingsPersistenceForTests };
+  const parent = threadWithHistory("parent-snapshot", 1);
+  const sideChat = { ...threadWithHistory("side-snapshot", 1), sideChatOf: parent.id };
+  const parentRef = scopeThreadRef(ENVIRONMENT_ID, parent.id);
+  const sideChatRef = scopeThreadRef(ENVIRONMENT_ID, sideChat.id);
+  using _environment = installFakeEnvironment([parent, sideChat], { acceptCommands: true });
+
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${parent.id}`);
+  await expect.element(page.getByText(`Answer 0 for ${parent.id}.`)).toBeVisible();
+
+  const makeCapture = (id: string, name: string) => ({
+    id: id as DesktopSnapShotId,
+    name,
+    dataUrl:
+      "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR4nGP4/x8AAwAB//wl3FEAAAAASUVORK5CYII=",
+    mimeType: "image/png" as const,
+    sizeBytes: 68,
+    source: {
+      kind: "snap-shot" as const,
+      capturedAt: "2026-09-01T00:00:00.000Z",
+      appName: "Google Chrome",
+      windowTitle: "Example",
+    },
+  });
+  const sideCapture = makeCapture("12345678-1234-1234-1234-123456789ad1", "side-window.png");
+  const mainCapture = makeCapture("12345678-1234-1234-1234-123456789ad2", "main-window.png");
+  let pending: ReturnType<typeof makeCapture>[] = [];
+  let receive: ((event: DesktopSnapShotEvent) => void) | undefined;
+  const acknowledgeSnapShot = vi.fn(async (id: string) => {
+    pending = pending.filter((entry) => entry.id !== id);
+  });
+  using _bridge = stubGlobal("desktopBridge", {
+    getLocalEnvironmentEnabled: () => true,
+    getLocalEnvironmentBootstraps: () => [],
+    getWindowZoomFactor: () => 1,
+    onMenuAction: () => () => {},
+    onWindowFullscreenStateChange: () => () => {},
+    onSnapShotEvent: (listener: (event: DesktopSnapShotEvent) => void) => {
+      receive = listener;
+      return () => {
+        receive = undefined;
+      };
+    },
+    listPendingSnapShots: async () => pending,
+    readSnapShot: async (id: string) => pending.find((entry) => entry.id === id)!,
+    acknowledgeSnapShot,
+    dismissSnapShotAnimation: async () => undefined,
+  });
+  await act(async () => {
+    await updateClientSettings({
+      snapShotEnabled: true,
+      snapShotAnimations: false,
+      snapShotPlaySound: false,
+    });
+  });
+  await vi.waitFor(() => expect(receive).toBeDefined());
+
+  act(() => useRightPanelStore.getState().openThread(parentRef, sideChat.id));
+  const pane = page.getByTestId("side-thread-pane");
+  await expect.element(pane.getByTestId("composer-editor")).toBeVisible();
+
+  await userEvent.click(pane.getByTestId("composer-editor"));
+  await vi.waitFor(() =>
+    expect(document.activeElement?.closest("[data-side-chat-pane]")).not.toBeNull(),
+  );
+
+  await act(async () => receive?.({ type: "requested", id: sideCapture.id }));
+  await act(async () => {
+    pending = [sideCapture];
+    receive?.({ type: "ready", id: sideCapture.id });
+  });
+  await vi.waitFor(() => expect(acknowledgeSnapShot).toHaveBeenCalledWith(sideCapture.id));
+
+  const store = useComposerDraftStore.getState();
+  expect(store.getComposerDraft(sideChatRef)?.images.map(({ name }) => name) ?? []).toEqual([
+    "side-window.png",
+  ]);
+  expect(store.getComposerDraft(parentRef)?.images ?? []).toHaveLength(0);
+  expect(document.activeElement?.closest("[data-side-chat-pane]")).not.toBeNull();
+
+  await expect.element(pane.getByText("Google Chrome")).toBeVisible();
+
+  await userEvent.click(page.getByTestId("composer-editor").first());
+  await vi.waitFor(() =>
+    expect(document.activeElement?.closest("[data-side-chat-pane]")).toBeNull(),
+  );
+
+  await act(async () => receive?.({ type: "requested", id: mainCapture.id }));
+  await act(async () => {
+    pending = [mainCapture];
+    receive?.({ type: "ready", id: mainCapture.id });
+  });
+  await vi.waitFor(() => expect(acknowledgeSnapShot).toHaveBeenCalledWith(mainCapture.id));
+
+  expect(store.getComposerDraft(parentRef)?.images.map(({ name }) => name) ?? []).toEqual([
+    "main-window.png",
+  ]);
+  expect(store.getComposerDraft(sideChatRef)?.images.map(({ name }) => name) ?? []).toEqual([
+    "side-window.png",
+  ]);
+  expect(document.activeElement?.closest("[data-side-chat-pane]")).toBeNull();
 });
