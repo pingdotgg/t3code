@@ -236,8 +236,6 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   /** `t3_thread_wait` with `untilDelegatedWorkSettled` names the waited run's own answer as
       `resultRun`, never a run another send started or its restart. */
   runScopedThreadWait: Schema.optionalKey(Schema.Boolean),
-  /** A run-scoped wait does not confirm settlement while a later self-send can still run. */
-  waitIncludesSelfSends: Schema.optionalKey(Schema.Boolean),
   /** Accepts `t3_thread_import`, for threads handed off here from a linked environment. */
   threadImport: Schema.optionalKey(Schema.Boolean),
   /** Accepts a gzip-compressed tar for a No project thread move. */

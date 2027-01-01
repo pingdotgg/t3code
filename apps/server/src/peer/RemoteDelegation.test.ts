@@ -89,10 +89,7 @@ import * as RemoteDelegation from "./RemoteDelegation.ts";
 // would for a local child.
 
 const laptop = descriptorOf("environment-laptop", "Laptop");
-const box = descriptorOf("environment-box", "Box", {
-  runScopedThreadWait: true,
-  waitIncludesSelfSends: true,
-});
+const box = descriptorOf("environment-box", "Box", { runScopedThreadWait: true });
 /** The box on a version whose thread waits name the thread's latest answer, whoever sent it. */
 const olderBox = descriptorOf("environment-box", "Box");
 const boxProject = ProjectId.make("project:box");
@@ -2775,9 +2772,9 @@ it.effect("cancels a queued remote follow-up beyond the recent runs page", () =>
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
-it.effect.each(["taskId", "taskIds"] as const)(
-  "cancelling an active remote follow-up beyond the recent runs page with %s",
-  (selection) =>
+it.effect(
+  "cancelling an active remote follow-up beyond the recent runs page stops its thread",
+  () =>
     Effect.scoped(
       Effect.gen(function* () {
         const { a, started, remoteThreadId } = yield* followUpsBehindEachOther(false, true);
@@ -2801,19 +2798,13 @@ it.effect.each(["taskId", "taskIds"] as const)(
         expect(active.status).toBe("starting");
         expect(before.runs.filter((run) => run.ordinal > active.ordinal)).toHaveLength(50);
 
-        const result = yield* a.call(
-          "task_cancel",
-          selection === "taskId" ? { taskId: started } : { taskIds: [started] },
-        );
-        expect(result.isError, JSON.stringify(result.structuredContent)).toBe(false);
-        if (selection === "taskIds")
-          expect(result.structuredContent).toMatchObject({ cancelRequested: 1, failed: [] });
+        yield* a.call("task_cancel", { taskId: started });
 
         const { runs } = yield* a.orchestrator.getThreadProjection(remoteThreadId);
         expect({
           active: runs.find((run) => run.id === activeId)?.status,
           newerHeld: runs.filter((run) => run.ordinal > active.ordinal && run.queueHeld).length,
-        }).toEqual({ active: "interrupted", newerHeld: selection === "taskId" ? 50 : 0 });
+        }).toEqual({ active: "interrupted", newerHeld: 50 });
       }),
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );

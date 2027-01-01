@@ -33,7 +33,6 @@ import {
   type OrchestrationV2LinkedSender,
   type OrchestrationV2ThreadReference,
   type OrchestrationV2Run,
-  type OrchestrationV2Subagent,
   type OrchestrationV2ThreadShellSnapshot,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadTranscript,
@@ -102,6 +101,7 @@ import {
   answeringRestartContinuation,
   cancelledBeforeStart,
   isRestartNoteSource,
+  neverStarted,
   otherLostWorkOwners,
   restartContinuedRunIds,
 } from "./RestartBackgroundNote.ts";
@@ -693,8 +693,8 @@ export interface ThreadManagementServiceShape {
     ThreadManagementBackgroundWaitError
   >;
   readonly stopDelegatedTasks: (input: {
-    /** Bulk stops collect linked runs under the locks and confirm them after release. */
-    readonly linkedTasks?: Array<OrchestrationV2Subagent> | undefined;
+    /** A bulk stop covers this machine, and at the first level only these runs' tasks. */
+    readonly bulk?: { readonly runIds?: ReadonlySet<RunId | null> } | undefined;
     readonly remoteDispatch?: Orchestrator.OrchestratorV2["Service"]["dispatch"];
     readonly threadId: ThreadId;
     readonly commandId: CommandId;
@@ -1737,8 +1737,7 @@ const make = Effect.gen(function* () {
       all: Effect.Success<ReturnType<typeof readDelegatedWork>>,
     ) {
       // A named run removed before it started has no work; another run's reply is not its answer.
-      if (input.runId !== undefined && cancelledBeforeStart(run))
-        return { resultRun: run, runs: [] };
+      if (input.runId !== undefined && neverStarted(run)) return { resultRun: run, runs: [] };
       // A run's work is its own tasks and the wakes they lead to, not what a message sent to the
       // thread after it started: that would hold it until the whole queue drains. A later run
       // counts when it continues a counted run or wakes for one. Notifications without a source
@@ -1789,9 +1788,6 @@ const make = Effect.gen(function* () {
         }
       }
       const messagesByRun = Map.groupBy(laterMessages, (message) => message.runId);
-      const { limitedRunIds, subagents } = yield* orchestrator
-        .delegatedWaitState(input.threadId, all)
-        .pipe(Effect.mapError(loadError));
       const runsById = new Map(all.runs.map((run) => [run.id, run]));
       const dropped = new Set<RunId>();
       const continuesKeptWork = (source: OrchestrationV2Run) =>
@@ -1813,12 +1809,6 @@ const make = Effect.gen(function* () {
       // report that work until a run of this wait starts more.
       let wakesAreOthers = false;
       for (const run of laterRuns) {
-        if (run.selfQueuedByRunId !== undefined) {
-          if (dropped.has(run.selfQueuedByRunId)) dropped.add(run.id);
-          else if (!isTerminalRunStatus(run.status) && !limitedRunIds.has(run.id)) return undefined;
-          else wakesAreOthers = false;
-          continue;
-        }
         if (run.restartContinuationOfRunId !== undefined) {
           const source = runsById.get(run.restartContinuationOfRunId);
           wakesAreOthers =
@@ -1829,14 +1819,6 @@ const make = Effect.gen(function* () {
           continue;
         }
         const own = messagesByRun.get(run.id) ?? [];
-        // A thread can queue its own next step. It has no source run on older messages,
-        // so we cannot confirm settlement while that step is still open.
-        if (
-          !isTerminalRunStatus(run.status) &&
-          !limitedRunIds.has(run.id) &&
-          own.some((message) => message.senderThreadId === input.threadId)
-        )
-          return undefined;
         const wakes = own.flatMap((message) => {
           if (message.delegatedCompletion !== undefined) {
             return [message.delegatedCompletion.parentRunId];
@@ -1863,7 +1845,7 @@ const make = Effect.gen(function* () {
         runs: all.runs.filter((run) => kept(run.id)).map((run) => withOwnLostWork(run, kept)),
         // A held answer keeps the wait open, and only its message tells it from a held wake.
         messages: [...all.messages, ...laterMessages].filter((message) => kept(message.runId)),
-        subagents: subagents.filter((task) => kept(task.runId)),
+        subagents: all.subagents.filter((task) => kept(task.runId)),
         providerThreads: all.providerThreads.map((thread) => ({
           ...thread,
           pendingBackgroundTasks: thread.pendingBackgroundTasks?.filter((task) => kept(task.runId)),
@@ -1908,7 +1890,10 @@ const make = Effect.gen(function* () {
         }
         return last;
       });
-      const progress = delegatedTaskProgress(records, { limitedRunIds });
+      const { limitedRunIds, subagents } = yield* orchestrator
+        .delegatedWaitState(input.threadId, { runs: all.runs, subagents: records.subagents })
+        .pipe(Effect.mapError(loadError));
+      const progress = delegatedTaskProgress({ ...records, subagents }, { limitedRunIds });
       // A thread rolled back past all its work, with nothing left running, has no answer to wait for.
       if (
         progress.resultRun === undefined &&
@@ -2390,7 +2375,6 @@ const make = Effect.gen(function* () {
       commandId: input.commandId,
       threadId: input.threadId,
       runId: interruptibleRun.id,
-      ...(explicitRun === undefined ? {} : { protectOtherRuns: true }),
       ...(input.reason === undefined ? {} : { reason: input.reason }),
       ...(input.stoppedBy === undefined ? {} : { stoppedBy: input.stoppedBy }),
     });
@@ -2864,16 +2848,13 @@ const make = Effect.gen(function* () {
     );
     const stoppedChildThreadIds = new Set<ThreadId>();
     for (const task of subagents) {
-      if (task.origin !== "app_owned") continue;
+      if (task.origin !== "app_owned" || input.bulk?.runIds?.has(task.runId) === false) continue;
       if (task.childThreadId === null) {
-        if (task.remoteChild === undefined) continue;
-        if (input.linkedTasks !== undefined) {
-          if (task.result === null) input.linkedTasks.push(task);
-          continue;
-        }
         // A task in a linked environment ends here; its follower then stops it there.
         // One with its result keeps it, but its thread there may run follow-up work.
+        if (task.remoteChild === undefined) continue;
         if (task.result !== null) {
+          if (input.bulk !== undefined) continue;
           walk.finishedRemoteTasks.push({ ...input, taskId: task.id });
           continue;
         }
@@ -2947,7 +2928,7 @@ const make = Effect.gen(function* () {
               commandId: input.commandId,
               reason: input.reason,
               stoppedBy: input.stoppedBy,
-              linkedTasks: input.linkedTasks,
+              bulk: input.bulk && {},
             },
             walk,
           );
@@ -2964,9 +2945,34 @@ const make = Effect.gen(function* () {
     }
   });
 
+  const hasOpenLinkedTask: (
+    threadId: ThreadId,
+    runIds?: ReadonlySet<RunId | null>,
+  ) => Effect.Effect<boolean, StopDelegatedTasksError> = Effect.fnUntraced(
+    function* (threadId, runIds) {
+      const { subagents } = yield* orchestrator.getThreadRecords(threadId, ["subagents"], {
+        omitSubagentPrompts: true,
+      });
+      const tasks = subagents.filter(
+        (task) => task.origin === "app_owned" && runIds?.has(task.runId) !== false,
+      );
+      if (tasks.some((task) => task.remoteChild !== undefined && task.result === null)) return true;
+      const children = new Set(tasks.flatMap((task) => task.childThreadId ?? []));
+      for (const child of children) if (yield* hasOpenLinkedTask(child)) return true;
+      return false;
+    },
+  );
+
   const stopDelegatedTasks: ThreadManagementServiceShape["stopDelegatedTasks"] = Effect.fn(
     "ThreadManagementService.stopDelegatedTasks",
   )(function* (input) {
+    if (input.bulk && (yield* hasOpenLinkedTask(input.threadId, input.bulk.runIds))) {
+      return yield* new Orchestrator.OrchestratorDispatchError({
+        commandId: input.commandId,
+        commandType: "thread.stop",
+        cause: "It delegated work to a linked machine. Stop this task with its own `taskId`.",
+      });
+    }
     const walk: Parameters<typeof stopRunningDelegatedTasks>[1] = {
       failures: [],
       finishedRemoteTasks: [],

@@ -317,6 +317,7 @@ import {
   endRunlessRootTurns,
   makeSubagentChildThread,
   SUBAGENT_RESULT_TURN_ITEM_TYPES,
+  subagentHoldsCompletion,
   subagentResultForRun,
   delegatedTaskProgress,
   delegatedTaskReportRuns,
@@ -605,7 +606,6 @@ export type OrchestratorV2Error = typeof OrchestratorV2Error.Type;
 
 type RunInterruptCommand = Extract<OrchestrationV2Command, { readonly type: "run.interrupt" }> & {
   readonly allowAlreadySettled?: true;
-  readonly protectOtherRuns?: true;
   readonly cancelQueuedRunIds?: ReadonlyArray<RunId>;
 };
 type ThreadStopCommand = Extract<OrchestrationV2ServerCommand, { readonly type: "thread.stop" }> & {
@@ -677,8 +677,10 @@ export interface OrchestratorV2DispatchResult {
 export interface DelegatedTaskCancel<E, R, A = never, E2 = never, R2 = never> {
   readonly taskId: NodeId;
   readonly command: Extract<OrchestrationV2ServerCommand, { readonly type: "thread.stop" }>;
+  /** `runIds` are the task's own runs in a bulk stop; what other runs delegated stays. */
   readonly stopDescendants: (
     dispatch: OrchestratorV2Shape["dispatch"],
+    runIds?: ReadonlySet<RunId | null>,
   ) => Effect.Effect<void, E, R>;
   /** Rechecks the child's modes under its lock while it stops. */
   readonly limit?: DispatchModeLimitValue;
@@ -10782,9 +10784,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         rootNodeId,
         activeAttemptId: attemptId,
         status: "queued",
-        ...(taskSourceRunId === undefined && taskSourceRun !== undefined
-          ? { selfQueuedByRunId: taskSourceRun.id }
-          : {}),
         ...(command.explicitQueue === true ? { explicitQueue: true as const } : {}),
         ...(steerWhenReadyRunId === undefined ? {} : { steerWhenReadyRunId }),
         // A restart cancels its run; nobody knows whether the provider read the steer, so a person decides.
@@ -17600,19 +17599,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     );
     const projection = { ...records, turnItems };
     const run = projection.runs.find((candidate) => candidate.id === command.runId);
-    // A provider interrupt can restart the entire shared session, including earlier turns.
-    if (
-      command.protectOtherRuns &&
-      (!run ||
-        !isLiveRun(run) ||
-        hasProviderWorkFor(projection, (runId) => runId !== command.runId))
-    ) {
-      return yield* new OrchestratorDispatchError({
-        commandId: command.commandId,
-        commandType: command.type,
-        cause: "The selected run cannot be interrupted in isolation.",
-      });
-    }
     // Validate the same snapshot that selects the provider turn to interrupt.
     if (
       skillRestart !== undefined &&
@@ -19844,14 +19830,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ),
       },
     );
-    // The original child run can lack a delegatedTaskId. Its linked work still owns
-    // completion until the follower has the peer's result, even with delivery disposed.
-    const cancelAwaitsWork =
-      (progress.state === "working" && !progress.onlyAwaitsUserRun) ||
-      childControls.subagents.some(
-        (task) => task.origin === "app_owned" && isOrchestrationV2WorkActive(task.status),
-      );
+    const cancelAwaitsWork = progress.state === "working" && !progress.onlyAwaitsUserRun;
     for (const task of openTasks) {
+      // A cancelled task does not wait for the work its cancel is stopping.
       const cancelled = task.cancelledRunId !== undefined;
       if (
         task.id === forkedFrom.nodeId &&
@@ -22617,6 +22598,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ? original && progress?.state !== "result_available"
             : delegatedTaskTerminalStatus(runOutcome(selected)) === null || awaitsWork);
         const cancelQueuedRunIds: RunId[] = [];
+        let ownedIds: Set<RunId | null> | undefined;
         if (selection === "batch") {
           const active = before.runs.find(isLiveRun);
           if (task === undefined) return { alreadyFinished: true as const };
@@ -22659,12 +22641,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             (original && run.delegatedTaskId === undefined);
           // A thread stop also walks descendants and drops pending deliveries. Never
           // apply it to another follow-up's work, even when its own turn already ended.
-          const ownedIds = new Set(before.runs.filter(owns).map((run) => run.id));
-          const unrelated = (id: RunId | null | undefined) =>
-            id == null ? ownedIds.size !== before.runs.length : !ownedIds.has(id);
+          const ownRunIds = new Set<RunId | null>(before.runs.filter(owns).map((run) => run.id));
+          if (ownRunIds.size === before.runs.length) ownRunIds.add(null);
+          const unrelated = (id: RunId | null | undefined) => !ownRunIds.has(id ?? null);
+          ownedIds = ownRunIds;
           const shared =
-            before.subagents.some((row) => row.origin === "app_owned" && unrelated(row.runId)) ||
-            hasProviderWorkFor(before, unrelated);
+            before.subagents.some(
+              (row) =>
+                row.origin === "app_owned" && unrelated(row.runId) && subagentHoldsCompletion(row),
+            ) || hasProviderWorkFor(before, unrelated);
           if (shared || (active !== undefined && !owns(active))) {
             return yield* new OrchestratorDispatchError({
               commandId: command.commandId,
@@ -22690,10 +22675,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         // delegated nothing has none to stop, and the read above still holds.
         const child = before.subagents.some((row) => row.origin === "app_owned")
           ? yield* input
-              .stopDescendants((command) =>
-                commandThreadId(command) === input.command.threadId
-                  ? dispatchWithReceiptEffect(command)
-                  : dispatchWithReceipt(command),
+              .stopDescendants(
+                (command) =>
+                  commandThreadId(command) === input.command.threadId
+                    ? dispatchWithReceiptEffect(command)
+                    : dispatchWithReceipt(command),
+                ownedIds,
               )
               .pipe(Effect.andThen(readChild))
           : before;

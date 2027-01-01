@@ -1202,17 +1202,12 @@ const cancelTasks = (sample: Sample, input: Readonly<Record<string, unknown>>) =
   };
   if (input.list === true) {
     const count = (status: string) => all.filter((task) => task.status === status).length;
-    const cursor = Number(input.cursor ?? 0);
-    const matched = all
-      .map((task, index) => ({ task, index }))
-      .filter(
-        ({ task, index }) =>
-          index >= cursor &&
-          (input.status === undefined ||
-            input.status === task.status ||
-            input.status === (open(task) ? "open" : "finished")),
-      );
-    const limit = Number(input.limit ?? 50);
+    const matched = all.filter(
+      (task) =>
+        input.status === undefined ||
+        input.status === task.status ||
+        input.status === (open(task) ? "open" : "finished"),
+    );
     return {
       counts: {
         open: all.filter(open).length,
@@ -1221,12 +1216,12 @@ const cancelTasks = (sample: Sample, input: Readonly<Record<string, unknown>>) =
         cancelled: count("cancelled"),
         interrupted: count("interrupted"),
       },
-      tasks: matched.slice(0, limit).map(({ task: { childThreadId: _, ...task } }) => ({
+      tasks: matched.map(({ childThreadId: _, ...task }) => ({
         ...task,
         workState: FINISHED_TASK.has(task.status) ? "result_available" : "working",
         completedAt: FINISHED_TASK.has(task.status) ? task.lastActivityAt : null,
       })),
-      nextCursor: matched[limit]?.index ?? null,
+      nextCursor: null,
     };
   }
   if (input.taskIds === undefined && input.all === undefined) {

@@ -1,5 +1,3 @@
-// oxlint-disable-next-line effecttsgo/node-builtin-import -- Batch item keys need a deterministic digest.
-import * as NodeCrypto from "node:crypto";
 import { graphemePrefix } from "@t3tools/shared/graphemes";
 
 import {
@@ -130,13 +128,11 @@ import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
-import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
-import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
 import * as ServerConfig from "../config.ts";
@@ -1185,11 +1181,6 @@ function listedTaskState(
   }
 }
 
-/** One item's key under a batch key, short enough for a linked environment's `clientRequestId`. */
-function batchItemKey(key: string, item: string): string {
-  return `batch:${NodeCrypto.createHash("sha256").update(`${key}\n${item}`).digest("base64url")}`;
-}
-
 type BatchItemOutcome<A> =
   | { readonly ok: true; readonly value: A }
   | { readonly ok: false; readonly code: OrchestratorMcpFailure["code"]; readonly message: string };
@@ -1205,11 +1196,7 @@ const settleBatchItem = <A>(
         Effect.as<BatchItemOutcome<A>>({
           ok: false,
           code: error.code,
-          message:
-            error.code === "runtime_mode_escalation_denied" ||
-            error.code === "interaction_mode_escalation_denied"
-              ? error.message
-              : "The stop could not be confirmed. Check the task status before retrying.",
+          message: error.message,
         }),
       ),
     ),
@@ -3331,15 +3318,15 @@ const make = Effect.gen(function* () {
       child.thread.forkedFrom.nodeId === cancel.taskId);
 
   const stopTaskDescendants =
-    (cancel: LocalTaskCancel, linkedTasks?: Array<OrchestrationV2Subagent>) =>
-    (remoteDispatch: OrchestratorV2Shape["dispatch"]) =>
+    (cancel: LocalTaskCancel) =>
+    (remoteDispatch: OrchestratorV2Shape["dispatch"], runIds?: ReadonlySet<RunId | null>) =>
       threadManagement.stopDelegatedTasks({
         threadId: cancel.childThreadId,
         commandId: childStopCommand(cancel).commandId,
         reason: agentStopReason(cancel.reason),
         stoppedBy: { threadId: cancel.scope.thread.threadId },
         remoteDispatch,
-        linkedTasks,
+        bulk: runIds && { runIds },
       });
 
   const taskStopFailure = (taskId: NodeId) => (error: unknown) =>
@@ -4559,61 +4546,6 @@ const make = Effect.gen(function* () {
                 })
                 .pipe(Effect.mapError(threadManagementFailure));
       const parentProjection = yield* loadThreadRecords(scope.thread.threadId, []);
-      const itemInput = (taskId: NodeId) => ({
-        taskId,
-        ...(input.reason === undefined ? {} : { reason: input.reason }),
-        clientRequestId: batchItemKey(key, `cancel:${taskId}`),
-      });
-      // A task in a linked environment stops through the link, beside the local batch, so a link
-      // that does not answer holds up no local stop.
-      const remoteDeadline = (yield* Clock.currentTimeMillis) + DEFAULT_WAIT_TIMEOUT_MS;
-      const byPeer = Map.groupBy(
-        taskIds.flatMap((id) => {
-          const task = owned.get(id);
-          return task?.childThreadId === null ? [task] : [];
-        }),
-        (task) => task.remoteChild?.environmentId,
-      );
-      const remoteSlots = yield* Semaphore.make(BULK_CANCEL_CONCURRENCY);
-      const stopRemote = (task: OrchestrationV2Subagent) => {
-        const taskId = task.id;
-        if (isTerminalTaskStatus(task.status))
-          return Effect.succeed<BatchItemOutcome<OrchestratorMcpTaskCancelResult>>({
-            ok: true,
-            value: { taskId, status: task.status },
-          });
-        return settleBatchItem(
-          Effect.gen(function* () {
-            const remaining = remoteDeadline - (yield* Clock.currentTimeMillis);
-            const timedOut = () =>
-              failure(
-                "task_not_cancellable",
-                `The linked stop deadline expired. Task ${taskId} may still be running.`,
-              );
-            if (remaining <= 0) return yield* timedOut();
-            return yield* remoteDelegation
-              .cancel(scope, task, {
-                ...itemInput(taskId),
-                selection: "batch",
-              })
-              .pipe(
-                Effect.timeoutOrElse({ duration: Duration.millis(remaining), orElse: timedOut }),
-              );
-          }).pipe(remoteSlots.withPermits(1)),
-        );
-      };
-      // Reserve slots per peer. A stalled link must not take every worker from a healthy peer.
-      const perPeer = Math.max(1, Math.floor(BULK_CANCEL_CONCURRENCY / Math.max(1, byPeer.size)));
-      const remoteStops = yield* Effect.forEach(
-        byPeer.values(),
-        (tasks) =>
-          Effect.forEach(
-            tasks,
-            (task) => stopRemote(task).pipe(Effect.map((result) => [task.id, result] as const)),
-            { concurrency: perPeer },
-          ),
-        { concurrency: BULK_CANCEL_CONCURRENCY },
-      ).pipe(Effect.forkChild);
       // Every check a single `task_cancel` makes, per task and outside any lock.
       const planned = yield* Effect.forEach(
         taskIds,
@@ -4626,7 +4558,20 @@ const make = Effect.gen(function* () {
               message: `No delegated task with id ${taskId} exists on this thread.`,
             });
           }
-          if (task.childThreadId === null) return Effect.undefined;
+          if (task.childThreadId === null) {
+            return Effect.succeed<BatchItemOutcome<PlannedTaskCancel>>(
+              isTerminalTaskStatus(task.status)
+                ? {
+                    ok: true,
+                    value: { done: { taskId, status: task.status }, alreadyFinished: true },
+                  }
+                : {
+                    ok: false,
+                    code: "task_not_cancellable",
+                    message: "It runs on a linked machine. Stop it with its own `taskId`.",
+                  },
+            );
+          }
           return settleBatchItem(
             Effect.gen(function* () {
               const current = yield* readTask(scope, taskId);
@@ -4638,7 +4583,7 @@ const make = Effect.gen(function* () {
                   childThreadId: current.childThreadId,
                   current,
                   parentTask: task,
-                  key: itemInput(taskId).clientRequestId,
+                  key: `${key}:cancel:${taskId}`,
                   reason: input.reason,
                   modes: parentProjection.thread,
                 }),
@@ -4650,16 +4595,15 @@ const make = Effect.gen(function* () {
         { concurrency: BULK_CANCEL_CONCURRENCY },
       );
       const stops = planned.flatMap((outcome) =>
-        outcome?.ok === true && "stop" in outcome.value ? [outcome.value.stop] : [],
+        outcome.ok && "stop" in outcome.value ? [outcome.value.stop] : [],
       );
-      const linkedTasks = stops.map(() => new Array<OrchestrationV2Subagent>());
       // Each batch records its cancels and drops their deliveries under the parent's lock.
       const stopped = yield* threadManagement.cancelDelegatedTasks({
         parentThreadId: scope.thread.threadId,
-        tasks: stops.map((cancel, index) => ({
+        tasks: stops.map((cancel) => ({
           taskId: cancel.taskId,
           command: childStopCommand(cancel),
-          stopDescendants: stopTaskDescendants(cancel, linkedTasks[index]),
+          stopDescendants: stopTaskDescendants(cancel),
           limit: cancel.limit,
           disposeCompletionDelivery: disposeDeliveryCommand(cancel) !== undefined,
           afterStop: (
@@ -4689,12 +4633,6 @@ const make = Effect.gen(function* () {
                 return { taskId: cancel.taskId, status: "already_finished" as const };
               if (settlement !== undefined)
                 yield* settlement.pipe(Effect.mapError(threadManagementFailure));
-              const linked = yield* Effect.forEach(linkedTasks[index]!, stopRemote, {
-                concurrency: BULK_CANCEL_CONCURRENCY,
-              });
-              for (const result of linked) {
-                if (!result.ok) return yield* failure(result.code, result.message);
-              }
               yield* afterStop!;
               return { taskId: cancel.taskId, status: "cancel_requested" as const };
             }).pipe(Effect.catch((error) => refusedOr(cancel, error))),
@@ -4702,26 +4640,22 @@ const make = Effect.gen(function* () {
         },
         { concurrency: BULK_CANCEL_CONCURRENCY },
       );
-      const remote = yield* Fiber.join(remoteStops);
-      const remoteByTask = new Map(remote.flat());
       const settledByTask = new Map(stops.map((stop, index) => [stop.taskId, settled[index]!]));
       const outcomes = planned.map(
         (
           outcome,
           index,
         ): BatchItemOutcome<OrchestratorMcpTaskCancelResult | { status: "already_finished" }> =>
-          outcome === undefined
-            ? remoteByTask.get(taskIds[index]!)!
-            : !outcome.ok
-              ? outcome
-              : "done" in outcome.value
-                ? {
-                    ok: true,
-                    value: outcome.value.alreadyFinished
-                      ? { status: "already_finished" }
-                      : outcome.value.done,
-                  }
-                : settledByTask.get(taskIds[index]!)!,
+          !outcome.ok
+            ? outcome
+            : "done" in outcome.value
+              ? {
+                  ok: true,
+                  value: outcome.value.alreadyFinished
+                    ? { status: "already_finished" }
+                    : outcome.value.done,
+                }
+              : settledByTask.get(taskIds[index]!)!,
       );
       const result = {
         matched: taskIds.length,
@@ -4739,7 +4673,7 @@ const make = Effect.gen(function* () {
           });
         } else if (outcome.value.status === "cancel_requested") {
           result.cancelRequested += 1;
-        } else if (outcome.value.status === "cancelled" && planned[index] !== undefined) {
+        } else if (outcome.value.status === "cancelled") {
           result.cancelled += 1;
         } else {
           result.alreadyFinished += 1;
