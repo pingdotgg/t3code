@@ -3990,6 +3990,8 @@
   "65dacd78e64ee408": "Ta przeglądarka nie potrafi dekodować strumienia tego urządzenia (WebCodecs niedostępne).",
   "d3136d981487784d": "Twój DNS lub firewall może blokować T3 Connect. Spróbuj innej sieci, np. innego Wi-Fi lub danych komórkowych.",
   "6fe2a1d2cdd2b639": "Może być przeciążony, uśpiony lub poza siecią.",
+  "a96f5ab812199261": "Wygląda na to, że jesteś offline.",
+  "4d6d6d4514cdf47f": "Sprawdź połączenie sieciowe. Jeśli inne aplikacje działają, VPN lub zapora sieciowa może blokować T3 Code.",
   "94bf1f38fc8b649e": [["host"], " nie potwierdził wiadomości w ciągu 60 sekund."],
   "22ff9f071eaa84b1": "Ten wątek czeka na zatwierdzenie lub odpowiedź na pytanie. Odpowiedz przed jego dokończeniem.",
   "5513b9b073717b6a": "Ten wątek nadal działa. Zatrzymaj go przed jego dokończeniem.",

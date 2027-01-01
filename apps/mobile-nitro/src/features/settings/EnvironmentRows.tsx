@@ -7,7 +7,7 @@ import {
   hasSavedBearerRoute,
 } from "@t3tools/client-runtime/connection";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import type { Discovery } from "@t3tools/client-runtime/relay";
+import { type Discovery, relayDiscoveryProblem } from "@t3tools/client-runtime/relay";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentMachineKind } from "@t3tools/contracts/environment";
 import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
@@ -289,7 +289,7 @@ export function CloudEnvironmentRows(props: {
   const signedIn = account !== null;
   if (!signedIn && props.connected.length === 0) return null;
   const shown = signedIn ? available : [];
-  const discoveryError = signedIn ? Option.getOrNull(discovery.error) : null;
+  const discoveryProblem = signedIn ? relayDiscoveryProblem(discovery, m) : null;
   const hasRows = props.connected.length > 0 || shown.length > 0;
   return (
     <View layout={{ gap: 12 }}>
@@ -311,27 +311,27 @@ export function CloudEnvironmentRows(props: {
             {m(msg("Loading linked cloud environments."))}
           </Text>
         </Card>
-      ) : discoveryError !== null ? null : (
+      ) : discoveryProblem !== null ? null : (
         <Card padding={20}>
           <Text fontSize={14} color={theme.secondary}>
             {m(msg("No additional linked cloud environments."))}
           </Text>
         </Card>
       )}
-      {discoveryError !== null && !discovery.refreshing ? (
+      {discoveryProblem !== null && !discovery.refreshing ? (
         <Card padding={20}>
           <Text fontSize={16} fontWeight="bold" color={theme.foreground}>
             {m(msg`Could not load ${{ product: "T3 Connect" }} environments`)}
           </Text>
           <Text fontSize={14} color={theme.secondary} numberOfLines={0}>
-            {errorDisplayMessage(discoveryError, m) ?? discoveryError.message}
+            {discoveryProblem.message}
           </Text>
-          {discoveryError.traceId ? (
+          {discoveryProblem.traceId ? (
             <PillButton
               icon="doc.on.doc"
               title={m(msg("Copy trace ID"))}
               tone="secondary"
-              onPress={() => copyText(discoveryError.traceId!)}
+              onPress={() => copyText(discoveryProblem.traceId!)}
             />
           ) : null}
           <PillButton

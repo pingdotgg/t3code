@@ -3693,6 +3693,8 @@
   "65dacd78e64ee408": "Este navegador no puede decodificar la transmisión de este dispositivo (WebCodecs no disponible).",
   "d3136d981487784d": "Puede que tu DNS o tu firewall estén bloqueando T3 Connect. Prueba con otra red, como otra Wi-Fi o datos móviles.",
   "6fe2a1d2cdd2b639": "Puede que esté sobrecargado, en reposo o fuera de la red.",
+  "a96f5ab812199261": "Parece que no tienes conexión.",
+  "4d6d6d4514cdf47f": "Comprueba tu conexión de red. Si otras apps funcionan, puede que una VPN o un firewall esté bloqueando T3 Code.",
   "94bf1f38fc8b649e": [["host"], " no confirmó el mensaje en 60 segundos."],
   "22ff9f071eaa84b1": "Este hilo está esperando una aprobación o pregunta. Respóndela antes de resolverlo.",
   "5513b9b073717b6a": "Este hilo sigue ejecutándose. Detenlo antes de resolverlo.",

@@ -3731,6 +3731,8 @@
   "65dacd78e64ee408": "Dieser Browser kann den Stream dieses Geräts nicht decodieren (WebCodecs nicht verfügbar).",
   "d3136d981487784d": "Dein DNS oder deine Firewall blockiert möglicherweise T3 Connect. Versuche ein anderes Netzwerk, etwa ein anderes WLAN oder mobile Daten.",
   "6fe2a1d2cdd2b639": "Er ist möglicherweise überlastet, im Ruhezustand oder nicht im Netzwerk.",
+  "a96f5ab812199261": "Du scheinst offline zu sein.",
+  "4d6d6d4514cdf47f": "Prüfe deine Netzwerkverbindung. Wenn andere Apps funktionieren, blockiert möglicherweise ein VPN oder eine Firewall T3 Code.",
   "94bf1f38fc8b649e": [["host"], " hat die Nachricht nicht innerhalb von 60 Sekunden bestätigt."],
   "22ff9f071eaa84b1": "Dieser Thread wartet auf eine Genehmigung oder Frage. Beantworte sie, bevor du ihn erledigst.",
   "5513b9b073717b6a": "Dieser Thread läuft noch. Stoppe ihn, bevor du ihn erledigst.",

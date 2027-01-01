@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { hasRelayRoute } from "@t3tools/client-runtime/connection";
+import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import * as Cause from "effect/Cause";
 import { msg } from "gt-i18n";
@@ -39,7 +40,7 @@ const SCAN_RETICLE_RADIUS = 28;
 
 function firstError(cause: Cause.Cause<unknown>): string {
   const error = Cause.squash(cause);
-  return error instanceof Error ? error.message : String(error);
+  return errorDisplayMessage(error, mNow) ?? String(error);
 }
 
 export function AddEnvironmentScreen() {

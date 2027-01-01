@@ -13,7 +13,7 @@ import {
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { MACHINE_SYMBOLS } from "@t3tools/client-runtime/machine-symbols";
 import { pullRequestRoutingSummary } from "@t3tools/client-runtime/pull-request-routing-options";
-import type { Discovery } from "@t3tools/client-runtime/relay";
+import { type Discovery, relayDiscoveryProblem } from "@t3tools/client-runtime/relay";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { EnvironmentMachineKind } from "@t3tools/contracts/environment";
@@ -60,7 +60,8 @@ export function EnvironmentsScreen() {
   const available = useAtomValue(availableRelayEnvironmentsAtom);
   const discovery = useAtomValue(relayEnvironmentDiscovery.stateValueAtom);
   const accountHasRows =
-    signedIn && (available.length > 0 || discovery.refreshing || Option.isSome(discovery.error));
+    signedIn &&
+    (available.length > 0 || discovery.refreshing || relayDiscoveryProblem(discovery) !== null);
   const [refreshing, setRefreshing] = useState(false);
   const { pinned, others } = groupEnvironments(presentations, ({ entry }) => entry.pinned === true);
   const open = (environmentId: EnvironmentId) => navigation.push("Environment", { environmentId });
@@ -293,14 +294,14 @@ function AccountSection() {
   const theme = useTheme();
   const available = useAtomValue(availableRelayEnvironmentsAtom);
   const discovery = useAtomValue(relayEnvironmentDiscovery.stateValueAtom);
-  const error = discovery.refreshing ? null : Option.getOrNull(discovery.error);
+  const error = discovery.refreshing ? null : relayDiscoveryProblem(discovery, m);
   if (available.length === 0 && error === null && !discovery.refreshing) return null;
   const showError = async () => {
     if (error === null) return;
     const { traceId } = error;
     const choice = await showAlert(
       m(msg`Could not load ${{ product: "T3 Connect" }} environments`),
-      errorDisplayMessage(error, m) ?? error.message,
+      error.message,
       [
         { title: m(msg("Close")), style: "cancel" },
         { title: m(msg("Try again")) },

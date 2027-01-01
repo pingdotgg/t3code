@@ -1,4 +1,5 @@
 import { msg } from "gt-i18n";
+import { DEVICE_OFFLINE_TEXT } from "../errors/network.ts";
 import { detailFromError, translatableDetail } from "../errors/translatable.ts";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ExecutionEnvironmentDescriptor } from "@t3tools/contracts/environment";
@@ -36,6 +37,7 @@ import {
   SshConnectionProfile,
   SshConnectionRegistration,
 } from "./catalog.ts";
+import * as Connectivity from "./connectivity.ts";
 import * as ConnectionCredentialStore from "./credentialStore.ts";
 import { mapRemoteDpopEnvironmentError, mapRemoteEnvironmentError } from "./errors.ts";
 import {
@@ -546,8 +548,20 @@ export const make = Effect.gen(function* () {
   const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
   const presentation = yield* ClientCapabilities.ClientPresentation;
   const httpClient = yield* HttpClient.HttpClient;
+  const connectivity = yield* Connectivity.Connectivity;
   const ssh = yield* ClientCapabilities.SshEnvironmentGateway;
   const credentials = yield* ConnectionCredentialStore.ConnectionCredentialStore;
+
+  // Asked only after a request failed: an address on this device can answer while it is offline.
+  const explainOffline = Effect.fnUntraced(function* (error: ConnectionTransientError) {
+    const unanswered = error.reason === "network" || error.reason === "timeout";
+    if (!unanswered || (yield* connectivity.status) !== "offline") return yield* error;
+    return yield* new ConnectionTransientError({
+      reason: "network",
+      ...translatableDetail(...DEVICE_OFFLINE_TEXT),
+      hop: "device",
+    });
+  });
 
   // Provisioning retains the delegated onboarding operation spans.
   return ConnectionOnboarding.of({
@@ -555,6 +569,7 @@ export const make = Effect.gen(function* () {
       function* (input) {
         return yield* registerPairingConnection(input);
       },
+      Effect.catchTags({ ConnectionTransientError: explainOffline }),
       Effect.provideService(EnvironmentRegistry.EnvironmentRegistry, registry),
       Effect.provideService(ClientCapabilities.ClientPresentation, presentation),
       Effect.provideService(HttpClient.HttpClient, httpClient),

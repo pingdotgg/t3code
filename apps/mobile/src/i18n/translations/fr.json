@@ -3696,6 +3696,8 @@
   "65dacd78e64ee408": "Ce navigateur ne peut pas décoder le flux de cet appareil (WebCodecs indisponible).",
   "d3136d981487784d": "Votre DNS ou votre pare-feu bloque peut-être T3 Connect. Essayez un autre réseau, comme un autre Wi-Fi ou les données mobiles.",
   "6fe2a1d2cdd2b639": "Il est peut-être surchargé, en veille ou hors réseau.",
+  "a96f5ab812199261": "Vous semblez hors ligne.",
+  "4d6d6d4514cdf47f": "Vérifiez votre connexion réseau. Si d'autres applications fonctionnent, un VPN ou un pare-feu bloque peut-être T3 Code.",
   "94bf1f38fc8b649e": [["host"], " n’a pas confirmé le message dans les 60 secondes."],
   "22ff9f071eaa84b1": "Ce fil attend une approbation ou une question. Répondez-y avant de le clore.",
   "5513b9b073717b6a": "Ce fil est encore en cours d’exécution. Arrêtez-le avant de le clore.",

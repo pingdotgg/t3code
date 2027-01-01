@@ -4,10 +4,13 @@ import {
   type RelayEnvironmentStatusResponse,
   type RelayProtectedError,
 } from "@t3tools/contracts/relay";
+import * as Option from "effect/Option";
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
-import { type MarkedText, resolveMarkedText } from "../errors/translatable.ts";
+import { DEVICE_OFFLINE_TEXT } from "../errors/network.ts";
+import { errorDisplayMessage, type MarkedText, resolveMarkedText } from "../errors/translatable.ts";
+import type { RelayEnvironmentDiscoveryState } from "./discovery.ts";
 
 const DPOP_CLOCK_HINT = msg(
   "Hint: Check that automatic date and time is enabled on both devices, then try again.",
@@ -157,4 +160,20 @@ export function relayOfflineReasonMessage(
     case undefined:
       return null;
   }
+}
+
+/** Why the account's machines can't be listed, so an empty list is not read as an empty account. */
+export function relayDiscoveryProblem(
+  state: Pick<RelayEnvironmentDiscoveryState, "environments" | "offline" | "error">,
+  resolve: M = mSource,
+): { readonly message: string; readonly traceId: string | null } | null {
+  if (state.offline && state.environments.size === 0) {
+    return { message: resolveMarkedText(DEVICE_OFFLINE_TEXT, resolve), traceId: null };
+  }
+  const error = Option.getOrNull(state.error);
+  if (error === null) return null;
+  return {
+    message: errorDisplayMessage(error, resolve) ?? error.message,
+    traceId: error.traceId ?? null,
+  };
 }

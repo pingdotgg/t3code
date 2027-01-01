@@ -9,6 +9,7 @@ import type {
   RelayEnvironmentStatusResponse,
 } from "@t3tools/contracts/relay";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { relayDiscoveryProblem } from "@t3tools/client-runtime/relay";
 import { useMessages } from "gt-react-native";
 import * as Option from "effect/Option";
 import { useMemo } from "react";
@@ -74,6 +75,8 @@ export function useConnectionController() {
     [registeredIds, relayEnvironments],
   );
 
+  const discoveryProblem = relayDiscoveryProblem(discovery, messages);
+
   const connectPairingUrl = (pairingUrl: string, expectedEnvironmentId?: EnvironmentId) =>
     connectPairingUrlMutation({
       pairingUrl,
@@ -109,9 +112,8 @@ export function useConnectionController() {
     availableRelayEnvironments,
     relayDiscovery: {
       isRefreshing: discovery.refreshing,
-      isOffline: discovery.offline,
-      error: errorDisplayMessage(Option.getOrNull(discovery.error), messages),
-      errorTraceId: Option.getOrNull(discovery.error)?.traceId ?? null,
+      error: discoveryProblem?.message ?? null,
+      errorTraceId: discoveryProblem?.traceId ?? null,
     },
     connectPairingUrl,
     connectRelayEnvironment,

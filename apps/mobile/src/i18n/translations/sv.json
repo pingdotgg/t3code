@@ -3703,6 +3703,8 @@
   "65dacd78e64ee408": "Den här webbläsaren kan inte avkoda enhetens ström (WebCodecs är inte tillgängligt).",
   "d3136d981487784d": "Din DNS eller brandvägg kanske blockerar T3 Connect. Prova ett annat nätverk, till exempel ett annat wifi eller mobildata.",
   "6fe2a1d2cdd2b639": "Den kan vara överbelastad, i viloläge eller utanför nätverket.",
+  "a96f5ab812199261": "Du verkar vara offline.",
+  "4d6d6d4514cdf47f": "Kontrollera din nätverksanslutning. Om andra appar fungerar kan ett VPN eller en brandvägg blockera T3 Code.",
   "94bf1f38fc8b649e": [["host"], " bekräftade inte meddelandet inom 60 sekunder."],
   "22ff9f071eaa84b1": "Den här tråden väntar på ett godkännande eller svar på en fråga. Svara innan du markerar den som klar.",
   "5513b9b073717b6a": "Den här tråden körs fortfarande. Stoppa den innan du markerar den som klar.",
