@@ -422,6 +422,8 @@ export const ComposerCodeBlockExtension = CodeBlock.extend({
       language: { default: "" },
       fence: { default: "```" },
       close: { default: "\n```" },
+      // Adjacent fences and a single blank body line both have empty textContent.
+      hasBodyLine: { default: true, rendered: false },
     };
   },
   addKeyboardShortcuts() {
@@ -473,7 +475,8 @@ function codeBlockSource(
   }
   // Close before a following block so rebuilding does not absorb it as code.
   if (!close && followed) close = `\n${fence}`;
-  return { open: `${fence}${language}\n`, content, close };
+  const newline = content || attrs.hasBodyLine ? "\n" : "";
+  return { open: `${fence}${language}${newline}`, content, close };
 }
 
 const ComposerListItemExtension = ListItem.extend({
@@ -1197,7 +1200,7 @@ export function buildTiptapContent(
     entries.push({
       code: {
         type: "codeBlock",
-        attrs: { language, fence: opening.fence, close },
+        attrs: { language, fence: opening.fence, close, hasBodyLine: body.length > 0 },
         ...(content ? { content: [{ type: "text", text: content }] } : {}),
       },
     });

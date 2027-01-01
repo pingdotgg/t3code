@@ -51,7 +51,7 @@ export function closedCodeBlockNode(schema: Schema, text: string) {
   const end = lines.findIndex((line, index) => index > 0 && isClosingFence(line, opening.fence));
   if (end !== lines.length - 1) return null;
   const code = lines.slice(1, end).join("\n");
-  const attrs = { ...opening, close: `\n${lines[end]}` };
+  const attrs = { ...opening, close: `\n${lines[end]}`, hasBodyLine: end > 1 };
   return schema.nodes.codeBlock!.create(attrs, code ? schema.text(code) : null);
 }
 
