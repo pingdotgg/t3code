@@ -179,7 +179,7 @@ function macAsianRtfDecoder(label: string): RtfDecoder {
   const decoder = rtfDecoder(label);
   const startsPair = (byte: number) =>
     label === "gbk"
-      ? byte >= 0x81 && byte <= 0xfe
+      ? byte >= 0xa1 && byte <= 0xfc
       : (byte >= 0x81 && byte <= 0x9f) || (byte >= 0xe0 && byte <= 0xfc);
   return {
     decode: (bytes) => {
@@ -187,8 +187,10 @@ function macAsianRtfDecoder(label: string): RtfDecoder {
       let start = 0;
       for (let i = 0; i < bytes.length; i++) {
         const byte = bytes[i]!;
-        if (byte === 0xa0) {
-          text += `${decoder.decode(bytes.subarray(start, i))}\u00a0`;
+        // Apple's CHINSIMP.TXT assigns lone FD–FF to symbols. FD and FE can also end a pair.
+        if (byte === 0xa0 || (label === "gbk" && byte >= 0xfd)) {
+          const symbol = byte === 0xa0 ? "\u00a0" : "©™…".charAt(byte - 0xfd);
+          text += decoder.decode(bytes.subarray(start, i)) + symbol;
           start = i + 1;
         } else if (startsPair(byte)) i++;
       }
