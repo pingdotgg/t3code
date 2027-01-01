@@ -967,7 +967,11 @@ describe("Regressions: Run Execution", () => {
 
   it.effect("[#70637] closing the session ends the command its run had open", () => {
     const t1 = Thread.ref("closed-session-command");
-    return story(
+    // The provider's own process ends with the close, so it never answers the interrupt.
+    return Story.make({
+      name: "closed-session-command",
+      providers: { codex: { processExit: Effect.void } },
+    })(
       Story.runningTurn(t1, "build"),
       Story.emit(Provider.commandItem(t1, { id: "build", command: "sleep 900" })),
       Story.closeSession(t1),
@@ -982,6 +986,60 @@ describe("Regressions: Run Execution", () => {
       Story.shell(t1, (shell) => assert.deepEqual(shell.pendingBackgroundTasks, [])),
     );
   });
+
+  it.effect("[#70637] a background command ends with the provider's own process", () => {
+    const t1 = Thread.ref("closed-session-dead-shell");
+    return Story.make({
+      name: "closed-session-dead-shell",
+      providers: {
+        codex: {
+          processExit: Effect.void,
+          // The adapter never heard the shell end, so its own list still has it.
+          backgroundTaskProbeAfterStop: () => Effect.succeed(() => true),
+        },
+      },
+    })(
+      Story.runningTurn(t1, "serve"),
+      Story.emit(
+        Provider.commandItem(t1, { id: "serve", command: "sleep 900", nativeId: "shell-1" }),
+      ),
+      Story.emit(Provider.backgroundTasks(t1, [{ taskId: "shell-1", kind: "command" }])),
+      Story.closeSession(t1),
+      Story.advance("30 seconds"),
+      Story.runs(t1, ["failed"]),
+      Story.projection(t1, (p) => {
+        assert.deepEqual(
+          p.turnItems.flatMap((item) => (item.type === "command_execution" ? [item.status] : [])),
+          ["interrupted"],
+        );
+      }),
+      Story.shell(t1, (shell) => assert.deepEqual(shell.pendingBackgroundTasks, [])),
+    );
+  });
+
+  it.effect(
+    "[#70637] a command stays running when a server that goes on refuses the interrupt",
+    () => {
+      const t1 = Thread.ref("closed-session-live-command");
+      return Story.make({
+        name: "closed-session-live-command",
+        // A foreground command is on no background roster.
+        providers: { codex: { backgroundTaskProbeAfterStop: () => Effect.succeed(() => false) } },
+      })(
+        Story.runningTurn(t1, "build"),
+        Story.emit(Provider.commandItem(t1, { id: "build", command: "sleep 900" })),
+        Story.closeSession(t1),
+        Story.advance("30 seconds"),
+        Story.runs(t1, ["failed"]),
+        Story.projection(t1, (p) => {
+          assert.deepEqual(
+            p.turnItems.flatMap((item) => (item.type === "command_execution" ? [item.status] : [])),
+            ["running"],
+          );
+        }),
+      );
+    },
+  );
 
   it.effect("[#70637] a shell the provider still runs after the close stays running", () => {
     const t1 = Thread.ref("closed-session-surviving-shell");
