@@ -84,6 +84,7 @@ export const make = Effect.gen(function* () {
       modelSelection: ModelSelection,
     ) => Effect.Effect<A, TextGenerationError>,
     failed?: Map<ProviderInstanceId, TextGenerationError>,
+    admissionTimeout?: ReturnType<typeof TextGenerationOperations.timeoutResponse>,
   ): Effect.fn.Return<A, TextGenerationError> {
     const first = failed?.values().next().value;
     const rejectedId = selection.instanceId;
@@ -135,15 +136,13 @@ export const make = Effect.gen(function* () {
       const fallbackWhere = (sameInstance: boolean, preferNeon = false) =>
         fallbackTextGenerationModelSelection(
           settings.providerInstances,
-          (instanceId, _driver, model) => {
+          (instanceId, driver, fallback) => {
             const provider = snapshots.find((candidate) => candidate.instanceId === instanceId);
             if (failed?.has(instanceId)) return false;
-            if (preferNeon) {
-              if (_driver !== "antigravity" || !provider?.models.some((m) => m.slug === neon))
-                return false;
-              model = neon;
-            }
+            const model = preferNeon ? neon : fallback;
             return (
+              (!preferNeon || driver === "antigravity") &&
+              (!preferNeon || provider?.models.some((m) => m.slug === neon) === true) &&
               (preferNeon ||
                 (sameInstance ? model !== rejected.model : instanceId !== rejected.instanceId)) &&
               provider?.enabled === true &&
@@ -180,9 +179,11 @@ export const make = Effect.gen(function* () {
           "No text generation provider is available. Enable a provider that can generate text in Settings → Providers.",
       });
     }
-    const attempt = installationGate.execute(
+    const admitted = admissionTimeout && (yield* Deferred.make<void>());
+    let attempt = installationGate.execute(
       selection.instanceId,
       Effect.gen(function* () {
+        if (admitted) yield* Deferred.succeed(admitted, undefined);
         const id = selection.instanceId;
         if (first) {
           const live = yield* serverSettings.getSettings.pipe(Effect.orElseSucceed(() => null));
@@ -192,11 +193,16 @@ export const make = Effect.gen(function* () {
         return yield* invoke(yield* resolveInstance(registry, operation, id), selection);
       }),
     );
+    // Time only the update wait. The provider times its own reply after startup.
+    if (admitted && admissionTimeout) {
+      const waiting = Deferred.await(admitted).pipe(admissionTimeout, Effect.andThen(Effect.never));
+      attempt = Effect.raceFirst(attempt, waiting);
+    }
     if (!failed || (!first && !selected)) return yield* attempt;
     const result = yield* Effect.result(attempt);
     if (result._tag === "Success") return result.success;
     failed.set(selection.instanceId, result.failure);
-    return yield* run(operation, selection, projectId, invoke, failed);
+    return yield* run(operation, selection, projectId, invoke, failed, admissionTimeout);
   });
   return TextGeneration.of({
     generateCommitMessage: Effect.fn("TextGeneration.generateCommitMessage")(function (input) {
@@ -216,26 +222,18 @@ export const make = Effect.gen(function* () {
       );
     }),
     generateBranchName: Effect.fn("TextGeneration.generateBranchName")(function* (input) {
-      // The provider starts its own limit only once the installation gate lets the call in, so the
-      // wait for a provider update needs one too.
-      const admitted = yield* Deferred.make<void>();
-      const admissionTimeout = Deferred.await(admitted).pipe(
-        TextGenerationOperations.timeoutResponse({
-          operation: "generateBranchName",
-          responseTimeout: input.responseTimeout,
-        }),
-        Effect.andThen(Effect.never),
-      );
+      const timeout = TextGenerationOperations.timeoutResponse({
+        operation: "generateBranchName",
+        responseTimeout: input.responseTimeout,
+      });
       return yield* generate(
         "generateBranchName",
         input.modelSelection,
         input.projectId,
-        (service, modelSelection) =>
-          Deferred.succeed(admitted, undefined).pipe(
-            Effect.andThen(service.generateBranchName({ ...input, modelSelection })),
-          ),
+        (service, modelSelection) => service.generateBranchName({ ...input, modelSelection }),
         input.attachments?.length || input.naming?.mode === "custom" ? undefined : new Map(),
-      ).pipe(Effect.raceFirst(admissionTimeout));
+        timeout,
+      );
     }),
     generateReviewGuide: Effect.fn("TextGeneration.generateReviewGuide")(function (input) {
       return generate(

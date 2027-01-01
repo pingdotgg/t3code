@@ -184,7 +184,7 @@ const make = Effect.gen(function* () {
   const execute: ThreadTitleRegenerationService["Service"]["execute"] = Effect.fn(
     "ThreadTitleRegenerationService.execute",
   )(function* (input) {
-    let usedAgent = false;
+    let walkedProviders = false;
     const outcome: Outcome | { readonly status: "stale" } = yield* Effect.gen(function* () {
       const projection = yield* threads.getThreadRecords(
         input.threadId,
@@ -254,7 +254,11 @@ const make = Effect.gen(function* () {
         worktreePath !== null &&
         (yield* fileSystem.exists(worktreePath).pipe(Effect.orElseSucceed(() => false)));
       const { instanceId } = settings.textGenerationModelSelection;
-      usedAgent = !textGeneratorForSelection(settings, instanceId);
+      walkedProviders =
+        !textGeneratorForSelection(settings, instanceId) &&
+        !!context.message.trim() &&
+        !context.attachments.length &&
+        !settings.threadTitleInstructions;
       const result = yield* textGeneration.generateThreadTitle({
         cwd: worktreeExists ? worktreePath : project.value.workspaceRoot,
         message: context.message,
@@ -282,7 +286,7 @@ const make = Effect.gen(function* () {
       Effect.retry({
         times: input.kind.type === "initial" ? 2 : 0,
         schedule: Schedule.exponential("2 seconds"),
-        while: (error) => !usedAgent && isRetryableFailure(error),
+        while: (error) => !walkedProviders && isRetryableFailure(error),
       }),
       timeoutResponse({
         operation: "generateThreadTitle",
