@@ -6,6 +6,7 @@ import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScroll
 import * as Application from "expo-application";
 import Constants from "expo-constants";
 import { settlePromise } from "@t3tools/client-runtime/state/runtime";
+import { commit } from "@t3tools/mobile-build-info";
 import { useRef, useState } from "react";
 import { Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -17,13 +18,15 @@ import { useDeadlinePassed } from "../../lib/clock";
 import { openStorePage, storePlatform, storeUpdateAtom } from "../app-store/storeUpdate";
 import {
   type AppUpdateCheckState,
-  isAppUpdateCheckAvailable,
   registerHiddenUpdateTap,
   runAppUpdateCheck,
 } from "../updates/app-updates";
 import { SettingsRow } from "./components/SettingsRow";
 import { SettingsSection } from "./components/SettingsSection";
 import { SettingsScreen } from "./components/SettingsScreen";
+
+// Fewer than the taps that check for an update, so both can be used.
+const COMMIT_TAP_COUNT = 3;
 
 export function SettingsAboutRouteScreen() {
   const gt = useGT();
@@ -57,6 +60,7 @@ function AppSettingsSection() {
   const storeUpdate = useAtomValue(storeUpdateAtom);
   const updateInFlight = useRef(false);
   const hiddenUpdateTapCount = useRef(0);
+  const [commitShown, setCommitShown] = useState(false);
 
   const version = Constants.expoConfig?.version ?? "0.0.0";
   // Match app.config.ts's production fallback to avoid mislabeling builds as development.
@@ -66,7 +70,6 @@ function AppSettingsSection() {
   const build = Application.nativeBuildVersion;
   const versionWithBuild = build ? `${version} (${build})` : version;
   const versionLabel = variantLabel ? `${versionWithBuild} · ${variantLabel}` : versionWithBuild;
-  const updateCheckAvailable = isAppUpdateCheckAvailable();
   const busy =
     updateState === "checking" || updateState === "downloading" || updateState === "restarting";
 
@@ -90,9 +93,10 @@ function AppSettingsSection() {
   }
 
   function handleVersionPress() {
-    if (!updateCheckAvailable || updateInFlight.current) return;
+    if (updateInFlight.current) return;
     const tap = registerHiddenUpdateTap(hiddenUpdateTapCount.current);
     hiddenUpdateTapCount.current = tap.nextCount;
+    if (tap.nextCount === COMMIT_TAP_COUNT) setCommitShown(true);
     if (tap.shouldCheck) {
       void checkForUpdate();
     }
@@ -154,18 +158,24 @@ function AppSettingsSection() {
         target="SettingsOpenSourceLicenses"
       />
       <SettingsRow icon="doc.text" label={gt`Legal`} fullScreenTarget="SettingsLegal" />
-      {updateCheckAvailable ? (
-        <Pressable
-          accessibilityLabel={gt`Version ${{ version: versionLabel }}`}
-          accessibilityRole="text"
-          disabled={busy}
-          onPress={handleVersionPress}
-        >
-          {versionRow}
-        </Pressable>
-      ) : (
-        versionRow
-      )}
+      <Pressable
+        accessibilityLabel={gt`Version ${{ version: versionLabel }}`}
+        accessibilityRole="text"
+        disabled={busy}
+        onPress={handleVersionPress}
+      >
+        {versionRow}
+      </Pressable>
+      {commitShown && commit ? (
+        <SettingsRow
+          icon="git.commit"
+          label={gt({ context: "a git commit" })`Commit`}
+          value={commit}
+          onPress={() =>
+            void tryOpenExternalUrl(`https://github.com/pingdotgg/t3code/commit/${commit}`)
+          }
+        />
+      ) : null}
     </SettingsSection>
   );
 }

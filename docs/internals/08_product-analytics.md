@@ -40,6 +40,12 @@
 - Even at Full use closed tool names and setting names only. Aggregate calls. Per-call events
   once generated a million rows daily. Client errors need Full on both ends. Extract app frames
   on device after stripping the message. Never send messages or raw stacks.
+- For `t3_thread_read` rates, use only `mcp.tool.invoked` rows with `batchSize` and sum that field
+  by outcome. These are Full counts at the caller. `delivery` distinguishes local and linked reads.
+  On `thread_not_found`, `mode` describes the ID form when known. Minimal and inbound peer
+  failures have no denominator. A missing shell can also mean the thread was deleted.
+- An MCP call without a calling thread has `callerProvider` `unknown`. Its `callerOrigin` says how
+  it connected: `cli`, `linked` or `mcp_client`.
 - [Feedback](../../apps/server/src/feedback/FeedbackService.ts) gets no install ID or host context.
   Scrub reports. Conversation text requires preview and explicit send even in Automatic.
   Off keeps approved feedback local.

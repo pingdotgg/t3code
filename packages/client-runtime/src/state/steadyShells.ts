@@ -61,6 +61,11 @@ export interface SteadyShellInput {
   readonly rowActions: number;
   /** The supervisor's `confirmedResumes`: it grows when the socket answers a resume probe. */
   readonly confirmedResumes: number;
+  /**
+   * The session that last brought this shell up to date. A replaced socket confirms the rows with
+   * it: its `synchronizing` status can come and go between two updates.
+   */
+  readonly synchronizedSession: object | null;
 }
 
 const now = () => {
@@ -152,6 +157,8 @@ interface SteadyShell {
   readonly rowActions: number;
   /** The input's `confirmedResumes` at the last step. */
   readonly confirmedResumes: number;
+  /** The input's `synchronizedSession` at the last step. */
+  readonly synchronizedSession: object | null;
   /** The input's `session` at the last step. */
   readonly session: number | null;
   /** That session answered since the app came back: it opened, or its probe did. */
@@ -195,6 +202,7 @@ function sameShell(a: SteadyShell, b: SteadyShell): boolean {
     a.unconfirmed === b.unconfirmed &&
     a.rowActions === b.rowActions &&
     a.confirmedResumes === b.confirmedResumes &&
+    a.synchronizedSession === b.synchronizedSession &&
     a.session === b.session &&
     a.answered === b.answered
   );
@@ -302,6 +310,7 @@ export function stepSteadyShells(
     shownSequence: input.serverSequence,
     shownGeneration: input.generation,
     confirmedResumes: input.confirmedResumes,
+    synchronizedSession: input.synchronizedSession,
     session: input.session,
     ...rest,
   });
@@ -318,13 +327,15 @@ export function stepSteadyShells(
 
   for (const input of inputs) {
     const current = previous.shells.get(input.environmentId);
-    // Only the probe's answer confirms a socket. Server data does not: a socket the supervisor
+    // Only the probe's answer confirms a socket, or a new one that finished synchronizing. Server data does not: a socket the supervisor
     // gave up on can still deliver some while it closes. A replacement's shell synchronizes.
     const unconfirmed =
       current !== undefined &&
       input.status === "live" &&
       input.confirmedResumes === current.confirmedResumes &&
-      (resumed ? input.active : current.unconfirmed);
+      (resumed
+        ? input.active
+        : current.unconfirmed && input.synchronizedSession === current.synchronizedSession);
     const live = input.status === "live" && !unconfirmed;
     const sameSocket =
       current !== undefined &&
@@ -379,6 +390,7 @@ export function stepSteadyShells(
           session: input.session,
           answered,
           confirmedResumes: input.confirmedResumes,
+          synchronizedSession: input.synchronizedSession,
         });
       }
     }
@@ -555,6 +567,7 @@ export function createSteadyShellAtoms<E>(input: {
         session: connection.phase === "connected" ? connection.generation : null,
         rowActions: get(input.rowActionsAtom(environmentId)),
         confirmedResumes: connection.confirmedResumes ?? 0,
+        synchronizedSession: shell.commandHistory?.synchronizedSession ?? null,
       });
     }
     state = stepSteadyShells(state, inputs, now(), {

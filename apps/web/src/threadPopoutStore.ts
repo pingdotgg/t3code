@@ -73,6 +73,12 @@ export function useWorkingThreadPopout(): ThreadPopout | undefined {
   );
 }
 
+/** `useWorkingThreadPopout` for code outside render. */
+export function workingThreadPopout(): ThreadPopout | undefined {
+  const { popouts, workingKey } = useThreadPopoutStore.getState();
+  return popouts.find((popout) => popout.key === workingKey);
+}
+
 let watchingMainWindowFocus = false;
 function watchMainWindowFocus(): void {
   if (watchingMainWindowFocus) return;
@@ -133,6 +139,19 @@ if (typeof window !== "undefined") trackInputWindow(window);
 export function onInputWindowChange(listener: () => void): () => void {
   inputWindowListeners.add(listener);
   return () => inputWindowListeners.delete(listener);
+}
+
+/**
+ * Runs `listener` when a drag that started in any of the app's windows ends. `dragend` fires only in
+ * the window the drag started in, which need not be the one that shows the drop highlight. Call it
+ * once a drag is under way: a window opened later cannot be the drag's source.
+ */
+export function onDragEndInAnyWindow(listener: () => void): () => void {
+  const views = [window, ...useThreadPopoutStore.getState().popouts.map((popout) => popout.window)];
+  for (const view of views) view.addEventListener("dragend", listener);
+  return () => {
+    for (const view of views) view.removeEventListener("dragend", listener);
+  };
 }
 
 /**
@@ -261,6 +280,11 @@ function makeNodesWithThisDocument(child: Document): void {
   });
 }
 
+// Preload only guards the main window; Blink pastes PRIMARY on an uncancelled middle mouseup.
+function suppressPrimaryPaste(event: MouseEvent): void {
+  if (event.button === 1) event.preventDefault();
+}
+
 function createPopoutContainer(child: Document): HTMLElement {
   const container = document.createElement("div");
   child.body.appendChild(container);
@@ -325,6 +349,9 @@ export async function openThreadPopout(
     makeNodesWithThisDocument(child.document);
     trackPenPresses(child.document);
     trackInputWindow(child);
+    if (window.desktopBridge?.getPrimaryPasteEnabled?.() === false) {
+      child.addEventListener("mouseup", suppressPrimaryPaste, true);
+    }
     const stopMirroringDocument = mirrorDocumentStyles(child.document);
     const stopTrackingWindowButtons = trackWindowButtons(child.document, name);
     const stopMirroringStyles = () => {
