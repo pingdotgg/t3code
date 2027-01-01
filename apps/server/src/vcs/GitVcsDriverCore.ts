@@ -7360,7 +7360,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     const refreshAndCheck = (remoteName: string, remoteBranch: string) =>
       fetchRemoteTrackingBranch({ cwd, remoteName, remoteBranch }).pipe(
         Effect.andThen(remoteRefContainsHead(cwd, `${remoteName}/${remoteBranch}`, source)),
-        Effect.orElseSucceed(() => null),
+        Effect.orElseSucceed(() => false),
       );
     if (hasNoLocalDelta && details.hasUpstream) {
       if (!destination?.pushRemote) {
@@ -7413,20 +7413,17 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           (yield* remoteRefContainsHead(cwd, remoteRef, source)) &&
           (yield* pushesOnlyToFetchUrl(cwd, remoteName))
         ) {
-          const confirmed = destination.viaBranchRemote
-            ? yield* refreshAndCheck(remoteName, branchName)
-            : null;
-          if (confirmed) {
+          if (!destination.viaBranchRemote) {
+            if (!(yield* remoteBranchGone(cwd, remoteName, branchName))) {
+              return { status: "skipped_up_to_date" as const, branch };
+            }
+          } else if (yield* refreshAndCheck(remoteName, branchName)) {
             return {
               status: "skipped_up_to_date" as const,
               branch,
               upstreamBranch: remoteRef,
               setUpstream: yield* recordPushedUpstream(cwd, branch, remoteName, branchName),
             };
-          }
-          // If the fetch failed, keep the existing skip without writing unverified tracking.
-          if (confirmed === null && !(yield* remoteBranchGone(cwd, remoteName, branchName))) {
-            return { status: "skipped_up_to_date" as const, branch };
           }
         }
       }
