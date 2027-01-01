@@ -43,9 +43,12 @@ import { toastManager } from "~/components/ui/toast";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";
 import { useStableCallback } from "~/hooks/useStableCallback";
+import { isWindowInView, subscribeWindowInView } from "~/lib/documentActivity";
+import { useOwnerWindow } from "~/lib/ownerWindow";
 import { cn } from "~/lib/utils";
 import { refreshPreviewStreamAccess, usePreviewStreamAccess } from "~/state/previewStream";
 import { observeResize } from "~/lib/observeResize";
+import { observePixelRatio, readPixelRatio } from "~/lib/pixelRatio";
 import { hasCommandForKeyDown } from "~/shortcuts/dispatcher";
 
 export interface ServerBrowserHandle {
@@ -78,12 +81,6 @@ const WHEEL_LINE_PX = 16;
 // The server answers a new viewer with a still within seconds, so silence means Chromium is not painting.
 const NO_FRAME_TIMEOUT_MS = 10_000;
 
-const subscribeDocumentVisibility = (onStoreChange: () => void) => {
-  if (typeof document === "undefined") return () => {};
-  document.addEventListener("visibilitychange", onStoreChange);
-  return () => document.removeEventListener("visibilitychange", onStoreChange);
-};
-const getDocumentHidden = () => typeof document !== "undefined" && document.hidden;
 const getServerDocumentHidden = () => false;
 
 type MouseInput = Extract<PreviewStreamInput, { type: "mouse" }>;
@@ -270,9 +267,10 @@ export function ServerBrowserSurface(props: {
   const [accessDenied, setAccessDenied] = useState(false);
   const connectedRef = useRef(false);
   const noFrameTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const view = useOwnerWindow();
   const documentHidden = useSyncExternalStore(
-    subscribeDocumentVisibility,
-    getDocumentHidden,
+    (onStoreChange) => subscribeWindowInView(onStoreChange, view),
+    () => !isWindowInView(view),
     getServerDocumentHidden,
   );
   const access = usePreviewStreamAccess(environmentId, { retry: visible && !accessDenied });
@@ -326,9 +324,13 @@ export function ServerBrowserSurface(props: {
     clientRef.current?.send(input);
   };
 
-  const clearInput = () => {
-    if (inputFrameRef.current !== null) cancelAnimationFrame(inputFrameRef.current);
+  const cancelInputFrame = () => {
+    if (inputFrameRef.current !== null) view.cancelAnimationFrame(inputFrameRef.current);
     inputFrameRef.current = null;
+  };
+
+  const clearInput = () => {
+    cancelInputFrame();
     pendingMoveRef.current = pendingWheelRef.current = null;
     mouseButtonsRef.current = 0;
     mouseClicksRef.current = { left: 1, middle: 1, right: 1, none: 1 };
@@ -342,8 +344,7 @@ export function ServerBrowserSurface(props: {
   };
 
   const flushInput = () => {
-    if (inputFrameRef.current !== null) cancelAnimationFrame(inputFrameRef.current);
-    inputFrameRef.current = null;
+    cancelInputFrame();
     const move = pendingMoveRef.current;
     const wheel = pendingWheelRef.current;
     pendingMoveRef.current = null;
@@ -390,7 +391,8 @@ export function ServerBrowserSurface(props: {
   };
 
   const scheduleFlush = () => {
-    if (inputFrameRef.current === null) inputFrameRef.current = requestAnimationFrame(flushInput);
+    if (inputFrameRef.current === null)
+      inputFrameRef.current = view.requestAnimationFrame(flushInput);
   };
 
   const queueWheel = (point: PagePoint, deltaX: number, deltaY: number, modifiers: number) => {
@@ -443,7 +445,7 @@ export function ServerBrowserSurface(props: {
 
   const focusInput = () => inputRef.current?.focus({ preventScroll: true });
   const focusAuthUsername = useStableCallback((field: HTMLInputElement | null) => {
-    if (field && document.activeElement === inputRef.current) {
+    if (field && view.document.activeElement === inputRef.current) {
       field.focus({ preventScroll: true });
     }
   });
@@ -465,14 +467,15 @@ export function ServerBrowserSurface(props: {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- observes the canvas container's size, sends resizes to the stream and updates the frame cap
   useEffect(() => {
     const element = canvasRef.current?.parentElement;
-    if (!element) return;
+    const view = element?.ownerDocument.defaultView;
+    if (!element || !view) return;
     let timer: ReturnType<typeof setTimeout> | null = null;
     let capTimer: ReturnType<typeof setTimeout> | null = null;
     const updateCap = () => {
       capTimer = null;
       const size = sizeRef.current;
       if (!size) return;
-      const ratio = window.devicePixelRatio || 1;
+      const ratio = readPixelRatio(view);
       const width = Math.max(1, Math.round(size.width * ratio));
       const height = Math.max(1, Math.round(size.height * ratio));
       const current = capRef.current;
@@ -509,8 +512,13 @@ export function ServerBrowserSurface(props: {
       if (timer !== null) return;
       timer = setTimeout(measure, sizeRef.current === null ? 0 : RESIZE_THROTTLE_MS);
     });
+    const stopObservingRatio = observePixelRatio(view, () => {
+      if (capTimer !== null) clearTimeout(capTimer);
+      updateCap();
+    });
     return () => {
       stopObserving();
+      stopObservingRatio();
       if (timer !== null) clearTimeout(timer);
       if (capTimer !== null) clearTimeout(capTimer);
     };
@@ -555,7 +563,7 @@ export function ServerBrowserSurface(props: {
         tabId,
         maxWidth: cap.width,
         maxHeight: cap.height,
-        paused: getDocumentHidden(),
+        paused: !isWindowInView(view),
       },
       {
         onFrame: (jpeg) => {
@@ -624,7 +632,7 @@ export function ServerBrowserSurface(props: {
         onConnectedChange: (connected) => {
           connectedRef.current = connected;
           if (connected) {
-            syncNoFrameTimer(getDocumentHidden());
+            syncNoFrameTimer(!isWindowInView(view));
             return;
           }
           syncNoFrameTimer(true);
@@ -674,6 +682,7 @@ export function ServerBrowserSurface(props: {
     tabId,
     threadId,
     unavailable,
+    view,
     visible,
   ]);
 
@@ -707,14 +716,6 @@ export function ServerBrowserSurface(props: {
     canvas.addEventListener("wheel", onWheel, { passive: false });
     return () => canvas.removeEventListener("wheel", onWheel);
   }, [pagePoint, queueWheel]);
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels the pending input animation frame when the component unmounts
-  useEffect(
-    () => () => {
-      if (inputFrameRef.current !== null) cancelAnimationFrame(inputFrameRef.current);
-    },
-    [],
-  );
 
   const handlePointer = (event: PointerEvent<HTMLCanvasElement>) => {
     if (controlRef.current?.controller !== "you") return;
@@ -961,10 +962,10 @@ export function ServerBrowserSurface(props: {
   };
 
   const handleInput = (event: FormEvent<HTMLTextAreaElement>) => {
-    const native = event.nativeEvent;
-    if (native instanceof InputEvent && native.isComposing) return;
+    const native = event.nativeEvent as InputEvent;
+    if (native.isComposing) return;
     const textarea = event.currentTarget;
-    const inputType = native instanceof InputEvent ? native.inputType : "";
+    const inputType = native.inputType;
     if (keySentRef.current) keySentRef.current = false;
     else if (inputType === "deleteContentBackward") sendKeyPress(BACKSPACE);
     else if (inputType === "deleteContentForward") sendKeyPress(DELETE);

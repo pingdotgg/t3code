@@ -48,8 +48,11 @@ export function gitHubReferenceAutolinks(
       // `@angular/*`, `@testing-library/jest-dom/vitest` and `@sveltejs/kit@3.7.0` are packages, not
       // a user or a team.
       if (text[end] === "/" || (mention.includes("/") && text[end] === "@")) continue;
-      // As on GitHub, `@pytest.mark` and `x[bot]@users.noreply.github.com` name no user.
-      if (!mention.includes("/") && /^(?:\[bot\]|\.\w)/u.test(text.slice(end, end + 5))) continue;
+      // Dotted identifiers like `@pytest.mark` and `@components/Button.tsx` are not mentions.
+      if (text[end] === "." && /\w/u.test(text[end + 1] ?? "")) continue;
+      // As on GitHub, a dash belongs to the name: `@mona-cat_octo`, a managed user, is not `@mona`.
+      if (text[end] === "-") continue;
+      if (!mention.includes("/") && text.startsWith("[bot]", end)) continue;
       const [organization, team] = mention.split("/");
       links.push({
         index: match.index,

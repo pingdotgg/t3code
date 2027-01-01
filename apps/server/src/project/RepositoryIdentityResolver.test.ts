@@ -275,7 +275,12 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
               runs.push(input.args);
               return runner.run({
                 ...input,
-                env: { ...input.env, GIT_CONFIG_GLOBAL: globalConfig, GIT_CONFIG_NOSYSTEM: "1" },
+                env: {
+                  GIT_CONFIG: includedConfig,
+                  ...input.env,
+                  GIT_CONFIG_GLOBAL: globalConfig,
+                  GIT_CONFIG_NOSYSTEM: "1",
+                },
               });
             }),
         }),
@@ -373,11 +378,29 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
           yield* git(cwd, ["remote", "add", "upstream", "git@github.com:T3Tools/previous.git"]);
         }
 
-        const resolver = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
-        const initialIdentity = yield* resolver.resolve(cwd);
+        const runner = yield* ProcessRunner.ProcessRunner;
+        const runs: Array<ReadonlyArray<string>> = [];
+        const resolver = yield* RepositoryIdentityResolver.make().pipe(
+          Effect.provideService(ProcessRunner.ProcessRunner, {
+            run: (input) =>
+              Effect.suspend(() => {
+                runs.push(input.args);
+                return runner.run({
+                  ...input,
+                  env: { ...input.env, GIT_CONFIG_GLOBAL: `${cwd}/none`, GIT_CONFIG_NOSYSTEM: "1" },
+                });
+              }),
+          }),
+        );
+        // Git reports the physical root; a symlinked temp folder would always be read again.
+        const root = NodeFS.realpathSync.native(cwd);
+        const initialIdentity = yield* resolver.resolve(root);
         expect(initialIdentity?.canonicalKey).toBe(
           change === "add" ? "github.com/julius/t3code" : "github.com/t3tools/previous",
         );
+        runs.length = 0;
+        expect(yield* resolver.resolve(root, { refresh: true })).toEqual(initialIdentity);
+        expect(runs).toEqual([]);
 
         yield* git(cwd, [
           "remote",
@@ -385,14 +408,14 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
           "upstream",
           "git@github.com:T3Tools/t3code.git",
         ]);
-        expect(yield* resolver.resolve(cwd)).toEqual(initialIdentity);
-        const identity = yield* resolver.resolve(cwd, { refresh: true });
+        expect(yield* resolver.resolve(root)).toEqual(initialIdentity);
+        const identity = yield* resolver.resolve(root, { refresh: true });
 
         expect(identity?.locator.remoteName).toBe("upstream");
         expect(identity?.canonicalKey).toBe("github.com/t3tools/t3code");
         expect(identity?.displayName).toBe("T3Tools/t3code");
-        expect(yield* resolver.resolve(cwd)).toEqual(identity);
-      }).pipe(Effect.provide(RepositoryIdentityResolver.layer)),
+        expect(yield* resolver.resolve(root)).toEqual(identity);
+      }).pipe(Effect.provide(ProcessRunner.layer)),
   );
 
   it.effect("reports a fork's own remote as origin next to the upstream identity", () =>
@@ -495,13 +518,12 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
         const resolved = yield* resolver.resolve(cwd);
         expect(resolved?.canonicalKey).toBe("github.com/t3tools/t3code");
 
+        // An unchanged config would answer from the cache without running the stalled command.
+        yield* git(cwd, ["remote", "set-url", "origin", "git@github.com:T3Tools/renamed.git"]);
         stalled = true;
         const exit = yield* Effect.exit(resolver.resolve(cwd, { refresh: true }));
 
-        expect(
-          Exit.isSuccess(exit) && exit.value === null,
-          "a Git timeout should not succeed as a confirmed null identity",
-        ).toBe(false);
+        expect(Exit.isFailure(exit), "a Git timeout should fail the lookup").toBe(true);
       }).pipe(Effect.provide(ProcessRunner.layer)),
   );
 });

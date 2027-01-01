@@ -91,7 +91,11 @@ export function SettingsListScreen(props: {
               ? {
                   value: settingsQuery ?? "",
                   onChangeText: (query) =>
-                    workspace.dispatch({ type: "query", tab: "settings", query }),
+                    workspace.dispatch({
+                      type: "query",
+                      tab: "settings",
+                      query,
+                    }),
                   placeholder: gt`Search settings`,
                 }
               : undefined
@@ -316,7 +320,10 @@ function useSettingsIndexSections(): SettingsListSection[] {
               ? [msg({ context: "settings search keyword" })`agent feedback`]
               : [],
         },
-        page("SettingsLabs", "flask", gt`Labs`),
+        {
+          ...page("SettingsLabs", "flask", gt`Labs`),
+          terms: [msg("Fold background updates")],
+        },
         page("SettingsAbout", "info.circle", gt`About`),
         page("SettingsArchive", "archivebox", gt`Archive`),
       ],

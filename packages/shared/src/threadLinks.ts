@@ -6,14 +6,26 @@ import * as Schema from "effect/Schema";
 import type { Nodes } from "mdast";
 import { parse, preprocess } from "micromark";
 import { subtokenize } from "micromark-util-subtokenize";
-import type { Event } from "micromark-util-types";
+import type {
+  Code,
+  Construct,
+  Effects,
+  Event,
+  Extension,
+  State,
+  TokenizeContext,
+} from "micromark-util-types";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
 
 import { DEFAULT_HOSTED_APP_URL } from "./connectAuth.ts";
-import { decodeMarkdownString, UNFINISHED_DRIVE_PATH } from "./markdownLinks.ts";
+import {
+  decodeMarkdownString,
+  SCRIPT_PUNCTUATION,
+  UNFINISHED_DRIVE_PATH,
+} from "./markdownLinks.ts";
 import { scanRawHtmlAnchors } from "./markdownRawHtmlAnchors.ts";
 import { remarkKeepWindowsPaths } from "./markdownWindowsPaths.ts";
 import { parseUrl } from "./url.ts";
@@ -96,17 +108,9 @@ function parseHostedThreadLinkPath(path: string): ThreadLink | null {
   }
 }
 
-// First path segments the web app or its server serve as something other than `/$env/$thread`.
-const NON_THREAD_SEGMENTS = new Set([
-  "api",
-  "assets",
-  "attachments",
-  "draft",
-  "mcp",
-  "oauth",
-  "projects",
-  "settings",
-]);
+// An app origin can serve other two-segment paths, such as files behind the same proxy. Servers
+// name their environment with a UUID, which tells `/$env/$thread` from those without a lookup.
+const SHORT_THREAD_PATH = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\//i;
 
 function parseAppThreadLink(href: string, appOrigins: ReadonlyArray<string>): ThreadLink | null {
   const url = parseUrl(href);
@@ -117,9 +121,7 @@ function parseAppThreadLink(href: string, appOrigins: ReadonlyArray<string>): Th
     return parseHostedThreadLinkPath(url.pathname.slice("/threads/".length));
   }
   const path = url.pathname.slice(1);
-  return NON_THREAD_SEGMENTS.has(path.slice(0, path.indexOf("/")))
-    ? null
-    : parseHostedThreadLinkPath(path);
+  return SHORT_THREAD_PATH.test(path) ? parseHostedThreadLinkPath(path) : null;
 }
 
 /**
@@ -287,20 +289,137 @@ export function threadLinkRefs(
   return [...refs.values()];
 }
 
+const isScriptPunctuationCode = (code: Code) =>
+  code !== null &&
+  code >= 0x060c &&
+  code <= 0xffef &&
+  SCRIPT_PUNCTUATION.test(String.fromCharCode(code));
+
+// Renderers end a bare URL where its ASCII text meets script punctuation
+// (`scriptPunctuationAfterAscii`). Showing GFM's tokenizer an end of file there does the same in
+// one pass. The URL is read by nested attempts and checks, so each of those is wrapped too.
+function endAutolinkAtScriptPunctuation(construct: Construct): Construct {
+  return {
+    ...construct,
+    tokenize(effects, ok, nok) {
+      let allAscii = true;
+      let currentCode: Code = null;
+      const wrapped = new Set<State>();
+      const wrapOne = (value: Construct | Array<Construct> | undefined, restore: boolean) =>
+        Array.isArray(value)
+          ? value.map((item) => wrapConstruct(item, restore))
+          : value && wrapConstruct(value, restore);
+      const wrapTarget = (
+        child: Parameters<Effects["attempt"]>[0],
+        restore: boolean,
+      ): Parameters<Effects["attempt"]>[0] =>
+        Array.isArray(child) || ("tokenize" in child && typeof child.tokenize === "function")
+          ? wrapOne(child as Construct | Array<Construct>, restore)!
+          : Object.fromEntries(Object.entries(child).map(([k, v]) => [k, wrapOne(v, restore)]));
+      const wrapConstruct = (sub: Construct, restoreOnOk: boolean): Construct => ({
+        ...sub,
+        tokenize(this: TokenizeContext, subEffects, subOk, subNok) {
+          const saved = allAscii;
+          let exited = false;
+          const finish =
+            (restore: boolean, next: State): State =>
+            () => {
+              exited = true;
+              if (restore) allAscii = saved;
+              return next(currentCode);
+            };
+          const cache = new Map<State, State>();
+          const wrap = (state: State | undefined): State | undefined => {
+            if (!state || wrapped.has(state)) return state;
+            let fn = cache.get(state);
+            if (!fn) {
+              fn = (code) => {
+                currentCode = code;
+                const next = state(allAscii && isScriptPunctuationCode(code) ? null : code);
+                return exited || !next ? next : wrap(next);
+              };
+              cache.set(state, fn);
+              wrapped.add(fn);
+            }
+            return fn;
+          };
+          const hook =
+            (kind: "attempt" | "check"): Effects["attempt"] =>
+            (child, onOk, onNok) => {
+              const state = subEffects[kind](
+                wrapTarget(child, kind === "check"),
+                wrap(onOk)!,
+                wrap(onNok),
+              );
+              wrapped.add(state);
+              return state;
+            };
+          const scopedEffects: Effects = {
+            ...subEffects,
+            consume(code) {
+              if (code === null || code < 0x21 || code > 0x7e) allAscii = false;
+              subEffects.consume(code);
+            },
+            attempt: hook("attempt"),
+            check: hook("check"),
+          };
+          return wrap(
+            sub.tokenize.call(
+              this,
+              scopedEffects,
+              finish(restoreOnOk, subOk),
+              finish(true, subNok),
+            ),
+          )!;
+        },
+      });
+      return wrapConstruct(construct, false).tokenize.call(this, effects, ok, nok);
+    },
+  };
+}
+
+function mapTextConstructs(
+  list: ReadonlyArray<Extension> | undefined,
+  transform: (rule: Construct) => Construct | undefined,
+): Array<Extension> | undefined {
+  return list?.map((extension) => ({
+    ...extension,
+    text: Object.fromEntries(
+      Object.entries(extension.text ?? {}).flatMap(([key, value]) => {
+        const rules = (Array.isArray(value) ? value : value ? [value] : [])
+          .map(transform)
+          .filter((rule): rule is Construct => rule !== undefined);
+        return rules.length ? [[key, rules]] : [];
+      }),
+    ),
+  }));
+}
+
 const extensions = unified().use(remarkGfm).use(remarkMath).freeze().data().micromarkExtensions;
 // GFM attempts an email autolink at every letter. Without an @ it can never succeed.
-const withoutEmail = extensions?.map((extension) => ({
-  ...extension,
-  text: Object.fromEntries(
-    Object.entries(extension.text ?? {}).flatMap(([key, value]) => {
-      if (!value) return [];
-      const rules = (Array.isArray(value) ? value : [value]).filter(
-        (rule) => rule.name !== "emailAutolink",
-      );
-      return rules.length ? [[key, rules]] : [];
-    }),
-  ),
-}));
+const withoutEmail = mapTextConstructs(extensions, (rule) =>
+  rule.name === "emailAutolink" ? undefined : rule,
+);
+const withScriptPunctuation = (rule: Construct) =>
+  rule.name === "protocolAutolink" || rule.name === "wwwAutolink"
+    ? endAutolinkAtScriptPunctuation(rule)
+    : rule;
+const scriptPunctuationExtensions = mapTextConstructs(extensions, withScriptPunctuation);
+const scriptPunctuationWithoutEmail = mapTextConstructs(withoutEmail, withScriptPunctuation);
+// The wrapped rules are slower, so only text where a URL meets such a mark uses them.
+// Looking back from the mark reads each run once, however many schemes it repeats.
+const URL_BEFORE_SCRIPT_PUNCTUATION = new RegExp(
+  `${SCRIPT_PUNCTUATION.source}(?<=(?:https?://|www\\.)[!-~]+.)`,
+  "iu",
+);
+
+function parserExtensions(source: string) {
+  const email = source.includes("@");
+  if (URL_BEFORE_SCRIPT_PUNCTUATION.test(source)) {
+    return email ? scriptPunctuationExtensions : scriptPunctuationWithoutEmail;
+  }
+  return email ? extensions : withoutEmail;
+}
 
 // For long unformatted paragraphs use the parser's own trigger characters. A GFM web
 // address starts with a scheme or www, so ordinary words starting in h or w are cheap.
@@ -338,7 +457,7 @@ const blocks = markdown.configure([
 
 function* threadLinkNodes(source: string) {
   const nodes: InlineNode[] = [];
-  const parser = parse({ extensions: source.includes("@") ? extensions : withoutEmail });
+  const parser = parse({ extensions: parserExtensions(source) });
   // Use the renderer's full document grammar for definitions and math blocks.
   if (
     source.includes("]:") ||
