@@ -115,6 +115,7 @@ const operationOf = (
     if (method === "GET" && rest === "") return { type: "session.get", input };
     if (method === "DELETE" && rest === "") return { type: "session.remove", input };
     if (method === "PATCH" && rest === "") return { type: "session.update", input };
+    if (method === "POST" && rest === "/generate") return { type: "session.generate", input };
     if (method === "POST" && rest === "/prompt") return { type: "session.prompt", input };
     if (method === "POST" && rest === "/background") return { type: "session.background", input };
     if (method === "POST" && rest === "/command") return { type: "session.command", input };

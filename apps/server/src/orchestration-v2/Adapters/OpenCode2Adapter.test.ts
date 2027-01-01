@@ -31,6 +31,7 @@ import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { PROVIDER_RETRY_BUDGET_MS } from "@t3tools/provider-core/server/failure";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
+import { PROMPT_SUGGESTION_INSTRUCTION } from "@t3tools/provider-core/server/promptSuggestion";
 import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
 import {
   OPENCODE_2_STILL_STOPPING,
@@ -514,7 +515,9 @@ const nativeGoal = (status: "active" | "paused" | "complete") => ({
   reason: "Checked proof.txt",
 });
 
-type ReplayOpts = Parameters<typeof openCode2ReplayAdapter>[1];
+type ReplayOpts = Parameters<typeof openCode2ReplayAdapter>[1] & {
+  readonly promptSuggestions?: Effect.Effect<boolean>;
+};
 type ResumedOpts = ReplayOpts & {
   readonly version?: "2.2.1" | "2.2.5" | "2.2.6";
   readonly shellRecovery?: ReadonlyArray<ProviderReplayEntry>;
@@ -535,6 +538,7 @@ const openHarness = Effect.fn("openHarness")(function* (
     providerSessionId,
     modelSelection: bigPickle,
     runtimePolicy: policy(),
+    promptSuggestions: opts?.promptSuggestions ?? Effect.succeed(false),
   });
 });
 
@@ -816,6 +820,81 @@ const setMcpSession = (
   });
 
 it.layer(testLayer)("OpenCode2 adapter", (it) => {
+  it.effect("suggests the next prompt only for completed user turns with suggestions enabled", () =>
+    Effect.gen(function* () {
+      const disabled = yield* Deferred.make<void>();
+      let enabled = false;
+      const { thread, harness } = yield* openResumed(
+        [
+          ...promptSeq(),
+          execOk(),
+          ...promptSeq(),
+          execInt(),
+          ...promptSeq(),
+          execOk(),
+          ...promptSeq(),
+          textEnded(ASSISTANT, "The tests pass."),
+          execOk(),
+          ...reqData(
+            "session.generate",
+            { sessionID: SESSION, prompt: PROMPT_SUGGESTION_INSTRUCTION },
+            {
+              text: "  Commit the changes.  ",
+            },
+          ),
+        ],
+        {
+          promptSuggestions: Effect.suspend(() =>
+            enabled
+              ? Effect.succeed(true)
+              : Deferred.succeed(disabled, undefined).pipe(Effect.as(false)),
+          ),
+        },
+      );
+      yield* thread.turn("First question");
+      yield* Deferred.await(disabled);
+      enabled = true;
+      yield* thread.turn("Interrupted");
+      yield* thread.turn("Automatic", { creationSource: "mcp" });
+      const { turn } = yield* thread.turn("Run the tests");
+      const suggestion = yield* harness.awaitEventOf("prompt_suggestion.updated");
+      assert.equal(suggestion.runId, turn.runId);
+      assert.equal(suggestion.threadId, threadId);
+      assert.equal(suggestion.text, "Commit the changes.");
+    }),
+  );
+
+  it.effect("cancels a pending suggestion when another turn starts", () =>
+    Effect.gen(function* () {
+      const requested = yield* Deferred.make<void>();
+      const cancelled = yield* Deferred.make<void>();
+      const { thread, harness } = yield* openResumed(
+        [
+          ...promptSeq(),
+          execOk(),
+          ...reqData("session.generate", "<any>", { text: "Stale" }),
+          ...promptSeq(),
+          execInt(),
+        ],
+        {
+          promptSuggestions: Effect.succeed(true),
+          beforeResponse: (path) =>
+            path.endsWith("/generate")
+              ? Deferred.succeed(requested, undefined).pipe(
+                  Effect.andThen(Effect.never),
+                  Effect.onInterrupt(() => Deferred.succeed(cancelled, undefined)),
+                )
+              : Effect.void,
+        },
+      );
+      yield* thread.turn("First");
+      yield* Deferred.await(requested);
+      yield* thread.turn("Second");
+      yield* Deferred.await(cancelled);
+      assert.deepEqual(harness.eventsOf("prompt_suggestion.updated"), []);
+    }),
+  );
+
   it.effect("switches model and variant when changed", () =>
     Effect.gen(function* () {
       const { thread } = yield* openResumed([

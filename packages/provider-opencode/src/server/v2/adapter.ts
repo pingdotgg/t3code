@@ -81,6 +81,12 @@ import { readableProviderErrorMessage } from "../providerErrorMessage.ts";
 import { isServerFault } from "../requestFailure.ts";
 import * as McpProviderSession from "@t3tools/provider-core/server/mcpSession";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+import {
+  canSuggestPrompt,
+  makeLatestPromptSampler,
+  offerablePromptSuggestion,
+  PROMPT_SUGGESTION_INSTRUCTION,
+} from "@t3tools/provider-core/server/promptSuggestion";
 import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
 import { t3OrchestrationSystemPrompt } from "@t3tools/provider-core/server/orchestrationInstructions";
 import {
@@ -173,7 +179,19 @@ interface TurnOwner {
   readonly runtimePolicy: Pick<ProviderAdapter.ProviderAdapterRuntimePolicy, "cwd">;
 }
 
+type SuggestionSource = Pick<
+  ProviderAdapter.ProviderAdapterTurnInput,
+  | "appThread"
+  | "threadId"
+  | "runId"
+  | "message"
+  | "inlineContextLength"
+  | "resume"
+  | "restartContinuationOfRunId"
+>;
+
 interface ActiveTurn {
+  suggestionSource?: SuggestionSource;
   readonly input: TurnOwner;
   providerTurn: OrchestrationV2ProviderTurn;
   readonly texts: Map<string, OpenBlock>;
@@ -428,6 +446,7 @@ interface ExecutionMarker {
 }
 
 interface SteerAdmission {
+  readonly message: ProviderAdapter.ProviderAdapterTurnMessage;
   readonly event: Extract<ProviderAdapter.ProviderAdapterEvent, { type: "steer.updated" }>;
   readonly admitted: Deferred.Deferred<void, ProviderAdapter.ProviderAdapterProtocolError>;
   status: "preparing" | "sent" | "accepted";
@@ -1191,6 +1210,37 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       };
     const emit = (event: ProviderAdapter.ProviderAdapterEvent) =>
       Queue.offer(events, event).pipe(Effect.asVoid);
+    const suggestionsEnabled = input.promptSuggestions ?? Effect.succeed(false);
+    const runPromptSampler = makeLatestPromptSampler(
+      sessionScope,
+      "orchestration-v2.opencode-prompt-suggestion-failed",
+    );
+    const suggestPrompt = Effect.fn("OpenCode2Adapter.suggestPrompt")(function* (
+      state: ThreadState,
+      source: SuggestionSource,
+      starts: number,
+    ) {
+      const current = () =>
+        threads.get(state.sessionId) === state &&
+        state.active === undefined &&
+        state.externalPrompts.size === 0 &&
+        state.starts === starts;
+      if (!(yield* suggestionsEnabled) || !current()) return;
+      // Only generate is transient. A normal prompt, even on a fork, can execute tools.
+      const result = yield* client.session.generate({
+        sessionID: Session.ID.make(state.sessionId),
+        prompt: PROMPT_SUGGESTION_INSTRUCTION,
+      });
+      const text = offerablePromptSuggestion(source, result.text);
+      if (text === null || !(yield* suggestionsEnabled) || !current()) return;
+      yield* emit({
+        type: "prompt_suggestion.updated",
+        driver,
+        threadId: source.threadId,
+        runId: source.runId,
+        text,
+      });
+    }, Effect.timeout("30 seconds"));
     // Only an accepted steer can be read by the step that backgrounding releases.
     const backgroundForSteers = Effect.fnUntraced(function* (state: ThreadState, turn: ActiveTurn) {
       const movable = [...turn.tools.values()].filter((tool) => tool.canBackground);
@@ -3081,6 +3131,12 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       state.strandedSteers.delete(inboxID);
       turn.settledInbox.add(inboxID);
       if (delivered) {
+        turn.suggestionSource = {
+          appThread: turn.input.appThread,
+          threadId: steer.event.threadId,
+          runId: steer.event.runId,
+          message: steer.message,
+        };
         recordAppNotes(state.deliveredAppNotes, steer.appNotes ?? []);
         yield* emit({
           ...steer.event,
@@ -3350,6 +3406,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             }
           : { ...base, status: terminal.status, failure: null },
       );
+      const source = turn.suggestionSource;
+      if (terminal.status === "completed" && source !== undefined && canSuggestPrompt(source)) {
+        yield* runPromptSampler(source.threadId, suggestPrompt(state, source, state.starts));
+      }
       // Cold servers list models lazily; refresh unknown windows off-stream for the next turn.
       if (window === undefined && !waitedForModels && threadDisposition === "reusable") {
         yield* startModelRefresh(directory);
@@ -4923,6 +4983,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         if (state.subagent !== undefined) state.subagent.prompt ??= text;
         // T3's own prompts can be admitted after a failed submit ended their turn.
         else if (!isOwnPrompt(event.data.inboxID)) {
+          yield* runPromptSampler(state.providerThread.appThreadId ?? input.threadId, null);
           state.externalPrompts.set(event.data.inboxID, {
             text,
             leads: !held && state.reports.size === 0,
@@ -6865,6 +6926,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           const appNotes = turnInput.resume
             ? []
             : unseenAppNotes(turnInput.appContext, state.deliveredAppNotes);
+          turn.suggestionSource = turnInput;
           yield* client.session.prompt({
             sessionID,
             id,
@@ -7067,6 +7129,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       resumeTurn: (input) => runtime.startTurn(ProviderAdapter.resumeTurnInput(input)),
       startTurn: Effect.fn("OpenCode2Adapter.startTurn")(
         function* (turnInput) {
+          yield* runPromptSampler(turnInput.threadId, null);
           // Waited out before the session's gate, so a rollback or fork is not
           // held behind a reconnect.
           if (streamFailure !== undefined) {
@@ -7276,6 +7339,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             ProviderAdapter.ProviderAdapterProtocolError
           >();
           const admission: SteerAdmission = {
+            message: steerInput.message,
             admitted,
             event: steer,
             status: "preparing",
