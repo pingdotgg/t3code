@@ -76,7 +76,7 @@ import {
 import * as CheckpointTargetedRestore from "./checkpointTargetedRestore.ts";
 import { releaseIndexLock } from "./gitIndexLock.ts";
 import { indexRefreshCreatedAt } from "./gitIndexRefreshCopy.ts";
-import { resolveLooseCheckpointCommit } from "./gitLooseCheckpointRef.ts";
+import { makeLooseCheckpointRefs } from "./gitLooseCheckpointRef.ts";
 import { EXCLUDE_NUL_FILES, isNulFileFailure } from "./gitNulFiles.ts";
 import * as VcsDriver from "./VcsDriver.ts";
 import * as VcsProcess from "./VcsProcess.ts";
@@ -895,6 +895,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
   const vcsProcess = yield* VcsProcess.VcsProcess;
   const random = yield* SecureRandom.SecureRandom;
   const hostPlatform = yield* HostProcess.Platform;
+  const looseCheckpointRefs = yield* makeLooseCheckpointRefs;
   // Returns stdout, or null when there is no work tree. A non-repository exits 128 like a broken
   // one, so only Git's message (pinned to the C locale) or a missing cwd tells them apart.
   const probeWorkTree = Effect.fn("GitVcsDriver.probeWorkTree")(function* (
@@ -1204,38 +1205,39 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       ...(env !== undefined ? { env } : {}),
     }).pipe(Effect.map((result) => result.exitCode === 0));
 
-  const resolveCheckpointCommit = Effect.fnUntraced(function* (cwd: string, checkpointRef: string) {
-    const hostEnv = yield* HostProcess.Environment;
-    const direct = yield* resolveLooseCheckpointCommit({
-      cwd,
-      checkpointRef,
-      env: hostEnv,
-      platform: hostPlatform,
-    });
-    if (direct !== null) return direct;
-    const result = yield* execute({
+  const resolveCheckpointCommitWithGit = (cwd: string, checkpointRef: string) =>
+    execute({
       operation: "GitVcsDriver.checkpoints.resolveCheckpointCommit",
       cwd,
       args: ["rev-parse", "--verify", "--quiet", `${checkpointRef}^{commit}`],
       env: { LC_ALL: "C" },
       allowNonZeroExit: true,
-    });
-    // --quiet reports an absent ref as exit 1 with no error; an unreadable object also exits 1
-    // but reports an error line.
-    if (result.exitCode === 1 && !hasStderrLine(result.stderr, ["error:", "fatal:"])) {
-      return null;
-    }
-    if (result.exitCode !== 0) {
-      return yield* new VcsProcessExitError({
-        operation: "GitVcsDriver.checkpoints.resolveCheckpointCommit",
-        command: "git rev-parse",
-        cwd,
-        exitCode: result.exitCode,
-        detail: result.stderr.trim() || "git rev-parse failed",
-      });
-    }
-    const commit = result.stdout.trim();
-    return commit.length > 0 ? commit : null;
+    }).pipe(
+      Effect.flatMap((result) => {
+        // --quiet reports an absent ref as exit 1 with no error; an unreadable object also exits 1
+        // but reports an error line.
+        if (result.exitCode === 1 && !hasStderrLine(result.stderr, ["error:", "fatal:"])) {
+          return Effect.succeed(null);
+        }
+        if (result.exitCode !== 0) {
+          return Effect.fail(
+            new VcsProcessExitError({
+              operation: "GitVcsDriver.checkpoints.resolveCheckpointCommit",
+              command: "git rev-parse",
+              cwd,
+              exitCode: result.exitCode,
+              detail: result.stderr.trim() || "git rev-parse failed",
+            }),
+          );
+        }
+        const commit = result.stdout.trim();
+        return Effect.succeed(commit.length > 0 ? commit : null);
+      }),
+    );
+
+  const resolveCheckpointCommit = Effect.fnUntraced(function* (cwd: string, checkpointRef: string) {
+    const commit = yield* looseCheckpointRefs.resolve(cwd, checkpointRef);
+    return commit ?? (yield* resolveCheckpointCommitWithGit(cwd, checkpointRef));
   });
 
   // Git reports relative paths from the physical cwd, which can differ from a symlink.

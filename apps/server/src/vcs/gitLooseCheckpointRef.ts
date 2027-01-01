@@ -1,194 +1,91 @@
 import * as NodeWorkerThreads from "node:worker_threads";
 
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 
 import { rawAsset } from "../rawAsset.ts";
 
-const SAFE_LOOSE_REF_PATTERN = /^refs\/(?:[A-Za-z0-9._-]+\/)*[A-Za-z0-9._-]+$/;
+// A disk that stops answering must not hold up the lookups of other repositories behind it.
+const LOOKUP_TIMEOUT = Duration.seconds(5);
 
-const DISALLOWED_CONFIG_ENV_KEYS = new Set([
-  "GIT_CONFIG",
-  "GIT_CONFIG_PARAMETERS",
-  "GIT_CONFIG_COUNT",
-  "GIT_NAMESPACE",
-  "GIT_GRAFT_FILE",
-  "GIT_REPLACE_REF_BASE",
-  "GIT_CEILING_DIRECTORIES",
-  "GIT_DISCOVERY_ACROSS_FILESYSTEM",
-]);
+type FromWorker = "ready" | { readonly id: number; readonly commit: string | null };
 
-const OPTIONAL_NULL_CONFIG_ENV_KEYS = new Set(["GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM"]);
-const GIT_BOOL_TRUE = new Set(["true", "1", "yes", "on"]);
-const GIT_BOOL_FALSE = new Set(["false", "0", "no", "off"]);
+class LooseRefWorker {
+  readonly #worker = new NodeWorkerThreads.Worker(rawAsset("vcs/looseCheckpointRef.raw.cjs"), {
+    eval: true,
+  });
+  readonly #pending = new Map<number, (commit: string | null) => void>();
+  readonly #started = Promise.withResolvers<void>();
+  /** Resolves once the worker answers lookups, or has stopped. */
+  readonly started = this.#started.promise;
+  #nextId = 0;
+  ready = false;
+  stopped = false;
 
-const workerSource = rawAsset("vcs/looseCheckpointRef.raw.cjs");
-
-interface WorkerReply {
-  readonly id: number;
-  readonly oid: string | null;
-}
-
-interface WorkerEnvConfig {
-  readonly home: string;
-  readonly xdgConfigHome: string;
-  readonly skipGlobal: boolean;
-  readonly skipSystem: boolean;
-}
-
-interface ActiveWorker {
-  readonly worker: NodeWorkerThreads.Worker;
-  readonly pending: Map<number, (oid: string | null) => void>;
-}
-
-function isSafeLooseCheckpointRef(ref: string): boolean {
-  if (!SAFE_LOOSE_REF_PATTERN.test(ref) || ref.includes("..")) return false;
-  for (const segment of ref.split("/")) {
-    if (segment === "." || segment.endsWith(".lock")) return false;
-  }
-  return true;
-}
-
-function extractWorkerEnvConfig(
-  env: NodeJS.ProcessEnv,
-  platform: NodeJS.Platform,
-): WorkerEnvConfig | null {
-  if (platform === "win32") return null;
-  let home = "";
-  let xdgConfigHome = "";
-  let skipGlobal = false;
-  let skipSystem = false;
-  for (const [key, value] of Object.entries(env)) {
-    if (value === undefined || value === "") continue;
-    if (DISALLOWED_CONFIG_ENV_KEYS.has(key)) return null;
-    if (key === "GIT_CONFIG_NOSYSTEM") {
-      const lower = value.toLowerCase();
-      if (GIT_BOOL_TRUE.has(lower)) {
-        skipSystem = true;
-      } else if (!GIT_BOOL_FALSE.has(lower)) {
-        return null;
-      }
-      continue;
-    }
-    if (OPTIONAL_NULL_CONFIG_ENV_KEYS.has(key)) {
-      if (value !== "/dev/null") return null;
-      if (key === "GIT_CONFIG_GLOBAL") skipGlobal = true;
-      if (key === "GIT_CONFIG_SYSTEM") skipSystem = true;
-      continue;
-    }
-    if (key === "HOME") home = value;
-    if (key === "XDG_CONFIG_HOME") xdgConfigHome = value;
-  }
-  return { home, xdgConfigHome, skipGlobal, skipSystem };
-}
-
-/** Rejects `..` after a non-`..` segment, where lexical resolution can disagree with symlinks. */
-function hasUnsafeParentTraversal(target: string): boolean {
-  const segments = target.split(/[\\/]+/);
-  let seenNonParent = segments[0] === "";
-  for (const segment of segments) {
-    if (segment === "" || segment === ".") continue;
-    if (segment === "..") {
-      if (seenNonParent) return true;
-    } else {
-      seenNonParent = true;
-    }
-  }
-  return false;
-}
-
-class LooseCheckpointRefWorkerClient {
-  #active: ActiveWorker | null = null;
-  #nextId = 1;
-
-  #ensureWorker(): ActiveWorker | null {
-    if (this.#active !== null) return this.#active;
-    try {
-      const worker = new NodeWorkerThreads.Worker(workerSource, { eval: true });
-      const pending = new Map<number, (oid: string | null) => void>();
-      const instance: ActiveWorker = { worker, pending };
-      worker.unref();
-      worker.on("message", (reply: WorkerReply) => {
-        const resolve = pending.get(reply.id);
-        if (resolve === undefined) return;
-        pending.delete(reply.id);
-        if (pending.size === 0) {
-          worker.unref();
-        }
-        resolve(reply.oid);
-      });
-      const failInstance = () => {
-        if (this.#active === instance) {
-          this.#active = null;
-        }
-        const callbacks = [...pending.values()];
-        pending.clear();
-        worker.unref();
-        for (const callback of callbacks) callback(null);
-      };
-      worker.on("error", failInstance);
-      worker.once("exit", failInstance);
-      this.#active = instance;
-      return instance;
-    } catch {
-      return null;
-    }
-  }
-
-  resolve(
-    cwd: string,
-    checkpointRef: string,
-    envConfig: WorkerEnvConfig,
-  ): Effect.Effect<string | null> {
-    return Effect.callback<string | null>((resume) => {
-      const instance = this.#ensureWorker();
-      if (instance === null) {
-        resume(Effect.succeed(null));
+  constructor() {
+    this.#worker.unref();
+    this.#worker.on("message", (message: FromWorker) => {
+      if (message === "ready") {
+        this.ready = true;
+        this.#started.resolve();
         return;
       }
-      const { worker, pending } = instance;
-      const id = this.#nextId++;
-      if (pending.size === 0) {
-        worker.ref();
-      }
-      pending.set(id, (oid) => resume(Effect.succeed(oid)));
-      try {
-        worker.postMessage({ id, cwd, checkpointRef, envConfig }, []);
-      } catch {
-        pending.delete(id);
-        if (pending.size === 0) {
-          worker.unref();
-        }
-        resume(Effect.succeed(null));
-        return;
-      }
-      return Effect.sync(() => {
-        pending.delete(id);
-        if (pending.size === 0) {
-          worker.unref();
-        }
-      });
+      this.#pending.get(message.id)?.(message.commit);
+      this.#pending.delete(message.id);
+    });
+    this.#worker.on("error", () => this.stop());
+    this.#worker.on("exit", () => this.stop());
+  }
+
+  lookup(cwd: string, ref: string): Effect.Effect<string | null> {
+    return Effect.callback((resume) => {
+      if (this.stopped) return resume(Effect.succeed(null));
+      const id = ++this.#nextId;
+      this.#pending.set(id, (commit) => resume(Effect.succeed(commit)));
+      // oxlint-disable-next-line unicorn/require-post-message-target-origin -- Node workers do not accept a target origin.
+      this.#worker.postMessage({ id, cwd, ref });
+      return Effect.sync(() => this.#pending.delete(id));
     });
   }
+
+  stop(): void {
+    if (this.stopped) return;
+    this.stopped = true;
+    this.#started.resolve();
+    for (const answer of this.#pending.values()) answer(null);
+    this.#pending.clear();
+    void this.#worker.terminate();
+  }
 }
 
-const sharedWorker = new LooseCheckpointRefWorkerClient();
-
 /**
- * Resolves a loose SHA-1 checkpoint ref directly from Git's on-disk metadata and verifies its
- * loose commit object in a worker thread without spawning Git. Returns `null` on any uncertainty
- * (packed refs, packed objects, reftable, SHA-256, custom config/env, subdirectories, or corrupt
- * metadata) so the caller falls back to `git rev-parse --verify --quiet <ref>^{commit}`.
+ * Reads checkpoint refs from disk on one worker, because waiting for a Git process takes many
+ * event-loop turns on a busy server. The worker stops with the scope.
  */
-export const resolveLooseCheckpointCommit = Effect.fnUntraced(function* (input: {
-  readonly cwd: string;
-  readonly checkpointRef: string;
-  readonly env: NodeJS.ProcessEnv;
-  readonly platform: NodeJS.Platform;
-}) {
-  const { cwd, checkpointRef, env, platform } = input;
-  if (!isSafeLooseCheckpointRef(checkpointRef)) return null;
-  if (hasUnsafeParentTraversal(cwd)) return null;
-  const envConfig = extractWorkerEnvConfig(env, platform);
-  if (envConfig === null) return null;
-  return yield* sharedWorker.resolve(cwd, checkpointRef, envConfig);
+export const makeLooseCheckpointRefs = Effect.gen(function* () {
+  // Git on Windows also checks who owns the repository, which Node cannot.
+  const supported = !(yield* HostProcess.isWindows);
+  let current: LooseRefWorker | undefined;
+  yield* Effect.addFinalizer(() => Effect.sync(() => current?.stop()));
+
+  const worker = () => {
+    if (current === undefined || current.stopped) current = new LooseRefWorker();
+    return current;
+  };
+
+  return {
+    /** Waits for the worker, which `resolve` starts but never waits for. */
+    start: Effect.promise(() => worker().started),
+    /** The commit a loose ref names, or null when Git has to answer. */
+    resolve: Effect.fnUntraced(function* (cwd: string, ref: string) {
+      if (!supported || !ref.startsWith("refs/t3/") || ref.includes("..")) return null;
+      const active = worker();
+      if (!active.ready) return null;
+      const commit = yield* active.lookup(cwd, ref).pipe(Effect.timeoutOption(LOOKUP_TIMEOUT));
+      if (Option.isNone(commit)) active.stop();
+      return Option.getOrNull(commit);
+    }),
+  };
 });
