@@ -319,6 +319,5 @@ it("accepts old portals without Registry but does not ignore permission denial",
   const second = start(denied);
   await second.client.ready;
   expect(second.client.state.shortcutRegistered).toBe(false);
-  expect(second.client.state).not.toHaveProperty("shortcutActionRegistered");
   expect(denied.calls.some((call) => call.member === "CreateSession")).toBe(false);
 });

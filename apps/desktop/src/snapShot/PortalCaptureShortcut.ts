@@ -93,7 +93,8 @@ export class PortalCaptureShortcut {
     managedByHyprland = false,
   ) {
     this.appId = appId;
-    this.trigger = portalShortcutTrigger(shortcut);
+    // Hyprland owns the keys, so a saved chord the portal can't express must not block the action.
+    this.trigger = managedByHyprland ? "" : portalShortcutTrigger(shortcut);
     this.onCapture = onCapture;
     this.onStateChanged = onStateChanged;
     this.bus = bus;
