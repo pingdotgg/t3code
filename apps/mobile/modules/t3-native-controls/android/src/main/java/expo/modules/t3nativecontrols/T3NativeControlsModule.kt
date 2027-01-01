@@ -44,6 +44,16 @@ class T3NativeControlsModule : Module() {
       .firstNotNullOfOrNull { if (it.isInitialized()) it.value as? OkHttpClient else null }
   }
 
+  // The clock the user chose in system settings, or null when it is the region's own.
+  private fun hourCycleOverride(): String? {
+    val context = appContext.reactContext ?: error("The app is not active.")
+    return when (Settings.System.getString(context.contentResolver, Settings.System.TIME_12_24)) {
+      "12" -> "h12"
+      "24" -> "h23"
+      else -> null
+    }
+  }
+
   @Suppress("TooGenericExceptionCaught", "LongMethod") // Clears the promise, then rethrows.
   override fun definition() = ModuleDefinition {
     Name("T3NativeControls")
@@ -59,15 +69,7 @@ class T3NativeControlsModule : Module() {
 
     Function("regionalLocale") { Locale.getDefault().toLanguageTag() }
 
-    // The clock the user chose in system settings, or null when it is the region's own.
-    Function("hourCycleOverride") {
-      val context = appContext.reactContext ?: error("The app is not active.")
-      when (Settings.System.getString(context.contentResolver, Settings.System.TIME_12_24)) {
-        "12" -> "h12"
-        "24" -> "h23"
-        else -> null
-      }
-    }
+    Function("hourCycleOverride", ::hourCycleOverride)
 
     // Best effort: a failure here must not fail the request that follows.
     Function("dropIdleFetchConnections") {
