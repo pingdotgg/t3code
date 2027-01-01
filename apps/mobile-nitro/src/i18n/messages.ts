@@ -101,7 +101,7 @@ export function useLocale(): string {
   return useSyncExternalStore(subscribe, () => activeLocale);
 }
 
-/** The device tag the chosen language matched (such as "de-AT"), for dates and numbers. */
+/** The language in use with the device's region (such as "de-AT"), for dates and numbers. */
 export function useFormattingLocale(): string {
   return useSyncExternalStore(subscribe, currentFormattingLocale);
 }
@@ -111,16 +111,21 @@ export function currentFormattingLocale(): string {
   return formattingLocale;
 }
 
-/** Activates the saved `language` setting; "system" follows `systemLocales`, the device's order. */
+/**
+ * Activates the saved `language` setting; "system" follows `systemLocales`, the device's order.
+ * A chosen language formats with the region of `regionalLocale`.
+ */
 export async function applyLanguage(
   language: string,
   systemLocales: ReadonlyArray<string>,
+  regionalLocale?: string,
 ): Promise<void> {
   const selection = resolveLocaleSelection(
     language,
     systemLocales,
     SUPPORTED_LOCALES,
     DEFAULT_LOCALE,
+    regionalLocale,
   );
   const generation = ++requestedGeneration;
   await ensureGTInitialized();

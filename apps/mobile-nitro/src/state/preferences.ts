@@ -1,3 +1,4 @@
+import { toSystemLocaleTag } from "@t3tools/client-runtime/locales";
 import { T3Voice } from "app-t3voice";
 import * as Atom from "effect/reactivity/Atom";
 import { Appearance } from "nitro-ui-renderer";
@@ -37,6 +38,19 @@ function systemLocales(): ReadonlyArray<string> {
   return locales;
 }
 
+/** The device's own locale, whose region a chosen language formats with. */
+function regionalLocale(): string | undefined {
+  // Hermes reports it too, but drops the region override iOS keeps in `en_US@rg=czzzzz`.
+  try {
+    const voice = new T3Voice();
+    return toSystemLocaleTag(voice.regionalLocale(), voice.hourCycleOverride());
+  } catch {}
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().locale;
+  } catch {}
+  return undefined;
+}
+
 let loading: Promise<void> | undefined;
 let writes: Promise<void> = Promise.resolve();
 
@@ -54,7 +68,7 @@ function applyPreferences(raw: string | undefined): void {
   if (preferences !== DEFAULT_PREFERENCES) appAtomRegistry.set(preferencesAtom, preferences);
   Appearance.setColorScheme(preferences.theme);
   applyLoadedConnectionTraces(preferences.connectionTracesEnabled);
-  void applyLanguage(preferences.language, systemLocales());
+  void applyLanguage(preferences.language, systemLocales(), regionalLocale());
   appAtomRegistry.set(preferencesLoadedAtom, true);
 }
 
@@ -67,7 +81,9 @@ export function savePreferences(patch: Partial<Preferences>): Promise<void> {
   const next = { ...readPreferences(), ...patch };
   appAtomRegistry.set(preferencesAtom, next);
   if (patch.theme !== undefined) Appearance.setColorScheme(patch.theme);
-  if (patch.language !== undefined) void applyLanguage(patch.language, systemLocales());
+  if (patch.language !== undefined) {
+    void applyLanguage(patch.language, systemLocales(), regionalLocale());
+  }
   if (patch.connectionTracesEnabled !== undefined) {
     setConnectionTracesEnabled(patch.connectionTracesEnabled);
   }

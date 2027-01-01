@@ -9,6 +9,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
+import android.provider.Settings
 import android.text.format.DateFormat
 import android.view.WindowManager
 import androidx.annotation.RequiresApi
@@ -53,6 +54,16 @@ class T3NativeControlsModule : Module() {
     Function("is24HourFormat") {
       val context = appContext.reactContext ?: error("The app is not active.")
       DateFormat.is24HourFormat(context)
+    }
+
+    // The clock the user chose in system settings, or null when it is the region's own.
+    Function("hourCycleOverride") {
+      val context = appContext.reactContext ?: error("The app is not active.")
+      when (Settings.System.getString(context.contentResolver, Settings.System.TIME_12_24)) {
+        "12" -> "h12"
+        "24" -> "h23"
+        else -> null
+      }
     }
 
     // Best effort: a failure here must not fail the request that follows.

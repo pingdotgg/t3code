@@ -8,6 +8,8 @@ export interface VoiceRecordingSample {
   readonly metering: number;
 }
 
+export type HourCycle = "h12" | "h23";
+
 /** An audio input route reported by the OS (port types match apps/mobile's microphonePriority). */
 export interface VoiceAudioInput {
   readonly uid: string;
@@ -59,6 +61,10 @@ export declare class T3Voice extends HybridObject {
   hasOnDeviceSpeech(): Promise<boolean>;
   /** The user's preferred languages, most preferred first. */
   preferredLocales(): string[];
+  /** The device's own locale with its region, as the OS spells it (`en_US@rg=czzzzz` on iOS). */
+  regionalLocale(): string;
+  /** The clock the user chose in system settings, or undefined when it is the region's own. */
+  hourCycleOverride(): HourCycle | undefined;
   /** Installs the model for `locale` if needed; resolves the matched locale, or undefined when unsupported. */
   prepareAppleSpeech(locale: string): Promise<string | undefined>;
   transcribeWithAppleSpeech(path: string, locale: string): Promise<string>;

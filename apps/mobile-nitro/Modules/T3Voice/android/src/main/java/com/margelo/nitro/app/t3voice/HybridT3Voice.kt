@@ -16,6 +16,7 @@ import android.os.Handler
 import android.os.LocaleList
 import android.os.Looper
 import android.os.ParcelFileDescriptor
+import android.provider.Settings
 import android.speech.ModelDownloadListener
 import android.speech.RecognitionListener
 import android.speech.RecognitionSupport
@@ -323,6 +324,15 @@ class HybridT3Voice : HybridT3VoiceSpec() {
     val locales = LocaleList.getDefault()
     return Array(locales.size()) { index -> locales[index].toLanguageTag() }
   }
+
+  override fun regionalLocale(): String = Locale.getDefault().toLanguageTag()
+
+  override fun hourCycleOverride(): HourCycle? =
+    when (Settings.System.getString(AndroidHost.context.contentResolver, Settings.System.TIME_12_24)) {
+      "12" -> HourCycle.H12
+      "24" -> HourCycle.H23
+      else -> null
+    }
 
   override fun prepareAppleSpeech(locale: String): Promise<String?> = Promise.async {
     if (!isAppleSpeechAvailable() || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {

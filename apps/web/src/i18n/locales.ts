@@ -1,22 +1,9 @@
-import { resolveLocale } from "@t3tools/client-runtime/locales";
+import { resolveLocale, withSystemRegion } from "@t3tools/client-runtime/locales";
 
 import gtConfig from "../../gt.config.json";
 
 export const DEFAULT_LOCALE = gtConfig.defaultLocale;
 export const SUPPORTED_LOCALES: ReadonlyArray<string> = [DEFAULT_LOCALE, ...gtConfig.locales];
-
-/** `language` with the OS region and hour cycle: English on a Czech computer formats as `en-CZ`. */
-function withDesktopRegion(language: string, regionalLocale: string | null): string | undefined {
-  // A Taiwan, Hong Kong or Macau region would switch our Simplified `zh` to Traditional.
-  if (!regionalLocale || language === "zh") return undefined;
-  try {
-    const { region, hourCycle } = new Intl.Locale(regionalLocale);
-    if (!region || new Intl.Locale(language).region) return undefined;
-    return new Intl.Locale(language, { region, ...(hourCycle ? { hourCycle } : {}) }).toString();
-  } catch {
-    return undefined;
-  }
-}
 
 export function resolveWebLocaleSelection(
   language: string,
@@ -35,9 +22,10 @@ export function resolveWebLocaleSelection(
   // Undefined formats with the host locale: "system", and English over a regional English browser.
   const keepEnglishRegion =
     language === DEFAULT_LOCALE && /^en(?:-|$)/i.test(browserLocales[0] ?? "");
+  const regional = withSystemRegion(language, regionalLocale);
   const formattingLocale =
-    language === catalogLocale
-      ? (withDesktopRegion(language, regionalLocale) ?? (keepEnglishRegion ? undefined : language))
+    language === catalogLocale && !(keepEnglishRegion && regional === language)
+      ? regional
       : undefined;
   return { catalogLocale, formattingLocale };
 }

@@ -45,6 +45,38 @@ function matchSupportedLocale(tag: string, supported: ReadonlyArray<string>): st
   return supported.find((locale) => locale.toLowerCase() === language);
 }
 
+/** An OS locale identifier (`en_US@rg=czzzzz`) as the BCP 47 tag Intl accepts (`en-CZ`). */
+export function toSystemLocaleTag(identifier: string, hourCycle?: "h12" | "h23"): string {
+  const [base = "", keywords = ""] = identifier.trim().split("@");
+  const languageTag = base.replace(/_/g, "-");
+  // Intl ignores rg extensions, so Apple's region override must replace the region subtag.
+  const region = /(?:^|;)rg=([a-z]{2}|\d{3})zzzz(?:;|$)/i.exec(keywords)?.[1]?.toUpperCase();
+  try {
+    return new Intl.Locale(languageTag, {
+      ...(region ? { region } : {}),
+      ...(hourCycle ? { hourCycle } : {}),
+    }).toString();
+  } catch {
+    return languageTag;
+  }
+}
+
+/** A chosen language with the OS region and hour cycle: English on a Czech device is `en-CZ`. */
+export function withSystemRegion(
+  language: string,
+  regionalLocale: string | null | undefined,
+): string {
+  // A Taiwan, Hong Kong or Macau region would switch our Simplified `zh` to Traditional.
+  if (!regionalLocale || language === "zh") return language;
+  try {
+    const { region, hourCycle } = new Intl.Locale(toSystemLocaleTag(regionalLocale));
+    if (!region || new Intl.Locale(language).region) return language;
+    return new Intl.Locale(language, { region, ...(hourCycle ? { hourCycle } : {}) }).toString();
+  } catch {
+    return language;
+  }
+}
+
 /** Saved setting to active locale; "system" and unknown values follow the host's languages. */
 export function resolveLocale(
   language: string,
@@ -55,17 +87,23 @@ export function resolveLocale(
   return resolveLocaleSelection(language, systemLocales, supported, fallback).catalogLocale;
 }
 
-/** Keep the matching system tag for regional formats while loading a supported catalog. */
+/** Keep the device's regional formats while loading a supported catalog. */
 export function resolveLocaleSelection(
   language: string,
   systemLocales: ReadonlyArray<string>,
   supported: ReadonlyArray<string>,
   fallback: string,
+  regionalLocale?: string,
 ): { readonly catalogLocale: string; readonly formattingLocale: string } {
-  if (supported.includes(language)) return { catalogLocale: language, formattingLocale: language };
+  if (supported.includes(language)) {
+    return {
+      catalogLocale: language,
+      formattingLocale: withSystemRegion(language, regionalLocale),
+    };
+  }
   for (const tag of systemLocales) {
     const match = matchSupportedLocale(tag, supported);
-    if (match) return { catalogLocale: match, formattingLocale: tag.trim().replaceAll("_", "-") };
+    if (match) return { catalogLocale: match, formattingLocale: toSystemLocaleTag(tag) };
   }
   return { catalogLocale: fallback, formattingLocale: fallback };
 }

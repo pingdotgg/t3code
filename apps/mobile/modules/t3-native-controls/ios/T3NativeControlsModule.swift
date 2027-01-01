@@ -66,6 +66,17 @@ public final class T3NativeControlsModule: Module {
       ViewName("TitleMenuTapArea")
     }
 
+    // The clock the user chose in system settings, or nil when it is the region's own.
+    Function("hourCycleOverride") { () -> String? in
+      func is24Hour(_ locale: Locale) -> Bool {
+        DateFormatter.dateFormat(fromTemplate: "j", options: 0, locale: locale)?.contains("a") == false
+      }
+      // Only the current locale carries the clock setting; one rebuilt from its identifier has the region's.
+      let chosen = is24Hour(.current)
+      guard chosen != is24Hour(Locale(identifier: Locale.current.identifier)) else { return nil }
+      return chosen ? "h23" : "h12"
+    }
+
     AsyncFunction("generateDpopKey") { T3DpopKeys.generate() }
 
     AsyncFunction("dpopKeyMatches") { (privateKey: Data, publicKey: Data) in

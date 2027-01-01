@@ -1,3 +1,4 @@
+import { toSystemLocaleTag } from "@t3tools/client-runtime/locales";
 import { EDITORS, EditorId, REMOTE_CAPABLE_EDITOR_IDS } from "@t3tools/contracts/editor";
 import {
   DesktopAppBrandingSchema,
@@ -153,9 +154,7 @@ export const getSystemLocale = DesktopIpc.makeSyncIpcMethod({
     const electronApp = yield* ElectronApp.ElectronApp;
     const clockFormat = yield* DesktopClockFormat.DesktopClockFormat;
     const locale = yield* electronApp.systemLocale;
-    return clockFormat.hourCycle
-      ? ElectronApp.toSystemLocaleTag(locale, clockFormat.hourCycle)
-      : locale;
+    return clockFormat.hourCycle ? toSystemLocaleTag(locale, clockFormat.hourCycle) : locale;
   }),
 });
 
