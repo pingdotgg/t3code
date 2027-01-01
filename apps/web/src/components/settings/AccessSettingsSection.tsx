@@ -32,7 +32,7 @@ import { cloudLinkCommands } from "../../cloud/linkEnvironmentAtoms";
 import { cloudLinkStateAtom } from "../../cloud/cloudLinkState";
 import { refreshManagedTunnelUsage } from "../../cloud/managedRelayState";
 import { hasCloudPublicConfig } from "../../cloud/publicConfig";
-import { requestConfirmDialog } from "../../confirmDialog";
+import { isConfirmDialogActive, requestConfirmDialog } from "../../confirmDialog";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { environmentPresentations } from "../../state/presentation";
 import { relayEnvironmentDiscovery } from "../../state/relay";
@@ -291,8 +291,21 @@ function AccessSwitch(props: {
     const outcome = await saveSwitch(id, environments, on, m);
     const failure = environmentWriteFailure(outcome, m);
     if (failure === null || latestSaves.get(id) !== current) return;
+    const unsaved = new Map(
+      outcome.failed.map(({ environment }) => [environment.environmentId, environment]),
+    );
+    // One that got the value another way is done: a retry could only undo what was picked after.
+    const release = appAtomRegistry.subscribe(settingsAtom, (entries) => {
+      for (const entry of entries) {
+        if (accessSettingTarget(id, entry)?.on === on) {
+          unsaved.delete(entry.environment.environmentId);
+        }
+      }
+      if (unsaved.size === 0) toastManager.close(toastId);
+    });
     toastManager.add({
       id: toastId,
+      onClose: release,
       ...stackedThreadToast({
         type: "error",
         title: failure.title,
@@ -300,11 +313,9 @@ function AccessSwitch(props: {
         actionProps: {
           children: gt`Try again`,
           onClick: () => {
-            if (latestSaves.get(id) !== current) return;
-            void save(
-              outcome.failed.map(({ environment }) => environment),
-              on,
-            );
+            // The toast stays above an open question, which may be about this switch.
+            if (isConfirmDialogActive() || latestSaves.get(id) !== current) return;
+            void save([...unsaved.values()], on);
           },
         },
       }),
