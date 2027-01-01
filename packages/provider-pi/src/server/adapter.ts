@@ -813,7 +813,9 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
           const { prose, comments } = userTextOfExpandedCitations(ownText);
           let proseEnd = 0;
           for (const { text, start } of prose) {
-            if (start > proseEnd) skips.push(proseEnd, start);
+            // A quote without a mention needs no command.
+            if (ownText.slice(proseEnd, start).search(PI_SKILL_MENTION_PATTERN) !== -1)
+              skips.push(proseEnd, start);
             for (const code of codeWithSigil(text))
               skips.push(start + code.start, start + code.end);
             proseEnd = start + text.length;
@@ -829,7 +831,11 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
             ).map(({ source }) => source),
           );
         }
-        if (prompt.inlineContextLength !== undefined || skips.length > 0) {
+        if (
+          prompt.inlineContextLength !== undefined ||
+          skips.length > 0 ||
+          commentMentions.length > 0
+        ) {
           const args = [
             prompt.inlineContextLength ?? 0,
             message.length,

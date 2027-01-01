@@ -103,10 +103,15 @@ import {
 } from "@t3tools/contracts/settings";
 import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
 import {
+  escapeAssistantCitationQuoteSigils,
   rewriteUserTextOfExpandedCitations,
   userTextSegmentsOfExpandedCitations,
 } from "@t3tools/shared/assistantCitations";
-import { matchSkillMentions, SKILL_MENTION_PATTERN } from "@t3tools/shared/composerInlineTokens";
+import {
+  matchSkillMentions,
+  SKILL_MENTION_PATTERN,
+  SKILL_SIGIL,
+} from "@t3tools/shared/composerInlineTokens";
 import { trackAgentProcess, AgentScope } from "@t3tools/shared/AgentScope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
@@ -563,11 +568,14 @@ function codexItemStatus(status: "inProgress" | "completed" | "failed" | "declin
 
 /**
  * The composers let a skill be typed with any currency sigil (`€review`), but
- * Codex only parses `$name` as a skill mention.
+ * Codex only parses `$name` as a skill mention, and would do so in a quoted reply too.
  */
 function codexSkillMentionText(text: string): string {
-  return rewriteUserTextOfExpandedCitations(text, (segment) =>
-    segment.replace(SKILL_MENTION_PATTERN, "$1$$$2"),
+  if (!SKILL_SIGIL.test(text)) return text;
+  return escapeAssistantCitationQuoteSigils(
+    rewriteUserTextOfExpandedCitations(text, (segment) =>
+      segment.replace(SKILL_MENTION_PATTERN, "$1$$$2"),
+    ),
   );
 }
 
@@ -2955,6 +2963,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         });
         const waitForMentionedPlugin = (text: string) =>
           text.includes(":") &&
+          SKILL_SIGIL.test(text) &&
           userTextSegmentsOfExpandedCitations(text).some((segment) =>
             segment.matchAll(SKILL_MENTION_PATTERN).some((match) => match[2]?.includes(":")),
           )
@@ -10727,6 +10736,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               // Codex loads skills only from turn/start; turn/steer ignores even a typed skill item.
               // Declining runs the message as the next turn.
               if (
+                SKILL_SIGIL.test(turnInput.message.text) &&
                 userTextSegmentsOfExpandedCitations(turnInput.message.text).some(
                   (segment) => segment.search(SKILL_MENTION_PATTERN) !== -1,
                 ) &&

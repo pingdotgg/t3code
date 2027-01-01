@@ -171,6 +171,14 @@ export function neutralizeAssistantCitationSlashCommands(
   );
 }
 
+/** Codex loads any `$skill` it finds in the prompt. As a JSON escape the quote still reads the same. */
+export function escapeAssistantCitationQuoteSigils(prompt: string): string {
+  if (!prompt.includes("<assistant_citations>")) return prompt;
+  return prompt.replace(CITATIONS_BLOCK, (block) =>
+    block.replace(QUOTED_CITATION_FIELD, (field) => field.replaceAll("$", "\\u0024")),
+  );
+}
+
 function encodeExpandedCitations(
   citations: ReadonlyArray<{ readonly id: string; readonly citation: AssistantCitation }>,
 ): string {

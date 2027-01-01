@@ -512,16 +512,16 @@ export function hasCursorSlashSkill(prompt: string): boolean {
   return prompt.search(SLASH_SKILL_PATTERN) !== -1;
 }
 
-/** The `skillNames` invoked as `/name`, the form Cursor uses and `rewriteCursorSkillMentions` produces. */
+/** The skills invoked as `/name`, the form Cursor uses and `rewriteCursorSkillMentions` produces. */
 export function cursorSlashSkillNames(
   prompt: string,
-  skillNames: ReadonlySet<string>,
+  isSkill: (name: string) => boolean,
 ): ReadonlyArray<string> {
   const matches = Array.from(prompt.matchAll(SLASH_SKILL_PATTERN), (match) => {
     const name = match[1] ?? "";
     const end = match.index + match[0].length;
     return { name, start: end - name.length - 1, end };
-  }).filter(({ name }) => skillNames.has(name));
+  }).filter(({ name }) => isSkill(name));
   return excludeMarkdownCode(prompt, matches).map(({ name }) => name);
 }
 

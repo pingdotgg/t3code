@@ -4,7 +4,11 @@ import {
   userTextOfExpandedCitations,
   userTextSegmentsOfExpandedCitations,
 } from "@t3tools/shared/assistantCitations";
-import { matchSkillMentions, replaceSkillMentions } from "@t3tools/shared/composerInlineTokens";
+import {
+  matchSkillMentions,
+  replaceSkillMentions,
+  SKILL_SIGIL,
+} from "@t3tools/shared/composerInlineTokens";
 
 /**
  * Claude expands one skill per message only when `/name` starts the text block.
@@ -13,8 +17,11 @@ import { matchSkillMentions, replaceSkillMentions } from "@t3tools/shared/compos
  */
 
 export function hasClaudeSkillMention(text: string): boolean {
-  return userTextSegmentsOfExpandedCitations(text).some(
-    (segment) => matchSkillMentions(segment).length > 0,
+  return (
+    SKILL_SIGIL.test(text) &&
+    userTextSegmentsOfExpandedCitations(text).some(
+      (segment) => matchSkillMentions(segment).length > 0,
+    )
   );
 }
 
@@ -42,9 +49,14 @@ export function planClaudeSkillDispatch(
   mentionsFrom = 0,
 ): ClaudeSkillDispatch | undefined {
   const ownText = prompt.slice(mentionsFrom);
+  if (!SKILL_SIGIL.test(ownText)) return undefined;
   const { prose, comments } = userTextOfExpandedCitations(ownText);
-  const knownMentions = (text: string) =>
-    matchSkillMentions(text).filter(({ name }) => skills.has(name));
+  const mentionsBySegment = new Map<string, ReturnType<typeof matchSkillMentions>>();
+  const knownMentions = (text: string) => {
+    const mentions = matchSkillMentions(text).filter(({ name }) => skills.has(name));
+    mentionsBySegment.set(text, mentions);
+    return mentions;
+  };
   const lastInProse = prose
     .flatMap(({ text, start }) =>
       knownMentions(text).map((mention) => ({
@@ -64,26 +76,29 @@ export function planClaudeSkillDispatch(
     return undefined;
   }
 
+  // Claude splits slash command names on whitespace, so separate immediate punctuation from `/name`.
+  const commandSeparator = last.trailing.length > 0 && !/^\s/.test(last.trailing) ? " " : "";
+  const commandText = `/${last.name}${commandSeparator}${last.trailing}`.trimEnd();
+  if (lastInComment === undefined && !lastInProse?.before.trim()) {
+    return { leadingText: undefined, commandText };
+  }
+
   // Only the final skill gets native expansion. Earlier user-only skills need
   // a fallback to their raw file because Claude's Skill tool refuses them.
   const annotated = new Set([last.name]);
   const promptWithInlineSlashes = rewriteUserTextOfExpandedCitations(ownText, (text) =>
-    replaceSkillMentions(text, (name) => {
-      const skill = skills.get(name);
-      if (!skill) return undefined;
-      if (skill.userInvocationOnly !== true || annotated.has(name)) return `/${name}`;
-      annotated.add(name);
-      return `/${name} [The user invoked this skill. Follow the instructions at: ${skill.path}]`;
-    }),
+    replaceSkillMentions(
+      text,
+      (name) => {
+        if (skills.get(name)?.userInvocationOnly !== true || annotated.has(name)) return `/${name}`;
+        annotated.add(name);
+        return `/${name} [The user invoked this skill. Follow the instructions at: ${skills.get(name)?.path}]`;
+      },
+      mentionsBySegment.get(text),
+    ),
   );
-
-  // Claude splits slash command names on whitespace, so separate immediate punctuation from `/name`.
-  const commandSeparator = last.trailing.length > 0 && !/^\s/.test(last.trailing) ? " " : "";
   return {
-    leadingText:
-      lastInComment !== undefined || lastInProse?.before.trim()
-        ? `${prompt.slice(0, mentionsFrom)}${promptWithInlineSlashes}`.trimEnd()
-        : undefined,
-    commandText: `/${last.name}${commandSeparator}${last.trailing}`.trimEnd(),
+    leadingText: `${prompt.slice(0, mentionsFrom)}${promptWithInlineSlashes}`.trimEnd(),
+    commandText,
   };
 }

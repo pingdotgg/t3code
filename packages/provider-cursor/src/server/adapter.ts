@@ -3095,14 +3095,12 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
           const text = rewriteUserTextOfExpandedCitations(ownText, (segment) =>
             rewriteCursorSkillMentions(segment, skillNames),
           );
-          const userOnlyNames = new Set(
-            [...skillsByName].flatMap(([name, skill]) =>
-              skill.userInvocationOnly === true ? [name] : [],
-            ),
-          );
           const invokedNames = new Set(
             userTextSegmentsOfExpandedCitations(text).flatMap((segment) =>
-              cursorSlashSkillNames(segment, userOnlyNames),
+              cursorSlashSkillNames(
+                segment,
+                (name) => skillsByName.get(name)?.userInvocationOnly === true,
+              ),
             ),
           );
           const invoked = yield* Effect.forEach(invokedNames, (name) =>

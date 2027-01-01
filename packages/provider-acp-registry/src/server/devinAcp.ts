@@ -2,7 +2,7 @@ import type * as AcpSchema from "effect-acp/compat";
 import type { AcpToolCallState } from "@t3tools/provider-acp/server/runtimeModel";
 import type { AcpAdapterSubagentUpdate } from "@t3tools/provider-acp/server/adapter";
 import { rewriteUserTextOfExpandedCitations } from "@t3tools/shared/assistantCitations";
-import { replaceSkillMentions } from "@t3tools/shared/composerInlineTokens";
+import { replaceSkillMentions, SKILL_SIGIL } from "@t3tools/shared/composerInlineTokens";
 
 function record(value: unknown): Record<string, unknown> | undefined {
   return typeof value === "object" && value !== null && !Array.isArray(value)
@@ -59,6 +59,7 @@ export function extractDevinSubagentUpdate(
 
 // Devin invokes skills as `/name`; T3 composers insert `$name`.
 export function rewriteDevinSkillMentions(text: string, skillNames: ReadonlySet<string>): string {
+  if (!SKILL_SIGIL.test(text)) return text;
   return rewriteUserTextOfExpandedCitations(text, (segment) =>
     replaceSkillMentions(segment, (name) => (skillNames.has(name) ? `/${name}` : undefined)),
   );

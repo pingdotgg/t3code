@@ -224,6 +224,6 @@ describe("Cursor skills", () => {
     );
     const rewritten = rewriteCursorSkillMentions("请用，$review。", new Set(["review"]));
     expect(rewritten).toBe("请用，/review。");
-    expect(cursorSlashSkillNames(rewritten, new Set(["review"]))).toEqual(["review"]);
+    expect(cursorSlashSkillNames(rewritten, () => true)).toEqual(["review"]);
   });
 });

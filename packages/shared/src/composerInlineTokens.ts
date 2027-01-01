@@ -65,6 +65,9 @@ export const SKILL_MENTION_PATTERN = new RegExp(
   "gu",
 );
 
+/** Cheap check before work that only a skill mention needs. */
+export const SKILL_SIGIL = /\p{Sc}/u;
+
 /** `items` must be in text order. */
 export function excludeMarkdownCode<T extends { readonly start: number; readonly end: number }>(
   text: string,
@@ -90,10 +93,14 @@ export function matchSkillMentions(text: string) {
 }
 
 /** Rewrites the skills `matchSkillMentions` finds; `undefined` keeps one as written. */
-export function replaceSkillMentions(text: string, replace: (name: string) => string | undefined) {
+export function replaceSkillMentions(
+  text: string,
+  replace: (name: string) => string | undefined,
+  mentions = matchSkillMentions(text),
+) {
   let result = "";
   let cursor = 0;
-  for (const { name, start, end } of matchSkillMentions(text)) {
+  for (const { name, start, end } of mentions) {
     result += text.slice(cursor, start) + (replace(name) ?? text.slice(start, end));
     cursor = end;
   }

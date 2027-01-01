@@ -1713,8 +1713,6 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
               : fallback(),
         },
       });
-      const turn = yield* thread.startTurn("Work.");
-      yield* turn.awaitStarted();
       const cite = (comment: string, text = "My attempt to invoke $zebra-probe was blocked.") =>
         expandAssistantCitationsForProvider(
           serializeAssistantCitation({
@@ -1730,6 +1728,8 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
             comment,
           }),
         );
+      const turn = yield* thread.startTurn(cite("€zebra-probe again"));
+      yield* turn.awaitStarted();
       const steered = yield* turn.steer(cite("Why was it blocked?")).pipe(Effect.result);
       const commented = yield* turn
         .steer(cite("$zebra-probe again", "The build failed."))
@@ -1740,6 +1740,15 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
       assert.isTrue(yield* needsOwnTurn(cite("$zebra-probe again")));
       yield* Deferred.succeed(release, undefined);
       yield* turn.awaitTerminal();
+
+      // Codex scans the text itself, so the quoted name must not appear as `$name`.
+      const started = controller.requests().find((request) => request.method === "turn/start")
+        ?.params as { readonly input: ReadonlyArray<{ readonly text?: string }> };
+      const sent = started.input[0]?.text ?? "";
+      assert.deepEqual(sent.match(/\$[\w-]+/g), ["$zebra-probe"]);
+      const [{ citation }] = JSON.parse(sent.slice(sent.indexOf("[\n"), sent.lastIndexOf("]") + 1));
+      assert.equal(citation.text, "My attempt to invoke $zebra-probe was blocked.");
+      assert.equal(citation.comment, "$zebra-probe again");
 
       assert.equal(steered._tag, "Success");
       assert.equal(
