@@ -108,7 +108,6 @@ export const definition = defineSourceControl({
   checkoutCommand: ({ number }) => `glab mr checkout ${number}`,
   // `accept` is glab's alias for `merge`.
   changeRequestCloseCommand: /\bglab\s+mr\s+(?:merge|accept|close)\b/u,
-  changeRequestAutoMergeFlag: /^--(?:auto-merge|when-pipeline-succeeds)(?:=true)?(?![\w=-])/u,
   // `new` is glab's alias for `create`.
   changeRequestCreateCommand: /\bglab\s+mr\s+(?:create|new)\b/u,
   // Bot users, unlike GitHub's, have real profile pages.

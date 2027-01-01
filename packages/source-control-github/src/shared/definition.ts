@@ -158,7 +158,6 @@ export const definition = defineSourceControl({
   ] as const),
   checkoutCommand: ({ number }) => `gh pr checkout ${number}`,
   changeRequestCloseCommand: /\bgh\s+(?:pr\s+(?:merge|close)|stack\s+merge)\b/u,
-  changeRequestAutoMergeFlag: /^--(?:disable-)?auto(?:=true)?(?![\w=-])/u,
   // `new` is gh's alias for `create`.
   changeRequestCreateCommand: /\bgh\s+pr\s+(?:create|new)\b/u,
   // Bot accounts have no profile page; GraphQL reports their logins without the `[bot]` suffix.

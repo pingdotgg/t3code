@@ -18,6 +18,7 @@ import { commandIndicatesFailure, compactDynamicToolOutput } from "@t3tools/shar
 import {
   changeRequestsClosedBy,
   isChangeRequestCloseCommand,
+  mayArmAutoMerge,
 } from "../sourceControl/sourceControlDefinitions.ts";
 import {
   normalizeThreadPullRequestKey,
@@ -28,6 +29,7 @@ import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FiberMap from "effect/FiberMap";
@@ -647,15 +649,19 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
   const finished = (
     groupKey: string,
     target: WatchTarget,
-    detail: Pick<PullRequestDetail, "state" | "baseBranch" | "mergeCommitSha" | "mergedBy">,
+    detail: Pick<PullRequestDetail, "state" | "baseBranch" | "mergeCommitSha" | "mergedBy"> & {
+      readonly mergedAt?: PullRequestDetail["mergedAt"] | undefined;
+    },
   ) => {
     const reason = detail.state === "merged" ? "merged" : "closed";
     const agentCommands = agentEndsOf(target);
     // The agent needs no wake for a merge or close it made itself. Anything ending later, as a
     // `--auto` merge does, is news.
-    const endedByAgent = agentCommands.some(({ succeeded }) => succeeded);
+    const endedByAgent = agentCommands.some((end) =>
+      AgentPullRequestEnds.madeByAgent(end, detail.mergedAt),
+    );
     // A running command can still fail because someone else ended it first. Its end reads again.
-    if (!endedByAgent && agentCommands.length > 0) return Effect.void;
+    if (!endedByAgent && agentCommands.some(({ succeeded }) => !succeeded)) return Effect.void;
     return endedByAgent
       ? record(target, null).pipe(Effect.tap(() => ended(target, reason)))
       : hold({
@@ -1198,7 +1204,15 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
             ? commandIndicatesFailure(item)
             : item.type === "dynamic_tool" &&
               compactDynamicToolOutput(item.output, item.toolName)?.isError === true);
-        commands.set(item.id, { named: closes, succeeded });
+        commands.set(item.id, {
+          named: closes,
+          succeeded,
+          ...(item.type === "command_execution" &&
+          item.completedAt !== null &&
+          mayArmAutoMerge(item.input)
+            ? { autoMergeArmedAt: DateTime.toEpochMillis(item.completedAt) }
+            : {}),
+        });
         if (isOrchestrationV2WorkActive(item.status)) return Effect.void;
         finished.add(item.id);
         const done = Effect.sync(() => {

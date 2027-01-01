@@ -40,20 +40,9 @@ it.each([
   [`/bin/bash -lc "gh pr merge --squash --body \\"Closes #19 it's done"'!"'`, "any"],
   [`/bin/bash -lc "gh pr merge --body \\"Fix for \\"19 42"`, [42]],
   [`/bin/zsh -lc "gh pr merge --subject \\"Revert \\\\\\"#19 fix\\\\\\": don't panic\\" 42"`, [42]],
-  ["gh pr merge 19 --auto --squash", undefined],
-  ["gh pr merge --squash --auto", undefined],
-  ["gh pr merge 19 --auto=false", [19]],
-  ["gh pr merge 19 --disable-auto", undefined],
-  ['gh pr merge 19 --subject "Document --auto"', [19]],
-  [`/bin/zsh -lc "gh pr merge 19 --body \\"Fix A & B; it's\\ndone\\" --auto"`, undefined],
-  ["gh pr merge 19 --squash \\\n  --auto", undefined],
-  ['cd web && /bin/zsh -lc "gh pr merge 19" && echo "not --auto"', [19]],
-  ["gh pr merge 19 --auto && gh pr close 20", [20]],
-  ["glab mr merge 7 --auto-merge", undefined],
-  ["az repos pr update --id 19 --status completed --auto-complete true", [19]],
 ] as const)("%s closes %j", (command, expected) => {
   const closed = changeRequestsClosedBy(command);
-  expect(closed instanceof Set ? [...closed] : closed).toEqual(expected);
+  expect(closed === "any" ? closed : [...closed]).toEqual(expected);
 });
 
 it.each([

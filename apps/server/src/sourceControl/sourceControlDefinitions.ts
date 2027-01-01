@@ -7,6 +7,13 @@ export const isChangeRequestCloseCommand = (command: string) =>
     (definition) => definition.changeRequestCloseCommand?.test(command) === true,
   );
 
+/**
+ * Whether a merge command may only arm auto-merge. gh and glab still merge at once when nothing
+ * holds the change request back, so this alone does not say that the merge comes later.
+ */
+export const mayArmAutoMerge = (command: string) =>
+  /\s--(?:auto|auto-merge|when-pipeline-succeeds)\b/u.test(command);
+
 // A quoted or bare shell word. An unclosed quote, as `cd x && /bin/zsh -lc "gh pr merge 19"`
 // leaves after the match, runs to the end. A closed one right after `=` stays in that word and is
 // unquoted before matching, so `--id="19"` names 19 and `--subject="20"` names none, while the
@@ -20,17 +27,12 @@ const NAMED_CHANGE_REQUEST = /^(?:--id=)?#?(\d+)$|^(?!-)\S*\/(?:pulls?|merge_req
 // Codex runs a command as `<shell> -lc <script>`, quoting the script in pieces such as
 // `"gh pr merge --body \"it's done"'!"'`, so the words are read from the script the shell gets.
 const SHELL_WRAPPER = /^\S+ -l?c ((?:"(?:\\[\s\S]|[^"\\])*"|'[^']*')+)$/u;
-// One command's text, up to a separator outside quotes. Only a quote that starts a word or value
-// opens one: in `-lc "gh pr merge 19" && echo "done"` the quote after 19 closes the wrapper's.
-const SHELL_COMMAND =
-  /^(?:\\[\s\S]|(?<=[\s=]|\s-[a-z])(?:"(?:\\[\s\S]|[^"\\])*"|'[^']*')|[^;&|\n])*/iu;
 
 /**
  * The change request numbers a merge or close command names, or "any" when one names none, as a
- * bare `gh pr merge` on the checked-out branch or `gh stack merge` does. Undefined when it only
- * turns auto-merge on or off, as a later merge is the host's.
+ * bare `gh pr merge` on the checked-out branch or `gh stack merge` does.
  */
-export function changeRequestsClosedBy(input: string): ReadonlySet<number> | "any" | undefined {
+export function changeRequestsClosedBy(input: string): ReadonlySet<number> | "any" {
   const [, script] = SHELL_WRAPPER.exec(input) ?? [];
   const command =
     script === undefined
@@ -40,18 +42,13 @@ export function changeRequestsClosedBy(input: string): ReadonlySet<number> | "an
           ([, double, single]) => double?.replace(/\\([\\"$`])/gu, "$1") ?? single,
         ).join("");
   const named = new Set<number>();
-  let armsAutoMerge = false;
-  for (const {
-    changeRequestCloseCommand: close,
-    changeRequestAutoMergeFlag: autoMergeFlag,
-  } of sourceControlDefinitions.definitions) {
+  for (const { changeRequestCloseCommand: close } of sourceControlDefinitions.definitions) {
     if (close === undefined) continue;
     for (const match of command.matchAll(new RegExp(close.source, `${close.flags}g`))) {
       // From the match's start, since Azure's match runs through `--id` to `--status`.
-      const args = SHELL_COMMAND.exec(command.slice(match.index))?.[0] ?? "";
+      const args = command.slice(match.index).split(/[;&|\n]/u, 1)[0] ?? "";
       // Every host's merge and close takes one change request, so any later one is option text.
       let target: string | undefined;
-      let deferred = false;
       let end = -1;
       for (const { 0: fragment, 1: double, 2: single, 3: bare, index } of args.matchAll(
         SHELL_WORD,
@@ -63,21 +60,13 @@ export function changeRequestsClosedBy(input: string): ReadonlySet<number> | "an
         // A comment ends the command.
         if (bare !== undefined && /^#(?!\d+$)/u.test(bare)) break;
         const word = double ?? single ?? bare?.replace(/\\([\s\S])|["']/gu, "$1") ?? "";
-        if (bare !== undefined && autoMergeFlag?.test(word) === true) {
-          deferred = true;
-          break;
-        }
         const [, number, url] = NAMED_CHANGE_REQUEST.exec(word) ?? [];
-        target ??= number ?? url;
-      }
-      if (deferred) {
-        armsAutoMerge = true;
-        continue;
+        target = number ?? url;
+        if (target !== undefined) break;
       }
       if (target === undefined) return "any";
       named.add(Number(target));
     }
   }
-  if (named.size > 0) return named;
-  return armsAutoMerge ? undefined : "any";
+  return named.size === 0 ? "any" : named;
 }
