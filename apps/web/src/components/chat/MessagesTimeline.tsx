@@ -556,6 +556,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const restoringThreadPosition = positionedThreadKey !== listIdentityKey;
   const [alignedThreadKey, setAlignedThreadKey] = useState<string | null>(null);
   const prefersReducedMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
+  const coarsePointer = useMediaQuery({ pointer: "coarse" });
   const [settlingListIdentity, setSettlingListIdentity] = useState<string | null>(listIdentityKey);
   const [playingAudioRows, setPlayingAudioRows] = useState<ReadonlyMap<HTMLAudioElement, string>>(
     () => new Map(),
@@ -1080,6 +1081,15 @@ const ConversationTimeline = memo(function ConversationTimeline({
     size: true,
   };
 
+  const headerSizeRef = useRef(0);
+  const lastMinimapRangeRef = useRef<{
+    readonly items: ReadonlyArray<unknown>;
+    readonly visibleStart: number | null;
+    readonly visibleEnd: number | null;
+    readonly currentStart: number | null;
+    readonly currentEnd: number | null;
+    readonly atEnd: boolean;
+  } | null>(null);
   const refreshMinimap = useStableCallback(() => {
     const state = listRef.current?.getState?.();
     if (restoringThreadPosition || state?.data !== rows) return;
@@ -1093,6 +1103,17 @@ const ConversationTimeline = memo(function ConversationTimeline({
     const firstBufferedTop =
       firstBufferedIndex == null ? undefined : state.positionAtIndex(firstBufferedIndex);
     const viewport = listRef.current?.getScrollableNode() ?? undefined;
+    // Read all layout metrics before mutating strip attributes to avoid write-then-read reflow.
+    // Skip DOM scrollHeight/clientHeight reads when LegendList already reports we are far from the end.
+    const nearEnd =
+      typeof state.contentLength !== "number" ||
+      typeof state.scroll !== "number" ||
+      typeof state.scrollLength !== "number" ||
+      state.contentLength - state.scroll - state.scrollLength <= 200;
+    const atExactEnd =
+      viewport !== undefined &&
+      nearEnd &&
+      viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight <= 1;
     // Cached row positions exclude the header and pending scroll adjustments.
     const scroll =
       firstBufferedRow && viewport && firstBufferedTop !== undefined
@@ -1101,6 +1122,34 @@ const ConversationTimeline = memo(function ConversationTimeline({
           firstBufferedRow.getBoundingClientRect().top
         : state.scroll;
     const visibleRange = resolveTimelineMinimapVisibleRange({ ...state, scroll });
+    // Ignore rows ending within the offset minimap navigation leaves above its target, or
+    // Next turn keeps retargeting the same row. 1px absorbs device-pixel scroll rounding.
+    const currentInset = TIMELINE_MINIMAP_TARGET_OFFSET + 1;
+    const currentRange = resolveTimelineMinimapVisibleRange({
+      ...state,
+      scroll: scroll + currentInset,
+      scrollLength: state.scrollLength - currentInset,
+    });
+    const prev = lastMinimapRangeRef.current;
+    if (
+      prev !== null &&
+      prev.items === minimapItems &&
+      prev.visibleStart === visibleRange.start &&
+      prev.visibleEnd === visibleRange.end &&
+      prev.currentStart === currentRange.start &&
+      prev.currentEnd === currentRange.end &&
+      prev.atEnd === atExactEnd
+    ) {
+      return;
+    }
+    lastMinimapRangeRef.current = {
+      items: minimapItems,
+      visibleStart: visibleRange.start,
+      visibleEnd: visibleRange.end,
+      currentStart: currentRange.start,
+      currentEnd: currentRange.end,
+      atEnd: atExactEnd,
+    };
     // Long threads share a strip between items; it is in view if any of them is.
     const stripsInView = new Set<HTMLSpanElement>();
     for (const [index, item] of minimapItems.entries()) {
@@ -1121,14 +1170,6 @@ const ConversationTimeline = memo(function ConversationTimeline({
       if (strip.dataset.inView !== "true") strip.dataset.inView = "true";
     }
     visibleMinimapStrips.current = stripsInView;
-    // Ignore rows ending within the offset minimap navigation leaves above its target, or
-    // Next turn keeps retargeting the same row. 1px absorbs device-pixel scroll rounding.
-    const currentInset = TIMELINE_MINIMAP_TARGET_OFFSET + 1;
-    const currentRange = resolveTimelineMinimapVisibleRange({
-      ...state,
-      scroll: scroll + currentInset,
-      scrollLength: state.scrollLength - currentInset,
-    });
     const nextCurrentIndex = resolveTimelineMinimapCurrentIndex({
       visibleStart: currentRange.start,
       visibleEnd: currentRange.end,
@@ -1136,10 +1177,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     });
     minimapRef.current?.setCurrentIndex(nextCurrentIndex);
     // The exact bottom, not the follow re-arm zone: Next can still scroll inside that zone.
-    minimapRef.current?.setAtEnd(
-      viewport !== undefined &&
-        viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight <= 1,
-    );
+    minimapRef.current?.setAtEnd(atExactEnd);
   });
 
   const minimapRefreshFrameRef = useRef<number | null>(null);
@@ -1149,6 +1187,18 @@ const ConversationTimeline = memo(function ConversationTimeline({
     minimapRefreshFrameRef.current = requestAnimationFrame(() => {
       minimapRefreshFrameRef.current = null;
       refreshMinimap();
+    });
+  });
+  const handleMinimapMarksRegroup = useStableCallback(() => {
+    lastMinimapRangeRef.current = null;
+    scheduleMinimapRefresh();
+  });
+  const handleMinimapSelect = useStableCallback((item: { readonly rowIndex: number }) => {
+    navigateTimeline();
+    void listRef.current?.scrollToIndex({
+      index: item.rowIndex,
+      animated: !window.matchMedia("(prefers-reduced-motion: reduce)").matches,
+      viewOffset: TIMELINE_MINIMAP_TARGET_OFFSET,
     });
   });
 
@@ -1218,7 +1268,6 @@ const ConversationTimeline = memo(function ConversationTimeline({
   );
   const autoLoadThreadKeyRef = useRef(listIdentityKey);
   const autoLoadSettleFrameRef = useRef<number | null>(null);
-  const headerSizeRef = useRef(0);
   const handleListMetricsChange = useStableCallback((metrics: { readonly headerSize: number }) => {
     headerSizeRef.current = Number.isFinite(metrics.headerSize) ? metrics.headerSize : 0;
     scheduleMinimapRefresh();
@@ -1546,6 +1595,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     markdownCwd,
     resolvedTheme,
     workspaceRoot,
+    coarsePointer,
     windowsHost,
     windowsDrivePaths,
     skills,
@@ -1809,9 +1859,11 @@ const ConversationTimeline = memo(function ConversationTimeline({
   });
 
   // LegendList moves rows one commit late; per-row providers prevent thread context leaks.
-  const onAudioPlaybackChange = (rowId: string, event: SyntheticEvent) => {
+  const onAudioPlaybackChange = useStableCallback((event: SyntheticEvent) => {
     const audio = event.target;
     if (!(audio instanceof HTMLAudioElement)) return;
+    const rowId = audio.closest<HTMLElement>("[data-timeline-row-id]")?.dataset.timelineRowId;
+    if (!rowId) return;
     setPlayingAudioRows((current) => {
       const playing = !audio.paused && !audio.ended;
       if (playing === current.has(audio)) return current;
@@ -1820,7 +1872,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
       else next.delete(audio);
       return next;
     });
-  };
+  });
   const onAudioUnmount = useStableCallback((audio: HTMLAudioElement) => {
     setPlayingAudioRows((current) => {
       if (!current.has(audio)) return current;
@@ -1846,12 +1898,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const renderItem = ({ item }: { item: MessagesTimelineRow }) => (
     <TimelineRowCtx value={sharedState}>
       {gapControls(item.id)}
-      <div
-        className="messages-timeline-row-frame"
-        onPlayCapture={(event) => onAudioPlaybackChange(item.id, event)}
-        onPauseCapture={(event) => onAudioPlaybackChange(item.id, event)}
-        onEndedCapture={(event) => onAudioPlaybackChange(item.id, event)}
-      >
+      <div className="messages-timeline-row-frame">
         <div
           // An HTML preview can run wider than this lane, which stays the chat column's width.
           className={cn("chat-content-lane", item.kind !== "html-render" && "overflow-x-clip")}
@@ -1949,6 +1996,9 @@ const ConversationTimeline = memo(function ConversationTimeline({
             data-timeline-loading={loading ? "true" : undefined}
             // Scopes the find ::highlight rules in index.css to a timeline that is searching.
             data-thread-find-highlights={findActive ? "" : undefined}
+            onPlayCapture={onAudioPlaybackChange}
+            onPauseCapture={onAudioPlaybackChange}
+            onEndedCapture={onAudioPlaybackChange}
           >
             {(onCiteAssistantText || onAskAssistantTextInSideChat || readFromHere) &&
             citationThreadRef ? (
@@ -1972,6 +2022,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
                 keyExtractor={keyExtractor}
                 getItemType={getItemType}
                 renderItem={renderItem}
+                recycleItems={false}
                 estimatedItemSize={90}
                 initialScrollAtEnd={!findActive && citationRequest === null && !opensAwayFromEnd}
                 // Legend needs a data refresh to mount new pins without a scroll event.
@@ -2021,15 +2072,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
                 hasPersistentGutter={minimapHasPersistentGutter}
                 hitStrip={minimapHitStrip}
                 stripMap={minimapStripMap}
-                onMarksRegroup={scheduleMinimapRefresh}
-                onSelect={(item) => {
-                  navigateTimeline();
-                  void listRef.current?.scrollToIndex({
-                    index: item.rowIndex,
-                    animated: !window.matchMedia("(prefers-reduced-motion: reduce)").matches,
-                    viewOffset: TIMELINE_MINIMAP_TARGET_OFFSET,
-                  });
-                }}
+                onMarksRegroup={handleMinimapMarksRegroup}
+                onSelect={handleMinimapSelect}
               />
             ) : null}
           </TooltipScrollDismissArea>

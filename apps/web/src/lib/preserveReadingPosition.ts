@@ -42,14 +42,26 @@ export function preserveReadingPosition(
   const view = document.defaultView ?? window;
   // Seeded by the observer's first report or an earlier scroll, never read here: that would force
   // a layout mid-commit. A resize before either is not corrected.
+  const SCROLL_CAPTURE_IDLE_MS = 150;
   let width: number | null = null;
   let anchor: { range: Range; top: number; container: Node } | null = null;
   let frame: number | null = null;
+  let scrolling = false;
+  let idleTimer: number | null = null;
+  let capturedScrollTop: number | null = null;
+
+  const cancelIdleTimer = () => {
+    if (idleTimer !== null) {
+      view.clearTimeout(idleTimer);
+      idleTimer = null;
+    }
+  };
 
   const capture = () => {
     width ??= scroller.clientWidth;
     if (frame !== null || scroller.clientWidth !== width) return;
     anchor = null;
+    capturedScrollTop = null;
     if (!enabled() || scroller.scrollTop === 0) return;
     const box = scroller.getBoundingClientRect();
     const selection =
@@ -66,6 +78,7 @@ export function preserveReadingPosition(
         rect.bottom <= box.bottom
       ) {
         anchor = { range, top: rect.top - box.top, container: range.startContainer };
+        capturedScrollTop = scroller.scrollTop;
         return;
       }
     }
@@ -85,6 +98,7 @@ export function preserveReadingPosition(
       const top = range.getBoundingClientRect().top - box.top;
       if (top >= 0 && top < scroller.clientHeight) {
         anchor = { range, top, container: node };
+        capturedScrollTop = scroller.scrollTop;
         break;
       }
     }
@@ -101,13 +115,46 @@ export function preserveReadingPosition(
     const rect = collapsedRangeRect(anchor.range, scroller);
     if (!rect) return;
     const delta = rect.top - scroller.getBoundingClientRect().top - anchor.top;
-    if (Math.abs(delta) > 0.5) scroller.scrollTop += delta;
+    if (Math.abs(delta) > 0.5) {
+      scroller.scrollTop += delta;
+      capturedScrollTop = scroller.scrollTop;
+    }
   };
+  const settleScroll = () => {
+    cancelIdleTimer();
+    scrolling = false;
+    width = scroller.clientWidth;
+    capture();
+  };
+  const scheduleScrollSettle = () => {
+    cancelIdleTimer();
+    idleTimer = view.setTimeout(settleScroll, SCROLL_CAPTURE_IDLE_MS);
+  };
+  const onScroll = () => {
+    const top = scroller.scrollTop;
+    if (capturedScrollTop !== null && Math.abs(top - capturedScrollTop) <= 0.5) {
+      return;
+    }
+    if (scrolling) {
+      // Avoid per-frame hit-testing (caretPositionFromPoint + getBoundingClientRect) during
+      // active scrolling; capture once scrolling settles so resize preservation stays accurate.
+      anchor = null;
+      capturedScrollTop = null;
+      scheduleScrollSettle();
+      return;
+    }
+    // Capture synchronously on the leading edge of a scroll (e.g. single step or programmatic
+    // scroll immediately followed by a resize), then coalesce subsequent frames until idle.
+    capture();
+    scrolling = true;
+    scheduleScrollSettle();
+  };
+
   const stop = observeResize(scroller, () => {
     const nextWidth = scroller.clientWidth;
     if (width === null) width = nextWidth;
     if (nextWidth === width) {
-      capture();
+      if (!scrolling) capture();
       return;
     }
     width = nextWidth;
@@ -117,10 +164,10 @@ export function preserveReadingPosition(
     frame = view.requestAnimationFrame(() => {
       restore();
       frame = null;
-      capture();
+      if (!scrolling) capture();
     });
   });
-  scroller.addEventListener("scroll", capture, { passive: true });
+  scroller.addEventListener("scroll", onScroll, { passive: true });
   // Typing fires input, then selectionchange for the same caret. Measure it once.
   let typedCaret: { node: Node | null; offset: number } | null = null;
   const captureInput = () => {
@@ -146,21 +193,22 @@ export function preserveReadingPosition(
   };
   if (scroller.isContentEditable) document.addEventListener("selectionchange", captureSelection);
   const interrupt = () => {
-    if (frame !== null) view.cancelAnimationFrame(frame);
-    anchor = null;
-    // Scrolling wins over a pending resize correction; the next frame captures the reader's new place.
-    frame = view.requestAnimationFrame(() => {
+    if (frame !== null) {
+      view.cancelAnimationFrame(frame);
       frame = null;
-      width = scroller.clientWidth;
-      capture();
-    });
+    }
+    // Scrolling wins over a pending resize correction; keep the anchor until an actual scroll
+    // occurs so resizes during a non-scrolling wheel/touch gesture still preserve position.
+    scrolling = true;
+    scheduleScrollSettle();
   };
   scroller.addEventListener("wheel", interrupt, { passive: true });
   scroller.addEventListener("touchmove", interrupt, { passive: true });
   return () => {
     stop();
+    cancelIdleTimer();
     if (frame !== null) view.cancelAnimationFrame(frame);
-    scroller.removeEventListener("scroll", capture);
+    scroller.removeEventListener("scroll", onScroll);
     scroller.removeEventListener("input", captureInput);
     document.removeEventListener("selectionchange", captureSelection);
     scroller.removeEventListener("wheel", interrupt);

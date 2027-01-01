@@ -93,7 +93,7 @@ import { chatMarkdownClipboardPayload } from "@t3tools/shared/markdownClipboard"
 import type { ChatMarkdownContextReference } from "../ChatMarkdown";
 import { cn } from "~/lib/utils";
 import { markdownProseDirection, textDirection } from "~/textDirection";
-import { useMediaQuery } from "~/hooks/useMediaQuery";
+
 import { formatChatTimestampTooltip, formatDayAwareTimestamp } from "../../timestampFormat";
 import { WorkflowOpeningBlock } from "./WorkflowOpeningBlock";
 import { useTallEnoughToFold } from "./useTallEnoughToFold";
@@ -715,7 +715,7 @@ function UserTimelineRow({
   const gt = useGT();
   const m = useMessages();
   const { onImageExpand, onFileOpen } = ctx;
-  const coarsePointer = useMediaQuery({ pointer: "coarse" });
+  const coarsePointer = ctx.coarsePointer ?? false;
   const sender = messageSenderReference(row.message);
   const senderRef =
     sender === null ? null : threadReferenceRef(sender, ctx.activeThreadEnvironmentId);

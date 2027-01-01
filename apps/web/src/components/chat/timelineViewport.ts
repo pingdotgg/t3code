@@ -115,13 +115,24 @@ export function attachTimelineViewport(
     middleScrollPending = false;
   };
   let lastDiagonalWheel = -Infinity;
+  const syncUpwardScrollBaseline = () => {
+    scrolledUp({
+      top: scrollNode.scrollTop,
+      height: scrollNode.scrollHeight,
+      programmatic: true,
+    });
+  };
   const handleWheel = (event: WheelEvent) => {
     cancelMiddleScroll();
+    const prevDiagonalWheel = lastDiagonalWheel;
     lastDiagonalWheel = -Infinity;
     if (event.ctrlKey || event.shiftKey) return;
     // A sideways swipe can scroll a table or move the timeline up. Wait for the native scroll.
     if (event.deltaY < 0 && isHorizontalWheel(event.deltaY, event)) {
       lastDiagonalWheel = event.timeStamp;
+      if (event.timeStamp - prevDiagonalWheel >= WHEEL_SCROLL_WINDOW_MS) {
+        syncUpwardScrollBaseline();
+      }
       return;
     }
     if (!isTimelineScrollTarget(event.target, scrollNode, event.deltaY, event)) return;
@@ -152,6 +163,9 @@ export function attachTimelineViewport(
       isElementOfAnyWindow(event.target) &&
       !event.target.closest("a[href]");
     mouseHeld = event.button === 0 && event.pointerType === "mouse";
+    if (middleScrollPending || mouseHeld) {
+      syncUpwardScrollBaseline();
+    }
     emit({
       source: "pointer",
       onScrollbar:
@@ -197,24 +211,33 @@ export function attachTimelineViewport(
     top: scrollNode.scrollTop,
     height: scrollNode.scrollHeight,
   });
-  const frameHasInput = () =>
-    scrollNode.querySelector("iframe:hover") !== null ||
-    (doc.activeElement?.localName === "iframe" && scrollNode.contains(doc.activeElement));
+  // Live HTMLCollection makes checking for embedded iframes O(1) instead of walking the timeline DOM.
+  const iframes = scrollNode.getElementsByTagName("iframe");
+  const frameHasInput = () => {
+    if (iframes.length === 0) return false;
+    if (doc.activeElement?.localName === "iframe" && scrollNode.contains(doc.activeElement)) {
+      return true;
+    }
+    for (let index = 0; index < iframes.length; index += 1) {
+      if (iframes[index]?.matches(":hover")) return true;
+    }
+    return false;
+  };
   const handleScroll = (event: Event) => {
+    const diagonalWheelActive = event.timeStamp - lastDiagonalWheel < WHEEL_SCROLL_WINDOW_MS;
+    const top = scrollNode.scrollTop;
+    const height = scrollNode.scrollHeight;
     if (
       scrolledUp({
-        top: scrollNode.scrollTop,
-        height: scrollNode.scrollHeight,
+        top,
+        height,
         programmatic: programmaticHolds > 0,
       }) &&
-      (middleScrollPending ||
-        event.timeStamp - lastDiagonalWheel < WHEEL_SCROLL_WINDOW_MS ||
-        selectingText() ||
-        frameHasInput()) &&
+      (middleScrollPending || diagonalWheelActive || selectingText() || frameHasInput()) &&
       // LegendList updates its scroll state on the next animation frame.
       resolveTimelineIsAtEnd({
-        contentLength: scrollNode.scrollHeight,
-        scroll: scrollNode.scrollTop,
+        contentLength: height,
+        scroll: top,
         scrollLength: scrollNode.clientHeight,
       }) === false
     ) {
