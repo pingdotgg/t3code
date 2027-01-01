@@ -121,4 +121,17 @@ describe("t3 CLI", () => {
     expect(result.stdout).toBe("");
     expect(result.stderr).toContain("ConfigError");
   });
+
+  // regression: #70680
+  it("brackets an IPv6 address it cannot listen on", () => {
+    // 2001:db8::/32 is reserved for documentation, so no machine has this address.
+    const result = NodeChildProcess.spawnSync(
+      process.execPath,
+      [binPath, "serve", "--host", "2001:db8::1", "--port", "47811", "--base-dir", makeTempDir()],
+      { encoding: "utf8" },
+    );
+
+    expect(result.status, `${result.stdout}\n${result.stderr}`).toBe(1);
+    expect(result.stderr).toContain("Could not start the server on [2001:db8::1]:47811: ");
+  });
 });
