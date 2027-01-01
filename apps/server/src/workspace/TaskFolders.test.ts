@@ -989,6 +989,18 @@ it.live("starts each repository from the base branch where it has one", () =>
           yield* head(web, "refs/remotes/origin/published"),
         );
       }
+
+      yield* run(web, "remote", "rename", "origin", "upstream");
+      yield* run(web, "switch", "-c", "unrelated");
+      yield* run(web, "commit", "--allow-empty", "-m", "unrelated work");
+      yield* run(web, "branch", "-D", "main");
+      for (const base of ["HEAD", "published"]) {
+        const result = yield* create(`from-${base}`, [{ path: web }], base, true);
+        assert.equal(
+          yield* head(path.join(result.taskFolder.root, "web"), "HEAD"),
+          yield* head(web, `refs/remotes/upstream/${base}`),
+        );
+      }
     }),
   ),
 );
