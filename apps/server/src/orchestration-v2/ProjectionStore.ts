@@ -13926,22 +13926,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         AND link.type = 'link_request' AND link.status = 'waiting'
     ) THEN ${latestUserAuthoredMessageAt} END`;
 
-    // Older subagents started with a copy of every issue link their parent had, and a family can
-    // hold thousands of them. A link older than its subagent thread is such a copy; one the
-    // subagent made itself is newer and stays.
-    const familyPayloadJson = sql.literal(`CASE
-      WHEN json_valid(t.payload_json)
-        AND json_extract(t.payload_json, '$.lineage.relationshipToParent') = 'subagent'
-        AND json_array_length(t.payload_json, '$.issues') > 0
-      THEN json_set(t.payload_json, '$.issues', json((
-        SELECT json_group_array(json(link.value))
-        FROM json_each(t.payload_json, '$.issues') link
-        WHERE json_extract(link.value, '$.linkedAt')
-          >= COALESCE(json_extract(t.payload_json, '$.createdAt'), '')
-      )))
-      ELSE t.payload_json
-    END`);
-
     const selectShellThreadRows = (
       threadId?: ThreadId,
       {
@@ -13963,13 +13947,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       sql<ShellThreadRow>`
             SELECT
               t.thread_id,
-              ${
-                awarenessOnly
-                  ? sql`json_remove(t.payload_json, '$.issues')`
-                  : familyOf === undefined
-                    ? sql`t.payload_json`
-                    : familyPayloadJson
-              } AS payload_json,
+              ${awarenessOnly ? sql`json_remove(t.payload_json, '$.issues')` : sql`t.payload_json`} AS payload_json,
               t.updated_at,
               ${inheritsShellHistory} AS inherits_history,
               json_extract(t.payload_json, '$.worktreePath') AS worktree_path,
