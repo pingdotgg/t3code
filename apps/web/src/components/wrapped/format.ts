@@ -1,3 +1,5 @@
+import { usdDisplay } from "@t3tools/shared/usageFormat";
+
 export const count = (n: number, locale: string) => n.toLocaleString(locale);
 
 export const percent = (share: number, locale: string) =>
@@ -30,6 +32,7 @@ export const dollars = (usd: number, locale: string) =>
   Math.round(usd).toLocaleString(locale, {
     style: "currency",
     currency: "USD",
+    currencyDisplay: usdDisplay(locale),
     maximumFractionDigits: 0,
   });
 

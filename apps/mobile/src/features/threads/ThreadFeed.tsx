@@ -8,7 +8,7 @@ import {
 } from "@t3tools/client-runtime/secret-request";
 import * as Atom from "effect/reactivity/Atom";
 import { CollapsibleUserMessageBody } from "./CollapsibleUserMessageBody";
-import { msg, T, useGT, useLocale, useMessages } from "gt-react-native";
+import { msg, T, useGT, useMessages } from "gt-react-native";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { toServerClock } from "@t3tools/client-runtime/clock";
 import { readAloudController } from "../read-aloud/playback";
@@ -3552,7 +3552,7 @@ function useThreadFeedPresentation(
 ) {
   const [feedCache] = useState(createThreadFeedCache);
   const messages = useMessages();
-  const locale = useLocale();
+  const locale = useFormattingLocale();
   const presentation = appendPendingThreadMessages(
     deriveThreadFeedPresentation(
       props.feed,
@@ -3692,7 +3692,7 @@ function PerfContentMark(props: { readonly probe: PerfProbe; readonly thread: st
 
 export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const gt = useGT();
-  const locale = useLocale();
+  const locale = useFormattingLocale();
   const m = useMessages();
   const formatMessageTime = useMessageTimeFormatter();
   // Reading stops on leaving the thread: when another thread shows, or this one closes. Screens

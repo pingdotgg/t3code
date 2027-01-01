@@ -1,24 +1,15 @@
-import { formatDayShort, formatHourShort } from "@t3tools/shared/usageFormat";
-
-import { DEFAULT_LOCALE } from "../../i18n/locales";
+import { formatHourShort } from "@t3tools/shared/usageFormat";
 
 const HOUR_MS = 60 * 60 * 1000;
 
-/** Month name in the UI language; English keeps the shared formatter's output. */
-export function usageAxisDayLabel(day: string, locale: string): string {
-  if (locale === DEFAULT_LOCALE) return formatDayShort(day);
-  const [year, month, dayOfMonth] = day.split("-").map((part) => Number(part));
-  if (year === undefined || month === undefined || dayOfMonth === undefined) return day;
-  return new Intl.DateTimeFormat(locale, {
-    month: "short",
-    day: "numeric",
-    timeZone: "UTC",
-  }).format(Date.UTC(year, month - 1, dayOfMonth));
-}
-
 /** Hour in the UI language, with the zone name on a repeated fall-back hour like the shared one. */
-export function usageAxisHourLabel(hourStart: string, locale: string, timeZone?: string): string {
-  if (locale === DEFAULT_LOCALE) return formatHourShort(hourStart, timeZone);
+export function usageAxisHourLabel(
+  hourStart: string,
+  locale: string,
+  is24Hour: boolean,
+  timeZone?: string,
+): string {
+  if (locale.startsWith("en")) return formatHourShort(hourStart, timeZone, !is24Hour, locale);
   const instant = new Date(hourStart);
   if (Number.isNaN(instant.getTime())) return hourStart;
   const zone = timeZone === undefined ? {} : { timeZone };
@@ -37,6 +28,7 @@ export function usageAxisHourLabel(hourStart: string, locale: string, timeZone?:
   return new Intl.DateTimeFormat(locale, {
     ...zone,
     hour: "numeric",
+    hourCycle: is24Hour ? "h23" : "h12",
     ...(isRepeatedHour ? { timeZoneName: "short" as const } : {}),
   }).format(instant);
 }

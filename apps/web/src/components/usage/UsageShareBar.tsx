@@ -1,5 +1,6 @@
+import { useRegionalLocale } from "~/i18n/I18nProvider";
 import { formatPercent } from "@t3tools/shared/usageFormat";
-import { useLocale, useMessages, type Msg } from "gt-react";
+import { useMessages, type Msg } from "gt-react";
 import type { ReactNode } from "react";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
@@ -21,7 +22,7 @@ export function UsageShareBar({
   readonly aside?: ReactNode;
 }) {
   const m = useMessages();
-  const locale = useLocale();
+  const locale = useRegionalLocale();
   const visible = segments.filter((segment) => segment.value > 0);
   const total = visible.reduce((sum, segment) => sum + segment.value, 0);
   if (total <= 0) return null;

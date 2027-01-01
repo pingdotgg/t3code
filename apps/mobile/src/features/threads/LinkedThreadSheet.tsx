@@ -1,3 +1,4 @@
+import { useFormattingLocale } from "../../i18n/formattingLocale";
 import {
   StackActions,
   useIsFocused,
@@ -22,7 +23,7 @@ import {
 } from "@t3tools/client-runtime/state/threads";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { markdownWithCodexArtifactTemplateNames } from "@t3tools/shared/codexArtifactTemplatesMarkdown";
-import { T, useGT, useLocale, useMessages } from "gt-react-native";
+import { T, useGT, useMessages } from "gt-react-native";
 import { useEffect, useEffectEvent, useRef, useState, useSyncExternalStore } from "react";
 import type * as React from "react";
 import { AppState, Pressable, ScrollView, View } from "react-native";
@@ -279,7 +280,7 @@ export function LinkedThreadView(props: {
   const { target } = props;
   const gt = useGT();
   const m = useMessages();
-  const locale = useLocale();
+  const locale = useFormattingLocale();
   const navigation = useNavigation();
   const presentation = props.presentation ?? { onClose: () => navigation.goBack() };
   const inInspector = "onMaximize" in presentation;

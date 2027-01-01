@@ -1,4 +1,5 @@
-import { T, useGT, useLocale, Var, plural, part } from "gt-react";
+import { useRegionalLocale } from "~/i18n/I18nProvider";
+import { T, useGT, Var, plural, part } from "gt-react";
 import { formatPercent, formatTokens, formatUsd } from "@t3tools/shared/usageFormat";
 import { isModelCostUnknown, type ModelTotals } from "@t3tools/shared/usageMerge";
 
@@ -53,7 +54,7 @@ export function UsageModelDialog({
   readonly onClose: () => void;
 }) {
   const gt = useGT();
-  const locale = useLocale();
+  const locale = useRegionalLocale();
   const usage = mergeAnsweredUsage(
     environments,
     (bucket) => bucket.provider === model.provider && bucket.model === model.model,
@@ -167,7 +168,7 @@ export function UsageModelDialog({
 }
 
 export function SpeedPremium({ premiumUsd }: { readonly premiumUsd: number }) {
-  const locale = useLocale();
+  const locale = useRegionalLocale();
   return (
     <span className="text-xs text-muted-foreground">
       <T>

@@ -4,6 +4,7 @@ import { createRoot } from "react-dom/client";
 
 import type { CardFrame } from "./scene";
 import type { ShareCardImage } from "./stage";
+import { StoryLocaleContext } from "./storyLocale";
 import { WrappedStory } from "./WrappedStory";
 
 declare global {
@@ -12,6 +13,7 @@ declare global {
     __WRAPPED_INSETS__?: { readonly top: number; readonly bottom: number };
     __WRAPPED_APPEARANCE__?: CardFrame;
     __WRAPPED_LOCALE__?: string;
+    __WRAPPED_FORMATTING_LOCALE__?: string;
     __WRAPPED_SAVES__?: boolean;
     __WRAPPED_TRANSLATIONS__?: Record<string, unknown>;
     ReactNativeWebView?: { postMessage: (msg: string) => void };
@@ -74,14 +76,16 @@ async function mount() {
 
   createRoot(rootEl).render(
     <GTProvider>
-      <WrappedStory
-        report={report}
-        appearance={appearance}
-        shareImage={window.ReactNativeWebView ? shareWithNative : undefined}
-        saveImage={window.__WRAPPED_SAVES__ ? saveWithNative : undefined}
-        onToneChange={(dark) => sendToNative({ type: "tone", dark })}
-        onClose={() => sendToNative({ type: "close" })}
-      />
+      <StoryLocaleContext value={window.__WRAPPED_FORMATTING_LOCALE__ ?? locale}>
+        <WrappedStory
+          report={report}
+          appearance={appearance}
+          shareImage={window.ReactNativeWebView ? shareWithNative : undefined}
+          saveImage={window.__WRAPPED_SAVES__ ? saveWithNative : undefined}
+          onToneChange={(dark) => sendToNative({ type: "tone", dark })}
+          onClose={() => sendToNative({ type: "close" })}
+        />
+      </StoryLocaleContext>
     </GTProvider>,
   );
 }

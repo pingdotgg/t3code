@@ -46,6 +46,7 @@ import {
   type ShareCardImage,
   type Vp,
 } from "./stage";
+import { useStoryLocale } from "./storyLocale";
 import { WRAPPED_CSS } from "./styles";
 
 const lookOf = (id: SlideId): SlideLook => (id === "finale" ? ENDING : LOOKS[id]);
@@ -68,7 +69,7 @@ const slideVars = (look: SlideLook, vp: Vp) =>
 
 function useShareCopy(report: WrappedReport): ShareCardCopy {
   const gt = useGT();
-  const locale = useLocale();
+  const locale = useStoryLocale();
   const days = report.mainModel?.ranking[0]?.days ?? 0;
   const place = report.rankings.find(({ stat }) => stat === "agentsAtOnce");
   const agents = Math.max(1, report.peakAgents);

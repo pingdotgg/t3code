@@ -23,6 +23,7 @@ import expo.modules.kotlin.modules.ModuleDefinition
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.net.URI
+import java.util.Locale
 import java.util.zip.GZIPInputStream
 import java.util.zip.GZIPOutputStream
 import kotlinx.coroutines.Dispatchers
@@ -54,6 +55,8 @@ class T3NativeControlsModule : Module() {
       val context = appContext.reactContext ?: error("The app is not active.")
       DateFormat.is24HourFormat(context)
     }
+
+    Function("regionalLocale") { Locale.getDefault().toLanguageTag() }
 
     // Best effort: a failure here must not fail the request that follows.
     Function("dropIdleFetchConnections") {

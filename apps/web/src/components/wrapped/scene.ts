@@ -28,11 +28,9 @@ export const SANS =
 
 export function formatHourLabel(hr: number, locale: string): string {
   const n = ((hr % 24) + 24) % 24;
-  if (!locale.startsWith("en")) {
-    return new Intl.DateTimeFormat(locale, { timeZone: "UTC", hour: "numeric" }).format(
-      n * 3_600_000,
-    );
-  }
+  const format = new Intl.DateTimeFormat(locale, { timeZone: "UTC", hour: "numeric" });
+  if (!locale.startsWith("en")) return format.format(n * 3_600_000);
+  if (!format.resolvedOptions().hour12) return `${String(n).padStart(2, "0")}:00`;
   return `${n % 12 === 0 ? 12 : n % 12} ${n < 12 ? "AM" : "PM"}`;
 }
 

@@ -1,3 +1,4 @@
+import { toSystemLocaleTag } from "@t3tools/client-runtime/locales";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -89,21 +90,6 @@ const addScopedAppListener = <Args extends ReadonlyArray<unknown>>(
         Electron.app.removeListener(eventName as any, listener as any);
       }),
   ).pipe(Effect.asVoid);
-
-export function toSystemLocaleTag(identifier: string, hourCycle?: "h12" | "h23"): string {
-  const [base = "", keywords = ""] = identifier.split("@");
-  const languageTag = base.replace(/_/g, "-");
-  // Intl ignores rg extensions, so the macOS region override must replace the region subtag.
-  const region = /(?:^|;)rg=([a-z]{2}|\d{3})zzzz(?:;|$)/i.exec(keywords)?.[1]?.toUpperCase();
-  try {
-    return new Intl.Locale(languageTag, {
-      ...(region ? { region } : {}),
-      ...(hourCycle ? { hourCycle } : {}),
-    }).toString();
-  } catch {
-    return languageTag;
-  }
-}
 
 /** @public */
 export const make = ElectronApp.of({

@@ -118,7 +118,7 @@ import {
   useSyncExternalStore,
   type ComponentProps,
 } from "react";
-import { useGT, useLocale, useMessages, plural, part } from "gt-react-native";
+import { useGT, useMessages, plural, part } from "gt-react-native";
 
 import {
   AppState,
@@ -521,7 +521,7 @@ function ThreadTimelineFeed(
 ) {
   const { pendingCreationMessage, ...feedProps } = props;
   const resolve = useMessages();
-  const locale = useLocale();
+  const formattingLocale = useFormattingLocale();
   const timelineVisibleTurnItems = useTimelineVisibleTurnItems(feedProps.detailRef);
   const structure = useQuietThreadStructure(feedProps.detailRef);
   const acknowledgedMessages = useAtomValue(acknowledgedThreadMessagesAtom);
@@ -548,7 +548,7 @@ function ThreadTimelineFeed(
     nodes: structure?.projection.nodes,
     cache: feedCache,
     resolve,
-    locale,
+    locale: formattingLocale,
   });
   const pendingAcknowledgments = selectPendingAcknowledgedMessages(acknowledgedMessages, {
     threadKey,

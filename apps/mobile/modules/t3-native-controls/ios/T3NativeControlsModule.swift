@@ -66,6 +66,13 @@ public final class T3NativeControlsModule: Module {
       ViewName("TitleMenuTapArea")
     }
 
+    // The region setting, which the preferred languages do not carry.
+    Function("regionalLocale") { Locale.current.identifier }
+
+    Function("is24HourFormat") {
+      DateFormatter.dateFormat(fromTemplate: "j", options: 0, locale: .current)?.contains("a") == false
+    }
+
     AsyncFunction("generateDpopKey") { T3DpopKeys.generate() }
 
     AsyncFunction("dpopKeyMatches") { (privateKey: Data, publicKey: Data) in

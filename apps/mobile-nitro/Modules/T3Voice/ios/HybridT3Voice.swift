@@ -174,6 +174,14 @@ final class HybridT3Voice: HybridT3VoiceSpec {
     Locale.preferredLanguages
   }
 
+  func regionalLocale() throws -> String {
+    Locale.current.identifier
+  }
+
+  func uses24HourClock() throws -> Bool {
+    DateFormatter.dateFormat(fromTemplate: "j", options: 0, locale: .current)?.contains("a") == false
+  }
+
   func prepareAppleSpeech(locale: String) throws -> any Promise<String?> {
     return .async {
       guard #available(iOS 26, *) else { throw RuntimeError("On-device transcription needs iOS 26") }
