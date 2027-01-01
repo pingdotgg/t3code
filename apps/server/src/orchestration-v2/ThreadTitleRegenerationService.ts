@@ -61,6 +61,9 @@ const isProjectionStoreThreadNotFoundError = Schema.is(ProjectionStoreThreadNotF
 // An auth, permission or quota refusal fails the same way on every attempt.
 const PROVIDER_REFUSAL = /\b(?:40[13]|forbidden|unauthori[sz]ed|quota|usage limit)\b/iu;
 
+const isRetryableFailure = (error: unknown) =>
+  !(isTextGenerationError(error) && PROVIDER_REFUSAL.test(error.detail));
+
 function failureMessage(cause: Cause.Cause<unknown>): string {
   const error = Cause.squash(cause);
   const output = isTextGenerationError(error) ? error.detail.trimEnd() : "";
@@ -250,20 +253,9 @@ const make = Effect.gen(function* () {
       const worktreeExists =
         worktreePath !== null &&
         (yield* fileSystem.exists(worktreePath).pipe(Effect.orElseSucceed(() => false)));
-      usedAgent = !textGeneratorForSelection(
-        settings,
-        settings.textGenerationModelSelection.instanceId,
-      );
-      const isCurrent = threads.getThreadRecords(input.threadId, []).pipe(
-        Effect.map(
-          ({ thread }) =>
-            thread.titleRegeneration?.requestId === input.requestId &&
-            thread.projectId === projection.thread.projectId &&
-            (worktreePath === null || thread.worktreePath === worktreePath),
-        ),
-        Effect.orElseSucceed(() => false),
-      );
-      const generateTitle = textGeneration.generateThreadTitle({
+      const { instanceId } = settings.textGenerationModelSelection;
+      usedAgent = !textGeneratorForSelection(settings, instanceId);
+      const result = yield* textGeneration.generateThreadTitle({
         cwd: worktreeExists ? worktreePath : project.value.workspaceRoot,
         message: context.message,
         projectTitle: project.value.title,
@@ -275,11 +267,6 @@ const make = Effect.gen(function* () {
         modelSelection: settings.textGenerationModelSelection,
         projectId: projection.thread.projectId,
       });
-      const result = yield* Effect.provideService(
-        generateTitle,
-        TextGeneration.NamingRequestIsCurrent,
-        isCurrent,
-      );
       if (result.declined) {
         return {
           status: "failed" as const,
@@ -295,9 +282,7 @@ const make = Effect.gen(function* () {
       Effect.retry({
         times: input.kind.type === "initial" ? 2 : 0,
         schedule: Schedule.exponential("2 seconds"),
-        // Agent naming has already tried its eligible providers. Do not start over.
-        while: (error) =>
-          !isTextGenerationError(error) || (!usedAgent && !PROVIDER_REFUSAL.test(error.detail)),
+        while: (error) => !usedAgent && isRetryableFailure(error),
       }),
       timeoutResponse({
         operation: "generateThreadTitle",

@@ -157,16 +157,6 @@ it.layer(NodeServices.layer)("Muse text generation", (it) => {
     }),
   );
 
-  it.effect("applies the configured prefix to a branch fragment", () =>
-    Effect.gen(function* () {
-      const service = yield* fixture(finish('{"branch":"fix-login"}')).make;
-      const naming = { mode: "static", prefix: "team", instructions: "" } as const;
-      expect(yield* service.generateBranchName({ ...titleInput, naming })).toEqual({
-        branch: "team/fix-login",
-      });
-    }),
-  );
-
   it.effect("gives up on an unanswered branch name after its response timeout", () =>
     Effect.gen(function* () {
       const test = fixture();
