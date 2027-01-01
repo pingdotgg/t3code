@@ -1435,6 +1435,7 @@
   "8ccd49089de176a5": "Impossible de charger la liste",
   "2dfb700529bc5ad4": "Ajouter",
   "df0efc81cb7bcfa1": ["Version ", ["version"]],
+  "08ee131f304c3cfa": "Commit",
   "004b2b37fbbf025e": ["Géré par ", ["organization"], "."],
   "8970e5abf453eb43": "L’app de bureau de cette machine se ferme et se relance pour se mettre à jour.",
   "8333c0f3842c63a9": "Redémarre T3 Code. Les fils en cours peuvent être interrompus.",
