@@ -854,6 +854,34 @@ function QueuedMessage(props: {
     : undefined;
   const hasPersistentFooter = Children.toArray(props.children).length > 0;
 
+  // Only the row under the pointer or holding focus shows its arrows; the grip stays put.
+  const stepButton = (id: "moveUp" | "moveDown") => {
+    const move = props.moves.find((candidate) => candidate.id === id);
+    if (move === undefined) return null;
+    return (
+      <SharedTooltipTrigger
+        render={
+          <span className="flex opacity-0 transition-opacity duration-150 motion-reduce:transition-none pointer-coarse:opacity-100 group-focus-within/queued:opacity-100 group-hover/queued:opacity-100" />
+        }
+        label={move.title}
+      >
+        <button
+          type="button"
+          aria-label={move.title}
+          disabled={props.movesDisabled || move.onClick === null}
+          onClick={move.onClick ?? undefined}
+          className="flex h-3.5 w-6 items-center justify-center rounded-sm text-muted-foreground hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-30"
+        >
+          {id === "moveUp" ? (
+            <ChevronUpIcon className="size-3.5" />
+          ) : (
+            <ChevronDownIcon className="size-3.5" />
+          )}
+        </button>
+      </SharedTooltipTrigger>
+    );
+  };
+
   return (
     <>
       {attribution === "t3code" ? (
@@ -980,35 +1008,7 @@ function QueuedMessage(props: {
           </div>
           {props.reorder ? (
             <div className="absolute start-full top-1/2 ms-1.5 flex -translate-y-1/2 flex-col items-center">
-              {props.moves.map((move) => (
-                <SharedTooltipTrigger
-                  key={move.id}
-                  // Only the row under the pointer or focus shows its arrows; the grip stays put.
-                  render={
-                    <span
-                      className={cn(
-                        "flex opacity-0 transition-opacity duration-150 motion-reduce:transition-none pointer-coarse:opacity-100 focus-within:opacity-100 group-hover/queued:opacity-100",
-                        move.id === "moveUp" ? "order-first" : "order-last",
-                      )}
-                    />
-                  }
-                  label={move.title}
-                >
-                  <button
-                    type="button"
-                    aria-label={move.title}
-                    disabled={props.movesDisabled || move.onClick === null}
-                    onClick={move.onClick ?? undefined}
-                    className="flex h-3.5 w-6 items-center justify-center rounded-sm text-muted-foreground hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-30"
-                  >
-                    {move.id === "moveUp" ? (
-                      <ChevronUpIcon className="size-3.5" />
-                    ) : (
-                      <ChevronDownIcon className="size-3.5" />
-                    )}
-                  </button>
-                </SharedTooltipTrigger>
-              ))}
+              {stepButton("moveUp")}
               <SharedTooltipTrigger
                 render={<span className="flex size-6 cursor-grab active:cursor-grabbing" />}
                 label={
@@ -1028,6 +1028,7 @@ function QueuedMessage(props: {
                   <QueueDragGrip />
                 </button>
               </SharedTooltipTrigger>
+              {stepButton("moveDown")}
             </div>
           ) : null}
         </div>
