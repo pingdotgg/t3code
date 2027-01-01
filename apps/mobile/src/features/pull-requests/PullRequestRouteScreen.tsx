@@ -110,7 +110,7 @@ import { pullRequestLabelColor } from "./pullRequestList";
 import { PullRequestReactions } from "./PullRequestReactions";
 import { diffFilesCollapsedAtom } from "../../state/diff-preferences";
 import { composerPullRequests } from "../../state/pull-requests";
-import { useProject } from "../../state/entities";
+import { useProject, useRepositoryLabel } from "../../state/entities";
 import { useEnvironmentQuery } from "../../state/query";
 import { SourceControlAppAccessNotice } from "./SourceControlAppAccessNotice";
 import { usePullToRefresh } from "../../state/use-pull-to-refresh";
@@ -630,6 +630,7 @@ export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestP
   const project = useProject(
     scopeProjectRef(EnvironmentId.make(params.environmentId), ProjectId.make(params.projectId)),
   );
+  const repositoryName = useRepositoryLabel(params);
   // A PR opened from a link has no summary, so a failed load would leave nothing to link to.
   const routeLink = pullRequestReferenceHostTarget(params, project?.repositoryIdentity);
   const permissions = usePullRequestPermissions(params, pr);
@@ -767,7 +768,7 @@ export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestP
       ? {
           provider: routeLink.provider,
           url: routeLink.url,
-          title: `${params.repository}#${params.number}`,
+          title: `${repositoryName}#${params.number}`,
         }
       : null);
   const definition = sourceControlClients.get(identity?.provider);
@@ -964,7 +965,7 @@ export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestP
             environmentId={params.environmentId}
             provider={identity.provider}
             host={params.host}
-            repository={params.repository}
+            repository={repositoryName}
           />
           {pr ? (
             <PullRequestOverview
@@ -1035,9 +1036,7 @@ export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestP
       <View className="flex-1 android:bg-header ios:bg-screen">
         <AppBar
           title={`#${params.number}`}
-          subtitle={
-            connected ? params.repository : gt`${{ repository: params.repository }} · Offline`
-          }
+          subtitle={connected ? repositoryName : gt`${{ repository: repositoryName }} · Offline`}
           onBack={layout.usesSplitView ? undefined : returnToList}
           menus={verticalControls ? undefined : [pullRequestMenu]}
         />

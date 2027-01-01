@@ -82,7 +82,11 @@ import { useEnvironments } from "~/state/environments";
 import { formatEnvironmentQueryError, useEnvironmentQuery } from "~/state/query";
 import { readEnvironmentScope, useEnvironmentScope } from "~/state/session";
 import { useLiveRefresh } from "~/hooks/useLiveRefresh";
-import { pullRequestEnvironment, usePullRequestTurnRefresh } from "~/state/pullRequests";
+import {
+  pullRequestEnvironment,
+  usePullRequestTurnRefresh,
+  useRepositoryLabel,
+} from "~/state/pullRequests";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { PullRequestStackMenu } from "./PullRequestStackMenu";
@@ -479,6 +483,7 @@ export function PullRequestDetailPanel({
   );
   const loadingCheckoutCommand = loadingPullRequestCheckoutCommand(reference, repositoryIdentity);
   const referenceHost = pullRequestReferenceHostTarget(reference, repositoryIdentity);
+  const repositoryName = useRepositoryLabel({ ...reference, environmentId });
   const unavailableHostUrl = referenceHost.url;
   const matchingListEntry =
     listEntry?.projectId === reference.projectId &&
@@ -2364,7 +2369,7 @@ export function PullRequestDetailPanel({
         environmentId={environmentId}
         provider={detail?.provider ?? referenceHost.provider}
         host={reference.host}
-        repository={reference.repository}
+        repository={repositoryName}
         className="border-b border-border/60"
       />
       <div

@@ -27,6 +27,42 @@ export function findProjectForChangeRequest<Project extends ChangeRequestProject
   });
 }
 
+export interface RepositoryLabelTarget {
+  readonly environmentId: string;
+  /** The project the change request was opened or linked from; its spelling wins. */
+  readonly projectId: string | null;
+  /** Without one, `repository` belongs to `projectId`. */
+  readonly host?: string | undefined;
+  readonly repository: string;
+}
+
+/**
+ * `repository` with the capitalization of its project in the same environment. Links and the
+ * routes opened from them carry a lower-case key, which is for matching and not for display.
+ */
+export function repositoryLabel(
+  projects: ReadonlyArray<ChangeRequestProject>,
+  { environmentId, projectId, host, repository }: RepositoryLabelTarget,
+): string {
+  const key = repository.toLowerCase();
+  let label: string | undefined;
+  for (const project of projects) {
+    const name = project.repositoryIdentity?.displayName;
+    if (project.environmentId !== environmentId || name?.toLowerCase() !== key) continue;
+    const own = project.id === projectId;
+    if (
+      host === undefined
+        ? !own
+        : findProjectForChangeRequest([project], { host, repository: key, number: 1 }) === undefined
+    )
+      continue;
+    if (own) return name;
+    // Remotes can differ only by case; the lowest spelling wins so project order cannot change it.
+    if (label === undefined || name < label) label = name;
+  }
+  return label ?? repository;
+}
+
 /** Prefers the project checked out from the link's repository, else lends any project on its host. */
 export function findProjectOnChangeRequestHost<Project extends ChangeRequestProject>(
   projects: ReadonlyArray<Project>,

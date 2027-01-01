@@ -1,3 +1,4 @@
+import { useRepositoryLabel } from "../../state/projects.ts";
 import { useAtomValue } from "@effect/atom-react";
 import { clearSubmittedReview } from "@t3tools/client-runtime/pull-request-review-drafts";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
@@ -42,6 +43,7 @@ export function PullRequestReviewScreen() {
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const params = useRoute().params as DetailRoutes["PullRequestReview"];
+  const repositoryName = useRepositoryLabel(params);
   const target = pullRequestTarget(params);
   const detailResult = useAtomValue(pullRequests.detail(target));
   const pr = AsyncResult.getOrElse(detailResult, () => null);
@@ -166,7 +168,7 @@ export function PullRequestReviewScreen() {
           subtitle: `#${params.number} · ${
             reviewing && reviewedHeadSha
               ? m(msg`reviewing ${{ sha: reviewedHeadSha.slice(0, 7) }}`)
-              : params.repository
+              : repositoryName
           }`,
         }}
       />

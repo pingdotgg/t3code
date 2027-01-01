@@ -1,3 +1,5 @@
+import { environmentProjects } from "~/state/projects";
+import { repositoryLabel } from "@t3tools/client-runtime/change-request-links";
 import { msg } from "gt-react";
 import type { AnyRouter } from "@tanstack/react-router";
 import type { PullRequestReviewGuideResult } from "@t3tools/contracts/pullRequestReviewGuide";
@@ -98,7 +100,7 @@ function watchGuideRun(
     const body =
       watch.title ??
       observedPullRequestTitle(registry, watch.environmentId, watch.reference) ??
-      `${watch.reference.repository} #${watch.reference.number}`;
+      `${repositoryLabel(registry.get(environmentProjects.projectsAtom), { ...watch.reference, environmentId: watch.environmentId })} #${watch.reference.number}`;
     const open = () => {
       useGuideRunStore.getState().showPageDetailTab(runKey, "guide");
       void router.navigate({

@@ -1,3 +1,4 @@
+import { repositoryLabel } from "@t3tools/client-runtime/change-request-links";
 import { threadPullRequestKeyOf } from "@t3tools/client-runtime/thread-pull-requests";
 import {
   composerSearchQuery,
@@ -96,7 +97,7 @@ import { scoreSlashSkillQuery } from "./composerSlashSkillSearch";
 import { awaitAtomResult, settleAsyncResult } from "@t3tools/client-runtime/state/runtime";
 import * as Effect from "effect/Effect";
 import { appAtomRegistry } from "../../state/atom-registry";
-import { projectEnvironment } from "../../state/projects";
+import { environmentProjects, projectEnvironment } from "../../state/projects";
 import { useStableCallback } from "../../lib/useStableCallback";
 import { startComposerDraftOperation } from "../../state/composerDraftOperations";
 
@@ -512,7 +513,14 @@ export function useComposerCommandMenu({
         description: `${entry.isDraft ? gt({ context: "pull request state" })`Draft` : messages(PULL_REQUEST_STATE_LABELS[entry.state])} · ${
           entry.repository.toLowerCase() === pullRequestRepository?.toLowerCase()
             ? ""
-            : `${entry.repository} · `
+            : `${
+                environmentId === null
+                  ? entry.repository
+                  : repositoryLabel(appAtomRegistry.get(environmentProjects.projectsAtom), {
+                      ...entry,
+                      environmentId,
+                    })
+              } · `
         }${entry.title}`,
       }));
     }

@@ -1,3 +1,4 @@
+import { useRepositoryLabel } from "../../state/entities";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { LegendList, type LegendListRef } from "@legendapp/list/react-native";
 import { AppBar, type AppBarSearch } from "../../components/ui/AppBar";
@@ -218,12 +219,13 @@ export function PullRequestReviewersScreen({ route }: StaticScreenProps<PullRequ
         placeholder: gt`Search reviewers`,
       }
     : undefined;
+  const repositoryName = useRepositoryLabel(route.params);
   const searchToolbarInset = useSearchToolbarInset(reviewerSearch);
   return (
     <View className="flex-1 bg-sheet">
       <AppBar
         title={gt`Request review`}
-        subtitle={`#${route.params.number} · ${route.params.repository}`}
+        subtitle={`#${route.params.number} · ${repositoryName}`}
         onClose={() => navigation.goBack()}
         closeAccessibilityLabel={gt`Close request review`}
         search={reviewerSearch}

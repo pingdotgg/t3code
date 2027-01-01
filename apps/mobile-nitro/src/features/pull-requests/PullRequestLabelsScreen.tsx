@@ -1,3 +1,4 @@
+import { useRepositoryLabel } from "../../state/projects.ts";
 import { useAtomValue } from "@effect/atom-react";
 import {
   changeBatches,
@@ -97,6 +98,7 @@ export function PullRequestLabelsScreen() {
   const theme = useTheme();
   const m = useMessages();
   const params = useRoute().params as DetailRoutes["PullRequestLabels"];
+  const repositoryName = useRepositoryLabel(params);
   const target = pullRequestTarget(params);
   const pr = AsyncResult.getOrElse(useAtomValue(pullRequests.detail(target)), () => null);
   const permissions = usePullRequestPermissions(params.environmentId, pr);
@@ -165,7 +167,7 @@ export function PullRequestLabelsScreen() {
       <NavigationBar
         title={{
           text: m(msg({ context: "pull request labels sheet title" })`Labels`),
-          subtitle: `#${params.number} · ${params.repository}`,
+          subtitle: `#${params.number} · ${repositoryName}`,
         }}
         search={{ placeholder: m(msg("Search labels")), onChange: setQuery }}
       />

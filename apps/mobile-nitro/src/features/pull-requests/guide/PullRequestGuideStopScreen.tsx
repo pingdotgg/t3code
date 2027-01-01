@@ -1,3 +1,4 @@
+import { useRepositoryLabel } from "../../../state/projects.ts";
 import { useAtomValue } from "@effect/atom-react";
 import {
   fileDiffExcerpt,
@@ -42,6 +43,7 @@ export function PullRequestGuideStopScreen() {
   const theme = useTheme();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const params = useRoute().params as DetailRoutes["PullRequestGuideStop"];
+  const repositoryName = useRepositoryLabel(params);
   const state = useReviewGuide(params);
   const pr = AsyncResult.getOrElse(
     useAtomValue(pullRequests.detail(pullRequestTarget(params))),
@@ -266,7 +268,7 @@ export function PullRequestGuideStopScreen() {
             text: m(
               msg`Stop ${{ position: params.position + 1 }} of ${{ total: guide?.stops.length ?? "…" }}`,
             ),
-            subtitle: `#${params.number} · ${params.repository}`,
+            subtitle: `#${params.number} · ${repositoryName}`,
           }}
         />
         <ScrollPage

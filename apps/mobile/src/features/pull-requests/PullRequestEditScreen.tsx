@@ -1,3 +1,4 @@
+import { useRepositoryLabel } from "../../state/entities";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { isPullRequestEditValueValid } from "@t3tools/client-runtime/pull-request-editing";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
@@ -132,6 +133,7 @@ export function PullRequestEditScreen({ route }: StaticScreenProps<PullRequestEd
     if (params.field !== "comment") detail.refresh();
     if (navigation.isFocused()) navigation.goBack();
   };
+  const repositoryName = useRepositoryLabel(params);
   const title =
     params.field === "title"
       ? gt`Edit title`
@@ -142,7 +144,7 @@ export function PullRequestEditScreen({ route }: StaticScreenProps<PullRequestEd
     <PullRequestSheetContent
       busy={busy}
       title={title}
-      subtitle={`#${params.number} · ${params.repository}`}
+      subtitle={`#${params.number} · ${repositoryName}`}
       footer={
         <Button
           fullWidth

@@ -1,7 +1,12 @@
+import {
+  repositoryLabel,
+  type RepositoryLabelTarget,
+} from "@t3tools/client-runtime/change-request-links";
 import { buildProjectGroups } from "@t3tools/client-runtime/state/project-grouping";
 import { createProjectEnvironmentAtoms } from "@t3tools/client-runtime/state/projects";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { useAtomValue } from "@effect/atom-react";
 import * as Atom from "effect/reactivity/Atom";
 
 import { connectionAtomRuntime } from "../connection/runtime.ts";
@@ -27,6 +32,18 @@ export const projectGroupsAtom = Atom.make((get) =>
     mNow,
   ),
 ).pipe(Atom.withLabel("nitro:project-groups"));
+
+/** A linked or routed pull request's repository with its project's capitalization. */
+export function useRepositoryLabel({
+  environmentId,
+  projectId,
+  host,
+  repository,
+}: RepositoryLabelTarget): string {
+  return useAtomValue(environmentProjects.projectsAtom, (projects) =>
+    repositoryLabel(projects, { environmentId, projectId, host, repository }),
+  );
+}
 
 /**
  * Resolves the project once it reaches this device: a create command can succeed before its

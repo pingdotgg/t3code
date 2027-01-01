@@ -18,6 +18,7 @@ import { Menu } from "../../components/ui/Menu";
 import { cn } from "../../lib/cn";
 import { RelativeTime } from "../../components/RelativeTime";
 import type { EnvironmentRuntimeState } from "../../state/remote-runtime-types";
+import { useRepositoryLabel } from "../../state/entities";
 import { useReconciledThreadPullRequests } from "../../state/pull-request-observations";
 import { useScaledTextRole } from "../settings/appearance/useScaledTextRole";
 import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
@@ -56,6 +57,8 @@ export function linkedPullRequestKey(line: PullRequestListLine) {
 }
 
 export const LinkedPullRequestRow = memo(function LinkedPullRequestRow(props: {
+  readonly environmentId: string;
+  readonly projectId: string | null;
   readonly line: PullRequestListLine;
   readonly separator: boolean;
   readonly surfaceClassName: string;
@@ -65,6 +68,12 @@ export const LinkedPullRequestRow = memo(function LinkedPullRequestRow(props: {
   const gt = useGT();
   const messages = useMessages();
   const { link, depth, stack } = props.line;
+  const repository = useRepositoryLabel({
+    environmentId: props.environmentId,
+    projectId: props.projectId,
+    host: link.host,
+    repository: link.repository,
+  });
   const snapshot = link.snapshot;
   const status = snapshot === null ? null : pullRequestStatus(snapshot, messages);
   const conflict = snapshot === null ? null : pullRequestConflict(snapshot, messages);
@@ -107,7 +116,7 @@ export const LinkedPullRequestRow = memo(function LinkedPullRequestRow(props: {
           : snapshot.baseBranch
             ? gt`conflicts with ${{ branch: snapshot.baseBranch }}`
             : gt`has conflicts`,
-        link.repository,
+        repository,
         stack
           ? gt`${plural(
               { size: stack.size },
@@ -174,7 +183,7 @@ export const LinkedPullRequestRow = memo(function LinkedPullRequestRow(props: {
         <View className="flex-row items-center gap-1.5">
           {snapshot?.author ? <PullRequestAvatar actor={snapshot.author} size={16} /> : null}
           <Text className="min-w-0 shrink text-xs text-foreground-muted" numberOfLines={1}>
-            {link.repository}
+            {repository}
           </Text>
           <Text className="shrink-0 text-xs text-foreground-tertiary">#{link.number}</Text>
           <View className="flex-1" />
@@ -229,7 +238,7 @@ export const LinkedPullRequestRow = memo(function LinkedPullRequestRow(props: {
   return (
     <Menu
       shouldOpenOnLongPress
-      title={`#${link.number} · ${link.repository}`}
+      title={`#${link.number} · ${repository}`}
       actions={actions.menuActions(link)}
       onPressAction={({ nativeEvent }) => actions.onMenuAction(link, nativeEvent.event)}
     >
