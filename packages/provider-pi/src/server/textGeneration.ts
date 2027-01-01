@@ -34,11 +34,6 @@ const piTurnErrorDetail = (errorMessage: string | undefined) => {
     : `Pi could not generate text: the model provider returned HTTP ${status}.`;
 };
 
-// Pi's own wording for a spent plan allowance. It also says "ChatGPT usage limit" for a plain
-// throttle, and only a real limit has a reset time.
-const PI_USAGE_LIMIT =
-  /\binsufficient_quota\b|(?:Go|Free)UsageLimitError|monthly (?:usage limit|Google AI Ultra allowance) reached|subscription_sharing_(?:workplace_individual_)?usage_limit_exceeded|ChatGPT usage limit\b.{0,80}Try again in ~\d+ min|reached (?:your monthly|today's) .{0,80}?(?:allowance|limit)/i;
-
 export const makePiTextGeneration = Effect.fn("makePiTextGeneration")(function* (
   piSettings: PiSettings,
   environment: NodeJS.ProcessEnv = process.env,
@@ -140,24 +135,20 @@ export const makePiTextGeneration = Effect.fn("makePiTextGeneration")(function* 
       yield* connection.request({ type: "prompt", message: prompt });
       // Provider failures (bad key, rate limit, 5xx) arrive on the assistant
       // `message_end`. Keep only the latest, since Pi can retry and still answer.
-      let turnError: { readonly detail: string; readonly usageLimit: boolean } | undefined;
+      let turnError: string | undefined;
       while (true) {
         const event = yield* Queue.take(connection.events);
         if (event["type"] === "agent_settled") break;
         const message = event["message"];
         if (event["type"] === "message_end" && piRecordString(message, "role") === "assistant") {
-          const errorMessage = piRecordString(message, "errorMessage");
           turnError =
             piRecordString(message, "stopReason") === "error"
-              ? {
-                  detail: piTurnErrorDetail(errorMessage),
-                  usageLimit: PI_USAGE_LIMIT.test(errorMessage ?? ""),
-                }
+              ? piTurnErrorDetail(piRecordString(message, "errorMessage"))
               : undefined;
         }
       }
       if (turnError !== undefined) {
-        return yield* new TextGenerationError({ operation, ...turnError });
+        return yield* new TextGenerationError({ operation, detail: turnError });
       }
       const data = yield* connection.request({ type: "get_last_assistant_text" });
       const text =

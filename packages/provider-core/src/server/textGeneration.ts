@@ -48,12 +48,6 @@ export interface PrContentGenerationResult {
 }
 
 export interface BranchNameGenerationInput {
-  /** The run's checkout after blocking setup, or null when its readiness is unknown. */
-  readonly backupCwd?: Effect.Effect<string | null>;
-  /** The first run's model, read only when the naming model reports a usage limit. */
-  readonly resolveNamingBackup?: (
-    failure: TextGenerationError,
-  ) => Effect.Effect<ModelSelection | undefined>;
   naming?: BranchNamingOptions | undefined;
   cwd: string;
   message: string;
@@ -69,10 +63,6 @@ export interface BranchNameGenerationResult {
 }
 
 export interface ThreadTitleGenerationInput {
-  /** The first run's model, read only when the naming model reports a usage limit. */
-  readonly resolveNamingBackup?: (
-    failure: TextGenerationError,
-  ) => Effect.Effect<ModelSelection | undefined>;
   linkedContext?: string | undefined;
   cwd: string;
   message: string;

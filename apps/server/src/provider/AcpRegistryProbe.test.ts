@@ -31,8 +31,6 @@ import {
 import * as AcpRegistrySupport from "@t3tools/provider-acp-registry/server/AcpRegistrySupport";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import type { PtyExitEvent } from "@t3tools/shared/PtyAdapter";
-import { RequireExactModel } from "@t3tools/provider-core/server/textGenerationOperations";
-import { writeFakeCli } from "@t3tools/provider-testing/fakeCli";
 import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
 
 import * as ProcessRunner from "../processRunner.ts";
@@ -591,11 +589,9 @@ describe("ACP Registry probe", () => {
   });
 
   it.live.each([
-    { model: "default", exact: false, retained: false, writes: 0 },
-    { model: "composer-2", exact: false, retained: false, writes: 1 },
-    { model: "default", exact: true, retained: false, writes: 1 },
-    { model: "composer-2", exact: true, retained: true, writes: 1 },
-  ])("selects $model (exact $exact, retained $retained)", ({ model, writes, exact, retained }) =>
+    { model: "default", writes: 0 },
+    { model: "composer-2", writes: 1 },
+  ])("generates text and deletes its session with $model", ({ model, writes }) =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const directory = yield* fs.makeTempDirectoryScoped({ prefix: "acp-title-" });
@@ -608,21 +604,17 @@ describe("ACP Registry probe", () => {
           T3_ACP_SESSION_LIFECYCLE: "1",
           T3_ACP_V2_MANAGEMENT: "1",
           T3_ACP_REQUEST_LOG_PATH: requestLogPath,
-          T3_ACP_RETAIN_MODEL: retained ? "1" : "0",
           T3_ACP_PROMPT_RESPONSE_TEXT: '{"title":"Migrate Sessions to Postgres"}',
         },
       });
 
-      const result = yield* textGeneration
-        .generateThreadTitle({
-          cwd: process.cwd(),
-          message: "Move session storage from Redis to Postgres",
-          modelSelection: { instanceId, model },
-        })
-        .pipe(Effect.provideService(RequireExactModel, exact), Effect.result);
+      const result = yield* textGeneration.generateThreadTitle({
+        cwd: process.cwd(),
+        message: "Move session storage from Redis to Postgres",
+        modelSelection: { instanceId, model },
+      });
 
-      if (retained) expect(result._tag).toBe("Failure");
-      else expect(result).toMatchObject({ success: { title: "Migrate Sessions to Postgres" } });
+      expect(result.title).toBe("Migrate Sessions to Postgres");
       const brokenTextGeneration = yield* makeAcpRegistryTextGeneration({
         instanceId,
         settings: decodeSettings({ source: "local", commandPath: "/nonexistent/acp-mock-agent" }),
@@ -646,70 +638,10 @@ describe("ACP Registry probe", () => {
       expect(
         requests.filter((request) => request.method === "session/set_config_option"),
       ).toHaveLength(writes);
-      expect(requests.filter((request) => request.method === "session/prompt")).toHaveLength(
-        retained ? 0 : 1,
-      );
       expect(requests.filter((request) => request.method === "session/set_model")).toHaveLength(0);
       expect(requests.filter((request) => request.method === "session/delete")).toEqual([
         expect.objectContaining({ params: { sessionId: "mock-session-1" } }),
       ]);
-    }).pipe(Effect.scoped, Effect.provide(layerCatalog)),
-  );
-
-  // ACP v1 agents can report models without a config option; the mock agent speaks v2.
-  it.live.each([
-    { model: "m1", prompts: 1 },
-    { model: "m2", prompts: 0 },
-  ])("exact $model sends $prompts prompts to a session started on m1", ({ model, prompts }) =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const directory = yield* fs.makeTempDirectoryScoped({ prefix: "acp-v1-models-" });
-      const promptLog = NodePath.join(directory, "prompts.log");
-      yield* fs.writeFileString(promptLog, "");
-      const agent = writeFakeCli({
-        directory,
-        name: "acp-v1",
-        env: { PROMPT_LOG: promptLog },
-        source: `
-import { appendFileSync } from "node:fs";
-import { createInterface } from "node:readline";
-const send = (message) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...message }) + "\\n");
-const models = {
-  currentModelId: "m1",
-  availableModels: [{ modelId: "m1", name: "One" }, { modelId: "m2", name: "Two" }],
-};
-createInterface({ input: process.stdin }).on("line", (line) => {
-  const { id, method } = JSON.parse(line);
-  if (id === undefined) return;
-  if (method === "initialize") return send({ id, result: { protocolVersion: 1, agentCapabilities: {} } });
-  if (method === "session/new") return send({ id, result: { sessionId: "s1", models } });
-  if (method !== "session/prompt") return send({ id, error: { code: -32601, message: method } });
-  appendFileSync(process.env.PROMPT_LOG, "prompt\\n");
-  const content = { type: "text", text: JSON.stringify({ title: "Named" }) };
-  send({
-    method: "session/update",
-    params: { sessionId: "s1", update: { sessionUpdate: "agent_message_chunk", content } },
-  });
-  send({ id, result: { stopReason: "end_turn" } });
-});
-`,
-      });
-      const textGeneration = yield* makeAcpRegistryTextGeneration({
-        instanceId,
-        settings: decodeSettings({ source: "local", commandPath: agent }),
-        environment: process.env,
-      });
-      const result = yield* textGeneration
-        .generateThreadTitle({
-          cwd: process.cwd(),
-          message: "Name this",
-          modelSelection: { instanceId, model },
-        })
-        .pipe(Effect.provideService(RequireExactModel, true), Effect.result);
-      expect(result._tag).toBe(prompts === 1 ? "Success" : "Failure");
-      expect((yield* fs.readFileString(promptLog)).split("\n").filter(Boolean)).toHaveLength(
-        prompts,
-      );
     }).pipe(Effect.scoped, Effect.provide(layerCatalog)),
   );
 
@@ -747,27 +679,6 @@ createInterface({ input: process.stdin }).on("line", (line) => {
         _tag: "Failure",
         failure: { detail: "Timed out after 300 millis." },
       });
-    }).pipe(Effect.scoped, Effect.provide(layerCatalog)),
-  );
-
-  it.live.each([
-    { code: -32003, usageLimit: true },
-    { code: -32603, usageLimit: false },
-  ])("reports prompt error $code as a usage limit: $usageLimit", ({ code, usageLimit }) =>
-    Effect.gen(function* () {
-      const textGeneration = yield* makeAcpRegistryTextGeneration({
-        instanceId,
-        settings: localMockSettings,
-        environment: { ...process.env, T3_ACP_PROMPT_ERROR_CODE: String(code) },
-      });
-      const failure = yield* textGeneration
-        .generateThreadTitle({
-          cwd: process.cwd(),
-          message: "Generate a title",
-          modelSelection: { instanceId, model: "default" },
-        })
-        .pipe(Effect.flip);
-      expect(failure.usageLimit).toBe(usageLimit);
     }).pipe(Effect.scoped, Effect.provide(layerCatalog)),
   );
 

@@ -16,7 +16,6 @@ import {
   makeAcpRegistryManagementRuntime,
   type AcpRegistryConfigurationProbeInput,
 } from "./probe.ts";
-import { isAcpQuotaExceeded } from "./quotaError.ts";
 
 const TIMEOUT = "3 minutes";
 const isTextGenerationError = Schema.is(TextGenerationError);
@@ -62,37 +61,26 @@ export const makeAcpRegistryTextGeneration = Effect.fn("AcpRegistryTextGeneratio
       );
       const model = request.modelSelection.model;
       const modelOption = findModelConfigOption(yield* runtime.getConfigOptions);
-      const modelState = started.sessionSetupResult.models;
-      const currentModel = modelOption ? modelOption.currentValue : modelState?.currentModelId;
-      const exact = yield* TextGenerationOperations.RequireExactModel;
-      if (exact || (model.length > 0 && model !== "default" && currentModel !== model)) {
+      if (model.length > 0 && model !== "default" && modelOption?.currentValue !== model) {
+        const modelState = started.sessionSetupResult.models;
         const isCustomModel = readCustomModelEntries(input.settings.customModels).some(
           (entry) => entry.slug === model,
         );
-        const available = modelOption
-          ? isCustomModel ||
+        if (modelOption !== undefined) {
+          if (
+            isCustomModel ||
             flattenSelectChoices(modelOption.options).some((choice) => choice.value === model)
-          : modelState != null &&
-            (isCustomModel ||
-              modelState.availableModels.some((choice) => choice.modelId === model));
-        if (modelOption && available) {
-          yield* runtime.setConfigOption(modelOption.id, model, {
-            allowUnlistedValue: isCustomModel,
-            resendCurrentValue: exact,
-          });
-        } else if (available && !exact) {
+          ) {
+            yield* runtime.setConfigOption(modelOption.id, model, {
+              allowUnlistedValue: isCustomModel,
+            });
+          }
+        } else if (
+          modelState != null &&
+          modelState.currentModelId !== model &&
+          (isCustomModel || modelState.availableModels.some((choice) => choice.modelId === model))
+        ) {
           yield* runtime.setSessionModel(model);
-        }
-        // A successful write can keep the old model. Legacy set_model has no active-model readback,
-        // so without a config option only the model the session started on is certain.
-        const active = modelOption
-          ? findModelConfigOption(yield* runtime.getConfigOptions)?.currentValue
-          : modelState?.currentModelId;
-        if (exact && (!available || active !== model)) {
-          return yield* new TextGenerationError({
-            operation: request.operation,
-            detail: "The thread model is unavailable.",
-          });
         }
       }
       // Agent startup can take as long as the answer on a loaded machine; only the answer is timed.
@@ -127,7 +115,6 @@ export const makeAcpRegistryTextGeneration = Effect.fn("AcpRegistryTextGeneratio
             : new TextGenerationError({
                 operation: request.operation,
                 detail: "The ACP text generation request failed.",
-                usageLimit: isAcpQuotaExceeded(cause),
                 cause,
               }),
         ),

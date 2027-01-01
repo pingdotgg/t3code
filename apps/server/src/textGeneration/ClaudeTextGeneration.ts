@@ -10,7 +10,6 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import { TextGenerationError } from "@t3tools/contracts/git";
-import type { Settings as ClaudeSdkSettings } from "@anthropic-ai/claude-agent-sdk";
 import type { ClaudeSettings } from "@t3tools/contracts/settings";
 import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
@@ -18,7 +17,6 @@ import { deepMerge } from "@t3tools/shared/Struct";
 
 import * as TextGenerationOperations from "@t3tools/provider-core/server/textGenerationOperations";
 import {
-  isClaudeAllowanceExhausted,
   normalizeCliError,
   toJsonSchemaObject,
 } from "@t3tools/provider-core/server/textGenerationUtils";
@@ -42,11 +40,9 @@ import {
   makeClaudeEnvironment,
 } from "../provider/Drivers/ClaudeHome.ts";
 import {
-  claudeSettingSources,
   readClaudeLaunchArgSettings,
   readClaudeUserSettings,
 } from "../provider/Drivers/ClaudeSkills.ts";
-import { compileClaudeModelSelection } from "../claudeModelOptions.ts";
 import { resolveAttachmentPath } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
 
@@ -140,7 +136,6 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
   routeModelCatalog: (
     catalog: ClaudeModelCatalog,
     cwd: string,
-    launchSettings?: ClaudeSdkSettings,
   ) => Effect.Effect<ClaudeModelCatalog> = Effect.succeed,
 ) {
   const commandSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
@@ -228,12 +223,10 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
     TextGenerationError,
     S["DecodingServices"] | Scope.Scope
   > {
-    const backup = yield* TextGenerationOperations.RequireExactModel;
-    // Ordinary titles share a cache folder. A backup must use the same checkout settings
-    // and model route as the Claude run that already uses this directory.
+    // One fixed folder: Claude Code keeps a ~/.claude/projects entry for every cwd it runs in.
     const titleDirectory = path.join(serverConfig.providerStatusCacheDir, "claude-title");
     const workingDirectory =
-      operation === "generateThreadTitle" && !backup
+      operation === "generateThreadTitle"
         ? yield* fileSystem.makeDirectory(titleDirectory, { recursive: true }).pipe(
             Effect.as(titleDirectory),
             Effect.mapError((cause) =>
@@ -241,23 +234,7 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
             ),
           )
         : cwd;
-    const launchArgSettings = yield* readClaudeLaunchArgSettings({
-      settings: claudeSettings,
-      // The investigated checkout holds the change under review, not the user's files.
-      cwd: investigate?.projectCwd ?? cwd,
-      fileSystem,
-      path,
-    }).pipe(
-      Effect.mapError(
-        (cause) => new TextGenerationError({ operation, detail: cause.message, cause }),
-      ),
-    );
-    const catalog = yield* routeModelCatalog(
-      yield* scopedModelCatalog,
-      workingDirectory,
-      backup ? launchArgSettings : undefined,
-    );
-    const compiled = backup ? compileClaudeModelSelection(modelSelection, catalog) : undefined;
+    const catalog = yield* routeModelCatalog(yield* scopedModelCatalog, workingDirectory);
     const resolvedModelSelection = {
       ...modelSelection,
       model: resolveClaudeModelSlug(catalog, modelSelection.model),
@@ -294,6 +271,17 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
         : undefined;
     const fastMode =
       fastModeDescriptor?.type === "boolean" ? fastModeDescriptor.currentValue : undefined;
+    const launchArgSettings = yield* readClaudeLaunchArgSettings({
+      settings: claudeSettings,
+      // The investigated checkout holds the change under review, not the user's files.
+      cwd: investigate?.projectCwd ?? cwd,
+      fileSystem,
+      path,
+    }).pipe(
+      Effect.mapError(
+        (cause) => new TextGenerationError({ operation, detail: cause.message, cause }),
+      ),
+    );
     const settings = {
       ...(investigate
         ? investigationSettings(
@@ -304,15 +292,6 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
             launchArgSettings,
           )
         : launchArgSettings),
-      ...(compiled?.pinnedAlias
-        ? {
-            env: {
-              ...launchArgSettings?.env,
-              [`ANTHROPIC_DEFAULT_${compiled.pinnedAlias.toUpperCase()}_MODEL`]:
-                compiled.pinnedAlias,
-            },
-          }
-        : {}),
       disableAllHooks: true,
       ...(typeof thinking === "boolean" ? { alwaysThinkingEnabled: thinking } : {}),
       ...(fastMode ? { fastMode: true } : {}),
@@ -324,26 +303,19 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
       "Failed to encode Claude CLI settings.",
     );
     // The user's settings can hold credentials; a file keeps them out of the process list.
-    const settingsArgument =
-      investigate || backup
-        ? yield* fileSystem
-            .makeTempFileScoped({ prefix: "t3code-claude-settings-", suffix: ".json" })
-            .pipe(
-              Effect.tap((filePath) => fileSystem.writeFileString(filePath, settingsJson)),
-              Effect.mapError((cause) =>
-                normalizeCliError(
-                  "claude",
-                  operation,
-                  cause,
-                  "Failed to write Claude CLI settings",
-                ),
-              ),
-            )
-        : settingsJson;
+    const settingsArgument = investigate
+      ? yield* fileSystem
+          .makeTempFileScoped({ prefix: "t3code-claude-settings-", suffix: ".json" })
+          .pipe(
+            Effect.tap((filePath) => fileSystem.writeFileString(filePath, settingsJson)),
+            Effect.mapError((cause) =>
+              normalizeCliError("claude", operation, cause, "Failed to write Claude CLI settings"),
+            ),
+          )
+      : settingsJson;
 
     // `claude -p` accepts images only as content blocks of a stream-json user message.
-    const apiModelId =
-      compiled?.apiModelId ?? resolveClaudeCatalogApiModelId(catalog, resolvedModelSelection);
+    const apiModelId = resolveClaudeCatalogApiModelId(catalog, resolvedModelSelection);
     const imageBlocks = textOnlyModels.has(apiModelId) ? [] : yield* readImageBlocks(attachments);
     const imageStdin =
       imageBlocks.length > 0
@@ -388,11 +360,7 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
                 CLAUDE_INVESTIGATION_DENIED,
               ]
             : ["--tools", ""]),
-          ...(investigate
-            ? ["--setting-sources", ""]
-            : backup
-              ? ["--setting-sources", claudeSettingSources(claudeSettings.launchArgs).join(",")]
-              : []),
+          ...(investigate ? ["--setting-sources", ""] : []),
           "--disable-slash-commands",
           ...(noSessionPersistence ? [NO_SESSION_PERSISTENCE] : []),
           // managed-mcp.json already isolates servers and makes Claude reject this flag.
@@ -473,11 +441,9 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
         const detail =
           claudeErrorResult(stdoutDetail) ??
           (stderrDetail.length > 0 ? stderrDetail : stdoutDetail);
-        const diagnostic = detail.slice(detail.lastIndexOf("\n") + 1);
         return Effect.fail(
           new TextGenerationError({
             operation,
-            usageLimit: isClaudeAllowanceExhausted(diagnostic),
             detail:
               detail.length > 0
                 ? `Claude CLI command failed: ${detail}`

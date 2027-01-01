@@ -54,15 +54,12 @@ function workerTextGenerationDetail(error: CursorAgentSdk.CursorAgentSdkRunnerEr
   return TEXT_GENERATION_STAGE_DETAIL[error.method] ?? "Cursor SDK text generation failed.";
 }
 
-function cursorSdkResultDetail(
-  result: RunResult,
-  limit: ReturnType<typeof cursorLimitKind>,
-): string {
+function cursorSdkResultDetail(result: RunResult): string {
   switch (result.status) {
     case "cancelled":
       return "Cursor SDK request was cancelled.";
     case "error":
-      switch (limit) {
+      switch (cursorLimitKind(result.error)) {
         case "usage":
           return "Grok Build usage limit reached. Try again later or choose another text-generation provider.";
         case "rate":
@@ -298,12 +295,7 @@ export const makeCursorTextGeneration = Effect.fn("makeCursorTextGeneration")(fu
 
       const apiKey = yield* resolveCursorApiKey(operation);
       const sdkFailure = (detail: string) => (cause: unknown) =>
-        new TextGenerationError({
-          operation,
-          detail,
-          cause,
-          usageLimit: cursorLimitKind(cause) === "usage",
-        });
+        new TextGenerationError({ operation, detail, cause });
       const runInWorker = sdkRunner?.textGenerate;
       const sandboxHome =
         runInWorker !== undefined
@@ -397,12 +389,9 @@ export const makeCursorTextGeneration = Effect.fn("makeCursorTextGeneration")(fu
         const promptResult = yield* executePrompt;
         const rawResult = promptResult.result?.trim() ?? "";
         if (promptResult.status !== "finished" || !rawResult) {
-          const limit =
-            promptResult.status === "error" ? cursorLimitKind(promptResult.error) : undefined;
           return yield* new TextGenerationError({
             operation,
-            detail: cursorSdkResultDetail(promptResult, limit),
-            usageLimit: limit === "usage",
+            detail: cursorSdkResultDetail(promptResult),
             ...(promptResult.error ? { cause: promptResult.error } : {}),
           });
         }

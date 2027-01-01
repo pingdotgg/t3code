@@ -15,7 +15,6 @@ import type { CodexSettings } from "@t3tools/contracts/settings";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
 import { compareSemverVersions, parseSemver } from "@t3tools/shared/semver";
 
-import { classifyCodexManagedError } from "../provider/CodexManagedErrors.ts";
 import { resolveAttachmentPath } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
@@ -27,7 +26,6 @@ import {
 import { codexAppServerEnvironment, probeCodexCliVersion } from "../provider/CodexProvider.ts";
 import * as TextGenerationOperations from "@t3tools/provider-core/server/textGenerationOperations";
 import {
-  isUsageLimitResponse,
   normalizeCliError,
   toJsonSchemaObject,
 } from "@t3tools/provider-core/server/textGenerationUtils";
@@ -38,20 +36,6 @@ import {
 } from "@t3tools/shared/model";
 import { getCodexServiceTierOptionValue } from "../codexModelOptions.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-
-// Codex echoes the prompt before the terminal diagnostic. Only the latter describes the failure.
-function codexUsageLimit(detail: string) {
-  const last = detail.slice(detail.lastIndexOf("\n") + 1);
-  if (last !== detail && !last.startsWith("ERROR: ")) return false;
-  const message = last.replace(/^ERROR: /, "").replace(/^unexpected status 429 [^{}]*: (?=\{)/, "");
-  return (
-    classifyCodexManagedError(message)?.usageLimit === true ||
-    isUsageLimitResponse(message) ||
-    /^(?:you(?:['’]ve| have) hit your usage limit|usage limit (?:exceeded|exhausted|reached))\b/i.test(
-      message,
-    )
-  );
-}
 
 const CODEX_TIMEOUT_MS = 180_000;
 const CODEX_MCP_LIST_TIMEOUT_MS = 10_000;
@@ -337,12 +321,6 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
         DEFAULT_TEXT_GENERATION_REASONING_EFFORT;
       const serviceTier =
         resolved || fellBack ? undefined : getCodexServiceTierOptionValue(modelSelection);
-      if (model !== modelSelection.model && (yield* TextGenerationOperations.RequireExactModel)) {
-        return yield* new TextGenerationError({
-          operation,
-          detail: "The thread model is unavailable.",
-        });
-      }
       const binary = effectiveConfig.binaryPath || "codex";
       const env = {
         ...codexAppServerEnvironment(effectiveEnvironment),
@@ -449,14 +427,9 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
       if (exitCode !== 0) {
         const stderrDetail = stderr.trim();
         const stdoutDetail = stdout.trim();
-        // Codex can append this after the actual refusal when --output-last-message is empty.
-        const warning = `\nWarning: no last agent message; wrote empty content to ${outputPath}`;
-        const detail = stderrDetail.endsWith(warning)
-          ? stderrDetail.slice(0, -warning.length).trimEnd()
-          : stderrDetail || stdoutDetail;
+        const detail = stderrDetail.length > 0 ? stderrDetail : stdoutDetail;
         return yield* new TextGenerationError({
           operation,
-          usageLimit: codexUsageLimit(detail),
           detail:
             detail.length > 0
               ? `Codex CLI command failed: ${detail}`

@@ -174,33 +174,6 @@ it.layer(NodeServices.layer)("Muse text generation", (it) => {
     }),
   );
 
-  it.effect.each([
-    {
-      message: "API error 429: Too many requests per minute. See your usage limits.",
-      spent: false,
-    },
-    { message: "API error 429: Quota exceeded for requests per minute.", spent: false },
-    { message: "API error 429: Subscription quota exhausted.", spent: true },
-    {
-      message:
-        "API error 429: All credentials are cooling down (last error: Subscription quota exhausted.)",
-      spent: true,
-    },
-    { message: "Model failed", quota: { resetsAtMs: 1791465557000 }, spent: true },
-  ])("classifies Muse naming failure: $message", ({ message, quota, spent }) =>
-    Effect.gen(function* () {
-      const test = fixture((emit) =>
-        emit("turn/completed", {
-          terminal: "failed",
-          error: { kind: "modelError", message, ...(quota ? { quota } : {}) },
-        }),
-      );
-      const service = yield* test.make;
-      const error = yield* Effect.flip(service.generateThreadTitle(titleInput));
-      expect(error.usageLimit === true).toBe(spent);
-    }),
-  );
-
   it.effect("denies approval requests and fails the noninteractive request", () =>
     Effect.gen(function* () {
       const test = fixture((emit) =>

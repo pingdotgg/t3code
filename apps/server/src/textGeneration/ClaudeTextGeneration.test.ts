@@ -19,7 +19,6 @@ import {
   SYNTHETIC_CLAUDE_STANDARD_MODEL,
 } from "../provider/ClaudeModelCatalog.testFixtures.ts";
 import * as TextGeneration from "./TextGeneration.ts";
-import { RequireExactModel } from "@t3tools/provider-core/server/textGenerationOperations";
 import { sanitizeThreadTitle } from "@t3tools/provider-core/server/textGenerationUtils";
 import { makeClaudeTextGeneration } from "./ClaudeTextGeneration.ts";
 import { buildTranscriptionPostProcessingPrompt } from "./TranscriptionPostProcessing.ts";
@@ -319,43 +318,6 @@ it.layer(layerClaudeTextGenerationTest)("ClaudeTextGeneration", (it) => {
     }),
   );
 
-  it.effect.each([
-    { sources: "user", model: "haiku", pin: true },
-    { sources: "project,local", model: SYNTHETIC_CLAUDE_STANDARD_MODEL, pin: false },
-    { sources: "", model: SYNTHETIC_CLAUDE_STANDARD_MODEL, pin: false },
-  ])(
-    "keeps the naming backup on the run's Claude settings ($sources) and model $model",
-    ({ sources, model, pin }) =>
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const cwd = yield* fs.makeTempDirectoryScoped();
-        const settingsLog = path.join(cwd, "sent.json");
-        yield* withFakeClaudeEnv(
-          {
-            output: JSON.stringify({ structured_output: { title: "Login", branch: "fix-login" } }),
-            argsMustContain: `--setting-sources ${sources} --disable-slash-commands`,
-            settingsLog,
-            claudeConfig: { launchArgs: `--setting-sources="${sources}"`, customModels: ["haiku"] },
-          },
-          (service) =>
-            Effect.gen(function* () {
-              const input = {
-                cwd,
-                message: "Login",
-                modelSelection: { instanceId: ProviderInstanceId.make("claudeAgent"), model },
-              };
-              yield* service.generateThreadTitle(input);
-              expect(
-                JSON.parse(yield* fs.readFileString(settingsLog)).env
-                  ?.ANTHROPIC_DEFAULT_HAIKU_MODEL,
-              ).toBe(pin ? "haiku" : undefined);
-              yield* service.generateBranchName(input);
-            }),
-        ).pipe(Effect.provideService(RequireExactModel, true));
-      }),
-  );
-
   it.effect("passes --settings from the instance launch args to Claude text generation", () =>
     withFakeClaudeEnv(
       {
@@ -417,27 +379,12 @@ it.layer(layerClaudeTextGenerationTest)("ClaudeTextGeneration", (it) => {
     ),
   );
 
-  it.effect.each([
-    ["API Error: 400 Model blocked by guardrail: 4 endpoints excluded", false],
-    [
-      "API Error: Request rejected (429) · All credentials for model claude-opus-5-5 are cooling down (retry after 1m) (last error: rate_limit_error)",
-      false,
-    ],
-    ["You've hit your per-minute rate limit. Try again shortly.", false],
-    ["You've hit your session limit · resets 11:10am (Australia/Sydney)", true],
-    ["You've hit your Sonnet limit · resets 5pm", true],
-    ["You've hit your Fable 5 limit · resets 5pm", true],
-    ["You've hit your usage credit limit", true],
-    ["You're out of extra usage", true],
-  ] as const)("reports the Claude result over a stderr notice: %s", ([apiError, usageLimit]) => {
+  it.effect("reports the stdout error over a stderr notice when the Claude CLI fails", () => {
+    const apiError = "API Error: 400 Model blocked by guardrail: 4 endpoints excluded";
     const wrapperNotice = "Using the OpenRouter credential from the global credential file.";
     return withFakeClaudeEnv(
       {
-        output: JSON.stringify({
-          is_error: true,
-          api_error_status: apiError.startsWith("API Error: 400") ? 400 : 429,
-          result: apiError,
-        }),
+        output: JSON.stringify({ is_error: true, api_error_status: 400, result: apiError }),
         stderr: wrapperNotice,
         exitCode: 1,
       },
@@ -455,7 +402,6 @@ it.layer(layerClaudeTextGenerationTest)("ClaudeTextGeneration", (it) => {
           );
 
           expect(error.detail).toBe(`Claude CLI command failed: ${apiError}`);
-          expect(error.usageLimit).toBe(usageLimit);
         }),
     );
   });

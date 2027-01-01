@@ -10,10 +10,6 @@ import { brokenVersionDetail } from "@t3tools/provider-core/server/compatibility
 import type { OpenCodeSettings } from "../settings.ts";
 import { getModelSelectionStringOptionValue } from "@t3tools/shared/model";
 
-import {
-  isClaudeAllowanceExhausted,
-  isUsageLimitResponse,
-} from "@t3tools/provider-core/server/textGenerationUtils";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import * as TextGenerationOperations from "@t3tools/provider-core/server/textGenerationOperations";
 import * as OpenCodeRuntime from "./OpenCodeRuntime.ts";
@@ -83,7 +79,6 @@ export class OpenCodeTextGenerationPromptResponseError extends Schema.TaggedErro
     providerErrorName: Schema.optional(Schema.String),
     statusCode: Schema.optional(Schema.Int),
     serverFault: Schema.optional(Schema.Boolean),
-    usageLimit: Schema.Boolean,
     cause: Schema.Defect(),
   },
 ) {
@@ -122,14 +117,7 @@ export class OpenCodeTextGenerationEmptyOutputError extends Schema.TaggedError<O
   }
 }
 
-// A bare 429 or a reference to usage limits can also accompany a short throttle.
-const spentAllowance = (text: string) =>
-  isClaudeAllowanceExhausted(text) ||
-  isUsageLimitResponse(text) ||
-  /^(?:daily|weekly|monthly) usage limit (?:reached|exceeded)\b/i.test(text);
-
 interface OpenCodePromptFailure {
-  readonly usageLimit: boolean;
   readonly name?: string;
   readonly statusCode?: number;
   readonly serverFault: boolean;
@@ -168,12 +156,6 @@ function getOpenCodePromptFailure(error: unknown): OpenCodePromptFailure | null 
     ...(name ? { name } : {}),
     ...(statusCode !== undefined ? { statusCode } : {}),
     serverFault,
-    usageLimit:
-      statusCode !== 402 &&
-      ["message", "responseBody"].some((key) => {
-        const text: unknown = Reflect.get(data, key);
-        return typeof text === "string" && spentAllowance(text);
-      }),
   };
 }
 
@@ -332,7 +314,6 @@ export const makeOpenCodeTextGeneration = Effect.fn("makeOpenCodeTextGeneration"
               ? { statusCode: promptFailure.statusCode }
               : {}),
             serverFault: promptFailure.serverFault,
-            usageLimit: promptFailure.usageLimit,
             cause: promptError,
           });
         }
@@ -378,7 +359,6 @@ export const makeOpenCodeTextGeneration = Effect.fn("makeOpenCodeTextGeneration"
             new TextGenerationError({
               operation: cause.operation,
               detail: openCodePromptResponseErrorDetail(cause),
-              usageLimit: cause.usageLimit,
               cause,
             }),
           ),

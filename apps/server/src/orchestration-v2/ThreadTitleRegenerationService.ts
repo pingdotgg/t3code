@@ -1,5 +1,4 @@
 import { graphemePrefix } from "@t3tools/shared/graphemes";
-import { resolveProjectScripts, setupProjectScript } from "@t3tools/shared/projectScripts";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { isAttachmentOnlyBootstrapPrompt } from "@t3tools/shared/composerContextReferences";
 import { CommandId, type MessageId, type RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
@@ -9,7 +8,7 @@ import type {
   OrchestrationV2AppThread,
   OrchestrationV2ConversationMessage,
 } from "@t3tools/contracts/orchestrationV2";
-import type { ServerSettingsError } from "@t3tools/contracts/settings";
+import { type ServerSettingsError, textGeneratorForSelection } from "@t3tools/contracts/settings";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -61,9 +60,6 @@ const isTextGenerationError = Schema.is(TextGenerationError);
 const isProjectionStoreThreadNotFoundError = Schema.is(ProjectionStoreThreadNotFoundError);
 // An auth, permission or quota refusal fails the same way on every attempt.
 const PROVIDER_REFUSAL = /\b(?:40[13]|forbidden|unauthori[sz]ed|quota|usage limit)\b/iu;
-
-const isRetryableFailure = (error: unknown) =>
-  !(isTextGenerationError(error) && (error.usageLimit || PROVIDER_REFUSAL.test(error.detail)));
 
 function failureMessage(cause: Cause.Cause<unknown>): string {
   const error = Cause.squash(cause);
@@ -182,46 +178,10 @@ const make = Effect.gen(function* () {
     },
   );
 
-  // The thread may have switched providers since its first message, so the run decides.
-  const initialRunModel = Effect.fn("ThreadTitleRegenerationService.initialRunModel")(
-    function* (
-      threadId: ThreadId,
-      messageId: MessageId,
-      requestId: CommandId,
-      projectId: OrchestrationV2AppThread["projectId"],
-      worktree: string | null,
-      blockingSetup: boolean,
-    ) {
-      const { thread, runs } = yield* threads.getThreadRecords(threadId, ["runs"], {
-        runForMessageId: messageId,
-      });
-      const run = runs.find((candidate) => candidate.userMessageId === messageId);
-      // A move, manual rename or unfinished setup can invalidate the original destination.
-      const workspace = run?.workspacePreparation;
-      if (
-        thread.titleRegeneration?.requestId !== requestId ||
-        thread.projectId !== projectId ||
-        thread.worktreePath !== worktree ||
-        // Existing worktrees release the run without observing script completion.
-        (workspace?.type === "existing_worktree" &&
-          (blockingSetup || workspace.worktreePath !== worktree)) ||
-        (workspace?.type === "worktree" && worktree === null) ||
-        (worktree !== null &&
-          (run?.status === "preparing" || (run?.startedAt === null && run.completedAt !== null)))
-      )
-        return undefined;
-      return run?.modelSelection;
-    },
-    Effect.orElseSucceed(() => undefined),
-  );
-
   const execute: ThreadTitleRegenerationService["Service"]["execute"] = Effect.fn(
     "ThreadTitleRegenerationService.execute",
   )(function* (input) {
-    // The same deadline covers loading the thread, retries and any backup. If it expires
-    // during fallback, keep the original refusal and its reset guidance.
-    let refusal: TextGenerationError | undefined;
-    const { kind } = input;
+    let usedAgent = false;
     const outcome: Outcome | { readonly status: "stale" } = yield* Effect.gen(function* () {
       const projection = yield* threads.getThreadRecords(
         input.threadId,
@@ -290,6 +250,10 @@ const make = Effect.gen(function* () {
       const worktreeExists =
         worktreePath !== null &&
         (yield* fileSystem.exists(worktreePath).pipe(Effect.orElseSucceed(() => false)));
+      usedAgent = !textGeneratorForSelection(
+        settings,
+        settings.textGenerationModelSelection.instanceId,
+      );
       const result = yield* textGeneration.generateThreadTitle({
         cwd: worktreeExists ? worktreePath : project.value.workspaceRoot,
         message: context.message,
@@ -300,25 +264,6 @@ const make = Effect.gen(function* () {
         ...(referencedTitles.length === 0 ? {} : { referencedThreadTitles: referencedTitles }),
         instructions: settings.threadTitleInstructions,
         modelSelection: settings.textGenerationModelSelection,
-        ...(kind.type === "initial"
-          ? {
-              resolveNamingBackup: (failure: TextGenerationError) => {
-                refusal = failure;
-                const scripts = resolveProjectScripts(settings, {
-                  id: projection.thread.projectId,
-                  scripts: project.value.scripts,
-                });
-                return initialRunModel(
-                  input.threadId,
-                  kind.messageId,
-                  input.requestId,
-                  projection.thread.projectId,
-                  worktreeExists ? worktreePath : null,
-                  setupProjectScript(scripts)?.async === false,
-                );
-              },
-            }
-          : {}),
         projectId: projection.thread.projectId,
       });
       if (result.declined) {
@@ -336,13 +281,14 @@ const make = Effect.gen(function* () {
       Effect.retry({
         times: input.kind.type === "initial" ? 2 : 0,
         schedule: Schedule.exponential("2 seconds"),
-        while: isRetryableFailure,
+        // Agent naming has already tried its eligible providers. Do not start over.
+        while: (error) =>
+          !isTextGenerationError(error) || (!usedAgent && !PROVIDER_REFUSAL.test(error.detail)),
       }),
       timeoutResponse({
         operation: "generateThreadTitle",
         responseTimeout: input.kind.type === "initial" ? INITIAL_TITLE_TIMEOUT : undefined,
       }),
-      Effect.mapError((error) => refusal ?? error),
       Effect.catchCause((cause) =>
         Cause.hasInterruptsOnly(cause)
           ? Effect.interrupt

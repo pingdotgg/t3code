@@ -2,7 +2,6 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it } from "@effect/vitest";
 import { ProjectId } from "@t3tools/contracts/baseSchemas";
-import { TextGenerationError } from "@t3tools/contracts/git";
 import { DEFAULT_TEXT_GENERATION_MODEL_BY_PROVIDER } from "@t3tools/contracts/model";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
@@ -20,7 +19,7 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
-import { expect, vi } from "vite-plus/test";
+import { expect } from "vite-plus/test";
 
 import * as Calls from "../../testkit/story/Calls.ts";
 import * as StubAdapter from "../../testkit/story/StubAdapter.ts";
@@ -53,19 +52,13 @@ const makeTestOrchestrationAdapter = (instanceId: ProviderInstanceId, driver: Pr
 
 const makeRecordingTextGeneration = (
   calls: ModelSelection[],
-  reply: string | TextGenerationError,
+  replyJson: string,
   options: { readonly investigatesCheckout?: boolean } = {},
 ) => {
   const runner: TextGenerationOperations.Runner = (request) =>
     Effect.sync(() => {
       calls.push(request.modelSelection);
-    }).pipe(
-      Effect.andThen(
-        typeof reply === "string"
-          ? TextGenerationOperations.decodeJsonReply(request, "Test", reply)
-          : Effect.fail(reply),
-      ),
-    );
+    }).pipe(Effect.andThen(TextGenerationOperations.decodeJsonReply(request, "Test", replyJson)));
   return TextGenerationOperations.fromRunner(
     "Test",
     options.investigatesCheckout === false
@@ -104,31 +97,24 @@ const layerEmptySourceControlRegistry = Layer.effect(
 const PREFLIGHT_PRIMARY_STATES = [
   "ready",
   "pending",
+  "two failures",
+  "all fail",
   "exhausted",
   "not installed",
   "disabled",
   "disabled, thread default model cannot generate text",
   "disabled, fallback disabled for project",
-  "sharing limit",
-  "ambiguous throttle",
 ] as const;
 
 it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (primaryState) =>
   Effect.gen(function* () {
     const primary = ProviderInstanceId.make("codex");
-    let workspaceLogin = false;
     const fallback = ProviderInstanceId.make("claude_work");
     const projectId = ProjectId.make("project-a");
-    const refusal = primaryState === "sharing limit" || primaryState === "ambiguous throttle";
     const selection = {
       instanceId: primary,
       model: "chat-model",
       options: [{ id: "effort", value: "high" }],
-    };
-    const threadModelSelection = {
-      instanceId: fallback,
-      model: "work/naming-model",
-      options: [{ id: "contextWindow", value: "standard" }],
     };
     const threadDefault = {
       instanceId: fallback,
@@ -136,18 +122,11 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
       options: [{ id: "thinking", value: false }],
     };
     const calls: ModelSelection[] = [];
-    const original = new TextGenerationError({
-      operation: "generateThreadTitle",
-      detail: "Usage limit reached. Resets at 12:00.",
-      usageLimit: primaryState === "sharing limit",
-    });
-    const backup = makeRecordingTextGeneration(calls, JSON.stringify({ title: "Generated title" }));
-    const backupTitle = vi.spyOn(backup, "generateThreadTitle");
-    const ids = refusal
-      ? [primary, ProviderInstanceId.make("claudeAgent"), fallback]
-      : [primary, fallback];
+    const retry = primaryState === "two failures" || primaryState === "all fail";
+    const gemini = ProviderInstanceId.make("antigravity");
+    const ids = retry ? [primary, fallback, gemini] : [primary, fallback];
     const instances: ProviderInstance[] = ids.map((instanceId) => {
-      const driver = ProviderDriverKind.make(instanceId === primary ? "codex" : "claudeAgent");
+      const driver = ProviderDriverKind.make(instanceId === fallback ? "claudeAgent" : instanceId);
       const snapshot: ServerProvider = {
         instanceId,
         driver,
@@ -157,7 +136,10 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
         auth: { status: "authenticated" },
         version: null,
         checkedAt: "1970-01-01T00:00:00Z",
-        models: [],
+        models:
+          instanceId === gemini
+            ? [{ slug: "gemini-4-neon", name: "Neon", isCustom: false, capabilities: null }]
+            : [],
         slashCommands: [],
         skills: [],
         ...(primaryState === "pending" && instanceId === primary
@@ -198,25 +180,19 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
         continuationIdentity: { driverKind: driver, continuationKey: instanceId },
         displayName: undefined,
         enabled: true,
-        usageLimitKeyForCwd: (cwd) =>
-          Effect.succeed(
-            workspaceLogin && cwd === "/tmp" ? { key: "work", usageLimits: undefined } : undefined,
-          ),
         snapshot: makeStaticSnapshot(snapshot),
         orchestrationAdapter: makeTestOrchestrationAdapter(instanceId, driver),
-        textGeneration:
-          instanceId === fallback
-            ? backup
-            : makeRecordingTextGeneration(
-                calls,
-                instanceId === primary && refusal
-                  ? original
-                  : JSON.stringify({ title: "Generated title" }),
-              ),
+        textGeneration: makeRecordingTextGeneration(
+          calls,
+          retry && (instanceId !== fallback || primaryState === "all fail")
+            ? "invalid reply"
+            : JSON.stringify({ title: "Generated title" }),
+        ),
       };
     });
     const settingsLayer = ServerSettings.layerTest({
       providerInstances: {
+        [gemini]: { driver: ProviderDriverKind.make("antigravity"), enabled: true, config: {} },
         [fallback]: {
           driver: ProviderDriverKind.make("claudeAgent"),
           config: { customModels: [threadDefault.model] },
@@ -231,10 +207,7 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
           }
         : {}),
     });
-    const [service, settings] = yield* Effect.all([
-      TextGeneration.make,
-      ServerSettings.ServerSettingsService,
-    ]).pipe(
+    const service = yield* TextGeneration.make.pipe(
       Effect.provide(
         Layer.mergeAll(
           layerProviderInstanceRegistry(instances),
@@ -253,88 +226,30 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
         ).pipe(Layer.provideMerge(settingsLayer)),
       ),
     );
-    const generate = service.generateThreadTitle({
-      resolveNamingBackup: () =>
-        Effect.succeed({
-          ...threadModelSelection,
-          options: [...threadModelSelection.options, { id: "effort", value: "high" }],
-        }),
-      cwd: "/tmp",
-      message: "hello ![private](t3-context://v1/image/private)",
-      attachments: [
-        { type: "image", id: "private", name: "private.png", mimeType: "image/png", sizeBytes: 42 },
-      ],
-      linkedContext: "Private issue",
-      forkSource: { title: "Private title", history: "Private history" },
-      modelSelection:
-        primaryState === "disabled, thread default model cannot generate text"
-          ? threadDefault
-          : selection,
-      projectId,
-    });
-    const generated = yield* Effect.exit(generate);
+    const generated = yield* service
+      .generateThreadTitle({
+        cwd: "/tmp",
+        message: "hello",
+        linkedContext: "",
+        modelSelection:
+          primaryState === "disabled, thread default model cannot generate text"
+            ? threadDefault
+            : selection,
+        projectId,
+      })
+      .pipe(Effect.exit);
+    if (retry) {
+      expect(calls).toEqual([
+        selection,
+        { instanceId: gemini, model: "gemini-4-neon" },
+        threadDefault,
+      ]);
+      expect(Exit.isSuccess(generated)).toBe(primaryState === "two failures");
+      return;
+    }
     if (primaryState === "disabled, fallback disabled for project") {
       expect(Exit.isFailure(generated)).toBe(true);
       expect(calls).toEqual([]);
-      return;
-    }
-    if (refusal) {
-      const switches = primaryState === "sharing limit";
-      expect(Exit.isSuccess(generated)).toBe(switches);
-      expect(calls).toEqual(switches ? [selection, threadModelSelection] : [selection]);
-      const noCaption =
-        "Ultrathink:\n![img](t3-context://v1/image/img) [file](t3-context://v1/file/file)";
-      const chips = yield* service
-        .generateThreadTitle({
-          cwd: "/tmp",
-          message: noCaption,
-          modelSelection: selection,
-          resolveNamingBackup: () => Effect.succeed(threadModelSelection),
-          projectId,
-        })
-        .pipe(Effect.exit);
-      expect(Exit.isFailure(chips)).toBe(true);
-      expect(calls).toEqual(
-        switches ? [selection, threadModelSelection, selection] : [selection, selection],
-      );
-      if (switches) {
-        expect(backupTitle).toHaveBeenCalledWith({
-          cwd: "/tmp",
-          message: "hello",
-          modelSelection: threadModelSelection,
-        });
-        workspaceLogin = true;
-        expect(yield* Effect.flip(generate)).toBe(original);
-        expect(backupTitle).toHaveBeenCalledTimes(1);
-        workspaceLogin = false;
-        backupTitle.mockReturnValueOnce(
-          Effect.fail(
-            new TextGenerationError({
-              operation: "generateThreadTitle",
-              detail: "Backup failed.",
-            }),
-          ),
-        );
-        expect(yield* Effect.flip(generate)).toBe(original);
-        const backupBranch = vi.spyOn(backup, "generateBranchName");
-        const refused = yield* service
-          .generateBranchName({
-            cwd: "/root",
-            message: "hello",
-            modelSelection: selection,
-            projectId,
-            responseTimeout: "20 seconds",
-            resolveNamingBackup: () => Effect.succeed(threadModelSelection),
-            backupCwd: settings
-              .updateProjectSettingsOverrides(projectId, () => ({
-                providerInstances: { [fallback]: { enabled: false } },
-              }))
-              .pipe(Effect.orDie, Effect.as("/worktree")),
-          })
-          .pipe(Effect.flip);
-        expect(refused).toBe(original);
-        expect(backupBranch).not.toHaveBeenCalled();
-      }
       return;
     }
     expect(generated).toEqual(Exit.succeed({ title: "Generated title" }));

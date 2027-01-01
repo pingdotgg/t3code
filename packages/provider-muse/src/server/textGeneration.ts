@@ -21,6 +21,7 @@ import {
   type MuseSdkHost,
 } from "./sdk.ts";
 import { museModelCapabilities, resolveMuseReasoningEffort } from "./modelCatalog.ts";
+import { isMuseUsageLimitFailure } from "./usageLimits.ts";
 import type { ProviderTextGeneration } from "@t3tools/provider-core/server/textGeneration";
 import {
   generatedThreadTitle,
@@ -96,27 +97,17 @@ class MuseTurnFailure extends Schema.TaggedError<MuseTurnFailure>()("MuseTurnFai
 }
 const isMuseTurnFailure = Schema.is(MuseTurnFailure);
 
-function museFailure(cause: unknown) {
+function museFailureDetail(cause: unknown): string {
   const error =
     isMuseSdkError(cause) && isMuseTurnFailure(cause.cause) ? cause.cause.turnError : undefined;
   // Muse sends `quota` only for quota exhaustion, which it still labels `modelError`.
-  if (
-    error &&
-    (error.quota != null ||
-      (/\b429\b/.test(error.message) && /\bsubscription quota exhausted\b/i.test(error.message)))
-  )
-    return {
-      detail: "Muse Code usage limit reached. Try again after it resets.",
-      usageLimit: true,
-    };
+  if (error?.quota !== undefined || isMuseUsageLimitFailure(error?.message))
+    return "Muse Code usage limit reached. Try again after it resets.";
   if (error?.kind === "authRequired")
-    return { detail: "Muse Code is not signed in. Run `muse login` on this T3 server host." };
+    return "Muse Code is not signed in. Run `muse login` on this T3 server host.";
   if (error?.kind === "modelError")
-    return { detail: "Muse Code's model request failed. Try again or choose another Muse model." };
-  return {
-    detail:
-      "Muse Code text generation failed. Check Muse login and availability on this T3 server host.",
-  };
+    return "Muse Code's model request failed. Try again or choose another Muse model.";
+  return "Muse Code text generation failed. Check Muse login and availability on this T3 server host.";
 }
 
 async function generateMuseText(
@@ -320,7 +311,7 @@ export const makeMuseTextGeneration = Effect.fn("makeMuseTextGeneration")(functi
         (cause) =>
           new TextGenerationError({
             operation,
-            ...museFailure(cause),
+            detail: museFailureDetail(cause),
             cause,
           }),
       ),
@@ -383,7 +374,7 @@ export const makeMuseTextGeneration = Effect.fn("makeMuseTextGeneration")(functi
     }).pipe(
       timeoutResponse({ operation: "generateBranchName", responseTimeout: input.responseTimeout }),
     );
-    return { branch: formatGeneratedBranchName(generated.branch, input.naming) };
+    return { branch: formatGeneratedBranchName(generated.branch) };
   });
   const generateThreadTitle: ProviderTextGeneration["generateThreadTitle"] = Effect.fn(
     "MuseTextGeneration.generateThreadTitle",

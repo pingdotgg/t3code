@@ -3,7 +3,7 @@ import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import { isCursorAgentSdkRunnerError } from "./CursorAgentSdk.ts";
 
 // The SDK maps backend details to codes like PRO_USER_USAGE_LIMIT or RATE_LIMITED, without a status.
-const USAGE_LIMIT_CODE = /^(?:\w*_)?usage_limit$/i;
+const USAGE_LIMIT_CODE = /^\w*_usage_limit$/i;
 // Short rate limits and capacity shortages. Cursor also sends spent allowances as RATE_LIMITED*.
 const RATE_LIMIT_CODE =
   /^(?:resource_exhausted|rate_limited(?:_changeable)?|\w*_rate_limit(?:_exceeded)?)$/i;

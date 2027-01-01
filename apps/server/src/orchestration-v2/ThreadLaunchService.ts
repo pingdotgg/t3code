@@ -40,7 +40,6 @@ import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
-import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -163,7 +162,6 @@ type PreparationInput = Pick<
   | "commandId"
   | "projectId"
   | "workspaceStrategy"
-  | "modelSelection"
   | "initialMessage"
   | "linkOrigin"
   | "projectCheckStartedAt"
@@ -455,24 +453,6 @@ const make = Effect.gen(function* () {
       maxRuntimeMode,
     );
   });
-
-  const preparationMessage = (
-    run: OrchestrationV2ThreadProjection["runs"][number] | undefined,
-    message: OrchestrationV2ThreadProjection["messages"][number] | undefined,
-  ): Pick<PreparationInput, "initialMessage"> =>
-    run === undefined || message === undefined
-      ? {}
-      : {
-          initialMessage: {
-            text: message.text,
-            attachments: message.attachments,
-            ...(message.scheduledTaskId === undefined
-              ? {}
-              : { scheduledTaskId: message.scheduledTaskId }),
-            ...(message.context ? { context: message.context } : {}),
-            ...(run.outputSchema === undefined ? {} : { outputSchema: run.outputSchema }),
-          },
-        };
 
   // Who sent a run's message asked for the run; preparing it again asks for the same run.
   const askedByAgent = (
@@ -796,11 +776,6 @@ const make = Effect.gen(function* () {
     const projectCommandsNow = projectCommandsFor(input, threadId);
     yield* Effect.gen(function* () {
       const initialMessage = input.initialMessage;
-      // Blocking setup can configure the run's login. The primary can still start early.
-      const branchCheckout =
-        input.workspaceStrategy.type !== "root" && initialMessage
-          ? yield* Deferred.make<string | null>()
-          : undefined;
       const generateBranchNameFor = Effect.fn("ThreadLaunchService.generateBranchNameFor")(
         function* (cwd: string, message: ThreadLaunchInitialMessage) {
           const settings = resolveProjectSettings(
@@ -847,8 +822,6 @@ const make = Effect.gen(function* () {
             ...(message.context ? { context: message.context } : {}),
             modelSelection,
             projectId: input.projectId,
-            resolveNamingBackup: () => Effect.succeed(input.modelSelection),
-            ...(branchCheckout ? { backupCwd: Deferred.await(branchCheckout) } : {}),
             responseTimeout: BRANCH_NAME_TIMEOUT,
           });
         },
@@ -1382,12 +1355,6 @@ const make = Effect.gen(function* () {
         }
       } else {
         yield* setupTracker.stageStatus(threadId, "setup-script", "skipped");
-      }
-      // An existing checkout can start a blocking script without observing its completion.
-      // In that case there is no confirmed login for an automatic backup.
-      if (branchCheckout) {
-        const unobserved = setup.status === "started" && !setup.async && !setup.completion;
-        yield* Deferred.succeed(branchCheckout, unobserved ? null : worktreePath);
       }
       // The agent must start on the branch name the thread will show.
       if (branchRename !== null) yield* Fiber.join(branchRename);
@@ -1967,11 +1934,7 @@ const make = Effect.gen(function* () {
                 : retryStrategy;
           // The thread's link decides, as it does when preparation is retried: a request
           // that reuses a thread names none.
-          const {
-            linkOrigin: _requestLinkOrigin,
-            initialMessage: requestMessage,
-            ...preparation
-          } = input;
+          const { linkOrigin: _requestLinkOrigin, ...preparation } = input;
           // The accepted run's message says who asked, as it does when preparation is
           // retried: a request that repeats the launch may name someone else.
           const acceptedRun = current?.runs.find((run) => run.id === runId);
@@ -1983,15 +1946,15 @@ const make = Effect.gen(function* () {
                     messageIds: [acceptedRun.userMessageId],
                   })
                   .pipe(Effect.mapError(mapError(input, "update-thread", threadId)))).messages;
-          const acceptedMessage = acceptedMessages?.find(
-            (message) => message.id === acceptedRun?.userMessageId,
-          );
           const askedBy =
-            current === null || acceptedRun === undefined
+            current === null || acceptedRun === undefined || acceptedMessages === null
               ? input.createdBy === "agent"
-                ? { askedByAgent: { threadId: requestMessage?.senderThreadId } }
+                ? { askedByAgent: { threadId: input.initialMessage?.senderThreadId } }
                 : {}
-              : askedByAgent(current.thread, acceptedMessage);
+              : askedByAgent(
+                  current.thread,
+                  acceptedMessages.find((message) => message.id === acceptedRun.userMessageId),
+                );
           // The earlier attempt's workspace commands are already recorded, so a resumed
           // setup needs its own ids to bind the new worktree.
           const commandId = resumesEmptyWorktree
@@ -2000,8 +1963,6 @@ const make = Effect.gen(function* () {
           yield* schedulePreparation(
             {
               ...preparation,
-              ...preparationMessage(acceptedRun, acceptedMessage),
-              modelSelection: acceptedRun?.modelSelection ?? committedThread.modelSelection,
               commandId,
               ...askedBy,
               workspaceStrategy: preparationStrategy,
@@ -2126,12 +2087,23 @@ const make = Effect.gen(function* () {
       {
         commandId: input.commandId,
         projectId: thread.projectId,
-        modelSelection: run.modelSelection,
         workspaceStrategy: reuse?.strategy ?? workspacePreparation,
         ...(thread.linkOrigin === undefined ? {} : { linkOrigin: thread.linkOrigin }),
         ...askedByAgent(thread, message),
         ...(reuse === null ? {} : { reusedWorktree: reuse.reusedWorktree }),
-        ...preparationMessage(run, message),
+        ...(message === undefined
+          ? {}
+          : {
+              initialMessage: {
+                text: message.text,
+                attachments: message.attachments,
+                ...(message.scheduledTaskId === undefined
+                  ? {}
+                  : { scheduledTaskId: message.scheduledTaskId }),
+                ...(message.context ? { context: message.context } : {}),
+                ...(run.outputSchema === undefined ? {} : { outputSchema: run.outputSchema }),
+              },
+            }),
       },
       input.threadId,
       run.id,
