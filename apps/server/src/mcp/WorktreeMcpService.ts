@@ -18,6 +18,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import type * as PlatformError from "effect/PlatformError";
 
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
@@ -71,6 +72,7 @@ const asOperationFailed = (prefix: string) =>
 const make = Effect.gen(function* () {
   const random = yield* SecureRandom.SecureRandom;
   const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
   const threadManagement = yield* ThreadManagementService.ThreadManagementService;
   const projects = yield* ProjectService.ProjectService;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
@@ -553,6 +555,18 @@ const make = Effect.gen(function* () {
     },
   );
 
+  // A removed worktree's leftover folder has no `.git`, so Git answers for a repository around it.
+  const isOwnCheckout = (worktreePath: string) =>
+    fileSystem
+      .exists(path.join(worktreePath, ".git"))
+      .pipe(
+        Effect.flatMap((hasGit) =>
+          hasGit
+            ? gitWorkflow.repositoryRoot(worktreePath).pipe(Effect.map((root) => root !== null))
+            : Effect.succeed(false),
+        ),
+      );
+
   const status: WorktreeMcpService["Service"]["status"] = Effect.fn("WorktreeMcpService.status")(
     function* (callerScope) {
       yield* requireCapability(callerScope);
@@ -567,13 +581,12 @@ const make = Effect.gen(function* () {
         worktreePath === null
           ? recordedBranch
           : yield* gitWorkflow.currentBranch(worktreePath).pipe(
-              // A detached HEAD has no branch. Keep the record only if the checkout is unavailable.
               Effect.filterOrElse(
                 (branch) => branch !== null || recordedBranch === null,
                 () =>
-                  gitWorkflow
-                    .repositoryRoot(worktreePath)
-                    .pipe(Effect.map((root) => (root === null ? recordedBranch : null))),
+                  isOwnCheckout(worktreePath).pipe(
+                    Effect.map((detached) => (detached ? null : recordedBranch)),
+                  ),
               ),
               Effect.orElseSucceed(() => recordedBranch),
             );
@@ -622,6 +635,7 @@ export const layer: Layer.Layer<
   never,
   | SecureRandom.SecureRandom
   | FileSystem.FileSystem
+  | Path.Path
   | ThreadManagementService.ThreadManagementService
   | ProjectService.ProjectService
   | ServerSettings.ServerSettingsService
