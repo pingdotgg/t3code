@@ -20,6 +20,7 @@ import {
   type ServerSettings,
   resolveProjectProviderInstanceEnabled,
 } from "@t3tools/contracts/settings";
+import { UsageLimitSourceId } from "@t3tools/contracts/usageLimitSourceId";
 
 import * as DateTime from "effect/DateTime";
 
@@ -1342,4 +1343,119 @@ export function collectProviderUsageLimits(
     }
   }
   return { createdAt: DateTime.formatIso(DateTime.makeUnsafe(now)), accounts, notices };
+}
+
+const newer = <Reading extends { readonly checkedAt: string }>(left: Reading, right: Reading) =>
+  Date.parse(right.checkedAt) > Date.parse(left.checkedAt) ? right : left;
+
+/** The newest successful reading, or the newest failed one when none succeeded. */
+const freshest = (best: ServerProviderUsageLimits, next: ServerProviderUsageLimits) => {
+  const usable = limitsNotice(next) === null;
+  if (usable !== (limitsNotice(best) === null)) return usable ? next : best;
+  return newer(best, next);
+};
+
+/**
+ * The hubs only other environments read, without reset credits: one cannot be given back, and its
+ * account id may name another login by now. The newest copy of a hub decides which accounts exist.
+ */
+export function foreignUsageLimitSources(
+  environmentId: EnvironmentId,
+  serverConfigs: ReadonlyMap<
+    EnvironmentId,
+    { readonly usageLimitSources?: UsageLimitSourceSnapshots | undefined }
+  >,
+): UsageLimitSourceSnapshots {
+  const own = new Set<string>();
+  const foreign = new Map<string, UsageLimitSourceSnapshot[]>();
+  for (const [ownerId, config] of serverConfigs) {
+    for (const source of config.usageLimitSources ?? []) {
+      if (source.kind !== "cliproxy" || unreadableHub(source)) continue;
+      const identity = hubIdentity(ownerId, source);
+      if (ownerId === environmentId) own.add(identity);
+      else foreign.set(identity, [...(foreign.get(identity) ?? []), source]);
+    }
+  }
+  return [...foreign].flatMap(([identity, copies]) => {
+    if (own.has(identity)) return [];
+    const { origin, ...hub } = copies.reduce(newer);
+    return [
+      {
+        ...hub,
+        // Another machine's loopback address is not the hub an instance here is sent to.
+        ...(origin !== undefined && identity === hub.endpoint ? { origin } : {}),
+        // Ids are free-form, so this needs a character no local id holds.
+        id: UsageLimitSourceId.make(`${identity}\0`),
+        accounts: hub.accounts.map((account) => {
+          // A server keeps old bars when a read is refused, so another copy can hold newer ones.
+          const { resetCredits: _resetCredits, ...usageLimits } = copies
+            .flatMap((copy) => copy.accounts)
+            .filter(
+              (other) =>
+                other.id === account.id &&
+                (account.email ?? account.workspaceId) !== undefined &&
+                other.driver === account.driver &&
+                other.email === account.email &&
+                other.workspaceId === account.workspaceId,
+            )
+            .map((other) => other.usageLimits)
+            .reduce(freshest, account.usageLimits);
+          return { ...account, usageLimits };
+        }),
+      },
+    ];
+  });
+}
+
+/** An environment's own report, unchanged, then the accounts only `foreign` hubs hold. */
+export function collectPooledUsageLimits(
+  instanceId: ProviderInstanceId,
+  providers: readonly ServerProvider[],
+  own: UsageLimitSourceSnapshots,
+  foreign: UsageLimitSourceSnapshots,
+  now: number,
+  model: string | null,
+): UsageLimitsReport | null {
+  const report = collectProviderUsageLimits(instanceId, providers, own, now, model);
+  const selected = providers.find((provider) => provider.instanceId === instanceId);
+  if (!selected) return report;
+  const { usageLimits: _usageLimits, ...instance } = selected;
+  const others = collectProviderUsageLimits(
+    instanceId,
+    [instance],
+    instanceHubs(selected, own).length > 0 ? instanceHubs(selected, foreign) : foreign,
+    now,
+    model,
+  );
+  if (!others) return report;
+  const logins = new Map<string, AccountReport>([
+    ...providers
+      .filter((provider) => provider.enabled)
+      .map((provider) => [provider.instanceId, nativeReport(provider)] as const),
+    ...[...own, ...foreign].flatMap((source) =>
+      source.accounts.map((account) => [`${source.id}:${account.id}`, account] as const),
+    ),
+  ]);
+  const resolveKey = accountKeyResolver(logins.values());
+  const rowKey = (row: UsageLimitsReport["accounts"][number]) =>
+    resolveKey(logins.get(row.id)!) ?? row.id;
+  const shown = new Set(report?.accounts.map(rowKey));
+  const unread = (row: UsageLimitsReport["accounts"][number]) => limitsNotice(row.limits) !== null;
+  const rows = new Map<string, UsageLimitsReport["accounts"][number]>();
+  for (const row of [...others.accounts].sort(
+    (left, right) => Number(unread(left)) - Number(unread(right)),
+  )) {
+    const key = rowKey(row);
+    const listed = rows.get(key);
+    // Two hubs can hold one login. Its place in the list stays, so rows do not jump on a refresh.
+    if (shown.has(key) || (listed && freshest(listed.limits, row.limits) === listed.limits))
+      continue;
+    rows.set(key, row);
+  }
+  if (rows.size === 0) return report;
+  return {
+    createdAt: others.createdAt,
+    accounts: [...(report?.accounts ?? []), ...rows.values()],
+    notices: report?.notices ?? [],
+  };
 }

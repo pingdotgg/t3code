@@ -159,7 +159,7 @@ import {
 import { useNativeWorkspaceColumnsSupported } from "../../native/NativeWorkspaceColumns";
 import { useDeviceType, useNativeColumnLayoutMetrics } from "../../native/native-layout-metrics";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
-import { collectProviderUsageLimits } from "@t3tools/shared/usageLimits";
+import { collectPooledUsageLimits } from "@t3tools/shared/usageLimits";
 import type { ComposerEditorHandle } from "../../components/ComposerEditor";
 import type { StatusTone } from "../../components/StatusPill";
 import {
@@ -179,6 +179,7 @@ import { editPendingThreadMessage } from "../../state/edit-pending-thread-messag
 import { environmentCatalog } from "../../connection/catalog";
 import { useThreadDevicePreviewCount } from "../../state/device";
 import { ThreadBrowserFloat } from "../browser/ThreadBrowserFloat";
+import { environmentPresentations } from "../../state/presentation";
 import { previewEnvironment, useThreadServerBrowserTabCount } from "../../state/preview";
 import { useHtmlRenderTheme } from "./HtmlRenderWebView";
 import type { QueuedThreadMessage } from "../../state/thread-outbox-model";
@@ -1303,12 +1304,17 @@ function ThreadDetailBody(
   if (usageLimitsPanel !== null && usageLimitsPanel.key !== usageLimitsKey) {
     setUsageLimitsPanel(null);
   }
+  const foreignUsageLimitSources = useAtomValue(
+    environmentPresentations.foreignUsageLimitSourcesAtom(props.environmentId),
+    (foreign) => (usageLimitsPanel === null ? null : foreign),
+  );
   const usageLimitsReport =
     usageLimitsPanel !== null && usageLimitsPanel.key === usageLimitsKey
-      ? collectProviderUsageLimits(
+      ? collectPooledUsageLimits(
           props.selectedThread.modelSelection.instanceId,
           props.serverConfig?.providers ?? [],
           props.serverConfig?.usageLimitSources ?? [],
+          foreignUsageLimitSources ?? [],
           usageLimitsPanel.now,
           props.selectedThread.modelSelection.model,
         )

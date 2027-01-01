@@ -6,10 +6,11 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { UsageLimitSourceSnapshots } from "@t3tools/contracts/providerUsageLimits";
 import type { ServerProvider } from "@t3tools/contracts/server";
-import { collectProviderUsageLimits, hasProviderUsageLimits } from "@t3tools/shared/usageLimits";
+import { collectPooledUsageLimits, hasProviderUsageLimits } from "@t3tools/shared/usageLimits";
 import { useState } from "react";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
+import { environmentPresentations } from "../../state/presentation";
 import { serverEnvironment } from "../../state/server";
 import { toastManager } from "../ui/toast";
 import { usageLimitsBannerItem } from "./ComposerUsageLimits";
@@ -61,12 +62,19 @@ export function useUsageLimitsPanel(input: {
     useAtomValue(
       activePanel !== null && liveProvidersAtom !== null ? liveProvidersAtom : noLiveProvidersAtom,
     ) ?? providers;
+  const foreignSourcesAtom = environmentPresentations.foreignUsageLimitSourcesAtom(
+    providerEnvironmentId ?? environmentId,
+  );
+  const foreignSources = useAtomValue(foreignSourcesAtom, (foreign) =>
+    activePanel === null ? null : foreign,
+  );
   const report =
     activePanel !== null && providerInstanceId !== null
-      ? collectProviderUsageLimits(
+      ? collectPooledUsageLimits(
           providerInstanceId,
           liveProviders,
           sources,
+          foreignSources ?? [],
           activePanel.now,
           model,
         )
@@ -83,8 +91,12 @@ export function useUsageLimitsPanel(input: {
         )
       : null;
   // Intercept /usage-limits only when Limits has selected-provider data.
-  const offered =
-    providerDriver !== null && hasProviderUsageLimits(providerDriver, providers, sources);
+  const offered = useAtomValue(
+    foreignSourcesAtom,
+    (foreign) =>
+      providerDriver !== null &&
+      hasProviderUsageLimits(providerDriver, providers, [...sources, ...foreign]),
+  );
 
   const open = useStableCallback(() => {
     const now = Date.now();
@@ -92,7 +104,14 @@ export function useUsageLimitsPanel(input: {
       (liveProvidersAtom === null ? null : appAtomRegistry.get(liveProvidersAtom)) ?? providers;
     const nextReport =
       providerInstanceId !== null && panelKey !== null
-        ? collectProviderUsageLimits(providerInstanceId, live, sources, now, model)
+        ? collectPooledUsageLimits(
+            providerInstanceId,
+            live,
+            sources,
+            appAtomRegistry.get(foreignSourcesAtom),
+            now,
+            model,
+          )
         : null;
     if (nextReport && panelKey !== null) {
       setPanel({ key: panelKey, threadKey, now });

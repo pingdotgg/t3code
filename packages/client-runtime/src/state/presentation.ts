@@ -6,6 +6,7 @@ import {
   type ServerConfig,
   type ServerProvider,
 } from "@t3tools/contracts/server";
+import { foreignUsageLimitSources } from "@t3tools/shared/usageLimits";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
@@ -205,6 +206,12 @@ export function createEnvironmentPresentationAtoms<E>(input: {
     return previous !== null && mapsEqual(previous, next) ? previous : next;
   }).pipe(Atom.withLabel("environment-server-configs-without-providers"));
 
+  const foreignUsageLimitSourcesAtom = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make((get) => foreignUsageLimitSources(environmentId, get(serverConfigsAtom))).pipe(
+      Atom.withLabel(`environment-foreign-usage-limit-sources:${environmentId}`),
+    ),
+  );
+
   const providersByEnvironmentAtom = Atom.make((get) => {
     const next = new Map<EnvironmentId, ReadonlyArray<ServerProvider>>();
     for (const environmentId of get(input.catalogValueAtom).entries.keys()) {
@@ -252,6 +259,7 @@ export function createEnvironmentPresentationAtoms<E>(input: {
     connectionPhaseAtom,
     presentationsAtom,
     serverConfigsAtom,
+    foreignUsageLimitSourcesAtom,
     providersByEnvironmentAtom,
     presentationsWithProvidersAtom,
   };

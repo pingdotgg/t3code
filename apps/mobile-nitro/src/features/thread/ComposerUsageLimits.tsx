@@ -7,7 +7,7 @@ import type {
   UsageLimitsReport,
 } from "@t3tools/contracts/providerUsageLimits";
 import {
-  collectProviderUsageLimits,
+  collectPooledUsageLimits,
   paceOf,
   paceRemainingPercent,
   remainingPercent,
@@ -21,6 +21,7 @@ import { ScrollView, ScrollViewContent, Text, View } from "nitro-ui-renderer";
 import { useThreadPicks } from "../modelPicker/ModelPicker.tsx";
 import { ProviderIcon } from "../modelPicker/ProviderIcon.tsx";
 import { useMessages } from "../../i18n/messages.ts";
+import { environmentPresentations } from "../../state/environments.ts";
 import { preferencesAtom } from "../../state/preferences.ts";
 import { OpenLink } from "../../ui/OpenLink.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
@@ -52,12 +53,16 @@ export function ComposerUsageLimits(props: {
   const theme = useTheme();
   const m = useMessages();
   const picks = useThreadPicks(props.threadRef);
+  const foreignSources = useAtomValue(
+    environmentPresentations.foreignUsageLimitSourcesAtom(props.threadRef.environmentId),
+  );
   const report =
     picks.selection && picks.config
-      ? collectProviderUsageLimits(
+      ? collectPooledUsageLimits(
           picks.selection.instanceId,
           picks.config.providers,
           picks.config.usageLimitSources ?? [],
+          foreignSources,
           props.openedAt,
           picks.selection.model,
         )

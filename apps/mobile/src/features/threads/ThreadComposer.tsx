@@ -24,7 +24,7 @@ import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { UsageLimitsReport } from "@t3tools/contracts/providerUsageLimits";
 import type { ServerConfig as T3ServerConfig } from "@t3tools/contracts/server";
 import {
-  collectProviderUsageLimits,
+  collectPooledUsageLimits,
   hasProviderUsageLimits,
   isUsageLimitsCommand,
 } from "@t3tools/shared/usageLimits";
@@ -86,6 +86,7 @@ import type { ComposerDocumentAttachment } from "../../lib/composerContext";
 import { useProject, useProjects, useVisibleThreadShells } from "../../state/entities";
 import { useMentionableEnvironments } from "../../state/environments";
 import { useLinkedEnvironments } from "../../state/peerLinks";
+import { environmentPresentations } from "../../state/presentation";
 import { useEnvironmentScopeDenied } from "../../state/session";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 
@@ -413,15 +414,20 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const refreshProviders = useAtomCommand(serverEnvironment.refreshProviders, {
     reportFailure: false,
   });
+  const foreignSourcesAtom = environmentPresentations.foreignUsageLimitSourcesAtom(
+    props.environmentId,
+  );
+  const providerOffersUsageLimits = useAtomValue(
+    foreignSourcesAtom,
+    (foreign) =>
+      selectedProviderStatus !== null &&
+      hasProviderUsageLimits(selectedProviderStatus.driver, props.serverConfig?.providers ?? [], [
+        ...(props.serverConfig?.usageLimitSources ?? []),
+        ...foreign,
+      ]),
+  );
   // Updating a queued message saves `/usage-limits` as its text.
-  const usageLimitsOffered =
-    queuedEdit === null &&
-    selectedProviderStatus !== null &&
-    hasProviderUsageLimits(
-      selectedProviderStatus.driver,
-      props.serverConfig?.providers ?? [],
-      props.serverConfig?.usageLimitSources ?? [],
-    );
+  const usageLimitsOffered = queuedEdit === null && providerOffersUsageLimits;
   const handlesFork = queuedEdit === null && !props.redirectsApproval;
   const draftRunsLocally = composerRunsDraftLocally({
     text: draftMessage,
@@ -447,10 +453,11 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   );
   const sendLabel = sendPresentation.label;
   const openUsageLimits = useCallback(() => {
-    const report = collectProviderUsageLimits(
+    const report = collectPooledUsageLimits(
       currentModelSelection.instanceId,
       props.serverConfig?.providers ?? [],
       props.serverConfig?.usageLimitSources ?? [],
+      appAtomRegistry.get(foreignSourcesAtom),
       Date.now(),
       currentModelSelection.model,
     );
@@ -462,7 +469,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       );
     }
     return report !== null;
-  }, [currentModelSelection, props.serverConfig, onShowUsageLimits, gt]);
+  }, [currentModelSelection, props.serverConfig, foreignSourcesAtom, onShowUsageLimits, gt]);
 
   const mentionableEnvironments = useMentionableEnvironments();
   // Mentions name any model for the agent, so they aren't limited to models this thread can switch to.
