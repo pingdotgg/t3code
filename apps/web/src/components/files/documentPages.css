@@ -49,6 +49,10 @@ th {
   padding: 6px 12px;
   text-align: left;
 }
+/* A bold ODP heading is wider than plain text and would split mid-word, so it may use the cell's end padding. */
+td:has(> strong :is(p, ul, ol)) {
+  padding-inline-end: 2px;
+}
 th,
 tr:nth-child(even) {
   background: var(--background);
