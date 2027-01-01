@@ -38,6 +38,20 @@ export interface SshAuthOptions {
   readonly interactiveAuth?: boolean;
 }
 
+export interface SshAuthUrlOpenerShape {
+  readonly open: (url: string) => Effect.Effect<boolean>;
+}
+
+// Default cannot open a browser, so callers without a desktop shell still surface the link.
+export const SshAuthUrlOpener = Context.Reference<SshAuthUrlOpenerShape>(
+  "@t3tools/ssh/auth/SshAuthUrlOpener",
+  {
+    defaultValue: () => ({
+      open: () => Effect.succeed(false),
+    }),
+  },
+);
+
 export interface SshPasswordPromptShape {
   readonly isAvailable: boolean;
   readonly request: (

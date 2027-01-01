@@ -7,16 +7,18 @@ import * as Hex from "effect/encoding/Hex";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
-import { buildSshChildEnvironment, type SshAuthOptions } from "./auth.ts";
+import { buildSshChildEnvironment, SshAuthUrlOpener, type SshAuthOptions } from "./auth.ts";
 import { SshCommandError, SshInvalidTargetError } from "./errors.ts";
 
 const DEFAULT_SSH_COMMAND_TIMEOUT_MS = 60_000;
 const MAX_SSH_ERROR_OUTPUT_LENGTH = 4_000;
+const isSshCommandError = Schema.is(SshCommandError);
 
 /**
  * ssh is a real executable everywhere (`ssh.exe` on Windows), so it is always
@@ -148,19 +150,71 @@ export function getLastNonEmptyOutputLine(stdout: string): string | null {
 interface SshCommandOutput {
   stdout: string;
   stderr: string;
+  tailscaleCheckUrl?: string;
+  tailscaleCheckHandled?: boolean;
+}
+
+// Tailscale check-mode prints this exact approval URL on stderr and then waits.
+// Require trailing whitespace while ssh is still running so a URL split across
+// chunks is not treated as complete.
+const TAILSCALE_SSH_CHECK_URL = /https:\/\/login\.tailscale\.com\/a\/[A-Za-z0-9_-]{1,64}(?=[\s])/u;
+const TAILSCALE_SSH_CHECK_URL_AT_END =
+  /https:\/\/login\.tailscale\.com\/a\/[A-Za-z0-9_-]{1,64}(?=[\s]|$)/u;
+
+function findTailscaleSshCheckUrl(stderr: string, allowEnd = false): string | null {
+  return (
+    (allowEnd ? TAILSCALE_SSH_CHECK_URL_AT_END : TAILSCALE_SSH_CHECK_URL).exec(stderr)?.[0] ?? null
+  );
+}
+
+function redactTailscaleSshCheckUrls(text: string): string {
+  return text.replace(
+    /https:\/\/login\.tailscale\.com\/a\/[A-Za-z0-9_-]+/gu,
+    "https://login.tailscale.com/a/[redacted]",
+  );
+}
+
+function tailscaleCheckApprovalMessage(url: string): string {
+  return `Tailscale SSH requires approval. Open ${url} to continue.`;
 }
 
 // Appends as chunks arrive so a timeout can still report what was printed.
 const collectProcessOutput = <E>(
   stream: Stream.Stream<Uint8Array, E>,
   output: SshCommandOutput,
-  key: keyof SshCommandOutput,
-): Effect.Effect<void, E> =>
+  key: "stdout" | "stderr",
+): Effect.Effect<void, E | SshCommandError> =>
   stream.pipe(
     Stream.decodeText(),
     Stream.runForEach((chunk) =>
-      Effect.sync(() => {
+      Effect.gen(function* () {
         output[key] += chunk;
+        if (key !== "stderr" || output.tailscaleCheckHandled === true) {
+          return;
+        }
+        const url = findTailscaleSshCheckUrl(output.stderr);
+        if (url === null) {
+          return;
+        }
+        output.tailscaleCheckUrl = url;
+        output.tailscaleCheckHandled = true;
+        const opener = yield* SshAuthUrlOpener;
+        const opened = yield* opener.open(url);
+        if (opened) {
+          yield* Effect.logInfo("ssh.auth.tailscaleCheck.opened", {
+            host: "login.tailscale.com",
+          });
+          return;
+        }
+        yield* Effect.logWarning("ssh.auth.tailscaleCheck.manual", {
+          host: "login.tailscale.com",
+        });
+        return yield* new SshCommandError({
+          command: ["ssh"],
+          exitCode: null,
+          stderr: output.stderr,
+          message: tailscaleCheckApprovalMessage(url),
+        });
       }),
     ),
   );
@@ -324,28 +378,30 @@ const runSshCommandInScope = Effect.fn("ssh/command.runSshCommand.inScope")(func
     ],
     { concurrency: "unbounded" },
   ).pipe(
-    Effect.mapError(
-      (cause) =>
-        new SshCommandError({
-          command: ["ssh", ...args],
-          exitCode: null,
-          stderr: "",
-          message:
-            cause instanceof Error ? cause.message : `Failed to run SSH command for ${hostSpec}.`,
-          cause,
-        }),
+    Effect.mapError((cause) =>
+      isSshCommandError(cause)
+        ? cause
+        : new SshCommandError({
+            command: ["ssh", ...args],
+            exitCode: null,
+            stderr: "",
+            message:
+              cause instanceof Error ? cause.message : `Failed to run SSH command for ${hostSpec}.`,
+            cause,
+          }),
     ),
   );
 
   const { stdout, stderr } = output;
   if (exitCode !== 0) {
     const diagnosticStdout = redactSshErrorOutput(stdout, input.keepErrorOutputTail);
+    const diagnosticStderr = redactTailscaleSshCheckUrls(stderr);
     yield* Effect.logWarning("ssh.command.failed", {
       ...sshTargetLogFields(target),
       command: ["ssh", ...args],
       exitCode,
       stdout: diagnosticStdout,
-      stderr,
+      stderr: diagnosticStderr,
     });
     return yield* new SshCommandError({
       command: ["ssh", ...args],
@@ -353,17 +409,19 @@ const runSshCommandInScope = Effect.fn("ssh/command.runSshCommand.inScope")(func
       stdout: diagnosticStdout,
       stderr,
       message:
-        hostKeyVerificationMessage({
-          target,
-          hostSpec,
-          stderr,
-          platform: yield* HostProcess.Platform,
-        }) ??
-        normalizeSshErrorMessage({
-          stdout: diagnosticStdout,
-          stderr,
-          fallbackMessage: `SSH command failed for ${hostSpec} (exit ${exitCode}).`,
-        }),
+        output.tailscaleCheckUrl !== undefined
+          ? tailscaleCheckApprovalMessage(output.tailscaleCheckUrl)
+          : (hostKeyVerificationMessage({
+              target,
+              hostSpec,
+              stderr,
+              platform: yield* HostProcess.Platform,
+            }) ??
+            normalizeSshErrorMessage({
+              stdout: diagnosticStdout,
+              stderr,
+              fallbackMessage: `SSH command failed for ${hostSpec} (exit ${exitCode}).`,
+            })),
     });
   }
 
@@ -394,6 +452,8 @@ export const runSshCommand = Effect.fn("ssh/command.runSshCommand")(function* (
         onNone: Effect.fnUntraced(function* () {
           const diagnosticStdout = redactSshErrorOutput(output.stdout, input.keepErrorOutputTail);
           const { stderr } = output;
+          const tailscaleCheckUrl =
+            output.tailscaleCheckUrl ?? findTailscaleSshCheckUrl(stderr, true);
           yield* Effect.logWarning("ssh.command.timedOut", {
             ...sshTargetLogFields(target),
             timeoutMs: input.timeoutMs ?? DEFAULT_SSH_COMMAND_TIMEOUT_MS,
@@ -401,14 +461,17 @@ export const runSshCommand = Effect.fn("ssh/command.runSshCommand")(function* (
             preHostArgs: input.preHostArgs ?? [],
             hasStdin: input.stdin !== undefined,
             stdout: diagnosticStdout,
-            stderr,
+            stderr: redactTailscaleSshCheckUrls(stderr),
           });
           return yield* new SshCommandError({
             command: ["ssh"],
             exitCode: null,
             stdout: diagnosticStdout,
             stderr,
-            message: `SSH command timed out after ${input.timeoutMs ?? DEFAULT_SSH_COMMAND_TIMEOUT_MS}ms.`,
+            message:
+              tailscaleCheckUrl === null || tailscaleCheckUrl === undefined
+                ? `SSH command timed out after ${input.timeoutMs ?? DEFAULT_SSH_COMMAND_TIMEOUT_MS}ms.`
+                : tailscaleCheckApprovalMessage(tailscaleCheckUrl),
           });
         }),
       }),
