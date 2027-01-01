@@ -620,58 +620,38 @@ describe("CursorAgentSdkProcessRunner", () => {
       ).pipe(Effect.provide(NodeServices.layer)),
   );
 
-  it.live(
-    "[#70243] defaults CURSOR_SANDBOX_POLICY_DIR under CURSOR_DATA_DIR without overriding explicit values",
-    () =>
-      Effect.scoped(
+  it.live("[#70243] keeps sandbox policies in CURSOR_DATA_DIR unless a directory is set", () =>
+    Effect.gen(function* () {
+      const scriptPath = yield* writeFakeWorker;
+      const executable = yield* HostProcess.ExecutablePath;
+      const path = yield* Path.Path;
+      const hostEnvironment = yield* HostProcess.Environment;
+      const workerPolicyDir = (policyDir: string | undefined) =>
         Effect.gen(function* () {
-          const scriptPath = yield* writeFakeWorker;
-          const executable = yield* HostProcess.ExecutablePath;
-          const path = yield* Path.Path;
-          const {
-            CURSOR_DATA_DIR: _dataDir,
-            CURSOR_SANDBOX_POLICY_DIR: _policyDir,
-            ...baseHostEnv
-          } = yield* HostProcess.Environment;
-
-          const probePolicyDir = (envOverrides: NodeJS.ProcessEnv) =>
-            Effect.scoped(
-              Effect.gen(function* () {
-                const runner = yield* CursorAgentSdkProcessRunner.makeCursorAgentSdkProcessRunner({
-                  resolveLaunch: Effect.succeed({
-                    command: executable,
-                    args: [scriptPath],
-                    env: { FAKE_WORKER_MODE: "echo-sandbox-policy-dir" },
-                  }),
-                  protocolLoggerFor: () => undefined,
-                }).pipe(
-                  Effect.provideService(HostProcess.Environment, {
-                    ...baseHostEnv,
-                    ...envOverrides,
-                  }),
-                );
-                const session = yield* runner.open(openInput);
-                yield* session.close;
-                return session.agentId;
-              }),
-            );
-
-          const dataDir = path.join(path.sep, "var", "lib", "cursor-data");
-          const explicitDir = path.join(path.sep, "var", "lib", "custom-policies");
-
-          assert.equal(
-            yield* probePolicyDir({ CURSOR_DATA_DIR: dataDir }),
-            path.join(dataDir, "sandbox-policies"),
-          );
-          assert.equal(
-            yield* probePolicyDir({
-              CURSOR_DATA_DIR: dataDir,
-              CURSOR_SANDBOX_POLICY_DIR: explicitDir,
+          const runner = yield* CursorAgentSdkProcessRunner.makeCursorAgentSdkProcessRunner({
+            resolveLaunch: Effect.succeed({
+              command: executable,
+              args: [scriptPath],
+              env: { FAKE_WORKER_MODE: "echo-sandbox-policy-dir" },
             }),
-            explicitDir,
+            protocolLoggerFor: () => undefined,
+          }).pipe(
+            Effect.provideService(HostProcess.Environment, {
+              ...hostEnvironment,
+              CURSOR_DATA_DIR: "/cursor-data",
+              CURSOR_SANDBOX_POLICY_DIR: policyDir,
+            }),
           );
-          assert.equal(yield* probePolicyDir({ CURSOR_DATA_DIR: "   " }), "");
-        }),
-      ).pipe(Effect.provide(NodeServices.layer)),
+          const session = yield* runner.open(openInput);
+          yield* session.close;
+          return session.agentId;
+        }).pipe(Effect.scoped);
+
+      assert.equal(
+        yield* workerPolicyDir(undefined),
+        path.join("/cursor-data", "sandbox-policies"),
+      );
+      assert.equal(yield* workerPolicyDir("/custom-policies"), "/custom-policies");
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 });

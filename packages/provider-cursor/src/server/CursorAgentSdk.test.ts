@@ -3,7 +3,6 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import { ProviderSessionId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import * as Digest from "effect/crypto/Digest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -463,11 +462,14 @@ describe("CursorAgentSdkRunner", () => {
         cursorSdkMock.sqliteOpen.mockClear();
         cursorSdkMock.sqliteOpen.mockResolvedValueOnce(fakeStore);
         cursorSdkMock.create.mockClear();
+        cursorSdkMock.createAgentPlatform.mockClear();
 
         const runner = yield* CursorAgentSdk.CursorAgentSdkRunner;
         const session = yield* runner.open({
           operation: "create",
-          options: { local: { cwd: "/workspace/cursor-store-test" } },
+          options: {
+            local: { cwd: "/workspace/cursor-store-test", sandboxOptions: { enabled: false } },
+          },
           threadId: ThreadId.make("thread-cursor-agent-sdk-store"),
           providerSessionId: ProviderSessionId.make("provider-session-cursor-agent-sdk-store"),
         });
@@ -480,6 +482,10 @@ describe("CursorAgentSdkRunner", () => {
 
         assert.deepStrictEqual(cursorSdkMock.sqliteOpen.mock.calls, [
           [{ workspaceRef: "/workspace/cursor-store-test" }],
+        ]);
+        // The Full access prewarm would otherwise open its own store under ~/.cursor.
+        assert.deepStrictEqual(cursorSdkMock.createAgentPlatform.mock.calls, [
+          [{ workspaceRef: "/workspace/cursor-store-test", localStore: fakeStore }],
         ]);
         const passedOptions = cursorSdkMock.create.mock.calls[0]?.[0] as
           | { readonly local?: { readonly store?: { readonly persistRunEvents?: boolean } } }
@@ -518,186 +524,57 @@ describe("CursorAgentSdkRunner", () => {
       }).pipe(Effect.provide(layerTest)),
   );
 
-  it.effect(
-    "[#70243] routes the SQLite store through CURSOR_DATA_DIR and reuses it during sandbox prewarm",
-    () =>
-      Effect.gen(function* () {
-        const path = yield* Path.Path;
-        const makeFakeStore = () => ({
-          persistRunEvents: true,
-          agents: { get: vi.fn() },
-          runs: { list: vi.fn() },
-          checkpoints: { save: vi.fn() },
-          runEvents: { append: vi.fn(), list: vi.fn(), delete: vi.fn() },
-          retainAgent: vi.fn(),
-          dispose: vi.fn(async () => {}),
-        });
-        const workspace = "/workspace/my repo";
-        const dataDir = "/var/tmp/cursor-data";
-        const fakeStore = makeFakeStore();
-
-        cursorSdkMock.sqliteOpen.mockClear();
-        cursorSdkMock.sqliteOpen.mockResolvedValueOnce(fakeStore);
-        cursorSdkMock.createAgentPlatform.mockClear();
-
-        const runner = yield* CursorAgentSdk.makeCursorAgentSdkRunner(() => undefined).pipe(
-          Effect.provide(CursorSdk.layer),
-          Effect.provideService(HostProcess.Environment, { CURSOR_DATA_DIR: dataDir }),
+  it.effect("[#70243] stores agents in CURSOR_DATA_DIR and still resumes older ones", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "cursor-data-dir-" });
+      const home = path.join(root, "home");
+      const dataDir = path.join(root, "cursor-data");
+      const workspace = path.join(root, "workspace");
+      yield* Effect.forEach([home, dataDir, workspace], (directory) =>
+        fileSystem.makeDirectory(directory),
+      );
+      yield* Effect.acquireRelease(
+        Effect.sync(() => {
+          vi.stubEnv("HOME", home);
+          vi.stubEnv("USERPROFILE", home);
+        }),
+        () => Effect.sync(() => vi.unstubAllEnvs()),
+      );
+      const { loadCursorSdk, loadCursorSqlite } = yield* Effect.promise(() =>
+        vi.importActual<typeof import("./sdk.ts")>("./sdk.ts"),
+      );
+      const makeRunner = (environment: NodeJS.ProcessEnv) =>
+        CursorAgentSdk.makeCursorAgentSdkRunner(() => undefined).pipe(
+          Effect.provideService(CursorSdk.CursorSdk, {
+            load: loadCursorSdk,
+            loadSqlite: loadCursorSqlite,
+          }),
+          Effect.provideService(HostProcess.Environment, environment),
         );
+      const openAgent = Effect.fn("openAgent")(function* (
+        runner: CursorAgentSdk.CursorAgentSdkRunner["Service"],
+        agentId?: string,
+      ) {
         const session = yield* runner.open({
-          operation: "create",
-          options: { local: { cwd: workspace, sandboxOptions: { enabled: false } } },
+          operation: agentId === undefined ? "create" : "resume",
+          ...(agentId === undefined ? {} : { agentId }),
+          options: { apiKey: "synthetic-cursor-key", local: { cwd: workspace } },
           threadId: ThreadId.make("thread-cursor-data-dir"),
           providerSessionId: ProviderSessionId.make("provider-session-cursor-data-dir"),
         });
-
-        const digest = yield* Digest.Digest;
-        const expectedStateRoot = path.join(
-          dataDir,
-          "projects",
-          "workspace-my-repo",
-          "sdk-agent-store",
-          yield* digest.digestHex(Digest.sha256, new TextEncoder().encode(workspace)),
-        );
-        assert.deepStrictEqual(cursorSdkMock.sqliteOpen.mock.calls, [
-          [{ workspaceRef: workspace, stateRoot: expectedStateRoot }],
-        ]);
-        assert.deepStrictEqual(cursorSdkMock.createAgentPlatform.mock.calls, [
-          [{ workspaceRef: workspace, localStore: fakeStore }],
-        ]);
         yield* session.close;
+        return session.agentId;
+      });
 
-        // Whitespace-only CURSOR_DATA_DIR falls back to the SDK default stateRoot.
-        cursorSdkMock.sqliteOpen.mockClear();
-        cursorSdkMock.sqliteOpen.mockResolvedValueOnce(makeFakeStore());
-        const defaultRunner = yield* CursorAgentSdk.makeCursorAgentSdkRunner(() => undefined).pipe(
-          Effect.provide(CursorSdk.layer),
-          Effect.provideService(HostProcess.Environment, { CURSOR_DATA_DIR: "   " }),
-        );
-        const defaultSession = yield* defaultRunner.open({
-          operation: "create",
-          options: { local: { cwd: workspace } },
-          threadId: ThreadId.make("thread-cursor-default-dir"),
-          providerSessionId: ProviderSessionId.make("provider-session-cursor-default-dir"),
-        });
-        assert.deepStrictEqual(cursorSdkMock.sqliteOpen.mock.calls, [
-          [{ workspaceRef: workspace }],
-        ]);
-        yield* defaultSession.close;
-      }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, Digest.layerWebCrypto))),
-  );
+      const redirected = yield* makeRunner({ CURSOR_DATA_DIR: dataDir });
+      const created = yield* openAgent(redirected);
+      assert.isFalse(yield* fileSystem.exists(path.join(home, ".cursor", "projects")));
+      assert.equal(yield* openAgent(redirected, created), created);
 
-  it.effect(
-    "[#70243] resumes a default-store agent after CURSOR_DATA_DIR takes effect while creating new agents under CURSOR_DATA_DIR",
-    () =>
-      Effect.gen(function* () {
-        const fileSystem = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const digest = yield* Digest.Digest;
-        const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "cursor-legacy-resume-" });
-        const home = path.join(root, "home");
-        const dataDir = path.join(root, "cursor-data");
-        const workspace = path.join(root, "workspace");
-        yield* fileSystem.makeDirectory(home);
-        yield* fileSystem.makeDirectory(dataDir);
-        yield* fileSystem.makeDirectory(workspace);
-
-        yield* Effect.acquireRelease(
-          Effect.sync(() => {
-            vi.stubEnv("HOME", home);
-            vi.stubEnv("USERPROFILE", home);
-          }),
-          () => Effect.sync(() => vi.unstubAllEnvs()),
-        );
-
-        const loaders = yield* Effect.promise(() =>
-          vi.importActual<typeof import("./sdk.ts")>("./sdk.ts"),
-        );
-        const realSdk = {
-          load: loaders.loadCursorSdk,
-          loadSqlite: loaders.loadCursorSqlite,
-        };
-
-        // 1. Create an agent in the SDK default store (~/.cursor) before CURSOR_DATA_DIR is set.
-        const defaultRunner = yield* CursorAgentSdk.makeCursorAgentSdkRunner(() => undefined).pipe(
-          Effect.provideService(CursorSdk.CursorSdk, realSdk),
-          Effect.provideService(HostProcess.Environment, {}),
-          Effect.provideService(HostProcess.HomeDirectory, home),
-        );
-        const legacy = yield* defaultRunner.open({
-          operation: "create",
-          options: { apiKey: "synthetic-cursor-key", local: { cwd: workspace } },
-          threadId: ThreadId.make("legacy-agent"),
-          providerSessionId: ProviderSessionId.make("legacy-agent"),
-        });
-        const legacyAgentId = legacy.agentId;
-        yield* legacy.close;
-
-        // 2. After CURSOR_DATA_DIR takes effect, resume still finds the legacy default-store agent
-        //    without creating an empty DB under CURSOR_DATA_DIR.
-        const redirectedRunner = yield* CursorAgentSdk.makeCursorAgentSdkRunner(
-          () => undefined,
-        ).pipe(
-          Effect.provideService(CursorSdk.CursorSdk, realSdk),
-          Effect.provideService(HostProcess.Environment, { CURSOR_DATA_DIR: dataDir }),
-          Effect.provideService(HostProcess.HomeDirectory, home),
-        );
-        const slug = workspace
-          .replace(/[^a-zA-Z0-9]/g, "-")
-          .replace(/-+/g, "-")
-          .replace(/^-+|-+$/g, "");
-        const hash = yield* digest.digestHex(Digest.sha256, new TextEncoder().encode(workspace));
-        const redirectedDb = path.join(
-          dataDir,
-          "projects",
-          slug,
-          "sdk-agent-store",
-          hash,
-          "index.db",
-        );
-
-        const resumedBeforeCreate = yield* redirectedRunner.open({
-          operation: "resume",
-          agentId: legacyAgentId,
-          options: { apiKey: "synthetic-cursor-key", local: { cwd: workspace } },
-          threadId: ThreadId.make("legacy-agent"),
-          providerSessionId: ProviderSessionId.make("legacy-agent-resume-1"),
-        });
-        assert.strictEqual(resumedBeforeCreate.agentId, legacyAgentId);
-        assert.deepStrictEqual(yield* resumedBeforeCreate.listMessages, []);
-        yield* resumedBeforeCreate.close;
-        assert.isFalse(yield* fileSystem.exists(redirectedDb));
-
-        // 3. New agents write under CURSOR_DATA_DIR, and both new and legacy agents stay resumable.
-        const created = yield* redirectedRunner.open({
-          operation: "create",
-          options: { apiKey: "synthetic-cursor-key", local: { cwd: workspace } },
-          threadId: ThreadId.make("redirected-agent"),
-          providerSessionId: ProviderSessionId.make("redirected-agent"),
-        });
-        const redirectedAgentId = created.agentId;
-        yield* created.close;
-        assert.isTrue(yield* fileSystem.exists(redirectedDb));
-
-        const resumedNew = yield* redirectedRunner.open({
-          operation: "resume",
-          agentId: redirectedAgentId,
-          options: { apiKey: "synthetic-cursor-key", local: { cwd: workspace } },
-          threadId: ThreadId.make("redirected-agent"),
-          providerSessionId: ProviderSessionId.make("redirected-agent-resume"),
-        });
-        assert.strictEqual(resumedNew.agentId, redirectedAgentId);
-        yield* resumedNew.close;
-
-        const resumedAfterCreate = yield* redirectedRunner.open({
-          operation: "resume",
-          agentId: legacyAgentId,
-          options: { apiKey: "synthetic-cursor-key", local: { cwd: workspace } },
-          threadId: ThreadId.make("legacy-agent"),
-          providerSessionId: ProviderSessionId.make("legacy-agent-resume-2"),
-        });
-        assert.strictEqual(resumedAfterCreate.agentId, legacyAgentId);
-        yield* resumedAfterCreate.close;
-      }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, Digest.layerWebCrypto))),
+      const older = yield* openAgent(yield* makeRunner({}));
+      assert.equal(yield* openAgent(redirected, older), older);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 });

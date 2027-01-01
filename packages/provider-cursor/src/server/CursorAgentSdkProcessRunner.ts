@@ -172,21 +172,15 @@ export const makeCursorAgentSdkProcessRunner = Effect.fn("makeCursorAgentSdkProc
           Effect.onError(() => teardownScope()),
           Effect.mapError((cause) => toRunnerError("worker.launch", cause)),
         );
-        const baseEnv: NodeJS.ProcessEnv = {
+        const env: NodeJS.ProcessEnv = {
           ...hostEnvironment,
           ...launch.env,
           ELECTRON_RUN_AS_NODE: "1",
         };
-        const cursorDataDir = baseEnv.CURSOR_DATA_DIR?.trim();
-        // @cursor/sdk writes sandbox policy files to ~/.cursor/sandbox-policies unless
-        // CURSOR_SANDBOX_POLICY_DIR is set, ignoring CURSOR_DATA_DIR on read-only homes.
-        const env: NodeJS.ProcessEnv =
-          cursorDataDir && !baseEnv.CURSOR_SANDBOX_POLICY_DIR?.trim()
-            ? {
-                ...baseEnv,
-                CURSOR_SANDBOX_POLICY_DIR: path.join(cursorDataDir, "sandbox-policies"),
-              }
-            : baseEnv;
+        // The SDK keeps sandbox policies in ~/.cursor even when CURSOR_DATA_DIR is set.
+        if (env.CURSOR_DATA_DIR?.trim() && !env.CURSOR_SANDBOX_POLICY_DIR?.trim()) {
+          env.CURSOR_SANDBOX_POLICY_DIR = path.join(env.CURSOR_DATA_DIR, "sandbox-policies");
+        }
         const wrapped = yield* agentScope.wrap({
           command: launch.command,
           args: launch.args,
