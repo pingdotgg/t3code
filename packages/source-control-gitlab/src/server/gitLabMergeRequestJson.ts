@@ -900,7 +900,9 @@ export function decodeProjectMergeCapabilitiesJson(
     rebase: mergeMethod === "rebase_merge" || mergeMethod === "ff",
     squash:
       squashOption === "always" || squashOption === "default_on" || squashOption === "default_off",
-    ...(decoded.success.merge_trains_enabled === true ? { mergeTrainsEnabled: true } : {}),
+    ...(decoded.success.merge_trains_enabled == null
+      ? {}
+      : { mergeTrainsEnabled: decoded.success.merge_trains_enabled }),
   });
 }
 

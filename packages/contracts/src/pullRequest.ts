@@ -760,6 +760,8 @@ export const PullRequestDetail = Schema.Struct({
   autoMergeMethod: Schema.optional(PullRequestMergeMethod),
   /** The host refuses an immediate merge until every thread is resolved; auto-merge can still be armed. */
   unresolvedThreadsBlockMerge: Schema.optional(Schema.Boolean),
+  /** Absent when queue membership could not be established. */
+  isInMergeQueue: Schema.optional(Schema.Boolean),
   /** Set while the pull request waits in the host's merge queue; it also counts as auto-merge. */
   mergeQueue: Schema.optional(PullRequestMergeQueueEntry),
   workflowApprovalsRequired: Schema.optional(NonNegativeInt),

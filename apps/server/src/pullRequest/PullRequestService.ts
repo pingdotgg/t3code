@@ -2262,7 +2262,7 @@ const make = Effect.gen(function* () {
           const scope = listed?.credentialScope ?? "";
           return [
             refCacheKey(scope === "" ? entry : { ...entry, [credentialNamespace]: scope }),
-            previewFields(entry, listed?.api),
+            previewFields(entry, listed?.api.mergeQueues ? undefined : false),
           ] as const;
         })
         .toReversed();
@@ -2579,6 +2579,8 @@ const make = Effect.gen(function* () {
             ...(changeRequest.unresolvedThreadsBlockMerge === undefined
               ? {}
               : { unresolvedThreadsBlockMerge: changeRequest.unresolvedThreadsBlockMerge }),
+            isInMergeQueue:
+              changeRequest.isInMergeQueue ?? (project.api.mergeQueues ? undefined : false),
             ...(changeRequest.mergeQueue === undefined
               ? {}
               : { mergeQueue: changeRequest.mergeQueue }),
@@ -2604,7 +2606,7 @@ const make = Effect.gen(function* () {
 
   const previewFields = (
     value: PullRequestPreview,
-    api: Pick<PullRequestProviderApi, "mergeQueues"> | undefined,
+    fallbackMembership: boolean | undefined,
   ): PullRequestPreview => ({
     projectId: value.projectId,
     repository: value.repository,
@@ -2614,7 +2616,7 @@ const make = Effect.gen(function* () {
     author: value.author,
     state: value.state,
     isDraft: value.isDraft,
-    isInMergeQueue: value.isInMergeQueue ?? (api?.mergeQueues === true ? undefined : false),
+    isInMergeQueue: value.isInMergeQueue ?? fallbackMembership,
     createdAt: value.createdAt,
   });
   const previewUncached: PullRequestService["Service"]["preview"] = (input) =>
@@ -2631,7 +2633,7 @@ const make = Effect.gen(function* () {
           Effect.map((value) =>
             previewFields(
               { ...value, projectId: project.project.id, repository: project.repository },
-              project.api,
+              project.api.mergeQueues ? undefined : false,
             ),
           ),
         ),
@@ -4430,7 +4432,7 @@ const make = Effect.gen(function* () {
     const detail = yield* Cache.getSuccess(detailCache, key);
     if (Option.isSome(detail)) {
       const { value } = detail;
-      return previewFields({ ...value, isInMergeQueue: value.mergeQueue !== undefined }, undefined);
+      return previewFields(value, value.mergeQueue === undefined ? undefined : true);
     }
     if (input.mergeQueue !== true) return yield* Cache.get(previewCache, key);
     const held = yield* Cache.getSuccess(previewCache, key);

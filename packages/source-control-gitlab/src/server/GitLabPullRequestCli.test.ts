@@ -1063,19 +1063,49 @@ layer("GitLabPullRequestCli.layer", (it) => {
     }),
   );
 
-  it.effect("reads the project's merge settings as its merge capabilities", () =>
+  it.effect.each([undefined, false, true])(
+    "reads the project's merge settings with merge trains %s",
+    (mergeTrainsEnabled) =>
+      Effect.gen(function* () {
+        mockedExecute.mockReturnValueOnce(
+          Effect.succeed(
+            output(
+              JSON.stringify({
+                merge_method: "ff",
+                squash_option: "never",
+                merge_trains_enabled: mergeTrainsEnabled,
+              }),
+            ),
+          ),
+        );
+        const cli = yield* GitLabPullRequestCli.GitLabPullRequestCli;
+
+        const capabilities = yield* cli.getProjectMergeCapabilities({
+          cwd: "/w",
+          repository: "acme/web",
+        });
+
+        assert.deepStrictEqual(capabilities, {
+          merge: false,
+          squash: false,
+          rebase: true,
+          ...(mergeTrainsEnabled === undefined ? {} : { mergeTrainsEnabled }),
+        });
+      }),
+  );
+
+  it.effect("confirms no active train entry only after reading the last page", () =>
     Effect.gen(function* () {
-      mockedExecute.mockReturnValueOnce(
-        Effect.succeed(output(JSON.stringify({ merge_method: "ff", squash_option: "never" }))),
-      );
       const cli = yield* GitLabPullRequestCli.GitLabPullRequestCli;
+      const input = { cwd: "/w", repository: "acme/web", number: 7, targetBranch: "main" };
+      const fullPage = JSON.stringify(
+        Array.from({ length: 100 }, (_, index) => ({ merge_request: { iid: 100 + index } })),
+      );
+      mockedExecute.mockReturnValue(Effect.succeed(output(fullPage)));
+      mockedExecute.mockReturnValueOnce(Effect.succeed(output("[]")));
 
-      const capabilities = yield* cli.getProjectMergeCapabilities({
-        cwd: "/w",
-        repository: "acme/web",
-      });
-
-      assert.deepStrictEqual(capabilities, { merge: false, squash: false, rebase: true });
+      assert.isNull(yield* cli.getMergeTrainEntry(input));
+      assert.isUndefined(yield* cli.getMergeTrainEntry(input));
     }),
   );
 

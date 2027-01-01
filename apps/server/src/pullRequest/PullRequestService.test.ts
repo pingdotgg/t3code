@@ -2254,6 +2254,42 @@ it.effect("keeps routed reads separate when the GitHub account changes", () =>
   }),
 );
 
+it.effect("preserves unknown and confirmed merge-train membership in cached detail previews", () =>
+  Effect.gen(function* () {
+    for (const membership of [undefined, false, true] as const) {
+      const service = yield* makeService({
+        projects: [
+          project({
+            id: "p1",
+            title: "web",
+            workspaceRoot: "/a",
+            repository: "acme/web",
+            provider: "gitlab",
+            host: "gitlab.com",
+          }),
+        ],
+        providers: [
+          fakePullRequestProvider(SourceControlProviderKind.make("gitlab"), {
+            mergeQueues: true,
+            getChangeRequest: () =>
+              Effect.succeed({
+                ...hostedChangeRequest("Body"),
+                ...(membership === undefined ? {} : { isInMergeQueue: membership }),
+              }),
+          }),
+        ],
+      });
+      const ref = { projectId: "p1" as ProjectId, repository: "acme/web", number: 1 };
+      yield* service.detail(ref);
+      assert.strictEqual((yield* service.preview(ref)).isInMergeQueue, membership);
+      assert.strictEqual(
+        (yield* service.preview({ ...ref, mergeQueue: true })).isInMergeQueue,
+        membership,
+      );
+    }
+  }),
+);
+
 it.effect("keeps a listed row as the preview while its queue state is read", () =>
   Effect.gen(function* () {
     for (const mergeQueues of [true, undefined] as const) {
