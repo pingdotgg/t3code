@@ -822,6 +822,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     level,
     recordingStartedAt: owns ? snapshot.recordingStartedAt : null,
     draftHadText: owns && snapshot.draftHadText,
+    sendPending: owns && snapshot.sendPending,
     preparing: state.phase === "preparing",
     busyElsewhere,
     blocksSubmission: voiceInputBlocksSubmission(state),

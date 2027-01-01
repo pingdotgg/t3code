@@ -879,13 +879,19 @@ export const Composer = memo(function Composer(props: {
     setTrigger((current) => (sameComposerTrigger(current, next) ? current : next));
   };
 
+  const pendingEditorSync = useRef(false);
+  const [holdsTranscript, setHoldsTranscript] = useState(false);
   const showDraft = (text: string, selectionStart = text.length, selectionEnd = selectionStart) => {
     draftRef.current = text;
     track(text, { start: selectionStart, end: selectionEnd });
     setDraft(text);
     setComposerDraftText(draftKey, text);
     if (text === "") setTextSize((size) => ({ ...size, expanded: false }));
-    editor.current?.setDocument({ text, selectionStart, selectionEnd }, chipsFor(text));
+    pendingEditorSync.current = hasQueuedDictationSend(composerKey) && text !== "";
+    setHoldsTranscript(pendingEditorSync.current);
+    if (!pendingEditorSync.current) {
+      editor.current?.setDocument({ text, selectionStart, selectionEnd }, chipsFor(text));
+    }
   };
   // A send can end after this composer closed, or while it shows another draft, such as a queued
   // message being edited. Then the text goes where the draft is now.
@@ -962,9 +968,20 @@ export const Composer = memo(function Composer(props: {
     return settle;
   });
 
+  // The saved draft stays as the send left it: a new chat that failed to save may already be queued.
+  const revealTranscript = () => {
+    pendingEditorSync.current = false;
+    setHoldsTranscript(false);
+    const text = draftRef.current;
+    const { start, end } = selection.current ?? { start: text.length, end: text.length };
+    editor.current?.setDocument({ text, selectionStart: start, selectionEnd: end }, chipsFor(text));
+  };
+
   const latestReplaceDraft = useRef(replaceDraft);
+  const latestReveal = useRef(revealTranscript);
   useLayoutEffect(() => {
     latestReplaceDraft.current = replaceDraft;
+    latestReveal.current = revealTranscript;
   });
 
   // A composer that opened before the saved drafts were read takes its own once they are.
@@ -1142,7 +1159,11 @@ export const Composer = memo(function Composer(props: {
       }
     },
   });
-  const editable = canEdit && !dictation.sendQueued && !savingPaste;
+  // Only a send that did not go through shows its transcript.
+  useLayoutEffect(() => {
+    if (holdsTranscript && !dictation.sendQueued && !sendInFlight) latestReveal.current();
+  }, [holdsTranscript, dictation.sendQueued, sendInFlight]);
+  const editable = canEdit && !dictation.sendQueued && !holdsTranscript && !savingPaste;
 
   const latestSkillExpand = useRef<ComposerSkillExpand>(() => {});
   const latestSkillInsert = useRef<
@@ -1253,6 +1274,7 @@ export const Composer = memo(function Composer(props: {
   const transcribing = phase === "transcribing" || phase === "post-processing";
   const dictating = phase === "preparing" || phase === "recording" || transcribing;
   const dictationBusy = phase === "preparing" || transcribing;
+  const fieldShowsDictation = transcribing && draft === "";
   const attachmentBlock = attachmentSendBlockReason(
     environmentId,
     [...keptAttachments.map(({ id }) => ({ id })), ...attachments],
@@ -1686,11 +1708,15 @@ export const Composer = memo(function Composer(props: {
     setResuming(false);
   };
 
-  const placeholder = redirectsApproval
-    ? props.run?.approvals[0]?.supportsFeedback
-      ? m(msg("Send feedback to decline this request"))
-      : m(msg("Send a message to decline and redirect the agent"))
-    : (props.placeholder ?? m(msg("Ask anything")));
+  const placeholder = fieldShowsDictation
+    ? dictation.rawAudio
+      ? m(msg("Saving…"))
+      : m(msg("Transcribing…"))
+    : redirectsApproval
+      ? props.run?.approvals[0]?.supportsFeedback
+        ? m(msg("Send feedback to decline this request"))
+        : m(msg("Send a message to decline and redirect the agent"))
+      : (props.placeholder ?? m(msg("Ask anything")));
   // What blocks sending comes before the notice, which only a send clears.
   const message = error ?? attachmentBlock ?? editExitNotice;
   const compatibility = local.provider?.compatibilityAdvisory;
@@ -1700,6 +1726,7 @@ export const Composer = memo(function Composer(props: {
       ? { message: compatibility.message, broken: compatibility.status === "broken" }
       : null;
   const promptSuggestion =
+    !fieldShowsDictation &&
     editable &&
     controls?.busy !== true &&
     queuedEdit === null &&
@@ -1951,7 +1978,6 @@ export const Composer = memo(function Composer(props: {
           presentation={presentation}
           large={usesLargeControls}
           enabled={canSendDictation}
-          busy={dictation.sendQueued}
           onSend={sendDictation}
         />
       ) : showStop ? (
@@ -2233,6 +2259,7 @@ export const Composer = memo(function Composer(props: {
                   };
                 }}
                 onChange={(state) => {
+                  if (pendingEditorSync.current) return;
                   // Mobile has no Tab key; a leading space has no other use in an empty draft.
                   if (
                     offeredPromptSuggestion !== null &&

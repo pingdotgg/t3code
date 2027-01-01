@@ -634,7 +634,21 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       { onDismiss: dismiss },
     );
   };
-  const isEditorLocked = composerLocked || voiceInput.freezesEditor;
+  const nativePasteSubmit = useSubmitAfterNativeImages({
+    draftKey: composerDraftKey,
+    readResetGeneration,
+    blocked: voiceInput.blocksSubmission,
+    onPasteImages: props.onNativePasteImages,
+    onSubmit: (followUp) => {
+      if (canSend) return handleSend(followUp);
+    },
+  });
+
+  // Keep the outgoing transcript in the draft while native flushes its last edit.
+  const { beforeDictation } = nativePasteSubmit;
+  const sendingTranscript =
+    beforeDictation !== undefined && voiceInput.dictationEdit.idFor(draftMessage) !== undefined;
+  const isEditorLocked = composerLocked || voiceInput.freezesEditor || sendingTranscript;
   const isSubmissionLocked = composerLocked || voiceInput.blocksSubmission;
   const voicePresentation = resolveVoiceComposerPresentation(
     voiceInput.state,
@@ -646,6 +660,8 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     isRecordingDictation ||
     voiceInput.state.phase === "transcribing" ||
     voiceInput.state.phase === "post-processing";
+  const fieldShowsDictation =
+    showDictationLevel && !isRecordingDictation && draftMessage.length === 0;
   // The spoken message is the content, so Send takes the slot an empty draft gives to Stop or Resume.
   const dictationOwnsSend = isRecordingDictation || voiceInput.sendPending;
   const isExpanded = isFocused || settingsSheetPresentation.keepsComposerExpanded;
@@ -659,8 +675,12 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     rowWidth: number;
   } | null>(null);
   const offeredPromptSuggestion =
-    draftMessage.length === 0 ? (props.promptSuggestion?.text ?? null) : null;
-  const editorPlaceholder = offeredPromptSuggestion ?? props.placeholder;
+    draftMessage === "" && !fieldShowsDictation ? (props.promptSuggestion?.text ?? null) : null;
+  const editorPlaceholder = fieldShowsDictation
+    ? voiceInput.rawAudio
+      ? gt`Saving…`
+      : gt`Transcribing…`
+    : (offeredPromptSuggestion ?? props.placeholder);
   const editorPlaceholderHint = offeredPromptSuggestion === null ? undefined : gt`Space to use`;
   const { usesLargeControls, paddingVertical: surfacePaddingVertical } = useComposerChrome();
   const showsCommandMenu =
@@ -696,16 +716,6 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     () => compactEditor.rowHeight.get(),
     (height) => rowHeight?.set(height),
   );
-  const nativePasteSubmit = useSubmitAfterNativeImages({
-    draftKey: composerDraftKey,
-    readResetGeneration,
-    blocked: voiceInput.blocksSubmission,
-    onPasteImages: props.onNativePasteImages,
-    onSubmit: (followUp) => {
-      if (canSend) void handleSend(followUp);
-    },
-  });
-
   const { pendingImages: pendingNativeImageCount, pendingText: pendingPastedTextAttachmentCount } =
     nativePasteSubmit;
   const hasEditingAttachments =
@@ -737,7 +747,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const canSend = canSendAfterDictation && hasContent && !isSubmissionLocked;
   const canTapSend = isRecordingDictation
     ? canSendAfterDictation && pendingNativeImageCount === 0 && !voiceInput.sendPending
-    : canSend;
+    : canSend && !sendingTranscript;
 
   // A pending sheet presentation or focus restore has no composer left to act on.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- disposes the pending settings sheet presentation and focus restore on unmount
@@ -870,7 +880,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const handleDictationSend = (followUp?: ActiveTurnComposerAction) => {
     // Native paste events can precede the render that disables Send.
     if (!canTapSend || nativePasteSubmit.isPending()) return;
-    voiceInput.queueSend(nativePasteSubmit.afterDictation(followUp));
+    voiceInput.queueSend(nativePasteSubmit.afterDictation(followUp, draftMessage));
   };
   const submitDraft = isRecordingDictation ? handleDictationSend : handleSend;
 
@@ -1201,7 +1211,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                   onInertChipPress={() => inputRef.current?.focus()}
                   ref={inputRef}
                   multiline
-                  value={draftMessage}
+                  value={sendingTranscript ? beforeDictation : draftMessage}
                   // The save uses a draft snapshot; further typing would be discarded on success.
                   readOnly={isEditorLocked}
                   onContextPasteStart={nativePasteSubmit.beginContextPaste}
@@ -1380,7 +1390,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                   statusLabel={voicePresentation.statusLabel}
                   rawAudio={acceptsAudio && rawAudioEnabled === true}
                   isAvailable={voiceInput.isAvailable}
-                  disabled={isSubmissionLocked}
+                  disabled={isSubmissionLocked || sendingTranscript}
                   onStart={startVoiceInput}
                   onStop={voiceInput.stop}
                   onCancel={voiceInput.cancel}
