@@ -6,7 +6,6 @@ import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { canShareWithGuest } from "@t3tools/client-runtime/state/guest-share";
 import {
   formatWorkingDurationLabel,
-  resolveThreadWorkingStartedAt,
   threadRuntimeCanArchive,
   workingDurationShownMs,
 } from "@t3tools/client-runtime/state/models";
@@ -49,7 +48,10 @@ import {
 } from "@t3tools/client-runtime/state/thread-provider-instance";
 import type { EnvironmentThreadSearchMatch } from "@t3tools/client-runtime/state/thread-search";
 import { canSnooze } from "@t3tools/client-runtime/state/thread-settled";
-import { shouldRecedeThreadListRow } from "@t3tools/client-runtime/state/thread-status";
+import {
+  resolveThreadRowTimerStartedAt,
+  shouldRecedeThreadListRow,
+} from "@t3tools/client-runtime/state/thread-status";
 import { requestThreadMessageJump } from "@t3tools/client-runtime/thread-message-jump";
 import { threadChipCopyTarget } from "@t3tools/client-runtime/thread-reference";
 import {
@@ -607,11 +609,7 @@ function threadCardStatus(
         : // A completion read from rows that are still checking in can be old news.
           (STATUS_BY_STATUS[status] ?? (isUnread && !syncing ? DONE_STATUS : undefined)),
     /** When the timer after the label started, or null for no timer. */
-    timerStartedAt: !busy
-      ? null
-      : status === "waiting"
-        ? (thread.latestRun?.completedAt ?? null)
-        : resolveThreadWorkingStartedAt(thread),
+    timerStartedAt: resolveThreadRowTimerStartedAt(status, thread),
     showsTimer: busy,
     muteTitle:
       status === "ready" &&

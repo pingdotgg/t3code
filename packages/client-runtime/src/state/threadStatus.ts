@@ -1,4 +1,8 @@
-import { resolveThreadConnectionStatus, type EnvironmentThreadShell } from "./models.ts";
+import {
+  resolveThreadConnectionStatus,
+  resolveThreadWorkingStartedAt,
+  type EnvironmentThreadShell,
+} from "./models.ts";
 import { hasUnseenPermissionDenial, hasUnseenRunFailure } from "./threadSettled.ts";
 
 export type ThreadListStatus =
@@ -121,6 +125,20 @@ export function resolveThreadListRowStatus(thread: ThreadListRowStatusInput): Th
   // A runtime failure without a failed run has nothing to date it, so it stays.
   if (status !== "failed" || thread.latestRun?.status !== "failed") return status;
   return hasUnseenRunFailure(thread) ? status : "ready";
+}
+
+/** When the timer beside a row's status started, or null for no timer. */
+export function resolveThreadRowTimerStartedAt(
+  status: ThreadListStatus,
+  thread: Pick<EnvironmentThreadShell, "goal" | "latestRun" | "runtime">,
+): string | null {
+  if (status === "waiting") return thread.latestRun?.completedAt ?? null;
+  if (status !== "preparing" && status !== "working") return null;
+  const workStartedAt = resolveThreadWorkingStartedAt(thread);
+  // A goal outlives the runs that work on it, so a follow-up's run must not restart its timer.
+  return status === "working" && workStartedAt !== null && thread.goal?.status === "active"
+    ? (thread.goal.startedAt ?? workStartedAt)
+    : workStartedAt;
 }
 
 /** Whether a row steps back visually: it is busy, or it is read and has nothing new. */

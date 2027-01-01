@@ -144,6 +144,7 @@ const NativeGoal = Schema.NullOr(
     status: Schema.Literals(["active", "paused", "complete"]),
     rounds: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
     reason: Schema.optional(Schema.String),
+    updatedAt: Schema.optional(Schema.Int),
   }),
 );
 const decodeGoal = Schema.decodeUnknownEffect(NativeGoal);
@@ -1467,6 +1468,14 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       state.goalRevision += 1;
       state.goalFresh = true;
       state.goalRefreshing = false;
+      const previous = state.providerThread.goal;
+      // OpenCode reports no start time. Only a new goal is active at round 0, last updated when set.
+      const startedAt =
+        goal?.status === "active" && goal.rounds === 0 && goal.updatedAt !== undefined
+          ? DateTime.formatIso(DateTime.makeUnsafe(goal.updatedAt))
+          : previous?.objective === goal?.objective
+            ? previous?.startedAt
+            : undefined;
       state.providerThread = {
         ...state.providerThread,
         goal:
@@ -1475,6 +1484,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             : {
                 objective: goal.objective,
                 status: goal.status,
+                ...(startedAt === undefined ? {} : { startedAt }),
                 checks: goal.rounds,
                 ...(goal.reason === undefined ? {} : { lastCheck: goal.reason }),
               },

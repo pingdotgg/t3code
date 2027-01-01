@@ -7651,7 +7651,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           [
             ...commandSeq("goal", "Write proof.txt"),
             ...activeSeq({ [SESSION]: { type: "running" } }),
-            goalEv(nativeGoal("active")),
+            goalEv({ ...nativeGoal("active"), rounds: 0 }),
             execOk(),
             ...req("rpc.call", "<any>", { output: nativeGoal("active") }),
             ...(status === "complete" ? [execStart()] : []),
@@ -7678,10 +7678,17 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
             {
               objective: "Write proof.txt",
               status: "active",
+              startedAt: "1970-01-01T00:00:00.001Z",
+              checks: 0,
+              lastCheck: "Checked proof.txt",
+            },
+            {
+              objective: "Write proof.txt",
+              status,
+              startedAt: "1970-01-01T00:00:00.001Z",
               checks: 2,
               lastCheck: "Checked proof.txt",
             },
-            { objective: "Write proof.txt", status, checks: 2, lastCheck: "Checked proof.txt" },
           ],
         );
         if (status === "complete") {
