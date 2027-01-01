@@ -230,21 +230,62 @@ export function threadHasQueuedTurnStart(
   ].every((value) => value === null || value < messageAtMs);
 }
 
+/**
+ * A moved repository's PRs have two keys: a merge by number saves its choice under the project's
+ * repository name, a link or URL under the name it was made with. Either choice counts for both.
+ */
+function keepsOpenAfterMerge(
+  thread: Pick<
+    ProjectionStore.ProjectionSettlementCandidate,
+    "settleOnMerge" | "branchPullRequest" | "linkedPullRequest"
+  >,
+  key: string,
+  lookup: SettlementPullRequest | null,
+): boolean {
+  const choices = thread.settleOnMerge;
+  if (choices === undefined) return false;
+  if (choices[key] === false) return true;
+  const repositoryOf = (pullRequestKey: string) =>
+    pullRequestKey.slice(0, pullRequestKey.lastIndexOf("#"));
+  const repository = repositoryOf(key);
+  const number = key.slice(repository.length);
+  const names = [thread.branchPullRequest, thread.linkedPullRequest].flatMap((reference) => {
+    if (reference == null) return [];
+    const urlKey = legacyThreadPullRequestKey(reference);
+    return [[urlKey, { ...urlKey, repository: reference.repository }].map(threadPullRequestKeyOf)];
+  });
+  if (lookup?.key !== undefined && lookup.projectKey !== undefined) {
+    names.push([lookup.key, lookup.projectKey]);
+  }
+  return names
+    .map((keys) => keys.map(repositoryOf))
+    .some(
+      (repositories) =>
+        repositories.includes(repository) &&
+        repositories.some((name) => choices[`${name}${number}`] === false),
+    );
+}
+
 function pullRequestSettles(
   thread: Pick<
     ProjectionStore.ProjectionSettlementCandidate,
-    "createdAt" | "latestResumingMessageAt" | "settledOverride" | "snoozedAt" | "settleOnMerge"
+    | "createdAt"
+    | "latestResumingMessageAt"
+    | "settledOverride"
+    | "snoozedAt"
+    | "settleOnMerge"
+    | "branchPullRequest"
+    | "linkedPullRequest"
   >,
   pullRequest: SettlementPullRequest,
+  lookup: SettlementPullRequest | null,
   autoSettleOnMerge: boolean,
 ): boolean {
   if (pullRequest.state === "open") return false;
   if (pullRequest.state === "merged") {
     if (!autoSettleOnMerge) return false;
-    const { key, projectKey } = pullRequest;
-    // A merge named by number saves its choice under the project's repository name.
-    if (key !== undefined && thread.settleOnMerge?.[key] === false) return false;
-    if (projectKey !== undefined && thread.settleOnMerge?.[projectKey] === false) return false;
+    if (pullRequest.key !== undefined && keepsOpenAfterMerge(thread, pullRequest.key, lookup))
+      return false;
   }
   const terminalAt = pullRequest.state === "merged" ? pullRequest.mergedAt : pullRequest.closedAt;
   if (terminalAt == null) return false;
@@ -359,7 +400,10 @@ export function resolveAutoSettlementAt(input: {
   }
   if (!isAutoSettlementCandidate(thread, input.nowMs)) return null;
   const activityAtMs = threadActivityAtMs(thread);
-  if (pullRequest !== null && pullRequestSettles(thread, pullRequest, input.autoSettleOnMerge)) {
+  if (
+    pullRequest !== null &&
+    pullRequestSettles(thread, pullRequest, input.pullRequest, input.autoSettleOnMerge)
+  ) {
     return DateTime.makeUnsafe(activityAtMs);
   }
   // Snooze defers inactivity settlement only; a finished pull request still settles the thread.
@@ -744,10 +788,8 @@ export const make = Effect.gen(function* () {
         ) {
           quietOpenReadAt.set(readKey, nowMs);
         }
-        const urlKey = legacyThreadPullRequestKey(reference);
         const terminal = {
-          key: threadPullRequestKeyOf(urlKey),
-          projectKey: threadPullRequestKeyOf({ ...urlKey, repository: reference.repository }),
+          key: threadPullRequestKeyOf(legacyThreadPullRequestKey(reference)),
           state: summary.state,
           closedAt: summary.closedAt ?? null,
           mergedAt: summary.mergedAt ?? null,

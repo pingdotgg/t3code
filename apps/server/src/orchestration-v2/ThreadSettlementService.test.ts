@@ -237,6 +237,58 @@ describe("resolveAutoSettlementAt", () => {
     ).toEqual(thread.latestRunCompletedAt);
   });
 
+  it("keeps a merged thread open when its choice names a moved repository's other name", () => {
+    const link = { ...persistedLink("merged", at(-5 * 60_000)), source: "agent" as const };
+    const oldKey = "example.test/old-owner/repository#42";
+    const newKey = "example.test/owner/repository#42";
+    const oldLink = {
+      ...link,
+      repository: "old-owner/repository",
+      url: "https://example.test/old-owner/repository/pull/42",
+      source: "created" as const,
+    };
+    const thread = shell({
+      branch: "feature",
+      latestUserMessageAt: at(-6 * 60_000),
+      latestRunCompletedAt: at(-100),
+    });
+    const branchPullRequest = {
+      projectId: thread.projectId,
+      repository: "old-owner/repository",
+      number: 42,
+      url: link.url,
+    };
+    const lookup = {
+      state: "merged" as const,
+      closedAt: null,
+      mergedAt: link.snapshot!.mergedAt!,
+      key: newKey,
+      projectKey: oldKey,
+      explicitlyLinked: true,
+    };
+    const settles = (
+      overrides: Partial<ProjectionStore.ProjectionSettlementCandidate>,
+      pullRequest: typeof lookup | null,
+    ) =>
+      ThreadSettlementService.resolveAutoSettlementAt({
+        thread: { ...thread, ...overrides },
+        pullRequest,
+        nowMs: NOW_MS,
+        autoSettleAfterDays: null,
+        autoSettleOnMerge: true,
+      }) !== null;
+    for (const [overrides, pullRequest, choice] of [
+      [{ branchPullRequest, pullRequests: [link] }, null, oldKey],
+      [{ branchPullRequest, pullRequests: [oldLink] }, null, newKey],
+      [{ pullRequests: [link] }, lookup, oldKey],
+    ] as const) {
+      expect(settles(overrides, pullRequest)).toBe(true);
+      expect(settles({ ...overrides, settleOnMerge: { [choice]: false } }, pullRequest)).toBe(
+        false,
+      );
+    }
+  });
+
   it("keeps threads with a PR from inactivity settlement only when asked", () => {
     const input = {
       thread: shell({
