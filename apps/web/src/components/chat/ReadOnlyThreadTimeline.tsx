@@ -49,6 +49,8 @@ export function ReadOnlyThreadTimeline(props: {
   /** Keys the list. It holds no ":" so the timeline finds no environment thread behind it. */
   readonly threadKey: string;
   readonly projection: OrchestrationV2ThreadProjection;
+  /** The projection is an old copy that newer messages may still replace. */
+  readonly catchingUp?: boolean;
   readonly historyControls: MessagesTimelineHistoryControls | undefined;
   /** Where expanded rows read an item's detail. */
   readonly turnItemSource: TurnItemSource;
@@ -118,6 +120,7 @@ export function ReadOnlyThreadTimeline(props: {
             listRef={listRef}
             timelineEntries={entries}
             isWorking={isWorking}
+            catchingUp={props.catchingUp ?? false}
             activeTurnStartedAt={workStartedAt}
             latestRun={activityRun}
             runningRunId={runningRunId}

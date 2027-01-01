@@ -397,7 +397,6 @@ export function useThreadStatus(ref: ScopedThreadRef | null): EnvironmentThreadS
   );
 }
 
-/** Null where the answer changes nothing, so the caller does not render again when a sync ends. */
 export function useThreadCatchingUp(ref: ScopedThreadRef | null): boolean {
   return useAtomValue(
     ref === null ? NOT_CATCHING_UP_ATOM : environmentThreadDetails.catchingUpAtom(ref),

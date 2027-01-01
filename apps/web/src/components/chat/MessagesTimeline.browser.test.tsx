@@ -1792,9 +1792,10 @@ describe("MessagesTimeline citations", () => {
   });
 
   it.each([
-    ["lands at the end without gliding", true],
-    ["returns to the reading position", false],
-  ])("%s when a short old copy catches up", async (_name, atEnd) => {
+    ["lands at the end without gliding", true, true],
+    ["lands at the end of a thread that started working meanwhile", true, false],
+    ["returns to the reading position", false, true],
+  ])("%s when a short old copy catches up", async (_name, atEnd, workedBefore) => {
     setup();
     const routeThreadKey = `environment-local:thread-reopen-${Math.random().toString(36).slice(2)}`;
     const prompt = message("Do the task", {}, "reopen-prompt");
@@ -1807,7 +1808,7 @@ describe("MessagesTimeline citations", () => {
         entries={entries}
         routeThreadKey={key}
         citationRequest={null}
-        isWorking={key === routeThreadKey}
+        isWorking={key === routeThreadKey && (workedBefore || !syncing)}
         syncing={syncing}
       />
     );

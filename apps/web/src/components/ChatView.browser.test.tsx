@@ -88,6 +88,7 @@ import {
   answerRpc,
   dispatchedCommands,
   installFakeEnvironment,
+  projectionOf,
   pushThreadEvent,
   rejectPendingCommand,
   threadWithHistory,
@@ -1869,24 +1870,34 @@ it("folds large logs containing thread links in both focused and redirected past
   expect(editor.element().textContent).not.toContain("retrying build job");
 });
 
-it.each([
-  ["opens at its end", true],
-  ["opens where it was left", false],
-])("a working thread kept in memory %s once its missed reply arrives", async (_name, atEnd) => {
-  const name = `retained-${atEnd}`;
-  const history = threadWithHistory(name, 2);
-  const thread = {
-    ...history,
-    runs: [
-      history.runs[0]!,
-      { ...history.runs[1]!, status: "running" as const, completedAt: null },
-    ],
-  };
-  // This file loads no stylesheet, so the timeline would grow with its rows and never scroll.
+// This file loads no stylesheet, so a timeline would grow with its rows and never scroll.
+async function installAppStyles(): Promise<Disposable> {
   const style = document.createElement("style");
   style.textContent = (await import("~/index.css?inline")).default;
   document.head.append(style);
-  using _style = { [Symbol.dispose]: () => style.remove() };
+  return { [Symbol.dispose]: () => style.remove() };
+}
+
+/** The old copy is on one screen and has settled, as it does before a slow sync answers. */
+async function settledShortCopy() {
+  const viewport = document.querySelector<HTMLElement>(".messages-timeline-scroll")!;
+  // The minimap marks rows in view only once the old copy is positioned.
+  await vi.waitFor(() => expect(document.querySelector('[data-in-view="true"]')).not.toBeNull());
+  expect(viewport.scrollHeight).toBe(viewport.clientHeight);
+  viewport.dispatchEvent(new Event("scroll"));
+  return viewport;
+}
+
+it.each([
+  ["opens at its end", "end", true, true],
+  ["opens at its end when its run started meanwhile", "idle", true, false],
+  ["opens where it was left", "reading", false, true],
+])("a thread kept in memory %s once its missed reply arrives", async (_name, id, atEnd, worked) => {
+  const name = `retained-${id}`;
+  const history = threadWithHistory(name, 2);
+  const running = { ...history.runs[1]!, status: "running" as const, completedAt: null };
+  const thread = worked ? { ...history, runs: [history.runs[0]!, running] } : history;
+  using _style = await installAppStyles();
   const other = threadWithHistory(`${name}-other`, 1);
   const ref = scopeThreadRef(ENVIRONMENT_ID, thread.id);
   using _environment = installFakeEnvironment([thread, other]);
@@ -1903,6 +1914,17 @@ it.each([
     Stream.fromEffect(Effect.promise(() => replay.promise)).pipe(
       Stream.flatMap(() =>
         Stream.fromIterable([
+          {
+            kind: "event",
+            sequence: 999,
+            event: {
+              id: EventId.make(`event-${running.id}`),
+              type: "run.updated",
+              threadId: thread.id,
+              occurredAt: thread.items[3]!.updatedAt,
+              payload: running,
+            },
+          },
           {
             kind: "event",
             sequence: 1_000,
@@ -1928,13 +1950,9 @@ it.each([
   );
   await app.router.navigate({ to: `/${ENVIRONMENT_ID}/${thread.id}` });
   await expect.element(page.getByText(`Answer 1 for ${name}.`)).toBeVisible();
-  const viewport = document.querySelector<HTMLElement>(".messages-timeline-scroll")!;
-  // The minimap marks rows in view only once the old copy is positioned.
-  await vi.waitFor(() => expect(document.querySelector('[data-in-view="true"]')).not.toBeNull());
-  expect(viewport.scrollHeight).toBe(viewport.clientHeight);
+  const viewport = await settledShortCopy();
   expect(appAtomRegistry.get(environmentThreadDetails.statusAtom(ref))).toBe("live");
   expect(appAtomRegistry.get(environmentThreadDetails.catchingUpAtom(ref))).toBe(true);
-  viewport.dispatchEvent(new Event("scroll"));
   using scrollTo = vi.spyOn(viewport, "scrollTo");
   replay.resolve();
 
@@ -1948,6 +1966,64 @@ it.each([
   });
   expect(scrollTo).not.toHaveBeenCalledWith(expect.objectContaining({ behavior: "smooth" }));
   await vi.waitFor(() => expect(readTimelinePosition(scopedThreadKey(ref))?.atEnd).toBe(atEnd));
+});
+
+it("a linked environment's thread opens at its end once its missed reply arrives", async () => {
+  const history = threadWithHistory("linked-retained", 2);
+  const thread = {
+    ...history,
+    runs: [
+      history.runs[0]!,
+      { ...history.runs[1]!, status: "running" as const, completedAt: null },
+    ],
+  };
+  const reply = {
+    ...thread.items[3]!,
+    id: TurnItemId.make("linked-reply"),
+    messageId: MessageId.make("linked-reply"),
+    ordinal: 4,
+    text: "A long answer.\n\n".repeat(140),
+  } as (typeof thread.items)[number];
+  const other = threadWithHistory("linked-retained-other", 1);
+  using _style = await installAppStyles();
+  using _environment = installFakeEnvironment([other]);
+  const snapshot = (snapshotSequence: number, items: typeof thread.items) => ({
+    kind: "snapshot",
+    snapshotSequence,
+    projection: projectionOf({ ...thread, items }),
+  });
+  const replacement = Promise.withResolvers<void>();
+  let reads = 0;
+  using _peer = answerRpc(WS_METHODS.peerLinksSubscribeThread, () => {
+    reads += 1;
+    const first = Stream.succeed(snapshot(1, thread.items));
+    const second = Stream.fromEffect(
+      Effect.promise(() => replacement.promise).pipe(
+        Effect.as(snapshot(2, [...thread.items, reply])),
+      ),
+    );
+    return Stream.concat(reads === 1 ? first : second, Stream.never);
+  });
+  const linkedPath = `/linked/${ENVIRONMENT_ID}/environment-linked/${thread.id}`;
+  await using app = await openApp(linkedPath);
+  await expect.element(page.getByText("Answer 1 for linked-retained.")).toBeVisible();
+  await app.router.navigate({ to: `/${ENVIRONMENT_ID}/${other.id}` });
+  await expect.element(page.getByText("Answer 0 for linked-retained-other.")).toBeVisible();
+
+  await app.router.navigate({ to: linkedPath });
+  await expect.element(page.getByText("Answer 1 for linked-retained.")).toBeVisible();
+  await vi.waitFor(() => expect(reads).toBe(2));
+  const viewport = await settledShortCopy();
+  using scrollTo = vi.spyOn(viewport, "scrollTo");
+  replacement.resolve();
+
+  await vi.waitFor(() => {
+    expect(viewport.scrollTop).toBeGreaterThan(0);
+    expect(viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop).toBeLessThanOrEqual(
+      1,
+    );
+  });
+  expect(scrollTo).not.toHaveBeenCalledWith(expect.objectContaining({ behavior: "smooth" }));
 });
 
 // ChatView calls this once per render, so its calls count the screen's renders.

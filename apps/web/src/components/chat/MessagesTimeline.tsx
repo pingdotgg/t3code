@@ -836,14 +836,14 @@ const ConversationTimeline = memo(function ConversationTimeline({
   }
   const insetSettling = insetShrink.rows === rows;
   // The commit that ends a catch-up brings everything the old copy missed, so the end follows
-  // instantly until those rows are laid out. Only a working thread follows smoothly.
-  const workCatchingUp = isWorking && catchingUp;
+  // instantly until those rows are laid out. The old copy may have been idle, so only the
+  // state after the catch-up says whether the thread works and would follow smoothly.
   const [catchUp, setCatchUp] = useState({
-    active: workCatchingUp,
+    active: catchingUp,
     rows: null as ReadonlyArray<MessagesTimelineRow> | null,
   });
-  if (catchUp.active !== workCatchingUp)
-    setCatchUp({ active: workCatchingUp, rows: workCatchingUp ? null : rows });
+  if (catchUp.active !== catchingUp)
+    setCatchUp({ active: catchingUp, rows: !catchingUp && isWorking ? rows : null });
   const catchUpSettling = catchUp.rows === rows;
   const readAloudSettings = useClientSettings((settings) => settings.readAloud);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Lends the read-aloud player a way back to a reply that virtualization unmounted.
