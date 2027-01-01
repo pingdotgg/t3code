@@ -5572,6 +5572,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                 root.lostTasks.push(lost);
               }
             }
+          } else if (serverExited) {
+            for (const id of known) {
+              if (state.scriptJobs.has(id)) state.exitedScripts.add(id);
+            }
           }
           yield* syncRosterAncestors(state);
         }),
@@ -5714,7 +5718,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         Effect.gen(function* () {
           for (const state of background) {
             yield* settleLost(state);
-            yield* emitLost(state);
+          }
+          for (const state of threads.values()) {
+            if (state.subagent === undefined) yield* emitLost(state);
           }
           // Stopped off the lock this reconcile holds; one still running waits for a Stop.
           for (const thread of new Set([...strays.values()].map(rootOf))) {
