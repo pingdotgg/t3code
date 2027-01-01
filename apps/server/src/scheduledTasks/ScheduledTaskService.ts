@@ -1030,6 +1030,7 @@ export const layer = Layer.effect(
     // Releases whose write failed, retried on each poll. Keyed by run, not task: a later run
     // that fails before it marks the row must not replace the release the row still needs.
     const failedReleases = new Map<string, Effect.Effect<boolean>>();
+    const startupRetries = new Map<string, Effect.Effect<boolean>>();
     const releaseKey = (taskId: ScheduledTaskId, startedAtIso: string) =>
       `${taskId}:${startedAtIso}`;
 
@@ -1841,6 +1842,7 @@ export const layer = Layer.effect(
 
         // A clock step can give two runs the same timestamp. The new run now owns the row.
         failedReleases.delete(releaseKey(active.id, startedAtIso));
+        startupRetries.delete(active.id);
         yield* notifyChanged;
 
         const fireKey =
@@ -2183,17 +2185,15 @@ export const layer = Layer.effect(
     });
     // Unset until the first poll, which also covers a zone change while the server was off.
     const slotsZone = yield* Ref.make<string | null>(null);
-    const pendingRecovery = new Set<Effect.Effect<boolean>>();
 
     const runDueTasks = Effect.fn("ScheduledTaskService.runDueTasks", { attributes: routineSpan })(
       function* () {
         for (const [key, release] of failedReleases) {
           if (yield* release) failedReleases.delete(key);
         }
-        for (const retry of pendingRecovery) {
+        for (const [id, retry] of startupRetries) {
           if (!(yield* retry)) continue;
-          pendingRecovery.delete(retry);
-          yield* notifyChanged;
+          if (startupRetries.delete(id)) yield* notifyChanged;
         }
         const nowMs = yield* Clock.currentTimeMillis;
         const now = DateTime.setZone(DateTime.makeUnsafe(nowMs), DateTime.zoneMakeLocal());
@@ -2388,16 +2388,16 @@ export const layer = Layer.effect(
           if (Result.isSuccess(result)) return;
           const { task_id: taskId, last_run_at: startedAt } = initial;
           yield* Effect.logWarning("Task recovery failed", { taskId, cause: result.failure });
-          // Check active runs inside the transaction. A clock reset can reuse the start time.
+          // A new run can claim the same timestamp while this retry waits for the writer.
           const retry = Effect.gen(function* () {
             const [row] = yield* sql<ScheduledTaskRow>`SELECT * FROM scheduled_tasks
               WHERE task_id IS ${taskId} AND last_run_status = 'running' AND last_run_at IS ${startedAt}`;
             const active: ReadonlySet<string> = yield* Ref.get(activeRuns);
-            if (active.has(taskId)) return false;
+            if (active.has(taskId) || !startupRetries.has(taskId)) return false;
             if (row) yield* recover(row);
             return true;
-          });
-          pendingRecovery.add(Effect.orElseSucceed(sql.withTransaction(retry), () => false));
+          }).pipe(sql.withTransaction);
+          startupRetries.set(taskId, retry.pipe(Effect.orElseSucceed(() => false)));
         }),
         { concurrency: 1, discard: true },
       );
