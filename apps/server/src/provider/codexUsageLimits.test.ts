@@ -139,6 +139,24 @@ describe("codexRateLimitsToLimits", () => {
 });
 
 describe("codexRateLimitsToUpdate", () => {
+  it("keeps a window's reported duration when later notifications omit it", () => {
+    const first = { planType: "free", primary: { usedPercent: 40, windowDurationMins: 43200 } };
+    const second = { primary: { usedPercent: 41 } };
+    const third = { planType: null, primary: { usedPercent: 42 } };
+    const monthly = { id: "primary", kind: "monthly", label: "Monthly", windowDurationMins: 43200 };
+    expect(codexRateLimitsToUpdate(second, first)?.windows).toEqual([
+      { ...monthly, usedPercent: 41 },
+    ]);
+    const merged = mergeCodexRateLimits(first, second);
+    expect(codexRateLimitsToUpdate(third, merged)?.windows).toEqual([
+      { ...monthly, usedPercent: 42 },
+    ]);
+    // Another plan's window is not the one Codex described earlier.
+    expect(
+      codexRateLimitsToUpdate({ planType: "plus", primary: { usedPercent: 1 } }, merged)?.windows,
+    ).toMatchObject([{ kind: "session", windowDurationMins: 300 }]);
+  });
+
   it("carries only the windows the notification names", () => {
     expect(
       codexRateLimitsToUpdate({

@@ -138,22 +138,43 @@ export function codexRateLimitsToLimits(input: {
   };
 }
 
+/**
+ * A window that omits its duration keeps the one Codex reported earlier in the session, unless the
+ * update names another plan. A duration guessed from the plan is never carried.
+ */
+function withKnownDurations(
+  previous: CodexRateLimitSnapshot | undefined,
+  update: CodexRateLimitSnapshot,
+): CodexRateLimitSnapshot {
+  if (!previous || (update.planType && update.planType !== previous.planType)) return update;
+  const keep = (id: "primary" | "secondary") => {
+    const window = update[id];
+    const known = previous[id]?.windowDurationMins;
+    return window && window.windowDurationMins == null && known != null
+      ? { [id]: { ...window, windowDurationMins: known } }
+      : {};
+  };
+  return { ...update, ...keep("primary"), ...keep("secondary") };
+}
+
 export function codexRateLimitsToUpdate(
   snapshot: CodexRateLimitSnapshot,
   previous?: CodexRateLimitSnapshot,
 ): ProviderUsageLimitsUpdate | undefined {
   const previousWindows = previous ? codexRateLimitsToWindows(previous) : [];
   // Token ticks repeat session-cached limits that may predate an account probe or reset.
-  const windows = codexRateLimitsToWindows(snapshot).filter((window) => {
-    const existing = previousWindows.find((candidate) => candidate.id === window.id);
-    return (
-      !existing ||
-      existing.kind !== window.kind ||
-      existing.usedPercent !== window.usedPercent ||
-      existing.resetsAt !== window.resetsAt ||
-      existing.windowDurationMins !== window.windowDurationMins
-    );
-  });
+  const windows = codexRateLimitsToWindows(withKnownDurations(previous, snapshot)).filter(
+    (window) => {
+      const existing = previousWindows.find((candidate) => candidate.id === window.id);
+      return (
+        !existing ||
+        existing.kind !== window.kind ||
+        existing.usedPercent !== window.usedPercent ||
+        existing.resetsAt !== window.resetsAt ||
+        existing.windowDurationMins !== window.windowDurationMins
+      );
+    },
+  );
   return windows.length > 0 ? { windows } : undefined;
 }
 
@@ -178,6 +199,7 @@ export function mergeCodexRateLimits(
   // Model-specific snapshots must not overwrite the main allowance.
   if (update.limitId && update.limitId !== "codex") return previous;
   if (!previous) return update;
+  update = withKnownDurations(previous, update);
   return {
     ...previous,
     ...(update.limitId !== undefined ? { limitId: update.limitId } : {}),
