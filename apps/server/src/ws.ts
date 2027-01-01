@@ -4282,38 +4282,29 @@ const layerWsRpc = (
                     cause: "No provider session has run in this thread yet.",
                   });
                 }
-                let runtime = Option.getOrNull(yield* providerSessionsV2.get(providerSessionId));
+                // The thread may have switched accounts since its last turn.
+                const modelSelection = {
+                  ...projection.thread.modelSelection,
+                  instanceId: providerThread.providerInstanceId,
+                };
                 // Idle release and restarts end the process; Codex can upload without a new turn.
-                if (
-                  runtime === null &&
+                const runtime =
                   providerThread.driver === ProviderDriverKind.make("codex")
-                ) {
-                  // The thread may have switched accounts since its last turn.
-                  const modelSelection = {
-                    ...projection.thread.modelSelection,
-                    instanceId: providerThread.providerInstanceId,
-                  };
-                  runtime = yield* providerSessionsV2.open({
-                    threadId: input.threadId,
-                    providerSessionId,
-                    modelSelection,
-                    runtimePolicy: yield* runtimePolicy.resolve({
-                      thread: projection.thread,
-                      modelSelection,
-                    }),
-                    expectedDriver: providerThread.driver,
-                  });
-                }
-                if (runtime === null) {
+                    ? yield* providerSessionsV2.getOrReopen({
+                        threadId: input.threadId,
+                        providerSessionId,
+                        modelSelection,
+                        runtimePolicy: runtimePolicy.resolve({
+                          thread: projection.thread,
+                          modelSelection,
+                        }),
+                        expectedDriver: providerThread.driver,
+                      })
+                    : null;
+                if (runtime?.uploadFeedback === undefined) {
                   return yield* new ProviderUploadFeedbackError({
                     threadId: input.threadId,
-                    cause: "The provider session is no longer running. Send a message first.",
-                  });
-                }
-                if (runtime.uploadFeedback === undefined) {
-                  return yield* new ProviderUploadFeedbackError({
-                    threadId: input.threadId,
-                    cause: `Provider '${runtime.driver}' does not support feedback uploads.`,
+                    cause: `Provider '${providerThread.driver}' does not support feedback uploads.`,
                   });
                 }
                 return yield* runtime.uploadFeedback({

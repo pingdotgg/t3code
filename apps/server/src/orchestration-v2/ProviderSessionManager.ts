@@ -328,6 +328,18 @@ export interface ProviderSessionManagerV2Shape {
     Option.Option<ProviderAdapter.ProviderAdapterSessionRuntime>,
     ProviderSessionManagerV2Error
   >;
+  /** The running session, or the released one reopened, unless its thread was deleted by then. */
+  readonly getOrReopen: <E>(input: {
+    readonly threadId: ThreadId;
+    readonly providerSessionId: ProviderSessionId;
+    readonly modelSelection: ModelSelection;
+    readonly runtimePolicy: Effect.Effect<ProviderAdapter.ProviderAdapterRuntimePolicy, E>;
+    readonly expectedDriver: ProviderDriverKind;
+  }) => Effect.Effect<
+    ProviderAdapter.ProviderAdapterSessionRuntime,
+    ProviderSessionManagerV2Error | E,
+    Scope.Scope
+  >;
   readonly isLive: (providerSessionId: ProviderSessionId) => Effect.Effect<boolean>;
   readonly close: (
     providerSessionId: ProviderSessionId,
@@ -4218,7 +4230,7 @@ export const layerWithOptions = (
           ),
         );
 
-      return ProviderSessionManagerV2.of({
+      const manager: ProviderSessionManagerV2Shape = {
         shutdown,
         checkCompatible: Effect.fn("ProviderSessionManagerV2.checkCompatible")(function* (input) {
           const live = (yield* Ref.get(sessions)).get(sessionKey(input.providerSessionId));
@@ -4551,6 +4563,27 @@ export const layerWithOptions = (
               return exposedRuntime;
             }),
           ),
+        getOrReopen: Effect.fn("ProviderSessionManager.getOrReopen")(function* (input) {
+          const { threadId, providerSessionId } = input;
+          const live = yield* manager.get(providerSessionId);
+          const runtime = Option.isSome(live)
+            ? live.value
+            : yield* manager.open({ ...input, runtimePolicy: yield* input.runtimePolicy });
+          // Deletion commits under this lock. A shared process outlives it, so open can still succeed.
+          const thread = yield* withActivityError(
+            providerSessionId,
+            threadCommands.withLock(threadId, projectionStore.findThread(threadId)),
+          );
+          if (thread === null || thread.deletedAt !== null) {
+            yield* manager.detach({ providerSessionId, threadId, revokeMcpCredential: true });
+            return yield* new ProviderSessionOpenError({
+              instanceId: input.modelSelection.instanceId,
+              providerSessionId,
+              cause: `Thread ${threadId} was deleted.`,
+            });
+          }
+          return runtime;
+        }),
         isLive: (providerSessionId) =>
           Ref.get(sessions).pipe(
             Effect.map((current) => current.has(sessionKey(providerSessionId))),
@@ -4920,7 +4953,8 @@ export const layerWithOptions = (
             ),
             Stream.changes,
           ),
-      } satisfies ProviderSessionManagerV2Shape);
+      };
+      return ProviderSessionManagerV2.of(manager);
     }),
   );
 
