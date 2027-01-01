@@ -1615,10 +1615,20 @@ export function createServerEnvironmentAtoms<R, E>(
     }),
   });
 
-  // Read when an item's view opens: the live list holds only the newest runs of every subject.
-  const workflowRunsAbout = createEnvironmentRpcQueryAtomFamily(runtime, {
+  // Even an empty update can mean a run outside the live list changed or a step
+  // touched this item without changing the run's subject.
+  const workflowRunsAbout = createEnvironmentQueryAtomFamily(runtime, {
     label: "environment-data:server:workflows:about",
-    tag: WS_METHODS.workflowsAbout,
+    execute: (input: WorkflowRunsAboutInput) => request(WS_METHODS.workflowsAbout, input),
+    refreshTrigger: ({ environmentId }, query) => {
+      const snapshot = liveWorkflowSnapshot(environmentId);
+      return Atom.make((get) => {
+        const latest = snapshot(get);
+        const previous = get.self<WorkflowRunsSnapshot | undefined>();
+        // Hold the signal until this read lands, then refresh once for all intervening changes.
+        return Option.isSome(previous) && get(query).waiting ? previous.value : latest;
+      });
+    },
   });
   // Runs are keyed by the item, not a project, so any machine's automations may have touched it.
   const workflowRunsAboutEverywhere = Atom.family(

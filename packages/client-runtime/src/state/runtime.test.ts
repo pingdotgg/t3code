@@ -12,6 +12,7 @@ import {
   type TerminalMetadataStreamEvent,
   type TerminalSummary,
 } from "@t3tools/contracts/terminal";
+import type { WorkflowRunsChange } from "@t3tools/contracts/workflow";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -41,6 +42,9 @@ import * as EnvironmentRegistry from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import { EnvironmentRpcUnavailableError } from "../rpc/client.ts";
 import type * as RpcSession from "../rpc/session.ts";
+import { makeInMemoryStorage } from "../../testkit/FakePlatform.ts";
+import * as EnvironmentServers from "./environmentServers.ts";
+import { createServerEnvironmentAtoms } from "./server.ts";
 import { createReviewEnvironmentAtoms } from "./review.ts";
 import { createPreviewEnvironmentAtoms } from "./preview.ts";
 import type { QueryPersistence } from "./queryPersistence.ts";
@@ -213,6 +217,103 @@ const mountEnvironmentQuery = Effect.fn("TestEnvironmentQuery.mount")(function* 
   );
   return registry;
 });
+
+it.effect("refreshes an open item's workflow rows even when the live list omits the change", () =>
+  Effect.gen(function* () {
+    const input = { subject: "https://github.com/acme/app/pull/7" };
+    const waiting = {
+      runId: "release",
+      workflow: "release",
+      status: "waiting",
+      subject: { url: input.subject },
+    };
+    const other = {
+      ...waiting,
+      runId: "other",
+      status: "running",
+      subject: { url: "https://github.com/acme/app/pull/8" },
+    };
+    let runs = [waiting];
+    let questions = [{ runId: waiting.runId, name: "approve" }];
+    const initial = { workflows: [], runs: [waiting, other], questions };
+    type Update = typeof initial | typeof WorkflowRunsChange.Type;
+    const updates = yield* SubscriptionRef.make<Update>(initial);
+    const started = yield* Queue.unbounded<number>();
+    const first = Latch.makeUnsafe();
+    const refresh = Latch.makeUnsafe();
+    let reads = 0;
+    const rpcSession = {
+      client: {
+        [WS_METHODS.workflowsSubscribe]: () => SubscriptionRef.changes(updates),
+        [WS_METHODS.workflowsAbout]: () => {
+          const gate = ++reads === 1 ? first : refresh;
+          return Queue.offer(started, reads).pipe(
+            Effect.andThen(gate.await),
+            Effect.as({ runs, questions }),
+          );
+        },
+      },
+    } as unknown as RpcSession.RpcSession;
+    const { runtime } = yield* makeEnvironmentQueryHarness(Effect.void, { rpcSession });
+    const serverRuntime = Atom.runtime((get) =>
+      EnvironmentServers.layer().pipe(
+        Layer.provideMerge(get(runtime.layer)),
+        Layer.provideMerge(makeInMemoryStorage().makeLayer()),
+      ),
+    );
+    const server = createServerEnvironmentAtoms(serverRuntime, {
+      initialConfigValueAtom: () => Atom.make(null),
+    });
+    const { environmentId } = QUERY_ENVIRONMENT;
+    const live = server.workflowsLive({ environmentId, input: {} });
+    const rows = server.workflowRunsAboutEverywhere({ environmentIds: [environmentId], input });
+    const registry = yield* mountEnvironmentQuery(live);
+    yield* AtomRegistry.getResult(registry, live);
+    registry.mount(rows);
+    const read = readEnvironmentQuery(registry, server.workflowRunsAbout({ environmentId, input }));
+    const publish = (update: Update) =>
+      Effect.gen(function* () {
+        const previous = registry.get(live);
+        yield* SubscriptionRef.set(updates, update);
+        yield* AtomRegistry.toStream(registry, live).pipe(
+          Stream.filter((value) => value !== previous),
+          Stream.runHead,
+        );
+      });
+
+    // Changes faster than the first reply must not keep the section empty.
+    expect(yield* Queue.take(started)).toBe(1);
+    const advanced = { ...other, progress: { done: 1, failed: 0, step: null } };
+    const updated = { ...initial, runs: [waiting, advanced] };
+    yield* publish(updated);
+    questions = [];
+    yield* publish({ ...updated, questions });
+    expect(reads).toBe(1);
+    first.openUnsafe();
+    expect(yield* Queue.take(started)).toBe(2);
+    expect(registry.get(rows)[0]?.node.questions).toHaveLength(1);
+    refresh.openUnsafe();
+    yield* read;
+    expect(reads).toBe(2);
+    expect(registry.get(rows)[0]?.node.questions).toEqual([]);
+
+    // The older run falls outside the live list before another client cancels it.
+    yield* publish({ ...initial, runs: [advanced], questions });
+    yield* read;
+    const cancelled = { ...waiting, status: "cancelled" };
+    runs = [cancelled];
+    yield* publish({ _tag: "changed", runs: [], removed: [], questions: [], closed: [] });
+    yield* read;
+    expect(registry.get(rows)[0]?.node.run.status).toBe("cancelled");
+
+    // A step touched this item even though its run is about another pull request.
+    runs = [other, cancelled];
+    const next = { ...other, progress: { done: 2, failed: 0, step: null } };
+    yield* publish({ ...initial, runs: [next], questions });
+    yield* read;
+    expect(registry.get(rows).map(({ node }) => node.run.runId)).toContain(other.runId);
+  }),
+);
 
 it.effect("keeps complete review metadata visible while a refresh is held", () =>
   Effect.gen(function* () {
