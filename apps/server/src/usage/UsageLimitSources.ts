@@ -6,6 +6,7 @@ import {
   type ProviderConsumeResetCreditResult,
   type UsageLimitSourceSnapshot,
 } from "@t3tools/contracts/providerUsageLimits";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import {
   DEFAULT_PROVIDER_HEALTH_REFRESH_INTERVAL,
   UsageLimitSourceConfig,
@@ -32,6 +33,7 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
+import { codexHubPath, resolveCodexTextGenerationModel } from "../provider/CodexProvider.ts";
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as SecretResolverLayer from "../secrets/SecretResolver.ts";
@@ -421,7 +423,17 @@ export const make = Effect.gen(function* () {
   } satisfies UsageLimitSources["Service"];
 });
 
-export const layer = Layer.effect(UsageLimitSources, make).pipe(
+/** The latest readings, for callers that only look and must not require the sources to exist. */
+export class Current extends Context.Reference<UsageLimitSources["Service"]["current"]>(
+  "t3/usage/UsageLimitSources/Current",
+  { defaultValue: () => Effect.succeed([]) },
+) {}
+
+export const layer = Layer.effect(
+  Current,
+  Effect.map(UsageLimitSources, (sources) => sources.current),
+).pipe(
+  Layer.provideMerge(Layer.effect(UsageLimitSources, make)),
   Layer.provide(SecretResolverLayer.layer),
 );
 
@@ -448,6 +460,60 @@ export function hubPoolResetAt(
     earliest = earliest === null ? recoversAt : Math.min(earliest, recoversAt);
   }
   return earliest === null ? null : DateTime.formatIso(DateTime.makeUnsafe(earliest));
+}
+
+// Outlasts the 15 minutes between battery-saver reads. Past it, a hub that is no longer read may
+// have gained an account or a reset.
+const HUB_READING_MAX_AGE_MS = 20 * 60_000;
+
+export function hubPoolExhausted(
+  provider: ServerProvider | undefined,
+  sources: ReadonlyArray<UsageLimitSourceSnapshot>,
+  model: string,
+  now: number,
+): boolean {
+  if (
+    provider?.driver !== "codex" ||
+    provider.auth.endpoint === undefined ||
+    provider.usageLimits?.unavailable?.reason !== "unsupported" ||
+    sources.length === 0
+  ) {
+    return false;
+  }
+  const auth: ServerProvider["auth"] & { [codexHubPath]?: string } = provider.auth;
+  const route = provider.auth.endpoint + (auth[codexHubPath] ?? "");
+  const hubs = sources.filter((hub) => hub.kind === "cliproxy" && hub.endpoint === route);
+  if (hubs.length === 0 || hubs.some((hub) => hub.error || hub.unreadProviders?.length))
+    return false;
+  const resolved = resolveCodexTextGenerationModel(provider.models, model);
+  // A driver match alone cannot tell which account serves an unlisted alias.
+  const routes = hubRoutes(hubs, provider.driver, resolved.model, { requireListedModel: true });
+  let matched = false;
+  for (const hub of hubs) {
+    const readAt = Date.parse(hub.checkedAt);
+    for (const account of hub.accounts) {
+      // An unread listing can hide another eligible account.
+      if (account.models === undefined) return false;
+      if (!routes(account)) continue;
+      matched = true;
+      const { driver, usageLimits } = account;
+      // Only Codex readings say whether credits can cover a full allowance.
+      if (driver !== provider.driver || usageLimits.unavailable) return false;
+      const checkedAt = Date.parse(usageLimits.checkedAt);
+      // A failed probe keeps the previous reading for display.
+      if (!(checkedAt >= readAt) || now - checkedAt >= HUB_READING_MAX_AGE_MS) return false;
+      if (
+        !usageLimits.windows.some(
+          (window) =>
+            window.usedPercent >= 100 &&
+            !window.overageAllowed &&
+            Date.parse(window.resetsAt ?? "") > now,
+        )
+      )
+        return false;
+    }
+  }
+  return matched;
 }
 
 /** Whether a read newer than `since` shows an account the hub routes the model to with room. */

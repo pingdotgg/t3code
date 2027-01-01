@@ -34,6 +34,7 @@ import * as TestClock from "effect/testing/TestClock";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
+import { codexHubPath } from "../provider/CodexProvider.ts";
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
 import * as HostPowerMonitor from "../background/HostPowerMonitor.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -475,6 +476,157 @@ it.each([
     ),
   ).toBe(expected);
 });
+
+it.each([
+  {
+    name: "spent when every account serving the model is spent",
+    accounts: [{ windows: [spent("primary", 1)] }, { windows: [spent("secondary", 3)] }],
+    expected: true,
+  },
+  {
+    name: "usable while an account has room",
+    accounts: [{ windows: [spent("primary", 1)] }, { windows: [] }],
+    expected: false,
+  },
+  {
+    name: "usable when the hub retains a spent reading after a failed probe",
+    accounts: [{ windows: [spent("primary", 1)] }],
+    newerReport: true,
+    expected: false,
+  },
+  {
+    name: "usable while credits pay past a full allowance",
+    accounts: [{ windows: [{ ...spent("primary", 1), overageAllowed: true }] }],
+    expected: false,
+  },
+  {
+    name: "usable while another driver's account serves the model",
+    accounts: [{ windows: [spent("primary", 1)] }, { driver: "claudeAgent", windows: [] }],
+    expected: false,
+  },
+  {
+    name: "usable when no account lists a custom alias",
+    accounts: [
+      { driver: "codex", models: ["unrelated-model"], windows: [spent("primary", 1)] },
+      { driver: "claudeAgent", models: ["another-model"], windows: [] },
+    ],
+    incompleteListings: true,
+    expected: false,
+  },
+  {
+    name: "usable when the only account has no model listing",
+    accounts: [{ driver: "codex", windows: [spent("primary", 1)] }],
+    incompleteListings: true,
+    expected: false,
+  },
+  {
+    name: "usable when another driver's model list is unreadable",
+    accounts: [
+      { driver: "codex", models: ["chat-model"], windows: [spent("primary", 1)] },
+      { driver: "claudeAgent", windows: [] },
+    ],
+    incompleteListings: true,
+    expected: false,
+  },
+  {
+    name: "usable once the reading is too old to trust",
+    accounts: [{ windows: [spent("primary", 1)] }],
+    afterMinutes: 21,
+    expected: false,
+  },
+  {
+    name: "usable when the hub has accounts that cannot be read",
+    accounts: [{ windows: [spent("primary", 1)] }],
+    unreadProviders: ["gemini"],
+    expected: false,
+  },
+  {
+    name: "left to the provider when it reports its own usage",
+    accounts: [{ windows: [spent("primary", 1)] }],
+    nativeUsage: true,
+    expected: false,
+  },
+  {
+    name: "left alone for a Claude instance, whose extra usage the reading may not show",
+    accounts: [{ driver: "claudeAgent", windows: [spent("five_hour", 4)] }],
+    driver: "claudeAgent",
+    expected: false,
+  },
+  {
+    name: "spent on the hub's own base path",
+    accounts: [{ windows: [spent("primary", 1)] }],
+    hubPath: "/team-a",
+    endpointPath: "/team-a",
+    expected: true,
+  },
+  {
+    name: "usable on another base path of the hub's origin",
+    accounts: [{ windows: [spent("primary", 1)] }],
+    hubPath: "/team-a",
+    endpointPath: "/team-b",
+    expected: false,
+  },
+])(
+  "hub pool preflight: $name",
+  ({
+    accounts,
+    driver = "codex",
+    newerReport,
+    incompleteListings,
+    afterMinutes = 0,
+    unreadProviders,
+    nativeUsage,
+    hubPath = "",
+    endpointPath,
+    expected,
+  }) => {
+    const origin = "http://hub.test";
+    const provider: ServerProvider = {
+      instanceId: ProviderInstanceId.make("hub_work"),
+      driver: ProviderDriverKind.make(driver),
+      enabled: true,
+      installed: true,
+      status: "ready",
+      auth: {
+        status: "authenticated",
+        endpoint: origin,
+        ...(endpointPath ? { [codexHubPath]: endpointPath } : {}),
+      },
+      version: null,
+      checkedAt: at(0),
+      models: [],
+      slashCommands: [],
+      skills: [],
+      usageLimits: {
+        checkedAt: at(0),
+        windows: [],
+        ...(nativeUsage ? {} : { unavailable: { reason: "unsupported" as const } }),
+      },
+    };
+    const sources = [
+      {
+        ...hub(
+          incompleteListings
+            ? accounts
+            : accounts.map((account) => ({ driver: "codex", ...account, models: ["chat-model"] })),
+        ),
+        origin,
+        endpoint: `${origin}${hubPath}`,
+        ...(newerReport ? { checkedAt: at(0.01) } : {}),
+        ...(unreadProviders ? { unreadProviders } : {}),
+      },
+    ];
+    expect(
+      // A hub lists the base model of a thinking suffix.
+      UsageLimitSources.hubPoolExhausted(
+        provider,
+        sources,
+        "chat-model(high)",
+        NOW + afterMinutes * 60_000,
+      ),
+    ).toBe(expected);
+  },
+);
 
 it.effect("the reset fallback refreshes its hub, and a stalled hub cannot hold the failure", () =>
   Effect.gen(function* () {

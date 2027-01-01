@@ -1,23 +1,36 @@
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import type { ProjectId } from "@t3tools/contracts/baseSchemas";
 import { TextGenerationError } from "@t3tools/contracts/git";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import { isProviderAvailable, isProviderTextGenerationCapable } from "@t3tools/contracts/server";
+import {
+  isProviderAvailable,
+  isProviderTextGenerationCapable,
+  type ServerProvider,
+} from "@t3tools/contracts/server";
 import { resolveProjectProviderInstanceEnabled } from "@t3tools/contracts/settings";
 import * as DateTime from "effect/DateTime";
+import {
+  isAttachmentOnlyBootstrapPrompt,
+  replaceComposerContextReferences,
+} from "@t3tools/shared/composerContextReferences";
 import { exhaustedUsageWindow } from "@t3tools/shared/usageLimits";
 import { fallbackTextGenerationModelSelection } from "@t3tools/shared/serverSettings";
 import * as ServerSettings from "../serverSettings.ts";
-import type { ProviderTextGeneration } from "@t3tools/provider-core/server/textGeneration";
+import type {
+  BranchNameGenerationInput,
+  ProviderTextGeneration,
+} from "@t3tools/provider-core/server/textGeneration";
 
 import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 import * as SourceControlProviderRegistry from "../sourceControl/SourceControlProviderRegistry.ts";
+import * as UsageLimitSources from "../usage/UsageLimitSources.ts";
 import * as ThreadTitleLinks from "./ThreadTitleLinks.ts";
 import * as TextGenerators from "./TextGenerators.ts";
 import * as TextGenerationOperations from "@t3tools/provider-core/server/textGenerationOperations";
@@ -74,6 +87,7 @@ export const make = Effect.gen(function* () {
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const installationGate = yield* ProviderInstallationGate.ProviderInstallationGate;
   const textGenerators = yield* TextGenerators.TextGenerators;
+  const currentUsageSources = yield* UsageLimitSources.Current;
   const generate = Effect.fn("TextGeneration.generate")(function* <A>(
     operation: TextGenerationOp,
     selection: ModelSelection,
@@ -81,7 +95,12 @@ export const make = Effect.gen(function* () {
     invoke: (
       service: ProviderTextGeneration,
       modelSelection: ModelSelection,
+      backupInput?: { readonly message: string; readonly cwd: string },
     ) => Effect.Effect<A, TextGenerationError>,
+    naming?: Pick<
+      BranchNameGenerationInput,
+      "resolveNamingBackup" | "cwd" | "message" | "responseTimeout" | "backupCwd"
+    > & { readonly instructions?: string | undefined },
   ) {
     const textGenerator = yield* textGenerators.runner(selection.instanceId);
     const rejectedId = selection.instanceId;
@@ -98,6 +117,31 @@ export const make = Effect.gen(function* () {
         (instance) => instance.instanceId === instanceId && instance.investigatesCheckout === true,
       );
     const now = DateTime.toEpochMillis(yield* DateTime.now);
+    const spentHub = Effect.fnUntraced(function* (
+      provider: ServerProvider | undefined,
+      model: string,
+    ) {
+      return UsageLimitSources.hubPoolExhausted(
+        provider,
+        yield* currentUsageSources,
+        model,
+        DateTime.toEpochMillis(yield* DateTime.now),
+      );
+    });
+    const lookup = naming?.resolveNamingBackup;
+    if (naming && lookup) {
+      naming = {
+        ...naming,
+        resolveNamingBackup: Effect.fnUntraced(function* (failure: TextGenerationError) {
+          const target = yield* lookup(failure);
+          if (!target) return undefined;
+          const instance = yield* registry.getInstance(target.instanceId);
+          if (!instance || (yield* spentHub(yield* instance.snapshot.getSnapshot, target.model)))
+            return undefined;
+          return target;
+        }),
+      };
+    }
     const selected = snapshots.find((provider) => provider.instanceId === selection.instanceId);
     const selectedDisabled = selected?.enabled === false;
     // A review guide reaches a text generator or non-investigating agent only through a fallback.
@@ -115,17 +159,105 @@ export const make = Effect.gen(function* () {
             ?.supportsTextGeneration === false ||
           (selected.status === "error" &&
             (!selected.installed || selected.auth.status === "unauthenticated"))));
-    if (unusable || exhaustedUsageWindow(selected, now, selection.model)) {
-      const settings = yield* serverSettings.getSettings.pipe(
-        Effect.mapError(
-          (cause) =>
-            new TextGenerationError({
-              operation,
-              detail: "Could not read fallback model settings.",
-              cause,
-            }),
-        ),
+    const settingsForFallback = serverSettings.getSettings.pipe(
+      Effect.mapError(
+        (cause) =>
+          new TextGenerationError({
+            operation,
+            detail: "Could not read fallback model settings.",
+            cause,
+          }),
+      ),
+    );
+    const eligible = (provider: ServerProvider | undefined, model: string, at: number) =>
+      provider?.enabled === true &&
+      provider.installed &&
+      provider.auth.status !== "unauthenticated" &&
+      provider.status !== "error" &&
+      isProviderAvailable(provider) &&
+      isProviderTextGenerationCapable(provider) &&
+      provider.models.find((candidate) => candidate.slug === model)?.supportsTextGeneration !==
+        false &&
+      !exhaustedUsageWindow(provider, at, model);
+
+    const tryThreadModel = Effect.fnUntraced(function* (failure: TextGenerationError) {
+      const text = replaceComposerContextReferences(naming?.message ?? "", () => " ")
+        .trim()
+        .replace(/^Ultrathink:\s*/i, "");
+      if (
+        !naming?.resolveNamingBackup ||
+        !text ||
+        isAttachmentOnlyBootstrapPrompt(text) ||
+        naming.instructions?.trim()
+      )
+        return yield* failure;
+      const resolveBackup = naming.resolveNamingBackup;
+      const attempt = Effect.gen(function* () {
+        // Wait outside the installation gate. Setup may change the provider or disable it.
+        const cwd = naming.backupCwd ? yield* naming.backupCwd : naming.cwd;
+        if (cwd === null) return yield* failure;
+        const target = yield* resolveBackup(failure);
+        // An explicit provider option can route a shared ACP model to another account.
+        if (
+          !target ||
+          target.instanceId === selection.instanceId ||
+          target.options?.some((option) => option.id === "provider")
+        )
+          return yield* failure;
+        return yield* installationGate.execute(
+          target.instanceId,
+          Effect.gen(function* () {
+            const settings = yield* settingsForFallback;
+            if (
+              !resolveProjectProviderInstanceEnabled(settings, projectId ?? null, target.instanceId)
+            )
+              return yield* failure;
+            const instance = yield* registry.getInstance(target.instanceId);
+            if (!instance) return yield* failure;
+            const workspace = yield* instance.usageLimitKeyForCwd?.(cwd) ?? Effect.undefined;
+            if (workspace && operation === "generateThreadTitle") return yield* failure;
+            const provider = yield* instance.snapshot.getSnapshot;
+            // The saved login's windows cannot speak for a checkout credential.
+            const account = workspace
+              ? { ...provider, usageLimits: workspace.usageLimits }
+              : provider;
+            if (!eligible(account, target.model, DateTime.toEpochMillis(yield* DateTime.now)))
+              return yield* failure;
+            // A provider update can outlast a title request or a usage window.
+            const current = yield* resolveBackup(failure);
+            if (
+              current?.instanceId !== target.instanceId ||
+              current.model !== target.model ||
+              current.options?.some((option) => option.id === "provider")
+            )
+              return yield* failure;
+            // The context window can change the wire model and its cost. Drop chat effort.
+            const options = current.options?.filter((option) => option.id === "contextWindow");
+            return yield* invoke(
+              instance.textGeneration,
+              {
+                instanceId: current.instanceId,
+                model: current.model,
+                ...(options?.length ? { options } : {}),
+              },
+              { message: text, cwd },
+            ).pipe(Effect.provideService(TextGenerationOperations.RequireExactModel, true));
+          }),
+        );
+      }).pipe(Effect.mapError(() => failure));
+      // The initial title worker already bounds the entire job. A branch has its own budget.
+      if (!naming.responseTimeout) return yield* attempt;
+      const remaining =
+        Duration.toMillis(Duration.fromInputUnsafe(naming.responseTimeout)) -
+        (DateTime.toEpochMillis(yield* DateTime.now) - now);
+      if (remaining <= 0) return yield* failure;
+      return yield* attempt.pipe(
+        Effect.timeoutOrElse({ duration: remaining, orElse: () => Effect.fail(failure) }),
       );
+    });
+
+    if (unusable || exhaustedUsageWindow(selected, now, selection.model)) {
+      const settings = yield* settingsForFallback;
       const rejected = selection;
       const fallbackWhere = (sameInstance: boolean) =>
         fallbackTextGenerationModelSelection(
@@ -134,23 +266,29 @@ export const make = Effect.gen(function* () {
             const provider = snapshots.find((candidate) => candidate.instanceId === instanceId);
             return (
               (sameInstance ? model !== rejected.model : instanceId !== rejected.instanceId) &&
-              provider?.enabled === true &&
               resolveProjectProviderInstanceEnabled(settings, projectId ?? null, instanceId) &&
-              provider.installed &&
-              provider.auth.status !== "unauthenticated" &&
-              provider.status !== "error" &&
-              isProviderAvailable(provider) &&
-              isProviderTextGenerationCapable(provider) &&
-              provider.models.find((candidate) => candidate.slug === model)
-                ?.supportsTextGeneration !== false &&
               (operation !== "generateReviewGuide" || investigates(instanceId)) &&
-              !exhaustedUsageWindow(provider, now, model)
+              eligible(provider, model, now)
             );
           },
           { defaultModelSelection: settings.defaultModelSelection },
         );
       // Another instance first; the rejected instance's other models only when none qualifies.
       selection = fallbackWhere(false) ?? fallbackWhere(true) ?? selection;
+    }
+    if (
+      naming?.resolveNamingBackup &&
+      (yield* spentHub(
+        snapshots.find((provider) => provider.instanceId === selection.instanceId),
+        selection.model,
+      ))
+    ) {
+      return yield* tryThreadModel(
+        new TextGenerationError({
+          operation,
+          detail: "The naming provider has reached its usage limit.",
+        }),
+      );
     }
     if (cannotInvestigate && selection.instanceId === rejectedId) {
       return yield* new TextGenerationError({
@@ -205,10 +343,24 @@ export const make = Effect.gen(function* () {
         "generateBranchName",
         input.modelSelection,
         input.projectId,
-        (service, modelSelection) =>
+        (service, modelSelection, backupInput) =>
           Deferred.succeed(admitted, undefined).pipe(
-            Effect.andThen(service.generateBranchName({ ...input, modelSelection })),
+            Effect.andThen(
+              service.generateBranchName(
+                backupInput
+                  ? {
+                      ...backupInput,
+                      modelSelection,
+                      naming: input.naming,
+                      responseTimeout: input.responseTimeout,
+                    }
+                  : { ...input, modelSelection },
+              ),
+            ),
           ),
+        input.naming?.mode === "custom"
+          ? { ...input, instructions: input.naming.instructions }
+          : input,
       ).pipe(Effect.raceFirst(admissionTimeout));
     }),
     generateReviewGuide: Effect.fn("TextGeneration.generateReviewGuide")(function (input) {
@@ -235,8 +387,11 @@ export const make = Effect.gen(function* () {
         "generateThreadTitle",
         input.modelSelection,
         input.projectId,
-        (textGeneration, modelSelection) =>
+        (textGeneration, modelSelection, backupInput) =>
           Effect.gen(function* () {
+            // Fetched issue bodies and other threads’ history can be private to the primary.
+            if (backupInput)
+              return yield* textGeneration.generateThreadTitle({ ...backupInput, modelSelection });
             const linkedContext =
               input.linkedContext ??
               (yield* ThreadTitleLinks.resolveThreadTitleLinks(input).pipe(
@@ -251,6 +406,7 @@ export const make = Effect.gen(function* () {
               modelSelection,
             });
           }),
+        input,
       );
     }),
   });

@@ -37,7 +37,11 @@ import type {
 } from "@t3tools/contracts/server";
 import { type CodexSettings, ServerSettingsError } from "@t3tools/contracts/settings";
 
-import { codexModelFamily, createModelCapabilities } from "@t3tools/shared/model";
+import {
+  codexModelFamily,
+  createModelCapabilities,
+  readCustomModelEntries,
+} from "@t3tools/shared/model";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
 import {
   codexAppServerArgs,
@@ -124,13 +128,23 @@ function routesToNativeOpenai(config: unknown): boolean {
   );
 }
 
-/** The origin of the custom endpoint Codex sends model requests to, if it uses one. */
-export function codexCustomEndpoint(config: unknown): string | undefined {
+function codexCustomEndpointUrl(config: unknown): URL | undefined {
   const baseUrl = codexRouteBaseUrl(config);
   const url = baseUrl ? URL.parse(baseUrl) : null;
-  return url && /^https?:$/.test(url.protocol) && !routesToNativeOpenai(config)
-    ? url.origin
-    : undefined;
+  return url && /^https?:$/.test(url.protocol) && !routesToNativeOpenai(config) ? url : undefined;
+}
+
+/** The origin of the custom endpoint Codex sends model requests to, if it uses one. */
+export function codexCustomEndpoint(config: unknown): string | undefined {
+  return codexCustomEndpointUrl(config)?.origin;
+}
+
+// A custom URL can contain private path segments. Only the server needs this for routing.
+export const codexHubPath = Symbol("codexHubPath");
+
+/** The base path a hub is served from: the endpoint's path without its API version. */
+export function codexCustomEndpointPath(config: unknown): string | undefined {
+  return codexCustomEndpointUrl(config)?.pathname.replace(/(\/v1)?\/*$/, "") || undefined;
 }
 
 // A stored login does not mean this provider's traffic spends that login's quota.
@@ -163,6 +177,7 @@ const CODEX_PRESENTATION = {
 export interface CodexAppServerProviderSnapshot {
   readonly account: CodexSchema.V2GetAccountResponse;
   readonly endpoint?: string | undefined;
+  readonly endpointPath?: string | undefined;
   readonly endpointUnknown?: boolean | undefined;
   readonly nativeUsage?: boolean;
   readonly rateLimits?: CodexRateLimitsProbe;
@@ -508,6 +523,30 @@ function applyConfiguredCodexCyberAccess(
       options.some((option) => option.id === program),
     ),
   );
+}
+
+export function resolveCodexTextGenerationModel(
+  models: ServerProvider["models"],
+  requestedModel: string,
+  customModels: CodexSettings["customModels"] = [],
+) {
+  const listed = models.filter((candidate) => !candidate.isCustom);
+  // An unlisted slug is one this account can't run, e.g. gpt-6-luna on a ChatGPT login.
+  const requestedFamily = codexModelFamily(requestedModel);
+  const matchedModel =
+    models.find((candidate) => candidate.slug === requestedModel)?.slug ??
+    // Managed snapshots omit configured custom models; send those as requested.
+    readCustomModelEntries(customModels).find((entry) => entry.slug === requestedModel)?.slug ??
+    listed.find((candidate) => codexModelFamily(candidate.slug) === requestedFamily)?.slug;
+  const model =
+    matchedModel ??
+    listed.find((candidate) => candidate.isDefault)?.slug ??
+    listed.find((candidate) => !candidate.isLegacy)?.slug ??
+    listed[0]?.slug ??
+    requestedModel;
+  // The selection's options were chosen for the requested model and may not fit a fallback.
+  const fellBack = matchedModel === undefined && model !== requestedModel;
+  return { model, fellBack };
 }
 
 /**
@@ -917,6 +956,7 @@ export const probeCodexAppServerProvider = Effect.fn("probeCodexAppServerProvide
     return {
       account: accountResponse,
       endpoint: config ? codexCustomEndpoint(config) : undefined,
+      endpointPath: config ? codexCustomEndpointPath(config) : undefined,
       // A config that could not be read cannot rule out a custom endpoint.
       endpointUnknown: config === undefined,
       nativeUsage,
@@ -1442,6 +1482,7 @@ export const checkCodexProviderStatus = Effect.fn("checkCodexProviderStatus")(fu
       auth: {
         ...accountStatus.auth,
         ...(snapshot.endpoint ? { endpoint: snapshot.endpoint } : {}),
+        ...(snapshot.endpointPath ? { [codexHubPath]: snapshot.endpointPath } : {}),
         ...(snapshot.endpointUnknown ? { endpointUnknown: true } : {}),
       },
       ...(accountStatus.message

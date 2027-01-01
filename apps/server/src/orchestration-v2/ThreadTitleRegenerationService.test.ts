@@ -459,7 +459,20 @@ describe("ThreadTitleRegenerationService", () => {
     "titles a fork with $name from the source history up to the fork point",
     ({ followUp }) =>
       Effect.gen(function* () {
-        const harness = makeHarness();
+        const failure = new TextGenerationError({
+          operation: "generateThreadTitle",
+          detail: "Quota exhausted.",
+        });
+        const harness = makeHarness({
+          generateTitle: (input) =>
+            Effect.gen(function* () {
+              assert.deepEqual(
+                yield* input.resolveNamingBackup?.(failure) ?? Effect.undefined,
+                modelSelection,
+              );
+              return { title: "Generated title" };
+            }),
+        });
         yield* Effect.gen(function* () {
           const threads = yield* ThreadManagement.ThreadManagementService;
           const titleRegeneration = yield* ThreadTitleRegeneration.ThreadTitleRegenerationService;
@@ -492,6 +505,8 @@ describe("ThreadTitleRegenerationService", () => {
 
           const call = harness.generateThreadTitle.mock.calls[0]?.[0];
           assert.equal(call?.message, followUp ? "Try SQLite instead" : "");
+          // A completed or superseded request no longer owns a backup.
+          assert.isUndefined(yield* call?.resolveNamingBackup?.(failure) ?? Effect.undefined);
           assert.equal(call?.forkSource?.title, "Seed title");
           assert.include(call?.forkSource?.history, "Move session storage from Redis to Postgres");
           assert.include(call?.forkSource?.history, "Sessions now persist in the Postgres");

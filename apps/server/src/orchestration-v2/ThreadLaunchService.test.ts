@@ -918,8 +918,31 @@ it.live("a custom generated branch name that is taken gets a free suffix", () =>
         cwd: repo,
         args: ["branch", "generated-branch"],
       });
+      let backupCwd: string | null | undefined;
+      let setupFinished = false;
+      let calledBeforeSetup = false;
       const fixture = makeLaunchFixture({
         workspaceRoot: repo,
+        runSetup: ({ worktreePath }) =>
+          Effect.succeed({
+            status: "started" as const,
+            scriptId: "configure",
+            scriptName: "Configure",
+            scriptCommand: "configure",
+            terminalId: "setup-configure",
+            cwd: worktreePath,
+            async: false,
+            completion: Effect.sync(() => {
+              setupFinished = true;
+              return { exitCode: 0, durationMs: 0 };
+            }),
+          }),
+        generateBranchName: (input) =>
+          Effect.gen(function* () {
+            backupCwd = input.backupCwd ? yield* input.backupCwd : input.cwd;
+            calledBeforeSetup = !setupFinished;
+            return { branch: "generated-branch" };
+          }),
         serverSettings: { branchNamingMode: "custom" },
       });
       yield* Effect.gen(function* () {
@@ -933,6 +956,9 @@ it.live("a custom generated branch name that is taken gets a free suffix", () =>
         );
         const settled = yield* preparationSettled(launched.threadId);
         assert.equal(settled.runs[0]?.status, "starting");
+        assert.isTrue(setupFinished);
+        assert.isFalse(calledBeforeSetup);
+        assert.equal(backupCwd, settled.thread.worktreePath);
         assert.equal(settled.thread.branch, "generated-branch-1");
       }).pipe(Effect.provide(fixture.layer));
     }),

@@ -224,6 +224,8 @@ function modelState(): AcpCompat.SessionModelState {
 }
 
 const program = Effect.gen(function* () {
+  const retainModel =
+    (yield* Config.String("T3_ACP_RETAIN_MODEL").pipe(Config.withDefault(""))) === "1";
   // While the load reply is delayed, send one more replay update this often, like a long history.
   const loadReplayIntervalMs = yield* Config.Number("T3_ACP_LOAD_REPLAY_INTERVAL_MS").pipe(
     Config.withDefault(0),
@@ -527,7 +529,7 @@ const program = Effect.gen(function* () {
         currentModeId = request.value;
       }
       if (request.configId === "model" && typeof request.value === "string") {
-        currentModelId = request.value;
+        if (!retainModel) currentModelId = request.value;
         if (antigravityProfile && antigravityThoughtLevel) {
           currentAntigravityThoughtLevel = request.value === "gemini-test-high" ? "medium" : "high";
         }
