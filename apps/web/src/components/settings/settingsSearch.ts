@@ -588,6 +588,16 @@ const SETTINGS_ROWS = [
     ],
   },
   {
+    id: "captains",
+    title: msg("T3 Captains"),
+    to: "/settings/labs",
+    scope: "environment-defaults",
+    hiddenOnly: true,
+    searchTerms: [
+      msg("beta captain coordinator orchestrator manager agents delegate threads message user"),
+    ],
+  },
+  {
     id: "boring-sidebar-multiline",
     title: msg("Two-line folder rows"),
     to: "/settings/general",
@@ -2052,7 +2062,10 @@ const SETTINGS_SUBSECTIONS = {
       "delete-old-tool-calls",
     ],
   },
-  "hidden-settings": { title: hiddenSettingsTitle, rows: ["fold-background-updates"] },
+  "hidden-settings": {
+    title: hiddenSettingsTitle,
+    rows: ["captains", "fold-background-updates"],
+  },
   about: {
     title: msg("App"),
     rows: ["app-version", "update-track", "cli-command", "mobile-app", "welcome-page"],
