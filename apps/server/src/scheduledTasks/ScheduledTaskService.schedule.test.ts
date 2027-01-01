@@ -4,6 +4,7 @@ import {
   EventId,
   MessageId,
   ProjectId,
+  ProviderSessionId,
   ProviderThreadId,
   RunId,
   ScheduledTaskId,
@@ -35,6 +36,7 @@ import {
 } from "../../testkit/CapturingCodexAdapter.ts";
 import {
   makeMessage,
+  makeProviderSession,
   makeProviderThread,
   makeRun,
   makeThread,
@@ -644,6 +646,50 @@ it.effect(
         yield* Effect.flatten(Ref.get(runDueWork));
 
         expect(yield* Ref.get(sends)).toBe(0);
+
+        // Once that session is recorded stopped, a stale pendingBackgroundTasks entry must not block later ticks.
+        const stoppedSessionId = ProviderSessionId.make("provider-session:previous-stopped");
+        const stoppedAt = DateTime.makeUnsafe("2026-07-01T09:01:02.000Z");
+        yield* eventSink.write({
+          events: [
+            {
+              id: EventId.make("seed:awaiting:provider-session-attached"),
+              type: "provider-session.attached",
+              threadId,
+              occurredAt: stoppedAt,
+              payload: makeProviderSession(stoppedSessionId, stoppedAt, {
+                driver: ProviderDriverKind.make("claudeAgent"),
+                providerInstanceId: claudeInstanceId,
+                status: "stopped",
+              }),
+            },
+            {
+              id: EventId.make("seed:awaiting:provider-thread-stopped-session"),
+              type: "provider-thread.updated",
+              threadId,
+              occurredAt: stoppedAt,
+              payload: makeProviderThread(threadId, providerThreadId, stoppedAt, {
+                driver: ProviderDriverKind.make("claudeAgent"),
+                providerInstanceId: claudeInstanceId,
+                providerSessionId: stoppedSessionId,
+                status: "idle",
+                pendingBackgroundTasks: [
+                  {
+                    kind: "command",
+                    taskId: "bg-1",
+                    runId: previousRunId,
+                    awaited: true,
+                  },
+                ],
+              }),
+            },
+          ],
+        });
+
+        yield* TestClock.adjust("61 seconds");
+        yield* Effect.flatten(Ref.get(runDueWork));
+
+        expect(yield* Ref.get(sends)).toBe(1);
       }).pipe(Effect.provide(serviceLayer));
     }),
 );
