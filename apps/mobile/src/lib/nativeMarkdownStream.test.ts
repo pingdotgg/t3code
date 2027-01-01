@@ -1,5 +1,6 @@
 import { inlineCodeFileLinkRegexFor } from "@t3tools/shared/markdownLinks";
-import { describe, expect, it } from "vite-plus/test";
+import { unified } from "unified";
+import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
   nativeMarkdown,
@@ -58,7 +59,15 @@ const replies = {
     "See /Users/me/x.ts[docs](https://x.dev/a).",
     "And /tmp/b.ts too.",
   ].join("\n\n"),
-  "CRLF line endings": "One `src/a.ts`\r\n\r\ntwo https://example.com\r\n",
+  "code whose path links an earlier block, and what only looks like a lone fence": [
+    "See /Users/me/x.ts[docs](https://x.dev/a).",
+    '```tsx\nimport { a } from "/tmp/b.ts";\n\nreturn <View>![shot](/tmp/a.png)</View>;\n```',
+    "```src/b.ts```",
+    '```js\nconst fence = "```";\n```\n![shot](/tmp/assets/shot.png)',
+    "```html\n<p>\n```\nKept <b>bold</b> after /tmp/c.ts",
+  ].join("\n\n"),
+  "CRLF line endings":
+    "One `src/a.ts`\r\n\r\n```ts\r\na<b>();\r\n```\r\ntwo https://example.com\r\n",
 };
 
 const cases = Object.entries(replies).flatMap(([name, reply]) =>
@@ -96,6 +105,17 @@ describe("nativeMarkdown", () => {
       nativeMarkdown(reply.slice(0, end), options);
     }
     expect(labelled).toBe(1);
+  });
+
+  it("does not reparse code while it streams", () => {
+    const line = "  <Row key={item.id} title={item.title} />\n";
+    const reply = `Updated \`src/List.tsx\`:\n\n\`\`\`tsx\n${line.repeat(20)}\`\`\``;
+    using parse = vi.spyOn(Object.getPrototypeOf(unified()) as ReturnType<typeof unified>, "parse");
+    for (let end = reply.indexOf("```"); end <= reply.length; end += line.length) {
+      nativeMarkdown(reply.slice(0, end), { fileLink, math: false, fileEmbedLabel });
+    }
+    const parsed = parse.mock.calls.reduce((sum, [file]) => sum + String(file).length, 0);
+    expect(parsed, "characters parsed while code streams").toBeLessThan(reply.length);
   });
 });
 

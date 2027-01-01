@@ -63,6 +63,19 @@ function joined(parts: ReadonlyArray<NativeMarkdown>): NativeMarkdown {
   };
 }
 
+// A fence's info string cannot hold a backtick: "```src/a.ts```" is a code span.
+const FENCE_OPENER = /^```(?![^`\n]*`)/;
+
+/**
+ * Whether `source` is one code fence and nothing else, closed or still being written. False when
+ * only a parse can tell, as with text after a second run of backticks.
+ */
+function isCodeFence(source: string): boolean {
+  if (!FENCE_OPENER.test(source)) return false;
+  const closer = source.indexOf("```", 3);
+  return closer === -1 || source.slice(closer + 3).trim() === "";
+}
+
 const checksKey = (checks: FileLinkChecks) => (checks.inlineCode ? 1 : 0) + (checks.prose ? 2 : 0);
 
 /** One result for each set of checks asked for; the document's only change with its file paths. */
@@ -75,15 +88,22 @@ function byChecks(prepare: (documentChecks: FileLinkChecks) => NativeMarkdown) {
 function streamedNativeMarkdown(options: NativeMarkdownOptions) {
   const { fileLink } = options;
   if (!fileLink) return (markdown: string) => wholeNativeMarkdown(markdown, options);
-  const checksOf = (source: string) => fileLinkChecks(markdownForNativeParsing(source), fileLink);
+  // With math off, no pass changes code, so a block that is only a fence skips them.
+  const isCode = (source: string) => !options.math && isCodeFence(source);
+  const hasHtml = (source: string) => !isCode(source) && markdownHasHtml(source);
+  // A path in code still counts for the document's checks.
+  const checksOf = (source: string) =>
+    fileLinkChecks(isCode(source) ? source : markdownForNativeParsing(source), fileLink);
+  const prepare = (source: string, documentChecks: FileLinkChecks): NativeMarkdown =>
+    isCode(source)
+      ? { markdown: source, fileHrefs: NO_FILE_HREFS }
+      : wholeNativeMarkdown(source, options, documentChecks);
   const fold = createMarkdownBlockFold(
     // Raw HTML can turn into Markdown that reaches other blocks, like a `<p>` before a definition.
     (source) => {
-      if (markdownHasHtml(source)) return null;
+      if (hasHtml(source)) return null;
       const checks = checksOf(source);
-      const prepared = byChecks((documentChecks) =>
-        wholeNativeMarkdown(source, options, documentChecks),
-      );
+      const prepared = byChecks((documentChecks) => prepare(source, documentChecks));
       return {
         source,
         checks,
@@ -119,7 +139,7 @@ function streamedNativeMarkdown(options: NativeMarkdownOptions) {
     if (
       blocks === null ||
       (blocks.finished.opensTag && mayShareUnfinishedHtmlTag.later(blocks.tail)) ||
-      markdownHasHtml(blocks.tail)
+      hasHtml(blocks.tail)
     ) {
       return wholeNativeMarkdown(markdown, options);
     }
@@ -130,10 +150,7 @@ function streamedNativeMarkdown(options: NativeMarkdownOptions) {
       inlineCode: finished.checks.inlineCode || tailChecks.inlineCode,
       prose: finished.checks.prose || tailChecks.prose,
     };
-    return joined([
-      finished.prepared(documentChecks),
-      wholeNativeMarkdown(tail, options, documentChecks),
-    ]);
+    return joined([finished.prepared(documentChecks), prepare(tail, documentChecks)]);
   };
 }
 
