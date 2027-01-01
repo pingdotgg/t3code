@@ -922,7 +922,20 @@ it.effect("launches in a linked environment with the caller's modes, retry-safe"
           value ? { action: "group", group: value } : { action: "ungroup" },
         );
       yield* setParent(group);
-      const first = yield* launch("thread:laptop-plan");
+      // Only this server's own services may name a parent or a workflow run there.
+      const first = yield* launch("thread:laptop-plan", {
+        delegatedFrom: {
+          environmentId: laptop.environmentId,
+          threadId: "thread:laptop-plan",
+          title: "Laptop thread",
+        },
+        workflowRun: {
+          environmentId: laptop.environmentId,
+          runId: "run",
+          workflow: "fix",
+          step: "write",
+        },
+      });
       expect(first.isError).toBe(false);
       expect(first.structuredContent).toMatchObject({
         projectId: boxProject,
@@ -936,6 +949,8 @@ it.effect("launches in a linked environment with the caller's modes, retry-safe"
       expect(launched).toMatchObject({ runtimeMode: "full-access", interactionMode: "plan" });
       expect(launched?.group).toEqual(group);
       expect((yield* a.threads.getThreadShell(parent))?.group ?? null).toBeNull();
+      expect(launched?.delegatedFrom).toBeUndefined();
+      expect(launched?.workflowRun).toBeUndefined();
       expect(relaunched?.threadId).toBe(launched?.threadId);
       expect(retried.structuredContent).toEqual(first.structuredContent);
       expect(first.structuredContent).not.toHaveProperty("next");
