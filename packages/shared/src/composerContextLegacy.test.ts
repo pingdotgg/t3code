@@ -88,6 +88,11 @@ describe("upgradeLegacyContextMessage", () => {
     ).toBe(`See src/@shell:4 and ${ref("line 4")}`);
     for (const [text, range, expected] of [
       ["~~~\n@shell:4\n~~~\nSee @shell:4", "line 4", `~~~\n@shell:4\n~~~\nSee ${ref("line 4")}`],
+      [
+        "Compare `first\nsecond` @shell:4 with `@shell:4`",
+        "line 4",
+        `Compare \`first\nsecond\` ${ref("line 4")} with \`@shell:4\``,
+      ],
       ["See @shell:4: it crashed", "line 4", `See ${ref("line 4")}: it crashed`],
       ["(@shell:4)", "line 4", `(${ref("line 4")})`],
       ["Check @shell:4-8, please", "lines 4-8", `Check ${ref("lines 4-8")}, please`],

@@ -12,7 +12,7 @@ import {
   formatComposerContextReference,
   sanitizeComposerContextLabel,
 } from "./composerContextReferences.ts";
-import { markdownCodeRanges } from "./markdownLinks.ts";
+import { blankMarkdownCode } from "./markdownLinks.ts";
 
 /** Converts in memory on read; never rewrites event history. */
 
@@ -419,15 +419,10 @@ function urlScanner(text: string): (at: number) => boolean {
 
 /** First standalone `label` outside Markdown code, paths and addresses, or -1. */
 export function indexOfStandaloneTerminalLabel(text: string, label: string): number {
+  if (!text.includes(label)) return -1;
+  const prose = blankMarkdownCode(text);
   const isInsideUrl = urlScanner(text);
-  let code: ReturnType<typeof markdownCodeRanges> | undefined;
-  let range = 0;
-  const isInsideCode = (offset: number) => {
-    code ??= markdownCodeRanges(text);
-    while (range < code.length && code[range]!.end <= offset) range += 1;
-    return range < code.length && code[range]!.start <= offset;
-  };
-  let at = text.indexOf(label);
+  let at = prose.indexOf(label);
   // Alternation instead of a character class: on Electron 44's V8 (15.2) a class
   // directly before `$` with the `u` flag never matches a code point outside the
   // BMP, so `𐐀@build:7` would become a chip.
@@ -435,10 +430,9 @@ export function indexOfStandaloneTerminalLabel(text: string, label: string): num
     at !== -1 &&
     (/(?:\p{L}|\p{N}|\p{M}|[_@.:/\\-])$/u.test(text.slice(Math.max(0, at - 2), at)) ||
       /^(?:[\p{L}\p{N}\p{M}_/\\-]|[.@]+[\p{L}\p{N}\p{M}_-])/u.test(text.slice(at + label.length)) ||
-      isInsideUrl(at) ||
-      isInsideCode(at))
+      isInsideUrl(at))
   ) {
-    at = text.indexOf(label, at + 1);
+    at = prose.indexOf(label, at + 1);
   }
   return at;
 }
