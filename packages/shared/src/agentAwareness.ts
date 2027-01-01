@@ -10,6 +10,8 @@ import * as DateTime from "effect/DateTime";
 import {
   backgroundWorkHoldsCompletion,
   backgroundWorkNeedsUserAction,
+  blockedGoalNeedsAttention,
+  blockedGoalReopensSettlement,
   monitorHoldsWakeCompletion,
 } from "./orchestrationV2PendingBackgroundWork.ts";
 
@@ -126,6 +128,7 @@ export interface ProjectThreadAwarenessV2Input {
   readonly project: Pick<Project, "title">;
   readonly thread: Pick<
     OrchestrationV2ThreadShell,
+    | "goal"
     | "activityRunStatus"
     | "delegatedFrom"
     | "id"
@@ -140,7 +143,10 @@ export interface ProjectThreadAwarenessV2Input {
     | "status"
     | "title"
     | "updatedAt"
-  >;
+  > &
+    Partial<Pick<OrchestrationV2ThreadShell, "activeRunId" | "settledAt" | "latestRunCompletedAt">>;
+  /** An effective snooze can silence a blocked goal, but never a real request. */
+  readonly goalSnoozed?: boolean;
   /** What a live subagent below this thread is waiting on the user for. */
   readonly pendingSubagentRequest?: SubagentRequestAwareness | null;
 }
@@ -152,7 +158,7 @@ export function projectThreadAwarenessV2(
   const sideChat = thread.lineage.sideChat === true;
   if (!sideChat && !isListedThreadLineage(thread.lineage)) return null;
   const subagentRequest = input.pendingSubagentRequest ?? null;
-  const phase = resolveThreadAwarenessPhaseV2(thread, subagentRequest);
+  const phase = resolveThreadAwarenessPhaseV2(thread, subagentRequest, input.goalSnoozed === true);
   if (phase === null) {
     return null;
   }
@@ -209,6 +215,7 @@ export function projectThreadAwarenessV2(
 function resolveThreadAwarenessPhaseV2(
   thread: ProjectThreadAwarenessV2Input["thread"],
   subagentRequest: SubagentRequestAwareness | null,
+  goalSnoozed: boolean,
 ): AgentAwarenessPhase | null {
   if (thread.pendingRuntimeRequest?.kind === "user_input") return "waiting_for_input";
   if (
@@ -224,6 +231,14 @@ function resolveThreadAwarenessPhaseV2(
   // so a child's request outranks the parent's run status.
   if (subagentRequest !== null) {
     return subagentRequest.waitsForInput === true ? "waiting_for_input" : "waiting_for_approval";
+  }
+  if (
+    thread.lineage.sideChat !== true &&
+    (thread.settledOverride === "settled"
+      ? blockedGoalReopensSettlement(thread)
+      : blockedGoalNeedsAttention(thread))
+  ) {
+    return goalSnoozed ? null : "waiting_for_input";
   }
   switch (thread.activityRunStatus ?? thread.status) {
     case "preparing":

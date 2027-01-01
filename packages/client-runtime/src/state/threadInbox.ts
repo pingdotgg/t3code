@@ -6,7 +6,7 @@ import {
   type ActiveOrder,
   toSortableTimestamp,
 } from "./threadSort.ts";
-import { effectiveSnoozed } from "./threadSettled.ts";
+import { effectiveSnoozed, threadHasBlockedGoal } from "./threadSettled.ts";
 
 type WorkingThreadInput = Pick<
   EnvironmentThreadShell,
@@ -19,7 +19,8 @@ type WorkingThreadInput = Pick<
   | "latestRun"
   | "runtime"
   | "remoteWorking"
->;
+> &
+  Partial<Pick<EnvironmentThreadShell, "goal">>;
 
 export function isThreadWorking(thread: WorkingThreadInput): boolean {
   if ((thread.pendingGuestMessageCount ?? 0) > 0) return false;
@@ -30,6 +31,7 @@ export function isThreadWorking(thread: WorkingThreadInput): boolean {
 export function isThreadRunWorking(thread: WorkingThreadInput): boolean {
   if (thread.hasPendingApprovals || thread.hasPendingUserInput) return false;
   if (thread.pendingSubagentRequest != null) return false;
+  if (threadHasBlockedGoal(thread)) return false;
   if (thread.remoteWorking) return true;
   if (!threadRuntimeIsActive(thread.runtime) && thread.runtime?.status !== "idle") return false;
   const run = thread.latestRun;
@@ -353,6 +355,7 @@ export function createInboxReturnTracker() {
           completedAt =
             endedAt !== previous.endedAt ? endedAt : (previous.pending?.completedAt ?? null);
           const actionable =
+            threadHasBlockedGoal(thread) ||
             thread.hasPendingApprovals ||
             thread.hasPendingUserInput ||
             thread.pendingSubagentRequest != null ||

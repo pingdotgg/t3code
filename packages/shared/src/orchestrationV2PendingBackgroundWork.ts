@@ -10,6 +10,7 @@ import {
   isOrchestrationV2WorkActive,
 } from "@t3tools/contracts/orchestrationV2";
 import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
+import * as DateTime from "effect/DateTime";
 import * as Predicate from "effect/Predicate";
 
 import { resolveT3McpToolId } from "./t3McpToolPresentation.ts";
@@ -40,6 +41,41 @@ const SETTLED_FOR_BACKGROUND_WAIT_RUN_STATUSES = new Set<OrchestrationV2Run["sta
 ]);
 
 export type PendingBackgroundWorkTask = OrchestrationV2PendingBackgroundTask;
+
+// A provider can keep the previous goal status while a follow-up is running.
+export function blockedGoalNeedsAttention(thread: {
+  readonly goal?: OrchestrationV2ThreadShell["goal"];
+  readonly activeRunId?: RunId | null;
+  readonly activityRunStatus?: OrchestrationV2ThreadShell["activityRunStatus"];
+  readonly status?: string;
+}): boolean {
+  if (thread.goal?.status !== "blocked" || thread.activeRunId != null) return false;
+  const status = thread.activityRunStatus ?? thread.status;
+  return (
+    status !== "preparing" &&
+    status !== "queued" &&
+    status !== "starting" &&
+    status !== "running" &&
+    status !== "waiting"
+  );
+}
+
+// Auto-settle backdates to the last activity. Only a later settlement acknowledges this run.
+export function blockedGoalReopensSettlement(
+  thread: Parameters<typeof blockedGoalNeedsAttention>[0] & {
+    readonly settledOverride?: OrchestrationV2ThreadShell["settledOverride"];
+    readonly settledAt?: DateTime.Utc | null;
+    readonly latestRunCompletedAt?: OrchestrationV2ThreadShell["latestRunCompletedAt"];
+  },
+): boolean {
+  return (
+    thread.settledOverride === "settled" &&
+    blockedGoalNeedsAttention(thread) &&
+    (thread.settledAt == null ||
+      thread.latestRunCompletedAt == null ||
+      !DateTime.isGreaterThan(thread.settledAt, thread.latestRunCompletedAt))
+  );
+}
 
 export function turnItemUpdateCanEndBackgroundWork(
   item: Pick<OrchestrationV2TurnItem, "type" | "status">,

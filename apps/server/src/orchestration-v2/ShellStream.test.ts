@@ -525,7 +525,26 @@ describe("omitOlderSettledShells", () => {
           });
         // "late-step" is newer than the 25th listed thread, but not among the 25 newest settled.
         const steps = [step("new-step", 0), step("late-step", 2.35), step("old-step", 30)];
-        const all = [...newest, ...steps, old, moved, remoteParent, remoteChildParent, idleChild];
+        const blocked = row("blocked", 35, {
+          goal: { objective: "Ship", status: "blocked" },
+          latestRunCompletedAt: DateTime.makeUnsafe(65 * DAY),
+        });
+        const dismissed = {
+          ...blocked,
+          id: ThreadId.make("dismissed"),
+          settledAt: DateTime.makeUnsafe(66 * DAY),
+        };
+        const all = [
+          ...newest,
+          ...steps,
+          old,
+          blocked,
+          dismissed,
+          moved,
+          remoteParent,
+          remoteChildParent,
+          idleChild,
+        ];
         const { snapshot } = yield* loadSubscriberShellSnapshot({
           sql,
           listShellIndex: Effect.succeed(
@@ -534,6 +553,7 @@ describe("omitOlderSettledShells", () => {
               pinnedAt: null,
               snoozedUntil: null,
               mayBeLive: false,
+              hasBlockedGoal: thread.goal?.status === "blocked",
               hasRemoteTasks: thread.id.startsWith("remote-"),
             })),
           ),
@@ -553,11 +573,12 @@ describe("omitOlderSettledShells", () => {
         expect(snapshot.threads.map((thread) => thread.id)).toEqual([
           ...newest.map((thread) => thread.id),
           "new-step",
+          "blocked",
           "thread:import:moved",
           "remote-parent",
           "remote-child-parent",
         ]);
-        expect(snapshot.olderSettled?.counts).toEqual([{ projectId: "project-a", count: 3 }]);
+        expect(snapshot.olderSettled?.counts).toEqual([{ projectId: "project-a", count: 5 }]);
         // Trimming full shells, as the HTTP snapshot does, keeps the same rows.
         expect(omit(all).threads.map((thread) => thread.id)).toContain("thread:import:moved");
       }).pipe(Effect.provide(SqlitePersistence.layerMemory)),

@@ -159,6 +159,17 @@ const createItem = Effect.fn(function* (
   });
 });
 
+it.effect("sql: keeps the settlement time in the awareness snapshot after the run ends", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const id = yield* createThread("dismissed", { settledOverride: "settled", settledAt: now });
+    yield* createRun(id);
+    const { threads } = yield* store.getAgentAwarenessSnapshot(id);
+    assert.deepEqual(threads[0]?.settledAt, now);
+    assert.deepEqual(threads[0]?.latestRunCompletedAt, old);
+  }).pipe(Effect.provide(layerSql)),
+);
+
 it.effect(
   "sql: discovers settlement work with the same activity and background semantics as the shell",
   () =>
@@ -239,7 +250,8 @@ it.effect(
       const rolledBack = yield* createThread("rolled-back-background");
       yield* createItem(rolledBack, yield* createRun(rolledBack, "rolled_back"), "running");
       yield* createRun(rolledBack, "completed", 2);
-      const roster = yield* createThread("provider-roster");
+      const providerId = ProviderThreadId.make("provider-thread:settlement");
+      const roster = yield* createThread("provider-roster", { activeProviderThreadId: providerId });
       yield* createRun(roster);
       yield* store.apply({
         id: EventId.make("event:settlement:roster"),
@@ -247,7 +259,8 @@ it.effect(
         threadId: roster,
         occurredAt: old,
         payload: {
-          id: ProviderThreadId.make("provider-thread:settlement"),
+          id: providerId,
+          goal: { objective: "Ship", status: "blocked" },
           appThreadId: roster,
           ownerNodeId: null,
           driver: ProviderDriverKind.make("codex"),
@@ -303,6 +316,9 @@ it.effect(
       }
       const candidates = yield* store.getSettlementCandidates();
       const shell = yield* store.getShellSnapshot({ location: "active" });
+      assert.equal(candidates.find((thread) => thread.id === roster)?.goal?.status, "blocked");
+      const awareness = yield* store.getAgentAwarenessSnapshot(roster);
+      assert.equal(awareness.threads[0]?.goal?.status, "blocked");
       const eligible = candidates.filter((thread) =>
         ThreadSettlementService.isAutoSettlementCandidate(thread, DateTime.toEpochMillis(now)),
       );

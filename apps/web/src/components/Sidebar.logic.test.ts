@@ -240,6 +240,13 @@ describe("resolveThreadStatusPill", () => {
     };
     expect(isSidebarThreadWorking(watching)).toBe(false);
     expect(resolveThreadStatusPill({ thread: watching })).toMatchObject({ label: "Failed" });
+    const goal = {
+      ...watching,
+      runtime: null,
+      goal: { objective: "Ship", status: "blocked" as const },
+    };
+    expect(resolveThreadListStatus(goal)).toBe("action");
+    expect(mSource(resolveThreadStatusPill({ thread: goal })?.label)).toBe("Needs you");
     // A run blocked on another thread is still waiting, as its sidebar row says.
     const blocked = {
       ...watching,
