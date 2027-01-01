@@ -803,6 +803,167 @@ describe("AntigravityAdapter compaction", () => {
         );
       }).pipe(Effect.provide(layerSession)),
   );
+
+  it.effect("shows each compaction agy records once and keeps only current context usage", () =>
+    Effect.gen(function* () {
+      const profile = yield* makeAgyProfile("t3-agy-checkpoint-");
+      const steps: Array<ReturnType<typeof tStep>> = [];
+      const record = Effect.fn(function* (type: string, content: string, input_tokens?: number) {
+        const created_at = DateTime.formatIso(yield* DateTime.now);
+        steps.push(tStep(steps.length, type, content, { input_tokens, created_at }));
+        yield* profile.writeTranscript(SESSION_ID, steps);
+      }, Effect.orDie);
+      const usage = (used: number) => ({ ...AGY_USAGE, used });
+      const reply = (ctrl: FakeAcpRuntimeController, text: string, used: number) =>
+        ctrl
+          .emitSessionUpdate(u.msg(text))
+          .pipe(Effect.andThen(ctrl.emitSessionUpdate(usage(used))));
+      // agy reports the old context's usage for a compaction, and only then writes it down.
+      const compact = Effect.fn(function* (
+        ctrl: FakeAcpRuntimeController,
+        summary: string,
+        used: number,
+      ) {
+        yield* ctrl.emitSessionUpdate(usage(used));
+        yield* record("CHECKPOINT", summary, used);
+        yield* TestClock.adjust("1 second");
+        yield* agy.harness.awaitEventOf(
+          "turn_item.updated",
+          (e) => e.turnItem.type === "compaction" && e.turnItem.summary === summary,
+          summary,
+        );
+      });
+      // The turn ends on the compaction, before agy has written it down.
+      const endOnCompaction = Effect.fn(function* (
+        ctrl: FakeAcpRuntimeController,
+        summary: string,
+        used: number,
+      ) {
+        yield* ctrl.emitSessionUpdate(usage(used));
+        yield* Effect.sleep("40 millis").pipe(
+          TestClock.withLive,
+          Effect.andThen(record("CHECKPOINT", summary, used)),
+          Effect.forkDetach,
+        );
+      });
+      const prompts: ReadonlyArray<(ctrl: FakeAcpRuntimeController) => Effect.Effect<void>> = [
+        Effect.fn(function* (ctrl) {
+          yield* reply(ctrl, "Reading.", 40_000);
+          yield* compact(ctrl, "First summary.", 41_000);
+          yield* record("PLANNER_RESPONSE", "Going on.", 3_500);
+          yield* reply(ctrl, "Going on.", 3_600);
+          // Answered too soon to be read before the turn ends, and recorded without tokens.
+          yield* ctrl.emitSessionUpdate(usage(41_000));
+          yield* record("CHECKPOINT", "Second summary.", 41_000);
+          yield* record("PLANNER_RESPONSE", "Done.");
+          yield* reply(ctrl, "Done.", 3_600);
+        }, Effect.orDie),
+        (ctrl) => endOnCompaction(ctrl, "Manual summary.", 10_000).pipe(Effect.orDie),
+        // A later agy may also report the compaction over ACP, after its record was read.
+        Effect.fn(function* (ctrl) {
+          yield* reply(ctrl, "Reading.", 20_000);
+          yield* compact(ctrl, "Recorded summary.", 20_000);
+          yield* ctrl.emitSessionUpdate({
+            sessionUpdate: "compaction_update",
+            compactionId: "protocol-1",
+            status: "completed",
+            summary: [{ type: "text", text: "Protocol summary." }],
+          });
+          yield* reply(ctrl, "Done.", 2_100);
+        }, Effect.orDie),
+        // `/compact` without a usage report leaves only the last turn's, which no longer holds.
+        () => record("CHECKPOINT", "Silent summary.", 2_100),
+        // Stopped in the reply, before it reports the new context's usage.
+        Effect.fn(function* (ctrl) {
+          yield* ctrl.emitSessionUpdate(usage(41_000));
+          yield* record("CHECKPOINT", "Stopped summary.", 41_000);
+          yield* ctrl.emitSessionUpdate(u.msg("Cut off"));
+        }, Effect.orDie),
+        // The reply between two compactions is recorded without tokens, like one still unanswered.
+        Effect.fn(function* (ctrl) {
+          yield* reply(ctrl, "Reading.", 40_000);
+          yield* compact(ctrl, "Shown summary.", 41_000);
+          yield* record("PLANNER_RESPONSE", "Going on.");
+          yield* reply(ctrl, "Going on.", 3_600);
+          yield* endOnCompaction(ctrl, "Late summary.", 42_000);
+        }, Effect.orDie),
+      ];
+      let prompt = 0;
+      const agy = yield* openAgyHarness({
+        profileDirectory: profile.dir,
+        runtime: {
+          onStart: (ctrl) =>
+            ctrl
+              .emitAvailableCommands([{ name: "compact", description: "Compact" }])
+              .pipe(Effect.as(agyStartResult())),
+          onPrompt: (_payload, _options, ctrl) =>
+            prompts[prompt++]!(ctrl).pipe(Effect.as(END_TURN)),
+        },
+      });
+      const settle = Effect.fn(function* (turn: AdapterHarness.TurnHandle) {
+        assert.equal((yield* turn.awaitTerminal()).status, "completed");
+        yield* TestClock.adjust("1 minute");
+        const rows = new Map(
+          agy.harness
+            .turnItems(turn)
+            .flatMap((item) =>
+              item.type === "compaction" || item.type === "assistant_message"
+                ? [[item.id, item] as const]
+                : [],
+            ),
+        );
+        return {
+          rows: [...rows.values()]
+            .toSorted((a, b) => a.ordinal - b.ordinal)
+            .map((row) =>
+              row.type === "compaction"
+                ? [row.summary, row.beforeTokenCount, row.afterTokenCount]
+                : row.text,
+            ),
+          used: agy.thread.currentProviderThread().contextUsage?.usedTokens,
+        };
+      });
+
+      assert.deepEqual(yield* settle(yield* agy.thread.startTurn("Start work.")), {
+        rows: [
+          "Reading.",
+          ["First summary.", 41_000, 3_500],
+          "Going on.Done.",
+          ["Second summary.", 41_000, undefined],
+        ],
+        used: 3_600,
+      });
+      assert.deepEqual(yield* settle(yield* agy.thread.compact("Compact the conversation.")), {
+        rows: [["Manual summary.", 10_000, undefined]],
+        used: undefined,
+      });
+      assert.deepEqual(yield* settle(yield* agy.thread.startTurn("Continue.")), {
+        rows: ["Reading.", ["Protocol summary.", 20_000, undefined], "Done."],
+        used: 2_100,
+      });
+      assert.deepEqual(yield* settle(yield* agy.thread.compact("Compact the conversation.")), {
+        rows: [["Silent summary.", 2_100, undefined]],
+        used: undefined,
+      });
+      assert.deepEqual(yield* settle(yield* agy.thread.startTurn("Stop in the reply.")), {
+        rows: ["Cut off", ["Stopped summary.", 41_000, undefined]],
+        used: undefined,
+      });
+      assert.deepEqual(yield* settle(yield* agy.thread.startTurn("Stop on a compaction.")), {
+        rows: [
+          "Reading.",
+          ["Shown summary.", 41_000, undefined],
+          "Going on.",
+          ["Late summary.", 42_000, undefined],
+        ],
+        used: undefined,
+      });
+      assert.include(
+        encodeJson(agy.controller().prompts().at(2)?.prompt),
+        "T3 Code interaction mode: Default",
+      );
+    }).pipe(Effect.provide(layerSession)),
+  );
 });
 
 describe("AntigravityAdapter profile MCP wait", () => {
@@ -2963,6 +3124,10 @@ describe("AntigravityAdapter work after the prompt ends", () => {
           ...baseSteps,
           tStep(4, "GENERIC", "All tests passed."),
           tStep(5, "PLANNER_RESPONSE", "Updated README.md and verified all tests pass."),
+          tStep(6, "CHECKPOINT", "Subagent summary.", {
+            input_tokens: 500,
+            cache_read_tokens: 2_500,
+          }),
         ]);
         yield* profile.writeJson(SESSION_ID, "messages", "report.json", { sender: "child-1" });
         yield* agy.send(u.msg("The researcher finished."));
@@ -2983,7 +3148,14 @@ describe("AntigravityAdapter work after the prompt ends", () => {
             "file_change",
             "command_execution",
             "assistant_message",
+            "compaction",
           ],
+        );
+        assert.deepEqual(
+          childItems[6]?.type === "compaction"
+            ? [childItems[6].title, childItems[6].summary, childItems[6].beforeTokenCount]
+            : null,
+          ["Context compacted", "Subagent summary.", 3_000],
         );
         assert.equal(
           childItems[1]?.type === "reasoning" ? childItems[1].text : null,

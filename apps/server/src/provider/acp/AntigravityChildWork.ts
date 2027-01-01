@@ -10,8 +10,11 @@ import type {
   OrchestrationV2NativeChildWork,
 } from "@t3tools/contracts/orchestrationV2";
 import type {
+  AcpCompactionResult,
   AcpPromptBackgroundActivity,
+  AcpRecordedCompaction,
   AcpSubagentTranscriptEntry,
+  AcpTurnRecord,
 } from "@t3tools/provider-acp/server/adapter";
 import type { AcpToolCallState } from "@t3tools/provider-acp/server/runtimeModel";
 import * as DateTime from "effect/DateTime";
@@ -371,6 +374,8 @@ const TranscriptLine = Schema.Struct({
   content: Schema.optional(Schema.String),
   error: Schema.optional(Schema.String),
   model: Schema.optional(Schema.String),
+  input_tokens: Schema.optional(Schema.Number),
+  cache_read_tokens: Schema.optional(Schema.Number),
   tool_calls: Schema.optional(
     Schema.Array(Schema.Struct({ name: Schema.String, args: Schema.optional(Schema.Unknown) })),
   ),
@@ -412,6 +417,55 @@ const NON_TOOL_RESULT_STEP_TYPES = new Set([
 
 function parseTranscriptTimestamp(value: string | undefined): DateTime.Utc | undefined {
   return value === undefined ? undefined : Option.getOrUndefined(DateTime.make(value));
+}
+
+function transcriptPromptTokenCount(step: TranscriptStep): number | undefined {
+  if (step.input_tokens === undefined && step.cache_read_tokens === undefined) return undefined;
+  const total = (step.input_tokens ?? 0) + (step.cache_read_tokens ?? 0);
+  return Number.isInteger(total) && total >= 0 ? total : undefined;
+}
+
+function transcriptCompaction(
+  step: TranscriptStep,
+  afterTokenCount: number | undefined,
+): AcpCompactionResult | undefined {
+  const status = ({ DONE: "completed", ERROR: "failed", CANCELED: "cancelled" } as const)[
+    step.status?.trim().toUpperCase() ?? ""
+  ];
+  if (status === undefined) return undefined;
+  const summary = step.content?.trim() || step.error?.trim();
+  return {
+    status,
+    summary: summary ? capText(summary, ASSISTANT_TEXT_CAP) : undefined,
+    beforeTokenCount: transcriptPromptTokenCount(step),
+    afterTokenCount: status === "completed" ? afterTokenCount : undefined,
+  };
+}
+
+function subagentCheckpointEntries(
+  steps: ReadonlyArray<TranscriptStep>,
+  stepIndex: number,
+  prefix: string,
+): ReadonlyArray<AcpSubagentTranscriptEntry> {
+  const step = steps[stepIndex]!;
+  let next: TranscriptStep | undefined;
+  for (let index = stepIndex + 1; index < steps.length; index += 1) {
+    next = steps[index]!;
+    if (next.type === "CHECKPOINT" || next.type === "PLANNER_RESPONSE") break;
+  }
+  const compaction = transcriptCompaction(
+    step,
+    next?.type === "PLANNER_RESPONSE" ? transcriptPromptTokenCount(next) : undefined,
+  );
+  if (compaction === undefined) return [];
+  return [
+    {
+      kind: "compaction",
+      itemId: `${prefix}step:${step.step_index}:compaction`,
+      createdAt: parseTranscriptTimestamp(step.created_at),
+      ...compaction,
+    },
+  ];
 }
 
 function stringField(
@@ -817,7 +871,10 @@ export function transcriptToSubagentEntries(
     const step = steps[index]!;
     const createdAt = parseTranscriptTimestamp(step.created_at);
 
-    if (step.type === "CHECKPOINT") continue;
+    if (step.type === "CHECKPOINT") {
+      entries.push(...subagentCheckpointEntries(steps, index, prefix));
+      continue;
+    }
 
     // Results at the head of a tail belong to a planner step that was cut off, so a failed one
     // is that step's failed tool call and not an error of its own.
@@ -895,10 +952,12 @@ export function transcriptToSubagentEntries(
       if (calls.length > 0) {
         // Pair each tool call 1-to-1 with the following tool-result steps until the next turn boundary.
         const resultSteps: Array<TranscriptStep> = [];
+        const checkpointIndices: Array<number> = [];
         let cursor = index + 1;
         while (cursor < steps.length && resultSteps.length < calls.length) {
           const candidate = steps[cursor]!;
           if (candidate.type === "CHECKPOINT") {
+            checkpointIndices.push(cursor);
             cursor += 1;
             continue;
           }
@@ -925,6 +984,9 @@ export function transcriptToSubagentEntries(
             ...(projectedStatus === undefined ? {} : { projectedStatus }),
             createdAt: parseTranscriptTimestamp(resultStep?.created_at) ?? createdAt,
           });
+        }
+        for (const checkpointIndex of checkpointIndices) {
+          entries.push(...subagentCheckpointEntries(steps, checkpointIndex, prefix));
         }
       }
       continue;
@@ -2053,58 +2115,117 @@ async function stoppedSwarmWorker(
   return messages !== undefined && stoppedByNotice(profileRoot, childId, messages, stoppedAt, step);
 }
 
+const TURN_RECORD_STEP = /"(?:CHECKPOINT|PLANNER_RESPONSE|USER_INPUT)"/;
+
 /**
- * The model named on the latest `PLANNER_RESPONSE` since the last user prompt in the session's
- * `transcript.jsonl` tail. agy reports the model it ran only there, not over ACP.
+ * The model on the latest `PLANNER_RESPONSE` since the last user prompt, and the `CHECKPOINT`
+ * compactions since `since`, from the tail of the session's `transcript.jsonl`. agy reports
+ * neither over ACP.
  */
-export const readAntigravityExecutedModel = Effect.fn("readAntigravityExecutedModel")(
-  function* (input: { readonly profileDirectory: string; readonly sessionId: string }) {
-    if (!NATIVE_ID.test(input.sessionId)) return undefined;
-    const read = async (): Promise<string | undefined> => {
-      const profileRoot = await antigravityProfileRoot(input.profileDirectory);
-      if (profileRoot === undefined) return undefined;
-      const transcript = await antigravityManagedPath(
-        profileRoot,
-        [
-          "antigravity-acp",
-          "brain",
-          input.sessionId,
-          ".system_generated",
-          "logs",
-          "transcript.jsonl",
-        ],
-        "file",
-      );
-      if (transcript === undefined) return undefined;
-      const handle = await NodeFSP.open(
-        transcript.path,
-        NodeFS.constants.O_RDONLY | (NodeFS.constants.O_NOFOLLOW ?? 0),
-      );
-      try {
-        const stat = await handle.stat();
-        if (!stat.isFile()) return undefined;
-        const start = Math.max(0, stat.size - TRANSCRIPT_BYTE_CAP);
-        const buffer = Buffer.alloc(stat.size - start);
-        const { bytesRead } = await handle.read(buffer, 0, buffer.length, start);
-        const lines = buffer.toString("utf8", 0, bytesRead).split("\n");
-        for (let index = lines.length - 1; index >= 0; index -= 1) {
-          const step = Option.getOrUndefined(decodeTranscriptLine(lines[index]!));
-          if (step === undefined) continue;
-          if (step.type === "USER_INPUT") return undefined;
-          const model = step.type === "PLANNER_RESPONSE" ? step.model?.trim() : undefined;
-          if (model) return model;
+export const readAntigravityTurnRecord = Effect.fn("readAntigravityTurnRecord")(function* (input: {
+  readonly profileDirectory: string;
+  readonly sessionId: string;
+  readonly since: DateTime.Utc;
+  readonly expectsCompaction: boolean;
+}) {
+  const empty: AcpTurnRecord = { compactions: [] };
+  if (!NATIVE_ID.test(input.sessionId)) return empty;
+  // `created_at` has whole seconds.
+  const sinceMillis = Math.floor(DateTime.toEpochMillis(input.since) / 1000) * 1000;
+  const read = async () => {
+    const profileRoot = await antigravityProfileRoot(input.profileDirectory);
+    if (profileRoot === undefined) return undefined;
+    const transcript = await antigravityManagedPath(
+      profileRoot,
+      [
+        "antigravity-acp",
+        "brain",
+        input.sessionId,
+        ".system_generated",
+        "logs",
+        "transcript.jsonl",
+      ],
+      "file",
+    );
+    if (transcript === undefined) return undefined;
+    const handle = await NodeFSP.open(
+      transcript.path,
+      NodeFS.constants.O_RDONLY | (NodeFS.constants.O_NOFOLLOW ?? 0),
+    );
+    try {
+      const stat = await handle.stat();
+      if (!stat.isFile()) return undefined;
+      const start = Math.max(0, stat.size - TRANSCRIPT_BYTE_CAP);
+      const buffer = Buffer.alloc(stat.size - start);
+      const { bytesRead } = await handle.read(buffer, 0, buffer.length, start);
+      const contents = buffer.toString("utf8", 0, bytesRead);
+      const lines = contents.split("\n");
+      // Most turns never compact, so they need no step before the latest reply.
+      const compacted = contents.includes('"CHECKPOINT"');
+      const compactions: Array<AcpRecordedCompaction> = [];
+      let model: string | undefined;
+      let promptSeen = false;
+      let answered = false;
+      let nextReplyTokens: number | undefined;
+      let last: TranscriptStep | undefined;
+      for (let index = lines.length - 1; index >= 0; index -= 1) {
+        // Tool output is most of a transcript, and only its place as the last step matters here.
+        if (last !== undefined && !TURN_RECORD_STEP.test(lines[index]!)) continue;
+        const step = Option.getOrUndefined(decodeTranscriptLine(lines[index]!));
+        if (step === undefined) continue;
+        last ??= step;
+        const createdAt = parseTranscriptTimestamp(step.created_at);
+        const inTurn = createdAt !== undefined && DateTime.toEpochMillis(createdAt) >= sinceMillis;
+        if (step.type === "USER_INPUT") promptSeen = true;
+        if (step.type === "PLANNER_RESPONSE") {
+          if (!promptSeen) model ??= step.model?.trim() || undefined;
+          answered = true;
+          nextReplyTokens = transcriptPromptTokenCount(step);
         }
-        return undefined;
-      } finally {
-        await handle.close();
+        if (step.type === "CHECKPOINT") {
+          const compaction = inTurn ? transcriptCompaction(step, nextReplyTokens) : undefined;
+          if (compaction !== undefined && createdAt !== undefined) {
+            const compactionId = `checkpoint:${step.step_index}`;
+            compactions.unshift({ compactionId, createdAt, answered, ...compaction });
+          }
+          answered = false;
+          nextReplyTokens = undefined;
+        }
+        if (
+          (promptSeen || model !== undefined) &&
+          (!compacted || (createdAt !== undefined && !inTurn))
+        ) {
+          break;
+        }
       }
-    };
-    return yield* Effect.tryPromise({
-      try: read,
-      catch: (cause) => new AntigravityChildWorkReadError({ cause }),
-    }).pipe(Effect.orElseSucceed(() => undefined));
-  },
-);
+      const record: AcpTurnRecord = { model, compactions };
+      return { record, last, path: transcript.path, size: stat.size };
+    } finally {
+      await handle.close();
+    }
+  };
+  // agy ends the turn up to 50 ms before it writes the step that ended it: the compaction, or the
+  // model's step when Stop landed before its tool call. Only the order of steps tells them from
+  // earlier ones, because token counts are optional.
+  const readSettled = async () => {
+    let seen = await read();
+    const firstLast = seen?.last?.step_index;
+    for (let attempt = 0; input.expectsCompaction && attempt < 6; attempt += 1) {
+      if (seen === undefined) break;
+      const newest = seen.record.compactions.at(-1)?.compactionId;
+      if (newest !== undefined && newest === `checkpoint:${seen.last?.step_index}`) break;
+      if (seen.last?.type === "PLANNER_RESPONSE" && seen.last.step_index !== firstLast) break;
+      // oxlint-disable-next-line effecttsgo/global-timers -- waits on another process inside plain promise code.
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      if ((await NodeFSP.stat(seen.path)).size !== seen.size) seen = await read();
+    }
+    return seen?.record ?? empty;
+  };
+  return yield* Effect.tryPromise({
+    try: readSettled,
+    catch: (cause) => new AntigravityChildWorkReadError({ cause }),
+  }).pipe(Effect.orElseSucceed(() => empty));
+});
 
 /**
  * True when `agy` still owes a reply: to a queued or dequeued high-priority wake, or to a tool
