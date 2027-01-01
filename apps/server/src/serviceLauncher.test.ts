@@ -7,7 +7,10 @@ import * as NodeSqlite from "node:sqlite";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, expect, it } from "@effect/vitest";
-import { SERVER_EXIT_CODE_STATE_DIR_OWNED } from "@t3tools/contracts/desktopBootstrap";
+import {
+  DESKTOP_UPDATE_IN_PROGRESS_MARKER_FILE,
+  SERVER_EXIT_CODE_STATE_DIR_OWNED,
+} from "@t3tools/contracts/desktopBootstrap";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -742,6 +745,85 @@ process.exit(0);
       yield* Effect.promise(() => launcher.stop("SIGTERM"));
       yield* Effect.promise(() => running);
       assert.strictEqual(spawnCount, 2);
+    }),
+  );
+
+  it.effect("does not reclaim the T3 home during a desktop update", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped({
+        prefix: "t3-service-reclaim-update-marker-",
+      });
+      const statePath = path.join(root, "runtime", "service-state.json");
+      const ownerPath = path.join(root, "userdata", "server-owner.sqlite");
+      const markerPath = path.join(root, "runtime", DESKTOP_UPDATE_IN_PROGRESS_MARKER_FILE);
+      yield* fs.makeDirectory(path.dirname(ownerPath), { recursive: true });
+      yield* writeFakeRuntime(
+        fs,
+        path,
+        path.join(root, "runtime", "versions", "1.0.0"),
+        [
+          `const db = new (require("node:sqlite").DatabaseSync)(${JSON.stringify(ownerPath)});`,
+          `try { db.exec("PRAGMA busy_timeout = 0; BEGIN EXCLUSIVE;"); }`,
+          `catch { process.exit(${SERVER_EXIT_CODE_STATE_DIR_OWNED}); }`,
+          "setInterval(() => {}, 1_000);",
+        ].join("\n"),
+      );
+      yield* Effect.promise(() =>
+        writeServiceState(statePath, {
+          protocol: SERVICE_LAUNCHER_PROTOCOL,
+          activeVersion: "1.0.0",
+        }),
+      );
+      using otherOwner = new NodeSqlite.DatabaseSync(ownerPath);
+      otherOwner.exec("BEGIN EXCLUSIVE;");
+      yield* Effect.acquireRelease(
+        Effect.sync(() =>
+          vi.useFakeTimers({
+            toFake: ["setInterval", "clearInterval", "setTimeout", "clearTimeout"],
+          }),
+        ),
+        () => Effect.sync(() => vi.useRealTimers()),
+      );
+      const refused = Promise.withResolvers<void>();
+      const reclaimed = Promise.withResolvers<void>();
+      let spawnCount = 0;
+      const launcher = new Launcher(
+        root,
+        yield* Effect.promise(() => readServiceState(statePath)),
+        {
+          stateDirOwnerPollMs: 10,
+          writeLog: (line) => {
+            if (line.includes("owns this T3 home")) refused.resolve();
+          },
+          onChildSpawn: () => {
+            spawnCount += 1;
+            if (spawnCount === 2) reclaimed.resolve();
+          },
+        },
+      );
+      const running = launcher.run();
+      yield* Effect.addFinalizer(() =>
+        Effect.promise(async () => {
+          await launcher.stop("SIGTERM");
+          await running;
+        }),
+      );
+      yield* Effect.promise(() => refused.promise);
+      yield* fs.writeFileString(
+        markerPath,
+        JSON.stringify({ startedAt: 0, expiresAt: Number.MAX_SAFE_INTEGER }),
+      );
+      otherOwner.close();
+      yield* Effect.promise(() => vi.advanceTimersByTimeAsync(20));
+      assert.strictEqual(spawnCount, 1);
+      yield* fs.remove(markerPath);
+      yield* Effect.promise(() => vi.advanceTimersByTimeAsync(20));
+      yield* Effect.promise(() => reclaimed.promise);
+      assert.strictEqual(spawnCount, 2);
+      yield* Effect.promise(() => launcher.stop("SIGTERM"));
+      yield* Effect.promise(() => running);
     }),
   );
 

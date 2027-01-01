@@ -13,6 +13,7 @@ import { RESTORE_OOMD_WATCH_SCRIPT } from "./cloud/userManagerOom.ts";
 import { windowsPowerShellPath, windowsSystem32Path } from "@t3tools/shared/windowsSystem";
 import { fileSystemBlockSize } from "./fileSystemBlockSize.ts";
 import { isNoCopyOnWrite, markNoCopyOnWrite, onBtrfs, setNoCopyOnWrite } from "./noCopyOnWrite.ts";
+import { DESKTOP_UPDATE_IN_PROGRESS_MARKER_FILE } from "@t3tools/contracts/desktopBootstrap";
 
 import type {
   PendingServiceUpdate,
@@ -1498,6 +1499,35 @@ export async function serviceLauncherIsRunning(lockPath: string): Promise<boolea
 const servingLockPath = (baseDir: string) =>
   NodePath.join(baseDir, "runtime", SERVICE_SERVING_LOCK_FILE);
 
+const desktopUpdateMarkerPath = (baseDir: string) =>
+  NodePath.join(baseDir, "runtime", DESKTOP_UPDATE_IN_PROGRESS_MARKER_FILE);
+
+async function desktopUpdateInProgress(baseDir: string): Promise<boolean> {
+  let marker: unknown;
+  let modifiedAt: number;
+  try {
+    const markerPath = desktopUpdateMarkerPath(baseDir);
+    marker = JSON.parse(await NodeFSP.readFile(markerPath, "utf8"));
+    const stats = await NodeFSP.stat(markerPath);
+    if (!stats.isFile()) return false;
+    modifiedAt = stats.mtimeMs;
+  } catch {
+    return false;
+  }
+  if (typeof marker !== "object" || marker === null) return false;
+  const startedAt =
+    "startedAt" in marker && typeof marker.startedAt === "number" ? marker.startedAt : NaN;
+  const expiresAt =
+    "expiresAt" in marker && typeof marker.expiresAt === "number" ? marker.expiresAt : NaN;
+  return (
+    Number.isFinite(startedAt) &&
+    Number.isFinite(expiresAt) &&
+    startedAt <= modifiedAt &&
+    expiresAt > modifiedAt &&
+    expiresAt > startedAt
+  );
+}
+
 /** Whether a launcher has, or is about to start, a server for this home. An idle one does not. */
 export const serviceLauncherIsServing = (baseDir: string): Promise<boolean> =>
   serviceLauncherIsRunning(servingLockPath(baseDir)).catch(() => false);
@@ -2287,9 +2317,17 @@ export class Launcher {
       return;
     }
     if (this.#timer === undefined || this.#child !== null) return;
+    if (await desktopUpdateInProgress(this.#baseDir)) {
+      this.#stateDirFreeProbes = 0;
+      return;
+    }
     const owned = await stateDirOwned(this.#baseDir);
     // A stop during the probe clears the timer.
     if (this.#timer === undefined) return;
+    if (await desktopUpdateInProgress(this.#baseDir)) {
+      this.#stateDirFreeProbes = 0;
+      return;
+    }
     // A relaunching desktop app frees the home for a few seconds; leave it that gap.
     this.#stateDirFreeProbes = owned ? 0 : this.#stateDirFreeProbes + 1;
     if (this.#stateDirFreeProbes < 2) return;
