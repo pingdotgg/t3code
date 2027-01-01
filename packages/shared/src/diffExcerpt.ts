@@ -77,8 +77,8 @@ export function findDiffExcerpt(
       (marker === "-" ? null : atLine("newLineNumber", Number(newStart)));
     // A zero-length old range names the line before the insertion. Repeated additions
     // at that same position still need the new line to distinguish them.
-    const position = Number(oldStart) + 1;
-    if (oldCount === "0" && (original === null || lines[original]!.oldPosition !== position)) {
+    const position = Number(oldStart) + (oldCount === "0" ? 1 : 0);
+    if (marker === "+" && (original === null || lines[original]!.oldPosition !== position)) {
       original = uniqueInsertion(position) ?? original;
     }
     if (original !== null) return { startIndex: original, endIndex: original + span - 1 };

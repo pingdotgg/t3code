@@ -309,20 +309,20 @@ describe("review comment context parsing", () => {
         { cacheKeyPrefix: `review-restore-${key}` },
       )[0]!.files[0]!;
     const before = patch("before", ["@@ -0,0 +1,3 @@", "+dup", "+keep", "+dup"]);
-    const commentOn = (line: number, fileDiff = before) =>
+    const commentOn = (line: number, fileDiff = before, end = line) =>
       buildDiffReviewComment({
         id: "comment",
         sectionId: "diff",
         sectionTitle: "Diff",
         filePath: "src/app.ts",
         fileDiff,
-        range: { start: line, side: "additions", end: line },
+        range: { start: line, side: "additions", end },
         text: "check this",
       })!;
-    const at = (line: number) => ({
+    const at = (line: number, end = line) => ({
       start: line,
       side: "additions",
-      end: line,
+      end,
       endSide: "additions",
     });
 
@@ -355,6 +355,8 @@ describe("review comment context parsing", () => {
     const queued = reviewCommentFromRecord(reviewCommentContextRecord(commentOn(80, original)));
     expect(restoreDiffReviewCommentRange(refreshed, queued)).toEqual(at(82));
     expect(restoreDiffReviewCommentRange(refreshed, commentOn(81, original))).toEqual(at(83));
+    const pair = reviewCommentFromRecord(reviewCommentContextRecord(commentOn(80, original, 81)));
+    expect(restoreDiffReviewCommentRange(refreshed, pair)).toEqual(at(82, 83));
   });
 
   it("relocates a patch comment onto CRLF working-tree lines", () => {
