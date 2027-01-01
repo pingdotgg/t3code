@@ -47,8 +47,10 @@ final class HybridT3TerminalView: HybridT3TerminalViewSpec {
     view.dismissKeyboard()
   }
 
-  func setOnInput(listener: (any Callback<(String), Void>)?) throws {
-    view.onInput = listener.map { listener in { data in listener.callAndForget(data) } }
+  func setOnInput(listener: (any Callback<(String, Bool), Void>)?) throws {
+    view.onInput = listener.map { listener in
+      { data, reply in listener.callAndForget((data, reply)) }
+    }
   }
 
   func setOnPaste(listener: (any Callback<(String), Void>)?) throws {

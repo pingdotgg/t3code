@@ -664,6 +664,7 @@ function ThreadTerminal(props: {
   const writeInput = async (
     data: string,
     plainWrite?: TerminalWriteInput["plainWrite"],
+    reply?: boolean,
   ): Promise<boolean> => {
     if (
       !isRunning ||
@@ -679,6 +680,7 @@ function ThreadTerminal(props: {
         terminalId,
         data,
         ...(plainWrite ? { plainWrite } : {}),
+        ...(reply ? { reply } : {}),
       },
     });
     return result._tag === "Success";
@@ -694,9 +696,9 @@ function ThreadTerminal(props: {
     });
   };
 
-  const writeModifiedInput = (data: string) => {
-    if (pendingModifier === null) {
-      void pasteSession.write(data, writeInput);
+  const writeModifiedInput = (data: string, reply = false) => {
+    if (reply || pendingModifier === null) {
+      void pasteSession.write(data, writeInput, reply);
       return;
     }
 
@@ -713,12 +715,12 @@ function ThreadTerminal(props: {
     void pasteSession.write(resolved.data, writeInput);
   };
 
-  const handleInput = (data: string) => {
+  const handleInput = (data: string, reply?: boolean) => {
     if (data.length === 0) {
       return;
     }
 
-    writeModifiedInput(data);
+    writeModifiedInput(data, reply);
   };
 
   const handleResize = (size: { readonly cols: number; readonly rows: number }) => {

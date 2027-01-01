@@ -3070,7 +3070,7 @@ it.layer(
       }).pipe(Effect.provide(TestClock.layer())),
   );
 
-  // Native mobile terminals answer queries with ordinary writes, not marked replies.
+  // Older mobile terminals answer queries with ordinary writes.
   it.effect("does not resend a query another viewer answered with an unmarked write", () =>
     Effect.gen(function* () {
       const { manager, ptyAdapter } = yield* createManager();

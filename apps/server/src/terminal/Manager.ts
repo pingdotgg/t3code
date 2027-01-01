@@ -4968,8 +4968,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     }
     const sessionKey = toSessionKey(input.threadId, terminalId);
     if (input.reply && !acceptsQueryReply(sessionKey, viewerId)) return;
-    // Every viewer's emulator answers the queries it was handed, and native mobile replies are
-    // unmarked writes, so any write retires them; a viewer that missed them must not answer again.
+    // Older mobile clients send unmarked replies, so any write retires delivered queries.
     const delivered =
       viewerId === undefined
         ? undefined

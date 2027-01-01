@@ -78,7 +78,11 @@ export function hostPlatformFromOs(os: ExecutionEnvironmentPlatformOs | null): H
   return null;
 }
 
-type WriteChunk = (data: string, phase?: TerminalWriteInput["plainWrite"]) => Promise<boolean>;
+type WriteChunk = (
+  data: string,
+  phase?: TerminalWriteInput["plainWrite"],
+  reply?: boolean,
+) => Promise<boolean>;
 
 interface TerminalPasteInput {
   readonly readText: () => Promise<string>;
@@ -88,7 +92,7 @@ interface TerminalPasteInput {
 
 interface TerminalPasteSession {
   readonly reset: (active: boolean) => void;
-  readonly write: (data: string, send: WriteChunk) => Promise<void>;
+  readonly write: (data: string, send: WriteChunk, reply?: boolean) => Promise<void>;
   readonly paste: (input: TerminalPasteInput) => Promise<void>;
 }
 
@@ -102,11 +106,11 @@ export function createTerminalPasteSession(): TerminalPasteSession {
     data: string,
     send: WriteChunk,
     isCurrent: () => boolean,
-    queueSingle: boolean,
+    kind: "input" | "paste" | "reply",
   ) => {
     const chunks = chunkTerminalWrite(data);
     // Ctrl+C or Ctrl+D skips the queue and cancels the input still queued or sending before it.
-    const interrupt = !queueSingle && chunks.length === 1 && /[\x03\x04]/.test(data);
+    const interrupt = kind === "input" && chunks.length === 1 && /[\x03\x04]/.test(data);
     if (interrupt) {
       interrupts += 1;
       // Also drop a paste whose clipboard read is still pending.
@@ -118,16 +122,16 @@ export function createTerminalPasteSession(): TerminalPasteSession {
       try {
         for (const [index, chunk] of chunks.entries()) {
           if (!isCurrent() || generation !== interrupts) return;
-          const phase = terminalWritePhase(index, chunks.length);
+          const phase = kind === "reply" ? undefined : terminalWritePhase(index, chunks.length);
           started ||= phase === "start";
-          if (!(await send(chunk, phase))) return;
+          if (!(await send(chunk, phase, kind === "reply"))) return;
         }
         started = false;
       } finally {
         if (started) await send("", "abort");
       }
     };
-    if ((writeTail === null || interrupt) && !queueSingle && chunks.length <= 1) return run();
+    if ((writeTail === null || interrupt) && kind !== "paste" && chunks.length <= 1) return run();
     const pending = (writeTail ?? Promise.resolve()).then(run, run);
     writeTail = pending;
     const clear = () => {
@@ -142,10 +146,10 @@ export function createTerminalPasteSession(): TerminalPasteSession {
       liveTarget = active ? {} : null;
     },
 
-    async write(data, send) {
+    async write(data, send, reply) {
       // Input can arrive before the first attach snapshot sets liveness; the caller gates on running.
       const target = liveTarget;
-      await writeChunks(data, send, () => liveTarget === target, false);
+      await writeChunks(data, send, () => liveTarget === target, reply ? "reply" : "input");
     },
 
     async paste({ readText, write, onReadError }) {
@@ -168,7 +172,7 @@ export function createTerminalPasteSession(): TerminalPasteSession {
         return;
       }
 
-      await writeChunks(encodeTerminalPaste(text), write, isCurrent, true);
+      await writeChunks(encodeTerminalPaste(text), write, isCurrent, "paste");
     },
   };
 }

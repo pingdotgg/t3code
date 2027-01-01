@@ -82,6 +82,25 @@ function deferred<T>() {
 }
 
 describe("terminal paste session", () => {
+  it("marks every chunk of a batch of emulator replies without paste framing", async () => {
+    const session = createTerminalPasteSession();
+    session.reset(true);
+    const writes: Array<[string, TerminalWriteInput["plainWrite"], boolean | undefined]> = [];
+    const replies = "\x1b[1;1R".repeat(Math.ceil(TERMINAL_WRITE_MAX_LENGTH / 6));
+    await session.write(
+      replies,
+      async (data, phase, reply) => {
+        writes.push([data, phase, reply]);
+        return true;
+      },
+      true,
+    );
+    expect(writes).toEqual([
+      [replies.slice(0, TERMINAL_WRITE_MAX_LENGTH), undefined, true],
+      [replies.slice(TERMINAL_WRITE_MAX_LENGTH), undefined, true],
+    ]);
+  });
+
   it("keeps a keystroke behind a queued split write", async () => {
     const session = createTerminalPasteSession();
     session.reset(true);
