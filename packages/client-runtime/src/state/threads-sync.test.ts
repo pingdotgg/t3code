@@ -2327,38 +2327,51 @@ describe("EnvironmentThreads", () => {
     }),
   );
 
-  it.effect("saves a missing page only once no open thread is still loading", () =>
-    Effect.gen(function* () {
-      const harness = yield* makeHarness({
-        socketSnapshots: true,
-        httpSnapshot: {
-          _tag: "present",
-          snapshot: { snapshotSequence: 11, projection: BASE_PROJECTION },
-          history: { historyCursor: null, hasMoreHistory: false },
-        },
-      });
-      yield* awaitSubscriptionCount(harness, 1);
-      const threads = yield* harness.threads;
-      const environmentId = TARGET.environmentId;
+  it.effect(
+    "saves a missing page only once no open thread of its environment is still loading",
+    () =>
+      Effect.gen(function* () {
+        const harness = yield* makeHarness({
+          socketSnapshots: true,
+          httpSnapshot: {
+            _tag: "present",
+            snapshot: { snapshotSequence: 11, projection: BASE_PROJECTION },
+            history: { historyCursor: null, hasMoreHistory: false },
+          },
+        });
+        yield* awaitSubscriptionCount(harness, 1);
+        const threads = yield* harness.threads;
+        const environmentId = TARGET.environmentId;
 
-      const save = yield* Effect.scoped(
-        Effect.gen(function* () {
-          yield* threads
-            .changes({ environmentId, threadId: ThreadId.make("opening-thread") })
-            .pipe(Stream.runDrain, Effect.forkScoped);
-          yield* awaitSubscriptionCount(harness, 2);
-          const loads = yield* Ref.get(harness.loaderCalls);
-          const saving = yield* threads
-            .saveMissingPage({ environmentId, threadId: THREAD_ID })
-            .pipe(Effect.forkDetach({ startImmediately: true }));
-          yield* TestClock.adjust("5 seconds");
-          expect(yield* Ref.get(harness.loaderCalls)).toBe(loads);
-          return saving;
-        }),
-      );
-      yield* Fiber.join(save);
-      expect(yield* Ref.get(harness.backgroundSaves)).toMatchObject([{ snapshotSequence: 11 }]);
-    }),
+        // A thread of an offline environment can stay without data for as long as it is open.
+        yield* threads
+          .changes({
+            environmentId: EnvironmentId.make("offline-environment"),
+            threadId: ThreadId.make("never-loads"),
+          })
+          .pipe(Stream.runDrain, Effect.forkScoped);
+        yield* awaitSubscriptionCount(harness, 2);
+        yield* threads.saveMissingPage({ environmentId, threadId: THREAD_ID });
+        expect(yield* Ref.get(harness.backgroundSaves)).toHaveLength(1);
+
+        const save = yield* Effect.scoped(
+          Effect.gen(function* () {
+            yield* threads
+              .changes({ environmentId, threadId: ThreadId.make("opening-thread") })
+              .pipe(Stream.runDrain, Effect.forkScoped);
+            yield* awaitSubscriptionCount(harness, 3);
+            const loads = yield* Ref.get(harness.loaderCalls);
+            const saving = yield* threads
+              .saveMissingPage({ environmentId, threadId: THREAD_ID })
+              .pipe(Effect.forkDetach({ startImmediately: true }));
+            yield* TestClock.adjust("5 seconds");
+            expect(yield* Ref.get(harness.loaderCalls)).toBe(loads);
+            return saving;
+          }),
+        );
+        yield* Fiber.join(save);
+        expect(yield* Ref.get(harness.backgroundSaves)).toHaveLength(2);
+      }),
   );
 
   it.effect("loads earlier history as soon as a thread reopened from memory shows (#69563)", () =>

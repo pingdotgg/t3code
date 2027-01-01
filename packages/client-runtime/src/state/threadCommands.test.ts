@@ -107,6 +107,7 @@ let randomCalls = 0;
 const makeHarness = Effect.fn("TestThreadCommands.makeHarness")(function* (options?: {
   readonly threadChanges?: Stream.Stream<EnvironmentThreadState>;
   readonly loadEarlier?: () => Effect.Effect<ThreadHistoryController.ThreadHistoryLoadEarlierResult>;
+  readonly saveMissingPage?: Effect.Effect<void>;
   readonly reconcilePendingWork?: (threadId: ThreadId) => Effect.Effect<void>;
   readonly connected?: boolean;
   /** Shared between harnesses to stand in for a restart. */
@@ -222,7 +223,7 @@ const makeHarness = Effect.fn("TestThreadCommands.makeHarness")(function* (optio
               changes: () => options?.threadChanges ?? Stream.empty,
               loadEarlier: () => options?.loadEarlier?.() ?? Effect.die("unused"),
               saveLatestPage: () => Effect.void,
-              saveMissingPage: () => Effect.void,
+              saveMissingPage: () => options?.saveMissingPage ?? Effect.void,
               forget: () => Effect.void,
               reconcilePendingWork: ({ threadId }) =>
                 options?.reconcilePendingWork?.(threadId) ?? Queue.offer(reconciled, threadId),
@@ -658,6 +659,19 @@ const waitFor = <A>(
   });
 
 // regression: #24532 settle and snooze while the thread's machine is offline
+it.effect("a finished thread's page does not wait for a page saved ahead", () =>
+  Effect.gen(function* () {
+    const waiting = yield* Deferred.make<void>();
+    const h = yield* makeHarness({
+      saveMissingPage: Deferred.succeed(waiting, undefined).pipe(Effect.andThen(Effect.never)),
+    });
+    const input = { environmentId: ENVIRONMENT_ID, input: { threadId: v2Projection.thread.id } };
+    yield* h.commands.saveMissingPage.run(h.registry, input).pipe(Effect.forkScoped);
+    yield* Deferred.await(waiting);
+    yield* h.commands.saveLatestPage.run(h.registry, input);
+  }),
+);
+
 describe("settle and snooze while the environment is offline", () => {
   type Harness = Effect.Success<ReturnType<typeof makeHarness>>;
   const target = { environmentId: ENVIRONMENT_ID, input: { threadId: THREAD_ID } };

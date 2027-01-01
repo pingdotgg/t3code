@@ -2049,7 +2049,7 @@ export class EnvironmentThreads extends Context.Service<
     readonly saveLatestPage: (ref: ScopedThreadRef) => Effect.Effect<void>;
     /**
      * `saveLatestPage` for a thread without a saved copy. It gives the connection up to any thread
-     * that opens, and starts over once that one has loaded.
+     * of its environment that opens, and starts over once that one has loaded.
      */
     readonly saveMissingPage: (ref: ScopedThreadRef) => Effect.Effect<void>;
     /**
@@ -2073,8 +2073,8 @@ const make = Effect.gen(function* () {
   const activeSyncs = new Map<string, Set<Deferred.Deferred<void>>>();
   // Threads whose latest page is loading. A deletion takes its thread out, which drops the page.
   const loadingPages = new Set<string>();
-  // Open threads that have nothing to show yet.
-  const opening = yield* SubscriptionRef.make<ReadonlySet<object>>(new Set());
+  // The environment of each open thread that has nothing to show yet.
+  const opening = yield* SubscriptionRef.make<ReadonlyMap<object, EnvironmentIdType>>(new Map());
   // Keyed like the live syncs, and held by each one, so it lives the idle TTL past the last.
   const resumes = yield* RcMap.make({
     lookup: (key: string) =>
@@ -2147,11 +2147,16 @@ const make = Effect.gen(function* () {
       const started = yield* Deferred.make<void>();
       yield* Effect.addFinalizer(() => Deferred.succeed(started, undefined));
       const opened = SubscriptionRef.update(opening, (current) =>
-        current.has(started) ? new Set([...current].filter((entry) => entry !== started)) : current,
+        current.has(started)
+          ? new Map([...current].filter(([entry]) => entry !== started))
+          : current,
       );
       if (resume.snapshot === undefined) {
         yield* Effect.acquireRelease(
-          SubscriptionRef.update(opening, (current) => new Set([...current, started])),
+          SubscriptionRef.update(
+            opening,
+            (current) => new Map([...current, [started, environmentId]]),
+          ),
           () => opened,
         );
       }
@@ -2279,7 +2284,9 @@ const make = Effect.gen(function* () {
       function* (ref) {
         const until = (isOpening: boolean) =>
           SubscriptionRef.changes(opening).pipe(
-            Stream.filter((current) => current.size > 0 === isOpening),
+            Stream.filter(
+              (current) => [...current.values()].includes(ref.environmentId) === isOpening,
+            ),
             Stream.runHead,
           );
         let done = false;

@@ -282,7 +282,7 @@ export const installIdleThreadPages = () =>
       ),
   });
 
-/** Saves the page of each thread whose row stays on screen and that has no saved copy. */
+/** Saves the page of each thread the user scrolled to that has no saved copy. */
 const shownThreadPages = createShownThreadPages(({ environmentId, threadId }) =>
   runAtomCommand(
     appAtomRegistry,

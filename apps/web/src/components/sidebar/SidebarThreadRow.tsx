@@ -1088,9 +1088,11 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     threadEnvironment.pendingSyncAtom(thread.environmentId),
     (threads) => threads.has(thread.id),
   );
-  const { leaseLiveStatus: leased, rowRef: leaseRowRef } = useSidebarRowSubscriptionLease(
-    props.isActive,
-  );
+  const {
+    leaseLiveStatus: leased,
+    scrolledTo,
+    rowRef: leaseRowRef,
+  } = useSidebarRowSubscriptionLease(props.isActive);
   // A preview row draws from its thread alone: its sample checkouts and links don't exist.
   const leaseLiveStatus = leased && !props.preview;
   const { revealRef } = props;
@@ -1213,8 +1215,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   useShownThreadPage(
     threadRef.environmentId,
     threadRef.threadId,
-    // Every row stays mounted here, so only those near the viewport count as shown.
-    leaseLiveStatus && !isThreadRunWorking(thread),
+    scrolledTo && !props.preview && !isThreadRunWorking(thread),
   );
   const threadPrefetch = useThreadIntentPrefetch(threadRef);
   // A preview's sample thread does not exist on the server, so hovering it fetches nothing.

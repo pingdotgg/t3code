@@ -405,13 +405,14 @@ export function createThreadEnvironmentAtoms<R, E>(
         key: ({ environmentId }) => `latest-page:${environmentId}`,
       },
     }),
+    // Its own lane: it waits for threads that open, and a finished thread must not wait for it.
     saveMissingPage: createEnvironmentCommand(runtime, {
       label: "environment-data:commands:thread:save-missing-page",
       execute: saveMissingPage,
       scheduler,
       concurrency: {
         mode: "serial",
-        key: ({ environmentId }) => `latest-page:${environmentId}`,
+        key: ({ environmentId }) => `missing-page:${environmentId}`,
       },
     }),
     loadEarlierHistory: createEnvironmentCommand(runtime, {

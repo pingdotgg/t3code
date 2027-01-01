@@ -49,6 +49,7 @@ import { createForegroundReturnTracker } from "../connection/appStateWakeups.ts"
 import { connectionAtomRuntime } from "../connection/runtime.ts";
 import { currentAppState, onAppStateChange } from "../platform/deviceSignals.ts";
 import { randomUUID } from "../platform/native.ts";
+import { isListScrolling } from "../ui/uikit.ts";
 import { environmentCatalog, environmentPresentations, environmentShell } from "./environments.ts";
 import { readPreferences } from "./preferences.ts";
 import { appAtomRegistry } from "./registry.ts";
@@ -550,7 +551,7 @@ export const installIdleThreadPages = () =>
       ),
   });
 
-/** Saves the page of each thread whose row stays on screen and that has no saved copy. */
+/** Saves the page of each thread the user scrolled to that has no saved copy. */
 const shownThreadPages = createShownThreadPages(({ environmentId, threadId }) =>
   runAtomCommand(
     appAtomRegistry,
@@ -560,14 +561,18 @@ const shownThreadPages = createShownThreadPages(({ environmentId, threadId }) =>
   ),
 );
 
-/** For a thread list row. `wanted` is false for a working thread, whose page would be out of date. */
+/**
+ * For a thread list row. Only a row that mounts during a scroll counts, so a launch or an update
+ * to the list loads nothing. `wanted` is false for a working thread, whose page would be out of date.
+ */
 export function useShownThreadPage(
   environmentId: EnvironmentId,
   threadId: ThreadId,
   wanted: boolean,
 ) {
   useEffect(
-    () => (wanted ? shownThreadPages.show({ environmentId, threadId }) : undefined),
+    () =>
+      wanted && isListScrolling() ? shownThreadPages.show({ environmentId, threadId }) : undefined,
     [environmentId, threadId, wanted],
   );
 }

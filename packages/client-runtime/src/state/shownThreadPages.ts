@@ -7,8 +7,8 @@ import { threadKey } from "./entities.ts";
 const ROWS_AT_REST_MS = 400;
 
 /**
- * Asks `save` for each thread whose row stays on screen, one at a time per environment, so that an
- * older thread the user scrolled to opens from a saved copy. Each thread is asked for once.
+ * Asks `save` for each thread the user scrolled to, one at a time per environment, once its row
+ * stays on screen, so that an older thread opens from a saved copy. Each thread is asked for once.
  */
 export function createShownThreadPages(save: (ref: ScopedThreadRef) => Promise<unknown>) {
   const shown = new Map<string, ScopedThreadRef>();
@@ -27,7 +27,7 @@ export function createShownThreadPages(save: (ref: ScopedThreadRef) => Promise<u
     }
   };
   return {
-    /** Call when a thread's row mounts. Returns the release for when it unmounts. */
+    /** Call when a scroll brings in a thread's row. Returns the release for when the row leaves. */
     show: (ref: ScopedThreadRef): (() => void) => {
       const key = threadKey(ref);
       shown.set(key, ref);

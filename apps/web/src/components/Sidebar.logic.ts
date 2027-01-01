@@ -98,22 +98,35 @@ const SIDEBAR_ROW_SUBSCRIPTION_OVERSCAN_PX = 160;
 
 export function useSidebarRowSubscriptionLease(isActive: boolean): {
   readonly leaseLiveStatus: boolean;
+  /** Near the viewport now, after having been away from it: not so for the rows a launch shows. */
+  readonly scrolledTo: boolean;
   readonly rowRef: (row: HTMLElement | null) => (() => void) | undefined;
 } {
   const [isNearViewport, setIsNearViewport] = React.useState(isActive);
   if (isActive && !isNearViewport) setIsNearViewport(true);
+  const [scrolledTo, setScrolledTo] = React.useState(false);
+  const wasAway = React.useRef(false);
   const canObserve = typeof IntersectionObserver !== "undefined";
 
   return {
     leaseLiveStatus: isActive || isNearViewport || !canObserve,
+    scrolledTo,
     rowRef: (row) => {
       if (row === null || isActive || !canObserve) return undefined;
       // The overscan has to apply to the sidebar's own scroller; a viewport-rooted
       // margin is still clipped by it.
-      return observeIntersection(row, (entry) => setIsNearViewport(entry.isIntersecting), {
-        root: row.closest('[data-slot="scroll-area-viewport"]'),
-        rootMargin: `${SIDEBAR_ROW_SUBSCRIPTION_OVERSCAN_PX}px 0px`,
-      });
+      return observeIntersection(
+        row,
+        ({ isIntersecting }) => {
+          if (!isIntersecting) wasAway.current = true;
+          setIsNearViewport(isIntersecting);
+          setScrolledTo(isIntersecting && wasAway.current);
+        },
+        {
+          root: row.closest('[data-slot="scroll-area-viewport"]'),
+          rootMargin: `${SIDEBAR_ROW_SUBSCRIPTION_OVERSCAN_PX}px 0px`,
+        },
+      );
     },
   };
 }
