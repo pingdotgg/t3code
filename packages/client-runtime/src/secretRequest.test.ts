@@ -8,6 +8,7 @@ import {
   detectPastedSecret,
   detectPastedSecrets,
   pastedSecretsInEdit,
+  removePastedSecrets,
   secretForUrl,
   secretForUrlOrSaved,
   secretRequestAnswerInput,
@@ -349,6 +350,17 @@ describe("pastedSecretsInEdit", () => {
     expect(pastedSecretsInEdit(key.slice(0, -1), key)).toBeNull();
     expect(pastedSecretsInEdit(`${key} more`, key)).toBeNull();
     expect(pastedSecretsInEdit("", "a pasted sentence that is long but plain")).toBeNull();
+  });
+
+  it("takes every copy of a pasted key out of a draft that changed since", () => {
+    const next = `${key} first\nintro\n${key}`;
+    const paste = pastedSecretsInEdit(`${key} first\n`, next)!;
+    expect(removePastedSecrets(next, next, paste)).toEqual({ text: " first\nintro\n", caret: 13 });
+    expect(removePastedSecrets(`intro, spoken\n${key} now`, next, paste)).toEqual({
+      text: "intro, spoken\n now",
+      caret: 14,
+    });
+    expect(removePastedSecrets("intro", next, paste)).toBeNull();
   });
 });
 

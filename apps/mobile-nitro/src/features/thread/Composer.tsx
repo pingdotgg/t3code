@@ -191,6 +191,7 @@ import { fillPendingSecretRequest } from "./AgentRequestCards.tsx";
 import {
   pastedSecretReferenceFiles,
   pastedSecretsInEdit,
+  removePastedSecrets,
   secretRequestPrivacyNote,
 } from "@t3tools/client-runtime/secret-request";
 import {
@@ -1047,16 +1048,17 @@ export const Composer = memo(function Composer(props: {
     if (paste === null) return;
     const key = draftKey;
     const takePasteOut = () => {
-      if (latestDraftKey.current !== key) return null;
-      const current = draftRef.current;
-      const pasted = next.slice(paste.start, paste.end);
-      // A transcript can land while the alert is up and move the paste.
-      const start = current === next ? paste.start : current.indexOf(pasted);
-      if (start < 0) return null;
-      const removed = current.slice(0, start) + paste.text + current.slice(start + pasted.length);
-      const caret = start + paste.text.length;
-      latestReplaceDraft.current(removed, caret);
-      return { removed, caret };
+      // A transcript can land while the alert is up, or another draft can open.
+      const taken =
+        latestDraftKey.current === key ? removePastedSecrets(draftRef.current, next, paste) : null;
+      if (taken !== null) latestReplaceDraft.current(taken.text, taken.caret);
+      else {
+        void showAlert(
+          m(msg("Could not save the secret. Try again.")),
+          m(msg("Your edit is still in the composer.")),
+        );
+      }
+      return taken;
     };
     const [only] = paste.secrets;
     // A lone key answers the agent's pending request, as on web, and leaves the draft as it was.
@@ -1065,10 +1067,12 @@ export const Composer = memo(function Composer(props: {
       only !== undefined &&
       paste.secrets.length === 1 &&
       paste.text === "" &&
-      fillPendingSecretRequest(environmentId, props.threadRef.threadId, only.value, () => {
-        // Taken only once the request is confirmed; a cancelled one leaves the paste as typed.
-        takePasteOut();
-      })
+      fillPendingSecretRequest(
+        environmentId,
+        props.threadRef.threadId,
+        only.value,
+        () => takePasteOut() !== null,
+      )
     ) {
       return;
     }
@@ -1078,7 +1082,7 @@ export const Composer = memo(function Composer(props: {
       .then(async (confirmed) => {
         const taken = confirmed ? takePasteOut() : null;
         if (taken === null) return;
-        const { removed, caret } = taken;
+        const { text: removed, caret } = taken;
         setSavingPaste(true);
         const references = await storePastedKeys({
           environmentId,

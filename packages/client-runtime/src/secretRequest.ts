@@ -704,3 +704,27 @@ export function pastedSecretsInEdit(previous: string, next: string) {
   const paste = detectPastedSecrets(next.slice(start, end));
   return paste === null ? null : { start, end, ...paste };
 }
+
+/**
+ * The draft without any copy of a paste's keys, or null once one of them is not in it. `next` is
+ * the draft right after the paste; `text` is the draft now, which may have changed since.
+ */
+export function removePastedSecrets(
+  text: string,
+  next: string,
+  paste: NonNullable<ReturnType<typeof pastedSecretsInEdit>>,
+) {
+  if (!paste.secrets.every((secret) => text.includes(secret.value))) return null;
+  const pasted = next.slice(paste.start, paste.end);
+  const at = text === next ? paste.start : text.indexOf(pasted);
+  let caret = at < 0 ? -1 : at + paste.text.length;
+  let rest = at < 0 ? text : text.slice(0, at) + paste.text + text.slice(at + pasted.length);
+  for (const part of paste.secrets.flatMap((secret) => [secret.text, secret.value])) {
+    for (let index = rest.indexOf(part); index >= 0; index = rest.indexOf(part)) {
+      rest = rest.slice(0, index) + rest.slice(index + part.length);
+      if (caret < 0) caret = index;
+      else if (caret > index) caret = Math.max(index, caret - part.length);
+    }
+  }
+  return { text: rest, caret };
+}
