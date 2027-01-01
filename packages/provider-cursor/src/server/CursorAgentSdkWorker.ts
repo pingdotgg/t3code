@@ -508,7 +508,7 @@ const runCursorSdkWorkerWithStdio = Effect.fn("CursorAgentSdkWorker.run")(functi
           });
           return;
         }
-        const exit = yield* Effect.exit(entry.run.steer(req.text));
+        const exit = yield* Effect.exit(entry.run.steer(req.text, req.images));
         if (Exit.isFailure(exit)) {
           writeMessage({
             type: "response",

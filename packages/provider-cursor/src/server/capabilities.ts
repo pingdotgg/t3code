@@ -30,7 +30,6 @@ export const CursorProviderCapabilities = {
     // for up to five minutes. Mailbox wakes stay queued so a notification does not cut into the
     // live turn.
     activeSteeringInterruptsTools: true,
-    activeSteeringAcceptsAttachments: false,
     supportsSteeringByInterruptRestart: true,
     supportsQueuedMessages: true,
     terminalStatusQuality: "strong",

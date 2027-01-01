@@ -1143,7 +1143,7 @@ export const makeCursorAgentSdkProcessRunner = Effect.fn("makeCursorAgentSdkProc
                   runId,
                   agentId: started.agentId,
                   wait: Deferred.await(runState.waitDeferred),
-                  steer: Effect.fn("CursorAgentSdkRun.steer")((text: string) =>
+                  steer: Effect.fn("CursorAgentSdkRun.steer")((text, images) =>
                     log({
                       direction: "outgoing",
                       stage: "decoded",
@@ -1155,7 +1155,7 @@ export const makeCursorAgentSdkProcessRunner = Effect.fn("makeCursorAgentSdkProc
                     }).pipe(
                       Effect.andThen(
                         worker.request(
-                          (id) => ({ id, type: "steer", sendId, text }),
+                          (id) => ({ id, type: "steer", sendId, text, images }),
                           "run.steer",
                         ) as Effect.Effect<
                           SteerAckOutcome,
