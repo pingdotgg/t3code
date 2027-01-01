@@ -1685,12 +1685,12 @@ describe("document output sanitization", () => {
   it("preserves table content and raster data while removing scripts and network resources", () => {
     const wrapped = "data:image/png;base64,iVBORw0K\nGgo=\n";
     const html = sanitizeDocumentHtml(
-      `<script>alert(1)</script><style>@import "https://example.com/style.css";</style><iframe src="https://example.com"></iframe><img src="https://example.com/tracker.png" onerror="alert(1)"><img src="data:image/svg+xml;base64,PHN2Zz4=\n"><img src="data:image/png;base64,iVBORw0KGgo\u00a0="><img src="data:image/png;base64,iVBORw0KGgo="><img src="${wrapped}"><table><tr><td>Research</td></tr></table><ol start="5" type="i"><li value="4">Step</li></ol><ul data-odf-unmarked><li>Note</li></ul><a href="https://example.com">Results</a>`,
+      `<script>alert(1)</script><style>@import "https://example.com/style.css";</style><iframe src="https://example.com"></iframe><img src="https://example.com/tracker.png" onerror="alert(1)"><img src="data:image/svg+xml;base64,PHN2Zz4=\n"><img src="data:image/png;base64,iVBORw0KGgo\u00a0="><img src="data:image/png;base64,iVBORw0KGgo="><img src="${wrapped}"><table><tr><td>Research</td></tr></table><ol start="5" type="i" reversed><li value="4">Step</li></ol><ul data-odf-unmarked><li>Note</li></ul><a href="https://example.com">Results</a>`,
     );
     const doc = new DOMParser().parseFromString(html, "text/html");
     expect(doc.querySelector("td")?.textContent).toBe("Research");
     expect(doc.querySelector("ol")?.outerHTML).toBe(
-      '<ol start="5" type="i"><li value="4">Step</li></ol>',
+      '<ol start="5" type="i" reversed=""><li value="4">Step</li></ol>',
     );
     expect(doc.querySelector("ul[data-odf-unmarked] > li")?.textContent).toBe("Note");
     expect([...doc.images].map((image) => image.getAttribute("src"))).toEqual([
@@ -1706,6 +1706,22 @@ describe("document output sanitization", () => {
       sanitizeDocumentHtml("<p><ruby>漢字<rp>(</rp><rt>かんじ</rt><rp>)</rp></ruby></p>"),
     ).toBe("<p><ruby>漢字<rp>(</rp><rt>かんじ</rt><rp>)</rp></ruby></p>");
   });
+});
+
+it("shows normal-weight, upright ODT text inside a bold italic paragraph", async () => {
+  await using screen = await render(
+    <DocumentPages
+      html="<p><strong><em>Bold <span data-odf-normal-weight data-odf-normal-style>plain</span></em></strong></p>"
+      name="Text"
+      output
+    />,
+  );
+  const frame = screen.container.querySelector("iframe")!;
+  await vi.waitFor(() => expect(frame.contentDocument?.querySelector("span")).toBeTruthy());
+  const style = frame.contentWindow!.getComputedStyle(
+    frame.contentDocument!.querySelector("span")!,
+  );
+  expect([style.fontWeight, style.fontStyle]).toEqual(["400", "normal"]);
 });
 
 it("numbers a decimal ODT list in decimal inside a Roman-numbered item", async () => {
