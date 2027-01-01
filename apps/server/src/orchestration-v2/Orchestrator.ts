@@ -9448,6 +9448,22 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     });
   });
 
+  /** The dispatch projection omits completed runs, so this reads back until one settles it. */
+  const readRunToResume = Effect.fn("Orchestrator.readRunToResume")(function* (threadId: ThreadId) {
+    for (let limit = 2; ; limit *= 2) {
+      const { runs } = yield* projectionStore.getThreadRecords(threadId, ["runs"], {
+        runStatuses: [],
+        includeLatestExecutedRun: true,
+        latestExecutedRunLimit: limit,
+      });
+      const { turnItems } = yield* projectionStore.getThreadRecords(threadId, ["turnItems"], {
+        turnItemRunIds: runs.flatMap((run) => (run.workStartedAt === undefined ? [] : [run.id])),
+      });
+      const run = latestRunToResume(runs, turnItems);
+      if (run !== null || runs.length < limit) return run;
+    }
+  });
+
   const dispatchMessage = Effect.fn("Orchestrator.dispatchMessage")(function* (
     command: Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
@@ -9589,25 +9605,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     if (command.manualContinuationOfRunId !== undefined) {
       const source = projection.runs.find((run) => run.id === command.manualContinuationOfRunId);
       const failure = latestRootProviderFailure(source ?? null, projection.turnItems);
-      const laterWakeIds =
-        source === undefined
-          ? []
-          : projection.runs
-              .filter((run) => run.workStartedAt !== undefined && runRanAfter(run, source))
-              .map((run) => run.id);
-      const laterWakes =
-        laterWakeIds.length === 0
-          ? []
-          : (yield* projectionStore
-              .getThreadRecords(command.threadId, ["turnItems"], { turnItemRunIds: laterWakeIds })
-              .pipe(mapDispatchError(command))).turnItems;
       if (
         command.dispatchMode.type !== "start_immediately" ||
         source === undefined ||
         (source.status !== "interrupted" &&
           failure?.class !== "usage_limit" &&
           failure?.code !== WORKSPACE_MISSING_ERROR_CODE) ||
-        latestRunToResume(projection.runs, laterWakes)?.id !== source.id ||
+        (latestExecutedRun(projection.runs)?.id !== source.id &&
+          (yield* readRunToResume(command.threadId).pipe(mapDispatchError(command)))?.id !==
+            source.id) ||
         projection.thread.archivedAt !== null ||
         projection.thread.deletedAt !== null ||
         projection.runtimeRequests.some((request) => request.status === "pending")
