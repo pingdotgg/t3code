@@ -99,72 +99,81 @@ export const make = Effect.fn("OpenCodeServerOwner.make")(function* (input: {
     );
   });
 
-  const acquireServer = mutex.withPermit(
-    Effect.gen(function* () {
-      // A server started after the finalizer ran would outlive every scope that could close it.
-      if (state.closed) {
-        return yield* new OpenCodeRuntime.OpenCodeRuntimeError({
-          operation: "startOpenCodeServerProcess",
-          detail: "The OpenCode server owner has already shut down.",
-        });
-      }
-      yield* cancelIdleClose();
-      if (state.server !== null) {
-        // Read before `retired`, which Force stop can set during this wait.
-        const running = yield* state.server.isRunning;
-        if (running && state.server !== state.retired) {
-          state.borrowers += 1;
-          return state.server;
-        }
-        if (running && state.serverScope !== null && state.borrowers > 0) {
-          state.replaced.set(state.server, {
-            scope: state.serverScope,
-            borrowers: state.borrowers,
+  /** `onBorrow` runs in the same step as the count, so an interrupted caller knows what to release. */
+  const acquireServer = (onBorrow: (server: OpenCodeRuntime.OpenCodeServerProcess) => void) =>
+    mutex.withPermit(
+      Effect.gen(function* () {
+        // A server started after the finalizer ran would outlive every scope that could close it.
+        if (state.closed) {
+          return yield* new OpenCodeRuntime.OpenCodeRuntimeError({
+            operation: "startOpenCodeServerProcess",
+            detail: "The OpenCode server owner has already shut down.",
           });
-          state.server = null;
-          state.serverScope = null;
-        } else {
-          yield* closeServer(state.server);
         }
-      }
-
-      const environment = Effect.isEffect(input.environment)
-        ? yield* input.environment
-        : input.environment;
-      return yield* Effect.uninterruptibleMask((restore) =>
-        Effect.gen(function* () {
-          // A child of the owner's scope, so a replaced server cannot outlive the owner.
-          const serverScope = yield* Scope.fork(ownerScope);
-          const started = yield* Effect.exit(
-            restore(
-              runtime
-                .startOpenCodeServerProcess({
-                  binaryPath: input.binaryPath,
-                  directory: input.directory,
-                  ...(input.serverPassword !== undefined
-                    ? { serverPassword: input.serverPassword }
-                    : {}),
-                  ...(environment ? { environment } : {}),
-                  ...(input.verify ? { verify: input.verify } : {}),
-                })
-                .pipe(Effect.provideService(Scope.Scope, serverScope)),
-            ),
-          );
-          if (Exit.isFailure(started)) {
-            yield* Scope.close(serverScope, Exit.void).pipe(Effect.ignore);
-            return yield* Effect.failCause(started.cause);
+        if (state.server !== null) {
+          // Read before `retired`, which Force stop can set during this wait.
+          const running = yield* state.server.isRunning;
+          if (running && state.server !== state.retired) {
+            const server = state.server;
+            state.borrowers += 1;
+            onBorrow(server);
+            // Only once counted: an interrupt before that must leave the idle close running.
+            yield* cancelIdleClose();
+            return server;
           }
+          if (running && state.serverScope !== null && state.borrowers > 0) {
+            state.replaced.set(state.server, {
+              scope: state.serverScope,
+              borrowers: state.borrowers,
+            });
+            state.server = null;
+            state.serverScope = null;
+          } else {
+            yield* cancelIdleClose().pipe(
+              Effect.andThen(closeServer(state.server)),
+              Effect.uninterruptible,
+            );
+          }
+        }
 
-          const server = started.value;
-          state.server = server;
-          state.serverScope = serverScope;
-          state.borrowers = 1;
-          yield* watchServerExit(server).pipe(Effect.forkIn(ownerScope));
-          return server;
-        }),
-      );
-    }),
-  );
+        const environment = Effect.isEffect(input.environment)
+          ? yield* input.environment
+          : input.environment;
+        return yield* Effect.uninterruptibleMask((restore) =>
+          Effect.gen(function* () {
+            // A child of the owner's scope, so a replaced server cannot outlive the owner.
+            const serverScope = yield* Scope.fork(ownerScope);
+            const started = yield* Effect.exit(
+              restore(
+                runtime
+                  .startOpenCodeServerProcess({
+                    binaryPath: input.binaryPath,
+                    directory: input.directory,
+                    ...(input.serverPassword !== undefined
+                      ? { serverPassword: input.serverPassword }
+                      : {}),
+                    ...(environment ? { environment } : {}),
+                    ...(input.verify ? { verify: input.verify } : {}),
+                  })
+                  .pipe(Effect.provideService(Scope.Scope, serverScope)),
+              ),
+            );
+            if (Exit.isFailure(started)) {
+              yield* Scope.close(serverScope, Exit.void).pipe(Effect.ignore);
+              return yield* Effect.failCause(started.cause);
+            }
+
+            const server = started.value;
+            state.server = server;
+            state.serverScope = serverScope;
+            state.borrowers = 1;
+            onBorrow(server);
+            yield* watchServerExit(server).pipe(Effect.forkIn(ownerScope));
+            return server;
+          }),
+        );
+      }),
+    );
 
   const releaseServer = (server: OpenCodeRuntime.OpenCodeServerProcess) =>
     mutex.withPermit(
@@ -237,13 +246,17 @@ export const make = Effect.fn("OpenCodeServerOwner.make")(function* (input: {
     ),
     isRunning: Effect.sync(() => state.server !== null && state.server !== state.retired),
     withServer: Effect.fn("OpenCodeServerOwner.withServer")(function (use) {
-      return Effect.uninterruptibleMask((restore) =>
-        restore(acquireServer).pipe(
-          Effect.flatMap((server) =>
-            restore(use(server)).pipe(Effect.ensuring(releaseServer(server))),
+      return Effect.suspend(() => {
+        let borrowed: OpenCodeRuntime.OpenCodeServerProcess | null = null;
+        return acquireServer((server) => {
+          borrowed = server;
+        }).pipe(
+          Effect.flatMap(use),
+          Effect.ensuring(
+            Effect.suspend(() => (borrowed === null ? Effect.void : releaseServer(borrowed))),
           ),
-        ),
-      );
+        );
+      });
     }),
   });
 });
