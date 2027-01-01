@@ -254,6 +254,12 @@ export interface ProviderEventIngestorV2Shape {
       };
     },
   ) => Effect.Effect<ReadonlyArray<OrchestrationV2StoredEvent>, ProviderEventIngestorV2Error>;
+  /** When the hub serving this instance expects its pool to serve `model` again, if it has one. */
+  readonly limitResetAt: (
+    input: Pick<ProviderEventIngestInput, "providerInstanceId" | "event"> & {
+      readonly model: string | null;
+    },
+  ) => Effect.Effect<string | null>;
 }
 
 export class ProviderEventIngestorV2 extends Context.Service<
@@ -322,6 +328,18 @@ export const layer: Layer.Layer<
     }
     const toolItems = new Map<string, Map<string, CountedTool>>();
     const MAX_COUNTED_TOOL_ITEMS = 10_000;
+
+    // A proxied CLI can drop the reset time; the hub still knows when its pool refills.
+    const hubResetAt = Effect.fn("ProviderEventIngestor.hubResetAt")(function* (
+      input: Pick<ProviderEventIngestInput, "providerInstanceId" | "event">,
+      model: Effect.Effect<string | null>,
+    ) {
+      const instance = yield* instances.getInstance(input.providerInstanceId);
+      const endpoint = (yield* instance?.snapshot.getSnapshot ?? Effect.undefined)?.auth.endpoint;
+      return endpoint === undefined
+        ? null
+        : yield* usageLimitResets.resetAt(input.event.driver, endpoint, yield* model);
+    });
 
     const makeDomainEvent =
       /* This helper runs for individual orchestration events; the enclosing operation owns the span. */
@@ -980,36 +998,27 @@ export const layer: Layer.Layer<
               const reported = (yield* agentScope.oomKilled(input.threadId))
                 ? { ...input.event.failure, message: "Killed: out of memory.", code: "oom_kill" }
                 : input.event.failure;
-              // A proxied CLI can drop the reset time; the hub still knows when its pool refills.
-              const endpoint =
+              const reportedResetAt =
                 reported.class === "usage_limit" && reported.resetAt == null
-                  ? (yield* Effect.flatMap(
-                      instances.getInstance(input.providerInstanceId),
-                      (instance) => instance?.snapshot.getSnapshot ?? Effect.undefined,
-                    ))?.auth.endpoint
-                  : undefined;
-              const hubResetAt =
-                endpoint === undefined
-                  ? null
-                  : yield* Effect.gen(function* () {
-                      // The failing run's model, which may differ from a selection changed mid-turn.
-                      const { runs } =
-                        input.runId === undefined
-                          ? { runs: [] }
-                          : yield* projections.getThreadRecords(input.threadId, ["runs"], {
-                              runIds: [input.runId],
-                            });
-                      return (
-                        runs[0]?.modelSelection ??
-                        (yield* projections.getThread(input.threadId)).modelSelection
-                      ).model;
-                    }).pipe(
-                      Effect.orElseSucceed(() => null),
-                      Effect.flatMap((model) =>
-                        usageLimitResets.resetAt(input.event.driver, endpoint, model),
-                      ),
-                    );
-              const failure = hubResetAt === null ? reported : { ...reported, resetAt: hubResetAt };
+                  ? yield* hubResetAt(
+                      input,
+                      Effect.gen(function* () {
+                        // The failing run's model, which may differ from a selection changed mid-turn.
+                        const { runs } =
+                          input.runId === undefined
+                            ? { runs: [] }
+                            : yield* projections.getThreadRecords(input.threadId, ["runs"], {
+                                runIds: [input.runId],
+                              });
+                        return (
+                          runs[0]?.modelSelection ??
+                          (yield* projections.getThread(input.threadId)).modelSelection
+                        ).model;
+                      }).pipe(Effect.orElseSucceed(() => null)),
+                    )
+                  : null;
+              const failure =
+                reportedResetAt === null ? reported : { ...reported, resetAt: reportedResetAt };
               return [
                 ...ended,
                 yield* makeDomainEvent(input, {
@@ -1052,6 +1061,9 @@ export const layer: Layer.Layer<
 
     return ProviderEventIngestorV2.of({
       normalize,
+      limitResetAt: Effect.fn("ProviderEventIngestorV2.limitResetAt")((input) =>
+        hubResetAt(input, Effect.succeed(input.model)),
+      ),
       ingestNormalized:
         /* This helper runs for individual orchestration events; the enclosing operation owns the span. */
         Effect.fnUntraced(

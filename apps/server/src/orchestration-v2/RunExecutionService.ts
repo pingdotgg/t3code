@@ -1230,6 +1230,19 @@ export const layer: Layer.Layer<
         // Omit delegatedCompletion; the startup snapshot must not overwrite newer acknowledgements, successors, or Stop barriers.
         const { delegatedCompletion: _delegatedCompletion, ...runWithoutDelegatedCompletion } =
           input.run;
+        // A failed run resumes at its own reset.
+        const limited = input.terminal.limitedSubagents;
+        const limitedSubagents =
+          limited?.resetAt === null && input.terminal.status === "completed"
+            ? {
+                ...limited,
+                resetAt: yield* providerEventIngestor.limitResetAt({
+                  providerInstanceId: input.run.providerInstanceId,
+                  event: input.terminal,
+                  model: limited.model ?? null,
+                }),
+              }
+            : limited;
         const finalizedRun: OrchestrationV2Run = {
           ...runWithoutDelegatedCompletion,
           status: persistedStatus,
@@ -1237,6 +1250,7 @@ export const layer: Layer.Layer<
           ...(input.terminal.status === "completed" && input.terminal.permissionDenied === true
             ? { permissionDenied: true as const }
             : {}),
+          ...(limitedSubagents === undefined ? {} : { limitedSubagents }),
         };
         const finalizedRootNode: OrchestrationV2ExecutionNode = {
           ...input.rootNode,

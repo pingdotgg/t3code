@@ -6246,6 +6246,67 @@ function claudeUsageLimitResetAt(resetsAt: unknown): string | null {
     : null;
 }
 
+/** The limit that blocked an assistant response; a null type or reset is one Claude did not name. */
+function claudeAssistantRateLimit(
+  message: Extract<SDKMessage, { readonly type: "assistant" }>,
+): { readonly type: string | null; readonly resetAt: string | null } | null {
+  if (message.error !== "rate_limit") return null;
+  if (!isClaudeBlockedAssistantRateLimit(message)) return { type: null, resetAt: null };
+  const info = message.api_error_params.rate_limit_info;
+  if (isClaudeNonResettingRateLimit(info)) return null;
+  const overageAllowed =
+    info.overageStatus === "allowed" ||
+    info.overageStatus === "allowed_warning" ||
+    info.isUsingOverage === true ||
+    info.overageInUse === true;
+  return overageAllowed
+    ? { type: null, resetAt: null }
+    : {
+        type: typeof info.rateLimitType === "string" ? info.rateLimitType : "unknown",
+        resetAt: claudeUsageLimitResetAt(info.resetsAt),
+      };
+}
+
+const CLAUDE_SUBAGENT_API_ERROR = "Agent terminated early due to an API error: ";
+const CLAUDE_SUBAGENT_RATE_LIMIT = " (error type rate_limit";
+const CLAUDE_SUBAGENT_MODEL = "model sent to the API: ";
+
+/** The limit that ended a failed subagent, with a null reset when unknown; undefined for another outcome. */
+function claudeSubagentLimit(
+  context: ActiveClaudeTurnContext,
+  message: Extract<SDKMessage, { readonly subtype: "task_notification" }>,
+  reported: { readonly resetAt: string | null } | undefined,
+  failedAt: DateTime.Utc,
+): { readonly resetAt: string | null; readonly model?: string } | undefined {
+  if (message.status !== "failed") return undefined;
+  if (reported?.resetAt != null) return { resetAt: reported.resetAt };
+  const details = message.summary.startsWith(CLAUDE_SUBAGENT_API_ERROR)
+    ? message.summary.lastIndexOf(CLAUDE_SUBAGENT_RATE_LIMIT)
+    : -1;
+  if (details === -1 && reported === undefined) return undefined;
+  const textResetAt =
+    details === -1
+      ? undefined
+      : gatewayLimitResetAt(
+          message.summary.slice(CLAUDE_SUBAGENT_API_ERROR.length, details),
+          failedAt,
+        );
+  if (textResetAt !== undefined) return { resetAt: textResetAt };
+  // An agent definition can choose a model that no frame names.
+  const modelStart = details === -1 ? -1 : message.summary.indexOf(CLAUDE_SUBAGENT_MODEL, details);
+  const model =
+    modelStart === -1
+      ? undefined
+      : message.summary.slice(modelStart + CLAUDE_SUBAGENT_MODEL.length).split(/[\s,)]/, 1)[0];
+  // The turn's other agents can have met a limit that only their model has.
+  const resets = [...context.rateLimitResetTimes].flatMap(([type, time]) => {
+    const family = /^seven_day_(opus|sonnet)$/.exec(type)?.[1];
+    return family === undefined || !model || model.includes(family) ? [time] : [];
+  });
+  const resetAt = resets.includes(null) ? null : (resets.sort().at(-1) ?? null);
+  return { resetAt, ...(model ? { model } : {}) };
+}
+
 function gatewayCooldownResetAt(
   cooldown: RegExpExecArray | null,
   completedAt: DateTime.Utc,
@@ -6257,6 +6318,23 @@ function gatewayCooldownResetAt(
   return seconds > 0 && resetMs < 8.64e15
     ? DateTime.formatIso(DateTime.makeUnsafe(resetMs))
     : undefined;
+}
+
+/** The reset a gateway's 429 names in its error text. */
+function gatewayLimitResetAt(text: string, receivedAt: DateTime.Utc): string | undefined {
+  if (!text.startsWith("API Error:")) return undefined;
+  return gatewayCooldownResetAt(
+    // CLIProxyAPI nests upstream errors in its message; only its own cooldown counts.
+    text.startsWith("API Error: Request rejected (429) · All credentials for model ")
+      ? (/^API Error: Request rejected \(429\) · All credentials for model [^\s()]+ are cooling down(?: via provider [^\s()]+)? \((?:reset|retry) after (?:(\d+)h ?)?(?:(\d+)m ?)?(?:(\d+)s)?\)/.exec(
+          text,
+        ) ??
+          /^API Error: Request rejected \(429\) · All credentials for model [^\s()]+ are cooling down(?: via provider [^\s()]+)? \(last error: [\s\S]*\) \((?:reset|retry) after (?:(\d+)h ?)?(?:(\d+)m ?)?(?:(\d+)s)?\)$/.exec(
+            text,
+          ))
+      : /\((?:reset|retry) after (?:(\d+)h ?)?(?:(\d+)m ?)?(?:(\d+)s)?\)/.exec(text),
+    receivedAt,
+  );
 }
 
 const CLAUDE_UNSUPPORTED_VERSION_ERROR =
@@ -6363,23 +6441,8 @@ function providerFailureFromResult(
   const apiErrorStatus = message.api_error_status ?? null;
   // API-key sessions get no rate_limit_info, so a gateway's 429 carries its reset only as text.
   const resetAt =
-    !creditsRequired && apiErrorStatus === 429 && message.result.startsWith("API Error:")
-      ? gatewayCooldownResetAt(
-          // CLIProxyAPI nests upstream errors in its message; only its own cooldown counts.
-          message.result.startsWith(
-            "API Error: Request rejected (429) · All credentials for model ",
-          )
-            ? (/^API Error: Request rejected \(429\) · All credentials for model [^\s()]+ are cooling down(?: via provider [^\s()]+)? \((?:reset|retry) after (?:(\d+)h ?)?(?:(\d+)m ?)?(?:(\d+)s)?\)/.exec(
-                message.result,
-              ) ??
-                /^API Error: Request rejected \(429\) · All credentials for model [^\s()]+ are cooling down(?: via provider [^\s()]+)? \(last error: [\s\S]*\) \((?:reset|retry) after (?:(\d+)h ?)?(?:(\d+)m ?)?(?:(\d+)s)?\)$/.exec(
-                  message.result,
-                ))
-            : /\((?:reset|retry) after (?:(\d+)h ?)?(?:(\d+)m ?)?(?:(\d+)s)?\)/.exec(
-                message.result,
-              ),
-          receivedAt,
-        )
+    !creditsRequired && apiErrorStatus === 429
+      ? gatewayLimitResetAt(message.result, receivedAt)
       : undefined;
   const text = listedError ?? structuredError ?? failureHint ?? message.result;
   return makeProviderFailure({
@@ -6662,6 +6725,15 @@ interface ActiveClaudeTurnContext {
     readonly type: string | null;
     readonly resetAt: string | null;
   } | null;
+  /** The subagents a usage limit stopped, by task. */
+  readonly limitedSubagents: Map<
+    string,
+    {
+      readonly id: OrchestrationV2Subagent["id"];
+      readonly resetAt: string | null;
+      readonly model?: string;
+    }
+  >;
   // Set while this turn's latest compaction status reports a failure, with
   // Claude's error text when it sent one.
   compactionFailure: { readonly message: string | undefined } | null;
@@ -8144,6 +8216,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         const subagentAutoCompactWindows = new Map<ThreadId, string>();
         const pendingSubagentLaunchesByToolUseId = new Map<string, PendingClaudeSubagentLaunch>();
         const settledTurnByNativeThread = new Map<string, ActiveClaudeTurnContext>();
+        // By launching tool call, for subagents whose latest response was blocked. A background one
+        // can be blocked between turns, before the wake that reports its failure.
+        const subagentRateLimits = new Map<string, { readonly resetAt: string | null }>();
         // Runs T3 stopped reading at their turn's end, though Claude can keep working on their agents.
         const runsClosedToAgents = new Set<RunId>();
         const subagentStopOutcomes = new Map<
@@ -12950,6 +13025,20 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             }
           }
 
+          const limited = [...input.context.limitedSubagents.values()];
+          const limitedModel = limited.findLast(({ model }) => model !== undefined)?.model;
+          const limitedSubagents =
+            limited.length === 0
+              ? undefined
+              : {
+                  ids: limited.map(({ id }) => id),
+                  resetAt:
+                    limited
+                      .flatMap(({ resetAt }) => resetAt ?? [])
+                      .sort()
+                      .at(-1) ?? null,
+                  ...(limitedModel === undefined ? {} : { model: limitedModel }),
+                };
           const threadDisposition = input.threadDisposition ?? "reusable";
           const promptDropped = input.status !== "completed" && input.promptDropped === true;
           const terminalEvent: ProviderAdapter.ProviderAdapterEvent =
@@ -12967,6 +13056,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                   status: input.status,
                   failure: input.failure ?? makeProviderFailure({ class: "provider_error" }),
                   ...(input.modelCooldown && { modelCooldown: input.modelCooldown }),
+                  ...(limitedSubagents && { limitedSubagents }),
                   ...(providerRetry === undefined
                     ? {}
                     : {
@@ -12988,6 +13078,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                   status: input.status,
                   failure: null,
                   ...(permissionDenied ? { permissionDenied: true as const } : {}),
+                  ...(limitedSubagents && { limitedSubagents }),
                   threadDisposition,
                   ...(promptDropped ? { promptDropped: true as const } : {}),
                 };
@@ -14983,6 +15074,11 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             context.resumableEntryUuid = message.uuid;
           }
 
+          if (message.type === "assistant" && message.parent_tool_use_id !== null) {
+            const limit = claudeAssistantRateLimit(message);
+            if (limit === null) subagentRateLimits.delete(message.parent_tool_use_id);
+            else subagentRateLimits.set(message.parent_tool_use_id, limit);
+          }
           if (message.type === "assistant" && input.replayed !== true) {
             if (message.parent_tool_use_id === null) {
               // CLI notices and API errors arrive as assistant messages from "<synthetic>".
@@ -15019,23 +15115,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 context.resumableEntryUuid = message.uuid;
               }
               yield* clearPinnedConversationHead(context);
-              context.latestAssistantRateLimit =
-                message.error === "rate_limit" ? { type: null, resetAt: null } : null;
-              if (message.error === "rate_limit" && isClaudeBlockedAssistantRateLimit(message)) {
-                const info = message.api_error_params.rate_limit_info;
-                const overageAllowed =
-                  info.overageStatus === "allowed" ||
-                  info.overageStatus === "allowed_warning" ||
-                  info.isUsingOverage === true ||
-                  info.overageInUse === true;
-                if (isClaudeNonResettingRateLimit(info)) context.latestAssistantRateLimit = null;
-                else if (!overageAllowed) {
-                  context.latestAssistantRateLimit = {
-                    type: typeof info.rateLimitType === "string" ? info.rateLimitType : "unknown",
-                    resetAt: claudeUsageLimitResetAt(info.resetsAt),
-                  };
-                }
-              }
+              context.latestAssistantRateLimit = claudeAssistantRateLimit(message);
               if (message.error === "authentication_failed") {
                 const usesOAuthToken = yield* (
                   liveQuery.query.usesOAuthToken ?? Effect.succeed(false)
@@ -15671,8 +15751,36 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             }
           }
 
+          if (message.type === "system" && message.subtype === "task_started") {
+            context.limitedSubagents.delete(message.task_id);
+          }
           if (message.type === "system" && message.subtype === "task_notification") {
-            const isRegistered = (yield* Ref.get(sessionSubagentsByTaskId)).has(message.task_id);
+            const registeredTask = (yield* Ref.get(sessionSubagentsByTaskId)).get(
+              message.task_id,
+            )?.task;
+            const isRegistered = registeredTask !== undefined;
+            // A resumed agent's frames still name its launch call, but its notice names SendMessage.
+            const taskIds = yield* Ref.get(sessionSubagentTaskIdsByToolUseId);
+            const reported = [...subagentRateLimits].find(
+              ([toolUseId]) =>
+                toolUseId === message.tool_use_id || taskIds.get(toolUseId) === message.task_id,
+            )?.[1];
+            const failedAt = registeredTask?.completedAt ?? (yield* DateTime.now);
+            const limit = claudeSubagentLimit(context, message, reported, failedAt);
+            if (registeredTask === undefined || limit === undefined) {
+              context.limitedSubagents.delete(message.task_id);
+            } else {
+              // A reset already past when the subagent failed is stale; resuming on it could loop.
+              context.limitedSubagents.set(message.task_id, {
+                id: registeredTask.id,
+                resetAt:
+                  limit.resetAt !== null &&
+                  Date.parse(limit.resetAt) > DateTime.toEpochMillis(failedAt)
+                    ? limit.resetAt
+                    : null,
+                ...(limit.model === undefined ? {} : { model: limit.model }),
+              });
+            }
             // A task whose start is still held for the next wake drain has no
             // node to finish yet; hold its outcome behind that start, or the
             // drain replays the start alone and the task stays running.
@@ -18510,6 +18618,12 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               rejectedRateLimitTypes: new Set(),
               rateLimitResetTimes: new Map(),
               latestAssistantRateLimit: null,
+              // A wake for other background work must not lose a limit the turn before it met.
+              limitedSubagents: new Map(
+                isClaudeProviderContinuationTurn(turnInput)
+                  ? settledTurnByNativeThread.get(querySession.nativeThreadId)?.limitedSubagents
+                  : undefined,
+              ),
               compactionFailure: null,
               nativeSessionTitle: null,
               steeredSegmentUsage: [],

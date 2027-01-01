@@ -135,6 +135,8 @@ import {
   pendingStoppedPullRequestWatches,
   previousTurnInterruptedOnFailure,
   SERVER_FAILURE_INTERRUPT_NOTE,
+  limitedSubagentIds,
+  limitedSubagentsNote,
   restartCancelledBackgroundWorkNote,
   restoreDroppedRestartNotes,
   stoppedDelegatedTasksNote,
@@ -2556,6 +2558,18 @@ export const layer: Layer.Layer<
             pullRequests: projection.thread.pullRequests,
             compactionMessageIds: compactionMessageIds(),
           });
+      const limitedIds =
+        run.usageLimitContinuationOfRunId === undefined
+          ? []
+          : limitedSubagentIds(run, (yield* fullTurnRecords).runs);
+      // One that Claude has resumed since no longer reads as failed.
+      const limitedSubagents =
+        limitedIds.length === 0
+          ? []
+          : (yield* projectionStore.getThreadRecords(projection.thread.id, ["subagents"], {
+              subagentIds: limitedIds,
+              subagentStatuses: ["failed"],
+            })).subagents;
       const turnContext = [
         !compactionMessageIds().has(run.userMessageId) &&
         previousTurnInterruptedOnFailure({ run, runs: projection.runs, providerTurns })
@@ -2564,6 +2578,7 @@ export const layer: Layer.Layer<
         restartCancelledWork.length === 0
           ? ""
           : restartCancelledBackgroundWorkNote(restartCancelledWork),
+        limitedSubagents.length === 0 ? "" : limitedSubagentsNote(limitedSubagents),
         stoppedTasks.length === 0 ? "" : stoppedDelegatedTasksNote(stoppedTasks),
         stoppedPullRequestWatches.length === 0
           ? ""

@@ -1003,6 +1003,15 @@ export const OrchestrationV2RunOutput = Schema.Struct({
 });
 export type OrchestrationV2RunOutput = typeof OrchestrationV2RunOutput.Type;
 
+/** The provider's own subagents that a usage limit stopped during a run, and when it resets if known. */
+export const OrchestrationV2LimitedSubagents = Schema.Struct({
+  ids: Schema.Array(NodeId),
+  resetAt: Schema.NullOr(Schema.String),
+  /** The limited model when the provider named it; the subagent's own record can miss it. */
+  model: Schema.optional(Schema.String),
+});
+export type OrchestrationV2LimitedSubagents = typeof OrchestrationV2LimitedSubagents.Type;
+
 export const OrchestrationV2Run = Schema.Struct({
   id: RunId,
   threadId: ThreadId,
@@ -1053,6 +1062,7 @@ export const OrchestrationV2Run = Schema.Struct({
   output: Schema.optional(OrchestrationV2RunOutput),
   /** The run ended on tool calls the provider blocked without asking the user. */
   permissionDenied: Schema.optional(Schema.Literal(true)),
+  limitedSubagents: Schema.optional(OrchestrationV2LimitedSubagents),
 });
 export type OrchestrationV2Run = typeof OrchestrationV2Run.Type;
 

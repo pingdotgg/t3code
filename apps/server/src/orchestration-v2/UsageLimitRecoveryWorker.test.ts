@@ -3,6 +3,7 @@ import {
   CommandId,
   EnvironmentId,
   MessageId,
+  NodeId,
   ProjectId,
   RunId,
   ThreadId,
@@ -30,6 +31,12 @@ import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { ClaudeProviderCapabilities } from "./Adapters/ClaudeAdapter.ts";
+import {
+  CLAUDE_AGENT_SDK_REPLAY_PROTOCOL,
+  ClaudeOrchestratorReplayHarness,
+} from "./Adapters/ClaudeAdapter.testkit.ts";
+import { ClaudeSdkFrames as F } from "./Adapters/ClaudeQueryFake.ts";
+import { UsageLimitResetFallback } from "../usage/UsageLimitSources.ts";
 import * as EffectWorker from "./EffectWorker.ts";
 import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
@@ -210,6 +217,17 @@ describe("limitRecoveryCommand arming", () => {
     const thread = failedThread(6 * HOUR_MS, HOUR_MS);
     const arm = limitRecoveryCommand(thread, true, nowMs);
     assert.equal(arm?.type, "thread.metadata.update");
+  });
+
+  it("resumes but never snoozes a completed run whose subagent was limited", () => {
+    const thread = { ...failedThread(HOUR_MS, -HOUR_MS), status: "completed" as const };
+    const arm = limitRecoveryCommand(thread, true, nowMs, true);
+    assert(arm?.type === "thread.metadata.update");
+    assert.include(arm.limitRecovery, { autoResume: true, snooze: false });
+    assert.isNull(limitRecoveryCommand(thread, false, nowMs, true));
+    // The parent kept working past the reset of its subagent's limit.
+    const outlasted = { ...failedThread(0, HOUR_MS), status: "completed" as const };
+    assert.equal(limitRecoveryCommand(outlasted, true, nowMs)?.type, "thread.metadata.update");
   });
 
   it.effect.each([
@@ -706,3 +724,306 @@ describe("limitRecoveryCommand arming", () => {
       }),
   );
 });
+
+it.effect("finds completed runs with a limited subagent, except in delegated threads", () =>
+  Effect.gen(function* () {
+    const sink = yield* EventSink.EventSinkV2;
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const now = yield* DateTime.now;
+    const parentId = ThreadId.make("thread:limited-parent");
+    const childId = ThreadId.make("thread:limited-child");
+    for (const threadId of [parentId, childId]) {
+      const thread = makeThread(threadId, now, {
+        lineage: {
+          parentThreadId: threadId === childId ? parentId : null,
+          rootThreadId: parentId,
+          relationshipToParent: threadId === childId ? "subagent" : null,
+        },
+      });
+      const run = makeRun(threadId, RunId.make(`run:${threadId}`), now, {
+        status: "completed",
+        completedAt: now,
+        limitedSubagents: {
+          ids: [NodeId.make("node:limited")],
+          // The parent outlasted the reset.
+          resetAt: DateTime.formatIso(DateTime.subtract(now, { minutes: 5 })),
+        },
+      });
+      yield* sink.write({
+        events: [
+          threadCreatedEvent(`event:${threadId}`, thread, now),
+          runEvent(`event:run:${threadId}`, "run.created", run, now),
+        ],
+      });
+    }
+    const find = (threadId: ThreadId, activeLimitsOnly = false) =>
+      store
+        .getLimitRecoveryCandidates({
+          now,
+          autoResume: true,
+          snooze: true,
+          threadId,
+          activeLimitsOnly,
+        })
+        .pipe(Effect.map((rows) => rows.map((row) => row.status)));
+    assert.deepEqual(yield* find(parentId), ["completed"]);
+    assert.deepEqual(yield* find(childId), []);
+    // The parent's own model is not limited, so nothing else may be held back.
+    assert.deepEqual(yield* find(parentId, true), []);
+  }).pipe(
+    Effect.provide(
+      ProviderReplayHarness.layerWithRegistry(
+        { name: "limited-subagent-candidates" },
+        ProviderAdapterRegistry.layerFromAdapters([]),
+        { databaseLayer: SqlitePersistence.layerMemory, runEffectWorker: false },
+      ),
+    ),
+  ),
+);
+
+it.effect.each([
+  { stopped: "only its Claude subagent", parentLimited: false },
+  {
+    stopped: "only its Claude subagent and arming it first fails",
+    parentLimited: false,
+    armingFails: true,
+  },
+  {
+    stopped: "only its Claude subagent and its error text names the reset",
+    parentLimited: false,
+    gatewayReset: " (reset after 1m0s)",
+  },
+  {
+    stopped: "only its Claude subagent and only the hub knows the reset",
+    parentLimited: false,
+    gatewayReset: "",
+  },
+  { stopped: "both it and its Claude subagent", parentLimited: true },
+])(
+  "continues the thread at the reset after a usage limit stops $stopped",
+  ({ parentLimited, armingFails = false, gatewayReset }) =>
+    Effect.gen(function* () {
+      const name = "claude-subagent-limit";
+      const threadId = ThreadId.make(`thread:${name}`);
+      const modelSelection = {
+        instanceId: ProviderInstanceId.make("claudeAgent"),
+        model: "claude-sonnet-4-6",
+      };
+      const prompt = "Have a subagent count the words in README.md.";
+      const limit = "You've hit your weekly limit";
+      const agentError = `Agent terminated early due to an API error: ${
+        gatewayReset === undefined
+          ? limit
+          : `API Error: Request rejected (429) · All credentials for model haylo-alpha are cooling down${gatewayReset}`
+      } (error type rate_limit, HTTP 429, model sent to the API: ${
+        gatewayReset === undefined ? modelSelection.model : "haylo-alpha"
+      })`;
+      const agent = { taskId: "task-limited", toolUseId: "toolu-limited" };
+      const frames = [
+        F.init(),
+        F.assistantToolUse({
+          id: agent.toolUseId,
+          name: "Agent",
+          input: { description: "Count words", prompt: "Count the words in README.md" },
+        }),
+        F.taskStarted({
+          ...agent,
+          description: "Count words",
+          taskType: "local_agent",
+          isBackgrounded: false,
+          prompt: "Count the words in README.md",
+        }),
+        ...(gatewayReset === undefined
+          ? [F.rateLimit({ status: "rejected", rateLimitType: "seven_day_sonnet", resetsAt: 60 })]
+          : []),
+        F.taskNotification({ ...agent, status: "failed", summary: agentError }),
+        F.toolResult({ toolUseId: agent.toolUseId, content: agentError, isError: true }),
+        ...(parentLimited
+          ? [
+              F.assistantError("rate_limit", { text: limit }),
+              F.raw({
+                ...F.result({ result: limit, isError: true, terminalReason: "api_error" }),
+                api_error_status: 429,
+              }),
+            ]
+          : [
+              F.assistantText("The subagent hit a usage limit."),
+              F.result({ result: "The subagent hit a usage limit." }),
+            ]),
+      ];
+      const offer = (content: string) => ({
+        type: "expect_outbound" as const,
+        frame: {
+          type: "prompt.offer",
+          message: {
+            type: "user",
+            message: { role: "user", content },
+            parent_tool_use_id: null,
+          },
+        },
+      });
+      const transcript = yield* ClaudeOrchestratorReplayHarness.decodeTranscript({
+        provider: ClaudeOrchestratorReplayHarness.driver,
+        protocol: CLAUDE_AGENT_SDK_REPLAY_PROTOCOL,
+        version: "test",
+        scenario: name,
+        entries: [
+          {
+            type: "expect_outbound",
+            frame: {
+              type: "query.open",
+              options: {
+                model: modelSelection.model,
+                tools: { type: "preset", preset: "claude_code" },
+                permissionMode: "bypassPermissions",
+                allowDangerouslySkipPermissions: true,
+                sessionId: "00000000-0000-4000-8000-000000000000",
+                settings: { showThinkingSummaries: true },
+              },
+            },
+          },
+          offer(prompt),
+          ...frames.map((frame) => ({ type: "emit_inbound" as const, frame })),
+          offer(
+            [
+              "Note: a usage limit stopped these subagents before they finished. They will not continue on their own, so resume what you still need and wait for its result:",
+              `- subagent: Count words (id ${agent.taskId}; resume it with SendMessage to '${agent.taskId}')`,
+              "",
+              "User message:",
+              "Continue where you left off.",
+            ].join("\n"),
+          ),
+          { type: "emit_inbound", frame: F.result({ result: "Done." }) },
+        ],
+      });
+      const settings = { autoResumeLimitedThreads: true };
+      let failing = armingFails;
+      const armFailed = yield* Deferred.make<void>();
+      const base = ProviderReplayHarness.layerWithRegistry(
+        { name },
+        ClaudeOrchestratorReplayHarness.makeProviderAdapterRegistryLayer(transcript),
+        {
+          runEffectWorker: false,
+          settings,
+          providerInstances: {
+            getInstance: () =>
+              Effect.succeed({
+                snapshot: {
+                  getSnapshot: Effect.succeed({ auth: { endpoint: "http://hub.test" } }),
+                },
+              } as never),
+          },
+          wrapProjectionStore: (store) => ({
+            ...store,
+            getLimitRecoveryCandidates: (options) => {
+              if (!failing || options.threadId === undefined) {
+                return store.getLimitRecoveryCandidates(options);
+              }
+              return Deferred.succeed(armFailed, undefined).pipe(
+                Effect.andThen(
+                  Effect.fail(new ProjectionStore.ProjectionStoreSetupError({ cause: "busy" })),
+                ),
+              );
+            },
+          }),
+        },
+      ).pipe(
+        Layer.provide(
+          Layer.succeed(UsageLimitResetFallback, {
+            resetAt: (_driver, _endpoint, model) =>
+              Effect.succeed(
+                gatewayReset === "" && model === "haylo-alpha" ? "1970-01-01T00:01:00.000Z" : null,
+              ),
+          }),
+        ),
+      );
+      let sweep: Effect.Effect<void> = Effect.void;
+      const recovery = UsageLimitRecoveryWorker.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            ServerSettings.layerTest(settings),
+            Layer.succeed(Scheduler.Scheduler, {
+              register: <E, R>(_name: string, work: Effect.Effect<void, E, R>) =>
+                Effect.gen(function* () {
+                  const context = yield* Effect.context<R>();
+                  sweep = work.pipe(Effect.provideContext(context), Effect.orDie);
+                }),
+            }),
+          ),
+        ),
+        Layer.provideMerge(base),
+      );
+      yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const ended = yield* orchestrator.streamDomainEventsFrom(0).pipe(
+          Stream.filter(
+            (event) => event.type === "run.updated" && event.payload.completedAt !== null,
+          ),
+          Stream.take(1),
+          Stream.runDrain,
+          Effect.forkScoped,
+        );
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          commandId: CommandId.make("create"),
+          threadId,
+          projectId: ProjectId.make("project:claude-limit"),
+          title: "Parent",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+          createdBy: "user",
+          creationSource: "web",
+        });
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("start"),
+          threadId,
+          messageId: MessageId.make("message:start"),
+          text: prompt,
+          attachments: [],
+          dispatchMode: { type: "start_immediately" },
+          createdBy: "user",
+          creationSource: "web",
+        });
+        yield* worker.drain();
+        yield* Fiber.join(ended);
+        const before = yield* orchestrator.getThreadProjection(threadId);
+        assert.deepEqual(
+          [before.runs.map((run) => run.status), before.subagents.map((task) => task.status)],
+          [[parentLimited ? "failed" : "completed"], ["failed"]],
+        );
+
+        // The turn-end checkpoint, which lands long before a reset.
+        yield* worker.drain();
+
+        if (armingFails) yield* Deferred.await(armFailed);
+        failing = false;
+        // One sweep arms the resume and the next, after the reset, sends it.
+        yield* sweep;
+        yield* TestClock.adjust("61 seconds");
+        yield* sweep;
+        const after = yield* orchestrator.getThreadProjection(threadId);
+        assert.lengthOf(after.runs, 2, "nothing continued the thread after the reset");
+        const resumed = yield* orchestrator.streamDomainEventsFrom(0).pipe(
+          Stream.filter(
+            (event) =>
+              event.type === "run.updated" &&
+              event.payload.usageLimitContinuationOfRunId !== undefined &&
+              event.payload.completedAt !== null,
+          ),
+          Stream.take(1),
+          Stream.runDrain,
+          Effect.forkScoped,
+        );
+        // The replay checks the prompt Claude gets, which names the subagent to resume.
+        yield* worker.drain();
+        yield* Fiber.join(resumed);
+        const { runs } = yield* orchestrator.getThreadProjection(threadId);
+        assert.equal(runs[1]?.status, "completed");
+      }).pipe(Effect.provide(recovery));
+    }),
+);

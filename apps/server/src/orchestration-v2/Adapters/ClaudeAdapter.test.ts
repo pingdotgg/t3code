@@ -2094,6 +2094,137 @@ describe("ClaudeAdapter approvals, permissions, settings restrictions & plan mod
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  // regression: #70809
+  it.effect("reports the reset of a limit that stopped only a subagent", () =>
+    Effect.gen(function* () {
+      const agent = { taskId: "task-agent", toolUseId: "toolu-agent" };
+      const limited = F.assistantError("rate_limit", {
+        parentToolUseId: agent.toolUseId,
+        apiErrorParams: {
+          rate_limit_info: {
+            status: "rejected",
+            rateLimitType: "seven_day_sonnet",
+            resetsAt: 7_200,
+          },
+        },
+      });
+      const launch = [
+        F.init(),
+        F.assistantToolUse({ id: agent.toolUseId, name: "Agent", input: { prompt: "Count." } }),
+        F.taskStarted({ ...agent, description: "Count", taskType: "local_agent" }),
+      ];
+      const failed = F.taskNotification({ ...agent, status: "failed", summary: "Agent stopped." });
+      const completed = F.taskNotification({ ...agent, status: "completed", summary: "12 words." });
+      const resetOf = Effect.fnUntraced(function* (h: ClaudeHarness, terminals: number) {
+        const terminal = yield* h.awaitTerminal(terminals);
+        assert(terminal.status === "completed");
+        return terminal.limitedSubagents?.resetAt;
+      });
+      const reset = "1970-01-01T02:00:00.000Z";
+      for (const [frames, expected] of [
+        [[limited, failed], reset],
+        [[limited, failed, completed], undefined],
+        [[failed], undefined],
+      ] as const) {
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const h = yield* makeClaudeHarness();
+            yield* h.startTurn("Count the words.");
+            yield* h.claude.emitAll([...launch, ...frames, F.result()]);
+            assert.equal(yield* resetOf(h, 1), expected);
+            // A wake for other background work keeps the limit; the user's next message ends it.
+            yield* h.startWakeTurn("Background task completed.");
+            yield* h.claude.emitAll([F.init(), F.assistantText("Noted."), F.result()]);
+            assert.equal(yield* resetOf(h, 2), expected);
+            yield* h.startTurn("Never mind.");
+            yield* h.claude.emitAll([F.init(), F.assistantText("OK."), F.result()]);
+            assert.isUndefined(yield* resetOf(h, 3));
+          }),
+        );
+      }
+
+      // A background agent can be blocked between turns, before the wake that reports it.
+      const h = yield* makeClaudeHarness();
+      yield* h.startTurn("Count in the background.");
+      yield* h.claude.emitAll([...launch, F.result()]);
+      assert.isUndefined(yield* resetOf(h, 1));
+      yield* h.claude.emitAndWait(limited);
+      yield* h.claude.emitAndWait(failed);
+      yield* h.startWakeTurn("Background task completed.");
+      yield* h.claude.emitAll([F.init(), F.assistantText("It hit a limit."), F.result()]);
+      assert.equal(yield* resetOf(h, 2), reset);
+
+      // Resumed with SendMessage, the agent's frames name its launch and its notice the resume.
+      const resume = { taskId: agent.taskId, toolUseId: "toolu-resume" };
+      yield* h.startTurn("Let it go on.");
+      yield* h.claude.emitAll([
+        F.init(),
+        F.assistantToolUse({
+          id: resume.toolUseId,
+          name: "SendMessage",
+          input: { to: agent.taskId, message: "Go on." },
+        }),
+        F.taskStarted({
+          ...resume,
+          description: "Count",
+          taskType: "local_agent",
+          prompt: "Go on.",
+        }),
+        F.assistantText("Counting.", { parentToolUseId: agent.toolUseId }),
+        limited,
+        F.taskNotification({ ...resume, status: "failed", summary: "Agent stopped." }),
+        F.result(),
+      ]);
+      assert.equal(yield* resetOf(h, 3), reset);
+
+      // Another agent's model-only window says nothing about this agent's model.
+      for (const [model, expected] of [
+        ["claude-sonnet-5-6", reset],
+        ["claude-haiku-5-5", undefined],
+      ] as const) {
+        yield* h.startTurn("Count again.");
+        yield* h.claude.emitAll([
+          F.init(),
+          F.taskStarted({ taskId: model, toolUseId: model, description: "Count" }),
+          F.rateLimit({
+            status: "rejected",
+            rateLimitType: "seven_day_sonnet",
+            resetsAt: 7_200,
+          }),
+          F.taskNotification({
+            taskId: model,
+            toolUseId: model,
+            status: "failed",
+            summary: `Agent terminated early due to an API error: Limited (error type rate_limit, HTTP 429, model sent to the API: ${model})`,
+          }),
+          F.result(),
+        ]);
+        const turns = expected === undefined ? 5 : 4;
+        assert.equal((yield* resetOf(h, turns)) ?? undefined, expected);
+      }
+
+      // A reset counts if it was ahead when the agent failed, however long the parent then works.
+      for (const [beforeFailure, expected] of [
+        ["1 hour", reset],
+        ["3 hours", undefined],
+      ] as const) {
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const h = yield* makeClaudeHarness();
+            yield* h.startTurn("Count the words.");
+            for (const frame of [...launch, limited]) yield* h.claude.emitAndWait(frame);
+            yield* TestClock.adjust(beforeFailure);
+            yield* h.claude.emitAndWait(failed);
+            yield* TestClock.adjust("2 hours");
+            yield* h.claude.emitAll([F.result()]);
+            assert.equal((yield* resetOf(h, 1)) ?? undefined, expected);
+          }),
+        );
+        yield* TestClock.setTime(0);
+      }
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   // regression: #18386
   it.effect("asks for the user only while a call Claude Code blocked still stands", () =>
     Effect.gen(function* () {

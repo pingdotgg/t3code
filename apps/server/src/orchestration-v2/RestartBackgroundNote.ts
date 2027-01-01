@@ -20,7 +20,11 @@ import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest
 import { subagentHoldsCompletion } from "@t3tools/provider-core/server/subagentProjection";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as DateTime from "effect/DateTime";
-import { latestRootProviderFailure, runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
+import {
+  latestRootProviderFailure,
+  runRanAfter,
+  usageLimitContinuationChain,
+} from "@t3tools/shared/orchestrationV2ThreadError";
 
 type Work = OrchestrationV2RestartCancelledBackgroundWork;
 type Attempt = Pick<OrchestrationV2RunAttempt, "id" | "runId">;
@@ -42,6 +46,22 @@ function labelWithId(name: unknown, fallback: string, suffix: string): string {
   return `${compactLabel(name, budget) ?? compactLabel(fallback, budget)}${suffix}`;
 }
 
+function subagentLabel(
+  task: Pick<OrchestrationV2Subagent, "title" | "prompt">,
+  driver: string | undefined,
+  nativeId: string | null | undefined,
+): string {
+  return labelWithId(
+    compactLabel(task.title) === undefined ? task.prompt : task.title,
+    "subagent",
+    nativeId == null
+      ? ""
+      : driver === "claudeAgent"
+        ? ` (id ${nativeId}; resume it with SendMessage to '${nativeId}')`
+        : ` (id ${nativeId})`,
+  );
+}
+
 /** resumeId overrides the item id for native resume, such as Codex's child provider-thread id. */
 export function cancelledTurnItemWork(
   item: OrchestrationV2TurnItem,
@@ -54,15 +74,7 @@ export function cancelledTurnItemWork(
         item.origin === "provider_native" ? (resumeId ?? item.nativeItemRef?.nativeId) : undefined;
       return {
         kind: "subagent",
-        label: labelWithId(
-          compactLabel(item.title) === undefined ? item.prompt : item.title,
-          "subagent",
-          nativeId == null
-            ? ""
-            : item.nativeItemRef?.driver === "claudeAgent"
-              ? ` (id ${nativeId}; resume it with SendMessage to '${nativeId}')`
-              : ` (id ${nativeId})`,
-        ),
+        label: subagentLabel(item, item.nativeItemRef?.driver, nativeId),
         // Resuming a native child can give it a new turn item on each restart.
         id:
           item.origin === "provider_native" && resumeId !== undefined
@@ -183,6 +195,32 @@ export function restartCancelledBackgroundWorkNote(
   return [
     `Note: ${cause === "provider_exit" ? "the agent runtime process exited" : "the T3 server restarted"}, and this background work was cancelled before it finished. It will not report back on its own, so resume or restart what you still need and wait for its result:`,
     ...work.slice(0, MAX_NOTE_ENTRIES).map((entry) => `- ${entry.kind}: ${entry.label}`),
+    ...(omitted > 0 ? [`- and ${omitted} more`] : []),
+  ].join("\n");
+}
+
+/** Subagents that a usage limit stopped in the runs this one continues, as far as recovery retries. */
+export function limitedSubagentIds(
+  run: OrchestrationV2Run,
+  runs: ReadonlyArray<OrchestrationV2Run>,
+): ReadonlyArray<NodeId> {
+  return run.usageLimitContinuationOfRunId === undefined
+    ? []
+    : usageLimitContinuationChain(run, runs).flatMap((source) =>
+        source.id === run.id ? [] : (source.limitedSubagents?.ids ?? []),
+      );
+}
+
+export function limitedSubagentsNote(tasks: ReadonlyArray<OrchestrationV2Subagent>): string {
+  const omitted = tasks.length - MAX_NOTE_ENTRIES;
+  return [
+    "Note: a usage limit stopped these subagents before they finished. They will not continue on their own, so resume what you still need and wait for its result:",
+    ...tasks
+      .slice(0, MAX_NOTE_ENTRIES)
+      .map(
+        (task) =>
+          `- subagent: ${subagentLabel(task, task.nativeTaskRef?.driver, task.nativeTaskRef?.nativeId)}`,
+      ),
     ...(omitted > 0 ? [`- and ${omitted} more`] : []),
   ].join("\n");
 }

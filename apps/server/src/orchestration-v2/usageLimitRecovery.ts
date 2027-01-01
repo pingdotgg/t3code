@@ -50,10 +50,12 @@ export function limitRecoveryCommand(
   thread: ProjectionStore.ProjectionLimitRecoveryCandidate,
   autoResume: boolean,
   nowMs: number,
-  snooze = false,
+  snoozeLimited = false,
 ): OrchestrationV2Command | null {
+  // A completed run lost only a subagent to the limit; snoozing would hide its answer.
+  const snooze = snoozeLimited && thread.status === "failed";
   if (
-    thread.status !== "failed" ||
+    (thread.status !== "failed" && thread.status !== "completed") ||
     thread.lastErrorClass !== "usage_limit" ||
     !thread.latestRunId ||
     !thread.usageLimitResetAt ||
@@ -63,13 +65,15 @@ export function limitRecoveryCommand(
   )
     return null;
   const resetMs = Date.parse(thread.usageLimitResetAt);
-  // An already-expired window reported with a fresh failure cannot start a retry loop.
+  // An already-expired window reported with a fresh failure cannot start a retry loop. A completed
+  // run can outlast its subagent's reset, which the adapter checked when the subagent failed.
   if (
     !Number.isFinite(resetMs) ||
-    resetMs <=
-      DateTime.toEpochMillis(
-        thread.latestRunCompletedAt ?? thread.latestRunRequestedAt ?? thread.updatedAt,
-      )
+    (thread.status === "failed" &&
+      resetMs <=
+        DateTime.toEpochMillis(
+          thread.latestRunCompletedAt ?? thread.latestRunRequestedAt ?? thread.updatedAt,
+        ))
   )
     return null;
   const identity = `${resumeIdentity(thread.id, thread.latestRunId)}${resetMs}`;

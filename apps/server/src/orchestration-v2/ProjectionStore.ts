@@ -7861,8 +7861,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
     // Older servers did not record who asked. Arming the thread again reads that from its runs.
     const mayBeExplicitResume = sql`COALESCE(json_extract(t.payload_json, '$.limitRecovery.explicitResume'), 1) = 1`;
 
-    // The latest run's usage-limit reset is after the run ended.
-    const laterReset = sql`COALESCE(julianday(json_extract(item.payload_json, '$.failure.resetAt')) > julianday(COALESCE(r.completed_at, r.requested_at)), 0)`;
+    // A completed run is limited only through a subagent, and keeps that reset itself.
+    const limitResetAt = sql`CASE WHEN r.status = 'completed'
+      THEN json_extract(r.payload_json, '$.limitedSubagents.resetAt')
+      ELSE json_extract(item.payload_json, '$.failure.resetAt') END`;
+    // The latest run's usage-limit reset is after the run ended. A completed run can outlast its
+    // subagent's reset, which the adapter checked when the subagent failed.
+    const laterReset = sql`(r.status = 'completed' OR COALESCE(julianday(json_extract(item.payload_json, '$.failure.resetAt')) > julianday(COALESCE(r.completed_at, r.requested_at)), 0))`;
     const refusedContinuation = sql`(
       json_extract(r.payload_json, '$.usageLimitContinuationOfRunId') IS NOT NULL AND NOT ${laterReset}
     )`;
@@ -7906,7 +7911,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           readonly run_id: string;
           readonly completed_at: string | null;
           readonly requested_at: string;
-          readonly failure_payload_json: string;
+          readonly failure_payload_json: string | null;
+          readonly subagent_limit_reset_at: string | null;
           readonly continuation_of_run_id: string | null;
           readonly refusals: number;
           readonly damaged_history: number;
@@ -7922,6 +7928,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             t.updated_at, r.run_id, r.completed_at, r.requested_at,
             json_extract(r.payload_json, '$.modelSelection.model') AS run_model,
             item.payload_json AS failure_payload_json,
+            CASE WHEN r.status = 'completed' THEN ${limitResetAt} END AS subagent_limit_reset_at,
             json_extract(r.payload_json, '$.usageLimitContinuationOfRunId') AS continuation_of_run_id,
             CASE WHEN ${refusedContinuation}
               THEN 1 + (c1.run_id IS NOT NULL) + (c2.run_id IS NOT NULL)
@@ -7962,8 +7969,17 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             ORDER BY latest.completed_at IS NULL DESC, latest.completed_at DESC,
               latest.ordinal DESC, latest.run_id DESC
             LIMIT 1
-          ) AND r.status = 'failed' AND json_valid(r.payload_json)
-          INNER JOIN orchestration_v2_projection_turn_items item ON item.turn_item_id = (
+          ) AND json_valid(r.payload_json) AND (
+            r.status = 'failed'
+            OR (
+              ${booleanInt(options.activeLimitsOnly !== true)}
+              AND r.status = 'completed'
+              AND json_extract(r.payload_json, '$.limitedSubagents.resetAt') IS NOT NULL
+              -- A delegated thread has already handed its result to its parent.
+              AND json_extract(t.payload_json, '$.lineage.relationshipToParent') IS NOT 'subagent'
+            )
+          )
+          LEFT JOIN orchestration_v2_projection_turn_items item ON r.status = 'failed' AND item.turn_item_id = (
             SELECT error.turn_item_id FROM orchestration_v2_projection_turn_items error
             WHERE error.thread_id = t.thread_id AND error.run_id = r.run_id
               AND error.type = 'error' AND error.status = 'failed'
@@ -7988,15 +8004,28 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 AND CASE WHEN json_valid(failure.payload_json) THEN
                   json_extract(failure.payload_json, '$.failure.class') = 'usage_limit'
                   ELSE 0 END
+              ${
+                options.activeLimitsOnly
+                  ? sql``
+                  : options.threadId !== undefined
+                    ? sql`UNION ALL SELECT ${options.threadId}`
+                    : // A completed run is armed by thread as it ends; the sweep finds it armed.
+                      sql`UNION ALL SELECT armed.thread_id FROM orchestration_v2_projection_threads armed
+                        INDEXED BY orchestration_v2_projection_threads_limit_recovery_wake_idx
+                        WHERE armed.deleted_at IS NULL
+                          AND CASE WHEN json_valid(armed.payload_json) THEN json_extract(armed.payload_json, '$.limitRecovery.autoResume') END = 1`
+              }
             )
-            AND json_valid(item.payload_json)
-            AND json_extract(item.payload_json, '$.failure.class') = 'usage_limit'
+            AND (r.status = 'completed' OR (
+              json_valid(item.payload_json)
+              AND json_extract(item.payload_json, '$.failure.class') = 'usage_limit'
+            ))
             AND ${
               options.activeLimitsOnly
                 ? sql`(julianday(json_extract(item.payload_json, '$.failure.resetAt')) > julianday(${DateTime.formatIso(options.now)})
                   OR (json_extract(item.payload_json, '$.failure.resetAt') IS NULL
                       AND julianday(r.completed_at) > julianday(${DateTime.formatIso(options.now)}, '-7 days')))`
-                : sql`(${laterReset} OR (${refusedContinuation} AND c3.run_id IS NULL))
+                : sql`(${laterReset} OR (r.status = 'failed' AND ${refusedContinuation} AND c3.run_id IS NULL))
             AND t.archived_at IS NULL
             AND json_extract(t.payload_json, '$.settledOverride') IS NOT 'settled'
             AND json_extract(t.payload_json, '$.handoff.state') IS NOT 'departed'
@@ -8004,7 +8033,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               (
                 json_extract(t.payload_json, '$.limitRecovery.runId') IS r.run_id
                 AND (
-                  json_extract(t.payload_json, '$.limitRecovery.resetAt') IS json_extract(item.payload_json, '$.failure.resetAt')
+                  json_extract(t.payload_json, '$.limitRecovery.resetAt') IS ${limitResetAt}
                   OR NOT ${laterReset}
                 )
                 AND json_extract(t.payload_json, '$.limitRecovery.autoResume') = 1
@@ -8028,14 +8057,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 (
                   json_extract(t.payload_json, '$.limitRecovery.runId') IS NOT r.run_id
                   OR (
-                    json_extract(t.payload_json, '$.limitRecovery.resetAt') IS NOT json_extract(item.payload_json, '$.failure.resetAt')
+                    json_extract(t.payload_json, '$.limitRecovery.resetAt') IS NOT ${limitResetAt}
                     AND ${laterReset}
                   )
                 )
                 AND (
                   -- The workflow owns its retries unless the user already chose to resume this run.
                   (${booleanInt(options.autoResume)} AND json_extract(t.payload_json, '$.lineage.workflowStep') IS NOT 1)
-                  OR (${booleanInt(options.snooze)} AND julianday(json_extract(item.payload_json, '$.failure.resetAt')) > julianday(${DateTime.formatIso(options.now)}))
+                  OR (${booleanInt(options.snooze)} AND r.status = 'failed' AND julianday(json_extract(item.payload_json, '$.failure.resetAt')) > julianday(${DateTime.formatIso(options.now)}))
                   -- A per-thread resume of the run a refused continuation retries carries over.
                   OR (${carriesRecovery} AND (
                     json_extract(t.payload_json, '$.lineage.workflowStep') IS NOT 1 OR ${mayBeExplicitResume}
@@ -8075,7 +8104,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           // One undecodable thread must not hide the others' limits, or stop the server from starting.
           const decoded = yield* Effect.all([
             decodeLimitRecoveryThreadRow(row),
-            decodeTurnItemPayload(row.failure_payload_json),
+            row.failure_payload_json === null
+              ? Effect.succeed(null)
+              : decodeTurnItemPayload(row.failure_payload_json),
           ]).pipe(
             Effect.tapError((cause) =>
               Effect.logWarning("Skipped an unreadable thread during usage-limit recovery", {
@@ -8087,17 +8118,20 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           );
           if (Option.isNone(decoded)) continue;
           const [thread, item] = decoded.value;
-          const summary = threadErrorSummary(
-            item.type === "error" ? item.failure : null,
-            row.last_error,
-          );
+          const summary =
+            row.subagent_limit_reset_at === null
+              ? threadErrorSummary(item?.type === "error" ? item.failure : null, row.last_error)
+              : {
+                  lastErrorClass: "usage_limit" as const,
+                  usageLimitResetAt: row.subagent_limit_reset_at,
+                };
           if (summary.lastErrorClass !== "usage_limit") continue;
           const refusedSource =
             !options.activeLimitsOnly && row.refusals > 0 ? row.continuation_of_run_id : null;
           candidates.push({
             id: thread.id,
             providerInstanceId: thread.providerInstanceId,
-            status: "failed",
+            status: row.subagent_limit_reset_at === null ? "failed" : "completed",
             lastErrorClass: summary.lastErrorClass,
             usageLimitResetAt:
               refusedSource !== null
