@@ -53,6 +53,7 @@ import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProjectService from "../project/ProjectService.ts";
+import { ServerActivation } from "../serverActivation.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as ScheduledTaskService from "./ScheduledTaskService.ts";
 
@@ -230,6 +231,52 @@ it.effect("loads only due tasks and skips corrupt due rows without decoding sett
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
+it.effect("recovers a run whose release write failed without launching it again", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const now = "2026-09-09T12:00:00.000Z";
+    yield* TestClock.setTime(Date.parse(now));
+    yield* insertRow(
+      sql,
+      { id: "blocked", next: "2026-09-09T12:01:00.000Z", enabled: 1, status: "never" },
+      now,
+    );
+    yield* sql`CREATE TRIGGER fail_write BEFORE UPDATE OF last_run_status ON scheduled_tasks
+      WHEN OLD.last_run_status = 'running'
+      BEGIN SELECT RAISE(ABORT, 'disk full'); END`;
+    const read = sql<{ status: string; next: string | null; count: number }>`
+      SELECT last_run_status AS status, next_run_at AS next, run_count AS count
+      FROM scheduled_tasks WHERE task_id = 'blocked'
+    `;
+    let launches = 0;
+    yield* Effect.gen(function* () {
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      yield* service.runNow({ id: ScheduledTaskId.make("blocked") }).pipe(Effect.exit);
+      assert.equal((yield* read)[0]?.status, "running");
+      yield* sql`DROP TRIGGER fail_write`;
+      yield* TestClock.adjust("10 seconds");
+      const [recovered] = yield* read;
+      assert.equal(recovered?.status, "failed");
+      assert.equal(recovered?.count, 1);
+      assert.isAbove(Date.parse(recovered?.next ?? ""), Date.parse(now));
+      assert.equal(launches, 1);
+    }).pipe(
+      Effect.provide(
+        makeScheduledTaskServiceLayer({
+          sql,
+          decorateLaunch: (real) => ({
+            ...real,
+            launch: () => {
+              launches += 1;
+              return Effect.die("launch failed");
+            },
+          }),
+        }),
+      ),
+    );
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
 it.effect(
   "releases interrupted runs on startup and still executes due tasks, skipping corrupt rows",
   () =>
@@ -251,11 +298,14 @@ it.effect(
       ]) {
         yield* insertRow(sql, { ...row, enabled: 1 }, now);
       }
+      yield* sql`CREATE TRIGGER fail_recovery BEFORE UPDATE OF last_run_status ON scheduled_tasks
+        WHEN OLD.task_id = 'stuck-huge' BEGIN SELECT RAISE(ABORT, 'disk full'); END`;
 
       yield* TestClock.setTime(Date.parse(now) + 1_000);
       const dispatched = yield* Ref.make(0);
       const lastDispatched = yield* Deferred.make<void>();
       const releaseLast = yield* Deferred.make<void>();
+      const activation = yield* Deferred.make<void>();
       yield* Effect.scoped(
         Effect.gen(function* () {
           yield* Layer.build(
@@ -276,9 +326,13 @@ it.effect(
                   ),
               }),
             }),
-          );
-          // The poll delays before its first pass; advance the frozen clock once.
-          yield* TestClock.adjust("6 seconds");
+          ).pipe(Effect.provideService(ServerActivation, Deferred.await(activation)));
+          const stuck = yield* sql`
+            SELECT task_id FROM scheduled_tasks WHERE last_run_status = 'running'
+          `;
+          assert.deepEqual(stuck, [{ task_id: "stuck-huge" }]);
+          yield* sql`DROP TRIGGER fail_recovery`;
+          yield* Deferred.succeed(activation, undefined);
           yield* Deferred.await(lastDispatched);
           const inflight = yield* sql<{
             last_run_status: string;
