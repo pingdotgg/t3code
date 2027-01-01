@@ -47,6 +47,7 @@ import { createForegroundReturnTracker } from "../connection/appStateWakeups.ts"
 import { connectionAtomRuntime } from "../connection/runtime.ts";
 import { currentAppState, onAppStateChange } from "../platform/deviceSignals.ts";
 import { randomUUID } from "../platform/native.ts";
+import { setComposerDraftModel } from "./composerDrafts.ts";
 import { environmentCatalog, environmentPresentations, environmentShell } from "./environments.ts";
 import { readPreferences } from "./preferences.ts";
 import { appAtomRegistry } from "./registry.ts";
@@ -318,7 +319,20 @@ function updateComposerSettings(
   patch: (current: ComposerSettings) => ComposerSettings,
 ) {
   const atom = composerSettingsAtom(ref);
-  appAtomRegistry.set(atom, patch(appAtomRegistry.get(atom)));
+  const next = patch(appAtomRegistry.get(atom));
+  appAtomRegistry.set(atom, next);
+  // A new chat has no thread yet and saves its picks with its draft.
+  const listed = appAtomRegistry.get(environmentThreadShells.threadShellAtom(ref)) !== null;
+  setComposerDraftModel(scopedThreadKey(ref), listed ? next.modelSelection : undefined);
+}
+
+/** Gives the composer back the pick saved before a relaunch, unless the thread has it by now. */
+export function restoreComposerModelPick(ref: ThreadRef, pick: ModelSelection) {
+  const atom = composerSettingsAtom(ref);
+  const settings = appAtomRegistry.get(atom);
+  if (settings.modelSelection) return;
+  appAtomRegistry.set(atom, { ...settings, modelSelection: pick });
+  reconcileAnswerModel(ref, pick, 0);
 }
 
 /** Stores a composer pick without applying it to the live thread. */

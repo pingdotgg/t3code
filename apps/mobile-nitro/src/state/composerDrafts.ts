@@ -80,6 +80,8 @@ export interface ComposerDraft {
   readonly newChat?: typeof NewChat.Type;
   readonly newChatFromCache?: true;
   readonly newChatPicks?: typeof NewChatPicks.Type;
+  /** An existing thread's model pick that waits for its next message. */
+  readonly modelSelection?: ModelSelection;
   readonly text: string;
   readonly records: ReadonlyArray<ComposerContextRecord>;
 }
@@ -109,6 +111,7 @@ const SavedDraft = Schema.Struct({
   files: Schema.optionalKey(DraftFiles),
   newChat: Schema.optionalKey(NewChat),
   newChatPicks: Schema.optionalKey(NewChatPicks),
+  modelSelection: Schema.optionalKey(ModelSelection),
 });
 const draftsDocument = <Draft extends Schema.Top>(draft: Draft) =>
   Schema.fromJsonString(
@@ -202,11 +205,13 @@ function load() {
                 }
               : (existing?.files ?? draft.files);
           const newChatPicks = mergeNewChatPicks(existing?.newChatPicks, draft.newChatPicks);
+          const modelSelection = existing?.modelSelection ?? draft.modelSelection;
           saved[key] = {
             ...(existing ? putAhead(existing, draft.text, records) : { text: draft.text, records }),
             ...(files ? { files } : {}),
             ...(newChat ? { newChat, newChatFromCache: true } : {}),
             ...(newChatPicks ? { newChatPicks } : {}),
+            ...(modelSelection ? { modelSelection } : {}),
           };
         }
       }
@@ -253,7 +258,9 @@ function save() {
       }
       const drafts = Object.fromEntries(
         Object.entries(current).flatMap(([key, draft]) =>
-          isEmptyComposerDraft(draft) && draftFiles(draft).length === 0
+          isEmptyComposerDraft(draft) &&
+          draftFiles(draft).length === 0 &&
+          draft.modelSelection === undefined
             ? []
             : [
                 [
@@ -263,6 +270,7 @@ function save() {
                     ...(draft.files ? { files: draft.files } : {}),
                     ...(draft.newChat ? { newChat: draft.newChat } : {}),
                     ...(draft.newChatPicks ? { newChatPicks: draft.newChatPicks } : {}),
+                    ...(draft.modelSelection ? { modelSelection: draft.modelSelection } : {}),
                     // One draft over the limit would stop the save of all of them.
                     ...(draft.records.length > 0
                       ? {
@@ -370,6 +378,14 @@ export function setComposerDraftFiles(
   );
 }
 
+/** Saves an existing thread's model pick until a message takes it, as apps/mobile does. */
+export function setComposerDraftModel(key: string, pick: ModelSelection | undefined): void {
+  if (readComposerDraft(key).modelSelection === pick) return;
+  update(key, ({ modelSelection: _modelSelection, ...draft }) =>
+    pick ? { ...draft, modelSelection: pick } : draft,
+  );
+}
+
 export function forgetNewChatTarget(key: string): void {
   const { newChat, newChatPicks } = readComposerDraft(key);
   if (newChat === undefined && newChatPicks === undefined) return;
@@ -429,10 +445,13 @@ export function keepUnsentMessage(
   };
 }
 
-/** Moves `from`'s text and records over `to`'s, e.g. an edit whose queued message started. */
+/**
+ * Moves `from`'s text and records over `to`'s, e.g. an edit whose queued message started. Each
+ * keeps its own model pick, which another machine may not have.
+ */
 export function moveComposerDraft(from: string, to: string): void {
-  const draft = readComposerDraft(from);
-  update(to, () => draft);
+  const { modelSelection: _modelSelection, ...draft } = readComposerDraft(from);
+  update(to, ({ modelSelection }) => ({ ...draft, ...(modelSelection ? { modelSelection } : {}) }));
   clearComposerDraft(from);
 }
 
