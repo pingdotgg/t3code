@@ -1,5 +1,7 @@
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as FileSystem from "effect/FileSystem";
 
@@ -39,6 +41,8 @@ import { withGitActionLease, withGitCheckoutLease } from "../workspace/workspace
 export interface GitWorkflowCheckoutOptions {
   /** Runs inside the checkout lease before changing HEAD. */
   readonly beforeCheckout?: Effect.Effect<void, GitCommandError>;
+  /** Runs once a started `switchRef` or switching `createRef` ends, even if it failed or its caller left. */
+  readonly afterCheckout?: Effect.Effect<void>;
 }
 
 interface BlockingBranch {
@@ -269,12 +273,63 @@ const makeWithGitManager = Effect.fn("GitWorkflowService.makeWithGitManager")(fu
   const registry = yield* VcsDriverRegistry.VcsDriverRegistry;
   const git = yield* GitVcsDriver.GitVcsDriver;
   const fileSystem = yield* FileSystem.FileSystem;
+  const serviceScope = yield* Effect.scope;
 
   // Nested projects and path aliases must share the checkout's branch-mutation lease.
   const checkoutRoot = (rootPath: string) =>
     fileSystem.realPath(rootPath).pipe(Effect.orElseSucceed(() => rootPath));
   const withCheckoutLease = <A, E, R>(rootPath: string, effect: Effect.Effect<A, E, R>) =>
     checkoutRoot(rootPath).pipe(Effect.flatMap((cwd) => withGitCheckoutLease(cwd, effect)));
+
+  // Interrupting Git while it writes files leaves a half-switched checkout and a stale index.lock.
+  // A caller that leaves (a client disconnect) cancels a switch that is still waiting; once Git
+  // has started, the switch keeps its lease and runs to its end in a fiber this service owns.
+  const runBranchSwitch = <A>(
+    rootPath: string,
+    options: GitWorkflowCheckoutOptions | undefined,
+    checkout: Effect.Effect<A, GitCommandError>,
+  ) =>
+    Effect.suspend(() => {
+      let state: "waiting" | "started" | "cancelled" = "waiting";
+      const afterCheckout = options?.afterCheckout ?? Effect.void;
+      const job = withCheckoutLease(
+        rootPath,
+        (options?.beforeCheckout ?? Effect.void).pipe(
+          Effect.andThen(
+            Effect.suspend(() => {
+              if (state === "cancelled") return Effect.interrupt;
+              state = "started";
+              return checkout;
+            }),
+          ),
+        ),
+      ).pipe(
+        Effect.onExit((exit) =>
+          state !== "started"
+            ? Effect.void
+            : Exit.isSuccess(exit)
+              ? afterCheckout
+              : // A failing post-checkout hook leaves HEAD on the new branch; the error does not wait.
+                afterCheckout.pipe(Effect.forkIn(serviceScope), Effect.asVoid),
+        ),
+      );
+      return Effect.uninterruptibleMask((restore) =>
+        job.pipe(
+          Effect.forkIn(serviceScope, { startImmediately: false, uninterruptible: false }),
+          Effect.flatMap((fiber) =>
+            restore(Fiber.join(fiber)).pipe(
+              Effect.onInterrupt(() =>
+                Effect.suspend(() => {
+                  if (state !== "waiting") return Effect.void;
+                  state = "cancelled";
+                  return Fiber.interrupt(fiber);
+                }),
+              ),
+            ),
+          ),
+        ),
+      );
+    });
 
   const ensureGit = Effect.fn("GitWorkflowService.ensureGit")(function* (
     operation: string,
@@ -696,10 +751,7 @@ const makeWithGitManager = Effect.fn("GitWorkflowService.makeWithGitManager")(fu
       return ensureGitCommand("GitWorkflowService.createRef", input.cwd).pipe(
         Effect.flatMap((handle) =>
           input.switchRef
-            ? withCheckoutLease(
-                handle.repository.rootPath,
-                (options?.beforeCheckout ?? Effect.void).pipe(Effect.andThen(git.createRef(input))),
-              )
+            ? runBranchSwitch(handle.repository.rootPath, options, git.createRef(input))
             : git.createRef(input),
         ),
       );
@@ -707,12 +759,7 @@ const makeWithGitManager = Effect.fn("GitWorkflowService.makeWithGitManager")(fu
     switchRef: Effect.fn("GitWorkflowService.switchRef")(function (input, options) {
       return ensureGitCommand("GitWorkflowService.switchRef", input.cwd).pipe(
         Effect.flatMap((handle) =>
-          withCheckoutLease(
-            handle.repository.rootPath,
-            (options?.beforeCheckout ?? Effect.void).pipe(
-              Effect.andThen(Effect.scoped(git.switchRef(input))),
-            ),
-          ),
+          runBranchSwitch(handle.repository.rootPath, options, Effect.scoped(git.switchRef(input))),
         ),
       );
     }),

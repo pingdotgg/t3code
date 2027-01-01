@@ -57,6 +57,80 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("GitWorkflowServi
     }).pipe(Effect.scoped, Effect.provide(layerGitWorkflow())),
   );
 
+  // The named pipes stand in for a slow LFS or large-tree checkout that a page reload lands in.
+  it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+    "finishes a branch switch whose caller left while Git was writing files",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-switch-left-" });
+        const pipes = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-switch-pipes-" });
+        const writing = path.join(pipes, "writing");
+        const release = path.join(pipes, "release");
+        const workflow = yield* GitWorkflowService.GitWorkflowService;
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        const git = (args: ReadonlyArray<string>) =>
+          driver
+            .execute({
+              operation: "test.setupRepo",
+              cwd,
+              args: ["-c", "user.email=t@t", "-c", "user.name=t", ...args],
+            })
+            .pipe(Effect.map((result) => result.stdout.trim()));
+        const commitFiles = Effect.fn(function* (content: string) {
+          yield* fileSystem.writeFileString(path.join(cwd, "a.txt"), content);
+          yield* fileSystem.writeFileString(path.join(cwd, "z.txt"), content);
+          yield* git(["add", "-A"]);
+          yield* git(["commit", "-m", content]);
+        });
+        yield* git(["init", "-b", "main"]);
+        yield* fileSystem.writeFileString(path.join(cwd, ".gitattributes"), "z.txt filter=hold\n");
+        yield* commitFiles("main\n");
+        yield* git(["checkout", "-b", "other"]);
+        yield* commitFiles("other\n");
+        yield* git(["checkout", "main"]);
+        yield* git(["-c", "alias.pipes=!mkfifo", "pipes", writing, release]);
+        // Git has written a.txt and holds index.lock while this filter waits to be released.
+        yield* git([
+          "config",
+          "filter.hold.smudge",
+          `cat && echo writing > '${writing}' && cat '${release}' > /dev/null`,
+        ]);
+
+        // A caller that leaves before Git starts gives its place up, or the next switch would hang.
+        const idleCheckStarted = yield* Deferred.make<void>();
+        const queued = yield* workflow
+          .switchRef(
+            { cwd, refName: "other" },
+            {
+              beforeCheckout: Deferred.succeed(idleCheckStarted, undefined).pipe(
+                Effect.andThen(Effect.never),
+              ),
+            },
+          )
+          .pipe(Effect.forkChild);
+        yield* Deferred.await(idleCheckStarted);
+        yield* Fiber.interrupt(queued);
+
+        const refreshed = yield* Deferred.make<void>();
+        const abandoned = yield* workflow
+          .switchRef(
+            { cwd, refName: "other" },
+            { afterCheckout: Deferred.succeed(refreshed, undefined).pipe(Effect.asVoid) },
+          )
+          .pipe(Effect.forkChild);
+        yield* fileSystem.readFileString(writing);
+        yield* Fiber.interrupt(abandoned);
+        yield* fileSystem.writeFileString(release, "go\n");
+        yield* Deferred.await(refreshed);
+
+        assert.equal(yield* git(["branch", "--show-current"]), "other");
+        assert.equal(yield* git(["status", "--porcelain"]), "");
+        assert.equal(yield* fileSystem.readFileString(path.join(cwd, "z.txt")), "other\n");
+      }).pipe(Effect.scoped, Effect.provide(layerGitWorkflow())),
+  );
+
   // Status polls on a WSL drive mount relax the stat check while the index refresh runs.
   it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
     "shows a WSL drive checkout's hidden edit once a slow refresh finishes, and never pulls over it",
