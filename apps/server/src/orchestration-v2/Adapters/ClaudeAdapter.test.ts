@@ -4231,7 +4231,10 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
         assert.equal(h.claude.offers()[2]?.message.content, "/compact");
         // Applying waits for the turn boundary.
         yield* h.startTurn("Finish the steps");
-        assert.isNull(yield* h.runtime.applyPreparedCompaction!(applyInput));
+        assert.equal(
+          yield* h.runtime.applyPreparedCompaction!(applyInput),
+          applyInput.providerThread,
+        );
 
         yield* fileSystem.writeFileString(
           sourcePath,
@@ -4306,7 +4309,10 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
         serverListening = true;
         const closesBefore = h.claude.closeCount();
         assert.isTrue(yield* h.runtime.preparedCompactionBlocked!(h.providerThread));
-        assert.isNull(yield* h.runtime.applyPreparedCompaction!(applyInput));
+        assert.equal(
+          yield* h.runtime.applyPreparedCompaction!(applyInput),
+          applyInput.providerThread,
+        );
         assert.equal(h.claude.closeCount(), closesBefore);
         serverListening = false;
         // It starts no wake, so it stays buffered and must not hold the copy back.

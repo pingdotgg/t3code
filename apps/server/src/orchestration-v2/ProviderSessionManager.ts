@@ -3605,7 +3605,12 @@ export const layerWithOptions = (
             : {
                 applyPreparedCompaction: (input) =>
                   applyPreparedCompaction(input).pipe(
-                    Effect.ensuring(releaseReadyCompaction(input.prepared)),
+                    Effect.onExit((exit) =>
+                      Exit.isSuccess(exit) &&
+                      exit.value?.nativeThreadRef?.nativeId === input.prepared.sourceNativeThreadId
+                        ? Effect.void
+                        : releaseReadyCompaction(input.prepared),
+                    ),
                   ),
               }),
           ...(discardPreparedCompaction === undefined
