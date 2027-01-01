@@ -3016,6 +3016,49 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
+  it.effect("gives up moving a command when OpenCode never answers", () =>
+    Effect.gen(function* () {
+      const asked = yield* Deferred.make<void>();
+      const gaveUp = yield* Deferred.make<void>();
+      const shell = toolOk("call-shell", "shell", { command: "sleep 90" }, [
+        { type: "text", text: "Done" },
+      ]);
+      const { harness, thread } = yield* openResumed(
+        [
+          ...promptSeq(),
+          execStart(),
+          ...steerSeq(STEER_ID, "follow up"),
+          ...shell.slice(0, 2),
+          ev("session.tool.progress", {
+            ...toolOf(SESSION, "call-shell"),
+            metadata: { shellID: "sh_1" },
+          }),
+          ...req("session.background", { sessionID: SESSION }),
+          ...shell.slice(2),
+          delivered(STEER_ID),
+          execOk(),
+        ],
+        {
+          beforeResponse: (path) =>
+            path.endsWith("/background")
+              ? Deferred.succeed(asked, undefined).pipe(
+                  Effect.andThen(Effect.never),
+                  Effect.onInterrupt(() => Deferred.succeed(gaveUp, undefined)),
+                )
+              : Effect.void,
+        },
+      );
+      const turn = yield* thread.startTurn("hi");
+      yield* turn.steer("follow up");
+      assert.equal((yield* turn.awaitTerminal()).status, "completed");
+      yield* Deferred.await(asked);
+      yield* harness.session.unloadThread!({ providerThread: thread.currentProviderThread() });
+      // The replayed event stream has no heartbeats, so it reconnects after 45 seconds.
+      yield* TestClock.adjust("40 seconds");
+      assert.isTrue(yield* Deferred.isDone(gaveUp), "session.background is still open");
+    }),
+  );
+
   it.effect("settles a command that ends while a steer moves it to the background", () =>
     Effect.gen(function* () {
       const cases = [
@@ -3922,6 +3965,26 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
+  it.effect("finds a steer OpenCode read before a restart without opening a session", () =>
+    Effect.gen(function* () {
+      const adapter = yield* openCode2ReplayAdapter(
+        reqData(
+          "session.message.get",
+          { sessionID: SESSION, messageID: STEER_ID },
+          userMsg(STEER_ID, "steered"),
+        ),
+      );
+      const read = yield* (
+        adapter.readSteers?.({
+          cwd: WORK,
+          providerThread: baseProviderThread(yield* DateTime.now),
+          steers: [{ providerTurnId: ProviderTurnId.make("turn:cut"), messageId: STEER_MSG_ID }],
+        }) ?? Effect.succeed([])
+      );
+      assert.deepEqual(read, [STEER_MSG_ID]);
+    }),
+  );
+
   it.effect.each([
     { answer: "refused", status: 400, tag: "InvalidRequestError" },
     { answer: "lost", status: 502, tag: "UnknownError" },
@@ -4581,6 +4644,102 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
+  const reconnectsOf = (harness: AdapterHarness.AdapterHarness) =>
+    harness
+      .eventsOf("provider_session.updated")
+      .filter((e) => e.providerSession.startupPhase === "connecting");
+
+  it.effect("waits longer before each reconnect while new event streams end at once", () =>
+    Effect.gen(function* () {
+      const { harness, thread } = yield* openResumed([
+        ...promptSeq(),
+        ...Array.from({ length: 4 }, () => [
+          ...reconnected({ [SESSION]: { type: "running" } }),
+          ...openRequests(),
+        ]).flat(),
+        execOk(),
+      ]);
+      const start = DateTime.toEpochMillis(yield* DateTime.now);
+      const turn = yield* thread.startTurn("hi");
+      for (const [lost, seconds] of [
+        [2, 2],
+        [3, 4],
+        [4, 8],
+      ] as const) {
+        yield* harness.awaitEventOf(
+          "provider_session.updated",
+          () => reconnectsOf(harness).length >= lost,
+        );
+        yield* TestClock.adjust(Duration.seconds(seconds));
+      }
+      assert.equal((yield* turn.awaitTerminal()).status, "completed");
+      assert.deepEqual(
+        reconnectsOf(harness).map(
+          (e) => DateTime.toEpochMillis(e.providerSession.updatedAt) - start,
+        ),
+        [0, 0, 2000, 6000],
+      );
+    }),
+  );
+
+  it.effect("reconnects at once for a message sent while it waits to reconnect", () =>
+    Effect.gen(function* () {
+      const { harness, thread } = yield* openResumed(
+        [
+          ...Array.from({ length: 2 }, () => [
+            { type: "runtime_exit" as const, status: "success" as const },
+            out("event.subscribe"),
+          ]).flat(),
+          ...reqData(
+            "session.get",
+            { sessionID: SESSION },
+            sessionInfo({ permissions: externalT3Rules }),
+          ),
+          ...promptSeq(),
+          execOk(),
+        ],
+        { external: true },
+      );
+      yield* harness.awaitEventOf(
+        "provider_session.updated",
+        () => reconnectsOf(harness).length === 2,
+      );
+      // The test clock stands still, so only the message can end the wait.
+      assert.equal((yield* thread.turn("hi")).terminal.status, "completed");
+    }),
+  );
+
+  it.effect("sends a message when the reopened event stream ends during its setup", () =>
+    Effect.gen(function* () {
+      const directoryRead = reqData(
+        "session.get",
+        { sessionID: SESSION },
+        sessionInfo({ permissions: externalT3Rules }),
+      );
+      const ended = [
+        { type: "runtime_exit" as const, status: "success" as const },
+        out("event.subscribe"),
+      ];
+      const reopenedAgain = yield* Deferred.make<void>();
+      let subscribes = 0;
+      const { thread } = yield* openResumed(
+        [...ended, ...directoryRead, ...ended, ...directoryRead, ...promptSeq(), execOk()],
+        {
+          external: true,
+          beforeResponse: (path) => {
+            if (path === "/api/event" && ++subscribes === 3)
+              return Deferred.succeed(reopenedAgain, undefined).pipe(Effect.asVoid);
+            return path.endsWith(SESSION) && subscribes > 1
+              ? Deferred.await(reopenedAgain)
+              : Effect.void;
+          },
+        },
+      );
+      // The test clock stands still, so a pause before the second reconnect would never end.
+      assert.equal((yield* thread.turn("hi")).terminal.status, "completed");
+    }),
+  );
+
   it.effect.each([
     { name: "external 503s", external: true, status: 503, tries: 5 },
     { name: "owned 401", external: false, status: 401, tries: 1 },
@@ -4612,6 +4771,78 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       }
       yield* Queue.take(q);
       assert.equal((yield* turn.awaitTerminal()).status, "failed");
+    }),
+  );
+
+  it.effect("[#70649] ends the turn when borrowing the server to reconnect dies", () =>
+    Effect.gen(function* () {
+      const reborrowed = yield* Deferred.make<void>();
+      let borrows = 0;
+      const { thread } = yield* openResumed(
+        [...promptSeq(), execStart(), { type: "runtime_exit", status: "success" }],
+        {
+          processExit: Effect.never,
+          beforeLend: Effect.suspend(() =>
+            ++borrows === 1
+              ? Effect.void
+              : Deferred.succeed(reborrowed, undefined).pipe(
+                  Effect.andThen(Effect.die(new Error("borrow died"))),
+                ),
+          ),
+        },
+      );
+      const turn = yield* thread.startTurn("hi");
+      const terminal = yield* turn
+        .awaitTerminal()
+        .pipe(Effect.timeoutOption("2 minutes"), Effect.forkScoped);
+      yield* Deferred.await(reborrowed);
+      yield* TestClock.adjust("2 minutes");
+      assert.equal(Option.getOrUndefined(yield* Fiber.join(terminal))?.status, "failed");
+    }),
+  );
+
+  it.effect("[#70649] keeps polling command output after one poll dies", () =>
+    Effect.gen(function* () {
+      const requests = yield* Queue.unbounded<number>();
+      let count = 0;
+      const { harness, thread } = yield* openResumed(
+        [
+          ...promptSeq(),
+          execStart(),
+          ...toolOk(
+            "call-shell",
+            "shell",
+            { command: "sleep 600", background: true },
+            [{ type: "text", text: "Launched" }],
+            { shellID: "sh_polled" },
+          ),
+          ...shellOut("", 0),
+          ...shellOut("lost\n", 5),
+          ...shellOut("later\n", 6),
+        ],
+        {
+          beforeResponse: (path) =>
+            path.endsWith("/output")
+              ? Queue.offer(requests, ++count).pipe(
+                  Effect.andThen(count === 2 ? Effect.die(new Error("poll died")) : Effect.void),
+                )
+              : Effect.void,
+        },
+      );
+      yield* thread.startTurn("hi");
+      assert.equal(yield* Queue.take(requests), 1);
+      yield* TestClock.adjust("2 seconds");
+      assert.equal(yield* Queue.take(requests), 2);
+      yield* TestClock.adjust("2 seconds");
+      // Real time, so a poll that never comes fails here instead of hanging the test.
+      const next = yield* TestClock.withLive(
+        Queue.take(requests).pipe(Effect.timeoutOption("5 seconds")),
+      );
+      assert.equal(Option.getOrUndefined(next), 3);
+      yield* harness.awaitEventOf(
+        "turn_item.updated",
+        (e) => e.turnItem.type === "command_execution" && e.turnItem.output === "later\n",
+      );
     }),
   );
 
@@ -4808,6 +5039,49 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         yield* Deferred.succeed(resume, undefined);
         yield* Deferred.await(offered);
       }),
+  );
+
+  it.effect("[#70641] completes a turn whose prompt is still being sent during a reconnect", () =>
+    Effect.gen(function* () {
+      const offers: Array<ProviderContinuationRequests.ProviderContinuationRequest> = [];
+      const recovered = yield* Deferred.make<void>();
+      const gate = makeProviderReplayGate(["after-reconnect"]);
+      const [sent, accepted] = promptSeq("<any>", PROMPT_ID);
+      const { harness, thread } = yield* openResumed(
+        [
+          sent!,
+          { type: "runtime_exit", status: "success" },
+          out("event.subscribe"),
+          ...activeSeq(),
+          ...msgList([], { limit: "50" }),
+          modelSel(SESSION, "recovered"),
+          accepted!,
+          ev("session.execution.started", { sessionID: SESSION }, "after-reconnect"),
+          textEnded(ASSISTANT, "Hello"),
+          execOk(),
+          modelSel(SESSION, "after"),
+        ],
+        {
+          replayGate: gate,
+          beforeResponse: (path) =>
+            path.endsWith("/prompt") ? Deferred.await(recovered) : Effect.void,
+        },
+      ).pipe(offerLayer((r) => Effect.sync(() => void offers.push(r))));
+      const modelIs = (model: string) =>
+        harness.awaitEventOf(
+          "provider_thread.updated",
+          (e) => e.providerThread.nativeMetadata?.modelSelection?.model === model,
+        );
+      const starting = yield* thread.startTurn("hi").pipe(Effect.forkScoped);
+      yield* modelIs("opencode/recovered");
+      yield* Deferred.succeed(recovered, undefined);
+      const turn = yield* Fiber.join(starting);
+      gate.release("after-reconnect");
+      yield* modelIs("opencode/after");
+      assert.equal((yield* turn.awaitTerminal()).status, "completed");
+      assert.deepEqual(asstTexts(harness), ["Hello"]);
+      assert.lengthOf(offers, 0);
+    }),
   );
 
   it.effect.each(["completed", "failed"] as const)(
@@ -5984,6 +6258,8 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         },
       );
       assert.equal((yield* thread.turn("hi")).terminal.status, "completed");
+      // The reopened stream lasts, so its loss is a new one and reconnects at once.
+      yield* TestClock.adjust("2 seconds");
       refreshing = true;
       assert.equal((yield* thread.turn("hi")).terminal.status, "completed");
     }),
@@ -7674,19 +7950,23 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         { version: "2.2.5" },
       );
       assert.isTrue(harness.capabilities.turns.supportsNativeGoals);
+      const startedAt = DateTime.formatIso(yield* DateTime.now);
       const thread = yield* harness.ensureThread({
         existingProviderThread: baseProviderThread(yield* DateTime.now),
       });
-      assert.deepEqual(thread.currentProviderThread().goal, {
+      const goal = {
         objective: "Write proof.txt",
-        status: "paused",
+        status: "paused" as const,
+        startedAt,
         checks: 2,
         lastCheck: "Checked proof.txt",
-      });
+      };
+      assert.deepEqual(thread.currentProviderThread().goal, goal);
+      yield* TestClock.adjust("2 seconds");
       assert.equal((yield* thread.turn("/goal")).terminal.status, "completed");
-      assert.equal(
-        harness.eventsOf("provider_thread.updated").at(-1)?.providerThread.goal?.status,
-        "paused",
+      assert.deepEqual(
+        harness.eventsOf("provider_thread.updated").at(-1)?.providerThread.goal,
+        goal,
       );
       assert.equal((yield* thread.turn("/goal clear")).terminal.status, "completed");
       assert.isNull(
@@ -7740,6 +8020,61 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       assert.equal((yield* thread.turn("next")).terminal.status, "completed");
       const forked = yield* thread.fork({ providerTurnId: first.terminal.providerTurnId });
       assert.equal(forked.nativeThreadRef?.nativeId, FORK);
+    }),
+  );
+
+  it.effect("[#70789] sends a message whose skill lookup outlasts a background report's run", () =>
+    Effect.gen(function* () {
+      const release = yield* Deferred.make<void>();
+      const prompts: Array<unknown> = [];
+      const { harness, thread } = yield* openResumed(
+        [
+          ...promptSeq(),
+          execStart(),
+          execOk(),
+          ...req(
+            "skill.list",
+            "<any>",
+            dirResp([{ id: "greet", name: "greet", path: "/greet/SKILL.md", content: "Hi." }]),
+          ),
+          ev("session.inbox.enqueued", {
+            inboxID: "msg_report",
+            sessionID: SESSION,
+            item: {
+              type: "synthetic",
+              payload: {
+                text: '<shell id="sh_1" state="completed">\npassed\n</shell>',
+                metadata: { source: "shell", shellID: "sh_1", state: "completed" },
+              },
+              delivery: "steer",
+            },
+          }),
+          execStart(),
+          delivered("msg_report"),
+          textEnded("msg_report_reply", "They passed."),
+          execOk(),
+          modelSel(SESSION, "after"),
+          ...promptSeq(),
+          execStart(),
+          textEnded("msg_reply", "Hello"),
+          execOk(),
+        ],
+        {
+          onPrompt: (input) => prompts.push(input),
+          beforeResponse: (path) => (path === "/api/skill" ? Deferred.await(release) : Effect.void),
+        },
+      );
+      yield* thread.turn("hi");
+      const next = yield* thread.turn("$greet next").pipe(Effect.forkChild);
+      // Comes after the end of the report's run.
+      yield* harness.awaitEventOf(
+        "provider_thread.updated",
+        (e) => e.providerThread.nativeMetadata?.modelSelection?.model === "opencode/after",
+      );
+      yield* Deferred.succeed(release, undefined);
+      assert.equal((yield* Fiber.join(next)).terminal.status, "completed");
+      assert.lengthOf(prompts, 2);
+      assert.include(asstTexts(harness), "Hello");
     }),
   );
 
@@ -7904,12 +8239,19 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           ],
           { version: "2.2.5" },
         );
+        const startedAt = DateTime.formatIso(yield* DateTime.now);
         const { terminal } = yield* thread.turn("/goal Write proof.txt");
         assert.equal(terminal.status, "completed");
         const allEvents = harness.events();
         const terminalIndex = allEvents.indexOf(terminal);
         assert.isAtLeast(terminalIndex, 0);
         const preTerminal = allEvents.slice(0, terminalIndex);
+        const goal = {
+          objective: "Write proof.txt",
+          startedAt,
+          checks: 2,
+          lastCheck: "Checked proof.txt",
+        };
         assert.includeDeepMembers(
           preTerminal.flatMap((e) =>
             e.type === "provider_thread.updated" && e.providerThread.goal
@@ -7917,13 +8259,8 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
               : [],
           ),
           [
-            {
-              objective: "Write proof.txt",
-              status: "active",
-              checks: 2,
-              lastCheck: "Checked proof.txt",
-            },
-            { objective: "Write proof.txt", status, checks: 2, lastCheck: "Checked proof.txt" },
+            { ...goal, status: "active" },
+            { ...goal, status },
           ],
         );
         if (status === "complete") {

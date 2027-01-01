@@ -148,6 +148,23 @@ describe("fixed-time scheduled tasks", () => {
     // A native time input reports "" when it is cleared or only partly filled.
     expect(scheduleFromDraft({ ...draft, timeOfDay: "" })).toBeNull();
   });
+
+  it("saves the time changed elsewhere while the user was looking at another schedule type", () => {
+    const daily = (timeOfDay: string): ScheduledTask => ({
+      ...legacyTask,
+      schedule: { type: "fixed_time", timeOfDay },
+    });
+    const base = taskToDraft(daily("09:00"));
+    const updated = daily("14:00");
+    const { draft } = rebaseTaskDraft(
+      { base, draft: { ...base, scheduleMode: "interval" } },
+      updated,
+    );
+    expect(draft.scheduleMode).toBe("interval");
+    expect(scheduleFromDraft({ ...draft, scheduleMode: "fixed", title: "Renamed" })).toEqual(
+      updated.schedule,
+    );
+  });
 });
 
 it("merges days changed elsewhere into an open form unless its days were edited", () => {
@@ -263,6 +280,21 @@ it("keeps an edited schedule put back after its type was changed elsewhere", () 
 
 describe("one-time scheduled tasks", () => {
   afterEach(() => vi.unstubAllEnvs());
+
+  it("keeps the offset of an edited run time when the time was also changed elsewhere", () => {
+    vi.stubEnv("TZ", "America/Los_Angeles");
+    const once = (runAt: string): ScheduledTask => ({
+      ...legacyTask,
+      schedule: { type: "once", runAt },
+    });
+    // The second 01:30 of the night the clocks go back.
+    const base = taskToDraft(once("2027-11-07T09:30:00.000Z"));
+    const { draft } = rebaseTaskDraft(
+      { base, draft: { ...base, runAt: "2027-11-07T01:35" } },
+      once("2027-11-06T19:00:00.000Z"),
+    );
+    expect(scheduleFromDraft(draft)).toEqual({ type: "once", runAt: "2027-11-07T09:35:00.000Z" });
+  });
 
   it("round-trips the run time through the local date-time input", () => {
     vi.stubEnv("TZ", "America/Los_Angeles");
