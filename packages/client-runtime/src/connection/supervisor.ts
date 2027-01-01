@@ -740,6 +740,9 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
   // The last session, until its credential is withdrawn. A better route takes over from it, also
   // once it has ended and the attempt that follows still connects.
   let upgradable: ConnectedLease | undefined;
+  // Ends a better route's connect when that happens. The state may not change then, as when one
+  // attempt at "preparing" follows another.
+  let upgradesWithdrawn = Deferred.makeUnsafe<void>();
   const awaitsUpgrade = (lease: ConnectedLease, current: SupervisorConnectionState) =>
     upgradable?.session === lease.session &&
     (current.phase === "connected" || current.phase === "connecting");
@@ -1229,9 +1232,11 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
           Stream.runHead,
         );
         yield* restore(
-          Effect.raceFirst(Fiber.await(dial), superseded).pipe(
-            Effect.timeoutOption(Duration.sum(establishmentTimeout, synchronizationTimeout)),
-          ),
+          Effect.raceAllFirst([
+            Fiber.await(dial),
+            superseded,
+            Deferred.await(upgradesWithdrawn),
+          ]).pipe(Effect.timeoutOption(Duration.sum(establishmentTimeout, synchronizationTimeout))),
         ).pipe(Effect.onInterrupt(() => closeReplacement(dial)));
         const reports = yield* makeReplacementReports;
         const live = yield* isLiveLease(lease);
@@ -1266,7 +1271,9 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
   // A replacement and a better route that is still connecting carry the session's credential.
   const withdrawReplacement = Effect.suspend(() => {
     upgradable = undefined;
-    return dropReplacement;
+    const withdrawn = upgradesWithdrawn;
+    upgradesWithdrawn = Deferred.makeUnsafe();
+    return Deferred.succeed(withdrawn, undefined).pipe(Effect.andThen(dropReplacement));
   });
 
   let wokeDuringSetup = false;
@@ -2070,7 +2077,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         replacing = false;
         if (currentIntent.network === "offline") continue;
         resetRetryLadder();
-        upgradable = undefined;
+        yield* withdrawReplacement;
         yield* clearLease;
         yield* setState(connectingState(currentIntent, generation, 1, latestFailure));
         yield* waitForSignal;

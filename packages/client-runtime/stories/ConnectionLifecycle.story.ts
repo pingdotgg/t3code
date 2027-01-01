@@ -6,6 +6,7 @@ import * as Effect from "effect/Effect";
 
 import { setBackgroundUse } from "../src/connection/backgroundUse.ts";
 import * as ClientCapabilities from "../src/platform/capabilities.ts";
+import { FakeWebSocket } from "../testkit/FakeHost.ts";
 import * as Story from "../testkit/story/Story.ts";
 
 const { Auth, Connection, Onboarding, Shell } = Story;
@@ -885,6 +886,39 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
         ],
       }),
     );
+
+    it.effect("closes that connection at once, though the next attempt looks the same", () => {
+      const lanSocketWhilePreparing = (check: string, readyState: number) =>
+        Story.do(check, (state) =>
+          Effect.gen(function* () {
+            const current = yield* state.currentState(box.environmentId);
+            expect(current).toMatchObject({ phase: "connecting", stage: "preparing" });
+            const sockets = state.host(box).sockets.filter((one) => one.origin.includes("192.168"));
+            expect(sockets.map((socket) => socket.readyState)).toEqual([
+              FakeWebSocket.CLOSED,
+              readyState,
+            ]);
+          }),
+        );
+      return backWithStalledRelay("account-changes-while-preparing", {
+        onRelay: [
+          // No request is answered, so the attempt and the one after it both stay at "preparing".
+          Connection.setEndpoint(box, { origin: RELAY, httpSilent: true }),
+          Story.Network.setStatus("offline"),
+          ...Array.from({ length: 58 }, () => Story.advance("50 millis")),
+        ],
+        back: [
+          Connection.setEndpoint(box, { origin: LAN, socketOpenSilent: true }),
+          ...slowLanAnswers,
+          ...Array.from({ length: 30 }, () => Story.advance("10 millis")),
+          lanSocketWhilePreparing("the LAN is connecting", FakeWebSocket.CONNECTING),
+          setLanSilent(true),
+          Story.Network.wakeup("credentials-changed"),
+          Story.advance("10 millis"),
+          lanSocketWhilePreparing("the old account's connection is closed", FakeWebSocket.CLOSED),
+        ],
+      });
+    });
 
     it.effect("keeps a session that still answers", () =>
       onLan("network-change-keeps-live-session", [
