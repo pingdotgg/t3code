@@ -104,8 +104,12 @@ async function pruneRecordings(now: number): Promise<void> {
 }
 
 function findRecordingDraft(name: string): RecordingDraft | undefined {
-  const { draftsByThreadKey, draftThreadsByThreadKey } = useComposerDraftStore.getState();
-  for (const [key, draft] of Object.entries(draftsByThreadKey)) {
+  const { draftsByThreadKey, sendingDraftsByThreadKey, draftThreadsByThreadKey } =
+    useComposerDraftStore.getState();
+  for (const [key, draft] of [
+    ...Object.entries(draftsByThreadKey),
+    ...Object.entries(sendingDraftsByThreadKey),
+  ]) {
     const held = draft.files.find((file) => file.name === name);
     if (!held) continue;
     const { file: _bytes, ...attachment } = held;
@@ -156,12 +160,14 @@ function updateRecordingDraft(name: string): void {
 }
 
 async function recoverRecordings(): Promise<void> {
-  const entries = (await withStore("readonly", (store) => store.getAll())) as
-    | ReadonlyArray<StoredRecording>
-    | undefined;
-  const referenced = referencedRecordingNames();
-  for (const { file, draft } of entries ?? []) {
-    if (!draft || referenced.has(file.name)) continue;
+  const names = await withStore("readonly", (store) => store.getAllKeys());
+  for (const name of names ?? []) {
+    // Another tab may discard a recording meanwhile, so each one is read right before it is added.
+    const entry = (await withStore("readonly", (store) => store.get(name))) as
+      | StoredRecording
+      | undefined;
+    if (!entry?.draft || referencedRecordingNames().has(entry.file.name)) continue;
+    const { file, draft } = entry;
     const target = DraftId.make(draft.key);
     const { draftThreadsByThreadKey, addFiles } = useComposerDraftStore.getState();
     if (draft.session && !draftThreadsByThreadKey[draft.key]) {
@@ -177,20 +183,25 @@ async function recoverRecordings(): Promise<void> {
  */
 export function startVoiceRecordingRecovery(): void {
   if (typeof indexedDB === "undefined") return;
-  useComposerDraftStore.subscribe(
-    ({ draftsByThreadKey: drafts }, { draftsByThreadKey: before }) => {
-      if (drafts === before) return;
-      const changed = new Set<string>();
-      for (const key of new Set([...Object.keys(before), ...Object.keys(drafts)])) {
+  useComposerDraftStore.subscribe((state, before) => {
+    const { draftThreadsByThreadKey: sessions } = state;
+    const changed = new Set<string>();
+    for (const part of ["draftsByThreadKey", "sendingDraftsByThreadKey"] as const) {
+      const drafts = state[part];
+      const draftsBefore = before[part];
+      if (drafts === draftsBefore && sessions === before.draftThreadsByThreadKey) continue;
+      for (const key of new Set([...Object.keys(draftsBefore), ...Object.keys(drafts)])) {
         const files = drafts[key]?.files;
-        const filesBefore = before[key]?.files;
-        if (files === filesBefore) continue;
-        for (const { name } of [...(filesBefore ?? []), ...(files ?? [])]) {
-          if (name.startsWith("recording-")) changed.add(name);
+        const filesBefore = draftsBefore[key]?.files;
+        const sameSession = sessions[key] === before.draftThreadsByThreadKey[key];
+        if (files === filesBefore && sameSession) continue;
+        for (const file of [...(filesBefore ?? []), ...(files ?? [])]) {
+          const same = sameSession && filesBefore?.includes(file) && files?.includes(file);
+          if (!same && file.name.startsWith("recording-")) changed.add(file.name);
         }
       }
-      changed.forEach(updateRecordingDraft);
-    },
-  );
+    }
+    changed.forEach(updateRecordingDraft);
+  });
   void recoverRecordings().catch(() => undefined);
 }
