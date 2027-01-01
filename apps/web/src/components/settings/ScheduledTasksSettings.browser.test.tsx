@@ -25,6 +25,7 @@ import { ConfirmDialogHost } from "../ConfirmDialogHost";
 
 const environmentId = EnvironmentId.make("laptop");
 const projectId = ProjectId.make("project");
+const otherProjectId = ProjectId.make("other-project");
 const task: ScheduledTask = {
   id: ScheduledTaskId.make("nightly"),
   title: "Review issues",
@@ -76,6 +77,7 @@ const state = vi.hoisted(() => ({
     for (const notify of taskReaders) notify();
   },
   secondary: false,
+  projectScoped: false,
   providers: null as unknown as Atom.Writable<ReadonlyArray<ServerProvider>>,
   settings: null as unknown as UnifiedSettings,
   upsert: vi.fn(),
@@ -100,6 +102,7 @@ function setup() {
   state.remove.mockReset().mockReturnValue(Effect.succeed({ id: task.id }));
   state.tasks = [task];
   state.secondary = false;
+  state.projectScoped = false;
   state.providers = Atom.make<ReadonlyArray<ServerProvider>>([]);
   state.settings = DEFAULT_UNIFIED_SETTINGS;
   state.upsert.mockReset().mockReturnValue(Effect.succeed({ id: task.id }));
@@ -135,7 +138,14 @@ vi.mock(import("./SettingsScopeContext"), async (original) => {
   const scope = () => {
     const entry = environment();
     return {
-      scope: { kind: "all", label: "All", members: [], environmentIds: [environmentId] },
+      scope: state.projectScoped
+        ? {
+            kind: "project",
+            label: "Project",
+            members: [{ id: projectId, environmentId }],
+            environmentIds: [environmentId],
+          }
+        : { kind: "all", label: "All", members: [], environmentIds: [environmentId] },
       environments: state.secondary ? [entry, secondaryEnvironment()] : [entry],
       connectedEnvironments: state.connected
         ? state.secondary
@@ -209,7 +219,10 @@ vi.mock(import("../../state/environments"), async (original) => ({
 }));
 vi.mock(import("../../state/entities"), async (original) => ({
   ...(await original()),
-  useProjects: (() => [{ id: projectId, environmentId, title: "Project" }]) as never,
+  useProjects: (() => [
+    { id: projectId, environmentId, title: "Project" },
+    { id: otherProjectId, environmentId, title: "Other project" },
+  ]) as never,
 }));
 vi.mock(import("../../hooks/useSettings"), async (original) => ({
   ...(await original()),
@@ -298,31 +311,24 @@ describe("ScheduledTasksSettings", () => {
     );
   });
 
-  it.each([false])(
-    "keeps model options when the same model is reselected (existing task: %s)",
-    async (editing) => {
-      const selection = setupEffortTask();
-      await using screen = await render(
-        <ScheduledTasksSettings {...(editing ? { taskId: task.id } : {})} />,
-      );
-      if (!editing) {
-        await screen.getByRole("button", { name: "New task" }).click();
-        await page.getByRole("combobox", { name: "Workspace" }).click();
-        await page.getByRole("option", { name: "Use the project checkout" }).click();
-      }
-      await fillTitleAndPrompt();
-      await page.getByRole("button", { name: "Model: GPT-5.4", exact: true }).click();
-      await page.getByRole("option", { name: /GPT-5.4/ }).click();
-      await expect.element(page.getByRole("button", { name: "High", exact: true })).toBeVisible();
-      await page.getByRole("button", { name: editing ? "Save task" : "Create task" }).click();
-      await vi.waitFor(() =>
-        expect(state.upsert).toHaveBeenLastCalledWith(expect.anything(), {
-          environmentId,
-          input: expect.objectContaining({ modelSelection: selection }),
-        }),
-      );
-    },
-  );
+  it("keeps model options when the same model is reselected on a new task", async () => {
+    const selection = setupEffortTask();
+    await using screen = await render(<ScheduledTasksSettings />);
+    await screen.getByRole("button", { name: "New task" }).click();
+    await page.getByRole("combobox", { name: "Workspace" }).click();
+    await page.getByRole("option", { name: "Use the project checkout" }).click();
+    await fillTitleAndPrompt();
+    await page.getByRole("button", { name: "Model: GPT-5.4", exact: true }).click();
+    await page.getByRole("option", { name: /GPT-5.4/ }).click();
+    await expect.element(page.getByRole("button", { name: "High", exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "Create task" }).click();
+    await vi.waitFor(() =>
+      expect(state.upsert).toHaveBeenLastCalledWith(expect.anything(), {
+        environmentId,
+        input: expect.objectContaining({ modelSelection: selection }),
+      }),
+    );
+  });
 
   it("saves a changed effort and drops options when switching models", async () => {
     const selection = setupEffortTask();
@@ -393,6 +399,9 @@ describe("ScheduledTasksSettings", () => {
     await screen.rerender(
       <ScheduledTasksSettings environmentId={environmentId} taskId={task.id} />,
     );
+    // Any task's run sends the whole list again.
+    state.tasks = [{ ...live }];
+    await screen.rerender(<ScheduledTasksSettings taskId={task.id} />);
     await page.getByRole("button", { name: "Save task" }).click();
     await vi.waitFor(() => expect(state.upsert).toHaveBeenCalledOnce());
     // Fields left out of the request keep their stored value.
@@ -401,6 +410,64 @@ describe("ScheduledTasksSettings", () => {
       prompt: live.prompt,
       enabled: false,
     });
+  });
+
+  it("saves a task another client moved out of the project Settings shows", async () => {
+    setupEffortTask();
+    state.projectScoped = true;
+    await using screen = await render(<ScheduledTasksSettings taskId={task.id} />);
+    await expect.element(page.getByLabelText("Project", { exact: true })).toBeVisible();
+    state.tasks = [{ ...state.tasks[0]!, projectId: otherProjectId }];
+    await screen.rerender(<ScheduledTasksSettings taskId={task.id} />);
+    await userEvent.fill(page.getByRole("textbox", { name: "Name" }), "New title");
+    await page.getByRole("button", { name: "Save task" }).click();
+    await vi.waitFor(() =>
+      expect(state.upsert).toHaveBeenLastCalledWith(expect.anything(), {
+        environmentId,
+        input: expect.objectContaining({ title: "New title", projectId: otherProjectId }),
+      }),
+    );
+  });
+
+  it("follows a schedule type another client saved after a look at Once", async () => {
+    setupEffortTask();
+    const daily = {
+      ...state.tasks[0]!,
+      schedule: { type: "fixed_time", timeOfDay: "09:00" },
+    } as const;
+    state.tasks = [daily];
+    await using _screen = await render(<ScheduledTasksSettings taskId={task.id} />);
+    await page.getByRole("button", { name: "Once", exact: true }).click();
+    await page.getByRole("button", { name: "At a time", exact: true }).click();
+    const schedule = { type: "interval", everyMs: 7_200_000 } as const;
+    await act(() => {
+      state.tasks = [{ ...daily, schedule }];
+    });
+    await userEvent.fill(page.getByRole("textbox", { name: "Name" }), "New title");
+    await page.getByRole("button", { name: "Save task" }).click();
+    await vi.waitFor(() => expect(state.upsert).toHaveBeenCalledOnce());
+    expect(state.upsert.mock.lastCall?.[1].input).toMatchObject({ title: "New title", schedule });
+  });
+
+  it("keeps the opening name typed again after another client renamed the task", async () => {
+    setupEffortTask();
+    const opened = { ...state.tasks[0]!, title: "Daily summary" };
+    state.tasks = [opened];
+    await using _screen = await render(<ScheduledTasksSettings taskId={task.id} />);
+    const name = page.getByRole("textbox", { name: "Name" });
+    await userEvent.fill(name, "Team summary");
+    const live = { ...opened, title: "Morning report" };
+    await act(() => {
+      state.tasks = [live];
+    });
+    await userEvent.fill(name, "Daily summary");
+    // Any task's run sends the whole list again.
+    await act(() => {
+      state.tasks = [{ ...live }];
+    });
+    await page.getByRole("button", { name: "Save task" }).click();
+    await vi.waitFor(() => expect(state.upsert).toHaveBeenCalledOnce());
+    expect(state.upsert.mock.lastCall?.[1].input).toMatchObject({ title: "Daily summary" });
   });
 
   it("shows loading instead of disconnected while a machine's config is pending", async () => {

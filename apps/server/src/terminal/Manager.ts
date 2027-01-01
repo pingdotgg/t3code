@@ -1802,7 +1802,9 @@ function snapshotHistory(
 // concatenated string makes V8 flatten it.
 class HeldString {
   private readonly chunks: string[];
+  // oxlint-disable-next-line no-unused-private-class-members -- `append` reads it through the union it narrows
   private readonly isOsc: boolean;
+  // oxlint-disable-next-line no-unused-private-class-members -- `append` reads it through the union it narrows
   private lastCodeUnit: string;
   length: number;
 

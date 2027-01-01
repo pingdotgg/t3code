@@ -176,14 +176,36 @@ const OFFICE_MIME_TYPES = {
 
 export type OfficePreviewKind = keyof typeof OFFICE_MIME_TYPES;
 
+/** Files that open as their plain format. Previews never run a macro-enabled file's macros. */
+const OFFICE_FORMAT_ALIASES: {
+  readonly [kind in OfficePreviewKind]?: Readonly<Record<string, string>>;
+} = {
+  docx: {
+    ".docm": "application/vnd.ms-word.document.macroenabled.12",
+    ".dotx": "application/vnd.openxmlformats-officedocument.wordprocessingml.template",
+  },
+  xlsx: {
+    ".xlsm": "application/vnd.ms-excel.sheet.macroenabled.12",
+    ".xltx": "application/vnd.openxmlformats-officedocument.spreadsheetml.template",
+  },
+  pptx: {
+    ".pptm": "application/vnd.ms-powerpoint.presentation.macroenabled.12",
+    ".ppsx": "application/vnd.openxmlformats-officedocument.presentationml.slideshow",
+    ".potx": "application/vnd.openxmlformats-officedocument.presentationml.template",
+  },
+};
+
 export function officePreviewKind(file: {
   readonly name: string;
   readonly mimeType?: string;
 }): OfficePreviewKind | null {
   const mime = file.mimeType?.split(";", 1)[0]?.trim().toLowerCase() ?? "";
+  const name = file.name.toLowerCase();
   if (mime === "text/rtf") return "rtf";
   for (const kind of Object.keys(OFFICE_MIME_TYPES) as OfficePreviewKind[]) {
-    if (mime === OFFICE_MIME_TYPES[kind]) return kind;
+    const aliases = Object.entries(OFFICE_FORMAT_ALIASES[kind] ?? {});
+    if (mime === OFFICE_MIME_TYPES[kind] || aliases.some(([, mimeType]) => mime === mimeType))
+      return kind;
     if (
       (!mime ||
         GENERIC_MIME_TYPES.has(mime) ||
@@ -193,7 +215,7 @@ export function officePreviewKind(file: {
         // Windows labels .rtf files as Word documents when Word is installed.
         (kind === "rtf" && mime === "application/msword") ||
         (kind === "ipynb" && mime === "application/json")) &&
-      file.name.toLowerCase().endsWith(`.${kind}`)
+      (name.endsWith(`.${kind}`) || aliases.some(([extension]) => name.endsWith(extension)))
     )
       return kind;
   }
@@ -299,6 +321,9 @@ export function hostPreviewMimeTypeFromExtension(extension: string): string | nu
     (Object.hasOwn(OFFICE_MIME_TYPES, extension.toLowerCase().slice(1))
       ? OFFICE_MIME_TYPES[extension.toLowerCase().slice(1) as OfficePreviewKind]
       : null) ??
+    Object.values(OFFICE_FORMAT_ALIASES)
+      .flatMap((aliases) => Object.entries(aliases))
+      .find(([alias]) => alias === extension.toLowerCase())?.[1] ??
     null
   );
 }

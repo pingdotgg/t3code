@@ -240,24 +240,43 @@ export const make = Effect.gen(function* () {
     }
   };
 
-  const normalizeWorkspaceRoot = Effect.fn("WorkspaceEntries.normalizeWorkspaceRoot")(function* (
-    cwd: string,
-  ): Effect.fn.Return<string, WorkspaceEntriesError> {
-    return yield* workspacePaths.normalizeWorkspaceRoot(cwd);
-  });
-
   // Refreshing goes through `get`, which restarts the map's idle timer, so idleness is measured
   // from the last search, not the last refresh.
-  const lastSearchedAt = new Map<string, number>();
+  const searches = new Map<string, { at: number; identity: string }>();
   const indexIdleMillis = Duration.toMillis(WorkspaceSearchIndex.WORKSPACE_INDEX_IDLE_TTL);
   const passiveRefreshActiveMillis = Duration.toMillis(PASSIVE_REFRESH_ACTIVE_WINDOW);
-  const markSearched = (indexKey: string, now: number) => {
-    // A record older than the timeout counts the same as none, so it can go.
-    for (const [key, searchedAt] of lastSearchedAt) {
-      if (now - searchedAt >= indexIdleMillis) lastSearchedAt.delete(key);
+  const normalizeWorkspaceRoot = Effect.fn("WorkspaceEntries.normalizeWorkspaceRoot")(function* (
+    cwd: string,
+    searching?: WorkspaceSearchIndex.WorkspaceSearchIndexVariant,
+  ) {
+    let identity = "";
+    const root = yield* workspacePaths.normalizeWorkspaceRoot(cwd, {
+      onStat: (info) => {
+        if (Option.isSome(info.ino)) identity = `${info.dev}:${info.ino.value}`;
+      },
+    });
+    // A watcher follows the original directory when another one takes its place at the same path.
+    for (const variant of WorkspaceSearchIndex.WORKSPACE_SEARCH_INDEX_VARIANTS) {
+      const key = WorkspaceSearchIndex.workspaceSearchIndexKey(root, variant);
+      const previous = searches.get(key);
+      if (previous && previous.identity !== identity) {
+        searches.delete(key);
+        yield* workspaceSearchIndexes.invalidate(key);
+      }
     }
-    lastSearchedAt.set(indexKey, now);
-  };
+    if (searching) {
+      const now = yield* Clock.currentTimeMillis;
+      // A refresh just before the timeout keeps an index for one more, and it needs its identity.
+      for (const [key, search] of searches) {
+        if (now - search.at >= 2 * indexIdleMillis) searches.delete(key);
+      }
+      searches.set(WorkspaceSearchIndex.workspaceSearchIndexKey(root, searching), {
+        at: now,
+        identity,
+      });
+    }
+    return root;
+  });
 
   const refresh: WorkspaceEntries["Service"]["refresh"] = Effect.fn("WorkspaceEntries.refresh")(
     function* (cwd, mode) {
@@ -269,13 +288,13 @@ export const make = Effect.gen(function* () {
         if (!(yield* RcMap.has(workspaceSearchIndexes.rcMap, indexKey))) {
           continue;
         }
-        const searchedAt = lastSearchedAt.get(indexKey);
+        const searchedAt = searches.get(indexKey)?.at;
         const idleLimitMillis = mode === "passive" ? passiveRefreshActiveMillis : indexIdleMillis;
         if (
           searchedAt === undefined ||
           (yield* Clock.currentTimeMillis) - searchedAt >= idleLimitMillis
         ) {
-          lastSearchedAt.delete(indexKey);
+          searches.delete(indexKey);
           yield* workspaceSearchIndexes.invalidate(indexKey);
           continue;
         }
@@ -379,10 +398,9 @@ export const make = Effect.gen(function* () {
 
   const search: WorkspaceEntries["Service"]["search"] = Effect.fn("WorkspaceEntries.search")(
     function* (input) {
-      const normalizedCwd = yield* normalizeWorkspaceRoot(input.cwd);
+      const normalizedCwd = yield* normalizeWorkspaceRoot(input.cwd, "paths");
       const normalizedQuery = input.query.trim().replace(PATH_QUERY_PREFIX_PATTERN, "");
       const indexKey = WorkspaceSearchIndex.workspaceSearchIndexKey(normalizedCwd, "paths");
-      markSearched(indexKey, yield* Clock.currentTimeMillis);
       const result = yield* Effect.gen(function* () {
         const searchIndex = yield* WorkspaceSearchIndex.WorkspaceSearchIndex;
         return yield* searchIndex.search(normalizedQuery, input.limit, input.kind, input.imageOnly);
@@ -501,9 +519,8 @@ export const make = Effect.gen(function* () {
   const searchContents: WorkspaceEntries["Service"]["searchContents"] = Effect.fn(
     "WorkspaceEntries.searchContents",
   )(function* (input) {
-    const normalizedCwd = yield* normalizeWorkspaceRoot(input.cwd);
+    const normalizedCwd = yield* normalizeWorkspaceRoot(input.cwd, "content");
     const indexKey = WorkspaceSearchIndex.workspaceSearchIndexKey(normalizedCwd, "content");
-    markSearched(indexKey, yield* Clock.currentTimeMillis);
     return yield* Effect.gen(function* () {
       const searchIndex = yield* WorkspaceSearchIndex.WorkspaceSearchIndex;
       return yield* searchIndex.searchContents(input);
@@ -512,7 +529,10 @@ export const make = Effect.gen(function* () {
 
   const list: WorkspaceEntries["Service"]["list"] = Effect.fn("WorkspaceEntries.list")(
     function* (input) {
-      const normalizedCwd = yield* normalizeWorkspaceRoot(input.cwd);
+      const normalizedCwd = yield* normalizeWorkspaceRoot(
+        input.cwd,
+        input.directoryPath === undefined ? "paths" : undefined,
+      );
       if (input.directoryPath !== undefined) {
         const directoryPath = input.directoryPath;
         const toError = (cause: unknown) =>
@@ -795,7 +815,6 @@ export const make = Effect.gen(function* () {
         };
       }
       const indexKey = WorkspaceSearchIndex.workspaceSearchIndexKey(normalizedCwd, "paths");
-      markSearched(indexKey, yield* Clock.currentTimeMillis);
       return yield* Effect.gen(function* () {
         const searchIndex = yield* WorkspaceSearchIndex.WorkspaceSearchIndex;
         return yield* searchIndex.list();

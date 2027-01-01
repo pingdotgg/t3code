@@ -53,7 +53,7 @@ const COMMIT_PATH =
 const ISSUE_PATH = /^\/([^/]+\/[^/]+)\/issues\/(\d+)(?:\/|$)/u;
 // A repository is exactly two segments here, so its bare URL matches too and loses a `?tab=` suffix.
 const REPOSITORY_PAGE_PATH =
-  /^\/(?!(?:orgs|enterprises|settings|marketplace|sponsors|apps|topics|collections|users|pulls|issues)\/)([^/]+\/[^/]+)(?:\/?$|\/(?:tree|blob|blame|raw|pulls?|issues|commits?|compare|releases|tags|branches|actions|discussions|wiki|labels|milestones?|projects|packages|security|pulse|graphs|network|activity|forks|stargazers|watchers|edit)(?:\/|$))/u;
+  /^\/(?!(?:orgs|organizations|enterprises|settings|marketplace|sponsors|apps|topics|collections|users|pulls|issues)\/)([^/]+\/[^/]+)(?:\/?$|\/(?:tree|blob|blame|raw|archive|tarball|zipball|pulls?|stack|issues|commits?|compare|(?:releases|tags)(?:\.atom)?|branches|actions|runs|discussions|wiki|labels|milestones?|projects|packages|pkgs|queue|deployments|rules|settings|security|insights|pulse|graphs|network|activity|forks?|stargazers|watchers|custom-properties|attestations|edit|new|upload|delete|search|find|community|contribute|contributors|codespaces)(?:\/|$))/u;
 
 const KIND = SourceControlProviderKind.make("github");
 

@@ -37,6 +37,10 @@ const isTaskNotificationEntry = (entry: Entry) =>
   field(entry, "queueTranscriptOnly") === true &&
   startsWithTaskNotification(field(field(entry, "message"), "content"));
 
+const isSessionStartHook = (entry: Entry) =>
+  field(entry, "type") === "attachment" &&
+  field(field(entry, "attachment"), "hookEvent") === "SessionStart";
+
 const copiedOrSidechain = (entry: Entry) =>
   field(entry, "forkedFrom") != null || field(entry, "isSidechain") === true;
 
@@ -225,8 +229,19 @@ export function isUnusedClaudeCompaction(entries: Entries, interruptedCut?: stri
       // before /compact. Reject any actual assistant work, even on a fork with our title.
       const message = field(entry, "message");
       const content = field(message, "content");
-      const boundary = entries.slice(index + 1).find(isChainEntry);
-      // A cancelled /compact can end at the synthetic stop. Only cleanup may accept
+      // SessionStart hook results can follow the stop, and the boundary then continues from the
+      // last one. Only cleanup may also pass over Claude's task notifications.
+      let last = entry;
+      const boundary = entries.slice(index + 1).find((next) => {
+        if (!isChainEntry(next)) return false;
+        const skipped =
+          !copiedOrSidechain(next) &&
+          (isSessionStartHook(next) ||
+            (interruptedCut !== undefined && isTaskNotificationEntry(next)));
+        if (skipped) last = next;
+        return !skipped;
+      });
+      // A failed or cancelled /compact leaves no boundary. Only cleanup may accept
       // that case, and only when the stop directly continues the original copied cut.
       const copied = boundary === undefined ? entries.slice(0, index).filter(isChainEntry) : [];
       const cut = copied.at(-1);
@@ -246,7 +261,7 @@ export function isUnusedClaudeCompaction(entries: Entries, interruptedCut?: stri
             field(entry, "parentUuid") === uuidOf(cut)
           : field(boundary, "type") === "system" &&
             field(boundary, "subtype") === "compact_boundary" &&
-            field(boundary, "logicalParentUuid") === uuidOf(entry))
+            field(boundary, "logicalParentUuid") === uuidOf(last))
       );
     }
     if (isEnqueue(entry)) {
@@ -648,6 +663,18 @@ export function claudeCursorInTranscript(
     if (uuid !== undefined && field(forkedFrom, "messageUuid") === cursor) copied ??= uuid;
   }
   return { uuid: copied, sources: [...sources] };
+}
+
+/** Whether one of these transcript lines is the entry with this id. */
+export function claudeTranscriptLinesHold(lines: ReadonlyArray<string>, uuid: string): boolean {
+  return lines.some((line) => {
+    if (!line.includes(uuid)) return false;
+    try {
+      return uuidOf(JSON.parse(line)) === uuid;
+    } catch {
+      return false;
+    }
+  });
 }
 
 /** The entry copied from `sourceUuid` of `sourceSessionId`, when this transcript holds one. */
