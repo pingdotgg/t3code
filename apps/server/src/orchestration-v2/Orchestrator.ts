@@ -5985,15 +5985,33 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
     origin: "direct" | "side-chat" | "auto-settle" | "parent-move" = "direct",
   ) {
-    const thread = yield* projectionStore.getThread(command.threadId).pipe(
-      Effect.mapError(
-        (cause) =>
-          new OrchestratorProjectionError({
-            threadId: command.threadId,
-            cause,
-          }),
-      ),
-    );
+    // Settling checks the thread against these records, so all of them come from one read.
+    const settleProjection =
+      command.type === "thread.settle"
+        ? yield* loadProjectionForCommand(
+            command,
+            ["runs", "runtimeRequests", "providerThreads", "turnItems"],
+            {
+              // Background work ignores rolled-back runs, so it has to see them.
+              runStatuses: ["preparing", "starting", "running", "waiting", "queued", "rolled_back"],
+              latestRunLimit: 1,
+              runtimeRequestStatuses: ["pending"],
+              turnItemTypes: ["command_execution", "dynamic_tool", "subagent"],
+              turnItemStatuses: ["pending", "running", "waiting"],
+            },
+          )
+        : undefined;
+    const thread =
+      settleProjection?.thread ??
+      (yield* projectionStore.getThread(command.threadId).pipe(
+        Effect.mapError(
+          (cause) =>
+            new OrchestratorProjectionError({
+              threadId: command.threadId,
+              cause,
+            }),
+        ),
+      ));
     if (thread.deletedAt !== null) {
       return yield* new OrchestratorDispatchError({
         commandId: command.commandId,
@@ -6233,19 +6251,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         });
       }
     }
-    if (command.type === "thread.settle") {
-      const projection = yield* loadProjectionForCommand(
-        command,
-        ["runs", "runtimeRequests", "providerThreads", "turnItems"],
-        {
-          // Background work ignores rolled-back runs, so it has to see them.
-          runStatuses: ["preparing", "starting", "running", "waiting", "queued", "rolled_back"],
-          latestRunLimit: 1,
-          runtimeRequestStatuses: ["pending"],
-          turnItemTypes: ["command_execution", "dynamic_tool", "subagent"],
-          turnItemStatuses: ["pending", "running", "waiting"],
-        },
-      );
+    if (command.type === "thread.settle" && settleProjection) {
+      const projection = settleProjection;
       if (
         command.expectedLatestRunId !== undefined &&
         projection.runs.reduce<OrchestrationV2Run | undefined>(
