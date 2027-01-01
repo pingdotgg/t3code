@@ -326,11 +326,16 @@ import {
   isForkableSourceRunStatus,
   ThreadForkServiceV2,
 } from "./ThreadForkService.ts";
+import { hasReleasableDelegationClaim } from "./remoteDelegatedTask.ts";
 import { canShareGroup, newGroupFor } from "./threadGroups.ts";
 import { planThreadDeletion } from "./ThreadDeletion.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ServerSettings from "../serverSettings.ts";
-import { explicitLimitResume, limitRecoveryCommand } from "./usageLimitRecovery.ts";
+import {
+  explicitLimitResume,
+  limitRecoveryCommand,
+  MAX_OVERDUE_ARM_MS,
+} from "./usageLimitRecovery.ts";
 
 const isMessageQuestionAnswer = Schema.is(
   Schema.Union([TrimmedNonEmptyString, Schema.NonEmptyArray(TrimmedNonEmptyString)]),
@@ -1037,6 +1042,7 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "thread.stop":
     case "thread.handoff.update":
     case "thread.link-origin.adopt":
+    case "thread.delegated-from.release":
     case "provider.switch":
       return command.threadId;
     case "delegated_task.request":
@@ -6356,7 +6362,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ) {
         return yield* reject("The thread's workspace changed. Try again.");
       }
-      if (thread.lineage.sideChat && command.projectId !== thread.projectId) {
+      if (
+        thread.lineage.sideChat &&
+        command.projectId !== thread.projectId &&
+        !command.recoverToScratch
+      ) {
         return yield* reject("Side chats cannot change projects.");
       }
       if (thread.archivedAt !== null || thread.lineage.relationshipToParent === "subagent") {
@@ -6704,8 +6714,25 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             pullRequests: thread.pullRequests?.map((link) => withPullRequestWatch(link, undefined)),
             updatedAt: now,
           };
-        case "thread.unarchive":
-          return { ...thread, archivedAt: null, updatedAt: now };
+        case "thread.unarchive": {
+          const recovery = thread.limitRecovery;
+          // Reopening a thread long after its resume was due must not start the agent. A snooze
+          // that outlasts the reset delays the resume until it ends.
+          const stale =
+            recovery?.autoResume === true &&
+            DateTime.toEpochMillis(now) -
+              Math.max(
+                Date.parse(recovery.resetAt),
+                thread.snoozedUntil == null ? 0 : DateTime.toEpochMillis(thread.snoozedUntil),
+              ) >
+              MAX_OVERDUE_ARM_MS;
+          return {
+            ...thread,
+            archivedAt: null,
+            ...(stale ? { limitRecovery: { ...recovery, autoResume: false } } : {}),
+            updatedAt: now,
+          };
+        }
         case "thread.settle": {
           const wasPinned = thread.pinnedAt != null;
           const alreadySettled =
@@ -13096,6 +13123,63 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     },
   );
 
+  /** Makes a thread of its own of one whose claimed parent has no task for it; see the command. */
+  const dispatchThreadDelegatedFromRelease = Effect.fn(
+    "orchestrationV2.dispatch.threadDelegatedFromRelease",
+  )(function* (
+    command: Extract<
+      OrchestrationV2InternalCommand,
+      { readonly type: "thread.delegated-from.release" }
+    >,
+    events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
+  ) {
+    // t3_thread_launch gives the message that starts a thread the thread's own id.
+    const launchMessageId = MessageId.make(command.threadId);
+    const { thread, messages } = yield* projectionStore
+      .getThreadRecords(command.threadId, ["messages"], { messageIds: [launchMessageId] })
+      .pipe(
+        Effect.mapError(
+          (cause) => new OrchestratorProjectionError({ threadId: command.threadId, cause }),
+        ),
+      );
+    const { delegatedFrom, ...released } = thread;
+    if (
+      delegatedFrom == null ||
+      delegatedFrom.environmentId !== command.environmentId ||
+      delegatedFrom.threadId !== command.parentThreadId ||
+      !hasReleasableDelegationClaim(thread)
+    )
+      return;
+    const launch = messages.find((message) => message.id === launchMessageId);
+    const sender = launch?.linkedSender;
+    yield* emit(
+      events,
+      command,
+    )({
+      // Like a group change, this is organization and not activity: it keeps `updatedAt`,
+      // and unlike a metadata update it announces no old result again.
+      type: "thread.tags-updated",
+      threadId: command.threadId,
+      providerInstanceId: thread.providerInstanceId,
+      occurredAt: yield* DateTime.now,
+      payload: {
+        ...released,
+        launchedFrom:
+          sender !== undefined
+            ? {
+                environmentId: sender.environmentId,
+                threadId: sender.threadId,
+                title: sender.title,
+              }
+            : launch?.senderThreadId !== undefined
+              ? { threadId: launch.senderThreadId }
+              : command.sameEnvironment === true
+                ? { threadId: delegatedFrom.threadId, title: delegatedFrom.title }
+                : delegatedFrom,
+      },
+    });
+  });
+
   /** Moves a thread through a handoff to a linked environment; see the command. */
   const dispatchThreadHandoffUpdate = Effect.fn("orchestrationV2.dispatch.threadHandoffUpdate")(
     function* (
@@ -13468,7 +13552,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     if (task.result !== null) {
       // A Stop or cancel here that lost the race to the result still owes its stop.
       if (command.stoppedThere === undefined) {
-        return yield* emitRemoteStopOwed(events, command, task, task.remoteChild);
+        yield* emitRemoteStopOwed(events, command, task, task.remoteChild);
+        return;
       }
       const owesStop =
         task.status === "cancelled" ||
@@ -13597,6 +13682,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         });
       }
     }
+    // A turn's end is written outside this lock, so the commit keeps that run's latest state.
+    return task.runId ?? undefined;
   });
 
   /** Runs a pending remote task: the queued run there that carries it started. */
@@ -20863,8 +20950,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       case "thread.link-origin.adopt":
         yield* dispatchThreadLinkOriginAdopt(command, events);
         break;
+      case "thread.delegated-from.release":
+        yield* dispatchThreadDelegatedFromRelease(command, events);
+        break;
       case "delegated_task.remote.complete":
-        yield* dispatchRemoteDelegatedTaskComplete(command, events);
+        updateDelegatedCompletionOnlyRunId = yield* dispatchRemoteDelegatedTaskComplete(
+          command,
+          events,
+        );
         break;
       case "delegated_task.remote.start":
         yield* dispatchRemoteDelegatedTaskStart(command, events);
@@ -21097,6 +21190,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           command.type === "queued-run.reorder" ||
           // A group the thread already has changes nothing; a launch claims its command id this way.
           command.type === "thread.group.set" ||
+          // A claim released before, or one that no longer matches, changes nothing.
+          command.type === "thread.delegated-from.release" ||
           (command.type === "thread.delete" && command.onlyIfUnused === true),
         (_planned) =>
           new OrchestratorDispatchError({
