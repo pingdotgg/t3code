@@ -18,7 +18,7 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { hasFeatureFlag } from "@t3tools/client-runtime/state/server";
-import { AuthProvidersManageScope } from "@t3tools/contracts/auth";
+import { AuthOrchestrationOperateScope, AuthProvidersManageScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationV2ProjectedTurnItem } from "@t3tools/contracts/orchestrationV2";
 import type { SecretProviderId } from "@t3tools/contracts/secretReference";
@@ -40,7 +40,7 @@ import * as Dialog from "../../components/ui/Dialog";
 import { SecretTextInput } from "../../components/ui/SecretTextInput";
 import type { SecretTextInputHandle } from "../../components/ui/SecretTextInput.types";
 import { serverEnvironment } from "../../state/server";
-import { useEnvironmentScope } from "../../state/session";
+import { useEnvironmentScope, useEnvironmentScopeDenied } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { Button } from "../../components/ui/Button";
@@ -70,9 +70,10 @@ export function SecretRequestCard(props: {
   readonly iconColor: ColorValue;
 }) {
   const m = useMessages();
+  const denied = useEnvironmentScopeDenied(props.environmentId, AuthOrchestrationOperateScope);
   const { item, visibility } = props.projectedItem;
   if (item.type !== "secret_request") return null;
-  const display = secretRequestDisplay(item, visibility, m);
+  const display = secretRequestDisplay(item, visibility, denied, m);
   if (display.kind === "pending") {
     return (
       <PendingSecretRequestForm
@@ -91,7 +92,7 @@ export function SecretRequestCard(props: {
   return (
     <View className="mb-3 min-h-9 flex-row items-center gap-2 px-1">
       <SymbolView name={icon} size={13} tintColor={props.iconColor} type="monochrome" />
-      <Text className="flex-1 font-sans text-sm text-foreground-muted" numberOfLines={2}>
+      <Text className="flex-1 font-sans text-sm text-foreground-muted">
         {`${textDirectionIsolate(item.label)}${item.label}${POP_DIRECTIONAL_ISOLATE} · ${display.label}`}
       </Text>
     </View>

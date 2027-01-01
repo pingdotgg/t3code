@@ -12002,6 +12002,7 @@
   "bfd4ecb7c3b3287e": "Open downloads",
   "f463760dbdf1e4fa": ["Update T3 Code to ", ["version"], " manually on this machine."],
   "280f5129804c69ed": [["label"], " (optional)"],
+  "ab7181c717276e8f": "Only someone who can run agents on this machine can answer it",
   "025dcc42eb22e58a": "Open threads at your last message",
   "3b2d9ef9d4799c03": "Opening threads",
   "a4b4399b75cd2179": "Show your last message at the top with the reply below it, instead of jumping to the end.",

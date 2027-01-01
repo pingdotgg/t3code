@@ -22,12 +22,22 @@ import {
 
 describe("secretRequestDisplay", () => {
   it("never offers the form for a request inherited from another thread", () => {
-    expect(secretRequestDisplay({ secretStatus: "pending" }, "inherited")).toEqual({
+    expect(secretRequestDisplay({ secretStatus: "pending" }, "inherited", false)).toEqual({
       kind: "pending-elsewhere",
       label: "Waiting for an answer in the original thread",
     });
-    expect(secretRequestDisplay({ secretStatus: "saved" }, "inherited")).toMatchObject({
+    expect(secretRequestDisplay({ secretStatus: "saved" }, "inherited", false)).toMatchObject({
       outcome: "saved",
+    });
+  });
+
+  it("offers the form only to a device that may answer", () => {
+    expect(secretRequestDisplay({ secretStatus: "pending" }, "local", false)).toEqual({
+      kind: "pending",
+    });
+    expect(secretRequestDisplay({ secretStatus: "pending" }, "local", true)).toEqual({
+      kind: "pending-elsewhere",
+      label: "Only someone who can run agents on this machine can answer it",
     });
   });
 });

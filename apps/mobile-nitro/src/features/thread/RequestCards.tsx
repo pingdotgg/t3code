@@ -80,7 +80,7 @@ export function Eyebrow(props: { readonly children: string }) {
   );
 }
 
-/** An answered request: a glyph and its one-line outcome. */
+/** An answered request: a glyph and its outcome. */
 export function RequestOutcome(props: {
   readonly icon: string;
   readonly label: string;
@@ -99,7 +99,7 @@ export function RequestOutcome(props: {
       }}
     >
       <Icon name={props.icon} size={13} color={theme.iconSubtle} />
-      <Text fontSize={14} color={theme.muted} numberOfLines={2} layout={{ flex: 1 }}>
+      <Text fontSize={14} color={theme.muted} layout={{ flex: 1 }}>
         {props.label}
       </Text>
     </View>
