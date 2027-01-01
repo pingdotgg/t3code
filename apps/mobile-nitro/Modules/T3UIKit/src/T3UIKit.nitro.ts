@@ -335,10 +335,11 @@ export declare class T3UIKit extends HybridObject {
   videoPoster(url: string, maxEdge: number): Promise<ArrayBuffer>;
 
   /**
-   * Selects UTF-16 offsets `start`..`end` in the focused text input (a caret when equal).
-   * Nitro UI's TextInput keeps its selection across `setText`, so an insertion moves it here.
+   * Replaces UTF-16 offsets `start`..`end` in the focused text input as typing would, so the edit
+   * joins its undo history and reaches its listeners, and puts the caret after `text`. Nitro UI's
+   * `setText` clears that history. False when no text input has focus.
    */
-  setFocusedTextSelection(start: number, end: number): void;
+  replaceFocusedText(start: number, end: number, text: string): boolean;
 
   /** Whether the system asks for less motion: Reduce Motion on iOS, no animations on Android. */
   reducesMotion(): boolean;

@@ -218,14 +218,14 @@ export function PullRequestMarkdownTextarea({
     if (trigger === null || element === null) return;
     const next = insertPullRequestCompletion(value, trigger, completion.token);
     // Replacing the controlled value directly clears the browser's undo history.
-    const doc = element.ownerDocument;
-    const suffixLength = value.length - trigger.rangeEnd;
-    const replacement = next.text.slice(trigger.rangeStart, next.text.length - suffixLength);
-    element.setSelectionRange(trigger.rangeStart, trigger.rangeEnd);
-    if (!element.matches(":focus") || !doc.execCommand("insertText", false, replacement)) {
+    element.setSelectionRange(next.edit.start, next.edit.end);
+    if (
+      !element.matches(":focus") ||
+      !element.ownerDocument.execCommand("insertText", false, next.edit.text)
+    ) {
       flushSync(() => onValueChange(next.text));
+      element.setSelectionRange(next.cursor, next.cursor);
     }
-    element.setSelectionRange(next.cursor, next.cursor);
     setCaret(next.cursor);
     if (next.stillTriggers) setDismissedAt(trigger.rangeStart);
   };

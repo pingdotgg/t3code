@@ -179,6 +179,29 @@ public final class T3NativeControlsModule: Module {
       Self.saveToMediaLibrary(url: url, mimeType: mimeType, name: name, promise: promise)
     }
 
+    /// Replaces UTF-16 offsets in the focused text input as typing would, so the edit joins its undo
+    /// history and reaches its delegate. False when no text input has focus.
+    AsyncFunction("replaceFocusedText") { (start: Int, end: Int, text: String) -> Bool in
+      let windows = UIApplication.shared.connectedScenes
+        .flatMap { ($0 as? UIWindowScene)?.windows ?? [] }
+      guard
+        let input = windows.first(where: \.isKeyWindow)?.t3FirstResponder as? UIView & UITextInput
+      else { return false }
+      input.unmarkText()
+      guard
+        let from = input.position(from: input.beginningOfDocument, offset: start),
+        let to = input.position(from: input.beginningOfDocument, offset: end),
+        let range = input.textRange(from: from, to: to)
+      else { return false }
+      input.replace(range, withText: text)
+      if let caret = input.position(
+        from: input.beginningOfDocument, offset: start + text.utf16.count)
+      {
+        input.selectedTextRange = input.textRange(from: caret, to: caret)
+      }
+      return true
+    }.runOnQueue(.main)
+
     AsyncFunction("hasInstalledWidget") { (kind: String, promise: Promise) in
       WidgetCenter.shared.getCurrentConfigurations { result in
         switch result {

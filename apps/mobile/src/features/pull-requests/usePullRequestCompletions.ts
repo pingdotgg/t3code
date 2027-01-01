@@ -11,6 +11,7 @@ import {
 import { useState } from "react";
 import type { TextInputSelectionChangeEvent } from "react-native";
 
+import { replaceFocusedText } from "../../native/replaceFocusedText";
 import { composerPullRequests } from "../../state/pull-requests";
 import { useEnvironmentQuery } from "../../state/query";
 import { useDebouncedValue } from "../../state/queries";
@@ -31,8 +32,15 @@ export function usePullRequestCompletions(input: {
   const [placed, setPlaced] = useState<{ start: number; end: number } | null>(null);
   // A mention completed before `)` leaves the caret where it still triggers; the list stays
   // closed there until the text changes.
-  const [closed, setClosed] = useState<{ value: string; rangeStart: number } | null>(null);
-  if (closed !== null && closed.value !== input.value) setClosed(null);
+  const [closed, setClosed] = useState<{
+    before: string;
+    value: string;
+    rangeStart: number;
+  } | null>(null);
+  // A native edit reports the new value later, so the one it started from keeps this too.
+  if (closed !== null && closed.value !== input.value && closed.before !== input.value) {
+    setClosed(null);
+  }
   const detected =
     input.support === null || selection === null || selection.start !== selection.end
       ? null
@@ -80,10 +88,19 @@ export function usePullRequestCompletions(input: {
     select: (completion: PullRequestCompletion) => {
       if (trigger === null) return;
       const next = insertPullRequestCompletion(input.value, trigger, completion.token);
-      input.onChangeValue(next.text);
-      setClosed(next.stillTriggers ? { value: next.text, rangeStart: trigger.rangeStart } : null);
-      setSelection({ start: next.cursor, end: next.cursor });
-      setPlaced({ start: next.cursor, end: next.cursor });
+      setClosed(
+        next.stillTriggers
+          ? { before: input.value, value: next.text, rangeStart: trigger.rangeStart }
+          : null,
+      );
+      const setValue = () => {
+        input.onChangeValue(next.text);
+        setSelection({ start: next.cursor, end: next.cursor });
+        setPlaced({ start: next.cursor, end: next.cursor });
+      };
+      const replaced = replaceFocusedText(next.edit);
+      if (replaced === false) setValue();
+      else void replaced.then((done) => done || setValue());
     },
   };
 }

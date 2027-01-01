@@ -311,10 +311,14 @@ export function impactHaptic(): void {
   native.impactHaptic();
 }
 
-/** See T3UIKit.setFocusedTextSelection: places the focused input's caret after a `setText`. */
-export function setFocusedTextSelection(start: number, end: number = start): void {
+/** See T3UIKit.replaceFocusedText: an edit the focused input can undo, unlike `setText`. */
+export function replaceFocusedText(edit: {
+  readonly start: number;
+  readonly end: number;
+  readonly text: string;
+}): boolean {
   native ??= new T3UIKit();
-  native.setFocusedTextSelection(start, end);
+  return native.replaceFocusedText(edit.start, edit.end, edit.text);
 }
 
 /**

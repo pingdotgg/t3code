@@ -20,7 +20,7 @@ import { useMessages } from "../../i18n/messages.ts";
 import { pullRequests } from "../../state/forge.ts";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { setFocusedTextSelection } from "../../ui/uikit.ts";
+import { replaceFocusedText } from "../../ui/uikit.ts";
 import { PullRequestAvatar } from "./PullRequestListRow.tsx";
 
 const LIMIT = 6;
@@ -115,12 +115,13 @@ export function usePullRequestCompletions(input: {
     select: (completion: PullRequestCompletion) => {
       if (trigger === null || caret === null) return;
       const next = insertPullRequestCompletion(caret.text, trigger, completion.token);
-      ref.current?.setText(next.text);
-      input.onChangeText(next.text);
+      // The native edit reports itself through onTextChanged; setText would clear undo.
+      if (ref.current?.isFocused !== true || !replaceFocusedText(next.edit)) {
+        ref.current?.setText(next.text);
+        input.onChangeText(next.text);
+      }
       setClosed(next.stillTriggers ? { text: next.text, rangeStart: trigger.rangeStart } : null);
       setCaret({ text: next.text, at: next.cursor });
-      // setText keeps the old caret; put it after the insertion.
-      setFocusedTextSelection(next.cursor);
     },
     reset: () => {
       ref.current?.setText("");

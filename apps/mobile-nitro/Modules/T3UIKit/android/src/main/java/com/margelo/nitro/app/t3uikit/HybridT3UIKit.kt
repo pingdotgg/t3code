@@ -1411,13 +1411,16 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
       ArrayBuffer.copy(ByteBuffer.wrap(jpeg))
     }
 
-  override fun setFocusedTextSelection(start: Double, end: Double) {
-    mainHandler.post {
-      val activity = runCatching { AndroidHost.activity }.getOrNull() ?: return@post
-      val edit = activity.currentFocus as? EditText ?: return@post
-      val len = edit.text?.length ?: 0
-      edit.setSelection(start.toInt().coerceIn(0, len), end.toInt().coerceIn(0, len))
-    }
+  override fun replaceFocusedText(start: Double, end: Double, text: String): Boolean {
+    val activity = runCatching { AndroidHost.activity }.getOrNull() ?: return false
+    val edit = activity.currentFocus as? EditText ?: return false
+    val from = start.toInt()
+    if (end.toInt() > edit.text.length) return false
+    // As AutoCompleteTextView does, so the keyboard does not keep composing the replaced word.
+    edit.clearComposingText()
+    edit.text.replace(from, end.toInt(), text)
+    edit.setSelection(from + text.length)
+    return true
   }
 
   override fun reducesMotion(): Boolean = !ValueAnimator.areAnimatorsEnabled()
