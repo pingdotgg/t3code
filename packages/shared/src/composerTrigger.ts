@@ -118,9 +118,13 @@ const PULL_REQUEST_TRIGGER_PATTERN = new RegExp(
 );
 
 function detectComposerPullRequestTrigger(token: string, cursor: number) {
-  if (/^[@\p{Sc}]/u.test(token)) return null;
   const match = PULL_REQUEST_TRIGGER_PATTERN.exec(token);
   if (!match) return null;
+  // A bracket can belong to a path or skill (`@src/(#123`). Only script punctuation
+  // starts a separate PR mention inside those words, as in `@src，#123`.
+  if (/^[/@\p{Sc}]/u.test(token) && !SCRIPT_PUNCTUATION.test(token.charAt(match.index))) {
+    return null;
+  }
   const query = match[1] ?? "";
   return {
     kind: "pull-request" as const,
@@ -164,9 +168,10 @@ const PATH_TRIGGER_PATTERN = new RegExp(
   "u",
 );
 
+/** A completed reference closes the menu (`null`). Only a missing path (`undefined`) allows a slash command. */
 function detectComposerPathTrigger(token: string, tokenStart: number, cursor: number) {
   const match = PATH_TRIGGER_PATTERN.exec(token);
-  if (!match) return null;
+  if (!match) return undefined;
   const query = match[1] ?? "";
   if (isLineReferenceQuery(query)) return null;
   // The `)` that closes `(@src/a.ts)` ends the mention; `(@app/(home)/a.ts` keeps its own pair.
@@ -206,20 +211,21 @@ export function detectComposerTrigger(
   const tokenStart = tokenIdx + 1;
 
   const token = text.slice(tokenStart, cursor);
-  if (token.startsWith("/")) {
-    if (isPathWord(text, tokenStart, cursor, wsCheck)) return null;
-    return {
-      kind: "slash-command",
-      query: token.slice(1),
-      rangeStart: tokenStart,
-      rangeEnd: cursor,
-    };
-  }
+  // A word beginning with a slash can still end in a separate mention, as in `/tmp/log，@src`.
   const pullRequestTrigger = detectComposerPullRequestTrigger(token, cursor);
   if (pullRequestTrigger) return pullRequestTrigger;
   const skillTrigger = detectComposerSkillTrigger(token, tokenStart, cursor);
   if (skillTrigger !== undefined) return skillTrigger;
-  return detectComposerPathTrigger(token, tokenStart, cursor);
+  const pathTrigger = detectComposerPathTrigger(token, tokenStart, cursor);
+  if (pathTrigger !== undefined) return pathTrigger;
+
+  if (!token.startsWith("/") || isPathWord(text, tokenStart, cursor, wsCheck)) return null;
+  return {
+    kind: "slash-command",
+    query: token.slice(1),
+    rangeStart: tokenStart,
+    rangeEnd: cursor,
+  };
 }
 
 /** Sending trims the message, so a trigger after only whitespace still starts it. */
