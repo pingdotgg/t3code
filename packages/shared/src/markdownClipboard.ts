@@ -1,3 +1,4 @@
+import { inlineCodeDelimiters } from "./composerCodeFence.ts";
 import { scriptNumber } from "./scriptNumber.ts";
 import { UNFINISHED_DRIVE_PATH } from "./markdownLinks.ts";
 import { markdownMathRanges } from "./markdownMath.ts";
@@ -87,15 +88,8 @@ function isBlockCodeElement(element: Element, content: string): boolean {
 }
 
 function wrapInlineCode(code: string): string {
-  const longestRun = [...(code.match(/`+/g) ?? [])].reduce(
-    (max, run) => Math.max(max, run.length),
-    0,
-  );
-  const fence = "`".repeat(Math.max(1, longestRun + (longestRun > 0 ? 1 : 0)));
-  // CommonMark strips one edge space from content that has both and isn't all spaces.
-  const spaceEdges = code.startsWith(" ") && code.endsWith(" ") && /[^ ]/.test(code);
-  const pad = spaceEdges || code.startsWith("`") || code.endsWith("`") ? " " : "";
-  return `${fence}${pad}${code}${pad}${fence}`;
+  const { open, close } = inlineCodeDelimiters(code);
+  return open + code + close;
 }
 
 function codeFenceFor(code: string): string {
@@ -766,8 +760,11 @@ function serializeNodes(
   let out = "";
   for (const group of groups) {
     const next = parts.pop()!;
-    if (next && out && !out.endsWith("\n") && group.kind === "node" && startsLine(group.node)) {
-      out += "\n\n";
+    if (next && out && group.kind === "node" && startsLine(group.node)) {
+      if (!out.endsWith("\n")) out += "\n\n";
+      // After one line break a paragraph would join the text above, and a rule would underline it.
+      else if (/^(?:HR|P)$/.test(group.node.nodeName) && /[^\n]\n$/.test(out.slice(-2)))
+        out += "\n";
     }
     // Text ending in an unescaped `!` would turn a following link into an image.
     if ((next.startsWith("[") || next.startsWith(`${CODE_BOUNDARY}[`)) && out.endsWith("!")) {
@@ -1615,7 +1612,10 @@ function cloneWithListMarkers(range: Range, container: Element): void {
     }
     if (source.tagName === "LI" && clone.tagName === "LI") {
       // The wrapper preserves nesting, but its checkbox belongs to the unselected parent task.
-      if (firstCopied && isList(firstCopied)) continue;
+      const firstContent = [...clone.childNodes].find(
+        (child) => isList(child) || serializeNodes([child]).trim(),
+      );
+      if (firstContent && isList(firstContent)) continue;
       const checkbox = source.querySelector(LIST_ITEM_CHECKBOX);
       if (checkbox && !clone.querySelector(LIST_ITEM_CHECKBOX)) {
         taskBoxes.push([clone, checkbox]);
