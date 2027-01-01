@@ -401,15 +401,17 @@ const make = Effect.gen(function* () {
               ...(recoverToScratch ? { recoverToScratch: true } : {}),
             })
             .pipe(Effect.mapError(workspaceFailure("Could not change the thread's workspace.")));
-          yield* scheduledTasks
-            .moveThreadTasks({ threadIds: [threadId], projectId })
-            .pipe(
-              Effect.mapError(
-                fail(
-                  "The thread moved, but its scheduled tasks could not be updated. Retry the move.",
-                ),
+          // Read after the commit, which a retry no longer repeats for the threads that followed.
+          yield* threads.getNestedThreadIds(threadId).pipe(
+            Effect.flatMap((nested) =>
+              scheduledTasks.moveThreadTasks({ threadIds: [threadId, ...nested], projectId }),
+            ),
+            Effect.mapError(
+              fail(
+                "The thread moved, but its scheduled tasks could not be updated. Retry the move.",
               ),
-            );
+            ),
+          );
         }),
       );
       return { projectId, cwd: worktreePath ?? project.workspaceRoot };
