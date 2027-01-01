@@ -4649,7 +4649,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     });
 
     // Its run was offered from history, so only what history lacks is kept, such as a later report.
-    const dropRepeat = Effect.fnUntraced(function* (state: ThreadState, wake: Wake) {
+    const dropRepeat = Effect.fn("OpenCode2Adapter.dropRepeat")(function* (
+      state: ThreadState,
+      wake: Wake,
+    ) {
       wake.dropped = true;
       state.wakes.splice(state.wakes.indexOf(wake), 1);
       for (const event of wake.events) {
@@ -5103,7 +5106,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       yield* Queue.end(events);
     });
     /** Shows a turn's stored messages, newest first. Runs under the event lock. */
-    const applyHistory = Effect.fnUntraced(function* (
+    const applyHistory = Effect.fn("OpenCode2Adapter.applyHistory")(function* (
       state: ThreadState,
       turn: ActiveTurn,
       recent: ReadonlyArray<SessionMessage.Info>,
@@ -6692,7 +6695,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       return turn;
     });
 
-    const replayMissed = Effect.fnUntraced(function* (state: ThreadState, missed: MissedRun) {
+    const replayMissed = Effect.fn("OpenCode2Adapter.replayMissed")(function* (
+      state: ThreadState,
+      missed: MissedRun,
+    ) {
       const turn = state.active;
       if (turn === undefined) return;
       turn.missedEvents = true;
