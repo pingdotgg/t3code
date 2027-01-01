@@ -30,8 +30,17 @@ async function readAgentEnvironment(secrets: Record<string, string>) {
     for (const [file, value] of Object.entries(secrets))
       await NodeFSP.writeFile(NodePath.join(userdata, "secrets", file), value);
     const script = `import json, os, pathlib\n${agentEnvironmentPython}\nenv, server, home, settings = agent_env(pathlib.Path(${JSON.stringify(root)}))\nprint(json.dumps({'region': env.get('AWS_REGION'), 'key': env.get('AWS_ACCESS_KEY_ID'), 'suite': env.get('EVAL_SUITE'), 'home': env.get('HOME') == ${JSON.stringify(NodePath.join(root, "home"))}, 'server': server, 'unresolved': unresolved_env(home, settings)}))`;
+    const {
+      AWS_REGION: _awsRegion,
+      AWS_ACCESS_KEY_ID: _awsKey,
+      EVAL_SUITE: _evalSuite,
+      ...cleanEnv
+    } = process.env;
     return JSON.parse(
-      NodeChildProcess.execFileSync("python3", ["-c", script], { encoding: "utf8" }),
+      NodeChildProcess.execFileSync("python3", ["-c", script], {
+        encoding: "utf8",
+        env: cleanEnv,
+      }),
     ) as unknown;
   } finally {
     await NodeFSP.rm(root, { recursive: true, force: true });

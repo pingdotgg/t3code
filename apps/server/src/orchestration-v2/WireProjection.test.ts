@@ -488,6 +488,7 @@ describe("orchestration V2 wire projection", () => {
       contextHandoffs: [],
       providerSessions: [],
       providerThreads: [],
+      subagents: [],
       turnItems: [],
       visibleTurnItems: [],
       plans: [],

@@ -313,7 +313,7 @@ export const continueRestartedRun = Effect.fn("RestartContinuation.continueResta
     // The prompt leads so a skill invocation in it stays the message's first word.
     const text =
       noteText === undefined ? prompt : note.settled ? noteText : `${prompt}\n\n${noteText}`;
-    yield* threads
+    const dispatched = yield* threads
       .dispatch({
         type: "message.dispatch",
         commandId: CommandId.make(`command:restart-continuation:${input.sourceRunId}`),
@@ -344,27 +344,30 @@ export const continueRestartedRun = Effect.fn("RestartContinuation.continueResta
       })
       .pipe(
         Effect.flatMap(({ storedEvents, replayed }) => {
-          if (replayed) return skip("command-replayed");
+          if (replayed) return skip("command-replayed").pipe(Effect.as(false));
           // A stale command can be accepted with only a metadata update.
           const created = storedEvents.find(
             ({ event }) =>
               event.type === "run.created" &&
               event.payload.restartContinuationOfRunId === source.id,
           );
-          if (!created) return skip("no-run-created");
+          if (!created) return skip("no-run-created").pipe(Effect.as(false));
           return Effect.logInfo("orchestration-v2.restart-continuation.dispatched", {
             ...ids,
             runId: created.event.runId,
-          });
+          }).pipe(Effect.as(true));
         }),
         // Disabled instances, and threads above a policy ceiling, cannot resume; still run success
         // cleanup so delegated children recover without futile retries.
         Effect.catchTags({
-          ThreadManagementProviderInstanceDisabledError: () => skip("instance-disabled"),
-          OrchestratorRuntimeModeAboveCeilingError: () => skip("above-ceiling"),
+          ThreadManagementProviderInstanceDisabledError: () =>
+            skip("instance-disabled").pipe(Effect.as(false)),
+          OrchestratorRuntimeModeAboveCeilingError: () =>
+            skip("above-ceiling").pipe(Effect.as(false)),
         }),
       );
-    return "resume" as const;
+    // A restarted compaction releases its held queue only after it completes cleanly.
+    return compact && dispatched ? ("hold" as const) : ("resume" as const);
   },
   // Declined child continuations still owe parent results; existing continuation runs settle them instead.
   (effect, input) =>
