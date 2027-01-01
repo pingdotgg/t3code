@@ -2787,14 +2787,21 @@ const make = Effect.gen(function* () {
           : [],
       ),
     );
-    // A running child can still message a finished one, so the idle ones are listed once it stopped.
-    const activeFirst = [
-      ...subagents.filter((task) => isOrchestrationV2WorkActive(task.status)),
-      ...subagents.filter((task) => !isOrchestrationV2WorkActive(task.status)),
-    ];
     let idleChildThreadIds: ReadonlySet<ThreadId> | undefined;
+    let idleListOutdated = false;
+    const idleTasks: Array<(typeof subagents)[number]> = [];
+    // A child can message a finished one until it stops, so idle ones are checked after the others.
+    const tasksToStop = function* () {
+      yield* subagents.filter((task) => isOrchestrationV2WorkActive(task.status));
+      yield* subagents.filter((task) => !isOrchestrationV2WorkActive(task.status));
+      while (idleListOutdated) {
+        idleListOutdated = false;
+        idleChildThreadIds = undefined;
+        yield* idleTasks.splice(0);
+      }
+    };
     const stoppedChildThreadIds = new Set<ThreadId>();
-    for (const task of activeFirst) {
+    for (const task of tasksToStop()) {
       if (task.origin !== "app_owned") continue;
       if (task.childThreadId === null) {
         // A task in a linked environment ends here; its follower then stops it there.
@@ -2828,14 +2835,18 @@ const make = Effect.gen(function* () {
       const threadId = task.childThreadId;
       // Follow-up tasks reuse a child thread; walk its subtree only once.
       if (stoppedChildThreadIds.has(threadId)) continue;
-      stoppedChildThreadIds.add(threadId);
       if (!activeChildThreadIds.has(threadId)) {
         // A coordinator can have thousands of finished children; checking each one costs several reads.
         idleChildThreadIds ??= new Set(
           yield* orchestrator.listIdleAppOwnedChildThreadIds(input.threadId),
         );
-        if (idleChildThreadIds.has(threadId)) continue;
+        if (idleChildThreadIds.has(threadId)) {
+          idleTasks.push(task);
+          continue;
+        }
+        idleListOutdated = true;
       }
+      stoppedChildThreadIds.add(threadId);
       yield* Effect.gen(function* () {
         let shouldStop = activeChildThreadIds.has(threadId);
         let hasAppOwnedChildren = true;
