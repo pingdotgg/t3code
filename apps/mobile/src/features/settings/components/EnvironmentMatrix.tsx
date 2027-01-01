@@ -112,6 +112,7 @@ export function EnvironmentMatrix<Row extends MatrixRow>(props: {
                 key={row.key}
                 leading={props.renderIcon(row)}
                 title={row.name}
+                {...(row.subtitle === undefined ? {} : { detail: row.subtitle })}
                 aside={aside}
                 note={note === null ? null : { ...note, text: m(note.text) }}
                 oneLine
@@ -127,7 +128,7 @@ export function EnvironmentMatrix<Row extends MatrixRow>(props: {
                     })}
                 accessibilityLabel={
                   saysState
-                    ? [row.name, aside?.text, aside?.notice?.text, m(note.text)]
+                    ? [row.name, row.subtitle, aside?.text, aside?.notice?.text, m(note.text)]
                         .filter(Boolean)
                         .join(", ")
                     : label
@@ -309,6 +310,7 @@ function LeadingIcon(props: { readonly children: ReactNode }) {
 /** A plain row of the list and of a row's own page. */
 export function MatrixListRow(props: {
   readonly title: string;
+  readonly detail?: string | undefined;
   readonly tone?: "action" | "danger";
   readonly aside?: MatrixAside | null;
   readonly note?: MatrixNote | null | undefined;
@@ -378,6 +380,16 @@ export function MatrixListRow(props: {
             </View>
           ) : null}
         </View>
+        {props.detail ? (
+          <Text
+            textRole="footnote"
+            numberOfLines={lines}
+            ellipsizeMode={ellipsizeMode}
+            className="text-foreground-muted"
+          >
+            {props.detail}
+          </Text>
+        ) : null}
         {note ? (
           <View className="flex-row items-center gap-1">
             {note.dot === undefined ? null : <ProviderStatusDot tone={note.dot} />}
@@ -435,7 +447,7 @@ export function MatrixListRow(props: {
       accessibilityRole="button"
       accessibilityLabel={
         props.accessibilityLabel ??
-        [action, props.title, note?.text, value].filter(Boolean).join(", ")
+        [action, props.title, props.detail, note?.text, value].filter(Boolean).join(", ")
       }
       accessibilityState={{ disabled: !interactive }}
       disabled={!interactive}

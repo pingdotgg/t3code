@@ -379,6 +379,24 @@ export function providerInstanceName(instance: ProviderInstanceConfig): string {
   );
 }
 
+export const isLocalAcpRow = (row: Pick<ProviderInstanceRow, "driver" | "explicitInstance">) =>
+  row.driver === ACP_REGISTRY_DRIVER &&
+  readProviderConfigText(row.explicitInstance?.config, "source") === "local";
+
+export function localAcpRowLabels(
+  rows: ReadonlyArray<{ readonly name: string; readonly local: boolean; readonly alias?: string }>,
+  resolve: M = mSource,
+): ReadonlyArray<string | undefined> {
+  const nonLocal = new Set(
+    rows.flatMap((row) =>
+      row.local ? [] : [row.name, ...(row.alias ? [row.alias] : [])].map((n) => n.toLowerCase()),
+    ),
+  );
+  return rows.map((row) =>
+    row.local && nonLocal.has(row.name.toLowerCase()) ? resolve(msg("Local command")) : undefined,
+  );
+}
+
 export function readProviderConfigText(config: unknown, key: string): string | null {
   if (config === null || typeof config !== "object") return null;
   const value = (config as Record<string, unknown>)[key];

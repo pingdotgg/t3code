@@ -118,6 +118,7 @@ export function EnvironmentMatrix<Row extends MatrixRow>(props: {
               key={row.key}
               leading={props.renderIcon(row)}
               title={row.name}
+              {...(row.subtitle === undefined ? {} : { detail: row.subtitle })}
               aside={props.aside?.(row) ?? null}
               note={note}
               oneLine
@@ -291,6 +292,7 @@ function StateMark({ state }: { readonly state: MatrixState }) {
 /** A plain row of the list and of a row's own page. */
 export function MatrixListRow(props: {
   readonly title: string;
+  readonly detail?: string | undefined;
   readonly tone?: "action" | "danger";
   readonly aside?: MatrixAside | null;
   readonly note?: MatrixNote | null | undefined;
@@ -390,6 +392,11 @@ export function MatrixListRow(props: {
             </View>
           )}
         </View>
+        {props.detail == null ? null : (
+          <Text fontSize={size("footnote")} color={theme.muted} numberOfLines={lines}>
+            {props.detail}
+          </Text>
+        )}
         {note == null ? null : (
           <View layout={{ flexDirection: "row", alignItems: "center", gap: 7 }}>
             {note.dot === undefined ? null : <ProviderStatusDot tone={note.dot} />}

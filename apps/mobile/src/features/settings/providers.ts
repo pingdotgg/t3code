@@ -6,6 +6,7 @@ import {
   createProvidersEnvironmentsAtom,
   providersEnvironmentsInScope,
 } from "@t3tools/client-runtime/providers-matrix";
+import { useMessages } from "gt-react-native";
 
 import { environmentPresentations } from "../../state/presentation";
 import { serverEnvironment } from "../../state/server";
@@ -22,6 +23,7 @@ export const acpAgentSearchAtom = createAcpAgentSearchAtom(serverEnvironment.sea
 
 /** The environments and project the Settings filter counts, and their provider accounts. */
 export function useProviderAccounts() {
+  const m = useMessages();
   const { selectedIds, selectedProjectKey, projectGroups } = useSettingsEnvironmentFilter();
   const presentations = useAtomValue(environmentPresentations.presentationsAtom);
   const all = useAtomValue(
@@ -31,7 +33,7 @@ export function useProviderAccounts() {
   return {
     environments,
     online: environments.filter((environment) => environment.online),
-    rows: buildProviderRows(environments, projectGroups, selectedProjectKey),
+    rows: buildProviderRows(environments, projectGroups, selectedProjectKey, m),
     projectSelected: selectedProjectKey !== null,
   };
 }

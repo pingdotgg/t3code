@@ -17,7 +17,7 @@ import {
 } from "@t3tools/contracts/server";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
-import { type M, msg, type Msg, part, plural } from "gt-i18n";
+import { type M, mSource, msg, type Msg, part, plural } from "gt-i18n";
 
 import type {
   EnvironmentPresentation,
@@ -36,6 +36,8 @@ import { providerClients } from "./providerClients.ts";
 import {
   deriveProviderInstanceRows,
   describeProviderInstance,
+  isLocalAcpRow,
+  localAcpRowLabels,
   type ProviderInstanceEnablement,
   type ProviderInstanceRow,
   readProviderConfigText,
@@ -348,6 +350,7 @@ export function buildProviderRows(
   environments: ReadonlyArray<ProvidersEnvironment>,
   groups: ProjectGroups,
   selectedProjectKey: string | null,
+  resolve: M = mSource,
 ): ReadonlyArray<ProviderAccountRow> {
   const byProvider = new Map<string, ProviderCell[]>();
   for (const environment of environments) {
@@ -382,7 +385,7 @@ export function buildProviderRows(
     return index < 0 ? providerClients.definitions.length : index;
   };
   const rank = (states: Iterable<MatrixState>) => ([...states].some(needsAttention) ? 0 : 1);
-  return [...byProvider.values()]
+  const rows = [...byProvider.values()]
     .map((cells) => ({
       driver: cells[0]!.instance.driver,
       rank: rank(cells.map(({ state }) => state)),
@@ -397,6 +400,24 @@ export function buildProviderRows(
             Number(left.cells.some(({ instance }) => instance.isDefault)),
       ),
     );
+  const labels = localAcpRowLabels(
+    rows.map((row) => ({
+      name: row.name,
+      local: row.cells.every(({ instance }) => isLocalAcpRow(instance)),
+      ...(row.grid === undefined ? {} : { alias: row.grid.name }),
+    })),
+    resolve,
+  );
+  return rows.map((row, index) => {
+    const label = labels[index];
+    return label === undefined
+      ? row
+      : {
+          ...row,
+          subtitle: label,
+          grid: { name: row.name, detail: [label, row.detail].filter(Boolean).join(" · ") },
+        };
+  });
 }
 
 function accountRows(

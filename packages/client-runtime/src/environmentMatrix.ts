@@ -39,6 +39,8 @@ export type MatrixState =
 export interface MatrixRow {
   readonly key: string;
   readonly name: string;
+  /** A second line shown in plain rows without replacing the trailing environment count. */
+  readonly subtitle?: string | undefined;
   /** A second line that tells it from a row with the same name, such as its project. */
   readonly detail?: string | undefined;
   readonly detailTone?: "warning";
@@ -177,7 +179,7 @@ export function matrixRowLabel(
 ): string {
   return [
     row.name,
-    ...(row.detail === undefined ? [] : [row.detail]),
+    ...[row.subtitle, row.detail].filter((text): text is string => text !== undefined),
     ...environments.map((environment) => {
       const state = resolve(matrixStateLabel(matrixState(row, environment)));
       return environments.length === 1 ? state : `${environment.label}: ${state}`;

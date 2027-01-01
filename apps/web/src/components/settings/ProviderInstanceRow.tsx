@@ -30,6 +30,7 @@ const DOT_CLASS_NAMES = {
 /** A provider beside the open one: its version, and whether it is signed in and working. */
 export function ProviderInstanceRow({
   instance,
+  detail,
   provider,
   projectOverride,
   isUpdateDispatching,
@@ -37,6 +38,7 @@ export function ProviderInstanceRow({
   onSelect,
 }: {
   readonly instance: ProviderInstanceConfig;
+  readonly detail?: string | undefined;
   readonly provider: ServerProvider | undefined;
   readonly projectOverride: Pick<ProjectOverrideControl, "effectiveEnabled" | "mixed"> | undefined;
   readonly isUpdateDispatching: boolean;
@@ -99,6 +101,9 @@ export function ProviderInstanceRow({
             </>
           ) : null}
         </span>
+        {detail ? (
+          <span className="block truncate text-xs text-muted-foreground">{detail}</span>
+        ) : null}
         <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
           <span
             aria-hidden

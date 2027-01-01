@@ -1,7 +1,9 @@
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { matrixCount } from "./environmentMatrix.ts";
 import type { ProviderInstanceConfig } from "@t3tools/contracts/providerInstance";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
+import { type M, mSource } from "gt-i18n";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -210,5 +212,108 @@ describe("provider accounts across environments", () => {
     expect(visit(environment("mac", [{ auth: { ...maya, endpoint } }]))).toEqual(["mac"]);
     expect(visit(unread)).toEqual(["mac"]);
     expect(visit(mac)).toBeNull();
+  });
+
+  it("labels a local ACP row only when a non-local row shares its displayed name", () => {
+    const env: ProvidersEnvironment = {
+      environmentId: EnvironmentId.make("mac"),
+      label: "mac",
+      machine: "server",
+      online: true,
+      canManage: true,
+      canWriteSettings: true,
+      config: {
+        environment: { label: "mac", capabilities: {} },
+        settings: {
+          ...DEFAULT_SERVER_SETTINGS,
+          providerInstances: {
+            codex: { driver: "codex", enabled: false },
+            claudeAgent: { driver: "claudeAgent", enabled: true },
+            claude_work: { driver: "claudeAgent", enabled: true, displayName: "Work" },
+            "acp-local-match": {
+              driver: "acpRegistry",
+              enabled: true,
+              displayName: "Alpha Agent",
+              config: { source: "local", commandPath: "/usr/local/bin/alpha" },
+            },
+            "acp-registry-match": {
+              driver: "acpRegistry",
+              enabled: true,
+              displayName: "alpha agent",
+              config: { agentId: "alpha-agent" },
+            },
+            "acp-local-unique": {
+              driver: "acpRegistry",
+              enabled: true,
+              displayName: "Unique Local",
+              config: { source: "local", commandPath: "/usr/local/bin/unique" },
+            },
+            "acp-local-twin-1": {
+              driver: "acpRegistry",
+              enabled: true,
+              displayName: "Twin Local",
+              config: { source: "local", commandPath: "/usr/local/bin/twin1" },
+            },
+            "acp-local-twin-2": {
+              driver: "acpRegistry",
+              enabled: true,
+              displayName: "Twin Local",
+              config: { source: "local", commandPath: "/usr/local/bin/twin2" },
+            },
+            "acp-local-builtin": {
+              driver: "acpRegistry",
+              enabled: true,
+              displayName: "Claude",
+              config: { source: "local", commandPath: "/usr/local/bin/local-claude" },
+            },
+            "acp-local-grid-alias": {
+              driver: "acpRegistry",
+              enabled: true,
+              displayName: "Work",
+              config: { source: "local", commandPath: "/usr/local/bin/work" },
+            },
+          } as unknown as Record<string, ProviderInstanceConfig>,
+        },
+      } as unknown as ProvidersEnvironment["config"],
+      providers: [],
+    };
+
+    const acpRows = buildProviderRows([env], [], null)
+      .filter(({ driver }) => driver === "acpRegistry")
+      .map(({ name, subtitle, grid }) => ({ name, subtitle, grid }));
+    expect(acpRows).toEqual([
+      {
+        name: "Alpha Agent",
+        subtitle: "Local command",
+        grid: { name: "Alpha Agent", detail: "Local command" },
+      },
+      { name: "Unique Local", subtitle: undefined, grid: undefined },
+      { name: "Twin Local", subtitle: undefined, grid: undefined },
+      { name: "Twin Local", subtitle: undefined, grid: undefined },
+      {
+        name: "Claude",
+        subtitle: "Local command",
+        grid: { name: "Claude", detail: "Local command" },
+      },
+      { name: "Work", subtitle: "Local command", grid: { name: "Work", detail: "Local command" } },
+      { name: "alpha agent", subtitle: undefined, grid: undefined },
+    ]);
+
+    // Multi-environment narrow phone rows keep the trailing environment label alongside `subtitle`.
+    const multiEnv = [env, environment("mini", [])];
+    const alphaOnMac = buildProviderRows(multiEnv, [], null).find(
+      ({ driver, name }) => driver === "acpRegistry" && name === "Alpha Agent",
+    );
+    expect(alphaOnMac?.subtitle).toBe("Local command");
+    expect(matrixCount(alphaOnMac!, multiEnv)).toBe("mac");
+
+    const german = ((value: unknown) =>
+      value === "Local command" ? "Lokaler Befehl" : mSource(value as never)) as M;
+    const localized = buildProviderRows([env], [], null, german)
+      .filter(({ driver }) => driver === "acpRegistry")
+      .find(({ name }) => name === "Alpha Agent");
+    expect(localized?.name).toBe("Alpha Agent");
+    expect(localized?.subtitle).toBe("Lokaler Befehl");
+    expect(localized?.grid).toEqual({ name: "Alpha Agent", detail: "Lokaler Befehl" });
   });
 });
