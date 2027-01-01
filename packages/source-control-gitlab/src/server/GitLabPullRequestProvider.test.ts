@@ -2,11 +2,13 @@ import { VcsProcessExitError } from "@t3tools/contracts/vcs";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
+import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 
 import * as GitLabCli from "./GitLabCli.ts";
 import * as GitLabPullRequestCli from "./GitLabPullRequestCli.ts";
@@ -29,6 +31,7 @@ it.effect.each(["merge"] as const)(
                 // selected repository must still own every request and mutation.
                 const host = input.env?.GITLAB_HOST ?? otherHost;
                 const path = input.args[1];
+                const iid = Number(path?.match(/merge_requests\/(\d+)/)?.[1]);
                 const mutation =
                   input.args[0] === "mr" || (input.args.includes("POST") && path !== "graphql");
                 if (mutation) mergedHosts.push(host);
@@ -41,6 +44,11 @@ it.effect.each(["merge"] as const)(
                           project: {
                             mergeRequests: {
                               nodes: [
+                                {
+                                  iid: "8",
+                                  diffStatsSummary: { additions: 5, deletions: 3 },
+                                  headPipeline: { status: "SUCCESS" },
+                                },
                                 { iid: "7", diffStatsSummary: { additions: 2, deletions: 1 } },
                               ],
                             },
@@ -54,9 +62,9 @@ it.effect.each(["merge"] as const)(
                       }
                     : path?.includes("merge_requests/")
                       ? {
-                          iid: 7,
-                          title: "Merge request 7",
-                          web_url: `https://${host}/acme/web/-/merge_requests/7`,
+                          iid,
+                          title: `Merge request ${iid}`,
+                          web_url: `https://${host}/acme/web/-/merge_requests/${iid}`,
                           source_branch: "feature",
                           target_branch: "main",
                           created_at: "2026-07-01T00:00:00Z",
@@ -99,7 +107,19 @@ it.effect.each(["merge"] as const)(
         deletions: 1,
       });
       assert.isDefined(provider.getChangeRequestSummary);
-      expect((yield* provider.getChangeRequestSummary(reference)).additions).toBe(2);
+      const summary = provider.getChangeRequestSummary;
+      const readsBeforeSummaries = readHosts.length;
+      const first = yield* summary(reference).pipe(Effect.forkChild);
+      yield* TestClock.adjust("5 millis");
+      const second = yield* summary({ ...reference, number: 8 }).pipe(Effect.forkChild);
+      yield* TestClock.adjust("10 millis");
+      const summaries = [yield* Fiber.join(first), yield* Fiber.join(second)];
+      expect(summaries.map((mr) => [mr.number, mr.additions, mr.checksState])).toEqual([
+        [7, 2, null],
+        [8, 5, "passing"],
+      ]);
+      // One REST read per MR, one shared approval/pipeline query and one shared line-count query.
+      expect(readHosts.length - readsBeforeSummaries).toBe(4);
       assert.isDefined(provider.listChangeRequestStats);
       expect(
         yield* provider.listChangeRequestStats({ ...reference, changeRequests: [reference] }),
@@ -121,7 +141,7 @@ it.effect.each(["merge"] as const)(
         url: `https://${selectedHost}/acme/web/-/merge_requests/7`,
         mutatedHosts: [selectedHost],
       });
-    }).pipe(Effect.provide(NodeCrypto.layerDigest)),
+    }).pipe(Effect.provide(Layer.merge(NodeCrypto.layerDigest, SourceControlRateLimit.layer))),
 );
 
 it.effect(
@@ -353,7 +373,7 @@ it.effect(
       expect(
         yield* Effect.result(provider.rerunChecks({ ...reference, checks: [limited] })),
       ).toMatchObject({ _tag: "Failure", failure: { reason: "rate-limited" } });
-    }).pipe(Effect.provide(NodeCrypto.layerDigest)),
+    }).pipe(Effect.provide(Layer.merge(NodeCrypto.layerDigest, SourceControlRateLimit.layer))),
 );
 
 describe("getChangeRequest base freshness", () => {
@@ -647,7 +667,7 @@ describe("optional activity reads", () => {
   const webUrl = "https://git.acme.dev/acme/web/-/merge_requests/7";
   const currentRefs = { baseSha: "base2", startSha: "start2", headSha: "head2" };
   const reads = {
-    getMergeRequestDetail: () =>
+    getMergeRequestBase: () =>
       Effect.succeed({
         number: 7,
         title: "Merge request 7",
@@ -825,7 +845,6 @@ describe("optional activity reads", () => {
 
   it.effect("marks a thread outdated once the merge request's diff moves past it", () =>
     Effect.gen(function* () {
-      let detailReads = 0;
       const thread = (id: string) => ({
         id,
         path: "src/a.ts",
@@ -840,9 +859,9 @@ describe("optional activity reads", () => {
           Layer.mock(GitLabPullRequestCli.GitLabPullRequestCli)({
             ...reads,
             getMergeRequestDetail: () =>
-              Effect.map(reads.getMergeRequestDetail(), (detail) => ({
+              Effect.map(reads.getMergeRequestBase(), (detail) => ({
                 ...detail,
-                diffRefs: ++detailReads === 1 ? { ...currentRefs, headSha: "head1" } : currentRefs,
+                diffRefs: { ...currentRefs, headSha: "head1" },
               })),
             listDiscussions: () =>
               Effect.succeed({
@@ -886,7 +905,7 @@ describe("optional activity reads", () => {
                 }),
               ),
             listReactions: () => Effect.fail(new GitLabCli.GitLabCliCommandError(context)),
-            getMergeRequestDetail: () => Effect.fail(new GitLabCli.GitLabCliCommandError(context)),
+            getMergeRequestBase: () => Effect.fail(new GitLabCli.GitLabCliCommandError(context)),
           }),
         ),
       );
@@ -950,7 +969,7 @@ describe("review decisions", () => {
               cursorAdvance: 2,
             }),
           ...overrides,
-          getMergeRequestDetail: () => Effect.succeed(detail),
+          getMergeRequestBase: () => Effect.succeed(detail),
           getListStates,
           listMergeRequestStats: () =>
             Effect.succeed([{ repository: "acme/web", number: 7, additions: 40, deletions: 2 }]),
@@ -982,7 +1001,9 @@ describe("review decisions", () => {
         });
         const listed = yield* provider.listChangeRequests(listing);
         assert.isDefined(provider.getChangeRequestSummary);
-        const summary = yield* provider.getChangeRequestSummary(reference);
+        const read = yield* provider.getChangeRequestSummary(reference).pipe(Effect.forkChild);
+        yield* TestClock.adjust("10 millis");
+        const summary = yield* Fiber.join(read);
 
         expect(listed.items.map(({ reviewDecision }) => reviewDecision)).toEqual([
           "approved",
@@ -1060,6 +1081,35 @@ describe("review decisions", () => {
       }),
   );
 
+  it.effect("reports throttled summary reads without failing another checkout's batch", () =>
+    Effect.gen(function* () {
+      const provider = yield* providerWith(({ cwd }) =>
+        cwd === reference.cwd
+          ? Effect.fail(
+              new GitLabCli.GitLabCliRateLimitError({
+                command: "glab",
+                cwd,
+                operation: "execute",
+                cause: null,
+              }),
+            )
+          : Effect.succeed(new Map([[7, { checksState: "passing" as const }]])),
+      );
+      assert.isDefined(provider.getChangeRequestSummary);
+      const reads = yield* Effect.all(
+        [
+          Effect.result(provider.getChangeRequestSummary(reference)),
+          provider.getChangeRequestSummary({ ...reference, cwd: "/other" }),
+        ],
+        { concurrency: 2 },
+      ).pipe(Effect.forkChild);
+      yield* TestClock.adjust("10 millis");
+      const [limited, other] = yield* Fiber.join(reads);
+      expect(limited).toMatchObject({ _tag: "Failure", failure: { reason: "rate-limited" } });
+      expect(other.checksState).toBe("passing");
+    }),
+  );
+
   it.effect.each([
     {
       failure: "a failed read",
@@ -1075,7 +1125,9 @@ describe("review decisions", () => {
       const provider = yield* providerWith(() => Effect.fail(error));
       const listed = yield* provider.listChangeRequests(listing);
       assert.isDefined(provider.getChangeRequestSummary);
-      const summary = yield* provider.getChangeRequestSummary(reference);
+      const read = yield* provider.getChangeRequestSummary(reference).pipe(Effect.forkChild);
+      yield* TestClock.adjust("10 millis");
+      const summary = yield* Fiber.join(read);
 
       expect(listed.items.map(({ reviewDecision }) => reviewDecision)).toEqual([
         undefined,
