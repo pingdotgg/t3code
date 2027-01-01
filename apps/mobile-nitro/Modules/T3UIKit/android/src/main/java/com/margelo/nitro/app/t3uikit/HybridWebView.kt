@@ -6,6 +6,8 @@ import android.graphics.Color
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.view.MotionEvent
+import android.view.ViewConfiguration
 import android.webkit.JavascriptInterface
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceError
@@ -20,6 +22,7 @@ import com.margelo.nitro.renderer.AndroidHost
 import com.margelo.nitro.renderer.NativeView
 import com.margelo.nitro.renderer.ViewOperations
 import com.margelo.nitro.renderer.ViewState
+import kotlin.math.abs
 
 class HybridWebView
 private constructor(
@@ -79,6 +82,36 @@ private constructor(
       webView.webChromeClient = fullscreenVideo
     }
 
+  private val touchSlop = ViewConfiguration.get(webView.context).scaledTouchSlop
+  private var downX = 0f
+  private var downY = 0f
+  private var lastY = 0f
+  private var keepsGesture = false
+
+  // apps/mobile's rule (patches/react-native-webview): the page keeps sideways drags and pinches until every
+  // finger lifts. The chat gets a vertical drag once the page cannot scroll further that way.
+  private fun yieldsToParent(event: MotionEvent): Boolean {
+    when (event.actionMasked) {
+      MotionEvent.ACTION_DOWN -> {
+        downX = event.x
+        downY = event.y
+        lastY = downY
+        keepsGesture = false
+      }
+      MotionEvent.ACTION_POINTER_DOWN -> keepsGesture = true
+      MotionEvent.ACTION_MOVE -> {
+        val dy = event.y - lastY
+        lastY = event.y
+        val distanceX = abs(event.x - downX)
+        val distanceY = abs(event.y - downY)
+        if (keepsGesture || maxOf(distanceX, distanceY) <= touchSlop) return false
+        if (distanceX > distanceY) keepsGesture = true
+        else return !scrollEnabled || (dy != 0f && !webView.canScrollVertically(if (dy > 0) -1 else 1))
+      }
+    }
+    return false
+  }
+
   override fun afterUpdate() {
     nativeState.afterUpdate()
     if (!dirtySource) return
@@ -129,8 +162,12 @@ private constructor(
     }
   }
 
-  @SuppressLint("SetJavaScriptEnabled")
+  @SuppressLint("SetJavaScriptEnabled", "ClickableViewAccessibility")
   private fun configureWebView() {
+    webView.setOnTouchListener { _, event ->
+      if (nested) webView.requestDisallowInterceptTouchEvent(!yieldsToParent(event))
+      false
+    }
     webView.setBackgroundColor(Color.TRANSPARENT)
     webView.settings.apply {
       javaScriptEnabled = this@HybridWebView.javaScriptEnabled
