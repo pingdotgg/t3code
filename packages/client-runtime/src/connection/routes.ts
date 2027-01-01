@@ -133,6 +133,20 @@ function routeHttpProtocol(httpBaseUrl: string | null): "http:" | "https:" | nul
   return protocol === "http:" || protocol === "https:" ? protocol : null;
 }
 
+/**
+ * Converts an `http://` or `https://` URL (case-insensitive) to `ws://` or `wss://`.
+ * Leaves non-HTTP(S) strings unchanged.
+ */
+export function httpToWebSocketUrl(httpBaseUrl: string): string {
+  if (/^https:\/\//i.test(httpBaseUrl)) {
+    return `wss://${httpBaseUrl.slice("https://".length)}`;
+  }
+  if (/^http:\/\//i.test(httpBaseUrl)) {
+    return `ws://${httpBaseUrl.slice("http://".length)}`;
+  }
+  return httpBaseUrl;
+}
+
 const hostnameOf = (httpBaseUrl: string): string =>
   readPlainHttpUrl(httpBaseUrl)?.hostname ?? new URL(httpBaseUrl).hostname;
 
@@ -391,6 +405,9 @@ export function mergeLearnedRoutes(input: {
     reported.set(url.origin, url);
     if (endpoint.kind === "tailnet") tailscaleOrigins.add(url.origin);
   }
+  const ownerIds = new Set(
+    saved.flatMap((route) => (isLearned(route) ? [] : [connectionRouteId(route.target)])),
+  );
   const known = new Set(
     saved.flatMap((route) => {
       const url = routeHttpBaseUrl(route);
@@ -408,6 +425,15 @@ export function mergeLearnedRoutes(input: {
       ];
     }
     if (origin === null || !reported.has(origin) || known.has(origin)) return [];
+    const routeId = connectionRouteId(route.target);
+    const ownerId = credentialConnectionId(routeId);
+    if (
+      isRelayLearnedRoute(route)
+        ? !ownerIds.has(RELAY_ROUTE_ID)
+        : ownerId !== routeId && !ownerIds.has(ownerId)
+    ) {
+      return [];
+    }
     if (sendsTokenInClear(saved, route, tailscaleOrigins.has(origin))) return [];
     known.add(origin);
     return [withNetwork(route, tailscaleOrigins.has(origin))];

@@ -608,7 +608,7 @@ export const make = Effect.gen(function* () {
   const headerAddressStore = yield* HeaderAddressStore.HeaderAddressStore;
   // Read by the first connect, when a store in the connection catalog has loaded anyway.
   const headerAddresses = yield* headerAddressStore.load.pipe(
-    Effect.map((addresses) => new Set(addresses)),
+    Effect.map((addresses) => new Set(addresses.map(canonicalHttpOrigin))),
     Effect.uninterruptible,
     Effect.cached,
   );
@@ -617,11 +617,12 @@ export const make = Effect.gen(function* () {
     address: string,
     opens: boolean,
   ) {
+    const key = canonicalHttpOrigin(address);
     const known = yield* headerAddresses;
-    if (known.has(address) === opens) return;
-    if (opens) known.add(address);
-    else known.delete(address);
-    yield* headerAddressStore.set(environmentId, address, opens);
+    if (known.has(key) === opens) return;
+    if (opens) known.add(key);
+    else known.delete(key);
+    yield* headerAddressStore.set(environmentId, key, opens);
   });
 
   const dpopToken = ({ httpAuthorization }: PreparedConnection) =>
@@ -728,7 +729,7 @@ export const make = Effect.gen(function* () {
     const scope = yield* Scope.Scope;
     const headerScope = yield* Scope.fork(scope);
     const ticketScope = yield* Scope.fork(scope);
-    const headersWork = (yield* headerAddresses).has(address);
+    const headersWork = (yield* headerAddresses).has(canonicalHttpOrigin(address));
     let first: RouteConnection | undefined;
     let ticketOpens = false;
     // "synchronizing" gives the attempt more time, once per route. It is reported when the ticket

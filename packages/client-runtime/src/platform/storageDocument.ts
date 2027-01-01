@@ -9,7 +9,12 @@ import {
   ConnectionProfile,
 } from "../connection/catalog.ts";
 import { type ConnectionTarget, PersistedConnectionTarget } from "../connection/model.ts";
-import { connectionRouteId, RELAY_ROUTE_ID, routesAfterRemoving } from "../connection/routes.ts";
+import {
+  canonicalHttpOrigin,
+  connectionRouteId,
+  RELAY_ROUTE_ID,
+  routesAfterRemoving,
+} from "../connection/routes.ts";
 import * as TokenStore from "../authorization/tokenStore.ts";
 import { StoredPullRequestRoutingPermission } from "../connection/pullRequestRoutingPermissions.ts";
 
@@ -357,13 +362,15 @@ export function setHeaderAddressInCatalog(
 ): ConnectionCatalogDocument {
   // Removed while it connected.
   if (!document.targets.some((target) => target.environmentId === environmentId)) return document;
+  const origin = canonicalHttpOrigin(httpBaseUrl);
   const others = (document.headerAddresses ?? []).filter(
     (entry) => entry.environmentId !== environmentId,
   );
   const own = (document.headerAddresses ?? []).filter(
-    (entry) => entry.environmentId === environmentId && entry.httpBaseUrl !== httpBaseUrl,
+    (entry) =>
+      entry.environmentId === environmentId && canonicalHttpOrigin(entry.httpBaseUrl) !== origin,
   );
-  if (opens) own.push({ environmentId, httpBaseUrl });
+  if (opens) own.push({ environmentId, httpBaseUrl: origin });
   return {
     ...document,
     headerAddresses: [...others, ...own.slice(-MAX_HEADER_ADDRESSES_PER_ENVIRONMENT)],

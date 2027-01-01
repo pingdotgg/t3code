@@ -7,6 +7,7 @@ import * as Layer from "effect/Layer";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { RelayMobileClientId } from "@t3tools/contracts/relay";
 import {
+  BearerConnectionTarget,
   EnvironmentSupervisor,
   AVAILABLE_CONNECTION_STATE,
   PrimaryConnectionTarget,
@@ -307,6 +308,75 @@ describe("mobile cloud link environment client", () => {
       expect(bodies[4]).toMatchObject({
         cloudUserId: "user_123",
         environmentCredential: "environment-credential",
+      });
+    }),
+  );
+
+  it.effect("converts uppercase HTTPS bearer URLs to wss:// in the link proof payload", () =>
+    Effect.gen(function* () {
+      const linkProofBodies: Array<unknown> = [];
+      const fetchMock = vi.fn((url: string | URL, init?: RequestInit) => {
+        if (String(url).endsWith("/api/connect/link-proof")) {
+          linkProofBodies.push(JSON.parse(requestBodyText(init?.body)));
+          return Promise.resolve(Response.json(validLinkProof()));
+        }
+        if (String(url).endsWith("/v1/client/environment-link-challenges")) {
+          return Promise.resolve(Response.json(validLinkChallengeResponse()));
+        }
+        if (String(url).endsWith("/v1/client/environment-links")) {
+          return Promise.resolve(Response.json(validLinkResponse()));
+        }
+        if (String(url).endsWith("/api/connect/preferences")) {
+          return Promise.resolve(Response.json(linkStateResponse()));
+        }
+        return Promise.resolve(
+          Response.json({ ok: true, endpointRuntimeStatus: { status: "configured" } }),
+        );
+      });
+      vi.stubGlobal("fetch", fetchMock);
+
+      const target = new BearerConnectionTarget({
+        environmentId: savedConnection.environmentId,
+        label: savedConnection.environmentLabel,
+        connectionId: "bearer:env-1:https://box.example",
+      });
+      const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
+        target,
+        state: yield* SubscriptionRef.make(AVAILABLE_CONNECTION_STATE),
+        session: yield* SubscriptionRef.make(Option.none<RpcSession>()),
+        prepared: yield* SubscriptionRef.make(
+          Option.some<PreparedConnection>({
+            environmentId: savedConnection.environmentId,
+            label: savedConnection.environmentLabel,
+            httpBaseUrl: "HTTPS://BOX.EXAMPLE:443/",
+            socketUrl: "wss://BOX.EXAMPLE:443/ws",
+            httpAuthorization: { _tag: "Bearer", token: "local-bearer" },
+            target,
+          }),
+        ),
+        connect: Effect.void,
+        disconnect: Effect.void,
+        retryNow: Effect.void,
+      });
+
+      yield* withCloudServices(
+        linkEnvironmentToCloudWithPreference({
+          clerkToken: "clerk-token",
+          liveActivitiesEnabled: true,
+        }).pipe(Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor)),
+      );
+
+      expect(linkProofBodies).toHaveLength(1);
+      expect(linkProofBodies[0]).toMatchObject({
+        endpoint: {
+          httpBaseUrl: "HTTPS://BOX.EXAMPLE:443/",
+          wsBaseUrl: "wss://BOX.EXAMPLE:443/",
+          providerKind: "manual",
+        },
+        origin: {
+          localHttpHost: "127.0.0.1",
+          localHttpPort: 443,
+        },
       });
     }),
   );

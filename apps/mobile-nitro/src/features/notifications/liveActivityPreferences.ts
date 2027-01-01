@@ -1,4 +1,4 @@
-import { EnvironmentSupervisor } from "@t3tools/client-runtime/connection";
+import { EnvironmentSupervisor, httpToWebSocketUrl } from "@t3tools/client-runtime/connection";
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
 import { findErrorTraceId } from "@t3tools/client-runtime/errors";
 import { ManagedRelay, relayRequestFailureDetail } from "@t3tools/client-runtime/relay";
@@ -183,9 +183,7 @@ const linkEnvironmentToCloudWithPreference = Effect.fn(
   }
   const { environmentId, httpBaseUrl, target } = prepared.value;
   const wsBaseUrl =
-    target._tag === "PrimaryConnectionTarget"
-      ? target.wsBaseUrl
-      : httpBaseUrl.replace(/^http/, "ws");
+    target._tag === "PrimaryConnectionTarget" ? target.wsBaseUrl : httpToWebSocketUrl(httpBaseUrl);
   const relayUrl = RELAY_URL;
 
   yield* executeConnectedEnvironmentHttpRequest({

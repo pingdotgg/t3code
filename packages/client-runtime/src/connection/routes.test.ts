@@ -18,6 +18,7 @@ import {
   connectionRouteLabelText,
   credentialConnectionId,
   findRouteToSameAddress,
+  httpToWebSocketUrl,
   insertRoute,
   entryWithRoutes,
   mergeLearnedRoutes,
@@ -159,6 +160,15 @@ describe("connection routes", () => {
     expect(
       findRouteToSameAddress([savedHttps], direct("other-port", "https://box.ts.net:8443/")),
     ).toBeUndefined();
+  });
+
+  it("converts HTTP(S) URLs to WebSocket URLs case-insensitively", () => {
+    expect(httpToWebSocketUrl("https://box.example.test/")).toBe("wss://box.example.test/");
+    expect(httpToWebSocketUrl("http://192.168.1.10:3773/")).toBe("ws://192.168.1.10:3773/");
+    expect(httpToWebSocketUrl("HTTPS://BOX.EXAMPLE:443/")).toBe("wss://BOX.EXAMPLE:443/");
+    expect(httpToWebSocketUrl("HTTP://192.168.1.10:80/path")).toBe("ws://192.168.1.10:80/path");
+    expect(httpToWebSocketUrl("wss://already.example.test/")).toBe("wss://already.example.test/");
+    expect(httpToWebSocketUrl("")).toBe("");
   });
 });
 
@@ -444,5 +454,27 @@ describe("learned routes", () => {
       "HTTP://10.0.0.42:3773/",
     );
     expect(sendsTokenInClear([stale, PUBLIC, RELAY], stale)).toBe(true);
+  });
+
+  it("drops an orphaned learned route whose owner ID is missing and re-learns it under the active route", () => {
+    const currentOwner = direct(
+      `bearer:${ENVIRONMENT_ID}:https://box.example.test`,
+      "https://box.example.test/",
+    );
+    const orphaned = learned(
+      `learned:${ENVIRONMENT_ID}:https://box.tail123.ts.net@bearer:${ENVIRONMENT_ID}`,
+      "https://box.tail123.ts.net/",
+    );
+    const entry = entryWithRoutes(relayOnly, [orphaned, currentOwner]);
+    const next = mergeLearnedRoutes({
+      entry,
+      activeRoute: currentOwner,
+      reported: [{ httpBaseUrl: "https://box.tail123.ts.net/", kind: "tailnet" }],
+      allowInsecure: true,
+    });
+    expect(ids(next)).toEqual([
+      `learned:${ENVIRONMENT_ID}:https://box.tail123.ts.net@bearer:${ENVIRONMENT_ID}:https://box.example.test`,
+      `bearer:${ENVIRONMENT_ID}:https://box.example.test`,
+    ]);
   });
 });
