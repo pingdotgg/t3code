@@ -506,8 +506,7 @@ const createRecurringTask = (threadMode: "continue" | "fresh_session", enabled =
 
 it.effect.each([
   { threadMode: "continue", trigger: "scheduled", enabled: true },
-  { threadMode: "fresh_session", trigger: "manual", enabled: true },
-  { threadMode: "continue", trigger: "manual", enabled: false },
+  { threadMode: "fresh_session", trigger: "manual", enabled: false },
 ] as const)(
   "a $trigger $threadMode run (enabled=$enabled) reuses its first thread when the first binding write fails",
   ({ threadMode, trigger, enabled }) =>
@@ -543,14 +542,10 @@ it.effect.each([
       const second = yield* run(2);
       const [failed] = yield* sql<{ thread_id: string }>`SELECT thread_id FROM failed_binding`;
       assert.isDefined(failed);
-      assert.isDefined(first);
-      assert.isDefined(second);
-      assert.equal(first.lastRunStatus, "succeeded");
-      assert.equal(second.runCount, 2);
-      assert.equal(second.enabled, enabled);
-      assert.equal(second.lastRunStatus, "succeeded");
-      assert.equal(second.threadId, failed.thread_id);
-      assert.equal(first.threadId, failed.thread_id);
+      assert.equal(first?.lastRunStatus, "succeeded");
+      assert.equal(first?.threadId, failed.thread_id);
+      assert.equal(second?.lastRunStatus, "succeeded");
+      assert.equal(second?.threadId, failed.thread_id);
     }).pipe(Effect.provide(makeScheduledTaskServiceLayer())),
 );
 

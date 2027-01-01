@@ -1007,12 +1007,13 @@ export const layer = Layer.effect(
     const awaitsPreparationRetry = sql`(next_run_at IS NOT NULL
       AND pending_outcome_message_id IS NOT NULL AND last_run_status = 'failed' AND ${usedOnce})`;
 
-    // Recover a first binding before releasing an unedited launch. The queued snapshot
-    // predates the mode chosen at dispatch, and a later edit may have unbound the thread.
+    // Recover a first binding before the running marker goes. The queued snapshot predates the
+    // mode chosen at dispatch. An edit or pause since then moves updated_at and wins; a task
+    // that was already paused when Run now started is still recovered.
     // A timed run or Run now keys its launch by its start instead of a delivery.
-    const recoveredThread = (directRunIds: ReadonlyArray<string>, enabled = true) => sql`
+    const recoveredThread = (directRunIds: ReadonlyArray<string>) => sql`
       CASE WHEN last_run_status = 'running' AND thread_id IS NULL AND thread_mode != 'new_thread'
-        AND enabled = ${enabled ? 1 : 0} AND updated_at = last_run_at
+        AND updated_at = last_run_at
       THEN (
         SELECT t.thread_id FROM orchestration_command_receipts r
         JOIN orchestration_v2_projection_threads t ON t.thread_id = r.aggregate_id
@@ -1964,7 +1965,7 @@ export const layer = Layer.effect(
             row?.thread_id === null
           ) {
             const [binding] = yield* sql<{ thread_id: string | null }>`
-              UPDATE scheduled_tasks SET thread_id = ${recoveredThread([commandId], trigger === "manual" ? active.enabled : true)}
+              UPDATE scheduled_tasks SET thread_id = ${recoveredThread([commandId])}
               WHERE task_id = ${active.id} AND created_at = ${active.createdAt}
                 AND project_id = ${active.projectId} AND last_run_at = ${startedAtIso}
                 AND last_run_webhook_delivery_id IS ${webhook?.deliveryId ?? null}
