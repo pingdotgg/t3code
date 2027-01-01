@@ -852,8 +852,9 @@ describe("AntigravityAdapter compaction", () => {
           yield* compact(ctrl, "First summary.", 41_000);
           yield* record("PLANNER_RESPONSE", "Going on.", 3_500);
           yield* reply(ctrl, "Going on.", 3_600);
-          yield* compact(ctrl, "Second summary.", 41_000);
-          // Recorded without tokens, so the second compaction never gets a count.
+          // Answered too soon to be read before the turn ends, and recorded without tokens.
+          yield* ctrl.emitSessionUpdate(usage(41_000));
+          yield* record("CHECKPOINT", "Second summary.", 41_000);
           yield* record("PLANNER_RESPONSE", "Done.");
           yield* reply(ctrl, "Done.", 3_600);
         }, Effect.orDie),
@@ -919,9 +920,8 @@ describe("AntigravityAdapter compaction", () => {
         rows: [
           "Reading.",
           ["First summary.", 41_000, 3_500],
-          "Going on.",
+          "Going on.Done.",
           ["Second summary.", 41_000, undefined],
-          "Done.",
         ],
         used: 3_600,
       });

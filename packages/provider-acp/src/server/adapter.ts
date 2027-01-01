@@ -11716,7 +11716,11 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               compactionCheck !== undefined,
             ) ?? Effect.undefined
           );
-          yield* emitRecordedCompactions(context, record?.compactions ?? [], false);
+          yield* emitRecordedCompactions(
+            context,
+            record?.compactions ?? [],
+            compactionCheck === undefined,
+          );
           const now = yield* DateTime.now;
           if (
             compactsContext &&
