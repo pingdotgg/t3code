@@ -55,11 +55,12 @@ import { runCachePersistence } from "./cachePersistence.ts";
 import * as ManagedRelay from "../relay/managedRelay.ts";
 import {
   isAuthorizationFailure,
+  isCurrentSession,
   request,
   subscribeDynamicWithInput,
   subscriptionRetryDelay,
 } from "../rpc/client.ts";
-import type { RpcSession } from "../rpc/session.ts";
+import { firstHostAnswer, type RpcSession } from "../rpc/session.ts";
 import { parseThreadKey, threadKey } from "./entities.ts";
 import {
   applyOrchestrationV2ProjectionEvent,
@@ -614,15 +615,26 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
   // closing the thread saves the latest state anyway, so this only bounds crash staleness.
   yield* runCachePersistence(persistence, persist, "2 minutes").pipe(Effect.forkScoped);
 
-  const setConnecting = SubscriptionRef.update(state, (current) =>
-    current.status === "deleted" || Option.isSome(current.error)
-      ? current
-      : {
-          ...current,
-          status: "synchronizing" as const,
-          error: Option.none(),
-        },
-  );
+  // The session that last caught this thread up. An opening socket can do so before its connection
+  // reports ready, and the stages in between must not take the thread out of "live" again.
+  let synchronizedSession: RpcSession | undefined;
+  const setConnecting = Effect.gen(function* () {
+    if (
+      synchronizedSession !== undefined &&
+      (yield* isCurrentSession(supervisor, synchronizedSession))
+    ) {
+      return;
+    }
+    yield* SubscriptionRef.update(state, (current) =>
+      current.status === "deleted" || Option.isSome(current.error)
+        ? current
+        : {
+            ...current,
+            status: "synchronizing" as const,
+            error: Option.none(),
+          },
+    );
+  });
   const setReady = SubscriptionRef.update(state, (current) =>
     current.status === "live" || current.status === "deleted" || Option.isSome(current.error)
       ? current
@@ -1195,6 +1207,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
   // A new attempt drops the previous attempt's held and late items (unapplied, so its cursor
   // replays them). Both run under applyLock: each batch lands wholly before or after an attempt.
   let attempt: unknown;
+  let attemptSession: RpcSession | undefined;
   let catchUp: OrchestrationV2ThreadStreamItem[] = [];
   const startAttempt = applyLock.withPermits(1)(
     Effect.sync(() => {
@@ -1214,6 +1227,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
           catchUp.push(item);
           if (item.kind === "synchronized") {
             completes = true;
+            synchronizedSession = attemptSession;
             // Set before the held items apply, so a save of them carries the id they came with.
             eventLogId = item.eventLogId ?? eventLogId;
           }
@@ -1834,7 +1848,19 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         // for an event-confirmed deletion, distinct from a cold open that got a 404.
         const recheckDeletion = current.status === "deleted" && httpMisses === 0;
 
-        const config = yield* Effect.option(session.initialConfig);
+        // Nothing is asked of an opening socket until its host has named this environment.
+        const host = yield* Effect.option(firstHostAnswer(session));
+        if (
+          Option.isNone(host) &&
+          Option.getOrNull(yield* SubscriptionRef.get(supervisor.session)) !== session
+        ) {
+          return yield* Effect.never;
+        }
+        // Every server that sends a bootstrap pages its snapshots.
+        const pagesSnapshots = Option.exists(
+          host,
+          (answer) => "kind" in answer || answer.threadSnapshotPagination === true,
+        );
         yield* Ref.set(awaitingCompletion, true);
         yield* markSynchronizing(session);
         yield* Ref.set(resumingLive, false);
@@ -1845,7 +1871,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
           !recheckDeletion &&
           Option.isNone(current.data) &&
           canLoadHistory &&
-          Option.exists(config, (value) => value.threadSnapshotPagination === true) &&
+          pagesSnapshots &&
           !(yield* Ref.getAndSet(socketOpenTried, true));
         yield* Ref.set(socketOnlyOpen, socketOnly);
 
@@ -1948,6 +1974,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
               acceptCompactItemBodies: true as const,
             };
             attempt = input;
+            attemptSession = session;
             return input;
           }),
         );
@@ -1976,6 +2003,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         }),
         retryExpectedFailureAfter: THREAD_SUBSCRIPTION_RETRY_DELAY,
         resubscribe: Stream.merge(foregroundResubscriptions, Stream.fromQueue(resubscribes)),
+        includeOpeningSession: true,
       },
     ).pipe(
       Stream.runForEachArray((items) =>

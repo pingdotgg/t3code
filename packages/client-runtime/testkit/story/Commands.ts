@@ -275,6 +275,38 @@ export const Commands = {
       }),
     ),
 
+  /** What `/api/auth/session` grants from now on, without reading it. */
+  prepareSession: (hostRef: HostRef, scopes: ReadonlyArray<AuthEnvironmentScope>): StoryStep =>
+    doStep(`set HTTP session grants on ${hostRef.environmentId}`, (state) => {
+      state.host(hostRef).setSessionOverride(exactGrant(scopes));
+    }),
+
+  /** Waits for the session to grant exactly `permissions`, having asked over HTTP `requests` times. */
+  expectSession: (
+    hostRef: HostRef,
+    expected: {
+      readonly permissions: ReadonlyArray<AuthEnvironmentScope>;
+      readonly requests: number;
+      readonly refresh?: boolean;
+    },
+  ): StoryStep =>
+    check(`session on ${hostRef.environmentId} (${expected.requests} requests)`, (state, ctx) =>
+      Effect.gen(function* () {
+        const sessionAtom = ctx.runtime.sessions.sessionStateAtom(hostRef.environmentId);
+        mountOnce(state, ctx, `session:${hostRef.environmentId}`, sessionAtom);
+        if (expected.refresh === true) state.atomRegistry.refresh(sessionAtom);
+        yield* awaitAtom(
+          state.atomRegistry,
+          sessionAtom,
+          (next) =>
+            AsyncResult.isSuccess(next) &&
+            !next.waiting &&
+            next.value.permissions?.join() === expected.permissions.join(),
+        );
+        expect(sessionRequestCount(state.host(hostRef))).toBe(expected.requests);
+      }),
+    ),
+
   gateSession: (
     hostRef: HostRef,
     scopes: ReadonlyArray<AuthEnvironmentScope>,

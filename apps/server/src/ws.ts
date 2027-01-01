@@ -69,6 +69,7 @@ import {
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2GetArchivedShellSnapshotInput,
   type OrchestrationV2ShellSnapshot,
+  type OrchestrationV2ShellBootstrap,
   type OrchestrationV2ShellStreamItem,
   type OrchestrationV2ThreadStreamItem,
   OrchestrationV2SearchThreadError,
@@ -1834,19 +1835,35 @@ const shellReads = new WeakMap<
   ShellRead
 >();
 
+/** What a shell `bootstrap` says about this server and the socket that asked for it. */
+type ShellHostIdentity = Pick<
+  OrchestrationV2ShellBootstrap,
+  "environmentId" | "serverVersion" | "databaseMigration" | "session"
+>;
+const ShellHost = Context.Reference<Effect.Effect<ShellHostIdentity> | undefined>(
+  "t3/ws/ShellHost",
+  {
+    defaultValue: () => undefined,
+  },
+);
+
 export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subscribeShell")(
-  function* (input: {
-    readonly afterSequence?: number;
-    readonly eventLogId?: string;
-    readonly httpSnapshotFallback?: true;
-    readonly knownProjectIdentities?: string;
-    readonly requestCompletionMarker?: boolean;
-    readonly omitIdleSubagents?: boolean;
-    readonly omitOlderSettled?: boolean;
-    readonly compactShell?: boolean;
-    readonly compactIds?: boolean;
-    readonly acceptShellDeltas?: boolean;
-  }) {
+  function* (
+    input: {
+      readonly afterSequence?: number;
+      readonly eventLogId?: string;
+      readonly httpSnapshotFallback?: true;
+      readonly knownProjectIdentities?: string;
+      readonly requestCompletionMarker?: boolean;
+      readonly omitIdleSubagents?: boolean;
+      readonly omitOlderSettled?: boolean;
+      readonly compactShell?: boolean;
+      readonly compactIds?: boolean;
+      readonly acceptShellDeltas?: boolean;
+      readonly includeBootstrap?: boolean;
+    },
+    host?: Effect.Effect<ShellHostIdentity>,
+  ) {
     const sql = yield* SqlClient.SqlClient;
     const threadManagement = yield* ThreadManagementService.ThreadManagementService;
     const applicationEvents = yield* OrchestrationEventStore.OrchestrationEventStore;
@@ -1872,34 +1889,38 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
           resolvedRepositoryIdentityRoots: enriched.resolvedRepositoryIdentityRoots,
         };
       },
+      Effect.provideService(ProjectEnrichmentService.ProjectEnrichmentService, projectEnrichment),
     );
-    const loadSnapshot = Effect.fn("ws.orchestrationV2.loadShellSnapshot")(function* () {
-      const forSubscriber = yield* loadSubscriberShellSnapshot({
-        sql,
-        listShellIndex: threadManagement.listActiveShellIndex(),
-        readThreads: (threadIds) =>
-          threadManagement.readShellSnapshot({
-            location: "active",
-            ...(threadIds === undefined ? {} : { threadIds }),
-          }),
-        listProjects: projects.listShells(),
-        latestSequence: applicationEvents.latestApplicationSequence,
-        options: {
-          omitIdleSubagents: input.omitIdleSubagents === true,
-          omitOlderSettled: input.omitOlderSettled === true,
-        },
-      });
-      subagentThreadIds = forSubscriber.subagentThreadIds;
-      const enriched = yield* enrichProjectShells(forSubscriber.snapshot.projects);
-      return {
-        snapshot: {
-          ...forSubscriber.snapshot,
-          eventLogId: applicationEvents.eventLogId,
-          projects: enriched.projects,
-        } as OrchestrationV2ShellSnapshot,
-        resolvedRepositoryIdentityRoots: enriched.resolvedRepositoryIdentityRoots,
-      };
-    });
+    const loadSnapshot = Effect.fn("ws.orchestrationV2.loadShellSnapshot")(
+      function* () {
+        const forSubscriber = yield* loadSubscriberShellSnapshot({
+          sql,
+          listShellIndex: threadManagement.listActiveShellIndex(),
+          readThreads: (threadIds) =>
+            threadManagement.readShellSnapshot({
+              location: "active",
+              ...(threadIds === undefined ? {} : { threadIds }),
+            }),
+          listProjects: projects.listShells(),
+          latestSequence: applicationEvents.latestApplicationSequence,
+          options: {
+            omitIdleSubagents: input.omitIdleSubagents === true,
+            omitOlderSettled: input.omitOlderSettled === true,
+          },
+        });
+        subagentThreadIds = forSubscriber.subagentThreadIds;
+        const enriched = yield* enrichProjectShells(forSubscriber.snapshot.projects);
+        return {
+          snapshot: {
+            ...forSubscriber.snapshot,
+            eventLogId: applicationEvents.eventLogId,
+            projects: enriched.projects,
+          } as OrchestrationV2ShellSnapshot,
+          resolvedRepositoryIdentityRoots: enriched.resolvedRepositoryIdentityRoots,
+        };
+      },
+      Effect.provideService(ProjectEnrichmentService.ProjectEnrichmentService, projectEnrichment),
+    );
     const projectItem = Effect.fn("ws.orchestrationV2.projectShellItem")(function* (
       stored: Extract<ShellApplicationEvent, { readonly aggregateKind: "project" }>,
     ) {
@@ -2030,16 +2051,18 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
     );
 
     // Subscribe before loading for racing enrichments; initial refresh covers pre-subscription completions and cold HTTP snapshots.
-    const completionMarker = (throughSequence?: number) =>
+    const completionItems = (throughSequence?: number) =>
       input.requestCompletionMarker === true
-        ? Stream.make({
-            kind: "synchronized" as const,
-            ...(throughSequence === undefined ? {} : { throughSequence }),
-            ...(input.eventLogId === applicationEvents.eventLogId
-              ? {}
-              : { eventLogId: applicationEvents.eventLogId }),
-          })
-        : Stream.empty;
+        ? [
+            {
+              kind: "synchronized" as const,
+              ...(throughSequence === undefined ? {} : { throughSequence }),
+              ...(input.eventLogId === applicationEvents.eventLogId
+                ? {}
+                : { eventLogId: applicationEvents.eventLogId }),
+            },
+          ]
+        : [];
     const initialSnapshotItems = (loaded: {
       readonly snapshot: OrchestrationV2ShellSnapshot;
       readonly resolvedRepositoryIdentityRoots: ReadonlyArray<string>;
@@ -2050,14 +2073,18 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
           resolvedRepositoryIdentityRoots: loaded.resolvedRepositoryIdentityRoots,
         }),
       );
-    const initialEnrichmentItems = (loaded: {
+    const resumedIdentityItems = (loaded: {
       readonly snapshot: OrchestrationV2ShellSnapshot;
       readonly resolvedRepositoryIdentityRoots: ReadonlyArray<string>;
     }) =>
       rpcInitialItems(
         shellStreamItemsFromResumeSnapshot({
           snapshot: loaded.snapshot,
-          resolvedRepositoryIdentityRoots: loaded.resolvedRepositoryIdentityRoots,
+          resolvedRepositoryIdentityRoots: resumeIdentityRoots({
+            projects: loaded.snapshot.projects,
+            resolvedRepositoryIdentityRoots: loaded.resolvedRepositoryIdentityRoots,
+            knownProjectIdentities: input.knownProjectIdentities,
+          }),
         }),
       );
     // Drain initial frames before merging enrichment with live events so marked refreshes cannot precede the initial frame.
@@ -2066,7 +2093,9 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
       replayed?: ReadonlyArray<ShellApplicationEvent>,
     ) => {
       // A verified replay advances the cursor even when every event was filtered out.
-      const marker = completionMarker(replayed === undefined ? undefined : afterSequence);
+      const marker = Stream.fromIterable(
+        completionItems(replayed === undefined ? undefined : afterSequence),
+      );
       const live = liveFrom(afterSequence);
       if (!replayed?.length) return Stream.concat(marker, live);
 
@@ -2080,7 +2109,36 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
       );
     };
 
-    const stream = yield* Effect.gen(function* () {
+    // A client at the head missed nothing, so it is answered before any other read. Repository
+    // identities change without an event; the ones it may lack follow the completion marker.
+    const currentThenLive = (
+      headSequence: number,
+      bootstrap: ReadonlyArray<OrchestrationV2ShellBootstrap>,
+    ) =>
+      Stream.concat(
+        rpcInitialItems([...bootstrap, ...completionItems()]),
+        Stream.unwrap(
+          Effect.gen(function* () {
+            const [activeSubagentIds, loaded] = yield* Effect.all(
+              [
+                threadManagement.listActiveSubagentThreadIds(),
+                loadProjectMetadataSnapshot(headSequence),
+              ],
+              { concurrency: "unbounded" },
+            );
+            subagentThreadIds = new Set(activeSubagentIds);
+            return composeShellStreamWithEnrichment({
+              initial: resumedIdentityItems(loaded),
+              tail: liveFrom(headSequence),
+              enrichment: enrichmentRefreshes,
+            });
+          }),
+        ),
+      );
+
+    const catchUpThenLive = Effect.fn("ws.orchestrationV2.shellCatchUpThenLive")(function* (
+      headSequence: number,
+    ) {
       if (input.afterSequence === undefined) {
         const loaded = yield* loadSnapshot();
         return composeShellStreamWithEnrichment({
@@ -2107,7 +2165,7 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
       const resume = yield* planShellResume(
         applicationEvents,
         input.afterSequence,
-        yield* applicationEvents.latestApplicationSequence,
+        headSequence,
         threadManagement.listActiveSubagentThreadIds(),
         input.eventLogId,
       );
@@ -2151,17 +2209,41 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
       }
       const loaded = yield* Fiber.join(projectMetadata);
       return composeShellStreamWithEnrichment({
-        initial: initialEnrichmentItems({
-          snapshot: loaded.snapshot,
-          resolvedRepositoryIdentityRoots: resumeIdentityRoots({
-            projects: loaded.snapshot.projects,
-            resolvedRepositoryIdentityRoots: loaded.resolvedRepositoryIdentityRoots,
-            knownProjectIdentities: input.knownProjectIdentities,
-          }),
-        }),
+        initial: resumedIdentityItems(loaded),
         tail: completionThenLive(highWater, replayed),
         enrichment: enrichmentRefreshes,
       });
+    });
+
+    const stream = yield* Effect.gen(function* () {
+      const headSequence = yield* applicationEvents.latestApplicationSequence;
+      const bootstrap: ReadonlyArray<OrchestrationV2ShellBootstrap> =
+        input.includeBootstrap === true && host !== undefined
+          ? [
+              {
+                kind: "bootstrap",
+                ...(yield* host),
+                omitIdleSubagents: input.omitIdleSubagents === true,
+                omitOlderSettled: input.omitOlderSettled === true,
+                serverTime: DateTime.formatIso(yield* DateTime.now),
+                eventLogId: applicationEvents.eventLogId,
+                headSequence,
+              },
+            ]
+          : [];
+      if (
+        input.afterSequence === headSequence &&
+        applicationEvents.holdsCursor({ sequence: headSequence, eventLogId: input.eventLogId })
+      ) {
+        yield* Effect.annotateCurrentSpan({ "orchestration_v2.shell_resume": "current" });
+        return currentThenLive(headSequence, bootstrap);
+      }
+      if (bootstrap.length === 0) return yield* catchUpThenLive(headSequence);
+      const caughtUp = Effect.map(
+        catchUpThenLive(headSequence),
+        <E, R>(items: Stream.Stream<OrchestrationV2ShellStreamItem, E, R>) => items,
+      );
+      return Stream.concat(rpcInitialItems(bootstrap), Stream.unwrap(caughtUp));
     }).pipe(
       Effect.mapError(
         (cause) =>
@@ -2176,15 +2258,7 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
     const guarded =
       input.omitIdleSubagents === true || input.omitOlderSettled === true
         ? stream.pipe(
-            guardShellChains(
-              loadSnapshot().pipe(
-                Effect.map((loaded) => loaded.snapshot),
-                Effect.provideService(
-                  ProjectEnrichmentService.ProjectEnrichmentService,
-                  projectEnrichment,
-                ),
-              ),
-            ),
+            guardShellChains(loadSnapshot().pipe(Effect.map((loaded) => loaded.snapshot))),
           )
         : stream;
     const deduped = (
@@ -3079,6 +3153,7 @@ export const layerOrchestrationReadWsRpc = OrchestrationReadWsRpcGroup.toLayer(
     const threadViewers = yield* ThreadViewers.ThreadViewers;
     const providers = yield* ProviderRegistry.ProviderRegistry;
     const commandOutputHub = yield* CommandOutputHub.CommandOutputHub;
+    const shellHost = yield* ShellHost;
     // Rows the shell can omit, read with the same snapshot sequence the shell uses.
     const readOmittableShellRows = Effect.fn("ws.orchestrationV2.readOmittableShellRows")(
       function* (
@@ -3219,7 +3294,7 @@ export const layerOrchestrationReadWsRpc = OrchestrationReadWsRpcGroup.toLayer(
         );
       },
       [ORCHESTRATION_V2_WS_METHODS.subscribeShell]: (input) =>
-        Stream.unwrap(subscribeOrchestrationV2Shell(input)),
+        Stream.unwrap(subscribeOrchestrationV2Shell(input, shellHost)),
       [ORCHESTRATION_V2_WS_METHODS.subscribeThread]: (input) =>
         Stream.unwrap(
           Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": input.threadId }).pipe(
@@ -3423,6 +3498,7 @@ const layerWsRpc = (
   serverBrowser: ServerBrowser.ServerBrowser["Service"],
   reportProfiles: ServerBrowser.ProfileReporter,
   settingsClient: ServerSettings.SettingsClient,
+  shellHost: Effect.Effect<ShellHostIdentity>,
   /** A direct connection can upload files above the usual limit. */
   directFileAttachments?: ExecutionEnvironmentCapabilities["fileAttachments"],
 ) =>
@@ -3434,7 +3510,7 @@ const layerWsRpc = (
     }),
     layerServerLifecycleAndTelemetryWsRpc(currentSession.sessionId),
     layerAuthAccessWsRpc(currentSession.sessionId),
-    layerOrchestrationReadWsRpc,
+    layerOrchestrationReadWsRpc.pipe(Layer.provide(Layer.succeed(ShellHost, shellHost))),
     layerOrchestrationDispatchWsRpc({
       currentSession,
       clientAnalyticsProps,
@@ -5313,6 +5389,16 @@ export const layer = Layer.unwrap(
     const peerClientPairing = yield* PeerClientPairing.PeerClientPairing;
     const threadHandoff = yield* ThreadHandoff.ThreadHandoff;
     const sql = yield* SqlClient.SqlClient;
+    const auth = yield* (yield* EnvironmentAuth.EnvironmentAuth).getDescriptor();
+    // Fixed while the server runs. Reading the descriptor again per socket can wait on disk.
+    const serverBuild = yield* (yield* ServerEnvironment.ServerEnvironment).getDescriptor.pipe(
+      Effect.map(({ environmentId, serverVersion, databaseMigration }) => ({
+        environmentId,
+        serverVersion,
+        ...(databaseMigration === undefined ? {} : { databaseMigration }),
+      })),
+      Effect.forkScoped,
+    );
     return makeWsRoute((connection) =>
       RpcServer.make(ServerWsRpcGroup, WS_RPC_SERVER_OPTIONS).pipe(
         Effect.provide(
@@ -5326,6 +5412,10 @@ export const layer = Layer.unwrap(
                   serverBrowser,
                   reportProfiles,
                   connection.settingsClient,
+                  Effect.map(Fiber.join(serverBuild), (build) => ({
+                    ...build,
+                    session: EnvironmentAuth.authenticatedSessionState(auth, connection.session),
+                  })),
                   connection.directFileAttachments,
                 ),
               ),

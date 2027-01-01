@@ -58,6 +58,7 @@ import {
   type OrchestrationV2CheckpointScope,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2ShellSnapshot,
+  type OrchestrationV2ShellStreamItem,
   type OrchestrationV2StoredEvent,
   type OrchestrationV2Subagent,
   type OrchestrationV2ThreadProjection,
@@ -1580,7 +1581,8 @@ it.effect("a thread subscription that reads a corrupt database reports the recov
   }).pipe(Effect.scoped, Effect.provide(ReplayTestLayer)),
 );
 
-it.effect("shell enrichment loads only projects at refreshed workspace roots", () =>
+// Refreshes batch through `Stream.groupedWithin`, whose window needs real time to close.
+it.live("shell enrichment loads only projects at refreshed workspace roots", () =>
   Effect.gen(function* () {
     const projects = yield* ProjectStore.make;
     const changes = yield* PubSub.unbounded<ProjectEnrichment.ProjectEnrichmentChange>();
@@ -1645,7 +1647,7 @@ it.effect("shell enrichment loads only projects at refreshed workspace roots", (
               workspaceRoot,
               repositoryIdentityResolved: true,
               enrichment: { ...unresolved, repositoryIdentityResolved: true },
-            }).pipe(Effect.andThen(TestClock.adjust("25 millis")))
+            })
           : Effect.void,
       ),
       Stream.filter((item) => item.kind === "snapshot"),
@@ -3699,14 +3701,15 @@ it.effect.each(["thread", "shell"] as const)(
 
 // A cursor at the high-water missed nothing, even below the boundary; resuming must not resend
 // a snapshot. The shell cases are a client that just loaded the HTTP snapshot of a pruned
-// database: it gets the marker, and the project identities only when it does not name them.
+// database: it gets the marker before any other read answers, then the project identities only
+// when it does not name them.
 it.effect.each([
   { scope: "thread", knowsIdentities: false, isRepository: true, kinds: [] },
   {
     scope: "shell",
     knowsIdentities: false,
     isRepository: true,
-    kinds: ["snapshot", "synchronized"],
+    kinds: ["synchronized", "snapshot"],
   },
   { scope: "shell", knowsIdentities: true, isRepository: true, kinds: ["synchronized"] },
   // The client keeps a cached identity over an absent one, so "resolved to none" still goes out.
@@ -3714,7 +3717,7 @@ it.effect.each([
     scope: "shell",
     knowsIdentities: true,
     isRepository: false,
-    kinds: ["snapshot", "synchronized"],
+    kinds: ["synchronized", "snapshot"],
   },
 ] as const)(
   "$scope resume at its own high-water below the pruned boundary skips the snapshot (knows identities: $knowsIdentities, repository: $isRepository)",
@@ -3755,6 +3758,7 @@ it.effect.each([
         createdAt: now,
         updatedAt: now,
       });
+      const answered = yield* Deferred.make<void>();
       const subscription = Effect.gen(function* () {
         if (scope === "thread") {
           return yield* subscribeOrchestrationV2Thread({
@@ -3763,6 +3767,7 @@ it.effect.each([
           }).pipe(Effect.as([]));
         }
         const events = yield* OrchestrationEventStore.OrchestrationEventStore;
+        const live = yield* Deferred.make<void>();
         const stream = yield* subscribeOrchestrationV2Shell({
           afterSequence: last!.sequence,
           requestCompletionMarker: true,
@@ -3777,11 +3782,18 @@ it.effect.each([
           Effect.provideService(OrchestrationEventStore.OrchestrationEventStore, {
             ...events,
             readApplicationEvents: () => Stream.die("A cursor at the head has no events to replay"),
+            streamProjectedApplicationEvents: (input) => {
+              assert.equal(input.afterSequence, last!.sequence);
+              return Stream.fromEffectDrain(Deferred.succeed(live, undefined));
+            },
           }),
         );
         return yield* stream.pipe(
-          Stream.takeUntil((item) => item.kind === "synchronized"),
+          Stream.tap((item) =>
+            item.kind === "synchronized" ? Deferred.succeed(answered, undefined) : Effect.void,
+          ),
           Stream.map((item) => item.kind),
+          Stream.interruptWhen(Deferred.await(live)),
           Stream.runCollect,
         );
       });
@@ -3791,11 +3803,11 @@ it.effect.each([
           getThreadSnapshot: () => Effect.die("snapshot"),
           listActiveShellIndex: () => Effect.die("snapshot"),
           readShellSnapshot: () => Effect.die("snapshot"),
-          listActiveSubagentThreadIds: () => Effect.succeed([]),
+          listActiveSubagentThreadIds: () => Deferred.await(answered).pipe(Effect.as([])),
           streamStoredEventsFrom: () => Stream.empty,
         }),
         provideServiceOverride(ProjectStore.ProjectStoreV2, {
-          listShells: () => Effect.succeed([project]),
+          listShells: () => Deferred.await(answered).pipe(Effect.as([project])),
         }),
         (effect) =>
           PubSub.unbounded<ProjectEnrichment.ProjectEnrichmentChange>().pipe(
@@ -3820,6 +3832,104 @@ it.effect.each([
         Exit.isFailure(exit) ? Cause.squash(exit.cause) : Array.from(exit.value),
         kinds,
       );
+    }).pipe(Effect.scoped, Effect.provide(ReplayTestLayer)),
+);
+
+it.effect(
+  "a shell bootstrap leads the marker at the head and otherwise precedes the snapshot read",
+  () =>
+    Effect.gen(function* () {
+      const store = yield* OrchestrationEventStore.OrchestrationEventStore;
+      const head = yield* store.latestApplicationSequence;
+      const session = EnvironmentAuth.authenticatedSessionState(
+        {
+          policy: "remote-reachable",
+          bootstrapMethods: [],
+          sessionMethods: ["dpop-access-token"],
+          sessionCookieName: "session",
+        },
+        {
+          sessionId: AuthSessionId.make("session:bootstrap"),
+          subject: "phone",
+          method: "dpop-access-token",
+          scopes: [AuthOrchestrationReadScope],
+        },
+      );
+      assert.deepEqual(session.permissions, [AuthOrchestrationReadScope]);
+      const host = {
+        environmentId: EnvironmentId.make("environment:bootstrap"),
+        serverVersion: "1.2.3",
+        databaseMigration: 7,
+        session,
+      };
+      const bootstrap: OrchestrationV2ShellStreamItem = {
+        kind: "bootstrap",
+        ...host,
+        omitIdleSubagents: true,
+        omitOlderSettled: false,
+        serverTime: "1970-01-01T00:00:00.000Z",
+        eventLogId: store.eventLogId,
+        headSequence: head,
+      };
+      const run = (input: Parameters<typeof subscribeOrchestrationV2Shell>[0]) =>
+        Effect.gen(function* () {
+          const bootstrapped = yield* Deferred.make<void>();
+          const changes = yield* PubSub.unbounded<ProjectEnrichment.ProjectEnrichmentChange>();
+          const chunks: Array<ReadonlyArray<OrchestrationV2ShellStreamItem>> = [];
+          yield* subscribeOrchestrationV2Shell(
+            { omitIdleSubagents: true, requestCompletionMarker: true, ...input },
+            Effect.succeed(host),
+          ).pipe(
+            Effect.flatMap(
+              Stream.runForEachArray((items) => {
+                chunks.push(items);
+                return Deferred.succeed(bootstrapped, undefined);
+              }),
+            ),
+            Effect.provideService(OrchestrationEventStore.OrchestrationEventStore, {
+              ...store,
+              streamProjectedApplicationEvents: () =>
+                Stream.fromEffectDrain(PubSub.shutdown(changes)),
+            }),
+            provideServiceOverride(ThreadManagement.ThreadManagementService, {
+              listActiveSubagentThreadIds: () => Effect.succeed([]),
+              // Never answers unless the first items are already out.
+              listActiveShellIndex: () => Deferred.await(bootstrapped).pipe(Effect.as([])),
+              readShellSnapshot: () =>
+                Effect.succeed(
+                  Effect.succeed({
+                    schemaVersion: 2,
+                    snapshotSequence: head,
+                    threads: [],
+                    archivedThreads: [],
+                  }),
+                ),
+            }),
+            provideServiceOverride(ProjectStore.ProjectStoreV2, {
+              listShells: () => Effect.succeed([]),
+            }),
+            provideServiceOverride(ProjectEnrichment.ProjectEnrichmentService, {
+              subscribeChanges: PubSub.subscribe(changes),
+            }),
+          );
+          return chunks;
+        });
+
+      const fresh = yield* run({ includeBootstrap: true });
+      assert.deepEqual(fresh[0], [bootstrap]);
+      assert.deepEqual(
+        fresh.slice(1).flatMap((items) => items.map((item) => item.kind)),
+        ["snapshot", "synchronized"],
+      );
+      const marker: OrchestrationV2ShellStreamItem = {
+        kind: "synchronized",
+        eventLogId: store.eventLogId,
+      };
+      assert.deepEqual(yield* run({ afterSequence: head, includeBootstrap: true }), [
+        [bootstrap, marker],
+      ]);
+      // A client that cannot decode the item never asks for it.
+      assert.deepEqual(yield* run({ afterSequence: head }), [[marker]]);
     }).pipe(Effect.scoped, Effect.provide(ReplayTestLayer)),
 );
 

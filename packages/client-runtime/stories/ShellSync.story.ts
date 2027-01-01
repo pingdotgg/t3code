@@ -1,4 +1,4 @@
-import { ThreadId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   ORCHESTRATION_V2_WS_METHODS,
   OrchestrationV2ShellStreamItem,
@@ -7,6 +7,7 @@ import {
 import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 import { describe, expect, it } from "@effect/vitest";
 import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -14,6 +15,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
+import { toServerClock } from "../src/clock.ts";
 import * as EnvironmentShells from "../src/state/environmentShells.ts";
 import {
   v2Project,
@@ -850,6 +852,54 @@ describe("Spec: Environment Shell Synchronization", () => {
       );
     },
   );
+
+  it.effect("a bootstrap verifies the opening host while its config is still on the way", () => {
+    const box = Shell.bootstrapBox("env-bootstrap");
+    const wrong = Shell.bootstrapBox("env-bootstrap-wrong");
+    const migrated = Shell.bootstrapBox("env-bootstrap-migrated");
+    const sub = { exact: { ...FAMILY_FLAGS, ...SHELL_WIRE_FLAGS, requestCompletionMarker: true } };
+    return Story.make({ name: "shell-opening-bootstrap", hosts: [box, wrong, migrated] })(
+      Shell.setClock(),
+      Shell.open(box, { holdConfig: true }),
+      Shell.acceptSub(box, sub),
+      Shell.pushBootstrap(box, {
+        serverTime: DateTime.formatIso(DateTime.makeUnsafe(NOW + 5 * 60_000)),
+      }),
+      Shell.push(box, Shell.snapshot(20), Shell.synced()),
+      Shell.expectLive(box, { sequence: 20 }),
+      Story.do("the host's clock counts at once", () => {
+        expect(toServerClock(box.environmentId, NOW)).toBe(NOW + 5 * 60_000);
+      }),
+      Shell.watchTimeline(box),
+      Shell.releaseConfig(box, { awaitPhase: "connected" }),
+      Story.advance("1 millis"),
+      Shell.expectTimeline(box, "stays live while the connection becomes ready", (entries) => {
+        expect(entries.every((entry) => entry.status === "live")).toBe(true);
+      }),
+      Shell.expectCounts(box, { subs: 1 }),
+
+      Shell.open(wrong, { wrongEnvId: "environment-other" }),
+      Shell.acceptSub(wrong, sub),
+      Shell.pushBootstrap(wrong, { environmentId: EnvironmentId.make("environment-other") }),
+      Shell.push(wrong, Shell.snapshot(99), Shell.synced()),
+      Story.advance("1 millis"),
+      Shell.expectNoSnapshot(wrong),
+      Shell.releaseConfig(wrong, { awaitPhase: "blocked" }),
+      Story.advance("500 millis"),
+      Shell.expectNoSnapshot(wrong, { notCached: true }),
+
+      // The descriptor was read before the host migrated, so its rows load again.
+      Shell.open(migrated, { holdConfig: true }),
+      Shell.acceptSub(migrated, sub),
+      Shell.pushBootstrap(migrated, { databaseMigration: 7 }),
+      Shell.push(migrated, Shell.snapshot(30), Shell.synced()),
+      Shell.acceptSub(migrated, sub),
+      Shell.expectNoSnapshot(migrated),
+      Shell.pushBootstrap(migrated, { databaseMigration: 7 }),
+      Shell.push(migrated, Shell.snapshot(31), Shell.synced()),
+      Shell.expectLive(migrated, { sequence: 31 }),
+    );
+  });
 
   it.effect(
     "reloads with live flags on pre- and post-registration opening-session omission mismatches",

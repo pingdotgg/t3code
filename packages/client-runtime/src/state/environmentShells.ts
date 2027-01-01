@@ -39,10 +39,11 @@ import { runCachePersistence, SAVE_AFTER_LAUNCH } from "./cachePersistence.ts";
 import * as EnvironmentThreads from "./environmentThreads.ts";
 import {
   type EnvironmentRpcInput,
+  isCurrentSession as isCurrentSessionOf,
   subscribeDynamicWithInput,
   subscriptionRetryDelay,
 } from "../rpc/client.ts";
-import type { RpcSession } from "../rpc/session.ts";
+import { firstHostAnswer, type RpcSession } from "../rpc/session.ts";
 import * as ShellSnapshotLoader from "./shellSnapshotHttp.ts";
 import type { DeferredShellSnapshot } from "./shellPullRequests.ts";
 import {
@@ -192,7 +193,7 @@ interface ShellSubscription {
   readonly input?: ShellSubscribeInput;
   /** What a snapshot from this subscription descends from; null when the server did not say. */
   readonly identity: ShellOriginIdentity | null;
-  /** Set on pipelined opening sessions until initialConfig validates environmentId and flags. */
+  /** Set on pipelined opening sessions until the host's first answer proves its id and flags. */
   readonly verification?: Deferred.Deferred<OpeningVerification>;
   /** Once an authoritative WS snapshot lands on this attempt, throughSequence must not advance past it. */
   readonly receivedAuthoritativeSnapshot?: boolean;
@@ -389,17 +390,7 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
   // Server items and deferred link fills both read the snapshot and write it back; one at a
   // time, so neither can overwrite what the other wrote in between.
   const snapshotWriteLock = yield* Semaphore.make(1);
-  const isCurrentSession = Effect.fnUntraced(function* (session: RpcSession) {
-    // Promotion writes `session` before clearing `openingSession`, so reading `openingSession`
-    // first ensures promotion between the two reads cannot make both miss the socket.
-    if (
-      supervisor.openingSession !== undefined &&
-      Option.getOrNull(yield* SubscriptionRef.get(supervisor.openingSession)) === session
-    ) {
-      return true;
-    }
-    return Option.getOrNull(yield* SubscriptionRef.get(supervisor.session)) === session;
-  });
+  const isCurrentSession = (session: RpcSession) => isCurrentSessionOf(supervisor, session);
 
   const stateScope = yield* Effect.scope;
   let syncAttemptId = 0;
@@ -550,7 +541,7 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
   );
 
   const applyLocked = Effect.fnUntraced(function* (
-    items: ReadonlyArray<OrchestrationV2ShellStreamItem>,
+    items: ReadonlyArray<Exclude<OrchestrationV2ShellStreamItem, { readonly kind: "bootstrap" }>>,
     /** What an authoritative snapshot among the items descends from. */
     identity: ShellOriginIdentity | null,
     /** Set for an HTTP snapshot: the rows that still wait for their pull request links. */
@@ -789,9 +780,14 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
   const applyItems = Effect.fn("EnvironmentShellState.applyItems")(function* (
     entries: ReadonlyArray<readonly [ShellSubscribeInput, OrchestrationV2ShellStreamItem]>,
   ) {
-    // Buffer opening-session items until initialConfig validates environmentId and shell flags
-    // so an unverified or wrong-environment socket cannot publish or cache rows under environmentId.
     const pending = yield* Ref.get(activeSubscription);
+    for (const [input, item] of entries) {
+      if (item.kind !== "bootstrap" || input !== pending?.input) continue;
+      if (pending.session.bootstrap !== undefined) yield* pending.session.bootstrap.receive(item);
+    }
+    // Buffer opening-session items until the host's bootstrap or config validates environmentId
+    // and shell flags, so an unverified or wrong-environment socket cannot publish or cache rows
+    // under environmentId.
     if (
       pending?.verification !== undefined &&
       pending.input !== undefined &&
@@ -817,7 +813,7 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
           if (Option.isNone(settled) || settled.value.kind !== "matched") return;
         }
         const matchedItems = entries.flatMap(([input, item]) =>
-          input === subscription.input ? [item] : [],
+          input === subscription.input && item.kind !== "bootstrap" ? [item] : [],
         );
         if (matchedItems.length === 0) return;
         const receivedAuthoritativeSnapshot = yield* applyLocked(
@@ -1140,46 +1136,44 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
             Stream.runHead,
             Effect.andThen(Effect.fail(undefined)),
           );
-          // Verify live config identity and flags in parallel; applyItems buffers until settled.
+          // Verify the host's identity and flags in parallel; applyItems buffers until settled.
           yield* Effect.raceFirst(
-            session.initialConfig,
+            firstHostAnswer(session),
             Effect.raceFirst(session.closed, sessionSuperseded),
           ).pipe(
             Effect.matchEffect({
               onFailure: () =>
                 Deferred.succeed(currentVerification, { kind: "rejected" }).pipe(Effect.asVoid),
-              onSuccess: (config) => {
-                if (config.environment.environmentId !== environmentId) {
-                  return Deferred.succeed(currentVerification, { kind: "rejected" }).pipe(
-                    Effect.asVoid,
-                  );
+              onSuccess: Effect.fnUntraced(function* (answer) {
+                const sentBootstrap = "kind" in answer;
+                const host = sentBootstrap ? answer : answer.environment;
+                if (host.environmentId !== environmentId) {
+                  yield* Deferred.succeed(currentVerification, { kind: "rejected" });
+                  return;
                 }
-                const liveIdentity = shellIdentity(config.environment, config);
+                const liveIdentity = sentBootstrap
+                  ? shellIdentity(answer, {
+                      shellThreadFamilies: answer.omitIdleSubagents,
+                      shellOlderSettled: answer.omitOlderSettled,
+                    })
+                  : shellIdentity(answer.environment, answer);
                 verifiedConfigIdentity.set(session, liveIdentity);
                 if (sameShellIdentity(descriptorIdentity, liveIdentity)) {
-                  return Deferred.succeed(currentVerification, {
+                  yield* Deferred.succeed(currentVerification, {
                     kind: "matched",
                     identity: liveIdentity,
-                  }).pipe(Effect.asVoid);
+                  });
+                  return;
                 }
-                return Deferred.succeed(currentVerification, {
+                yield* Deferred.succeed(currentVerification, {
                   kind: "mismatched",
                   identity: liveIdentity,
-                }).pipe(
-                  Effect.andThen(
-                    Effect.gen(function* () {
-                      const active = yield* Ref.get(activeSubscription);
-                      if (
-                        active?.session !== session ||
-                        active.verification !== currentVerification
-                      ) {
-                        return;
-                      }
-                      yield* queueMismatchReload;
-                    }),
-                  ),
-                );
-              },
+                });
+                const active = yield* Ref.get(activeSubscription);
+                if (active?.session === session && active.verification === currentVerification) {
+                  yield* queueMismatchReload;
+                }
+              }),
             }),
             Effect.ensuring(
               Deferred.succeed(currentVerification, { kind: "rejected" }).pipe(Effect.asVoid),
@@ -1261,6 +1255,7 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
           compactShell: true as const,
           compactIds: true as const,
           acceptShellDeltas: true as const,
+          includeBootstrap: true as const,
         };
         if (attemptId === null) {
           return { ...omission, requestCompletionMarker: true as const };
@@ -1314,6 +1309,7 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
         yield* Ref.update(activeSubscription, (active) =>
           active?.attemptId === attemptId ? { ...active, input: subscribeInput } : active,
         );
+        if (session.bootstrap !== undefined) yield* session.bootstrap.request;
         return subscribeInput;
       }),
       {
@@ -1366,7 +1362,8 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
         applyItems(entries).pipe(
           Effect.andThen(
             Effect.sync(() => {
-              defectRetries = 0;
+              // A bootstrap goes out before the snapshot whose decoding can fail every time.
+              if (entries.some(([, item]) => item.kind !== "bootstrap")) defectRetries = 0;
             }),
           ),
         ),

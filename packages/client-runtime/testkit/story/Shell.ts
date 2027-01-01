@@ -1,6 +1,8 @@
+import type { AuthEnvironmentScope } from "@t3tools/contracts/auth";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   ORCHESTRATION_V2_WS_METHODS,
+  type OrchestrationV2ShellBootstrap,
   OrchestrationV2ShellHttpSnapshot,
   OrchestrationV2ShellStreamItem,
   type OrchestrationV2ShellSnapshot,
@@ -77,6 +79,7 @@ const SHELL_WIRE_FLAGS = {
   compactShell: true,
   compactIds: true,
   acceptShellDeltas: true,
+  includeBootstrap: true,
 } as const;
 
 const encodeHttpShellSnapshot = Schema.encodeSync(
@@ -453,6 +456,14 @@ export const Shell = {
     return Shell.box(id, { capabilities: FAMILY_CAPABILITIES, serverConfig });
   },
 
+  /** A family box whose shell subscription answers `includeBootstrap`; push it with `pushBootstrap`. */
+  bootstrapBox(id: string, serverConfig?: FakeHostOptions["serverConfig"]): HostRef {
+    return Shell.box(id, {
+      capabilities: { ...FAMILY_CAPABILITIES, shellBootstrap: true },
+      serverConfig: { shellThreadFamilies: true, shellOlderSettled: true, ...serverConfig },
+    });
+  },
+
   seedCache(
     storage: InMemoryStorage,
     box: HostRef,
@@ -709,6 +720,35 @@ export const Shell = {
   push(box: HostRef, ...items: ReadonlyArray<OrchestrationV2ShellStreamItemType>): StoryStep {
     return doStep(`host ${box.environmentId} pushes ${items.length} shell item(s)`, (state) => {
       requireSub(state, box).send(...items);
+    });
+  },
+
+  pushBootstrap(
+    box: HostRef,
+    options: Partial<OrchestrationV2ShellBootstrap> & {
+      readonly permissions?: ReadonlyArray<AuthEnvironmentScope>;
+    } = {},
+  ): StoryStep {
+    const { permissions = [], ...overrides } = options;
+    return doStep(`host ${box.environmentId} pushes its bootstrap`, (state) => {
+      const host = state.host(box);
+      requireSub(state, box).send({
+        kind: "bootstrap",
+        environmentId: host.descriptor.environmentId,
+        serverVersion: host.descriptor.serverVersion,
+        ...FAMILY_FLAGS,
+        session: {
+          authenticated: true,
+          auth: host.serverConfig.auth,
+          scopes: [],
+          permissions,
+          sessionMethod: "bearer-access-token",
+        },
+        serverTime: DateTime.formatIso(DateTime.makeUnsafe(NOW)),
+        eventLogId: "log-1",
+        headSequence: HTTP_SEQUENCE,
+        ...overrides,
+      });
     });
   },
 

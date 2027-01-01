@@ -147,6 +147,8 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
   readonly historyPaging?: "enabled" | "no-http" | "no-controller";
   readonly socketSnapshots?: true;
   readonly initialConfig?: Effect.Effect<object>;
+  /** Starts with a socket that is still opening and has this bootstrap; `promote` connects it. */
+  readonly openingBootstrap?: RpcSession.RpcSessionBootstrap;
   readonly historyHttpClient?: HttpClient.HttpClient;
   readonly getTurnItem?: (input: {
     readonly itemId: TurnItemId;
@@ -214,8 +216,16 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
   const sessionConfig =
     options?.initialConfig ??
     Effect.succeed(options?.socketSnapshots ? { threadSnapshotPagination: true } : {});
+  const firstSession: RpcSession.RpcSession = {
+    ...testSession(client, sessionConfig),
+    ...(options?.openingBootstrap === undefined ? {} : { bootstrap: options.openingBootstrap }),
+  };
+  const opens = options?.openingBootstrap !== undefined;
   const supervisorSession = yield* SubscriptionRef.make<Option.Option<RpcSession.RpcSession>>(
-    Option.some(testSession(client, sessionConfig)),
+    opens ? Option.none() : Option.some(firstSession),
+  );
+  const openingSession = yield* SubscriptionRef.make<Option.Option<RpcSession.RpcSession>>(
+    opens ? Option.some(firstSession) : Option.none(),
   );
   const prepared = yield* SubscriptionRef.make<Option.Option<PreparedConnection>>(
     Option.some(PREPARED),
@@ -236,6 +246,7 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
     target: TARGET,
     state: supervisorState,
     session: supervisorSession,
+    openingSession,
     prepared,
     connect: Effect.void,
     disconnect: Effect.void,
@@ -390,6 +401,15 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
     savedThreads,
     removedThreads,
     wakeups,
+    promote: SubscriptionRef.set(supervisorSession, Option.some(firstSession)).pipe(
+      Effect.andThen(SubscriptionRef.set(openingSession, Option.none())),
+      Effect.andThen(
+        SubscriptionRef.update(supervisorState, (state) => ({
+          ...state,
+          phase: "connected" as const,
+        })),
+      ),
+    ),
     replaceSession: SubscriptionRef.set(
       supervisorSession,
       Option.some(testSession(client, sessionConfig)),
@@ -503,6 +523,64 @@ const deleted = (sequence = 3): OrchestrationV2ThreadStreamItem => {
 };
 
 describe("EnvironmentThreads", () => {
+  it.effect("catches up on an opening socket only for the right host, and then stays live", () =>
+    Effect.gen(function* () {
+      const open = Effect.fnUntraced(function* (answeredBy: EnvironmentId) {
+        const bootstrap = yield* RpcSession.makeRpcSessionBootstrap(PREPARED);
+        const h = yield* makeHarness({
+          cached: BASE_PROJECTION,
+          initialConfig: Effect.never,
+          openingBootstrap: bootstrap,
+        });
+        yield* SubscriptionRef.update(h.supervisorState, (state) => ({
+          ...state,
+          desired: true,
+          phase: "connecting" as const,
+          stage: "opening" as const,
+        }));
+        yield* bootstrap.receive({
+          kind: "bootstrap",
+          environmentId: answeredBy,
+          serverVersion: "1.0.0",
+          omitIdleSubagents: true,
+          omitOlderSettled: true,
+          session: {
+            authenticated: true,
+            auth: {
+              policy: "remote-reachable",
+              bootstrapMethods: [],
+              sessionMethods: [],
+              sessionCookieName: "session",
+            },
+          },
+          serverTime: "2026-12-31T00:00:00.000Z",
+          eventLogId: "log-1",
+          headSequence: CACHED_SNAPSHOT_SEQUENCE,
+        });
+        return h;
+      });
+
+      const wrong = yield* open(EnvironmentId.make("environment-other"));
+      const h = yield* open(TARGET.environmentId);
+      yield* awaitSubscriptionCount(h, 1);
+      expect(yield* Ref.get(h.lastSubscribeAfterSequence)).toBe(CACHED_SNAPSHOT_SEQUENCE);
+      yield* awaitThreadState(h.observed, (state) => state.status === "live");
+      // The other socket was answered first, so it would have asked by now.
+      expect(yield* SubscriptionRef.get(wrong.subscriptionCount)).toBe(0);
+      // A socket can report another stage after its bootstrap, as when its ticket arrives late.
+      yield* SubscriptionRef.update(h.supervisorState, (state) => ({
+        ...state,
+        stage: "synchronizing" as const,
+      }));
+      yield* TestClock.adjust("1 second");
+      yield* h.promote;
+      yield* TestClock.adjust("1 second");
+      const later = yield* Queue.clear(h.observed);
+      expect(later.filter((state) => state.status !== "live")).toEqual([]);
+      expect(yield* SubscriptionRef.get(h.subscriptionCount)).toBe(1);
+    }),
+  );
+
   it.effect.each([
     ["disk", false],
     ["retained", false],

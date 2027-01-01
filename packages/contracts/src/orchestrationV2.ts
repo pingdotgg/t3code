@@ -49,7 +49,7 @@ import {
   TrimmedNonEmptyString,
   TurnItemId,
 } from "./baseSchemas.ts";
-import { AuthMcpClientAccess } from "./auth.ts";
+import { AuthMcpClientAccess, AuthSessionState } from "./auth.ts";
 import { AssetImageDimensions } from "./assets.ts";
 import { ChatAttachment } from "./chatAttachment.ts";
 import { ThreadGuestShare } from "./guestShare.ts";
@@ -3185,7 +3185,32 @@ export const OrchestrationV2ShellResumable = Schema.Struct({
 });
 export type OrchestrationV2ShellResumable = typeof OrchestrationV2ShellResumable.Type;
 
+/**
+ * The first item of a shell subscription that set `includeBootstrap`: which server answered and
+ * what this socket may do. A client can trust the items after it before the server config arrives.
+ */
+export const OrchestrationV2ShellBootstrap = Schema.Struct({
+  kind: Schema.Literal("bootstrap"),
+  environmentId: EnvironmentId,
+  serverVersion: TrimmedNonEmptyString,
+  databaseMigration: Schema.optionalKey(Schema.Int),
+  /** What this subscription's snapshots leave out. */
+  omitIdleSubagents: Schema.Boolean,
+  omitOlderSettled: Schema.Boolean,
+  /**
+   * What `GET /api/auth/session` answers for the credential that opened this socket. The socket
+   * keeps these grants until it closes, so it holds for no other connection.
+   */
+  session: AuthSessionState,
+  serverTime: IsoDateTime,
+  eventLogId: Schema.String,
+  /** The newest committed sequence when the client subscribed. */
+  headSequence: NonNegativeInt,
+});
+export type OrchestrationV2ShellBootstrap = typeof OrchestrationV2ShellBootstrap.Type;
+
 export const OrchestrationV2ShellStreamItemBase = Schema.Union([
+  OrchestrationV2ShellBootstrap,
   Schema.Struct({
     kind: Schema.Literal("synchronized"),
     /** Verified replay high-water sequence caught up through before live events. */
@@ -4843,6 +4868,11 @@ export const OrchestrationV2SubscribeShellInput = Schema.Struct({
   compactIds: Schema.optionalKey(Schema.Boolean),
   /** Accepts `cursor` sequence heartbeats and sparse `thread.patched` deltas on the stream. */
   acceptShellDeltas: Schema.optionalKey(Schema.Boolean),
+  /**
+   * Sends a `bootstrap` item first. Servers that do advertise `shellBootstrap`; older ones
+   * ignore this, and older clients, which cannot decode the item, never set it.
+   */
+  includeBootstrap: Schema.optionalKey(Schema.Boolean),
 });
 export type OrchestrationV2SubscribeShellInput = typeof OrchestrationV2SubscribeShellInput.Type;
 

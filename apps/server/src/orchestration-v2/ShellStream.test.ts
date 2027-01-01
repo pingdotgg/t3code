@@ -383,6 +383,53 @@ describe("guardShellChains", () => {
   );
 });
 
+describe("loadSubscriberShellSnapshot", () => {
+  it.effect("shares one read between clients until an event commits or it ages out", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      let head = 4;
+      let reads = 0;
+      const load = (omitIdleSubagents = true) =>
+        loadSubscriberShellSnapshot({
+          sql,
+          listShellIndex: Effect.succeed([]),
+          readThreads: () =>
+            Effect.sync(() => {
+              reads += 1;
+              return Effect.succeed({
+                schemaVersion: 1,
+                snapshotSequence: 0,
+                threads: [],
+                archivedThreads: [],
+              });
+            }),
+          listProjects: Effect.succeed([]),
+          latestSequence: Effect.sync(() => head),
+          options: { omitIdleSubagents, omitOlderSettled: false },
+        });
+
+      const [first, second] = yield* Effect.all([load(), load()], { concurrency: "unbounded" });
+      expect(reads).toBe(1);
+      expect(second.snapshot).toBe(first.snapshot);
+      // Each subscriber filters by the subagents it has seen.
+      first.subagentThreadIds.add("seen-by-first");
+      expect(second.subagentThreadIds.size).toBe(0);
+      expect((yield* load()).subagentThreadIds.size).toBe(0);
+
+      yield* load(false);
+      expect(reads).toBe(2);
+      head = 5;
+      expect((yield* load()).snapshot.snapshotSequence).toBe(5);
+      expect(reads).toBe(3);
+
+      // Maintenance rewrites rows without an event, so an unchanged head stops counting.
+      yield* TestClock.adjust("5 seconds");
+      yield* load();
+      expect(reads).toBe(4);
+    }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+  );
+});
+
 describe("omitOlderSettledShells", () => {
   const DAY = 24 * 60 * 60 * 1000;
   const now = DateTime.makeUnsafe(100 * DAY);

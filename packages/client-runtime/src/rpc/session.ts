@@ -1,5 +1,6 @@
 import { msg } from "gt-i18n";
 import { translatableDetail } from "../errors/translatable.ts";
+import type { OrchestrationV2ShellBootstrap } from "@t3tools/contracts/orchestrationV2";
 import type { UsageLimitSourceSnapshot } from "@t3tools/contracts/providerUsageLimits";
 import { WsSubscribeServerConfigRpc, WS_METHODS } from "@t3tools/contracts/rpc";
 import {
@@ -296,9 +297,60 @@ function withIdleOnlyClientPings(
   });
 }
 
+/**
+ * What the host said first on this socket: who it is and what the socket may do. The shell
+ * subscription asks for it and hands over the answer; it lives and dies with the session.
+ */
+export interface RpcSessionBootstrap {
+  /** The credential the socket opened with. The answer's grants are for no other. */
+  readonly httpAuthorization: PreparedConnection["httpAuthorization"];
+  /** Marks that a shell subscription is about to ask. */
+  readonly request: Effect.Effect<void>;
+  readonly requested: Effect.Effect<boolean>;
+  readonly receive: (bootstrap: OrchestrationV2ShellBootstrap) => Effect.Effect<void>;
+  /** Fails when another environment answered. Stays pending on a server that sends none. */
+  readonly received: Effect.Effect<OrchestrationV2ShellBootstrap, ConnectionAttemptError>;
+}
+
+export const makeRpcSessionBootstrap = Effect.fnUntraced(function* ({
+  environmentId,
+  httpAuthorization,
+}: Pick<
+  PreparedConnection,
+  "environmentId" | "httpAuthorization"
+>): Effect.fn.Return<RpcSessionBootstrap> {
+  const received = yield* Deferred.make<OrchestrationV2ShellBootstrap, ConnectionAttemptError>();
+  let requestedAtMs: number | undefined;
+  return {
+    httpAuthorization,
+    request: Effect.map(Clock.currentTimeMillis, (now) => {
+      requestedAtMs = now;
+    }),
+    requested: Effect.sync(() => requestedAtMs !== undefined),
+    receive: Effect.fnUntraced(function* (bootstrap) {
+      if (bootstrap.environmentId !== environmentId) {
+        yield* Deferred.fail(
+          received,
+          environmentMismatchError({ expected: environmentId, actual: bootstrap.environmentId }),
+        );
+        return;
+      }
+      const receivedAtMs = yield* Clock.currentTimeMillis;
+      recordServerClock(environmentId, {
+        serverTimeMs: Date.parse(bootstrap.serverTime),
+        requestedAtMs: requestedAtMs ?? receivedAtMs,
+        receivedAtMs,
+      });
+      yield* Deferred.succeed(received, bootstrap);
+    }),
+    received: Deferred.await(received),
+  };
+});
+
 export interface RpcSession {
   readonly client: WsRpcProtocolClient;
   readonly initialConfig: Effect.Effect<ServerConfig, ConnectionAttemptError>;
+  readonly bootstrap?: RpcSessionBootstrap;
   readonly subscribeServerConfig: (
     input?: ServerConfigSubscriptionInput,
   ) => ServerConfigSubscription;
@@ -314,6 +366,17 @@ export interface RpcSession {
   readonly awaitRequest?: Effect.Effect<void>;
   readonly closed: Effect.Effect<never, ConnectionAttemptError>;
 }
+
+/**
+ * The first proof of which host is behind the socket. The bootstrap is small and waits on nothing
+ * else, so it beats the config of a server that sends it.
+ */
+export const firstHostAnswer = (
+  session: Pick<RpcSession, "initialConfig" | "bootstrap">,
+): Effect.Effect<ServerConfig | OrchestrationV2ShellBootstrap, ConnectionAttemptError> =>
+  session.bootstrap === undefined
+    ? session.initialConfig
+    : Effect.raceFirst(session.bootstrap.received, session.initialConfig);
 
 export interface RpcSessionOptions {
   readonly omitKeybindings?: boolean;
@@ -724,6 +787,7 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
       Effect.forkScoped,
     );
     const protocolClient = yield* makeWsRpcProtocolClient.pipe(Effect.provide(protocolContext));
+    const bootstrap = yield* makeRpcSessionBootstrap(connection);
     const initialConfigDeferred = yield* Deferred.make<ServerConfig>();
     const serverConfigExit = yield* Deferred.make<
       void,
@@ -1122,6 +1186,7 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
     return {
       client: protocolClient,
       initialConfig,
+      bootstrap,
       subscribeServerConfig,
       ready: initialConfig.pipe(Effect.asVoid),
       probe,

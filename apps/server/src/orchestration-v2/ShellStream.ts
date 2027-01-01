@@ -31,6 +31,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 import type * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 
@@ -503,47 +504,107 @@ function selectSubscriberThreads(
   return { facts, ids };
 }
 
+interface SubscriberShellSource<E1, E2, E3, E4, E5> {
+  readonly sql: SqlClient.SqlClient;
+  readonly listShellIndex: Effect.Effect<ReadonlyArray<ActiveShellIndexEntry>, E1>;
+  readonly readThreads: (
+    threadIds: ReadonlyArray<ThreadId> | undefined,
+  ) => Effect.Effect<Effect.Effect<OrchestrationV2ThreadShellSnapshot, E3>, E2>;
+  readonly listProjects: Effect.Effect<ReadonlyArray<OrchestrationProjectShell>, E4>;
+  readonly latestSequence: Effect.Effect<number, E5>;
+  readonly options: ShellSubscriberOptions;
+}
+
+const readSubscriberShellSnapshot = Effect.fn("ShellStream.readSubscriberShellSnapshot")(function* <
+  E1,
+  E2,
+  E3,
+  E4,
+  E5,
+>(input: SubscriberShellSource<E1, E2, E3, E4, E5>) {
+  const trims = input.options.omitIdleSubagents || input.options.omitOlderSettled;
+  const read = yield* input.sql
+    .withTransaction(
+      Effect.gen(function* () {
+        const selection = trims
+          ? selectSubscriberThreads(yield* input.listShellIndex, input.options)
+          : undefined;
+        return {
+          facts: selection?.facts,
+          decodeThreads: yield* input.readThreads(selection?.ids),
+          projects: yield* input.listProjects,
+          snapshotSequence: yield* input.latestSequence,
+        };
+      }),
+    )
+    .pipe(NodeSqliteClient.readOnly);
+  const base = buildActiveShellSnapshot({
+    projects: read.projects,
+    threads: yield* read.decodeThreads,
+    snapshotSequence: read.snapshotSequence,
+  });
+  const facts = read.facts ?? shellTrimFacts(base.threads);
+  return {
+    snapshot: trimShellSnapshot(base, facts, { ...input.options, now: yield* DateTime.now }),
+    subagentThreadIds: facts.subagentThreadIds,
+  };
+});
+
+// Every client of a restarted server asks at once. An unchanged head does not vouch for the rows
+// any longer than this: maintenance rewrites some without an event, and snoozes run out.
+const SHARED_SNAPSHOT_TIME_TO_LIVE = "5 seconds";
+
+interface SharedShellSnapshot {
+  readonly lock: Semaphore.Semaphore;
+  held?: Effect.Success<ReturnType<typeof readSubscriberShellSnapshot>>;
+}
+
+// Each database's latest snapshot per set of omissions.
+const sharedSnapshots = new WeakMap<SqlClient.SqlClient, Map<string, SharedShellSnapshot>>();
+
+function sharedSnapshotFor(sql: SqlClient.SqlClient, options: ShellSubscriberOptions) {
+  let byOmissions = sharedSnapshots.get(sql);
+  if (byOmissions === undefined) sharedSnapshots.set(sql, (byOmissions = new Map()));
+  const key = `${options.omitIdleSubagents}:${options.omitOlderSettled}`;
+  let shared = byOmissions.get(key);
+  if (shared === undefined) {
+    byOmissions.set(key, (shared = { lock: Semaphore.makeUnsafe(1) }));
+  }
+  return shared;
+}
+
 /**
  * A subscriber's active shell snapshot, read like `loadShellSnapshotParts`. With an opt-in, the
- * store's index decides which shells to read, so threads the trims drop are never built.
+ * store's index decides which shells to read, so threads the trims drop are never built. Clients
+ * that ask together share one read while no event has been committed since.
  */
 export const loadSubscriberShellSnapshot = Effect.fn("ShellStream.loadSubscriberShellSnapshot")(
-  function* <E1, E2, E3, E4, E5>(input: {
-    readonly sql: SqlClient.SqlClient;
-    readonly listShellIndex: Effect.Effect<ReadonlyArray<ActiveShellIndexEntry>, E1>;
-    readonly readThreads: (
-      threadIds: ReadonlyArray<ThreadId> | undefined,
-    ) => Effect.Effect<Effect.Effect<OrchestrationV2ThreadShellSnapshot, E3>, E2>;
-    readonly listProjects: Effect.Effect<ReadonlyArray<OrchestrationProjectShell>, E4>;
-    readonly latestSequence: Effect.Effect<number, E5>;
-    readonly options: ShellSubscriberOptions;
-  }) {
-    const trims = input.options.omitIdleSubagents || input.options.omitOlderSettled;
-    const read = yield* input.sql
-      .withTransaction(
-        Effect.gen(function* () {
-          const selection = trims
-            ? selectSubscriberThreads(yield* input.listShellIndex, input.options)
-            : undefined;
-          return {
-            facts: selection?.facts,
-            decodeThreads: yield* input.readThreads(selection?.ids),
-            projects: yield* input.listProjects,
-            snapshotSequence: yield* input.latestSequence,
-          };
-        }),
-      )
-      .pipe(NodeSqliteClient.readOnly);
-    const base = buildActiveShellSnapshot({
-      projects: read.projects,
-      threads: yield* read.decodeThreads,
-      snapshotSequence: read.snapshotSequence,
-    });
-    const facts = read.facts ?? shellTrimFacts(base.threads);
-    return {
-      snapshot: trimShellSnapshot(base, facts, { ...input.options, now: yield* DateTime.now }),
-      subagentThreadIds: facts.subagentThreadIds,
-    };
+  function* <E1, E2, E3, E4, E5>(input: SubscriberShellSource<E1, E2, E3, E4, E5>) {
+    const shared = sharedSnapshotFor(input.sql, input.options);
+    const { snapshot, subagentThreadIds } = yield* shared.lock.withPermit(
+      Effect.gen(function* () {
+        const held = shared.held;
+        if (
+          held !== undefined &&
+          held.snapshot.snapshotSequence === (yield* input.latestSequence)
+        ) {
+          return held;
+        }
+        const loaded = yield* readSubscriberShellSnapshot(input);
+        shared.held = loaded;
+        yield* Effect.sleep(SHARED_SNAPSHOT_TIME_TO_LIVE).pipe(
+          Effect.andThen(
+            Effect.sync(() => {
+              if (shared.held === loaded) delete shared.held;
+            }),
+          ),
+          Effect.forkDetach,
+        );
+        return loaded;
+      }),
+    );
+    // Each subscriber adds the subagents it sees created.
+    return { snapshot, subagentThreadIds: new Set(subagentThreadIds) };
   },
 );
 

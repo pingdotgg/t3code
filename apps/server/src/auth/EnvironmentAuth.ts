@@ -135,6 +135,19 @@ export interface AuthenticatedSession {
   readonly expiresAt?: DateTime.DateTime;
 }
 
+/** What a client may know about its own session, over HTTP or on the socket the session opened. */
+export const authenticatedSessionState = (
+  auth: ServerAuthDescriptor,
+  session: AuthenticatedSession,
+): AuthSessionState => ({
+  authenticated: true,
+  auth,
+  ...authScopeResponse(session.scopes),
+  sessionMethod: session.method,
+  sessionId: session.sessionId,
+  ...(session.expiresAt ? { expiresAt: DateTime.toUtc(session.expiresAt) } : {}),
+});
+
 const serverAuthInternalErrorContext = {
   cause: Schema.Defect(),
 };
@@ -1004,17 +1017,7 @@ export const make = Effect.gen(function* () {
 
   const getSessionState: EnvironmentAuth["Service"]["getSessionState"] = (request) =>
     authenticateRequest(request).pipe(
-      Effect.map(
-        (session) =>
-          ({
-            authenticated: true,
-            auth: descriptor,
-            ...authScopeResponse(session.scopes),
-            sessionMethod: session.method,
-            sessionId: session.sessionId,
-            ...(session.expiresAt ? { expiresAt: DateTime.toUtc(session.expiresAt) } : {}),
-          }) satisfies AuthSessionState,
-      ),
+      Effect.map((session) => authenticatedSessionState(descriptor, session)),
       Effect.catchIf(isServerAuthCredentialError, () =>
         Effect.succeed({
           authenticated: false,

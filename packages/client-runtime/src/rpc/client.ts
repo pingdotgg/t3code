@@ -24,6 +24,7 @@ import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
@@ -307,6 +308,26 @@ export function runStreamInSession<TTag extends EnvironmentStreamCommandRpcTag>(
   );
 }
 
+/** Whether `session` is the environment's live socket, or the one opening to become it. */
+export const isCurrentSession = Effect.fnUntraced(function* (
+  supervisor: EnvironmentSupervisor.EnvironmentSupervisor["Service"],
+  session: RpcSession,
+) {
+  // Promotion writes `session` before clearing `openingSession`, so reading `openingSession`
+  // first ensures promotion between the two reads cannot make both miss the socket.
+  if (
+    supervisor.openingSession !== undefined &&
+    Option.getOrNull(yield* SubscriptionRef.get(supervisor.openingSession)) === session
+  ) {
+    return true;
+  }
+  return Option.getOrNull(yield* SubscriptionRef.get(supervisor.session)) === session;
+});
+
+// A shell bootstrap goes out before the reads that can fail, so it does not show that they work.
+const isBootstrapItem = (value: unknown) =>
+  Predicate.hasProperty(value, "kind") && value.kind === "bootstrap";
+
 interface SubscriptionOptions<TTag extends EnvironmentSubscriptionRpcTag> {
   /** Reports defects; the subscription then waits for the next session or resubscribe. */
   readonly onDefect?: (
@@ -396,11 +417,12 @@ function subscribeDynamicMapped<TTag extends EnvironmentSubscriptionRpcTag, A>(
                       const stream = mapStream(
                         session,
                         input,
-                        Stream.suspend(() => method(input)),
-                      ).pipe(
-                        Stream.onFirst(() =>
-                          Effect.sync(() => {
-                            expectedFailureRetries = 0;
+                        Stream.suspend(() => method(input)).pipe(
+                          Stream.mapArray((values) => {
+                            if (expectedFailureRetries > 0 && !values.every(isBootstrapItem)) {
+                              expectedFailureRetries = 0;
+                            }
+                            return values;
                           }),
                         ),
                       );

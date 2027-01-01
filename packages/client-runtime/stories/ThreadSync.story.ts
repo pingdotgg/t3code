@@ -76,6 +76,40 @@ describe("Spec: Thread Detail State, History Paging, and Deferred Turn Resolutio
   );
 
   it.effect(
+    "an open thread catches up on the opening socket once its bootstrap names the host",
+    () => {
+      const box = Shell.bootstrapBox("env-thread-bootstrap", paginatedServerConfig);
+      return Story.make({ name: "thread-opening-bootstrap", hosts: [box] })(
+        Thread.open(box),
+        Shell.open(box),
+        Shell.acceptSub(box),
+        Shell.push(box, Shell.snapshot(7), Shell.synced()),
+        Thread.mount(box, THREAD_ID),
+        Thread.acceptSub(box),
+        Thread.push(box, Thread.snapshot(7, THREAD), Thread.synced()),
+        Thread.await(box, THREAD_ID, { status: "live" }),
+
+        Shell.holdConfig(box),
+        Shell.dropSocket(box, { awaitPhase: "backoff" }),
+        Story.advance("3 seconds"),
+        Shell.acceptSub(box),
+        Story.settle(),
+        // An unnamed host is asked for nothing.
+        Thread.expectHost(box, { subs: { opened: 1, active: 0 } }),
+        Shell.pushBootstrap(box),
+        Thread.acceptSub(box, { match: { afterSequence: 7 } }),
+        Thread.push(box, Thread.titleEvent(THREAD, 8, "Renamed meanwhile"), Thread.synced()),
+        Thread.await(box, THREAD_ID, { status: "live", title: "Renamed meanwhile" }),
+
+        Shell.releaseConfig(box, { awaitPhase: "connected" }),
+        Story.settle(),
+        Thread.expect(box, THREAD_ID, { status: "live", title: "Renamed meanwhile" }),
+        Thread.expectHost(box, { subs: { opened: 2, active: 1 } }),
+      );
+    },
+  );
+
+  it.effect(
     "removes the saved copy of a deleted thread, open or not, and keeps an archived thread's",
     () => {
       const box = Shell.box("env-thread-deleted-copy", { serverConfig: paginatedServerConfig });

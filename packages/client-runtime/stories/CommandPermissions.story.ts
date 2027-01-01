@@ -33,7 +33,7 @@ import { BearerConnectionTarget } from "../src/connection/model.ts";
 import * as EnvironmentSessions from "../src/state/environmentSessions.ts";
 import * as Story from "../testkit/story/Story.ts";
 
-const { Commands } = Story;
+const { Commands, Shell } = Story;
 
 const PEER_SUMMARY: PeerLinkSummary = {
   environmentId: EnvironmentId.make("peer"),
@@ -184,6 +184,46 @@ describe("Spec: Command Permissions and Scope Enforcement", () => {
       );
     },
   );
+
+  it.effect("takes the session from the socket's bootstrap and asks over HTTP without one", () => {
+    const box = Shell.bootstrapBox("env-permissions-bootstrap");
+    const older = Shell.familyBox("env-permissions-older");
+    const method = WS_METHODS.scheduledTasksDelete;
+    const granted = [AuthOrchestrationOperateScope];
+
+    return Story.make({ name: "permissions-from-bootstrap", hosts: [box, older] })(
+      Shell.open(box, { transport: "platform-bearer", bearerToken: "token-v1" }),
+      Shell.acceptSub(box),
+      Shell.pushBootstrap(box, { permissions: granted }),
+      Commands.expectSession(box, { permissions: granted, requests: 0 }),
+      Commands.expectAllowed(box, method),
+      Commands.expectSession(box, { permissions: granted, requests: 0, refresh: true }),
+
+      // The grants are for the credential that opened the socket.
+      Commands.prepareSession(box, []),
+      Shell.rotateCredential(box, "token-v2"),
+      Commands.expectSession(box, { permissions: [], requests: 1 }),
+      Commands.expectDenied(box, method),
+
+      // They also end with the socket: the next one says for itself.
+      Shell.reconnect(box, { minGeneration: 2 }),
+      Shell.acceptSub(box),
+      Shell.pushBootstrap(box, { permissions: granted }),
+      Commands.expectSession(box, { permissions: granted, requests: 1 }),
+      Shell.reconnect(box, { minGeneration: 3 }),
+      Shell.acceptSub(box),
+      Story.settle(),
+      // A host that does not send the bootstrap it advertises is asked over HTTP.
+      Story.advance("1 second"),
+      Commands.expectSession(box, { permissions: [], requests: 2 }),
+
+      Commands.prepareSession(older, granted),
+      Shell.open(older),
+      Shell.acceptSub(older),
+      Commands.expectSession(older, { permissions: granted, requests: 1 }),
+      Commands.expectAllowed(older, method),
+    );
+  });
 
   it.effect("suspends authorize while initial /api/auth/session is still in flight", () => {
     const target = Commands.host("target", { label: "Target Host" });

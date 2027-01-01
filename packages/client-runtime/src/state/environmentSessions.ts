@@ -90,11 +90,51 @@ const sessionStateServices: Effect.Effect<SessionStateServices> = Effect.all({
   httpClient: Effect.serviceOption(HttpClient.HttpClient),
 });
 
+const sameHttpAuthorization = (
+  left: PreparedConnection["httpAuthorization"],
+  right: PreparedConnection["httpAuthorization"],
+): boolean => {
+  if (left === right) return true;
+  if (left === null || right === null) return false;
+  if (left._tag === "Bearer" && right._tag === "Bearer") return left.token === right.token;
+  if (left._tag === "Dpop" && right._tag === "Dpop") return left.accessToken === right.accessToken;
+  return false;
+};
+
+// The answer usually came while the socket opened. A host too busy to send it may yet answer HTTP.
+const SESSION_BOOTSTRAP_TIMEOUT = "1 second";
+
+/**
+ * The session state the host sent on this live socket, which costs no request. None when it sends
+ * none, when no shell subscription asked, and once the connection uses another credential.
+ */
+const bootstrapSessionState = Effect.fnUntraced(function* (
+  prepared: PreparedConnection,
+  { bootstrap }: RpcSession,
+) {
+  if (
+    bootstrap === undefined ||
+    prepared.descriptor?.capabilities.shellBootstrap !== true ||
+    !sameHttpAuthorization(bootstrap.httpAuthorization, prepared.httpAuthorization) ||
+    !(yield* bootstrap.requested)
+  ) {
+    return Option.none<AuthSessionState>();
+  }
+  return yield* bootstrap.received.pipe(
+    Effect.map(({ session }) => session),
+    Effect.timeoutOption(SESSION_BOOTSTRAP_TIMEOUT),
+    Effect.orElseSucceed(() => Option.none<AuthSessionState>()),
+  );
+});
+
 // Delegates straight to the traced `fetchEnvironmentSessionState` operation.
 const fetchSessionStateWith = Effect.fnUntraced(function* (
   prepared: PreparedConnection,
+  session: RpcSession,
   services: SessionStateServices,
 ) {
+  const sent = yield* bootstrapSessionState(prepared, session);
+  if (Option.isSome(sent)) return sent.value;
   if (Option.isNone(services.httpClient)) return yield* new SessionHttpClientUnavailable();
   return yield* fetchEnvironmentSessionState({
     prepared,
@@ -103,9 +143,14 @@ const fetchSessionStateWith = Effect.fnUntraced(function* (
   }).pipe(Effect.provideService(HttpClient.HttpClient, services.httpClient.value));
 });
 
-/** The host's session state over the platform's optional signer, authorization and HTTP client. */
-export const loadEnvironmentSessionState = (prepared: PreparedConnection) =>
-  Effect.flatMap(sessionStateServices, (services) => fetchSessionStateWith(prepared, services));
+/**
+ * The host's session state for a live session: what its socket was sent, else over the platform's
+ * optional signer, authorization and HTTP client.
+ */
+export const loadEnvironmentSessionState = (prepared: PreparedConnection, session: RpcSession) =>
+  Effect.flatMap(sessionStateServices, (services) =>
+    fetchSessionStateWith(prepared, session, services),
+  );
 
 function initialConfigOption<E>(
   initialConfig: Effect.Effect<ServerConfig, E>,
@@ -229,17 +274,6 @@ export class EnvironmentSessions extends Context.Service<
 >()("@t3tools/client-runtime/state/environmentSessions") {}
 
 const IDLE_TIME_TO_LIVE = "30 seconds";
-
-const sameHttpAuthorization = (
-  left: PreparedConnection["httpAuthorization"],
-  right: PreparedConnection["httpAuthorization"],
-): boolean => {
-  if (left === right) return true;
-  if (left === null || right === null) return false;
-  if (left._tag === "Bearer" && right._tag === "Bearer") return left.token === right.token;
-  if (left._tag === "Dpop" && right._tag === "Dpop") return left.accessToken === right.accessToken;
-  return false;
-};
 
 interface CachedSessionState {
   readonly session: RpcSession;
@@ -382,7 +416,7 @@ const make = Effect.gen(function* () {
               ) {
                 return Option.some(cached.state);
               }
-              const state = yield* fetchSessionStateWith(prepared, services);
+              const state = yield* fetchSessionStateWith(prepared, session, services);
               const afterPrepared = yield* SubscriptionRef.get(entry.prepared);
               const afterSession = yield* SubscriptionRef.get(entry.session);
               const stillMatches =
