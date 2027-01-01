@@ -4520,11 +4520,12 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
   );
 
   it.effect.each([
-    { name: "fails", history: { status: 500, body: { _tag: "UnknownError", message: "failed" } } },
-    { name: "never answers", history: "<hang>" },
-  ])("[#70636] ends a turn after a reconnect while another thread's history $name", ({ history }) =>
+    { name: "fails", hangs: false },
+    { name: "never answers", hangs: true },
+  ])("[#70636] ends a turn after a reconnect while another thread's history $name", ({ hangs }) =>
     Effect.gen(function* () {
       const OTHER = "ses_other00000000000000000000";
+      const reading = yield* Deferred.make<void>();
       const running = { [OTHER]: { type: "running" }, [SESSION]: { type: "running" } };
       const { harness, thread } = yield* openResumed(
         [
@@ -4548,10 +4549,16 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
             if (type === "session.active") return { data: running };
             if (type === "permission.list" || type === "session.form.list") return { data: [] };
             if (type !== "message.list") return undefined;
-            return (input as { sessionID: string }).sessionID === OTHER
-              ? history
+            return (input as { sessionID: string }).sessionID === OTHER && !hangs
+              ? { status: 500, body: { _tag: "UnknownError", message: "failed" } }
               : { data: [], cursor: {} };
           },
+          beforeResponse: (p) =>
+            p === `/api/session/${OTHER}/message`
+              ? Deferred.succeed(reading, undefined).pipe(
+                  Effect.andThen(hangs ? Effect.never : Effect.void),
+                )
+              : Effect.void,
         },
       );
       const other = yield* harness.ensureThread({
@@ -4564,19 +4571,16 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       });
       const turn = yield* thread.startTurn("hi");
       yield* other.startTurn("hi");
-      // Each step of the clock yields so replayed responses can land.
-      const waited = TestClock.adjust("5 seconds").pipe(
-        Effect.andThen(Effect.yieldNow),
-        Effect.repeat({ times: 60 }),
-        Effect.as("still running after five minutes"),
-      );
-      const ended = turn.awaitTerminal().pipe(Effect.map((terminal) => terminal.status));
-      assert.equal(yield* Effect.raceFirst(ended, waited), "completed");
+      yield* Deferred.await(reading);
+      // A read that never answers is given up on after five seconds.
+      if (hangs) yield* TestClock.adjust("5 seconds");
+      assert.equal((yield* turn.awaitTerminal()).status, "completed");
     }),
   );
 
   it.effect("[#70636] stops a turn whose history never answers after a reconnect", () =>
     Effect.gen(function* () {
+      const reading = yield* Deferred.make<void>();
       const { thread } = yield* openResumed(
         [
           ...promptSeq(),
@@ -4593,15 +4597,106 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
               : type === "permission.list" || type === "session.form.list"
                 ? { data: [] }
                 : type === "message.list"
-                  ? "<hang>"
+                  ? { data: [], cursor: {} }
                   : undefined,
+          beforeResponse: (p) =>
+            p.endsWith("/message")
+              ? Deferred.succeed(reading, undefined).pipe(Effect.andThen(Effect.never))
+              : Effect.void,
         },
       );
       const turn = yield* thread.startTurn("hi");
-      yield* TestClock.adjust("10 seconds");
+      yield* Deferred.await(reading);
+      yield* TestClock.adjust("5 seconds");
       yield* turn.interrupt();
       assert.equal((yield* turn.awaitTerminal()).status, "interrupted");
     }),
+  );
+
+  it.effect("[#70636] keeps the gap's reply ahead of a live one when history is late", () =>
+    Effect.gen(function* () {
+      const reading = yield* Deferred.make<void>();
+      const history = reconnected({ [SESSION]: { type: "running" } }).slice(2);
+      let reads = 0;
+      const { harness, thread } = yield* openResumed(
+        [
+          ...promptSeq("<any>", PROMPT_ID),
+          { type: "runtime_exit", status: "success" },
+          out("event.subscribe"),
+          ...history,
+          textEnded("msg_live", "LIVE"),
+          ...history,
+          ...openRequests(),
+          execOk(),
+        ],
+        {
+          processExit: Effect.never,
+          beforeResponse: (p) =>
+            p.endsWith("/message") && ++reads === 1
+              ? Deferred.succeed(reading, undefined).pipe(Effect.andThen(Effect.never))
+              : Effect.void,
+        },
+      );
+      reads = 0;
+      const turn = yield* thread.startTurn("hi");
+      yield* Deferred.await(reading);
+      yield* TestClock.adjust("5 seconds");
+      assert.equal((yield* turn.awaitTerminal()).status, "completed");
+      assert.deepEqual(
+        harness
+          .turnItems(turn)
+          .flatMap((item) => (item.type === "assistant_message" ? [item] : []))
+          .toSorted((left, right) => left.ordinal - right.ordinal)
+          .map((item) => item.text),
+        ["Sent while down.", "LIVE"],
+      );
+    }),
+  );
+
+  it.effect(
+    "[#70636] keeps an approval that arrives while late history's requests are listed",
+    () =>
+      Effect.gen(function* () {
+        const [listing, resume] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()];
+        let holdForms = false;
+        const { thread } = yield* openResumed(
+          [
+            ...promptSeq("<any>", PROMPT_ID),
+            { type: "runtime_exit", status: "success" },
+            out("event.subscribe"),
+            ...activeSeq({ [SESSION]: { type: "running" } }),
+            ...req(
+              "message.list",
+              { sessionID: SESSION, order: "desc", limit: "50" },
+              { status: 500, body: { _tag: "UnknownError", message: "failed" } },
+            ),
+            ...reconnected({ [SESSION]: { type: "running" } }).slice(2),
+            ...openRequests([], [colorForm]),
+            ev("permission.asked", shellAsk),
+            ...permReply(shellAsk.id),
+            ...formReply(colorForm.id, { q0: "Red" }),
+            execOk(),
+          ],
+          {
+            supervised: true,
+            processExit: Effect.never,
+            beforeResponse: (p) =>
+              holdForms && p.endsWith("/form")
+                ? Deferred.succeed(listing, undefined).pipe(Effect.andThen(Deferred.await(resume)))
+                : Effect.void,
+          },
+        );
+        holdForms = true;
+        const turn = yield* thread.startTurn("hi", { runtimePolicy: policy("approval-required") });
+        yield* Deferred.await(listing);
+        const approval = yield* turn.awaitRequest((r) => r.kind !== "user_input");
+        yield* Deferred.succeed(resume, undefined);
+        // The question comes from the list, so the listing has settled once it shows.
+        const question = yield* turn.awaitRequest((r) => r.kind === "user_input");
+        yield* turn.respond({ requestId: approval.id, decision: "accept" });
+        yield* turn.respond({ requestId: question.id, answers: { q0: "Red" } });
+        assert.equal((yield* turn.awaitTerminal()).status, "completed");
+      }),
   );
 
   it.effect("[#70636] reads the reply once history that failed for 90 seconds answers", () =>
