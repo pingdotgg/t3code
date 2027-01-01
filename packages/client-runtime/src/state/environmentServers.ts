@@ -730,24 +730,34 @@ const make = Effect.fn("EnvironmentServers.make")(function* (
           const skillMentions = yield* SubscriptionRef.make<ReadonlyArray<RetainedSkillMentions>>(
             [],
           );
+          const scope = yield* Effect.scope;
+          const restored = yield* Deferred.make<void>();
+          let restoring = false;
+          // In the scope of the lists, so a reader that leaves does not end the one read, and the
+          // next reader does not start another.
+          const startRestore = Effect.suspend(() => {
+            if (restoring) return Effect.void;
+            restoring = true;
+            return skillMentionsPersistence.load(environmentId, SKILL_MENTIONS_KEY).pipe(
+              Effect.flatMap((saved) =>
+                Option.isSome(saved) && registrationTokens.get(environmentId) === registration
+                  ? // Names that are there came from a scan, which is newer than any saved one.
+                    SubscriptionRef.update(skillMentions, (held) =>
+                      held.length > 0 ? held : saved.value,
+                    )
+                  : Effect.void,
+              ),
+              Effect.ensuring(Deferred.succeed(restored, undefined)),
+              Effect.forkIn(scope, { startImmediately: true }),
+            );
+          }).pipe(Effect.uninterruptible);
           const lists: FetchedLists = {
             machineCatalogs: yield* SubscriptionRef.make<ReadonlyArray<FetchedMachineCatalog>>([]),
             workspaceSnapshots: yield* SubscriptionRef.make<
               ReadonlyArray<FetchedWorkspaceSnapshot>
             >([]),
             skillMentions,
-            restoreSkillMentions: yield* skillMentionsPersistence
-              .load(environmentId, SKILL_MENTIONS_KEY)
-              .pipe(
-                Effect.flatMap((saved) =>
-                  Option.isSome(saved) && registrationTokens.get(environmentId) === registration
-                    ? SubscriptionRef.set(skillMentions, saved.value)
-                    : Effect.void,
-                ),
-                // A reader that leaves must not end the one read for the others.
-                Effect.uninterruptible,
-                Effect.cached,
-              ),
+            restoreSkillMentions: Effect.andThen(startRestore, Deferred.await(restored)),
             holders: 0,
           };
           activeFetched.set(environmentId, lists);

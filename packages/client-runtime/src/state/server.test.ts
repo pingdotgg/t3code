@@ -5,9 +5,11 @@ import { UsageDay, type UsageSummary } from "@t3tools/contracts/usage";
 import { describe, expect, it } from "@effect/vitest";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
@@ -44,6 +46,7 @@ import {
   withFetchedWorkspaceSnapshots,
 } from "./environmentServers.ts";
 import * as EnvironmentServers from "./environmentServers.ts";
+import { EnvironmentQueryStore } from "./queryPersistence.ts";
 import type { ServerConfigProjection } from "./serverConfigProjection.ts";
 
 const CONFIG = {
@@ -185,6 +188,88 @@ it.effect("does not save the config of an environment that was removed", () =>
       yield* Scope.close(scope, Exit.void);
       expect(saved).toHaveLength(removed ? 0 : 1);
     }
+  }),
+);
+
+it.effect("reads the saved skill names once, and never over the names of a newer scan", () =>
+  Effect.gen(function* () {
+    const instanceId = ProviderInstanceId.make("codex");
+    const mentions = (...names: ReadonlyArray<string>) => [
+      {
+        instanceId,
+        checkedAt: "2026-07-29T12:00:00.000Z",
+        skills: names.map((name) => ({ name })),
+      },
+    ];
+    const reads = yield* Queue.unbounded<Deferred.Deferred<Option.Option<string>>>();
+    const saves: Array<string> = [];
+    const layer = EnvironmentServers.layer({}).pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          registryOf(
+            yield* SubscriptionRef.make<ReadonlyMap<EnvironmentId, unknown>>(
+              new Map([[ENVIRONMENT_ID, {}]]),
+            ),
+          ),
+          cacheOf({}),
+        ),
+      ),
+    );
+    yield* Effect.gen(function* () {
+      const servers = yield* EnvironmentServers.EnvironmentServers;
+      const readNames = servers.skillMentions(ENVIRONMENT_ID).pipe(
+        Stream.runHead,
+        Effect.map((held) => Option.getOrThrow(held)[0]?.skills.map(({ name }) => name)),
+      );
+      // The thread that shows the names closes while storage is slow.
+      const closed = yield* Effect.forkChild(readNames, { startImmediately: true });
+      const first = yield* Queue.take(reads);
+      yield* Fiber.interrupt(closed).pipe(Effect.forkChild({ startImmediately: true }));
+      yield* Effect.yieldNow;
+
+      const scan = { cwd: "/repo", checkedAt: "2026-07-30T12:00:00.000Z", slashCommands: [] };
+      const refreshed = yield* servers
+        .recordProviderRefresh(ENVIRONMENT_ID, {
+          instanceId,
+          cwd: "/repo",
+          fresh: true,
+          providers: [
+            {
+              instanceId,
+              workspaceSnapshots: [
+                {
+                  ...scan,
+                  skills: [{ name: "new", path: "/skills/new", enabled: true, scope: "user" }],
+                },
+              ],
+            } as unknown as ServerConfig["providers"][number],
+          ],
+          startedProvider: undefined,
+        })
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      yield* Effect.yieldNow;
+      const saved = Option.some(JSON.stringify(mentions("old")));
+      // A second read, if there is one, answers before the first.
+      for (const read of yield* Queue.clear(reads)) yield* Deferred.succeed(read, saved);
+      const open = yield* Effect.forkChild(readNames, { startImmediately: true });
+      yield* Deferred.succeed(first, saved);
+      yield* Fiber.join(refreshed);
+      yield* Fiber.join(open);
+      yield* Effect.yieldNow;
+      expect(yield* readNames).toEqual(["new"]);
+      expect(yield* Queue.size(reads)).toBe(0);
+      expect(saves).toHaveLength(1);
+    }).pipe(
+      Effect.provide(layer),
+      Effect.provideService(EnvironmentQueryStore, {
+        load: () =>
+          Deferred.make<Option.Option<string>>().pipe(
+            Effect.tap((read) => Queue.offer(reads, read)),
+            Effect.flatMap(Deferred.await),
+          ),
+        save: (_environmentId, _key, payload) => Effect.sync(() => saves.push(payload)),
+      }),
+    );
   }),
 );
 
