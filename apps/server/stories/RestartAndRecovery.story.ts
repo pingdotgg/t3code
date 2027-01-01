@@ -128,6 +128,32 @@ describe("Spec: Server Restart Continuation & Recovery", () => {
     );
   });
 
+  // regression: #70646 a shutdown dropped events the provider had already sent
+  it.effect("keeps an answer that waited behind other events when the server shut down", () => {
+    const t1 = Thread.ref("restart-queued-answer");
+    return noContinueStory(
+      Story.runningTurn(t1, "refactor parser"),
+      Story.restartWhileLocked(
+        ...Array.from({ length: 200 }, (_, index) =>
+          Provider.commandItem(t1, {
+            id: `command-${index}`,
+            command: `echo ${index}`,
+            status: "completed",
+          }),
+        ),
+        Provider.assistantMessage(t1, "The parser is refactored."),
+        Provider.turnCompleted(t1),
+      ),
+      Story.projection(t1, ({ messages }) =>
+        assert.include(
+          messages.map(({ text }) => text),
+          "The parser is refactored.",
+        ),
+      ),
+      Story.runs(t1, ["completed"]),
+    );
+  });
+
   it.effect(
     "upgrades a cut blocking delegate_task to completionWake=always so it wakes its parent",
     () => {
