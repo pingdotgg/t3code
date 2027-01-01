@@ -581,6 +581,7 @@ export function pairVsCodeThemes(
       light &&
       dark &&
       group.length === 2 &&
+      light.collection?.id === dark.collection?.id &&
       (!light.css || !dark.css || light.css === dark.css)
     ) {
       try {
@@ -595,6 +596,7 @@ export function pairVsCodeThemes(
                 ? { id: `${generatedId}-vscode` }
                 : {}),
             name: key,
+            collection: light.collection,
             appearance: "light",
             colors: light.colors,
             variants: { dark: dark.colors },

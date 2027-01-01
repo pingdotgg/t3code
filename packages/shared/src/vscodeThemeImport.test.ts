@@ -209,6 +209,15 @@ describe("VS Code theme import", () => {
     expect(asHex(getThemeColorsForMode(github, "dark")!.canvas)).toBe("#101014");
     expect(asHex(github.colors.canvas)).toBe("#fdfdfd");
     expect(getThemeColorsForMode(themes[2]!, "light")).toBeNull();
+
+    const north = { id: "north", label: "North" };
+    const south = { id: "south", label: "South" };
+    const light = { ...make("Slate Light", "light"), id: "north-slate", collection: north };
+    const dark = { ...make("Slate Dark", "dark"), id: "south-slate", collection: south };
+    expect(pairVsCodeThemes([light, dark])).toEqual([light, dark]);
+    expect(pairVsCodeThemes([light, { ...dark, collection: north }])).toMatchObject([
+      { label: "Slate", collection: north },
+    ]);
   });
 
   it("pairs light and dark files whose shared name is reserved", () => {
