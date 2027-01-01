@@ -15,18 +15,9 @@ const FALSE_FLAG_VALUE = /^(?:false|0|f|no|n|off)$/iu;
 const BOOLEAN_FLAG_VALUE = /^(?:true|false|1|0|t|f|yes|no|y|n|on|off)$/iu;
 const ENV_ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/u;
 
-const SHELL_NAMES = new Set([
-  "sh",
-  "bash",
-  "zsh",
-  "dash",
-  "ksh",
-  "ash",
-  "mksh",
-  "fish",
-  "csh",
-  "tcsh",
-]);
+const POSIX_SHELL_NAMES = new Set(["sh", "bash", "zsh", "dash", "ksh", "ash", "mksh"]);
+const SHELL_NAMES = new Set([...POSIX_SHELL_NAMES, "fish", "csh", "tcsh"]);
+const EMPTY_STRING_SET: ReadonlySet<string> = new Set();
 const SHELL_VALUE_FLAGS = new Set(["-o", "+o", "-O", "+O", "--rcfile", "--init-file"]);
 const COMMAND_KEYWORDS = new Set([
   "{",
@@ -51,90 +42,117 @@ interface PrefixSpec {
   readonly pathQualified?: boolean;
 }
 
-const PREFIX_SPECS: Readonly<Record<string, PrefixSpec>> = {
-  command: { valueFlags: new Set(), abortShortFlags: new Set(["v", "V"]) },
-  env: {
-    valueFlags: new Set([
-      "-u",
-      "--unset",
-      "-C",
-      "--chdir",
-      "-P",
-      "-S",
-      "--split-string",
-      "-a",
-      "--argv0",
-      "--default-signal",
-      "--ignore-signal",
-      "--block-signal",
-    ]),
-    valueShortFlags: new Set(["u", "C", "P", "S", "a"]),
-    allowEnvAssignments: true,
-    pathQualified: true,
-  },
-  sudo: {
-    valueFlags: new Set([
-      "-u",
-      "--user",
-      "-g",
-      "--group",
-      "-C",
-      "--close-from",
-      "-p",
-      "--prompt",
-      "-h",
-      "--host",
-      "-r",
-      "--role",
-      "-t",
-      "--type",
-      "-T",
-      "--command-timeout",
-      "-D",
-      "--chdir",
-      "-R",
-      "--chroot",
-      "-U",
-      "--other-user",
-    ]),
-    valueShortFlags: new Set(["u", "g", "C", "p", "h", "r", "t", "T", "D", "R", "U"]),
-    allowEnvAssignments: true,
-    pathQualified: true,
-  },
-  timeout: {
-    valueFlags: new Set(["-k", "--kill-after", "-s", "--signal"]),
-    valueShortFlags: new Set(["k", "s"]),
-    positionalCount: 1,
-    pathQualified: true,
-  },
-  nice: {
-    valueFlags: new Set(["-n", "--adjustment"]),
-    valueShortFlags: new Set(["n"]),
-    pathQualified: true,
-  },
-  time: {
-    valueFlags: new Set(["-f", "--format", "-o", "--output"]),
-    valueShortFlags: new Set(["f", "o"]),
-    pathQualified: true,
-  },
-  exec: {
-    valueFlags: new Set(["-a"]),
-    valueShortFlags: new Set(["a"]),
-  },
-  nohup: {
-    valueFlags: new Set(),
-    pathQualified: true,
-  },
-  setsid: {
-    valueFlags: new Set(),
-    pathQualified: true,
-  },
-  stdbuf: {
-    valueFlags: new Set(["-i", "--input", "-o", "--output", "-e", "--error"]),
-    valueShortFlags: new Set(["i", "o", "e"]),
-    pathQualified: true,
-  },
-};
+const PREFIX_SPECS: ReadonlyMap<string, PrefixSpec> = new Map<string, PrefixSpec>([
+  ["command", { valueFlags: new Set(), abortShortFlags: new Set(["v", "V"]) }],
+  [
+    "env",
+    {
+      valueFlags: new Set([
+        "-u",
+        "--unset",
+        "-C",
+        "--chdir",
+        "-P",
+        "-S",
+        "--split-string",
+        "-a",
+        "--argv0",
+        "--default-signal",
+        "--ignore-signal",
+        "--block-signal",
+      ]),
+      valueShortFlags: new Set(["u", "C", "P", "S", "a"]),
+      allowEnvAssignments: true,
+      pathQualified: true,
+    },
+  ],
+  [
+    "sudo",
+    {
+      valueFlags: new Set([
+        "-u",
+        "--user",
+        "-g",
+        "--group",
+        "-C",
+        "--close-from",
+        "-p",
+        "--prompt",
+        "-h",
+        "--host",
+        "-r",
+        "--role",
+        "-t",
+        "--type",
+        "-T",
+        "--command-timeout",
+        "-D",
+        "--chdir",
+        "-R",
+        "--chroot",
+        "-U",
+        "--other-user",
+      ]),
+      valueShortFlags: new Set(["u", "g", "C", "p", "h", "r", "t", "T", "D", "R", "U"]),
+      allowEnvAssignments: true,
+      pathQualified: true,
+    },
+  ],
+  [
+    "timeout",
+    {
+      valueFlags: new Set(["-k", "--kill-after", "-s", "--signal"]),
+      valueShortFlags: new Set(["k", "s"]),
+      positionalCount: 1,
+      pathQualified: true,
+    },
+  ],
+  [
+    "nice",
+    {
+      valueFlags: new Set(["-n", "--adjustment"]),
+      valueShortFlags: new Set(["n"]),
+      pathQualified: true,
+    },
+  ],
+  [
+    "time",
+    {
+      valueFlags: new Set(["-f", "--format", "-o", "--output"]),
+      valueShortFlags: new Set(["f", "o"]),
+      pathQualified: true,
+    },
+  ],
+  [
+    "exec",
+    {
+      valueFlags: new Set(["-a"]),
+      valueShortFlags: new Set(["a"]),
+    },
+  ],
+  [
+    "nohup",
+    {
+      valueFlags: new Set(),
+      pathQualified: true,
+    },
+  ],
+  [
+    "setsid",
+    {
+      valueFlags: new Set(),
+      pathQualified: true,
+    },
+  ],
+  [
+    "stdbuf",
+    {
+      valueFlags: new Set(["-i", "--input", "-o", "--output", "-e", "--error"]),
+      valueShortFlags: new Set(["i", "o", "e"]),
+      pathQualified: true,
+    },
+  ],
+]);
 
 const MAX_PARSE_DEPTH = 16;
 
@@ -185,23 +203,22 @@ const AZURE_VALUE_LONG_FLAGS = new Set([
 ]);
 const AZURE_VALUE_SHORT_FLAGS = new Set(["d", "o", "p", "r", "s", "t"]);
 
-const VALUE_FLAGS_BY_KIND: Readonly<
-  Record<
-    string,
-    {
-      readonly long: ReadonlySet<string>;
-      readonly short: ReadonlySet<string>;
-    }
-  >
-> = {
-  github: { long: GITHUB_VALUE_LONG_FLAGS, short: GITHUB_VALUE_SHORT_FLAGS },
-  gitlab: { long: GITLAB_VALUE_LONG_FLAGS, short: GITLAB_VALUE_SHORT_FLAGS },
-};
+const VALUE_FLAGS_BY_KIND: ReadonlyMap<
+  string,
+  {
+    readonly long: ReadonlySet<string>;
+    readonly short: ReadonlySet<string>;
+  }
+> = new Map([
+  ["github", { long: GITHUB_VALUE_LONG_FLAGS, short: GITHUB_VALUE_SHORT_FLAGS }],
+  ["gitlab", { long: GITLAB_VALUE_LONG_FLAGS, short: GITLAB_VALUE_SHORT_FLAGS }],
+]);
 
 interface PendingHeredoc {
   readonly delimiter: string;
   readonly stripTabs: boolean;
   readonly quoted: boolean;
+  executeAsShell: boolean;
 }
 
 type CaseState = "expect_word" | "expect_in" | "pattern_start" | "pattern" | "body";
@@ -232,45 +249,55 @@ const isWordDelimiter = (source: string, index: number): boolean => {
 };
 
 /**
- * Consumes a redirection operator at `index` (plus an optional single-digit `IO_NUMBER` `0`-`9`,
- * or a multi-digit fd close such as `10>&-` / `10<&-`). Multi-digit PR numbers attached to `>`
- * (such as `4880>/dev/null`) stay PR arguments followed by `>`.
+ * Consumes a redirection operator at `index`, including any unquoted POSIX `IO_NUMBER`
+ * file-descriptor prefix immediately preceding `<` or `>` (such as `2>&1`, `10>&-`, or
+ * `19>/dev/null`). Quoted or whitespace-separated numbers (`"4880">/dev/null`, `4880 >/dev/null`)
+ * stay regular word operands.
  */
 const consumeRedirectionOperator = (
   source: string,
   index: number,
   end: number,
-): { readonly nextIndex: number; readonly heredoc?: "normal" | "strip-tabs" } | undefined => {
+):
+  | {
+      readonly nextIndex: number;
+      readonly heredoc?: "normal" | "strip-tabs";
+      readonly affectsStdin: boolean;
+    }
+  | undefined => {
   let i = index;
+  let fd: number | undefined;
   if (isDigit(source[i])) {
     let digitsEnd = i;
     while (digitsEnd < end && isDigit(source[digitsEnd])) digitsEnd += 1;
     const op = source[digitsEnd];
     const opNext = source[digitsEnd + 1];
-    if (digitsEnd === i + 1 && (op === "<" || op === ">") && opNext !== "(") {
+    if ((op === "<" || op === ">") && opNext !== "(") {
+      fd = Number(source.slice(i, digitsEnd));
       i = digitsEnd;
-    } else if (digitsEnd > i + 1 && (op === "<" || op === ">") && opNext === "&") {
-      const targetStart = skipHorizontalSpace(source, digitsEnd + 2, end);
-      if (source[targetStart] === "-" && isWordDelimiter(source, targetStart + 1)) {
-        i = digitsEnd;
-      }
     }
   }
   const ch = source[i];
   const next = source[i + 1];
   if (ch === "&" && next === ">") {
-    return { nextIndex: source[i + 2] === ">" ? i + 3 : i + 2 };
+    return { nextIndex: source[i + 2] === ">" ? i + 3 : i + 2, affectsStdin: false };
   }
   if (ch === "<" && next !== "(") {
+    const affectsStdin = fd === undefined || fd === 0;
     if (next === "<") {
-      if (source[i + 2] === "-") return { nextIndex: i + 3, heredoc: "strip-tabs" };
-      if (source[i + 2] === "<") return { nextIndex: i + 3 };
-      return { nextIndex: i + 2, heredoc: "normal" };
+      if (source[i + 2] === "-") {
+        return { nextIndex: i + 3, heredoc: "strip-tabs", affectsStdin };
+      }
+      if (source[i + 2] === "<") return { nextIndex: i + 3, affectsStdin };
+      return { nextIndex: i + 2, heredoc: "normal", affectsStdin };
     }
-    return { nextIndex: next === "&" || next === ">" ? i + 2 : i + 1 };
+    return { nextIndex: next === "&" || next === ">" ? i + 2 : i + 1, affectsStdin };
   }
   if (ch === ">" && next !== "(") {
-    return { nextIndex: next === ">" || next === "&" || next === "|" ? i + 2 : i + 1 };
+    return {
+      nextIndex: next === ">" || next === "&" || next === "|" ? i + 2 : i + 1,
+      affectsStdin: fd === 0,
+    };
   }
   return undefined;
 };
@@ -304,8 +331,143 @@ const hasAbortShortFlag = (
   return false;
 };
 
-const stripCommandPrefixes = (words: ReadonlyArray<string>): ReadonlyArray<string> => {
+const ENV_SPLIT_ESCAPES: ReadonlyMap<string, string> = new Map([
+  ["\\", "\\"],
+  ["'", "'"],
+  ['"', '"'],
+  ["$", "$"],
+  ["#", "#"],
+  ["f", "\f"],
+  ["n", "\n"],
+  ["r", "\r"],
+  ["t", "\t"],
+  ["v", "\v"],
+]);
+
+/** Splits a GNU/BSD `env -S` / `--split-string` payload into argv words. */
+const splitEnvString = (raw: string): Array<string> => {
+  const tokens: Array<string> = [];
+  let token = "";
+  let hasToken = false;
+  const pushToken = () => {
+    if (hasToken) {
+      tokens.push(token);
+      token = "";
+      hasToken = false;
+    }
+  };
   let i = 0;
+  while (i < raw.length) {
+    const ch = raw[i];
+    if (ch === undefined) break;
+    if (ch === " " || ch === "\t" || ch === "\n" || ch === "\r" || ch === "\v" || ch === "\f") {
+      pushToken();
+      i += 1;
+      continue;
+    }
+    if (ch === "#" && !hasToken) break;
+    if (ch === "'") {
+      hasToken = true;
+      i += 1;
+      while (i < raw.length && raw[i] !== "'") {
+        if (raw[i] === "\\" && (raw[i + 1] === "'" || raw[i + 1] === "\\")) {
+          token += raw[i + 1] ?? "";
+          i += 2;
+        } else {
+          token += raw[i] ?? "";
+          i += 1;
+        }
+      }
+      if (raw[i] === "'") i += 1;
+      continue;
+    }
+    if (ch === '"') {
+      hasToken = true;
+      i += 1;
+      while (i < raw.length && raw[i] !== '"') {
+        const inner = raw[i];
+        if (inner === "\\" && i + 1 < raw.length) {
+          const next = raw[i + 1] ?? "";
+          token += next === "_" ? " " : (ENV_SPLIT_ESCAPES.get(next) ?? `\\${next}`);
+          i += 2;
+        } else if (inner === "$" && raw[i + 1] === "{") {
+          const close = raw.indexOf("}", i + 2);
+          token += "\0";
+          i = close === -1 ? raw.length : close + 1;
+        } else {
+          token += inner ?? "";
+          i += 1;
+        }
+      }
+      if (raw[i] === '"') i += 1;
+      continue;
+    }
+    if (ch === "\\") {
+      if (i + 1 >= raw.length) break;
+      const next = raw[i + 1] ?? "";
+      if (next === "c") {
+        pushToken();
+        break;
+      }
+      if (next === "_") {
+        pushToken();
+        i += 2;
+        continue;
+      }
+      hasToken = true;
+      token += ENV_SPLIT_ESCAPES.get(next) ?? next;
+      i += 2;
+      continue;
+    }
+    if (ch === "$" && raw[i + 1] === "{") {
+      const close = raw.indexOf("}", i + 2);
+      hasToken = true;
+      token += "\0";
+      i = close === -1 ? raw.length : close + 1;
+      continue;
+    }
+    hasToken = true;
+    token += ch;
+    i += 1;
+  }
+  pushToken();
+  return tokens;
+};
+
+const extractEnvSplitString = (
+  flag: string,
+  nextWord: string | undefined,
+  valueShortFlags: ReadonlySet<string>,
+): { readonly payload: string; readonly consumed: number } | undefined => {
+  if (flag === "--split-string") {
+    return nextWord !== undefined
+      ? { payload: nextWord, consumed: 2 }
+      : { payload: "", consumed: 1 };
+  }
+  if (flag.startsWith("--split-string=")) {
+    return { payload: flag.slice("--split-string=".length), consumed: 1 };
+  }
+  if (!/^-[A-Za-z]/u.test(flag)) return undefined;
+  for (let i = 1; i < flag.length; i += 1) {
+    const ch = flag[i];
+    if (ch === undefined || ch === "=") break;
+    if (ch === "S") {
+      if (i === flag.length - 1) {
+        return nextWord !== undefined
+          ? { payload: nextWord, consumed: 2 }
+          : { payload: "", consumed: 1 };
+      }
+      return { payload: flag.slice(i + 1), consumed: 1 };
+    }
+    if (valueShortFlags.has(ch)) break;
+  }
+  return undefined;
+};
+
+const stripCommandPrefixes = (initialWords: ReadonlyArray<string>): ReadonlyArray<string> => {
+  let words = initialWords;
+  let i = 0;
+  let envSplits = 0;
   while (i < words.length) {
     const word = words[i];
     if (word === undefined) break;
@@ -314,12 +476,11 @@ const stripCommandPrefixes = (words: ReadonlyArray<string>): ReadonlyArray<strin
       continue;
     }
     const base = commandBasename(word);
-    const spec =
-      PREFIX_SPECS[word] ??
-      (base !== word && PREFIX_SPECS[base]?.pathQualified === true
-        ? PREFIX_SPECS[base]
-        : undefined);
+    const directSpec = PREFIX_SPECS.get(word);
+    const baseSpec = base !== word ? PREFIX_SPECS.get(base) : undefined;
+    const spec = directSpec ?? (baseSpec?.pathQualified === true ? baseSpec : undefined);
     if (spec === undefined) break;
+    const isEnv = base === "env";
     const prefixStart = i;
     i += 1;
     let aborted = false;
@@ -332,6 +493,19 @@ const stripCommandPrefixes = (words: ReadonlyArray<string>): ReadonlyArray<strin
       if (hasAbortShortFlag(flag, spec.abortShortFlags)) {
         aborted = true;
         break;
+      }
+      if (isEnv && envSplits < MAX_PARSE_DEPTH) {
+        const splitArg = extractEnvSplitString(
+          flag,
+          words[i + 1],
+          spec.valueShortFlags ?? EMPTY_STRING_SET,
+        );
+        if (splitArg !== undefined) {
+          envSplits += 1;
+          words = [...splitEnvString(splitArg.payload), ...words.slice(i + splitArg.consumed)];
+          i = 0;
+          continue;
+        }
       }
       if (
         spec.valueFlags.has(flag) ||
@@ -353,6 +527,43 @@ const stripCommandPrefixes = (words: ReadonlyArray<string>): ReadonlyArray<strin
     }
   }
   return i === 0 ? words : words.slice(i);
+};
+
+/**
+ * True when a stripped command invokes a POSIX shell that will execute commands from stdin
+ * (such as `bash`, `sh -e`, or `bash -s arg`, rather than `bash -c ...`, `bash -n`, or
+ * `bash script.sh`).
+ */
+const isStdinShellCommand = (words: ReadonlyArray<string>): boolean => {
+  const first = words[0];
+  if (first === undefined || !POSIX_SHELL_NAMES.has(commandBasename(first))) return false;
+  let hasSFlag = false;
+  for (let i = 1; i < words.length; i += 1) {
+    const word = words[i];
+    if (word === undefined) break;
+    if (word === "--" || word === "-") {
+      return hasSFlag || i + 1 >= words.length;
+    }
+    if (SHELL_VALUE_FLAGS.has(word)) {
+      if (word === "-o" && words[i + 1] === "noexec") return false;
+      i += 1;
+      continue;
+    }
+    if ((word.startsWith("-") || word.startsWith("+")) && word.length > 1) {
+      if (word === "--noexec" || word === "--version" || word === "--help") return false;
+      if (word.startsWith("-") && !word.startsWith("--")) {
+        if (/^-[A-Za-z]*[cn][A-Za-z]*$/u.test(word)) return false;
+        if (/^-[A-Za-z]*s[A-Za-z]*$/u.test(word)) hasSFlag = true;
+      }
+      if (/^[-+][A-Za-z]*[oO]$/u.test(word)) {
+        if (word.startsWith("-") && word.endsWith("o") && words[i + 1] === "noexec") return false;
+        i += 1;
+      }
+      continue;
+    }
+    return hasSFlag;
+  }
+  return true;
 };
 
 /** Extracts the inline script argument from `<shell> -c <script>`, `<shell> -lc <script>`, or `eval`. */
@@ -385,21 +596,21 @@ const extractShellWrapperScript = (words: ReadonlyArray<string>): string | undef
   return undefined;
 };
 
-const ANSI_C_ESCAPES: Readonly<Record<string, string>> = {
-  "\\": "\\",
-  "'": "'",
-  '"': '"',
-  "?": "?",
-  a: "\x07",
-  b: "\b",
-  e: "\x1b",
-  E: "\x1b",
-  f: "\f",
-  n: "\n",
-  r: "\r",
-  t: "\t",
-  v: "\v",
-};
+const ANSI_C_ESCAPES: ReadonlyMap<string, string> = new Map([
+  ["\\", "\\"],
+  ["'", "'"],
+  ['"', '"'],
+  ["?", "?"],
+  ["a", "\x07"],
+  ["b", "\b"],
+  ["e", "\x1b"],
+  ["E", "\x1b"],
+  ["f", "\f"],
+  ["n", "\n"],
+  ["r", "\r"],
+  ["t", "\t"],
+  ["v", "\v"],
+]);
 
 const readAnsiCQuote = (
   source: string,
@@ -417,7 +628,7 @@ const readAnsiCQuote = (
     if (ch === "'") return { text, nextIndex: i + 1 };
     if (ch === "\\" && i + 1 < end) {
       const esc = source[i + 1] ?? "";
-      const simple = ANSI_C_ESCAPES[esc];
+      const simple = ANSI_C_ESCAPES.get(esc);
       if (simple !== undefined) {
         append(simple);
         i += 2;
@@ -775,30 +986,40 @@ const readHeredocDelimiter = (
   return hasContent ? { delimiter, quoted, nextIndex: i } : undefined;
 };
 
-const scanUnquotedHeredocBody = (
+const expandUnquotedHeredocBody = (
   source: string,
   start: number,
   end: number,
   commands: Array<ReadonlyArray<string>>,
   depth: number,
-): void => {
+  collectText: boolean,
+): string => {
   let i = start;
+  let text = "";
   while (i < end) {
     const ch = source[i];
     if (ch === "\\") {
       const next = source[i + 1];
-      if (next === "\\" || next === "$" || next === "`" || next === "\n") {
+      if (next === "\n") {
         i += 2;
         continue;
       }
+      if (next === "\\" || next === "$" || next === "`") {
+        if (collectText) text += next;
+        i += 2;
+        continue;
+      }
+      if (collectText) text += "\\";
       i += 1;
       continue;
     }
     if (ch === "$" && source[i + 1] === "(") {
+      if (collectText) text += "\0";
       i = readDollarParen(source, i, end, commands, depth);
       continue;
     }
     if (ch === "$" && source[i + 1] === "{") {
+      if (collectText) text += "\0";
       i =
         depth < MAX_PARSE_DEPTH
           ? readParameterExpansion(source, i + 2, end, true, commands, depth + 1)
@@ -806,10 +1027,40 @@ const scanUnquotedHeredocBody = (
       continue;
     }
     if (ch === "`") {
+      if (collectText) text += "\0";
       i = readBacktick(source, i + 1, end, false, commands, depth);
       continue;
     }
+    if (collectText && ch !== undefined) text += ch;
     i += 1;
+  }
+  return text;
+};
+
+const processHeredocBody = (
+  source: string,
+  bodyStart: number,
+  bodyEnd: number,
+  heredoc: PendingHeredoc,
+  commands: Array<ReadonlyArray<string>>,
+  depth: number,
+): void => {
+  if (bodyEnd <= bodyStart) return;
+  if (heredoc.executeAsShell) {
+    if (depth >= MAX_PARSE_DEPTH) return;
+    const rawBody = heredoc.stripTabs
+      ? source.slice(bodyStart, bodyEnd).replace(/^\t+/gmu, "")
+      : source.slice(bodyStart, bodyEnd);
+    const script = heredoc.quoted
+      ? rawBody
+      : expandUnquotedHeredocBody(rawBody, 0, rawBody.length, commands, depth, true);
+    if (script.length > 0) {
+      parseCommands(script, 0, script.length, "eof", commands, depth + 1);
+    }
+    return;
+  }
+  if (!heredoc.quoted) {
+    expandUnquotedHeredocBody(source, bodyStart, bodyEnd, commands, depth, false);
   }
 };
 
@@ -834,16 +1085,12 @@ const consumeHeredocBody = (
     }
     const nextLine = lineEnd < end ? lineEnd + 1 : end;
     if (source.slice(cmpStart, rawEnd) === heredoc.delimiter) {
-      if (!heredoc.quoted && lineStart > bodyStart) {
-        scanUnquotedHeredocBody(source, bodyStart, lineStart, commands, depth);
-      }
+      processHeredocBody(source, bodyStart, lineStart, heredoc, commands, depth);
       return nextLine;
     }
     i = nextLine;
   }
-  if (!heredoc.quoted && end > bodyStart) {
-    scanUnquotedHeredocBody(source, bodyStart, end, commands, depth);
-  }
+  processHeredocBody(source, bodyStart, end, heredoc, commands, depth);
   return end;
 };
 
@@ -949,10 +1196,9 @@ const canPrecedeCaseKeyword = (words: ReadonlyArray<string>): boolean => {
 };
 
 /**
- * Parses executable simple commands from `source`, descending into subshells `(...)`, command
- * substitutions `$(...)` / backticks (including inside double quotes), process substitutions
- * `<(...)` / `>(...)`, and inline `<shell> -c <script>` / `eval` wrappers while ignoring comments,
- * heredoc bodies (except substitutions in unquoted heredocs), and literal quoted option text.
+ * Parses executable simple commands from `source`, descending into subshells, substitutions,
+ * `<shell> -c` / `eval` wrappers, and POSIX shell stdin heredocs (`bash <<'SH'`) while ignoring
+ * comments, non-shell heredoc data, and literal quoted text.
  */
 const parseCommands = (
   source: string,
@@ -966,13 +1212,19 @@ const parseCommands = (
   let i = start;
   let current: Array<string> = [];
   let nested: Array<ReadonlyArray<string>> = [];
+  let stdinHeredoc: PendingHeredoc | undefined;
   const pendingHeredocs = sharedHeredocs ?? [];
   const caseStack: Array<CaseFrame> = [];
   const flush = () => {
+    const heredoc = stdinHeredoc;
+    stdinHeredoc = undefined;
     if (current.length > 0) {
       const stripped = stripCommandPrefixes(current);
       current = [];
       if (stripped.length > 0) {
+        if (heredoc !== undefined && isStdinShellCommand(stripped)) {
+          heredoc.executeAsShell = true;
+        }
         const wrapperScript = extractShellWrapperScript(stripped);
         if (wrapperScript !== undefined && depth < MAX_PARSE_DEPTH) {
           parseCommands(wrapperScript, 0, wrapperScript.length, "eof", commands, depth + 1);
@@ -1002,6 +1254,7 @@ const parseCommands = (
         topCase.patternParens -= 1;
       } else {
         current = [];
+        stdinHeredoc = undefined;
         if (nested.length > 0) {
           commands.push(...nested);
           nested = [];
@@ -1112,14 +1365,18 @@ const parseCommands = (
       if (redir.heredoc !== undefined) {
         const delim = readHeredocDelimiter(source, i, end);
         if (delim !== undefined) {
-          pendingHeredocs.push({
+          const entry: PendingHeredoc = {
             delimiter: delim.delimiter,
             stripTabs: redir.heredoc === "strip-tabs",
             quoted: delim.quoted,
-          });
+            executeAsShell: false,
+          };
+          pendingHeredocs.push(entry);
+          if (redir.affectsStdin) stdinHeredoc = entry;
           i = delim.nextIndex;
         }
       } else {
+        if (redir.affectsStdin) stdinHeredoc = undefined;
         const target = readWord(source, i, end, nested, depth);
         if (target !== undefined) i = target.nextIndex;
       }
@@ -1390,7 +1647,7 @@ const extractChangeRequestTarget = (
   if (kind === "azure-devops") {
     return azurePullRequestId(words);
   }
-  const valueFlags = VALUE_FLAGS_BY_KIND[kind];
+  const valueFlags = VALUE_FLAGS_BY_KIND.get(kind);
   let afterDoubleDash = false;
   let skipNext = false;
   for (const word of words) {
