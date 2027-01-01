@@ -4219,6 +4219,35 @@ it.effect(
     ).pipe(Effect.provide(layer)),
 );
 
+it.effect("preview_open returns when the desktop reports this reveal is off screen", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      desktopRendersNext = true;
+      const { broker, tabId } = yield* ready;
+      const manager = yield* Manager.PreviewManager;
+      yield* manager.events.pipe(
+        Stream.runForEach((event) => {
+          if (event.type !== "navigated" || !event.snapshot.revealRequest) return Effect.void;
+          return manager.reportStatus({
+            threadId: scope.thread.threadId,
+            tabId,
+            offscreenRevealId: event.snapshot.revealRequest.id,
+          });
+        }),
+        Effect.forkScoped({ startImmediately: true }),
+      );
+      const opened = yield* broker.invoke<PreviewAutomationStatus>({
+        scope,
+        tabId,
+        operation: "open",
+        input: { open: true },
+      });
+      expect(opened.visible).toBe(false);
+      expect(opened.notVisibleReason).toContain("No client");
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
 it.effect("preview_open reports a tab it shows as visible once the client attaches", () =>
   Effect.scoped(
     Effect.gen(function* () {
@@ -4400,6 +4429,48 @@ it.effect("reads and preview_open use the remaining tab when the remembered tab 
         input: { profileId: "incognito", show: false },
       });
       expect(incognito.tabId).not.toBe(remainingTab);
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+it.effect("new agent tabs open at the reported default viewport and reused tabs keep theirs", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { browser, broker, tabId: unreported } = yield* ready;
+      const manager = yield* Manager.PreviewManager;
+      const reportProfiles = yield* browser.profileReporter;
+      const report = { profiles: [], defaultProfileId: "default" };
+      const size = { width: 1440, height: 900 };
+      const open = (input: { tabId?: PreviewTabId; reuseExistingTab: boolean }) =>
+        broker.invoke<PreviewAutomationStatus>({
+          scope,
+          operation: "open",
+          ...(input.tabId === undefined ? {} : { tabId: input.tabId }),
+          input: { reuseExistingTab: input.reuseExistingTab, show: false },
+        });
+      expect(contexts[0]!.page.viewportSize()).toEqual({ width: 1280, height: 800 });
+
+      yield* reportProfiles({ ...report, defaultViewport: { _tag: "freeform", ...size } });
+      // Browser clients and older desktops omit it, which keeps the last reported size.
+      yield* reportProfiles(report);
+      const reused = yield* open({ tabId: unreported, reuseExistingTab: true });
+      expect(reused.viewportSetting).toEqual({ _tag: "fill" });
+      expect(contexts[0]!.page.viewportSize()).toEqual({ width: 1280, height: 800 });
+
+      const opened = yield* open({ reuseExistingTab: false });
+      expect(opened).toMatchObject({
+        viewportSetting: { _tag: "freeform", ...size },
+        viewport: size,
+      });
+      expect(contexts[1]!.page.viewportSize()).toEqual(size);
+
+      // The desktop draws its tabs itself, at the size the session names.
+      desktopRendersNext = true;
+      const onDesktop = yield* open({ reuseExistingTab: false });
+      const { sessions } = yield* manager.list({ threadId: scope.thread.threadId });
+      expect(sessions.find((session) => session.tabId === onDesktop.tabId)).toMatchObject({
+        viewport: { _tag: "freeform", ...size },
+      });
     }),
   ).pipe(Effect.provide(layer)),
 );
