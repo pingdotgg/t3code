@@ -64,6 +64,7 @@ export function SettingsSelectRow(props: {
   if (props.actions.length === 0 || props.disabled) {
     return (
       <View
+        accessible
         accessibilityRole="button"
         accessibilityLabel={gt`${{ label: props.label }}, ${{ value: props.value }}`}
         accessibilityState={{ disabled: true }}

@@ -746,7 +746,14 @@ export function ValueRow(props: {
       {disabled ? null : props.menu}
     </View>
   );
-  return props.onPress === undefined || disabled ? (
+  if (disabled) {
+    return (
+      <Pressable disabled onPress={() => {}} accessibilityTitle={`${props.label}, ${props.value}`}>
+        {content}
+      </Pressable>
+    );
+  }
+  return props.onPress === undefined ? (
     content
   ) : (
     <Pressable onPress={props.onPress}>{content}</Pressable>
