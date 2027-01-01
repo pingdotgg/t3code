@@ -434,6 +434,7 @@ async function odfHtml(
   // Lower levels start again under an item with its own number.
   if (node.name === "text:list-item" && !odfMarkerlessItem(node))
     for (const ends of [list[2], list[3]]) ends?.splice(list[1] + 1);
+  let unmarked = numberStyle?.attrs["style:num-format"] === "";
   // Links render as their contents, so a frame inside one is still split out of these marks.
   for (const child of inline
     ? node.children.flatMap((item) => (item.name === "text:a" ? item.children : [item]))
@@ -457,6 +458,9 @@ async function odfHtml(
       boxLists,
       childSmallCaps,
     );
+    // Writer counts an item whose first paragraph is hidden, but draws no number or bullet for it.
+    if (node.name === "text:list-item" && /^text:[ph]$/.test(child.name) && !children && !html)
+      unmarked = true;
     children += html;
     // A frame's paragraphs keep their own style, as in Writer: inside <strong> the browser would rebuild
     // it around them, so frames sit outside the marks of the paragraph or span they are anchored in.
@@ -562,7 +566,7 @@ async function odfHtml(
   let attributes = start === undefined ? "" : ` ${tag === "ol" ? "start" : "value"}="${start}"`;
   if (normalWeight) attributes += " data-odf-normal-weight";
   if (normalStyle) attributes += " data-odf-normal-style";
-  if (numberStyle?.attrs["style:num-format"] === "") attributes += " data-odf-unmarked";
+  if (unmarked) attributes += " data-odf-unmarked";
   const format = numberingLevel?.attrs["style:num-format"] ?? "";
   if (/^[aAiI]$/.test(format)) attributes += ` type="${format}"`;
   // Word's letters go aa, bb, cc after z; the browser's own go aa, ab, ac.

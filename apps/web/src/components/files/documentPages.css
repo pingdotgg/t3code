@@ -76,7 +76,8 @@ p[data-rtf-whitespace] {
 [data-odf-normal-style] {
   font-style: normal;
 }
-ul[data-odf-unmarked] > li {
+ul[data-odf-unmarked] > li,
+li[data-odf-unmarked] {
   list-style: none;
 }
 /* Safari before 27.3 ignores `content` on ::marker, so each checkbox is a list-style-type string. */
@@ -92,6 +93,9 @@ li[data-odf-bullet="☒"] {
 li[data-odf-suffix]::marker {
   content: attr(data-odf-prefix) counter(list-item, var(--odf-counter, decimal))
     attr(data-odf-suffix) " ";
+}
+li[data-odf-unmarked]::marker {
+  content: none;
 }
 /* Chromium's counter() ignores an item's own number, so set the counter from it. */
 li[data-odf-suffix][value] {
