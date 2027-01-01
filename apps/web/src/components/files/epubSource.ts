@@ -5,18 +5,24 @@ import { previewHtml } from "./previewHtml";
 
 const mathNamespace = "http://www.w3.org/1998/Math/MathML";
 
+// A styled book gets a white page in every theme, so its own dark mode must never apply. Comments,
+// escapes and strings match first and stay as written; an unclosed string ends with its line.
+const darkRules =
+  /\/\*[\s\S]*?(?:\*\/|$)|\\[\s\S]|(["'])(?:\\\r?[\s\S]|(?!\1)[^\\\r\n\f])*\1?|prefers-color-scheme\s*:\s*(dark|light)|color-scheme\s*:\s*(?:light\s+dark|dark\s+light)\b/gi;
+const lightOnly = (css: string) =>
+  css.replace(darkRules, (rule: string, _quote?: string, scheme?: string) => {
+    if (scheme) return /dark/i.test(scheme) ? "max-width: -1px" : "min-width: 0px";
+    return /^color/i.test(rule) ? "color-scheme: light" : rule;
+  });
+
 export function epubSource(page: EpubPage, dark: boolean) {
   const styles =
     page.styles
       ?.map(
         ({ css, media }) =>
-          `<style media="${media.replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;")}">${css}</style>`,
+          `<style media="${lightOnly(media).replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;")}">${lightOnly(css)}</style>`,
       )
-      .join("")
-      // A styled book gets a white page in every theme, so its own dark mode must never apply.
-      .replace(/prefers-color-scheme\s*:\s*dark/gi, "max-width: -1px")
-      .replace(/prefers-color-scheme\s*:\s*light/gi, "min-width: 0px")
-      .replace(/color-scheme\s*:\s*(?:light\s+dark|dark\s+light)\b/gi, "color-scheme: light") ?? "";
+      .join("") ?? "";
   const attributes = [
     page.htmlAttrs,
     page.fixed && "data-fixed",
