@@ -935,6 +935,70 @@ function withDirectoryAncestors(entries: ReadonlyArray<ProjectEntry>): ProjectEn
   return [...entryByPath.values()];
 }
 
+const NON_ASCII = /[^\p{ASCII}]/u;
+const UNICODE_FORMS = ["NFC", "NFD"] as const;
+
+// fff reads `!` plus fewer than three bytes as ordinary text, not an exclusion.
+const isExclusionWord = (word: string) => word.startsWith("!") && Buffer.byteLength(word) > 3;
+
+/**
+ * The query as typed, then composed ("보" as one syllable) and decomposed (its jamo): macOS
+ * keeps a name in the spelling it was saved with, and fff compares code points. Only the words
+ * that find paths vary. Every exclusion holds in every query, in each spelling, so a file one
+ * query rejects cannot come back through another.
+ */
+function querySpellings(query: string): ReadonlyArray<string> {
+  if (!NON_ASCII.test(query)) return [query];
+  const spell = (form: (typeof UNICODE_FORMS)[number] | undefined) =>
+    query.replace(/\S+/g, (word) => {
+      if (isExclusionWord(word)) {
+        const respelled = UNICODE_FORMS.map((other) => word.normalize(other));
+        return [...new Set([word, ...respelled.filter(isExclusionWord)])].join(" ");
+      }
+      const spelled = form === undefined ? word : word.normalize(form);
+      // Decomposing can make a short `!é` long enough to exclude; it stays the text it was.
+      return isExclusionWord(spelled) ? word : spelled;
+    });
+  return [...new Set([spell(undefined), ...UNICODE_FORMS.map(spell)])];
+}
+
+/**
+ * Joins one query's results in several spellings, the typed one first, keeping fff's order
+ * within each: the best match of every spelling comes before the second best of any. Names
+ * that only resemble the typed spelling follow the ones that hold the query in any spelling.
+ */
+function mergeSpellingResults(
+  [typed, ...respelled]: ReadonlyArray<ProjectSearchEntriesResult>,
+  query: string,
+  limit: number,
+): ProjectSearchEntriesResult {
+  if (typed === undefined) return { entries: [], truncated: false };
+  const words = parseGlobQuery(query.normalize("NFC")).fuzzy;
+  // For a spelling no name uses, fff answers with near misses of other names.
+  const holdsQuery = (entry: ProjectEntry) => {
+    const path = entry.path.normalize("NFC").toLowerCase();
+    return words.every((word) => scoreSubsequenceMatch(path, word) !== null);
+  };
+  const lists = [typed, ...respelled].map((result) => result.entries.filter(holdsQuery));
+  const entries = new Map<string, ProjectEntry>();
+  const longest = Math.max(...lists.map((list) => list.length));
+  for (let rank = 0; rank < longest && entries.size <= limit; rank += 1) {
+    for (const list of lists) {
+      const entry = list[rank];
+      if (entry !== undefined && !entries.has(entry.path)) entries.set(entry.path, entry);
+    }
+  }
+  for (const entry of typed.entries) {
+    if (entries.size > limit) break;
+    if (!entries.has(entry.path)) entries.set(entry.path, entry);
+  }
+  return {
+    entries: [...entries.values()].slice(0, limit),
+    truncated:
+      typed.truncated || respelled.some((result) => result.truncated) || entries.size > limit,
+  };
+}
+
 interface ScannedDirectory {
   readonly directory: string;
   readonly links: ReadonlyArray<ProjectEntry>;
@@ -1073,8 +1137,7 @@ function parseGlobQuery(query: string) {
   const filters: Array<(path: string) => boolean> = [];
   const fuzzy: string[] = [];
   for (const word of query.split(/\s+/).filter(Boolean)) {
-    // fff reads `!` plus fewer than three characters as ordinary text, not an exclusion.
-    if (word.startsWith("!") && word.length > 3) {
+    if (isExclusionWord(word)) {
       const excluded = exclusionMatcher(word.slice(1));
       filters.push((path) => !excluded(path));
       continue;
@@ -2731,13 +2794,13 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
     },
   );
 
-  const searchNames = Effect.fn("WorkspaceSearchIndex.searchNames")(function* (
+  const searchSpelling = Effect.fnUntraced(function* (
     query: string,
+    { entries: allSymlinks, linkPaths }: Effect.Success<ReturnType<typeof listSymlinkEntries>>,
     limit: number,
     kind: ProjectEntryKind | undefined,
     imageOnly: boolean | undefined,
   ) {
-    const { entries: allSymlinks, linkPaths } = yield* listSymlinkEntries();
     const symlinks = allSymlinks.filter((entry) =>
       imageOnly
         ? entry.kind === "file" && isProjectFaviconPath(entry.path)
@@ -2799,6 +2862,21 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
       mixedItemPath,
     );
     return merge(mapMixedSearchResult(result, indexLimit, hostIsWindows));
+  });
+
+  const searchNames = Effect.fn("WorkspaceSearchIndex.searchNames")(function* (
+    query: string,
+    limit: number,
+    kind: ProjectEntryKind | undefined,
+    imageOnly: boolean | undefined,
+  ) {
+    const symlinkScan = yield* listSymlinkEntries();
+    const results = yield* Effect.forEach(
+      querySpellings(query),
+      (spelling) => searchSpelling(spelling, symlinkScan, limit, kind, imageOnly),
+      { concurrency: "unbounded" },
+    );
+    return results.length === 1 ? results[0]! : mergeSpellingResults(results, query, limit);
   });
 
   const search: WorkspaceSearchIndex["Service"]["search"] = Effect.fn(

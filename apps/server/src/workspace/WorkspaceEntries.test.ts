@@ -724,6 +724,79 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
         expect(result.entries.map((entry) => entry.path)).toContain("wow!!.ts");
       }),
     );
+
+    it.effect("reads a one-syllable exclusion like fff when matching symlinked files", () =>
+      Effect.gen(function* () {
+        if ((yield* HostProcess.Platform) === "win32") return;
+        const cwd = yield* makeTempDir({ prefix: "t3code-workspace-unicode-exclusion-" });
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        yield* writeTextFile(cwd, "target.txt", "");
+        yield* writeTextFile(cwd, "한.txt", "");
+        yield* fileSystem.symlink("target.txt", path.join(cwd, "keep.md"));
+        yield* fileSystem.symlink("target.txt", path.join(cwd, "각.md"));
+
+        const result = yield* searchWorkspaceEntries({
+          cwd,
+          query: `*.md !${"각".normalize("NFD")}`,
+          limit: 100,
+          kind: "file",
+        });
+        expect(result.entries.map((entry) => entry.path)).toEqual(["keep.md"]);
+      }),
+    );
+
+    it.effect("keeps the index's ranking when a query is searched in two spellings", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTempDir({ prefix: "t3code-workspace-unicode-ranking-" });
+        const composed = "docs/reports/2024/보고서.md".normalize("NFC");
+        const decomposed = "docs/minutes/2024/보고서.md".normalize("NFD");
+        yield* writeTextFile(cwd, composed, "");
+        yield* writeTextFile(cwd, decomposed, "");
+        for (let index = 0; index < 40; index += 1) {
+          yield* writeTextFile(cwd, `보고서-${index}.md`.normalize("NFC"), "");
+        }
+
+        const result = yield* searchWorkspaceEntries({
+          cwd,
+          query: "보고서.md".normalize("NFC"),
+          limit: 20,
+          kind: "file",
+        });
+        expect(result.entries.slice(0, 2).map((entry) => entry.path)).toEqual([
+          composed,
+          decomposed,
+        ]);
+        expect(result.truncated).toBe(true);
+      }),
+    );
+
+    it.effect("finds a name saved in the other Unicode spelling and keeps exclusions", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTempDir({ prefix: "t3code-workspace-unicode-spelling-" });
+        const composed = "보고서.md".normalize("NFC");
+        const decomposed = "보고서-초안.md".normalize("NFD");
+        const minutes = "회의록.md".normalize("NFD");
+        yield* writeTextFile(cwd, "keep.md", "");
+        yield* writeTextFile(cwd, composed, "");
+        yield* writeTextFile(cwd, decomposed, "");
+        yield* writeTextFile(cwd, minutes, "");
+        const search = (query: string) =>
+          searchWorkspaceEntries({ cwd, query, limit: 100, kind: "file" }).pipe(
+            Effect.map((result) => result.entries.map((entry) => entry.path).toSorted()),
+          );
+
+        for (const form of ["NFC", "NFD"] as const) {
+          expect(yield* search("보고서".normalize(form))).toEqual(
+            [composed, decomposed].toSorted(),
+          );
+          expect(yield* search("회의록".normalize(form))).toEqual([minutes]);
+          expect(yield* search(`*.md !${"보고서".normalize(form)}`)).toEqual(
+            ["keep.md", minutes].toSorted(),
+          );
+        }
+      }),
+    );
   });
 
   describe("searchContents", () => {

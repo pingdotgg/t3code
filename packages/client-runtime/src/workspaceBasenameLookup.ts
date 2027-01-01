@@ -27,6 +27,9 @@ function basenameOfPath(path: string): string {
   return separatorIndex >= 0 ? path.slice(separatorIndex + 1) : path;
 }
 
+// macOS saves a name composed or decomposed, and an agent may cite it in the other spelling.
+const composed = (path: string) => path.normalize("NFC");
+
 export function needsWorkspaceBasenameLookup(relativePath: string): boolean {
   const trimmed = relativePath.trim();
   return (
@@ -45,11 +48,13 @@ export function pickWorkspaceBasenameMatch(
   const target = basename.trim();
   if (!target) return null;
   const files = entries.filter((entry) => entry.kind === "file");
-  const exact = files.find((entry) => basenameOfPath(entry.path) === target);
+  const exact =
+    files.find((entry) => basenameOfPath(entry.path) === target) ??
+    files.find((entry) => composed(basenameOfPath(entry.path)) === composed(target));
   if (exact) return exact.path;
-  const folded = target.toLowerCase();
+  const folded = composed(target).toLowerCase();
   const foldedMatches = files.filter(
-    (entry) => basenameOfPath(entry.path).toLowerCase() === folded,
+    (entry) => composed(basenameOfPath(entry.path)).toLowerCase() === folded,
   );
   return foldedMatches.length === 1 ? (foldedMatches[0]?.path ?? null) : null;
 }
@@ -105,7 +110,7 @@ function workspaceQualifiedPathMatches(
   const strippedMatch =
     stripped === null ? null : pickStrippedWorkspaceMatch(stripped, cwd, entries);
   if (strippedMatch !== null) return [strippedMatch];
-  return suffixMatches(relativePath, entries, (path) => path.replaceAll("\\", "/"));
+  return suffixMatches(relativePath, entries, (path) => composed(path.replaceAll("\\", "/")));
 }
 
 function suffixMatches(
@@ -128,7 +133,7 @@ function pickStrippedWorkspaceMatch(
 ): string | null {
   const caseInsensitive = isWindowsAbsolutePath(cwd);
   const key = (path: string) => {
-    const normalized = path.replaceAll("\\", "/");
+    const normalized = composed(path.replaceAll("\\", "/"));
     return caseInsensitive ? normalized.toLowerCase() : normalized;
   };
   const files = entries.filter((entry) => entry.kind === "file");
@@ -146,9 +151,9 @@ export function pickProjectLinkMatch(
 ): string | null {
   const target = relativePath.trim();
   const isBasename = needsWorkspaceBasenameLookup(target);
-  const folded = target.toLowerCase();
+  const folded = composed(target).toLowerCase();
   const isFoldedMatch = (entry: WorkspaceEntryCandidate) =>
-    entry.kind === "file" && basenameOfPath(entry.path).toLowerCase() === folded;
+    entry.kind === "file" && composed(basenameOfPath(entry.path)).toLowerCase() === folded;
   const matches = new Map<string, string>();
   let rootHits = 0;
   const addMatch = (path: string) => {
@@ -193,7 +198,7 @@ export function pickCaseInsensitiveLinkMatch(
   if (needsWorkspaceBasenameLookup(target)) return null;
   const matchesIn = ({ root, entries }: WorkspaceSearch) =>
     isWindowsAbsolutePath(root)
-      ? suffixMatches(target, entries, (path) => path.replaceAll("\\", "/").toLowerCase())
+      ? suffixMatches(target, entries, (path) => composed(path.replaceAll("\\", "/")).toLowerCase())
       : [];
   const ownMatches = matchesIn(own);
   if (ownMatches.length === 1) return ownMatches[0] ?? null;

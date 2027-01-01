@@ -286,6 +286,35 @@ describe("FileBrowserPanel", () => {
     });
   });
 
+  it("search shows a name saved in the other Unicode spelling", async () => {
+    const decomposed = "보고서-초안.md".normalize("NFD");
+    const composed = "보고서.md".normalize("NFC");
+    using _listing = withDirectoryListing([
+      ...entries,
+      { path: decomposed, kind: "file" },
+      { path: composed, kind: "file" },
+    ]);
+    await using _screen = await render(
+      <FileBrowserPanel
+        environmentId={EnvironmentId.make("env-files")}
+        cwd="/repo-search-unicode"
+        projectName="repo"
+        selectedPath={null}
+        selectedPathRevealId={0}
+        onOpenFile={() => {}}
+        workspaceMutationId={null}
+      />,
+    );
+    const search = page.getByRole("searchbox", { name: "Search repo files" });
+    await userEvent.fill(search, "보고서".normalize("NFC"));
+
+    await vi.waitFor(() => {
+      expect(findTreeRow(decomposed)).not.toBeNull();
+      expect(findTreeRow(composed)).not.toBeNull();
+      expect(findTreeRow("README.md")).toBeNull();
+    });
+  });
+
   it("lists a folder opened during search, with its unlisted ancestors and only child", async () => {
     const renderPanel = () => (
       <FileBrowserPanel
