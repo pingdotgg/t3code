@@ -496,26 +496,42 @@ it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-remote-editors-" });
-      for (const app of ["Cursor", "Visual Studio Code", "WebStorm"]) {
+      for (const app of ["Cursor", "Visual Studio Code", "WebStorm", "Zed Preview"]) {
         const executable = path.join(
           home,
           "Applications",
           `${app}.app`,
-          app === "WebStorm" ? "Contents/MacOS/webstorm" : "Contents/Resources/app/bin/code",
+          app === "WebStorm"
+            ? "Contents/MacOS/webstorm"
+            : app === "Zed Preview"
+              ? "Contents/MacOS/cli"
+              : "Contents/Resources/app/bin/code",
         );
         yield* fs.makeDirectory(path.dirname(executable), { recursive: true });
         yield* fs.writeFileString(executable, "#!/bin/sh\n");
         yield* fs.chmod(executable, 0o755);
       }
+      // The resolver also scans /Applications; redirect it into the fixture so an
+      // editor installed on the host cannot satisfy (or break) this lookup.
+      const systemBin = path.join(home, "system-bin");
+      yield* fs.makeDirectory(systemBin, { recursive: true });
+      const isolatedPath: Path.Path = {
+        ...path,
+        join: (...parts) =>
+          path.join(...parts.map((part) => (part === "/Applications" ? systemBin : part))),
+      };
       const editors = yield* probeRemoteEditors.handler(undefined).pipe(
         Effect.provideService(HostProcess.Environment, {
           HOME: home,
           PATH: path.join(home, "empty"),
         }),
         Effect.provideService(HostProcess.Platform, "darwin"),
+        Effect.provideService(Path.Path, isolatedPath),
       );
       assert.include(editors, "cursor");
       assert.include(editors, "vscode");
       assert.include(editors, "webstorm");
+      assert.include(editors, "zed-preview");
+      assert.notInclude(editors, "zed");
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );

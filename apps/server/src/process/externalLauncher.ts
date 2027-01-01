@@ -573,7 +573,7 @@ const resolveEditorLaunch = Effect.fn("resolveEditorLaunch")(function* (
 
   const target = input.cwd;
   let position = input.position;
-  if (editorDef.id === "zed" && position?.line !== undefined) {
+  if (editorDef.id.startsWith("zed") && position?.line !== undefined) {
     // Zed resolves existing paths before positions, so ambiguous spellings must stay literal.
     const collision =
       /:\d+(?=:|$)/.test(target) ||

@@ -15,6 +15,9 @@ import {
   VisualStudioCodeInsiders,
   VSCodium,
   Zed,
+  ZedDev,
+  ZedNightly,
+  ZedPreview,
 } from "./Icons";
 import {
   AquaIcon,
@@ -73,6 +76,21 @@ export function editorIconOptions(platform: string): ReadonlyArray<EditorIconOpt
     {
       Icon: Zed,
       value: "zed",
+      kind: "brand",
+    },
+    {
+      Icon: ZedPreview,
+      value: "zed-preview",
+      kind: "brand",
+    },
+    {
+      Icon: ZedNightly,
+      value: "zed-nightly",
+      kind: "brand",
+    },
+    {
+      Icon: ZedDev,
+      value: "zed-dev",
       kind: "brand",
     },
     {

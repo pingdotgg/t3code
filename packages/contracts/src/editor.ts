@@ -55,6 +55,29 @@ export const EDITORS = [
     remoteScheme: "zed",
   },
   {
+    // Every Zed channel registers the same `zed://` scheme, so remote links cannot
+    // target a channel; local launches use each channel's own executable path.
+    id: "zed-preview",
+    label: "Zed Preview",
+    commands: ["zed", "zeditor"],
+    launchStyle: "direct-path",
+    remoteScheme: "zed",
+  },
+  {
+    id: "zed-nightly",
+    label: "Zed Nightly",
+    commands: ["zed", "zeditor"],
+    launchStyle: "direct-path",
+    remoteScheme: "zed",
+  },
+  {
+    id: "zed-dev",
+    label: "Zed Dev",
+    commands: ["zed", "zeditor"],
+    launchStyle: "direct-path",
+    remoteScheme: "zed",
+  },
+  {
     id: "antigravity",
     label: "Antigravity",
     // The IDE ships antigravity-ide; agy is the standalone CLI.
@@ -226,7 +249,7 @@ export const buildRemoteOpenUrl = (input: {
   const posixPath = input.absolutePath.replaceAll("\\", "/");
   const rootedPath = posixPath.startsWith("/") ? posixPath : `/${posixPath}`;
   const encodedHost = encodeURIComponent(input.host);
-  if (input.editor === "zed") {
+  if (input.editor.startsWith("zed")) {
     // Zed roots paths on the system drive, so omit the Windows drive prefix.
     const zedPath = /^[Cc]:[\\/]/.test(input.absolutePath) ? rootedPath.slice(3) : rootedPath;
     const encodedZedPath = zedPath.split("/").map(encodeURIComponent).join("/");

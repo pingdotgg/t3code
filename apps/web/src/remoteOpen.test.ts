@@ -157,6 +157,9 @@ describe("buildRemoteOpenUrl", () => {
         "vscode://vscode-remote/ssh-remote+sol/tmp/my%20file.md?windowId=_blank",
       ],
       ["zed", true, "zed://ssh/sol/tmp/my%20file.md"],
+      ["zed-preview", true, "zed://ssh/sol/tmp/my%20file.md"],
+      ["zed-nightly", true, "zed://ssh/sol/tmp/my%20file.md"],
+      ["zed-dev", true, "zed://ssh/sol/tmp/my%20file.md"],
       [
         "pycharm",
         true,
