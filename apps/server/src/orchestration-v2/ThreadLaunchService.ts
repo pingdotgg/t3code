@@ -13,6 +13,7 @@ import {
   type ScheduledTaskId,
 } from "@t3tools/contracts/baseSchemas";
 import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
+import type { OrchestrationDispatchCommandError } from "@t3tools/contracts/orchestrationDispatch";
 import { GitCommandError } from "@t3tools/contracts/git";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type {
@@ -166,6 +167,8 @@ type PreparationInput = Pick<
   | "projectCheckStartedAt"
 > & {
   readonly reusedWorktree?: { readonly baseRef: string };
+  /** This launch just made the thread's Scratch folder, so it holds no repository yet. */
+  readonly newScratchFolder?: boolean;
   /** Set when an agent asked for this run, with the thread it asked from if it has one. */
   readonly askedByAgent?: { readonly threadId: ThreadId | undefined };
 };
@@ -315,6 +318,18 @@ export class ThreadLaunchService extends Context.Service<
     >;
     /** True only when the project's folder is known not to be a Git repository. */
     readonly isNonGitProject: (projectId: ProjectId) => Effect.Effect<boolean>;
+    /**
+     * Admits a delegated child into another project as `launch` admits a thread. Returns the
+     * child's own folder when that project is No project.
+     */
+    readonly admitChild: (input: {
+      readonly commandId: CommandId;
+      readonly projectId: ProjectId;
+      readonly text: string;
+    }) => Effect.Effect<
+      string | undefined,
+      OrchestrationDispatchCommandError | ManagedProjectFolders.ScratchFolderError
+    >;
     /**
      * The repositories a worktree child gets in a project with several: those of the task folder
      * at `parentWorktreePath`, else every one, since an agent cannot choose them. Fails when that
@@ -613,24 +628,29 @@ const make = Effect.gen(function* () {
         baseRef,
       });
     if (branch === undefined) return;
-    if (localBranches.includes(branch))
+    const isTemporary = isTemporaryWorktreeBranch(branch);
+    const blocking = yield* git.findBlockingBranch({
+      cwd,
+      branch,
+      localBranchNames: localBranches,
+      // A task folder picks a free name when only the case differs.
+      exactCase: taskPlan !== null || isTemporary,
+    });
+    if (blocking === undefined) return;
+    if (blocking.relation === "same")
       return yield* new ThreadLaunchBranchExistsError({
         projectId: project.id,
         projectTitle: project.title,
-        branch,
+        branch: blocking.name,
       });
     // Provisioning flattens temporary names that collide, so only explicit names are refused.
-    if (isTemporaryWorktreeBranch(branch)) return;
-    const conflictingBranch = localBranches.find(
-      (existing) => existing.startsWith(`${branch}/`) || branch.startsWith(`${existing}/`),
-    );
-    if (conflictingBranch !== undefined)
-      return yield* new ThreadLaunchBranchConflictError({
-        projectId: project.id,
-        projectTitle: project.title,
-        branch,
-        conflictingBranch,
-      });
+    if (isTemporary) return;
+    return yield* new ThreadLaunchBranchConflictError({
+      projectId: project.id,
+      projectTitle: project.title,
+      branch,
+      conflictingBranch: blocking.name,
+    });
   });
 
   const isNonGitProject: ThreadLaunchService["Service"]["isNonGitProject"] = Effect.fn(
@@ -1099,10 +1119,11 @@ const make = Effect.gen(function* () {
       // Do not rewrite reused worktrees; that could undo the original branch rename.
       if (reused === undefined) {
         // An existing worktree launched without a branch records its checkout's. Kept out of
-        // `branch` so a checkout on a temporary branch is not renamed below.
+        // `branch` so a checkout on a temporary branch is not renamed below. A new Scratch
+        // folder has none, and a Git probe there can hold the run in preparing on a slow host.
         const recordedBranch =
           branch ??
-          (worktreePath === null
+          (worktreePath === null || input.newScratchFolder === true
             ? null
             : yield* git.currentBranch(worktreePath).pipe(Effect.orElseSucceed(() => null)));
         yield* threads
@@ -1950,6 +1971,7 @@ const make = Effect.gen(function* () {
               commandId,
               ...askedBy,
               workspaceStrategy: preparationStrategy,
+              newScratchFolder: workspaceStrategy !== input.workspaceStrategy,
               ...(committedThread.linkOrigin === undefined
                 ? {}
                 : { linkOrigin: committedThread.linkOrigin }),
@@ -2157,8 +2179,22 @@ const make = Effect.gen(function* () {
         : undefined;
     });
 
+  const admitChild: ThreadLaunchService["Service"]["admitChild"] = Effect.fn(
+    "ThreadLaunchService.admitChild",
+  )(function* ({ commandId, projectId, text }) {
+    yield* ProjectCloneTracker.rejectCommandsDuringClone(cloneTracker, {
+      type: "thread.create",
+      projectId,
+    });
+    const threadId = ids.derive.delegatedTaskThread({ commandId });
+    return Option.getOrUndefined(
+      yield* managedFolders.folderForThread({ projectId, threadId, text }),
+    );
+  });
+
   return ThreadLaunchService.of({
     launch,
+    admitChild,
     checkWorktreeBase,
     isNonGitProject,
     childWorktreeRepositories,
