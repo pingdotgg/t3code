@@ -79,6 +79,7 @@ export function sanitizeDocumentHtml(source: string): string {
       "data-rtf-whitespace",
       "data-rtf-caps",
       "data-rtf-small-caps",
+      "data-rtf-symbol",
     ],
   });
   for (const image of fragment.querySelectorAll("img")) {

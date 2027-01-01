@@ -10676,7 +10676,7 @@
   "d368f8bcfca38fdd": "Instructions personnalisées pour les commits et pull requests",
   "dbfe853f1c951250": "Ajoute un onglet Guide aux pull requests. Un agent explique les modifications et signale les décisions à relire.",
   "1376d0133ea47960": "Guides de revue",
-  "d5369c73812d6bce": "Doit être un agent de code : il lit la pull request en de nombreuses étapes. Désactivé, le modèle de rédaction est utilisé, ou Codex ou Claude si ce modèle est un générateur de texte.",
+  "3340b7dfee1a3a28": "Doit être un agent de code : il lit la pull request en de nombreuses étapes. Désactivé, le modèle de rédaction est utilisé, ou Codex, Claude ou Grok Build si ce modèle est un générateur de texte.",
   "dec43e2a35a7a286": "Modèle des guides de revue",
   "6250776b73dd2d26": "Modèle des guides de revue non enregistré",
   "74892f6cb1b355a4": "Utiliser un modèle distinct pour les guides de revue",
