@@ -2186,7 +2186,10 @@ const make = Effect.gen(function* () {
       ended.filter(
         (tab) => !isHeld(tab) && !(tab.isolatedContext && heldContexts.has(tab.page.context())),
       ),
-      (tab) => manager.close({ threadId: tab.threadId, tabId: tab.tabId }).pipe(Effect.ignore),
+      (tab) =>
+        manager
+          .close({ threadId: tab.threadId, tabId: tab.tabId })
+          .pipe(Effect.ignore, Effect.andThen(Effect.sync(() => dropTab(tab, false)))),
       { concurrency: "unbounded", discard: true },
     );
   });
