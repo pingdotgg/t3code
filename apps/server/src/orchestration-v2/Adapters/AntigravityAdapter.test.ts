@@ -4474,9 +4474,20 @@ describe("AntigravityAdapter mid-turn restart recovery", () => {
           beforeFirstPromptEnds: Deferred.await(failPrompt).pipe(Effect.andThen(providerError)),
           onFollowUpPrompt: ({ send }) => {
             followUps += 1;
-            return (
-              followUps === 1 ? providerError : send(u.msg("The command is still running."))
-            ).pipe(Effect.as(END_TURN));
+            if (followUps === 1) return providerError.pipe(Effect.as(END_TURN));
+            if (followUps === 2) {
+              return Effect.gen(function* () {
+                yield* profile.appendStep(15, 3, "Recovered reply.");
+                yield* send(u.msg("The command is still running."));
+                return END_TURN;
+              });
+            }
+            return Effect.gen(function* () {
+              yield* profile.appendStep(14, 3, "continue");
+              yield* profile.appendStep(15, 7, "aborted planner");
+              yield* profile.appendStep(17, 7, "stream reading error: unexpected EOF");
+              return END_TURN;
+            });
           },
         },
       );
@@ -4530,14 +4541,25 @@ describe("AntigravityAdapter mid-turn restart recovery", () => {
       // The command now belongs to an earlier turn than the one that fails.
       const turn2 = yield* agy.thread.startTurn("turn 2");
       assert.equal((yield* turn2.awaitTerminal()).status, "failed");
-      yield* agy.thread.startTurn("turn 3");
+      const turn3 = yield* agy.thread.startTurn("turn 3");
       yield* agy.harness.awaitEventOf(
         "turn_item.updated",
         (e) =>
           e.turnItem.type === "assistant_message" &&
           e.turnItem.text === "The command is still running.",
       );
+      yield* TestClock.adjust("31 minutes");
+      assert.equal((yield* turn3.awaitTerminal()).status, "completed");
       assert.equal(agy.spawnCount(), spawned, "a restart would end the command");
+
+      for (const label of ["first drop", "second drop"]) {
+        const turn = yield* agy.thread.startTurn(label);
+        const dropped = yield* turn.awaitTerminal();
+        assert.equal(dropped.failure?.code, "NETWORK_ERROR");
+        assert.equal(dropped.threadDisposition, "reusable");
+        assert.equal(agy.spawnCount(), spawned);
+        assert.equal(commandStatuses().at(-1), "running");
+      }
 
       yield* agy.send(u.cmdDone(agy.command));
       yield* agy.harness.awaitEventOf(
@@ -4547,6 +4569,62 @@ describe("AntigravityAdapter mid-turn restart recovery", () => {
           e.turnItem.status === "completed",
       );
       assert.notInclude(commandStatuses(), "failed");
+      yield* agy.offers.at(-1)!.onRunEndedWithoutStarting!();
+
+      const afterCommand = yield* agy.thread.startTurn("third drop");
+      assert.equal((yield* afterCommand.awaitTerminal()).threadDisposition, "broken");
+    }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect("keeps a detached scheduled wake when a dropped stream fails a later turn", () =>
+    Effect.gen(function* () {
+      const profile = yield* makeAgyProfile("t3-agy-error-schedule-");
+      const wake = { toolCallId: "call_wake", kind: "other", title: "Run schedule" } as const;
+      const agy = yield* openRunningCommand(
+        {},
+        {
+          profileDirectory: profile.dir,
+          agentVersion: "1.5.13",
+          initialToolCalls: [{ sessionUpdate: "tool_call", ...wake, status: "in_progress" }],
+          onFollowUpPrompt: ({ attempt, send }) =>
+            Effect.gen(function* () {
+              yield* profile.appendStep(14, 3, "continue");
+              if (attempt === 1) {
+                yield* profile.appendStep(15, 7, "aborted planner");
+                yield* profile.appendStep(17, 7, "stream reading error: unexpected EOF");
+              } else {
+                yield* profile.appendStep(15, 3, "Recovered reply.");
+                yield* send(u.msg("Recovered reply."));
+                yield* send(AGY_USAGE);
+              }
+              return END_TURN;
+            }),
+        },
+      );
+      const turn1 = yield* agy.thread.startTurn("turn 1");
+      yield* agy.awaitPromptSettled();
+      yield* agy.harness.session.awaitBackgroundTasks!({
+        providerThread: agy.thread.currentProviderThread(),
+        taskIds: [wake.toolCallId],
+        awaited: false,
+      });
+      yield* TestClock.adjust("11 seconds");
+      assert.equal((yield* turn1.awaitTerminal()).status, "completed");
+      const spawned = agy.spawnCount();
+
+      const turn2 = yield* agy.thread.startTurn("turn 2");
+      const dropped = yield* turn2.awaitTerminal();
+      assert.equal(dropped.failure?.code, "NETWORK_ERROR");
+      assert.equal(dropped.threadDisposition, "reusable");
+
+      const turn3 = yield* agy.thread.startTurn("turn 3");
+      yield* TestClock.adjust("11 seconds");
+      assert.equal((yield* turn3.awaitTerminal()).status, "completed");
+      assert.equal(agy.spawnCount(), spawned, "a restart would end the wake");
+
+      yield* agy.send(u.tcu(wake.toolCallId, "completed"));
+      yield* agy.send(u.msg("The timer fired."));
+      yield* Queue.take(agy.offered);
     }).pipe(Effect.provide(layerSession)),
   );
 

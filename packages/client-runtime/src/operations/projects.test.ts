@@ -15,6 +15,7 @@ import {
   getCloneDirectoryPath,
   type KnownSourceControlHosts,
   normalizePastedCloneUrl,
+  projectSubdirectory,
   resolveAddProjectEnvironment,
   resolveAddProjectPath,
 } from "./projects.ts";
@@ -158,6 +159,7 @@ describe("add project shared logic", () => {
       ["https://codeberg.org/user/settings/actions", "https://codeberg.org/user/settings/actions"],
       ["https://gitea.com/owner/repo/releases", "https://gitea.com/owner/repo"],
       ["https://gitea.com/gitea/tea/projects/1", "https://gitea.com/gitea/tea"],
+      ["https://gitea.com/gitea/tea/milestone/42", "https://gitea.com/gitea/tea"],
       ["https://gitea.com/gitea/-/projects/1", "https://gitea.com/gitea/-/projects/1"],
       // Below a mount path this is a repository named `wiki`.
       [
@@ -403,6 +405,20 @@ describe("add project shared logic", () => {
     expect(findExistingAddProject({ projects, environmentId: env, path: "/repo" })?.id).toBe(
       "project",
     );
+  });
+
+  // Git for Windows reports its top-level with forward slashes, whatever the project path uses.
+  it.each([
+    ["C:/Users/dev/monorepo", "C:\\Users\\dev\\monorepo\\apps\\web", "apps/web"],
+    ["c:/users/DEV/Monorepo", "C:\\Users\\dev\\monorepo\\Apps\\WebApp", "Apps/WebApp"],
+    ["//SERVER/Share/Monorepo", "\\\\server\\share\\monorepo\\Apps\\Web", "Apps/Web"],
+    ["//SERVER/Share/Monorepo", "//server/share/monorepo/Apps/Web", "Apps/Web"],
+    ["/home/dev/monorepo", "/home/dev/monorepo/apps/web", "apps/web"],
+    ["C:/Users/dev/monorepo", "C:\\Users\\dev\\monorepo", ""],
+    ["C:/Users/dev/monorepo", "C:\\Users\\dev\\monorepo-other\\apps", ""],
+    ["/home/dev/monorepo", "/home/dev/Monorepo/apps/web", ""],
+  ])("projectSubdirectory(%j, %j) is %j", (repositoryRoot, workspaceRoot, expected) => {
+    expect(projectSubdirectory(repositoryRoot, workspaceRoot)).toBe(expected);
   });
 });
 
