@@ -3146,6 +3146,8 @@
   "6b5c7ae770d1cd1c": [["provider"], " konnte nicht hinzugefügt werden"],
   "d9fa5c9ce5143da4": ["T3 Code verwendet den Namen ", ["name"], " für den Anbieter selbst. Wähle einen anderen für dieses Konto."],
   "964bf1f1730cb384": [["provider"], " ist nicht installiert"],
+  "3ec291a05872d6fc": "Handy-Benachrichtigungen zurückhalten, solange du am Computer bist",
+  "cfeaffbcbdad649a": "Ein fertiger Durchlauf wartet bis zu zwei Minuten. Liest du ihn vorher, entfällt die Benachrichtigung. Genehmigungen, Fragen und Fehler melden sich sofort.",
   "a4656c0da1840e7b": [["names"], " erfordert ", ["providerName"], " ", ["version"], " oder neuer, aber der Homebrew-Cask claude-code hat nur ", ["latestVersion"], ". Wechsle zum Cask claude-code@latest: ", ["command"]],
   "20538d70a2b66a9f": [
     [
