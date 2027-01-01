@@ -1821,6 +1821,57 @@ describe("VcsStatusBroadcaster", () => {
     }),
   );
 
+  it.effect("a checkout during the first remote read still gets the new branch's PR", () =>
+    Effect.gen(function* () {
+      const events = yield* Queue.unbounded<FileSystem.WatchEvent>();
+      const lookupStarted = yield* Deferred.make<void>();
+      const finishLookup = yield* Deferred.make<void>();
+      const state: Parameters<typeof layerTestFor>[0] = {
+        currentLocalStatus: baseLocalStatus,
+        currentRemoteStatus: remoteStatusWithPr,
+        localStatusCalls: 0,
+        remoteStatusCalls: 0,
+        localInvalidationCalls: 0,
+        remoteInvalidationCalls: 0,
+        // With automatic fetch off no later poll repairs a skipped read.
+        automaticFetchInterval: Effect.succeed(Duration.zero),
+        beforeRemoteStatus: Deferred.succeed(lookupStarted, undefined).pipe(
+          Effect.andThen(Deferred.await(finishLookup)),
+        ),
+        headPath: "/repo/.git/HEAD",
+        fileSystem: FileSystem.makeNoop({
+          realPath: (target) => Effect.succeed(target),
+          exists: () => Effect.succeed(true),
+          watch: (_target, options) =>
+            Stream.fromQueue(events).pipe(Stream.onStart(Effect.sync(() => options?.onReady?.()))),
+        }),
+      };
+      yield* Effect.gen(function* () {
+        const broadcaster = yield* VcsStatusBroadcaster.VcsStatusBroadcaster;
+        const updates = yield* Queue.unbounded<VcsStatusStreamEvent>();
+        yield* broadcaster.streamStatus({ cwd: "/repo" }).pipe(
+          Stream.runForEach((event) => Queue.offer(updates, event)),
+          Effect.forkScoped,
+        );
+        yield* Deferred.await(lookupStarted);
+
+        const nextPr = { ...remoteStatusWithPr.pr!, number: 2979 };
+        state.currentLocalStatus = { ...baseLocalStatus, refName: "feature/next" };
+        state.currentRemoteStatus = { ...remoteStatusWithPr, pr: nextPr };
+        yield* Queue.offer(events, { _tag: "Update", path: "HEAD" });
+        let status: VcsStatusResult | null = null;
+        while (status?.refName !== "feature/next") {
+          status = applyGitStatusStreamEvent(status, yield* Queue.take(updates));
+        }
+        yield* Deferred.succeed(finishLookup, undefined);
+        while (status.pr?.number !== nextPr.number) {
+          status = applyGitStatusStreamEvent(status, yield* Queue.take(updates));
+        }
+        assert.strictEqual(status.refName, "feature/next");
+      }).pipe(Effect.provide(layerTestFor(state)), Effect.scoped);
+    }),
+  );
+
   it.effect("subscribers share one HEAD watch and branch check until the last leaves", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;

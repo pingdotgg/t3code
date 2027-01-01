@@ -55,6 +55,7 @@ import {
   countQuestionRequestAttachments,
   openQuestionAttachmentDraft,
 } from "../../questionAttachments";
+import { useThreadPopoutStore, workingThreadPopout } from "../../threadPopoutStore";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { readComposerImageBytes } from "../chat/composerAttachmentFiles";
 
@@ -479,7 +480,9 @@ function Active({
       if (!getClientSettings().snapShotEnabled) return;
       switch (event.type) {
         case "requested": {
-          const current = readSettledTarget(readLastRouteTarget());
+          // Read now: bringing the main window forward makes it the window last worked in.
+          const current =
+            workingThreadPopout()?.threadRef ?? readSettledTarget(readLastRouteTarget());
           const target = current ? resolveExistingSnapShotTarget(current, routeThreadRef) : null;
           // Creating a new draft would navigate the renderer before a self-capture finishes.
           if (target) {
@@ -576,6 +579,19 @@ function Active({
       dismissOnBlur();
     };
   }, [pendingAnimationStartsRef]);
+
+  const popouts = useThreadPopoutStore((store) => store.popouts);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- leaving a pop-out dismisses the SnapShot flying to it, as leaving the main window does
+  useEffect(() => {
+    const dismissOnBlur = () => {
+      pendingAnimationStartsRef.current.clear();
+      dismissAllSnapShotAnimations();
+    };
+    for (const popout of popouts) popout.window.addEventListener("blur", dismissOnBlur);
+    return () => {
+      for (const popout of popouts) popout.window.removeEventListener("blur", dismissOnBlur);
+    };
+  }, [popouts, pendingAnimationStartsRef]);
 
   return null;
 }
