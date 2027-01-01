@@ -3206,7 +3206,9 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
         const turn = yield* thread.startTurn("hello");
         yield* push(ev.user(promptIds[0]!, "root", DateTime.toEpochMillis(yield* DateTime.now)));
         yield* turn.awaitStarted();
-        assert.isTrue(Exit.isFailure(yield* Effect.exit(turn.steer("also cover README"))));
+        const messageId = MessageId.make(`message:steer-rejected-${timing}`);
+        const send = turn.steer("also cover README", { messageId });
+        assert.isTrue(Exit.isFailure(yield* Effect.exit(send)));
         yield* wait(statusRead);
         if (timing === "busy-during-status") {
           assert.equal(
@@ -3222,7 +3224,33 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
         assert.equal((yield* turn.awaitTerminal()).status, "completed");
         if (timing !== "busy-during-status")
           assert.equal(statusCalls, timing === "idle-during-status" ? 2 : 1);
+        // OpenCode may have the steer it was sent, so only one it never got may run again.
+        assert.equal((yield* Effect.flip(send))._tag, "ProviderAdapterSteerRunError");
+        assert.equal(
+          (yield* Effect.flip(turn.steer("too late")))._tag,
+          "ProviderAdapterSteerDeclinedError",
+        );
+        assert.lengthOf(promptIds, 2);
       }),
+  );
+
+  it.effect("declines a steer when the turn fails before it is sent", () =>
+    Effect.gen(function* () {
+      const [listing, release] = [gate<void>(), gate<void>()];
+      const { thread, push, promptIds } = yield* openHarness({
+        suffix: "steer-unsent",
+        sdk: { command: { list: async () => (listing.resolve(), await release.promise, ok([])) } },
+      });
+      const turn = yield* thread.startTurn("hello");
+      yield* turn.awaitStarted();
+      const steer = yield* turn.steer("/greet").pipe(Effect.flip, Effect.forkScoped);
+      yield* wait(listing);
+      yield* push(ev.error("UnknownError", { message: "Failed" }));
+      assert.equal((yield* turn.awaitTerminal()).status, "failed");
+      release.resolve();
+      assert.equal((yield* Fiber.join(steer))._tag, "ProviderAdapterSteerDeclinedError");
+      assert.lengthOf(promptIds, 1);
+    }),
   );
 
   it.effect.each(["preparing", "submitted"] as const)("stops a pending prompt (%s)", (stage) =>

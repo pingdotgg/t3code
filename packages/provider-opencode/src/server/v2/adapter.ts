@@ -3372,11 +3372,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           nativeTurnRef: ref(GOAL_SHOW + turn.providerTurn.id, "weak"),
         };
       }
-      // Before anything yields: a retry that finds no active turn is declined unless it is stranded.
-      for (const inboxID of turn.steers.keys()) state.strandedSteers.add(inboxID);
-      state.active = undefined;
-      yield* stopSteerReconciliation(turn);
-      for (const steer of turn.steers.values()) {
+      // Before the turn is cleared: a retry that finds no active turn is declined unless it is stranded.
+      for (const [inboxID, steer] of turn.steers) {
+        state.strandedSteers.add(inboxID);
         if (steer.status === "accepted") continue;
         yield* Deferred.fail(
           steer.admitted,
@@ -3386,6 +3384,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           }),
         );
       }
+      state.active = undefined;
+      yield* stopSteerReconciliation(turn);
       for (const entry of pending.values()) {
         const background = callsAbove(entry.sessionId).some((call) => call.background);
         if (
@@ -7573,6 +7573,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             ),
           ),
       ),
+      reportsSteerAcceptance: true,
       steerTurn: Effect.fn("OpenCode2Adapter.steerTurn")(
         function* (steerInput) {
           const sessionId = yield* sessionIdOf(steerInput.providerThread);

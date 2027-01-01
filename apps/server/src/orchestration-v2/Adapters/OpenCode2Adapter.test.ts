@@ -4035,6 +4035,8 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
               : Effect.void,
         },
       );
+      // The server requeues the steer itself when it stores the failure before this answer.
+      assert.isTrue(harness.session.reportsSteerAcceptance);
       const turn = yield* thread.startTurn("hi");
       const send = turn.steer("$greet", { messageId: STEER_MSG_ID }).pipe(Effect.flip);
       if (retries) yield* send;

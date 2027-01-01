@@ -233,6 +233,25 @@ describe("Spec: Steering & Completion Races", () => {
     );
   });
 
+  it.effect(
+    "[#70658] requeues a steer once when its run fails before the provider reports it",
+    () => {
+      const t1 = Thread.ref("failed-before-steer-report");
+      return receipts(
+        Story.runningTurn(t1, "first"),
+        Story.when(Thread.steer(t1, "follow-up")),
+        Story.call(Provider.steerTurn, { threadId: t1 }),
+        Story.emit(Provider.turnFailed(t1, { message: "provider disconnected" })),
+        Story.runs(t1, ["failed", "queued:held"]),
+
+        Story.when(Thread.resumeQueue(t1)),
+        Story.turnStarts(t1, "follow-up"),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.runs(t1, ["failed", "completed"]),
+      );
+    },
+  );
+
   it.effect("keeps the queue held when a steer fails after Stop and provider completion", () => {
     const t1 = Thread.ref("stop-before-steer-failure");
     return story(
