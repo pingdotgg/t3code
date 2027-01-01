@@ -85,8 +85,9 @@ const make = Effect.gen(function* () {
     detach = null;
     listening = null;
   };
-  // A renderer can die after send() but before it opens the thread, and recovery loads the home
-  // route. Redeliver only once, so a thread that crashes the renderer is not reopened forever.
+  // A renderer can die after send() but before it shows the thread and closes the notification, and
+  // recovery loads the home route. Redeliver only once, so a thread that crashes the renderer is not
+  // reopened forever.
   const rendererGone = () => {
     if (delivered && performance.now() - delivered.atMs < REDELIVERY_WINDOW_MS) {
       queued ??= delivered.target;
@@ -219,6 +220,7 @@ const make = Effect.gen(function* () {
     }),
     close: Effect.fn("DesktopThreadNotifications.close")((id: string) =>
       Effect.sync(() => {
+        if (delivered?.target.id === id) delivered = null;
         if (!quitting) close(id);
       }),
     ),
