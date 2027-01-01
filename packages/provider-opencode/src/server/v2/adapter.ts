@@ -228,6 +228,7 @@ interface ActiveTurn {
   interrupted: boolean;
   interruptAttempts: number;
   interruptConfirmed: boolean;
+  interruptReason?: string;
   /** Never decreases, unlike `interruptAttempts`: a Stop that found nothing running still counts. */
   stopRequests: number;
   /** Set while a user's Stop ends this turn: the shells and scripts it already tried to stop. */
@@ -3511,7 +3512,14 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                 ? {}
                 : { retry: turn.retry.retry, retryStartedAt: turn.retry.startedAt }),
             }
-          : { ...base, status: terminal.status, failure: null },
+          : {
+              ...base,
+              status: terminal.status,
+              failure: null,
+              ...(turn.interruptReason !== undefined
+                ? { interruptReason: turn.interruptReason }
+                : {}),
+            },
       );
       // Cold servers list models lazily; refresh unknown windows off-stream for the next turn.
       if (window === undefined && !waitedForModels && threadDisposition === "reusable") {
@@ -7736,6 +7744,13 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           const state = threads.get(sessionId);
           if (state === undefined) return;
           const turn = state.active;
+          // An earlier Stop can end the turn while this one still stops its background work.
+          if (
+            interruptInput.reason !== undefined &&
+            turn?.providerTurn.id === interruptInput.providerTurnId
+          ) {
+            turn.interruptReason = interruptInput.reason;
+          }
           // User Stop must end background children and their report execution; steering leaves them running.
           if (interruptInput.requestRuntimeRestart === true) {
             if (turn?.providerTurn.id === interruptInput.providerTurnId) {
@@ -7743,7 +7758,12 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             }
             yield* stopBackground(state, turn?.stoppedJobs);
           }
-          if (turn === undefined || turn.providerTurn.id !== interruptInput.providerTurnId) {
+          // The turn can end while its background work stops, and a queued message can start.
+          if (
+            turn === undefined ||
+            turn.providerTurn.id !== interruptInput.providerTurnId ||
+            state.active !== turn
+          ) {
             return;
           }
           turn.interruptAttempts += 1;

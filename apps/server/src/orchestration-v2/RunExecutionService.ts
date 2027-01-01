@@ -1188,9 +1188,11 @@ export const layer: Layer.Layer<
         }
         const reason =
           input.terminal.status === "interrupted"
-            ? ((input.loadRunInterruptReason === undefined
+            ? (input.terminal.interruptReason ??
+              (input.loadRunInterruptReason === undefined
                 ? undefined
-                : yield* input.loadRunInterruptReason()) ?? input.terminal.reason)
+                : yield* input.loadRunInterruptReason()) ??
+              input.terminal.reason)
             : undefined;
         // Codex reports a hook that stops the turn as completed. A cancel nobody here asked for
         // would otherwise end the run in silence; "broken" means the session itself closed.
