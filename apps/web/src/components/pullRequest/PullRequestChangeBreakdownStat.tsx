@@ -1,4 +1,3 @@
-import { formatDiffCount } from "@t3tools/client-runtime/diff-count";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { PullRequestRef } from "@t3tools/contracts/pullRequest";
 import { T } from "gt-react";
@@ -23,7 +22,7 @@ export function PullRequestChangeBreakdownStat({
   deletions,
   className,
   eager = false,
-  formatCount = formatDiffCount,
+  formatCount,
 }: {
   environmentId: EnvironmentId;
   reference: PullRequestRef;

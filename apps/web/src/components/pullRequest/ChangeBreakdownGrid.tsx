@@ -1,6 +1,7 @@
-import { formatDiffCount } from "@t3tools/client-runtime/diff-count";
 import type { PullRequestChangeBreakdown } from "@t3tools/contracts/pullRequest";
 import { msg, useGT, useMessages, type Msg } from "gt-react";
+
+import { useFormattingLocale } from "~/i18n/I18nProvider";
 
 const KIND_LABELS = {
   code: msg({ context: "kind of changed file" })`Code`,
@@ -13,23 +14,25 @@ const KIND_LABELS = {
 type DiffTotals = { additions: number; deletions: number };
 
 export function ChangeBreakdownGrid({
-  formatCount = formatDiffCount,
+  formatCount,
   breakdown,
   total,
 }: {
-  formatCount?: typeof formatDiffCount;
+  formatCount?: ((count: number) => string) | undefined;
   breakdown: NonNullable<PullRequestChangeBreakdown>;
   total?: DiffTotals;
 }) {
   const gt = useGT();
   const m = useMessages();
+  const locale = useFormattingLocale();
+  const formatLineCount = formatCount ?? new Intl.NumberFormat(locale).format;
   return (
     <div className="grid grid-cols-[auto_auto_auto] justify-start gap-x-4 gap-y-1 py-0.5 font-mono tabular-nums">
       {(Object.keys(KIND_LABELS) as Array<keyof typeof KIND_LABELS>).map((kind) => {
         const { additions, deletions } = breakdown[kind];
         return additions === 0 && deletions === 0 ? null : (
           <BreakdownRow
-            formatCount={formatCount}
+            formatCount={formatLineCount}
             key={kind}
             label={m(KIND_LABELS[kind])}
             additions={additions}
@@ -41,7 +44,7 @@ export function ChangeBreakdownGrid({
         <>
           <div className="col-span-3 border-t border-border" />
           <BreakdownRow
-            formatCount={formatCount}
+            formatCount={formatLineCount}
             label={gt({ context: "sum of changed lines" })`Total`}
             additions={total.additions}
             deletions={total.deletions}
@@ -57,7 +60,7 @@ function BreakdownRow({
   additions,
   deletions,
   formatCount,
-}: DiffTotals & { label: string; formatCount: typeof formatDiffCount }) {
+}: DiffTotals & { label: string; formatCount: (count: number) => string }) {
   const gt = useGT();
   return (
     <>
