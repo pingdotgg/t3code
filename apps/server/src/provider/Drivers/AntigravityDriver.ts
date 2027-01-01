@@ -95,6 +95,7 @@ import type {
 } from "../../orchestration-v2/Adapters/AntigravityAdapter.ts";
 import { ProviderDriverError } from "../Errors.ts";
 import {
+  AntigravityCatalogRetry,
   AntigravityProbeIncompatibility,
   makeAntigravityProvider,
 } from "../AntigravityProvider.ts";
@@ -689,6 +690,7 @@ export const AntigravityDriver: ProviderDriver<
       );
       const profile = yield* prepareAntigravityProfile({
         profileDirectory,
+        catalogRetry: (yield* AntigravityCatalogRetry) !== undefined,
         baseEnv: processEnvironment,
         auth,
         userHome,
@@ -716,7 +718,7 @@ export const AntigravityDriver: ProviderDriver<
       );
       // Read after the profile is prepared: on Windows that copies the user's current mcp_config.json.
       const { readAntigravityProfileMcpNames } = yield* loadAcpSupport;
-      const profileMcpNames = yield* readAntigravityProfileMcpNames(profileDirectory).pipe(
+      const profileMcpNames = yield* readAntigravityProfileMcpNames(profile.geminiHome).pipe(
         Effect.provideService(FileSystem.FileSystem, fileSystem),
         Effect.provideService(Path.Path, path),
         Effect.orElseSucceed((): ReadonlyArray<string> => []),

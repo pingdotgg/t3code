@@ -86,6 +86,7 @@ const removedEnvironmentKeys = new Set([
 
 export interface AntigravityProfile {
   readonly platform: NodeJS.Platform;
+  readonly isolatedHome?: string;
   readonly geminiHome: string;
   readonly acpDirectory: string;
   readonly tokenPath: string;
@@ -255,6 +256,13 @@ function antigravityEnvironment(
         }
       : {}),
     GEMINI_HOME: profile.geminiHome,
+    ...(profile.isolatedHome
+      ? {
+          ...miseDirectories(profile.platform, baseEnv),
+          HOME: profile.isolatedHome,
+          USERPROFILE: profile.isolatedHome,
+        }
+      : {}),
     AGY_ACP_FORCE_FILE_STORAGE: "1",
     // agy's troubleshooting docs specify "true"; the interactive CLI keeps self-updating with "1".
     AGY_CLI_DISABLE_AUTO_UPDATE: "true",
@@ -659,6 +667,7 @@ const copyAntigravityUserConfigFiles = Effect.fn("copyAntigravityUserConfigFiles
 
 export const prepareAntigravityProfile = Effect.fn("prepareAntigravityProfile")(function* (input: {
   readonly profileDirectory: string;
+  readonly catalogRetry?: boolean;
   readonly baseEnv?: NodeJS.ProcessEnv;
   readonly runtimeExecutablePath?: string;
   readonly platform?: NodeJS.Platform;
@@ -790,6 +799,28 @@ export const prepareAntigravityProfile = Effect.fn("prepareAntigravityProfile")(
         authSupportError("The Antigravity profile settings could not be written."),
       ),
     );
+  // agy also loads MCP and hooks from disk. Give a background probe an empty home
+  // with only the instance's ACP state, keeping credential rotation in the original directory.
+  if (input.catalogRetry) {
+    const isolatedHome = yield* fs
+      .makeTempDirectoryScoped({ directory: geminiHome, prefix: "catalog-" })
+      .pipe(
+        Effect.mapError((cause) => authSupportError("Could not isolate the model probe.", cause)),
+      );
+    const root = path.join(isolatedHome, ".gemini");
+    yield* Effect.tryPromise({
+      try: async () => {
+        await NodeFSP.mkdir(root, { mode: 0o700 });
+        await NodeFSP.symlink(
+          acpDirectory,
+          path.join(root, "antigravity-acp"),
+          platform === "win32" ? "junction" : "dir",
+        );
+      },
+      catch: (cause) => authSupportError("Could not link the model probe's ACP state.", cause),
+    });
+    return { ...profile, geminiHome: root, isolatedHome };
+  }
   const skillsSync = yield* syncAntigravityUserSkillsConfig({
     profileDirectory: geminiHome,
     userHome,

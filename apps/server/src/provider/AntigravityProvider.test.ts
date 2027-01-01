@@ -570,6 +570,35 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
     }),
   );
 
+  it.effect("keeps models restored by a live session while the final retry is in flight", () =>
+    Effect.gen(function* () {
+      const release = yield* Deferred.make<void>();
+      let attempts = 0;
+      const harness = yield* makeHarness({
+        refreshModels: Effect.suspend((): Effect.Effect<void> => {
+          attempts++;
+          if (attempts === 1) return harness.provider.onSessionStarted(emptyCatalog);
+          return Deferred.await(release).pipe(
+            Effect.andThen(harness.provider.onSessionStarted(emptyCatalog)),
+            Effect.andThen(harness.provider.onConfigOptionsUpdated([], { fromCatalogProbe: true })),
+          );
+        }),
+      });
+      yield* harness.initialize;
+      yield* harness.provider.onSessionStarted(emptyCatalog);
+      yield* TestClock.adjust("150 seconds");
+      expect(attempts).toBe(2);
+      yield* harness.provider.onConfigOptionsUpdated([modelConfig]);
+      const restored = (yield* harness.provider.snapshot.getSnapshot).models;
+      expect(restored.length).toBeGreaterThan(0);
+      yield* Deferred.succeed(release, undefined);
+      yield* TestClock.adjust("1 second");
+      expect((yield* harness.provider.snapshot.getSnapshot).models).toEqual(restored);
+      yield* harness.provider.onConfigOptionsUpdated([]);
+      expect((yield* harness.provider.snapshot.getSnapshot).models).toEqual([]);
+    }),
+  );
+
   it.effect("replaces live model choices and accepts an empty catalog", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness();

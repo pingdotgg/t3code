@@ -474,6 +474,55 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
     }),
   );
 
+  it.effect("isolates catalog retries from profile MCP servers without copying the sign-in", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped();
+      const userHome = path.join(root, "home");
+      const profileDirectory = path.join(root, "profile");
+      const config = path.join(userHome, ".gemini", "config");
+      yield* fs.makeDirectory(config, { recursive: true });
+      yield* fs.writeFileString(
+        path.join(config, "mcp_config.json"),
+        '{"mcpServers":{"test":{"command":"fixture"}}}',
+      );
+      const normal = yield* prepareAntigravityProfile({ profileDirectory, userHome });
+      yield* fs.writeFileString(normal.tokenPath, "synthetic-token-fixture");
+      const retryRoot = yield* Effect.scoped(
+        Effect.gen(function* () {
+          const profile = yield* prepareAntigravityProfile({
+            profileDirectory,
+            userHome,
+            catalogRetry: true,
+          });
+          const spawn = buildAntigravityAcpSpawnInput({
+            installation: { executablePath: "agy" },
+            profile,
+            cwd: root,
+            baseEnv: { HOME: userHome, USERPROFILE: userHome },
+          });
+          expect(yield* fs.exists(path.join(profile.geminiHome, "config", "mcp_config.json"))).toBe(
+            false,
+          );
+          expect(spawn.args).toContain(profile.geminiHome);
+          expect(spawn.env?.GEMINI_HOME).toBe(profile.geminiHome);
+          expect(spawn.env?.HOME).toBe(path.dirname(profile.geminiHome));
+          expect(spawn.env?.USERPROFILE).toBe(spawn.env?.HOME);
+          expect(yield* fs.realPath(path.join(profile.geminiHome, "antigravity-acp"))).toBe(
+            yield* fs.realPath(normal.acpDirectory),
+          );
+          return profile.geminiHome;
+        }),
+      );
+      expect(yield* fs.exists(retryRoot)).toBe(false);
+      expect(yield* fs.readFileString(normal.tokenPath)).toBe("synthetic-token-fixture");
+      expect(yield* fs.exists(path.join(normal.geminiHome, "config", "mcp_config.json"))).toBe(
+        true,
+      );
+    }),
+  );
+
   it.effect("references the user's global skills from a generated config/skills.json", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;

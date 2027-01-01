@@ -72,6 +72,12 @@ const PublishingUsage = Context.Reference<boolean>("t3/provider/AntigravityPubli
   defaultValue: () => false,
 });
 
+// Only the caller starting a shared probe determines its profile and publication order.
+export const AntigravityCatalogRetry = Context.Reference<number | undefined>(
+  "t3/provider/AntigravityCatalogRetry",
+  { defaultValue: () => undefined },
+);
+
 type SessionSetupResult = Pick<
   AcpSessionRuntime.AcpSessionRuntimeStartResult["sessionSetupResult"],
   "configOptions" | "models"
@@ -405,6 +411,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
   // One read at a time; sign-in, sign-out and revoked access interrupt it, so no stale read lands.
   const usageRead = yield* FiberHandle.make();
   const catalogRetry = yield* FiberHandle.make();
+  let liveCatalogRevision = 0;
   // Manual refreshes and retries share only the running probe. Never reuse its result.
   const refreshModels = yield* Effect.cachedWithTTL(options.refreshModels, 0);
   const needsCatalog = SubscriptionRef.get(metadata).pipe(
@@ -648,6 +655,8 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     session?: { readonly resumed?: boolean },
   ) {
     if (!settings.enabled) return;
+    const retryRevision = yield* AntigravityCatalogRetry;
+    if (retryRevision !== undefined && retryRevision !== liveCatalogRevision) return;
     const fresh = session?.resumed !== true;
     const modelSlug = sessionModelSlug(started.sessionSetupResult);
     // A new chat can start at another level than the one the catalog probe recorded for the model.
@@ -658,8 +667,6 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
         thinkingLevels.get(modelSlug)?.currentValue === undefined);
     const supportsAudioInput =
       started.initializeResult.agentCapabilities?.promptCapabilities?.audio === true;
-    if (fresh && modelSlug) defaultModelSlug = modelSlug;
-    observeThinkingLevels(started.sessionSetupResult.configOptions, authoritative);
     const before = yield* SubscriptionRef.get(metadata);
     const supportsTextGeneration = yield* options.supportsTextGeneration;
     const updatedAt = DateTime.formatIso(yield* DateTime.now);
@@ -669,11 +676,14 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     if (accountChanged) yield* resetUsage;
     const storeSession = SubscriptionRef.modify(metadata, (state) => {
       if (
-        state.authRevision !== before.authRevision &&
-        state.draft.auth.status === "unauthenticated"
+        (retryRevision !== undefined && retryRevision !== liveCatalogRevision) ||
+        (state.authRevision !== before.authRevision &&
+          state.draft.auth.status === "unauthenticated")
       ) {
         return [supportedRuntimeModes, state] as const;
       }
+      if (fresh && modelSlug) defaultModelSlug = modelSlug;
+      observeThinkingLevels(started.sessionSetupResult.configOptions, authoritative);
       const { message: _previousMessage, ...draft } = state.draft;
       const email = state.authRevision === before.authRevision ? sessionEmail : draft.auth.email;
       const workspaces = draft.workspaceSnapshots ?? [];
@@ -721,6 +731,9 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
             : {}),
         },
       } satisfies AntigravityProviderState;
+      if ((session !== undefined || cwd !== undefined) && next.draft.models.length > 0) {
+        liveCatalogRevision++;
+      }
       return [draft.supportedRuntimeModes, next] as const;
     });
     // Only a health check publishes limits. Publish the cleared ones before any read of the new
@@ -760,8 +773,12 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
         Effect.gen(function* () {
           for (const delay of ["30 seconds", "2 minutes"] as const) {
             yield* Effect.sleep(delay);
+            const revision = liveCatalogRevision;
             if (!(yield* needsCatalog)) return;
-            yield* refreshModels.pipe(Effect.ignore({ log: true }));
+            yield* refreshModels.pipe(
+              Effect.provideService(AntigravityCatalogRetry, revision),
+              Effect.ignore({ log: true }),
+            );
             if (!(yield* needsCatalog)) return;
           }
         }),
@@ -779,14 +796,18 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
   ) {
     // Only catalog probes report a model's default level; live sessions carry per-thread overrides.
     const authoritative = update?.fromCatalogProbe === true;
-    observeThinkingLevels(configOptions, authoritative);
+    const retryRevision = yield* AntigravityCatalogRetry;
     yield* SubscriptionRef.updateSome(metadata, (state) => {
+      if (retryRevision !== undefined && retryRevision !== liveCatalogRevision)
+        return Option.none();
       if (state.draft.auth.status !== "authenticated") return Option.none();
+      observeThinkingLevels(configOptions, authoritative);
       const models = buildAntigravityModelsFromSession({ configOptions }, thinkingLevels, {
         defaultModel: defaultModelSlug,
         authoritative,
         supportsAudioInput: state.supportsAudioInput,
       });
+      if (!authoritative && models.length > 0) liveCatalogRevision++;
       if (Equal.equals(state.draft.models, models)) return Option.none();
       return Option.some({ ...state, draft: { ...state.draft, models } });
     });
