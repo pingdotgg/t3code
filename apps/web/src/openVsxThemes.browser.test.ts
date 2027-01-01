@@ -73,11 +73,14 @@ describe("Open VSX themes", () => {
   it("reads token colors from a packaged TextMate theme file", async () => {
     using _openVsx = await serveExtension({
       "themes/demo.json": JSON.stringify({
-        colors: { "editor.background": "#151521" },
+        colors: { "editor.background": "#151521", "editor.foreground": "#f8f8f2" },
         tokenColors: "./syntax/demo.tmTheme",
       }),
       "themes/syntax/demo.tmTheme": tmTheme(
-        defaults("#ddeeff") + rule("keyword", "#ff22cc") + rule("string", "#22ccff"),
+        defaults("#ddeeff") +
+          "<dict><key>settings</key><dict><key>fontStyle</key><string>italic</string></dict></dict>" +
+          rule("keyword", "#ff22cc") +
+          rule("string", "#22ccff"),
       ),
     });
 

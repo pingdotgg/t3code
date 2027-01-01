@@ -1,4 +1,4 @@
-import type { ListRunsOptions, SDKAgent } from "@cursor/sdk";
+import type { AgentOptions, ListRunsOptions, SDKAgent } from "@cursor/sdk";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import { ProviderSessionId, ThreadId } from "@t3tools/contracts/baseSchemas";
@@ -435,6 +435,59 @@ describe("CursorAgentSdkRunner", () => {
       }));
       const plain = yield* session.send({ message: "plain" });
       assert.equal(yield* plain.steer!("later"), "revert_to_followup");
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("passes on the summaries and reconnects the SDK leaves out of onDelta", () =>
+    Effect.gen(function* () {
+      const runner = yield* CursorAgentSdk.CursorAgentSdkRunner;
+      const session = yield* runner.open({
+        operation: "create",
+        options: {},
+        threadId: ThreadId.make("thread-cursor-agent-sdk-summary"),
+        providerSessionId: ProviderSessionId.make("provider-session-cursor-agent-sdk-summary"),
+      });
+      const options = cursorSdkMock.create.mock.lastCall?.[0] as AgentOptions;
+      cursorSdkMock.send.mockImplementationOnce(async () => {
+        options.local?.onConnectionStateChange?.({ state: "reconnecting", attempt: 1 });
+        options.local?.onConnectionStateChange?.({ state: "connected" });
+        const ended = Promise.withResolvers<void>();
+        cursorSdkMock.runWait.mockImplementationOnce(async () => {
+          ended.resolve();
+          return { ...(await cursorSdkMock.runWait()), id: "run-with-summary" };
+        });
+        const run = {
+          id: "run-with-summary",
+          agentId: "agent-cursor-agent-sdk-test",
+          wait: cursorSdkMock.runWait,
+          cancel: cursorSdkMock.runCancel,
+          steer: undefined,
+          // The SDK closes the stream only after the run has ended.
+          stream: async function* () {
+            const ids = { agent_id: "agent", run_id: "run-with-summary" };
+            yield { type: "status", status: "RUNNING", ...ids };
+            yield { type: "summary", status: "running", ...ids };
+            yield { type: "summary", status: "error", ...ids };
+            await ended.promise;
+            yield { type: "summary", status: "completed", fallback: true, ...ids };
+            throw new Error("Live run event buffer overflow");
+          },
+        };
+        return run;
+      });
+      const updates: Array<CursorAgentSdk.CursorAgentSdkUpdate> = [];
+      const run = yield* session.send({
+        message: "continue",
+        onDelta: (update) => Effect.sync(() => void updates.push(update)),
+      });
+      assert.equal((yield* run.wait).status, "finished");
+      assert.deepStrictEqual(updates, [
+        { type: "connection-state", state: "reconnecting", attempt: 1 },
+        { type: "connection-state", state: "connected" },
+        { type: "summary-started" },
+        { type: "summary-completed", failed: true },
+        { type: "summary-completed", fallback: true },
+      ]);
     }).pipe(Effect.provide(layerTest)),
   );
 

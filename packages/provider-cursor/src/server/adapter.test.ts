@@ -503,6 +503,106 @@ describe("CursorAdapter", () => {
     }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
   );
 
+  it.effect(
+    "counts usage across reconnects and stops, and follows context size and compaction",
+    () =>
+      Effect.gen(function* () {
+        const usage = (inputTokens: number) => ({
+          inputTokens,
+          outputTokens: 10,
+          cacheReadTokens: 0,
+          cacheWriteTokens: 0,
+        });
+        const call = (inputTokens: number): InteractionUpdate => ({
+          type: "model-call-completed",
+          modelCallId: "native-model-call",
+          usage: usage(inputTokens),
+        });
+        const compaction: ReadonlyArray<InteractionUpdate> = [
+          { type: "summary-started" },
+          { type: "summary-completed" },
+        ];
+        const runs: ReadonlyArray<ReadonlyArray<CursorAgentSdk.CursorAgentSdkUpdate>> = [
+          [
+            call(100_000),
+            { type: "connection-state", state: "reconnecting", attempt: 1 },
+            { type: "connection-state", state: "connected" },
+            call(150_000),
+            ...compaction,
+            call(20_000),
+            // The total leaves out the call before the reconnect and adds the compaction's own.
+            { type: "turn-ended", usage: usage(320_000) },
+            call(30_000),
+          ],
+          compaction,
+          compaction,
+        ];
+        let checkpoint = { usedTokens: 30_010, maxTokens: 200_000 };
+        const { harness, thread } = yield* openCursorHarness({
+          readContextUsage: Effect.sync(() => checkpoint),
+          onSend: ({ emitDelta, agentId, runId, sendIndex }) =>
+            Effect.succeed({
+              agentId,
+              runId,
+              wait: Effect.forEach(runs[sendIndex - 1]!, emitDelta).pipe(
+                Effect.as(cursorRunResult(sendIndex === 1 ? "cancelled" : "finished")),
+              ),
+              cancel: Effect.void,
+            }),
+        });
+        const ended = (attemptId: RunAttemptId) =>
+          harness.providerTurns().find((turn) => turn.runAttemptId === attemptId);
+        const sizes = (turn: { readonly runId: RunId; readonly threadId: ThreadId }) =>
+          harness
+            .turnItems(turn)
+            .flatMap((item) =>
+              item.type === "compaction"
+                ? [[item.status, item.beforeTokenCount, item.afterTokenCount]]
+                : [],
+            );
+
+        const { turn } = yield* thread.turn("hi");
+        assert.deepInclude(
+          harness.turnItems(turn).find((item) => item.type === "error"),
+          { status: "completed", title: "Provider recovered" },
+        );
+        assert.deepEqual(sizes(turn), [["completed", 150_010, 20_010]]);
+        assert.deepEqual(
+          harness
+            .eventsOf("provider_turn.updated")
+            .flatMap(({ providerTurn }) =>
+              providerTurn.status === "running" && providerTurn.tokenUsage !== undefined
+                ? [[providerTurn.tokenUsage.usedTokens, providerTurn.tokenUsage.maxTokens]]
+                : [],
+            ),
+          [100_010, 150_010, 20_010, 30_010].map((used) => [used, 200_000]),
+        );
+        assert.deepInclude(ended(turn.attemptId)?.turnTokenUsage, {
+          usageStatus: "partial",
+          inputTokens: 100_000 + 320_000 + 30_000,
+          outputTokens: 30,
+        });
+
+        // /compact makes no later model call, so the checkpoint gives the new size unless stale.
+        const compact = Effect.fnUntraced(function* () {
+          const providerThread = {
+            ...thread.currentProviderThread(),
+            contextUsage: { usedTokens: 30_010, maxTokens: 200_000 },
+          };
+          const compacted = yield* thread.compact(undefined, { providerThread });
+          yield* compacted.awaitTerminal();
+          return compacted;
+        });
+        const stale = yield* compact();
+        assert.deepEqual(sizes(stale), [["completed", 30_010, undefined]]);
+        assert.isUndefined(ended(stale.attemptId)?.tokenUsage);
+        checkpoint = { usedTokens: 12_000, maxTokens: 200_000 };
+        const fresh = yield* compact();
+        assert.deepEqual(sizes(fresh), [["completed", 30_010, 12_000]]);
+        assert.equal(ended(fresh.attemptId)?.tokenUsage?.usedTokens, 12_000);
+      }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
+  );
+
   it.effect("fails standalone SDK transport diagnostics and compacts with SDK summarize", () =>
     Effect.gen(function* () {
       const summarizeRequests: Array<boolean> = [];
@@ -550,19 +650,22 @@ describe("CursorAdapter", () => {
         agentId: "native-cursor-dropped",
         runCheckpointed: (runId) =>
           Effect.succeed(runId !== undefined && checkpointedRuns.has(runId)),
-        onSend: ({ agentId, runId }) =>
+        onSend: ({ emitDelta, agentId, runId }) =>
           Effect.succeed({
             agentId,
             runId,
             cancel: Effect.void,
-            wait: Effect.succeed(
-              cursorRunResult("error", {
-                id: runId,
-                error: {
-                  message:
-                    'AI Model Not Found Invalid parameters for registry model: "gemini-4-neon"',
-                },
-              }),
+            // Cursor can compact the conversation before it saves the run's prompt.
+            wait: Effect.suspend(() => emitDelta({ type: "summary-completed" })).pipe(
+              Effect.as(
+                cursorRunResult("error", {
+                  id: runId,
+                  error: {
+                    message:
+                      'AI Model Not Found Invalid parameters for registry model: "gemini-4-neon"',
+                  },
+                }),
+              ),
             ),
           }),
       });
@@ -1919,6 +2022,129 @@ describe("CursorAdapter", () => {
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
+  it.live("keeps MCP connections between turns until servers, config or team policy change", () =>
+    Effect.gen(function* () {
+      const { fileSystem, path, home, backend } = yield* liveCursorEnv("cursor-mcp-reuse-");
+      const connections: Array<string> = [];
+      const mcpServer = yield* Effect.acquireRelease(
+        Effect.promise(async () => {
+          const server = NodeHttp.createServer((request, response) => {
+            let body = "";
+            request.on("data", (chunk) => (body += chunk));
+            request.on("end", () => {
+              if (request.method !== "POST") return void response.writeHead(405).end();
+              const { id, method, params } = JSON.parse(body);
+              if (id === undefined) return void response.writeHead(202).end();
+              if (method === "initialize") {
+                connections.push(`${request.url} ${request.headers.authorization ?? ""}`.trim());
+              }
+              const result =
+                method === "initialize"
+                  ? {
+                      protocolVersion: params.protocolVersion,
+                      capabilities: { tools: {} },
+                      serverInfo: { name: "fixture", version: "1" },
+                    }
+                  : method === "tools/list"
+                    ? { tools: [{ name: "fixture_tool", inputSchema: { type: "object" } }] }
+                    : method === "resources/list"
+                      ? { resources: [] }
+                      : { prompts: [] };
+              response.writeHead(200, { "content-type": "application/json" });
+              response.end(JSON.stringify({ jsonrpc: "2.0", id, result }));
+            });
+          });
+          await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+          return server;
+        }),
+        (server) =>
+          Effect.sync(() => {
+            server.closeAllConnections();
+            server.close();
+          }),
+      );
+      const address = mcpServer.address();
+      const origin = `http://127.0.0.1:${typeof address === "object" && address ? address.port : 0}`;
+      const writeConfig = (name: string) =>
+        fileSystem.writeFileString(
+          path.join(home, ".cursor", "mcp.json"),
+          JSON.stringify({ mcpServers: { [name]: { url: `${origin}/${name}` } } }),
+        );
+      yield* fileSystem.makeDirectory(path.join(home, ".cursor"), { recursive: true });
+      yield* writeConfig("docs");
+
+      const runner = yield* CursorAgentSdk.makeCursorAgentSdkRunner(() => undefined).pipe(
+        Effect.provide(CursorSdk.layer),
+      );
+      backend.teamPolicy = {};
+      const openedAt = Date.parse("2030-01-01T00:00:00.000Z");
+      yield* Effect.acquireRelease(
+        Effect.sync(() => vi.setSystemTime(openedAt)),
+        () => Effect.sync(() => vi.useRealTimers()),
+      );
+      const session = yield* Effect.acquireRelease(
+        runner.open({
+          operation: "create",
+          options: liveAgentOptions("composer-2", home, "cursor-mcp-reuse", "auto-accept-edits"),
+          threadId: ThreadId.make("cursor-mcp-reuse"),
+          providerSessionId: ProviderSessionId.make("cursor-mcp-reuse"),
+        }),
+        (session) => Effect.ignore(session.close),
+      );
+      const send = (token: string) =>
+        session.send({
+          message: "Hello.",
+          options: {
+            mcpServers: {
+              "t3-code": {
+                type: "http",
+                url: `${origin}/t3`,
+                headers: { Authorization: `Bearer ${token}` },
+              },
+            },
+          },
+        });
+      // The SDK answers the backend's context request only once every MCP server connected.
+      const turn = (token: string) =>
+        Effect.gen(function* () {
+          connections.length = 0;
+          const context = (backend.requestContext = yield* Deferred.make<Buffer>());
+          const run = yield* send(token);
+          const seen = (yield* Deferred.await(context)).toString();
+          yield* run.cancel;
+          yield* Effect.ignore(run.wait);
+          return { connections: connections.toSorted(), seen };
+        });
+
+      const first = yield* turn("one");
+      assert.include(first.connections, "/t3 Bearer one");
+      assert.include(first.connections, "/docs");
+
+      const second = yield* turn("one");
+      assert.deepEqual(second.connections, []);
+      assert.include(second.seen, "fixture_tool");
+
+      assert.deepEqual((yield* turn("two")).connections, ["/docs", "/t3 Bearer two"]);
+      assert.deepEqual((yield* turn("two")).connections, []);
+
+      yield* writeConfig("wiki");
+      assert.deepEqual((yield* turn("two")).connections, ["/t3 Bearer two", "/wiki"]);
+
+      // The SDK rereads team settings after ten minutes.
+      backend.teamPolicy = { allowOnly: `${origin}/t3` };
+      vi.setSystemTime(openedAt + 11 * 60_000);
+      assert.deepEqual((yield* turn("two")).connections, ["/t3 Bearer two"]);
+      backend.teamPolicy = {};
+      vi.setSystemTime(openedAt + 22 * 60_000);
+      assert.deepEqual((yield* turn("two")).connections, ["/t3 Bearer two", "/wiki"]);
+
+      backend.teamPolicy = { blockAllMcp: true };
+      vi.setSystemTime(openedAt + 33 * 60_000);
+      const blocked = yield* Effect.flip(send("two"));
+      assert.deepEqual(CursorAgentSdk.blockedInlineMcpServers(blocked), ["t3-code"]);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
   it("maps runtime modes to the SDK sandbox and auto-review controls", () => {
     const base = { interactionMode: "default" as const, cwd: "/tmp/cursor-adapter" };
     type Policy = Parameters<typeof cursorRuntimeAgentPolicy>[0];
@@ -1999,6 +2225,18 @@ describe("CursorAdapter", () => {
       ),
       "secret-cursor-mcp-token",
     );
+  });
+
+  it("keeps the agent from switching modes, whichever mode it opens in", () => {
+    for (const interactionMode of ["default", "plan"] as const) {
+      const options = makeCursorAgentOptions({
+        modelSelection: { instanceId: CURSOR_INSTANCE, model: "composer-2.5" },
+        runtimePolicy: { runtimeMode: "full-access", interactionMode, cwd: "/workspace" },
+        threadId: ThreadId.make("cursor-mode-lock"),
+        platform: "linux",
+      });
+      assert.include(options.disallowedTools ?? [], "switchMode");
+    }
   });
 
   it("loads project settings only when runtime policy permits unrestricted execution", () => {
@@ -2474,6 +2712,13 @@ const fakeCursorBackend = Effect.gen(function* () {
   const runFrame = Buffer.alloc(5 + requestContextExec.length);
   runFrame.writeUInt32BE(requestContextExec.length, 1);
   requestContextExec.copy(runFrame, 5);
+  const backend = {
+    requestContext,
+    models,
+    teamPolicy: undefined as
+      | { readonly blockAllMcp?: boolean; readonly allowOnly?: string }
+      | undefined,
+  };
   const handleRequest = (request: NodeHttp.IncomingMessage, response: NodeHttp.ServerResponse) => {
     const chunks: Array<Buffer> = [];
     request.on("data", (chunk: Buffer) => chunks.push(chunk));
@@ -2498,6 +2743,26 @@ const fakeCursorBackend = Effect.gen(function* () {
             ]),
           );
           return;
+        case "/aiserver.v1.DashboardService/GetTeamAdminSettingsOrEmptyIfNotInTeam":
+          if (backend.teamPolicy === undefined) {
+            response.statusCode = 404;
+            response.end();
+            return;
+          }
+          response.setHeader("content-type", "application/proto");
+          // allowedMcpConfiguration (6): disableAll (1), or allowedMcpServers (2) by serverUrl (2).
+          const { blockAllMcp, allowOnly } = backend.teamPolicy;
+          response.end(
+            protoField(
+              6,
+              blockAllMcp
+                ? Buffer.from([0x08, 0x01])
+                : allowOnly === undefined
+                  ? undefined
+                  : protoField(2, protoField(2, Buffer.from(allowOnly))),
+            ),
+          );
+          return;
         case "/agent.v1.AgentService/RunSSE":
           response.writeHead(200, { "content-type": "application/connect+proto" });
           response.write(runFrame);
@@ -2508,7 +2773,7 @@ const fakeCursorBackend = Effect.gen(function* () {
           if (success !== undefined) {
             const context = protoGet(success, 1);
             Deferred.doneUnsafe(
-              requestContext,
+              backend.requestContext,
               context === undefined
                 ? Effect.die(new Error("RequestContextSuccess carried no RequestContext"))
                 : Effect.succeed(context),
@@ -2532,7 +2797,7 @@ const fakeCursorBackend = Effect.gen(function* () {
         cursorBackendServer.closeAllConnections();
       }),
   );
-  return { requestContext, models };
+  return backend;
 });
 
 function protoVarint(value: number): Buffer {
