@@ -174,14 +174,7 @@ interface HeldWake {
 
 const watchKey = ({ thread, watch }: WatchTarget) => `${thread.id} ${watch.startedAt}`;
 
-type WatchEndReason =
-  | "merged"
-  | "closed"
-  | "unreadable"
-  | "comment-limit"
-  | "moved"
-  | "subagent"
-  | "stopped";
+type WatchEndReason = "merged" | "closed" | "unreadable" | "comment-limit" | "moved" | "stopped";
 
 interface WatchLife {
   readonly threadId: string;
@@ -698,11 +691,7 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
 
   // A merged snapshot still gets one read, so the wake can name the merge commit.
   const endsWithoutRead = ({ thread }: WatchTarget): WatchEndReason | undefined =>
-    thread.handoff?.state === "departed"
-      ? "moved"
-      : thread.lineage.relationshipToParent === "subagent"
-        ? "subagent"
-        : undefined;
+    thread.handoff?.state === "departed" ? "moved" : undefined;
 
   const eachTarget = <E>(
     group: WatchGroup,

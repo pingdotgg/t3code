@@ -482,6 +482,11 @@ export function pullRequestWatchTaskId(
   return `${PULL_REQUEST_WATCH_TASK_ID}${link.host.toLowerCase()}/${link.repository.toLowerCase()}#${link.number}`;
 }
 
+/** Whether a pull request watch will still wake its thread, settled or not. */
+export const awaitsPullRequest = (
+  pullRequests: ReadonlyArray<PendingBackgroundWorkPullRequest> | undefined,
+): boolean => pullRequestWatchTasks({ pullRequests }).some((task) => task.awaited === true);
+
 function pullRequestWatchTasks(
   input: Pick<
     Parameters<typeof derivePendingBackgroundWork>[0],
