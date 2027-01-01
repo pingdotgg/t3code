@@ -441,6 +441,7 @@ export function UsageScreen() {
             daily={chartTotals}
             metric={metric}
             isPast24Hours={isPast24Hours}
+            isAllTime={window.sinceDay === ALL_TIME_SINCE_DAY}
             sinceDay={chartSinceDay}
             untilDay={window.untilDay}
             timeZone={window.timeZone}
@@ -620,6 +621,7 @@ function ChartCard(props: {
   readonly daily: readonly DailyTotals[];
   readonly metric: UsageChartMetric;
   readonly isPast24Hours: boolean;
+  readonly isAllTime: boolean;
   readonly sinceDay: string;
   readonly untilDay: string;
   readonly timeZone: string;
@@ -629,7 +631,7 @@ function ChartCard(props: {
   const m = useMessages();
   const locale = useFormattingLocale();
   const [scrubIndex, setScrubIndex] = useState<number | null>(null);
-  const hasActivity = props.daily.some((period) => period.totalTokens > 0);
+  const hasActivity = props.daily.some((period) => period.totalTokens > 0 || period.costUsd > 0);
   const spansYears = props.sinceDay.slice(0, 4) !== props.untilDay.slice(0, 4);
   const axisLabel = (index: number, day: string) =>
     props.isPast24Hours
@@ -656,7 +658,7 @@ function ChartCard(props: {
       style={{ background: theme.groupedCard, cornerRadius: 24, cornerCurve: "continuous" }}
     >
       <View layout={{ flexDirection: "row", alignItems: "flex-start", gap: 8 }}>
-        <View layout={{ flex: 1 }}>
+        <View layout={{ flex: 1, minWidth: 0 }}>
           {scrubbed !== null && scrubLabel !== null ? (
             <View layout={{ gap: 2 }}>
               <View layout={{ flexDirection: "row", alignItems: "baseline", gap: 8 }}>
@@ -665,7 +667,14 @@ function ChartCard(props: {
                     ? formatUsd(scrubbed.total, locale)
                     : formatTokens(scrubbed.total, locale)}
                 </Text>
-                <Text fontSize={14} color={theme.secondary}>
+                <Text
+                  fontSize={14}
+                  color={theme.secondary}
+                  numberOfLines={1}
+                  ellipsizeMode="tail"
+                  iosRenderer="label"
+                  layout={{ flexShrink: 1 }}
+                >
                   {scrubLabel}
                 </Text>
               </View>
@@ -715,14 +724,16 @@ function ChartCard(props: {
           </Text>
         </View>
       )}
-      <View layout={{ flexDirection: "row", justifyContent: "space-between" }}>
-        <Text fontSize={12} color={theme.tertiary}>
-          {axisLabel(0, props.sinceDay)}
-        </Text>
-        <Text fontSize={12} color={theme.tertiary}>
-          {axisLabel(props.days.length - 1, props.untilDay)}
-        </Text>
-      </View>
+      {!props.isAllTime || hasActivity ? (
+        <View layout={{ flexDirection: "row", justifyContent: "space-between" }}>
+          <Text fontSize={12} color={theme.tertiary}>
+            {axisLabel(0, props.sinceDay)}
+          </Text>
+          <Text fontSize={12} color={theme.tertiary}>
+            {axisLabel(props.days.length - 1, props.untilDay)}
+          </Text>
+        </View>
+      ) : null}
       {props.merged.providers.length > 0 ? (
         <UsageRows entries={props.merged.providers} metric={props.metric} />
       ) : null}

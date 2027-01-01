@@ -124,5 +124,18 @@ describe("hourly usage formatting", () => {
     expect(allTimeChartSinceDay([{ day: "2026-08-06", totalTokens: 500 }], "2026-12-29")).toBe(
       "2026-08-06",
     );
+
+    // Histories shorter than a week still get a readable chart, and cost-only days count.
+    expect(
+      firstActiveUsageDay([{ day: "2026-08-06", totalTokens: 0, costUsd: 0.5 }], "2026-12-29"),
+    ).toBe("2026-08-06");
+    expect(
+      allTimeChartSinceDay([{ day: "2026-08-06", totalTokens: 0, costUsd: 0.5 }], "2026-12-29"),
+    ).toBe("2026-08-06");
+    expect(allTimeChartSinceDay([{ day: "2026-12-28", totalTokens: 500 }], "2026-12-29")).toBe(
+      "2026-12-23",
+    );
+    expect(allTimeChartSinceDay([], "2026-12-29")).toBe("2026-12-23");
+    expect(allTimeChartSinceDay([], "2026-12-29", 1)).toBe("2026-12-29");
   });
 });

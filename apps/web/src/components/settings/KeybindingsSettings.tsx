@@ -98,6 +98,7 @@ import {
   commandLabel,
   commandMatchesQuery,
   DEFAULT_WHEN_VARIABLE,
+  defaultWhenForCommand,
   isKnownWhenVariable,
   keybindingConflictLabels,
   keybindingFromKeyboardEvent,
@@ -811,7 +812,8 @@ function useKeybindingRowEditor({
     setDraft({
       ...patch,
       keyDraft: next,
-      ...(row.isUnassigned && whenDraftExpression === "false"
+      ...((row.isUnassigned && whenDraftExpression === "false") ||
+      (row.binding === null && keyDraft === "" && whenDraftExpression === "")
         ? { whenDraft: parseKeybindingWhenExpression(row.defaultWhen) ?? undefined }
         : {}),
     });
@@ -1183,7 +1185,7 @@ function useNewKeybindingDraft({
   onSave: (input: ServerUpsertKeybindingInput) => void;
 }) {
   const m = useMessages();
-  const [commandDraft, setCommandDraft] = useState<KeybindingCommand | "">("");
+  const [commandDraft, setCommandDraftState] = useState<KeybindingCommand | "">("");
   const [draft, setDraft] = useReducer(keybindingRowDraftReducer, {
     keyDraft: "",
     whenDraft: undefined,
@@ -1192,6 +1194,14 @@ function useNewKeybindingDraft({
   });
   const { keyDraft, whenDraft, isRecording, isWhenDraftValid } = draft;
   const whenDraftExpression = whenAstToExpression(omitUnsetWhenConditions(whenDraft));
+  const setCommandDraft = (next: KeybindingCommand | "") => {
+    const previousDefault = commandDraft === "" ? "" : defaultWhenForCommand(commandDraft);
+    const nextDefault = next === "" ? "" : defaultWhenForCommand(next);
+    setCommandDraftState(next);
+    if (whenDraftExpression === "" || whenDraftExpression === previousDefault) {
+      setDraft({ whenDraft: parseKeybindingWhenExpression(nextDefault) ?? undefined });
+    }
+  };
   const conflictLabels = keybindingConflictLabels(
     allRows,
     {

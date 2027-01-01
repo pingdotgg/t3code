@@ -2935,6 +2935,89 @@ describe("UsageService", () => {
       }),
   );
 
+  it.effect(
+    "serves live All time transcripts older than the retention cutoff without saving or dirtying the scan cache",
+    () =>
+      Effect.gen(function* () {
+        const { transcript, settings, home } = yield* setup;
+        const now = Date.parse("2026-08-02T12:00:00Z");
+        yield* TestClock.setTime(now);
+        const oldPath = NodePath.join(NodePath.dirname(transcript), "old.jsonl");
+        const oldTimestampMs = now - 180 * 86400000;
+        const oldLine = (id: number, tokens: number) =>
+          claudeLine(id, tokens).replace(
+            "2026-08-01T10:00:00Z",
+            DateTime.formatIso(DateTime.makeUnsafe(oldTimestampMs)),
+          );
+        const setOldMtime = () =>
+          NodeFSP.utimes(oldPath, oldTimestampMs / 1000, oldTimestampMs / 1000);
+        yield* Effect.promise(async () => {
+          await NodeFSP.writeFile(oldPath, oldLine(1, 4));
+          await setOldMtime();
+          await NodeFSP.writeFile(transcript, claudeLine(2, 7));
+          await NodeFSP.utimes(transcript, now / 1000, now / 1000);
+        });
+        const allTime = { ...WINDOW, sinceDay: UsageDay.make("1970-01-01") };
+        yield* Effect.gen(function* () {
+          const { stateDir } = yield* ServerConfig.ServerConfig;
+          const cachePath = NodePath.join(stateDir, SCAN_CACHE_FILE_NAME);
+          const service = yield* UsageService.make;
+          const first = yield* service.readSummary(allTime);
+          assert.strictEqual(totalOutputTokens(first), 11);
+          const narrow = yield* service.readSummary(WINDOW);
+          assert.strictEqual(totalOutputTokens(narrow), 7);
+          yield* service.awaitPersisted;
+
+          const saved = yield* Effect.promise(() => NodeFSP.readFile(cachePath, "utf8"));
+          const savedFiles = Object.keys(
+            (decodeUnknownJsonString(saved) as { files: Readonly<Record<string, unknown>> }).files,
+          ).map((file) => NodePath.basename(file));
+          assert.include(savedFiles, "session.jsonl");
+          assert.notInclude(savedFiles, "old.jsonl");
+          const savedBytes = yield* Effect.promise(() => NodeFSP.readFile(cachePath));
+
+          yield* TestClock.adjust("10 seconds");
+          const cachedAllTime = yield* service.readSummary({ ...allTime, maxStaleMs: 60_000 });
+          assert.strictEqual(totalOutputTokens(cachedAllTime), 11);
+          assert.strictEqual(cachedAllTime.scanDurationMs, 0);
+          assert.strictEqual(cachedAllTime.revision, first.revision);
+          const cachedNarrow = yield* service.readSummary({ ...WINDOW, maxStaleMs: 60_000 });
+          assert.strictEqual(totalOutputTokens(cachedNarrow), 7);
+          assert.strictEqual(cachedNarrow.scanDurationMs, 0);
+          assert.strictEqual(cachedNarrow.revision, narrow.revision);
+
+          yield* Effect.promise(async () => {
+            await NodeFSP.appendFile(oldPath, oldLine(3, 5));
+            await setOldMtime();
+          });
+          yield* TestClock.adjust("10 seconds");
+          const grown = yield* service.readSummary(allTime);
+          assert.strictEqual(totalOutputTokens(grown), 16);
+          yield* service.awaitPersisted;
+          assert.deepStrictEqual(
+            yield* Effect.promise(() => NodeFSP.readFile(cachePath)),
+            savedBytes,
+          );
+          yield* TestClock.adjust("5 seconds");
+          const cachedGrown = yield* service.readSummary({ ...allTime, maxStaleMs: 60_000 });
+          assert.strictEqual(totalOutputTokens(cachedGrown), 16);
+          assert.strictEqual(cachedGrown.scanDurationMs, 0);
+          assert.strictEqual(cachedGrown.revision, grown.revision);
+          const cachedNarrowAfter = yield* service.readSummary({
+            ...WINDOW,
+            maxStaleMs: 60_000,
+          });
+          assert.strictEqual(cachedNarrowAfter.scanDurationMs, 0);
+          assert.strictEqual(cachedNarrowAfter.revision, narrow.revision);
+        }).pipe(
+          Effect.scoped,
+          Effect.provide(
+            layerService({ prefix: "usage-service-all-time-unretained", home, settings }),
+          ),
+        );
+      }),
+  );
+
   it.effect.each(["http", "empty"] as const)(
     "recovers pricing through the GitHub API after a %s failure",
     (failure) =>

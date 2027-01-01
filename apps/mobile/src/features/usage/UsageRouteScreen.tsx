@@ -272,6 +272,7 @@ function UsageScreen(props: {
     sinceDay: chartSinceDay,
     untilDay: window.untilDay,
     isPast24Hours,
+    isAllTime: window.sinceDay === ALL_TIME_SINCE_DAY,
     timeZone: window.timeZone,
   };
 
@@ -572,6 +573,7 @@ function ChartCard(props: {
   readonly sinceDay: string;
   readonly untilDay: string;
   readonly isPast24Hours: boolean;
+  readonly isAllTime: boolean;
   readonly timeZone: string;
   readonly height: number;
   /** Replaces the summary when it sits beside the chart. */
@@ -581,7 +583,7 @@ function ChartCard(props: {
 }) {
   const { merged, metric } = props;
   const locale = useLocale();
-  const hasActivity = props.daily.some((period) => period.totalTokens > 0);
+  const hasActivity = props.daily.some((period) => period.totalTokens > 0 || period.costUsd > 0);
   const [fillHeight, setFillHeight] = useState(0);
   const height = props.fill ? Math.max(fillHeight, props.height) : props.height;
   const chart = hasActivity ? (
@@ -619,18 +621,20 @@ function ChartCard(props: {
         chart
       )}
 
-      <View className="flex-row items-center justify-between">
-        <Text className="text-xs text-foreground-tertiary">
-          {props.isPast24Hours
-            ? usageAxisHourLabel(props.days[0] ?? "", locale, props.timeZone)
-            : usageAxisDayLabel(props.sinceDay, locale, spansYears)}
-        </Text>
-        <Text className="text-xs text-foreground-tertiary">
-          {props.isPast24Hours
-            ? usageAxisHourLabel(props.days[props.days.length - 1] ?? "", locale, props.timeZone)
-            : usageAxisDayLabel(props.untilDay, locale, spansYears)}
-        </Text>
-      </View>
+      {!props.isAllTime || hasActivity ? (
+        <View className="flex-row items-center justify-between">
+          <Text className="text-xs text-foreground-tertiary">
+            {props.isPast24Hours
+              ? usageAxisHourLabel(props.days[0] ?? "", locale, props.timeZone)
+              : usageAxisDayLabel(props.sinceDay, locale, spansYears)}
+          </Text>
+          <Text className="text-xs text-foreground-tertiary">
+            {props.isPast24Hours
+              ? usageAxisHourLabel(props.days[props.days.length - 1] ?? "", locale, props.timeZone)
+              : usageAxisDayLabel(props.untilDay, locale, spansYears)}
+          </Text>
+        </View>
+      ) : null}
       {props.title ? null : <UsageRows entries={merged.providers} metric={metric} />}
     </View>
   );

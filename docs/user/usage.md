@@ -2,7 +2,7 @@
 
 Open **Usage** (`mod+u`) and enable **Show in Usage** for each provider you want scanned under **Settings → Providers**. This allows reading local history and, for some providers, sign-in data. Costs estimate API prices and can differ from your bill. `/wrapped` shows your year.
 
-Scanned history defaults to 92 days. Change `usageHistoryRetentionDays` in `userdata/settings.json` (for example, `365` or `"unlimited"`) to extend **All time**. **All time** is in the period picker and covers retained history; provider cleanup (such as Claude's or Cursor's) only limits history T3 Code has not yet scanned, while already-saved usage follows `usageHistoryRetentionDays`. Assign a shortcut to **Usage: Period: All time** (`usage.period.all`) in **Settings → Keybindings** if you want one.
+Scanned history is saved for 92 days by default. Change `usageHistoryRetentionDays` in `userdata/settings.json` (for example, `365` or `"unlimited"`) to change how much history T3 Code keeps. **All time** is in the period picker and covers transcripts still on disk plus saved history within `usageHistoryRetentionDays`; transcripts older than that are still read while they remain on disk, while provider cleanup (such as Claude's or Cursor's) only limits history T3 Code has not yet scanned. Assign a shortcut to **Usage: Period: All time** (`usage.period.all`) in **Settings → Keybindings** if you want one.
 
 ## Read usage from the CLI
 
