@@ -135,8 +135,17 @@ function alertFailure(title: string, result: AtomCommandResult<unknown, unknown>
 export function ScheduledTasksScreen() {
   const m = useMessages();
   const targets = useAtomValue(settingsTargetsAtom);
+  const [now, setNow] = useState(Date.now);
   const focused = useIsFocused();
   const foreground = useAppForeground();
+  // A task saved in the editor counts from now, not from this screen's last tick.
+  useEffect(() => {
+    if (!focused || !foreground) return;
+    const updateNow = () => setNow(Date.now());
+    updateNow();
+    const timer = setInterval(updateNow, 60_000);
+    return () => clearInterval(timer);
+  }, [focused, foreground]);
   return (
     <SettingsPage lazy>
       {targets.length === 0 ? (
@@ -144,7 +153,7 @@ export function ScheduledTasksScreen() {
       ) : null}
       {targets.map((target) => (
         <Fragment key={target.environmentId}>
-          <EnvironmentTasks target={target} live={focused && foreground} />
+          <EnvironmentTasks target={target} now={now} live={focused && foreground} />
           <EnvironmentTaskTemplates target={target} />
         </Fragment>
       ))}
@@ -168,26 +177,30 @@ function taskSummary(
     : schedule;
 }
 
-/** A clock for one task's label: it advances when that label may change, and catches up when `live`. */
-function useNextRunNow(nextRunAt: string | null, live: boolean): number {
-  const [now, setNow] = useState(Date.now);
+/** The list's clock, moved on for one task when its label changes between the list's ticks. */
+function useNextRunNow(nextRunAt: string | null, listNow: number, live: boolean): number {
+  const [own, setOwn] = useState({ listNow, now: listNow });
+  const now = own.listNow === listNow ? own.now : listNow;
   const changeAt = live && nextRunAt !== null ? nextRunLabelChangeAt(nextRunAt, now) : null;
   const passed = useDeadlinePassed(changeAt);
   // At least the deadline, so a clock set back cannot render this again and again.
-  if (passed && changeAt !== null) setNow(() => Math.max(Date.now(), changeAt));
+  if (passed && changeAt !== null) {
+    setOwn(() => ({ listNow, now: Math.max(Date.now(), changeAt) }));
+  }
   return now;
 }
 
 function TaskSummary(props: {
   readonly task: ScheduledTask;
   readonly timeZone: string | undefined;
+  readonly now: number;
   readonly live: boolean;
 }) {
   const m = useMessages();
   const locale = useLocale();
   const theme = useTheme();
   const { task } = props;
-  const now = useNextRunNow(task.enabled ? task.nextRunAt : null, props.live);
+  const now = useNextRunNow(task.enabled ? task.nextRunAt : null, props.now, props.live);
   return (
     <Text fontSize={14} color={theme.secondary} numberOfLines={2}>
       {taskSummary(task, props.timeZone, now, m, locale)}
@@ -195,7 +208,11 @@ function TaskSummary(props: {
   );
 }
 
-function EnvironmentTasks(props: { readonly target: SettingsTarget; readonly live: boolean }) {
+function EnvironmentTasks(props: {
+  readonly target: SettingsTarget;
+  readonly now: number;
+  readonly live: boolean;
+}) {
   const m = useMessages();
   const theme = useTheme();
   const navigation = useNavigation<Navigation>();
@@ -270,7 +287,7 @@ function EnvironmentTasks(props: { readonly target: SettingsTarget; readonly liv
             <Text fontSize={17} color={theme.foreground} numberOfLines={1} iosRenderer="label">
               {task.title}
             </Text>
-            <TaskSummary task={task} timeZone={data?.timeZone} live={props.live} />
+            <TaskSummary task={task} timeZone={data?.timeZone} now={props.now} live={props.live} />
             {task.blockedByPolicy ? (
               <Text fontSize={14} color={theme.secondary} numberOfLines={2}>
                 {task.blockedByPolicy}

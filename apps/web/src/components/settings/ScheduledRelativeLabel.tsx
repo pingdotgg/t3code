@@ -10,6 +10,9 @@ export function ScheduledRelativeLabel(props: { value: string | null }) {
   // Relative minutes change at the task's second within each minute, not at :00.
   const offset = props.value ? Date.parse(props.value) % 60_000 : 0;
   const boundary = minute + offset;
-  const passed = useDeadlinePassed(offset ? boundary : null);
-  return scheduledRelativeLabel(props.value, passed ? boundary : minute, messages);
+  const label = scheduledRelativeLabel(props.value, minute, messages);
+  const nextLabel = offset ? scheduledRelativeLabel(props.value, boundary, messages) : label;
+  // Hours and days rarely change, so most labels need no timer of their own.
+  const passed = useDeadlinePassed(nextLabel === label ? null : boundary);
+  return passed ? nextLabel : label;
 }
