@@ -47,6 +47,7 @@ import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { addReviewComment } from "../../state/reviewComments.ts";
 import { AssetPreview } from "./AssetPreview.tsx";
+import { OfflineFallback } from "../connection/OfflineFallback.tsx";
 import { Button } from "../../ui/Button.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { type MenuItem, NavigationBar } from "../../ui/NavigationBar.tsx";
@@ -233,9 +234,11 @@ export function ThreadFileScreen() {
     return (
       <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
         <NavigationBar title={{ text: title, subtitle }} />
-        <ListMessage
-          {...(blocked ?? { icon: "ellipsis", title: m(msg("Opening file...")), detail: "" })}
-        />
+        <OfflineFallback environmentId={threadRef.environmentId} resource="preview">
+          <ListMessage
+            {...(blocked ?? { icon: "ellipsis", title: m(msg("Opening file...")), detail: "" })}
+          />
+        </OfflineFallback>
       </View>
     );
   }
