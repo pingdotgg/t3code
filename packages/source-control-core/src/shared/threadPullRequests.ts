@@ -76,7 +76,8 @@ export interface ThreadPullRequestChain {
 }
 
 export type ThreadPullRequestBadge = {
-  readonly state: "open" | "closed" | "merged" | "draft";
+  /** Draft only if every visible PR is a draft. Null for mixed or missing states. */
+  readonly state: "open" | "closed" | "merged" | "draft" | null;
 } & (
   | {
       readonly kind: "stack";
@@ -384,23 +385,16 @@ export function makeThreadPullRequests(
   ): ThreadPullRequestBadge | null {
     const visible = visibleThreadPullRequests(pullRequests);
     if (visible.length === 0) return null;
+    let state: ThreadPullRequestBadge["state"] = null;
     let allDraft = true;
-    let hasOpen = false;
-    let allMerged = true;
-    for (const link of visible) {
+    for (const [index, link] of visible.entries()) {
       const entry = status(link);
-      const linkState = entry?.state ?? "open";
-      if (linkState !== "open" || entry?.isDraft !== true) allDraft = false;
-      if (linkState === "open") hasOpen = true;
-      if (linkState !== "merged") allMerged = false;
+      const current = entry?.state ?? null;
+      if (!entry?.isDraft) allDraft = false;
+      if (index === 0) state = current;
+      else if (state !== current) state = null;
     }
-    const state: ThreadPullRequestBadge["state"] = allDraft
-      ? "draft"
-      : hasOpen
-        ? "open"
-        : allMerged
-          ? "merged"
-          : "closed";
+    if (state === "open" && allDraft) state = "draft";
     return visible.length > 1 && resolveThreadPullRequestChains(pullRequests).length === 1
       ? { kind: "stack", layers: visible.length, state }
       : { kind: "pull-request", others: visible.length - 1, state };
