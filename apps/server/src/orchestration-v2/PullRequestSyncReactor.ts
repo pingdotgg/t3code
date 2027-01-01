@@ -89,8 +89,7 @@ const PUSH_COMMAND = new RegExp(
 // `"a "'`b`'" c"`.
 const SHELL_WRAPPER = /^\s*(?:\S*\/)?(?:ba|z|da|k)?sh\s+-l?c\s+(?=["'])([\s\S]*)$/u;
 const SHELL_WORD_PIECE = /"((?:\\[\s\S]|[^"\\])*)"|'([^']*)'|\\([\s\S])|(\S)/gu;
-// A number after `<<` is a shift, as in `$((1 << 2))`.
-const HEREDOC_OPENER = /<<-?[ \t]*(['"]?)([A-Za-z_]\w*)\1/uy;
+const HEREDOC_OPENER = /<<-?[ \t]*(['"]?)(\w+)\1/uy;
 const COMMAND_SEPARATOR = /&&|\|\||[;|\n]/u;
 const COMMAND_SEPARATORS = new RegExp(COMMAND_SEPARATOR, "gu");
 // Commands that print other change requests' URLs, so output beside them proves nothing.
@@ -179,6 +178,8 @@ function scanCarriedText(script: string, index: number, depth: number) {
   const pending: Array<{ readonly opener: number; readonly tag: string }> = [];
   let wordStart = true;
   let parentheses = 0;
+  // How many parentheses were open before a `((`, inside which `<<` shifts, as in `$((1 << 2))`.
+  let arithmetic: number | undefined;
   const carry = (
     end: number,
     kind: CarriedText["kind"],
@@ -217,14 +218,21 @@ function scanCarriedText(script: string, index: number, depth: number) {
       index += 3;
       wordStart = false;
     } else {
-      const heredoc = char === "<" ? heredocOpener(script, index) : undefined;
+      const heredoc =
+        char === "<" && arithmetic === undefined ? heredocOpener(script, index) : undefined;
       if (heredoc !== undefined) {
         pending.push({ opener: index, tag: heredoc.tag });
         index = heredoc.end;
         wordStart = false;
       } else {
-        if (char === "(") parentheses++;
-        if (char === ")" && parentheses-- === 0 && depth > 0) break;
+        if (char === "(") {
+          if (script[index + 1] === "(") arithmetic ??= parentheses;
+          parentheses++;
+        } else if (char === ")") {
+          if (parentheses === 0 && depth > 0) break;
+          parentheses--;
+          if (parentheses === arithmetic) arithmetic = undefined;
+        }
         wordStart = /[\s;&|(]/u.test(char);
         index++;
       }
@@ -309,20 +317,25 @@ function shellSegments(script: string): ReadonlyArray<string> {
   return segments;
 }
 
-const isPushCommand = (input: string) => PUSH_COMMAND.test(shellCode(shellScript(input)));
+// Every finished command is checked, so the scan waits for a word each push command has.
+const isPushCommand = (input: string) =>
+  /push|submit/u.test(input) && PUSH_COMMAND.test(shellCode(shellScript(input)));
 
-/** The commands beside a script's creates, with their quoted text. */
+/**
+ * The commands beside a script's creates, with their quoted text. Around a create that only runs
+ * in a `"$(...)"`, the other `$(...)`s count too: the script may print what they return.
+ */
 function commandsBesideCreates(script: string, depth = 0): string {
   if (depth > MAX_SUBSTITUTION_DEPTH) return "";
   return shellSegments(script)
-    .flatMap((segment) =>
-      createCommandCount(shellCode(segment)) === 0
-        ? [segment]
-        : carriedText(segment)
-            .flatMap(({ scripts = [] }) => scripts)
-            .filter((quoted) => createCommandCount(shellCode(quoted)) > 0)
-            .map((quoted) => commandsBesideCreates(quoted, depth + 1)),
-    )
+    .flatMap((segment) => {
+      const pieces = carriedText(segment);
+      if (createCommandCount(runningCode(segment, pieces)) === 0) return [segment];
+      if (createCommandCount(unquotedCode(segment, pieces)) > 0) return [];
+      return pieces
+        .flatMap(({ scripts = [] }) => scripts)
+        .map((quoted) => commandsBesideCreates(quoted, depth + 1));
+    })
     .join("\n");
 }
 
