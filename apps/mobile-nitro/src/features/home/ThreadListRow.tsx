@@ -749,6 +749,7 @@ type ThreadPrBadge = NonNullable<ReturnType<typeof threadPrBadge>>;
 
 /** What a listed card reads and does beyond drawing its thread. */
 interface ThreadCardLive {
+  readonly titleWarning: ReactNode;
   readonly hostPressure: ThreadHostPressureNote | null;
   readonly onOpenPullRequest: (pr: ThreadPrBadge) => void;
   readonly onOpenIssues: (() => void) | undefined;
@@ -942,8 +943,9 @@ export function threadCardLines(props: ThreadCardProps, theme: Theme, m: Message
         ) : undefined
       }
       topTrailing={
-        props.hasQueuedMessages || props.pinned || hostPressure !== null ? (
+        props.hasQueuedMessages || props.pinned || hostPressure !== null || live?.titleWarning ? (
           <>
+            {live?.titleWarning}
             {props.hasQueuedMessages ? (
               <Icon name="tray.and.arrow.up" size={12} color={tone.muted} opacity={fadeOpacity} />
             ) : null}
@@ -1107,6 +1109,7 @@ function defaultThreadCard(
           {props.pinned ? (
             <Icon name="pin" size={11} color={tone.muted} opacity={fadeOpacity} />
           ) : null}
+          {live.titleWarning}
           {live.hostPressure === null ? null : (
             <ThreadHostPressureIcon
               note={live.hostPressure}
@@ -1640,6 +1643,11 @@ function ThreadListRowView(props: ThreadRowData) {
           });
         };
   const live: ThreadCardLive = {
+    titleWarning: thread.titleGenerationFailed && (
+      <Text fontSize={12} color={theme.warningForeground}>
+        ⚠︎ {m(msg("Thread title"))}
+      </Text>
+    ),
     hostPressure,
     onOpenPullRequest: (pr) => {
       if (selectionMode) return;
@@ -1817,6 +1825,7 @@ function ThreadListRowView(props: ThreadRowData) {
             />
           )}
         </View>
+        {live.titleWarning}
         {hostPressure === null ? null : (
           <ThreadHostPressureIcon
             note={hostPressure}

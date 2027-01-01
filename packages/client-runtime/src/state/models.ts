@@ -283,6 +283,7 @@ export interface EnvironmentThreadShell {
   readonly lastVisitedAt?: string | null;
   /** Server-tracked open history for search ranking. */
   readonly opens?: import("@t3tools/contracts/orchestrationV2").OrchestrationV2ThreadOpens | null;
+  readonly titleGenerationFailed?: boolean;
   readonly titleRegeneration?: { readonly requestId: string; readonly startedAt: string } | null;
   readonly deletedAt: string | null;
   readonly source: OrchestrationV2ThreadShell;
@@ -471,6 +472,8 @@ export function presentThreadShell(
       ? {}
       : { lastVisitedAt: nullableIso(thread.lastVisitedAt) }),
     opens: thread.opens ?? null,
+    titleGenerationFailed:
+      thread.titleRegeneration == null && thread.lastTitleRegeneration?.status === "failed",
     titleRegeneration:
       thread.titleRegeneration == null
         ? null
