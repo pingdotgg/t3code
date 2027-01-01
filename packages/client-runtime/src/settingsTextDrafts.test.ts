@@ -8,7 +8,7 @@ import {
 } from "./settingsTextDrafts.ts";
 
 it("keeps typed text after a save that reached only some environments", () => {
-  const drafts = withSettingsTextDraft<"prefix">(null, "a,b", "prefix", {
+  const drafts = withSettingsTextDraft<"prefix">({}, "a,b", "prefix", {
     text: "feat/",
     over: "t3",
   });
@@ -30,15 +30,17 @@ it("keeps text typed while saves run, whether they fail or not, and forgets a sa
     readSettingsTextDrafts(drafts, "a", { prefix }).patch;
 
   // The field shows each value on its way, so the next edit replaces that one.
-  const first = type(null, "feat/", "t3");
+  const first = type({}, "feat/", "t3");
   const second = type(first, "fix/", "feat/");
   const third = type(second, "chore/", "fix/");
   expect(patchOver(third, "t3")).toEqual({ prefix: "chore/" });
   // A save the server has not reported yet still shows the old value; its late report is ours.
-  const late = type(withSentTexts(type(null, "feat/", "t3"), { prefix: "feat/" }), "fix/", "t3");
+  const late = type(withSentTexts(type({}, "feat/", "t3"), "a", { prefix: "feat/" }), "fix/", "t3");
   expect(patchOver(late, "feat/")).toEqual({ prefix: "fix/" });
-  const saved = forgetSavedTextDrafts(second, first, { prefix: "feat/" });
+  const saved = forgetSavedTextDrafts(second, "a", first, { prefix: "feat/" });
   expect(patchOver(saved, "feat/")).toEqual({ prefix: "fix/" });
   // Another device puts the old value back; leaving the page must not send the text again.
-  expect(patchOver(forgetSavedTextDrafts(first, first, { prefix: "feat/" }), "t3")).toEqual({});
+  expect(patchOver(forgetSavedTextDrafts(first, "a", first, { prefix: "feat/" }), "t3")).toEqual(
+    {},
+  );
 });

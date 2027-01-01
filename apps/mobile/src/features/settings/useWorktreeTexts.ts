@@ -19,31 +19,36 @@ export function useWorktreeTexts(props: {
   readonly write: (patch: ServerSettingsPatch) => Promise<boolean>;
 }) {
   const { targetsKey, saved, write } = props;
-  const [drafts, setDrafts] = useState<SettingsTextDrafts<WorktreeTextKey> | null>(null);
+  const [drafts, setDrafts] = useState<SettingsTextDrafts<WorktreeTextKey>>({});
   const [landed, setLanded] = useState<{
-    readonly drafts: SettingsTextDrafts<WorktreeTextKey> | null;
+    readonly targetsKey: string;
+    readonly drafts: SettingsTextDrafts<WorktreeTextKey>;
     readonly patch: Partial<Record<WorktreeTextKey, string>>;
   } | null>(null);
   // The typed text stays until the server reports it back, so the field never shows the old value.
+  // Once another selection is shown, `saved` no longer tells, and the save itself is enough.
   if (
     landed !== null &&
-    Object.entries(landed.patch).every(([key, text]) => saved[key as WorktreeTextKey] === text)
+    (landed.targetsKey !== targetsKey ||
+      Object.entries(landed.patch).every(([key, text]) => saved[key as WorktreeTextKey] === text))
   ) {
     setLanded(null);
-    setDrafts((current) => forgetSavedTextDrafts(current, landed.drafts, landed.patch));
+    setDrafts((current) =>
+      forgetSavedTextDrafts(current, landed.targetsKey, landed.drafts, landed.patch),
+    );
   }
   const { typed, patch } = readSettingsTextDrafts(drafts, targetsKey, saved);
   const changed = Object.keys(patch).length > 0;
   return {
     changed,
     /** For a reset: text typed before it must not be saved after it. */
-    discard: () => setDrafts(null),
+    discard: () => setDrafts((current) => ({ ...current, [targetsKey]: {} })),
     save: () => {
-      if (!changed || drafts === null) return;
-      const sent = withSentTexts(drafts, patch);
+      if (!changed) return;
+      const sent = withSentTexts(drafts, targetsKey, patch);
       setDrafts(sent);
       void write(patch).then((done) => {
-        if (done) setLanded({ drafts: sent, patch });
+        if (done) setLanded({ targetsKey, drafts: sent, patch });
       });
     },
     field: (key: WorktreeTextKey) => ({
