@@ -32,6 +32,8 @@ import { appAtomRegistry } from "../../state/registry.ts";
 import { environmentSession, readEnvironmentScope, serverEnvironment } from "../../state/server.ts";
 import { alert } from "../../ui/uikit.ts";
 import type { SettingsTarget } from "./EnvironmentPicker.tsx";
+import { resolveMobileSettingsTargets } from "./scopedServerSettings.ts";
+import { saveSettingsWrites } from "./settingsWrites.ts";
 
 const NO_PROVIDERS: readonly ServerProvider[] = [];
 const COMMAND_OPTIONS = { reportFailure: false, reportDefect: false };
@@ -180,27 +182,27 @@ export function useProviderInstanceEditor(
   function setProjectEnabled(enabled: boolean | undefined) {
     if (projectIds === null || !canSetProjectEnabled) return;
     void run(async () => {
-      const result = await runAtomCommand(
-        appAtomRegistry,
-        serverEnvironment.updateSettings,
-        {
-          environmentId,
-          input: {
+      const error = await saveSettingsWrites(
+        resolveMobileSettingsTargets(
+          [environment],
+          projectIds.map((id) => ({ environmentId, id })),
+        ),
+        (targets) => [
+          {
+            environmentId,
             patch: {
               projectSettingsOverrides: buildProviderInstanceOverridePatch(
-                settings,
+                targets[0]?.environment.serverConfig.settings ?? settings,
                 projectIds,
                 instanceId,
                 enabled,
               ),
             },
           },
-        },
-        COMMAND_OPTIONS,
+        ],
       );
-      if (result._tag === "Success") return true;
-      const error = providerInstanceFailureText(result, m);
-      if (error !== null) alert(m(msg("Could not save settings")), error);
+      if (error === null) return true;
+      alert(m(msg("Could not save settings")), error);
       return false;
     }, false);
   }
