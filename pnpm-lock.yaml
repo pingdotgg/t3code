@@ -492,8 +492,8 @@ patchedDependencies:
   micromark-core-commonmark@2.0.3: 994374df12c668885e1550ae4fd1be3c59b67419c196855b63e4dab9d862a1f8
   micromark-extension-gfm-autolink-literal@2.1.0: 10729a3abdbb5a507b19210009407fde5f360ee3894c74bf237d4c57f7230493
   micromark-extension-gfm-footnote@2.1.0: 100f6dd7c59d9a24d7ff3547d34c608984e588f86a94a8464e7b1699cdbe71e2
-  micromark-extension-gfm-table@2.1.1: 696bb2bb5049cf01ab0f243b9d54f1059f8754b477bed2d76f1bf6af9d1eba73
-  micromark-extension-llm-math@3.1.0: 3652a497931824c56cb3f80628e9ffccc1781ff89ca9e07c08d3395a776e7ff2
+  micromark-extension-gfm-table@2.1.1: d67c046be44fcad490800e8dbaaafddfd10bce9339fc1fa0a50f77f6fe0614e6
+  micromark-extension-llm-math@3.1.0: 96ec724a8bdde6ac65b90d597e14d43c41b86f97b14432c6cfb55106bf5ec65c
   micromark@4.0.2: 32ec954ba995c4df88b7ae7d27b226b8b0d8cf555a3fb967db47d4e499d5b42a
   nitro-ui-bundler@0.6.1: a551ae293bb32cf2aef5361ecdf9dad3bc8bfe325b29265652c47e6e06c7d22d
   nitro-ui-cli@0.6.1: 09b0db0e69af859c6ad78f54552a1ecc40fa8926872911db771d02298eba1fcc
@@ -1461,8 +1461,8 @@ importers:
         specifier: 1.0.0
         version: 1.0.0(patch_hash=0c01b47b4b1c43f5e2b22b87bc709cf1c84794ff5739a159c87d7857f1644ce8)(@pierre/theme@2.0.0)(@shikijs/themes@4.6.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(shiki@4.6.0)
       '@pierre/words':
-        specifier: file:deps/pierre-words-0.2.2-t3.9-5c6a57ed.tgz
-        version: file:apps/web/deps/pierre-words-0.2.2-t3.9-5c6a57ed.tgz(@pierre/highlights@0.5.1)(react@19.3.0)
+        specifier: file:deps/pierre-words-0.2.2-t3.16-7760442d.tgz
+        version: file:apps/web/deps/pierre-words-0.2.2-t3.16-7760442d.tgz(@pierre/highlights@0.5.1)(react@19.3.0)
       '@t3tools/client-runtime':
         specifier: workspace:*
         version: link:../../packages/client-runtime
@@ -7766,9 +7766,9 @@ packages:
       react-dom:
         optional: true
 
-  '@pierre/words@file:apps/web/deps/pierre-words-0.2.2-t3.9-5c6a57ed.tgz':
-    resolution: {integrity: sha512-CpmYlnqDMysF1lJXiwA8liyTVxIl+SYBjAbmQiLTGSIeuMR1bWwS9B8CyzV6DfBB8F+T3ccZQa+Axw8Ilfgntg==, tarball: file:apps/web/deps/pierre-words-0.2.2-t3.9-5c6a57ed.tgz}
-    version: 0.2.2-t3.9
+  '@pierre/words@file:apps/web/deps/pierre-words-0.2.2-t3.16-7760442d.tgz':
+    resolution: {integrity: sha512-E955q5E00rsCn2e+GZnA0tdk1FVxsnBDD7WCMUL9HGYDDs2xHvf/0093I8R5gDN/Pa3JdKkCnSdnCX6OdLTI9w==, tarball: file:apps/web/deps/pierre-words-0.2.2-t3.16-7760442d.tgz}
+    version: 0.2.2-t3.16
     peerDependencies:
       '@pierre/highlights': '>=0.5.1'
       react: ^18.3.1 || ^19.0.0
@@ -20368,7 +20368,7 @@ snapshots:
       - '@shikijs/themes'
       - shiki
 
-  '@pierre/words@file:apps/web/deps/pierre-words-0.2.2-t3.9-5c6a57ed.tgz(@pierre/highlights@0.5.1)(react@19.3.0)':
+  '@pierre/words@file:apps/web/deps/pierre-words-0.2.2-t3.16-7760442d.tgz(@pierre/highlights@0.5.1)(react@19.3.0)':
     optionalDependencies:
       '@pierre/highlights': 0.5.1
       react: 19.3.0
@@ -25400,7 +25400,7 @@ snapshots:
       mdast-util-gfm-task-list-item: 2.0.1(supports-color@8.1.1)
       micromark-extension-gfm-footnote: 2.1.0(patch_hash=100f6dd7c59d9a24d7ff3547d34c608984e588f86a94a8464e7b1699cdbe71e2)
       micromark-extension-gfm-strikethrough: 2.1.0
-      micromark-extension-gfm-table: 2.1.1(patch_hash=696bb2bb5049cf01ab0f243b9d54f1059f8754b477bed2d76f1bf6af9d1eba73)
+      micromark-extension-gfm-table: 2.1.1(patch_hash=d67c046be44fcad490800e8dbaaafddfd10bce9339fc1fa0a50f77f6fe0614e6)
       micromark-extension-gfm-task-list-item: 2.1.0
       unified: 11.0.5
     transitivePeerDependencies:
@@ -26821,7 +26821,7 @@ snapshots:
       micromark-util-symbol: 2.0.1
       micromark-util-types: 2.0.2
 
-  micromark-extension-gfm-table@2.1.1(patch_hash=696bb2bb5049cf01ab0f243b9d54f1059f8754b477bed2d76f1bf6af9d1eba73):
+  micromark-extension-gfm-table@2.1.1(patch_hash=d67c046be44fcad490800e8dbaaafddfd10bce9339fc1fa0a50f77f6fe0614e6):
     dependencies:
       devlop: 1.1.0
       micromark-factory-space: 2.0.1
@@ -26846,13 +26846,13 @@ snapshots:
       micromark-extension-gfm-autolink-literal: 2.1.0(patch_hash=10729a3abdbb5a507b19210009407fde5f360ee3894c74bf237d4c57f7230493)
       micromark-extension-gfm-footnote: 2.1.0(patch_hash=100f6dd7c59d9a24d7ff3547d34c608984e588f86a94a8464e7b1699cdbe71e2)
       micromark-extension-gfm-strikethrough: 2.1.0
-      micromark-extension-gfm-table: 2.1.1(patch_hash=696bb2bb5049cf01ab0f243b9d54f1059f8754b477bed2d76f1bf6af9d1eba73)
+      micromark-extension-gfm-table: 2.1.1(patch_hash=d67c046be44fcad490800e8dbaaafddfd10bce9339fc1fa0a50f77f6fe0614e6)
       micromark-extension-gfm-tagfilter: 2.0.0
       micromark-extension-gfm-task-list-item: 2.1.0
       micromark-util-combine-extensions: 2.0.1
       micromark-util-types: 2.0.2
 
-  micromark-extension-llm-math@3.1.0(patch_hash=3652a497931824c56cb3f80628e9ffccc1781ff89ca9e07c08d3395a776e7ff2):
+  micromark-extension-llm-math@3.1.0(patch_hash=96ec724a8bdde6ac65b90d597e14d43c41b86f97b14432c6cfb55106bf5ec65c):
     dependencies:
       '@types/katex': 0.16.8
       devlop: 1.1.0
@@ -28659,7 +28659,7 @@ snapshots:
     dependencies:
       '@types/mdast': 4.0.4
       mdast-util-math: 3.0.0(patch_hash=afe6b2c89e1eaddfd3c90cf2723f12c9a17d513e65beff51653781486013251c)(supports-color@8.1.1)
-      micromark-extension-math: micromark-extension-llm-math@3.1.0(patch_hash=3652a497931824c56cb3f80628e9ffccc1781ff89ca9e07c08d3395a776e7ff2)
+      micromark-extension-math: micromark-extension-llm-math@3.1.0(patch_hash=96ec724a8bdde6ac65b90d597e14d43c41b86f97b14432c6cfb55106bf5ec65c)
       unified: 11.0.5
     transitivePeerDependencies:
       - supports-color

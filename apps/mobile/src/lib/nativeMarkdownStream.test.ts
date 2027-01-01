@@ -6,6 +6,7 @@ import {
   wholeNativeMarkdown,
   type NativeMarkdownOptions,
 } from "./nativeMarkdownStream";
+import { parseEnrichedMarkdown } from "./parseEnrichedMarkdown.test-support";
 
 const fileLink = inlineCodeFileLinkRegexFor(true);
 const fileEmbedLabel = (href: string, standalone: boolean) =>
@@ -79,6 +80,15 @@ describe("nativeMarkdown", () => {
       expect(streamed.markdown).toBe(whole.markdown);
       expect([...streamed.fileHrefs]).toEqual([...whole.fileHrefs]);
     }
+  });
+
+  it("draws dollar units in parentheses as text beside a formula", async () => {
+    const source =
+      "From Q3 ($/mo) to **Q4 ($)**, `($)` where $x$.\n\n| ($) to ($) |\n| --- |\n| 1 |";
+    const { markdown } = nativeMarkdown(source, { fileLink, math: true });
+    const ast = JSON.stringify(await parseEnrichedMarkdown(markdown, { latexMath: true }));
+    expect(ast.match(/LatexMathInline/g)).toHaveLength(1);
+    expect(ast).not.toContain("\\\\");
   });
 
   it("prepares a finished block once while the reply grows", () => {

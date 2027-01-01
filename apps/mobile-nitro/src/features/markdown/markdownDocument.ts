@@ -24,6 +24,7 @@ import {
   markdownWithNativeAutolinks as wrapNativeAutolinks,
   mayShareUnfinishedHtmlTag,
 } from "@t3tools/shared/markdownNativeAutolinks";
+import { markdownWithNativeDollarUnits } from "@t3tools/shared/markdownMath";
 import { markdownWithProseFileLinks } from "@t3tools/shared/markdownProseFileLinks";
 import { createMarkdownBlockFold } from "@t3tools/shared/markdownStreamBlocks";
 
@@ -1562,7 +1563,9 @@ export const markdownWithWholeMath = cached((text) => markdownWithWholeDisplayMa
 
 export function markdownWithoutFileLinks(text: string, nativeAutolinks: boolean) {
   const markdown = markdownWithHtmlImages(markdownWithHtmlScriptNumbers(text));
-  return nativeAutolinks ? markdownWithNativeAutolinks(markdown) : markdown;
+  return nativeAutolinks
+    ? markdownWithNativeDollarUnits(markdownWithNativeAutolinks(markdown))
+    : markdown;
 }
 
 function streamedPreparedMarkdown(nativeAutolinks: boolean, windowsDrivePaths?: boolean) {
@@ -1570,7 +1573,9 @@ function streamedPreparedMarkdown(nativeAutolinks: boolean, windowsDrivePaths?: 
   const prepared = (block: string) => {
     const scripted = htmlScriptNumbers(block);
     const linked = multilineFileLinks(
-      nativeAutolinks ? wrapNativeAutolinks(scripted.markdown) : scripted.markdown,
+      nativeAutolinks
+        ? markdownWithNativeDollarUnits(wrapNativeAutolinks(scripted.markdown))
+        : scripted.markdown,
       fileLink,
     );
     return {
@@ -1618,9 +1623,9 @@ const preparedByOptions = new Map<string, (text: string) => string>();
 
 /**
  * The Markdown the native view is given: HTML images as Markdown images, multiline and bare file
- * paths as links, and bare URLs as `<url>` where the renderer parses with md4c (`nativeAutolinks`). A
- * reply's finished blocks are prepared once, so while it streams each update prepares only the
- * block still being written.
+ * paths as links, and where the renderer parses with md4c (`nativeAutolinks`), bare URLs as `<url>`
+ * and dollar units escaped. A reply's finished blocks are prepared once, so while it streams each
+ * update prepares only the block still being written.
  */
 export function preparedMarkdown(
   text: string,
