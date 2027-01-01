@@ -2,19 +2,15 @@ import { backgroundCompactionDescription } from "@t3tools/client-runtime/contrac
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentServerConfig } from "@t3tools/client-runtime/connection";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import {
-  AuthSettingsWriteScope,
-  type EnvironmentId,
-  isManagedSettingPath,
-  type ServerSettingsPatch,
-} from "@t3tools/contracts";
+import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
+import type { ServerSettingsPatch } from "@t3tools/contracts/settings";
 import { msg } from "gt-i18n";
-import { Platform } from "nitro-ui-core";
 import { Text, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
 import { environmentPresentations } from "../../state/environments.ts";
-
 import {
   preferencesAtom,
   preferencesLoadedAtom,
@@ -22,11 +18,9 @@ import {
 } from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
-import { Button } from "../../ui/Button.tsx";
 import { GroupedSection } from "../../ui/Grouped.tsx";
 import { Icon } from "../../ui/Icon.tsx";
-import { useFloatingBottom } from "../../ui/bottomInsets.ts";
-import { ScrollPage } from "../../ui/ScrollPage.tsx";
+import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { Note, SettingsPage, ToggleRow } from "./controls.tsx";
 
@@ -37,13 +31,12 @@ interface LabsEnvironment {
 }
 
 type MachineBetaSetting =
-  | "fastWorktreeCheckout"
+  | "deleteOldToolCalls"
   | "threadGroupsEnabled"
-  | "backgroundCompactionEnabled"
-  | "mcpGatewayEnabled";
+  | "backgroundCompactionEnabled";
 
 const updateSettings = (environmentId: EnvironmentId, patch: ServerSettingsPatch) =>
-  void runAtomCommand(appAtomRegistry, serverEnvironment.updateSettings, {
+  runAtomCommand(appAtomRegistry, serverEnvironment.updateSettings, {
     environmentId,
     input: { patch },
   });
@@ -66,137 +59,24 @@ function useConnectedEnvironments(): ReadonlyArray<LabsEnvironment> {
 
 /** apps/mobile's Labs page: per-machine betas, each machine's own setting deciding. */
 export function LabsScreen() {
-  const loaded = useAtomValue(preferencesLoadedAtom);
-  const accepted = useAtomValue(preferencesAtom, (prefs) => prefs.labsWarningAccepted);
-  return loaded && !accepted ? <LabsWarning /> : <LabsSettings />;
-}
-
-/** Shown until accepted once, so nobody turns on a Labs feature without knowing it is unfinished. */
-function LabsWarning() {
   const m = useMessages();
-  const theme = useTheme();
-  const footerBottom = useFloatingBottom(6, 18);
-  return (
-    <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
-      <ScrollPage gap={36} paddingTop={32} paddingBottom={24} paddingHorizontal={32}>
-        <View key="header" layout={{ alignItems: "center", gap: 20 }}>
-          <Icon name="flask" size={44} color={theme.warningForeground} />
-          <Text
-            fontSize={24}
-            fontWeight="bold"
-            color={theme.foreground}
-            textAlign="center"
-            numberOfLines={0}
-          >
-            {m(msg("Labs features are not stable"))}
-          </Text>
-        </View>
-        <View key="points" layout={{ gap: 24 }}>
-          <LabsWarningPoint
-            icon="hammer"
-            title={m(msg("Still being built"))}
-            body={m(msg("Features here can change or go away in any update."))}
-          />
-          <LabsWarningPoint
-            icon="exclamationmark.triangle"
-            title={m(msg("Things can break"))}
-            body={m(msg("Some act on your threads and machines, so expect rough edges."))}
-          />
-          <LabsWarningPoint
-            icon="slider.horizontal.3"
-            title={m(msg("You stay in control"))}
-            body={m(
-              msg("Turn on only what you want to try. You can turn any of them off here later."),
-            )}
-          />
-        </View>
-      </ScrollPage>
-      <View
-        layout={{
-          paddingTop: 12,
-          paddingLeft: 24,
-          paddingRight: 24,
-          paddingBottom: footerBottom,
-        }}
-      >
-        <Button
-          tone="primary"
-          fullWidth
-          label={m(msg("I understand"))}
-          onPress={() => void savePreferences({ labsWarningAccepted: true })}
-        />
-      </View>
-    </View>
-  );
-}
-
-function LabsWarningPoint(props: {
-  readonly icon: string;
-  readonly title: string;
-  readonly body: string;
-}) {
-  const theme = useTheme();
-  return (
-    <View layout={{ flexDirection: "row", gap: 16 }}>
-      <Icon name={props.icon} size={26} color={theme.primaryText} />
-      <View layout={{ flex: 1, gap: 2 }}>
-        <Text fontSize={16} fontWeight="medium" color={theme.foreground} numberOfLines={0}>
-          {props.title}
-        </Text>
-        <Text fontSize={16} color={theme.secondary} numberOfLines={0}>
-          {props.body}
-        </Text>
-      </View>
-    </View>
-  );
-}
-
-function LabsSettings() {
-  const m = useMessages();
-  const groupTint = useAtomValue(preferencesAtom, (prefs) => prefs.sidebarThreadGroupTint);
-  const boringSidebarEnabled = useAtomValue(preferencesAtom, (prefs) => prefs.boringSidebarEnabled);
+  const preferencesLoaded = useAtomValue(preferencesLoadedAtom);
+  const noticeDismissed = useAtomValue(preferencesAtom, (prefs) => prefs.labsWarningAccepted);
   const environments = useConnectedEnvironments();
   const threadGroups = environments.filter(
     (entry) => entry.config.environment.capabilities.threadGroups,
   );
-  const fastCheckout = environments.filter(
-    (entry) => entry.config.environment.capabilities.fastWorktreeCheckout === true,
+  const oldToolCalls = environments.filter(
+    (entry) => entry.config.environment.capabilities.deleteOldToolCalls === true,
   );
   return (
     <SettingsPage>
-      <GroupedSection
-        key="sidebar"
-        title={m(msg("Sidebar"))}
-        footer={m(
-          msg(
-            "Group sidebar threads into project folders. Pinned threads stay on top, and Snoozed and Settled stay below the folders.",
-          ),
-        )}
-      >
-        <ToggleRow
-          title={m(msg("Boring sidebar (group by project)"))}
-          value={boringSidebarEnabled}
-          onChange={(value) => void savePreferences({ boringSidebarEnabled: value })}
-        />
-        <ToggleRow
-          title={m(msg("Group color background"))}
-          value={groupTint}
-          onChange={(value) => void savePreferences({ sidebarThreadGroupTint: value })}
-        />
-      </GroupedSection>
+      {preferencesLoaded && !noticeDismissed ? <LabsNotice key="labs-notice" /> : null}
       {threadGroups.length === 0 ? null : (
         <GroupedSection
           key="groups"
           title={m(msg`Beta: ${{ feature: m(msg("Thread groups")) }}`)}
-          footer={m(
-            Platform.OS === "ios"
-              ? msg(
-                  "Long-press a thread. Choose More → Add to group, or More → Group if already grouped. Forks and agent-started threads join automatically. Subagents stay separate.",
-                )
-              : msg(
-                  "Long-press a thread. Under More (then Organize if shown), choose Add to group or Move to group. Forks and agent-started threads join automatically. Subagents stay separate.",
-                ),
-          )}
+          footer={m(msg("Group related threads together by long-pressing any thread."))}
         >
           {threadGroups.map((entry) => (
             <MachineBetaRow
@@ -207,21 +87,17 @@ function LabsSettings() {
           ))}
         </GroupedSection>
       )}
-      {fastCheckout.length === 0 ? null : (
+      {oldToolCalls.length === 0 ? null : (
         <GroupedSection
-          key="checkout"
-          title={m(msg`Beta: ${{ feature: m(msg("Fast worktree checkout")) }}`)}
-          footer={m(
-            msg(
-              "On a Mac, clone new worktrees from a checkout cached in the T3 home folder instead of writing every file. Uses Git’s normal checkout when it can’t. Turning it off deletes the cache.",
-            ),
-          )}
+          key="old-tool-calls"
+          title={m(msg`Beta: ${{ feature: m(msg("Delete old tool calls")) }}`)}
+          footer={m(msg("Permanently delete outdated tool calls from old threads."))}
         >
-          {fastCheckout.map((entry) => (
+          {oldToolCalls.map((entry) => (
             <MachineBetaRow
               key={entry.environmentId}
               environment={entry}
-              setting="fastWorktreeCheckout"
+              setting="deleteOldToolCalls"
             />
           ))}
         </GroupedSection>
@@ -241,29 +117,79 @@ function LabsSettings() {
           ))}
         </GroupedSection>
       )}
-      {environments.length === 0 ? null : (
-        <GroupedSection
-          key="mcp-gateway"
-          title={m(msg`Beta: ${{ feature: m(msg("MCP gateway")) }}`)}
-          footer={m(
-            msg(
-              "T3 Code handles HTTP MCP sign-in. Sign in again here if you signed in elsewhere. Once T3 Code knows the tools, Claude starts command servers on first use. To start a server every session, use Settings → Tools. Changes apply when the agent restarts.",
-            ),
-          )}
-        >
-          {environments.map((entry) => (
-            <MachineBetaRow
-              key={entry.environmentId}
-              environment={entry}
-              setting="mcpGatewayEnabled"
-            />
-          ))}
-        </GroupedSection>
-      )}
       {environments.length === 0 ? (
         <Note key="empty">{m(msg("Connect an environment to try its betas."))}</Note>
       ) : null}
+      <ReallyEarlySection key="really-early" />
     </SettingsPage>
+  );
+}
+
+function ReallyEarlySection() {
+  const m = useMessages();
+  const foldBackgroundUpdates = useAtomValue(
+    preferencesAtom,
+    (prefs) => prefs.foldBackgroundUpdates,
+  );
+  return (
+    <GroupedSection
+      title={m(msg("REALLY EARLY BE WARNED"))}
+      footer={m(msg("Collapse short subagent and PR updates once a newer reply arrives."))}
+    >
+      <ToggleRow
+        title={m(msg("Fold background updates"))}
+        value={foldBackgroundUpdates}
+        onChange={(value) => void savePreferences({ foldBackgroundUpdates: value })}
+      />
+    </GroupedSection>
+  );
+}
+
+function LabsNotice() {
+  const m = useMessages();
+  const theme = useTheme();
+  return (
+    <View
+      layout={{
+        flexDirection: "row",
+        gap: 12,
+        paddingTop: 12,
+        paddingBottom: 12,
+        paddingLeft: 14,
+        paddingRight: 6,
+        borderWidth: 1,
+      }}
+      style={{
+        background: theme.warningBackground,
+        borderColor: theme.warningBorder,
+        cornerRadius: 16,
+      }}
+    >
+      <View layout={{ paddingTop: 2 }}>
+        <Icon name="exclamationmark.triangle" size={16} color={theme.warningForeground} />
+      </View>
+      <View layout={{ flex: 1, gap: 2 }}>
+        <Text fontSize={16} fontWeight="bold" color={theme.warningForeground} numberOfLines={0}>
+          {m(msg("These are EXPERIMENTAL features."))}
+        </Text>
+        <Text fontSize={14} color={theme.warningForeground} numberOfLines={0}>
+          {m(msg("Things here can break, change and disappear at any point"))}
+        </Text>
+      </View>
+      <Pressable
+        onPress={() => void savePreferences({ labsWarningAccepted: true })}
+        accessibilityTitle={m(msg("Dismiss"))}
+        layout={{
+          width: 40,
+          height: 40,
+          marginTop: -10,
+          alignItems: "center",
+          justifyContent: "center",
+        }}
+      >
+        <Icon name="xmark" size={14} color={theme.warningForeground} />
+      </Pressable>
+    </View>
   );
 }
 

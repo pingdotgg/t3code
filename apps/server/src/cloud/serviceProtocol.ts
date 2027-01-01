@@ -1,4 +1,4 @@
-import type { ServerSelfUpdateOutcome } from "@t3tools/contracts";
+import type { ServerSelfUpdateOutcome } from "@t3tools/contracts/server";
 
 // Protocol 4 launchers coordinate selection writes and reconcile the unit. A remote update
 // replaces only the child, so an installed protocol-3 launcher stays until a local update or
@@ -51,13 +51,41 @@ export const encodeServiceTask = (taskXml: string): Uint8Array =>
 export const decodeServiceUnit = (bytes: Uint8Array): string =>
   bytes[0] === 0xff && bytes[1] === 0xfe
     ? Buffer.from(bytes.buffer, bytes.byteOffset + 2, bytes.byteLength - 2).toString("utf16le")
-    : Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString("utf8");
+    : new TextDecoder().decode(bytes);
 
 /** A task as Task Scheduler should hold it while its service must stay stopped. */
 export const disabledServiceTask = (taskXml: string): string =>
   serviceTaskIsDisabled(taskXml)
     ? taskXml
     : taskXml.replace("  </Settings>", "    <Enabled>false</Enabled>\n  </Settings>");
+
+/** Prints the names Task Scheduler registered; `schtasks` echoes the asked-for spelling instead. */
+export const LIST_SCHEDULED_TASKS_SCRIPT =
+  "[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); " +
+  "$scheduler = New-Object -ComObject Schedule.Service; $scheduler.Connect(); " +
+  "$scheduler.GetFolder('\\').GetTasks(1) | ForEach-Object { $_.Name }";
+
+/**
+ * Task Scheduler finds a task by its name in any case, but refuses to change it when a non-ASCII
+ * letter differs in case. Whether that can be why this `schtasks` command failed.
+ */
+export const schtasksMayNeedRegisteredName = (args: ReadonlyArray<string>): boolean =>
+  args[0] !== "/Query" && /[^\0-\x7f]/.test(args[args.indexOf("/TN") + 1] ?? "");
+
+/** The command with the task's registered name, or `undefined` if it already used that name. */
+export function schtasksArgsForRegisteredName(
+  args: ReadonlyArray<string>,
+  listedTasks: string,
+): ReadonlyArray<string> | undefined {
+  const nameIndex = args.indexOf("/TN") + 1;
+  const name = args[nameIndex] ?? "";
+  const registered = listedTasks
+    .split(/\r?\n/)
+    .find((listed) => listed.toLowerCase() === name.toLowerCase());
+  return registered === undefined || registered === name
+    ? undefined
+    : args.with(nameIndex, registered);
+}
 
 export function serviceUnitEnvironmentValueOf(
   contents: string,

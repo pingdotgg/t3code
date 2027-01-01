@@ -16,6 +16,7 @@ type Token =
 interface Pattern {
   readonly basenameOnly: boolean;
   readonly prefix: string;
+  readonly requiredLiteral: string;
   readonly tokens: ReadonlyArray<Token>;
   readonly fast: ((relativePath: string) => boolean) | undefined;
   readonly negated: boolean;
@@ -25,7 +26,7 @@ interface Pattern {
 export type IgnoreDecision = "ignored" | "included";
 
 // Git wildcards consume UTF-8 bytes, including inside character classes.
-function globBytes(value: string) {
+export function globBytes(value: string) {
   for (let index = 0; index < value.length; index += 1) {
     if (value.charCodeAt(index) > 0x7f) return Buffer.from(value).toString("latin1");
   }
@@ -105,6 +106,22 @@ function compileFastMatcher(tokens: ReadonlyArray<Token>) {
   return (rel: string) => rel === literal || rel.endsWith(suffix);
 }
 
+// A leading **/ can keep the matcher running through the entire path. Every match must
+// contain each literal run. ASCII bytes occur verbatim even in a multibyte UTF-8 path.
+function longestAsciiLiteral(tokens: ReadonlyArray<Token>): string {
+  let longest = "";
+  let run = "";
+  for (const token of tokens) {
+    if (token.type === "char" && token.char.charCodeAt(0) <= 0x7f) {
+      run += token.char;
+      if (run.length > longest.length) longest = run;
+    } else {
+      run = "";
+    }
+  }
+  return longest;
+}
+
 function parseLine(rawLine: string): Pattern | undefined {
   let line = rawLine.endsWith("\r") ? rawLine.slice(0, -1) : rawLine;
   // Trailing spaces are dropped unless escaped; `\\ ` escapes the backslash, not the space.
@@ -165,7 +182,9 @@ function parseLine(rawLine: string): Pattern | undefined {
       prefix += token.char;
     }
   }
-  return { tokens: matchTokens, fast, prefix, negated, folderOnly, basenameOnly };
+  const requiredLiteral =
+    !fast && matchTokens[0]?.type === "folders" ? longestAsciiLiteral(matchTokens) : "";
+  return { tokens: matchTokens, fast, prefix, requiredLiteral, negated, folderOnly, basenameOnly };
 }
 
 // `matches` is synchronous and per-call allocations regress against Sets; the 4,096-state cap
@@ -286,6 +305,7 @@ export function parseIgnoreFile(contents: string): IgnoreFile {
             : 0;
           if (!relativePath.startsWith(pattern.prefix, start)) continue;
         }
+        if (pattern.requiredLiteral && !relativePath.includes(pattern.requiredLiteral)) continue;
         const matched = pattern.fast
           ? pattern.fast(relativePath)
           : matches(

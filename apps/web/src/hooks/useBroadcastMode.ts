@@ -1,9 +1,11 @@
 import broadcastCss from "./broadcast.css?inline";
-import { isElementOfAnyWindow } from "~/lib/ownerWindow";
+import { isElementOfAnyWindow, isShadowRootOfAnyWindow } from "~/lib/ownerWindow";
 import { useLayoutEffect } from "react";
 import { useClientSettings, useClientSettingsHydrated } from "./useSettings";
 
-const textBlock = "p, .line, [data-line], li, td, th, h1, h2, h3, h4, h5, h6, blockquote";
+// Scan each chip separately so a recording's 1:07 and the next $ don't form a price.
+const composerChip = '.composer-tiptap [contenteditable="false"]';
+const textBlock = `p, .line, [data-line], li, td, th, h1, h2, h3, h4, h5, h6, blockquote, ${composerChip}`;
 
 function inlineText(root: Node) {
   const block = isElementOfAnyWindow(root) && root.matches(textBlock);
@@ -16,7 +18,8 @@ function inlineText(root: Node) {
       parts.push({ node, start, end: text.length });
     } else if (node !== root && isElementOfAnyWindow(node) && (!block || node.matches(textBlock))) {
       // Outside rich text, join only adjacent text siblings. Nested blocks own their ranges.
-      text += "\n";
+      // A chip is not whitespace, which price patterns can span.
+      text += block && node.matches(composerChip) ? "\uFFFC" : "\n";
     } else {
       for (let child = node.firstChild; child; child = child.nextSibling) collect(child);
     }
@@ -42,7 +45,7 @@ const sensitive = new RegExp(
 export function maskBroadcastText(doc: Document) {
   const view = doc.defaultView;
   if (!view) return;
-  const { ShadowRoot, StaticRange } = view;
+  const { StaticRange } = view;
   const registry = view.CSS.highlights;
   const mask = registry && new view.Highlight();
   if (mask) {
@@ -98,7 +101,7 @@ export function maskBroadcastText(doc: Document) {
             });
             mask.add(range);
             const owner =
-              part.node.parentElement ?? (root instanceof ShadowRoot ? root.host : null);
+              part.node.parentElement ?? (isShadowRootOfAnyWindow(root) ? root.host : null);
             owner?.toggleAttribute("data-broadcast-highlight", true);
             painted.push({ range, owner });
           }

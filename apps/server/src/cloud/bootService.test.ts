@@ -1,4 +1,4 @@
-import { DESKTOP_UPDATE_RESTART_MARKER_FILE } from "@t3tools/contracts";
+import { DESKTOP_UPDATE_RESTART_MARKER_FILE } from "@t3tools/contracts/desktopBootstrap";
 import * as NodeSqlite from "node:sqlite";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
@@ -11,8 +11,8 @@ import * as FileSystem from "effect/FileSystem";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
-import { CliError } from "effect/cli";
-import { HttpClient } from "effect/http";
+import * as CliError from "effect/cli/CliError";
+import * as HttpClient from "effect/http/HttpClient";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as ProcessRunner from "../processRunner.ts";
@@ -24,6 +24,7 @@ import { RESTORE_OOMD_WATCH_SCRIPT } from "./userManagerOom.ts";
 import {
   decodeServiceUnit,
   disabledServiceTask,
+  LIST_SCHEDULED_TASKS_SCRIPT,
   parseServiceState,
   serviceTaskIsDisabled,
   SERVICE_ENV_FILE,
@@ -111,6 +112,14 @@ const makeHarness = Effect.fn("test.make_boot_service_harness")(function* (
     launcher?: { readonly close: () => void };
     /** Task Scheduler's own copy of the task. */
     task?: { xml: string; enabled: boolean };
+    /** A task whose record is damaged reads as missing, yet fails `/Create /F` until `/Delete`. */
+    taskUnloadable?: boolean;
+    userDomain?: string;
+    /**
+     * The name the task was registered under. Windows finds it by `/Query` in any case, but refuses
+     * to change it when a non-ASCII letter differs, and echoes back the name `/TN` asked for.
+     */
+    registeredTaskName?: string;
     /** What Win32_Process lists for the launcher query. */
     processes?: ReadonlyArray<object>;
   } = {
@@ -146,7 +155,19 @@ const makeHarness = Effect.fn("test.make_boot_service_harness")(function* (
       if (command === control.interruptCommand) return yield* Effect.interrupt;
       invocations.push(input);
       timeouts.set(command, input.timeout);
-      const failed = command === control.failCommand;
+      const taskName = input.args[input.args.indexOf("/TN") + 1] ?? "";
+      const taskNameRefused =
+        input.command === SCHTASKS &&
+        input.args[0] !== "/Query" &&
+        control.registeredTaskName !== undefined &&
+        taskName !== control.registeredTaskName &&
+        taskName.toLowerCase() === control.registeredTaskName.toLowerCase();
+      const failed =
+        command === control.failCommand ||
+        taskNameRefused ||
+        (control.taskUnloadable === true &&
+          input.command === SCHTASKS &&
+          input.args[0] === "/Create");
       if (!failed && command.startsWith("loginctl enable-linger --no-ask-password ")) {
         control.linger = "yes";
         control.managerReachable ||= control.lingerStartsManager;
@@ -159,16 +180,25 @@ const makeHarness = Effect.fn("test.make_boot_service_harness")(function* (
         control.enabled = true;
       }
       const taskMissing =
-        input.command === SCHTASKS && input.args[0] !== "/Create" && control.task === undefined;
+        input.command === SCHTASKS &&
+        input.args[0] !== "/Create" &&
+        control.task === undefined &&
+        !(input.args[0] === "/Delete" && control.taskUnloadable === true);
       if (input.command === SCHTASKS && !failed) {
         if (input.args[0] === "/Create") {
-          const xml = decodeServiceUnit(yield* fs.readFile(input.args[2] ?? ""));
+          // schtasks reads a file without a BOM in the ANSI code page, not as UTF-8.
+          const bytes = yield* fs.readFile(input.args[2] ?? "");
+          const xml =
+            bytes[0] === 0xff ? decodeServiceUnit(bytes) : Buffer.from(bytes).toString("latin1");
           control.task = { xml, enabled: !serviceTaskIsDisabled(xml) };
         }
         if (control.task !== undefined && input.args[0] === "/Change") {
           control.task.enabled = input.args.includes("/ENABLE");
         }
-        if (input.args[0] === "/Delete") delete control.task;
+        if (input.args[0] === "/Delete") {
+          delete control.task;
+          control.taskUnloadable = false;
+        }
         // Ending a task that is not registered does not reach a launcher it started.
         if (input.args[0] === "/End" && !taskMissing) control.launcher?.close();
       }
@@ -201,7 +231,9 @@ const makeHarness = Effect.fn("test.make_boot_service_harness")(function* (
       return {
         stdout:
           input.command === POWERSHELL
-            ? JSON.stringify(control.processes ?? [])
+            ? input.args.includes(LIST_SCHEDULED_TASKS_SCRIPT)
+              ? `${control.registeredTaskName ?? ""}\r\n`
+              : JSON.stringify(control.processes ?? [])
             : input.command === "busctl"
               ? JSON.stringify({
                   type: "as",
@@ -247,10 +279,11 @@ const makeHarness = Effect.fn("test.make_boot_service_harness")(function* (
                   input.args[0] === "show-user" &&
                   control.linger === undefined) ||
                 (input.args[1] === "is-active" && !control.active) ||
-                (input.command === "launchctl" && input.args[0] === "print" && !control.active) ||
                 (input.args[1] === "is-enabled" && !control.enabled)
               ? 1
-              : 0,
+              : input.command === "launchctl" && input.args[0] === "print" && !control.active
+                ? 113
+                : 0,
         ),
         timedOut: false,
         stdoutTruncated: false,
@@ -297,7 +330,7 @@ const makeHarness = Effect.fn("test.make_boot_service_harness")(function* (
                 ...(xdgConfigHome === undefined ? {} : { XDG_CONFIG_HOME: xdgConfigHome }),
                 USERPROFILE: home,
                 LOCALAPPDATA: path.join(home, "AppData", "Local"),
-                USERDOMAIN: "PC",
+                USERDOMAIN: control.userDomain ?? "PC",
                 windir: "D:\\WinNT",
                 USERNAME: "theo",
                 ...(installerPwd === undefined ? {} : { PWD: installerPwd }),
@@ -307,7 +340,11 @@ const makeHarness = Effect.fn("test.make_boot_service_harness")(function* (
                 ...(insideService
                   ? {
                       T3_BOOT_SERVICE_UNIT:
-                        platform === "win32" ? "t3code-task.xml" : "t3code.service",
+                        platform === "win32"
+                          ? "t3code-task.xml"
+                          : platform === "darwin"
+                            ? "com.t3tools.t3code.service.plist"
+                            : "t3code.service",
                     }
                   : {}),
                 ...(underSudo ? { SUDO_USER: "julius" } : {}),
@@ -350,6 +387,7 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
 
       const failure = yield* Effect.flip(service.install({ allowDowngrade: true }));
       expect(failure.message).toContain("FutureLayout");
+      expect(CliError.getUserMessage(failure)).toBe(failure.message);
       expect(markersAtStop).toEqual([]);
       expect(yield* fs.readFileString(statePath)).toBe(state);
     }),
@@ -373,6 +411,7 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
         });
         expect(error.message).toContain('sudo loginctl enable-linger "$(id -un)"');
         expect(error.message).toContain("last login session ends");
+        expect(CliError.getUserMessage(error)).toBe(error.message);
         expect(yield* fs.exists(before.unitPath)).toBe(false);
         expect(yield* fs.exists(statePath)).toBe(false);
         expect(commands.some((command) => command.includes("__service-preflight"))).toBe(false);
@@ -527,6 +566,7 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
       }
       const discoveredService = yield* makeService();
 
+      expect(plan.logPath).toBe(path.join(plan.baseDir, "userdata", "logs", "boot-service.log"));
       expect(parseServiceState(yield* fs.readFileString(statePath))).toEqual({
         protocol: SERVICE_LAUNCHER_PROTOCOL,
         activeVersion: "1.2.3",
@@ -674,6 +714,7 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
         _tag: "BootServiceUpdatePendingError",
         recoveryCommand: expect.stringContaining("/runtime/versions/1.2.3/t3' __service-launcher"),
       });
+      expect(CliError.getUserMessage(error)).toBe(error.message);
       expect(yield* fs.readFileString(statePath)).toBe(pendingState);
     }),
   );
@@ -693,6 +734,7 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
         installedVersion: "1.2.4",
         targetVersion: "1.2.3",
       });
+      expect(CliError.getUserMessage(error)).toBe(error.message);
       expect(yield* fs.readFileString(statePath)).toBe(control.stateAfterStop);
       expect(yield* fs.readFileString(plan.unitPath)).toBe(unit);
       expect(
@@ -1000,6 +1042,42 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
     }),
   );
 
+  it.effect("keeps macOS service logs in Library when the T3 home is elsewhere", () =>
+    Effect.gen(function* () {
+      const { makeService, fs, home } = yield* makeHarness("darwin");
+      const path = yield* Path.Path;
+      const volume = yield* fs.makeTempDirectoryScoped({ prefix: "t3-external-home-" });
+      const baseDir = path.join(volume, "T3Code");
+      const service = yield* makeService(undefined, "1.2.3", baseDir);
+
+      const plan = yield* service.install();
+      const logDir = path.join(home, "Library", "Logs", "T3Code");
+      const logPath = path.join(logDir, "boot-service.log");
+      expect(plan.logPath).toBe(logPath);
+      expect(yield* fs.exists(logDir)).toBe(true);
+      const plist = yield* fs.readFileString(plan.unitPath);
+      expect(plist).toContain(`<key>StandardOutPath</key>\n  <string>${logPath}</string>`);
+      expect(plist).toContain(`<key>StandardErrorPath</key>\n  <string>${logPath}</string>`);
+    }),
+  );
+
+  it.effect("repairs a macOS service whose logs are still in the T3 home", () =>
+    Effect.gen(function* () {
+      const { service, fs, home, baseDir } = yield* makeHarness("darwin");
+      const path = yield* Path.Path;
+      const logPath = path.join(home, "Library", "Logs", "T3Code", "boot-service.log");
+      const plan = yield* service.install();
+      const plist = yield* fs.readFileString(plan.unitPath);
+      const legacyLogPath = path.join(baseDir, "userdata", "logs", "boot-service.log");
+      yield* fs.writeFileString(plan.unitPath, plist.replaceAll(logPath, legacyLogPath));
+
+      expect(yield* service.status).toMatchObject({ current: false, logPath: legacyLogPath });
+      yield* service.install();
+      expect(yield* fs.readFileString(plan.unitPath)).toBe(plist);
+      expect(yield* service.status).toMatchObject({ current: true, logPath });
+    }),
+  );
+
   it.effect("installs, reports current state, and uninstalls on macOS", () =>
     Effect.gen(function* () {
       const { service, fs, baseDir, statePath, commands, timeouts, markersAtStop, control } =
@@ -1173,6 +1251,35 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
     }),
   );
 
+  it.effect("restart registers a Windows task file that an older launcher saved as UTF-8", () =>
+    Effect.gen(function* () {
+      const { service, fs, control } = yield* makeHarness("win32");
+      const { unitPath } = yield* service.install();
+      const unit = decodeServiceUnit(yield* fs.readFile(unitPath));
+      yield* fs.writeFileString(unitPath, unit.replaceAll("PC\\theo", "CÔTE\\theo"));
+
+      expect(yield* service.restart).toBe("restarted");
+
+      expect(control.task?.xml).toContain("<UserId>CÔTE\\theo</UserId>");
+    }),
+  );
+
+  // regression: #70094
+  it.effect("restarts a Windows task registered with an accented letter in another case", () =>
+    Effect.gen(function* () {
+      const { control, makeService } = yield* makeHarness("win32");
+      control.userDomain = "CÔTE";
+      const service = yield* makeService();
+      yield* service.install();
+      control.registeredTaskName = "t3code-côte-theo";
+
+      const exit = yield* service.restart.pipe(Effect.exit);
+
+      expect(exit).toMatchObject({ _tag: "Success", value: "restarted" });
+      expect(control.task).toMatchObject({ enabled: true });
+    }),
+  );
+
   it.effect("install stops a Windows launcher whose task was deleted while it ran", () =>
     Effect.gen(function* () {
       const { service, control, commands } = yield* makeHarness("win32");
@@ -1221,6 +1328,20 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
       expect(commands.filter((command) => command.startsWith(TASKKILL))).toEqual([
         `${TASKKILL} /PID 4242 /F`,
       ]);
+    }),
+  );
+
+  it.effect("install replaces a Windows task that Task Scheduler cannot load", () =>
+    Effect.gen(function* () {
+      const { service, control } = yield* makeHarness("win32");
+      yield* service.install();
+      delete control.task;
+      control.taskUnloadable = true;
+
+      const exit = yield* service.install().pipe(Effect.exit);
+
+      expect(exit).toMatchObject({ _tag: "Success" });
+      expect(control.task).toMatchObject({ enabled: true });
     }),
   );
 
@@ -1299,6 +1420,52 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
       expect(yield* fs.exists(relayMarker)).toBe(false);
       expect(markersAtPreparation.at(-1)).toBe(false);
       expect(markersAtStop).toEqual([true, true]);
+    }),
+  );
+
+  it.effect("hands an in-service install and restart to launchd on macOS", () =>
+    Effect.gen(function* () {
+      const { service, fs, baseDir, statePath, commands, invocations, control, makeService } =
+        yield* makeHarness("darwin");
+      const path = yield* Path.Path;
+      const plan = yield* service.install();
+      const state = yield* fs.readFileString(statePath);
+      const inside = yield* makeService(undefined, "1.2.4", undefined, true);
+      const target = `gui/501/${BootService.BOOT_SERVICE_LAUNCHD_LABEL}`;
+      const bootout = `launchctl bootout --wait ${target}`;
+      const relayMarker = path.join(baseDir, "runtime", DESKTOP_UPDATE_RESTART_MARKER_FILE);
+      const readHandoff = Effect.gen(function* () {
+        expect(commands).not.toContain(bootout);
+        const plistPath = invocations.findLast(({ args }) => args[0] === "bootstrap")!.args[2]!;
+        expect(plistPath).not.toBe(plan.unitPath);
+        const plist = yield* fs.readFileString(plistPath);
+        return Array.from(plist.matchAll(/<string>([^<]*)<\/string>/g), (match) => match[1]);
+      });
+
+      commands.length = 0;
+      expect(yield* inside.install({ allowDowngrade: true })).toMatchObject({
+        handedOff: true,
+        logPath: plan.logPath,
+      });
+      expect(yield* fs.readFileString(statePath)).toBe(state);
+      expect((yield* readHandoff).join(" ")).toContain(
+        `${pinnedRuntimePaths(path, baseDir, "1.2.4", "darwin").entryPath} service install --base-dir ${baseDir} --allow-downgrade`,
+      );
+
+      // A probe that fails without saying "not loaded" must not stop the job from inside it.
+      control.failCommand = `launchctl print ${target}`;
+      commands.length = 0;
+      expect(yield* inside.restart).toBe("queued");
+      expect((yield* readHandoff).join(" ")).toContain(`${target} gui/501 ${plan.unitPath}`);
+      expect(yield* fs.exists(relayMarker)).toBe(true);
+      control.failCommand = undefined;
+
+      // A shell that outlived the service still carries its marker; nothing is left to protect.
+      control.active = false;
+      commands.length = 0;
+      expect(yield* inside.restart).toBe("restarted");
+      expect(commands).toContain(bootout);
+      expect(control.active).toBe(true);
     }),
   );
 

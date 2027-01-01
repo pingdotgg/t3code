@@ -1,18 +1,16 @@
+import { GuestShareId, MessageId, RunId, TurnItemId } from "@t3tools/contracts/baseSchemas";
 import {
   GUEST_COMMAND_OUTPUT_ROUTE,
   GUEST_HISTORY_ROUTE,
   GUEST_RENDER_ROUTE,
-  GuestShareId,
-  GuestStreamEvent,
-  MessageId,
+} from "@t3tools/contracts/guestShare";
+import { GuestStreamEvent, type GuestShareView } from "@t3tools/contracts/guestStream";
+import {
   OrchestrationV2ThreadHistoryPage,
-  ProviderDriverKind,
-  RunId,
-  TurnItemId,
-  type GuestShareView,
   type OrchestrationV2Run,
   type OrchestrationV2TurnItem,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -117,6 +115,15 @@ const items: ReadonlyArray<OrchestrationV2TurnItem> = [
     inputIntent: "turn_start",
     text: "Continue where you left off.",
     attachments: [],
+  },
+  {
+    ...itemBase("secret", 5),
+    status: "waiting",
+    completedAt: null,
+    type: "secret_request",
+    label: "Stripe test key",
+    reason: "",
+    secretStatus: "pending",
   },
 ];
 
@@ -237,6 +244,9 @@ describe("GuestPage", () => {
       );
     // Guests cannot act on the thread, so no control offers to.
     expect(screen.container.querySelector('[aria-label="Fork from this response"]')).toBeNull();
+    await expect
+      .element(screen.getByText("Stripe test key · Waiting for an answer in the original thread"))
+      .toBeVisible();
     expect(socket).not.toHaveBeenCalled();
     // The composer names the thread's model, as the owner's does, with nothing to pick.
     await expect.element(screen.getByLabelText("Model: GPT-5.4")).toBeVisible();

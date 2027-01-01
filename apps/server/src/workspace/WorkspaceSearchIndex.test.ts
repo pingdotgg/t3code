@@ -7,7 +7,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
-import { ChildProcessSpawner } from "effect/process";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
@@ -55,6 +55,7 @@ it.live("keeps file filters and whitespace in regex searches", () =>
     expect(yield* paths("src/ ^  hello")).toEqual(["src/app.ts"]);
     expect(yield* paths("^  hello src/")).toEqual(["src/app.ts"]);
     expect(yield* paths("(?x)^  hello")).toEqual(["other/app.ts"]);
+    expect(yield* paths("(?-x)^  hello")).toEqual(["src/app.ts"]);
     const caseSensitive = yield* searchIndex.searchContents({
       query: "^  HELLO",
       limit: 10,
@@ -67,6 +68,7 @@ it.live("keeps file filters and whitespace in regex searches", () =>
     expect(yield* paths("!other/ hello")).toEqual(["src/app.ts"]);
     expect(yield* paths("*.js hel+o")).toEqual(["other/app.js"]);
     expect(yield* paths("Api/uSERS")).toEqual(["src/api.ts"]);
+    expect(yield* paths("api/[a-z]+")).toEqual(["src/api.ts"]);
     expect(yield* paths("src/ api/users")).toEqual(["src/api.ts"]);
     expect(yield* paths("/api/")).toEqual(["src/api.ts"]);
     expect(yield* paths("tail;$")).toEqual(["other/crlf.txt"]);
@@ -647,14 +649,21 @@ it.live("finds non-ASCII capitals as typed with match case off", () =>
     );
     yield* fileSystem.writeFileString(path.join(cwd, "élan.txt"), "!élan\nhello\n");
     yield* fileSystem.writeFileString(path.join(cwd, "other.txt"), "!élan\nhello\nfunción {a,b}\n");
+    const loneWords = ["!lone", "src/*", "*.md", "!x\\new"];
+    const loneFiles = ["lone.md", "other.md", "src/lone.rs"];
+    for (const file of loneFiles) {
+      yield* fileSystem.writeFileString(path.join(cwd, file), loneWords.join("\n"));
+    }
     const searchIndex = yield* WorkspaceSearchIndex.make(cwd, "content");
+    // fff reads files newest first, so words.md's 100 capped matches can come before notes.md.
     const search = (query: string, wholeWord = false, caseSensitive = false) =>
       searchIndex
-        .searchContents({ query, limit: 10, caseSensitive, wholeWord, useRegex: false })
+        .searchContents({ query, limit: 200, caseSensitive, wholeWord, useRegex: false })
         .pipe(
           Effect.map((result) =>
             result.matches
               .filter((match) => wholeWord || match.path === "notes.md")
+              .toSorted((a, b) => a.path.localeCompare(b.path) || a.lineNumber - b.lineNumber)
               .map(({ path, lineNumber, matchRanges }) => [path, lineNumber, matchRanges]),
           ),
         );
@@ -733,7 +742,14 @@ it.live("finds non-ASCII capitals as typed with match case off", () =>
       ["café  au", [["src/notes.rs", 4]]],
       ["é\n*foo", []],
       ["É\u00a0*FOO", [["notes.md", 10]]],
-      ["!élan", [["other.txt", 1]]],
+      // A lone word is text, so it finds the file it would leave out as a filter.
+      [
+        "!élan",
+        [
+          ["other.txt", 1],
+          ["élan.txt", 1],
+        ],
+      ],
       ["élan !ÉLAN.TXT", [["other.txt", 1]]],
       ["FUNCIÓN {A,B}", [["other.txt", 3]]],
     ] as const) {
@@ -744,7 +760,22 @@ it.live("finds non-ASCII capitals as typed with match case off", () =>
         wholeWord: false,
         useRegex: false,
       });
-      expect(result.matches.map(({ path, lineNumber }) => [path, lineNumber])).toEqual(expected);
+      expect(result.matches.map(({ path, lineNumber }) => [path, lineNumber]).toSorted()).toEqual(
+        expected,
+      );
+    }
+    for (const query of loneWords) {
+      for (const caseSensitive of [false, true]) {
+        const result = yield* searchIndex.searchContents({
+          query,
+          limit: 10,
+          caseSensitive,
+          wholeWord: false,
+          useRegex: false,
+        });
+        const files = result.matches.map((match) => match.path).toSorted();
+        expect({ query, caseSensitive, files }).toEqual({ query, caseSensitive, files: loneFiles });
+      }
     }
   }).pipe(Effect.scoped, Effect.provide(testLayer)),
 );
@@ -836,6 +867,10 @@ it.live(
         path.join(cwd, "fields.ts"),
         `${"user.identity, user.name字段\n".repeat(110)}userXid, user.id, user.name\n`,
       );
+      yield* fileSystem.writeFileString(
+        path.join(cwd, "query.sql"),
+        `${"WHERE thread_id = 1\n".repeat(110)}WHERE thread.id = 1\n`,
+      );
       yield* fileSystem.writeFileString(path.join(cwd, "dashes.ts"), "xa-a-a\n");
       yield* fileSystem.writeFileString(path.join(cwd, "out/dense.ts"), "igncap\n".repeat(150));
       yield* fileSystem.writeFileString(path.join(cwd, "other.ts"), "overcap\nexactcap\nigncap\n");
@@ -881,6 +916,11 @@ it.live(
           truncated: false,
         });
 
+        expect(yield* search("WHERE thread", { wholeWord: true })).toMatchObject({
+          matches: [{ lineNumber: 111, matchRanges: [{ start: 0, end: 12 }] }],
+          truncated: false,
+        });
+
         expect(yield* search("a-a", { wholeWord: true })).toMatchObject({
           matches: [{ path: "dashes.ts", matchRanges: [{ start: 3, end: 6 }] }],
         });
@@ -901,6 +941,11 @@ it.live(
       });
       yield* runChecks();
       expect(grep).toHaveBeenCalled();
+      // Only the index applies file filters.
+      expect(yield* search("WHERE thread *.sql", { wholeWord: true })).toMatchObject({
+        matches: [{ lineNumber: 111, matchRanges: [{ start: 0, end: 12 }] }],
+        truncated: false,
+      });
       expect(yield* search("user.name", { wholeWord: true })).toMatchObject({
         matches: [{ lineNumber: 111, matchRanges: [{ start: 18, end: 27 }] }],
         truncated: false,

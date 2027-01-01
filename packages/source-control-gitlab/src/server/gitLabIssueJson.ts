@@ -19,8 +19,8 @@ import type {
   IssueLinkedPullRequest,
   IssueState,
   IssueTemplate,
-  PullRequestState,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/issue";
+import type { PullRequestState } from "@t3tools/contracts/pullRequest";
 import { decodeJsonResult } from "@t3tools/shared/schemaJson";
 import type { TrackerIssueSummary } from "@t3tools/source-control-core/server/IssueTracker";
 
@@ -185,9 +185,13 @@ interface GitLabIssueList {
   readonly rawCount: number;
 }
 
-export function decodeIssueListJson(raw: string): Result.Result<GitLabIssueList, DecodeFailure> {
+export function decodeIssueListJson(
+  raw: string,
+  skip = 0,
+): Result.Result<GitLabIssueList, DecodeFailure> {
   return Result.map(decodeUnknownList(raw), (rows) => ({
-    items: rows.flatMap((entry) => {
+    items: rows.flatMap((entry, index) => {
+      if (index < skip) return [];
       const issue = decodeIssueEntry(entry);
       return Exit.isSuccess(issue) ? [toSummary(issue.value)] : [];
     }),

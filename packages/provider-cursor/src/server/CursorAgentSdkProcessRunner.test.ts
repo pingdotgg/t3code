@@ -1,6 +1,6 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import { ProviderSessionId, ThreadId } from "@t3tools/contracts";
+import { ProviderSessionId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { AgentScope } from "@t3tools/shared/AgentScope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Deferred from "effect/Deferred";
@@ -9,8 +9,10 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import * as Redacted from "effect/Redacted";
 
 import * as CursorAgentSdk from "./CursorAgentSdk.ts";
+import { cursorLimitKind } from "./limitFailure.ts";
 import * as CursorAgentSdkProcessRunner from "./CursorAgentSdkProcessRunner.ts";
 import {
   deserializeRunResult,
@@ -25,6 +27,7 @@ const FAKE_WORKER_SCRIPT = `
 const readline = require("node:readline");
 const rawWrite = process.stdout.write.bind(process.stdout);
 const send = (msg) => rawWrite(JSON.stringify(msg) + "\\n");
+let heldSend;
 const mode = process.env.FAKE_WORKER_MODE || "ok";
 
 const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
@@ -49,7 +52,8 @@ rl.on("line", (line) => {
       return;
     }
     rawWrite("non-json noise that must be ignored\\n");
-    send({ type: "response", id: req.id, ok: true, result: { agentId: "agent-worker-1" } });
+    const agentId = mode === "env-probe" ? [process.env.T3_ENV_PROBE || process.env.T3CODE_CURSOR_STORE_HOME || "none", process.env.CURSOR_API_KEY].join(":") : "agent-worker-1";
+    send({ type: "response", id: req.id, ok: true, result: { agentId } });
     return;
   }
   if (req.type === "send") {
@@ -63,11 +67,25 @@ rl.on("line", (line) => {
       process.exit(17);
       return;
     }
+    if (req.confirmPrompt) {
+      heldSend = { ...req, confirmPrompt: false };
+      send({ type: "promptReady", sendId: req.id });
+      return;
+    }
     // Emit an early delta before the send response to verify parent buffering/ordering.
     send({ type: "startupPhase", sendId: req.id, phase: "plugins" });
     send({ type: "delta", sendId: req.id, update: { type: "text-delta", text: "early-" } });
     send({ type: "response", id: req.id, ok: true, result: { runId: "run-worker-1", agentId: "agent-worker-1" } });
     if (mode === "cancel") {
+      return;
+    }
+    if (mode === "approval") {
+      send({ type: "toolApproval", sendId: req.id, approvalId: 1, request: { kind: "delete", path: req.toolApproval && req.questions ? "/a" : "/unexpected" } });
+      return;
+    }
+    if (req.controlGoal) {
+      send({ type: "delta", sendId: req.id, update: { type: "text-delta", text: "late" } });
+      send({ type: "goal", sendId: req.id, goal: { id: "g", objective: "Ship it", status: "active" }, continuing: true });
       return;
     }
     send({ type: "delta", sendId: req.id, update: { type: "text-delta", text: "late" } });
@@ -93,6 +111,28 @@ rl.on("line", (line) => {
     }
     return;
   }
+  if (req.type === "answerToolApproval") {
+    send({ type: "response", id: req.id, ok: true, result: null });
+    send({ type: "delta", sendId: req.sendId, update: { type: "text-delta", text: req.decision.text ?? req.decision.kind } });
+    const question = (approvalId, text) => send({ type: "toolApproval", sendId: req.sendId, approvalId, request: { kind: "question", args: { text } } });
+    if (req.approvalId === 1) question(2, "answered");
+    else {
+      question(3, "withdrawn");
+      send({ type: "withdrawToolApproval", sendId: req.sendId, approvalId: 3 });
+      send({ type: "toolApproval", sendId: req.sendId, approvalId: 4, request: { kind: "delete", path: "/b" } });
+    }
+    return;
+  }
+  if (req.type === "answerGoal") {
+    send({ type: "response", id: req.id, ok: true, result: null });
+    send({ type: "runDone", sendId: req.sendId, ok: true, result: { id: "run-worker-1", status: "finished", result: req.proceed ? "continued" : "early-late" } });
+    return;
+  }
+  if (req.type === "confirmPrompt") {
+    send({ type: "response", id: req.id, ok: true, result: null });
+    rl.emit("line", JSON.stringify(heldSend));
+    return;
+  }
   if (req.type === "stopBackgroundShell") {
     send({ type: "backgroundShell", sessionId: req.sessionId, event: { type: "ended", id: req.shellId, pid: 4101, command: "sleep 60", stopped: true, exitCode: undefined, outputPath: undefined } });
     send({ type: "response", id: req.id, ok: true, result: null });
@@ -102,6 +142,7 @@ rl.on("line", (line) => {
     return;
   }
   if (req.type === "steer") {
+    if (mode === "approval") process.exit(17);
     send({ type: "response", id: req.id, ok: true, result: "complete_delivered" });
     return;
   }
@@ -155,6 +196,7 @@ rl.on("line", (line) => {
         ok: true,
         result: {
           id: "run-tg-1",
+          result: JSON.stringify(req.images ?? null),
           requestId: "req-tg-1",
           status: "error",
           model: { id: "default" },
@@ -230,7 +272,7 @@ describe("CursorAgentSdkWorkerProtocol", () => {
         error: rateErr,
       } as never),
     );
-    assert.isTrue(CursorAgentSdk.isCursorUsageLimitError(restoredResult.error));
+    assert.equal(cursorLimitKind(restoredResult.error), "usage");
     assert.equal(restoredResult.error?.message, "Quota exceeded");
 
     const abortInner = Object.assign(new Error("aborted"), { name: "AbortError" });
@@ -315,6 +357,7 @@ describe("CursorAgentSdkProcessRunner", () => {
           const startupPhases: Array<string> = [];
           const run = yield* session.send({
             message: "hi",
+            onPromptReady: Effect.sync(() => startupPhases.push("prompt ready")),
             onStartupPhase: (phase) => Effect.sync(() => startupPhases.push(phase)),
             onDelta: (update) =>
               Effect.gen(function* () {
@@ -324,9 +367,14 @@ describe("CursorAgentSdkProcessRunner", () => {
                 }
                 receivedDeltas.push(text);
               }),
+            onGoal: (goal, continuing) =>
+              Effect.sync(() => {
+                receivedDeltas.push(`goal:${goal?.objective}`);
+                return !continuing;
+              }),
           });
           assert.equal(run.runId, "run-worker-1");
-          assert.deepEqual(startupPhases, ["plugins"]);
+          assert.deepEqual(startupPhases, ["prompt ready", "plugins"]);
           yield* Deferred.await(firstDeltaGate);
 
           const steerOutcome = yield* run.steer!("change course");
@@ -335,7 +383,7 @@ describe("CursorAgentSdkProcessRunner", () => {
           const result = yield* run.wait;
           assert.equal(result.status, "finished");
           assert.equal(result.result, "early-late");
-          assert.deepEqual(receivedDeltas, ["early-", "late"]);
+          assert.deepEqual(receivedDeltas, ["early-", "late", "goal:Ship it"]);
 
           const [messagesA, messagesB] = yield* Effect.all(
             [session.listMessages, session.listMessages],
@@ -361,6 +409,60 @@ describe("CursorAgentSdkProcessRunner", () => {
           assert.include(protocolEvents, "agent.close");
         }),
       ).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.live("carries approvals and questions across IPC and withdraws them with the run", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const scriptPath = yield* writeFakeWorker;
+        const executable = yield* HostProcess.ExecutablePath;
+        const runner = yield* CursorAgentSdkProcessRunner.makeCursorAgentSdkProcessRunner({
+          resolveLaunch: Effect.succeed({
+            command: executable,
+            args: [scriptPath],
+            env: { FAKE_WORKER_MODE: "approval" },
+          }),
+          protocolLoggerFor: () => undefined,
+        });
+        const seen: Array<string> = [];
+        const waiting = yield* Deferred.make<void>();
+        const withdrawn = yield* Deferred.make<void>();
+        const questionWithdrawn = yield* Deferred.make<void>();
+        const session = yield* runner.open(openInput);
+        const run = yield* session.send({
+          message: "hi",
+          onDelta: (update) =>
+            Effect.sync(() => {
+              if (update.type === "text-delta") seen.push(update.text);
+            }),
+          onToolApproval: (request) =>
+            Effect.suspend(() => {
+              const path = request.kind === "delete" ? request.path : request.kind;
+              seen.push(path);
+              return path === "/a"
+                ? Effect.succeed({ kind: "approved" as const })
+                : Deferred.succeed(waiting, undefined).pipe(
+                    Effect.andThen(Effect.never),
+                    Effect.onInterrupt(() => Deferred.succeed(withdrawn, undefined)),
+                  );
+            }),
+          onQuestion: ({ args }) =>
+            args.text === "answered"
+              ? Effect.succeed({ kind: "question" as const, text: "answered" })
+              : Effect.never.pipe(
+                  Effect.onInterrupt(() => Deferred.succeed(questionWithdrawn, undefined)),
+                ),
+        });
+        yield* Deferred.await(waiting);
+        assert.isTrue(yield* Deferred.isDone(questionWithdrawn));
+        assert.deepEqual(seen, ["early-", "/a", "approved", "answered", "/b"]);
+        // The fake worker exits on a steer in this mode.
+        yield* Effect.exit(run.steer!("exit"));
+        yield* Deferred.await(withdrawn);
+        yield* Effect.flip(run.wait);
+        yield* session.close;
+      }),
+    ).pipe(Effect.provide(NodeServices.layer)),
   );
 
   it.live("fails run.wait with exit code and stderr when the worker crashes mid-run", () =>
@@ -467,16 +569,83 @@ describe("CursorAgentSdkProcessRunner", () => {
           }),
           protocolLoggerFor: () => undefined,
         });
+        const images = [{ data: "aGk=", mimeType: "image/png" }];
         const textResult = yield* textGenRunner.textGenerate!({
           prompt: "title",
+          images,
           apiKey: "key",
           model: { id: "default" },
           cwd: "/tmp",
           stateRoot: "/tmp",
         });
         assert.equal(textResult.status, "error");
-        assert.isTrue(CursorAgentSdk.isCursorUsageLimitError(textResult.error));
+        assert.equal(textResult.result, JSON.stringify(images));
+        assert.equal(cursorLimitKind(textResult.error), "usage");
         assert.isTrue(textGenUnregistered);
+      }),
+    ).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.live("spawns one worker per distinct environment and shares identical ones", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const scriptPath = yield* writeFakeWorker;
+        const executable = yield* HostProcess.ExecutablePath;
+        const registeredPids: Array<number> = [];
+        const runner = yield* CursorAgentSdkProcessRunner.makeCursorAgentSdkProcessRunner({
+          resolveLaunch: Effect.succeed({
+            command: executable,
+            args: [scriptPath],
+            env: { FAKE_WORKER_MODE: "env-probe" },
+            registerProcess: (pid) => {
+              registeredPids.push(pid);
+              return () => {};
+            },
+          }),
+          protocolLoggerFor: () => undefined,
+        }).pipe(
+          Effect.provideService(HostProcess.Environment, {
+            ...(yield* HostProcess.Environment),
+            CURSOR_API_KEY: "host-key",
+          }),
+          Effect.provideService(HostProcess.HomeDirectory, "/host-home"),
+        );
+        const open = (env: Record<string, string>) =>
+          runner.open({
+            ...openInput,
+            env: Object.fromEntries(
+              Object.entries(env).map(([name, value]) => [name, Redacted.make(value)]),
+            ),
+          });
+        const sessions = [
+          yield* runner.open(openInput),
+          // An instance's own sign-in key neither splits workers nor reaches the worker.
+          yield* open({ CURSOR_API_KEY: "instance-key" }),
+          yield* open({ T3_ENV_PROBE: "hello" }),
+          yield* open({ T3_ENV_PROBE: "hello", CURSOR_API_KEY: "instance-key" }),
+          // Another home keeps agents' history under the host's.
+          yield* open({ HOME: "/instance-home", USERPROFILE: "/instance-home" }),
+        ];
+        assert.deepEqual(
+          sessions.map((session) => session.agentId),
+          [
+            "none:host-key",
+            "none:host-key",
+            "hello:host-key",
+            "hello:host-key",
+            "/host-home:host-key",
+          ],
+        );
+        yield* runner.textGenerate!({
+          prompt: "title",
+          apiKey: "key",
+          model: { id: "default" },
+          cwd: "/tmp",
+          stateRoot: "/tmp",
+          env: { T3_ENV_PROBE: Redacted.make("hello") },
+        });
+        assert.lengthOf(registeredPids, 3);
+        yield* Effect.forEach(sessions, (session) => session.close, { discard: true });
       }),
     ).pipe(Effect.provide(NodeServices.layer)),
   );
