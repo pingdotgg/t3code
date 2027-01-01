@@ -4,12 +4,10 @@ import { LegendList } from "@legendapp/list/react-native";
 import { scopeThreadShell, type EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
   deriveThreadSubagentsOverview,
-  deriveThreadTurnSubagents,
   hasAnyThreadSubagents,
   subagentThreadTarget,
   type SubagentThreadTarget,
   type ThreadSubagentOverviewRow,
-  type ThreadTurnSubagents,
 } from "@t3tools/client-runtime/state/thread-subagents";
 import type { SubagentWorkflowGroup } from "@t3tools/client-runtime/state/subagentRuntime";
 import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
@@ -238,30 +236,6 @@ function useMountThreadFamily(target: AgentsTarget | null, scope: "badge" | "she
       ? NO_FAMILY_MOUNT_ATOM
       : threadFamilies.mountAtom(target.environmentId, target.threadId, scope),
   );
-}
-
-/** This turn's agents, without the archived children the agents sheet leaves out. */
-export function useThreadTurnSubagents(target: AgentsTarget | null): ThreadTurnSubagents | null {
-  const excludedChildIds = useAtomValue(
-    target === null
-      ? NO_EXCLUDED_CHILDREN
-      : environmentThreadShells.excludedSubagentIdsAtom(target),
-  );
-  const subagentsSource = useAtomValue(
-    target === null
-      ? EMPTY_SUBAGENTS_SOURCE_ATOM
-      : environmentThreadDetails.subagentsSourceAtom(target),
-  );
-  const descendantShells = useAtomValue(
-    target === null
-      ? EMPTY_DESCENDANT_SUBAGENTS_ATOM
-      : environmentThreadShells.descendantSubagentsAtom(target),
-  );
-  if (subagentsSource === null) return null;
-  return deriveThreadTurnSubagents(subagentsSource, {
-    shells: descendantShells,
-    excludedChildIds,
-  });
 }
 
 export function useThreadHasSubagents(target: AgentsTarget | null): boolean {
@@ -503,7 +477,12 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
 
   return (
     <View collapsable={false} className="flex-1 bg-sheet">
-      <SheetHeader title={gt`Agents`} subtitle={subtitle} onClose={() => navigation.goBack()} />
+      <SheetHeader
+        closeOnRight
+        title={gt`Agents`}
+        subtitle={subtitle}
+        onClose={() => navigation.goBack()}
+      />
       <ScreenContent>{content}</ScreenContent>
     </View>
   );

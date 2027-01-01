@@ -2538,7 +2538,7 @@ const make = Effect.gen(function* () {
       // A late measurement still lands in desktopViewport for the next status.
       tab.desktop
         ? withinStatusDeadline(desktopStatusViewport(tab), () => tab.desktopViewport)
-        : tab.page.viewportSize(),
+        : currentPageSize(tab),
       statusUrl === null || tab.dialog
         ? null
         : withinStatusDeadline(
@@ -3117,7 +3117,9 @@ const make = Effect.gen(function* () {
   };
 
   const runOperation = async (
-    request: PreviewAutomationRequest,
+    request: PreviewAutomationRequest & {
+      readonly [PreviewAutomationBroker.onEvaluationTarget]?: (tabId: string) => void;
+    },
     deadlineMs: number,
     signal: AbortSignal,
   ): Promise<unknown> => {
@@ -3355,6 +3357,7 @@ const make = Effect.gen(function* () {
     } finally {
       startsFindingTab.delete(start);
     }
+    request[PreviewAutomationBroker.onEvaluationTarget]?.(tab.tabId);
     // Closing must unblock an action waiting on a dialog, without queueing behind it.
     if (request.operation === "close") {
       if (tab.control.agentId === null)
@@ -3472,7 +3475,7 @@ const make = Effect.gen(function* () {
           return {
             tabId: tab.tabId,
             setting,
-            viewport: tab.page.viewportSize() ?? UNATTACHED_FILL_VIEWPORT,
+            viewport: currentPageSize(tab) ?? UNATTACHED_FILL_VIEWPORT,
           };
         }
         const changed =

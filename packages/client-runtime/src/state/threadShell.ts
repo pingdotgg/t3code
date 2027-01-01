@@ -531,6 +531,8 @@ export function createEnvironmentThreadShellAtoms(input: {
   readonly hiddenThreadTagsAtom: (
     environmentId: EnvironmentId,
   ) => Atom.Atom<ReadonlyArray<string> | null>;
+  /** For a host that lists cached threads before it reads every config: true until it has. */
+  readonly hiddenThreadTagsUnreadAtom?: (environmentId: EnvironmentId) => Atom.Atom<boolean>;
   /** The environment's Thread groups setting. While off, its threads read as having no group. */
   readonly threadGroupsEnabledAtom: (environmentId: EnvironmentId) => Atom.Atom<boolean>;
 }) {
@@ -1229,6 +1231,27 @@ export function createEnvironmentThreadShellAtoms(input: {
     return next;
   }).pipe(Atom.withLabel("environment-hidden-thread-keys"));
 
+  // Navigation also leaves out what an unread config could hide. hiddenThreadKeysAtom does not: an
+  // open thread or notification closes when it is hidden, and these may turn out to be visible.
+  const unlistedThreadKeysAtom = Atom.make((get) => {
+    const unread = input.hiddenThreadTagsUnreadAtom;
+    const environments = Array.from(
+      enabledEnvironmentIds(get(input.catalogValueAtom)),
+      (environmentId) => ({
+        environmentId,
+        unread: unread !== undefined && get(unread(environmentId)),
+      }),
+    );
+    if (!environments.some((environment) => environment.unread)) return get(hiddenThreadKeysAtom);
+    return hiddenThreadKeys(
+      environments.map(({ environmentId, unread }) => ({
+        environmentId,
+        threads: get(environmentThreadsAtom(environmentId)),
+        hiddenTags: unread ? "unread" : get(input.hiddenThreadTagsAtom(environmentId)),
+      })),
+    );
+  }).pipe(Atom.withLabel("environment-unlisted-thread-keys"));
+
   // A copy whose continuation is listed is left to `movedThreadCopyKeys`, which honours scopes.
   // Shells leave out older settled threads, so a missing continuation hides its copy only while
   // the destination is live and either removed it this generation or reads its family without
@@ -1251,21 +1274,42 @@ export function createEnvironmentThreadShellAtoms(input: {
   const movedCopyKeysAtom = Atom.make((get) => {
     const next = new Set<string>();
     const enabled = new Set(enabledEnvironmentIds(get(input.catalogValueAtom)));
+    const moved: Array<{
+      readonly environmentId: EnvironmentId;
+      readonly thread: OrchestrationV2ThreadShell;
+    }> = [];
     for (const environmentId of enabled) {
       for (const thread of get(environmentThreadsAtom(environmentId))) {
         const handoff = thread.handoff;
+        if (handoff?.state !== "departed" && thread.movedFrom === undefined) continue;
+        moved.push({ environmentId, thread });
         if (
           handoff?.state === "departed" &&
           enabled.has(handoff.environmentId) &&
           !get(environmentThreadIndexAtom(handoff.environmentId)).has(handoff.threadId) &&
-          get(
-            continuationGoneAtom(
-              threadKey({ environmentId: handoff.environmentId, threadId: handoff.threadId }),
-            ),
-          )
+          get(continuationGoneAtom(threadKey(handoff)))
         ) {
           next.add(threadKey({ environmentId, threadId: thread.id }));
         }
+      }
+    }
+    if (next.size > 0) {
+      const earlierCopies = new Map<string, string[]>();
+      const link = (key: string, earlier: string) => {
+        const copies = earlierCopies.get(key);
+        if (copies === undefined) earlierCopies.set(key, [earlier]);
+        else copies.push(earlier);
+      };
+      for (const { environmentId, thread } of moved) {
+        const { handoff, movedFrom } = thread;
+        const key = threadKey({ environmentId, threadId: thread.id });
+        // Either end may lack its half: a stale source has no `handoff`, an older server no `movedFrom`.
+        if (movedFrom !== undefined) link(key, threadKey(movedFrom));
+        if (handoff?.state === "departed") link(threadKey(handoff), key);
+      }
+      // A Set's iteration also visits keys added during it, so this walks back through every move.
+      for (const key of next) {
+        for (const earlier of earlierCopies.get(key) ?? []) next.add(earlier);
       }
     }
     if (
@@ -1341,7 +1385,7 @@ export function createEnvironmentThreadShellAtoms(input: {
   const liveNavigationThreadShellsAtom = Atom.make((get): ReadonlyArray<EnvironmentThreadShell> => {
     const next: EnvironmentThreadShell[] = [];
     const underParent = get(delegatedUnderParentAtom);
-    const hidden = get(hiddenThreadKeysAtom);
+    const hidden = get(unlistedThreadKeysAtom);
     const liveDestinationCopies = get(movedCopyKeysAtom);
     const remote = get(remoteWorkAtom);
     for (const environmentId of enabledEnvironmentIds(get(input.catalogValueAtom))) {
