@@ -362,6 +362,12 @@ describe("pastedSecretsInEdit", () => {
     });
     expect(removePastedSecrets("intro", next, paste)).toBeNull();
     expect(removePastedSecrets(`${key} ${key}Longer`, next, paste)).toBeNull();
+
+    const short = `sk_test_${key.slice(4, 28)}`;
+    const both = `${short}\n${short}ABC`;
+    const two = pastedSecretsInEdit("", both)!;
+    expect(removePastedSecrets(both, both, two)).toMatchObject({ text: "" });
+    expect(removePastedSecrets(`${short}ABC`, both, two)).toBeNull();
   });
 });
 

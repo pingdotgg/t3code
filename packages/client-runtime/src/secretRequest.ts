@@ -715,7 +715,6 @@ export function removePastedSecrets(
   next: string,
   paste: NonNullable<ReturnType<typeof pastedSecretsInEdit>>,
 ) {
-  if (!paste.secrets.every((secret) => text.includes(secret.value))) return null;
   // Whole tokens only: a key can be the start of a longer one.
   const find = (draft: string, part: string, from = 0): number => {
     const index = draft.indexOf(part, from);
@@ -724,11 +723,14 @@ export function removePastedSecrets(
     );
     return index >= 0 && joined ? find(draft, part, index + 1) : index;
   };
+  const parts = paste.secrets.map((secret) => [secret.text.trim(), secret.value]);
+  // Checked before anything comes out: a longer key must not stand in for a deleted one.
+  if (!parts.every((own) => own.some((part) => find(text, part) >= 0))) return null;
   const pasted = next.slice(paste.start, paste.end);
   const at = text === next ? paste.start : find(text, pasted);
   let caret = at < 0 ? -1 : at + paste.text.length;
   let rest = at < 0 ? text : text.slice(0, at) + paste.text + text.slice(at + pasted.length);
-  for (const part of paste.secrets.flatMap((secret) => [secret.text.trim(), secret.value])) {
+  for (const part of parts.flat()) {
     for (let index = find(rest, part); index >= 0; index = find(rest, part)) {
       rest = rest.slice(0, index) + rest.slice(index + part.length);
       if (caret < 0) caret = index;
