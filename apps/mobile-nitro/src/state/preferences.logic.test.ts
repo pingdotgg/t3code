@@ -15,6 +15,7 @@ const T3_CHAT_DARK = getThemeColorsForAppearance(T3_CHAT_THEME, "dark")!;
 describe("decodePreferences", () => {
   it("defaults a missing or unreadable file", () => {
     expect(DEFAULT_PREFERENCES.streamingHapticsEnabled).toBe(false);
+    expect(DEFAULT_PREFERENCES.summarizeRunningCommands).toBe(true);
     expect(DEFAULT_PREFERENCES.resizeImageAttachments).toBe(true);
     expect(decodePreferences(undefined)).toEqual(DEFAULT_PREFERENCES);
     expect(decodePreferences(JSON.stringify({})).streamingHapticsEnabled).toBe(false);
@@ -58,7 +59,7 @@ describe("decodePreferences", () => {
         { id: "mine", label: "Mine", appearance: "dark", colors: T3_CHAT_DARK, managed: true },
       ],
       toolCallVisibility: "hideSuccessful",
-      summarizeRunningCommands: true,
+      summarizeRunningCommands: false,
       markdownOpenMode: "panel",
       fontId: "dm-sans",
       monoFontId: "meslo",

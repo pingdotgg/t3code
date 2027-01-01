@@ -86,8 +86,8 @@ export function WorkLogBlock({
 export function WorkLogList({ children }: { children: ReactNode }) {
   return (
     <GroupedRows value>
-      <TraceBranch>
-        <Trace>{children}</Trace>
+      <TraceBranch compact>
+        <Trace compact>{children}</Trace>
       </TraceBranch>
     </GroupedRows>
   );
@@ -96,9 +96,9 @@ export function WorkLogList({ children }: { children: ReactNode }) {
 function useRowClassName(interactive: boolean, focusable = interactive) {
   const grouped = use(GroupedRows);
   return cn(
-    "group/timeline-row relative w-full min-w-0 rounded-md px-0.5 text-start transition-colors",
+    "group/timeline-row relative w-full min-w-0 rounded-md px-1 text-start motion-safe:transition-colors motion-safe:duration-150",
     grouped ? "py-0.5" : "py-1",
-    interactive && "cursor-pointer hover:bg-foreground/[0.035]",
+    interactive && "cursor-pointer hover:bg-foreground/[0.045] focus-within:bg-foreground/[0.035]",
     focusable && traceFocusRing,
   );
 }
@@ -196,13 +196,13 @@ export function WorkLogDetails({
         atLiveEdgeRef.current = scrollHeight - scrollTop - clientHeight <= LIVE_EDGE_PX;
       }}
       className={cn(
-        "cursor-auto",
+        "cursor-auto motion-safe:animate-step-in",
         kind === "text"
           ? "flex max-h-96 flex-col gap-3 overflow-auto pe-2 text-sm select-text"
           : kind === "panel"
             ? "mb-2"
             : kind === "compact-panel"
-              ? "my-1 sm:ms-5.5"
+              ? "mt-1 mb-2 sm:ms-6"
               : "mt-1 sm:ms-5.5",
       )}
       onClick={(event) => event.stopPropagation()}

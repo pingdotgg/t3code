@@ -50,7 +50,7 @@ export function ToolCallsAppearanceSection() {
           disabled={selected === null}
           value={
             AsyncResult.isSuccess(preferences) &&
-            preferences.value.summarizeRunningCommands === true
+            preferences.value.summarizeRunningCommands !== false
           }
           onValueChange={(summarizeRunningCommands) =>
             void savePreferences({ summarizeRunningCommands })

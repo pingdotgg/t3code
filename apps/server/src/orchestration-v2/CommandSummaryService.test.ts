@@ -8,6 +8,7 @@ import type {
   OrchestrationV2Run,
   OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
+import { commandSummaryRevision } from "@t3tools/shared/toolActivity";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as TextGenerationOperations from "@t3tools/provider-core/server/textGenerationOperations";
 import * as DateTime from "effect/DateTime";
@@ -15,6 +16,7 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as TestClock from "effect/testing/TestClock";
 import { assert, describe, expect } from "vite-plus/test";
 
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
@@ -93,6 +95,7 @@ function makeReasoningItem(): OrchestrationV2TurnItem {
 function makeLayer(options: {
   readonly item: OrchestrationV2TurnItem | null;
   readonly reasoning?: OrchestrationV2TurnItem;
+  readonly runStatus?: OrchestrationV2Run["status"];
   readonly onGenerate: (input: {
     readonly command: string;
     readonly context?: string | undefined;
@@ -107,6 +110,7 @@ function makeLayer(options: {
   } as unknown as OrchestrationV2AppThread;
   const run = {
     id: runId,
+    status: options.runStatus ?? "running",
     modelSelection: runModel,
   } as unknown as OrchestrationV2Run;
 
@@ -221,6 +225,78 @@ describe("CommandSummaryService", () => {
         expect(result).toEqual({ summary: "Inspect commits implementing command summaries" });
         assert.equal(generateCalls, 0);
       }),
+  );
+
+  it.effect(
+    "invalidates rewritten tool input and lets a late native description supersede a generated one",
+    () =>
+      Effect.gen(function* () {
+        const command = "project-tool sync --target staging --source ./release/current";
+        const options = {
+          item: makeCommandItem({ input: command }),
+          onGenerate: ({ command }: { command: string }) =>
+            Effect.succeed({
+              summary: command.endsWith("dry-run") ? "Previewing release" : "Syncing release",
+            }),
+        };
+        yield* Effect.gen(function* () {
+          const service = yield* CommandSummaryService.CommandSummaryService;
+          const original = { threadId, itemId, revision: commandSummaryRevision(command) };
+          expect(yield* service.summarizeCommand(original)).toEqual({ summary: "Syncing release" });
+          const rewritten = command + " --dry-run";
+          options.item = makeCommandItem({ input: rewritten });
+          expect(yield* service.summarizeCommand(original)).toEqual({ summary: null });
+          expect(yield* service.summarizeCommand({ threadId, itemId })).toEqual({
+            summary: "Previewing release",
+          });
+          options.item = makeCommandItem({
+            input: rewritten,
+            description: "Validating staging release",
+          });
+          expect(yield* service.summarizeCommand({ threadId, itemId })).toEqual({
+            summary: "Validating staging release",
+          });
+        }).pipe(Effect.provide(makeLayer(options)));
+      }),
+  );
+
+  it.effect("never starts model work on an old run when history is opened", () =>
+    Effect.gen(function* () {
+      const service = yield* CommandSummaryService.CommandSummaryService;
+      expect(yield* service.summarizeCommand({ threadId, itemId })).toEqual({ summary: null });
+    }).pipe(
+      Effect.provide(
+        makeLayer({
+          item: makeCommandItem(),
+          runStatus: "completed",
+          onGenerate: () => Effect.die("unexpected generation"),
+        }),
+      ),
+    ),
+  );
+
+  it.effect("bounds slow generation and caches the fallback", () =>
+    Effect.gen(function* () {
+      const started = yield* Deferred.make<void>();
+      let calls = 0;
+      const layer = makeLayer({
+        item: makeCommandItem(),
+        onGenerate: () => {
+          calls++;
+          return Deferred.succeed(started, undefined).pipe(Effect.andThen(Effect.never));
+        },
+      });
+      yield* Effect.gen(function* () {
+        const service = yield* CommandSummaryService.CommandSummaryService;
+        const request = service.summarizeCommand({ threadId, itemId });
+        const first = yield* Effect.forkChild(request);
+        yield* Deferred.await(started);
+        yield* TestClock.adjust("5 seconds");
+        expect(yield* Fiber.join(first)).toEqual({ summary: null });
+        expect(yield* request).toEqual({ summary: null });
+        expect(calls).toBe(1);
+      }).pipe(Effect.provide(layer));
+    }),
   );
 
   it.effect("returns null cleanly when text generation fails", () =>

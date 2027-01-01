@@ -485,7 +485,7 @@ export const ClientSettingsSchema = Schema.Struct({
     Schema.withDecodingDefault(Effect.succeed(null)),
   ),
   notchMediaControls: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
-  summarizeRunningCommands: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  summarizeRunningCommands: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   htmlPreviewWidth: HtmlPreviewWidth.pipe(
     Schema.withDecodingDefault(Effect.succeed("chat" as const)),
   ),

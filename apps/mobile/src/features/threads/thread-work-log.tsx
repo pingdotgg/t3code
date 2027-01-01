@@ -1,7 +1,10 @@
 import { ProviderIcon } from "../../components/ProviderIcon";
 import { Button } from "../../components/ui/Button";
 import { ProposedPlanCard } from "./ProposedPlanCard";
-import { workRowCommandLabel } from "@t3tools/client-runtime/work-log/thread-feed";
+import {
+  workRowCommandLabel,
+  workRowCommandSummaryTarget,
+} from "@t3tools/client-runtime/work-log/thread-feed";
 import {
   WorkLogLabel,
   WorkLogBlock,
@@ -79,7 +82,6 @@ import { useMarkdownCodeHighlight } from "./markdownCodeHighlightState";
 import { highlightCommand, type HighlightedLines, withTokenStarts } from "../../lib/highlights";
 import {
   commandHighlightLanguage,
-  hasUsableCommandDescription,
   summarizeRunningCommand,
   withVisibleControlCharacters,
 } from "@t3tools/client-runtime/work-log/command-label";
@@ -142,14 +144,17 @@ import { orchestrationEnvironment } from "../../state/orchestration";
 import { useEnvironmentQuery } from "../../state/query";
 import { useLinkedEnvironments } from "../../state/peerLinks";
 import { startShimmerSteps } from "./work-shimmer-steps";
+import { ToolCallDiff, ToolChangeCount } from "./ToolCallDiff";
 import { useMcpServerIcon } from "./McpServerIconsContext";
 
 const SHIMMER_WIDTH = 72;
 const SHIMMER_ICON_AND_GAP_WIDTH = 30;
 export const THREAD_DISCLOSURE_TRANSITION_MS = 180;
-const WORK_LOG_LAYOUT_TRANSITION = LinearTransition.duration(THREAD_DISCLOSURE_TRANSITION_MS);
-const WORK_LOG_DETAIL_ENTER_TRANSITION = FadeIn.duration(140);
-const WORK_LOG_DETAIL_EXIT_TRANSITION = FadeOut.duration(120);
+const WORK_LOG_LAYOUT_TRANSITION = LinearTransition.duration(
+  THREAD_DISCLOSURE_TRANSITION_MS,
+).reduceMotion(ReduceMotion.System);
+const WORK_LOG_DETAIL_ENTER_TRANSITION = FadeIn.duration(160).reduceMotion(ReduceMotion.System);
+const WORK_LOG_DETAIL_EXIT_TRANSITION = FadeOut.duration(120).reduceMotion(ReduceMotion.System);
 type ToolIcon = NonNullable<ReturnType<typeof resolveWorkEntryToolPresentation>>["icon"];
 
 function toolSymbol(icon: ToolIcon | "brain"): WorkContentIcon {
@@ -608,6 +613,7 @@ export function ThreadWorkLog(props: ThreadWorkLogProps) {
       key={row.id}
       row={row}
       anchorKey={props.anchorKey}
+      workspaceRoot={props.workspaceRoot}
       copied={props.copiedRowId === row.id}
       detailRef={props.detailRef}
       expanded={props.expandedRows[row.id] ?? false}
@@ -1272,22 +1278,11 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
     row.projectedItem.item.type === "command_execution";
   const summarizeRunningCommands = useAtomValue(
     mobilePreferencesAtom,
-    (prefs) => AsyncResult.isSuccess(prefs) && prefs.value.summarizeRunningCommands === true,
+    (prefs) => AsyncResult.isSuccess(prefs) && prefs.value.summarizeRunningCommands !== false,
   );
-  const commandItem =
-    row.projectedItem.item.type === "command_execution" ? row.projectedItem.item : null;
   const commandModelSummary = useCommandSummary(
-    summarizeRunningCommands &&
-      !expanded &&
-      commandItem !== null &&
-      commandItem.input.trim().length > 0 &&
-      toolGroupAction(row.workEntry) !== "read" &&
-      !hasUsableCommandDescription(commandItem.input, commandItem.description)
-      ? {
-          environmentId: props.environmentId,
-          threadId: row.projectedItem.sourceThreadId,
-          itemId: row.projectedItem.sourceItemId,
-        }
+    summarizeRunningCommands && !expanded
+      ? workRowCommandSummaryTarget(row, props.environmentId)
       : null,
   );
   const fetchedDetail = useTurnItemDetail(
@@ -1518,7 +1513,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
       layout={layout}
       className="overflow-hidden"
       {...(!row.groupedToolDetail && isFreshRow(row.createdAt)
-        ? { entering: FadeIn.duration(200) }
+        ? { entering: FadeIn.duration(200).reduceMotion(ReduceMotion.System) }
         : {})}
     >
       <WorkLogPressable
@@ -1666,6 +1661,15 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
                   {answerPreview}
                 </Text>
               </View>
+            ) : shownItem.type === "file_change" ? (
+              <Text
+                selectable={false}
+                numberOfLines={expanded ? 0 : 1}
+                ellipsizeMode="middle"
+                className="min-w-0 flex-1 font-t3-medium text-sm text-foreground"
+              >
+                {displayText}
+              </Text>
             ) : (
               <WorkLogLabel
                 tone={isUsageLimit ? "warning" : iconIsDestructive ? "danger" : "default"}
@@ -1678,6 +1682,9 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
         )}
 
         <View className="shrink-0 flex-row items-center gap-px">
+          {!expanded && shownItem.type === "file_change" ? (
+            <ToolChangeCount item={shownItem} />
+          ) : null}
           {props.copied ? (
             <Text className="pr-1 font-t3-medium text-3xs text-adaptive-emerald-600-400">
               <T>Copied</T>
@@ -1878,6 +1885,9 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
             ) : null}
             {streamsOutput ? null : exitLine}
           </ScrollView>
+          {shownItem.type === "file_change" && shownItem.status === "completed" ? (
+            <ToolCallDiff item={shownItem} workspaceRoot={props.workspaceRoot} />
+          ) : null}
           {!streamsOutput &&
           shownItem.type === "command_execution" &&
           shownItem.savedOutputPath !== undefined ? (
@@ -1908,6 +1918,7 @@ export function ThreadWorkGroupToggle(props: {
   readonly hiddenCount: number;
   readonly iconSubtleColor: import("react-native").ColorValue;
   readonly summary: string;
+  readonly subjects?: string | undefined;
   readonly summaryKind: ToolGroupSummaryKind;
   readonly summaryToolIcon?: ToolIcon | "brain";
   readonly themeAppearance: "light" | "dark";
@@ -1935,14 +1946,13 @@ export function ThreadWorkGroupToggle(props: {
   const serverIcon = useMcpServerIcon(props.toolSourceKey);
   const summarizeRunningCommands = useAtomValue(
     mobilePreferencesAtom,
-    (prefs) => AsyncResult.isSuccess(prefs) && prefs.value.summarizeRunningCommands === true,
+    (prefs) => AsyncResult.isSuccess(prefs) && prefs.value.summarizeRunningCommands !== false,
   );
   const liveCommandSummary = useCommandSummary(
-    summarizeRunningCommands &&
-      !props.expanded &&
-      props.liveCommand !== undefined &&
-      !hasUsableCommandDescription(props.liveCommand.command, props.liveCommand.description)
+    summarizeRunningCommands && !props.expanded && props.liveCommand !== undefined
       ? {
+          command: props.liveCommand.command,
+          description: props.liveCommand.description,
           environmentId: props.environmentId,
           threadId: props.liveCommand.threadId,
           itemId: props.liveCommand.itemId,
@@ -1970,7 +1980,7 @@ export function ThreadWorkGroupToggle(props: {
       : props.summary;
   const toolIcon = props.toolIcon ?? serverIcon;
   const statusLabel = props.hasFailure ? gt`${{ preview: summary }}, tool call failed` : summary;
-  const accessibilityLabel = thought ? `${thought} ${statusLabel}` : statusLabel;
+  const accessibilityLabel = [thought, statusLabel, props.subjects].filter(Boolean).join(" ");
   const icon = props.summaryToolIcon
     ? toolSymbol(props.summaryToolIcon)
     : props.toolSurface
@@ -2053,6 +2063,25 @@ export function ThreadWorkGroupToggle(props: {
                 <WorkLogLabel>{summary}</WorkLogLabel>
               </>
             )}
+            {props.subjects ? (
+              <Text
+                numberOfLines={1}
+                ellipsizeMode="middle"
+                className="max-w-[45%] font-mono text-xs text-foreground-muted"
+              >
+                {props.subjects}
+              </Text>
+            ) : props.shimmer && props.hiddenCount > 1 ? (
+              <Animated.View
+                key={props.hiddenCount}
+                entering={WORK_LOG_DETAIL_ENTER_TRANSITION}
+                className="rounded-md bg-subtle px-1.5 py-0.5"
+              >
+                <Text className="text-xs tabular-nums text-foreground-muted">
+                  {props.hiddenCount}
+                </Text>
+              </Animated.View>
+            ) : null}
             <ThreadDisclosureChevron
               expanded={props.expanded}
               collapsedDirection="down"

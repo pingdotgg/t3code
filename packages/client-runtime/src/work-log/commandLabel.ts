@@ -1,5 +1,10 @@
 import { mSource, msg, type M } from "gt-i18n";
-import { usableCommandDescription } from "@t3tools/shared/toolActivity";
+import type { EnvironmentId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
+import {
+  commandCanUseModelSummary,
+  commandSummaryRevision,
+  usableCommandDescription,
+} from "@t3tools/shared/toolActivity";
 import {
   SHELL_PROGRAMS,
   SHELL_COMMAND_WRAPPERS,
@@ -20,6 +25,7 @@ type ParsedProgram = {
   readonly tokens?: readonly string[];
   readonly index?: number;
   readonly pipe?: string;
+  readonly compound?: boolean;
 };
 type CommandProgram = ParsedProgram | typeof GENERIC_COMMAND | null;
 
@@ -1791,6 +1797,11 @@ function parseCommandProgramName(
         name: tokenProgram,
         tokens,
         index,
+        ...((commandSplit.remainingCommand && commandSplit.separator !== "|") ||
+        redirections.size > 0 ||
+        syntax.hasCommandSubstitution
+          ? { compound: true }
+          : {}),
         ...(commandSplit.separator === "|" && commandSplit.remainingCommand
           ? { pipe: commandSplit.remainingCommand }
           : {}),
@@ -1903,20 +1914,55 @@ function pipeSearch(pipe: string | undefined) {
   return searchSubjects(tokens.slice(1)).query;
 }
 
-export function hasUsableCommandDescription(code: string, description?: string | null): boolean {
-  return usableCommandDescription(description, code, commandDisplayText(code)) !== undefined;
+export interface CommandSummaryTarget {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  readonly itemId: TurnItemId;
+  readonly command: string;
+  readonly description?: string | null | undefined;
+}
+
+/** A native description or a specific local intent is already the final label. Only ask
+ * the provider about longer opaque commands, and never include their contents in a query key. */
+export function commandSummaryQuery(target: CommandSummaryTarget | null) {
+  if (!target) return null;
+  const { command, description, environmentId, threadId, itemId } = target;
+  if (
+    !commandCanUseModelSummary(command) ||
+    (description && usableCommandDescription(description, command, commandDisplayText(command))) ||
+    localCommandIntent(parseProgram(command), mSource)
+  )
+    return null;
+  return { environmentId, input: { threadId, itemId, revision: commandSummaryRevision(command) } };
 }
 
 export function summarizeRunningCommand(
   code: string,
   resolve: M = mSource,
   description?: string | null,
+  completed = false,
 ): string {
-  const intent = usableCommandDescription(description, code, commandDisplayText(code));
+  const intent =
+    description && usableCommandDescription(description, code, commandDisplayText(code));
   if (intent) return intent;
-  const parsed = parseProgram(code);
-  if (!parsed || !/^[\w.+-]{1,48}$/u.test(parsed.name)) return resolve(msg("Running command"));
+  const parsed = code.length > 16_384 ? null : parseProgram(code);
+  const label = localCommandIntent(parsed, resolve);
+  if (label) return label;
+  if (!parsed || parsed.compound || !/^[\w.+-]{1,48}$/u.test(parsed.name))
+    return resolve(completed ? msg("Ran command") : msg("Running command"));
+  const program = parsed.name;
+  return resolve(completed ? msg`Ran ${{ program }}` : msg`Running ${{ program }}`);
+}
 
+function localCommandIntent(parsed: ParsedProgram | null, resolve: M) {
+  if (!parsed || parsed.compound) return undefined;
+  // Don't describe a pipeline feeding another program (e.g. xargs) as a simple read.
+  if (
+    parsed.pipe &&
+    (!/^\s*(?:head|tail|wc|sort|uniq|grep|rg|ag)(?:\s|$)/u.test(parsed.pipe) ||
+      /[;&|<>]/u.test(parsed.pipe))
+  )
+    return undefined;
   const { name: program, tokens, index = 0 } = parsed;
   const tool = program.toLowerCase().replace(/\.(?:exe|cmd)$/u, "");
   const args = tokens?.slice(index + 1) ?? [];
@@ -1948,6 +1994,13 @@ export function summarizeRunningCommand(
     if (action === "log") return resolve(msg("Reading commit history"));
   }
   if (
+    (tool === "find" || tool === "fd") &&
+    args.some((arg) =>
+      /^(?:-delete|-exec(?:dir)?|-ok(?:dir)?|-fprint[f0]?|-X|-x|--exec(?:-batch)?)$/u.test(arg),
+    )
+  )
+    return undefined;
+  if (
     tool === "ls" ||
     tool === "find" ||
     tool === "fd" ||
@@ -1968,7 +2021,13 @@ export function summarizeRunningCommand(
     if (query) return resolve(msg`Searching for ${{ label: query }}`);
     return detail(resolve(msg("Searching files")), path);
   }
-  if (tool === "cat" || tool === "head" || tool === "tail" || (tool === "sed" && first === "-n")) {
+  if (
+    tool === "cat" ||
+    tool === "head" ||
+    tool === "tail" ||
+    tool === "get-content" ||
+    (tool === "sed" && first === "-n" && /^\d+(?:,\d+)?p$/u.test(second ?? ""))
+  ) {
     const target = summaryPath(args.at(-1));
     const lines = tool === "sed" ? second?.match(/^(\d+),(\d+)p$/u) : null;
     if (target && lines)
@@ -1979,6 +2038,10 @@ export function summarizeRunningCommand(
   const testTarget = args.find((arg) => /\.(?:spec|test)\.|\.py$|\//u.test(arg));
   if (
     tool === "pytest" ||
+    (/^python(?:3(?:\.\d+)?)?$/u.test(tool) &&
+      first === "-m" &&
+      (second === "pytest" || second === "unittest")) ||
+    (tool === "node" && first === "--test") ||
     tool === "vitest" ||
     tool === "jest" ||
     (tool === "playwright" && first === "test")
@@ -1992,7 +2055,7 @@ export function summarizeRunningCommand(
     if (task === "check" || task === "lint" || task === "typecheck")
       return detail(resolve(msg("Running checks")), summaryPath(args[first === "run" ? 2 : 1]));
   }
-  return resolve(msg`Running ${{ program }}`);
+  return undefined;
 }
 
 // Escape bytes and other control characters render as invisible gaps; display

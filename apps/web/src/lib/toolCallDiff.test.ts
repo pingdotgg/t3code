@@ -1,8 +1,41 @@
+import { inlineToolDiff } from "@t3tools/client-runtime/work-log/tool-call-diff";
 import { describe, expect, it } from "vite-plus/test";
 import { getDiffLineStat, getRenderablePatch, resolveFileDiffPath } from "./diffRendering";
 import { toolCallDiff } from "./toolCallDiff";
 
 describe("toolCallDiff", () => {
+  it("keeps source line numbers and bounds the inline preview without shortening the underlying patch", () => {
+    const item = {
+      status: "completed",
+      fileName: "src/retry.ts",
+      diffStr:
+        "@@ -10,1 +10,36 @@\n-old\n" +
+        Array.from({ length: 36 }, (_, i) => "+retry(" + i + ");\n").join(""),
+    } as const;
+    const preview = inlineToolDiff(item);
+    expect(preview.slice(0, 2)).toEqual([
+      { kind: "deletion", number: 10, text: "-old" },
+      { kind: "addition", number: 10, text: "+retry(0);" },
+    ]);
+    expect(preview.at(-1)).toMatchObject({ kind: "separator", text: "…" });
+    expect(preview.length).toBeLessThan(36);
+    expect(toolCallDiff(item).patch).toContain("+retry(35);");
+    expect(inlineToolDiff({ ...item, status: "failed" })).toEqual([]);
+    expect(inlineToolDiff({ ...item, diffStr: "x".repeat(100_000) })).toEqual([]);
+  });
+  it("shows snippet changes without inventing file line numbers", () => {
+    expect(
+      inlineToolDiff({
+        status: "completed",
+        fileName: "file.ts",
+        oldStr: "let a = 1;",
+        newStr: "let a = 2;",
+      }),
+    ).toEqual([
+      { kind: "deletion", number: null, text: "-let a = 1;" },
+      { kind: "addition", number: null, text: "+let a = 2;" },
+    ]);
+  });
   it("builds a diff from the before and after snippets of a completed edit", () => {
     const { patch, content } = toolCallDiff(
       {

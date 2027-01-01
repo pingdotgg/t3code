@@ -44,6 +44,7 @@ import { useMarkdownPreviewStyles } from "../files/FileMarkdownPreview";
 import type { LinkedThreadRouteParams } from "./linkedThreadRoute";
 import { ReadOnlyComposerBar } from "./ReadOnlyComposerBar";
 import { ThreadInspectorHeader, type ThreadInspectorPresentation } from "./thread-inspector-header";
+import { ToolCallDiff } from "./ToolCallDiff";
 import { CommandOutputNotice } from "./thread-command-output";
 import { useOpenLinkedThread } from "./useOpenLinkedThread";
 
@@ -126,6 +127,9 @@ function ActivityRow(props: {
         <Text className="mt-1 font-mono text-xs text-danger-foreground">
           exit {detail.exitCode}
         </Text>
+      ) : null}
+      {open && shownItem.type === "file_change" && shownItem.status === "completed" ? (
+        <ToolCallDiff item={shownItem} />
       ) : null}
       {open && shownItem.type === "command_execution" && shownItem.savedOutputPath !== undefined ? (
         <CommandOutputNotice path={shownItem.savedOutputPath} />

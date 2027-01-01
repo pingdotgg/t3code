@@ -1169,6 +1169,11 @@ describe("buildThreadFeed", () => {
       buildThreadFeed([projected(userMessage(), 0), projected(item, 1)]),
       null,
       new Set([runId]),
+      new Set(),
+      null,
+      false,
+      undefined,
+      { toolCallVisibility: "showAll", revealedMessageId: null, summarizeRunningCommands: false },
     );
     expect(presented.find((entry) => entry.type === "activity-group")).toMatchObject({
       activities: [{ groupStandIn: { label: `echo ${"x".repeat(195)}...` } }],
@@ -2038,9 +2043,9 @@ describe("buildThreadFeed", () => {
     );
     expect(presented.find((entry) => entry.type === "activity-group")).toMatchObject({
       id: "live-activity-row",
-      activities: [{ live: true, groupStandIn: { label: "vp check" } }],
+      activities: [{ live: true, groupStandIn: { label: "Running checks" } }],
     });
-    const summarized = deriveThreadFeedPresentation(
+    const optedOut = deriveThreadFeedPresentation(
       feed,
       null,
       new Set(),
@@ -2048,10 +2053,10 @@ describe("buildThreadFeed", () => {
       startedAt,
       true,
       undefined,
-      { toolCallVisibility: "showAll", revealedMessageId: null, summarizeRunningCommands: true },
+      { toolCallVisibility: "showAll", revealedMessageId: null, summarizeRunningCommands: false },
     );
-    expect(summarized.find((entry) => entry.type === "activity-group")).toMatchObject({
-      activities: [{ live: true, groupStandIn: { label: "Running checks" } }],
+    expect(optedOut.find((entry) => entry.type === "activity-group")).toMatchObject({
+      activities: [{ live: true, groupStandIn: { label: "vp check" } }],
     });
     expect(presented.some((entry) => entry.type === "thinking")).toBe(false);
 
@@ -2080,7 +2085,7 @@ describe("buildThreadFeed", () => {
     );
     const completedGroup = completedSummarized.find((entry) => entry.type === "activity-group");
     expect(completedGroup).toMatchObject({
-      activities: [{ groupStandIn: { label: "Running oneios-tool" } }],
+      activities: [{ groupStandIn: { label: "Ran oneios-tool" } }],
     });
     const completedActivity =
       completedGroup?.type === "activity-group" ? completedGroup.activities[0] : undefined;
@@ -2790,7 +2795,7 @@ it("stops stranded thinking after a steer and follows the next thought or tool",
     expect(live[0]).toMatchObject(
       items.at(-1)!.type === "reasoning"
         ? { summary: "Thinking", thought: "next-thought" }
-        : { summary: "vp check" },
+        : { summary: "Running checks" },
     );
   }
   expect(first.status).toBe("running");
@@ -4345,7 +4350,7 @@ it("names the running command while a Read sent with it waits its turn", () => {
 
   expect(feed.find((entry) => entry.type === "work-toggle")).toMatchObject({
     live: true,
-    summary: "vp check",
+    summary: "Running checks",
   });
 });
 

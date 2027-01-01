@@ -11,10 +11,14 @@ import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { formatMessageTimestamp } from "@t3tools/shared/messageTimestamp";
 import { commandNotificationLabel } from "@t3tools/shared/toolActivity";
 import {
-  hasUsableCommandDescription,
+  commandSummaryQuery,
+  type CommandSummaryTarget,
   summarizeRunningCommand,
 } from "@t3tools/client-runtime/work-log/command-label";
-import { workRowCommandLabel } from "@t3tools/client-runtime/work-log/thread-feed";
+import {
+  workRowCommandLabel,
+  workRowCommandSummaryTarget,
+} from "@t3tools/client-runtime/work-log/thread-feed";
 import { notificationChildThreadId } from "@t3tools/client-runtime/state/thread-execution";
 import { subagentThreadTarget } from "@t3tools/client-runtime/state/thread-subagents";
 import {
@@ -51,13 +55,7 @@ import {
   toolGroupAction,
 } from "@t3tools/client-runtime/work-log/presentation";
 import type { AssistantCitation } from "@t3tools/contracts/assistantCitations";
-import {
-  type EnvironmentId,
-  type RunId,
-  type ThreadId,
-  type TurnItemId,
-  MessageId,
-} from "@t3tools/contracts/baseSchemas";
+import { type EnvironmentId, type RunId, MessageId } from "@t3tools/contracts/baseSchemas";
 import type { ToolActivityIcon } from "@t3tools/contracts/providerRuntime";
 import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import type { ReviewCommentContextRecord } from "@t3tools/contracts/composerContext";
@@ -85,13 +83,14 @@ import {
   type ReactNode,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
 } from "react";
 import { useSecondClock } from "../../lib/useSecondClock.ts";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
-import { Text, View } from "nitro-ui-renderer";
+import { AnimationCurve, Text, View, type ViewRef } from "nitro-ui-renderer";
 import type { View as NativeView } from "nitro-ui-renderer/hybrids";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
@@ -113,7 +112,7 @@ import { resolveUserMessageIntentBadge } from "./userMessageIntentBadge.ts";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { Shimmer } from "../../ui/Shimmer.tsx";
 import { colorWithAlpha, type Theme, useTheme } from "../../ui/theme.ts";
-import { alert, prompt } from "../../ui/uikit.ts";
+import { alert, prompt, reducesMotion } from "../../ui/uikit.ts";
 import { AgentRequestCard, isAgentRequestActivityGroup } from "./AgentRequestCards.tsx";
 import { VoiceMessage } from "./AttachmentStrip.tsx";
 import {
@@ -125,6 +124,7 @@ import {
 } from "./AssistantCitationSheet.tsx";
 import { CopyButton, COPY_FEEDBACK_MS, COPY_LAYOUT_30 } from "./CopyButton.tsx";
 import { renderArtifactTemplate } from "./ArtifactTemplateCard.tsx";
+import { ToolCallDiff, ToolChangeCount } from "./ToolCallDiff.tsx";
 import { ForkButton } from "./ForkButton.tsx";
 import { GuestBubbleTint, GuestMessageName } from "./guestMessageStyle.tsx";
 import { MessageMarkdown, useThreadLinkPress } from "./MessageMarkdown.tsx";
@@ -1305,20 +1305,10 @@ const NO_COMMAND_SUMMARY_ATOM = Atom.make<
   AsyncResult.AsyncResult<{ readonly summary: string | null }, never>
 >(AsyncResult.initial());
 
-function useCommandSummary(
-  target: {
-    readonly environmentId: EnvironmentId;
-    readonly threadId: ThreadId;
-    readonly itemId: TurnItemId;
-  } | null,
-): string | null {
+function useCommandSummary(target: CommandSummaryTarget | null): string | null {
+  const query = commandSummaryQuery(target);
   const result = useAtomValue(
-    target === null
-      ? NO_COMMAND_SUMMARY_ATOM
-      : orchestrationEnvironment.commandSummary({
-          environmentId: target.environmentId,
-          input: { threadId: target.threadId, itemId: target.itemId },
-        }),
+    query ? orchestrationEnvironment.commandSummary(query) : NO_COMMAND_SUMMARY_ATOM,
   );
   return AsyncResult.isSuccess(result) ? result.value.summary : null;
 }
@@ -1336,11 +1326,10 @@ const WorkToggle = memo(function WorkToggle(props: {
   );
   const liveCommand = entry.liveCommand;
   const liveCommandSummary = useCommandSummary(
-    summarizeRunningCommands &&
-      !entry.expanded &&
-      liveCommand !== undefined &&
-      !hasUsableCommandDescription(liveCommand.command, liveCommand.description)
+    summarizeRunningCommands && !entry.expanded && liveCommand !== undefined
       ? {
+          command: liveCommand.command,
+          description: liveCommand.description,
           environmentId: threadRef.environmentId,
           threadId: liveCommand.threadId,
           itemId: liveCommand.itemId,
@@ -1400,11 +1389,40 @@ const WorkToggle = memo(function WorkToggle(props: {
           toolIcon={entry.toolIcon ?? serverIcon}
           environmentId={threadRef.environmentId}
         />
+        {entry.subjects ? (
+          <Text fontSize={12} color={theme.muted} layout={{ maxWidth: "45%" }} numberOfLines={1}>
+            {entry.subjects}
+          </Text>
+        ) : entry.shimmer && entry.hiddenCount > 1 ? (
+          <TimelineReveal key={String(entry.hiddenCount)}>
+            <Text fontSize={12} color={theme.muted}>
+              {String(entry.hiddenCount)}
+            </Text>
+          </TimelineReveal>
+        ) : null}
         <Chevron expanded={entry.expanded} collapsed="down" size={11} />
       </Pressable>
     </View>
   );
 });
+
+function TimelineReveal({ children }: { readonly children: ReactNode }) {
+  const ref = useRef<ViewRef | null>(null);
+  // Run the disclosure on the native view when it mounts.
+  useLayoutEffect(() => {
+    const view = ref.current;
+    if (!view || reducesMotion()) return;
+    view.opacity = 0;
+    view.setTranslation(0, 4, 0);
+    const animator = view.animate(0.18, AnimationCurve.EaseOut, () => {
+      view.opacity = 1;
+      view.setTranslation(0, 0, 0);
+    });
+    animator.startAnimation();
+    return () => animator.stopAnimation(true);
+  }, []);
+  return <View ref={ref}>{children}</View>;
+}
 
 function detailTarget(environmentId: EnvironmentId, row: OrchestrationV2ProjectedTurnItem) {
   return orchestrationEnvironment.turnItem({
@@ -1432,6 +1450,9 @@ export function DetailText(props: {
   readonly tone?: "muted" | "foreground" | "danger";
 }) {
   const theme = useTheme();
+  const m = useMessages();
+  const [expanded, setExpanded] = useState(false);
+  const preview = useMemo(() => tail(props.text), [props.text]);
   const color =
     props.tone === "danger"
       ? theme.danger
@@ -1439,9 +1460,18 @@ export function DetailText(props: {
         ? theme.foreground
         : theme.muted;
   return (
-    <Text fontSize={12} lineHeight={17} color={color}>
-      {tail(props.text)}
-    </Text>
+    <>
+      <Text fontSize={12} lineHeight={17} color={color}>
+        {expanded ? props.text : preview}
+      </Text>
+      {preview !== props.text ? (
+        <Button
+          tone="text"
+          label={expanded ? m(msg("Show less")) : m(msg("Show more"))}
+          onPress={() => setExpanded(!expanded)}
+        />
+      ) : null}
+    </>
   );
 }
 
@@ -1550,12 +1580,22 @@ function WorkRowDetail(props: {
       ].filter((line): line is string => Boolean(line))
     : [];
   return (
-    <View layout={{ paddingLeft: 28, paddingTop: 2, paddingBottom: 4, gap: 6 }}>
+    <View
+      layout={{
+        paddingLeft: shown.type === "file_change" ? 0 : 28,
+        paddingTop: 2,
+        paddingBottom: 4,
+        gap: 6,
+      }}
+    >
       {lines.map((line) => (
         <DetailText key={line} text={line} tone="foreground" />
       ))}
       {fullDetail ? <DetailText text={fullDetail} /> : null}
       {output ? <DetailText text={output} /> : null}
+      {shown.type === "file_change" && shown.status === "completed" ? (
+        <ToolCallDiff item={shown} workspaceRoot={workspaceRoot} />
+      ) : null}
       {shown.type === "command_execution" && shown.savedOutputPath !== undefined ? (
         <CommandOutputNotice path={shown.savedOutputPath} />
       ) : null}
@@ -1689,17 +1729,8 @@ const WorkRow = memo(function WorkRow(props: {
     (prefs) => prefs.summarizeRunningCommands,
   );
   const commandModelSummary = useCommandSummary(
-    summarizeRunningCommands &&
-      !expanded &&
-      item.type === "command_execution" &&
-      item.input.trim().length > 0 &&
-      toolGroupAction(row.workEntry) !== "read" &&
-      !hasUsableCommandDescription(item.input, item.description)
-      ? {
-          environmentId: threadRef.environmentId,
-          threadId: row.projectedItem.sourceThreadId,
-          itemId: row.projectedItem.sourceItemId,
-        }
+    summarizeRunningCommands && !expanded
+      ? workRowCommandSummaryTarget(row, threadRef.environmentId)
       : null,
   );
   const liveReasoningText = useAtomValue(
@@ -1870,7 +1901,7 @@ const WorkRow = memo(function WorkRow(props: {
           ) : (
             <Text
               fontSize={14}
-              color={tone ?? theme.muted}
+              color={tone ?? (item.type === "file_change" ? theme.foreground : theme.muted)}
               numberOfLines={expanded || notifiedThreadId !== undefined ? 0 : 1}
               layout={FLEX_ONE}
             >
@@ -1879,6 +1910,7 @@ const WorkRow = memo(function WorkRow(props: {
           )}
         </>
       )}
+      {!expanded && item.type === "file_change" ? <ToolChangeCount item={item} /> : null}
       {copied ? (
         <Text fontSize={10} fontWeight="medium" color={theme.online}>
           {m(msg("Copied"))}
@@ -1921,10 +1953,14 @@ const WorkRow = memo(function WorkRow(props: {
       ) : (
         header
       )}
-      {!expanded || heading ? null : row.fetchesDetail ? (
-        <FetchedWorkRowDetail row={row} />
-      ) : (
-        <WorkRowDetail row={row} fetched={null} liveReasoningText={liveReasoningText} />
+      {!expanded || heading ? null : (
+        <TimelineReveal>
+          {row.fetchesDetail ? (
+            <FetchedWorkRowDetail row={row} />
+          ) : (
+            <WorkRowDetail row={row} fetched={null} liveReasoningText={liveReasoningText} />
+          )}
+        </TimelineReveal>
       )}
     </View>
   );
@@ -2070,6 +2106,7 @@ function Subagents({
         return (
           <Pressable
             key={agent.id}
+            disabled={target === null}
             onPress={() => {
               if (target) openAgentThread(target, presentation.title);
             }}
@@ -2078,20 +2115,33 @@ function Subagents({
             <View layout={ICON_SLOT}>
               <AgentMark item={agent} />
             </View>
-            <Text
-              fontSize={14}
-              fontWeight="medium"
-              color={theme.foreground}
-              numberOfLines={1}
-              iosRenderer="label"
-              layout={{ flex: 1 }}
-            >
-              {presentation.title}
-            </Text>
+            <View layout={{ flex: 1, gap: 2, paddingVertical: 6 }}>
+              <Text
+                fontSize={14}
+                fontWeight="medium"
+                color={theme.foreground}
+                numberOfLines={1}
+                iosRenderer="label"
+              >
+                {presentation.title}
+              </Text>
+              {presentation.runsOn ||
+              (presentation.detail && presentation.detail !== presentation.title) ? (
+                <Text fontSize={12} color={theme.muted} numberOfLines={1} iosRenderer="label">
+                  {[
+                    presentation.runsOn,
+                    presentation.detail !== presentation.title ? presentation.detail : null,
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")}
+                </Text>
+              ) : null}
+            </View>
             <Text fontSize={12} color={theme.muted} numberOfLines={1} iosRenderer="label">
               {presentation.statusLabel}
             </Text>
             <SubagentStatusDot tone={presentation.tone} />
+            {target ? <Icon name="chevron.right" size={11} color={theme.iconSubtle} /> : null}
           </Pressable>
         );
       })}

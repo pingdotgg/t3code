@@ -1,4 +1,8 @@
 import {
+  commandSummaryQuery,
+  type CommandSummaryTarget,
+} from "@t3tools/client-runtime/work-log/command-label";
+import {
   legacyThreadPullRequestKey,
   threadPullRequestKeyOf,
 } from "@t3tools/client-runtime/thread-pull-requests";
@@ -19,8 +23,6 @@ import {
 import {
   type EnvironmentId,
   type ProjectId,
-  type ThreadId,
-  type TurnItemId,
   trimAsciiWhitespace,
 } from "@t3tools/contracts/baseSchemas";
 import type { VcsListRefsInput, VcsListRefsResult, VcsRef } from "@t3tools/contracts/git";
@@ -586,20 +588,8 @@ export function useTurnItemDetail(
   );
 }
 
-export function useCommandSummary(
-  target: {
-    readonly environmentId: EnvironmentId;
-    readonly threadId: ThreadId;
-    readonly itemId: TurnItemId;
-  } | null,
-): string | null {
-  const result = useEnvironmentQuery(
-    target === null
-      ? null
-      : orchestrationEnvironment.commandSummary({
-          environmentId: target.environmentId,
-          input: { threadId: target.threadId, itemId: target.itemId },
-        }),
-  );
+export function useCommandSummary(target: CommandSummaryTarget | null): string | null {
+  const query = commandSummaryQuery(target);
+  const result = useEnvironmentQuery(query ? orchestrationEnvironment.commandSummary(query) : null);
   return result.data?.summary ?? null;
 }

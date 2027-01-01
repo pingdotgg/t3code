@@ -7,11 +7,12 @@ import {
   TraceIcon,
   TraceDescription,
 } from "../ui/trace";
+import { DiffStatLabel } from "./DiffStatLabel";
 import { Plan } from "./TaskSteps";
 import { ShellCommandText } from "./ShellCommandBlock";
 import {
   commandDisplayText,
-  hasUsableCommandDescription,
+  withVisibleControlCharacters,
   summarizeRunningCommand,
 } from "@t3tools/client-runtime/work-log/command-label";
 import { referenceDragProps } from "./referenceDrag";
@@ -441,28 +442,37 @@ function TerminalRow(
   const exit = command.exitCode;
   const failed =
     workEntryDisplayIndicatesToolFailure(workEntry) || (exit !== undefined && exit !== 0);
-  const enabled = useClientSettings((settings) => settings.summarizeRunningCommands);
-  const summarize = enabled;
+  const summariesEnabled = useClientSettings((settings) => settings.summarizeRunningCommands);
   const { expanded, setExpanded } = useEntryDisclosure(props, false);
+  // A provider can stop a turn before it sends its final tool event.
+  const summarize =
+    summariesEnabled &&
+    !expanded &&
+    !failed &&
+    (workEntry.toolLifecycleStatus === "completed" || props.running === true);
   const projectedItem = workEntry.projectedItem;
   const modelSummary = useCommandSummary(
-    summarize &&
-      !expanded &&
-      ctx.turnItemSource === undefined &&
-      projectedItem !== undefined &&
-      !hasUsableCommandDescription(command.input, command.description)
+    summarize && ctx.turnItemSource === undefined && projectedItem !== undefined
       ? {
+          command: command.input,
+          description: command.description,
           environmentId: ctx.activeThreadEnvironmentId,
           threadId: projectedItem.sourceThreadId,
           itemId: projectedItem.sourceItemId,
         }
       : null,
   );
-  const summary =
-    summarize && !expanded
-      ? summarizeRunningCommand(command.input, m, modelSummary ?? command.description)
-      : null;
-  const code = commandDisplayText(command.input);
+  const summary = summarize
+    ? summarizeRunningCommand(
+        command.input,
+        m,
+        modelSummary ?? command.description,
+        command.status === "completed",
+      )
+    : null;
+  const code = expanded
+    ? withVisibleControlCharacters(command.input)
+    : (summary ?? commandDisplayText(command.input));
   return (
     <TraceCollapsible
       open={expanded}
@@ -470,7 +480,12 @@ function TerminalRow(
       data-v2-item-type="command_execution"
       data-v2-item-visibility={workEntry.projectedItem?.visibility}
     >
-      <div className="group/timeline-row flex min-h-6 min-w-0 items-center gap-2">
+      <div
+        className={cn(
+          "group/timeline-row flex min-h-6 min-w-0 items-center gap-2 rounded-md px-1 hover:bg-foreground/[0.045] motion-safe:transition-colors",
+          expanded && "bg-foreground/[0.035]",
+        )}
+      >
         <TraceCollapsibleTrigger
           data-work-entry-id={workEntry.id}
           aria-busy={props.live || undefined}
@@ -486,7 +501,7 @@ function TerminalRow(
             }
           }}
         >
-          <TraceLine status={failed ? "error" : props.live ? "running" : undefined}>
+          <TraceLine status={failed ? "error" : props.running ? "running" : undefined}>
             <TraceIcon>
               <TerminalIcon />
             </TraceIcon>
@@ -503,7 +518,9 @@ function TerminalRow(
                 }
               >
                 {summary ? (
-                  <span className="select-text">{summary}</span>
+                  <span className="select-text">
+                    <ToolActionLabel label={summary} />
+                  </span>
                 ) : (
                   <bdi
                     dir="ltr"
@@ -533,7 +550,7 @@ function TerminalRow(
           className="ms-auto"
         />
       </div>
-      <TraceCollapsibleContent>
+      <TraceCollapsibleContent compact>
         {workEntry.projectedItem ? (
           <V2ItemInspector
             projectedItem={workEntry.projectedItem}
@@ -1015,7 +1032,10 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
                   }
                   wrap={wrapLabel}
                 >
-                  {workEntry.itemType === "dynamic_tool" || workEntry.itemType === "web_search" ? (
+                  {item?.type === "file_change" ? (
+                    <bdi className="font-medium text-foreground/90">{previewText}</bdi>
+                  ) : workEntry.itemType === "dynamic_tool" ||
+                    workEntry.itemType === "web_search" ? (
                     <ToolActionLabel label={previewText} />
                   ) : (
                     previewText
@@ -1061,6 +1081,16 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
       }
       trailing={
         <>
+          {!expanded &&
+          item?.type === "file_change" &&
+          (item.additions !== undefined || item.deletions !== undefined) ? (
+            <DiffStatLabel
+              additions={item.additions ?? 0}
+              deletions={item.deletions ?? 0}
+              layout="inline"
+              className="shrink-0 text-xs"
+            />
+          ) : null}
           {item?.type === "command_execution" &&
           item.exitCode !== undefined &&
           item.exitCode !== 0 ? (

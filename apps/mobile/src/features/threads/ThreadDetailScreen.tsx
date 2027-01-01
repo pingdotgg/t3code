@@ -1864,7 +1864,7 @@ function ThreadDetailBody(
   const feedProps = {
     toolCallVisibility,
     summarizeRunningCommands:
-      AsyncResult.isSuccess(preferences) && preferences.value.summarizeRunningCommands === true,
+      AsyncResult.isSuccess(preferences) && preferences.value.summarizeRunningCommands !== false,
     foldBackgroundUpdates,
     windowsHost: props.serverConfig?.environment.platform.os === "windows",
     environmentId: props.environmentId,

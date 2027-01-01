@@ -386,6 +386,14 @@ export function turnItemNeedsDetailFetch(item: OrchestrationV2TurnItem): boolean
       return item.promptOmitted === true || item.resultOmitted === true;
     case "checkpoint":
       return item.filesOmitted === true;
+    case "file_change":
+      // Live projections omit patch bodies. A failed edit may carry an error in diffStr.
+      return (
+        item.status === "completed" &&
+        item.diffStr === undefined &&
+        item.oldStr === undefined &&
+        item.newStr === undefined
+      );
     case "command_execution":
       return item.outputOmitted === true;
     case "dynamic_tool":
