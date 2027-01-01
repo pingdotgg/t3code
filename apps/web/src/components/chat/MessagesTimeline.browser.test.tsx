@@ -61,7 +61,7 @@ import { wordsHast } from "~/markdown/wordsHast";
 import { TimelineRowCtx } from "./timelineRowContext";
 import { collectThreadFindRanges } from "./threadFindHighlights";
 import { __setClientSettingsForTests } from "../../hooks/useSettings";
-import { rememberTimelinePosition } from "./timelineScrollAnchoring";
+import { readTimelinePosition, rememberTimelinePosition } from "./timelineScrollAnchoring";
 import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
 
 const environmentQuery = vi.hoisted(() => ({
@@ -1791,16 +1791,17 @@ describe("MessagesTimeline citations", () => {
       .not.toBeInTheDocument();
   });
 
-  /** Reopens a thread whose one-screen old copy gains a row before the catch-up lands. */
-  async function reopenShortCopy(atEnd: boolean) {
+  it.each([
+    ["lands at the end without gliding", true],
+    ["returns to the reading position", false],
+  ])("%s when a short old copy catches up", async (_name, atEnd) => {
     setup();
     const routeThreadKey = `environment-local:thread-reopen-${Math.random().toString(36).slice(2)}`;
     const prompt = message("Do the task", {}, "reopen-prompt");
-    rememberTimelinePosition(
-      routeThreadKey,
-      { rowId: prompt.id, offsetWithinRow: -12, scrollOffset: 0, atEnd },
-      atEnd,
-    );
+    const nextPrompt = message("Then check it", {}, "reopen-next-prompt");
+    // The old copy does not hold the reply the reader was in.
+    const reading = { rowId: "entry-reopen-result", offsetWithinRow: 600, scrollOffset: 800 };
+    rememberTimelinePosition(routeThreadKey, { ...reading, atEnd }, atEnd);
     const timeline = (key: string, entries: Entry[], syncing: boolean) => (
       <CitationFollowTimeline
         entries={entries}
@@ -1810,7 +1811,7 @@ describe("MessagesTimeline citations", () => {
         syncing={syncing}
       />
     );
-    const screen = await renderElement(
+    await using screen = await renderElement(
       timeline(`${routeThreadKey}-other`, [message("Other", {}, "reopen-other")], false),
     );
     const viewport = screen.container.querySelector<HTMLElement>(".messages-timeline-scroll")!;
@@ -1818,9 +1819,8 @@ describe("MessagesTimeline citations", () => {
     using scrollTo = vi.spyOn(viewport, "scrollTo");
     await screen.rerender(timeline(routeThreadKey, [prompt], true));
     await expect.element(screen.getByText("Do the task", { exact: true })).toBeVisible();
-    const nextPrompt = message("Then check it", {}, "reopen-next-prompt");
     await screen.rerender(timeline(routeThreadKey, [prompt, nextPrompt], true));
-    // The minimap marks rows in view only once the saved position is restored.
+    // The minimap marks rows in view only once the old copy is positioned.
     await vi.waitFor(() =>
       expect(screen.container.querySelector('[data-in-view="true"]')).not.toBeNull(),
     );
@@ -1840,28 +1840,17 @@ describe("MessagesTimeline citations", () => {
       ),
     );
     await vi.waitFor(() => {
-      expect(viewport.scrollHeight).toBeGreaterThan(viewport.clientHeight * 4);
-      if (atEnd) expect(viewport.scrollTop).toBeGreaterThan(0);
+      const row = screen.container.querySelector(`[data-timeline-row-id="${reading.rowId}"]`)!;
+      const offset = atEnd
+        ? viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop
+        : viewport.getBoundingClientRect().top - row.getBoundingClientRect().top - 600;
+      expect(viewport.scrollTop).toBeGreaterThan(0);
+      expect(Math.abs(offset)).toBeLessThanOrEqual(1);
     });
     expect(scrollTo).not.toHaveBeenCalledWith(expect.objectContaining({ behavior: "smooth" }));
-    return { screen, viewport };
-  }
-
-  it("lands at the end without gliding when a short old copy catches up", async () => {
-    const { screen, viewport } = await reopenShortCopy(true);
-    await using _screen = screen;
-    await vi.waitFor(() =>
-      expect(
-        viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop,
-      ).toBeLessThanOrEqual(1),
-    );
-  });
-
-  it("keeps the reading position when a short old copy catches up", async () => {
-    const { screen, viewport } = await reopenShortCopy(false);
-    await using _screen = screen;
-    await expect.element(screen.getByRole("button", { name: "Scroll to end" })).toBeVisible();
-    expect(viewport.scrollTop).toBe(0);
+    await vi.waitFor(() => expect(readTimelinePosition(routeThreadKey)?.atEnd).toBe(atEnd));
+    if (!atEnd)
+      await expect.element(screen.getByRole("button", { name: "Scroll to end" })).toBeVisible();
   });
 
   it("shows Scroll to end after a text selection drag scrolls the timeline up", async () => {

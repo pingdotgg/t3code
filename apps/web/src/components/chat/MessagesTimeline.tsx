@@ -296,6 +296,8 @@ interface MessagesTimelineProps {
   isWorking: boolean;
   /** The thread is catching up from a cached copy, whose working state may be stale. */
   syncing?: boolean;
+  /** Messages newer than the shown copy may still arrive, also where the thread reads live. */
+  catchingUp?: boolean;
   runlessWorkActive?: boolean;
   activeTurnStartedAt?: string | null;
   /** Replaces "Thinking" while the active run's provider has not started a turn. */
@@ -441,6 +443,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   onReplyToResponse,
   isWorking,
   syncing = false,
+  catchingUp = syncing,
   runlessWorkActive = false,
   activeTurnStartedAt = null,
   providerStartingLabel = null,
@@ -559,6 +562,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
   );
   const restoringThreadPosition = positionedThreadKey !== listIdentityKey;
   const [alignedThreadKey, setAlignedThreadKey] = useState<string | null>(null);
+  /** The thread whose old copy cannot show its opening position, until the catch-up lands. */
+  const [awaitingCatchUpKey, setAwaitingCatchUpKey] = useState<string | null>(null);
   const ownerWindow = useOwnerWindow();
   const prefersReducedMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
   const [settlingListIdentity, setSettlingListIdentity] = useState<string | null>(listIdentityKey);
@@ -582,6 +587,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
       findOpenAtOpening: findOpen,
     });
     setPositionedThreadKey(null);
+    setAwaitingCatchUpKey(null);
     setSettlingListIdentity(listIdentityKey);
     // A viewer pinned in another thread must not keep live follow off here,
     // nor when that thread comes back.
@@ -829,13 +835,15 @@ const ConversationTimeline = memo(function ConversationTimeline({
     });
   }
   const insetSettling = insetShrink.rows === rows;
-  // The commit that ends a sync brings everything the old copy missed, so the end follows
-  // instantly until those rows are laid out.
+  // The commit that ends a catch-up brings everything the old copy missed, so the end follows
+  // instantly until those rows are laid out. Only a working thread follows smoothly.
+  const workCatchingUp = isWorking && catchingUp;
   const [catchUp, setCatchUp] = useState({
-    syncing,
+    active: workCatchingUp,
     rows: null as ReadonlyArray<MessagesTimelineRow> | null,
   });
-  if (catchUp.syncing !== syncing) setCatchUp({ syncing, rows: syncing ? null : rows });
+  if (catchUp.active !== workCatchingUp)
+    setCatchUp({ active: workCatchingUp, rows: workCatchingUp ? null : rows });
   const catchUpSettling = catchUp.rows === rows;
   const readAloudSettings = useClientSettings((settings) => settings.readAloud);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Lends the read-aloud player a way back to a reply that virtualization unmounted.
@@ -959,6 +967,11 @@ const ConversationTimeline = memo(function ConversationTimeline({
   ) {
     setHeldOpeningTarget(null);
   }
+  // A message sent while the opening position waits owns the position instead.
+  if (awaitingCatchUpKey === listIdentityKey && anchorMessageId !== null) {
+    setAwaitingCatchUpKey(null);
+    setPositionedThreadKey(listIdentityKey);
+  }
   // Z: syncs LegendList's scroll position with which thread it shows. The list
   // is not keyed per thread and reports no "new data" event, and the restore
   // must land before paint, after LegendList's own layout effects applied the
@@ -978,6 +991,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
       anchorLastUserMessage,
       citationPending: citationRequest !== null,
       releaseForFind: findOpenAtOpening,
+      catchingUp,
+      onAwaitCatchUp: () => setAwaitingCatchUpKey(listIdentityKey),
       onLeftEnd: reportLeftEnd,
       onAnchored: (target) => setHeldOpeningTarget({ identity: listIdentityKey, target }),
       onAligned: () => setAlignedThreadKey(listIdentityKey),
@@ -986,6 +1001,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   }, [
     anchorLastUserMessage,
     attachedViewport,
+    catchingUp,
     citationRequest,
     findOpenAtOpening,
     listIdentityKey,
@@ -1109,9 +1125,10 @@ const ConversationTimeline = memo(function ConversationTimeline({
     size: true,
   };
 
+  const minimapPositioned = !restoringThreadPosition || awaitingCatchUpKey === listIdentityKey;
   const refreshMinimap = useStableCallback(() => {
     const state = listRef.current?.getState?.();
-    if (restoringThreadPosition || state?.data !== rows) return;
+    if (!minimapPositioned || state?.data !== rows) return;
     if (!state || minimapItems.length === 0) {
       return;
     }
@@ -1183,8 +1200,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the minimap skips refreshes until the restore commits, and the restore can land without a scroll event
   useLayoutEffect(() => {
-    if (!restoringThreadPosition) scheduleMinimapRefresh();
-  }, [restoringThreadPosition, scheduleMinimapRefresh]);
+    if (minimapPositioned) scheduleMinimapRefresh();
+  }, [minimapPositioned, scheduleMinimapRefresh]);
 
   // The measurement the last remember wrote, so a follow release can rewrite
   // it without reading render state from a listener.
@@ -1317,14 +1334,10 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const dispatchHistoryAutoLoadStable = useStableCallback(dispatchHistoryAutoLoad);
 
   const handleScroll = () => {
-    const state = listRef.current?.getState?.();
-    if (restoringThreadPosition || state?.data !== rows) return;
-    // An old copy that fits the screen is at its end wherever the reader left the thread.
-    const endUnknown =
-      syncing && !liveFollowEnabled && resolveTimelineIsAtEnd({ ...state, scroll: 0 }) === true;
-    if (!endUnknown) {
-      const isAtEnd = rememberPosition(liveFollowEnabled && !anchoredEndSpace);
-      if (isAtEnd !== undefined && !citationPositioning) onIsAtEndChange(isAtEnd);
+    if (restoringThreadPosition || listRef.current?.getState?.().data !== rows) return;
+    const isAtEnd = rememberPosition(liveFollowEnabled && !anchoredEndSpace);
+    if (isAtEnd !== undefined && !citationPositioning) {
+      onIsAtEndChange(isAtEnd);
     }
     scheduleMinimapRefresh();
     if (historyControls !== undefined || historyAutoLoadRef.current.phase !== "idle") {
@@ -1332,12 +1345,6 @@ const ConversationTimeline = memo(function ConversationTimeline({
     }
   };
   const handleScrollStable = useStableCallback(handleScroll);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- end reports are held while a short old copy syncs, and a sync that adds nothing emits no scroll event
-  useEffect(() => {
-    if (syncing) return;
-    const frame = ownerWindow.requestAnimationFrame(handleScrollStable);
-    return () => ownerWindow.cancelAnimationFrame(frame);
-  }, [handleScrollStable, ownerWindow, syncing]);
   const historyHasMore = historyControls?.hasMoreHistory ?? false;
   const historyLoading = historyControls?.loading ?? false;
   const historyError = historyControls?.error ?? null;
@@ -1464,7 +1471,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     fullscreenAppRowId !== null
       ? false
       : isWorking &&
-          !syncing &&
+          !catchingUp &&
           !prefersReducedMotion &&
           settlingListIdentity === null &&
           !insetSettling &&

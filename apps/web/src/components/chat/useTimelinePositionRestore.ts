@@ -1,7 +1,7 @@
 import type { LegendListRef } from "@legendapp/list/react";
 import { CHAT_LIST_ANCHOR_OFFSET } from "@t3tools/shared/chatList";
 import { observeResize } from "~/lib/observeResize";
-import type { MessagesTimelineRow } from "./MessagesTimeline.logic";
+import { resolveTimelineIsAtEnd, type MessagesTimelineRow } from "./MessagesTimeline.logic";
 import type { RememberedTimelinePosition } from "./timelineScrollAnchoring";
 import type { TimelineViewport } from "./timelineViewport";
 
@@ -115,6 +115,8 @@ export function startTimelinePositionRestore({
   anchorLastUserMessage,
   citationPending,
   releaseForFind,
+  catchingUp,
+  onAwaitCatchUp,
   onLeftEnd,
   onAnchored,
   onAligned,
@@ -143,6 +145,10 @@ export function startTimelinePositionRestore({
    * and MessagesTimeline holds find's reveal until this reports it positioned.
    */
   readonly releaseForFind: boolean;
+  /** Newer messages may still arrive; the caller starts the restore again once they have. */
+  readonly catchingUp: boolean;
+  /** The old copy ends at or before the target, so the restore waits for the rest of the thread. */
+  readonly onAwaitCatchUp: () => void;
   readonly onPositioned: (identity: string) => void;
 }): () => void {
   if (citationPending) {
@@ -170,9 +176,26 @@ export function startTimelinePositionRestore({
     onPositioned(listIdentityKey);
   });
   const finish = () => {
+    const element = list.getScrollableNode();
+    // At the old copy's end, the list would report the reader there and overwrite their place.
+    if (
+      catchingUp &&
+      target !== null &&
+      !releaseForFind &&
+      element &&
+      resolveTimelineIsAtEnd({
+        contentLength: element.scrollHeight,
+        scroll: element.scrollTop,
+        scrollLength: element.clientHeight,
+      })
+    ) {
+      releaseScrollHold();
+      onAligned();
+      onAwaitCatchUp();
+      return;
+    }
     stop();
     onAligned();
-    const element = list.getScrollableNode();
     if (anchorsUserMessage && target && element) {
       viewport.navigate({ releasesFollow: true });
       if (Math.abs(element.scrollTop - measuredEndOffset(element)) > 1) onLeftEnd();

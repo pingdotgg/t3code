@@ -73,6 +73,10 @@ import {
   addPreparingComposerImages,
   removePreparingComposerImages,
 } from "~/components/chat/preparingComposerImages";
+import {
+  readTimelinePosition,
+  rememberTimelinePosition,
+} from "~/components/chat/timelineScrollAnchoring";
 import { buildAskAboutPullRequestHandoff } from "~/components/pullRequest/pullRequestDetail.logic";
 import { writeHandoffToComposer } from "~/components/pullRequest/usePullRequestActions";
 import { openThreadPopout, threadPopoutWindow } from "~/threadPopoutStore";
@@ -1863,6 +1867,87 @@ it("folds large logs containing thread links in both focused and redirected past
   pasteLog(document.body, "unavailable");
   await expect.element(editor.getByText("pasted-text-2.txt")).toBeVisible();
   expect(editor.element().textContent).not.toContain("retrying build job");
+});
+
+it.each([
+  ["opens at its end", true],
+  ["opens where it was left", false],
+])("a working thread kept in memory %s once its missed reply arrives", async (_name, atEnd) => {
+  const name = `retained-${atEnd}`;
+  const history = threadWithHistory(name, 2);
+  const thread = {
+    ...history,
+    runs: [
+      history.runs[0]!,
+      { ...history.runs[1]!, status: "running" as const, completedAt: null },
+    ],
+  };
+  // This file loads no stylesheet, so the timeline would grow with its rows and never scroll.
+  const style = document.createElement("style");
+  style.textContent = (await import("~/index.css?inline")).default;
+  document.head.append(style);
+  using _style = { [Symbol.dispose]: () => style.remove() };
+  const other = threadWithHistory(`${name}-other`, 1);
+  const ref = scopeThreadRef(ENVIRONMENT_ID, thread.id);
+  using _environment = installFakeEnvironment([thread, other]);
+  await using app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+  await expect.element(page.getByText(`Answer 1 for ${name}.`)).toBeVisible();
+  await app.router.navigate({ to: `/${ENVIRONMENT_ID}/${other.id}` });
+  await expect.element(page.getByText(`Answer 0 for ${name}-other.`)).toBeVisible();
+
+  const replyId = `${name}-reply`;
+  const reading = { rowId: replyId, offsetWithinRow: 600, scrollOffset: 800 };
+  rememberTimelinePosition(scopedThreadKey(ref), { ...reading, atEnd }, atEnd);
+  const replay = Promise.withResolvers<void>();
+  using _resume = answerRpc(ORCHESTRATION_V2_WS_METHODS.subscribeThread, () =>
+    Stream.fromEffect(Effect.promise(() => replay.promise)).pipe(
+      Stream.flatMap(() =>
+        Stream.fromIterable([
+          {
+            kind: "event",
+            sequence: 1_000,
+            event: {
+              id: EventId.make(`event-${replyId}`),
+              type: "turn-item.updated",
+              threadId: thread.id,
+              occurredAt: thread.items[3]!.updatedAt,
+              payload: {
+                ...thread.items[3]!,
+                id: TurnItemId.make(replyId),
+                messageId: MessageId.make(replyId),
+                ordinal: 4,
+                text: "A long answer.\n\n".repeat(140),
+              },
+            },
+          },
+          { kind: "synchronized" },
+        ]),
+      ),
+      Stream.concat(Stream.never),
+    ),
+  );
+  await app.router.navigate({ to: `/${ENVIRONMENT_ID}/${thread.id}` });
+  await expect.element(page.getByText(`Answer 1 for ${name}.`)).toBeVisible();
+  const viewport = document.querySelector<HTMLElement>(".messages-timeline-scroll")!;
+  // The minimap marks rows in view only once the old copy is positioned.
+  await vi.waitFor(() => expect(document.querySelector('[data-in-view="true"]')).not.toBeNull());
+  expect(viewport.scrollHeight).toBe(viewport.clientHeight);
+  expect(appAtomRegistry.get(environmentThreadDetails.statusAtom(ref))).toBe("live");
+  expect(appAtomRegistry.get(environmentThreadDetails.catchingUpAtom(ref))).toBe(true);
+  viewport.dispatchEvent(new Event("scroll"));
+  using scrollTo = vi.spyOn(viewport, "scrollTo");
+  replay.resolve();
+
+  await vi.waitFor(() => {
+    const row = document.querySelector(`[data-timeline-row-id="${reading.rowId}"]`)!;
+    const offset = atEnd
+      ? viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop
+      : viewport.getBoundingClientRect().top - row.getBoundingClientRect().top - 600;
+    expect(viewport.scrollTop).toBeGreaterThan(0);
+    expect(Math.abs(offset)).toBeLessThanOrEqual(1);
+  });
+  expect(scrollTo).not.toHaveBeenCalledWith(expect.objectContaining({ behavior: "smooth" }));
+  await vi.waitFor(() => expect(readTimelinePosition(scopedThreadKey(ref))?.atEnd).toBe(atEnd));
 });
 
 // ChatView calls this once per render, so its calls count the screen's renders.
