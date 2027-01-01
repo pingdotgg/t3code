@@ -34,7 +34,7 @@ import {
 } from "../../composerDraftStore";
 import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@t3tools/shared/composerContextReferences";
 import { createModelSelection } from "@t3tools/shared/model";
-import type { ProviderInstanceEntry } from "../../providerInstances";
+import { isProviderInstancePickerReady, type ProviderInstanceEntry } from "../../providerInstances";
 import { getComposerPromptInjectionState, getComposerProviderState } from "./composerProviderState";
 import {
   formatOutgoingPrompt,
@@ -496,7 +496,7 @@ export function resolveMultipleModelTargets(
     const provider = input.providerInstanceEntries.find(
       (entry) => entry.instanceId === selection.instanceId,
     );
-    if (!provider?.enabled || !provider.isAvailable || provider.status !== "ready") {
+    if (!provider || !isProviderInstancePickerReady(provider)) {
       return { error: m(msg`Provider for ${{ model: selection.model }} is unavailable.`) };
     }
     const providerBlockReason = getAntigravitySendBlockReason(

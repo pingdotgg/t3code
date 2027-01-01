@@ -4,6 +4,7 @@ import {
 } from "@t3tools/client-runtime/composer-editor/trigger-continuation";
 import { MACHINE_SYMBOLS } from "@t3tools/client-runtime/machine-symbols";
 import { useAtomValue } from "@effect/atom-react";
+import { isProviderSnapshotPickerReady } from "@t3tools/client-runtime/state/provider-instance-display";
 import { appThreadOpens } from "@t3tools/client-runtime/state/thread-search";
 import {
   type ComposerEnvironmentCandidate,
@@ -459,7 +460,7 @@ function skillItems(
   return ranked.map(({ item }) => skillItem(item, item.displayName ?? item.name));
 }
 
-/** `@` models: any ready provider's, as apps/mobile mentions them. */
+/** `@` models: those of any provider the pickers offer, as apps/mobile mentions them. */
 function modelItems(
   options: ReadonlyArray<ModelOption>,
   providers: ReadonlyArray<ServerProvider>,
@@ -470,7 +471,7 @@ function modelItems(
       .filter(
         (provider) =>
           provider.installed &&
-          provider.status === "ready" &&
+          isProviderSnapshotPickerReady(provider) &&
           provider.auth.status !== "unauthenticated" &&
           provider.availability !== "unavailable",
       )

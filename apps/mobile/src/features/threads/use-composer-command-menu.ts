@@ -21,6 +21,7 @@ import {
 } from "@t3tools/client-runtime/composerThreadItems";
 import { projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
 import type { ForkLatest } from "@t3tools/client-runtime/state/composer-dispatch";
+import { isProviderSnapshotPickerReady } from "@t3tools/client-runtime/state/provider-instance-display";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 
 const EMPTY_THREAD_SHELLS: ReadonlyArray<EnvironmentThreadShell> = [];
@@ -269,7 +270,7 @@ export function buildComposerModelItems(
       .filter(
         (provider) =>
           provider.installed &&
-          provider.status === "ready" &&
+          isProviderSnapshotPickerReady(provider) &&
           provider.auth.status !== "unauthenticated" &&
           provider.availability !== "unavailable",
       )
