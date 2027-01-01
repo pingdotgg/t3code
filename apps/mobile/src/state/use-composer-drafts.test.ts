@@ -156,6 +156,9 @@ vi.mock("expo-file-system", () => ({
   Paths: { document: { uri: "file:///documents" } },
 }));
 
+vi.mock("../features/voice-input/voiceDestination", () => ({
+  decodeRecording: async () => new Uint8Array(4),
+}));
 vi.mock("../lib/composerImages", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../lib/composerImages")>()),
   removePersistedComposerAttachmentFile: composerAttachmentCleanupMocks.remove,
@@ -188,6 +191,7 @@ vi.mock("../features/sharing/incoming-share-storage", () => ({
 
 import type { DraftComposerAttachment } from "../lib/composerImages";
 import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
+import { attachVoiceRecording } from "../features/voice-input/rawAudio";
 import { appAtomRegistry } from "./atom-registry";
 import { startComposerDraftOperation } from "./composerDraftOperations";
 import {
@@ -400,6 +404,35 @@ describe("mobile composer drafts", () => {
     setComposerDraftText("thread", "Review these");
     expect(getComposerDraftSnapshot("thread").attachments).toEqual([image, video]);
     await releaseUnusedComposerAttachmentFiles([file]);
+  });
+  // regression: #70509 only the saved draft names the file, so a crash before its timer lost it
+  it("saves a finished voice recording with its draft at once", async () => {
+    const draftKey = "environment:voice-recording";
+    await flushComposerDrafts();
+    vi.useFakeTimers();
+    onTestFinished(() => void vi.useRealTimers());
+    composerDraftFileMocks.resetWrites();
+    const saved = new Promise<void>((resolve) => {
+      composerDraftFileMocks.setOnWrite(() => {
+        if (String(composerDraftFileMocks.getWrites().at(-1)).includes('"recording-')) resolve();
+      });
+    });
+    onTestFinished(() => composerDraftFileMocks.setOnWrite(null));
+
+    await attachVoiceRecording({
+      draftKey,
+      uri: "file:///cache/recording.caf",
+      driver: undefined,
+      selectableModels: [],
+      capabilities: undefined,
+      durationMillis: undefined,
+      signal: new AbortController().signal,
+      maxBytes: 1_000_000,
+      readExistingCount: () => 0,
+    });
+
+    // The save timer never fires here.
+    await saved;
   });
   it.each([true])(
     "restores deleted file chips and releases undo history (uploaded: %s)",

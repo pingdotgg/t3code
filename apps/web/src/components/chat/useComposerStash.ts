@@ -17,6 +17,7 @@ import {
   type PersistedComposerImageAttachment,
   composerFileMatchesReattachMarker,
   composerFileNeedsReattach,
+  composerFileWaitsForSend,
   composerTargetKey,
   hydrateImagesFromPersisted,
   readStoredComposerDrafts,
@@ -57,6 +58,7 @@ import {
   readAttachmentUpload,
   releaseAttachmentUpload,
   releasePersistedAttachmentUpload,
+  startAttachmentUpload,
   verifyStashedAttachmentUpload,
 } from "../../lib/attachmentUploadQueue";
 import { forgetVoiceRecording, readVoiceRecording } from "../../lib/voiceRecordingStore";
@@ -484,7 +486,7 @@ export function useComposerStash(input: {
             .map((file) => file.uploadedAttachmentId),
           // Other tabs' drafts reach this tab only through storage.
           ...[...readStoredComposerDrafts(), ...usePromptStashStore.getState().entries]
-            .flatMap((saved) => saved.files ?? [])
+            .flatMap((saved): ReadonlyArray<{ attachmentId?: string }> => saved.files ?? [])
             .map((file) => file.attachmentId),
         ]);
         for (const upload of unrestoredUploads) {
@@ -728,6 +730,9 @@ export function useComposerStash(input: {
       }
       const upload = readAttachmentUpload(file.id);
       if (upload?.status !== "ready" || upload.environmentId !== environmentId) {
+        if (composerFileWaitsForSend(file)) {
+          startAttachmentUpload({ environmentId, image: file, draftTarget: composerDraftTarget });
+        }
         toastManager.add({
           type: "error",
           title: m(msg("Wait for file uploads before stashing this prompt")),

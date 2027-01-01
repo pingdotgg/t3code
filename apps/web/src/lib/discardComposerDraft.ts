@@ -14,6 +14,7 @@ import {
 import { showThreadUndoNotice } from "../hooks/showThreadUndoNotice";
 import * as ThreadUndo from "@t3tools/client-runtime/state/thread-undo";
 import { releaseDraftAttachments } from "./attachmentUploadQueue";
+import { relinkVoiceRecording, unlinkVoiceRecording } from "./voiceRecordingStore";
 import { cancelRawRecordingMatching } from "../speech/voiceInputSession";
 
 // A draft may have become a thread since the attachment started preparing.
@@ -63,6 +64,8 @@ export function discardComposerDraft(target: ComposerThreadTarget): void {
   } else {
     store.clearComposerContent(target);
   }
+
+  for (const file of draft?.files ?? []) unlinkVoiceRecording(file.name);
 
   const releaseDiscardedDraft = () => {
     if (!draft) return;
@@ -116,6 +119,7 @@ export function discardComposerDraft(target: ComposerThreadTarget): void {
           logicalProjectDraftThreadKeyByLogicalProjectKey,
         };
       });
+      for (const file of draft?.files ?? []) relinkVoiceRecording(file.name);
       if (wasFollowUpDraft) markFollowUpDraft(target);
       return AsyncResult.success(undefined);
     },

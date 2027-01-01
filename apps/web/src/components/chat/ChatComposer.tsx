@@ -4,7 +4,12 @@ import { composerRequiresModifier } from "@t3tools/client-runtime/composer-short
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { recordingFile } from "../files/voiceWaveform";
 import { attachStoredVoiceRecording } from "./attachStoredVoiceRecording";
-import { readVoiceRecording, saveVoiceRecording } from "../../lib/voiceRecordingStore";
+import {
+  readVoiceRecording,
+  relinkVoiceRecording,
+  saveVoiceRecording,
+  unlinkVoiceRecording,
+} from "../../lib/voiceRecordingStore";
 import { VoiceInputSetup } from "./VoiceInputSetup";
 import { useComposerTypingGuard } from "./useComposerTypingGuard";
 import { insertAttachmentReferencesForDraft } from "./composerAttachmentReferences";
@@ -160,6 +165,7 @@ import {
   type ComposerImageAttachment,
   type DraftId,
   composerFileNeedsReattach,
+  composerFileWaitsForSend,
   composerDraftHasNonPromptContent,
   composerDraftHasUserContent,
   composerTargetKey,
@@ -1246,7 +1252,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             pendingApprovals.some((approval) => !heldRequestIds.has(approval.requestId))
           ? attachmentUploadBlockReason(
               {
-                imageIds: [...composerImages, ...composerFiles].map((attachment) => attachment.id),
+                imageIds: [
+                  ...composerImages,
+                  ...composerFiles.filter((file) => !composerFileWaitsForSend(file)),
+                ].map((attachment) => attachment.id),
                 uploadsByImageId,
                 environmentId,
               },
@@ -1320,7 +1329,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     const uploadableFiles = composerFiles.filter(fitsLimit);
     const uploadableAttachments = [...composerImages, ...uploadableFiles];
     for (const attachment of uploadableAttachments) {
-      if (attachment.type === "file" && composerFileNeedsReattach(attachment)) {
+      if (
+        attachment.type === "file" &&
+        (composerFileNeedsReattach(attachment) || composerFileWaitsForSend(attachment))
+      ) {
         continue;
       }
       startAttachmentUpload({
@@ -2294,6 +2306,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       });
     }
     for (const fileId of attachmentChanges.filesToRemove) {
+      const removed = composerFiles.find((file) => file.id === fileId);
+      if (removed) unlinkVoiceRecording(removed.name);
       removeComposerDraftFile(attachmentDraftTarget, fileId);
     }
     if (attachmentChanges.filesToRestore.length > 0) {
@@ -2301,6 +2315,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       addComposerDraftFiles(attachmentDraftTarget, attachmentChanges.filesToRestore, {
         allowDuplicates: true,
       });
+      for (const file of attachmentChanges.filesToRestore) relinkVoiceRecording(file.name);
     }
     for (const attachmentId of attachmentChanges.queuedAttachmentIdsToRemove) {
       onRemoveEditingQueuedAttachment(attachmentId);

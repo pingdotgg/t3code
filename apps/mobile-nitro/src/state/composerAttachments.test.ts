@@ -29,6 +29,7 @@ import {
   addPastedImages,
   addPastedTextAttachment,
   addSharedAttachmentFiles,
+  addVoiceRecording,
   clearDraftAttachments,
   draftImportsPending,
   moveDraftAttachments,
@@ -54,6 +55,7 @@ const {
   uploadCacheFile,
   importAttachmentFiles,
   pickDocuments,
+  writeDocumentFile,
 } = vi.hoisted(() => ({
   registry: { current: undefined as unknown },
   phaseAtoms: new Map<string, unknown>(),
@@ -62,6 +64,7 @@ const {
   uploadCacheFile: vi.fn(),
   importAttachmentFiles: vi.fn(),
   pickDocuments: vi.fn(),
+  writeDocumentFile: vi.fn(async (_name: string, _contents: string) => {}),
 }));
 
 vi.mock("app-t3uikit", () => ({
@@ -78,8 +81,9 @@ vi.mock("../platform/native.ts", () => ({
   t3Platform: () => ({
     readDocumentFile: async () => undefined,
     readCacheFile: async () => undefined,
-    writeDocumentFile: async () => {},
+    writeDocumentFile,
     writeCacheFile: async () => {},
+    writeCacheFileBytes: async () => {},
     uploadCacheFile,
     cancelUpload: () => {},
     removeCacheFiles: async () => {},
@@ -169,6 +173,39 @@ it("uploads a picked attachment once, after its environment has reconnected", ()
   atoms.set(phase, "connected");
   atoms.set(config, serverConfig);
   expect(runAttachmentUploadCycle).toHaveBeenCalledTimes(1);
+});
+
+// regression: #70509 only the saved draft names the file, so a crash before its timer lost it
+it("saves a finished voice recording with its draft at once", async () => {
+  const { environmentId } = environment("voice", "reconnecting", {
+    environment: { capabilities: {} },
+  });
+  await waitForComposerDraftsLoaded();
+  vi.useFakeTimers();
+  onTestFinished(() => void vi.useRealTimers());
+  const saved = new Promise<void>((resolve) => {
+    writeDocumentFile.mockImplementation(async (_name, contents) => {
+      if (contents.includes('"recording-')) resolve();
+    });
+  });
+  onTestFinished(() => void writeDocumentFile.mockReset());
+
+  await addVoiceRecording({
+    key: "voice:draft",
+    environmentId,
+    path: "recording.caf",
+    driver: undefined,
+    durationMillis: undefined,
+    capabilities: undefined,
+    selectableModels: [],
+    decode: async () => new ArrayBuffer(4),
+    signal: new AbortController().signal,
+    maxBytes: 1_000_000,
+    existingCount: 0,
+  });
+
+  // The save timer never fires here.
+  await saved;
 });
 
 it("sends a folded paste as pasted text, and a picked file without a source", async () => {

@@ -376,10 +376,16 @@ export interface ComposerFileAttachment extends Omit<ChatFileAttachment, "previe
   file: File | null;
   uploadedAttachmentId?: string;
   uploadEnvironmentId?: EnvironmentId;
+  /** Recovered after a crash, so its bytes leave this device only when the user acts. */
+  uploadOnSend?: boolean;
 }
 
 export function composerFileNeedsReattach(file: ComposerFileAttachment): boolean {
   return file.file === null && file.uploadedAttachmentId === undefined;
+}
+
+export function composerFileWaitsForSend(file: ComposerFileAttachment): boolean {
+  return file.uploadOnSend === true && file.uploadedAttachmentId === undefined;
 }
 
 /** Strips upload ids another environment owns; local bytes re-upload, byte-less files need reattaching. */
@@ -426,6 +432,7 @@ export const PersistedComposerDraftFileAttachment = Schema.Struct({
   attachmentId: Schema.optionalKey(Schema.String),
   environmentId: Schema.optionalKey(EnvironmentId),
   source: Schema.optional(PastedTextAttachmentSource),
+  uploadOnSend: Schema.optionalKey(Schema.Boolean),
 });
 export type PersistedComposerDraftFileAttachment = typeof PersistedComposerDraftFileAttachment.Type;
 const isPersistedComposerDraftFileAttachment = Schema.is(PersistedComposerDraftFileAttachment);
@@ -2658,6 +2665,7 @@ export function partializeComposerDraftStoreState(
               mimeType: file.mimeType,
               sizeBytes: file.sizeBytes,
               ...(file.source ? { source: file.source } : {}),
+              ...(file.uploadOnSend ? { uploadOnSend: true } : {}),
               ...(file.uploadedAttachmentId && file.uploadEnvironmentId
                 ? {
                     attachmentId: file.uploadedAttachmentId,
@@ -2981,6 +2989,7 @@ function toHydratedThreadDraft(
       sizeBytes: file.sizeBytes,
       file: null,
       ...(file.source ? { source: file.source } : {}),
+      ...(file.uploadOnSend ? { uploadOnSend: true } : {}),
       ...(file.attachmentId !== undefined && file.environmentId !== undefined
         ? { uploadedAttachmentId: file.attachmentId, uploadEnvironmentId: file.environmentId }
         : {}),
@@ -5114,8 +5123,12 @@ export function clearBackgroundDraftSubmissionByRef(threadRef: ScopedThreadRef):
   });
 }
 
-export function clearComposerDraftsEnvironment(environmentId: EnvironmentId): void {
+/** Returns the files of the drafts it removed. */
+export function clearComposerDraftsEnvironment(
+  environmentId: EnvironmentId,
+): ReadonlyArray<ComposerFileAttachment> {
   const removedThreadKeys = new Set<string>();
+  const before = useComposerDraftStore.getState();
   useComposerDraftStore.setState((state) => {
     for (const [threadKey, draftThread] of Object.entries(state.draftThreadsByThreadKey)) {
       if (draftThread.environmentId === environmentId) {
@@ -5196,6 +5209,11 @@ export function clearComposerDraftsEnvironment(environmentId: EnvironmentId): vo
   clearComposerDraftHistoryWhere(removed);
   clearPendingKeysWhere(removed);
   composerDebouncedStorage.flush();
+  return [before.draftsByThreadKey, before.sendingDraftsByThreadKey].flatMap((drafts) =>
+    Object.entries(drafts).flatMap(([key, draft]) =>
+      removedThreadKeys.has(key) ? draft.files : [],
+    ),
+  );
 }
 
 export function useComposerThreadDraft(threadRef: ComposerThreadTarget): ComposerThreadDraftState {

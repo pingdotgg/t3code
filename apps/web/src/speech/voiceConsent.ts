@@ -34,6 +34,9 @@ export function useRawAudioChoice() {
 export function readRawAudioChoice() {
   return readLocalStorageValue(RAW_AUDIO_KEY, null, RawAudioChoice);
 }
+export function subscribeRawAudioChoice(onChange: () => void) {
+  return subscribeLocalStorageKey(RAW_AUDIO_KEY, onChange);
+}
 const CleanupGrant = Schema.NullOr(Schema.String);
 const decodeChoice = Schema.decodeSync(Schema.fromJsonString(AudioChoice));
 const readChoice = () => readLocalStorageValue(AUDIO_KEY, null, AudioChoice);

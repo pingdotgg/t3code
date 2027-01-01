@@ -63,6 +63,7 @@ import {
   useComposerDraftStore,
 } from "~/composerDraftStore";
 import { buildMessageContext } from "~/lib/composerContextRecords";
+import { readAttachmentUpload } from "../lib/attachmentUploadQueue";
 import {
   forgetVoiceRecording,
   readVoiceRecording,
@@ -1503,35 +1504,20 @@ it("recovers a saved voice recording from IndexedDB when reloaded mid-upload", a
 });
 
 // regression: #70509 a crash before the browser saved the draft orphaned its recordings
-it("puts a recording back only into a draft that still held it", async () => {
-  const threadRef = scopeThreadRef(ENVIRONMENT_ID, ThreadId.make("thread-voice-crash"));
-  const recording = new File([new Uint8Array(4)], "recording-1700000070509.wav", {
+it("recovers a recording its lost draft held, without uploading or reviving a discarded one", async () => {
+  const thread = threadWithHistory("thread-voice-crash", 1);
+  const threadRef = scopeThreadRef(ENVIRONMENT_ID, thread.id);
+  const recording = new File([new Uint8Array(32_044)], "recording-1700000070509.wav", {
     type: "audio/wav",
   });
-  const db = await new Promise<IDBDatabase>((resolve, reject) => {
-    const request = indexedDB.open("t3code:voice-recordings", 1);
-    request.onupgradeneeded = () => request.result.createObjectStore("recordings");
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error);
-  });
+  const saved = { name: recording.name, sizeBytes: recording.size };
   using _cleanup = {
     [Symbol.dispose]: () => {
-      db.close();
       useComposerDraftStore.getState().clearComposerContent(threadRef);
       forgetVoiceRecording(recording.name);
     },
   };
-  const links = (mode: IDBTransactionMode) =>
-    db.transaction("recordings", mode).objectStore("recordings");
-  const linkKey = `draft:${recording.name}`;
-  const readLink = () =>
-    new Promise<unknown>((resolve) => {
-      const request = links("readonly").get(linkKey);
-      request.onsuccess = () => resolve(request.result);
-    });
-  const draftFiles = () =>
-    useComposerDraftStore.getState().getComposerDraft(threadRef)?.files ?? [];
-
+  const draftFile = () => useComposerDraftStore.getState().getComposerDraft(threadRef)?.files[0];
   useComposerDraftStore.getState().addFiles(threadRef, [
     {
       type: "file",
@@ -1543,22 +1529,24 @@ it("puts a recording back only into a draft that still held it", async () => {
     },
   ]);
   saveVoiceRecording(recording);
-  const link = await vi.waitFor(async () => {
-    const saved = await readLink();
-    expect(saved).toBeDefined();
-    return saved;
-  });
-
-  // Sending or discarding empties the draft, so nothing comes back.
+  await vi.waitFor(async () => expect(await readVoiceRecording(saved)).not.toBeNull());
+  // The crash: the draft is gone, and nothing released its recording.
   useComposerDraftStore.getState().clearComposerContent(threadRef);
-  await vi.waitFor(async () => expect(await readLink()).toBeUndefined());
-  await recoverVoiceRecordings();
-  expect(draftFiles()).toEqual([]);
 
-  // A crash leaves the link behind while the restored draft lacks the recording.
-  links("readwrite").put(link, linkKey);
+  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+  using _uploads = acceptAttachmentUploads();
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
   await recoverVoiceRecordings();
-  expect(draftFiles().map((file) => file.id)).toEqual(["voice-crash-1"]);
+
+  await expect.element(page.getByRole("button", { name: "Play recording" })).toBeVisible();
+  expect(draftFile()?.file).toBeInstanceOf(File);
+  expect(readAttachmentUpload("voice-crash-1")).toBeUndefined();
+
+  await userEvent.click(page.getByRole("button", { name: "Discard recording" }));
+  window.dispatchEvent(new Event("beforeunload"));
+  await recoverVoiceRecordings();
+  expect(draftFile()).toBeUndefined();
 });
 
 // regression: #57058 clicking the open thread's sidebar row again left focus on the row

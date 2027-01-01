@@ -66,7 +66,12 @@ import { randomUUID, t3Platform } from "../platform/native.ts";
 import { showAlert, showCameraError } from "../ui/uikit.ts";
 import { discardAttachmentFiles } from "./attachmentCache.ts";
 import { assetEnvironment } from "./assets.ts";
-import { readComposerDraft, setComposerDraftFiles, setNewChatTarget } from "./composerDrafts.ts";
+import {
+  flushComposerDrafts,
+  readComposerDraft,
+  setComposerDraftFiles,
+  setNewChatTarget,
+} from "./composerDrafts.ts";
 import { environmentPresentations } from "./environments.ts";
 import { readPreferences } from "./preferences.ts";
 import { appAtomRegistry } from "./registry.ts";
@@ -772,6 +777,8 @@ async function saveVoiceRecording(
     });
   }
   setDraft(input.key, input.environmentId, insertInAddedOrder(existing, [attachment], addition));
+  // Only the saved draft names the file, so a crash before the delayed save would lose it.
+  void flushComposerDrafts();
 }
 
 async function copyM4aRecording(

@@ -19,7 +19,10 @@ import {
   removePersistedComposerAttachmentFile,
 } from "../../lib/composerImages";
 import { startComposerDraftOperation } from "../../state/composerDraftOperations";
-import { appendComposerDraftAttachments } from "../../state/use-composer-drafts";
+import {
+  appendComposerDraftAttachments,
+  flushComposerDrafts,
+} from "../../state/use-composer-drafts";
 import { decodeRecording } from "./voiceDestination";
 
 export async function attachVoiceRecording(input: {
@@ -72,6 +75,10 @@ export async function attachVoiceRecording(input: {
         ),
       });
     }
+    // Only the saved draft names the file, so a crash before the delayed save would lose it.
+    void flushComposerDrafts().catch((error) => {
+      console.warn("[composer-drafts] failed to persist a voice recording", error);
+    });
   } catch (error) {
     if (isComposerFileValidationError(error)) {
       throw new VoiceTranscriptionError({ code: "transcription-failed", message: error.message });
