@@ -32,6 +32,7 @@ import {
 } from "@t3tools/client-runtime/connection";
 import { GripVerticalIcon, PlusIcon, XIcon } from "lucide-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { sameRowOrder } from "@t3tools/client-runtime/grouped-row-drag";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -66,12 +67,7 @@ export function EnvironmentRoutesList({
   const order: Array<string> = shownPending === null ? savedIds : [...shownPending];
   // Discovery can move a different route under a stationary pointer.
   const [dragOrder, setDragOrder] = useState<ReadonlyArray<string> | null>(null);
-  if (
-    dragOrder !== null &&
-    (dragOrder.length !== order.length || dragOrder.some((id, index) => id !== order[index]))
-  ) {
-    setDragOrder(null);
-  }
+  if (dragOrder !== null && !sameRowOrder(dragOrder, order)) setDragOrder(null);
   const byId = new Map(saved.map((route) => [connectionRouteId(route.target), route]));
   const routes = order.flatMap((id) => byId.get(id) ?? []);
 

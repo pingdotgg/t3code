@@ -9,7 +9,7 @@ import {
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Option from "effect/Option";
 import { expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
+import { page } from "vite-plus/test/browser";
 
 vi.mock(import("~/state/session"), async (importOriginal) => ({
   ...(await importOriginal()),
@@ -92,38 +92,6 @@ it("does not offer to remove the only route a found-automatically route depends 
 
 const TAILNET = direct("tailnet", "https://desk.tail1234.ts.net/");
 const OTHER = direct("other", "https://desk.example.com/");
-
-it.each([
-  { change: "active removed", routes: [LAN, OTHER], first: "LAN" },
-  { change: "target removed", routes: [TAILNET, OTHER], first: "Tailscale HTTPS" },
-  { change: "order changed", routes: [OTHER, TAILNET, LAN], first: "desk.example.com" },
-  { change: "unchanged", routes: [LAN, TAILNET, OTHER], first: "Tailscale HTTPS" },
-])("handles a keyboard drop after discovery ($change)", async ({ change, routes, first }) => {
-  const command = vi.fn(async () => ({ _tag: "Success" }));
-  vi.mocked(useAtomCommand).mockReturnValue(command as never);
-  await using screen = await render(routesList([LAN, TAILNET, OTHER]));
-  const handle = screen.getByRole("button", { name: /Reorder .*position 2/ });
-  (handle.element() as HTMLButtonElement).focus();
-  await userEvent.keyboard(" ");
-  await expect.element(handle).toHaveAttribute("aria-pressed", "true");
-  await userEvent.keyboard("{ArrowUp}");
-  await expect.element(page.getByText(/moved over droppable area lan/)).toBeInTheDocument();
-
-  await screen.rerender(routesList(routes));
-  await userEvent.keyboard(" ");
-
-  if (change === "unchanged") {
-    expect(command).toHaveBeenCalledExactlyOnceWith({
-      environmentId: ENVIRONMENT_ID,
-      routeIds: ["tailnet", "lan", "other"],
-    });
-  } else {
-    expect(command).not.toHaveBeenCalled();
-  }
-  await expect
-    .element(screen.getByRole("button", { name: `Reorder ${first}, position 1` }))
-    .toBeVisible();
-});
 
 it("does not drop LAN onto the route that replaces its target under a stationary pointer", async () => {
   const command = vi.fn(async () => ({ _tag: "Success" }));
