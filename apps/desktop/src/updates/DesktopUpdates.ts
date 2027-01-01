@@ -49,6 +49,7 @@ import { m, onLocaleChange } from "../i18n/messages.ts";
 import * as IpcChannels from "../ipc/channels.ts";
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as DesktopSshEnvironment from "../ssh/DesktopSshEnvironment.ts";
+import * as DesktopWslEnvironment from "../wsl/DesktopWslEnvironment.ts";
 import * as DesktopUpdatePolicy from "./DesktopUpdatePolicy.ts";
 import {
   normalizeDesktopUpdateReleaseNotes,
@@ -457,6 +458,7 @@ function isArm64HostRunningIntelBuild(runtimeInfo: DesktopRuntimeInfo): boolean 
 export const make = Effect.gen(function* () {
   const config = yield* DesktopConfig.DesktopConfig;
   const pool = yield* DesktopBackendPool.DesktopBackendPool;
+  const wslEnvironment = yield* DesktopWslEnvironment.DesktopWslEnvironment;
   const sshEnvironment = yield* DesktopSshEnvironment.DesktopSshEnvironment;
   const desktopState = yield* DesktopState.DesktopState;
   const electronUpdater = yield* ElectronUpdater.ElectronUpdater;
@@ -1195,6 +1197,20 @@ export const make = Effect.gen(function* () {
             instance.snapshot.pipe(Effect.map((snapshot) => snapshot.desiredRunning)),
           );
           yield* Ref.set(installRunningBackendsRef, runningInstances);
+          // A WSL backend owns the T3 home inside its distro, where the marker above is not seen.
+          yield* Effect.forEach(
+            runningInstances,
+            (instance) =>
+              instance.currentConfig.pipe(
+                Effect.flatMap((config) => {
+                  const { runningDistro, wslT3Home } = Option.getOrUndefined(config) ?? {};
+                  return runningDistro === undefined || wslT3Home === undefined
+                    ? Effect.void
+                    : wslEnvironment.publishUpdateMarker(runningDistro, wslT3Home);
+                }),
+              ),
+            { concurrency: "unbounded", discard: true },
+          );
           // Finish stopping the backends even when native staging fails. Recovery restarts them.
           const preparation = { error: Option.none<unknown>() };
           preparingInstall = preparation;

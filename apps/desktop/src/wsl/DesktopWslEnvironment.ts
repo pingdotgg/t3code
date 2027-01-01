@@ -13,6 +13,10 @@ import * as Stream from "effect/Stream";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
+import {
+  DESKTOP_UPDATE_IN_PROGRESS_MARKER_FILE,
+  DESKTOP_UPDATE_IN_PROGRESS_TTL_MS,
+} from "@t3tools/contracts/desktopBootstrap";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { buildRemoteNodeEnvScript } from "@t3tools/ssh/tunnel";
 import { satisfiesSemverRange } from "@t3tools/shared/semver";
@@ -31,6 +35,7 @@ const TOOLCHAIN_TIMEOUT = Duration.seconds(10);
 const BUILD_TIMEOUT = Duration.minutes(5);
 const RUNTIME_INSTALL_TIMEOUT = Duration.minutes(2);
 const RUNTIME_PRUNE_TIMEOUT = Duration.seconds(30);
+const UPDATE_MARKER_TIMEOUT = Duration.seconds(5);
 const RUNTIME_INVALIDATE_TIMEOUT = Duration.seconds(15);
 const USER_HOME_TIMEOUT = Duration.seconds(5);
 const TOOLCHAIN_TRANSPORT_RETRY_LIMIT = 12;
@@ -118,11 +123,14 @@ export class DesktopWslEnvironment extends Context.Service<
       archive: WslRuntimeArchive,
       t3Home: string | null,
     ) => Effect.Effect<PrepareWslRuntimeResult>;
+    // Also ends the handoff publishUpdateMarker began; the backend it runs for is ready.
     readonly pruneRuntimes: (
       distro: string | null,
       runtimeId: string,
       t3Home: string | null,
     ) => Effect.Effect<void>;
+    // Keeps a service in the distro from taking its T3 home while a desktop update restarts the backend.
+    readonly publishUpdateMarker: (distro: string, t3Home: string | null) => Effect.Effect<void>;
     readonly probeRuntime: (distro: string | null) => Effect.Effect<ProbeWslRuntimeResult>;
     readonly ensureNodePty: (
       distro: string | null,
@@ -284,6 +292,22 @@ const runtimeParentAssignment = (t3Home: string | null): string =>
     ? 'runtime_parent="$HOME/.t3/wsl-runtime"'
     : `runtime_parent=${shellQuote(`${t3Home}/wsl-runtime`)}`;
 
+const updateMarkerAssignment = (t3Home: string | null): string =>
+  t3Home === null
+    ? `update_marker="$HOME/.t3/runtime/${DESKTOP_UPDATE_IN_PROGRESS_MARKER_FILE}"`
+    : `update_marker=${shellQuote(`${t3Home}/runtime/${DESKTOP_UPDATE_IN_PROGRESS_MARKER_FILE}`)}`;
+
+// Stamped with the distro's clock, which its readers use and which can lag the Windows clock.
+export const buildWslUpdateMarkerScript = (t3Home: string | null): string =>
+  [
+    "set -eu",
+    updateMarkerAssignment(t3Home),
+    'mkdir -p "${update_marker%/*}"',
+    "started_at=$(($(date +%s) * 1000))",
+    `printf '{"startedAt":%s,"expiresAt":%s}' "$started_at" "$((started_at + ${String(DESKTOP_UPDATE_IN_PROGRESS_TTL_MS)}))" > "$update_marker.tmp"`,
+    'mv -f "$update_marker.tmp" "$update_marker"',
+  ].join("\n");
+
 // A null archive path asks for a staging directory to copy the archive into, unless the cache is ready.
 export const buildWslRuntimeInstallScript = (
   linuxArchivePath: string | null,
@@ -400,6 +424,8 @@ export const buildWslRuntimePruneScript = (runtimeId: string, t3Home: string | n
   const safeRuntimeId = sanitizeWslRuntimeId(runtimeId);
   return [
     "set -eu",
+    updateMarkerAssignment(t3Home),
+    'rm -f "$update_marker"',
     runtimeParentAssignment(t3Home),
     `current_runtime="$runtime_parent/${safeRuntimeId}"`,
     '[ -d "$runtime_parent" ] || exit 0',
@@ -979,6 +1005,25 @@ const pruneWslRuntimesImpl = Effect.fn("desktop.wsl.pruneRuntimesImpl")(function
   });
 });
 
+const publishUpdateMarkerImpl = Effect.fn("desktop.wsl.publishUpdateMarkerImpl")(function* (
+  distro: string,
+  t3Home: string | null,
+): Effect.fn.Return<void, never, ChildProcessSpawner.ChildProcessSpawner> {
+  const result = yield* runWslShell(
+    distro,
+    buildWslUpdateMarkerScript(t3Home),
+    UPDATE_MARKER_TIMEOUT,
+    { resolveNode: false },
+  );
+  if (result.transportFailure === null && result.exitCode === 0) return;
+
+  const detail = `${result.stdout}${result.stderr}`.trim().slice(-500);
+  yield* Effect.logWarning("Could not write the update-in-progress marker in WSL.", {
+    distro,
+    detail: detail || `exit ${result.exitCode}`,
+  });
+});
+
 const probeWslDistros: Effect.Effect<
   readonly WslDistro[],
   DesktopWslDistroListError,
@@ -1305,6 +1350,7 @@ export interface DesktopWslEnvironmentTestStub {
     runtimeId: string,
     t3Home: string | null,
   ) => Effect.Effect<void>;
+  readonly publishUpdateMarker?: (distro: string, t3Home: string | null) => Effect.Effect<void>;
   readonly probeRuntime?: (distro: string | null) => ProbeWslRuntimeResult;
   readonly ensureNodePty?: (
     distro: string | null,
@@ -1352,6 +1398,11 @@ export const layerTest = (stub: DesktopWslEnvironmentTestStub = {}) => {
       pruneRuntimes: Effect.fn("DesktopWslEnvironment.pruneRuntimes")(
         function (distro, runtimeId, t3Home) {
           return stub.pruneRuntimes?.(distro, runtimeId, t3Home) ?? Effect.void;
+        },
+      ),
+      publishUpdateMarker: Effect.fn("DesktopWslEnvironment.publishUpdateMarker")(
+        function (distro, t3Home) {
+          return stub.publishUpdateMarker?.(distro, t3Home) ?? Effect.void;
         },
       ),
       probeRuntime: Effect.fn("DesktopWslEnvironment.probeRuntime")(function (distro) {
@@ -1452,6 +1503,9 @@ export const layer = Layer.effect(
       }),
       pruneRuntimes: Effect.fn("desktop.wsl.pruneRuntimes")(function (distro, runtimeId, t3Home) {
         return provideSpawner(pruneWslRuntimesImpl(distro, runtimeId, t3Home));
+      }),
+      publishUpdateMarker: Effect.fn("desktop.wsl.publishUpdateMarker")(function (distro, t3Home) {
+        return provideSpawner(publishUpdateMarkerImpl(distro, t3Home));
       }),
       probeRuntime: Effect.fn("desktop.wsl.probeRuntime")(function (distro) {
         return provideSpawner(probeWslRuntimeImpl(distro));

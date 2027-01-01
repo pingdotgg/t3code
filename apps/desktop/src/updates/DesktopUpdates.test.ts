@@ -734,6 +734,52 @@ describe("DesktopUpdates", () => {
     ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
   });
 
+  // regression: #70376 a service in the distro took the WSL backend's home during the install
+  it.effect("marks the update in the WSL distro's own T3 home before stopping its backend", () => {
+    let markersAtStop: ReadonlyArray<unknown> = [];
+    const harness = makeHarness({
+      platform: "win32",
+      backendConfig: {
+        executablePath: "wsl.exe",
+        args: [],
+        entryPath: "/server/bin.mjs",
+        cwd: "/server",
+        env: {},
+        extendEnv: false,
+        bootstrap: {
+          mode: "desktop",
+          noBrowser: true,
+          port: 3773,
+          host: "0.0.0.0",
+          desktopBootstrapToken: "token",
+          tailscaleServeEnabled: false,
+          tailscaleServePort: 443,
+        },
+        bootstrapDelivery: "stdin",
+        httpBaseUrl: new URL("http://127.0.0.1:3773"),
+        captureOutput: true,
+        preflightFailure: Option.none(),
+        runningDistro: "Ubuntu",
+        wslT3Home: "/home/me/t3-data",
+      },
+      stopBackend: Effect.sync(() => {
+        markersAtStop = [...harness.wslUpdateMarkers];
+      }),
+    });
+
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const updates = yield* DesktopUpdates.DesktopUpdates;
+        yield* updates.configure;
+        harness.emit("update-downloaded", { version: "1.2.4" });
+        yield* flushCallbacks;
+
+        assert.isTrue((yield* updates.install).accepted);
+        assert.deepEqual(markersAtStop, [{ distro: "Ubuntu", t3Home: "/home/me/t3-data" }]);
+      }),
+    ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+  });
+
   it.effect("flags an install that did not apply and keeps the flag through checks", () => {
     const harness = makeHarness({
       installRecord: JSON.stringify({ fromVersion: "1.2.3", targetVersion: "1.2.4" }),

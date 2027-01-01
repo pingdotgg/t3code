@@ -25,6 +25,7 @@ import {
   makeIsAvailable,
   makeWslServiceRegistryReader,
   buildWslRuntimePruneScript,
+  buildWslUpdateMarkerScript,
   buildWslRuntimeProbeScript,
   parseResolvedPath,
   parseWslRuntimeRoot,
@@ -241,6 +242,29 @@ describe.skipIf(posixShellRunner === null)("WSL runtime install script (executed
       `set -eu\nfind ${sh(fixture.runtimeParent)} -mindepth 1 -maxdepth 1 -type d`,
     );
     expect(leftovers.stdout.trim()).toBe("");
+  });
+
+  it.each([
+    { title: "the default T3 home", home: "/.t3", custom: false },
+    { title: "a custom T3 home", home: "/t3 data", custom: true },
+  ])("marks a desktop update in $title until the backend is ready", ({ home, custom }) => {
+    const { work } = createFixture();
+    const t3Home = `${work}/home${home}`;
+    const marker = `${t3Home}/runtime/desktop-update-in-progress`;
+    const run = (script: string) =>
+      runShell([`export HOME=${sh(`${work}/home`)}`, script].join("\n"));
+
+    const published = run(buildWslUpdateMarkerScript(custom ? t3Home : null));
+    expect(published.status, published.stderr).toBe(0);
+    const { startedAt, expiresAt } = JSON.parse(run(`cat ${sh(marker)}`).stdout);
+    const distroNow = Number(run("date +%s%3N").stdout);
+    expect(startedAt).toBeGreaterThan(0);
+    expect(startedAt).toBeLessThanOrEqual(distroNow);
+    expect(expiresAt - startedAt).toBe(60_000);
+
+    const pruned = run(buildWslRuntimePruneScript("sha256-current", custom ? t3Home : null));
+    expect(pruned.status, pruned.stderr).toBe(0);
+    expect(run(`test ! -e ${sh(marker)}`).status).toBe(0);
   });
 
   it("prunes old and markerless caches without touching retained, active, locked, or unrelated roots", () => {
