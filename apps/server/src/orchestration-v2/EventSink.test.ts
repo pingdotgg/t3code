@@ -201,6 +201,45 @@ it.effect("guards sparse provider rows without ignoring changes or unknown field
   }).pipe(Effect.provide(Layer.fresh(layerTest))),
 );
 
+it.effect.each(["thread.background-work.settle", "run.interrupt", "thread.stop"] as const)(
+  "keeps a goal stored after the %s snapshot was read",
+  (commandType) =>
+    Effect.gen(function* () {
+      const sink = yield* EventSink.EventSinkV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const now = yield* DateTime.now;
+      const before = DateTime.subtract(now, { seconds: 1 });
+      const threadId = ThreadId.make("thread:settle-goal-race");
+      const providerThreadId = ProviderThreadId.make("provider-thread:settle-goal-race");
+      const snapshot = makeProviderThread(threadId, providerThreadId, before, { goal: null });
+      const stored = makeProviderThread(threadId, providerThreadId, now, {
+        goal: { objective: "Ship it", status: "active" },
+      });
+
+      yield* sink.write({
+        events: [
+          threadCreatedEvent("event:settle-goal-race:thread", makeThread(threadId, before)),
+          providerThreadUpdatedEvent("event:settle-goal-race:snapshot", snapshot),
+        ],
+      });
+      yield* sink.write({
+        events: [providerThreadUpdatedEvent("event:settle-goal-race:stored", stored)],
+      });
+
+      yield* sink.commitCommand({
+        commandId: CommandId.make("command:settle-goal-race"),
+        threadId,
+        commandType,
+        acceptedAt: now,
+        effects: [],
+        events: [providerThreadUpdatedEvent("event:settle-goal-race:settle", snapshot)],
+      });
+
+      const projection = yield* projections.getThreadProjection(threadId);
+      assert.deepEqual(projection.providerThreads[0]?.goal, stored.goal);
+    }).pipe(Effect.provide(Layer.fresh(layerTest))),
+);
+
 it.effect("keeps usage reported after a turn settled over the run's older snapshots", () =>
   Effect.gen(function* () {
     const sink = yield* EventSink.EventSinkV2;
@@ -2243,6 +2282,8 @@ const observeWorkerRequests = (
         .spyOn(NodeWorkerThreads.Worker.prototype, "postMessage")
         .mockImplementation(function (this: NodeWorkerThreads.Worker, ...args) {
           post.apply(this, args);
+          // The checkpoint worker gets a bare 0 on a timer after a write; it is not a SQLite request.
+          if (typeof args[0] !== "object") return;
           const request = args[0] as Parameters<typeof onRequest>[0] & { readonly type?: string };
           if (request.type !== "close" && request.type !== "check") onRequest(request);
         });
