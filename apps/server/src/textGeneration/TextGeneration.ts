@@ -99,7 +99,7 @@ export const make = Effect.gen(function* () {
     ) => Effect.Effect<A, TextGenerationError>,
     naming?: Pick<
       BranchNameGenerationInput,
-      "threadModelSelection" | "message" | "responseTimeout"
+      "resolveNamingBackup" | "message" | "responseTimeout"
     > & { readonly instructions?: string | undefined },
   ) {
     const textGenerator = yield* textGenerators.runner(selection.instanceId);
@@ -125,8 +125,15 @@ export const make = Effect.gen(function* () {
         choice.model,
         now,
       );
-    if (naming?.threadModelSelection && spentHub(naming.threadModelSelection)) {
-      naming = { message: naming.message, responseTimeout: naming.responseTimeout };
+    const resolveBackup = naming?.resolveNamingBackup;
+    if (naming && resolveBackup && sources.length > 0) {
+      naming = {
+        ...naming,
+        resolveNamingBackup: (failure) =>
+          resolveBackup(failure).pipe(
+            Effect.map((target) => (target && !spentHub(target) ? target : undefined)),
+          ),
+      };
     }
     const selected = snapshots.find((provider) => provider.instanceId === selection.instanceId);
     const selectedDisabled = selected?.enabled === false;
@@ -167,24 +174,24 @@ export const make = Effect.gen(function* () {
       !exhaustedUsageWindow(provider, at, model);
 
     const tryThreadModel = Effect.fnUntraced(function* (failure: TextGenerationError) {
-      const target = naming?.threadModelSelection;
       const text = replaceComposerContextReferences(naming?.message ?? "", () => " ")
         .trim()
         .replace(/^Ultrathink:\s*/i, "");
+      if (
+        !naming?.resolveNamingBackup ||
+        !text ||
+        isAttachmentOnlyBootstrapPrompt(text) ||
+        naming.instructions?.trim()
+      )
+        return yield* failure;
+      const target = yield* naming.resolveNamingBackup(failure);
       // An explicit provider option can route a shared ACP model to another account.
       if (
         !target ||
         target.instanceId === selection.instanceId ||
-        !text ||
-        isAttachmentOnlyBootstrapPrompt(text) ||
-        naming?.instructions?.trim() ||
         target.options?.some((option) => option.id === "provider")
       )
         return yield* failure;
-      const remaining =
-        Duration.toMillis(Duration.fromInputUnsafe(naming?.responseTimeout ?? "45 seconds")) -
-        (DateTime.toEpochMillis(yield* DateTime.now) - now);
-      if (remaining <= 0) return yield* failure;
       // The model slug can select an upstream account within the thread's provider.
       const backup = Effect.gen(function* () {
         const settings = yield* settingsForFallback;
@@ -204,9 +211,17 @@ export const make = Effect.gen(function* () {
           text,
         ).pipe(Effect.provideService(TextGenerationOperations.RequireExactModel, true));
       });
-      return yield* installationGate.execute(target.instanceId, backup).pipe(
-        Effect.timeout(remaining),
-        Effect.mapError(() => failure),
+      const attempt = installationGate
+        .execute(target.instanceId, backup)
+        .pipe(Effect.mapError(() => failure));
+      // The initial title worker already bounds the entire job. A branch has its own budget.
+      if (!naming.responseTimeout) return yield* attempt;
+      const remaining =
+        Duration.toMillis(Duration.fromInputUnsafe(naming.responseTimeout)) -
+        (DateTime.toEpochMillis(yield* DateTime.now) - now);
+      if (remaining <= 0) return yield* failure;
+      return yield* attempt.pipe(
+        Effect.timeoutOrElse({ duration: remaining, orElse: () => Effect.fail(failure) }),
       );
     });
 

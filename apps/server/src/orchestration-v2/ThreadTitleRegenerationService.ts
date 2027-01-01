@@ -181,16 +181,31 @@ const make = Effect.gen(function* () {
     },
   );
 
+  // The thread may have switched providers since its first message, so the run decides.
+  const initialRunModel = Effect.fn("ThreadTitleRegenerationService.initialRunModel")(
+    function* (threadId: ThreadId, messageId: MessageId) {
+      const { runs } = yield* threads.getThreadRecords(threadId, ["runs"], {
+        runForMessageId: messageId,
+      });
+      return runs.find((run) => run.userMessageId === messageId)?.modelSelection;
+    },
+    Effect.orElseSucceed(() => undefined),
+  );
+
   const execute: ThreadTitleRegenerationService["Service"]["execute"] = Effect.fn(
     "ThreadTitleRegenerationService.execute",
   )(function* (input) {
+    // The same deadline covers loading the thread, retries and any backup. If it expires
+    // during fallback, keep the original refusal and its reset guidance.
+    let refusal: TextGenerationError | undefined;
+    const { kind } = input;
     const outcome: Outcome | { readonly status: "stale" } = yield* Effect.gen(function* () {
       const projection = yield* threads.getThreadRecords(
         input.threadId,
-        ["messages", "runs"],
+        ["messages"],
         input.kind.type === "initial"
-          ? { messageIds: [input.kind.messageId], runForMessageId: input.kind.messageId }
-          : { messageRoles: ["user", "assistant"], runIds: [] },
+          ? { messageIds: [input.kind.messageId] }
+          : { messageRoles: ["user", "assistant"] },
       );
       if (projection.thread.titleRegeneration?.requestId !== input.requestId) {
         return { status: "stale" as const };
@@ -252,8 +267,6 @@ const make = Effect.gen(function* () {
       const worktreeExists =
         worktreePath !== null &&
         (yield* fileSystem.exists(worktreePath).pipe(Effect.orElseSucceed(() => false)));
-      // The thread may have switched providers since this message. Regeneration spans runs.
-      const [run] = projection.runs;
       const result = yield* textGeneration.generateThreadTitle({
         cwd: worktreeExists ? worktreePath : project.value.workspaceRoot,
         message: context.message,
@@ -264,8 +277,13 @@ const make = Effect.gen(function* () {
         ...(referencedTitles.length === 0 ? {} : { referencedThreadTitles: referencedTitles }),
         instructions: settings.threadTitleInstructions,
         modelSelection: settings.textGenerationModelSelection,
-        ...(input.kind.type === "initial" && run?.userMessageId === input.kind.messageId
-          ? { threadModelSelection: run.modelSelection }
+        ...(kind.type === "initial"
+          ? {
+              resolveNamingBackup: (failure: TextGenerationError) => {
+                refusal = failure;
+                return initialRunModel(input.threadId, kind.messageId);
+              },
+            }
           : {}),
         projectId: projection.thread.projectId,
       });
@@ -290,6 +308,7 @@ const make = Effect.gen(function* () {
         operation: "generateThreadTitle",
         responseTimeout: input.kind.type === "initial" ? INITIAL_TITLE_TIMEOUT : undefined,
       }),
+      Effect.mapError((error) => refusal ?? error),
       Effect.catchCause((cause) =>
         Cause.hasInterruptsOnly(cause)
           ? Effect.interrupt

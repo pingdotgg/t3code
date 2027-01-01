@@ -10,7 +10,8 @@ import { isElementOfAnyWindow } from "~/lib/ownerWindow";
 import { PREFERRED_HIGHLIGHTER } from "~/lib/syntaxHighlighting";
 
 import readOnlySourceCss from "./readOnlySourcePreview.css?inline";
-import { FILE_LINK_REVEAL_UNSAFE_CSS, isScopedSelectAllEvent } from "./fileSurfaceChrome";
+import { isScopedSelectAllEvent } from "~/lib/selectAll";
+import { FILE_LINK_REVEAL_UNSAFE_CSS } from "./fileSurfaceChrome";
 import {
   type FileSelectionPlacement,
   FileSelectionToolbar,

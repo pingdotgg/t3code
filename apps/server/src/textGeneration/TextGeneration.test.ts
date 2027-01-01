@@ -277,10 +277,14 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
       ),
     );
     const generate = service.generateThreadTitle({
-      threadModelSelection,
+      resolveNamingBackup: () => Effect.succeed(threadModelSelection),
       cwd: "/tmp",
-      message: "hello",
-      linkedContext: "",
+      message: "hello ![private](t3-context://v1/image/private)",
+      attachments: [
+        { type: "image", id: "private", name: "private.png", mimeType: "image/png", sizeBytes: 42 },
+      ],
+      linkedContext: "Private issue",
+      forkSource: { title: "Private title", history: "Private history" },
       modelSelection:
         primaryState === "disabled, thread default model cannot generate text"
           ? threadDefault
@@ -302,7 +306,7 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
           cwd: "/tmp",
           message: noCaption,
           modelSelection: selection,
-          threadModelSelection,
+          resolveNamingBackup: () => Effect.succeed(threadModelSelection),
           projectId,
         })
         .pipe(Effect.exit);

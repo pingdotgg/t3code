@@ -32,6 +32,7 @@ import * as AcpRegistrySupport from "@t3tools/provider-acp-registry/server/AcpRe
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import type { PtyExitEvent } from "@t3tools/shared/PtyAdapter";
 import { RequireExactModel } from "@t3tools/provider-core/server/textGenerationOperations";
+import { writeFakeCli } from "@t3tools/provider-testing/fakeCli";
 import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
 
 import * as ProcessRunner from "../processRunner.ts";
@@ -652,6 +653,63 @@ describe("ACP Registry probe", () => {
       expect(requests.filter((request) => request.method === "session/delete")).toEqual([
         expect.objectContaining({ params: { sessionId: "mock-session-1" } }),
       ]);
+    }).pipe(Effect.scoped, Effect.provide(layerCatalog)),
+  );
+
+  // ACP v1 agents can report models without a config option; the mock agent speaks v2.
+  it.live.each([
+    { model: "m1", prompts: 1 },
+    { model: "m2", prompts: 0 },
+  ])("exact $model sends $prompts prompts to a session started on m1", ({ model, prompts }) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const directory = yield* fs.makeTempDirectoryScoped({ prefix: "acp-v1-models-" });
+      const promptLog = NodePath.join(directory, "prompts.log");
+      yield* fs.writeFileString(promptLog, "");
+      const agent = writeFakeCli({
+        directory,
+        name: "acp-v1",
+        env: { PROMPT_LOG: promptLog },
+        source: `
+import { appendFileSync } from "node:fs";
+import { createInterface } from "node:readline";
+const send = (message) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...message }) + "\\n");
+const models = {
+  currentModelId: "m1",
+  availableModels: [{ modelId: "m1", name: "One" }, { modelId: "m2", name: "Two" }],
+};
+createInterface({ input: process.stdin }).on("line", (line) => {
+  const { id, method } = JSON.parse(line);
+  if (id === undefined) return;
+  if (method === "initialize") return send({ id, result: { protocolVersion: 1, agentCapabilities: {} } });
+  if (method === "session/new") return send({ id, result: { sessionId: "s1", models } });
+  if (method !== "session/prompt") return send({ id, error: { code: -32601, message: method } });
+  appendFileSync(process.env.PROMPT_LOG, "prompt\\n");
+  const content = { type: "text", text: JSON.stringify({ title: "Named" }) };
+  send({
+    method: "session/update",
+    params: { sessionId: "s1", update: { sessionUpdate: "agent_message_chunk", content } },
+  });
+  send({ id, result: { stopReason: "end_turn" } });
+});
+`,
+      });
+      const textGeneration = yield* makeAcpRegistryTextGeneration({
+        instanceId,
+        settings: decodeSettings({ source: "local", commandPath: agent }),
+        environment: process.env,
+      });
+      const result = yield* textGeneration
+        .generateThreadTitle({
+          cwd: process.cwd(),
+          message: "Name this",
+          modelSelection: { instanceId, model },
+        })
+        .pipe(Effect.provideService(RequireExactModel, true), Effect.result);
+      expect(result._tag).toBe(prompts === 1 ? "Success" : "Failure");
+      expect((yield* fs.readFileString(promptLog)).split("\n").filter(Boolean)).toHaveLength(
+        prompts,
+      );
     }).pipe(Effect.scoped, Effect.provide(layerCatalog)),
   );
 
