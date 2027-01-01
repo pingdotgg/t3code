@@ -512,7 +512,7 @@ describe("document preview contents", () => {
     }
   });
 
-  it("decodes DOS PC-8 (437) and PC-850 RTF text like LibreOffice", () => {
+  it("decodes DOS RTF text from document and font code pages", () => {
     const dos = String.raw`R\'82sum\'82: Price 10\'9b`;
     for (const [source, text] of [
       [String.raw`{\rtf1\pc ${dos}}`, "Résumé: Price 10¢"],
@@ -520,6 +520,14 @@ describe("document preview contents", () => {
       [String.raw`{\rtf1\pca ${dos}}`, "Résumé: Price 10ø"],
       [String.raw`{\rtf1\ansi\ansicpg850 ${dos}}`, "Résumé: Price 10ø"],
       [String.raw`{\rtf1\ansi{\fonttbl{\f0\cpg850 D;}}\f0 ${dos}}`, "Résumé: Price 10ø"],
+      [String.raw`{\rtf1\ansi\ansicpg737 \'80\'9f\'e3\'a4\'98}`, "Αθήνα"],
+      [String.raw`{\rtf1\ansi\ansicpg775 R\'8cga}`, "Rīga"],
+      [String.raw`{\rtf1\ansi\ansicpg852 Hello, \'9d\'a2d\'ab!}`, "Hello, Łódź!"],
+      [String.raw`{\rtf1\ansi\ansicpg857 \'98\'9f}`, "İş"],
+      [String.raw`{\rtf1\ansi\ansicpg862 \'99\'8c\'85\'8d}`, "שלום"],
+      [String.raw`{\rtf1\ansi\ansicpg864 \'b5%}`, "٥٪"],
+      [String.raw`{\rtf1\ansi\ansicpg869 \'a4\'e2\'9e\'e7\'d6}`, "Αθήνα"],
+      [String.raw`{\rtf1\ansi\ansicpg850{\fonttbl{\f1\cpg852 D;}}{\f1 \'9d}\'9d}`, "ŁØ"],
     ] as const) {
       const result = openRtf(bytes(source));
       if (result.type !== "document") throw new Error("Expected document");
