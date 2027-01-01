@@ -34,6 +34,11 @@ import * as CursorSdk from "./CursorSdk.ts";
 import { type CursorForkSource, prepareCursorFork } from "./cursorFork.ts";
 import { makeMcpLeaseCache } from "./mcpLeaseCache.ts";
 import {
+  CURSOR_QUESTION_UNANSWERED,
+  type CursorQuestionHandler,
+  cursorQuestionTools,
+} from "./questions.ts";
+import {
   type CursorWebTaskUpdate,
   type CursorWebToolUpdate,
   forwardCursorWebTools,
@@ -47,6 +52,7 @@ import {
   type CursorNativeGoal,
   readStoredGoal,
 } from "./nativeGoal.ts";
+import { steerWithImages } from "./steerImages.ts";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import { type CursorWorkerEnvironment, cursorStoreRoot } from "./workerEnvironment.ts";
 
@@ -168,6 +174,8 @@ export interface CursorAgentSdkSendInput<Error> {
   readonly startSignal?: AbortSignal;
   readonly onDelta?: (update: CursorAgentSdkUpdate) => Effect.Effect<void, Error>;
   readonly onToolApproval?: CursorToolApprovalHandler;
+  /** Offers the run T3's question tool. */
+  readonly onQuestion?: CursorQuestionHandler;
   /** Runs `agent.summarize()` instead, which takes no message or options. */
   readonly summarize?: boolean;
   /** Continues the interrupted turn without sending a message. */
@@ -205,13 +213,18 @@ export type CursorBackgroundShellEvent =
       readonly outputPath: string | undefined;
     });
 
+type SteerImages = SDKUserMessage["images"];
+
 export interface CursorAgentSdkRun {
   readonly runId: string;
   readonly agentId: string;
   readonly wait: Effect.Effect<RunResult, CursorAgentSdkRunnerError>;
   readonly cancel: Effect.Effect<void, CursorAgentSdkRunnerError>;
   /** Absent on test doubles that never steer. The live runner always sets it. */
-  readonly steer?: (text: string) => Effect.Effect<SteerAckOutcome, CursorAgentSdkRunnerError>;
+  readonly steer?: (
+    text: string,
+    images?: SteerImages,
+  ) => Effect.Effect<SteerAckOutcome, CursorAgentSdkRunnerError>;
 }
 
 export interface CursorContextUsage {
@@ -391,6 +404,7 @@ export type CursorAgentSdkProtocolLogEvent =
       readonly payload: {
         readonly type: "run.steer";
         readonly runId: string;
+        /** Images sent with the steer stay out of the log. */
         readonly text: string;
       };
     }
@@ -982,34 +996,51 @@ export const makeCursorAgentSdkRunner = Effect.fn("makeCursorAgentSdkRunner")(fu
             void receiveUpdate({ type: "connection-state", ...state });
           };
 
-          const { onToolApproval } = sendInput;
+          const { onToolApproval, onQuestion } = sendInput;
           const updatesDelivered = Deferred.makeUnsafe<void>();
           const runEnded = Deferred.makeUnsafe<void>();
+          const askUser = async <Answer>(
+            ask: Effect.Effect<Answer>,
+            unanswered: Answer,
+            signal: AbortSignal | undefined,
+          ) => {
+            const exit = await Effect.runPromiseExitWith(context)(
+              Deferred.await(updatesDelivered).pipe(
+                Effect.andThen(Effect.promise(() => callbackChain)),
+                Effect.andThen(
+                  Effect.suspend(() =>
+                    callbackFailure === undefined ? ask : Effect.succeed(unanswered),
+                  ),
+                ),
+                Effect.raceFirst(
+                  Effect.raceFirst(Deferred.await(runEnded), Deferred.await(sessionClosed)).pipe(
+                    Effect.as(unanswered),
+                  ),
+                ),
+              ),
+              signal === undefined ? undefined : { signal },
+            );
+            return Exit.isSuccess(exit) ? exit.value : unanswered;
+          };
           const toolApproval: ToolApprovalHandler | undefined =
             onToolApproval === undefined
               ? undefined
-              : async (request, { signal }) => {
-                  const exit = await Effect.runPromiseExitWith(context)(
-                    Deferred.await(updatesDelivered).pipe(
-                      Effect.andThen(Effect.promise(() => callbackChain)),
-                      Effect.andThen(
-                        Effect.suspend(() =>
-                          callbackFailure === undefined
-                            ? onToolApproval(request)
-                            : Effect.succeed(CURSOR_TOOL_APPROVAL_UNAVAILABLE),
-                        ),
-                      ),
-                      Effect.raceFirst(
-                        Effect.raceFirst(
-                          Deferred.await(runEnded),
-                          Deferred.await(sessionClosed),
-                        ).pipe(Effect.as(CURSOR_TOOL_APPROVAL_UNAVAILABLE)),
-                      ),
-                    ),
-                    { signal },
+              : (request, { signal }) =>
+                  askUser(
+                    Effect.suspend(() => onToolApproval(request)),
+                    CURSOR_TOOL_APPROVAL_UNAVAILABLE,
+                    signal,
                   );
-                  return Exit.isSuccess(exit) ? exit.value : CURSOR_TOOL_APPROVAL_UNAVAILABLE;
-                };
+          const customTools =
+            onQuestion === undefined
+              ? undefined
+              : cursorQuestionTools((request, signal) =>
+                  askUser(
+                    Effect.suspend(() => onQuestion(request)),
+                    CURSOR_QUESTION_UNANSWERED,
+                    signal,
+                  ),
+                );
 
           const { onGoal } = sendInput;
           const releaseGoal =
@@ -1033,9 +1064,15 @@ export const makeCursorAgentSdkRunner = Effect.fn("makeCursorAgentSdkRunner")(fu
             if (sendInput.summarize === true) return agent.summarize();
             const options: SendOptions = {
               ...sendInput.options,
-              ...(toolApproval === undefined
+              ...(toolApproval === undefined && customTools === undefined
                 ? {}
-                : { local: { ...sendInput.options?.local, onToolApproval: toolApproval } }),
+                : {
+                    local: {
+                      ...sendInput.options?.local,
+                      ...(toolApproval === undefined ? {} : { onToolApproval: toolApproval }),
+                      ...(customTools === undefined ? {} : { customTools }),
+                    },
+                  }),
               signal: startSignalFor(signal),
               onDelta: ({ update }) => receiveUpdate(update),
             };
@@ -1176,7 +1213,7 @@ export const makeCursorAgentSdkRunner = Effect.fn("makeCursorAgentSdkRunner")(fu
                 }),
               ),
             ),
-            steer: Effect.fn("CursorAgentSdkRun.steer")((text: string) =>
+            steer: Effect.fn("CursorAgentSdkRun.steer")((text: string, images?: SteerImages) =>
               log({
                 direction: "outgoing",
                 stage: "decoded",
@@ -1188,7 +1225,7 @@ export const makeCursorAgentSdkRunner = Effect.fn("makeCursorAgentSdkRunner")(fu
               }).pipe(
                 Effect.andThen(
                   Effect.tryPromise({
-                    try: () => run.steer?.(text) ?? Promise.resolve("revert_to_followup" as const),
+                    try: () => steerWithImages(run, text, images),
                     catch: (cause) => runnerError(cause, "run.steer"),
                   }),
                 ),
