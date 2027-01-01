@@ -11,6 +11,7 @@ import {
   isOrchestrationV2WorkActive,
   ORCHESTRATION_V2_WS_METHODS,
   OrchestrationV2GetThreadProjectionError,
+  type OrchestrationV2Subagent,
   type OrchestrationV2ThreadDetailSnapshot,
   type OrchestrationV2ThreadHistoryPage,
   type OrchestrationV2ThreadProjection,
@@ -68,6 +69,7 @@ import {
   applyOrchestrationV2ThreadTextDelta,
   getProjectionArrayReplacementIndex,
   recordProjectionArrayReplacement,
+  replaceProjectionArrayItem,
   restoreCachedProjectionVisibility,
 } from "./orchestrationV2Projection.ts";
 import { THREAD_SNAPSHOT_IDLE_TTL_MS } from "./threadRetention.ts";
@@ -1200,6 +1202,34 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
   // A new attempt drops the previous attempt's held and late items (unapplied, so its cursor
   // replays them). Both run under applyLock: each batch lands wholly before or after an attempt.
   let attempt: unknown;
+  let refreshAfterReplay = false;
+  // A subagent can settle without a replayable event. Keep replay for deletions and
+  // expanded history, then refresh records still active. A live update replaces the object and wins.
+  const refreshSubagent = Effect.fn("EnvironmentThreadState.refreshSubagent")(function* (
+    agent: OrchestrationV2Subagent,
+    input: unknown,
+  ) {
+    if (attempt !== input) return;
+    const result = yield* request(ORCHESTRATION_V2_WS_METHODS.getThreadProjection, {
+      threadId,
+      fields: ["subagents"],
+      subagentId: agent.id,
+    }).pipe(Effect.timeout("10 seconds"), Effect.option);
+    const settled = Option.getOrNull(result)?.subagents.find((row) => row.id === agent.id);
+    if (!settled || isOrchestrationV2WorkActive(settled.status)) return;
+    yield* applyLock.withPermits(1)(
+      Effect.gen(function* () {
+        const latest = yield* SubscriptionRef.get(state);
+        if (attempt !== input || latest.status !== "live" || Option.isNone(latest.data)) return;
+        const thread = latest.data.value;
+        const index = thread.subagents.indexOf(agent);
+        if (index === -1) return;
+        const subagents = replaceProjectionArrayItem(thread.subagents, index, settled);
+        yield* setThread({ ...thread, subagents });
+        yield* remember();
+      }),
+    );
+  });
   let catchUp: OrchestrationV2ThreadStreamItem[] = [];
   const startAttempt = applyLock.withPermits(1)(
     Effect.sync(() => {
@@ -1255,6 +1285,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
             break;
           }
           events = [];
+          if (item.kind === "snapshot") refreshAfterReplay = false;
           yield* applyItemLocked(item);
           if (item.kind === "synchronized") live = true;
         }
@@ -1266,6 +1297,17 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
           yield* Ref.set(awaitingCompletion, true);
         }
         yield* remember(items);
+        if (completes && refreshAfterReplay && committed.state.status === "live") {
+          const input = attempt;
+          const pending = Option.getOrNull(committed.state.data)?.subagents.filter((agent) =>
+            isOrchestrationV2WorkActive(agent.status),
+          );
+          if (!pending?.length) return;
+          yield* Effect.forEach(pending, (agent) => refreshSubagent(agent, input), {
+            concurrency: 4,
+            discard: true,
+          }).pipe(Effect.forkChild);
+        }
       }),
     );
   });
@@ -1789,7 +1831,13 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
   // A resumed replay that dies (an event this client cannot decode) dies the same
   // way from the same cursor, so later attempts reload the full snapshot until one applies.
   const resuming = yield* Ref.make(false);
-  const forceSnapshot = yield* Ref.make(false);
+  // A subagent can settle on the server without an event a replay would carry, so a cached
+  // live subagent opens with a snapshot rather than resuming from the saved cursor.
+  const forceSnapshot = yield* Ref.make(
+    Option.exists(cachedThread, (thread) =>
+      thread.subagents.some((subagent) => isOrchestrationV2WorkActive(subagent.status)),
+    ),
+  );
   const deltaResyncs = yield* Ref.make(0);
   const pendingDeltaResyncDelay = yield* Ref.make<Duration.Duration | undefined>(undefined);
   // Retries run several times a second, so a thread that never loaded keeps its error through
@@ -1942,13 +1990,8 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
           Effect.gen(function* () {
             const latest = yield* SubscriptionRef.get(state);
             const sequence = yield* SubscriptionRef.get(lastSequence);
-            // A subagent can settle without a replayable event. Check the state from before
-            // this attempt's HTTP load so a fresh snapshot doesn't trigger a second one.
-            const hadActiveSubagent = Option.exists(current.data, (thread) =>
-              thread.subagents.some((subagent) => isOrchestrationV2WorkActive(subagent.status)),
-            );
-            const canResume =
-              Option.isSome(latest.data) && !hadActiveSubagent && !(yield* Ref.get(forceSnapshot));
+            const canResume = Option.isSome(latest.data) && !(yield* Ref.get(forceSnapshot));
+            refreshAfterReplay = canResume && Option.isSome(current.data);
             yield* Ref.set(resuming, canResume);
             const acceptBoundedSnapshot = yield* Ref.get(acceptsBoundedSocketSnapshots);
             const acceptTextDeltas = (yield* Ref.get(deltaResyncs)) < MAX_TEXT_DELTA_RESYNCS;

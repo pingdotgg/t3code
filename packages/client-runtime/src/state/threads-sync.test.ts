@@ -13,6 +13,7 @@ import {
   ORCHESTRATION_V2_WS_METHODS,
   OrchestrationV2GetThreadProjectionError,
   OrchestrationV2ProjectedTurnItem,
+  type OrchestrationV2GetThreadProjectionInput,
   type OrchestrationV2Subagent,
   type OrchestrationV2ThreadDetailSnapshot,
   type OrchestrationV2ThreadProjection,
@@ -148,6 +149,9 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
   readonly socketSnapshots?: true;
   readonly initialConfig?: Effect.Effect<object>;
   readonly historyHttpClient?: HttpClient.HttpClient;
+  readonly getThreadProjection?: (
+    input: OrchestrationV2GetThreadProjectionInput,
+  ) => Effect.Effect<OrchestrationV2ThreadProjection>;
   readonly getTurnItem?: (input: {
     readonly itemId: TurnItemId;
   }) => Effect.Effect<{ readonly item: OrchestrationV2TurnItem | null }>;
@@ -211,6 +215,7 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
           ),
         ),
       ),
+    [ORCHESTRATION_V2_WS_METHODS.getThreadProjection]: options?.getThreadProjection,
     [ORCHESTRATION_V2_WS_METHODS.getTurnItem]: (input: { readonly itemId: TurnItemId }) =>
       options?.getTurnItem?.(input) ?? Effect.die("Unexpected getTurnItem request"),
   } as unknown as WsRpcProtocolClient;
@@ -808,77 +813,6 @@ describe("EnvironmentThreads", () => {
     }),
   );
 
-  it.effect.each(["disk", "reopen", "reconnect"])("refreshes live subagents on %s", (kind) =>
-    Effect.gen(function* () {
-      const at = DateTime.makeUnsafe("2026-06-20T00:00:00.000Z");
-      const waiting: OrchestrationV2Subagent = {
-        id: NodeId.make("subagent"),
-        threadId: THREAD_ID,
-        runId: null,
-        parentNodeId: NodeId.make("parent-node"),
-        origin: "app_owned",
-        createdBy: "agent",
-        driver: ProviderDriverKind.make("opencode"),
-        providerInstanceId: ProviderInstanceId.make("opencode"),
-        providerThreadId: null,
-        childThreadId: ThreadId.make("thread:child"),
-        nativeTaskRef: null,
-        prompt: "Reply pong",
-        title: "Pong response",
-        model: null,
-        status: "waiting",
-        result: null,
-        startedAt: at,
-        completedAt: null,
-        updatedAt: at,
-      };
-      const completed = { ...waiting, status: "completed" as const, completedAt: at };
-      const projection = { ...BASE_PROJECTION, subagents: [waiting] };
-      const resumeCache = { owner: undefined, snapshot: undefined };
-      const open = Effect.gen(function* () {
-        const first = yield* makeHarness({
-          resumeCache,
-          httpSnapshot: {
-            _tag: "present",
-            snapshot: { projection, snapshotSequence: CACHED_SNAPSHOT_SEQUENCE },
-          },
-          completionMarker: true,
-        });
-        yield* Queue.offer(first.inputs, synchronized());
-        yield* awaitThreadState(first.observed, (state) => state.status === "live");
-        expect(yield* Ref.get(first.lastSubscribeAfterSequence)).toBe(CACHED_SNAPSHOT_SEQUENCE);
-        return first;
-      });
-
-      if (kind === "reopen") yield* Effect.scoped(open);
-      const harness =
-        kind === "reconnect"
-          ? yield* open
-          : yield* makeHarness({
-              ...(kind === "disk" ? { cached: projection } : { resumeCache }),
-              completionMarker: true,
-            });
-      if (kind === "reconnect") yield* harness.replaceSession;
-      yield* awaitSubscriptionCount(harness, kind === "reconnect" ? 2 : 1);
-      const cursor = yield* Ref.get(harness.lastSubscribeAfterSequence);
-      if (cursor === undefined) {
-        yield* Queue.offer(
-          harness.inputs,
-          snapshot({ ...BASE_PROJECTION, subagents: [completed] }, CACHED_SNAPSHOT_SEQUENCE),
-        );
-      }
-      yield* Queue.offer(harness.inputs, synchronized());
-      const live = yield* awaitThreadState(
-        harness.observed,
-        (value) => value.status === "live" && !isThreadCatchingUp(value),
-      );
-
-      expect(Option.getOrThrow(live.data).subagents.map((subagent) => subagent.status)).toEqual([
-        "completed",
-      ]);
-    }),
-  );
-
   describe("cached work (#18188)", () => {
     const at = DateTime.makeUnsafe("2026-06-20T00:00:00.000Z");
     const parentThreadId = ThreadId.make("thread:parent");
@@ -935,6 +869,114 @@ describe("EnvironmentThreads", () => {
           ...(hasEarlierUserMessage ? { hasEarlierUserMessage: true } : {}),
         }),
       );
+    const waiting: OrchestrationV2Subagent = {
+      id: NodeId.make("subagent"),
+      threadId: THREAD_ID,
+      runId: null,
+      parentNodeId: NodeId.make("parent-node"),
+      origin: "app_owned",
+      createdBy: "agent",
+      driver: ProviderDriverKind.make("opencode"),
+      providerInstanceId: ProviderInstanceId.make("opencode"),
+      providerThreadId: null,
+      childThreadId: ThreadId.make("thread:child"),
+      nativeTaskRef: null,
+      prompt: "Reply pong",
+      title: "Pong response",
+      model: null,
+      status: "waiting",
+      result: null,
+      startedAt: at,
+      completedAt: null,
+      updatedAt: at,
+    };
+    const withWaitingAgent = { ...BASE_PROJECTION, subagents: [waiting] };
+    const completed = { ...waiting, status: "completed" as const, completedAt: at };
+
+    it.effect("opens a cached live subagent with a snapshot instead of resuming (#44183)", () =>
+      Effect.gen(function* () {
+        const harness = yield* makeHarness({ cached: withWaitingAgent, completionMarker: true });
+        yield* Queue.offerAll(harness.inputs, [
+          snapshot({ ...withWaitingAgent, subagents: [completed] }, CACHED_SNAPSHOT_SEQUENCE),
+          synchronized(),
+        ]);
+        const live = yield* awaitThreadState(harness.observed, (state) => state.status === "live");
+        expect(yield* Ref.get(harness.lastSubscribeAfterSequence)).toBeUndefined();
+        expect(Option.getOrThrow(live.data).subagents).toEqual([completed]);
+      }),
+    );
+
+    it.effect.each(["reopen", "reconnect", "deletion"])(
+      "keeps replay when refreshing live subagents on %s",
+      (kind) =>
+        Effect.gen(function* () {
+          const lookups: OrchestrationV2GetThreadProjectionInput[] = [];
+          const options = {
+            resumeCache: { owner: undefined, snapshot: undefined },
+            completionMarker: true,
+            getThreadProjection: (input: OrchestrationV2GetThreadProjectionInput) => {
+              lookups.push(input);
+              return Effect.succeed({ ...BASE_PROJECTION, subagents: [completed] });
+            },
+          };
+          const open = Effect.gen(function* () {
+            const first = yield* makeHarness({
+              ...options,
+              httpSnapshot: {
+                _tag: "present",
+                snapshot: {
+                  projection: withWaitingAgent,
+                  snapshotSequence: CACHED_SNAPSHOT_SEQUENCE,
+                },
+                history: { historyCursor: "older", hasMoreHistory: true },
+              },
+              historyHttpClient: HttpClient.make((request) =>
+                Effect.succeed(
+                  historyPage(request, [localRow(command("earlier", "completed"), 0)], null),
+                ),
+              ),
+            });
+            yield* Queue.offer(first.inputs, synchronized());
+            yield* awaitThreadState(first.observed, (state) => state.status === "live");
+            expect(yield* Ref.get(first.lastSubscribeAfterSequence)).toBe(CACHED_SNAPSHOT_SEQUENCE);
+            if (kind === "reconnect")
+              expect(yield* first.loadEarlier()).toEqual({ _tag: "loaded" });
+            return first;
+          });
+
+          const reopened = kind === "reopen";
+          if (reopened) yield* Effect.scoped(open);
+          const harness = reopened ? yield* makeHarness(options) : yield* open;
+          if (!reopened) yield* harness.replaceSession;
+          yield* awaitSubscriptionCount(harness, reopened ? 1 : 2);
+          expect(yield* Ref.get(harness.lastSubscribeAfterSequence)).toBe(CACHED_SNAPSHOT_SEQUENCE);
+          if (kind === "deletion") {
+            yield* Queue.offerAll(harness.inputs, [
+              deleted(CACHED_SNAPSHOT_SEQUENCE + 1),
+              synchronized(),
+            ]);
+            yield* awaitThreadState(harness.observed, (state) => state.status === "deleted");
+            expect(lookups).toEqual([]);
+            return;
+          }
+          yield* Queue.offer(harness.inputs, synchronized());
+          const live = yield* awaitThreadState(
+            harness.observed,
+            (value) =>
+              value.status === "live" &&
+              !isThreadCatchingUp(value) &&
+              Option.getOrNull(value.data)?.subagents[0]?.status === "completed",
+          );
+          expect(lookups).toEqual([
+            { threadId: THREAD_ID, fields: ["subagents"], subagentId: waiting.id },
+          ]);
+          if (kind === "reconnect") {
+            expect(live.history.expanded).toBe(true);
+            expect(Option.getOrThrow(live.data).visibleTurnItems[0]?.sourceItemId).toBe("earlier");
+          }
+        }),
+    );
+
     it.effect("loads a long unwrapped turn through its user message and resumes failed pages", () =>
       Effect.gen(function* () {
         const prompt = {
