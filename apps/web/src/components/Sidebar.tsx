@@ -2721,12 +2721,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     listMotionRef.current?.update(listMotionPass.animate && shelvesUnchanged);
   }, [listMotionPass, shelfLayoutKey]);
   const handleThreadDragOver = (event: DragOverEvent) => {
-    // Collision detection falls back to the dragged row over a rejected slot.
-    const target =
-      event.over && event.over.id !== event.active.id
-        ? resolveSidebarDropTarget(sidebarListItems, String(event.active.id), String(event.over.id))
-        : null;
-    const targetSection = target?.section ?? null;
+    const target = event.over
+      ? resolveSidebarDropTarget(sidebarListItems, String(event.active.id), String(event.over.id))
+      : null;
+    // Rejected drops fall back to the dragged row. Keep its group without highlighting its section.
+    const targetSection = event.over?.id === event.active.id ? null : (target?.section ?? null);
     const targetGroup = target?.group ?? null;
     setDragState((current) =>
       current === null ||
