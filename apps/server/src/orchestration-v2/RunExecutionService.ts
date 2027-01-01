@@ -508,7 +508,7 @@ export function makeProviderSnapshotFilter(
     readonly threadId: ThreadId;
     readonly runId: OrchestrationV2Run["id"] | null;
   }) => item.runId === identity.runId || threads.has(item.threadId);
-  return (event: ProviderAdapter.ProviderAdapterEvent) => {
+  const accept = (event: ProviderAdapter.ProviderAdapterEvent) => {
     // Once the root ends, even a rejected event can wake a pending background-work check.
     if (ended) return true;
     switch (event.type) {
@@ -539,6 +539,7 @@ export function makeProviderSnapshotFilter(
     }
     return true;
   };
+  return { accept, hasOpenTurnIn: (threadId: ThreadId) => !ended && threads.has(threadId) };
 }
 
 function releaseChildThread(
@@ -1681,18 +1682,20 @@ export const layer: Layer.Layer<
           attemptId: input.attempt.id,
           providerThreadId: input.providerThread.id,
         };
+        const snapshotFilter = input.session.providerSession.capabilities.sessions
+          .supportsMultipleProviderThreadsPerSession
+          ? makeProviderSnapshotFilter(
+              routeIdentity,
+              input.relatedThreadIds,
+              input.attempt.providerTurnId,
+            )
+          : undefined;
         const eventSubscription =
           input.session.subscribeEvents === undefined
             ? { events: input.session.events, close: Effect.void }
             : yield* input.session.subscribeEvents(
-                input.session.providerSession.capabilities.sessions
-                  .supportsMultipleProviderThreadsPerSession
-                  ? makeProviderSnapshotFilter(
-                      routeIdentity,
-                      input.relatedThreadIds,
-                      input.attempt.providerTurnId,
-                    )
-                  : undefined,
+                snapshotFilter?.accept,
+                snapshotFilter?.hasOpenTurnIn,
               );
         const inheritedBackgroundTurnItems = yield* (
           input.loadInheritedBackgroundTurnItems?.() ?? Effect.succeed([])
@@ -2942,7 +2945,8 @@ export const layer: Layer.Layer<
                   // released or saw end, leaves work that can still report or that the releaser settles.
                   const streamError =
                     isRunExecutionIngestError(squashed) &&
-                    isProviderEventStreamError(squashed.cause)
+                    isProviderEventStreamError(squashed.cause) &&
+                    squashed.cause.sessionOpen !== true
                       ? squashed.cause
                       : undefined;
                   const runtimeLost = streamError !== undefined && streamError.raisedByT3 !== true;

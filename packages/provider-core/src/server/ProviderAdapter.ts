@@ -586,6 +586,8 @@ export class ProviderAdapterEventStreamError extends Schema.TaggedError<Provider
     detachedThreadId: Schema.optional(ThreadId),
     /** Set when T3 raised this itself; unset when the adapter reported its runtime failing. */
     raisedByT3: Schema.optional(Schema.Boolean),
+    /** Set when only this run's events ended: the session stays open, so no release settles its work. */
+    sessionOpen: Schema.optional(Schema.Boolean),
     cause: Schema.optional(Schema.Defect()),
   },
 ) {
@@ -937,6 +939,8 @@ export interface ProviderAdapterSessionRuntime {
   /** Manager runtimes broadcast independent subscriptions; adapters may expose only a single-consumer stream. */
   readonly subscribeEvents?: (
     accept?: (event: ProviderAdapterEvent) => boolean,
+    /** Whether the subscriber's turn is open and works in this thread, so a lost write there fails it. */
+    hasOpenTurnIn?: (threadId: ThreadId) => boolean,
   ) => Effect.Effect<ProviderAdapterEventSubscription>;
   readonly hasPendingBackgroundWork?: Effect.Effect<boolean>;
   /**

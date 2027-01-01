@@ -336,7 +336,7 @@ describe("RunExecutionService provider event routing", () => {
     const message = assistantMessage(first.threadId, first.runId);
     assert.isTrue(accepts(message, first, firstAfterTurn));
     assert.isFalse(accepts(message, second, secondAfterTurn));
-    const forward = makeProviderSnapshotFilter(second);
+    const { accept: forward } = makeProviderSnapshotFilter(second);
     assert.isTrue(forward(turn));
     assert.isFalse(forward(message));
     assert.isTrue(forward(assistantMessage(second.threadId, second.runId)));
@@ -508,7 +508,7 @@ describe("RunExecutionService provider event routing", () => {
     assert.isTrue(accepts(assistantMessage(resumed, null), resuming, afterTake));
 
     // The pump sees the whole burst before the run processes the handoff.
-    const forward = makeProviderSnapshotFilter(resuming, [sibling], resumedTurn);
+    const { accept: forward } = makeProviderSnapshotFilter(resuming, [sibling], resumedTurn);
     const descendant = ThreadId.make("thread:handoff:descendant");
     assert.isTrue(forward(assistantMessage(sibling, null)));
     assert.isFalse(forward(assistantMessage(resumed, null)));

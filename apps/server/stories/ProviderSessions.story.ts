@@ -163,6 +163,7 @@ describe("Spec: Provider Sessions", () => {
       }),
       Story.failWrites(false),
       Story.advance("1 minute"),
+      Story.runs(a, ["failed"]),
       Story.runs(b, ["running"]),
     );
   });
