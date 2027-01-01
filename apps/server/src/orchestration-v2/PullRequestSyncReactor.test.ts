@@ -1046,6 +1046,7 @@ describe("PullRequestSyncReactor", () => {
           makeSyncThread("agent-heredoc", { pullRequests: [watchedLink] }),
           makeSyncThread("agent-push", { pullRequests: [watchedLink] }),
           makeSyncThread("agent-stack", { pullRequests: [watchedLink] }),
+          makeSyncThread("agent-captured", { pullRequests: [watchedLink] }),
           makeSyncThread("unread", {
             pullRequests: [makeLink(8, { state: "open" }, { watch })],
           }),
@@ -1068,12 +1069,19 @@ describe("PullRequestSyncReactor", () => {
           ),
           commandRan(agentPush, "cd app && git -C . push --force-with-lease", undefined, "push"),
           commandRan(agentStack, '/bin/zsh -lc "gh stack submit --auto"', undefined, "stack"),
+          commandRan(
+            ThreadId.make("agent-captured"),
+            'result="$(git push origin HEAD 2>&1)" && echo "$result"',
+            undefined,
+            "captured",
+          ),
         ]);
         for (const [threadId, item] of [
           [ThreadId.make("unread"), "unread-push"],
           [agentHeredoc, "heredoc"],
           [agentPush, "push"],
           [agentStack, "stack"],
+          [ThreadId.make("agent-captured"), "captured"],
         ] as const) {
           const command = yield* Queue.take(fixture.reopenCommands);
           assert.isTrue(command.afterPush);
@@ -1184,7 +1192,7 @@ describe("PullRequestSyncReactor", () => {
     {
       name: "a failed captured create whose echo is skipped, then a view of another branch",
       input:
-        'PR_URL="$(gh pr create --fill)" && echo "$PR_URL"; gh pr view other --json url --jq .url',
+        'PR_URL="$(gh pr create --fill)" && echo "$PR_URL"; gh --repo owner/repository pr view other --json url --jq .url',
       output: "https://github.com/owner/repository/pull/124",
       linked: [],
     },
@@ -1199,6 +1207,20 @@ describe("PullRequestSyncReactor", () => {
       name: "a base branch read into a quoted variable before a plain create",
       input:
         'BASE="$(gh api repos/owner/repository --jq .default_branch)" && gh pr create --base "$BASE" --fill',
+      output: "https://github.com/owner/repository/pull/124",
+      linked: [124],
+    },
+    {
+      name: "a captured create under a comment, titled after its heredoc body, then edited",
+      input:
+        '# gh pr view prints a URL\ngit add src tests && git commit -m "fix gh pr auth"\nPR_URL="$(gh pr create --body "$(cat <<\'EOF\'\n- fixes it\nEOF\n)" --title "gh pr: Release 124")"; echo "$PR_URL"\ngh pr edit "$PR_URL" --add-label bug',
+      output: "https://github.com/owner/repository/pull/124",
+      linked: [124],
+    },
+    {
+      name: "a create after a quoted shift and a heredoc with CRLF line endings",
+      input:
+        "SIZE=\"$((1 << 20))\"\r\ncat > b.md <<'EOF'\r\nbody\r\nEOF\r\ngh pr create --body-file b.md\r\n",
       output: "https://github.com/owner/repository/pull/124",
       linked: [124],
     },
