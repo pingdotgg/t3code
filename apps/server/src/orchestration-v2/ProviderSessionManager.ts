@@ -1812,18 +1812,21 @@ export const layerWithOptions = (
             subagentStatuses: ACTIVE_SUBAGENT_STATUSES,
           });
           const settle = Effect.fnUntraced(function* (subagent: OrchestrationV2Subagent) {
-            const { childThreadId, startedAt } = subagent;
+            const { childThreadId, providerThreadId, startedAt } = subagent;
             if (
               subagent.origin !== "provider_native" ||
               subagent.providerInstanceId !== runtime.instanceId ||
               childThreadId === null ||
+              providerThreadId === null ||
               startedAt === null ||
               DateTime.isGreaterThan(startedAt, loadedAt)
             )
               return;
-            const child = (yield* projectionStore.getThreadRecords(childThreadId, [
-              "providerThreads",
-            ])).providerThreads.find((thread) => thread.id === subagent.providerThreadId);
+            const [child] = (yield* projectionStore.getThreadRecords(
+              childThreadId,
+              ["providerThreads"],
+              { providerThreadIds: [providerThreadId] },
+            )).providerThreads;
             const nativeThreadId = child?.nativeThreadRef?.nativeId;
             if (nativeThreadId == null) return;
             const outcome = yield* subagentOutcome({
