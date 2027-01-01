@@ -19,20 +19,27 @@ const MAX_BYTE_LIMIT_SHRINKS = 3;
 // Round up to a multiple of three so binary prefix reads match the previous base64 header boundary.
 const IMAGE_DIMENSIONS_HEADER_READ_BYTES = Math.ceil(IMAGE_DIMENSIONS_HEADER_BYTES / 3) * 3;
 
-function decodeBase64HeaderBytes(base64: string): Uint8Array {
-  const header = atob(base64.slice(0, Math.ceil(IMAGE_DIMENSIONS_HEADER_BYTES / 3) * 4));
-  const bytes = new Uint8Array(header.length);
-  for (let index = 0; index < header.length; index += 1) bytes[index] = header.charCodeAt(index);
+function decodeBase64HeaderBytes(
+  base64: string,
+  maxBytes = IMAGE_DIMENSIONS_HEADER_BYTES,
+): Uint8Array {
+  const header = atob(base64.slice(0, Math.ceil(maxBytes / 3) * 4));
+  const length = Math.min(header.length, maxBytes);
+  const bytes = new Uint8Array(length);
+  for (let index = 0; index < length; index += 1) bytes[index] = header.charCodeAt(index);
   return bytes;
 }
 
-async function readLocalImageHeaderBytes(uri: string): Promise<Uint8Array | null> {
+async function readLocalImageHeaderBytes(
+  uri: string,
+  maxBytes = IMAGE_DIMENSIONS_HEADER_READ_BYTES,
+): Promise<Uint8Array | null> {
   if (!uri.startsWith("file:")) return null;
   try {
     const { File, FileMode } = await import("expo-file-system");
     const reader = new File(uri).open(FileMode.ReadOnly);
     try {
-      const bytes = new Uint8Array(IMAGE_DIMENSIONS_HEADER_READ_BYTES);
+      const bytes = new Uint8Array(maxBytes);
       let total = 0;
       while (total < bytes.byteLength) {
         const chunk = await reader.readBytes(bytes.byteLength - total);
@@ -175,13 +182,47 @@ export async function fitComposerImage(image: {
   }
 }
 
-async function readImageFileHeaderBytes(uri: string): Promise<Uint8Array | null> {
+export async function readImageFileHeaderBytes(
+  uri: string,
+  maxBytes = IMAGE_DIMENSIONS_HEADER_READ_BYTES,
+): Promise<Uint8Array | null> {
   try {
-    const bytes = await readLocalImageHeaderBytes(uri);
+    const bytes = await readLocalImageHeaderBytes(uri, maxBytes);
     if (bytes !== null) return bytes;
     const { File } = await import("expo-file-system");
-    return decodeBase64HeaderBytes(await new File(uri).base64());
+    return decodeBase64HeaderBytes(await new File(uri).base64(), maxBytes);
   } catch {
+    return null;
+  }
+}
+
+/**
+ * Checks a pasted image's byte limit and bounded header dimensions and renders without base64.
+ * Returns null to keep original bytes if they fit, use another format, or native rendering fails.
+ */
+export async function fitPastedImageFile(image: {
+  readonly uri: string;
+  readonly mimeType: string;
+  readonly sizeBytes: number | null;
+  readonly resize?: boolean;
+}): Promise<{ sizeBytes: number; uri: string } | null> {
+  const exceedsByteLimit =
+    image.sizeBytes !== null && image.sizeBytes > PROVIDER_SEND_TURN_MAX_IMAGE_BYTES;
+  if (image.resize === false && !exceedsByteLimit) return null;
+  const mimeType = downscalableImageMimeType(image.mimeType);
+  if (mimeType === null) return null;
+  try {
+    if (image.resize !== false && !exceedsByteLimit) {
+      const bytes = await readImageFileHeaderBytes(image.uri);
+      if (bytes === null) return null;
+      const dimensions = readImageDimensions(bytes);
+      if (dimensions === null || fitImageAttachmentSize(dimensions) === null) return null;
+    }
+    return await renderPhotoFile(image.uri, mimeType === "image/png" ? "png" : "jpeg", {
+      resize: image.resize,
+    });
+  } catch (error) {
+    console.warn("[composer-images] could not scale an oversized image", error);
     return null;
   }
 }

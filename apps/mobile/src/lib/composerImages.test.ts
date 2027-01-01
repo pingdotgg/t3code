@@ -1,13 +1,26 @@
+import * as NodeCrypto from "node:crypto";
+import { PROVIDER_SEND_TURN_MAX_IMAGE_BYTES } from "@t3tools/contracts/chatAttachment";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import type { ComposerAttachmentUploadState } from "./composerAttachmentUploadQueue";
 
 const files = new Map<
   string,
-  { base64: string; deleted: boolean; text?: string; mimeType?: string }
+  { base64: string; deleted: boolean; text?: string; mimeType?: string; sizeBytes?: number }
 >();
 
+const fileSystemMocks = vi.hoisted(() => ({
+  base64: vi.fn(),
+  open: vi.fn(),
+  bytes: vi.fn(),
+}));
+
 const manipulator = vi.hoisted(() => {
-  const state = { sourceSize: { width: 0, height: 0 }, renderedBase64: "cmVuZGVyZWQ=" };
+  const state = {
+    sourceSize: { width: 0, height: 0 },
+    renderedBase64: "cmVuZGVyZWQ=",
+    renderedSizeBytesByFormat: {} as Partial<Record<string, number>>,
+    saveOptions: [] as Array<{ format: string; base64?: boolean }>,
+  };
   const manipulate = vi.fn((source: string | { width: number; height: number }) => {
     let size = typeof source === "string" ? state.sourceSize : source;
     const context = {
@@ -19,10 +32,16 @@ const manipulator = vi.hoisted(() => {
       renderAsync: vi.fn(async () => ({
         ...size,
         release: vi.fn(),
-        saveAsync: vi.fn(async (options: { format: string }) => {
+        saveAsync: vi.fn(async (options: { format: string; base64?: boolean }) => {
+          state.saveOptions.push(options);
           const uri = `file:///cache/rendered.${options.format}`;
-          files.set(uri, { base64: state.renderedBase64, deleted: false });
-          return { uri, base64: state.renderedBase64 };
+          const sizeBytes = state.renderedSizeBytesByFormat[options.format];
+          files.set(uri, {
+            base64: state.renderedBase64,
+            deleted: false,
+            ...(sizeBytes === undefined ? {} : { sizeBytes }),
+          });
+          return options.base64 === false ? { uri } : { uri, base64: state.renderedBase64 };
         }),
       })),
     };
@@ -59,9 +78,35 @@ vi.mock("expo-file-system", () => ({
 
     get size(): number | null {
       const entry = files.get(this.uri);
-      return entry && !entry.deleted
-        ? Math.floor((entry.base64.replace(/=+$/, "").length * 3) / 4)
-        : null;
+      if (!entry || entry.deleted) return null;
+      return entry.sizeBytes ?? Math.floor((entry.base64.replace(/=+$/, "").length * 3) / 4);
+    }
+
+    open(mode: string) {
+      fileSystemMocks.open(this.uri, mode);
+      const entry = files.get(this.uri);
+      if (!entry || entry.deleted) {
+        throw new Error("missing file");
+      }
+      const raw = Uint8Array.from(Buffer.from(entry.base64, "base64"));
+      let offset = 0;
+      return {
+        readBytes: async (length: number) => {
+          const slice = raw.subarray(offset, offset + length);
+          offset += slice.byteLength;
+          return slice;
+        },
+        close: vi.fn(),
+      };
+    }
+
+    async bytes(): Promise<Uint8Array> {
+      fileSystemMocks.bytes(this.uri);
+      const entry = files.get(this.uri);
+      if (!entry || entry.deleted) {
+        throw new Error("missing file");
+      }
+      return Uint8Array.from(Buffer.from(entry.base64, "base64"));
     }
 
     async copy(destination: { readonly uri: string }): Promise<void> {
@@ -71,6 +116,7 @@ vi.mock("expo-file-system", () => ({
     }
 
     async base64(): Promise<string> {
+      fileSystemMocks.base64(this.uri);
       const entry = files.get(this.uri);
       if (!entry || entry.deleted) {
         throw new Error("missing file");
@@ -126,7 +172,10 @@ vi.mock("expo", () => ({
 
 vi.mock("expo-crypto", () => ({
   CryptoDigestAlgorithm: { SHA256: "SHA-256" },
-  digestStringAsync: async (_algorithm: string, data: string) => `sha256:${data}`,
+  digest: async (_algorithm: string, data: Uint8Array) => {
+    const hash = NodeCrypto.createHash("sha256").update(data).digest();
+    return hash.buffer.slice(hash.byteOffset, hash.byteOffset + hash.byteLength);
+  },
 }));
 
 vi.mock("./uuid", () => ({
@@ -137,10 +186,29 @@ import { convertPastedImagesToAttachments } from "./composerImages";
 
 const STORED = "file:///documents/t3-composer-attachments/attachment-id";
 
+function makePngBytes(width: number, height: number, fillByte = 0): Uint8Array {
+  const bytes = new Uint8Array(Math.max(24, fillByte === 0 ? 24 : 32));
+  bytes.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52]);
+  new DataView(bytes.buffer).setUint32(16, width);
+  new DataView(bytes.buffer).setUint32(20, height);
+  if (fillByte !== 0) bytes[24] = fillByte;
+  return bytes;
+}
+
+function sha256Hex(bytes: Uint8Array): string {
+  return NodeCrypto.createHash("sha256").update(bytes).digest("hex");
+}
+
 describe("native pasted image cleanup", () => {
   beforeEach(() => {
     files.clear();
+    fileSystemMocks.base64.mockClear();
+    fileSystemMocks.open.mockClear();
+    fileSystemMocks.bytes.mockClear();
+    manipulator.manipulate.mockClear();
     manipulator.state.renderedBase64 = "cmVuZGVyZWQ=";
+    manipulator.state.renderedSizeBytesByFormat = {};
+    manipulator.state.saveOptions = [];
   });
 
   it("preserves the reported image type of extensionless Android content URIs", async () => {
@@ -158,7 +226,7 @@ describe("native pasted image cleanup", () => {
         mimeType: "image/jpeg",
         fileUri: `${STORED}-pasted-image.jpeg`,
         previewUri: `${STORED}-pasted-image.jpeg`,
-        contentDigest: "sha256:aGVsbG8=",
+        contentDigest: sha256Hex(Buffer.from("aGVsbG8=", "base64")),
       }),
     ]);
     expect(attachments[0]).not.toHaveProperty("dataUrl");
@@ -256,6 +324,120 @@ describe("native pasted image cleanup", () => {
       resize: ReturnType<typeof vi.fn>;
     };
     expect(context.resize).not.toHaveBeenCalled();
+  });
+  it("resizes local PNGs over 2000px without reading base64 and hashes persisted bytes", async () => {
+    const uri =
+      "file:///private/var/mobile/Containers/Data/Application/app/tmp/t3-composer-paste/large.png";
+    const uriA =
+      "file:///private/var/mobile/Containers/Data/Application/app/tmp/t3-composer-paste/a.png";
+    const uriB =
+      "file:///private/var/mobile/Containers/Data/Application/app/tmp/t3-composer-paste/b.png";
+    const largeBytes = makePngBytes(1290, 2796);
+    const bytesA = makePngBytes(800, 600, 1);
+    const bytesB = makePngBytes(800, 600, 2);
+    files.set(uri, { base64: Buffer.from(largeBytes).toString("base64"), deleted: false });
+    manipulator.state.sourceSize = { width: 1290, height: 2796 };
+
+    const resized = await convertPastedImagesToAttachments({ uris: [uri], existingCount: 0 });
+    expect(resized.attachments).toHaveLength(1);
+    expect(fileSystemMocks.base64).not.toHaveBeenCalled();
+    expect(fileSystemMocks.open).toHaveBeenCalledWith(uri, "r");
+    expect(manipulator.state.saveOptions).toEqual([
+      expect.objectContaining({ format: "png", base64: false }),
+    ]);
+    expect(resized.attachments[0]?.contentDigest).toBe(
+      sha256Hex(Buffer.from("cmVuZGVyZWQ=", "base64")),
+    );
+
+    files.set(uriA, { base64: Buffer.from(bytesA).toString("base64"), deleted: false });
+    files.set(uriB, { base64: Buffer.from(bytesA).toString("base64"), deleted: false });
+    const same = await convertPastedImagesToAttachments({ uris: [uriA, uriB], existingCount: 0 });
+    expect(same.attachments[0]?.contentDigest).toBe(same.attachments[1]?.contentDigest);
+    expect(same.attachments[0]?.contentDigest).toBe(sha256Hex(bytesA));
+
+    files.set(uriA, { base64: Buffer.from(bytesB).toString("base64"), deleted: false });
+    const different = await convertPastedImagesToAttachments({ uris: [uriA], existingCount: 0 });
+    expect(different.attachments[0]?.contentDigest).not.toBe(same.attachments[0]?.contentDigest);
+    expect(fileSystemMocks.base64).not.toHaveBeenCalled();
+  });
+
+  it("sniffs preview-attached local image MIME from bounded header bytes without base64", async () => {
+    const uri = "file:///cache/preview-shot";
+    const pngBytes = makePngBytes(640, 480);
+    files.set(uri, { base64: Buffer.from(pngBytes).toString("base64"), deleted: false });
+
+    const { attachments } = await convertPastedImagesToAttachments({
+      uris: [uri],
+      previewNames: ["preview.png"],
+    });
+
+    expect(attachments).toEqual([
+      expect.objectContaining({
+        name: "preview.png",
+        mimeType: "image/png",
+        contentDigest: sha256Hex(pngBytes),
+      }),
+    ]);
+    expect(fileSystemMocks.open).toHaveBeenCalledWith(uri, "r");
+    expect(fileSystemMocks.base64).not.toHaveBeenCalled();
+    expect(manipulator.manipulate).not.toHaveBeenCalled();
+  });
+
+  it("falls back to JPEG without base64 when a local PNG exceeds 10 MB", async () => {
+    const uri =
+      "file:///private/var/mobile/Containers/Data/Application/app/tmp/t3-composer-paste/huge.png";
+    const pngBytes = makePngBytes(1290, 2796);
+    files.set(uri, {
+      base64: Buffer.from(pngBytes).toString("base64"),
+      deleted: false,
+      sizeBytes: PROVIDER_SEND_TURN_MAX_IMAGE_BYTES + 1,
+    });
+    manipulator.state.sourceSize = { width: 1290, height: 2796 };
+    manipulator.state.renderedBase64 = "LzlqLzJRPT0=";
+    manipulator.state.renderedSizeBytesByFormat = {
+      png: PROVIDER_SEND_TURN_MAX_IMAGE_BYTES + 1,
+      jpeg: 1024,
+    };
+
+    const { attachments, error } = await convertPastedImagesToAttachments({
+      uris: [uri],
+      existingCount: 0,
+    });
+
+    expect(error).toBeNull();
+    expect(attachments).toEqual([
+      expect.objectContaining({
+        name: "pasted-image.jpeg",
+        mimeType: "image/jpeg",
+        sizeBytes: 1024,
+      }),
+    ]);
+    expect(manipulator.state.saveOptions.map((option) => option.format)).toEqual([
+      "png",
+      "png",
+      "png",
+      "png",
+      "jpeg",
+    ]);
+    expect(manipulator.state.saveOptions.every((option) => option.base64 === false)).toBe(true);
+    expect(fileSystemMocks.base64).not.toHaveBeenCalled();
+  });
+
+  it("skips base64 and manipulation for local PNGs over 2000px when resizeImages is false", async () => {
+    const uri =
+      "file:///private/var/mobile/Containers/Data/Application/app/tmp/t3-composer-paste/no-resize.png";
+    const pngBytes = makePngBytes(1080, 4000);
+    files.set(uri, { base64: Buffer.from(pngBytes).toString("base64"), deleted: false });
+
+    const { attachments } = await convertPastedImagesToAttachments({
+      uris: [uri],
+      existingCount: 0,
+      resizeImages: false,
+    });
+
+    expect(attachments).toHaveLength(1);
+    expect(fileSystemMocks.base64).not.toHaveBeenCalled();
+    expect(manipulator.manipulate).not.toHaveBeenCalled();
   });
 });
 
