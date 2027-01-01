@@ -2800,7 +2800,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
           cookiesCleared: () => runPromise(browserSession.cookiesCleared(wc.session)),
           annotating: () => Ref.getUnsafe(pickSessionsRef).has(tabId),
           flattenScreenshot: flattenScreenshotOntoWhite,
-          ...(hostPlatform === "darwin" ? { encodeViewportPng } : {}),
+          encodeViewportPng,
         });
         // CDP cannot recover a failure that happened before it attached.
         const { navStatus } = afterAttach;

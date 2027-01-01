@@ -33,7 +33,7 @@ function encode({ width, height, pixels, sample }: ViewportBitmap): string | und
   header.writeUInt32BE(height, 20);
   header.writeUInt32BE(NodeZlib.crc32(header.subarray(12, 29)), 29);
 
-  // The macOS bitmap is premultiplied BGRA. Use PNG's Sub filter while packing
+  // Electron's bitmap is premultiplied BGRA. Use PNG's Sub filter while packing
   // opaque pixels as RGB. Leave transparency to Electron's color-managed compositor.
   const rows = Buffer.allocUnsafe((width * 3 + 1) * height);
   let source = 0;

@@ -846,12 +846,16 @@ export const make = Effect.gen(function* () {
                 stale()
               )
                 return sendUnlessStale();
-              return captureViewport().then((image) => {
-                if (!image || image.isEmpty() || tab.viewportOverride !== null || stale())
-                  return sendUnlessStale();
-                frame = image;
-                return undefined;
-              });
+              // capturePage can copy the frame from before the page's last change. Chromium
+              // answers its own capture only after a new frame, and a JPEG is cheap to encode.
+              return send(method, { format: "jpeg", quality: 0 }, sessionId, received, owner)
+                .then(() => (stale() ? undefined : captureViewport()))
+                .then((image) => {
+                  if (!image || image.isEmpty() || tab.viewportOverride !== null || stale())
+                    return sendUnlessStale();
+                  frame = image;
+                  return undefined;
+                });
             };
             const run = () =>
               current === undefined || stale()

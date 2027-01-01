@@ -537,7 +537,8 @@ describe("DesktopBrowserHost", () => {
   it.effect("uses Chromium's emulated viewport until the device override clears", () =>
     Effect.gen(function* () {
       const host = yield* makeDrawnHost;
-      const debuggee = makeDebuggee({ answer: () => ({ data: "cdp" }) });
+      let drawing = true;
+      const debuggee = makeDebuggee({ answer: () => (drawing ? { data: "cdp" } : undefined) });
       const native = vi.spyOn(debuggee.tab.webContents, "capturePage").mockResolvedValue({
         isEmpty: () => false,
       } as Electron.NativeImage);
@@ -560,6 +561,17 @@ describe("DesktopBrowserHost", () => {
       yield* screenshot(4);
       expect(yield* Queue.take(replies)).toBe(4);
       expect(native).toHaveBeenCalledOnce();
+
+      // The native copy must not run before Chromium has drawn the page's last change.
+      drawing = false;
+      const asked = debuggee.nextSend();
+      yield* screenshot(5);
+      yield* Effect.promise(() => asked);
+      yield* settle;
+      expect(native).toHaveBeenCalledOnce();
+      debuggee.release();
+      expect(yield* Queue.take(replies)).toBe(5);
+      expect(native).toHaveBeenCalledTimes(2);
     }),
   );
 
