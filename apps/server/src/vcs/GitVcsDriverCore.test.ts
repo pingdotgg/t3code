@@ -10735,6 +10735,19 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         assert.isTrue(NodeFS.existsSync(livePath));
         yield* fileSystem.rename(`${awayPath}-unmounted`, awayPath);
         assert.equal(yield* git(awayPath, ["status", "--porcelain"]), "");
+
+        // A manual move looks like deletion, but the registration still holds the only staged copy.
+        yield* writeTextFile(awayPath, "notes.txt", "staged");
+        yield* git(awayPath, ["add", "notes.txt"]);
+        yield* writeTextFile(awayPath, "notes.txt", "later edit");
+        const moved = `${awayPath}-moved`;
+        yield* fileSystem.rename(awayPath, moved);
+        yield* driver.pruneWorktrees({ cwd, path: awayPath, branch: "feature/away" });
+        assert.equal(yield* git(moved, ["show", ":notes.txt"]), "staged");
+        assert.equal(
+          yield* fileSystem.readFileString(pathService.join(moved, "notes.txt")),
+          "later edit",
+        );
       }),
     );
 

@@ -11233,9 +11233,10 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     );
   });
 
-  const findLockedRegistrations = Effect.fnUntraced(function* (
+  const findRegistrations = Effect.fnUntraced(function* (
     resolveCommonDir: ReturnType<typeof readGitCommonDir>,
-    reason: string,
+    file: "locked" | "gitdir",
+    matches: (value: string, adminDir: string) => boolean,
   ) {
     const commonDir = yield* resolveCommonDir;
     if (commonDir === null) return [];
@@ -11249,12 +11250,18 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     return yield* Effect.filter(
       entries.map((entry) => path.join(registrations, entry)),
       (adminDir) =>
-        fileSystem.readFileString(path.join(adminDir, "locked")).pipe(
-          Effect.map((locked) => locked.replace(/\r?\n$/, "") === reason),
+        fileSystem.readFileString(path.join(adminDir, file)).pipe(
+          Effect.map((value) => matches(value.replace(/\r?\n$/, ""), adminDir)),
           Effect.orElseSucceed(() => false),
         ),
+      { concurrency: 8 },
     );
   });
+
+  const findLockedRegistrations = (
+    resolveCommonDir: ReturnType<typeof readGitCommonDir>,
+    reason: string,
+  ) => findRegistrations(resolveCommonDir, "locked", (locked) => locked === reason);
 
   // Git writes the lock reason during registration, before checkout or user hooks can run.
   const releaseWorktreeRegistration = Effect.fn("releaseWorktreeRegistration")(function* (
@@ -12808,24 +12815,51 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   const pruneWorktrees: GitVcsDriver.GitVcsDriver["Service"]["pruneWorktrees"] = Effect.fn(
     "pruneWorktrees",
   )(function* (input) {
-    // `git worktree prune` would also forget worktrees on a drive that is away. The invalid value
-    // fails the status check Git makes only when the folder exists, so Git never deletes one.
-    const forget = (target: string) =>
-      executeGitWithStableDiagnostics(
+    const requested = path.resolve(input.cwd, input.path);
+    const forget = Effect.fnUntraced(function* (target: string) {
+      // Git skips its status check for missing folders, including ones moved outside Git.
+      // Their index can hold staged content that exists in neither HEAD nor the moved files.
+      const gitFile = path.join(target, ".git");
+      const registrations = yield* findRegistrations(
+        readGitCommonDir(input.cwd),
+        "gitdir",
+        (gitdir, adminDir) => path.relative(path.resolve(adminDir, gitdir), gitFile) === "",
+      ).pipe(Effect.orElseSucceed(() => []));
+      const [adminDir] = registrations;
+      if (adminDir === undefined || registrations.length !== 1) return;
+      const { exitCode } = yield* executeGit(
+        "GitVcsDriver.pruneWorktrees",
+        input.cwd,
+        [
+          "--git-dir",
+          adminDir,
+          "diff-index",
+          "--cached",
+          "--quiet",
+          "--ignore-submodules=none",
+          "HEAD",
+          "--",
+        ],
+        { timeoutMs: 15_000, allowNonZeroExit: true },
+      );
+      if (exitCode !== 0) return;
+      // The invalid value fails the status check if the folder exists, so Git never deletes one.
+      const { stderr } = yield* executeGitWithStableDiagnostics(
         "GitVcsDriver.pruneWorktrees",
         input.cwd,
         ["-c", "status.showUntrackedFiles=refuse", "worktree", "remove", "--", target],
         { timeoutMs: 15_000, allowNonZeroExit: true },
       );
-    const target = path.resolve(input.cwd, input.path);
-    const reason = `t3-forget ${target}`;
-    const { stderr } = yield* forget(target);
-    if (stderr.includes("/.git' does not exist") || stderr.includes(reason)) {
-      yield* withWorktreeCreationLock(reason, forgetEmptied(input.cwd, target, reason));
-    }
+      if (target !== requested) return;
+      const reason = `t3-forget ${target}`;
+      if (stderr.includes("/.git' does not exist") || stderr.includes(reason)) {
+        yield* withWorktreeCreationLock(reason, forgetEmptied(input.cwd, target, reason));
+      }
+    });
+    yield* forget(requested);
     const held =
       input.branch === undefined ? null : yield* readBranchWorktree(input.cwd, input.branch);
-    if (held) yield* forget(held);
+    if (held && path.relative(held, requested) !== "") yield* forget(held);
   });
 
   const deleteLocalBranch: GitVcsDriver.GitVcsDriver["Service"]["deleteLocalBranch"] = Effect.fn(
