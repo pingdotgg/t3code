@@ -43,6 +43,7 @@ import {
 import { deriveComposerSendState } from "../ChatView.logic";
 import { ComposerPrimaryActions } from "./ComposerPrimaryActions";
 import { AppAtomRegistryProvider, appAtomRegistry } from "../../rpc/atomRegistry";
+import { queuedRunEdits } from "./queuedMessageEdit";
 import { useQueuedRunEdit } from "./useQueuedRunEdit";
 import type { ChatComposerHandle } from "./ChatComposer";
 import { useAttachmentUploadStore } from "../../lib/attachmentUploadQueue";
@@ -71,7 +72,12 @@ const mocks = await vi.hoisted(async () => {
     cancelQueuedRun: vi.fn<(value: unknown) => Promise<{ readonly _tag: "Success" | "Failure" }>>(),
     cancelCommand: {},
     holdCommand: {},
-    holdSteer: vi.fn<(value: unknown) => Promise<{ readonly _tag: "Success" }>>(),
+    holdSteer:
+      vi.fn<
+        (
+          value: unknown,
+        ) => Promise<{ readonly _tag: "Success"; readonly value?: { revision: CommandId } }>
+      >(),
     latestMessages: [] as ReadonlyArray<unknown>,
     // The projection's runs per thread, written by each test to stand in for the server.
     threadRuns: Atom.family((_key: string) =>
@@ -280,6 +286,8 @@ function view(
 }
 
 function setup() {
+  for (const thread of [THREAD_A, THREAD_B, THREAD_C, THREAD_D])
+    queuedRunEdits.end(scopedThreadKey(thread));
   mocks.editQueuedRun.mockReset();
   mocks.promoteQueuedRun.mockReset();
   mocks.cancelQueuedRun.mockReset();
@@ -290,6 +298,21 @@ function setup() {
   setRuns(THREAD_A, "queued");
   setRuns(THREAD_B, "queued");
   return { hook: { current: null as HookResult | null } };
+}
+
+function acknowledgeTakeover(revision: CommandId) {
+  mocks.latestMessages = [ORIGINAL_MESSAGE];
+  appAtomRegistry.set(mocks.threadRuns(runsKey(THREAD_A)), [
+    {
+      id: RUN,
+      status: "queued",
+      userMessageId: ORIGINAL_MESSAGE.id,
+      modelSelection: savedContent("").modelSelection,
+      pendingSteer: { revision, editing: true },
+      queueHeld: true,
+    },
+  ]);
+  mocks.holdSteer.mockResolvedValueOnce({ _tag: "Success", value: { revision } });
 }
 
 function requireHook(hook: { current: HookResult | null }): HookResult {
@@ -380,9 +403,17 @@ describe("useQueuedRunEdit", () => {
           queuedSteerRevision: first,
         });
       }
-      await using screen = await render(held(reload ? second : first));
+      // A takeover keeps the same text but acquires a new revision before
+      // the projection catches up. A reload must reuse the saved one.
+      acknowledgeTakeover(first);
+      await using screen = await render(held(reload ? second : CommandId.make("previous")));
       if (!reload) {
         await beginChangedEdit(hook);
+        expect(mocks.holdSteer).toHaveBeenCalledWith(
+          expect.objectContaining({
+            input: expect.objectContaining({ takeover: true, revision: "previous" }),
+          }),
+        );
         await screen.rerender(held(second));
       }
       const input = expect.objectContaining({ expectedSteerRevision: first });
@@ -837,6 +868,7 @@ describe("useQueuedRunEdit", () => {
   it("retains the saved revision when typing continues before acknowledgement", async () => {
     const { hook } = setup();
     const revision = CommandId.make("original");
+    acknowledgeTakeover(revision);
     const save = Promise.withResolvers<{ readonly _tag: "Success" }>();
     mocks.editQueuedRun.mockReturnValueOnce(save.promise).mockResolvedValue({ _tag: "Success" });
     await using screen = await render(

@@ -408,19 +408,26 @@ export const Thread = {
       }),
   }),
 
-  holdLatestSteer: (threadId: ThreadId, revision?: CommandId, release = false): CommandBuilder => ({
+  holdLatestSteer: (
+    threadId: ThreadId,
+    revision?: CommandId,
+    release = false,
+    options?: { runId?: RunId; takeover?: true },
+  ): CommandBuilder => ({
     _tag: "CommandBuilder",
     label: "queued-run.hold-steer",
     threadId,
     build: Effect.fn("Story.Thread.holdLatestSteer")(function* (ctx, tid) {
       const { runs } = yield* projectionOf(ctx.orchestrator, tid);
+      const run = options?.runId ? runs.find((r) => r.id === options.runId) : runs.at(-1);
       return {
         type: "queued-run.hold-steer" as const,
+        ...(options?.takeover ? { takeover: true as const } : {}),
         ...(release ? { release: true } : {}),
-        revision: revision ?? runs.at(-1)?.pendingSteer?.revision ?? ctx.nextCommandId("stale"),
+        revision: revision ?? run?.pendingSteer?.revision ?? ctx.nextCommandId("stale"),
         commandId: ctx.nextCommandId("hold-steer"),
         threadId: tid,
-        runId: yield* orFail(runs.at(-1)?.id, `Thread.holdLatestSteer: no run on ${tid}`),
+        runId: yield* orFail(run?.id, `Thread.holdLatestSteer: no run on ${tid}`),
       };
     }),
   }),

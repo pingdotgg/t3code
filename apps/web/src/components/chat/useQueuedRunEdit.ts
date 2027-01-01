@@ -14,11 +14,7 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import {
-  deriveThreadQueueWorkflowState,
-  isPendingSteer,
-  resolveActiveThreadRun,
-} from "@t3tools/client-runtime/state/thread-workflows";
+import { deriveThreadQueueWorkflowState } from "@t3tools/client-runtime/state/thread-workflows";
 import {
   CommandId,
   type EnvironmentId,
@@ -368,7 +364,12 @@ export function useQueuedRunEdit(input: {
   const isSaveInFlight = () => editKey in appAtomRegistry.get(queuedRunEdits.savingAtom);
 
   // `resume` reopens an edit whose draft outlived it, keeping what the draft holds.
-  const openEdit = (runId: RunId, resume: boolean, projection = serverProjection) => {
+  const openEdit = (
+    runId: RunId,
+    resume: boolean,
+    projection = serverProjection,
+    acquiredRevision?: CommandId,
+  ) => {
     if (activeThreadId === null || isSaveInFlight() || !projection) return;
     const run = projection.runs.find((candidate) => candidate.id === runId);
     if (!run || (!resume && run.status !== "queued")) return;
@@ -386,7 +387,7 @@ export function useQueuedRunEdit(input: {
     if (editing !== null && editing.runId !== runId) return;
     const expectedSteerRevision = resume
       ? savedDraft?.queuedSteerRevision
-      : run.pendingSteer?.revision;
+      : (acquiredRevision ?? run.pendingSteer?.revision);
     const sentText = stripAttachmentOnlyBootstrapPrompt(message.text);
     const context = message.context;
     const referenced = new Set(collectInlineContextIds(sentText));
@@ -508,20 +509,22 @@ export function useQueuedRunEdit(input: {
     );
     if (!resume) focusComposerSoon();
   };
-  const openHeldEdit = useStableCallback((runId: RunId, revision: CommandId) => {
-    // Another client may have removed or saved the message while the hold was in flight.
-    const latest = appAtomRegistry.get(
-      environmentThreadDetails.quietThreadAtom(routeThreadRef),
-    )?.projection;
-    const run = latest?.runs.find((candidate) => candidate.id === runId);
-    if (
-      run?.status === "queued" &&
-      run.pendingSteer?.revision === revision &&
-      openQuestionCount === 0 &&
-      editing === null
-    )
-      openEdit(runId, false, latest);
-  });
+  const openHeldEdit = useStableCallback(
+    (runId: RunId, revision: CommandId, acquired: CommandId) => {
+      // Another client may have removed or saved the message while the hold was in flight.
+      const latest = appAtomRegistry.get(
+        environmentThreadDetails.quietThreadAtom(routeThreadRef),
+      )?.projection;
+      const run = latest?.runs.find((candidate) => candidate.id === runId);
+      if (
+        run?.status === "queued" &&
+        (run.pendingSteer?.revision === revision || run.pendingSteer?.revision === acquired) &&
+        openQuestionCount === 0 &&
+        editing === null
+      )
+        openEdit(runId, false, latest, acquired);
+    },
+  );
   const beginEdit = useStableCallback(async (runId: RunId) => {
     const run = serverProjection?.runs.find((candidate) => candidate.id === runId);
     if (
@@ -530,7 +533,8 @@ export function useQueuedRunEdit(input: {
       !serverProjection.messages.some((message) => message.id === run.userMessageId)
     )
       return;
-    if (!isPendingSteer(run, resolveActiveThreadRun(serverProjection))) {
+    if (editing !== null) return;
+    if (!run.pendingSteer) {
       openEdit(runId, false);
       return;
     }
@@ -544,6 +548,7 @@ export function useQueuedRunEdit(input: {
         threadId: routeThreadRef.threadId,
         runId: run.id,
         revision: run.pendingSteer.revision,
+        ...(run.pendingSteer.editing ? { takeover: true } : {}),
       },
     });
     appAtomRegistry.set(busy, null);
@@ -558,16 +563,17 @@ export function useQueuedRunEdit(input: {
       }
       return;
     }
+    const acquired = run.pendingSteer.editing ? result.value.revision : run.pendingSteer.revision;
     if (currentRouteThreadKeyRef.current === editKey)
-      openHeldEdit(runId, run.pendingSteer.revision);
-    if (queuedRunEdits.get(editKey)?.expectedSteerRevision !== run.pendingSteer.revision) {
+      openHeldEdit(runId, run.pendingSteer.revision, acquired);
+    if (queuedRunEdits.get(editKey)?.expectedSteerRevision !== acquired) {
       // A navigation or a new question can prevent opening after the hold was accepted.
       await holdQueuedSteer({
         environmentId,
         input: {
           threadId: routeThreadRef.threadId,
           runId,
-          revision: run.pendingSteer.revision,
+          revision: acquired,
           release: true,
         },
       });

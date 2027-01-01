@@ -83,7 +83,12 @@ describe("Spec: Steering & Completion Races", () => {
       ),
       Story.advance("4 seconds"),
       Story.when(Thread.holdLatestSteer(thread, revision)),
-      Story.when(Thread.editQueued(thread, 0, { text: "saved", expectedSteerRevision: revision })),
+      Story.when(Thread.holdLatestSteer(thread, revision, false, { takeover: true })),
+      Story.when(Thread.holdLatestSteer(thread, revision, true)),
+      Story.runs(thread, ["running", "queued:held"]),
+      Story.when(Thread.editQueued(thread, 0, { text: "stale", expectedSteerRevision: revision })),
+      Story.rejected("OrchestratorCommandRejectedError", /has changed/),
+      Story.when(Thread.editQueued(thread, 0, { text: "saved" })),
       Story.when(Thread.holdLatestSteer(thread, revision)),
       Story.rejected("OrchestratorDispatchError", /no longer waiting to steer/),
       Story.when(Thread.editQueued(thread, 0, { text: "stale", expectedSteerRevision: revision })),
@@ -196,24 +201,35 @@ describe("Spec: Steering & Completion Races", () => {
     );
   });
 
-  it.effect("a pending steer held for editing stays put when another message is queued", () => {
-    const thread = Thread.ref("hold-only-steer");
-    return story(
-      Story.runningTurn(thread, "first"),
-      Story.when(composerSteer(thread, "original")),
-      Story.when(Thread.holdLatestSteer(thread)),
-      Story.when(Thread.queue(thread, "independent")),
-      Story.when(Thread.resumeQueue(thread)),
-      Story.runs(thread, ["running", "queued:held", "queued"]),
-      Story.emit(Provider.turnCompleted(thread)),
-      Story.turnStarts(thread, "independent"),
-      Story.advance("6 seconds"),
-      Story.runs(thread, ["completed", "queued:held", "running"]),
-      Story.when(Thread.editQueued(thread, 0, { text: "edited" })),
-      Story.emit(Provider.turnCompleted(thread)),
-      Story.turnStarts(thread, "edited"),
-    );
-  });
+  for (const action of ["save", "cancel"] as const) {
+    it.effect(`Stop on a later turn keeps an earlier edit paused after ${action}`, () => {
+      const thread = Thread.ref("hold-only-steer-" + action);
+      const held = derive.run({ threadId: thread, ordinal: 2 });
+      return story(
+        Story.runningTurn(thread, "first"),
+        Story.when(composerSteer(thread, "original")),
+        Story.when(Thread.holdLatestSteer(thread)),
+        Story.when(Thread.queue(thread, "independent")),
+        Story.when(Thread.resumeQueue(thread)),
+        Story.runs(thread, ["running", "queued:held", "queued"]),
+        Story.emit(Provider.turnCompleted(thread)),
+        Story.turnStarts(thread, "independent"),
+        Story.advance("6 seconds"),
+        Story.runs(thread, ["completed", "queued:held", "running"]),
+        Story.when(Thread.stop(thread)),
+        Story.turnInterrupts(thread),
+        Story.when(
+          action === "save"
+            ? Thread.editQueued(thread, held, { text: "edited" })
+            : Thread.holdLatestSteer(thread, undefined, true, { runId: held }),
+        ),
+        Story.advance("6 seconds"),
+        Story.runs(thread, ["completed", "queued:held", "interrupted"]),
+        Story.when(Thread.resumeQueue(thread)),
+        Story.turnStarts(thread, action === "save" ? "edited" : "original"),
+      );
+    });
+  }
 
   it.effect("cancelling a pending steer prevents both steering and follow-up delivery", () => {
     const thread = Thread.ref("retract-steer");

@@ -168,14 +168,18 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
         return;
       }
       if (row.message === undefined || row.context?.guest !== undefined) return;
-      const revision = isPendingSteer(row.run, workflow?.activeRun ?? null)
-        ? row.run.pendingSteer.revision
-        : undefined;
+      const takeover = row.run.pendingSteer?.editing;
+      let revision = row.run.pendingSteer?.revision;
       if (revision !== undefined) {
         setBusyRunId(runId);
         const result = await runAtomCommand(appAtomRegistry, threadEnvironment.holdQueuedSteer, {
           environmentId: target.environmentId,
-          input: { threadId: target.threadId, runId, revision },
+          input: {
+            threadId: target.threadId,
+            runId,
+            revision,
+            ...(takeover ? { takeover: true } : {}),
+          },
         });
         setBusyRunId(null);
         if (result._tag === "Failure") {
@@ -187,6 +191,7 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
           }
           return;
         }
+        if (takeover) revision = result.value.revision;
       }
       const entry = appAtomRegistry
         .get(environmentThreadDetails.queueWorkflowAtom(target))
@@ -195,7 +200,8 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
       if (
         entry?.message === undefined ||
         entry.context?.guest !== undefined ||
-        entry.run.pendingSteer?.revision !== row.run.pendingSteer?.revision ||
+        (entry.run.pendingSteer?.revision !== row.run.pendingSteer?.revision &&
+          entry.run.pendingSteer?.revision !== revision) ||
         (requests?.userInputs.length ?? 0) > 0 ||
         appAtomRegistry.get(targetAtom) !== target
       ) {
@@ -207,7 +213,7 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
         }
         return;
       }
-      const expectedSteerRevision = entry.run.pendingSteer?.revision;
+      const expectedSteerRevision = revision;
       const thread = appAtomRegistry.get(environmentThreadDetails.quietThreadAtom(target));
       const followsThreadSelection = entry.message.followsThreadSelection === true;
       const originalText = restoreTrailingTokenSpace(

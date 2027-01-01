@@ -214,15 +214,19 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
     if (action === "edit") {
       if (editBlockedReason !== null || isSavingEdit || isQueuedRunEditSaving(threadKey)) return;
       if (editing !== null || row.message === undefined || row.context?.guest !== undefined) return;
-      const revision = isPendingSteer(row.run, workflow?.activeRun ?? null)
-        ? row.run.pendingSteer.revision
-        : undefined;
+      const takeover = row.run.pendingSteer?.editing;
+      let revision = row.run.pendingSteer?.revision;
       if (revision !== undefined) {
         busyRef.current = true;
         setBusyRunId(runId);
         const result = await hold({
           environmentId: target.environmentId,
-          input: { threadId: target.threadId, runId, revision },
+          input: {
+            threadId: target.threadId,
+            runId,
+            revision,
+            ...(takeover ? { takeover: true } : {}),
+          },
         });
         busyRef.current = false;
         setBusyRunId(null);
@@ -235,6 +239,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
           }
           return;
         }
+        if (takeover) revision = result.value.revision;
       }
       const entry = appAtomRegistry
         .get(environmentThreadDetails.queueWorkflowAtom(target))
@@ -243,7 +248,8 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
       if (
         entry?.message === undefined ||
         entry.context?.guest !== undefined ||
-        entry.run.pendingSteer?.revision !== row.run.pendingSteer?.revision ||
+        (entry.run.pendingSteer?.revision !== row.run.pendingSteer?.revision &&
+          entry.run.pendingSteer?.revision !== revision) ||
         (requests?.userInputs.length ?? 0) > 0 ||
         !navigation.isFocused()
       ) {
@@ -255,7 +261,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
         }
         return;
       }
-      const expectedSteerRevision = entry.run.pendingSteer?.revision;
+      const expectedSteerRevision = revision;
       void Haptics.selectionAsync();
       beginQueuedRunEdit(
         threadKey,

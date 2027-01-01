@@ -1016,6 +1016,7 @@ export const OrchestrationV2Run = Schema.Struct({
       targetAttemptId: RunAttemptId,
       revision: CommandId,
       editing: Schema.optional(Schema.Literal(true)),
+      pausedByStop: Schema.optional(Schema.Literal(true)),
     }),
   ),
   requestedAt: Schema.DateTimeUtc,
@@ -4195,6 +4196,7 @@ export const OrchestrationV2Command = Schema.Union([
   }),
   Schema.Struct({
     type: Schema.Literal("queued-run.hold-steer"),
+    takeover: Schema.optional(Schema.Literal(true)),
     release: Schema.optional(Schema.Boolean),
     revision: CommandId,
     commandId: CommandId,
