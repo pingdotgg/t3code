@@ -350,6 +350,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
       setStartingOwner(null);
     }
     // Another editor has the microphone, so a press still waiting here will not start.
+    // oxlint-disable-next-line react/set-state-in-effect -- also settles the press held in refs, which render cannot do
     if (busyElsewhere && startingOwner !== null) dropStartingPress();
     latestRef.current = latest;
     latestSetupRef.current = setup;
