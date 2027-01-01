@@ -66,5 +66,6 @@ after another credential fails.
 must stay under the workspace root after resolving symlinks.
 
 [Signed assets](../../apps/server/src/assets/AssetAccess.ts) remain valid until expiry after revocation.
-Recheck canonical file identity on serve. Only workspace HTML may load additional files beneath
-its folder. Exclude hidden paths and links escaping the folder.
+Recheck canonical file identity on serve. Workspace HTML and directly opened local HTML may load
+preview assets beneath the page's folder. Pin the folder identity for absolute links. Exclude hidden
+paths and links escaping the folder. Downloads and links out of a workspace grant only one file.

@@ -295,7 +295,7 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
-  it.effect("issues exact URLs for media and browser documents outside the workspace", () =>
+  it.effect("issues exact URLs for non-HTML media and documents outside the workspace", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
@@ -305,7 +305,6 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
         ["screenshot.png", "image/png"],
         ["recording.mp4", "video/mp4"],
         ["recording.webm", "video/webm"],
-        ["report.html", "text/html"],
         ["report.pdf", "application/pdf"],
         ["notes.odt", "application/vnd.oasis.opendocument.text"],
         ["budget.ods", "application/vnd.oasis.opendocument.spreadsheet"],
@@ -344,6 +343,81 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
         expect(yield* resolveAsset(token, `../${name}`)).toBeNull();
         expect(yield* resolveAsset(`${token}tampered`, name)).toBeNull();
       }
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("limits an absolute HTML preview to files beneath the opened page's folder", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-html-" });
+      const workspaceRoot = path.join(root, "project");
+      const site = path.join(root, "review");
+      yield* fs.makeDirectory(workspaceRoot);
+      yield* fs.makeDirectory(path.join(site, "images"), { recursive: true });
+      const assets = ["style.css", "images/a b.jpg", "sound.wav", "clip.mp4", "next.htm"];
+      for (const name of [...assets, ".hidden.png", "notes.txt", ".index.html"]) {
+        yield* fs.writeFileString(path.join(site, name), name);
+      }
+      yield* fs.writeFileString(path.join(root, "other.png"), "outside");
+      const entry = path.join(site, "index.html");
+      yield* fs.writeFileString(entry, '<img src="images/a b.jpg"><audio src="sound.wav">');
+      const tokenFor = Effect.fn(function* (resource: AssetCreateUrlInput["resource"]) {
+        const result = yield* issueAssetUrl({ workspaceRoot, resource });
+        const suffix = result.relativeUrl.slice(ASSET_ROUTE_PREFIX.length + 1);
+        return suffix.slice(0, suffix.indexOf("/"));
+      });
+      const page = {
+        _tag: "media-file",
+        threadId: ThreadId.make("thread-1"),
+        path: entry,
+      } as const;
+      const token = yield* tokenFor(page);
+      const draft = yield* tokenFor({
+        _tag: "draft-workspace-file",
+        cwd: workspaceRoot,
+        path: entry,
+      });
+      for (const url of [token, draft]) {
+        expect(yield* Effect.scoped(resolveAsset(url, "index.html"))).toMatchObject({
+          kind: "file",
+          path: yield* fs.realPath(entry),
+          mimeType: "text/html",
+        });
+        for (const name of assets) {
+          expect(yield* Effect.scoped(resolveAsset(url, encodeURI(name))), name).toMatchObject({
+            kind: "file",
+            path: yield* fs.realPath(path.join(site, name)),
+          });
+        }
+        for (const name of ["../other.png", "%2e%2e%2fother.png", ".hidden.png", "notes.txt"]) {
+          expect(yield* resolveAsset(url, name), name).toBeNull();
+        }
+      }
+      const download = yield* tokenFor({ ...page, disposition: "attachment" });
+      const hidden = yield* tokenFor({ ...page, path: path.join(site, ".index.html") });
+      const relative = yield* tokenFor({ ...page, path: path.relative(workspaceRoot, entry) });
+      const home = yield* tokenFor(page).pipe(
+        Effect.provideService(HostProcess.HomeDirectory, site),
+      );
+      for (const exact of [download, hidden, home, relative]) {
+        expect(yield* resolveAsset(exact, "style.css")).toBeNull();
+      }
+
+      // A replacement page must not inherit the old URL.
+      const original = path.join(site, "old.html");
+      yield* fs.rename(entry, original);
+      yield* fs.writeFileString(entry, "new page");
+      expect(yield* resolveAsset(token, "index.html")).toBeNull();
+      expect(yield* resolveAsset(token, "style.css")).toBeNull();
+
+      // Even the original page moved back into a replacement folder cannot grant its files.
+      const oldSite = path.join(root, "old");
+      yield* fs.rename(site, oldSite);
+      yield* fs.makeDirectory(site);
+      yield* fs.rename(path.join(oldSite, "old.html"), entry);
+      yield* fs.writeFileString(path.join(site, "style.css"), "unrelated");
+      expect(yield* resolveAsset(token, "style.css")).toBeNull();
     }).pipe(Effect.provide(layerTest)),
   );
 
@@ -976,28 +1050,30 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
           path.join(site, "linked.html"),
         );
 
-        const tokenFor = Effect.fn(function* (entry: string) {
+        const tokenFor = Effect.fn(function* (entry: string, tag: "workspace-file" | "media-file") {
           const result = yield* issueAssetUrl({
             resource: {
-              _tag: "workspace-file",
+              _tag: tag,
               threadId: ThreadId.make("thread-1"),
               path: path.join(site, entry),
             },
-            workspaceRoot: root,
+            ...(tag === "workspace-file" ? { workspaceRoot: root } : {}),
           });
           const suffix = result.relativeUrl.slice(ASSET_ROUTE_PREFIX.length + 1);
           return suffix.slice(0, suffix.indexOf("/"));
         });
-        const token = yield* tokenFor("page.html");
-        for (const name of ["page.html", "app.js", "alias.js", "img/logo.png"]) {
-          expect(yield* resolveAsset(token, name), name).toMatchObject({ kind: "file" });
-        }
-        for (const name of ["main.js", "vendor/main.js", "linked.html"]) {
-          expect(yield* resolveAsset(token, name), name).toBeNull();
+        for (const tag of ["workspace-file", "media-file"] as const) {
+          const token = yield* tokenFor("page.html", tag);
+          for (const name of ["page.html", "app.js", "alias.js", "img/logo.png"]) {
+            expect(yield* resolveAsset(token, name), name).toMatchObject({ kind: "file" });
+          }
+          for (const name of ["main.js", "vendor/main.js", "linked.html"]) {
+            expect(yield* resolveAsset(token, name), name).toBeNull();
+          }
         }
 
         // The opened page may itself be a link; the files it loads still come from its folder.
-        const linkedToken = yield* tokenFor("linked.html");
+        const linkedToken = yield* tokenFor("linked.html", "workspace-file");
         expect(yield* resolveAsset(linkedToken, "linked.html")).toMatchObject({
           path: yield* fs.realPath(path.join(root, "templates", "page.html")),
         });
