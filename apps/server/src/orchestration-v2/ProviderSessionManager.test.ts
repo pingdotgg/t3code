@@ -2897,7 +2897,7 @@ it.effect("ProviderSessionManagerV2 honors a project browser-access opt-out", ()
   }),
 );
 
-it.effect("ProviderSessionManagerV2 terminal detach revokes the thread's MCP credential", () =>
+it.effect("a terminal detach and feedback on a deleted thread revoke the MCP credential", () =>
   Effect.gen(function* () {
     const state = yield* Ref.make(emptyState);
     const mcpConfigs = yield* Ref.make<
@@ -2932,9 +2932,45 @@ it.effect("ProviderSessionManagerV2 terminal detach revokes the thread's MCP cre
       });
       assert.isUndefined(yield* registry.resolve(token!));
       assert.isUndefined(yield* mcpSessions.read(threadId));
+
+      yield* manager.release({ providerSessionId, reason: "idle_timeout" });
+      const getOrReopen = manager.getOrReopen({
+        threadId,
+        providerSessionId,
+        modelSelection,
+        runtimePolicy: Effect.succeed(runtimePolicy),
+        expectedDriver: CODEX_DRIVER,
+      });
+      const reopened = yield* getOrReopen;
+      assert.strictEqual(yield* getOrReopen, reopened);
+      const { openCount, resumeCount } = yield* Ref.get(state);
+      assert.deepEqual({ openCount, resumeCount }, { openCount: 2, resumeCount: 0 });
+      const reissued = (yield* Ref.get(mcpConfigs)).at(-1);
+      const reopenedToken = reissued?.authorizationHeader.replace(/^Bearer\s+/, "");
+      assert.isDefined(yield* registry.resolve(reopenedToken!));
+
+      const created = yield* makeThreadCreatedEvent({ idAllocator, threadId, now });
+      yield* eventSink.write({
+        events: [
+          { ...created, type: "thread.deleted", payload: { ...created.payload, deletedAt: now } },
+        ],
+      });
+      const refused = yield* Effect.flip(getOrReopen);
+      assert.equal(refused._tag, "ProviderSessionOpenError");
+      assert.isUndefined(yield* registry.resolve(reopenedToken!));
+      assert.isUndefined(yield* mcpSessions.read(threadId));
     });
 
-    yield* effect.pipe(Effect.provide(layerTest({ state, idleTimeoutMs: 1_000, mcpConfigs })));
+    yield* effect.pipe(
+      Effect.provide(
+        layerTest({
+          state,
+          idleTimeoutMs: 1_000,
+          mcpConfigs,
+          startTurn: Effect.die("Unexpected turn"),
+        }),
+      ),
+    );
   }),
 );
 
