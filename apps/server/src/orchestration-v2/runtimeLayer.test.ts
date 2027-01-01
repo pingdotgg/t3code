@@ -6266,6 +6266,8 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
       assert.instanceOf(direct, Orchestrator.OrchestratorDispatchError);
       assert.equal(direct.cause, refused.message);
       const childId = ThreadId.make("workspace-move-subagent");
+      const isolatedId = ThreadId.make("workspace-move-isolated");
+      const isolated = { worktreePath: `${folder}-isolated`, branch: "t3/isolated" };
       const parent = (yield* orchestrator.getThreadProjection(threadId)).thread;
       const now = yield* DateTime.now;
       yield* (yield* EventSink.EventSinkV2).write({
@@ -6282,6 +6284,22 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
               creationSource: "provider",
               lineage: {
                 parentThreadId: sideId,
+                rootThreadId: threadId,
+                relationshipToParent: "subagent",
+              },
+            },
+          },
+          {
+            id: EventId.make("workspace-move-isolated-created"),
+            type: "thread.created",
+            threadId: isolatedId,
+            occurredAt: now,
+            payload: {
+              ...parent,
+              ...isolated,
+              id: isolatedId,
+              lineage: {
+                parentThreadId: threadId,
                 rootThreadId: threadId,
                 relationshipToParent: "subagent",
               },
@@ -6312,6 +6330,7 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
       assert.equal(child?.projectId, newProjectId);
       assert.isNull(child?.worktreePath);
       assert.equal(child?.lineage.parentThreadId, sideId);
+      assert.deepInclude(yield* shellOf(isolatedId), { projectId: newProjectId, ...isolated });
       assert.deepEqual(moved, { projectId: newProjectId, cwd: destination });
       const shell = yield* shellOf(threadId);
       assert.equal(shell?.id, threadId);
@@ -6357,6 +6376,10 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
         assert.equal(member?.projectId, SCRATCH_PROJECT_ID);
         assert.equal(member?.worktreePath, scratch.cwd);
       }
+      assert.deepInclude(yield* shellOf(isolatedId), {
+        projectId: SCRATCH_PROJECT_ID,
+        ...isolated,
+      });
       yield* workspace.moveWorkspace({ threadId, target });
 
       yield* orchestrator.dispatch({

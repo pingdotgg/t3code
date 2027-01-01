@@ -6352,6 +6352,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const withChildContext = (cause: string) =>
       origin === "parent-move" ? `Cannot move "${thread.title}" with its parent. ${cause}` : cause;
     let workspaceChanged = false;
+    // An isolated child's work is in its own checkout, so only its project follows the parent.
+    const keepsOwnCheckout =
+      command.type === "thread.workspace.move" &&
+      origin === "parent-move" &&
+      thread.worktreePath !== null &&
+      thread.worktreePath !== command.expectedWorktreePath;
     if (command.type === "thread.workspace.move") {
       const followsParent = origin === "parent-move";
       const reject = (cause: string) =>
@@ -6415,6 +6421,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
       const cwd = command.worktreePath ?? target.value.workspaceRoot;
       if (
+        !keepsOwnCheckout &&
         !(yield* fileSystem.stat(cwd).pipe(
           Effect.map((stat) => stat.type === "Directory"),
           Effect.orElseSucceed(() => false),
@@ -6903,6 +6910,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           };
         }
         case "thread.workspace.move":
+          if (keepsOwnCheckout) return { ...thread, projectId: command.projectId, updatedAt: now };
           return {
             ...thread,
             projectId: command.projectId,
