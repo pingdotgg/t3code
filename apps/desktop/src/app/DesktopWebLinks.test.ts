@@ -15,7 +15,6 @@ const makeWindow = () => {
   const open = () => {
     const webContents = Object.assign(new NodeEvents.EventEmitter(), {
       isDestroyed: () => false,
-      mainFrame: { isDestroyed: () => false },
       send: (channel: string, url: string) => {
         if (channel === WEB_LINK_OPEN_CHANNEL) sent.push(url);
       },
