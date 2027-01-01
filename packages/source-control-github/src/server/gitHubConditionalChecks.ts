@@ -76,7 +76,6 @@ export const makeChecksRevalidator = Effect.gen(function* () {
       Pick<GitHubPullRequestDetail, "state" | "checks" | "headSha"> & {
         workflowApprovalsRequired?: number;
         checksMergeSha?: string;
-        provisional?: true;
       },
       GitHubPullRequestApiError
     >,
@@ -205,7 +204,6 @@ export const makeChecksRevalidator = Effect.gen(function* () {
           // The validators above only describe the head, not a test merge commit's checks.
           entry.value =
             fresh.checksMergeSha === undefined &&
-            fresh.provisional === undefined &&
             fresh.workflowApprovalsRequired !== undefined &&
             fresh.headSha === head.head.sha
               ? value

@@ -1238,6 +1238,24 @@ The guide gains a section called Failed checks.
     );
   });
 
+  // GitHub can list a required check it does not enforce until it has computed the merge state.
+  it.each([
+    { start: "fresh watch", first: watch({ awaitingBaseline: "all" }) },
+    { start: "push", first: watch({ headSha: "bbbbbbbbbb", passed: true, checksPending: false }) },
+  ])("stops waiting for a pending check that later reads no longer list: $start", ({ first }) => {
+    const phantom = { ...check("legacy-ci", "pending"), url: null, required: true };
+    const computing = detail({
+      mergeability: "unknown",
+      checks: [{ ...phantom, unreported: true }],
+    });
+    const { next } = evaluatePullRequestWatch(first, computing, noRemarks);
+    assert.isTrue(next.checksPending);
+    const empty = detail({ checks: [] });
+    assert.deepEqual(anHourLater(next, empty).flat(), ["no-checks"]);
+    const waiting = evaluate(next, empty, noRemarks, 0).next;
+    assert.isFalse(evaluate(waiting, empty, noRemarks, 15 * 60_000).next.checksPending);
+  });
+
   it("tells of a new head without checks on any host when checks ran on the previous one", () => {
     const host = { capabilities: capabilities(false) };
     const running = evaluatePullRequestWatch(watch(), detail(host), noRemarks).next;

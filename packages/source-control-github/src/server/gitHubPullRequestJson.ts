@@ -846,6 +846,9 @@ function missingRequiredChecks(
   }));
 }
 
+const requiredCheckNames = (missing: ReadonlyArray<CheckFields>) =>
+  missing.flatMap(({ name }) => name ?? []);
+
 function rollupChecksState(
   raw: ReadonlyArray<CheckFields> | null | undefined,
 ): PullRequestChecksState | null {
@@ -1183,6 +1186,11 @@ export interface GitHubPullRequestSummary {
   readonly mergeability: PullRequestMergeability;
   /** Null means no stack; absent means not requested. */
   readonly stack?: PullRequestStackMembership | null;
+  /** Set when `checksState` is pending only because these required checks have not reported. */
+  readonly missingRequired?: {
+    readonly names: ReadonlyArray<string>;
+    readonly checksStateWithout: PullRequestChecksState | null;
+  };
 }
 
 // GitHub evaluates the test merge commit when it has a status, otherwise the PR head.
@@ -1195,39 +1203,37 @@ function checkedMergeCommit<A extends { readonly statusCheckRollup: unknown }>(p
     : null;
 }
 
-function linkedChecksState(pr: LinkedPullRequest, mergeableNow: boolean) {
+function linkedChecksState(
+  pr: LinkedPullRequest,
+): Pick<GitHubPullRequestSummary, "checksState" | "missingRequired"> {
   const source = checkedMergeCommit(pr) ?? pr;
   const rollup = rollupChecksState(rollupStates([source]));
-  if (
-    mergeableNow ||
-    pr.state !== "OPEN" ||
-    pr.baseRef === null ||
-    rollup === "failing" ||
-    rollup === "pending"
-  ) {
-    return rollup;
+  if (pr.state !== "OPEN" || pr.baseRef === null || rollup === "failing" || rollup === "pending") {
+    return { checksState: rollup };
   }
-  if (pr.baseRef.rules?.pageInfo.hasNextPage) return undefined;
+  if (pr.baseRef.rules?.pageInfo.hasNextPage) return { checksState: undefined };
   const contexts = source.statusCheckRollup?.contexts;
   const reported = nodesOf(contexts).filter(
     (node) => node.__typename === "CheckRun" || node.__typename === "StatusContext",
   );
-  if (missingRequiredChecks(pr.baseRef, reported).length === 0) return rollup;
+  const names = requiredCheckNames(missingRequiredChecks(pr.baseRef, reported));
+  if (names.length === 0) return { checksState: rollup };
   // A rollup without its contexts cannot establish which required checks reported.
-  if (source.statusCheckRollup !== null && contexts === undefined) return null;
-  return contexts?.pageInfo.hasNextPage ? undefined : "pending";
+  if (source.statusCheckRollup !== null && contexts === undefined) return { checksState: null };
+  return contexts?.pageInfo.hasNextPage
+    ? { checksState: undefined }
+    : { checksState: "pending", missingRequired: { names, checksStateWithout: rollup } };
 }
 
 export function toPullRequestSummary(
   pr:
     | LinkedPullRequest
     | (PullRequestSummaryFieldsBase & VerdictReviewFields & PullRequestCommitRollup),
-  mergeableNow = false,
 ): GitHubPullRequestSummary {
-  const checksState =
+  const checks =
     "commits" in pr
-      ? rollupChecksState(commitRollupStates(pr.commits))
-      : linkedChecksState(pr, mergeableNow);
+      ? { checksState: rollupChecksState(commitRollupStates(pr.commits)) }
+      : linkedChecksState(pr);
   return {
     number: pr.number,
     title: pr.title,
@@ -1244,7 +1250,7 @@ export function toPullRequestSummary(
     deletions: pr.deletions,
     changedFiles: pr.changedFiles,
     reviewDecision: toReviewDecisionWithReviews(pr.reviewDecision, verdictReviewsOf(pr)),
-    checksState,
+    ...checks,
     mergeability: toMergeability(pr.mergeable),
     ...("stack" in pr ? { stack: toStackMembership(pr) ?? null } : {}),
   };
@@ -1314,6 +1320,8 @@ export interface GitHubPullRequestCore extends GitHubPullRequestDetail {
   readonly comparison: GitHubBaseComparison | null;
   readonly checksTruncated: boolean;
   readonly checksMergeSha?: string;
+  /** Required checks without a report, whether or not GitHub enforces them. */
+  readonly missingRequired?: ReadonlyArray<string>;
   /** The head's workflow runs, when they came with the checks. Absent, they are still to be read. */
   readonly workflowRuns?: GitHubHeadWorkflowRuns | undefined;
 }
@@ -1370,14 +1378,13 @@ export function toPullRequestCore(
   const contexts = rollup?.contexts;
   const checksTruncated = all?.truncated ?? contexts?.pageInfo.hasNextPage === true;
   const reported = all?.contexts ?? toCheckContexts(nodesOf(contexts));
-  // GitHub keeps listing saved rules that a private repository's plan does not enforce.
-  const missing =
-    pr.state === "OPEN" &&
-    "mergeStateStatus" in pr &&
-    !IMMEDIATELY_MERGEABLE.has(pr.mergeStateStatus) &&
-    !checksTruncated
+  const unreported =
+    pr.state === "OPEN" && "mergeStateStatus" in pr && !checksTruncated
       ? missingRequiredChecks(pr.baseRef, reported)
       : [];
+  // GitHub keeps listing saved rules that a private repository's plan does not enforce.
+  const missing =
+    "mergeStateStatus" in pr && IMMEDIATELY_MERGEABLE.has(pr.mergeStateStatus) ? [] : unreported;
   const removal = "mergeQueueRemovals" in pr ? nodesOf(pr.mergeQueueRemovals).at(-1) : undefined;
   return {
     ...(removal === undefined || !("id" in removal)
@@ -1428,6 +1435,7 @@ export function toPullRequestCore(
             ]
           : [...reported, ...missing],
     }),
+    ...(unreported.length > 0 ? { missingRequired: requiredCheckNames(unreported) } : {}),
     headRepositoryNameWithOwner: trimmed(pr.headRepository?.nameWithOwner),
     maintainerCanModify: pr.maintainerCanModify,
     canEditMaintainerEdits:
@@ -1557,10 +1565,7 @@ export interface GitHubPullRequestChecksRead extends Pick<
   | "checks"
   | "workflowRuns"
   | "checksMergeSha"
-> {
-  /** Lists a required check before it is known whether GitHub enforces it. */
-  readonly provisional?: true;
-}
+> {}
 
 /** Null when one page of checks does not tell the whole story. */
 export function toPullRequestChecksRead(

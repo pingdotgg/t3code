@@ -626,6 +626,9 @@ export interface GitHubPullRequestStat {
 
 /** Four parallel batches of 25 took ~2.1s; one batch of 100 took ~5.2s. */
 const STAT_ALIASES_PER_REQUEST = 25;
+const encodeMissingChecksKey = Schema.encodeSync(
+  Schema.fromJsonString(Schema.Array(Schema.String)),
+);
 // Cache checks stagger reads across scheduler ticks; allow time to batch.
 const SUMMARY_BATCH_WINDOW = "10 millis";
 
@@ -2165,56 +2168,76 @@ export const make = Effect.gen(function* () {
     lookup: (_key: string) => Effect.void,
   });
 
-  // Whether GitHub would merge a pull request at this head and base, so none of its missing checks
-  // is enforced. Detail reads refresh it. `mergeStateStatus` is slow, so no other read waits for it.
-  const mergeableNow = yield* Cache.make({
-    capacity: 512,
-    lookup: (_key: string) => Effect.succeed(false),
-  });
-  const mergeStateKey = (
+  // Whether GitHub would merge a pull request while these required checks are missing, so it does
+  // not enforce them. Null is undecided. Other missing checks, a push or a retarget ask again.
+  const mergeableWithout = yield* Cache.makeWith(
+    (_key: string) => Effect.succeed<boolean | null>(null),
+    {
+      capacity: 512,
+      timeToLive: (exit) =>
+        exit._tag === "Success" && exit.value === null ? "2 minutes" : Duration.infinity,
+    },
+  );
+  const missingChecksKey = (
     repositoryKey: string,
     number: number,
     pr: { readonly headRefOid: string; readonly baseRefName: string },
-  ) => `${repositoryKey}\0${number}\0${pr.headRefOid}\0${pr.baseRefName}`;
-  const rememberMergeState = (key: string, status: string) => {
-    const mergeable = IMMEDIATELY_MERGEABLE.has(status);
-    // The other states, such as a conflict, do not tell whether the rules are enforced.
-    return mergeable || status === "BLOCKED"
-      ? Cache.set(mergeableNow, key, mergeable)
-      : Effect.void;
-  };
-  /** None when not known yet; the answer is then read in the background for the next read. */
-  const knownMergeable = Effect.fn("GitHubPullRequestApi.knownMergeable")(function* (
+    names: ReadonlyArray<string>,
+  ) =>
+    encodeMissingChecksKey([
+      repositoryKey,
+      String(number),
+      pr.headRefOid,
+      pr.baseRefName,
+      ...[...names].sort(),
+    ]);
+  // A conflict or a state still being computed does not tell whether the checks are enforced.
+  const rememberMergeState = (key: string, status: string) =>
+    IMMEDIATELY_MERGEABLE.has(status)
+      ? Cache.set(mergeableWithout, key, true)
+      : status === "BLOCKED"
+        ? Cache.set(mergeableWithout, key, false)
+        : Effect.void;
+  const mergeStateResolver = GraphQLResolver.aliased(client.PullRequestMergeState, {
+    batchKey: GitHubGraphQlClient.batchKey,
+  }).pipe(
+    RequestResolver.setDelay(SUMMARY_BATCH_WINDOW),
+    RequestResolver.batchN(STAT_ALIASES_PER_REQUEST),
+  );
+  /**
+   * Answers from what is known. `mergeStateStatus` is slow, so an unknown answer is read in the
+   * background and serves the next read.
+   */
+  const knownUnenforced = Effect.fn("GitHubPullRequestApi.knownUnenforced")(function* (
     input: {
-      readonly cwd: string;
       readonly repository: string;
       readonly host: string;
       readonly number: number;
     },
     pr: { readonly headRefOid: string; readonly baseRefName: string },
+    names: ReadonlyArray<string>,
   ) {
-    const repositoryKey = yield* refusalKey(input);
-    const known = yield* Cache.getSuccess(
-      mergeableNow,
-      mergeStateKey(repositoryKey, input.number, pr),
-    );
-    if (Option.isSome(known)) return known;
+    const key = missingChecksKey(yield* refusalKey(input), input.number, pr, names);
+    const known = yield* Cache.getSuccess(mergeableWithout, key);
+    if (Option.isSome(known)) return known.value === true;
+    // Holds off other reads until this one answers, and paces retries while GitHub is undecided.
+    yield* Cache.set(mergeableWithout, key, null);
     const { owner, name } = parseRepositorySelector(input.repository);
-    yield* client.PullRequestMergeState({ owner, name, number: input.number }).pipe(
-      graphql({ ...input, operation: "getPullRequestMergeState" }),
+    yield* GraphQLResolver.request({ owner, name, number: input.number }, mergeStateResolver).pipe(
+      Effect.provideService(GitHubGraphQlClient.GitHubGraphQlTarget, {
+        host: input.host,
+        operation: "getPullRequestMergeState",
+      }),
       Effect.flatMap(({ repository }) => {
         const state = repository?.pullRequest;
-        return state == null
-          ? Effect.void
-          : rememberMergeState(
-              mergeStateKey(repositoryKey, input.number, state),
-              state.mergeStateStatus,
-            );
+        return state?.headRefOid === pr.headRefOid && state.baseRefName === pr.baseRefName
+          ? rememberMergeState(key, state.mergeStateStatus)
+          : Effect.void;
       }),
       Effect.ignore,
       Effect.forkIn(scope),
     );
-    return known;
+    return false;
   });
 
   const readHeadChecks = (subject: {
@@ -2260,16 +2283,20 @@ export const make = Effect.gen(function* () {
       );
     const read = result === null ? null : toPullRequestChecksRead(result);
     const repository = result?.repository;
+    if (read === null || !repository?.isPrivate || repository.pullRequest === null) return read;
+    const missing = read.checks.filter((check) => check.unreported);
+    // While other checks run, the pull request is pending either way.
     if (
-      read === null ||
-      !repository?.isPrivate ||
-      repository.pullRequest === null ||
-      !read.checks.some((check) => check.unreported)
+      missing.length === 0 ||
+      read.checks.some((check) => check.status === "pending" && !check.unreported)
     )
       return read;
-    const mergeable = yield* knownMergeable(input, repository.pullRequest);
-    if (Option.isNone(mergeable)) return { ...read, provisional: true as const };
-    return mergeable.value
+    const unenforced = yield* knownUnenforced(
+      input,
+      repository.pullRequest,
+      missing.map((check) => check.name),
+    );
+    return unenforced
       ? { ...read, checks: read.checks.filter((check) => !check.unreported) }
       : read;
   });
@@ -2415,7 +2442,12 @@ export const make = Effect.gen(function* () {
       };
     }
     if (!githubDotCom) return core;
-    yield* rememberMergeState(mergeStateKey(key, input.number, pr), pr.mergeStateStatus);
+    if (core.missingRequired !== undefined) {
+      yield* rememberMergeState(
+        missingChecksKey(key, input.number, pr, core.missingRequired),
+        pr.mergeStateStatus,
+      );
+    }
     const mergeCapabilities = yield* readPullRequestMergeCapabilities(target, repository, pr);
     return { ...core, viewerAccess: { ...core.viewerAccess, mergeCapabilities } };
   });
@@ -2745,13 +2777,13 @@ export const make = Effect.gen(function* () {
     function* (input) {
       const { pullRequest, isPrivate } = yield* readPullRequestSummary(input);
       const summary = toPullRequestSummary(pullRequest);
-      if (isPrivate && "headRefOid" in pullRequest) {
-        const unenforced = toPullRequestSummary(pullRequest, true);
-        if (summary.checksState !== unenforced.checksState) {
-          const mergeable = yield* knownMergeable(input, pullRequest);
-          if (Option.getOrElse(mergeable, () => false)) return unenforced;
-        }
-      }
+      if (
+        isPrivate &&
+        summary.missingRequired !== undefined &&
+        "headRefOid" in pullRequest &&
+        (yield* knownUnenforced(input, pullRequest, summary.missingRequired.names))
+      )
+        return { ...summary, checksState: summary.missingRequired.checksStateWithout };
       if (summary.checksState !== undefined || !("headRefOid" in pullRequest)) return summary;
       const detail = yield* getPullRequestDetail(input);
       if (

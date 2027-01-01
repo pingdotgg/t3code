@@ -3801,7 +3801,7 @@ layer("GitHubPullRequestApi.layer", (it) => {
             "PullRequestSummaryWithStacks",
             { data: { _0_repository: { isPrivate: true, pullRequest: linked } } },
           ],
-          ["PullRequestMergeState", pushed],
+          ["PullRequestMergeState", { data: { _0_repository: pushed.data.repository } }],
           ["PullRequestChecks", pushed],
         );
         const summarize = Effect.gen(function* () {
@@ -3810,10 +3810,47 @@ layer("GitHubPullRequestApi.layer", (it) => {
           return yield* Fiber.join(read);
         });
         expect((yield* summarize).checksState).toBe("pending");
+        yield* TestClock.adjust("10 millis");
         expect((yield* summarize).checksState).toBeNull();
         const refreshed = yield* cli.getPullRequestChecks(pullRequestInput);
         expect(refreshed?.checks).toEqual([]);
       }),
+  );
+
+  it.effect("waits for a check that becomes required after GitHub called the head mergeable", () =>
+    Effect.gen(function* () {
+      const answerWith = (mergeStateStatus: string, ...names: string[]) =>
+        coreResponse({
+          headRefOid: "same-head",
+          mergeStateStatus,
+          baseRef: {
+            compare: null,
+            refUpdateRule: null,
+            rules: branchRules([requiredChecksRule(...names)]),
+          },
+          commits: { nodes: [{ commit: { statusCheckRollup: null } }] },
+        });
+      const before = answerWith("CLEAN", "legacy-ci");
+      mockedExecute.mockReturnValue(Effect.succeed(output(encodeJson(before))));
+      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+      expect((yield* cli.getPullRequestDetail(pullRequestInput)).checks).toEqual([]);
+
+      const after = answerWith("BLOCKED", "legacy-ci", "lint");
+      route(
+        ["PullRequestMergeState", { data: { _0_repository: after.data.repository } }],
+        ["PullRequestChecks", after],
+      );
+      for (let read = 0; read < 3; read++) {
+        const refresh = yield* cli.getPullRequestChecks(pullRequestInput);
+        expect(refresh?.checks).toMatchObject([
+          { name: "legacy-ci", status: "pending" },
+          { name: "lint", status: "pending" },
+        ]);
+        yield* TestClock.adjust("10 millis");
+      }
+      // One from the detail read, then one in the background for all three refreshes.
+      expect(variablesOf("PullRequestMergeState")).toHaveLength(2);
+    }),
   );
 
   it.effect("uses the test merge commit's checks without changing the PR head", () =>
