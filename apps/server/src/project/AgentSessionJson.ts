@@ -46,25 +46,37 @@ export class TranscriptJsonLimitError extends Schema.TaggedError<TranscriptJsonL
   { message: Schema.String },
 ) {}
 
-// Stop before the closing quote or any escape/control the tokenizer needs
-// to interpret. Only complete JSON string content is safe to discard.
-function stringInteriorLength(chunk: string) {
-  let i = 0;
+const STRING_SPECIAL = /["\\\x00-\x1f]/g;
+const UNICODE_ESCAPE = /\\u[\da-fA-F]{4}/y;
+
+// Stops at the closing quote or anything the tokenizer must judge: a raw control character,
+// or an escape that is invalid or split across writes.
+function skipStringContent(chunk: string, start: number) {
+  let i = start;
+  let plainRun = 0;
   while (i < chunk.length) {
     const code = chunk.charCodeAt(i);
     if (code < 32 || code === 34) break;
     if (code !== 92) {
       i++;
+      // Regex search is faster on long plain runs such as base64, slower between dense escapes.
+      if (++plainRun === 32) {
+        STRING_SPECIAL.lastIndex = i;
+        if (!STRING_SPECIAL.test(chunk)) return chunk.length;
+        i = STRING_SPECIAL.lastIndex - 1;
+        plainRun = 0;
+      }
       continue;
     }
+    plainRun = 0;
     const escape = chunk[i + 1];
-    if (escape === '"' || escape === "\\" || (escape !== undefined && "/bfnrt".includes(escape))) {
+    if (escape !== undefined && '"\\/bfnrt'.includes(escape)) {
       i += 2;
-    } else if (escape === "u" && /^[\da-fA-F]{4}$/.test(chunk.slice(i + 2, i + 6))) {
-      i += 6;
-    } else {
-      break;
+      continue;
     }
+    UNICODE_ESCAPE.lastIndex = i;
+    if (!UNICODE_ESCAPE.test(chunk)) break;
+    i += 6;
   }
   return i;
 }
@@ -122,8 +134,7 @@ export function createTranscriptJsonReader(
   const stack: Array<{ path: JsonPath; key: string | number | null; selected: boolean }> = [];
   let selectedValue = false;
   let discardingString = false;
-  let mayHavePendingEscape = false;
-  let carry = "";
+  let tokenizerMayBuffer = false;
   const startValue = () => {
     const parent = stack.at(-1);
     const path = parent?.selected ? [...parent.path, parent.key] : [];
@@ -187,29 +198,9 @@ export function createTranscriptJsonReader(
   };
   const consume = (input: string | typeof none) => {
     if (malformed) return;
-    if (typeof input === "string" && discardingString && !mayHavePendingEscape) {
-      if (carry !== "") {
-        input = carry + input;
-        carry = "";
-      }
-      if (input.length >= 4096) {
-        const end = stringInteriorLength(input);
-        if (end === input.length) return;
-        input = input.slice(end);
-        // Keep a possible split escape for the next scan. At EOF the tokenizer
-        // is still inside this string, so finish rejects the incomplete record.
-        if (input.length < 6 && input.startsWith("\\")) {
-          carry = input;
-          return;
-        }
-      }
-    }
     try {
       const tokens = tokenize(input);
-      // stream-json can buffer up to five characters of a split escape or
-      // malformed string, including writes that emitted no tokens.
-      mayHavePendingEscape =
-        typeof input === "string" && (input.length < 5 || /[\\\p{Cc}]/u.test(input.slice(-5)));
+      tokenizerMayBuffer = tokens === none;
       if (tokens === none) return;
       for (const token of tokens.values) {
         if (token.name === "startObject" || token.name === "startArray") {
@@ -244,8 +235,20 @@ export function createTranscriptJsonReader(
       }
     }
   };
+  const write = (chunk: string) => {
+    let start = 0;
+    // The tokenizer may hold a split escape. Fed single characters, it emits a token exactly when
+    // that buffer empties, and rejects an invalid escape within six.
+    while (discardingString && tokenizerMayBuffer && !malformed && start < chunk.length) {
+      consume(chunk.charAt(start++));
+    }
+    if (discardingString && !tokenizerMayBuffer) start = skipStringContent(chunk, start);
+    if (start === chunk.length) return;
+    consume(chunk.slice(start));
+    tokenizerMayBuffer = true;
+  };
   return {
-    write: (chunk: string) => consume(chunk),
+    write,
     finish: (): unknown => {
       consume(none);
       if (malformed || !complete) return undefined;

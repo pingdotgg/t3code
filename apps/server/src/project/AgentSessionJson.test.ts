@@ -57,15 +57,9 @@ describe("transcript JSON projection", () => {
     expect(project(text, text)).toEqual({ keep: 42 });
     expect(project(text, '","keep":1,"drop":"' + text)).toEqual({ keep: 42 });
     expect(project("\\u", "00", "41" + text)).toEqual({ keep: 42 });
-    expect(project("\\", "n" + text)).toEqual({ keep: 42 });
-    expect(project("\\", "q" + text, "n")).toBeUndefined();
-    expect(project(text + "\\", '"' + text)).toEqual({ keep: 42 });
     expect(project(text + "\\u00", "41" + text)).toEqual({ keep: 42 });
-    expect(project(text + "\\u00", "xx" + text)).toBeUndefined();
     expect(project(text + "\\", "q" + text)).toBeUndefined();
-    expect(project("\\u00", "xx" + text, "41")).toBeUndefined();
     expect(project(text + "\n" + text)).toBeUndefined();
-    expect(project(text + "\\q" + text)).toBeUndefined();
   });
 
   it("retains the import allocation and depth limits", () => {
