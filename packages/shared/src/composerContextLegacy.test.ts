@@ -49,6 +49,15 @@ describe("upgradeLegacyContextMessage", () => {
     }
   });
 
+  it("upgrades a comment whose file name alone fills the label limit", () => {
+    const filePath = `src/${"a".repeat(220)}.ts`;
+    const result = upgradeLegacyContextMessage(
+      `<review_comment sectionId="s" filePath="${filePath}" startIndex="1" endIndex="1" rangeLabel="+1">note</review_comment>`,
+    );
+    expect(result.records).toMatchObject([{ kind: "review-comment", filePath, text: "note" }]);
+    expect(result.text).not.toContain("<review_comment");
+  });
+
   it.each([3, 4, 6])("preserves closing review tags inside a %i-backtick fence", (length) => {
     const fence = "`".repeat(length);
     const diff = '+ const tag = "</review_comment>";\n</review_comment>\n+ final line';
