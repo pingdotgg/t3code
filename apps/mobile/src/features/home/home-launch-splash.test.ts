@@ -1,6 +1,6 @@
 import { expect, it } from "vite-plus/test";
 
-import { splashCanHide } from "./home-launch-splash";
+import { createLaunchSplashHomeRows, splashCanHide } from "./home-launch-splash";
 
 const launched = {
   preferencesReady: true,
@@ -22,4 +22,15 @@ it.each([
   },
 ])("the launch splash $name", ({ input, hides }) => {
   expect(splashCanHide(input)).toBe(hides);
+});
+
+it("the launch splash waits for a sidebar's rows, not Home's, when another route opens", () => {
+  const rows = createLaunchSplashHomeRows();
+  rows.hold();
+  rows.coverHome();
+  expect(rows.pending()).toBe(false);
+  rows.hold("sidebar");
+  expect(rows.pending()).toBe(true);
+  rows.settle();
+  expect(rows.pending()).toBe(false);
 });
