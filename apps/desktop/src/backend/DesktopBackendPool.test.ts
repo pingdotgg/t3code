@@ -501,6 +501,32 @@ describe("DesktopBackendPool", () => {
     }),
   );
 
+  it.effect("keeps a later update's marker when a WSL backend becomes ready during it", () =>
+    Effect.gen(function* () {
+      const fixture = yield* makeUpdateMarkerFixture();
+      const wslReady = yield* Deferred.make<void>();
+      yield* Effect.gen(function* () {
+        const pool = yield* DesktopBackendPool.DesktopBackendPool;
+        yield* (yield* pool.primary).start;
+        yield* Deferred.succeed(fixture.allowReady, undefined);
+        yield* Queue.take(fixture.readyRuns);
+        yield* Deferred.await(fixture.runtimeChecked);
+        // The launch followed an update. A second one now begins in the same session.
+        yield* pool.beginUpdateHandoff;
+        const wsl = yield* pool.register({
+          id: DesktopBackendPool.BackendInstanceId("wsl:Ubuntu"),
+          label: Effect.succeed("WSL (Ubuntu)"),
+          configResolve: Effect.succeed({ ...fixture.config, ...wslRun }),
+          onReady: () => Deferred.succeed(wslReady, undefined).pipe(Effect.asVoid),
+        });
+        yield* wsl.start;
+        yield* Deferred.await(wslReady);
+        yield* Effect.yieldNow;
+        assert.strictEqual(yield* Queue.size(fixture.wslMarkerActions), 0);
+      }).pipe(Effect.provide(fixture.layer));
+    }),
+  );
+
   it.effect("marks an update in a running WSL backend's own T3 home and unmarks a failed one", () =>
     Effect.gen(function* () {
       const fixture = yield* makeUpdateMarkerFixture({ wslRun, marker: false });

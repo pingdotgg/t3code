@@ -399,6 +399,9 @@ export const layer = Layer.effect(
     );
 
     const beginUpdateHandoff = Effect.gen(function* () {
+      // A backend that becomes ready from here on must not take this update's marker for the
+      // previous update's.
+      endingUpdateHandoff = false;
       const runs = yield* Effect.forEach(
         yield* activeInstances,
         Effect.fnUntraced(function* (instance) {
