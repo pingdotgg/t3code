@@ -9452,6 +9452,41 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           newRefName: "t3/collide",
         });
         assert.equal(yield* git(worktreePath, ["branch", "--show-current"]), "t3/collide");
+
+        // When only the hook fails Git keeps the worktree, and only a retry of that launch takes it.
+        const fileSystem = yield* FileSystem.FileSystem;
+        const hook = path.join(cwd, ".git/hooks/post-checkout");
+        yield* writeTextFile(
+          cwd,
+          ".git/hooks/post-checkout",
+          "#!/bin/sh\necho x >> runs\nexit 1\n",
+        );
+        yield* fileSystem.chmod(hook, 0o755);
+        const launch = (launchId: string, newRefName = "t3/hook") =>
+          driver.createWorktree(
+            { cwd, path: null, refName: initialBranch, newRefName },
+            { launchId },
+          );
+        yield* Effect.flip(launch("one"));
+        yield* Effect.flip(launch("remade", "t3/remade"));
+        yield* fileSystem.writeFileString(hook, "#!/bin/sh\necho x >> runs\n");
+        assert.equal((yield* Effect.flip(launch("two"))).reason, "branch_already_exists");
+        // Overlapping retries: one takes the worktree, the other finds its branch in use.
+        const retries = [Effect.result(launch("one")), Effect.result(launch("one"))];
+        const results = yield* Effect.all(retries, { concurrency: "unbounded" });
+        const [resumed, ...others] = results.filter(Result.isSuccess);
+        assert.isDefined(resumed);
+        assert.lengthOf(others, 0);
+        const { worktree } = resumed.success;
+        assert.equal(yield* fileSystem.readFileString(path.join(worktree.path, "runs")), "x\nx\n");
+
+        // A worktree that somebody else made at the same path is not the one the launch left.
+        const format = ["for-each-ref", "--format=%(worktreepath)", "refs/heads/t3/remade"];
+        const remade = yield* git(cwd, format);
+        yield* git(cwd, ["worktree", "remove", "--force", remade]);
+        yield* git(cwd, ["worktree", "add", remade, "t3/remade"]);
+        const refused = yield* Effect.flip(launch("remade", "t3/remade"));
+        assert.equal(refused.reason, "branch_already_exists");
       }),
     );
 

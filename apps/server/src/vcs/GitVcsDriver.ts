@@ -223,6 +223,10 @@ export interface CreateWorktreeOptions {
    * of swapping it in later under index.lock.
    */
   readonly refreshIndexBeforeReturning?: boolean;
+  /** Repeat it on a retry: a checkout that this launch made and whose hook failed is used again. */
+  readonly launchId?: string;
+  /** Whether somebody else works in that checkout by now, so the retry must leave it alone. */
+  readonly checkoutIsTaken?: (worktreePath: string) => Effect.Effect<boolean>;
 }
 
 export interface GitCommitProgress {
