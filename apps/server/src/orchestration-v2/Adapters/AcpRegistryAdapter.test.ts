@@ -1850,6 +1850,74 @@ describe("AcpRegistryAdapter", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect.each([
+    { report: "its output", ended: { processId: "process-1", status: "completed", exitCode: 0 } },
+    { report: "a list", ended: { processes: [{ processId: "process-1", status: "failed" }] } },
+  ])("lists a reported process mid-turn until $report says it ended", ({ ended }) =>
+    Effect.gen(function* () {
+      const call = (toolCallId: string, rawInput: object, rawOutput: object) => ({
+        sessionUpdate: "tool_call" as const,
+        toolCallId,
+        title: "Process",
+        kind: "execute" as const,
+        status: "completed" as const,
+        rawInput,
+        rawOutput,
+      });
+      const release = yield* Deferred.make<void>();
+      let prompts = 0;
+      const reg = yield* openRegistryHarness({
+        settings: { source: "local", commandPath: "/opt/bin/local-acp" },
+        runtime: {
+          initializeResult: defaultAcpInitializeResult({
+            protocolVersion: 1,
+            agentCapabilities: { loadSession: true },
+          }),
+          onPrompt: Effect.fn("processes.onPrompt")(function* (_p, _o, ctrl) {
+            if (++prompts > 1) {
+              yield* emit(ctrl, call("read", { processId: "process-1" }, ended));
+              return END_TURN;
+            }
+            yield* emit(
+              ctrl,
+              call(
+                "start",
+                { command: "sleep 60" },
+                { processId: "process-1", status: "running", exitCode: null },
+              ),
+            );
+            yield* Deferred.await(release);
+            return END_TURN;
+          }),
+        },
+      });
+      const roster = () => reg.thread.currentProviderThread().pendingBackgroundTasks;
+      const listed = [
+        {
+          taskId: "process-1",
+          nativeItemId: "start",
+          kind: "command" as const,
+          description: "sleep 60",
+        },
+      ];
+      const first = yield* reg.thread.startTurn("test prompt");
+      const live = yield* reg.harness.awaitEventOf(
+        "provider_thread.updated",
+        (e) => (e.providerThread.pendingBackgroundTasks?.length ?? 0) > 0,
+      );
+      assert.deepEqual(live.providerThread.pendingBackgroundTasks, listed);
+      assert.lengthOf(reg.harness.eventsOf("turn.terminal"), 0);
+      yield* Deferred.succeed(release, undefined);
+      yield* first.awaitTerminal();
+      assert.deepEqual(roster(), listed);
+      assert.isTrue(yield* reg.harness.session.hasPendingBackgroundWork!);
+
+      yield* reg.thread.turn("next prompt");
+      assert.deepEqual(roster(), []);
+      assert.isFalse(yield* reg.harness.session.hasPendingBackgroundWork!);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("lists nothing after a Stop restarts the agent, whatever the server still lists", () =>
     Effect.gen(function* () {
       const reg = yield* openRegistryHarness({
