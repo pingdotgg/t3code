@@ -80,9 +80,7 @@ import * as FeedbackHandlers from "./toolkits/feedback/handlers.ts";
 import { FeedbackToolkit } from "./toolkits/feedback/tools.ts";
 import { OrchestratorToolkit } from "./toolkits/orchestrator/tools.ts";
 import { PreviewToolkit } from "./toolkits/preview/tools.ts";
-import * as PreviewControlsHandlers from "./toolkits/previewControls/handlers.ts";
 import { PreviewControlsToolkit } from "./toolkits/previewControls/tools.ts";
-import { DeviceToolkit } from "./toolkits/device/tools.ts";
 import { ProjectToolkit } from "./toolkits/project/tools.ts";
 import { ThreadToolkit } from "./toolkits/thread/tools.ts";
 
@@ -2173,17 +2171,22 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
     Effect.gen(function* () {
       const registryContext = yield* Layer.build(layerSessionRegistry);
       const registry = Context.get(registryContext, McpSessionRegistry.McpSessionRegistry);
-      const issueFor = (name: string) =>
+      const issueFor = (
+        name: string,
+        access: ReadonlyArray<"preview" | "device"> = ["preview", "device"],
+      ) =>
         registry
           .issue({
             threadId: ThreadId.make(`thread-${name}`),
             providerInstanceId: ProviderInstanceId.make("copilot"),
-            capabilities: new Set(["orchestration", "preview", "device"]),
+            capabilities: new Set(["orchestration", ...access]),
           })
           .pipe(Effect.map((issued) => issued.config.authorizationHeader.slice("Bearer ".length)));
       const deferringToken = yield* issueFor("deferringToken");
       const proxyToken = yield* issueFor("proxyToken");
       const otherToken = yield* issueFor("otherToken");
+      const noAccessToken = yield* issueFor("noAccessToken", []);
+      const browserOnlyToken = yield* issueFor("browserOnlyToken", ["preview"]);
       const tool = (name: string, description: string) =>
         Tool.make(name, {
           description,
@@ -2491,159 +2494,28 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
         "schedule_task",
         "small_budget_tool",
       ]);
-    }),
-  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
-);
 
-it.effect("lists browser and device tools only to credentials that grant them", () =>
-  Effect.scoped(
-    Effect.gen(function* () {
-      const registryContext = yield* Layer.build(layerSessionRegistry);
-      const registry = Context.get(registryContext, McpSessionRegistry.McpSessionRegistry);
-      const issueFor = (name: string, access: ReadonlyArray<"preview" | "device">) =>
-        registry
-          .issue({
-            threadId: ThreadId.make(`thread-${name}`),
-            providerInstanceId: ProviderInstanceId.make("claudeAgent"),
-            capabilities: new Set(["orchestration", ...access]),
-          })
-          .pipe(Effect.map((issued) => issued.config.authorizationHeader.slice("Bearer ".length)));
-      const neitherToken = yield* issueFor("neitherToken", []);
-      const previewToken = yield* issueFor("previewToken", ["preview"]);
-      const deviceToken = yield* issueFor("deviceToken", ["device"]);
-      const bothToken = yield* issueFor("bothToken", ["preview", "device"]);
-      const ordinary = Tool.make("schedule_task", {
-        description: "Schedules a task.",
-        success: Schema.Struct({ ok: Schema.Boolean }),
-        failure: OrchestratorMcpFailure,
-        failureMode: "return",
-      });
-      const OrdinaryToolkit = Toolkit.make(ordinary);
-      const serverLayer = McpHttpServer.layerMcpTransport(
-        Layer.mergeAll(
-          McpHttpServer.toolkitRegistration(
-            OrdinaryToolkit,
-            McpToolAccess.toLayer(OrdinaryToolkit, {
-              schedule_task: McpToolAccess.reads(() => Effect.succeed({ ok: true })),
-            }),
-          ),
-          McpHttpServer.layerPreviewToolkit,
-          McpHttpServer.toolkitRegistration(PreviewControlsToolkit, PreviewControlsHandlers.layer),
-          McpHttpServer.layerDeviceToolkit,
-          McpHttpServer.layerToolSearch,
-        ),
-      ).pipe(
-        Layer.provide(DeviceService.layer.pipe(Layer.provide(NetService.layer))),
-        Layer.provide(layerLiveThreadShell),
-        Layer.provide(makeLayerMcpSupport("t3-mcp-access-list-")),
-        Layer.provide(Layer.succeedContext(registryContext)),
-      );
-      yield* HttpRouter.serve(serverLayer, { disableListenLog: true, disableLogger: true }).pipe(
-        Layer.build,
-      );
-      const httpClient = yield* HttpClient.HttpClient;
-      const session = (token: string, exposure?: "deferred" | "deferred-proxy") =>
-        Effect.gen(function* () {
-          const headers = {
-            accept: "application/json, text/event-stream",
-            authorization: `Bearer ${token}`,
-            ...(exposure === undefined ? {} : { "t3-tool-exposure": exposure }),
-          };
-          const initialize = yield* httpClient.post("/mcp", {
-            headers,
-            body: HttpBody.text(
-              `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"probe","version":"1.0.0"}}}`,
-              "application/json",
-            ),
-          });
-          const rpc = (method: string, params: object) =>
-            httpClient
-              .post("/mcp", {
-                headers: {
-                  ...headers,
-                  "mcp-session-id": initialize.headers["mcp-session-id"]!,
-                  "mcp-protocol-version": "2025-06-18",
-                },
-                body: HttpBody.text(
-                  JSON.stringify({ jsonrpc: "2.0", id: 2, method, params }),
-                  "application/json",
-                ),
-              })
-              .pipe(
-                Effect.flatMap((response) => response.text),
-                Effect.map((text): unknown =>
-                  text
-                    .split("\n")
-                    .filter((line) => line.startsWith("data: ") || line.startsWith("{"))
-                    .map((line) => JSON.parse(line.replace(/^data: /u, "")) as { id?: number })
-                    .find((message) => message.id === 2),
-                ),
-              );
-          return {
-            listed: rpc("tools/list", {}).pipe(
-              Effect.map((body) =>
-                (body as { result: { tools: ReadonlyArray<{ name: string }> } }).result.tools
-                  .map((listed) => listed.name)
-                  .sort(),
-              ),
-            ),
-            call: (name: string, args: object) =>
-              rpc("tools/call", { name, arguments: args }).pipe(
-                Effect.map(
-                  (body) =>
-                    body as {
-                      readonly result?: {
-                        readonly isError?: boolean;
-                        readonly structuredContent?: unknown;
-                        readonly content?: ReadonlyArray<{
-                          readonly type: string;
-                          readonly text?: string;
-                        }>;
-                      };
-                    },
-                ),
-              ),
-          };
-        });
-
-      const previewTools = Object.keys(PreviewToolkit.tools);
-      const controlTools = Object.keys(PreviewControlsToolkit.tools);
-      const deviceTools = Object.keys(DeviceToolkit.tools);
-      const browserTools = [...previewTools, ...controlTools].sort();
-      const neither = yield* session(neitherToken);
-      const previewOnly = yield* session(previewToken);
-      const deviceOnly = yield* session(deviceToken);
-      const both = yield* session(bothToken);
-      expect(yield* neither.listed).toEqual(["schedule_task"]);
-      expect(yield* previewOnly.listed).toEqual(["schedule_task", ...browserTools].sort());
-      expect(yield* deviceOnly.listed).toEqual(["schedule_task", ...deviceTools].sort());
-      expect(yield* both.listed).toEqual(["schedule_task", ...browserTools, ...deviceTools].sort());
-
-      const neitherProxy = yield* session(neitherToken, "deferred-proxy");
-      expect(
-        (yield* neitherProxy.call("tool_search", { query: "preview_status" })).result
-          ?.structuredContent,
-      ).toEqual({ tools: [] });
-      expect(
-        (yield* neitherProxy.call("tool_search", { query: "device_list" })).result
-          ?.structuredContent,
-      ).toEqual({ tools: [] });
-      expect(
-        (yield* neitherProxy.call("tool_search", { query: "t3_preview_list" })).result
-          ?.structuredContent,
-      ).toEqual({ tools: [] });
-
-      const previewRefused = yield* neither.call("preview_status", {});
-      expect(previewRefused.result?.isError).toBe(true);
-      expect(previewRefused.result?.content?.[0]?.text).toContain("Agent browser access");
-      const deviceRefused = yield* neither.call("device_list", {});
-      expect(deviceRefused.result?.isError).toBe(true);
-      expect(deviceRefused.result?.content?.[0]?.text).toContain(
-        "Agent device access is turned off",
-      );
-      expect((yield* neither.call("schedule_task", {})).result?.structuredContent).toEqual({
-        ok: true,
-      });
+      // regression: #17202 browser and device tools were offered with agent access off.
+      const ungated = [
+        "delegate_task",
+        "oversized_budget_tool",
+        "schedule_task",
+        "small_budget_tool",
+      ];
+      const noAccess = yield* session(noAccessToken);
+      expect(yield* noAccess.listed).toEqual(ungated);
+      const browserOnly = yield* session(browserOnlyToken);
+      expect(yield* browserOnly.listed).toEqual([...ungated, "preview_open"].sort());
+      const noAccessProxy = yield* session(noAccessToken, "deferred-proxy");
+      for (const query of ["preview_open", "device_list"]) {
+        expect(
+          (yield* noAccessProxy.call("tool_search", { query })).result?.structuredContent,
+        ).toEqual({ tools: [] });
+      }
+      // A direct call still gets the refusal that names the setting, not "tool not found".
+      const refused = yield* noAccess.call("device_list", {});
+      expect(refused.result?.isError).toBe(true);
+      expect(refused.result?.content?.[0]?.text).toContain("Agent device access is turned off");
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );

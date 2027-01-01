@@ -2206,8 +2206,8 @@ const registerToolCall = Effect.fn("McpHttpServer.registerToolCall")(function* (
 /**
  * A provider session sending `MCP_TOOL_EXPOSURE_HEADER` (`deferred` or `deferred-proxy`)
  * lists only its core set (plus any tools dynamically loaded in `deferred` mode).
- * Every other client lists everything except `tool_search`/`tool_call`. No client lists a tool its
- * credential does not grant. Calls are never gated.
+ * Every other client lists everything except `tool_search`/`tool_call`. None lists browser or
+ * device tools its credential does not grant. Calls are never gated here.
  */
 const layerDeferredListing = McpServer.visibility(
   Effect.gen(function* () {
