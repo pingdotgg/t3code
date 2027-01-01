@@ -166,10 +166,17 @@ export function PendingReviewCommentCard({
 /** The conversations on one diff line. Resolved ones hide behind their authors' avatars. */
 export function InlineReviewThreads({
   threads,
+  collapsed,
   renderThread,
 }: {
   threads: ReadonlyArray<PullRequestReviewThread>;
-  renderThread: (thread: PullRequestReviewThread, hidden: boolean) => ReactNode;
+  /** Whether the file is folded. The viewer still mounts its annotations, with no row to show. */
+  collapsed: boolean;
+  renderThread: (
+    thread: PullRequestReviewThread,
+    hidden: boolean,
+    awaitingFirstOpen: boolean,
+  ) => ReactNode;
 }) {
   const gt = useGT();
   const [shown, setShown] = useState<ReadonlySet<string>>(() => new Set());
@@ -178,6 +185,9 @@ export function InlineReviewThreads({
   if (open.some((thread) => !shown.has(thread.id))) {
     setShown(new Set([...shown, ...open.map((thread) => thread.id)]));
   }
+  // Stays set when the file folds again, so its cards keep loaded comments and open editors.
+  const [hasOpened, setHasOpened] = useState(!collapsed);
+  if (!collapsed && !hasOpened) setHasOpened(true);
   const resolved = threads.filter((thread) => thread.isResolved);
   const expanded = resolved.every((thread) => shown.has(thread.id));
   const authors = new Map<string, PullRequestActor | null>();
@@ -194,7 +204,7 @@ export function InlineReviewThreads({
   )}`;
   return (
     <>
-      {resolved.length > 0 ? (
+      {hasOpened && resolved.length > 0 ? (
         <SharedTooltipTrigger
           render={
             <button
@@ -219,7 +229,9 @@ export function InlineReviewThreads({
           ))}
         </SharedTooltipTrigger>
       ) : null}
-      {threads.map((thread) => renderThread(thread, thread.isResolved && !shown.has(thread.id)))}
+      {threads.map((thread) =>
+        renderThread(thread, thread.isResolved && !shown.has(thread.id), !hasOpened),
+      )}
     </>
   );
 }
@@ -245,6 +257,7 @@ export function ReviewThreadCard({
   onToggleResolved,
   onReacted,
   hidden,
+  awaitingFirstOpen = false,
 }: {
   thread: PullRequestReviewThread;
   workspaceRoot: string;
@@ -271,6 +284,11 @@ export function ReviewThreadCard({
   onReacted: () => void;
   /** Set on a diff line. Hidden draws nothing but stays mounted, so an unsent reply survives. */
   hidden?: boolean;
+  /**
+   * Set until a folded file first opens. The card draws nothing then, unless it has an open editor,
+   * which would take focus if it mounted as the file opens.
+   */
+  awaitingFirstOpen?: boolean;
 }) {
   const gt = useGT();
   const [expanded, setExpanded] = useState(hidden !== undefined || !thread.isResolved);
@@ -366,7 +384,7 @@ export function ReviewThreadCard({
     }));
   };
 
-  if (hidden) return null;
+  if (hidden || (awaitingFirstOpen && !replying && editingId === null)) return null;
 
   return (
     <div

@@ -1381,7 +1381,11 @@ function PullRequestCodeTab({
     },
   );
 
-  const renderThreadCard = (thread: PullRequestReviewThread, hidden?: boolean) => (
+  const renderThreadCard = (
+    thread: PullRequestReviewThread,
+    hidden?: boolean,
+    awaitingFirstOpen = false,
+  ) => (
     <ReviewThreadCard
       // Host thread ids can collide across pull requests.
       key={`${reference.projectId}#${reference.number}:${thread.id}`}
@@ -1447,13 +1451,16 @@ function PullRequestCodeTab({
       }
       onReacted={onRefresh}
       {...(hidden === undefined ? {} : { hidden })}
+      awaitingFirstOpen={awaitingFirstOpen}
     />
   );
 
   // Derived below the last hook: a value used on both sides of one would keep the compiler from
   // caching this renderer, and a new one redraws every file's conversations.
   const reviewKey = pullRequestReviewKey(reference);
-  const renderAnnotation = (...[annotation]: CodeViewAnnotationArgs<ReviewAnnotationGroup>) => {
+  const renderAnnotation = (
+    ...[annotation, , item]: CodeViewAnnotationArgs<ReviewAnnotationGroup>
+  ) => {
     const { draft } = annotation.metadata;
     return (
       // Folded resolved conversations alone add no row, so the code reads straight through.
@@ -1480,6 +1487,7 @@ function PullRequestCodeTab({
         ) : null}
         <InlineReviewThreads
           threads={annotation.metadata.threads}
+          collapsed={item.collapsed === true}
           renderThread={renderThreadCard}
         />
         {annotation.metadata.pending.map((comment) => (

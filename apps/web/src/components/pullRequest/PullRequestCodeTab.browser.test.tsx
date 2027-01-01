@@ -386,6 +386,7 @@ it("leaves another file's conversation alone during a review and still marks Shi
   const expand = screen.getByRole("button", { name: "Expand diff", exact: true });
   const lines = screen.getByText("three()", { exact: true });
   await expect.element(checkboxes.nth(3)).toBeInTheDocument();
+  expect(mocks.conversationRenders, "comments drawn in a file that never opened").toBe(0);
   await expand.first().click();
   await expect.element(screen.getByRole("button", { name: "Open · 1 comment" })).toBeVisible();
   // The checkbox is slotted into a shadow root, where Playwright's hit test rejects pointer clicks.
@@ -408,6 +409,65 @@ it("leaves another file's conversation alone during a review and still marks Shi
   await expect.element(checkboxes.nth(2)).toBeChecked();
   await expect.element(checkboxes.nth(3)).toBeChecked();
   await expect.element(checkboxes.nth(0)).not.toBeChecked();
+});
+
+it("opens a file on its latest conversation and keeps the reply box through a fold", async () => {
+  const { tab } = setup({ paged: false });
+  const reviewTab = (body: string, isResolved = false) => {
+    const element = tab(0, null, undefined, undefined, [
+      {
+        id: "thread",
+        path: "a.ts",
+        line: 3,
+        side: "right",
+        isResolved,
+        isOutdated: false,
+        comments: [
+          {
+            id: "c1",
+            author: { login: "r", name: null, avatarUrl: null },
+            body,
+            createdAt: "2026-09-01T00:00:00Z",
+            url: null,
+          },
+        ],
+      },
+    ]);
+    const view = element.props.detail;
+    return cloneElement(element, {
+      detail: {
+        ...view,
+        capabilities: {
+          ...view.capabilities,
+          review: { ...view.capabilities.review, reply: true },
+        },
+        viewerPermissions: { ...view.viewerPermissions, comment: true },
+      },
+    });
+  };
+  const container = document.createElement("div");
+  container.className = "flex h-[700px] w-[900px]";
+  await using screen = await render(reviewTab("First wording"), { container });
+  const expand = screen.getByRole("button", { name: "Expand diff", exact: true });
+  const collapse = screen.getByRole("button", { name: "Collapse diff", exact: true });
+  await expect.element(expand).toBeVisible();
+
+  await screen.rerender(reviewTab("Latest wording"));
+  await expand.click();
+  await expect.element(screen.getByText("Latest wording", { exact: true })).toBeVisible();
+  await screen.getByRole("button", { name: "Reply", exact: true }).click();
+  const input = screen.getByRole("textbox", { name: "Reply to this conversation" });
+  await input.fill("Unsent reply");
+  const box = input.element();
+
+  await collapse.click();
+  await expect.element(expand).toBeVisible();
+  await screen.rerender(reviewTab("Latest wording", true));
+  await expand.click();
+  await expect.element(screen.getByRole("button", { name: "Resolved · 1 comment" })).toBeVisible();
+  await expect.element(input).toHaveValue("Unsent reply");
+  // The same element, so the cursor and undo history are kept too.
+  expect(input.element()).toBe(box);
 });
 
 function pagedContainer() {
