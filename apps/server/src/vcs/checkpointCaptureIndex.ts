@@ -8,7 +8,12 @@ import * as Schema from "effect/Schema";
 
 import { VcsCheckpointStorageError } from "@t3tools/contracts/vcs";
 
-import { IN_PROCESS_INDEX_DIFF_MAX_BYTES, indexHasAdditionalEntries } from "./gitIndexStat.ts";
+import {
+  IN_PROCESS_INDEX_DIFF_MAX_BYTES,
+  IN_PROCESS_INDEX_MAX_BYTES,
+  indexHasAdditionalEntries,
+  indexInodes,
+} from "./gitIndexStat.ts";
 import type * as VcsDriver from "./VcsDriver.ts";
 import * as VcsProcess from "./VcsProcess.ts";
 
@@ -21,6 +26,10 @@ const DIRECTORY = "t3-checkpoint-indexes";
 // Archived threads stop capturing; their indexes age out instead of waiting for a delete.
 const IDLE_MS = 14 * 24 * 60 * 60 * 1000;
 const MAX_INDEXES = 32;
+// A revert reads the index of the checkpoint it returns to, and its own capture before it already
+// replaced the newest. One earlier index always stays if a revert can read it; more while small.
+const EARLIER_INDEXES = 8;
+const EARLIER_INDEX_BYTES = 8 * 1024 * 1024;
 const MAX_REMEMBERED_FOLDERS = 128;
 const LIST_MAX_OUTPUT_BYTES = 16 * 1024 * 1024;
 // A listing grows with the workspace, not the change, so Git is asked about parts of this size.
@@ -36,6 +45,10 @@ const Meta = Schema.Struct({
   tree: Schema.String,
   checksum: Schema.optionalKey(Schema.NullOr(Schema.String)),
   fingerprint: Schema.String,
+  size: Schema.optionalKey(Schema.Number),
+  earlier: Schema.optionalKey(
+    Schema.Array(Schema.Struct({ tree: Schema.String, size: Schema.Number })),
+  ),
 });
 const MetaJson = Schema.fromJsonString(Meta);
 const decodeMeta = Schema.decodeEffect(MetaJson);
@@ -121,24 +134,27 @@ export const make = (
   fileSystem: FileSystem.FileSystem,
   path: Path.Path,
 ) => {
-  const checksum = Effect.fn("GitVcsDriver.checkpoints.indexChecksum")(
+  const checksumAndSize = Effect.fn("GitVcsDriver.checkpoints.indexChecksum")(
     function* (indexPath: string) {
       const file = yield* fileSystem.open(indexPath, { flag: "r" });
       const { size } = yield* file.stat;
+      const unidentified = { checksum: null, size: Number(size) };
       // Header is 12 bytes; the trailer is a SHA-1 or SHA-256 digest, read as the last 32 bytes.
-      if (size < 44n) return null;
+      if (size < 44n) return unidentified;
       const tail = yield* file.readAlloc(32, { position: size - 32n });
-      if (Option.isNone(tail) || tail.value.length !== 32) return null;
+      if (Option.isNone(tail) || tail.value.length !== 32) return unidentified;
       // `index.skipHash` writes a zero trailer, which identifies nothing.
-      if (tail.value.subarray(12).every((byte) => byte === 0)) return null;
-      return Buffer.from(tail.value).toString("hex");
+      if (tail.value.subarray(12).every((byte) => byte === 0)) return unidentified;
+      return { checksum: Buffer.from(tail.value).toString("hex"), size: Number(size) };
     },
     (effect) =>
       effect.pipe(
         Effect.scoped,
-        Effect.orElseSucceed(() => null),
+        Effect.orElseSucceed(() => ({ checksum: null, size: undefined })),
       ),
   );
+  const checksum = (indexPath: string) =>
+    checksumAndSize(indexPath).pipe(Effect.map((index) => index.checksum));
 
   const locate = (input: {
     readonly gitCommonDir: string;
@@ -797,25 +813,45 @@ export const make = (
       const readPreviousMeta = fileSystem
         .readFileString(metaFile)
         .pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed("")));
-      const [indexChecksum, previousMeta] = yield* Effect.all(
-        [checksum(input.indexFile), readPreviousMeta],
+      const [index, previousMeta] = yield* Effect.all(
+        [checksumAndSize(input.indexFile), readPreviousMeta],
         { concurrency: "unbounded" },
       );
+      const previous = yield* decodeMeta(previousMeta).pipe(Effect.option);
+      const earlier: Array<{ readonly tree: string; readonly size: number }> = [];
+      if (Option.isSome(previous)) {
+        const { tree, size, earlier: older = [] } = previous.value;
+        let bytes = 0;
+        for (const entry of [...(size === undefined ? [] : [{ tree, size }]), ...older]) {
+          if (entry.tree === input.tree) continue;
+          bytes += entry.size;
+          if (
+            earlier.length === EARLIER_INDEXES ||
+            entry.size > IN_PROCESS_INDEX_MAX_BYTES ||
+            (earlier.length > 0 && bytes > EARLIER_INDEX_BYTES)
+          ) {
+            break;
+          }
+          earlier.push(entry);
+        }
+      }
       yield* fileSystem.writeFileString(
         `${metaFile}.tmp`,
         yield* encodeMeta({
           scope: input.location.scope,
           cwd: input.location.cwd,
           tree: input.tree,
-          checksum: indexChecksum,
+          checksum: index.checksum,
           fingerprint: input.fingerprint,
+          ...(index.size === undefined ? {} : { size: index.size }),
+          earlier,
         }),
       );
       // The same tree reuses the index's name. Its old meta must not vouch for entries hashed
       // under other conversion rules if the server stops between the two renames.
-      const rulesChanged = yield* decodeMeta(previousMeta).pipe(
-        Effect.map((meta) => meta.fingerprint !== input.fingerprint),
-        Effect.orElseSucceed(() => false),
+      const rulesChanged = Option.exists(
+        previous,
+        (meta) => meta.fingerprint !== input.fingerprint,
       );
       if (rulesChanged) yield* fileSystem.remove(metaFile);
       // Named by its tree, so a racing save can never pair one capture's index with another's meta.
@@ -827,9 +863,10 @@ export const make = (
       if (lastSaved.size > MAX_REMEMBERED_FOLDERS) {
         lastSaved.delete(lastSaved.keys().next().value!);
       }
+      const kept = new Set([indexName, ...earlier.map(({ tree }) => `index.${tree}`)]);
       yield* Effect.forEach(
         (yield* fileSystem.readDirectory(directory)).filter(
-          (entry) => entry.startsWith("index.") && entry !== indexName,
+          (entry) => entry.startsWith("index.") && !kept.has(entry),
         ),
         (entry) => fileSystem.remove(path.join(directory, entry), { force: true }),
         { discard: true },
@@ -869,5 +906,32 @@ export const make = (
       ),
   );
 
-  return { locate, checksum, fingerprint, claim, unchanged, attributesChanged, save };
+  /**
+   * The inodes of the files the capture that wrote `tree` recorded and when it wrote them, while
+   * its index is kept. A file made after `writtenAt` can be one it recorded under another inode.
+   * Undefined when the index is gone, too large, or lacks inodes, as Git for Windows writes it.
+   */
+  const recordedInodes = Effect.fn("GitVcsDriver.checkpoints.recordedInodes")(
+    function* (location: Location, tree: string) {
+      const file = path.join(location.directory, `index.${tree}`);
+      const { size, mtime } = yield* fileSystem.stat(file);
+      if (size > BigInt(IN_PROCESS_INDEX_MAX_BYTES) || Option.isNone(mtime)) return undefined;
+      const inodes = indexInodes(yield* fileSystem.readFile(file));
+      return inodes === null || inodes.size === 0
+        ? undefined
+        : { inodes, writtenAt: mtime.value.getTime() };
+    },
+    Effect.orElseSucceed(() => undefined),
+  );
+
+  return {
+    locate,
+    checksum,
+    fingerprint,
+    claim,
+    unchanged,
+    attributesChanged,
+    save,
+    recordedInodes,
+  };
 };

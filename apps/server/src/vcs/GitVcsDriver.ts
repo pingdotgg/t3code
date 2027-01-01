@@ -4304,6 +4304,70 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       const checkpointIgnores = yield* Effect.cached(
         listIgnoredAtCheckpoint(operation, input.cwd, commitOid, input.excludePaths, prepared),
       );
+      const recordedAtCheckpoint = yield* Effect.cached(
+        Effect.gen(function* () {
+          if (prepared === undefined) return undefined;
+          return yield* captureIndexes.recordedInodes(
+            captureIndexes.locate({
+              gitCommonDir: yield* resolveGitCommonDir(input.cwd),
+              checkpointRef: input.checkpointRef,
+              cwd: input.cwd,
+            }),
+            prepared.targetTreeOid,
+          );
+        }).pipe(Effect.orElseSucceed(() => undefined)),
+      );
+      const since = prepared === undefined ? Option.none() : Exit.getSuccess(prepared.capturedAt);
+      // Linux alone sets a creation time nothing can change afterwards and gives Git an inode.
+      const tellsMoved = hostPlatform === "linux" && Option.exists(since, (at) => at > 0);
+      // A file made before the checkpoint's capture wrote its index and absent from it is in no
+      // checkpoint: the turn moved it out from under an ignore rule. Another link keeps a linked
+      // file. Entries are given from the repository root.
+      const movedFromIgnored = Effect.fnUntraced(function* (
+        entries: ReadonlyArray<string>,
+        toFile: (entry: string) => string = (entry) => entry,
+      ) {
+        if (!tellsMoved || prepared === undefined || Option.isNone(since)) return [];
+        const older = (yield* Effect.forEach(
+          entries,
+          (entry) =>
+            Effect.promise(() =>
+              NodeFSP.lstat(path.join(prepared.topLevel, toFile(entry)), { bigint: true }).then(
+                (info) =>
+                  !info.isDirectory() &&
+                  info.nlink === 1n &&
+                  info.birthtimeMs > 0n &&
+                  info.birthtimeMs < since.value
+                    ? [
+                        {
+                          entry,
+                          inode: Number(info.ino & 0xffff_ffffn),
+                          madeAt: Number(info.birthtimeMs),
+                        },
+                      ]
+                    : [],
+                () => [],
+              ),
+            ),
+          { concurrency: 32 },
+        )).flat();
+        if (older.length === 0) return [];
+        const recorded = yield* recordedAtCheckpoint;
+        if (recorded === undefined) return [];
+        const moved = new Set(
+          older
+            .filter(
+              ({ inode, madeAt }) => madeAt < recorded.writtenAt && !recorded.inodes.has(inode),
+            )
+            .map(({ entry }) => entry),
+        );
+        // SQLite keeps rows of a database in these until it next folds them in.
+        for (const entry of moved.size === 0 ? [] : entries) {
+          const companion = /^(.+)-(?:wal|shm|journal)("?)$/.exec(entry);
+          if (companion !== null && moved.has(companion[1]! + companion[2]!)) moved.add(entry);
+        }
+        return [...moved];
+      });
       // Right after an exact capture, the two trees and the prepared rewrites name every path to
       // change, so the restore need not scan the whole repository.
       const currentTree =
@@ -4381,7 +4445,9 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           (prepared.prefix !== "" ||
             (yield* hasUntrackedRules(operation, prepared.topLevel, plan?.toDelete ?? []))) &&
           ((yield* checkpointIgnores)?.paths.size ?? 0) > 0;
-        if (plan !== undefined && !deletesIgnored && !deletesCheckpointIgnored) {
+        const deletesMoved =
+          plan !== undefined && (yield* movedFromIgnored(plan.toDelete)).length > 0;
+        if (plan !== undefined && !deletesIgnored && !deletesCheckpointIgnored && !deletesMoved) {
           // Before the first deletion, so that a failure leaves the files as they are.
           yield* keepUntouched;
           mutationStarted = true;
@@ -4440,10 +4506,15 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       if (added.stdout.length > 0) {
         const ignored = yield* listIgnoredIndexPaths(operation, input.cwd, input.excludePaths);
         if (ignoredAtCheckpoint?.prefix) nestedIgnored = ignoredAtCheckpoint.paths;
+        const others: string[] = [];
         yield* streamLines(operation, input.cwd, addedArgs, (line) => {
-          if (!ignored.has(line) && !ignoredAtCheckpoint?.paths.has(line)) return;
-          if (!/(?:^"?|\/)\.git[^/]*$/i.test(line)) stagedIgnored.add(line);
+          if (/(?:^"?|\/)\.git[^/]*$/i.test(line)) return;
+          if (ignored.has(line) || ignoredAtCheckpoint?.paths.has(line)) stagedIgnored.add(line);
+          else if (tellsMoved) others.push(line);
         });
+        for (const entry of yield* movedFromIgnored(others, unquoteGitPatchPath)) {
+          stagedIgnored.add(entry);
+        }
       }
       // A checkpoint's first parent is HEAD at capture. A file only that parent has was tracked but
       // already deleted, so the turn wrote the one there now. log also accepts a parentless commit.
@@ -4663,14 +4734,35 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           });
         }
       }
-      const clean = execute({
-        operation,
-        cwd: input.cwd,
-        args: [...longPaths, "clean", "-fd", ...keepDeviceFiles, "--", ...scope],
-        env: { LC_ALL: "C" },
-        allowNonZeroExit: true,
-        onSpawn,
+      // Listed before each pass: a rule the last one removed can expose more of them.
+      const keepMoved = Effect.gen(function* () {
+        if (!tellsMoved || (yield* recordedAtCheckpoint) === undefined) return;
+        const moved = yield* movedFromIgnored(
+          [...(yield* listUntrackedPaths(operation, input.cwd, scope))],
+          unquoteGitPatchPath,
+        );
+        if (moved.length === 0) return;
+        indexNeedsReset = true;
+        yield* execute({
+          operation,
+          cwd: input.cwd,
+          args: [...longPaths, "update-index", "--add", "--index-info"],
+          stdin: placeholderEntries(commitOid, moved),
+          onSpawn,
+        });
       });
+      const clean = keepMoved.pipe(
+        Effect.andThen(
+          execute({
+            operation,
+            cwd: input.cwd,
+            args: [...longPaths, "clean", "-fd", ...keepDeviceFiles, "--", ...scope],
+            env: { LC_ALL: "C" },
+            allowNonZeroExit: true,
+            onSpawn,
+          }),
+        ),
+      );
       let cleaned = yield* clean;
       const mayExposeHidden = (output: typeof cleaned) =>
         output.stdoutTruncated ||

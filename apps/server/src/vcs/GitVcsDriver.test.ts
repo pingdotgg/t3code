@@ -2057,6 +2057,24 @@ it.effect.each(["ignored", "ordinary", "ignored beside a large import"])(
     }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 
+// A restore compares file times with the checkpoint's, so the checkpoint needs the file system's
+// own time: later than every file written so far and earlier than every file written after it.
+const passFileTime = Effect.fn("test.passFileTime")(function* (after?: number) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const probe = path.join(yield* fs.makeTempDirectoryScoped(), "probe");
+  const writeTime = fs.writeFileString(probe, "").pipe(
+    Effect.andThen(fs.stat(probe)),
+    Effect.map((info) => Option.getOrThrow(info.mtime).getTime()),
+  );
+  const start = after ?? (yield* writeTime);
+  while ((yield* writeTime) <= start + 3) {
+    // Spin: a sleep would hand control to the test clock.
+  }
+  return start + 2;
+});
+const setClockAfterFiles = passFileTime().pipe(Effect.tap(TestClock.setTime));
+
 it.effect.each(["full", "targeted"] as const)(
   "a %s restore keeps an ignored file the turn staged",
   (restore) =>
@@ -2088,8 +2106,7 @@ it.effect.each(["full", "targeted"] as const)(
       yield* fs.writeFileString(path.join(cwd, ".env"), "TOKEN\n");
       yield* fs.writeFileString(path.join(nested, ".env"), "NESTED\n");
       yield* fs.writeFileString(intended, "INTENDED\n");
-      // Later than every file written here.
-      yield* TestClock.setTime(2_000_000_000_000);
+      yield* setClockAfterFiles;
       yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef });
       yield* fs.writeFileString(path.join(cwd, "added.txt"), "turn\n");
       yield* git(["add", "-f", "-N", "intended.log"]);
@@ -2198,6 +2215,128 @@ it.effect.each([
       assert.isFalse(yield* fs.exists(path.join(cwd, "app", "added.txt")));
       assert.isFalse(yield* fs.exists(deleted));
       assert.equal((yield* git(["diff", "--cached", "--name-only", "--", cwd])).stdout, "");
+    }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
+);
+
+it.effect.each(["full", "targeted", "staged"] as const)(
+  "a %s restore keeps ignored files the turn renamed and removes moved files it recorded",
+  (restore) =>
+    Effect.gen(function* () {
+      // Only Linux has a creation time nothing can set afterwards.
+      if (HostProcess.Platform.defaultValue() !== "linux") return;
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const cwd = yield* fs.makeTempDirectoryScoped();
+      const driver = yield* GitVcsDriver.makeVcsDriverShape();
+      const { git, checkpointRef } = yield* makeCheckpointFixture(driver, cwd);
+      const file = (name: string) => path.join(cwd, name);
+      yield* fs.writeFileString(file(".gitignore"), "data/\n");
+      yield* git(["add", ".gitignore"]);
+      yield* fs.makeDirectory(file("data"));
+      yield* fs.writeFileString(file("data/app.db"), "row 1\n");
+      yield* fs.writeFileString(file("notes.txt"), "notes\n");
+      yield* fs.writeFileString(file("clean.txt"), "committed\n");
+      yield* git(["add", "clean.txt"]);
+      yield* git(["commit", "-qm", "clean", "--", "clean.txt"]);
+      yield* setClockAfterFiles;
+      yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef });
+      // A later capture replaces the index the next one starts from.
+      yield* fs.writeFileString(file("later.txt"), "turn one\n");
+      yield* driver.checkpoints.captureCheckpoint({
+        cwd,
+        checkpointRef: CheckpointRef.make(`${checkpointRef}-later`),
+      });
+
+      yield* fs.rename(file("data"), file("data-v2"));
+      yield* fs.writeFileString(file("data-v2/app.db"), "row 1\nrow 2\n");
+      yield* fs.writeFileString(file("data-v2/app.db-wal"), "row 3\n");
+      // Recorded files keep their inode through a move and an edit in place, like the database.
+      yield* fs.rename(file("file.txt"), file("moved.txt"));
+      yield* fs.writeFileString(file("moved.txt"), "moved and edited\n");
+      yield* fs.writeFileString(file("file.txt"), "replacement\n");
+      yield* fs.rename(file("clean.txt"), file("clean-moved.txt"));
+      yield* fs.writeFileString(file("clean-moved.txt"), "moved and edited\n");
+      yield* fs.rename(file("notes.txt"), file("notes.bak"));
+      yield* fs.writeFileString(file("notes.bak"), "hidden by the turn's rule\n");
+      yield* fs.writeFileString(file(".gitignore"), "data-v2/\n*.bak\n");
+      if (restore === "staged") yield* git(["add", "-A", "-f"]);
+
+      if (restore === "targeted") {
+        const currentCheckpointRef = CheckpointRef.make(`${checkpointRef}-now`);
+        yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef: currentCheckpointRef });
+        const prepared = yield* driver.checkpoints.prepareRestore!({ cwd, checkpointRef });
+        assert.isDefined(prepared);
+        assert.isTrue(
+          yield* driver.checkpoints.restoreCheckpoint({
+            cwd,
+            checkpointRef,
+            currentCheckpointRef,
+            prepared,
+          }),
+        );
+      } else {
+        assert.isTrue(yield* driver.checkpoints.restoreCheckpoint({ cwd, checkpointRef }));
+      }
+
+      assert.equal(yield* fs.readFileString(file("data-v2/app.db")), "row 1\nrow 2\n");
+      assert.equal(yield* fs.readFileString(file("data-v2/app.db-wal")), "row 3\n");
+      assert.equal(yield* fs.readFileString(file("file.txt")), "unstaged\n");
+      assert.equal(yield* fs.readFileString(file("notes.txt")), "notes\n");
+      assert.equal(yield* fs.readFileString(file(".gitignore")), "data/\n");
+      assert.deepStrictEqual((yield* fs.readDirectory(cwd)).toSorted(), [
+        ".git",
+        ".gitignore",
+        "clean.txt",
+        "data-v2",
+        "file.txt",
+        "notes.txt",
+      ]);
+    }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
+);
+
+it.effect.each(["reverted", "checked out"] as const)(
+  "a restore removes the moved copy of a recorded file that was %s since its capture",
+  (rewrite) =>
+    Effect.gen(function* () {
+      if (HostProcess.Platform.defaultValue() !== "linux") return;
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const cwd = yield* fs.makeTempDirectoryScoped();
+      const driver = yield* GitVcsDriver.makeVcsDriverShape();
+      const { git, checkpointRef } = yield* makeCheckpointFixture(driver, cwd);
+      const file = (name: string) => path.join(cwd, name);
+      yield* git(["commit", "-qm", "staged"]);
+      yield* git(["checkout", "--", "file.txt"]);
+      yield* setClockAfterFiles;
+      yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef });
+      const moveAndEdit = Effect.gen(function* () {
+        yield* fs.rename(file("file.txt"), file("moved.txt"));
+        yield* fs.writeFileString(file("moved.txt"), "moved and edited\n");
+      });
+      let restoreTo = checkpointRef;
+      if (rewrite === "reverted") {
+        yield* moveAndEdit;
+        assert.isTrue(yield* driver.checkpoints.restoreCheckpoint({ cwd, checkpointRef }));
+      } else {
+        // Same content under a new inode; the folder is clean, so its checkpoint is HEAD's tree
+        // and the index kept for that tree is the earlier capture's.
+        yield* fs.remove(file("file.txt"));
+        yield* git(["checkout", "--", "file.txt"]);
+        const seenAt = yield* setClockAfterFiles;
+        restoreTo = CheckpointRef.make(`${checkpointRef}-head`);
+        const head = (yield* git(["rev-parse", "HEAD"])).stdout.trim();
+        yield* driver.checkpoints.captureHeadCheckpoint({
+          cwd,
+          checkpointRef: restoreTo,
+          head,
+          seenAt: Math.floor(seenAt / 1000) + 1,
+        });
+        yield* passFileTime((Math.floor(seenAt / 1000) + 1) * 1000);
+      }
+      yield* moveAndEdit;
+      assert.isTrue(yield* driver.checkpoints.restoreCheckpoint({ cwd, checkpointRef: restoreTo }));
+      assert.equal(yield* fs.readFileString(file("file.txt")), "staged\n");
+      assert.deepStrictEqual((yield* fs.readDirectory(cwd)).toSorted(), [".git", "file.txt"]);
     }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 
@@ -3163,9 +3302,7 @@ it.effect("prepared targeted restore updates only changed paths and cleans empty
     yield* git(["config", "core.trustctime", "false"]);
     yield* writeSameStat("mine\n");
 
-    // Later than every file written so far.
-    const capturedAt = 2_000_000_000_000;
-    yield* TestClock.setTime(capturedAt);
+    const capturedAt = yield* setClockAfterFiles;
     const targetRef = CheckpointRef.make("refs/t3/orchestration-v2/checkpoints/test/ordinal/0");
     const preRewindRef = CheckpointRef.make("refs/t3/orchestration-v2/checkpoints/test/pre-rewind");
     yield* driver.checkpoints.captureCheckpoint({

@@ -55,6 +55,23 @@ export function parseIndex(bytes: Uint8Array): ParsedIndex | null {
   return scan === null || scan.flagged ? null : { bytes, entries: scan.entries };
 }
 
+/**
+ * The inode of every file an index has stat data for, as Git stores it: the low 32 bits, and
+ * zero where it read none. Null for an index this cannot read, or whose flagged entries let Git
+ * keep stat data of a file that has since been replaced.
+ */
+export function indexInodes(bytes: Uint8Array): ReadonlySet<number> | null {
+  const cursor = openIndex(bytes);
+  if (cursor === null) return null;
+  const inodes = new Set<number>();
+  while (cursor.index < cursor.count) {
+    if (!advanceIndexEntry(cursor, false)) return null;
+    const inode = cursor.view.getUint32(cursor.entryOffset + 20);
+    if (inode !== 0) inodes.add(inode);
+  }
+  return cursor.flagged ? null : inodes;
+}
+
 export interface IndexMetadata {
   readonly flagged: boolean;
   readonly hasGitlinks: boolean;
