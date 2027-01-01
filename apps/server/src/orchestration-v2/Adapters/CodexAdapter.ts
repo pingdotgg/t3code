@@ -9763,6 +9763,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 archivedThreads.delete(threadId);
                 unansweredLoadIds.delete(threadId);
                 record();
+                // A loaded thread can be resumed any number of times, so settled requests fold into one.
+                const settled = others().length === 0 ? loadedConfig(threadId) : undefined;
+                if (settled !== undefined) threadLoads.set(threadId, new Map([[sent, settled]]));
               }),
             ),
             Effect.tap(() => settle),
