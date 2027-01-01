@@ -272,6 +272,13 @@ export class MobilePreferencesStore extends Context.Service<
     readonly savePatch: (
       patch: Partial<Preferences>,
     ) => Effect.Effect<Preferences, MobilePreferencesSaveError>;
+    /**
+     * For what the app notices by itself: saves nothing unless the stored preferences were read
+     * without an error. After a failed read it would replace all of them, which the user may not see.
+     */
+    readonly saveNoticed: (
+      patch: Partial<Preferences>,
+    ) => Effect.Effect<void, MobilePreferencesSaveError>;
     readonly update: (
       transform: (current: Preferences) => Partial<Preferences>,
     ) => Effect.Effect<Preferences, MobilePreferencesSaveError>;
@@ -817,12 +824,13 @@ const make = Effect.fn("MobilePreferencesStore.make")(function* () {
     .pipe(Effect.mapError((cause) => new MobilePreferencesLoadError({ cause })));
 
   const update = Effect.fn("MobilePreferencesStore.update")(
-    (transform: (current: Preferences) => Partial<Preferences>) =>
+    (transform: (current: Preferences) => Partial<Preferences>, onlyIfClean = false) =>
       lock
         .withPermits(1)(
           Effect.gen(function* () {
             const current = yield* loadUnlocked;
             const wasClean = clean !== null;
+            if (onlyIfClean && !wasClean) return current;
             const patch = yield* Effect.try({
               try: () => transform(current),
               catch: (cause) => new MobilePreferencesSaveError({ cause }),
@@ -848,6 +856,9 @@ const make = Effect.fn("MobilePreferencesStore.make")(function* () {
   return MobilePreferencesStore.of({
     load,
     update,
+    saveNoticed: Effect.fn("MobilePreferencesStore.saveNoticed")((patch) =>
+      update(() => patch, true).pipe(Effect.asVoid),
+    ),
     savePatch: Effect.fn("MobilePreferencesStore.savePatch")((patch) => update(() => patch)),
   });
 });
