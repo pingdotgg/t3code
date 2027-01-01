@@ -2103,6 +2103,77 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
+  it.effect("does not restart the agent when a command ends while Stop reads its output", () =>
+    Effect.gen(function* () {
+      const gate = makeProviderReplayGate(["report"]);
+      const releaseRead = yield* Deferred.make<void>();
+      const wakeInterrupted = yield* Deferred.make<void>();
+      const offered: Array<string | null> = [];
+      let reads = 0;
+      const { harness, thread } = yield* openResumed(
+        [
+          ...promptSeq(),
+          execStart(),
+          ...toolOk(
+            "call-shell",
+            "shell",
+            { command: "sleep 600", background: true },
+            [{ type: "text", text: "Launched" }],
+            { shellID: "sh_one" },
+          ),
+          ...shellOut("", 0, 0, { id: "sh_one" }),
+          execOk(),
+          ...shellOut("", 0, 0, { id: "sh_one" }),
+          ev("shell.exited", { id: "sh_one", exit: 0, status: "exited" }),
+          ...shellOut("", 0, 0, { id: "sh_one" }),
+          ev(
+            "session.inbox.enqueued",
+            {
+              sessionID: SESSION,
+              inboxID: "msg_shell",
+              item: {
+                type: "synthetic",
+                delivery: "steer",
+                payload: {
+                  text: "Done",
+                  metadata: { source: "shell", shellID: "sh_one", state: "completed", exit: 0 },
+                },
+              },
+            },
+            "report",
+          ),
+          execStart(),
+          ...interruptSeq(),
+          execInt(),
+        ],
+        {
+          replayGate: gate,
+          beforeResponse: (path) => {
+            // The second read is Stop's; the third belongs to the exit.
+            if (path.endsWith("/shell/sh_one/output") && ++reads === 2)
+              return Deferred.await(releaseRead);
+            return path.endsWith("/interrupt")
+              ? Deferred.succeed(wakeInterrupted, undefined).pipe(Effect.asVoid)
+              : Effect.void;
+          },
+        },
+      ).pipe(offerLayer((request) => Effect.sync(() => void offered.push(request.detail))));
+      const { turn } = yield* thread.turn("hi");
+      const stopping = yield* turn
+        .interrupt({ requestRuntimeRestart: true })
+        .pipe(Effect.forkScoped);
+      yield* harness.awaitEventOf(
+        "turn_item.updated",
+        (e) => e.turnItem.type === "command_execution" && e.turnItem.status === "completed",
+      );
+      yield* Deferred.succeed(releaseRead, undefined);
+      yield* Fiber.join(stopping);
+      gate.release("report");
+      yield* Deferred.await(wakeInterrupted);
+      assert.deepEqual(offered, []);
+    }),
+  );
+
   it.effect("tries an unresponsive orphaned subagent once per Stop", () =>
     Effect.gen(function* () {
       const gate = makeProviderReplayGate(["keep-open"]);

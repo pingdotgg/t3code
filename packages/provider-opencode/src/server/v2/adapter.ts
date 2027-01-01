@@ -2725,18 +2725,6 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       yield* syncRosterAncestors(state);
     });
 
-    /**
-     * Marks the job stopped before asking, as OpenCode can report its end and wake the session
-     * before it answers; an unmarked report would start the agent again.
-     */
-    const stopJob = <A, E>(caller: ThreadState, id: string, request: Effect.Effect<A, E>) =>
-      Effect.suspend(() => {
-        caller.stoppedChildren.add(id);
-        return request.pipe(
-          Effect.onError(() => Effect.sync(() => void caller.stoppedChildren.delete(id))),
-        );
-      });
-
     interface ShellStopOutcome {
       readonly id: string;
       readonly shell: TrackedShell;
@@ -2749,68 +2737,80 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       applied?: boolean;
     }
 
-    const runStopShell = Effect.fn("OpenCode2Adapter.stopShell")(function* (id: string) {
-      const shell = shells.get(id);
-      const isStoppable = (current: TrackedShell | undefined): current is TrackedShell =>
-        current !== undefined &&
-        shells.get(id) === current &&
-        current.running &&
-        current.stopping !== true;
-      if (!isStoppable(shell)) return undefined;
-      // OpenCode accepts removal in the wrong directory without stopping the job.
-      if (shell.directoryUnconfirmed) {
-        const lookedUp = yield* Effect.exit(lookupShell(id, shell));
-        if (Exit.isFailure(lookedUp)) {
-          return {
-            id,
-            shell,
-            snapshotCursor: shell.cursor,
-            fetched: undefined,
-            markedStopping: false,
-            removed: false,
-            failure: lookedUp.cause,
-          };
+    const runStopShell = Effect.fn("OpenCode2Adapter.stopShell")(
+      function* (id: string) {
+        const shell = shells.get(id);
+        const isStoppable = (current: TrackedShell | undefined): current is TrackedShell =>
+          current !== undefined &&
+          shells.get(id) === current &&
+          current.running &&
+          current.stopping !== true;
+        if (!isStoppable(shell)) return undefined;
+        // Marked before the first request: the shell can end and report at any point from here on,
+        // and an unmarked report would start the agent again.
+        const { stoppedChildren } = shell.state;
+        stoppedChildren.add(id);
+        const unmark = () => void stoppedChildren.delete(id);
+        // OpenCode accepts removal in the wrong directory without stopping the job.
+        if (shell.directoryUnconfirmed) {
+          const lookedUp = yield* Effect.exit(lookupShell(id, shell));
+          if (Exit.isFailure(lookedUp)) {
+            if (shell.running) unmark();
+            return {
+              id,
+              shell,
+              snapshotCursor: shell.cursor,
+              fetched: undefined,
+              markedStopping: false,
+              removed: false,
+              failure: lookedUp.cause,
+            };
+          }
         }
-      }
-      if (!isStoppable(shell)) return undefined;
-      const snapshotCursor = shell.cursor;
-      const fetched = yield* fetchShellOutput(
-        id,
-        { shell, cursor: snapshotCursor, output: shell.output },
-        true,
-      ).pipe(
-        Effect.tapCause((cause) => Effect.logDebug("Could not read OpenCode shell output.", cause)),
-        Effect.orElseSucceed(() => undefined),
-      );
-      if (!isStoppable(shell)) return undefined;
-      shell.stopping = true;
-      const removeExit = yield* stopJob(
-        shell.state,
-        id,
-        client.shell
+        if (!isStoppable(shell)) return undefined;
+        const snapshotCursor = shell.cursor;
+        const fetched = yield* fetchShellOutput(
+          id,
+          { shell, cursor: snapshotCursor, output: shell.output },
+          true,
+        ).pipe(
+          Effect.tapCause((cause) =>
+            Effect.logDebug("Could not read OpenCode shell output.", cause),
+          ),
+          Effect.orElseSucceed(() => undefined),
+        );
+        if (!isStoppable(shell)) return undefined;
+        shell.stopping = true;
+        const removeExit = yield* client.shell
           .remove({
             id: Shell.ID.make(id),
             location: { directory: shell.directory },
           })
-          .pipe(Effect.timeout(INVENTORY_TIMEOUT)),
-      ).pipe(
-        Effect.exit,
-        Effect.onInterrupt(() =>
-          Effect.sync(() => {
-            shell.stopping = false;
-          }),
+          .pipe(Effect.timeout(INVENTORY_TIMEOUT), Effect.exit);
+        // One that ended meanwhile keeps its mark: its report is still to come.
+        if (Exit.isFailure(removeExit) && shell.deferredExit === undefined) unmark();
+        return {
+          id,
+          shell,
+          snapshotCursor,
+          fetched,
+          markedStopping: true,
+          removed: Exit.isSuccess(removeExit),
+          failure: Exit.isFailure(removeExit) ? removeExit.cause : undefined,
+        };
+      },
+      (effect, id) =>
+        effect.pipe(
+          Effect.onInterrupt(() =>
+            Effect.sync(() => {
+              const shell = shells.get(id);
+              if (shell === undefined) return;
+              shell.stopping = false;
+              shell.state.stoppedChildren.delete(id);
+            }),
+          ),
         ),
-      );
-      return {
-        id,
-        shell,
-        snapshotCursor,
-        fetched,
-        markedStopping: true,
-        removed: Exit.isSuccess(removeExit),
-        failure: Exit.isFailure(removeExit) ? removeExit.cause : undefined,
-      };
-    });
+    );
 
     const applyStopShell = Effect.fnUntraced(function* (
       outcome: ShellStopOutcome,
@@ -7203,12 +7203,14 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           yield* Effect.forEach(
             ids,
             (id) =>
-              stopJob(
-                caller,
-                id,
-                connection.cancelScript(id).pipe(Effect.timeout(INVENTORY_TIMEOUT)),
-              ).pipe(
+              Effect.suspend(() => {
+                // Marked before asking: its report can wake the session before the answer comes.
+                caller.stoppedChildren.add(id);
+                return connection.cancelScript(id);
+              }).pipe(
+                Effect.timeout(INVENTORY_TIMEOUT),
                 Effect.tap(() => Effect.sync(() => cancelled.add(id))),
+                Effect.onError(() => Effect.sync(() => void caller.stoppedChildren.delete(id))),
                 Effect.ignore({ log: true }),
               ),
             { concurrency: "unbounded", discard: true },
@@ -7285,16 +7287,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       });
 
       const triedStrays = new Set(strays.keys());
-      const cleanup = yield* Effect.all(
-        [
-          stopShells,
-          stopScripts,
-          stopChildren,
-          stopFollowUps,
-          late ? Effect.void : stopStrays(state),
-        ],
-        { concurrency: "unbounded", discard: true },
-      ).pipe(
+      const settled = Effect.all([stopShells, stopScripts, stopChildren], {
+        concurrency: "unbounded",
+        discard: true,
+      }).pipe(
         Effect.ensuring(Deferred.succeed(requested, undefined)),
         Effect.andThen(lock.withPermit(settle)),
         Effect.andThen(
@@ -7309,8 +7305,12 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         // Discarding wakes can orphan more children. Trying an unresponsive one twice would
         // outlast the server's Stop timeout.
         Effect.andThen(Effect.suspend(() => (late ? Effect.void : stopStrays(state, triedStrays)))),
-        Effect.forkIn(sessionScope),
       );
+      // The turn's end uses no result of these two, so it does not wait for them.
+      const cleanup = yield* Effect.all(
+        [settled, stopFollowUps, late ? Effect.void : stopStrays(state)],
+        { concurrency: "unbounded", discard: true },
+      ).pipe(Effect.forkIn(sessionScope));
       return {
         settleLocked: Deferred.await(requested).pipe(Effect.andThen(settle)),
         done: Fiber.await(cleanup).pipe(Effect.asVoid),
