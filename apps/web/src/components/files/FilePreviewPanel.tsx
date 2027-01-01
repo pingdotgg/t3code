@@ -161,6 +161,7 @@ import LargeFilePreview from "./LargeFilePreview";
 import { countLineBreaks } from "./fullFileText";
 import { FULL_TEXT_MAX_BYTES } from "./largeTextProtocol";
 import { resolveCenteredFileLineScrollTop } from "./fileLineReveal";
+import { columnAt } from "./sourceSelection";
 import { DiffCommentAnnotation } from "../diffs/DiffCommentAnnotation";
 import { useLongLineNotes } from "../diffs/StyledDiffCodeView";
 import { projectFileCacheKey } from "./fileContentRevision";
@@ -945,6 +946,7 @@ function createFileLineReveal(
       const { position } = state;
       // A pending line reveal owns the scroll position.
       if (position && (revealLine === null || state.handledRequestId === revealRequestId)) {
+        const view = scrollContainer.ownerDocument.defaultView ?? window;
         const { offset } = position;
         let { line } = position;
         let frameId = 0;
@@ -965,7 +967,7 @@ function createFileLineReveal(
           show();
           if (state.cancelRestore === cancelRestore) {
             state.cancelRestore = null;
-            requestAnimationFrame(onRestore);
+            view.requestAnimationFrame(onRestore);
           }
         };
         const scrollToSavedLine = (savedLine: number) => {
@@ -979,7 +981,7 @@ function createFileLineReveal(
             return;
           }
           // CodeView can still place rows it measured this frame, which would undo a scroll made now.
-          frameId = requestAnimationFrame(() => {
+          frameId = view.requestAnimationFrame(() => {
             const row = (fileContainer.shadowRoot ?? fileContainer).querySelector(
               `[data-line="${line}"]`,
             );
@@ -1001,12 +1003,12 @@ function createFileLineReveal(
           });
         };
         const cancelRestore = () => {
-          cancelAnimationFrame(frameId);
+          view.cancelAnimationFrame(frameId);
           instance.cancelScroll(onScrolled);
           finishRestore();
         };
         const restoreScroll = (attempt: number) => {
-          frameId = requestAnimationFrame(() => {
+          frameId = view.requestAnimationFrame(() => {
             if (!scrollContainer.isConnected || scrollContainer.scrollTop !== 0) {
               finishRestore();
               return;
@@ -1188,6 +1190,23 @@ const createFileEditor: EditorFactory<FileCommentAnnotationGroup, undefined> = (
   editStateKey,
 ) => new Editor(editorType, options, editStateKey);
 type FileEditor = Editor<"file", FileCommentAnnotationGroup, undefined>;
+
+// A wrapped line can fill the viewport without any line starting in view.
+// Pick a column in the visible part so typing keeps the view in place.
+function focusWrappedLine(editor: FileEditor, scroller: HTMLElement) {
+  const file = scroller.querySelector<HTMLElement>("diffs-container");
+  if (!file) return;
+  const lineNumber = readingPosition(file, scroller)?.line;
+  if (lineNumber == null) return;
+  const row = file.shadowRoot?.querySelector<HTMLElement>(`[data-line="${lineNumber}"]`);
+  if (!row) return;
+  const bounds = scroller.getBoundingClientRect();
+  const rect = row.getBoundingClientRect();
+  if (rect.top >= bounds.top || rect.bottom <= bounds.top) return;
+  const y = (bounds.top + Math.min(rect.bottom, bounds.bottom)) / 2;
+  const character = columnAt(row, row.textContent.length, rect.left, y);
+  editor.focus({ preventScroll: true, lineNumber, character });
+}
 
 function editableFileContents(
   environmentId: EnvironmentId,
@@ -2026,6 +2045,14 @@ function FilePreviewPanelContent({
         ? { preventScroll: true }
         : { preventScroll: true, lineNumber: useLink ? revealLine : "first-visible" },
     );
+    if (
+      !hasCaret &&
+      !useLink &&
+      state?.scrollContainer &&
+      content.ownerDocument.activeElement === content
+    ) {
+      focusWrappedLine(editor, state.scrollContainer);
+    }
   });
   const handleEditorChange = (editor: FileEditor | null) => {
     fileEditorRef.current = editor;
