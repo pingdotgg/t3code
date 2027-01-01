@@ -2,6 +2,7 @@ import {
   ORCHESTRATION_THREAD_CACHE_SCHEMA_VERSION,
   COMPACT_THREAD_CACHE_SCHEMA_VERSION,
   type ConnectionPersistenceError,
+  serverConfigDigest,
   StoredOrchestrationThreadSnapshot,
 } from "@t3tools/client-runtime/platform";
 import {
@@ -685,11 +686,32 @@ describe("mobile SQLite environment cache store", () => {
         const live = yield* store.knownServerConfig!(environmentId);
         expect(live?.digest).toBe(serverConfigSnapshotDigest(sent));
         expect(yield* live!.load).toEqual(Option.some(sent));
+        const asked = live!;
 
         // Signed out: neither comes back, not even from a session that is still closing.
         yield* store.clear(environmentId);
         keep(sent);
         expect(yield* store.knownServerConfig!(environmentId)).toBeUndefined();
+        // Nor for a host that answers only now.
+        expect(yield* asked.load).toEqual(Option.none());
+      }),
+    );
+
+    it.effect("never names a config by a damaged digest, which would fail the request", () =>
+      Effect.gen(function* () {
+        for (const digest of [7, true, "", "  ", null]) {
+          const { environmentId, memory } = yield* setup(`digest ${JSON.stringify(digest)}`);
+          const configId = cacheId(environmentId, "server-config", "config");
+          const config = JSON.parse(memory.values.get(configId)!);
+          memory.values.set(configId, JSON.stringify({ ...config, digest }));
+          expect(memory.readHome(environmentId).get(environmentId)?.configDigest).toBeNull();
+        }
+        const { environmentId, memory, store } = yield* setup("blank digest");
+        const configId = cacheId(environmentId, "server-config", "config");
+        const config = JSON.parse(memory.values.get(configId)!);
+        memory.values.set(configId, JSON.stringify({ ...config, digest: " " }));
+        const stored = Option.getOrThrow(yield* store.loadServerConfig(environmentId));
+        expect(serverConfigDigest(stored)).toBe(serverConfigSnapshotDigest(stored));
       }),
     );
   });

@@ -5,6 +5,7 @@ import {
   holdSocketForLaunch,
   LAUNCH_PAINT_LIMIT_MS,
   openLaunchPaintGate,
+  openLaunchPaintGateInBackground,
   shutLaunchPaintGate,
   whenLaunchPainted,
 } from "./launchPaintGate";
@@ -91,4 +92,37 @@ it("holds only the messages of React Native's socket, and none past its close", 
   openLaunchPaintGate();
   staying.receive("third");
   expect(staying.events).toEqual(["open", "first", "second", "third"]);
+});
+
+it("opens when the app is left, not because an Android launch starts in the background", () => {
+  shutLaunchPaintGate();
+  let change = (_state: string) => {};
+  openLaunchPaintGateInBackground({
+    onChange: (listener) => {
+      change = listener;
+      return () => {};
+    },
+  });
+  const a = socket();
+  a.receive(1);
+  change("active");
+  expect(a.delivered).toEqual([]);
+  change("background");
+  expect(a.delivered).toEqual([1]);
+});
+
+it("delivers the rest when one message's handler throws", () => {
+  shutLaunchPaintGate();
+  const delivered: Array<number> = [];
+  const failing = holdMessagesForLaunch((message: number) => {
+    if (message === 1) throw new Error("unreadable");
+    delivered.push(message);
+  });
+  const other = socket();
+  failing.receive(1);
+  failing.receive(2);
+  other.receive(3);
+  openLaunchPaintGate();
+  expect([delivered, other.delivered]).toEqual([[2], [3]]);
+  expect(() => vi.runAllTimers()).toThrow("unreadable");
 });

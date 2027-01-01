@@ -2,6 +2,7 @@ import {
   ORCHESTRATION_CACHE_SCHEMA_VERSION,
   COMPACT_THREAD_CACHE_SCHEMA_VERSION,
   decodeStoredServerConfig,
+  isServerConfigDigest,
   decodeStoredThreadSnapshot,
   Persistence,
   StoredServerConfig,
@@ -130,7 +131,7 @@ export function readHomeShells(
           hiddenThreadTags: hiddenThreadTags ?? undefined,
           threadGroupsEnabled: threadGroupsEnabled ?? undefined,
         }),
-        configDigest,
+        configDigest: isServerConfigDigest(configDigest) ? configDigest : null,
       });
       storedHomeRows.add(environmentId);
     } catch {
@@ -157,7 +158,8 @@ export function expectHomeShells(): (shells: HomeShells) => void {
   return (shells) => {
     for (const [environmentId, home] of shells) {
       startupShells.set(environmentId, home?.snapshot ?? null);
-      if (home?.configDigest) startupConfigDigests.set(environmentId, home.configDigest);
+      if (home && home.configDigest !== null)
+        startupConfigDigests.set(environmentId, home.configDigest);
     }
     end();
   };

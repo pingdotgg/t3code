@@ -68,7 +68,15 @@ export function makeSharedServerConfigs<E>(
       if (held === undefined || held.clears !== clears(environmentId)) return undefined;
       const saved = shared.get(environmentId)?.value;
       if (saved !== undefined) carryServerConfigDigest(saved, held.config);
-      return { digest: serverConfigDigest(held.config), load: Effect.succeedSome(held.config) };
+      return {
+        digest: serverConfigDigest(held.config),
+        // The host can answer after a sign-out, which must win then too.
+        load: Effect.sync(() =>
+          live.has(environmentId) && held.clears === clears(environmentId)
+            ? Option.some(held.config)
+            : Option.none(),
+        ),
+      };
     },
     load: Effect.fnUntraced(function* <R>(
       environmentId: EnvironmentId,

@@ -48,8 +48,8 @@ export interface HomeRow {
   readonly payload: string;
   /** JSON of `[hideTaggedThreads, hiddenThreadTags, threadGroupsEnabled]`, null where not set. */
   readonly listSettings: string;
-  /** The digest stored with the config; null if it has none or this app version cannot read it. */
-  readonly configDigest: string | null;
+  /** As stored with the config, in any JSON type; null if another app version stored it. */
+  readonly configDigest: unknown;
 }
 
 export interface HomeRows {

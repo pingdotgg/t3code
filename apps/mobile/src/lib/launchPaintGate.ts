@@ -1,3 +1,5 @@
+import type { BackgroundActivity } from "@t3tools/client-runtime/rpc";
+
 /**
  * The longest a launch holds messages. The splash covers the app until the gate opens, so nobody
  * sees the wait, and the splash has its own limit of 1.5 s from when App mounts. This one is for a
@@ -8,6 +10,19 @@ export const LAUNCH_PAINT_LIMIT_MS = 3_000;
 /** How long the gate may stay shut, on `performance.now()`; undefined while it is open. */
 let shutUntil: number | undefined;
 const waiting = new Set<() => void>();
+
+/** Runs all of them, and reports an error as an event handler would, without stopping the rest. */
+function runEach<A>(values: Iterable<A>, run: (value: A) => void): void {
+  for (const value of values) {
+    try {
+      run(value);
+    } catch (error) {
+      setTimeout(() => {
+        throw error;
+      }, 0);
+    }
+  }
+}
 
 /**
  * Holds what hosts send until the first frame is on its way to the screen. Handling the answers of
@@ -23,8 +38,19 @@ export function openLaunchPaintGate(): void {
   shutUntil = undefined;
   const ready = [...waiting];
   waiting.clear();
-  for (const run of ready) run();
+  runEach(ready, (run) => run());
 }
+
+/**
+ * An app that is left has no first frame to protect, and Android stops the timer that ends the
+ * wait. Only a change counts: an Android launch starts in the background, until its screen attaches.
+ */
+export const openLaunchPaintGateInBackground = (
+  appState: Pick<BackgroundActivity.AppStateSource, "onChange">,
+): (() => void) =>
+  appState.onChange((state) => {
+    if (state === "background") openLaunchPaintGate();
+  });
 
 // The clock too: Android stops timers when the app is left during its launch.
 const isShut = () => {
@@ -44,7 +70,7 @@ export function holdMessagesForLaunch<Message>(deliver: (message: Message) => vo
     waiting.delete(flush);
     const messages = held;
     held = [];
-    for (const message of messages) deliver(message);
+    runEach(messages, deliver);
   };
   return {
     flush,

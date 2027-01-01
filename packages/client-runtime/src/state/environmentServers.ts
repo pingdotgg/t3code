@@ -863,14 +863,15 @@ const make = Effect.fn("EnvironmentServers.make")(function* (
     environmentId: EnvironmentId,
     reply: ProviderRefreshReply,
   ) {
-    const entries = yield* SubscriptionRef.get(registry.entries);
-    if (!entries.has(environmentId)) return;
-    if (
-      reply.registrationToken !== undefined &&
-      reply.registrationToken !== (registrationTokens.get(environmentId) ?? 0)
-    ) {
-      return;
-    }
+    const token = registrationTokens.get(environmentId) ?? 0;
+    const isStillRegistered = SubscriptionRef.get(registry.entries).pipe(
+      Effect.map(
+        (entries) =>
+          entries.has(environmentId) && token === (registrationTokens.get(environmentId) ?? 0),
+      ),
+    );
+    if (!(yield* isStillRegistered)) return;
+    if (reply.registrationToken !== undefined && reply.registrationToken !== token) return;
     const lists = yield* RcMap.get(fetched, environmentId);
     const refreshed = reply.providers.find((provider) => provider.instanceId === reply.instanceId);
     if (refreshed?.catalogDigest !== undefined) {
@@ -897,6 +898,8 @@ const make = Effect.fn("EnvironmentServers.make")(function* (
     // A pending snapshot is rescanned, and its skills can still be incomplete.
     if (scanned === undefined || isProviderWorkspaceSnapshotPending(scanned)) return;
     yield* lists.restoreSkillMentions;
+    // A removal during that read has cleared what this would write back.
+    if (!(yield* isStillRegistered)) return;
     const changed = yield* SubscriptionRef.modify(lists.skillMentions, (held) => {
       const next = recordSkillMentions(held, reply.instanceId, scanned);
       return [next === held ? undefined : next, next];

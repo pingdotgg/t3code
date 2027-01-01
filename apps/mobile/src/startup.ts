@@ -10,6 +10,7 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as SplashScreen from "expo-splash-screen";
 import { AppState, Dimensions, Platform } from "react-native";
 
+import { appState } from "./connection/background-activity";
 import { environmentCatalog } from "./connection/catalog";
 import { expectHomeShells, readHomeShells } from "./connection/environment-cache-store";
 import { prewarmDpopProofKeyPair } from "./features/cloud/dpop";
@@ -18,7 +19,11 @@ import {
   disposeOnFoundationReplace,
   type FoundationHotModule,
 } from "./lib/foundation-fast-refresh";
-import { openLaunchPaintGate, shutLaunchPaintGate } from "./lib/launchPaintGate";
+import {
+  openLaunchPaintGate,
+  openLaunchPaintGateInBackground,
+  shutLaunchPaintGate,
+} from "./lib/launchPaintGate";
 import { whenLaunchSplashHidden } from "./lib/launch-splash";
 import { appAtomRegistry } from "./state/atom-registry";
 import { mobilePreferencesAtom } from "./state/preferences";
@@ -125,6 +130,7 @@ const provideHomeShells = expectHomeShells();
 
 const startupDisposers = [
   pauseUpdateGroupsInBackground(),
+  openLaunchPaintGateInBackground(appState),
   // Mounts the connection catalog and fans out to each enabled environment's cached shell
   // and opening-session sync before App's UI module graph evaluates.
   appAtomRegistry.mount(shellCachesReadAtom),
