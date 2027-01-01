@@ -93,6 +93,13 @@ export function svgImageLoaderFor(url: string, pixelSize = SVG_PIXEL_SIZE): Imag
   return loader;
 }
 
+/** The loader for an icon of either kind, an SVG rasterized at `pixelSize`. */
+export function iconImageLoaderFor(url: string, pixelSize: number): ImageLoader {
+  return isInlineSvgDataUrl(url) || /\.svg(?:$|[?#])/i.test(url)
+    ? svgImageLoaderFor(url, pixelSize)
+    : imageLoaderFor(url);
+}
+
 /** A remote image, e.g. an avatar, as a round square of `size`. */
 export const RemoteImage = memo(function RemoteImage(props: {
   readonly url: string;

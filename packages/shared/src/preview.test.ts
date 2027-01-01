@@ -77,7 +77,14 @@ describe("resolveAddressBarInput", () => {
     expect(resolveAddressBarInput("localhost?q=a b")).toBe("http://localhost/?q=a%20b");
     expect(resolveAddressBarInput("localhost./health")).toBe("http://localhost./health");
     expect(resolveAddressBarInput("localhost.?debug=1")).toBe("http://localhost./?debug=1");
+    expect(resolveAddressBarInput("192.168.1.5")).toBe("https://192.168.1.5/");
     expect(resolveAddressBarInput("192.168.1.5:3000")).toBe("https://192.168.1.5:3000/");
+    expect(resolveAddressBarInput("127.1")).toBe("http://127.0.0.1/");
+    expect(resolveAddressBarInput("10.0.1")).toBe("https://10.0.0.1/");
+    expect(resolveAddressBarInput("127.1:3000")).toBe("http://127.0.0.1:3000/");
+    expect(resolveAddressBarInput("127.1/reset?token=secret")).toBe(
+      "http://127.0.0.1/reset?token=secret",
+    );
     expect(resolveAddressBarInput("intranet\\report.pdf")).toBe("https://intranet/report.pdf");
   });
 
@@ -104,6 +111,7 @@ describe("resolveAddressBarInput", () => {
     );
     expect(resolveAddressBarInput("alice@127.1")).toBe("http://alice@127.0.0.1/");
     expect(resolveAddressBarInput("alice@127.0.1")).toBe("http://alice@127.0.0.1/");
+    expect(resolveAddressBarInput("alice@10.1")).toBe("https://alice@10.0.0.1/");
     expect(resolveAddressBarInput("alice@10.0.1")).toBe("https://alice@10.0.0.1/");
     expect(resolveAddressBarInput("alice@192.168.1.5")).toBe("https://alice@192.168.1.5/");
   });
@@ -114,6 +122,13 @@ describe("resolveAddressBarInput", () => {
       expect(resolveAddressBarInput(input)).toBe(
         `https://duckduckgo.com/?q=${encodeURIComponent(input)}`,
       );
+    },
+  );
+
+  it.each(["3.14", "1.2.3", "1.2.3-beta"])(
+    "searches for a bare decimal or version number: %s",
+    (input) => {
+      expect(resolveAddressBarInput(input)).toBe(`https://duckduckgo.com/?q=${input}`);
     },
   );
 
@@ -137,6 +152,10 @@ describe("resolveAddressBarInput", () => {
     );
     expect(resolveAddressBarInput("vite@8.0.0-beta")).toBe(
       "https://duckduckgo.com/?q=vite%408.0.0-beta",
+    );
+    expect(resolveAddressBarInput("react@19.0")).toBe("https://duckduckgo.com/?q=react%4019.0");
+    expect(resolveAddressBarInput("lodash@v4.17.21-beta")).toBe(
+      "https://duckduckgo.com/?q=lodash%40v4.17.21-beta",
     );
     expect(resolveAddressBarInput("weather")).toBe("https://duckduckgo.com/?q=weather");
     expect(resolveAddressBarInput("//eslint-disable-next-line")).toBe(

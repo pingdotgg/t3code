@@ -9,8 +9,6 @@ interface Entry {
   newPath: string | null;
   deleted: boolean;
   revision: string | null;
-  /** After the first hunk, content can resemble file headers. */
-  inBody: boolean;
 }
 
 function quotedEnd(rest: string): number {
@@ -69,28 +67,37 @@ function headRevision(rest: string): string | null {
   return head.length === 0 ? null : head;
 }
 
-function parseEntries(patch: string): ReadonlyArray<Omit<Entry, "inBody">> {
-  const entries: Array<Omit<Entry, "inBody">> = [];
+function withoutHunks(patch: string): string {
+  let hunk = patch.indexOf("\n@@");
+  if (hunk === -1) return patch;
+
+  // V8 slices keep their whole source string alive. The leading "" makes join copy even a single
+  // header (with an empty separator it would return that slice as is), so cached paths are small.
+  const headers = [""];
+  let from = 0;
+  while (hunk !== -1) {
+    headers.push(patch.slice(from, hunk));
+    from = nextEntry(patch, hunk);
+    if (from === -1) break;
+    hunk = patch.indexOf("\n@@", from);
+  }
+  if (from !== -1) headers.push(patch.slice(from));
+  return headers.join("\n");
+}
+
+function parseEntries(patch: string): ReadonlyArray<Entry> {
+  const entries: Entry[] = [];
   let entry: Entry | null = null;
 
-  const close = () => {
-    if (entry === null) return;
-    const { inBody: _inBody, ...closed } = entry;
-    entries.push(closed);
-    entry = null;
-  };
-
-  for (const line of patch.split("\n")) {
+  for (const line of withoutHunks(patch).split("\n")) {
     if (line.startsWith(ENTRY)) {
-      close();
       const [oldPath, newPath] = headerPaths(line.slice(ENTRY.length));
-      entry = { oldPath, newPath, deleted: false, revision: null, inBody: false };
+      entry = { oldPath, newPath, deleted: false, revision: null };
+      entries.push(entry);
       continue;
     }
-    if (entry === null || entry.inBody) continue;
-    if (line.startsWith("@@")) {
-      entry.inBody = true;
-    } else if (line.startsWith("index ")) {
+    if (entry === null) continue;
+    if (line.startsWith("index ")) {
       entry.revision = headRevision(line.slice("index ".length));
     } else if (line.startsWith("deleted file mode")) {
       entry.deleted = true;
@@ -110,7 +117,6 @@ function parseEntries(patch: string): ReadonlyArray<Omit<Entry, "inBody">> {
       if (side === null) entry.deleted = true;
     }
   }
-  close();
   return entries;
 }
 

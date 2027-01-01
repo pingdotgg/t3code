@@ -1,7 +1,7 @@
 /**
- * GitLab's issue tracker over `glab api`. GitLab pages by offset, so every cursor is a page
- * number. Notes, label events, linked merge requests and awards are separate endpoints, joined
- * into the detail.
+ * GitLab's issue tracker over `glab api`. Issue listings resume by row offset so a change
+ * in page size cannot move the cursor. Notes, label events, linked merge requests and awards
+ * are separate endpoints, joined into the detail.
  */
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
@@ -97,10 +97,11 @@ function parseNumber(key: string): number | null {
   return /^[1-9]\d*$/.test(key) ? Number(key) : null;
 }
 
-/** A page cursor this tracker handed out, or null for anything it could not have issued. */
-function parsePage(cursor: string | undefined): number | null {
-  if (cursor === undefined) return 1;
-  return /^[1-9]\d{0,6}$/.test(cursor) ? Number(cursor) : null;
+/** Older cursors stored only a page number, which assumed the same limit on every read. */
+function issueOffset(cursor: string | undefined, perPage: number): number | null {
+  if (cursor === undefined) return 0;
+  if (/^[1-9]\d{0,6}$/.test(cursor)) return (Number(cursor) - 1) * perPage;
+  return /^offset:[1-9]\d{0,8}$/.test(cursor) ? Number(cursor.slice(7)) : null;
 }
 
 /**
@@ -176,7 +177,20 @@ function reasonFor(error: GitLabCli.GitLabCliError): IssueTrackerError["reason"]
 
 export const make: Effect.Effect<IssueTrackerApi, never, GitLabCli.GitLabCli> = Effect.gen(
   function* () {
-    const gitlab = yield* GitLabCli.GitLabCli;
+    const cli = yield* GitLabCli.GitLabCli;
+
+    const gitlab = {
+      execute: (input: { readonly host: string } & Parameters<typeof cli.execute>[0]) =>
+        input.host.includes(":")
+          ? cli
+              .loginHost(input.host)
+              .pipe(
+                Effect.flatMap((host) =>
+                  cli.execute({ ...input, host, callerNamedHost: input.host }),
+                ),
+              )
+          : cli.execute(input),
+    };
 
     const fail = (operation: string) => (error: GitLabCli.GitLabCliError) =>
       new IssueTrackerError({
@@ -489,11 +503,12 @@ export const make: Effect.Effect<IssueTrackerApi, never, GitLabCli.GitLabCli> = 
       getViewer: (input) => viewer({ cwd: input.cwd, host: input.host, operation: "getViewer" }),
 
       listIssues: Effect.fn("GitLabIssueTracker.listIssues")(function* (input) {
-        const page = parsePage(input.cursor);
-        if (page === null) {
+        const perPage = Math.min(Math.max(input.limit, 1), PAGE_SIZE);
+        const offset = issueOffset(input.cursor, perPage);
+        if (offset === null) {
           return yield* refused("listIssues", "The cursor was not one GitLab handed out.");
         }
-        const perPage = Math.min(Math.max(input.limit, 1), PAGE_SIZE);
+        const page = Math.floor(offset / perPage) + 1;
         const text = input.query?.trim() ?? "";
         const alsoAssignedTo =
           input.involvement === "assigned" && input.assignee !== undefined
@@ -521,7 +536,7 @@ export const make: Effect.Effect<IssueTrackerApi, never, GitLabCli.GitLabCli> = 
             ["per_page", String(perPage)],
             ["page", String(page)],
           ])}`,
-          decode: decodeIssueListJson,
+          decode: (raw) => decodeIssueListJson(raw, offset % perPage),
         }).pipe(
           Effect.map((list) => ({
             items:
@@ -530,7 +545,7 @@ export const make: Effect.Effect<IssueTrackerApi, never, GitLabCli.GitLabCli> = 
                 : list.items.filter((issue) =>
                     issue.assignees.some((actor) => actor.login.toLowerCase() === alsoAssignedTo),
                   ),
-            nextCursor: list.rawCount < perPage ? null : String(page + 1),
+            nextCursor: list.rawCount < perPage ? null : `offset:${page * perPage}`,
           })),
         );
       }),
