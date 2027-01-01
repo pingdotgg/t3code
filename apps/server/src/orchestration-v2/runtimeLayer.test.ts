@@ -4820,75 +4820,91 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       return { send, runFor, end, startedRunIds, releasedAfter, awaitHeld };
     });
 
-  it.effect("[#70620] answering a delegated task's question keeps its failed parent failed", () =>
-    Effect.gen(function* () {
-      const orchestrator = yield* Orchestrator.OrchestratorV2;
-      const eventSink = yield* EventSink.EventSinkV2;
-      const reactor = yield* DelegatedTaskQuestionReactor.DelegatedTaskQuestionReactor;
-      const threadId = ThreadId.make("answered-question-failed-parent");
-      const parent = yield* queueTestThread(threadId);
-      yield* parent.send("work", "user", true);
-      const run = yield* parent.runFor("work");
-      yield* orchestrator.dispatch({
-        type: "delegated_task.request",
-        createdBy: "agent",
-        creationSource: "mcp",
-        commandId: CommandId.make(`${threadId}:delegate`),
-        parentThreadId: threadId,
-        parentRunId: run.id,
-        parentNodeId: run.rootNodeId!,
-        task: "Research the sources.",
-        modelSelection,
-        runtimeMode: "full-access",
-        interactionMode: "default",
-        completionWake: "always",
-      });
-      const childThreadId = (yield* orchestrator.getThreadProjection(threadId)).subagents[0]!
-        .childThreadId!;
-      const childRun = (yield* orchestrator.getThreadProjection(childThreadId)).runs[0]!;
-      const requestId = RuntimeRequestId.make(`${childThreadId}:question`);
-      const updateQuestion = Effect.fnUntraced(function* (status: "pending" | "resolved") {
-        const now = yield* DateTime.now;
-        const event = {
-          id: EventId.make(`${requestId}:${status}`),
-          type: "runtime-request.updated",
-          threadId: childThreadId,
-          runId: childRun.id,
-          occurredAt: now,
-          payload: {
-            id: requestId,
-            nodeId: childRun.rootNodeId!,
-            providerTurnId: null,
-            nativeRequestRef: null,
-            kind: "user_input",
-            status,
-            responseCapability: { type: "message" },
-            createdAt: now,
-            resolvedAt: status === "resolved" ? now : null,
-          },
-        } satisfies OrchestrationV2DomainEvent;
-        yield* eventSink.write({ events: [event] });
-        yield* reactor.handle(event);
-      });
-      const wakeStatus = Effect.map(
-        orchestrator.getThreadProjection(threadId),
-        ({ runs }) =>
-          runs.find(
-            ({ userMessageId }) =>
-              userMessageId === `message:delegated-task-question:${threadId}:${requestId}`,
-          )?.status,
-      );
+  it.effect.each([
+    { issue: 70620, status: "failed", compacting: false },
+    { issue: 70692, status: "completed", compacting: true },
+  ] as const)(
+    "[#$issue] answering a delegated task's question keeps its parent $status",
+    ({ status, compacting }) =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const reactor = yield* DelegatedTaskQuestionReactor.DelegatedTaskQuestionReactor;
+        const threadId = ThreadId.make(`answered-question-${status}-parent`);
+        const parent = yield* queueTestThread(threadId);
+        yield* parent.send("work", "user", true);
+        const run = yield* parent.runFor("work");
+        yield* orchestrator.dispatch({
+          type: "delegated_task.request",
+          createdBy: "agent",
+          creationSource: "mcp",
+          commandId: CommandId.make(`${threadId}:delegate`),
+          parentThreadId: threadId,
+          parentRunId: run.id,
+          parentNodeId: run.rootNodeId!,
+          task: "Research the sources.",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          completionWake: "always",
+        });
+        const childThreadId = (yield* orchestrator.getThreadProjection(threadId)).subagents[0]!
+          .childThreadId!;
+        const childRun = (yield* orchestrator.getThreadProjection(childThreadId)).runs[0]!;
+        const requestId = RuntimeRequestId.make(`${childThreadId}:question`);
+        const updateQuestion = Effect.fnUntraced(function* (status: "pending" | "resolved") {
+          const now = yield* DateTime.now;
+          const event = {
+            id: EventId.make(`${requestId}:${status}`),
+            type: "runtime-request.updated",
+            threadId: childThreadId,
+            runId: childRun.id,
+            occurredAt: now,
+            payload: {
+              id: requestId,
+              nodeId: childRun.rootNodeId!,
+              providerTurnId: null,
+              nativeRequestRef: null,
+              kind: "user_input",
+              status,
+              responseCapability: { type: "message" },
+              createdAt: now,
+              resolvedAt: status === "resolved" ? now : null,
+            },
+          } satisfies OrchestrationV2DomainEvent;
+          yield* eventSink.write({ events: [event] });
+          yield* reactor.handle(event);
+        });
+        const wakeStatus = Effect.map(
+          orchestrator.getThreadProjection(threadId),
+          ({ runs }) =>
+            runs.find(
+              ({ userMessageId }) =>
+                userMessageId === `message:delegated-task-question:${threadId}:${requestId}`,
+            )?.status,
+        );
 
-      yield* updateQuestion("pending");
-      yield* parent.end("work", "failed");
-      assert.equal(yield* wakeStatus, "queued");
-      assert.equal((yield* orchestrator.getThreadShell(threadId))?.status, "failed");
+        if (compacting) {
+          yield* parent.end("work", status);
+          yield* parent.send("/compact", "agent", true);
+          yield* updateQuestion("pending");
+        } else {
+          yield* updateQuestion("pending");
+          yield* parent.end("work", status);
+        }
+        assert.equal(yield* wakeStatus, "queued");
+        if (!compacting)
+          assert.equal((yield* orchestrator.getThreadShell(threadId))?.status, status);
 
-      yield* TestClock.adjust("1 second");
-      yield* updateQuestion("resolved");
-      assert.equal(yield* wakeStatus, "cancelled");
-      assert.equal((yield* orchestrator.getThreadShell(threadId))?.status, "failed");
-    }).pipe(Effect.provide(DelegatedTaskQuestionReactor.layer)),
+        yield* TestClock.adjust("1 second");
+        yield* updateQuestion("resolved");
+        assert.equal(yield* wakeStatus, "cancelled");
+        if (compacting) {
+          yield* TestClock.adjust("1 second");
+          yield* parent.end("/compact", "completed");
+        }
+        assert.equal((yield* orchestrator.getThreadShell(threadId))?.status, status);
+      }).pipe(Effect.provide(DelegatedTaskQuestionReactor.layer)),
   );
 
   it.effect.each(["unresolved", "completion", "resume"] as const)(
