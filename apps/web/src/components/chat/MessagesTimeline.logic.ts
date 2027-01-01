@@ -401,6 +401,16 @@ export function resolveTimelineIsAtEnd(state: TimelineEndState | undefined): boo
   return contentLength - scroll - scrollLength <= TIMELINE_FOLLOW_REARM_THRESHOLD_PX;
 }
 
+/** Every offset of a list this short is inside the end band: at the end wherever it is read. */
+export function timelineEndBandCoversScrollRange(state: TimelineEndState): boolean {
+  const { contentLength, scrollLength } = state;
+  return (
+    contentLength !== undefined &&
+    scrollLength !== undefined &&
+    contentLength - scrollLength <= TIMELINE_FOLLOW_REARM_THRESHOLD_PX
+  );
+}
+
 export function resolveTimelineMinimapHeightStyle(itemCount: number): string {
   const naturalHeight = Math.max(1, (itemCount - 1) * TIMELINE_MINIMAP_ITEM_SPACING);
   return `min(${naturalHeight}px, ${TIMELINE_MINIMAP_MAX_HEIGHT_CSS})`;

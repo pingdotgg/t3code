@@ -397,7 +397,7 @@ function ScopeMenu({
                 if (option?.pin) {
                   event.preventDefault();
                   event.stopPropagation();
-                  option.pin.onToggle();
+                  if (!event.repeat) option.pin.onToggle();
                 }
               }
             }}
