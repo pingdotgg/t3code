@@ -43,7 +43,11 @@ import {
   keepAttachmentFiles,
   SavedDraftAttachment,
 } from "./attachmentCache.ts";
-import { unsentAttachmentsAtom, uploadAttachmentsForSend } from "./composerAttachments.ts";
+import {
+  attachmentRefusal,
+  unsentAttachmentsAtom,
+  uploadAttachmentsForSend,
+} from "./composerAttachments.ts";
 import { environmentShell } from "./environments.ts";
 import { alert } from "../ui/uikit.ts";
 import { appAtomRegistry } from "./registry.ts";
@@ -583,14 +587,13 @@ export function startThreadOutbox(): Promise<boolean> {
 }
 
 /**
- * Saves the chat and resolves once it is on disk, as apps/mobile's outbox does: the outbox sends
- * it from there, so the caller never waits on the server. `queued` when its environment is not
- * ready, so it lists as Unsent rather than starting now. A failed read or write returns null so
- * the caller keeps the draft. Removing the environment discards the draft too.
+ * Saves the chat for the outbox to send, without waiting on the server; `queued` when its
+ * environment is not ready. The caller keeps the draft on null, a failed read or write, and on a
+ * `refusal`, attachments a ready environment does not take. "removed" discards the draft too.
  */
 export async function enqueueNewChat(
   chat: QueuedNewChat,
-): Promise<{ readonly queued: boolean } | "removed" | null> {
+): Promise<{ readonly queued: boolean } | { readonly refusal: string } | "removed" | null> {
   const signal = removalSignal(chat.environmentId);
   if (!(await startThreadOutbox())) return signal.aborted ? "removed" : null;
   return runSerialized(async () => {
@@ -612,6 +615,12 @@ export async function enqueueNewChat(
       return "removed";
     }
     const queued = !readEnvironmentReady(chat.environmentId);
+    // Publishing starts the delivery, so nothing can change between this check and its own.
+    const refusal = queued ? null : attachmentRefusal(chat.environmentId, chat.attachments);
+    if (refusal !== null) {
+      await writeOutbox(readOutbox()).catch(() => undefined);
+      return { refusal };
+    }
     publishOutbox(next);
     return { queued };
   });

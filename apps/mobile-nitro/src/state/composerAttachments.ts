@@ -615,18 +615,17 @@ const uploadForSend = Effect.fn("ComposerAttachments.uploadForSend")(function* (
   return yield* queue.upload(request);
 });
 
-/** Why the server would refuse one of these files, or null when it takes them all. */
+/** Why a send would refuse one of these attachments now, or null when it takes them all. */
 export function attachmentRefusal(
   environmentId: EnvironmentId,
   attachments: ReadonlyArray<DraftAttachment>,
 ): string | null {
-  const limit = serverFileAttachmentLimit(
-    appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId)),
-  );
-  const refused = attachments.find(
-    ({ kind, sizeBytes }) => kind !== "image" && (limit === null || sizeBytes > limit),
-  );
+  const config = appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId));
+  const refused = attachments.find((attachment) => !canUpload(attachment, config));
   if (refused === undefined) return null;
+  if (config === null) return mNow(msg("Reconnect to this environment and try again."));
+  if (refused.kind === "image") return mNow(msg("This server does not support image uploads."));
+  const limit = serverFileAttachmentLimit(config);
   return limit === null
     ? mNow(msg("This server does not support file attachments."))
     : fileAttachmentTooLargeMessage(refused.name, limit, mNow);
@@ -645,18 +644,8 @@ export async function uploadAttachmentsForSend(
   | { readonly _tag: "Failed"; readonly message: string; readonly temporary: boolean }
 > {
   if (attachments.length === 0) return { _tag: "Ready", references: [] };
-  const config = appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId));
-  const unsupported = attachments.find((attachment) => !canUpload(attachment, config));
-  if (unsupported !== undefined) {
-    return {
-      _tag: "Failed",
-      temporary: false,
-      message:
-        unsupported.kind === "image"
-          ? mNow(msg("This server does not support image uploads."))
-          : mNow(msg("This server does not support file attachments.")),
-    };
-  }
+  const refusal = attachmentRefusal(environmentId, attachments);
+  if (refusal !== null) return { _tag: "Failed", temporary: false, message: refusal };
   return Effect.runPromise(
     Effect.forEach(
       attachments,

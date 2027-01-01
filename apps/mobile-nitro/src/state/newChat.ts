@@ -568,8 +568,10 @@ export async function startNewChat(input: {
     chips.restore();
     throw error;
   });
-  if (outcome === null) chips.restore();
+  const refusal = outcome !== null && outcome !== "removed" && "refusal" in outcome;
+  if (outcome === null || refusal) chips.restore();
   else chips.commit();
+  if (refusal) return { failure: outcome.refusal };
   if (outcome === null || outcome === "removed") {
     return {
       failure: mNow(msg("The task could not be saved to the outbox.")),
