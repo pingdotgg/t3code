@@ -9,6 +9,7 @@ import * as Fiber from "effect/Fiber";
 import type * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import type * as Path from "effect/Path";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Queue from "effect/Queue";
 import * as Sink from "effect/Sink";
 import * as Stdio from "effect/Stdio";
@@ -59,6 +60,7 @@ const runCursorSdkWorkerWithStdio = Effect.fn("CursorAgentSdkWorker.run")(functi
 }) {
   const stdio = yield* Stdio.Stdio;
   const cursorSdk = yield* CursorSdk.CursorSdk;
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const workerScope = yield* Effect.scope;
   const shutdownSignal = options?.shutdownSignal ?? (yield* Deferred.make<void>());
   const outgoing = yield* Queue.unbounded<string, Cause.Done>();
@@ -608,6 +610,7 @@ const runCursorSdkWorkerWithStdio = Effect.fn("CursorAgentSdkWorker.run")(functi
         const fiber = yield* Effect.forkIn(
           runCursorTextGenerationInProcess(req).pipe(
             Effect.provideService(CursorSdk.CursorSdk, cursorSdk),
+            Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
           ),
           workerScope,
         );
@@ -729,7 +732,9 @@ function scrubCursorWorkerEnvironment(env: NodeJS.ProcessEnv): void {
 }
 
 export async function runCursorSdkWorker(
-  platformLayer: Layer.Layer<FileSystem.FileSystem | Path.Path | Stdio.Stdio>,
+  platformLayer: Layer.Layer<
+    FileSystem.FileSystem | Path.Path | Stdio.Stdio | ChildProcessSpawner.ChildProcessSpawner
+  >,
 ): Promise<void> {
   scrubCursorWorkerEnvironment(process.env);
   const storeHome = process.env[CURSOR_STORE_HOME_ENV];
