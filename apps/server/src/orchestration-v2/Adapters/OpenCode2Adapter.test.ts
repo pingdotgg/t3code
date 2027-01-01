@@ -3901,8 +3901,9 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
               { id },
               { status: 404, body: { _tag: "ShellNotFoundError", id, message: "Not found" } },
             ),
-            ...shellUnreported(),
-            ...(server === "exited" ? [...activeSeq(), ...dirModels(WORK)] : []),
+            ...(server === "exited"
+              ? [...shellUnreported(), ...activeSeq(), ...dirModels(WORK)]
+              : []),
             ...reqData("session.get", { sessionID: SESSION }, sessionInfo()),
             ...promptSeq(),
             execOk(),
@@ -3955,78 +3956,103 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       }),
   );
 
-  it.effect("[#70342] completes a command whose report was stored before the server exited", () =>
-    Effect.gen(function* () {
-      const id = "sh_done";
-      const gate = makeProviderReplayGate(["server-gone"]);
-      const { harness, thread } = yield* openResumed(
-        [
-          ...promptSeq("<any>", PROMPT_ID),
-          execStart(),
-          ...toolOk(
-            "call-shell",
-            "shell",
-            { command: "sleep 1; echo done", background: true },
-            [{ type: "text", text: "Launched" }],
-            { shellID: id },
-          ),
-          ...shellOut("", 0),
-          execOk(),
-          ev("session.execution.succeeded", { sessionID: "ses_unrelated" }, "server-gone"),
-          { type: "runtime_exit", status: "success" },
-          out("event.subscribe"),
-          ...emptyShells,
-          ...req(
-            "shell.get",
-            { id },
-            { status: 404, body: { _tag: "ShellNotFoundError", id, message: "Not found" } },
-          ),
-          ...req("message.list", "<any>", {
-            data: [
-              idleMsg("msg_idle_answer", "succeeded", 5),
-              {
-                id: "msg_report",
-                time: { created: 4 },
-                type: "synthetic",
-                sessionID: SESSION,
-                text: `<background-result kind="shell" id="${id}" state="completed" command="sleep 1; echo done">\ndone\n\n</background-result>`,
-                metadata: {
-                  source: "shell",
-                  shellID: id,
-                  jobID: id,
-                  state: "completed",
-                  truncated: false,
-                  exit: 0,
-                  outputLength: 5,
-                },
-              },
-              idleMsg("msg_idle_launch", "succeeded", 3),
-              userMsg(PROMPT_ID, "hi"),
-            ],
-            cursor: {},
-          }),
-          ...reqData("session.inbox.list", { sessionID: SESSION }, []),
-          ...dirModels(WORK),
-          ...reqData("session.get", { sessionID: SESSION }, sessionInfo()),
-          ...promptSeq(),
-          execOk(),
-        ],
-        { version: "2.2.1", replayGate: gate },
-      );
-      assert.equal((yield* thread.turn("hi")).terminal.status, "completed");
-      gate.release("server-gone");
-      const settled = yield* harness.awaitEventOf(
-        "turn_item.updated",
-        (e) => e.turnItem.type === "command_execution" && e.turnItem.status !== "running",
-      );
-      assert.equal(settled.turnItem.status, "completed");
-      assert.equal(
-        settled.turnItem.type === "command_execution" ? settled.turnItem.exitCode : undefined,
-        0,
-      );
-      assert.equal((yield* thread.turn("hi")).terminal.status, "completed");
-      assert.deepEqual(harness.eventsOf("background_work.lost"), []);
-    }),
+  it.effect.each(["answered", "cut off", "unread"] as const)(
+    "[#70342] completes a command whose report was stored before the server exited: %s",
+    (report) =>
+      Effect.gen(function* () {
+        const id = "sh_done";
+        const stored = {
+          type: "synthetic",
+          text: `<background-result kind="shell" id="${id}" state="completed" command="sleep 1; echo done">\ndone\n\n</background-result>`,
+          metadata: {
+            source: "shell",
+            shellID: id,
+            jobID: id,
+            state: "completed",
+            truncated: false,
+            exit: 0,
+            outputLength: 5,
+          },
+        };
+        const gate = makeProviderReplayGate(["server-gone"]);
+        const { harness, thread, session } = yield* openResumed(
+          [
+            ...promptSeq("<any>", PROMPT_ID),
+            execStart(),
+            ...toolOk(
+              "call-shell",
+              "shell",
+              { command: "sleep 1; echo done", background: true },
+              [{ type: "text", text: "Launched" }],
+              { shellID: id },
+            ),
+            ...shellOut("", 0),
+            execOk(),
+            ev("session.execution.succeeded", { sessionID: "ses_unrelated" }, "server-gone"),
+            { type: "runtime_exit", status: "success" },
+            out("event.subscribe"),
+            ...emptyShells,
+            ...req(
+              "shell.get",
+              { id },
+              { status: 404, body: { _tag: "ShellNotFoundError", id, message: "Not found" } },
+            ),
+            ...req("message.list", "<any>", {
+              data: [
+                ...(report === "answered" ? [idleMsg("msg_idle_answer", "succeeded", 5)] : []),
+                ...(report === "unread"
+                  ? []
+                  : [{ id: "msg_report", time: { created: 4 }, sessionID: SESSION, ...stored }]),
+                idleMsg("msg_idle_launch", "succeeded", 3),
+                userMsg(PROMPT_ID, "hi"),
+              ],
+              cursor: {},
+            }),
+            ...(report === "unread"
+              ? reqData("session.inbox.list", { sessionID: SESSION }, [
+                  {
+                    id: "msg_report",
+                    sessionID: SESSION,
+                    time: { created: 4 },
+                    type: "synthetic",
+                    payload: { text: stored.text, metadata: stored.metadata },
+                    delivery: "steer",
+                  },
+                ])
+              : []),
+            ...(report === "answered" ? [] : activeSeq()),
+            ...dirModels(WORK),
+            ...reqData("session.get", { sessionID: SESSION }, sessionInfo()),
+            ...promptSeq(),
+            execOk(),
+          ],
+          { version: "2.2.1", replayGate: gate },
+        );
+        assert.equal((yield* thread.turn("hi")).terminal.status, "completed");
+        yield* session.awaitBackgroundTasks!({
+          providerThread: thread.currentProviderThread(),
+          taskIds: [id],
+          awaited: true,
+        });
+        gate.release("server-gone");
+        const settled = yield* harness.awaitEventOf(
+          "turn_item.updated",
+          (e) => e.turnItem.type === "command_execution" && e.turnItem.status !== "running",
+        );
+        assert.equal(settled.turnItem.status, "completed");
+        assert.equal(
+          settled.turnItem.type === "command_execution" ? settled.turnItem.exitCode : undefined,
+          0,
+        );
+        assert.equal((yield* thread.turn("hi")).terminal.status, "completed");
+        // Nothing else wakes an agent whose answer to the report never finished.
+        assert.deepEqual(
+          harness
+            .eventsOf("background_work.lost")
+            .flatMap((e) => e.tasks.map((task) => [task.taskId, task.awaited])),
+          report === "answered" ? [] : [[id, true]],
+        );
+      }),
   );
 
   it.effect("keeps a thread loaded until its recovered command is reported lost", () =>

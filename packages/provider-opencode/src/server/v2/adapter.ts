@@ -2637,29 +2637,57 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       yield* syncRosterAncestors(shell.state);
     });
 
-    /** How a session's background shells ended, by shell ID, from the reports OpenCode stored. */
+    /** How a session's tracked shells ended, by shell ID, from the reports OpenCode stored. */
     const storedShellEnds = Effect.fn("OpenCode2Adapter.storedShellEnds")(
       function* (state: ThreadState) {
         const sessionID = Session.ID.make(state.sessionId);
-        const ends = new Map<string, ReturnType<typeof reportedShellEnd>>();
-        const add = (metadata: Readonly<Record<string, unknown>> | undefined) => {
+        const ends = new Map<
+          string,
+          ReturnType<typeof reportedShellEnd> & { readonly answered: boolean }
+        >();
+        const tracked = new Set<string>();
+        for (const [id, shell] of shells) {
+          if (shell.running && shell.state === state) tracked.add(id);
+        }
+        const add = (
+          metadata: Readonly<Record<string, unknown>> | undefined,
+          answered: boolean,
+        ) => {
           const id = stringField(metadata, "shellID");
-          if (stringField(metadata, "source") === "shell" && id !== undefined)
-            ends.set(id, reportedShellEnd(metadata));
+          if (stringField(metadata, "source") !== "shell" || id === undefined) return;
+          if (tracked.has(id) && !ends.has(id))
+            ends.set(id, { ...reportedShellEnd(metadata), answered });
         };
+        const unresolved = new Set(tracked);
+        let answered = false;
+        // Newest first: a shell's report, or else its launch, ends the search for it.
         yield* OpenCode2Client.paginate(
-          { sessionID, type: "synthetic" as const, order: "desc" as const, limit: 100 },
+          { sessionID, order: "desc" as const, limit: 50 },
           client.message.list,
         ).pipe(
-          Stream.runForEach((message) =>
+          Stream.runForEachWhile((message) =>
             Effect.sync(() => {
-              if (message.type === "synthetic") add(message.metadata);
+              if (message.type === "idle") answered ||= message.outcome === "succeeded";
+              else if (message.type === "synthetic") {
+                add(message.metadata, answered);
+                for (const id of ends.keys()) unresolved.delete(id);
+              } else if (message.type === "assistant") {
+                for (const part of message.content) {
+                  if (part.type !== "tool" || part.name !== "shell") continue;
+                  if (part.state.status !== "completed") continue;
+                  const launched = stringField(part.state.metadata, "shellID");
+                  if (launched !== undefined) unresolved.delete(launched);
+                }
+              }
+              return unresolved.size > 0;
             }),
           ),
         );
-        // A report the agent has yet to read waits in the inbox, which outlives the server.
-        for (const item of yield* client.session.inbox.list({ sessionID })) {
-          if (item.type === "synthetic") add(item.payload.metadata);
+        if (ends.size < tracked.size) {
+          // A report the agent has yet to read waits in the inbox, which outlives the server.
+          for (const item of yield* client.session.inbox.list({ sessionID })) {
+            if (item.type === "synthetic") add(item.payload.metadata, false);
+          }
         }
         return ends;
       },
@@ -2761,7 +2789,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               Effect.catchTags({ ShellNotFoundError: () => Effect.undefined }),
             );
             if (info === undefined) {
-              if (!storedEnds.has(shell.state))
+              if (shell.serverExited === true && !storedEnds.has(shell.state))
                 storedEnds.set(shell.state, yield* storedShellEnds(shell.state));
               const ended = storedEnds.get(shell.state)?.get(id);
               const root = rootOf(shell.state);
@@ -2770,7 +2798,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               shell.running = false;
               yield* emitShell(id, ended?.status ?? "interrupted", ended?.exit);
               shells.delete(id);
-              if (ended === undefined && shell.serverExited === true && lost !== undefined) {
+              // OpenCode does not resume an answer its exit cut off, so only the lost path wakes the agent.
+              if (ended?.answered !== true && shell.serverExited === true && lost !== undefined) {
                 // A new session first sees a recovered shell on the turn that resumed it.
                 const runId = shell.recoveredRunId ?? null;
                 root.lostTasks.push(runId === null ? lost : { ...lost, runId });
