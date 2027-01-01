@@ -121,6 +121,7 @@ describe("orchestration V2 wire projection", () => {
       },
       runs: [],
       attempts: [],
+      subagents: [],
       runtimeRequests: [],
       messages: [
         {
