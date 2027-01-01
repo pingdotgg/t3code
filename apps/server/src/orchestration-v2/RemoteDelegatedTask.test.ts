@@ -31,6 +31,7 @@ import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
+import { remoteQuestionMessagePrefix } from "../peer/remoteQuestion.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 
 // A delegated task whose child runs in a linked environment is recorded on
@@ -293,6 +294,77 @@ it.layer(layerTest)("a delegated task in a linked environment", (it) => {
         completionWake: "always",
       });
       assert.isTrue(recorded.storedEvents.some(({ event }) => event.type === "subagent.updated"));
+    }),
+  );
+
+  it.effect("keeps its failed parent failed when a cancel withdraws its question", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const sink = yield* EventSink.EventSinkV2;
+      const parent = yield* seedLiveThread("cancelled-question");
+      yield* orchestrator.dispatch({
+        type: "delegated_task.remote.request",
+        commandId: CommandId.make("command:remote-delegate:cancelled-question"),
+        parentThreadId: parent.threadId,
+        parentRunId: parent.runId,
+        parentNodeId: parent.rootNodeId,
+        task: "Run the suite there.",
+        driver: ProviderDriverKind.make("remote"),
+        modelSelection,
+        remoteChild,
+        completionWake: "always",
+      });
+      const taskId = (yield* orchestrator.getThreadProjection(parent.threadId)).subagents[0]!.id;
+      const messageId = MessageId.make(`${remoteQuestionMessagePrefix(taskId)}request`);
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        createdBy: "agent",
+        creationSource: "server",
+        commandId: CommandId.make("command:remote-question:cancelled-question"),
+        threadId: parent.threadId,
+        messageId,
+        text: "Delegated task has an open question.",
+        notification: {
+          source: { kind: "delegated_task", taskIds: [taskId] },
+          outcome: "updated",
+          summary: "Delegated task has a question",
+        },
+        attachments: [],
+        dispatchMode: { type: "queue_after_active" },
+      });
+      const now = yield* DateTime.now;
+      const { runs } = yield* orchestrator.getThreadProjection(parent.threadId);
+      yield* sink.write({
+        events: runs.map((run) => ({
+          id: EventId.make(`event:failed:cancelled-question:${run.id}`),
+          type: "run.updated",
+          threadId: parent.threadId,
+          runId: run.id,
+          providerInstanceId: instanceId,
+          occurredAt: now,
+          payload:
+            run.id === parent.runId
+              ? { ...run, status: "failed", completedAt: now }
+              : { ...run, queueHeld: true },
+        })),
+      });
+
+      yield* TestClock.adjust("1 second");
+      yield* orchestrator.dispatch({
+        type: "delegated_task.remote.complete",
+        commandId: CommandId.make("command:remote-complete:cancelled-question"),
+        parentThreadId: parent.threadId,
+        taskId,
+        status: "cancelled",
+        result: "Cancelled.",
+        stoppedThere: "stopped",
+      });
+      const settled = yield* orchestrator.getThreadProjection(parent.threadId);
+      assert.equal(
+        settled.runs.find((run) => run.userMessageId === messageId)?.status,
+        "cancelled",
+      );
+      assert.equal((yield* orchestrator.getThreadShell(parent.threadId))?.status, "failed");
     }),
   );
 
