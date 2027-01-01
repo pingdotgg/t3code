@@ -1,6 +1,6 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { DesktopPreviewBridge } from "@t3tools/contracts/ipc";
+import type { DesktopPreviewBridge, DesktopPreviewOpenLinkEvent } from "@t3tools/contracts/ipc";
 import type { PreviewSessionSnapshot } from "@t3tools/contracts/preview";
 import { DEFAULT_CLIENT_SETTINGS, type ClientSettings } from "@t3tools/contracts/settings";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -14,6 +14,8 @@ const mocks = vi.hoisted(() => ({
   closeTab: vi.fn<DesktopPreviewBridge["closeTab"]>(),
   registerWebview: vi.fn<DesktopPreviewBridge["registerWebview"]>(),
   getPreviewConfig: vi.fn<DesktopPreviewBridge["getPreviewConfig"]>(),
+  openExternal: vi.fn<(url: string) => Promise<void>>(),
+  openUrlInPreview: vi.fn(),
 }));
 
 vi.mock(import("~/env"), async (original) => ({ ...(await original()), isElectron: true }));
@@ -25,11 +27,25 @@ vi.mock(import("~/state/session"), async (original) => ({
 
 vi.mock(import("~/localApi"), async (original) => {
   const actual = await original();
+  const localApi = () => ({
+    ...actual.ensureLocalApi(),
+    persistence: mocks as never,
+    shell: {
+      openExternal: mocks.openExternal,
+      openSystemSettings: vi.fn(async () => undefined),
+    },
+  });
   return {
     ...actual,
-    ensureLocalApi: () => ({ ...actual.ensureLocalApi(), persistence: mocks as never }),
+    ensureLocalApi: localApi,
+    readLocalApi: localApi,
   };
 });
+
+vi.mock(import("./openFileInPreview"), async (original) => ({
+  ...(await original()),
+  openUrlInPreview: mocks.openUrlInPreview,
+}));
 
 // The Electron desktop bridge; a browser has none.
 vi.mock(import("~/components/preview/previewBridge"), async (original) => ({
@@ -52,9 +68,14 @@ import {
   __resetClientSettingsPersistenceForTests,
   ensureClientSettingsHydrated,
 } from "~/hooks/useSettings";
-import { reconcilePreviewServerSessions, resetPreviewStateForTests } from "~/previewStateStore";
+import {
+  applyPreviewDesktopState,
+  reconcilePreviewServerSessions,
+  resetPreviewStateForTests,
+} from "~/previewStateStore";
 import { AppAtomRegistryProvider } from "~/rpc/atomRegistry";
-import { ElectronBrowserHost } from "./ElectronBrowserHost";
+import { ElectronBrowserHost, startElectronBrowserHost } from "./ElectronBrowserHost";
+import { previewRuntimeTabId } from "./previewRuntimeTabId";
 
 const threadRef = scopeThreadRef(
   EnvironmentId.make("host-webview-order"),
@@ -82,6 +103,8 @@ function setup(): Disposable {
     webPreferences: "contextIsolation=yes",
     preloadUrl: null,
   });
+  mocks.openExternal.mockReset().mockResolvedValue(undefined);
+  mocks.openUrlInPreview.mockReset().mockResolvedValue(undefined);
   return {
     [Symbol.dispose]() {
       resetPreviewStateForTests();
@@ -108,6 +131,40 @@ async function renderHost() {
   await act(() => ensureClientSettingsHydrated());
   const environment = stack.move();
   return { container: screen.container, [Symbol.asyncDispose]: () => environment.disposeAsync() };
+}
+
+function installOpenLinkBridge(): {
+  readonly emitOpenLink: (event: DesktopPreviewOpenLinkEvent) => void;
+  [Symbol.dispose](): void;
+} {
+  let onOpenLink: ((event: DesktopPreviewOpenLinkEvent) => void) | undefined;
+  const previousBridge = window.desktopBridge;
+  window.desktopBridge = {
+    ...previousBridge,
+    preview: {
+      setAnnotationTheme: vi.fn(async () => undefined),
+      onPointerEvent: () => () => {},
+      onOpenLink: (listener: (event: DesktopPreviewOpenLinkEvent) => void) => {
+        onOpenLink = listener;
+        return () => {
+          onOpenLink = undefined;
+        };
+      },
+      onTunnelAccessRequest: () => () => {},
+    },
+  } as never;
+  const stop = startElectronBrowserHost();
+  expect(onOpenLink).toBeDefined();
+  return {
+    emitOpenLink(event) {
+      onOpenLink!(event);
+    },
+    [Symbol.dispose]() {
+      stop();
+      if (previousBridge === undefined) delete window.desktopBridge;
+      else window.desktopBridge = previousBridge;
+    },
+  };
 }
 
 describe("ElectronBrowserHost", () => {
@@ -156,5 +213,113 @@ describe("ElectronBrowserHost", () => {
     const after = webviews();
     expect(after).toHaveLength(2);
     expect(after.every((node, index) => node.isSameNode(before[index]!))).toBe(true);
+  });
+
+  it("opens off-origin preview links in the system browser when browserLinkTarget is system", async () => {
+    using _state = setup();
+    mocks.getClientSettings.mockResolvedValue({
+      ...DEFAULT_CLIENT_SETTINGS,
+      browserLinkTarget: "system",
+    });
+    reconcilePreviewServerSessions(threadRef, {
+      sessions: [snapshot("tab_1", "2026-01-01T00:00:01.000Z")],
+      serverEpoch: "server-a",
+      revision: 1,
+    });
+    const runtimeTabId = previewRuntimeTabId(threadRef, "server-a", "tab_1");
+    using bridge = installOpenLinkBridge();
+
+    // Off-origin link honors browserLinkTarget: "system".
+    bridge.emitOpenLink({
+      tabId: runtimeTabId,
+      url: "https://github.com/pingdotgg/t3code/pull/1",
+      background: false,
+    });
+    await vi.waitFor(() => {
+      expect(mocks.openExternal).toHaveBeenCalledWith("https://github.com/pingdotgg/t3code/pull/1");
+    });
+    expect(mocks.openUrlInPreview).not.toHaveBeenCalled();
+
+    // Same-origin link still opens in a new preview tab.
+    mocks.openExternal.mockClear();
+    bridge.emitOpenLink({
+      tabId: runtimeTabId,
+      url: "https://example.com/other-page",
+      background: false,
+    });
+    await vi.waitFor(() => {
+      expect(mocks.openUrlInPreview).toHaveBeenCalledWith(
+        expect.objectContaining({
+          threadRef,
+          url: "https://example.com/other-page",
+          background: false,
+        }),
+      );
+    });
+    expect(mocks.openExternal).not.toHaveBeenCalled();
+
+    // Agent-controlled tab keeps off-origin links in preview.
+    mocks.openUrlInPreview.mockClear();
+    applyPreviewDesktopState(threadRef, "tab_1", {
+      hasWebContents: true,
+      navStatus: { _tag: "Success", url: "https://example.com/tab_1", title: "tab_1" },
+      canGoBack: false,
+      canGoForward: false,
+      loading: false,
+      zoomFactor: 1,
+      pictureInPicture: false,
+      colorScheme: "system",
+      audioMuted: false,
+      audible: false,
+      controller: "agent",
+      viewerSize: null,
+      favicon: null,
+    });
+    bridge.emitOpenLink({
+      tabId: runtimeTabId,
+      url: "https://github.com/pingdotgg/t3code/pull/2",
+      background: true,
+    });
+    await vi.waitFor(() => {
+      expect(mocks.openUrlInPreview).toHaveBeenCalledWith(
+        expect.objectContaining({
+          threadRef,
+          url: "https://github.com/pingdotgg/t3code/pull/2",
+          background: true,
+        }),
+      );
+    });
+    expect(mocks.openExternal).not.toHaveBeenCalled();
+  });
+
+  it("opens off-origin preview links in a preview tab when browserLinkTarget is app", async () => {
+    using _state = setup();
+    mocks.getClientSettings.mockResolvedValue({
+      ...DEFAULT_CLIENT_SETTINGS,
+      browserLinkTarget: "app",
+    });
+    reconcilePreviewServerSessions(threadRef, {
+      sessions: [snapshot("tab_1", "2026-01-01T00:00:01.000Z")],
+      serverEpoch: "server-a",
+      revision: 1,
+    });
+    const runtimeTabId = previewRuntimeTabId(threadRef, "server-a", "tab_1");
+    using bridge = installOpenLinkBridge();
+
+    bridge.emitOpenLink({
+      tabId: runtimeTabId,
+      url: "https://github.com/pingdotgg/t3code/pull/1",
+      background: false,
+    });
+    await vi.waitFor(() => {
+      expect(mocks.openUrlInPreview).toHaveBeenCalledWith(
+        expect.objectContaining({
+          threadRef,
+          url: "https://github.com/pingdotgg/t3code/pull/1",
+          background: false,
+        }),
+      );
+    });
+    expect(mocks.openExternal).not.toHaveBeenCalled();
   });
 });

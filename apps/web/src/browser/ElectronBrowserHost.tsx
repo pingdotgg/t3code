@@ -11,6 +11,7 @@ import { primaryEnvironmentIdAtom } from "~/state/primaryEnvironment";
 
 import { isElectron } from "~/env";
 import { useClientSettingsHydrated } from "~/hooks/useSettings";
+import { readLocalApi } from "~/localApi";
 import { useDesktopHostedPreviewSessions } from "~/components/preview/usePreviewSession";
 import {
   readActivePreviewSessions,
@@ -24,7 +25,9 @@ import { useEnvironmentScope } from "~/state/session";
 
 import { readPreviewAnnotationTheme } from "./annotationTheme";
 import { useBrowserDefaults } from "./browserDefaults";
+import { isWebUrl, resolveBrowserLinkTargetPreference } from "./browserLinkTarget";
 import { useBrowserPointerStore } from "./browserPointerStore";
+import { resolveExternalServerUrl } from "./browserTargetResolver";
 import { HostedBrowserWebview } from "./HostedBrowserWebview";
 import { openUrlInPreview } from "./openFileInPreview";
 import { rendersServerTabNatively } from "./previewRuntime";
@@ -44,14 +47,22 @@ function hostedBrowserSessions(
               snapshot.runtime !== "server" ||
               rendersServerTabNatively(threadRef.environmentId, primaryEnvironmentId, snapshot),
           )
-          .map((snapshot) => ({
-            threadRef,
-            snapshot,
-            runtimeTabId: previewRuntimeTabId(threadRef, previewState.serverEpoch, snapshot.tabId),
-            pictureInPicture:
-              previewState.desktopByTabId[snapshot.tabId]?.pictureInPicture ?? false,
-            zoomFactor: previewState.desktopByTabId[snapshot.tabId]?.zoomFactor ?? 1,
-          }))
+          .map((snapshot) => {
+            const desktopOverlay = previewState.desktopByTabId[snapshot.tabId];
+            return {
+              threadRef,
+              snapshot,
+              runtimeTabId: previewRuntimeTabId(
+                threadRef,
+                previewState.serverEpoch,
+                snapshot.tabId,
+              ),
+              pictureInPicture: desktopOverlay?.pictureInPicture ?? false,
+              zoomFactor: desktopOverlay?.zoomFactor ?? 1,
+              desktopNavStatus: desktopOverlay?.navStatus ?? null,
+              controller: desktopOverlay?.controller ?? "none",
+            };
+          })
       : [];
   });
   // Electron destroys a moved webview's guest, so the render order must not follow the server's
@@ -92,13 +103,46 @@ function startAnnotationThemeSync(preview: DesktopPreviewBridge): () => void {
   };
 }
 
-function openLinkInPreview({ tabId, url, background }: DesktopPreviewOpenLinkEvent): void {
+function isOffOriginWebUrl(currentUrl: string | null, targetUrl: string): boolean {
+  if (!currentUrl || !isWebUrl(targetUrl)) return false;
+  const current = URL.parse(currentUrl);
+  const target = URL.parse(targetUrl);
+  if (!current || !target) return false;
+  if (current.origin === "null" || target.origin === "null") return false;
+  return current.origin !== target.origin;
+}
+
+async function openLinkInPreview({
+  tabId,
+  url,
+  background,
+}: DesktopPreviewOpenLinkEvent): Promise<void> {
   const source = hostedBrowserSessions(
     readActivePreviewSessions(),
     appAtomRegistry.get(primaryEnvironmentIdAtom),
   ).find((session) => session.runtimeTabId === tabId);
   if (!source) return;
-  void openUrlInPreview({
+  const currentNavStatus =
+    source.desktopNavStatus && source.desktopNavStatus._tag !== "Idle"
+      ? source.desktopNavStatus
+      : source.snapshot.navStatus;
+  const currentUrl = currentNavStatus._tag === "Idle" ? null : currentNavStatus.url;
+  if (
+    source.snapshot.runtime !== "server" &&
+    source.controller !== "agent" &&
+    isOffOriginWebUrl(currentUrl, url)
+  ) {
+    const preference = await resolveBrowserLinkTargetPreference().catch(() => null);
+    if (preference === "system") {
+      const localApi = readLocalApi();
+      if (localApi) {
+        const externalUrl = resolveExternalServerUrl(source.threadRef.environmentId, url);
+        await localApi.shell.openExternal(externalUrl).catch(() => undefined);
+        return;
+      }
+    }
+  }
+  await openUrlInPreview({
     threadRef: source.threadRef,
     url,
     openPreview: (input) => runAtomCommand(appAtomRegistry, previewEnvironment.open, input),
@@ -116,7 +160,9 @@ export function startElectronBrowserHost(): () => void {
     preview.onPointerEvent((event) => {
       useBrowserPointerStore.getState().apply(event);
     }),
-    preview.onOpenLink(openLinkInPreview),
+    preview.onOpenLink((event) => {
+      void openLinkInPreview(event);
+    }),
     preview.onTunnelAccessRequest(({ requestId, environmentId }) => {
       void readPreviewTunnelUrl(environmentId).then((url) =>
         preview.resolveTunnelAccess(requestId, url),
