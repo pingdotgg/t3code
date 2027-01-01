@@ -241,6 +241,8 @@ export interface ClaudeAgentSdkQuerySession {
   }) => Effect.Effect<unknown, ClaudeAgentSdkQueryRunnerError>;
   /** Where Claude auto-compacts this session, or undefined with auto-compaction off. */
   readonly autoCompactThreshold?: Effect.Effect<number | undefined, ClaudeAgentSdkQueryRunnerError>;
+  /** Whether Claude authenticates with `CLAUDE_CODE_OAUTH_TOKEN` rather than a login or API key. */
+  readonly usesOAuthToken?: Effect.Effect<boolean>;
   readonly claimBackgroundCompaction?: Effect.Effect<boolean>;
   readonly listPermissionRules: Effect.Effect<
     ReadonlyArray<ClaudePermissionRule>,
@@ -276,6 +278,7 @@ export interface ClaudeAgentSdkSessionForkInput {
   /** `readHead: false` skips reading the whole copy back for its `headMessageId`. */
   readonly options: ForkSessionOptions & { readonly readHead?: boolean };
   readonly environment: NodeJS.ProcessEnv;
+  readonly timeout?: Duration.Input;
   readonly threadId: ThreadId;
   readonly providerSessionId: OrchestrationV2ProviderSession["id"];
 }

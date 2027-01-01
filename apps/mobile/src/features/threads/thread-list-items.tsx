@@ -89,7 +89,7 @@ import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Menu } from "../../components/ui/Menu";
 import { EnvironmentMachineSymbol } from "../../components/EnvironmentMachineSymbol";
-import { ThreadGroupIcon, ThreadGroupTint } from "./ThreadGroupEditSheet";
+import { ThreadGroupIcon } from "./ThreadGroupEditSheet";
 import { ProjectFavicon } from "../../components/ProjectFavicon";
 import { groupIconFallbacks, sameProjects } from "@t3tools/client-runtime/state/project-grouping";
 import type {
@@ -124,8 +124,8 @@ import {
   resolveThreadPrBadgeAction,
   type ThreadPrPresentation,
 } from "../../state/thread-pr-presentation";
+import { useLaunchFresh } from "../../state/launch-fresh";
 import { useThreadPr } from "../../state/use-thread-pr";
-import { useSwipeRowDormant } from "../home/swipe-row-activation";
 import { ThreadSwipeable, type ThreadSwipeAccessibility } from "../home/thread-swipe-actions";
 import { buildThreadTitleRegenerationMenuItems } from "./thread-title-regeneration-menu";
 import { useCanMoveThreadWorkspace } from "./useThreadWorkspace";
@@ -140,6 +140,7 @@ import {
 } from "./threadGroupActions";
 import type { BulkThreadListHandlers } from "./ThreadListSelectionBar";
 import {
+  canSettleSnoozedThread,
   layoutThreadListRowMenuActions,
   resolveThreadListProviderStack,
   resolveThreadListRowStatus,
@@ -960,13 +961,6 @@ export const ThreadListGroupHeader = memo(function ThreadListGroupHeader(props: 
         ...(sidebarPane ? { paddingLeft: THREAD_LIST_SIDEBAR_ROW_STYLE.paddingHorizontal } : {}),
       }}
     >
-      {heading.group.icon && heading.group.icon.kind !== "emoji" ? (
-        <ThreadGroupTint
-          color={heading.group.icon.color}
-          heading
-          end={heading.collapsed && !heading.active}
-        />
-      ) : null}
       <Menu
         accessibilityLabel={accessibilityLabel}
         actions={menuActions}
@@ -1261,7 +1255,6 @@ export const ThreadListPendingRow = memo(function ThreadListPendingRow(props: {
   const { pendingTask, rowLayout, onSelectPendingTask, onDeletePendingTask } = props;
   const { width: windowWidth } = useWindowDimensions();
   const metrics = useThreadRowMetrics();
-  const dormant = useSwipeRowDormant(props.activationKey);
   const theme = useUniwindTheme();
   const sidebarPane = props.pane === "sidebar";
   const selected = props.selected ?? false;
@@ -1290,7 +1283,8 @@ export const ThreadListPendingRow = memo(function ThreadListPendingRow(props: {
   );
   const projectCwd = props.project?.workspaceRoot || null;
   // Drafts only; the reads are shared per-project atoms, and queued rows skip them.
-  const projectDefaults = useNewTaskProjectDefaults(isDraft ? props.project : null);
+  const fresh = useLaunchFresh(isDraft);
+  const projectDefaults = useNewTaskProjectDefaults(isDraft ? props.project : null, fresh);
   const draftDefaults = {
     canChooseWorkspace: !projectDefaults.isScratch,
     defaultMode: projectDefaults.defaultWorkspaceMode,
@@ -1299,7 +1293,9 @@ export const ThreadListPendingRow = memo(function ThreadListPendingRow(props: {
   const draftBranchRefs = useBranches({
     environmentId: pendingTask.environmentId,
     cwd:
-      isDraft && pendingDraftBranchNeedsRefs(pendingTask.draft, draftDefaults) ? projectCwd : null,
+      isDraft && fresh && pendingDraftBranchNeedsRefs(pendingTask.draft, draftDefaults)
+        ? projectCwd
+        : null,
   });
   const branch = isDraft
     ? resolvePendingDraftBranch({
@@ -1406,7 +1402,7 @@ export const ThreadListPendingRow = memo(function ThreadListPendingRow(props: {
       {/* Wrapped so the hint lands on the task, below any section divider. */}
       <View>
         <ThreadSwipeable
-          dormant={dormant}
+          activationKey={props.activationKey}
           threadKey={pendingTask.key}
           backgroundColor={rowAppearance.swipeBackgroundColor}
           containerStyle={rowAppearance.swipeContainerStyle}
@@ -1587,7 +1583,6 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
   const selectionMode = props.selectionMode === true;
   const multiSelected = selectionMode && props.multiSelected === true;
   const inFolder = variant === "folder";
-  const dormant = useSwipeRowDormant(props.activationKey);
 
   const { providerStack, providerIconUrl } = useMemo(() => {
     const provider = props.providers?.find(
@@ -2053,7 +2048,16 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       return layoutThreadListRowMenuActions(
         {
           ...shared,
-          direct: [localized(SNOOZED_MENU_ACTIONS[0]!), ...quickTail],
+          direct: [
+            localized(SNOOZED_MENU_ACTIONS[0]!),
+            ...(canSettleSnoozedThread({
+              settledOverride: thread.settledOverride,
+              settlementSupported: props.settlementSupported,
+            })
+              ? [localized(CARD_MENU_ACTIONS[0]!)]
+              : []),
+            ...quickTail,
+          ],
           organize: organizeBase,
           trailing: trailingWithArchive,
           destructive: [localized(SNOOZED_MENU_ACTIONS[1]!)],
@@ -2134,6 +2138,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
     m,
     swipeActions.secondary,
     thread.branch,
+    thread.settledOverride,
   ]);
   const handleMenuAction = useCallback(
     (
@@ -2376,12 +2381,8 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
   const rowItemContent: ThreadRowItemContent = {
     environmentId: thread.environmentId,
     title: thread.title,
-    titleClassName: cn(
-      "text-base",
-      !recede && "font-t3-medium",
-      titleColor,
-      isRegeneratingTitle && "opacity-55",
-    ),
+    // One weight in every state: a heavier selected or unread title can wrap and resize the row.
+    titleClassName: cn("text-base", titleColor, isRegeneratingTitle && "opacity-55"),
     project: props.project,
     projectDisplayName: props.projectDisplayName,
     projectIconFallbacks,
@@ -2556,8 +2557,13 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
   );
 
   // Keep one View around ThreadRowLines so sync/busy opacity changes do not remount its subtree mid-tap.
+  // Not collapsable: without an opacity Android drops the native view, and a quick change back can
+  // leave the row's old status text on screen under the new one.
   const dimmedCardContent = (
-    <View style={fadeCard ? FADED_CARD_STYLE : syncDimmed ? SYNC_DIMMED_STYLE : undefined}>
+    <View
+      collapsable={false}
+      style={fadeCard ? FADED_CARD_STYLE : syncDimmed ? SYNC_DIMMED_STYLE : undefined}
+    >
       {cardContent}
     </View>
   );
@@ -2677,9 +2683,6 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
         {...rowPress(close)}
         style={cardStyle}
       >
-        {props.outline?.color ? (
-          <ThreadGroupTint color={props.outline.color} end={props.groupEnd === true} />
-        ) : null}
         {grouped ? (
           <ThreadGroupRail
             end={props.groupEnd === true}
@@ -2717,6 +2720,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
         style={slimStyle}
       >
         <View
+          collapsable={false}
           style={syncDimmed ? SYNC_DIMMED_STYLE : undefined}
           className={cn(
             "flex-row items-center gap-2",
@@ -2756,7 +2760,6 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
             <Text
               className={cn(
                 "text-base",
-                inFolder && !recede && "font-t3-medium",
                 inFolder || selected ? titleColor : rowAppearance.mutedForegroundClassName,
                 (isRegeneratingTitle || (inFolder && fadeCard)) && "opacity-55",
               )}
@@ -2890,7 +2893,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
         <View style={swipeContainerStyle}>{withMenu(() => {})}</View>
       ) : (
         <ThreadSwipeable
-          dormant={dormant}
+          activationKey={props.activationKey}
           threadKey={`${thread.environmentId}:${thread.id}`}
           backgroundColor={rowAppearance.swipeBackgroundColor}
           compactActions={variant !== "card"}
