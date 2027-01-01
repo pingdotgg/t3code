@@ -997,6 +997,22 @@ describe("Spec: Captains", () => {
       ),
     );
 
+    it.effect("a captain hears everything the user wrote to its threads", () =>
+      story(
+        ...startCaptain,
+        Story.runningTurn(thread, "fix the login crash"),
+        Story.when(Thread.moveToCaptain(thread, captain)),
+        ...Array.from({ length: 12 }, (_, index) => [
+          Story.when(Thread.steer(thread, `note ${index + 1}.`)),
+          Story.call(Provider.steerTurn, { threadId: thread, text: `note ${index + 1}.` }),
+          Story.succeed(Provider.steerTurn),
+          Story.emit(Provider.steerUpdated(thread, { status: "completed" })),
+        ]).flat(),
+        Story.when(Thread.send(captain, "carry on")),
+        Story.turnStarts(captain, /: "note 1\."[\s\S]*: "note 12\."/),
+      ),
+    );
+
     it.effect("a resumed captain still hears what happened to its threads", () =>
       story(
         ...startCaptain,
