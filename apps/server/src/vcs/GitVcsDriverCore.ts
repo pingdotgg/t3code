@@ -11673,6 +11673,21 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     // so the cleanup below never deletes a branch this call did not create.
     let createdBranch = false;
     let claimed = false;
+    // Only a folder picked here is this call's to remove; restoring a thread's own folder keeps it.
+    let pickedPath: string | undefined;
+    // A failed hook can leave files or commits that only its worktree holds. Those are kept.
+    const holdsNoWork = Effect.fn("GitVcsDriver.createWorktree.holdsNoWork")(
+      function* (worktreePath: string) {
+        const operation = "GitVcsDriver.createWorktree.holdsNoWork";
+        const start = yield* resolveCommit({ cwd: input.cwd, revision: input.refName });
+        const status = ["status", "--porcelain", "--ignored", "--untracked-files=normal"];
+        if ((yield* runGitStdout(operation, worktreePath, status)) !== "") return false;
+        const tips = ["HEAD", `refs/heads/${newRefName}`];
+        const added = ["rev-list", "--max-count=1", ...tips, "--not", start.commitSha];
+        return (yield* runGitStdout(operation, worktreePath, added)) === "";
+      },
+      Effect.orElseSucceed(() => false),
+    );
     const onWorktreeClaimed = progress?.onWorktreeClaimed;
     const { worktreePath, cloned } = yield* withWorktreeCreationLock(
       `${yield* resolveCommonDir}\0${targetBranch}`,
@@ -11706,6 +11721,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           ) {
             worktreePath = `${basePath}-${suffix}`;
           }
+          pickedPath = worktreePath;
         }
         const early = input.path == null ? earlyWorktrees.get(input.cwd) : undefined;
         if (early && newRefName) {
@@ -11733,7 +11749,15 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
               // Held back until now, as the hook may use the branch or keep the folder's path.
               yield* restore(
                 runPostCheckoutHook(execute, { cwd: input.cwd, worktreePath, commit: commitSha }),
-              ).pipe(Effect.onInterrupt(() => remove));
+              ).pipe(
+                Effect.onError((cause) =>
+                  Cause.hasInterrupts(cause)
+                    ? remove
+                    : Effect.flatMap(holdsNoWork(worktreePath), (empty) =>
+                        empty ? remove : Effect.void,
+                      ),
+                ),
+              );
               if (onWorktreeClaimed) {
                 yield* onWorktreeClaimed(worktreePath);
                 claimed = true;
@@ -11846,11 +11870,16 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       }).pipe(
         Effect.onError((cause) =>
           newRefName && createdBranch && !claimed
-            ? // A failed hook keeps its worktree, as Git does; only a cancel abandons it.
-              (Cause.hasInterrupts(cause)
-                ? lockReason
-                  ? releaseWorktreeRegistration(input.cwd, resolveCommonDir, lockReason, true)
-                  : Effect.void
+            ? // Git keeps the worktree when only the hook failed, and then refuses to delete its branch.
+              (lockReason
+                ? (Cause.hasInterrupts(cause) || pickedPath === undefined
+                    ? Effect.succeed(Cause.hasInterrupts(cause))
+                    : holdsNoWork(pickedPath)
+                  ).pipe(
+                    Effect.flatMap((remove) =>
+                      releaseWorktreeRegistration(input.cwd, resolveCommonDir, lockReason, remove),
+                    ),
+                  )
                 : Effect.void
               ).pipe(
                 Effect.andThen(

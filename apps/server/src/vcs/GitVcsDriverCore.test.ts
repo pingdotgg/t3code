@@ -9388,6 +9388,28 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           newRefName: "t3/collide",
         });
         assert.equal(yield* git(worktreePath, ["branch", "--show-current"]), "t3/collide");
+
+        // When only the hook fails, Git has already made the worktree. It goes too, unless it holds
+        // files that exist nowhere else or the caller named its folder.
+        const fileSystem = yield* FileSystem.FileSystem;
+        const hook = ".git/hooks/post-checkout";
+        yield* writeTextFile(cwd, ".git/info/exclude", "*.local\n");
+        const named = path.join(yield* makeTmpDir("git-worktrees-"), "named");
+        for (const [name, script, folder, left] of [
+          ["clean", "exit 1", null, false],
+          ["work", "echo work > notes.local; exit 1", null, true],
+          ["named", "exit 1", named, true],
+        ] as const) {
+          yield* writeTextFile(cwd, hook, `#!/bin/sh\n${script}\n`);
+          yield* fileSystem.chmod(path.join(cwd, hook), 0o755);
+          const newRefName = `t3/${name}`;
+          yield* Effect.flip(
+            driver.createWorktree({ cwd, path: folder, refName: initialBranch, newRefName }),
+          );
+          const worktrees = yield* git(cwd, ["worktree", "list", "--porcelain"]);
+          assert.equal(worktrees.includes(`refs/heads/${newRefName}`), left, name);
+          assert.equal((yield* git(cwd, ["branch", "--list", newRefName])) !== "", left, name);
+        }
       }),
     );
 
