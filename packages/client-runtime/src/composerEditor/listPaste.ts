@@ -11,7 +11,7 @@ import {
   serializeEditorDoc,
 } from "./richTextDoc.ts";
 
-type ListPaste = JSONContent & { wholeTasks?: boolean };
+type ListPaste = JSONContent & { wholeTasks?: "list" | "plain" };
 
 /**
  * Several lines pasted at the start of a list item continue its list: a pasted list of the same
@@ -22,9 +22,10 @@ export function listToPaste(
   list: ProseMirrorNode,
   item: ProseMirrorNode,
 ): ListPaste | undefined {
-  const lineItem = (paragraph: JSONContent): JSONContent => ({
+  const lineItem = (paragraph: JSONContent, index: number): JSONContent => ({
     type: item.type.name,
-    attrs: item.type.name === "taskItem" ? { ...item.attrs, checked: false } : item.attrs,
+    attrs:
+      index > 0 && item.type.name === "taskItem" ? { ...item.attrs, checked: false } : item.attrs,
     content: [paragraph],
   });
   const indent = String(item.attrs.indent ?? "");
@@ -40,19 +41,21 @@ export function listToPaste(
   ) {
     items = [
       ...lists.flatMap((block) => moveListItems(block, indent).content ?? []),
-      ...lines.map(lineItem),
+      ...lines.map((line, index) => lineItem(line, index + 1)),
     ];
+    if (list.type.name === "taskList" && lines.length > 0) {
+      return { type: list.type.name, content: items, wholeTasks: "list" };
+    }
   } else if (blocks.every((block) => block.type === "paragraph")) {
     items = blocks.map(lineItem);
+    if (list.type.name === "taskList" && blocks.length > 1 && !blocks.at(-1)?.content?.length) {
+      return { type: list.type.name, content: items, wholeTasks: "plain" };
+    }
   } else {
     return undefined;
   }
   const [head, ...rest] = items;
   if (!head || (rest.length === 0 && (head.content?.length ?? 0) < 2)) return undefined;
-  const lastLine = lines.at(-1);
-  if (list.type.name === "taskList" && lastLine && !lastLine.content?.length) {
-    return { type: list.type.name, content: items, wholeTasks: true };
-  }
   if (list.type.name !== "orderedList") return { type: list.type.name, content: items };
   // The first item joins the caret's item; the paste numbers the rest and moves their nested items.
   const marker = String(item.attrs.marker ?? "");
@@ -88,7 +91,12 @@ export function pasteList(tr: Transaction, pastedList: ListPaste): void {
   const pasted = tr.doc.type.schema.nodeFromJSON(pastedList);
   if (pastedList.wholeTasks && tr.selection.empty && $from.index(-1) === 0) {
     // The final newline ends the pasted tasks. Leave the original item and its checkmark intact.
-    tr.insert($from.before(-1), pasted.content.content.slice(0, -1));
+    const tasks = pasted.content.content.slice(0, -1);
+    const first = tasks[0];
+    if (pastedList.wholeTasks === "plain" && first?.attrs.checked) {
+      tasks[0] = first.type.create({ ...first.attrs, checked: false }, first.content);
+    }
+    tr.insert($from.before(-1), tasks);
     return;
   }
   // Open edges join the first item to the caret's item and the last to the rest of it.
