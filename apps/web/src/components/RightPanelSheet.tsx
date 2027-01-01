@@ -24,6 +24,13 @@ export function RightPanelSheet(props: {
         if (eventDetails.reason === "escape-key" && isCodeSearchEscape(eventDetails.event)) {
           return eventDetails.cancel();
         }
+        // Some IMEs cancel composition with an Escape that reports keyCode 229.
+        if (
+          eventDetails.reason === "escape-key" &&
+          (eventDetails.event.isComposing || eventDetails.event.keyCode === 229)
+        ) {
+          return eventDetails.cancel();
+        }
         props.onClose();
       }}
     >

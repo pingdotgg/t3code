@@ -9,7 +9,7 @@ import {
 import type { MessageResolver } from "../i18n/messages";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
-  threadRuntimeIsActive,
+  threadFollowsConnection,
   type EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/shell";
 import * as Atom from "effect/reactivity/Atom";
@@ -232,7 +232,10 @@ const LAUNCHER_SHORTCUT_BLOCKING_LAYERS = [
   "autocomplete-popup",
 ]
   .map((slot) => `[data-slot="${slot}"]:is([data-open],[data-ending-style])`)
-  .concat('[data-context-menu="true"]')
+  .concat(
+    '[data-context-menu="true"]',
+    '[data-slot="sidebar"][data-mobile="true"]:is([data-open],[data-ending-style])',
+  )
   .join(",");
 
 const SURFACE_UNAVAILABLE_HINTS = {
@@ -835,7 +838,7 @@ function sideChatTabState(shell: EnvironmentThreadShell | null) {
   if (shell.hasPendingUserInput || shell.pendingSubagentRequest === "user_input") {
     return "needs input";
   }
-  return threadRuntimeIsActive(shell.runtime) ? "running" : null;
+  return threadFollowsConnection(shell) || shell.remoteWorking ? "running" : null;
 }
 
 const NO_THREAD_SHELL = Atom.make<EnvironmentThreadShell | null>(null);
