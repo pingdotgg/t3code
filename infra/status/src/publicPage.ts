@@ -207,6 +207,7 @@ const openIncident = (incident: Incident, now: number) =>
 
 const duration = (minutes: number) => {
   const hours = Math.floor(minutes / 60);
+  if (hours >= 48) return `${Math.floor(hours / 24)} days ${hours % 24} h`;
   return hours === 0 ? `${minutes} min` : `${hours} h ${minutes % 60} min`;
 };
 
@@ -231,15 +232,18 @@ const describeDay = (value: Day) => {
   return `${shortDay(value.at)}: ${value.checks === 0 ? "not checked" : bad.join(", ") || "working"}`;
 };
 
-/** Rounds down, so any downtime shows. Slow minutes count as up. */
+/**
+ * Rounds down, so any downtime shows. Slow minutes count as up. A percentage of a few weeks swings
+ * with every outage, so until the history is complete this only says when it starts.
+ */
 const describeUptime = (days: ReadonlyArray<Day>) => {
   const first = days.find(({ checks }) => checks > 0);
   if (first === undefined) return "No checks yet";
+  if (first !== days[0]) return `Since ${shortDay(first.at)}`;
   const checks = days.reduce((sum, value) => sum + value.checks, 0);
   const down = days.reduce((sum, value) => sum + value.down, 0);
   const percent = Math.floor(((checks - down) / checks) * 10_000) / 100;
-  const since = first === days[0] ? `over ${HISTORY_DAYS} days` : `since ${shortDay(first.at)}`;
-  return `${percent}% uptime ${since}`;
+  return `${percent}% uptime over ${HISTORY_DAYS} days`;
 };
 
 const serviceRow = ({ name, days }: ServiceUptime, state: ServiceUptime["state"]) => {
@@ -283,6 +287,7 @@ const publicPage = (title: string, body: Html) =>
     // People leave this page open during an outage.
     head: html`<meta http-equiv="refresh" content="60" />
       <meta name="description" content="Uptime and current problems of T3 Connect and T3 Code." />
+      <link rel="alternate" type="application/atom+xml" title="T3 Code Status" href="/feed.xml" />
       <style>
         ${STYLE}
       </style>`,
@@ -319,7 +324,7 @@ export const renderStatus = (
     ? banner("working", "All systems working")
     : banner("unknown", "No problems reported yet");
   return publicPage(
-    open[0] ? `${open[0].title} - T3 Code status` : "T3 Code status",
+    open[0] ? `${open[0].title} - T3 Code Status` : "T3 Code Status",
     html` ${
         open.length > 0
           ? open.map((incident) => openIncident(incident, now))
@@ -336,7 +341,7 @@ export const renderStatus = (
         </section>`
       }
       <footer>
-        <span>As of ${clock(now)} UTC. Checked every minute.</span
+        <span>As of ${clock(now)} UTC. Checked every minute.</span><a href="/feed.xml">RSS</a
         ><a href="/status.json">status.json</a
         ><a href="https://github.com/pingdotgg/t3code/issues">GitHub issues</a>
       </footer>`,
@@ -345,7 +350,7 @@ export const renderStatus = (
 
 export const renderUnknown = (now: number): string =>
   publicPage(
-    "T3 Code status",
+    "T3 Code Status",
     html` <section class="summary">
         ${banner("unknown", "We can't confirm the current status")}
         <div class="card">

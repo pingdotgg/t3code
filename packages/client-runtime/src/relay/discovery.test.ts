@@ -17,6 +17,7 @@ import * as TestClock from "effect/testing/TestClock";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
+import { fakeClerkToken } from "../../testkit/FakePlatform.ts";
 import * as ManagedRelay from "./managedRelay.ts";
 import * as ClientCapabilities from "../platform/capabilities.ts";
 import { orchestrationProtocolCompatibilityError } from "../connection/compatibility.ts";
@@ -61,7 +62,9 @@ function status(
   };
 }
 
-const makeHarness = Effect.fn("RelayDiscoveryTest.makeHarness")(function* () {
+const makeHarness = Effect.fn("RelayDiscoveryTest.makeHarness")(function* (
+  reportsFirstNetworkStatus = true,
+) {
   const networkStatus = yield* SubscriptionRef.make<NetworkStatus>("online");
   const listCalls = yield* Ref.make(0);
   const listCallCount = yield* SubscriptionRef.make(0);
@@ -70,7 +73,7 @@ const makeHarness = Effect.fn("RelayDiscoveryTest.makeHarness")(function* () {
     yield* Ref.make<ReadonlyArray<RelayClientEnvironmentRecord>>(environments);
   const listFailure = yield* Ref.make<ManagedRelay.ManagedRelayClientError | null>(null);
   const secondListCall = yield* Deferred.make<void>();
-  const clerkToken = yield* Ref.make<string | null>("clerk-token");
+  const clerkToken = yield* Ref.make<string | null>(fakeClerkToken("account-1"));
   const sessionIdentity = { accountId: "account-1" };
   const wakeups = yield* SubscriptionRef.make<{
     readonly sequence: number;
@@ -138,7 +141,9 @@ const makeHarness = Effect.fn("RelayDiscoveryTest.makeHarness")(function* () {
   } satisfies ManagedRelay.ManagedRelayClient["Service"]);
   const connectivity = Connectivity.Connectivity.of({
     status: SubscriptionRef.get(networkStatus),
-    changes: SubscriptionRef.changes(networkStatus),
+    changes: SubscriptionRef.changes(networkStatus).pipe(
+      Stream.drop(reportsFirstNetworkStatus ? 0 : 1),
+    ),
   });
   const layer = RelayEnvironmentDiscovery.layer.pipe(
     Layer.provide(
@@ -380,6 +385,100 @@ describe("RelayEnvironmentDiscovery", () => {
           expect(yield* Ref.get(harness.listCalls)).toBe(2);
         }).pipe(Effect.provide(harness.layer));
       }),
+  );
+
+  it.effect("lists again once online after an offline or failed list or status check", () =>
+    Effect.gen(function* () {
+      // Browsers report only changes, so the first status they send is the reconnect.
+      const harness = yield* makeHarness(false);
+      yield* SubscriptionRef.set(harness.networkStatus, "offline");
+      yield* Effect.gen(function* () {
+        const discovery = yield* RelayEnvironmentDiscovery.RelayEnvironmentDiscovery;
+        yield* TestClock.adjust("1 second");
+        yield* discovery.refresh;
+        expect(yield* Ref.get(harness.listCalls)).toBe(0);
+
+        yield* Ref.set(
+          harness.listFailure,
+          new ManagedRelay.ManagedRelayRequestFailedError({
+            action: "list relay-managed environments",
+            cause: new Error("Not reachable yet."),
+          }),
+        );
+        yield* SubscriptionRef.set(harness.networkStatus, "online");
+        yield* TestClock.adjust("1 second");
+        expect(yield* Ref.get(harness.listCalls)).toBe(1);
+
+        yield* Ref.set(harness.listFailure, null);
+        yield* SubscriptionRef.set(harness.networkStatus, "unknown");
+        yield* TestClock.adjust("1 second");
+        expect(yield* Ref.get(harness.listCalls)).toBe(2);
+
+        const requests = yield* Ref.get(harness.statusRequests);
+        const [unreachable, ...reachable] = environments;
+        yield* Deferred.fail(
+          requests.get(unreachable!.environmentId)!,
+          new ManagedRelay.ManagedRelayRequestFailedError({
+            action: "get relay environment status",
+            cause: new Error("Not reachable yet."),
+          }),
+        );
+        for (const environment of reachable) {
+          yield* Deferred.succeed(
+            requests.get(environment.environmentId)!,
+            status(environment, "online"),
+          );
+        }
+        yield* SubscriptionRef.set(harness.networkStatus, "online");
+        yield* TestClock.adjust("1 second");
+        expect(yield* Ref.get(harness.listCalls)).toBe(3);
+      }).pipe(Effect.provide(harness.layer, { local: true }));
+    }),
+  );
+
+  it.effect("lists once when the account the list used loads, and again when it changes", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness();
+      yield* Effect.gen(function* () {
+        const discovery = yield* RelayEnvironmentDiscovery.RelayEnvironmentDiscovery;
+        const requests = yield* Ref.get(harness.statusRequests);
+        for (const environment of environments) {
+          yield* Deferred.succeed(
+            requests.get(environment.environmentId)!,
+            status(environment, "online"),
+          );
+        }
+        yield* discovery.refresh;
+        // The first network status is not a reconnect.
+        yield* TestClock.adjust("1 second");
+        expect(yield* Ref.get(harness.listCalls)).toBe(1);
+
+        yield* harness.wake("credentials-loaded");
+        yield* TestClock.adjust("1 second");
+        expect(yield* Ref.get(harness.listCalls)).toBe(1);
+        expect((yield* SubscriptionRef.get(discovery.state)).environments.size).toBe(2);
+
+        yield* harness.wake("credentials-changed");
+        yield* Deferred.await(harness.secondListCall);
+        yield* TestClock.adjust("1 second");
+        expect(yield* Ref.get(harness.listCalls)).toBe(2);
+
+        // A list that failed, as when Clerk loads long after the account, runs again.
+        yield* Ref.set(
+          harness.listFailure,
+          new ManagedRelay.ManagedRelayRequestFailedError({
+            action: "list relay-managed environments",
+            cause: new Error("No token yet."),
+          }),
+        );
+        yield* discovery.refresh;
+        yield* Ref.set(harness.listFailure, null);
+        yield* harness.wake("credentials-loaded");
+        yield* TestClock.adjust("1 second");
+        expect(yield* Ref.get(harness.listCalls)).toBe(4);
+        expect(Option.isNone((yield* SubscriptionRef.get(discovery.state)).error)).toBe(true);
+      }).pipe(Effect.provide(harness.layer));
+    }),
   );
 
   it.effect("clears previously discovered rows when a refresh fails", () =>
