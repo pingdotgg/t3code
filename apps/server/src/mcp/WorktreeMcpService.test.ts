@@ -670,5 +670,14 @@ it.live("names the blocking branch in another case when the repository ignores c
       message: expect.stringContaining("'feature/topic' conflicts with existing branch 'Feature'"),
     });
     expect(harness.createWorktree).not.toHaveBeenCalled();
-  }).pipe(Effect.provide(makeHarness().layer), Effect.scoped),
+  }).pipe(
+    // A second harness here would share its memoized service, and its branch list, with the one above.
+    Effect.provide(
+      GitVcsDriver.layer.pipe(
+        Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "mcp-ignore-case-" })),
+        Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+      ),
+    ),
+    Effect.scoped,
+  ),
 );
