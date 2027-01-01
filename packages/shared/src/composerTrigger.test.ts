@@ -211,12 +211,14 @@ describe("detectComposerTrigger", () => {
     expect(detectComposerTrigger(named, named.length)).toMatchObject({ query: "docs/说明，草稿" });
   });
 
-  it("opens a path mention after a word-leading parenthesis and closes on an extra )", () => {
+  it("opens a path mention after an opening bracket and closes on its matching close", () => {
     for (const [text, query] of [
       ["see (@src", "src"],
       ["(@app/(home)/a.ts", "app/(home)/a.ts"],
       ["(@app/(home)/a.ts，草稿(#123", "app/(home)/a.ts，草稿(#123"],
       ["(@docs/说明，草稿/(#123", "docs/说明，草稿/(#123"],
+      ["（@docs/说明（草稿）/(#1", "docs/说明（草稿）/(#1"],
+      ["（@docs/说明，草稿/(#1", "docs/说明，草稿/(#1"],
     ] as const) {
       expect(detectComposerTrigger(text, text.length)).toEqual({
         kind: "path",
@@ -225,7 +227,13 @@ describe("detectComposerTrigger", () => {
         rangeEnd: text.length,
       });
     }
-    for (const text of ["(@src/app.ts)", "(@src/a.ts)foo(bar", "foo(@bar"]) {
+    for (const text of [
+      "(@src/app.ts)",
+      "(@src/a.ts)foo(bar",
+      "（@src/a.ts）",
+      "（@src/a.ts）见",
+      "foo(@bar",
+    ]) {
       expect(detectComposerTrigger(text, text.length)).toBeNull();
     }
   });
@@ -234,6 +242,7 @@ describe("detectComposerTrigger", () => {
     for (const [text, query] of [
       ["@docs/说明，草稿/(#123", "docs/说明，草稿/(#123"],
       ["@docs/说明，草稿(#123", "docs/说明，草稿(#123"],
+      ["@src/a.ts:12/foo", "src/a.ts:12/foo"],
     ] as const) {
       expect(detectComposerTrigger(text, text.length)).toEqual({
         kind: "path",
@@ -256,16 +265,26 @@ describe("detectComposerTrigger", () => {
       "@src，#123",
       "@src/a.ts:12，(#123",
       "@src/a.ts:12，参见(#123",
+      "@src/a.ts:12，see(#123",
+      "@src/a.ts:12，PR(#123",
+      "@src/a.ts:12，参见PR(#123",
+      "@src/a.ts:12-20，see(#123",
+      "请看，@src/a.ts:12，see(#123",
+      "(@src/a.ts:12，see(#123",
       "请用，$review，参见(#123",
       "请用，:review，参见(#123",
       "价格，$5，参见(#123",
       "费用：￥100，参见(#123",
-      ":review，参见(#123",
       "请用，$review，[#123",
       "(@src/a.ts)，参见(#123",
       "请看，(@src/a.ts)，见(#123",
-      "(@src/a.ts)，(#123",
       "(@src/a.ts)(#123",
+      "（@src/a.ts），见(#123",
+      "请看（@src/a.ts），参见(#123",
+      "（@src/a.ts）PR(#123",
+      "「@src/a.ts」，见(#123",
+      "【@src/a.ts】见(#123",
+      "（@src/(a），见(#123",
     ]) {
       expect(detectComposerTrigger(text, text.length)).toEqual({
         kind: "pull-request",
@@ -275,7 +294,13 @@ describe("detectComposerTrigger", () => {
       });
     }
 
-    for (const text of ["@src，#123。", "请看，/tmp/(#123"]) {
+    for (const text of [
+      "@src，#123。",
+      "请看，/tmp/(#123",
+      "@src/a.ts:12，see",
+      "@src/a.ts:12，/tmp/(#123",
+      "@src/a.ts:12，/model",
+    ]) {
       expect(detectComposerTrigger(text, text.length)).toBeNull();
     }
   });

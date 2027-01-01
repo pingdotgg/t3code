@@ -1,6 +1,7 @@
 import {
   composerTokenStart,
   detectComposerTrigger,
+  hasClosedOuterBracket,
   isLineReferenceQuery,
   type ComposerTrigger,
 } from "@t3tools/shared/composerTrigger";
@@ -104,7 +105,7 @@ export function continueComposerTrigger(input: {
     PATH_CONTINUATION_BOUNDARY.test(query) ||
     composerTokenStart(token) !== 0 ||
     isLineReferenceQuery(query) ||
-    (input.text[active.rangeStart - 1] === "(" && query.split(")").length > query.split("(").length)
+    hasClosedOuterBracket(query, input.text[active.rangeStart - 1])
   ) {
     return null;
   }

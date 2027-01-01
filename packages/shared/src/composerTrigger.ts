@@ -106,18 +106,53 @@ function isCurrencyAmountQuery(query: string): boolean {
   return CURRENCY_AMOUNT_QUERY.test(query);
 }
 
+const LINE_REFERENCE_QUERY_PATTERN = new RegExp(
+  String.raw`[^:]:\d+(?:[-\u2013]\d+)?[^\w/\\]*(?:$|${SCRIPT_PUNCTUATION.source})`,
+  "u",
+);
+
 /** `@table.tsx:266-271` and `@terminal-1:12` already name lines, so there is no file left to search for. */
 export function isLineReferenceQuery(query: string): boolean {
-  return /[^:]:\d+(?:[-\u2013]\d+)?[^\w/\\]*$/u.test(query);
+  return LINE_REFERENCE_QUERY_PATTERN.test(query);
 }
 
-/** Whether a `)` in `query` closes the outer `(` of a `(@...` path mention. */
-function hasClosedOuterParen(query: string): boolean {
+const OPENING_BRACKET_PATTERN = /^\p{Ps}$/u;
+const CLOSING_BRACKET_PATTERN = /^\p{Pe}$/u;
+
+const MATCHING_CLOSING_BRACKET: Readonly<Record<string, string>> = {
+  "(": ")",
+  "[": "]",
+  "{": "}",
+  "（": "）",
+  "［": "］",
+  "｛": "｝",
+  "「": "」",
+  "『": "』",
+  "【": "】",
+  "〔": "〕",
+  "《": "》",
+  "〈": "〉",
+};
+
+/** Whether a closing bracket in `query` closes the `open` bracket preceding a path mention. */
+export function hasClosedOuterBracket(query: string, open: string | undefined = "("): boolean {
+  if (open === undefined || !OPENING_BRACKET_PATTERN.test(open)) return false;
+  const close = MATCHING_CLOSING_BRACKET[open];
   let depth = 0;
-  for (let i = 0; i < query.length; i += 1) {
-    const char = query[i];
-    if (char === "(") depth += 1;
-    else if (char === ")") {
+  if (close !== undefined) {
+    for (let i = 0; i < query.length; i += 1) {
+      const char = query[i];
+      if (char === open) depth += 1;
+      else if (char === close) {
+        depth -= 1;
+        if (depth < 0) return true;
+      }
+    }
+    return false;
+  }
+  for (const char of query) {
+    if (OPENING_BRACKET_PATTERN.test(char)) depth += 1;
+    else if (CLOSING_BRACKET_PATTERN.test(char)) {
       depth -= 1;
       if (depth < 0) return true;
     }
@@ -125,13 +160,56 @@ function hasClosedOuterParen(query: string): boolean {
   return false;
 }
 
-function isActivePathPrefix(prefix: string): boolean {
-  if (prefix.startsWith("@")) return !isLineReferenceQuery(prefix.slice(1));
-  if (prefix.startsWith("(@")) {
-    const query = prefix.slice(2);
-    return !isLineReferenceQuery(query) && !hasClosedOuterParen(query);
+type LineRefState = 0 | 1 | 2 | 3 | 4;
+
+function isAsciiDigitCode(code: number): boolean {
+  return code >= 48 && code <= 57;
+}
+
+function isLineRefBreakCode(code: number): boolean {
+  return (
+    (code >= 48 && code <= 57) ||
+    (code >= 65 && code <= 90) ||
+    (code >= 97 && code <= 122) ||
+    code === 95 ||
+    code === 47 ||
+    code === 92
+  );
+}
+
+// Tracks `[^:]:\d+(?:[-\u2013]\d+)?[^\w/\\]*` incrementally in a single pass:
+// 0 = none, 1 = digits, 2 = range dash, 3 = end digits, 4 = trailing punctuation.
+function nextLineRefState(
+  state: LineRefState,
+  word: string,
+  index: number,
+  queryStart: number,
+): LineRefState {
+  const code = word.charCodeAt(index);
+  if (
+    isAsciiDigitCode(code) &&
+    index >= queryStart + 2 &&
+    word.charCodeAt(index - 1) === 58 &&
+    word.charCodeAt(index - 2) !== 58
+  ) {
+    return 1;
   }
-  return false;
+  switch (state) {
+    case 0:
+      return 0;
+    case 1:
+      if (isAsciiDigitCode(code)) return 1;
+      if (code === 45 || code === 0x2013) return 2;
+      return isLineRefBreakCode(code) ? 0 : 4;
+    case 2:
+      if (isAsciiDigitCode(code)) return 3;
+      return isLineRefBreakCode(code) ? 0 : 4;
+    case 3:
+      if (isAsciiDigitCode(code)) return 3;
+      return isLineRefBreakCode(code) ? 0 : 4;
+    case 4:
+      return isLineRefBreakCode(code) ? 0 : 4;
+  }
 }
 
 // A full-width currency sign like ￥ starts a skill even in `￥#123`.
@@ -140,39 +218,113 @@ const MENTION_BOUNDARY = new RegExp(
   "gu",
 );
 const SKILL_PREFIX = /^(?:\p{Sc}|:(?=[\p{L}\p{N}_-]|$))/u;
-const OPENING_BRACKETS_ONLY = /^\p{Ps}+$/u;
+const PATH_PREFIX = /^\(?@/;
 
 // Keep punctuation in file names like `@说明，草稿`, but never fall back to an earlier
 // mention once another starts, even after the new one ends (`@src，#123。`).
 export function composerTokenStart(word: string): number {
+  const initialHead = word.slice(0, 3);
   let start = 0;
   let segmentStart = 0;
-  let segment = word;
+  let segmentStartsWithSlash = initialHead.startsWith("/");
+  let segmentStartsWithSkill = SKILL_PREFIX.test(initialHead);
+  let segmentOpeningBracketsOnly = true;
+  let segmentScannedTo = 0;
+
+  let pathQueryStart = -1;
+  let outerOpen: string | undefined;
+  let outerClose: string | undefined;
+  let bracketDepth = 0;
+  let lineRef: LineRefState = 0;
+  let pathClosed = false;
+  let pathScannedTo = 0;
+
+  const resetToken = (nextStart: number) => {
+    start = nextStart;
+    if (word[nextStart] === "@") {
+      pathQueryStart = nextStart + 1;
+      const prev = nextStart > 0 ? word[nextStart - 1] : undefined;
+      outerOpen = prev !== undefined && OPENING_BRACKET_PATTERN.test(prev) ? prev : undefined;
+    } else if (word[nextStart] === "(" && word[nextStart + 1] === "@") {
+      pathQueryStart = nextStart + 2;
+      outerOpen = "(";
+    } else {
+      pathQueryStart = -1;
+      outerOpen = undefined;
+    }
+    outerClose = outerOpen !== undefined ? MATCHING_CLOSING_BRACKET[outerOpen] : undefined;
+    bracketDepth = 0;
+    lineRef = 0;
+    pathClosed = false;
+    pathScannedTo = pathQueryStart;
+  };
+
+  const advancePathScan = (limit: number) => {
+    if (pathQueryStart < 0 || pathClosed) return;
+    for (; pathScannedTo < limit; pathScannedTo += 1) {
+      const char = word[pathScannedTo]!;
+      if (outerOpen !== undefined) {
+        if (outerClose !== undefined ? char === outerOpen : OPENING_BRACKET_PATTERN.test(char)) {
+          bracketDepth += 1;
+        } else if (
+          outerClose !== undefined ? char === outerClose : CLOSING_BRACKET_PATTERN.test(char)
+        ) {
+          bracketDepth -= 1;
+          if (bracketDepth < 0) {
+            pathClosed = true;
+            return;
+          }
+        }
+      }
+      if (
+        lineRef !== 0 &&
+        word.charCodeAt(pathScannedTo) >= 0x060c &&
+        SCRIPT_PUNCTUATION.test(char)
+      ) {
+        pathClosed = true;
+        return;
+      }
+      lineRef = nextLineRefState(lineRef, word, pathScannedTo, pathQueryStart);
+    }
+  };
+
+  const isSegmentOpeningBracketsOnly = (limit: number): boolean => {
+    if (limit <= segmentStart || !segmentOpeningBracketsOnly) return false;
+    for (; segmentScannedTo < limit; segmentScannedTo += 1) {
+      if (!OPENING_BRACKET_PATTERN.test(word[segmentScannedTo]!)) {
+        segmentOpeningBracketsOnly = false;
+        return false;
+      }
+    }
+    return true;
+  };
+
+  resetToken(0);
   for (const match of word.matchAll(MENTION_BOUNDARY)) {
     if (match[0] === "#") {
       // A bracket can introduce a PR in prose or right after script punctuation (`@src，(#123`),
       // but can also belong to an active path (`@docs/说明，草稿/(#123`), skill (`$review(#123`),
       // or absolute path (`请看，/tmp/(#123`).
+      advancePathScan(match.index);
       const activePath =
-        isActivePathPrefix(word.slice(start, match.index)) &&
-        !(
-          segmentStart > start && OPENING_BRACKETS_ONLY.test(word.slice(segmentStart, match.index))
-        );
-      if (!segment.startsWith("/") && !SKILL_PREFIX.test(segment) && !activePath) {
-        start = match.index;
+        pathQueryStart >= 0 &&
+        !pathClosed &&
+        lineRef === 0 &&
+        !(segmentStart > start && isSegmentOpeningBracketsOnly(match.index));
+      if (!segmentStartsWithSlash && !segmentStartsWithSkill && !activePath) {
+        resetToken(match.index);
       }
       continue;
     }
     const next = match.index + match[0].length;
+    const head = word.slice(next, next + 3);
     segmentStart = next;
-    segment = word.slice(next);
-    if (
-      segment.startsWith("#") ||
-      segment.startsWith("@") ||
-      segment.startsWith("(@") ||
-      SKILL_PREFIX.test(segment)
-    ) {
-      start = next;
+    segmentScannedTo = next;
+    segmentOpeningBracketsOnly = true;
+    segmentStartsWithSlash = head.startsWith("/");
+    segmentStartsWithSkill = SKILL_PREFIX.test(head);
+    if (head.startsWith("#") || PATH_PREFIX.test(head) || segmentStartsWithSkill) {
+      resetToken(next);
     }
   }
   return start;
@@ -192,7 +344,7 @@ function detectComposerPullRequestTrigger(token: string, cursor: number) {
   };
 }
 
-// Skill chips also start right after full-width punctuation, as in `请用，$review`.
+// Stop a skill query at script punctuation so prose after it ends the menu.
 const SKILL_TRIGGER_PATTERN = new RegExp(
   String.raw`^\p{Sc}((?:(?!${SCRIPT_PUNCTUATION.source})\S)*)$`,
   "u",
@@ -221,13 +373,20 @@ function detectComposerSkillTrigger(token: string, tokenStart: number, cursor: n
 
 const PATH_TRIGGER_PATTERN = /(?:^|(?<=^\())@(\S*)$/u;
 
-function detectComposerPathTrigger(token: string, tokenStart: number, cursor: number) {
+function detectComposerPathTrigger(
+  token: string,
+  tokenStart: number,
+  cursor: number,
+  precedingChar?: string,
+) {
   const match = PATH_TRIGGER_PATTERN.exec(token);
   if (!match) return null;
   const query = match[1] ?? "";
   if (isLineReferenceQuery(query)) return null;
-  // The `)` that closes `(@src/a.ts)` ends the mention; `(@app/(home)/a.ts` keeps its own pair.
-  if (token[match.index - 1] === "(" && hasClosedOuterParen(query)) {
+  // A closing bracket matching the opening `(` or full-width bracket ends the mention;
+  // balanced inner brackets (`(@app/(home)/a.ts`, `（@docs/说明（草稿）`) stay open.
+  const outerBracket = match.index > 0 ? token[match.index - 1] : precedingChar;
+  if (outerBracket !== undefined && hasClosedOuterBracket(query, outerBracket)) {
     return null;
   }
   return {
@@ -277,7 +436,8 @@ export function detectComposerTrigger(
   if (pullRequestTrigger) return pullRequestTrigger;
   const skillTrigger = detectComposerSkillTrigger(token, tokenStart, cursor);
   if (skillTrigger !== undefined) return skillTrigger;
-  return detectComposerPathTrigger(token, tokenStart, cursor);
+  const precedingChar = tokenStart > wordStart ? text[tokenStart - 1] : undefined;
+  return detectComposerPathTrigger(token, tokenStart, cursor, precedingChar);
 }
 
 /** Sending trims the message, so a trigger after only whitespace still starts it. */
