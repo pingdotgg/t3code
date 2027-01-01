@@ -69,11 +69,12 @@ export type RouteCheck = "answered" | "silent" | "unchecked";
  */
 export type RoutePreflight = "ready" | "refused" | "unprepared" | "silent" | "unchecked";
 
-export type RouteOrder = "responsive" | "saved";
+export type RouteOrder = "responsive" | "saved" | "responsive-in-foreground";
 
 /**
  * "saved" waits for each route's check in saved order instead of giving direct
  * routes a shared head start, trading slower relay fallback for saved priority.
+ * "responsive-in-foreground" is for Android, which stops the timers of a closed app.
  */
 export const ConnectionRouteOrder = Context.Reference<RouteOrder>(
   "@t3tools/client-runtime/connection/driver/ConnectionRouteOrder",
@@ -89,6 +90,9 @@ const ROUTE_CHECK_HEAD_START_MS = 500;
 // farther direct route has answered, a LAN still silent gets only this long,
 // even the one used last: a better-route check moves back to it if it answers.
 const NEARBY_ROUTE_GRACE_MS = 100;
+// A route that failed while others are still silent is tried once more this soon, so a relay that
+// fails once does not wait out the checks of a LAN the device has left and then a retry delay.
+const FAILED_ROUTE_RETRY_MS = 250;
 
 const TICKET_ADDRESS_TTL_NANOS = Duration.toNanosUnsafe("1 hour");
 // How long a socket with headers has to open, and then to become ready, before a socket with a
@@ -104,6 +108,10 @@ export interface ConnectionConnectOptions {
   readonly silentRouteOffset?: number;
   /** Remembered route that keeps its own head start ahead of same-kind peers. */
   readonly prioritizedRouteId?: string;
+  /** Routes silent in the last attempt. They get only as long as a route that is back needs. */
+  readonly silentRouteIds?: ReadonlySet<string>;
+  /** Runs for each route that used up its head start and its check without an answer. */
+  readonly onRouteSilent?: (routeId: string) => void;
   /** Runs for each route that fails, before the attempt goes on with the others. */
   readonly onRouteFailure?: (error: ConnectionAttemptError) => void;
   /** Dials this route alone; the others stay in the entry for a credential it borrows. */
@@ -133,7 +141,8 @@ const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")(functi
   connectRoute: (
     route: ConnectionRoute,
   ) => Effect.Effect<RouteConnection, ConnectionAttemptError, R | Scope.Scope>,
-  routeOrder: RouteOrder = "responsive",
+  routeOrder: Exclude<RouteOrder, "responsive-in-foreground">,
+  pause: (ms: number) => Effect.Effect<void>,
   options?: ConnectionConnectOptions,
 ) {
   const allRoutes = usableRoutes(entry).filter(
@@ -177,12 +186,14 @@ const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")(functi
     // Scoped to this tier so a transient error in the non-cooled tier never skips silent fallbacks
     // in the cooled tier.
     let tierHasTransient = false;
+    let failedRoute: ConnectionRoute | undefined;
     const attemptInTier = (route: ConnectionRoute) =>
       attempt(route).pipe(
         Effect.tap((result) =>
           Effect.sync(() => {
             if (result._tag === "Failure" && result.failure._tag === "ConnectionTransientError") {
               tierHasTransient = true;
+              failedRoute ??= route;
             }
           }),
         ),
@@ -199,8 +210,14 @@ const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")(functi
     const checks = yield* Effect.forEach(routes, (route) => Effect.forkChild(checkRoute(route)));
     const headStart =
       routeOrder === "responsive"
-        ? yield* Effect.forkChild(Effect.sleep(ROUTE_CHECK_HEAD_START_MS))
+        ? yield* Effect.forkChild(pause(ROUTE_CHECK_HEAD_START_MS))
         : undefined;
+    const wasSilent = (route: ConnectionRoute) =>
+      options?.silentRouteIds?.has(connectionRouteId(route.target)) === true;
+    const silentHeadStart =
+      headStart !== undefined && routes.some(wasSilent)
+        ? yield* Effect.forkChild(pause(NEARBY_ROUTE_GRACE_MS))
+        : headStart;
     const isNearby = routes.map((route) => {
       const kind = connectionRouteKind(route);
       return kind === "loopback" || kind === "lan";
@@ -215,7 +232,7 @@ const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")(functi
                 Fiber.join(check).pipe(Effect.filterOrFail((answer) => answer === "answered")),
               ),
           ).pipe(
-            Effect.andThen(Effect.sleep(NEARBY_ROUTE_GRACE_MS)),
+            Effect.andThen(pause(NEARBY_ROUTE_GRACE_MS)),
             Effect.catch(() => Effect.never),
             Effect.raceFirst(Fiber.join(headStart)),
             Effect.forkChild,
@@ -233,7 +250,11 @@ const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")(functi
           end += 1;
         }
       }
-      const patience = isNearby[start] ? nearbyHeadStart : headStart;
+      const patience = routes.slice(start, end).every(wasSilent)
+        ? silentHeadStart
+        : isNearby[start]
+          ? nearbyHeadStart
+          : headStart;
       if (end - start === 1) {
         const route = routes[start]!;
         const checked = Fiber.join(checks[start]!);
@@ -284,20 +305,46 @@ const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")(functi
       }
       start = end;
     }
-    while (silent.length > 0) {
-      const { candidate, position, check } = yield* Effect.raceAllFirst(
-        silent.map((candidate, position) =>
-          Fiber.join(checks[candidate.index]!).pipe(
-            Effect.map((check) => ({ candidate, position, check })),
-          ),
+    // Once every check has ended, a new attempt is better: it also checks the silent routes again.
+    let retry =
+      failedRoute !== undefined &&
+      silent.some(({ index }) => checks[index]!.pollUnsafe() === undefined)
+        ? yield* pause(FAILED_ROUTE_RETRY_MS).pipe(
+            Effect.andThen(attemptInTier(failedRoute)),
+            Effect.forkIn(attemptScope),
+          )
+        : undefined;
+    while (silent.length > 0 || retry !== undefined) {
+      const checked = yield* Effect.raceAllFirst([
+        ...silent.map((candidate) =>
+          Fiber.join(checks[candidate.index]!).pipe(Effect.map((check) => ({ candidate, check }))),
         ),
-      );
-      silent.splice(position, 1);
-      if (check === "silent") {
-        stillSilent.push(candidate);
-        continue;
+        ...(retry === undefined ? [] : [Fiber.join(retry).pipe(Effect.as(undefined))]),
+      ]);
+      if (checked !== undefined) {
+        silent.splice(silent.indexOf(checked.candidate), 1);
+        if (checked.check === "silent") {
+          options?.onRouteSilent?.(connectionRouteId(checked.candidate.route.target));
+          stillSilent.push(checked.candidate);
+          continue;
+        }
       }
-      const result = yield* attemptInTier(candidate.route);
+      if (retry !== undefined) {
+        const retried = retry.pollUnsafe();
+        if (retried !== undefined && Exit.isSuccess(retried)) {
+          const result = retried.value;
+          if (result._tag === "Success") return { ...result.success, refusedRouteIds };
+          if (result.failure.reason === "unsupported") return yield* result.failure;
+        } else {
+          // Closing a socket mid-handshake can take a second, which the answered route does not wait.
+          yield* Fiber.interrupt(retry).pipe(
+            Effect.forkIn(attemptScope, { startImmediately: true }),
+          );
+        }
+        retry = undefined;
+      }
+      if (checked === undefined) continue;
+      const result = yield* attemptInTier(checked.candidate.route);
       if (result._tag === "Success") return { ...result.success, refusedRouteIds };
       if (result.failure.reason === "unsupported") return yield* result.failure;
     }
@@ -639,6 +686,9 @@ export const make = Effect.gen(function* () {
       "connection.route.count": connectionRoutes(entry).length,
     });
     yield* reportProgress({ stage: "preparing" });
+    // Without timers a head start would never end: a closed app uses "saved", and closing the app
+    // ends every wait.
+    const inForeground = routeOrder === "responsive-in-foreground";
     return yield* connectOverRoutes(
       entry,
       (route) => checkRoute(entry, route),
@@ -681,7 +731,9 @@ export const make = Effect.gen(function* () {
         }
         return { prepared, session } satisfies RouteConnection;
       }),
-      routeOrder,
+      !inForeground ? routeOrder : appState?.current() === "background" ? "saved" : "responsive",
+      (ms) =>
+        inForeground ? appClosed.pipe(Effect.timeoutOption(ms), Effect.asVoid) : Effect.sleep(ms),
       options,
     );
   });
