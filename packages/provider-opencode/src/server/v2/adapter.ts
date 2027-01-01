@@ -234,6 +234,8 @@ interface ActiveTurn {
   /** Tools whose permission was still unanswered when Stop was pressed, so they never ran. */
   stoppedAwaitingApproval: Set<string> | undefined;
   unsent: boolean;
+  /** `startTurn` is still sending the message, so an idle session may yet run it. */
+  submitting: boolean;
   /** T3's own prompt. Messages delivered before it make the turn start earlier in history. */
   promptId: string | undefined;
   /** OpenCode queued `promptId`, so it runs even if its request is cut off. */
@@ -2263,6 +2265,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       stoppedJobs: undefined,
       stoppedAwaitingApproval: undefined,
       unsent: false,
+      submitting: false,
       promptId: undefined,
       promptQueued: false,
       awaitingFirstMessage: false,
@@ -5497,6 +5500,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       ) {
         return;
       }
+      // Read before the active sessions: a prompt answered in between starts a run they don't list.
+      const submitting = new Set(
+        running.flatMap(([, { active }]) => (active?.submitting === true ? [active] : [])),
+      );
       const active = { ...(yield* client.session.active()) };
       for (const sessionId of busy) if (!(sessionId in active)) busy.delete(sessionId);
       for (const state of threads.values()) {
@@ -5556,6 +5563,14 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             if (state.active !== turn) return;
             if (sessionId in active) {
               return yield* clearHeldEnd(turn);
+            }
+            // The new stream brings this run's events, or its failed request ends the turn.
+            if (
+              ended === undefined &&
+              (turn.submitting || submitting.has(turn)) &&
+              !turn.interrupted
+            ) {
+              return;
             }
             if (settlesLost) yield* settleLost(state, turn);
             if (ended?.outcome === "missing") {
@@ -7433,7 +7448,13 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           );
           if (started === undefined) return;
           const { state, sessionId, turn, promptId } = started;
+          turn.submitting = true;
           yield* submit(sessionId, turnInput, state, turn, promptId).pipe(
+            Effect.ensuring(
+              Effect.sync(() => {
+                turn.submitting = false;
+              }),
+            ),
             // Forget externally deleted sessions so the next turn recreates them with handoff.
             Effect.catchTags({
               SessionNotFoundError: () =>
