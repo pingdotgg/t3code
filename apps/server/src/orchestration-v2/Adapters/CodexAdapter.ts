@@ -10747,8 +10747,8 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 (entry) => sentContext?.[entry.key]?.value !== entry.text,
               );
               const clientUserMessageId = turnInput.message.messageId;
-              // Codex can record a steer it answered with an error; a retry would send it twice.
-              if (activeTurn.lastRecordedSteer?.messageId === clientUserMessageId) return;
+              // A steer can be retried after Codex recorded it; sending it again would repeat it.
+              if (activeTurn.recordedSteerIds?.has(clientUserMessageId)) return;
               // Register before sending: Codex can record the steer before it answers the request.
               const pendingSteers = (activeTurn.pendingSteers ??= new Map());
               const pendingSteer = {

@@ -15,6 +15,7 @@ export interface CodexSteerState {
       readonly message: ProviderAdapter.ProviderAdapterTurnMessage;
     }
   >;
+  recordedSteerIds?: Set<string>;
   lastRecordedSteer?: ProviderAdapter.ProviderAdapterTurnMessage;
   carriedSteersRecorded?: true;
 }
@@ -29,6 +30,7 @@ export function recordCodexSteers(
   const steer = context.pendingSteers?.get(clientId);
   if (steer !== undefined) {
     context.pendingSteers?.delete(clientId);
+    (context.recordedSteerIds ??= new Set()).add(clientId);
     // Codex reads a finished task's notice mid-turn, but the user's prompt still drives Tab suggestions.
     if (steer.message.delegatedCompletion === undefined) context.lastRecordedSteer = steer.message;
     return [{ ...steer.update, status: "completed", atPromptStart: true }];
