@@ -5085,6 +5085,7 @@
   "4de003568e8815a2": "Checking machine resources",
   "f78afb774a96163b": "Resource checks are still running. You can choose a machine in the composer.",
   "07d96b279f79c972": "Choose a machine to continue",
+  "1bee7513669f85b3": "No eligible machine can accept the attached files. Choose a machine in the composer or remove the files.",
   "bab76e798ed2c746": "No machine can read every attached thread. Choose a machine in the composer or remove the threads.",
   "9c1ce0ddc95aba57": "No eligible machine has available resources. Choose a machine in the composer to override.",
   "82421569f3db4125": "Approval declined. Your message changed, so it wasn't sent.",

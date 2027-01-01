@@ -197,7 +197,7 @@ export function joinPreparedImagesToDraft<T>(insert: () => T): T {
   }
 }
 
-function composerSendSettingsChanged(
+export function composerSendSettingsChanged(
   before: ComposerThreadDraftState | null,
   after: ComposerThreadDraftState | null,
 ): boolean {

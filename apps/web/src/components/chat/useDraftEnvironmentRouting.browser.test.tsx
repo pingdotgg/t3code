@@ -30,6 +30,7 @@ import { threadContextRecord } from "@t3tools/shared/composerContextReferences";
 import { expect, it, vi } from "vite-plus/test";
 
 import { act, render } from "../../../test/render";
+import { toastManager } from "../ui/toast";
 import { DraftId, useComposerDraftStore } from "../../composerDraftStore";
 import { useDraftEnvironmentRouting } from "./useDraftEnvironmentRouting";
 import { appAtomRegistry, AppAtomRegistryProvider } from "../../rpc/atomRegistry";
@@ -629,6 +630,189 @@ it("excludes a machine whose attachment limit rejects an attached file from bala
   expect(store.getComposerDraft(draftId)?.files).toEqual([
     expect.objectContaining({ id: "file-large", file: localFile }),
   ]);
+});
+
+it.each(["model", "runtimeMode", "interactionMode"] as const)(
+  "aborts the machine switch when the same provider's %s changes while waiting",
+  async (change) => {
+    const { a, b, draftId, input, store } = setup();
+    let settleSelection: (environmentId: EnvironmentId | null) => void = () => {};
+    resources.refreshSelection.mockImplementation(
+      () =>
+        new Promise<EnvironmentId | null>((resolve) => {
+          settleSelection = resolve;
+        }),
+    );
+    const onPrepared = vi.fn();
+    const props = { ...input, draftThread: store.getDraftSession(draftId) };
+    await using screen = await render(<Harness input={props} onPrepared={onPrepared} />);
+    await screen.getByRole("button", { name: "Send" }).click();
+    await vi.waitFor(() => expect(resources.refreshSelection).toHaveBeenCalledWith([a, b]));
+    await act(async () => {
+      if (change === "model")
+        store.setModelSelection(
+          draftId,
+          createModelSelection(ProviderInstanceId.make("codex"), "gpt-6.1-sol"),
+        );
+      else if (change === "runtimeMode") store.setRuntimeMode(draftId, "full-access");
+      else store.setInteractionMode(draftId, "plan");
+    });
+    expect(store.getDraftSession(draftId)?.environmentId).toBe(a);
+    await act(async () => settleSelection(b));
+    await vi.waitFor(() => expect(onPrepared).toHaveBeenCalledWith("changed"));
+    expect(store.getDraftSession(draftId)?.environmentId).toBe(a);
+    expect(store.getDraftSession(draftId)?.loadBalancedEnvironmentId).toBe(a);
+  },
+);
+
+it("moves the draft to another machine after the upload completes while waiting", async () => {
+  const { a, b, draftId, input, store } = setup();
+  const localFile = new File(["hello"], "notes.txt", { type: "text/plain" });
+  store.addFiles(draftId, [
+    {
+      type: "file",
+      id: "file-uploading",
+      name: "notes.txt",
+      mimeType: "text/plain",
+      sizeBytes: localFile.size,
+      file: localFile,
+    },
+  ]);
+  let settleSelection: (environmentId: EnvironmentId | null) => void = () => {};
+  resources.refreshSelection.mockImplementation(
+    () =>
+      new Promise<EnvironmentId | null>((resolve) => {
+        settleSelection = resolve;
+      }),
+  );
+  const onPrepared = vi.fn();
+  const props = {
+    ...input,
+    automaticEnvironment: true,
+    composerHasAttachments: true,
+    draftThread: store.getDraftSession(draftId),
+  };
+  await using screen = await render(<Harness input={props} onPrepared={onPrepared} />);
+  await screen.getByRole("button", { name: "Send" }).click();
+  await vi.waitFor(() => expect(resources.refreshSelection).toHaveBeenCalledWith([a, b]));
+  await act(async () => {
+    store.setFileUpload(draftId, "file-uploading", a, "upload-1");
+  });
+  expect(store.getComposerDraft(draftId)?.files).toEqual([
+    expect.objectContaining({
+      id: "file-uploading",
+      file: localFile,
+      uploadedAttachmentId: "upload-1",
+    }),
+  ]);
+  await act(async () => settleSelection(b));
+  await vi.waitFor(() => expect(onPrepared).toHaveBeenCalledWith(true));
+  expect(store.getDraftSession(draftId)).toMatchObject({
+    environmentId: b,
+    loadBalancedEnvironmentId: b,
+  });
+  expect(store.getComposerDraft(draftId)?.files).toEqual([
+    expect.objectContaining({ id: "file-uploading", file: localFile }),
+  ]);
+});
+
+it("warns about the file limit when only attached files leave no eligible machine", async () => {
+  const { a, b, draftId, input, store } = setup();
+  const smallLimit = serverConfigWithFileLimit(PROVIDER_SEND_TURN_MAX_FILE_BYTES);
+  const environmentById = new Map(input.environmentById);
+  for (const environmentId of [a, b]) {
+    environmentById.set(environmentId, {
+      ...environmentById.get(environmentId)!,
+      serverConfig: smallLimit,
+    });
+  }
+  resources.preparedConnections = new Map([
+    [a, directConnection(a)],
+    [b, relayConnection(b)],
+  ]);
+  resources.resetPreparedConnectionsAtom();
+  const localFile = new File(["large"], "archive.bin", { type: "application/octet-stream" });
+  store.addFiles(draftId, [
+    {
+      type: "file",
+      id: "file-large",
+      name: "archive.bin",
+      mimeType: "application/octet-stream",
+      sizeBytes: PROVIDER_SEND_TURN_MAX_FILE_BYTES + 1,
+      file: localFile,
+    },
+  ]);
+  resources.refreshSelection.mockResolvedValue(null);
+  const toastSpy = vi.spyOn(toastManager, "add").mockImplementation(() => "");
+  const onPrepared = vi.fn();
+  await using screen = await render(
+    <Harness
+      input={{
+        ...input,
+        draftThread: store.getDraftSession(draftId),
+        environmentById,
+        composerHasAttachments: true,
+      }}
+      onPrepared={onPrepared}
+    />,
+  );
+  await screen.getByRole("button", { name: "Send" }).click();
+  await vi.waitFor(() => expect(onPrepared).toHaveBeenCalledWith(false));
+
+  expect(toastSpy.mock.calls.at(-1)?.[0]).toMatchObject({
+    type: "warning",
+    description:
+      "No eligible machine can accept the attached files. Choose a machine in the composer or remove the files.",
+  });
+  expect(resources.refreshSelection).toHaveBeenCalledWith([]);
+  expect(store.getDraftSession(draftId)?.environmentId).toBe(a);
+  toastSpy.mockRestore();
+});
+
+it("still warns about unavailable resources when a machine accepts the files", async () => {
+  const { a, draftId, input, store } = setup();
+  const environmentById = new Map(input.environmentById);
+  environmentById.set(a, {
+    ...environmentById.get(a)!,
+    serverConfig: serverConfigWithFileLimit(PROVIDER_SEND_TURN_MAX_FILE_BYTES),
+  });
+  resources.preparedConnections = new Map([[a, directConnection(a)]]);
+  resources.resetPreparedConnectionsAtom();
+  store.addFiles(draftId, [
+    {
+      type: "file",
+      id: "file-large",
+      name: "archive.bin",
+      mimeType: "application/octet-stream",
+      sizeBytes: 5,
+      file: new File(["large"], "archive.bin", { type: "application/octet-stream" }),
+    },
+  ]);
+  resources.refreshSelection.mockResolvedValue(null);
+  const toastSpy = vi.spyOn(toastManager, "add").mockImplementation(() => "");
+  const onPrepared = vi.fn();
+  await using screen = await render(
+    <Harness
+      input={{
+        ...input,
+        draftThread: store.getDraftSession(draftId),
+        logicalProjectEnvironments: input.logicalProjectEnvironments.filter(
+          (candidate) => candidate.environmentId === a,
+        ),
+        environmentById,
+        composerHasAttachments: true,
+      }}
+      onPrepared={onPrepared}
+    />,
+  );
+  await screen.getByRole("button", { name: "Send" }).click();
+  await vi.waitFor(() => expect(onPrepared).toHaveBeenCalledWith(false));
+  expect(toastSpy.mock.calls.at(-1)?.[0]).toMatchObject({
+    type: "warning",
+    description:
+      "No eligible machine has available resources. Choose a machine in the composer to override.",
+  });
+  toastSpy.mockRestore();
 });
 
 it("still routes an attached draft to a machine that accepts every file", async () => {

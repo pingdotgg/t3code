@@ -1,3 +1,4 @@
+import { composerSendSettingsChanged } from "./preparingComposerImages";
 import { useAtomValue } from "@effect/atom-react";
 import { useMessages, msg, useGT } from "gt-react";
 import { pastedSecretReferenceFiles } from "@t3tools/client-runtime/secret-request";
@@ -145,6 +146,7 @@ const sameComposerDraftContent = (
   after: ComposerThreadDraftState | null,
 ) =>
   !composerDraftContentChanged(before, after) &&
+  !composerSendSettingsChanged(before, after) &&
   (before === after ||
     (before != null &&
       after != null &&
@@ -210,6 +212,7 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
       (!hasRestoredFile &&
         !draftThread?.promotedTo &&
         environmentById.get(balancedId)?.connection.phase !== "connected"));
+  const rejectedByFiles: EnvironmentId[] = [];
   const eligibleEnvironmentIds = automaticEnvironment
     ? logicalProjectEnvironments
         .filter((candidate, index) => {
@@ -242,12 +245,14 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
           if (!providerReady) return false;
           if (draftFiles.length === 0) return true;
           const preparedConnection = Option.getOrNull(preparedConnections[index] ?? Option.none());
-          return acceptsDraftFiles(
+          const accepted = acceptsDraftFiles(
             draftFiles,
             candidate.environmentId,
             environment,
             preparedConnection,
           );
+          if (!accepted) rejectedByFiles.push(candidate.environmentId);
+          return accepted;
         })
         .toSorted((a, b) => {
           if (a.isPrimary !== b.isPrimary) return a.isPrimary ? -1 : 1;
@@ -398,6 +403,14 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
           ...loadBalancingSendWarning(
             {
               pending: false,
+              filesBlocked:
+                loadBalancingCandidates.length === 0 &&
+                environmentsReadingEveryThread({
+                  threadContexts: referencedThreadContexts,
+                  candidateEnvironmentIds: rejectedByFiles,
+                  draftEnvironmentId,
+                  linkedEnvironments,
+                }).length > 0,
               threadContexts: referencedThreadContexts,
               candidateEnvironmentIds: loadBalancingCandidates,
               draftEnvironmentId,
