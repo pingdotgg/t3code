@@ -1286,19 +1286,22 @@ function claudeRulesMayCoverMcpTool(input: {
 }): (tool: string) => boolean {
   const prefix = claudeMcpToolPrefix(input.server);
   const config = input.statuses.find((status) => status.name === input.server)?.config;
-  // Aliases: the URL host (`mcp_example_com`), a name ending in a hash, a connector's id (a UUID or
-  // `mcpsrv_*`), or its claude.ai name. Another server's own name can equal one of the first two.
+  // Aliases: the URL host (`mcp_example_com`), a name ending in a hash, a connector's id (a UUID with `-` or
+  // `_`, or `mcpsrv_*`), or a connector's name with or without `claude_ai_`.
   const hostAlias =
     config !== undefined && "url" in config && URL.canParse(config.url)
       ? claudeMcpToolNamePart(new URL(config.url).hostname.replace(/\.$/, ""))
       : undefined;
-  const connectorAlias = prefix.startsWith("mcp__claude_ai_") ? /^mcpsrv_/ : /^(mcpsrv|claude_ai)_/;
+  const isConnector = prefix.startsWith("mcp__claude_ai_");
+  const mayBeConnectorAlias = (name: string) =>
+    name.startsWith("mcpsrv_") ||
+    (isConnector ? `mcp__claude_ai_${name}__` === prefix : name.startsWith("claude_ai_"));
   const mayBeAlias = (name: string) =>
     config === undefined ||
     `mcp__${name}__` === prefix ||
     name === hostAlias ||
-    /-[0-9a-f]{8,}$/.test(name) ||
-    (connectorAlias.test(name) &&
+    /-[0-9a-f]{8,}$|_[0-9a-f]{12}$/.test(name) ||
+    (mayBeConnectorAlias(name) &&
       !input.statuses.some((status) => claudeMcpToolPrefix(status.name) === `mcp__${name}__`));
   const rules = input.rules
     .filter((entry) => input.behaviors.includes(entry.behavior) && entry.notInEffect !== true)

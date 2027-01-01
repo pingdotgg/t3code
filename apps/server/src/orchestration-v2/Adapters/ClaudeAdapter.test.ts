@@ -6676,6 +6676,7 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
     },
     ...[
       "mcp__2cd180e1-ecb6-5156-82c8-41224ae6346e",
+      "mcp__2cd180e1_ecb6_5156_82c8_41224ae6346e",
       "mcp__mcpsrv_01AbCdEf",
       "mcp__claude_ai_Probe",
     ].map((rule) => ({
@@ -6684,6 +6685,13 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
       called: false,
       readOnly: false,
     })),
+    {
+      case: "a deny rule for a claude.ai connector without its claude_ai_ prefix",
+      server: "claude.ai Probe",
+      rules: [{ behavior: "deny", rule: "mcp__Probe" }],
+      called: false,
+      readOnly: false,
+    },
     {
       // Recorded from Claude Code 2.1.358: this rule also covers a server at https://probe.example.com.
       case: "a deny rule for the server's URL host, which another server is named after",
