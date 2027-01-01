@@ -2,6 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { createIssueCommentPager } from "@t3tools/client-runtime/state/issues";
 import { executeAtomQuery, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import { visibleLinkedThreads } from "@t3tools/client-runtime/state/threads";
 import { workflowRunsAboutIssue } from "@t3tools/client-runtime/workflows";
 import type {
   IssueActor,
@@ -11,6 +12,7 @@ import type {
   IssueEventReference,
   IssueReaction,
   IssueState,
+  IssueSummary,
 } from "@t3tools/contracts/issue";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg, plural, part } from "gt-i18n";
@@ -34,12 +36,13 @@ import {
   issues,
 } from "../../state/forge.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { environmentProjects } from "../../state/threads.ts";
+import { environmentProjects, environmentThreadShells } from "../../state/threads.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { KeyboardInset } from "../../ui/KeyboardInset.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { type MenuItem, NavigationBar } from "../../ui/NavigationBar.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
+import { RelativeTimeText } from "../../ui/RelativeTimeText.tsx";
 import { RemoteImage } from "../../ui/RemoteImage.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
@@ -47,12 +50,7 @@ import { copyText, shareUrl } from "../../ui/uikit.ts";
 import { ForgeChangeRequest, ForgeMarkdown } from "../forge/ForgeMarkdown.tsx";
 import { CommentComposer, LabelPills, ListMessage, TextButton } from "../forge/ForgeUI.tsx";
 import { ReactionPills } from "../forge/ReactionPills.tsx";
-import {
-  closedAgo,
-  formatCompactRelativeTime,
-  formatRelativeTimeSentence,
-  openedAgo,
-} from "@t3tools/client-runtime/relative-time";
+import { closedAgo, openedAgo } from "@t3tools/client-runtime/relative-time";
 import { pullRequestStatus, toneColor } from "../pull-requests/pullRequestPresentation.ts";
 import {
   type IssueParams,
@@ -71,13 +69,12 @@ type IssueAccess = NonNullable<ReturnType<typeof useIssueAccess>>;
 
 type Rows = {
   identity: {
-    readonly detail: IssueDetail;
+    readonly issue: IssueSummary;
     readonly access: IssueAccess | null;
     readonly busy: boolean;
-    readonly nowMs: number;
   };
   error: { readonly message: string };
-  loading: Record<string, never>;
+  loading: { readonly identified: boolean };
   description: { readonly detail: IssueDetail; readonly canReact: boolean };
   linkedPullRequests: { readonly detail: IssueDetail };
   linkedThreads: { readonly detail: IssueDetail };
@@ -85,8 +82,8 @@ type Rows = {
   heading: { readonly title: string };
   older: { readonly loading: boolean; readonly disabled: boolean };
   empty: Record<string, never>;
-  comment: { readonly comment: IssueComment; readonly canReact: boolean; readonly nowMs: number };
-  event: { readonly event: IssueEvent; readonly sentence: string; readonly nowMs: number };
+  comment: { readonly comment: IssueComment; readonly canReact: boolean };
+  event: { readonly event: IssueEvent; readonly sentence: string };
   message: { readonly icon: string; readonly title: string; readonly detail: string };
 };
 
@@ -196,14 +193,10 @@ function Identity(props: Rows["identity"]) {
   const theme = useTheme();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const { params } = useIssueContext();
-  const { detail, access } = props;
-  const { nowMs } = props;
-  const age = detail.closedAt
-    ? formatRelativeTimeSentence(detail.closedAt, closedAgo, m, nowMs)
-    : formatRelativeTimeSentence(detail.createdAt, openedAgo, m, nowMs);
+  const { issue, access } = props;
   return (
     <View layout={{ gap: 12, paddingBottom: 20 }}>
-      <StateControl state={detail.state} states={access?.states ?? []} busy={props.busy} />
+      <StateControl state={issue.state} states={access?.states ?? []} busy={props.busy} />
       <Text
         fontSize={20}
         fontWeight="bold"
@@ -211,10 +204,10 @@ function Identity(props: Rows["identity"]) {
         numberOfLines={0}
         lineHeight={28}
       >
-        {detail.title}
+        {issue.title}
       </Text>
       <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-        <Avatar actor={detail.author} size={20} />
+        <Avatar actor={issue.author} size={20} />
         <Text
           fontSize={12}
           fontWeight="medium"
@@ -223,21 +216,24 @@ function Identity(props: Rows["identity"]) {
           iosRenderer="label"
           layout={{ flex: 1 }}
         >
-          {detail.author?.login ?? m(msg("Unknown author"))}
+          {issue.author?.login ?? m(msg("Unknown author"))}
         </Text>
-        {age ? (
-          <Text fontSize={11} color={theme.secondary} numberOfLines={1} iosRenderer="label">
-            {age}
-          </Text>
-        ) : null}
+        <RelativeTimeText
+          timestamp={issue.closedAt ?? issue.createdAt}
+          sentence={issue.closedAt ? closedAgo : openedAgo}
+          fontSize={11}
+          color={theme.secondary}
+          numberOfLines={1}
+          iosRenderer="label"
+        />
       </View>
-      {detail.labels.length > 0 || access?.labels === true ? (
+      {issue.labels.length > 0 || access?.labels === true ? (
         <View layout={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
-          <LabelPills labels={detail.labels} />
+          <LabelPills labels={issue.labels} />
           {access?.labels === true ? (
             <SmallChip
               label={
-                detail.labels.length
+                issue.labels.length
                   ? m(msg({ context: "verb, edits labels" })`Edit`)
                   : m(msg("Add labels"))
               }
@@ -251,12 +247,12 @@ function Identity(props: Rows["identity"]) {
         <Text fontSize={12} color={theme.secondary}>
           {m(msg("Assignees"))}
         </Text>
-        {detail.assignees.length === 0 ? (
+        {issue.assignees.length === 0 ? (
           <Text fontSize={12} color={theme.secondary}>
             {m(msg({ context: "no assignees" })`none`)}
           </Text>
         ) : null}
-        {detail.assignees.map((actor) => (
+        {issue.assignees.map((actor) => (
           <View key={actor.login} layout={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
             <Avatar actor={actor} size={18} />
             <Text fontSize={12} fontWeight="medium" color={theme.foreground}>
@@ -267,7 +263,7 @@ function Identity(props: Rows["identity"]) {
         {access?.assignees === true ? (
           <SmallChip
             label={
-              detail.assignees.length
+              issue.assignees.length
                 ? m(msg({ context: "verb, edits assignees" })`Edit`)
                 : m(msg({ context: "verb, assigns people to an issue" })`Assign`)
             }
@@ -328,10 +324,7 @@ function LoadingRow() {
   );
 }
 
-/**
- * Before the first read lands. apps/mobile has the list row's summary to show by then; the trial
- * opens issues without it, so the identity block is a placeholder too.
- */
+/** An issue opened from a link has no list row to show, so its identity is a placeholder too. */
 function IssueSkeleton() {
   return (
     <View layout={{ gap: 12 }}>
@@ -485,9 +478,19 @@ function LinkedThreads(props: Rows["linkedThreads"]) {
       },
     }),
   );
+  const hiddenKeys = useAtomValue(environmentThreadShells.hiddenThreadKeysAtom);
+  const hidingAnywhere = useAtomValue(environmentThreadShells.anyEnvironmentHidingAtom);
+  const loadedThreadRefs = useAtomValue(
+    environmentThreadShells.environmentThreadRefsAtom(environmentId),
+  );
   const projects = useAtomValue(environmentProjects.projectsAtom);
-  // The trial hides no thread tags, so every linked thread is shown.
-  const threads = AsyncResult.getOrElse(relations, () => null)?.threads ?? [];
+  const threads = visibleLinkedThreads(
+    AsyncResult.getOrElse(relations, () => null)?.threads ?? [],
+    environmentId,
+    loadedThreadRefs,
+    hiddenKeys,
+    hidingAnywhere,
+  );
   if (threads.length === 0) return null;
   return (
     <View layout={{ gap: 8, paddingBottom: 20 }}>
@@ -597,9 +600,7 @@ function CommentRow(props: Rows["comment"]) {
           >
             {comment.author?.login ?? m(msg("Unknown author"))}
           </Text>
-          <Text fontSize={11} color={theme.tertiary}>
-            {formatCompactRelativeTime(comment.createdAt, m, props.nowMs)}
-          </Text>
+          <RelativeTimeText timestamp={comment.createdAt} fontSize={11} color={theme.tertiary} />
         </View>
         {comment.body.trim() === "" ? null : <ForgeMarkdown text={comment.body} />}
         {comment.reactions !== undefined ? (
@@ -665,9 +666,7 @@ function EventRow(props: Rows["event"]) {
       {source === undefined ? null : (
         <Icon name="arrow.up.right" size={10} color={theme.primaryText} />
       )}
-      <Text fontSize={11} color={theme.tertiary}>
-        {formatCompactRelativeTime(event.createdAt, m, props.nowMs)}
-      </Text>
+      <RelativeTimeText timestamp={event.createdAt} fontSize={11} color={theme.tertiary} />
     </View>
   );
   return source === undefined ? (
@@ -679,15 +678,10 @@ function EventRow(props: Rows["event"]) {
 
 const renderers: ListRenderers<Rows> = {
   identity: ({ item }) => (
-    <Identity
-      detail={item.data.detail}
-      access={item.data.access}
-      busy={item.data.busy}
-      nowMs={item.data.nowMs}
-    />
+    <Identity issue={item.data.issue} access={item.data.access} busy={item.data.busy} />
   ),
   error: ({ item }) => <ErrorRow message={item.data.message} />,
-  loading: () => <IssueSkeleton />,
+  loading: ({ item }) => (item.data.identified ? <LoadingRow /> : <IssueSkeleton />),
   description: ({ item }) => (
     <Description detail={item.data.detail} canReact={item.data.canReact} />
   ),
@@ -697,12 +691,8 @@ const renderers: ListRenderers<Rows> = {
   heading: ({ item }) => <Heading title={item.data.title} />,
   older: ({ item }) => <OlderRow loading={item.data.loading} disabled={item.data.disabled} />,
   empty: () => <EmptyRow />,
-  comment: ({ item }) => (
-    <CommentRow comment={item.data.comment} canReact={item.data.canReact} nowMs={item.data.nowMs} />
-  ),
-  event: ({ item }) => (
-    <EventRow event={item.data.event} sentence={item.data.sentence} nowMs={item.data.nowMs} />
-  ),
+  comment: ({ item }) => <CommentRow comment={item.data.comment} canReact={item.data.canReact} />,
+  event: ({ item }) => <EventRow event={item.data.event} sentence={item.data.sentence} />,
   message: ({ item }) => (
     <ListMessage icon={item.data.icon} title={item.data.title} detail={item.data.detail} />
   ),
@@ -716,7 +706,6 @@ function IssueDetailsInspectorPane(props: {
   readonly detail: IssueDetail;
   readonly access: IssueAccess | null;
   readonly busy: boolean;
-  readonly nowMs: number;
   readonly params: IssueParams;
   readonly moveTo: (state: string) => void;
   readonly loadOlder: () => void;
@@ -736,7 +725,7 @@ function IssueDetailsInspectorPane(props: {
           }}
         />
         <ScrollPage gap={16} paddingTop={12} paddingBottom={24} paddingHorizontal={16}>
-          <Identity detail={detail} access={props.access} busy={props.busy} nowMs={props.nowMs} />
+          <Identity issue={detail} access={props.access} busy={props.busy} />
           {detail.linkedPullRequests.length > 0 ? <LinkedPullRequests detail={detail} /> : null}
           <LinkedThreads detail={detail} />
         </ScrollPage>
@@ -748,16 +737,19 @@ function IssueDetailsInspectorPane(props: {
 export function IssueScreen() {
   const route = useRoute().params as DetailRoutes["Issue"];
   const params = useMemo(() => issueIdentity(route), [route]);
-  return <IssueRoute params={params} />;
+  return <IssueRoute params={params} initialSummary={route.initialSummary ?? null} />;
 }
 
-function IssueRoute(props: { readonly params: IssueParams }) {
+function IssueRoute(props: {
+  readonly params: IssueParams;
+  readonly initialSummary: IssueSummary | null;
+}) {
   const m = useMessages();
   const theme = useTheme();
   const insets = useSafeArea("left", "right");
   const bottomInset = useBottomInset();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
-  const { params } = props;
+  const { params, initialSummary } = props;
   const target = useMemo(() => issueTarget(params), [params]);
   const connected = useIssueConnected(params.environmentId);
   const detailAtom = issues.detail(target);
@@ -811,9 +803,17 @@ function IssueRoute(props: { readonly params: IssueParams }) {
 
   // The native List owns its rows outside React.
   useEffect(() => {
-    const nowMs = Date.now();
     if (detail === null) {
       rows.replaceData([
+        ...(initialSummary === null
+          ? []
+          : [
+              {
+                type: "identity" as const,
+                key: "identity",
+                data: { issue: initialSummary, access: null, busy: false },
+              },
+            ]),
         detailError && !detailResult.waiting
           ? {
               type: "message",
@@ -824,7 +824,7 @@ function IssueRoute(props: { readonly params: IssueParams }) {
                 detail: detailError,
               },
             }
-          : { type: "loading", key: "loading", data: NO_DATA },
+          : { type: "loading", key: "loading", data: { identified: initialSummary !== null } },
       ]);
       return;
     }
@@ -833,7 +833,7 @@ function IssueRoute(props: { readonly params: IssueParams }) {
       {
         type: "identity",
         key: "identity",
-        data: { detail, access, busy: busy === "state", nowMs },
+        data: { issue: detail, access, busy: busy === "state" },
       },
       ...(shownError === null
         ? []
@@ -871,12 +871,12 @@ function IssueRoute(props: { readonly params: IssueParams }) {
           ? {
               type: "comment" as const,
               key: `comment:${entry.comment.id}`,
-              data: { comment: entry.comment, canReact, nowMs },
+              data: { comment: entry.comment, canReact },
             }
           : {
               type: "event" as const,
               key: `event:${entry.event.id}`,
-              data: { event: entry.event, sentence: entry.sentence, nowMs },
+              data: { event: entry.event, sentence: entry.sentence },
             },
       ),
     ]);
@@ -889,6 +889,7 @@ function IssueRoute(props: { readonly params: IssueParams }) {
     detail,
     detailError,
     detailResult.waiting,
+    initialSummary,
     loadingOlder,
     m,
     nextCursor,
@@ -986,7 +987,6 @@ function IssueRoute(props: { readonly params: IssueParams }) {
                   detail={detail}
                   access={access}
                   busy={busy === "state"}
-                  nowMs={Date.now()}
                   params={params}
                   moveTo={moveTo}
                   loadOlder={loadOlder}
@@ -1025,7 +1025,7 @@ function IssueRoute(props: { readonly params: IssueParams }) {
         <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
           <NavigationBar
             title={{
-              text: detail?.displayKey ?? params.issueKey,
+              text: (detail ?? initialSummary)?.displayKey ?? params.issueKey,
               subtitle: connected ? params.scope : m(msg`${{ scope: params.scope }} · Offline`),
             }}
             {...(canUseInspector && detail !== null

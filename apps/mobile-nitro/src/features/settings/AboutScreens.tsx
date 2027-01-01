@@ -1,9 +1,11 @@
 import { useAtomValue } from "@effect/atom-react";
+import { appCommitUrl, COMMIT_TAP_COUNT } from "@t3tools/client-runtime/app-commit";
+import { storeReviewUrl } from "@t3tools/client-runtime/app-store";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { formatBytes } from "@t3tools/shared/formatBytes";
 import { msg } from "gt-i18n";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Platform } from "nitro-ui-core";
 import { useNavigation, useRoute } from "nitro-ui-navigation";
 import type { StackNavigationProp } from "nitro-ui-navigation";
@@ -28,6 +30,7 @@ import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { copyText, hitchRecorder, shareFile } from "../../ui/uikit.ts";
 import { WebView } from "../../ui/WebView.tsx";
+import { openStorePage, storePlatform, storeUpdateAtom } from "../appStore/storeUpdate.ts";
 import { ActionRow, ConfirmRow, Note, SettingsPage, TextBlock, ToggleRow } from "./controls.tsx";
 import { formatStartupCrashReport, type StartupCrashRecord } from "./crashLog.logic.ts";
 import { clearStartupCrashRecords, loadStartupCrashRecords } from "./crashLog.ts";
@@ -37,6 +40,9 @@ export function AboutScreen() {
   const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
   const presentations = useAtomValue(environmentPresentations.presentationsAtom);
   const m = useMessages();
+  const storeUpdate = useAtomValue(storeUpdateAtom);
+  const versionTaps = useRef(0);
+  const [commitShown, setCommitShown] = useState(false);
   const isAndroid = Platform.OS === "android";
   return (
     <SettingsPage>
@@ -56,6 +62,33 @@ export function AboutScreen() {
           icon="info.circle"
           title={m(msg("Version"))}
           detail={t3Platform().appVersion()}
+          onPress={() => {
+            versionTaps.current += 1;
+            if (versionTaps.current === COMMIT_TAP_COUNT) setCommitShown(true);
+          }}
+        />
+        {commitShown && T3_COMMIT ? (
+          <GroupedRow
+            icon="git.commit"
+            title={m(msg({ context: "a git commit" })`Commit`)}
+            detail={T3_COMMIT}
+            chevron
+            onPress={() => openUrl(appCommitUrl(T3_COMMIT))}
+          />
+        ) : null}
+        {storeUpdate === null ? null : (
+          <GroupedRow
+            icon="arrow.down.circle"
+            title={m(msg("Update available"))}
+            chevron
+            onPress={openStorePage}
+          />
+        )}
+        <GroupedRow
+          icon="star.fill"
+          title={m(msg("Rate T3 Code"))}
+          chevron
+          onPress={() => openUrl(storeReviewUrl(storePlatform))}
         />
         <GroupedRow
           icon="atom"
@@ -96,18 +129,23 @@ export function AboutScreen() {
       </GroupedSection>
       {presentations.size === 0 ? null : (
         <GroupedSection title={m(msg("Environments"))}>
-          {[...presentations.entries()].map(([environmentId, presentation]) => (
-            <GroupedRow
-              key={environmentId}
-              icon="server.rack"
-              title={presentation.entry.target.label}
-              detail={
-                presentation.serverConfig === null
-                  ? m(msg("Not connected"))
-                  : `T3 Code ${presentation.serverConfig.environment.serverVersion}`
-              }
-            />
-          ))}
+          {[...presentations.entries()].map(([environmentId, presentation]) => {
+            const version = presentation.serverConfig?.environment.serverVersion;
+            const connected = presentation.connection.phase === "connected";
+            return (
+              <GroupedRow
+                key={environmentId}
+                icon="server.rack"
+                title={presentation.entry.target.label}
+                {...(version !== undefined && !connected
+                  ? { subtitle: m(msg`Last known host version ${{ version }}`) }
+                  : {
+                      detail:
+                        version === undefined ? m(msg("Not connected")) : `T3 Code ${version}`,
+                    })}
+              />
+            );
+          })}
         </GroupedSection>
       )}
     </SettingsPage>

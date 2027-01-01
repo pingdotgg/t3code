@@ -510,6 +510,24 @@ it.effect.each(["xai", "openrouter"] as const)(
           expect(new Headers(upstream.mock.calls.at(-1)?.[1]?.headers).get("authorization")).toBe(
             "Bearer speech-key",
           );
+          for (const [status, expectedError] of [
+            [400, "Grok TTS rejected the API key. Check its permissions and billing."],
+            [429, "Grok TTS reached a usage limit. Try again later."],
+          ] as const) {
+            upstream.mockResolvedValueOnce(new Response("private upstream diagnostic", { status }));
+            expect(yield* service.synthesisModels("xai")).toMatchObject({
+              apiKeyProvider: "xai",
+              defaultModel: "grok-tts",
+              models: [],
+              error: expectedError,
+            });
+          }
+          upstream.mockResolvedValueOnce(
+            new Response("private upstream diagnostic", { status: 400 }),
+          );
+          expect(yield* Effect.flip(synthesize(provider, request))).toMatchObject({
+            reason: "unavailable",
+          });
         }
         if (provider === "openrouter") {
           upstream.mockResolvedValueOnce(
