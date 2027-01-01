@@ -285,6 +285,143 @@ const isPushCommand = (input: string) => PUSH_COMMAND.test(shellCode(shellScript
 
 type CommandExecution = Extract<OrchestrationV2TurnItem, { readonly type: "command_execution" }>;
 
+const CAPTURE_HEREDOC = /<<(-?)[ \t]*(?:'([^'\n]+)'|"([^"\n]+)"|\\?([A-Za-z_][\w.-]*))/uy;
+// What a quoted `$(...)` that runs a create must follow: an assignment or an `echo`, run
+// unconditionally or after `&&`.
+const CAPTURE_OPENER =
+  /(?:^|&&|[;\n])[^\S\n]*(?:(?:export|local|readonly)[ \t]+)?(?:(\w+)=|echo[ \t]+)$/u;
+
+/**
+ * Where the one command a `$(` runs ends: the index of its `)`. Nested quotes, substitutions and
+ * heredoc bodies are read as the shell reads them. Anything this does not read, or a second
+ * command beside the first, gives no end.
+ */
+function capturedCommandEnd(script: string, from: number): number | undefined {
+  const open: Array<'"' | "("> = ["("];
+  const pending: Array<{ readonly tabs: boolean; readonly tag: string }> = [];
+  let ended = false;
+  let index = from;
+  while (index < script.length) {
+    const char = script[index] ?? "";
+    if (char === "\n" && pending.length > 0) {
+      for (const { tabs, tag } of pending) {
+        for (;;) {
+          const lineEnd = script.indexOf("\n", index + 1);
+          if (lineEnd === -1) return undefined;
+          const line = script.slice(index + 1, lineEnd);
+          index = lineEnd;
+          if ((tabs ? line.replace(/^\t+/u, "") : line) === tag) break;
+        }
+      }
+      pending.length = 0;
+      continue;
+    }
+    if (char === "\\") {
+      index += 2;
+      continue;
+    }
+    if (open.at(-1) === '"') {
+      if (char === '"') open.pop();
+      else if (script.startsWith("$(", index)) {
+        open.push("(");
+        index++;
+      }
+      index++;
+      continue;
+    }
+    const top = open.length === 1;
+    if (top && ended && char !== ")" && !/\s/u.test(char)) return undefined;
+    if (char === "`") return undefined;
+    if (char === "'" || script.startsWith("$'", index)) {
+      let close = index + (char === "'" ? 1 : 2);
+      while (close < script.length && script[close] !== "'")
+        close += char === "$" && script[close] === "\\" ? 2 : 1;
+      if (close >= script.length) return undefined;
+      index = close + 1;
+    } else if (char === '"' || char === "(") {
+      open.push(char);
+      index++;
+    } else if (char === ")") {
+      open.pop();
+      if (open.length === 0) return index;
+      index++;
+    } else if (char === "#" && /\s/u.test(script[index - 1] ?? "")) {
+      const lineEnd = script.indexOf("\n", index);
+      if (lineEnd === -1) return undefined;
+      index = lineEnd;
+    } else if (script.startsWith("<<<", index)) index += 3;
+    else if (script.startsWith("<<", index)) {
+      CAPTURE_HEREDOC.lastIndex = index;
+      const [, dash, single, double, bare] = CAPTURE_HEREDOC.exec(script) ?? [];
+      const tag = single ?? double ?? bare;
+      if (tag === undefined) return undefined;
+      pending.push({ tabs: dash === "-", tag });
+      index = CAPTURE_HEREDOC.lastIndex;
+    } else {
+      const redirect = script[index - 1] === ">" || script[index + 1] === ">";
+      if (top && (";|\n".includes(char) || (char === "&" && !redirect))) ended = true;
+      index++;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * The create a script runs alone in a quoted `$(...)`. Its URL goes into the string, so it counts
+ * only where the script prints it: `echo "$(...)"`, or an assignment it later echoes. It must be
+ * the first quoted `$(...)` with no heredoc before it: text further on is read less reliably.
+ */
+function capturedCreate(script: string) {
+  const capture = carriedText(script).find(
+    ({ start, end, kind }) =>
+      kind === "text" && script[start] === '"' && script.slice(start, end).includes("$("),
+  );
+  if (capture === undefined || !script.startsWith('"$(', capture.start)) return undefined;
+  const before = script.slice(0, capture.start);
+  const opener = before.includes("<<") ? null : CAPTURE_OPENER.exec(before);
+  if (opener === null) return undefined;
+  const from = capture.start + 3 + (/^\s*/u.exec(script.slice(capture.start + 3))?.[0].length ?? 0);
+  const close = capturedCommandEnd(script, from);
+  if (close === undefined || script[close + 1] !== '"') return undefined;
+  const after = script.slice(close + 2);
+  if (!/^(?:$|[\s;&|)])/u.test(after)) return undefined;
+  const command = script.slice(from, close);
+  const creator = CREATE_COMMANDS.find(({ run }) => command.search(run) === 0);
+  if (creator === undefined) return undefined;
+  const [, name] = opener;
+  const echoed =
+    name === undefined ||
+    new RegExp(
+      `(?:^|&&|[;\\n])[^\\S\\n]*echo[ \\t]+(?:"\\$\\{?${name}\\}?"|\\$\\{?${name}\\}?)[^\\S\\n]*(?=$|\\n|;|&&)`,
+      "u",
+    ).test(after);
+  if (!echoed) return undefined;
+  const otherScript = `${before}\n${after}`;
+  // Quoted text counts here: a listing named in any shape may have printed the URL instead.
+  if (LISTS_CHANGE_REQUESTS.test(otherScript)) return undefined;
+  return { creates: 1, creators: new Set([creator.kind]), otherScript };
+}
+
+/** The create commands a script runs, the hosts they open on, and the script around them. */
+function createsRunBy(script: string) {
+  const code = shellCode(script);
+  const creates = createCommandCount(code);
+  if (creates === 0) return capturedCreate(script);
+  // Lookups go before quoted text does, which would hide what they filter by.
+  const otherCommands = shellCode(script.replace(ACCOUNT_LOOKUP, ""))
+    .split(COMMAND_SEPARATOR)
+    .filter((part) => createCommandCount(part) === 0)
+    .join("\n");
+  if (LISTS_CHANGE_REQUESTS.test(otherCommands)) return undefined;
+  const otherScript = shellSegments(script)
+    .filter((segment) => createCommandCount(shellCode(segment)) === 0)
+    .join("\n");
+  const creators = new Set(
+    CREATE_COMMANDS.filter(({ run }) => code.match(run) !== null).map(({ kind }) => kind),
+  );
+  return { creates, creators, otherScript };
+}
+
 /**
  * The change requests a shell command opened: URLs on lines of their own in the output of a
  * command that runs a host's create command. One the command also names, as `gh pr view 12`
@@ -293,22 +430,9 @@ type CommandExecution = Extract<OrchestrationV2TurnItem, { readonly type: "comma
  */
 export function changeRequestsCreatedBy(input: string, output: string) {
   if (!CREATE_COMMANDS.some(({ command }) => command.test(input))) return [];
-  const script = shellScript(input);
-  const code = shellCode(script);
-  const creates = createCommandCount(code);
-  if (creates === 0) return [];
-  // Lookups go before quoted text does, which would hide what they filter by.
-  const otherCommands = shellCode(script.replace(ACCOUNT_LOOKUP, ""))
-    .split(COMMAND_SEPARATOR)
-    .filter((part) => createCommandCount(part) === 0)
-    .join("\n");
-  if (LISTS_CHANGE_REQUESTS.test(otherCommands)) return [];
-  const otherScript = shellSegments(script)
-    .filter((segment) => createCommandCount(shellCode(segment)) === 0)
-    .join("\n");
-  const creators = new Set(
-    CREATE_COMMANDS.filter(({ run }) => code.match(run) !== null).map(({ kind }) => kind),
-  );
+  const run = createsRunBy(shellScript(input));
+  if (run === undefined) return [];
+  const { creates, creators, otherScript } = run;
   const created = new Map<string, ThreadPullRequestKey & { readonly url: string }>();
   for (const [, url = ""] of output.matchAll(URL_LINE)) {
     const parsed = sourceControlDefinitions.parseChangeRequestUrl(url);

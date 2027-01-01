@@ -1169,6 +1169,26 @@ describe("PullRequestSyncReactor", () => {
       linked: [42],
     },
     {
+      name: "a create captured in a quoted variable the script echoes",
+      input: 'PR_URL="$(gh pr create --title "Fix it" --fill)" && echo "$PR_URL"',
+      output: "https://github.com/owner/repository/pull/124",
+      linked: [124],
+    },
+    {
+      name: "a captured create whose heredoc body has quotes and a parenthesis",
+      input:
+        'git push -u origin feature\nPR_URL="$(gh pr create --title "x" --body "$(cat <<\'EOF-1\'\nDon\'t drop :) or "\n  EOF-1\nEOF-1\n)")"\necho "$PR_URL"',
+      output: "https://github.com/owner/repository/pull/124",
+      linked: [124],
+    },
+    {
+      name: "a captured create the script never prints, beside a read in quoted words",
+      input:
+        "NEW=\"$(gh pr create --fill)\" && echo \"$('gh' 'pr' 'view' 'other' '--json' 'url' '-q' '.url')\"",
+      output: "https://github.com/owner/repository/pull/124",
+      linked: [],
+    },
+    {
       name: "a read with no create",
       input: "gh pr view 124 --json url --jq .url",
       output: "https://github.com/owner/repository/pull/124",
