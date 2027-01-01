@@ -12,6 +12,7 @@ import * as Schema from "effect/Schema";
 import { makeJsonRowReader, memoizeRead } from "./jsonRowReader.ts";
 import {
   carryServerConfigDigest,
+  isServerConfigDigest,
   rememberServerConfigDigest,
   serverConfigDigest,
 } from "./serverConfigDigest.ts";
@@ -98,7 +99,7 @@ export const decodeStoredServerConfig = Effect.fnUntraced(function* (
   if (stored.environmentId !== environmentId) return Option.none<ServerConfig>();
   // The providers, most of the config, are the raw rows here and compared as they are read.
   let complete =
-    stored.digest !== undefined &&
+    isServerConfigDigest(stored.digest) &&
     keptAll((json as typeof StoredServerConfig.Encoded).config, stored.config);
   const providers: Array<ServerProvider> = [];
   for (const row of stored.config.providers) {

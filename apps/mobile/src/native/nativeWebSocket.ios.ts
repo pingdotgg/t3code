@@ -114,6 +114,9 @@ export class Connection implements Socket.WebSocketLike {
 
   close(code = 1000, reason = ""): void {
     if (this.readyState >= Connection.CLOSING) return;
+    // They came while it was open. Handling one can close it, too.
+    this.#messages.flush();
+    if (this.readyState >= Connection.CLOSING) return;
     this.readyState = Connection.CLOSING;
     this.#sockets.native.close(this.#id, code, reason);
   }

@@ -577,7 +577,6 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
           deltas = [];
           return;
         }
-        partialRowEvents?.push(...deltas);
         const appliedSequence = applied.snapshot.snapshotSequence;
         let sequence = next.snapshot.value.snapshotSequence;
         let removedAt: Map<ThreadId, number> | undefined;
@@ -615,6 +614,8 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
               continue;
           }
           sequence = delta.sequence;
+          // Not one from before the cursor: nothing says so any more when these apply again.
+          partialRowEvents?.push(delta);
         }
         next = {
           ...next,
@@ -747,10 +748,7 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
     }
     flushDeltas();
     yield* Ref.set(awaitingCompletion, waiting);
-    if (receivedAuthoritativeSnapshot && partialRowEvents !== undefined) {
-      partialRowEvents = undefined;
-      yield* cancelActiveFill;
-    }
+    if (receivedAuthoritativeSnapshot && partialRowEvents !== undefined) yield* cancelActiveFill;
     let nextOrigin = yield* Ref.get(origin);
     if (snapshotRequired) {
       // The rows stay on screen but reload before the next resume; the cache keeps the old
@@ -783,6 +781,8 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
         latestLive,
         Option.some({ snapshot: next.snapshot.value, origin: nextOrigin }),
       );
+      // Only now: a scope that closed earlier would have saved the partial rows still held there.
+      if (receivedAuthoritativeSnapshot) partialRowEvents = undefined;
     }
     yield* SubscriptionRef.set(state, next);
     if (next.snapshot !== initial.snapshot && Option.isSome(next.snapshot)) {
@@ -928,6 +928,11 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
       const full = applyShellStreamEvents(stored.value, partialRowEvents);
       const { threads } = reuseUnchangedThreadShells(shown, full, { keepPendingLinks: false });
       const snapshot = { ...shown, threads, archivedThreads: full.archivedThreads };
+      const live = yield* Ref.get(latestLive);
+      if (Option.isSome(live)) {
+        yield* Ref.set(latestLive, Option.some({ snapshot, origin: live.value.origin }));
+      }
+      // Only now: a scope that closed earlier would have saved the partial rows still held there.
       partialRowEvents = undefined;
       if (
         full.threads === stored.value.threads &&
@@ -936,11 +941,11 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
       ) {
         lastPersisted = { snapshot, origin: cachedOrigin };
       }
-      yield* SubscriptionRef.set(state, { ...current, snapshot: Option.some(snapshot) });
-      const live = yield* Ref.get(latestLive);
-      if (Option.isNone(live)) return;
-      yield* Ref.set(latestLive, Option.some({ snapshot, origin: live.value.origin }));
-      yield* Queue.offer(persistence, snapshot);
+      yield* SubscriptionRef.update(state, (latest) => ({
+        ...latest,
+        snapshot: Option.some(snapshot),
+      }));
+      if (Option.isSome(live)) yield* Queue.offer(persistence, snapshot);
     },
     (effect) => snapshotWriteLock.withPermit(effect),
   );

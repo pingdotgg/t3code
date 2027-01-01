@@ -1058,7 +1058,7 @@ describe("Spec: Environment Shell Synchronization", () => {
       ],
       archivedThreads: [row("archived")],
     };
-    const setup = (name: string) => {
+    const setup = (name: string, loadFull?: Effect.Effect<never>) => {
       const box = Shell.familyBox(name);
       const stored = Deferred.makeUnsafe<Option.Option<typeof full>>();
       const start = [
@@ -1088,7 +1088,7 @@ describe("Spec: Environment Shell Synchronization", () => {
               threads: full.threads.map(({ pullRequests: _links, opens: _opens, ...rest }) => rest),
               archivedThreads: [],
               origin: FAMILY_ORIGIN,
-              loadFull: Deferred.await(stored),
+              loadFull: loadFull ?? Deferred.await(stored),
             }),
         }),
       };
@@ -1132,6 +1132,64 @@ describe("Spec: Environment Shell Synchronization", () => {
             origin: FAMILY_ORIGIN,
           });
         }),
+      );
+    });
+
+    it.effect("keeps a deleted thread deleted when an older update arrives late", () => {
+      const { box, start, read, story } = setup("shell-partial-stale");
+      return story(
+        ...start,
+        Shell.push(box, Shell.threadRemoved(10_003, "removed"), Shell.synced(10_050)),
+        Shell.expectLive(box, { sequence: 10_050 }),
+        Shell.push(box, Shell.threadUpdated(10_040, row("removed"))),
+        Shell.push(box, Shell.threadPatched(10_060, "patched", { title: "Newer" })),
+        Shell.expectSnapshot(box, { sequence: 10_060, await: true }),
+        read(Option.some(full)),
+        Story.advance("1 millis"),
+        Shell.expectState(box, "has every other thread", (current) => {
+          const snapshot = Option.getOrThrow(current.snapshot);
+          expect(snapshot.snapshotSequence).toBe(10_060);
+          expect(snapshot.threads.map(({ id }) => id)).toEqual([
+            "patched",
+            "replaced",
+            "untouched",
+          ]);
+          expect(snapshot.archivedThreads).toHaveLength(1);
+        }),
+      );
+    });
+
+    it.effect("saves no partial rows when it closes while the server replaces them", () => {
+      const ending = Deferred.makeUnsafe<void>();
+      const ended = Deferred.makeUnsafe<void>();
+      const { box, start, story } = setup(
+        "shell-partial-closing",
+        Effect.never.pipe(
+          Effect.onInterrupt(() =>
+            Deferred.succeed(ending, undefined).pipe(Effect.andThen(Deferred.await(ended))),
+          ),
+        ),
+      );
+      return story(
+        ...start,
+        Shell.push(box, Shell.threadUpdated(10_001, row("patched")), Shell.synced()),
+        Shell.expectLive(box, { sequence: 10_001 }),
+        Shell.push(box, Shell.snapshot(10_100, { threads: [row("patched")] }), Shell.synced()),
+        Story.do("close while the read of the full shell ends", (state) =>
+          Effect.gen(function* () {
+            yield* Deferred.await(ending);
+            const closing = yield* Shell.close(box)
+              .run(state)
+              .pipe(Effect.forkChild({ startImmediately: true }));
+            yield* Effect.yieldNow;
+            yield* Deferred.succeed(ended, undefined);
+            yield* Fiber.join(closing);
+            const stored = state.storage.shellCache.get(box.environmentId);
+            // Either the untouched cache or all that the server sent.
+            if (state.storage.counters.shellSaves === 0) expect(stored?.loadFull).toBeDefined();
+            else expect(stored?.snapshotSequence).toBe(10_100);
+          }),
+        ),
       );
     });
 

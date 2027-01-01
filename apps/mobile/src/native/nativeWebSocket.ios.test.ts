@@ -91,6 +91,23 @@ describe("NativeWebSocket", () => {
     }
   });
 
+  it("gives up held messages before the client closes the socket", () => {
+    const { native, emit, socket, events, id } = setup();
+    shutLaunchPaintGate();
+    try {
+      emit("open", { id });
+      emit("message", { id, text: "last" });
+      socket.close();
+      expect(events).toEqual([{ type: "open" }, { type: "message", data: "last" }]);
+      expect(native.close).toHaveBeenCalledOnce();
+      emit("message", { id, text: "late" });
+      openLaunchPaintGate();
+      expect(events).toHaveLength(2);
+    } finally {
+      openLaunchPaintGate();
+    }
+  });
+
   it("closes open sockets and stops listening when disposed", () => {
     const { native, emit, socket, sockets, events, id } = setup();
     emit("open", { id });

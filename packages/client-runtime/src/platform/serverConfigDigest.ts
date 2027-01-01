@@ -1,8 +1,13 @@
+import { TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
 import {
   type ServerConfig,
   type ServerProvider,
   serverConfigSnapshotDigest,
 } from "@t3tools/contracts/server";
+import * as Schema from "effect/Schema";
+
+/** Whether a stored digest can be sent. A damaged one would fail the whole config request. */
+export const isServerConfigDigest = Schema.is(TrimmedNonEmptyString);
 
 const digests = new WeakMap<ServerConfig, string>();
 const stored = new WeakSet<ServerConfig>();
