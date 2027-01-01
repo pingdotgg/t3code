@@ -1,5 +1,6 @@
+import { estimateDraftLines } from "@t3tools/client-runtime/composer-editor/draft-lines";
 import { useState, type ReactNode } from "react";
-import { I18nManager, Platform, type ViewStyle } from "react-native";
+import { Dimensions, I18nManager, Platform, type ViewStyle } from "react-native";
 import Animated, {
   FadeIn,
   type LayoutAnimationFunction,
@@ -42,17 +43,30 @@ function collapsedEditorInset(text: ScaledTextRole): number {
 }
 
 const EXPANDED_EDITOR_INSET = 14;
+const COMPOSER_MARGIN = 12;
 // Room under the expanded editor for the toolbar row.
 const EXPANDED_EDITOR_BOTTOM = 52;
+
+/**
+ * The size a saved multi-line draft opens at, until the editor reports its own. One line is left to
+ * the editor: whether it fits the compact slot depends on its exact width.
+ */
+function estimateDraftSize(draft: string, text: ScaledTextRole) {
+  const rowWidth = Dimensions.get("window").width - 2 * (EXPANDED_EDITOR_INSET + COMPOSER_MARGIN);
+  const charactersPerLine = Math.max(1, Math.floor((2 * rowWidth) / text.fontSize));
+  const lines = estimateDraftLines(draft, charactersPerLine, 4);
+  return lines > 1 ? { width: rowWidth, height: lines * text.lineHeight } : { width: 0, height: 0 };
+}
 
 /** `hasContent`: a draft, or a placeholder that wraps (`placeholderHint`), so it may need the row. */
 export function useCompactComposerEditor(
   text: ScaledTextRole,
+  draft: string,
   hasContent: boolean,
   animate: boolean,
   expandedSuggestionHeight = 0,
 ) {
-  const [contentSize, setContentSize] = useState({ width: 0, height: 0 });
+  const [contentSize, setContentSize] = useState(() => estimateDraftSize(draft, text));
   const [compactWidth, setCompactWidth] = useState(0);
   const contentHeight = Math.max(contentSize.height, expandedSuggestionHeight);
   const rowWidth = useSharedValue(0);

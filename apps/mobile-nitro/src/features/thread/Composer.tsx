@@ -1,3 +1,4 @@
+import { estimateDraftLines } from "@t3tools/client-runtime/composer-editor/draft-lines";
 import { leadingBoundary } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import { useAtomValue } from "@effect/atom-react";
 import {
@@ -240,6 +241,23 @@ const TEXT_INSET = (BUTTON - LINE_HEIGHT) / 2;
 const MIN_MEASURABLE_WIDTH = 3 * FONT_SIZE;
 // An expanded draft's text clears the pill's rounded edge.
 const EXPANDED_TEXT_INSET = 14;
+// The row's width as the last composer measured it, 0 before any has.
+let knownRowWidth = 0;
+
+/**
+ * The size a saved draft opens at. The editor reports its own a few frames after it mounts, and
+ * growing then moves everything placed above the composer.
+ */
+function restoredTextSize(draft: string) {
+  // Before any row was measured only the draft's own line breaks are counted on.
+  const charactersPerLine =
+    knownRowWidth > 0
+      ? Math.max(1, Math.floor((2 * (knownRowWidth - 2 * EXPANDED_TEXT_INSET)) / FONT_SIZE))
+      : 120;
+  const lines = estimateDraftLines(draft, charactersPerLine, 6);
+  return { height: lines * LINE_HEIGHT, expanded: lines > 1, inlineWidth: 0 };
+}
+
 const EDITOR_FILL_LAYOUT = { flex: 1 } as const;
 const ANDROID_EXPANDED_LAYOUT = { flex: 1, paddingTop: TEXT_INSET } as const;
 
@@ -795,11 +813,7 @@ export const Composer = memo(function Composer(props: {
     useAtomValue(preferencesAtom);
   // The draft's fitted text height, whether it has its own row above the controls (apps/mobile's
   // expanded editor), and the width it had inline, so a draft that fits there collapses again.
-  const [textSize, setTextSize] = useState({
-    height: LINE_HEIGHT,
-    expanded: false,
-    inlineWidth: 0,
-  });
+  const [textSize, setTextSize] = useState(() => restoredTextSize(draft));
   const savingEdit = useQueuedRunEditSaving(props.threadRef);
   const editExitNotice = useQueuedEditExitNotice(props.run ? props.threadRef : null);
   // Resolved once and shared, so the command menu and its hooks don't each subscribe again.
@@ -2281,6 +2295,7 @@ export const Composer = memo(function Composer(props: {
                   // The editor changes width when it expands. Only a resize of the whole row
                   // invalidates both the suggestion and the saved inline width.
                   const rowWidth = pillRow.current?.getFrame().width ?? 0;
+                  if (rowWidth > 0) knownRowWidth = rowWidth;
                   const resized = Math.abs(measuredRowWidth.current - rowWidth) > 1;
                   if (resized) {
                     measuredRowWidth.current = rowWidth;

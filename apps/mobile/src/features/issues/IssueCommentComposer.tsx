@@ -77,6 +77,7 @@ export function IssueCommentComposer(props: {
   // Animate only while typing, as the thread composer does; a restored draft lands in place.
   const compactEditor = useCompactComposerEditor(
     bodyText,
+    draft,
     draft.length > 0,
     Platform.OS === "ios" && focused,
   );

@@ -22,4 +22,15 @@ export declare class KeyboardInsetView extends View {
    * content placed part-way down the full height keeps that place in the space left. 0 leaves them.
    */
   contentRise: number;
+  /**
+   * How much of the last child's height stands in for raised content that had no room, such as
+   * the pickers of a hidden heading. Left out of the fit check, or showing them would decide it.
+   */
+  fitAllowance: number;
+  /**
+   * With `contentRise`, a raised child holds its content between a leading and a trailing spacer.
+   * Content the rise would push past either spacer's far edge has no room above the last child:
+   * it is hidden here, in the same layout pass, and the listener hears when that changes.
+   */
+  setOnContentFitChange(listener: ((fits: boolean) => void) | undefined): void;
 }

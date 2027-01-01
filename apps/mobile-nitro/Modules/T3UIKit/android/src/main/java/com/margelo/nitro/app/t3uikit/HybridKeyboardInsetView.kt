@@ -17,6 +17,8 @@ import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsAnimationCompat
 import androidx.core.view.WindowInsetsCompat
+import com.margelo.nitro.core.Callback
+import com.margelo.nitro.core.callAndForget
 import com.margelo.nitro.renderer.AndroidHost
 import com.margelo.nitro.renderer.EndAnchoredList
 import com.margelo.nitro.renderer.HybridListView
@@ -45,6 +47,16 @@ private constructor(
     set(value) {
       host.contentRise = value.toFloat()
     }
+
+  override var fitAllowance: Double
+    get() = host.fitAllowance.toDouble()
+    set(value) {
+      host.fitAllowance = value.toFloat()
+    }
+
+  override fun setOnContentFitChange(listener: Callback<(fits: Boolean) -> Unit>?) {
+    host.onContentFitChange = listener
+  }
 
   init {
     nativeState.bind(this)
@@ -88,6 +100,16 @@ internal class KeyboardInsetHostView(context: Context) : NitroViewGroup(context)
       field = value
       applyInsetsToChildren()
     }
+
+  var fitAllowance: Float = 0f
+    set(value) {
+      if (field == value) return
+      field = value
+      applyInsetsToChildren()
+    }
+
+  var onContentFitChange: Callback<(fits: Boolean) -> Unit>? = null
+  private var contentFits = true
 
   init {
     addView(scrollToEndButton)
@@ -308,14 +330,17 @@ internal class KeyboardInsetHostView(context: Context) : NitroViewGroup(context)
     }
     // Content placed part-way down keeps that place in the space the composer and keyboard leave.
     val rise = -coveredPx * contentRise
+    // What stands in for hidden content makes the composer taller; that must not keep it hidden.
+    val fitCoveredPx = max(0, coveredPx - (fitAllowance * density).roundToInt())
+    val fitRise = fitCoveredPx * contentRise
+    var fits = true
     for (i in 0 until childCount) {
       val child = getChildAt(i)
-      if (child === scrollToEndButton || child is HybridListView.ListViewShell) continue
-      val childHeight = child.height.takeIf { it > 0 } ?: child.measuredHeight
-      if (height > 0 && childHeight >= height - (48 * density).roundToInt()) {
-        child.translationY = rise
-      }
+      if (!isRaised(child)) continue
+      child.translationY = rise
+      if (contentRise > 0f && !contentFitsIn(child, fitRise, height - fitCoveredPx)) fits = false
     }
+    if (contentRise > 0f) applyContentFit(fits)
 
     // The list runs under the composer to the bottom edge, so its padding starts at the composer's
     // top edge. The composer's height alone leaves out the navigation inset it rests above.
@@ -323,6 +348,41 @@ internal class KeyboardInsetHostView(context: Context) : NitroViewGroup(context)
     boundList?.setExtraBottomPaddingPx(listBottom)
 
     positionScrollToEndButton(listBottom)
+  }
+
+  /** A full-height child, which content placed part-way down it rises in. */
+  private fun isRaised(child: View): Boolean {
+    if (child === scrollToEndButton || child is HybridListView.ListViewShell) return false
+    val childHeight = child.height.takeIf { it > 0 } ?: child.measuredHeight
+    return height > 0 && childHeight >= height - (48 * density).roundToInt()
+  }
+
+  // Raised content sits between a leading and a trailing spacer. Once the rise would carry it past
+  // the leading spacer's top or leave it under the composer, it has no room.
+  private fun contentFitsIn(child: View, rise: Float, composerTop: Int): Boolean {
+    val group = child as? ViewGroup ?: return true
+    if (group.childCount < 3) return true
+    val leading = group.getChildAt(0)
+    val trailing = group.getChildAt(group.childCount - 1)
+    if (trailing.bottom <= 0) return true
+    return rise <= leading.height && child.top + trailing.top - rise <= composerTop
+  }
+
+  // Content with no room is hidden before it can overlap anything, and the screen hears so it can
+  // offer the same controls elsewhere.
+  private fun applyContentFit(fits: Boolean) {
+    val visibility = if (fits) View.VISIBLE else View.INVISIBLE
+    for (i in 0 until childCount) {
+      val group = getChildAt(i) as? ViewGroup ?: continue
+      if (!isRaised(group) || group.childCount < 3) continue
+      for (index in 1 until group.childCount - 1) {
+        val part = group.getChildAt(index)
+        if (part.visibility != visibility) part.visibility = visibility
+      }
+    }
+    if (fits == contentFits) return
+    contentFits = fits
+    onContentFitChange?.callAndForget(fits)
   }
 
   private fun positionScrollToEndButton(listBottom: Int) {

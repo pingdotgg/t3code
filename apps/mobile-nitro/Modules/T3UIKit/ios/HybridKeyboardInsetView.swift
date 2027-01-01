@@ -17,6 +17,14 @@ final class HybridKeyboardInsetView: HybridKeyboardInsetViewSpec {
   var contentRise: Double = 0 {
     didSet { view.contentRise = CGFloat(contentRise) }
   }
+
+  var fitAllowance: Double = 0 {
+    didSet { view.fitAllowance = CGFloat(fitAllowance) }
+  }
+
+  func setOnContentFitChange(listener: (any Callback<(Bool), Void>)?) throws {
+    view.onContentFitChange = listener
+  }
 }
 
 /// Follows `keyboardLayoutGuide` through a hidden tracker view. UIKit lays the tracker out inside the
@@ -53,6 +61,13 @@ final class KeyboardInsetHostView: UIView {
   var contentRise: CGFloat = 0 {
     didSet { if contentRise != oldValue { setNeedsLayout() } }
   }
+
+  var fitAllowance: CGFloat = 0 {
+    didSet { if fitAllowance != oldValue { setNeedsLayout() } }
+  }
+
+  var onContentFitChange: (any Callback<(Bool), Void>)?
+  private var contentFits = true
 
   override init(frame: CGRect) {
     super.init(frame: frame)
@@ -125,6 +140,9 @@ final class KeyboardInsetHostView: UIView {
     for child in children.dropLast() where child.transform != contentTransform {
       child.transform = contentTransform
     }
+    if contentRise > 0 {
+      applyContentFit(children.dropLast(), composerTop: composer?.frame.minY ?? bounds.height)
+    }
     let composerChanged = composer !== observedComposer
     observeComposer(composer)
     if composerChanged {
@@ -158,6 +176,35 @@ final class KeyboardInsetHostView: UIView {
     // scroll indicator runs down behind the floating composer and only clears the keyboard. The
     // composer's own text view is a scroll view too, so only the other children are searched.
     applyInset(totalInset, indicator: overlap, searching: children.dropLast())
+  }
+
+  /// Raised content sits between a leading and a trailing spacer. Once the rise would carry it past
+  /// the leading spacer's top or leave it under the composer, it has no room: it is hidden before it
+  /// can overlap anything, and the screen hears so it can offer the same controls elsewhere.
+  private func applyContentFit(_ raised: ArraySlice<UIView>, composerTop: CGFloat) {
+    // What stands in for hidden content makes the composer taller; that must not keep it hidden.
+    let top = min(bounds.height, composerTop + fitAllowance)
+    let rise = (bounds.height - top) * contentRise
+    // Only a child that spans the screen holds such content; a bar above it does not.
+    let holders = raised.filter {
+      $0.subviews.count >= 3 && $0.bounds.height > bounds.height / 2
+        && ($0.subviews.last?.frame.maxY ?? 0) > 0
+    }
+    var fits = true
+    for child in holders {
+      guard let leading = child.subviews.first, let trailing = child.subviews.last else { continue }
+      // The child's frame carries its transform, so its resting top comes from its center.
+      let restingTop = child.center.y - child.bounds.height / 2
+      if rise > leading.frame.height || restingTop + trailing.frame.minY - rise > top {
+        fits = false
+      }
+      for part in child.subviews.dropFirst().dropLast() where part.isHidden == fits {
+        part.isHidden = !fits
+      }
+    }
+    guard fits != contentFits else { return }
+    contentFits = fits
+    onContentFitChange?.callAndForget(fits)
   }
 
   /// How far to lower the composer so it ends level with the iPhone Duo's rail tab platter, where

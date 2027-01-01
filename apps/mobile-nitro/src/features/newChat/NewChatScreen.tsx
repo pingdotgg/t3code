@@ -77,6 +77,7 @@ const HEADING_PROJECT_SLOT = "\uE000";
 // The hero sits a third of the way down the space above the composer, like apps/mobile; measured
 // against it, the composer's own top margin adds a little to the third.
 const HERO_RISE = 0.37;
+const INLINE_CONTROL_HEIGHT = 44;
 
 /** apps/mobile's ComposerInlineControl: a quiet icon-and-label control above the draft. */
 function InlineControl(props: {
@@ -95,7 +96,7 @@ function InlineControl(props: {
         flexDirection: "row",
         alignItems: "center",
         gap: 6,
-        height: 44,
+        height: INLINE_CONTROL_HEIGHT,
         paddingLeft: 8,
         paddingRight: 8,
         flexShrink: 1,
@@ -149,12 +150,18 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
   const [submitting, setSubmitting] = useState(false);
   const [openingScratch, setOpeningScratch] = useState(false);
   // The Duo's keyboard (folded, or unfolded in landscape) leaves no room for the hero, so its pickers move above the draft
-  // like apps/mobile. Taller screens keep the hero; the keyboard's height is not known here.
+  // like apps/mobile. On other screens the native inset knows the keyboard and the composer: it
+  // hides a hero they leave no room for and reports it here, so the pickers move the same way.
   const [focused, setFocused] = useState(false);
+  const [heroFits, setHeroFits] = useState(true);
+  const [sentWithoutHero, setSentWithoutHero] = useState(false);
   const posture = useIOSChromePosture();
   // A sent draft keeps this layout until the thread replaces it, so the hero never returns.
   const editing =
-    (focused || submitting) && (posture === "duo-folded" || posture === "duo-unfolded-landscape");
+    ((focused || submitting) &&
+      (posture === "duo-folded" || posture === "duo-unfolded-landscape")) ||
+    (submitting && sentWithoutHero);
+  const pickersAboveDraft = editing || !heroFits;
   const pendingScratchRef = useRef<AbortController | null>(null);
   useEffect(() => {
     const cancel = () => {
@@ -358,6 +365,7 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
       return branchesResult._tag === "Failure"
         ? formatQueryError(branchesResult.cause, m)
         : m(msg("Still reading the project's branches."));
+    setSentWithoutHero(!heroFits);
     setSubmitting(true);
     // An incoming share waits for this, so it never lands on the thread being sent.
     return sendNewChat(draft.threadId, async () => {
@@ -544,7 +552,7 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
         {cloning ? <ProjectCloneBanner clone={clone} project={project} /> : null}
         {/* The composer stacks this 6pt above the bar; apps/mobile leaves 4. */}
         <View layout={{ paddingLeft: 7, paddingRight: 7, marginBottom: -2 }}>
-          {editing ? contextControls : null}
+          {pickersAboveDraft ? contextControls : null}
           {isScratchDraft ? null : workspaceControls}
         </View>
       </>
@@ -553,6 +561,9 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
   return (
     <KeyboardInset
       contentRise={HERO_RISE}
+      // The pickers standing in for a hidden hero must not count against its room.
+      fitAllowance={pickersAboveDraft && !editing ? INLINE_CONTROL_HEIGHT : 0}
+      onContentFitChange={setHeroFits}
       layout={{ flex: 1 }}
       style={{ background: theme.screen }}
     >
@@ -581,6 +592,7 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
           paddingBottom: 24,
         }}
       >
+        {/* The native inset measures the hero's room between these two spacers. */}
         <View layout={{ flexGrow: 1 }} />
         {target === null ? (
           <Text fontSize={17} color={theme.secondary} numberOfLines={0}>
