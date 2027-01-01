@@ -3470,6 +3470,17 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
           assert.equal((yield* orchestrator.getThreadProjection(raisedId)).runs.length, 0);
 
           if (parentEnabled) {
+            const batch = { ...withPrompt, clientRequestId: "queued-follow-up" };
+            const created = (yield* service.createThreads(scope, batch)).threads[0]!;
+            const queued = yield* service.sendToThread(scope, {
+              threadId: created.threadId,
+              message: "Review the result next.",
+              mode: "queue",
+            });
+            assert.notEqual(queued.runId, created.runId);
+            const retry = (yield* service.createThreads(scope, batch)).threads[0]!;
+            assert.equal(retry.runId, created.runId);
+
             const emojiAtLimit = yield* service.createThreads(scope, {
               threads: [{ ...request.threads[0]!, prompt: `${"a".repeat(76)}😀 and more work.` }],
               clientRequestId: "emoji-title",

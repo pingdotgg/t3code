@@ -4465,7 +4465,10 @@ const make = Effect.gen(function* () {
                   );
               }
               const projection = yield* loadThreadRecords(threadId, ["runs"]);
-              const run = projection.runs.at(-1);
+              // A retry can arrive after another message has queued its own run.
+              const run = projection.runs.find(
+                (candidate) => candidate.userMessageId === initialMessage?.messageId,
+              );
               yield* threadManagement
                 .dispatch({
                   type: "thread.created.record",
