@@ -4575,6 +4575,76 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
+  it.effect("[#70636] stops a turn whose history never answers after a reconnect", () =>
+    Effect.gen(function* () {
+      const { thread } = yield* openResumed(
+        [
+          ...promptSeq(),
+          { type: "runtime_exit", status: "success" },
+          out("event.subscribe"),
+          ...interruptSeq(),
+          execInt(),
+        ],
+        {
+          processExit: Effect.never,
+          recovery: ({ type }) =>
+            type === "session.active"
+              ? { data: { [SESSION]: { type: "running" } } }
+              : type === "permission.list" || type === "session.form.list"
+                ? { data: [] }
+                : type === "message.list"
+                  ? "<hang>"
+                  : undefined,
+        },
+      );
+      const turn = yield* thread.startTurn("hi");
+      yield* TestClock.adjust("10 seconds");
+      yield* turn.interrupt();
+      assert.equal((yield* turn.awaitTerminal()).status, "interrupted");
+    }),
+  );
+
+  it.effect("[#70636] reads the reply once history that failed for 90 seconds answers", () =>
+    Effect.gen(function* () {
+      const beats = Array.from({ length: 9 }, (_, index) => `beat ${index}`);
+      const gate = makeProviderReplayGate(beats);
+      let readable = false;
+      const { harness, thread } = yield* openResumed(
+        [
+          ...promptSeq("<any>", PROMPT_ID),
+          { type: "runtime_exit", status: "success" },
+          out("event.subscribe"),
+          ...beats.map((label) => ev("server.heartbeat", {}, label)),
+          ...reconnected({}, "succeeded").slice(2),
+        ],
+        {
+          processExit: Effect.never,
+          replayGate: gate,
+          recovery: ({ type }) =>
+            readable
+              ? undefined
+              : type === "session.active"
+                ? { data: {} }
+                : type === "message.list"
+                  ? { status: 500, body: { _tag: "UnknownError", message: "failed" } }
+                  : undefined,
+        },
+      );
+      const turn = yield* thread.startTurn("hi");
+      // OpenCode repeats no end for the run that finished in the gap; heartbeats keep the stream open.
+      for (const label of beats) {
+        yield* Effect.promise(() => gate.waitForReached(label));
+        yield* TestClock.adjust("10 seconds");
+        gate.release(label);
+      }
+      assert.lengthOf(harness.terminals(), 0);
+      readable = true;
+      yield* TestClock.adjust("30 seconds");
+      assert.equal((yield* turn.awaitTerminal()).status, "completed");
+      assert.include(asstTexts(harness), "Sent while down.");
+    }),
+  );
+
   it.effect.each([
     { name: "external 503s", external: true, status: 503, tries: 5 },
     { name: "owned 401", external: false, status: 401, tries: 1 },
@@ -4642,6 +4712,8 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           [
             ...promptSeq("<any>", PROMPT_ID),
             ...reconnected({ [SESSION]: { type: "running" } }),
+            // History that takes this long is read again while the stream is followed.
+            ...(source === "lists" ? reconnected({ [SESSION]: { type: "running" } }).slice(2) : []),
             ...openRequests(source === "lists" ? [shellAsk] : [], source === "lists" ? [form] : []),
             ...(source === "stream"
               ? [ev("permission.asked", shellAsk, "late-permission"), ev("form.created", { form })]
@@ -4666,7 +4738,8 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           yield* Effect.promise(() => gate.waitForReached("late-permission"));
           gate.release("late-permission");
         }
-        yield* TestClock.adjust("2 minutes");
+        // The stream is followed while history is read again, and this replay sends no heartbeats.
+        yield* TestClock.adjust(source === "lists" ? "30 seconds" : "2 minutes");
         assert.equal(harness.requests().length, 0);
         yield* Deferred.succeed(resume, undefined);
         yield* turn.respond({
