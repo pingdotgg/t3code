@@ -54,6 +54,7 @@ import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
@@ -5756,7 +5757,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       const t3 = { server: "t3-code-c26f2f1fb6fbbcc2", "location[directory]": WORK };
       const docs = { server: "t3u-c26f2f1f-docs", "location[directory]": WORK };
       const freshSession = "ses_fresh_context";
-      const turnOf = (sid: string) => [
+      const turnOf = (sid: string, docsList = listMcp(docs.server, "connected")) => [
         ...reqData("session.get", { sessionID: sid }, sessionInfo({ id: sid })),
         ...openRequests([], [], sid),
         ...activeSeq(),
@@ -5766,7 +5767,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         ...req("mcp.add", { ...t3, config: "<any>" }),
         ...listMcp(t3.server, "connected"),
         ...req("mcp.add", { ...docs, config: "<any>" }),
-        ...listMcp(docs.server, "connected"),
+        ...docsList,
         ...req("session.instructions.entry.put", {
           sessionID: sid,
           key: "t3-code",
@@ -5776,13 +5777,27 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         execOk(sid),
       ];
       const requested: Array<string> = [];
+      const retrying = yield* Deferred.make<Fiber.Fiber<unknown, unknown>>();
+      const resume = yield* Deferred.make<void>();
+      const clock = yield* Clock.Clock;
+      // A retry without delay still yields on the real clock. Holds it there.
+      const heldRetry: typeof clock = Object.assign(Object.create(clock), {
+        sleep: (duration: Duration.Duration) =>
+          Duration.isZero(duration)
+            ? Effect.withFiber((fiber) => Deferred.succeed(retrying, fiber)).pipe(
+                Effect.andThen(Deferred.await(resume)),
+              )
+            : clock.sleep(duration),
+      });
       const harness = yield* openHarness(
         [
           ...opening,
-          ...turnOf(SESSION),
+          ...turnOf(SESSION, req("mcp.list", "<any>", { status: 500, body: { message: "busy" } })),
           ...turnOf(freshSession),
           ...req("mcp.remove", t3),
           ...req("mcp.remove", docs),
+          // The old session's late retry looks, but does not add the server back.
+          ...listMcp("other", "connected"),
         ],
         {
           version: "2.2.6",
@@ -5794,7 +5809,12 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         threadId,
         existingProviderThread: baseProviderThread(now),
       });
-      assert.equal((yield* old.turn("hi")).terminal.status, "completed");
+      const started = yield* old
+        .startTurn("hi")
+        .pipe(Effect.provideService(Clock.Clock, heldRetry), Effect.forkScoped);
+      const retry = yield* Deferred.await(retrying);
+      yield* TestClock.adjust("6 seconds");
+      assert.equal((yield* (yield* Fiber.join(started)).awaitTerminal()).status, "completed");
       const fresh = yield* harness.ensureThread({
         threadId,
         existingProviderThread: baseProviderThread(now, {
@@ -5812,6 +5832,9 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       assert.deepEqual(requested, []);
       yield* harness.session.unloadThread!({ providerThread: fresh.currentProviderThread() });
       assert.lengthOf(requested, 2);
+      yield* Deferred.succeed(resume, undefined);
+      yield* Fiber.await(retry);
+      assert.lengthOf(requested, 3);
     }),
   );
 
