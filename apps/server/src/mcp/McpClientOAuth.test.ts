@@ -47,9 +47,9 @@ const oauthServer = (
           readonly url: string;
           readonly grants: Array<string>;
           readonly tokenRequests: Array<TokenRequest>;
-          /** What the next refresh answers; a normal grant when unset. */
           /** What changed at the server since the first sign-in. */
           now: "outage" | "refused" | "no registration" | undefined;
+          /** What the next refresh answers; a normal grant when unset. */
           refresh: { readonly status: number; readonly body: unknown } | undefined;
           /** A refresh with a set answer says it arrived, and sends it once released. */
           held: { readonly arrived: () => void; readonly release: Promise<void> } | undefined;

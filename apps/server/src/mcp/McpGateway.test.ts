@@ -891,45 +891,31 @@ it.live("a session opened after the sign-in ended takes the next one without a r
   Effect.gen(function* () {
     const { route, services, upstream, servers, logs } = yield* setup;
     const { handler } = yield* handlerFor(services, { servers });
+    const initialize = call(handler, "/mcp/up/logs", { bearer: "session-a" });
     yield* route();
     // "" refuses a request without a token.
     for (const token of ["", "first"]) upstream.refused.add(token);
     upstream.grant.ended = true;
-    const lost = yield* call(handler, "/mcp/up/logs", { bearer: "session-a" });
-    assert.strictEqual(lost.status, 401);
+    assert.strictEqual((yield* initialize).status, 401);
 
     // T3 holds no sign-in now, and the agent opens its next session.
-    const logsOf = (tools: { readonly servers: ReadonlyArray<ResolvedMcpServer> }) =>
-      tools.servers.find((server) => server.name === "logs")?.transport;
-    const opened = logsOf(yield* route());
+    const opened = (yield* route()).servers.find((server) => server.name === "logs")?.transport;
     assert.strictEqual(
       opened?.type === "http" ? opened.url : undefined,
       "http://127.0.0.1:3773/mcp/up/logs",
     );
+    assert.strictEqual((yield* initialize).status, 401);
 
-    const waiting = yield* call(handler, "/mcp/up/logs", { bearer: "session-a" });
-    assert.strictEqual(waiting.status, 401);
+    // A server that stopped asking for a sign-in is reached without one.
+    upstream.refused.delete("");
+    assert.strictEqual((yield* initialize).status, 200);
+    assert.isUndefined(upstream.hits.at(-1)?.headers.authorization);
 
+    upstream.refused.add("");
     upstream.refused.delete("first");
     yield* signIn(logs).pipe(Effect.provide(services));
-    const recovered = yield* call(handler, "/mcp/up/logs", { bearer: "session-a" });
-    assert.strictEqual(recovered.status, 200);
-  }).pipe(Effect.scoped),
-);
-
-it.live("reaches a server that stopped asking for a sign-in after T3's ended", () =>
-  Effect.gen(function* () {
-    const { route, services, upstream, servers } = yield* setup;
-    const { handler } = yield* handlerFor(services, { servers });
-    yield* route();
-    upstream.refused.add("first");
-    upstream.grant.ended = true;
-    yield* call(handler, "/mcp/up/logs", { bearer: "session-a" });
-    yield* route();
-
-    const open = yield* call(handler, "/mcp/up/logs", { bearer: "session-a" });
-    assert.strictEqual(open.status, 200);
-    assert.isUndefined(upstream.hits.at(-1)?.headers.authorization);
+    assert.strictEqual((yield* initialize).status, 200);
+    assert.strictEqual(upstream.hits.at(-1)?.headers.authorization, "Bearer first");
   }).pipe(Effect.scoped),
 );
 

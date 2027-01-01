@@ -466,18 +466,18 @@ const make = Effect.gen(function* () {
     (effect) => effect.pipe(Effect.ignore),
   );
   /** The server no longer takes T3 as a client: the next session leaves it to the agent again. */
-  const forgetLapsed = (server: ResolvedMcpServer) =>
-    keyOf(server).pipe(
-      Effect.flatMap((key) =>
-        refreshLock.withLock(
-          key,
-          Effect.gen(function* () {
-            if (Option.isSome(yield* readLapsed(server))) yield* store.remove(key);
-          }),
-        ),
-      ),
-      Effect.ignore,
-    );
+  const forgetLapsed = Effect.fn("McpClientOAuth.forgetLapsed")(
+    function* (server: ResolvedMcpServer) {
+      const key = yield* keyOf(server);
+      yield* refreshLock.withLock(
+        key,
+        Effect.gen(function* () {
+          if (Option.isSome(yield* readLapsed(server))) yield* store.remove(key);
+        }),
+      );
+    },
+    (effect) => effect.pipe(Effect.ignore),
+  );
 
   /** Only for a grant `readStored` matched to the current client. */
   const clientSecretOf = (server: ResolvedMcpServer, token: StoredToken) =>
@@ -780,7 +780,7 @@ const make = Effect.gen(function* () {
                 !rejected && token.expiresAt !== undefined && token.expiresAt > after
                   ? token
                   : undefined;
-              // Only a refused grant is forgotten; an outage keeps it for the next try.
+              // Only a refused grant ends; an outage keeps it for the next try.
               if (refreshed.failure.rejected === true && usable === undefined) {
                 yield* lapse(server, token);
               }
