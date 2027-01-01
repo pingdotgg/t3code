@@ -1,6 +1,33 @@
 import { describe, expect, it } from "vite-plus/test";
 import { FILE_TEXT_PREVIEW_MAX_BYTES } from "@t3tools/shared/filePreview";
-import { advanceSourceContentsRevision, readFilePreviewResponse } from "./filePreview.ts";
+import {
+  advanceSourceContentsRevision,
+  decodeUndeclaredUtf8Html,
+  readFilePreviewResponse,
+} from "./filePreview.ts";
+
+describe("decodeUndeclaredUtf8Html", () => {
+  const encode = (text: string) => new TextEncoder().encode(text);
+
+  it.each([
+    ["a comment", '<!-- legacy\n<meta charset="windows-1252">\n--><p>caffè</p>'],
+    ["a description", '<meta name="description" content="Use charset=windows-1252"><p>caffè</p>'],
+  ])("ignores a charset in %s", (_, html) => {
+    expect(decodeUndeclaredUtf8Html(encode(html))).toBe(html);
+  });
+
+  it.each([
+    ["after a comment", '<!-- legacy --><meta charset="windows-1252">'],
+    ["after a title with comment syntax", '<title>What <!-- means</title><meta charset="big5">'],
+    ["after a stray quote", '<html lang="en""><head><meta charset="big5">'],
+    [
+      "in a legacy Content-Type",
+      '<meta http-equiv="content&#45;type" content="text/html; charset=big5">',
+    ],
+  ])("keeps a declaration %s", (_, html) => {
+    expect(decodeUndeclaredUtf8Html(encode(html))).toBeNull();
+  });
+});
 
 describe("readFilePreviewResponse", () => {
   it("supports native AbortSignal implementations without throwIfAborted", async () => {
