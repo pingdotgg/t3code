@@ -3420,6 +3420,50 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
+  it.effect.each([
+    ["completes before", "completed"],
+    ["fails during", "failed"],
+  ] as const)("declines a steer when the turn %s its skill lookup", ([, status]) =>
+    Effect.gen(function* () {
+      const lookingUp = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      const gate = makeProviderReplayGate(["turn-end"]);
+      const { thread } = yield* openResumed(
+        [
+          ...promptSeq(),
+          execStart(),
+          ...(status === "failed"
+            ? req("skill.list", { "location[directory]": WORK }, dirResp([]))
+            : []),
+          status === "failed"
+            ? ev(
+                "session.execution.failed",
+                { sessionID: SESSION, error: { type: "unknown", message: "Provider failed" } },
+                "turn-end",
+              )
+            : ev("session.execution.succeeded", { sessionID: SESSION }, "turn-end"),
+        ],
+        {
+          replayGate: gate,
+          beforeResponse: (path) =>
+            path === "/api/skill"
+              ? Deferred.succeed(lookingUp, undefined).pipe(Effect.andThen(Deferred.await(release)))
+              : Effect.void,
+        },
+      );
+      const turn = yield* thread.startTurn("hi");
+      const send = turn.steer("$greet again").pipe(Effect.flip);
+      const during = status === "failed" ? yield* Effect.forkScoped(send) : undefined;
+      if (during) yield* Deferred.await(lookingUp);
+      gate.releaseAll();
+      assert.equal((yield* turn.awaitTerminal()).status, status);
+      yield* Deferred.succeed(release, undefined);
+      // Declined, not failed: the server then runs the late message as its own turn.
+      const error = yield* during ? Fiber.join(during) : send;
+      assert.equal(error._tag, "ProviderAdapterSteerDeclinedError");
+    }),
+  );
+
   it.effect.each(["before", "during"] as const)(
     "skips a retry when delivery arrives %s its skill lookup",
     (timing) =>
