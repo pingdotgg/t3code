@@ -3267,7 +3267,7 @@ function OpenCommandPaletteDialog(props: {
       if (highlightedItem?.kind === "action" && highlightedItem.pin) {
         event.preventDefault();
         event.stopPropagation();
-        highlightedItem.pin.toggle();
+        if (!event.repeat) highlightedItem.pin.toggle();
         return;
       }
     }

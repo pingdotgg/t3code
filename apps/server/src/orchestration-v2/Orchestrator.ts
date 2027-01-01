@@ -337,6 +337,7 @@ import {
   originalTaskId,
   readUntoldMoves,
 } from "./lead.ts";
+import { hasReleasableDelegationClaim } from "./remoteDelegatedTask.ts";
 import { canShareGroup, newGroupFor } from "./threadGroups.ts";
 import { planThreadDeletion } from "./ThreadDeletion.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -780,6 +781,10 @@ export interface OrchestratorV2Shape {
   readonly hasUnsettledCheckpointCapture: (
     threadId: ThreadId,
   ) => Effect.Effect<boolean, OrchestratorProjectionError>;
+  /** The undeleted side chats and subagents that follow a thread to another project, parents first. */
+  readonly getThreadIdsMovingWith: (
+    threadId: ThreadId,
+  ) => Effect.Effect<ReadonlyArray<ThreadId>, OrchestratorProjectionError>;
   readonly hasUnreadSteer: (
     threadId: ThreadId,
     messageId: MessageId,
@@ -1054,6 +1059,7 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "thread.stop":
     case "thread.handoff.update":
     case "thread.link-origin.adopt":
+    case "thread.delegated-from.release":
     case "provider.switch":
       return command.threadId;
     case "delegated_task.request":
@@ -2678,6 +2684,22 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
     return queue.slice(1);
   });
+
+  /**
+   * What follows a thread to another project, parents first. A lead's threads are on their own, and
+   * a subagent started in another project works there, so they stay.
+   */
+  const threadIdsMovingWith = Effect.fn("Orchestrator.threadIdsMovingWith")(
+    function* (threadId: ThreadId) {
+      const { lead, projectId } = yield* projectionStore.getThread(threadId);
+      if (lead != null) return yield* liveSideChatIds(threadId);
+      return yield* Effect.filter(yield* liveFamilyIds(threadId), (id) =>
+        projectionStore.getThread(id).pipe(Effect.map((thread) => thread.projectId === projectId)),
+      );
+    },
+    (effect, threadId) =>
+      effect.pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause }))),
+  );
 
   const getProjectionWithPendingEvents =
     /* This helper runs for individual orchestration events; the enclosing operation owns the span. */
@@ -6106,7 +6128,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     >,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
     effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
-    origin: "direct" | "side-chat" | "auto-settle" = "direct",
+    origin: "direct" | "side-chat" | "auto-settle" | "parent-move" = "direct",
   ) {
     const thread = yield* projectionStore.getThread(command.threadId).pipe(
       Effect.mapError(
@@ -6547,20 +6569,39 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ) {
         return yield* reject("The thread's workspace changed. Try again.");
       }
+      // Side chats and subagents cannot move alone, only with the thread they belong to.
+      const follows = origin === "parent-move";
       if (
+        !follows &&
         thread.lineage.sideChat &&
         command.projectId !== thread.projectId &&
         !command.recoverToScratch
       ) {
         return yield* reject("Side chats cannot change projects.");
       }
-      if (thread.archivedAt !== null || thread.lineage.relationshipToParent === "subagent") {
+      if (
+        !follows &&
+        (thread.archivedAt !== null || thread.lineage.relationshipToParent === "subagent")
+      ) {
         return yield* reject(
           "Only active threads outside a subagent session can change workspace.",
         );
       }
       if (thread.handoff?.state === "pending") {
         return yield* reject("Cancel the current machine move before changing workspace.");
+      }
+      // A delegate given its own worktree checkpoints that repository, so it cannot leave it.
+      if (
+        follows &&
+        thread.lineage.relationshipToParent === "subagent" &&
+        thread.worktreePath !== null &&
+        (yield* loadProjectionForCommand(command, ["runs"])).runs.some(
+          (run) => run.workspacePreparation?.type === "worktree",
+        )
+      ) {
+        return yield* reject(
+          `"${thread.title}" is a subagent with its own checkout, so this thread cannot change projects.`,
+        );
       }
       const records = yield* loadProjectionForCommand(
         command,
@@ -6571,8 +6612,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       if (blocker !== null) {
         return yield* reject(
           blocker === "unfinished-work"
-            ? "Finish or stop the thread's current work before moving it."
-            : "This thread is still saving a checkpoint. Try again after it finishes.",
+            ? follows
+              ? `"${thread.title}" is still working. Finish or stop it first.`
+              : "Finish or stop the thread's current work before moving it."
+            : follows
+              ? `"${thread.title}" is still saving a checkpoint. Try again after it finishes.`
+              : "This thread is still saving a checkpoint. Try again after it finishes.",
         );
       }
       const target = yield* projects.get(command.projectId).pipe(mapDispatchError(command));
@@ -6726,7 +6771,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           return yield* new OrchestratorDispatchError({
             commandId: command.commandId,
             commandType: command.type,
-            cause: BACKGROUND_WORK_REFUSALS.sessionChange,
+            cause:
+              origin === "parent-move"
+                ? `"${thread.title}" is still running background agents or commands. Wait for them to finish, or stop them, then try again.`
+                : BACKGROUND_WORK_REFUSALS.sessionChange,
           });
         }
       }
@@ -13769,6 +13817,63 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     },
   );
 
+  /** Makes a thread of its own of one whose claimed parent has no task for it; see the command. */
+  const dispatchThreadDelegatedFromRelease = Effect.fn(
+    "orchestrationV2.dispatch.threadDelegatedFromRelease",
+  )(function* (
+    command: Extract<
+      OrchestrationV2InternalCommand,
+      { readonly type: "thread.delegated-from.release" }
+    >,
+    events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
+  ) {
+    // t3_thread_launch gives the message that starts a thread the thread's own id.
+    const launchMessageId = MessageId.make(command.threadId);
+    const { thread, messages } = yield* projectionStore
+      .getThreadRecords(command.threadId, ["messages"], { messageIds: [launchMessageId] })
+      .pipe(
+        Effect.mapError(
+          (cause) => new OrchestratorProjectionError({ threadId: command.threadId, cause }),
+        ),
+      );
+    const { delegatedFrom, ...released } = thread;
+    if (
+      delegatedFrom == null ||
+      delegatedFrom.environmentId !== command.environmentId ||
+      delegatedFrom.threadId !== command.parentThreadId ||
+      !hasReleasableDelegationClaim(thread)
+    )
+      return;
+    const launch = messages.find((message) => message.id === launchMessageId);
+    const sender = launch?.linkedSender;
+    yield* emit(
+      events,
+      command,
+    )({
+      // Like a group change, this is organization and not activity: it keeps `updatedAt`,
+      // and unlike a metadata update it announces no old result again.
+      type: "thread.tags-updated",
+      threadId: command.threadId,
+      providerInstanceId: thread.providerInstanceId,
+      occurredAt: yield* DateTime.now,
+      payload: {
+        ...released,
+        launchedFrom:
+          sender !== undefined
+            ? {
+                environmentId: sender.environmentId,
+                threadId: sender.threadId,
+                title: sender.title,
+              }
+            : launch?.senderThreadId !== undefined
+              ? { threadId: launch.senderThreadId }
+              : command.sameEnvironment === true
+                ? { threadId: delegatedFrom.threadId, title: delegatedFrom.title }
+                : delegatedFrom,
+      },
+    });
+  });
+
   /** Moves a thread through a handoff to a linked environment; see the command. */
   const dispatchThreadHandoffUpdate = Effect.fn("orchestrationV2.dispatch.threadHandoffUpdate")(
     function* (
@@ -14141,7 +14246,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     if (task.result !== null) {
       // A Stop or cancel here that lost the race to the result still owes its stop.
       if (command.stoppedThere === undefined) {
-        return yield* emitRemoteStopOwed(events, command, task, task.remoteChild);
+        yield* emitRemoteStopOwed(events, command, task, task.remoteChild);
+        return;
       }
       const owesStop =
         task.status === "cancelled" ||
@@ -14270,6 +14376,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         });
       }
     }
+    // A turn's end is written outside this lock, so the commit keeps that run's latest state.
+    return task.runId ?? undefined;
   });
 
   /** Runs a pending remote task: the queued run there that carries it started. */
@@ -21601,12 +21709,34 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       case "thread.pull-request.watch":
       case "thread.pull-request.sync":
       case "thread.title.regeneration.complete":
-      case "thread.workspace.move":
       case "thread.runtime-mode.set":
       case "thread.interaction-mode.set":
       case "thread.model-selection.set":
       case "provider.switch":
         yield* dispatchThreadMutation(command, events, effects);
+        break;
+      case "thread.workspace.move":
+        yield* dispatchThreadMutation(command, events, effects);
+        // Side chats and subagents follow their parent to another project. Any of them that
+        // refuses fails the whole command, so the conversation is never split.
+        for (const threadId of cascadeIds) {
+          const follower = yield* findThread(threadId);
+          if (follower === null || follower.projectId === command.projectId) continue;
+          yield* dispatchThreadMutation(
+            {
+              type: "thread.workspace.move",
+              commandId: CommandId.make(`${command.commandId}:follower:${threadId}`),
+              threadId,
+              projectId: command.projectId,
+              worktreePath: command.worktreePath,
+              expectedProjectId: follower.projectId,
+              expectedWorktreePath: follower.worktreePath,
+            },
+            events,
+            effects,
+            "parent-move",
+          );
+        }
         break;
       case "thread.metadata.update": {
         let continuation = metadataUpdateContinuation(command);
@@ -21914,8 +22044,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       case "thread.link-origin.adopt":
         yield* dispatchThreadLinkOriginAdopt(command, events);
         break;
+      case "thread.delegated-from.release":
+        yield* dispatchThreadDelegatedFromRelease(command, events);
+        break;
       case "delegated_task.remote.complete":
-        yield* dispatchRemoteDelegatedTaskComplete(command, events);
+        updateDelegatedCompletionOnlyRunId = yield* dispatchRemoteDelegatedTaskComplete(
+          command,
+          events,
+        );
         break;
       case "delegated_task.remote.start":
         yield* dispatchRemoteDelegatedTaskStart(command, events);
@@ -22060,8 +22196,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
   /**
    * `cascadeIds` are the live threads a command cascades to, read under their locks: side chats and
-   * subagents for a delete or a move to or from a lead, side chats for an archive or unarchive.
-   * `launcher` is the thread whose group a new thread shares; an ungrouped one is read under its lock.
+   * subagents for a delete or a move to or from a lead, what goes along for a move to another
+   * project, side chats for an archive or unarchive. `launcher` is the thread whose group a new
+   * thread shares; an ungrouped one is read under its lock.
    */
   const dispatchCommandWithReceipt = Effect.fn("orchestrationV2.dispatch.withReceipt")(function* (
     command: DispatchCommand,
@@ -22155,6 +22292,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           command.type === "queued-run.reorder" ||
           // A group the thread already has changes nothing; a launch claims its command id this way.
           command.type === "thread.group.set" ||
+          // A claim released before, or one that no longer matches, changes nothing.
+          command.type === "thread.delegated-from.release" ||
           (command.type === "thread.delete" && command.onlyIfUnused === true),
         (_planned) =>
           new OrchestratorDispatchError({
@@ -22513,7 +22652,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       Effect.tap((result) => {
         if (result.replayed) return Effect.void;
         if (command.type === "thread.workspace.move") {
-          return worktreeSetupTracker.clearWorkspaceFailure(command.threadId);
+          return Effect.forEach(
+            new Set(result.storedEvents.map((stored) => stored.event.threadId)),
+            (threadId) => worktreeSetupTracker.clearWorkspaceFailure(threadId),
+            { discard: true },
+          );
         }
         rewindStarts.delete(command.threadId);
         return worktreeSetupTracker.stopWorkspaceRetries(command.threadId);
@@ -22596,16 +22739,46 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
   // The caller holds the thread's own lock; this takes the locks of the threads the command cascades to.
   const dispatchCascade = (
-    command: Extract<DispatchCommand, { readonly type: "thread.archive" | "thread.unarchive" }>,
+    command: Extract<
+      DispatchCommand,
+      { readonly type: "thread.archive" | "thread.unarchive" | "thread.workspace.move" }
+    >,
   ) =>
-    liveSideChatIds(command.threadId).pipe(
-      Effect.flatMap((cascadeIds) =>
+    // A folder change inside the project cannot split the conversation, so it moves the thread alone.
+    (command.type === "thread.workspace.move" && command.projectId === command.expectedProjectId
+      ? Effect.succeed<Array<ThreadId>>([])
+      : command.type === "thread.workspace.move"
+        ? threadIdsMovingWith(command.threadId)
+        : liveSideChatIds(command.threadId)
+    ).pipe(
+      Effect.flatMap((cascadeIds) => {
+        const dispatch = dispatchWithReceiptEffect(command, cascadeIds);
+        // A nested thread can delegate while the move waits for its lock. Every parent is locked
+        // by now, so a family that still matches cannot gain a thread the move would leave behind.
+        const locked =
+          command.type === "thread.workspace.move" && cascadeIds.length > 0
+            ? threadIdsMovingWith(command.threadId).pipe(
+                Effect.flatMap((current) =>
+                  current.length === cascadeIds.length &&
+                  current.every((threadId) => cascadeIds.includes(threadId))
+                    ? dispatch
+                    : Effect.fail(
+                        new OrchestratorDispatchError({
+                          commandId: command.commandId,
+                          commandType: command.type,
+                          cause:
+                            "This thread's side chats or subagents changed during the move. Try again.",
+                        }),
+                      ),
+                ),
+              )
+            : dispatch;
         // reduceRight takes the first id's lock first, so ancestors lock before descendants.
-        cascadeIds.reduceRight(
-          (locked, cascadeId) => threadDispatch.withLock(cascadeId, locked),
-          dispatchWithReceiptEffect(command, cascadeIds),
-        ),
-      ),
+        return cascadeIds.reduceRight(
+          (held, cascadeId) => threadDispatch.withLock(cascadeId, held),
+          locked,
+        );
+      }),
     );
 
   const launcherToGroupWith = Effect.fnUntraced(function* ({
@@ -22713,7 +22886,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       // A deleted source keeps its files only for its live forks, so none may be deleted meanwhile.
       return yield* command.sideChat === true ? locked : threadDispatch.withDeletionLock(locked);
     }
-    if (command.type === "thread.archive" || command.type === "thread.unarchive") {
+    if (
+      command.type === "thread.archive" ||
+      command.type === "thread.unarchive" ||
+      command.type === "thread.workspace.move"
+    ) {
       const result = yield* threadDispatch.withLock(command.threadId, dispatchCascade(command));
       if (command.type === "thread.archive") yield* endLeadThreadWatches(command);
       return result;
@@ -23930,6 +24107,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     ),
     getWorkspaceMoveBlocker,
     hasUnsettledCheckpointCapture,
+    getThreadIdsMovingWith: threadIdsMovingWith,
     hasUnreadSteer: Effect.fn("Orchestrator.hasUnreadSteer")(
       function* (threadId: ThreadId, messageId: MessageId) {
         // Some providers only report buffering once delivery starts.
