@@ -653,15 +653,21 @@ internal fun copyWithHaptic(view: View, label: String, text: String): Boolean {
 
 /** Draws a table's shared grid and handles taps on links and images in its cells. */
 private class TableGridView(context: Context) : View(context) {
+  private data class Tap(val url: String, val isImage: Boolean)
+
   var grid: TableGrid? = null
     set(value) {
       if (field === value) return
-      activeTap = null
       field = value
+      if (activeTap != null && activeTap != tapAt(downX, downY)) activeTap = null
       rows.invalidateRoot()
     }
   var tableStyle: MarkdownStyle? = null
   var callbacks: MarkdownCallbacks? = null
+    set(value) {
+      if (field !== value) activeTap = null
+      field = value
+    }
   private val radius = BLOCK_RADIUS_DP * resources.displayMetrics.density
   private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
   private val stroke = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -669,7 +675,7 @@ private class TableGridView(context: Context) : View(context) {
   private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
   private var downX = 0f
   private var downY = 0f
-  private var activeTap: (() -> Unit)? = null
+  private var activeTap: Tap? = null
 
   // The table is drawn on one canvas. Expose one stop per nonempty row.
   private val rows = object : ExploreByTouchHelper(this) {
@@ -756,7 +762,7 @@ private class TableGridView(context: Context) : View(context) {
     canvas.drawRoundRect(box, radius, radius, stroke)
   }
 
-  private fun tapAt(x: Float, y: Float): (() -> Unit)? {
+  private fun tapAt(x: Float, y: Float): Tap? {
     val shown = grid ?: return null
     var top = 0
     for (row in shown.rowHeights.indices) {
@@ -773,10 +779,9 @@ private class TableGridView(context: Context) : View(context) {
             val text = cell.text as? Spanned ?: return null
             // Adjacent images share a caret offset, but each draws into its own cell-local rect.
             val image = text.getSpans(0, text.length, MarkdownImageSpan::class.java)
-              .firstOrNull { it.containsPoint(tx, ty) }
-            if (image != null) return { callbacks?.onImageClick?.invoke(image.url) }
-            val url = linkAt(cell, tx.toInt(), ty.toInt()) ?: return null
-            return { callbacks?.onLinkClick?.invoke(url) }
+              .firstOrNull { it.containsPoint(cell, text.getSpanStart(it), tx, ty) }
+            if (image != null) return Tap(image.url, isImage = true)
+            return linkAt(cell, tx.toInt(), ty.toInt())?.let { Tap(it, isImage = false) }
           }
           left = right
         }
@@ -802,7 +807,9 @@ private class TableGridView(context: Context) : View(context) {
       MotionEvent.ACTION_UP -> {
         val tap = activeTap ?: return false
         activeTap = null
-        tap()
+        if (tap != tapAt(event.x, event.y)) return false
+        val click = if (tap.isImage) callbacks?.onImageClick else callbacks?.onLinkClick
+        click?.invoke(tap.url)
         return true
       }
       MotionEvent.ACTION_CANCEL -> activeTap = null
