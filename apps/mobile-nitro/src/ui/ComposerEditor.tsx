@@ -135,7 +135,11 @@ export interface ComposerEditorProps extends Pick<SharedViewProps, "layout" | "s
     urls: ReadonlyArray<string>,
     loading: boolean,
     providerFailed: boolean,
+    /** `pasteOwner` as it was when the paste started; loading the images can outlast it. */
+    owner: string | null,
   ) => void;
+  /** Identifies the draft a paste belongs to. */
+  readonly pasteOwner: string | null;
   readonly onPasteText?: (text: string, state: ComposerEditorState) => void;
   readonly onChipPress?: (source: string, start: number, end: number) => void;
   readonly onContentSizeChange?: (width: number, height: number, viewWidth: number) => void;
@@ -153,6 +157,13 @@ export function ComposerEditor(props: ComposerEditorProps) {
   useLayoutEffect(() => {
     handlers.current = props;
   });
+  const nativeView = useRef<NativeComposerEditorView | null>(null);
+  const [listenForPastes] = useState(() => (owner: string | null) => {
+    nativeView.current?.setOnPasteImages((urls, loading, providerFailed) =>
+      handlers.current.onPasteImages?.(urls, loading, providerFailed, owner),
+    );
+  });
+  useLayoutEffect(() => listenForPastes(props.pasteOwner), [listenForPastes, props.pasteOwner]);
   // Stable, so React attaches each native view once; handlers read the latest props.
   const [attach] = useState(() => (view: NativeComposerEditorView | null) => {
     if (view === null) return;
@@ -166,9 +177,8 @@ export function ComposerEditor(props: ComposerEditorProps) {
     });
     view.setOnFocusChange((focused) => handlers.current.onFocusChange?.(focused));
     view.setOnSubmit((alternate) => handlers.current.onSubmit?.(alternate));
-    view.setOnPasteImages((urls, loading, providerFailed) =>
-      handlers.current.onPasteImages?.(urls, loading, providerFailed),
-    );
+    nativeView.current = view;
+    listenForPastes(handlers.current.pasteOwner);
     view.setOnPasteText((text, state) => handlers.current.onPasteText?.(text, state));
     view.setOnChipPress((source, start, end) => handlers.current.onChipPress?.(source, start, end));
     view.setOnContentSizeChange((width, height, viewWidth) =>
@@ -189,6 +199,7 @@ export function ComposerEditor(props: ComposerEditorProps) {
     });
     return () => {
       documentId += 1;
+      nativeView.current = null;
       detach?.();
       view.setOnChange(undefined);
       view.setOnSelectionChange(undefined);

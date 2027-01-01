@@ -86,7 +86,12 @@ import {
   registerComposerAttachmentUnusedHandler,
   retainComposerAttachmentFileForPreview,
 } from "../lib/composerAttachmentPreviewRetention";
-import type { DraftComposerAttachment, FileBackedComposerAttachment } from "../lib/composerImages";
+import {
+  hashComposerAttachmentFile,
+  isLegacyContentDigest,
+  type DraftComposerAttachment,
+  type FileBackedComposerAttachment,
+} from "../lib/composerImages";
 import { SerializedAsyncQueue } from "../lib/serialized-async-queue";
 import { appAtomRegistry } from "./atom-registry";
 import {
@@ -1821,27 +1826,49 @@ export function appendComposerDraftAttachments(
   return rejected.length;
 }
 
-export function upgradeLegacyPastedImageDigests(
-  draftKey: string,
-  digestsByAttachmentId: ReadonlyMap<string, string>,
-): void {
-  if (digestsByAttachmentId.size === 0) return;
+/** Rehashes the draft's older pasted images that `incoming` could repeat, before it is appended. */
+export async function upgradeLegacyPastedImageDigests(
+  readDraftKey: () => string | null,
+  incoming: ReadonlyArray<DraftComposerAttachment>,
+): Promise<void> {
+  const startKey = readDraftKey();
+  if (startKey === null) return;
+  const legacy = getComposerDraftSnapshot(startKey).attachments.filter(
+    (existing) =>
+      existing.type === "image" &&
+      isLegacyContentDigest(existing.contentDigest) &&
+      incoming.some(
+        (image) =>
+          image.type === "image" &&
+          image.contentDigest !== undefined &&
+          image.name === existing.name &&
+          image.mimeType === existing.mimeType &&
+          image.sizeBytes === existing.sizeBytes,
+      ),
+  );
+  if (legacy.length === 0) return;
+  const digests = new Map<string, string>();
+  for (const { id, fileUri } of legacy) {
+    if (fileUri === undefined) continue;
+    try {
+      digests.set(id, await hashComposerAttachmentFile(fileUri));
+    } catch (error) {
+      console.warn("[composer-drafts] could not rehash a pasted image", error);
+    }
+  }
+  // The draft may have moved or been discarded while hashing.
+  const draftKey = readDraftKey();
+  if (draftKey === null || digests.size === 0) return;
   updateComposerDrafts((current) => {
     const existing = current[draftKey];
     if (!existing) return current;
-    let changed = false;
     const attachments = existing.attachments.map((attachment) => {
-      if (attachment.type !== "image") return attachment;
-      const nextDigest = digestsByAttachmentId.get(attachment.id);
-      if (nextDigest === undefined || attachment.contentDigest === nextDigest) return attachment;
-      changed = true;
-      return { ...attachment, contentDigest: nextDigest };
+      const contentDigest = digests.get(attachment.id);
+      return attachment.type === "image" && contentDigest !== undefined
+        ? { ...attachment, contentDigest }
+        : attachment;
     });
-    if (!changed) return current;
-    return {
-      ...current,
-      [draftKey]: { ...existing, attachments },
-    };
+    return { ...current, [draftKey]: { ...existing, attachments } };
   });
 }
 

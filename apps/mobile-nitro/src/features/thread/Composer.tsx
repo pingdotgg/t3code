@@ -2291,15 +2291,24 @@ export const Composer = memo(function Composer(props: {
                       : undefined,
                   )
                 }
-                onPasteImages={(fileURLs, loading, providerFailed) => {
+                pasteOwner={queuedEdit?.runId ?? null}
+                onPasteImages={(fileURLs, loading, providerFailed, editedRunId) => {
+                  const key =
+                    editedRunId === null
+                      ? composerKey
+                      : queuedEditDraftKey(composerKey, editedRunId);
+                  // Ending an edit discards its draft, and with it a paste still loading.
+                  const discarded =
+                    editedRunId !== null && key !== composerDraftKey(props.threadRef);
                   if (
+                    !discarded &&
                     (editable || dictation.sendQueued) &&
                     (fileURLs.length > 0 || providerFailed)
                   ) {
                     void addPastedImages({
-                      key: draftKey,
+                      key,
                       environmentId,
-                      existingCount: keptAttachments.length,
+                      existingCount: readQueuedEditAttachmentCount(props.threadRef, key),
                       fileURLs,
                       providerFailed,
                       onFailure: () => globalVoiceSession.cancelPendingSend(composerKey),

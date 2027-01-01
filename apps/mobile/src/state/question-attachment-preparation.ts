@@ -1,5 +1,4 @@
 import {
-  collectLegacyPastedImageDigestUpgrades,
   pickComposerFiles,
   pickComposerMedia,
   type ComposerMediaSource,
@@ -47,33 +46,12 @@ export function startQuestionImagePreparation(key: string, waitingForSelection =
       result: { attachments: ReadonlyArray<DraftComposerAttachment>; error: string | null },
       scope: QuestionAttachmentScope,
     ) => {
-      let target = currentDestination();
-      let digests = new Map<string, string>();
-      let attemptedIds = new Set<string>();
-      for (;;) {
-        if (target === null || (target === key && !scope.isActive())) {
-          await releaseUnusedComposerAttachmentFiles(result.attachments);
-          return { error: null, rejected: 0 };
-        }
-        const unseen = getComposerDraftSnapshot(target).attachments.filter(
-          (attachment) => !attemptedIds.has(attachment.id),
-        );
-        if (unseen.length === 0) break;
-        for (const attachment of unseen) attemptedIds.add(attachment.id);
-        const batch = await collectLegacyPastedImageDigestUpgrades(unseen, result.attachments);
-        const nextTarget = currentDestination();
-        if (nextTarget === null || (nextTarget === key && !scope.isActive())) {
-          await releaseUnusedComposerAttachmentFiles(result.attachments);
-          return { error: null, rejected: 0 };
-        }
-        for (const [id, digest] of batch) digests.set(id, digest);
-        if (nextTarget !== target) {
-          digests = new Map();
-          attemptedIds = new Set();
-        }
-        target = nextTarget;
+      await upgradeLegacyPastedImageDigests(currentDestination, result.attachments);
+      const target = currentDestination();
+      if (target === null || (target === key && !scope.isActive())) {
+        await releaseUnusedComposerAttachmentFiles(result.attachments);
+        return { error: null, rejected: 0 };
       }
-      upgradeLegacyPastedImageDigests(target, digests);
       const rejected =
         target === key
           ? scope.append(result.attachments, addition)

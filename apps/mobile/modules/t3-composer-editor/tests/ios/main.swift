@@ -302,12 +302,10 @@ private final class ImmediateImageProvider: NSItemProvider {
 private let pasteEditor = ComposerTextView()
 private let pasteProvider = ImmediateImageProvider(image: image)
 private var pastedImages: [[String]] = []
-private var pasteCallbackOnMain = false
 pasteEditor.text = "Keep this draft"
 pasteEditor.onPasteImages = { urls in
-  pasteCallbackOnMain = Thread.isMainThread
   pastedImages.append(urls)
-  check(pasteCallbackOnMain, "Image paste callback must run on the main thread")
+  check(Thread.isMainThread, "Image paste callback must run on the main thread")
   check(pastedImages.count == 1, "An accepted provider-based paste must emit exactly one attachment batch")
   check(pastedImages[0].count == 1, "One pasted image must produce one attachment")
   guard let url = URL(string: pastedImages[0][0]),
@@ -327,23 +325,8 @@ pasteEditor.onPasteImages = { urls in
     DispatchQueue.main.async {
       check(pendingDeltas == [1, -1], "A finished paste must settle its preparation: \(pendingDeltas)")
       print("Composer paste-preparation checks passed")
-      let savedItems = UIPasteboard.general.items
-      fallbackDeltas = []
-      fallbackEditor.onPasteImagesPending = { fallbackDeltas.append($0) }
-      fallbackEditor.onPasteImages = { fallbackURLs in
-        check(Thread.isMainThread, "Pasteboard image fallback callback must run on the main thread")
-        fallbackURLs.compactMap(URL.init(string:)).forEach { try? FileManager.default.removeItem(at: $0) }
-        UIPasteboard.general.items = savedItems
-        DispatchQueue.main.async {
-          check(fallbackDeltas == [1, -1], "Pasteboard image fallback must settle its preparation: \(fallbackDeltas)")
-          print("Composer pasteboard-image fallback checks passed")
-          check(gifProvider.canLoadObject(ofClass: UIImage.self), "A GIF provider must take the image paste path")
-          gifEditor.paste(itemProviders: [gifProvider, ImmediateImageProvider(image: image)])
-        }
-      }
-      UIPasteboard.general.images = [image]
-      fallbackEditor.paste(nil)
-      check(fallbackDeltas == [1], "Pasteboard image fallback must report preparation before staging finishes: \(fallbackDeltas)")
+      check(gifProvider.canLoadObject(ofClass: UIImage.self), "A GIF provider must take the image paste path")
+      gifEditor.paste(itemProviders: [gifProvider, ImmediateImageProvider(image: image)])
     }
   }
   deferredEditor.paste(itemProviders: [deferredProvider])
@@ -404,7 +387,5 @@ deferredProvider.registerDataRepresentation(forTypeIdentifier: UTType.png.identi
 private var pendingDeltas: [Int] = []
 private let deferredEditor = ComposerTextView()
 deferredEditor.onPasteImagesPending = { pendingDeltas.append($0) }
-private var fallbackDeltas: [Int] = []
-private let fallbackEditor = ComposerTextView()
 
 dispatchMain()

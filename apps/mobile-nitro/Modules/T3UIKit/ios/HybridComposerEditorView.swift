@@ -49,7 +49,6 @@ final class HybridComposerEditorView: HybridComposerEditorViewSpec {
 
   func setDocument(state: ComposerEditorState, chips: [ComposerChip]) throws {
     view.documentId = state.documentId
-    view.textView.documentId = state.documentId
     view.setDocument(
       text: state.text, chips: chips,
       selection: (Int(state.selectionStart), Int(state.selectionEnd)))
@@ -88,8 +87,11 @@ final class HybridComposerEditorView: HybridComposerEditorViewSpec {
   }
 
   func setOnPasteImages(listener: (any Callback<([String], Bool, Bool), Void>)?) throws {
-    view.onPasteImages = listener
-    view.textView.hasImagePasteHandler = listener != nil
+    view.textView.onPasteImages = listener.map { listener in
+      { urls, loading, providerFailed in
+        listener.callAndForget(urls, loading, providerFailed)
+      }
+    }
   }
 
   func setOnPasteText(listener: (any Callback<(String, ComposerEditorState), Void>)?) throws {
@@ -231,8 +233,6 @@ final class ComposerTextView: UITextView {
   private static let stalePastedImageAge: TimeInterval = 60 * 60
 
   var onPasteImages: (([String], Bool, Bool) -> Void)?
-  var hasImagePasteHandler = false
-  var documentId: Double = 0
   private var pendingImageLoads = 0
   var onPasteText: ((String) -> Void)?
   var onSubmit: ((Bool) -> Void)?
@@ -414,46 +414,31 @@ final class ComposerTextView: UITextView {
     replaceDisplayRange(selectedRange)
   }
 
-  private static func removeTemporaryFilesAsync(_ urls: [String]) {
-    guard !urls.isEmpty else { return }
-    pasteStagingQueue.async {
-      urls.compactMap(URL.init(string:)).forEach { try? FileManager.default.removeItem(at: $0) }
+  /// Returns the call that ends the load. It reports to the listener the paste began with, which
+  /// knows the draft the images belong to even if the composer has since moved to another.
+  private func beginImageLoad() -> (_ urls: [String], _ failed: Bool) -> Void {
+    let listener = onPasteImages
+    pendingImageLoads += 1
+    listener?([], true, false)
+    return { [weak self] urls, failed in
+      self?.pendingImageLoads -= 1
+      listener?(urls, (self?.pendingImageLoads ?? 0) > 0, failed)
     }
   }
 
   private func stageImages(_ images: [UIImage]) {
-    guard !images.isEmpty else { return }
-    let startedDocumentId = documentId
-    pendingImageLoads += 1
-    onPasteImages?([], true, false)
-    Self.pasteStagingQueue.async { [weak self] in
+    let finish = beginImageLoad()
+    Self.pasteStagingQueue.async {
       let urls = images.compactMap { $0.pngData() }.compactMap {
         Self.writeTemporaryImage($0, fileExtension: "png")
       }
-      let failed = urls.count != images.count
-      DispatchQueue.main.async { [weak self] in
-        guard let self else {
-          Self.removeTemporaryFilesAsync(urls)
-          return
-        }
-        self.pendingImageLoads -= 1
-        if self.documentId != startedDocumentId || !self.hasImagePasteHandler {
-          Self.removeTemporaryFilesAsync(urls)
-          if self.hasImagePasteHandler {
-            self.onPasteImages?([], self.pendingImageLoads > 0, false)
-          }
-          return
-        }
-        self.onPasteImages?(urls, self.pendingImageLoads > 0, failed)
-      }
+      DispatchQueue.main.async { finish(urls, urls.count != images.count) }
     }
   }
 
   func loadAttachments(from providers: [NSItemProvider]) {
     guard !providers.isEmpty else { return }
-    let startedDocumentId = documentId
-    pendingImageLoads += 1
-    onPasteImages?([], true, false)
+    let finish = beginImageLoad()
     let group = DispatchGroup()
     let lock = NSLock()
     var stagedUrls = [String?](repeating: nil, count: providers.count)
@@ -511,21 +496,9 @@ final class ComposerTextView: UITextView {
         loadPNG()
       }
     }
-    group.notify(queue: .main) { [weak self] in
+    group.notify(queue: .main) {
       let urls = stagedUrls.compactMap { $0 }
-      guard let self else {
-        Self.removeTemporaryFilesAsync(urls)
-        return
-      }
-      self.pendingImageLoads -= 1
-      if self.documentId != startedDocumentId || !self.hasImagePasteHandler {
-        Self.removeTemporaryFilesAsync(urls)
-        if self.hasImagePasteHandler {
-          self.onPasteImages?([], self.pendingImageLoads > 0, false)
-        }
-        return
-      }
-      self.onPasteImages?(urls, self.pendingImageLoads > 0, urls.count != providers.count)
+      finish(urls, urls.count != providers.count)
     }
   }
 
@@ -716,7 +689,6 @@ final class ComposerEditorHostView: UIView, UITextViewDelegate, UITextDropDelega
   var onSelectionChange: (any Callback<(ComposerEditorState), Void>)?
   var onFocusChange: (any Callback<(Bool), Void>)?
   var onSubmit: (any Callback<(Bool), Void>)?
-  var onPasteImages: (any Callback<([String], Bool, Bool), Void>)?
   var onPasteText: (any Callback<(String, ComposerEditorState), Void>)?
   var onChipPress: (any Callback<(String, Double, Double), Void>)?
   var onContentSizeChange: (any Callback<(Double, Double, Double), Void>)?
@@ -744,9 +716,6 @@ final class ComposerEditorHostView: UIView, UITextViewDelegate, UITextDropDelega
       ] {
         edge.isHidden = true
       }
-    }
-    textView.onPasteImages = { [weak self] urls, loading, providerFailed in
-      self?.onPasteImages?.callAndForget(urls, loading, providerFailed)
     }
     textView.onPasteText = { [weak self] text in
       guard let self else { return }

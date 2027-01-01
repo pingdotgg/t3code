@@ -323,12 +323,13 @@ describe("native pasted image cleanup", () => {
 
     expect(attachments).toHaveLength(1);
     expect(manipulator.manipulate).toHaveBeenCalledTimes(1);
-    expect(manipulator.manipulate).toHaveBeenCalledWith(uri, undefined);
+    expect(manipulator.manipulate).toHaveBeenCalledWith(`${STORED}-pasted-image`, undefined);
     const context = manipulator.manipulate.mock.results[0]?.value as {
       resize: ReturnType<typeof vi.fn>;
     };
     expect(context.resize).not.toHaveBeenCalled();
   });
+
   it("resizes local PNGs over 2000px without reading base64 and hashes persisted bytes", async () => {
     const uri =
       "file:///private/var/mobile/Containers/Data/Application/app/tmp/t3-composer-paste/large.png";
@@ -363,28 +364,6 @@ describe("native pasted image cleanup", () => {
     const different = await convertPastedImagesToAttachments({ uris: [uriA], existingCount: 0 });
     expect(different.attachments[0]?.contentDigest).not.toBe(same.attachments[0]?.contentDigest);
     expect(fileSystemMocks.base64).not.toHaveBeenCalled();
-  });
-
-  it("sniffs preview-attached local image MIME from bounded header bytes without base64", async () => {
-    const uri = "file:///cache/preview-shot";
-    const pngBytes = makePngBytes(640, 480);
-    files.set(uri, { base64: Buffer.from(pngBytes).toString("base64"), deleted: false });
-
-    const { attachments } = await convertPastedImagesToAttachments({
-      uris: [uri],
-      previewNames: ["preview.png"],
-    });
-
-    expect(attachments).toEqual([
-      expect.objectContaining({
-        name: "preview.png",
-        mimeType: "image/png",
-        contentDigest: `bytes:${sha256Hex(pngBytes)}`,
-      }),
-    ]);
-    expect(fileSystemMocks.open).toHaveBeenCalledWith(uri, "r");
-    expect(fileSystemMocks.base64).not.toHaveBeenCalled();
-    expect(manipulator.manipulate).not.toHaveBeenCalled();
   });
 
   it("falls back to JPEG without base64 when a local PNG exceeds 10 MB", async () => {
@@ -427,23 +406,6 @@ describe("native pasted image cleanup", () => {
     expect(fileSystemMocks.base64).not.toHaveBeenCalled();
   });
 
-  it("skips base64 and manipulation for local PNGs over 2000px when resizeImages is false", async () => {
-    const uri =
-      "file:///private/var/mobile/Containers/Data/Application/app/tmp/t3-composer-paste/no-resize.png";
-    const pngBytes = makePngBytes(1080, 4000);
-    files.set(uri, { base64: Buffer.from(pngBytes).toString("base64"), deleted: false });
-
-    const { attachments } = await convertPastedImagesToAttachments({
-      uris: [uri],
-      existingCount: 0,
-      resizeImages: false,
-    });
-
-    expect(attachments).toHaveLength(1);
-    expect(fileSystemMocks.base64).not.toHaveBeenCalled();
-    expect(manipulator.manipulate).not.toHaveBeenCalled();
-  });
-
   it("attaches Android content URIs reporting size 0 without reading synchronous size", async () => {
     const uri = "content://com.android.providers.media.documents/document/image%3A99";
     const pngBytes = makePngBytes(640, 480);
@@ -469,6 +431,7 @@ describe("native pasted image cleanup", () => {
       }),
     ]);
     expect(fileSystemMocks.size).not.toHaveBeenCalledWith(uri);
+    expect(fileSystemMocks.base64).not.toHaveBeenCalled();
   });
 });
 

@@ -158,6 +158,7 @@ vi.mock("expo-file-system", () => ({
 
 vi.mock("../lib/composerImages", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../lib/composerImages")>()),
+  hashComposerAttachmentFile: async () => "bytes:raw",
   removePersistedComposerAttachmentFile: composerAttachmentCleanupMocks.remove,
 }));
 
@@ -1036,18 +1037,20 @@ describe("mobile composer drafts", () => {
     ).toEqual(["red", "green", "legacy"]);
     await repeatCleanup.promise;
 
-    // Upgrading a legacy digest in place lets a repeat paste with the new format deduplicate.
-    const legacyRepeatCleanup = Promise.withResolvers<void>();
-    composerAttachmentCleanupMocks.remove.mockImplementation(async (uri) => {
-      if (uri === makeStoredPaste("legacy-repeat").fileUri) legacyRepeatCleanup.resolve();
-      return undefined;
+    // A draft saved by an older version still recognizes the image when it is pasted again.
+    const savedKey = "new-task:environment-1:project-saved-pastes";
+    appendComposerDraftAttachments(savedKey, [makeStoredPaste("saved", "base64-text-digest")]);
+    const repeat = [makeStoredPaste("saved-2", "bytes:raw")];
+    const savedRepeatCleanup = Promise.withResolvers<void>();
+    composerAttachmentCleanupMocks.remove.mockImplementation(async () => {
+      savedRepeatCleanup.resolve();
     });
-    upgradeLegacyPastedImageDigests(storedKey, new Map([["legacy", "bytes:abc123"]]));
-    appendComposerDraftAttachments(storedKey, [makeStoredPaste("legacy-repeat", "bytes:abc123")]);
+    await upgradeLegacyPastedImageDigests(() => savedKey, repeat);
+    appendComposerDraftAttachments(savedKey, repeat);
     expect(
-      appAtomRegistry.get(composerDraftsAtom)[storedKey]?.attachments.map(({ id }) => id),
-    ).toEqual(["red", "green", "legacy"]);
-    await legacyRepeatCleanup.promise;
+      appAtomRegistry.get(composerDraftsAtom)[savedKey]?.attachments.map(({ id }) => id),
+    ).toEqual(["saved"]);
+    await savedRepeatCleanup.promise;
   });
 
   it("keeps shared attachment files until every draft releases them", async () => {

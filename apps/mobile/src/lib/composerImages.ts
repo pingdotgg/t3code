@@ -797,22 +797,11 @@ export async function convertPastedFilesToAttachments(input: {
   return { attachments, error };
 }
 
-function pastedImageAttachmentName(
-  originalName: string | undefined,
-  sourceMimeType: string,
-  mimeType: string,
-): string {
-  const extension = mimeType.split("/")[1] ?? "png";
-  if (!originalName) return `pasted-image.${extension}`;
-  return mimeType === sourceMimeType
-    ? originalName
-    : `${originalName.replace(/\.[^.]+$/, "")}.${extension}`;
-}
-
 const RAW_BYTES_DIGEST_PREFIX = "bytes:";
 
-export function isRawBytesContentDigest(digest: string): boolean {
-  return digest.startsWith(RAW_BYTES_DIGEST_PREFIX);
+/** Older versions hashed the base64 text, so their digests never match one of raw bytes. */
+export function isLegacyContentDigest(digest: string | undefined): boolean {
+  return digest !== undefined && !digest.startsWith(RAW_BYTES_DIGEST_PREFIX);
 }
 
 export async function hashComposerAttachmentFile(fileUri: string): Promise<string> {
@@ -820,49 +809,23 @@ export async function hashComposerAttachmentFile(fileUri: string): Promise<strin
     import("expo-file-system"),
     import("expo-crypto"),
   ]);
-  const bytes = await new File(fileUri).bytes();
-  const hash = new Uint8Array(await digest(CryptoDigestAlgorithm.SHA256, bytes));
-  const hex = Array.from(hash, (byte) => byte.toString(16).padStart(2, "0")).join("");
-  return `${RAW_BYTES_DIGEST_PREFIX}${hex}`;
+  const hash = await digest(CryptoDigestAlgorithm.SHA256, await new File(fileUri).bytes());
+  const hex = Array.from(new Uint8Array(hash), (byte) => byte.toString(16).padStart(2, "0"));
+  return `${RAW_BYTES_DIGEST_PREFIX}${hex.join("")}`;
 }
 
-export async function collectLegacyPastedImageDigestUpgrades(
-  existingAttachments: ReadonlyArray<DraftComposerAttachment>,
-  incomingAttachments: ReadonlyArray<DraftComposerAttachment>,
-): Promise<Map<string, string>> {
-  const incomingRawDigestImages = incomingAttachments.filter(
-    (attachment) =>
-      attachment.type === "image" &&
-      attachment.contentDigest !== undefined &&
-      isRawBytesContentDigest(attachment.contentDigest),
-  );
-  const upgraded = new Map<string, string>();
-  if (incomingRawDigestImages.length === 0) return upgraded;
-  const legacyCandidates = existingAttachments.filter(
-    (existing) =>
-      existing.type === "image" &&
-      existing.contentDigest !== undefined &&
-      !isRawBytesContentDigest(existing.contentDigest) &&
-      existing.fileUri !== undefined &&
-      incomingRawDigestImages.some(
-        (incoming) =>
-          incoming.name === existing.name &&
-          incoming.mimeType === existing.mimeType &&
-          incoming.sizeBytes === existing.sizeBytes,
-      ),
-  );
-  if (legacyCandidates.length === 0) return upgraded;
-  await Promise.all(
-    legacyCandidates.map(async (existing) => {
-      if (!existing.fileUri) return;
-      try {
-        upgraded.set(existing.id, await hashComposerAttachmentFile(existing.fileUri));
-      } catch {
-        // Keep the existing digest if the legacy draft file can no longer be read.
-      }
-    }),
-  );
-  return upgraded;
+/** Copies an Android content URI to a local file, or returns null when it is over the image limit. */
+async function stageContentImage(uri: string): Promise<string | null> {
+  try {
+    return await persistComposerAttachmentFile(
+      uri,
+      "pasted-image",
+      PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
+    );
+  } catch (error) {
+    if (isComposerFileValidationError(error)) return null;
+    throw error;
+  }
 }
 
 /** Leave out existingCount when the draft store caps after its duplicate check. */
@@ -893,106 +856,69 @@ export async function convertPastedImagesToAttachments(input: {
       const file = new File(uri);
       const reportedMimeType = file.type;
       const originalName = input.previewNames?.[index];
+      // Reading a provider's size or header can download the whole image on the JS thread.
+      const staged = uri.startsWith("content:") ? await stageContentImage(uri) : uri;
+      if (staged !== null && staged !== uri) temporaryUris.push(staged);
+      const localUri = staged ?? uri;
       const headerBytes =
-        originalName === undefined ? null : await readImageFileHeaderBytes(uri, 16);
+        originalName === undefined ? null : await readImageFileHeaderBytes(localUri);
       const sourceMimeType =
         originalName !== undefined
-          ? ((headerBytes !== null ? imageMimeTypeFromBytes(headerBytes) : null) ?? "image/*")
+          ? ((headerBytes && imageMimeTypeFromBytes(headerBytes)) ?? "image/*")
           : reportedMimeType?.startsWith("image/")
             ? reportedMimeType
             : mimeTypeFromUri(uri);
       let mimeType = isProviderSendTurnSupportedImageMimeType(sourceMimeType)
         ? sourceMimeType
         : "image/jpeg";
-      let sourceBytes: number | null = null;
-      if (!uri.startsWith("content:")) {
-        try {
-          sourceBytes = file.size;
-        } catch {
-          sourceBytes = null;
+      const render = async () => {
+        const jpeg = await renderPhotoFile(localUri, "jpeg", { resize: input.resizeImages });
+        temporaryUris.push(jpeg.uri);
+        return jpeg;
+      };
+      const original = {
+        uri: localUri,
+        sizeBytes:
+          staged === null ? PROVIDER_SEND_TURN_MAX_IMAGE_BYTES + 1 : (new File(localUri).size ?? 0),
+      };
+      let source = original;
+      if (mimeType !== sourceMimeType) {
+        source = await render();
+      } else {
+        const fitted = await fitPastedImageFile({
+          uri: localUri,
+          mimeType,
+          exceedsByteLimit: original.sizeBytes > PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
+          resize: input.resizeImages,
+        });
+        if (fitted !== null) {
+          temporaryUris.push(fitted.uri);
+          source = fitted;
+        }
+        if (source.sizeBytes > PROVIDER_SEND_TURN_MAX_IMAGE_BYTES) {
+          source = await render();
+          mimeType = "image/jpeg";
         }
       }
-      const rendered =
-        mimeType === sourceMimeType
-          ? null
-          : await renderPhotoFile(uri, "jpeg", { resize: input.resizeImages });
-      if (rendered !== null) {
-        temporaryUris.push(rendered.uri);
-      }
-      const fitted =
-        rendered ??
-        (await fitPastedImageFile({
-          uri,
-          mimeType,
-          sizeBytes: sourceBytes,
-          resize: input.resizeImages,
-        }));
-      if (rendered === null && fitted !== null) {
-        temporaryUris.push(fitted.uri);
-      }
-      let sourceUri = fitted?.uri ?? uri;
-      let sizeBytes = fitted?.sizeBytes ?? sourceBytes;
-      if (
-        rendered === null &&
-        sizeBytes !== null &&
-        sizeBytes > PROVIDER_SEND_TURN_MAX_IMAGE_BYTES
-      ) {
-        const jpeg = await renderPhotoFile(uri, "jpeg", { resize: input.resizeImages });
-        temporaryUris.push(jpeg.uri);
-        mimeType = "image/jpeg";
-        sourceUri = jpeg.uri;
-        sizeBytes = jpeg.sizeBytes;
-      }
-      if (
-        sizeBytes !== null &&
-        (sizeBytes <= 0 || sizeBytes > PROVIDER_SEND_TURN_MAX_IMAGE_BYTES)
-      ) {
+      if (source.sizeBytes <= 0 || source.sizeBytes > PROVIDER_SEND_TURN_MAX_IMAGE_BYTES) {
         error =
-          sizeBytes > 0
+          source.sizeBytes > 0
             ? m(msg("A pasted image exceeds the 10 MB attachment limit."))
             : m(msg("Could not read a pasted image."));
         continue;
       }
-      let name = pastedImageAttachmentName(originalName, sourceMimeType, mimeType);
-      let fileUri: string;
-      try {
-        fileUri = await persistComposerAttachmentFile(
-          sourceUri,
-          name,
-          PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
-        );
-      } catch (persistError) {
-        if (
-          rendered !== null ||
-          sizeBytes !== null ||
-          !isComposerFileValidationError(persistError)
-        ) {
-          throw persistError;
-        }
-        const jpeg = await renderPhotoFile(uri, "jpeg", { resize: input.resizeImages });
-        temporaryUris.push(jpeg.uri);
-        if (jpeg.sizeBytes <= 0 || jpeg.sizeBytes > PROVIDER_SEND_TURN_MAX_IMAGE_BYTES) {
-          error =
-            jpeg.sizeBytes > 0
-              ? m(msg("A pasted image exceeds the 10 MB attachment limit."))
-              : m(msg("Could not read a pasted image."));
-          continue;
-        }
-        mimeType = "image/jpeg";
-        name = pastedImageAttachmentName(originalName, sourceMimeType, mimeType);
-        fileUri = await persistComposerAttachmentFile(
-          jpeg.uri,
-          name,
-          PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
-        );
-      }
-      let contentDigest: string;
-      try {
-        contentDigest = await hashComposerAttachmentFile(fileUri);
-      } catch (digestError) {
-        await removePersistedComposerAttachmentFile(fileUri);
-        throw digestError;
-      }
+      const extension = mimeType.split("/")[1] ?? "png";
+      const name = originalName
+        ? mimeType === sourceMimeType
+          ? originalName
+          : `${originalName.replace(/\.[^.]+$/, "")}.${extension}`
+        : `pasted-image.${extension}`;
+      const contentDigest = await hashComposerAttachmentFile(source.uri);
+      const fileUri = await persistComposerAttachmentFile(
+        source.uri,
+        name,
+        PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
+      );
       attachments.push(
         await ownedComposerImageAttachment({ fileUri, name, mimeType, contentDigest }),
       );

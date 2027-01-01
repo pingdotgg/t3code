@@ -13,7 +13,6 @@ import { nextPastedTextFileName } from "@t3tools/client-runtime/text-paste";
 import { imageMimeType, isHeicImage } from "@t3tools/shared/image";
 import type { ComposerTextPaste } from "../components/ComposerEditor";
 import {
-  collectLegacyPastedImageDigestUpgrades,
   convertPastedFilesToAttachments,
   convertPastedImagesToAttachments,
   createComposerFileAttachment,
@@ -72,50 +71,25 @@ export function useComposerAttachmentActions(props: {
     prepared: ReadonlyArray<DraftComposerAttachment>,
     insertion: ComposerDraftInsertion,
   ): Promise<{ readonly rejected: number; readonly problems: ReadonlyArray<string> }> => {
+    await upgradeLegacyPastedImageDigests(
+      () => (operation.signal.aborted ? null : operation.draftKey()),
+      prepared,
+    );
     if (operation.signal.aborted) {
       await removeFiles(prepared);
       return { rejected: 0, problems: [] };
     }
-    const resolveTarget = () => {
-      const target = operation.draftKey();
-      const { attachments, warnings } = selectDraftServerAttachments(target, prepared, m);
-      const moved = target !== key;
-      const edit = moved ? null : readEdit();
-      const { text } = getComposerDraftSnapshot(target);
-      return { target, attachments, warnings, moved, edit, text };
-    };
-    let resolved = resolveTarget();
-    let digests = new Map<string, string>();
-    let attemptedIds = new Set<string>();
-    for (;;) {
-      const unseen = getComposerDraftSnapshot(resolved.target).attachments.filter(
-        (attachment) => !attemptedIds.has(attachment.id),
-      );
-      if (unseen.length === 0) break;
-      for (const attachment of unseen) attemptedIds.add(attachment.id);
-      const batch = await collectLegacyPastedImageDigestUpgrades(unseen, resolved.attachments);
-      if (operation.signal.aborted) {
-        await removeFiles(prepared);
-        return { rejected: 0, problems: [] };
-      }
-      for (const [id, digest] of batch) digests.set(id, digest);
-      const next = resolveTarget();
-      if (next.target !== resolved.target) {
-        digests = new Map();
-        attemptedIds = new Set();
-      }
-      resolved = next;
-    }
-    upgradeLegacyPastedImageDigests(resolved.target, digests);
-    const { edit } = resolved;
-    const rejected = appendComposerDraftAttachments(resolved.target, resolved.attachments, {
+    const target = operation.draftKey();
+    const { attachments, warnings } = selectDraftServerAttachments(target, prepared, m);
+    const moved = target !== key;
+    const edit = moved ? null : readEdit();
+    const { text } = getComposerDraftSnapshot(target);
+    const rejected = appendComposerDraftAttachments(target, attachments, {
       appendReference: true,
       skipImageReferencesWithoutText: true,
       addition: operation.addition,
       // The selection was in the draft this left, so chips go after the new draft's text.
-      insertion: resolved.moved
-        ? { text: resolved.text, start: resolved.text.length, end: resolved.text.length }
-        : insertion,
+      insertion: moved ? { text, start: text.length, end: text.length } : insertion,
       maxAttachments:
         edit === null
           ? PROVIDER_SEND_TURN_MAX_ATTACHMENTS
@@ -123,8 +97,8 @@ export function useComposerAttachmentActions(props: {
               PROVIDER_SEND_TURN_MAX_ATTACHMENTS -
               keptQueuedEditAttachments(edit, retained.context).length,
     });
-    await removeFiles(prepared.filter((attachment) => !resolved.attachments.includes(attachment)));
-    return { rejected, problems: resolved.warnings };
+    await removeFiles(prepared.filter((attachment) => !attachments.includes(attachment)));
+    return { rejected, problems: warnings };
   };
   // A picker may finish after its draft was discarded or the composer moved off it.
   const withDraftOperation = async <T>(
