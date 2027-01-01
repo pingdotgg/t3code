@@ -64,6 +64,11 @@ export const FeedbackSubmitResult = Schema.Struct({
 export const FEEDBACK_AWAITING_APPROVAL_NOTE =
   "The user sees this report in a card and chooses there whether to send it and whether to include the conversation. Nothing is sent until they do, and you will not learn their choice. Do not wait for it or send it another way. Call again only if the user asks to change it; that shows a new card.";
 
+export const feedbackAwaitingApprovalNote = (telemetryOff: boolean) =>
+  telemetryOff
+    ? "Telemetry is currently Off, so this report will stay on this machine and will not be sent. The user sees it in a card and can choose whether to send it if telemetry is turned on. Do not wait for their choice or send it another way."
+    : FEEDBACK_AWAITING_APPROVAL_NOTE;
+
 /** What `t3_feedback` answers for a requested report: shown to the user, not yet sent. */
 export const FeedbackAwaitingApproval = Schema.Struct({
   status: Schema.Literal("awaiting_approval"),
