@@ -2001,6 +2001,18 @@ describe("CursorAdapter", () => {
     );
   });
 
+  it("keeps the agent from switching modes, whichever mode it opens in", () => {
+    for (const interactionMode of ["default", "plan"] as const) {
+      const options = makeCursorAgentOptions({
+        modelSelection: { instanceId: CURSOR_INSTANCE, model: "composer-2.5" },
+        runtimePolicy: { runtimeMode: "full-access", interactionMode, cwd: "/workspace" },
+        threadId: ThreadId.make("cursor-mode-lock"),
+        platform: "linux",
+      });
+      assert.include(options.disallowedTools ?? [], "switchMode");
+    }
+  });
+
   it("loads project settings only when runtime policy permits unrestricted execution", () => {
     const input = {
       modelSelection: { instanceId: CURSOR_INSTANCE, model: "composer-2.5" },

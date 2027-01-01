@@ -6,8 +6,22 @@ if (window.parent !== window || window.ReactNativeWebView) {
   let changed = false;
   let release = null;
   let touch = false;
+  // Escape can come before the event that reports the selection it closed.
+  let dismissed = null;
+  function ends() {
+    const selection = document.getSelection();
+    return [
+      selection?.anchorNode,
+      selection?.anchorOffset,
+      selection?.focusNode,
+      selection?.focusOffset,
+    ];
+  }
   function report() {
     pending = 0;
+    const current = ends();
+    if (dismissed?.every((end, index) => end === current[index])) return;
+    dismissed = null;
     const selection = document.getSelection();
     const range = selection?.rangeCount && !selection.isCollapsed ? selection.getRangeAt(0) : null;
     const text =
@@ -49,12 +63,16 @@ if (window.parent !== window || window.ReactNativeWebView) {
   window.addEventListener(
     "keydown",
     (event) => {
-      if (event.key !== "Escape" || event.isComposing) return;
-      // A queued report would reopen the menu, since Escape leaves the text selected. So would
-      // letting go of a drag.
+      if (event.isComposing) return;
+      // Firefox reports Select All again when everything is already selected. A non-Latin layout
+      // sends another letter with the same code.
+      const selectAll = event.key.toLowerCase() === "a" || event.code === "KeyA";
+      if ((event.ctrlKey || event.metaKey) && selectAll) dismissed = null;
+      if (event.key !== "Escape") return;
+      dismissed = ends();
+      // A queued report would reopen the menu, since Escape leaves the text selected.
       cancelAnimationFrame(pending);
       pending = 0;
-      changed = false;
       dismiss(false);
     },
     true,
@@ -73,6 +91,7 @@ if (window.parent !== window || window.ReactNativeWebView) {
       touch = event.pointerType === "touch";
       changed = false;
       release = null;
+      dismissed = null;
     },
     true,
   );
