@@ -207,8 +207,6 @@ interface ActiveTurn {
   startedSteps: number;
   // A reconnect dropped events, so steps may have ended unseen.
   missedEvents: boolean;
-  /** Running subagent sessions the history named after a reconnect; no event announced them. */
-  readonly unseenChildren: Set<string>;
   steps: number;
   readonly models: Set<string>;
   reportedModel: string | undefined;
@@ -1239,6 +1237,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     const childOwners = new Map<string, ThreadState>();
     const announced = new Map<string, EventOf<"session.created">["data"]>();
     const strays = new Map<string, ThreadState>();
+    /** Running subagent sessions only the history named after a reconnect, by calling session. */
+    const unseenChildren = new Map<string, ThreadState>();
     /** Turns a user Stop ended while the stream was down; the reconnect reads what they launched unseen. */
     const stoppedUnread = new Map<ThreadState, ActiveTurn>();
     /** A session Stop must end that no call tracks: its report must not wake the stopped thread. */
@@ -2256,7 +2256,6 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       usage: { input: 0, cached: 0, cacheWrite: 0, output: 0, reasoning: 0 },
       startedSteps: 0,
       missedEvents: false,
-      unseenChildren: new Set(),
       steps: 0,
       models: new Set(),
       reportedModel: undefined,
@@ -2977,6 +2976,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     const attachChild = Effect.fnUntraced(function* (call: SubagentCall, childId: string) {
       if (call.child !== undefined) return;
       strays.delete(childId);
+      unseenChildren.delete(childId);
       const info = announced.get(childId);
       announced.delete(childId);
       const now = yield* DateTime.now;
@@ -4453,7 +4453,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       const childId = stringField(payload.metadata, "childID");
       if (stringField(payload.metadata, "source") !== "subagent" || childId === undefined) return;
       strays.delete(childId);
-      state.active?.unseenChildren.delete(childId);
+      unseenChildren.delete(childId);
       const open = [...state.calls.values()].filter(
         (candidate) => candidate.child?.sessionId === childId,
       );
@@ -5204,12 +5204,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       return true;
     });
 
-    const backfill = Effect.fnUntraced(function* (
-      sessionId: string,
-      state: ThreadState,
-      turn: ActiveTurn,
-      active: Readonly<Record<string, unknown>>,
-    ) {
+    /** A turn's history, newest first, back to its start; null when OpenCode lost the session. */
+    const readTurn = Effect.fnUntraced(function* (sessionId: string, turn: ActiveTurn) {
       const promptId = turn.promptId ?? promptOf(turn.providerTurn);
       const { before } = turn;
       if (promptId === undefined && before === undefined) return undefined;
@@ -5222,30 +5218,44 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         Stream.runCollect,
         Effect.catchTags({ SessionNotFoundError: () => Effect.succeed(null) }),
       );
+      if (read === null) return null;
+      // Without this turn's start in history, all retrieved turns are older.
+      const found = start === null || read.at(-1)?.id === start;
+      if (!found) return undefined;
+      return before !== undefined && before !== null ? read.slice(0, -1) : read;
+    });
+
+    /** The session of a subagent call in history that still runs and that no event announced. */
+    const unseenChild = (
+      part: {
+        readonly name: string;
+        readonly state: {
+          readonly status: string;
+          readonly metadata?: Readonly<Record<string, unknown>> | undefined;
+        };
+      },
+      active: Readonly<Record<string, unknown>>,
+    ) => {
+      if (part.name !== "subagent") return undefined;
+      const childId = stringField(part.state.metadata, "sessionID");
+      return childId !== undefined && childId in active && ownerOf(childId) === undefined
+        ? childId
+        : undefined;
+    };
+
+    const backfill = Effect.fnUntraced(function* (
+      sessionId: string,
+      state: ThreadState,
+      active: Readonly<Record<string, unknown>>,
+    ) {
+      const turn = state.active;
+      if (turn === undefined) return undefined;
+      const recent = yield* readTurn(sessionId, turn);
       return yield* lock.withPermit(
         Effect.gen(function* () {
-          const stopped = state.active !== turn;
-          if (stopped && stoppedUnread.get(state) !== turn) return undefined;
-          stoppedUnread.delete(state);
-          if (read === null) return stopped ? undefined : { outcome: "missing" as const };
-          // Without this turn's start in history, all retrieved turns are older.
-          const found = start === null || read.at(-1)?.id === start;
-          if (!found) return undefined;
-          const recent = before !== undefined && before !== null ? read.slice(0, -1) : read;
-          for (const message of recent) {
-            if (message.type !== "assistant") continue;
-            for (const part of message.content) {
-              if (part.type !== "tool" || part.name !== "subagent") continue;
-              if (part.state.status === "streaming") continue;
-              const childId = stringField(part.state.metadata, "sessionID");
-              if (childId === undefined || !(childId in active) || ownerOf(childId) !== undefined)
-                continue;
-              if (stopped) abandonChild(state, childId);
-              else turn.unseenChildren.add(childId);
-            }
-          }
-          // Stop ended this turn in the gap: nothing of it is shown, but what it launched still runs.
-          if (stopped) return undefined;
+          if (state.active !== turn) return undefined;
+          if (recent === null) return { outcome: "missing" as const };
+          if (recent === undefined) return undefined;
           const idle = recent.find((message) => message.type === "idle");
           const assistant = recent.find((message) => message.type === "assistant");
           if (assistant !== undefined) {
@@ -5339,6 +5349,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               if (part.type !== "tool") continue;
               turn.closingText = undefined;
               if (part.name === "question") continue;
+              const unseen = unseenChild(part, active);
+              // A Stop already under way listed its work before this read.
+              if (unseen !== undefined && turn.stoppedJobs !== undefined)
+                abandonChild(state, unseen);
+              else if (unseen !== undefined) unseenChildren.set(unseen, state);
               // Background shell launches record as completed in history while the shell still runs.
               if (
                 [...shells.values()].some(
@@ -5524,8 +5539,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         background.length === 0 &&
         busy.size === 0 &&
         !marked &&
-        strays.size === 0 &&
-        stoppedUnread.size === 0
+        strays.size === 0
       ) {
         return;
       }
@@ -5537,6 +5551,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         }
       }
       for (const childId of strays.keys()) if (!(childId in active)) strays.delete(childId);
+      for (const childId of unseenChildren.keys()) {
+        if (!(childId in active)) unseenChildren.delete(childId);
+      }
       const recovered = new Set<ThreadState>();
       const recoverJobs = Effect.fnUntraced(function* (state: ThreadState) {
         if (recovered.has(state)) return;
@@ -5574,7 +5591,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         const turn = state.active;
         if (turn === undefined) continue;
         turn.missedEvents = true;
-        const ended = yield* backfill(sessionId, state, turn, active);
+        const ended = yield* backfill(sessionId, state, active);
         yield* placeRemainingShells([state]);
         if (ended?.outcome === "missing") {
           delete active[Session.ID.make(sessionId)];
@@ -5629,10 +5646,6 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           }),
         );
       }
-      for (const [state, turn] of stoppedUnread) {
-        if (threads.get(state.sessionId) !== state) stoppedUnread.delete(state);
-        else yield* backfill(state.sessionId, state, turn, active);
-      }
       for (const state of threads.values()) yield* recoverJobs(state);
       yield* lock.withPermit(
         Effect.gen(function* () {
@@ -5643,6 +5656,14 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           // Stopped off the lock this reconcile holds; one still running waits for a Stop.
           for (const thread of new Set([...strays.values()].map(rootOf))) {
             yield* Effect.forkIn(stopStrays(thread), sessionScope);
+          }
+          // No turn can start before the stream is back, so these commands are the stopped turn's.
+          for (const [state, turn] of stoppedUnread) {
+            const sessions = sessionsOf(state);
+            const commands = [...shells].flatMap(([id, shell]) =>
+              shell.running && sessions.includes(shell.state) ? [id] : [],
+            );
+            yield* Effect.forkIn(stopUnread(state, turn, active, commands), sessionScope);
           }
         }),
       );
@@ -6813,6 +6834,36 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         { discard: true },
       );
 
+    // Off the reconnect: resumed events and the next message do not wait for these requests.
+    const stopUnread = Effect.fn("OpenCode2Adapter.stopUnread")(function* (
+      state: ThreadState,
+      turn: ActiveTurn,
+      active: Readonly<Record<string, unknown>>,
+      commands: ReadonlyArray<string>,
+    ) {
+      for (const id of commands) {
+        yield* lock.withPermit(stopShell(id)).pipe(Effect.ignore({ log: true }));
+      }
+      const recent = yield* readTurn(state.sessionId, turn).pipe(
+        Effect.catch((cause) =>
+          Effect.logWarning("Could not read a stopped OpenCode turn.", cause).pipe(
+            Effect.as(undefined),
+          ),
+        ),
+      );
+      // A turn started since owns what runs now.
+      if (stoppedUnread.get(state) !== turn) return;
+      stoppedUnread.delete(state);
+      for (const message of recent ?? []) {
+        if (message.type !== "assistant") continue;
+        for (const part of message.content) {
+          const unseen = part.type === "tool" ? unseenChild(part, active) : undefined;
+          if (unseen !== undefined) abandonChild(state, unseen);
+        }
+      }
+      yield* stopStrays(rootOf(state));
+    });
+
     // User prompts join running autonomous executions, taking ownership and replacing their continuation.
     const takeRunningWake = Effect.fnUntraced(function* (state: ThreadState, turn: ActiveTurn) {
       const wake = state.wakes.at(-1);
@@ -7702,11 +7753,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             if (turn?.providerTurn.id === interruptInput.providerTurnId) {
               turn.stoppedJobs ??= new Set();
             }
-            for (const caller of sessionsOf(state)) {
-              for (const childId of caller.active?.unseenChildren ?? []) {
-                if (ownerOf(childId) === undefined) abandonChild(caller, childId);
-              }
-              caller.active?.unseenChildren.clear();
+            for (const [childId, caller] of unseenChildren) {
+              if (rootOf(caller) !== state) continue;
+              unseenChildren.delete(childId);
+              if (ownerOf(childId) === undefined) abandonChild(caller, childId);
             }
             yield* stopBackground(state, turn?.stoppedJobs);
           }

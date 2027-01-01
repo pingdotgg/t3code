@@ -4669,37 +4669,41 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
+  // A background subagent OpenCode launched while the stream was down: only the history names it.
+  const gapLaunch = (id: string, sessionID: string) => ({
+    type: "tool",
+    id,
+    name: "subagent",
+    executed: true,
+    state: {
+      status: "completed",
+      input: { description: "Sleep", prompt: "work", background: true },
+      content: [{ type: "text", text: "Working." }],
+      metadata: { sessionID, status: "running" },
+    },
+    time: { created: 2, ran: 2, completed: 2 },
+  });
+  const gapWith = (...children: ReadonlyArray<string>) =>
+    reconnected(
+      Object.fromEntries([SESSION, ...children].map((id) => [id, { type: "running" }])),
+      undefined,
+      { content: children.map((id, index) => gapLaunch(`call-${index}`, id)) },
+    );
+
   it.effect("[#70640] Stop during recovery stops a subagent launched while disconnected", () =>
     Effect.gen(function* () {
       const [reading, resume] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()];
       const childInterrupted = yield* Deferred.make<void>();
+      const gap = gapWith(CHILD);
       const { thread } = yield* openResumed(
         [
           ...promptSeq("<any>", PROMPT_ID),
           execStart(),
-          ...reconnected(
-            { [SESSION]: { type: "running" }, [CHILD]: { type: "running" } },
-            undefined,
-            {
-              content: [
-                {
-                  type: "tool",
-                  id: "call-background",
-                  name: "subagent",
-                  executed: true,
-                  state: {
-                    status: "completed",
-                    input: { description: "Sleep", prompt: "work", background: true },
-                    content: [{ type: "text", text: "Working." }],
-                    metadata: { sessionID: CHILD, status: "running" },
-                  },
-                  time: { created: 2, ran: 2, completed: 2 },
-                },
-              ],
-            },
-          ),
+          ...gap,
           ...interruptSeq(),
           ...openRequests(),
+          // The stopped turn's history is read again once the reconnect is done.
+          ...gap.slice(-2),
           ...interruptSeq(CHILD),
           execInt(),
         ],
@@ -4719,11 +4723,56 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       yield* turn.interrupt({ requestRuntimeRestart: true });
       assert.equal((yield* turn.awaitTerminal()).status, "interrupted");
       yield* Deferred.succeed(resume, undefined);
-      const stopped = yield* Deferred.await(childInterrupted).pipe(
-        Effect.timeoutOption("2 seconds"),
-        TestClock.withLive,
+      yield* Deferred.await(childInterrupted);
+    }),
+  );
+
+  it.effect("[#70640] a Stop still waiting on OpenCode stops a subagent the reconnect finds", () =>
+    Effect.gen(function* () {
+      const [reading, resume] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()];
+      const [stopping, listing] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()];
+      const childInterrupted = yield* Deferred.make<void>();
+      let stopSent = false;
+      const { thread } = yield* openResumed(
+        [
+          ...promptSeq("<any>", PROMPT_ID),
+          execStart(),
+          ...gapWith(CHILD),
+          // Answered only after the reconnect has read the history and asked for open requests.
+          ...interruptSeq(),
+          ...openRequests(),
+          ...interruptSeq(CHILD),
+          execInt(),
+        ],
+        {
+          beforeResponse: (path) => {
+            if (path.endsWith("/message")) {
+              return Deferred.succeed(reading, undefined).pipe(
+                Effect.andThen(Deferred.await(resume)),
+              );
+            }
+            if (path.endsWith(`/${SESSION}/interrupt`)) {
+              stopSent = true;
+              return Deferred.succeed(stopping, undefined).pipe(
+                Effect.andThen(Deferred.await(listing)),
+              );
+            }
+            if (stopSent && path.endsWith("/permission")) {
+              return Deferred.succeed(listing, undefined).pipe(Effect.asVoid);
+            }
+            return path.endsWith(`/${CHILD}/interrupt`)
+              ? Deferred.succeed(childInterrupted, undefined).pipe(Effect.asVoid)
+              : Effect.void;
+          },
+        },
       );
-      assert.isTrue(Option.isSome(stopped), "the subagent was never interrupted");
+      const turn = yield* thread.startTurn("hi");
+      yield* Deferred.await(reading);
+      yield* turn.interrupt({ requestRuntimeRestart: true }).pipe(Effect.forkScoped);
+      yield* Deferred.await(stopping);
+      yield* Deferred.succeed(resume, undefined);
+      yield* Deferred.await(childInterrupted);
+      assert.equal((yield* turn.awaitTerminal()).status, "interrupted");
     }),
   );
 
@@ -4732,33 +4781,15 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       const [reading, resume] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()];
       const [reported, lastStopped] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()];
       let parentStops = 0;
-      const launch = (id: string, sessionID: string) => ({
-        type: "tool",
-        id,
-        name: "subagent",
-        executed: true,
-        state: {
-          status: "completed",
-          input: { description: "Sleep", prompt: "work", background: true },
-          content: [{ type: "text", text: "Working." }],
-          metadata: { sessionID, status: "running" },
-        },
-        time: { created: 2, ran: 2, completed: 2 },
-      });
-      const running = { type: "running" };
+      const gap = gapWith(CHILD, MIDDLE, DEEP);
       const { thread } = yield* openResumed(
         [
           ...promptSeq("<any>", PROMPT_ID),
           execStart(),
-          ...reconnected(
-            { [SESSION]: running, [CHILD]: running, [MIDDLE]: running, [DEEP]: running },
-            undefined,
-            {
-              content: [launch("call-a", CHILD), launch("call-b", MIDDLE), launch("call-c", DEEP)],
-            },
-          ),
+          ...gap,
           ...interruptSeq(),
           ...openRequests(),
+          ...gap.slice(-2),
           // Held until the second subagent's report has stopped the run it started.
           ...interruptSeq(CHILD),
           execInt(),
@@ -4791,13 +4822,54 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       yield* turn.interrupt({ requestRuntimeRestart: true });
       assert.equal((yield* turn.awaitTerminal()).status, "interrupted");
       yield* Deferred.succeed(resume, undefined);
-      // The replay holds no stop for the second subagent, so one sent to it fails here.
-      const stopped = yield* Deferred.await(lastStopped).pipe(
-        Effect.timeoutOption("2 seconds"),
-        TestClock.withLive,
-      );
-      assert.isTrue(Option.isSome(stopped), "the last subagent was never interrupted");
+      // The replay holds no stop for the second subagent, so one sent to it fails the replay.
+      yield* Deferred.await(lastStopped);
     }),
+  );
+
+  it.effect(
+    "[#70640] Stop before the reconnect lists commands stops one launched while disconnected",
+    () =>
+      Effect.gen(function* () {
+        const [lost, resume] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()];
+        let subscriptions = 0;
+        const { harness, thread } = yield* openResumed(
+          [
+            ...promptSeq("<any>", PROMPT_ID),
+            execStart(),
+            { type: "runtime_exit", status: "success" },
+            out("event.subscribe"),
+            ...interruptSeq(),
+            ...req("shell.list", "<any>", dirResp([shellInfo("sh_1")])),
+            ...req("shell.get", { id: "sh_1" }, dirResp(shellInfo("sh_1"))),
+            ...shellOut("", 0),
+            ...activeSeq(),
+            ...shellOut("", 0),
+            ...req("shell.remove", { id: "sh_1" }),
+            ...msgList([userMsg(PROMPT_ID, "hi")], { limit: "50" }),
+          ],
+          {
+            version: "2.2.1",
+            beforeResponse: (path) =>
+              path.endsWith("/event") && ++subscriptions === 2
+                ? Deferred.succeed(lost, undefined).pipe(Effect.andThen(Deferred.await(resume)))
+                : Effect.void,
+          },
+        );
+        const turn = yield* thread.startTurn("hi");
+        yield* Deferred.await(lost);
+        yield* turn.interrupt({ requestRuntimeRestart: true });
+        assert.equal((yield* turn.awaitTerminal()).status, "interrupted");
+        yield* Deferred.succeed(resume, undefined);
+        yield* harness.awaitEventOf(
+          "turn_item.updated",
+          (e) => e.turnItem.type === "command_execution" && e.turnItem.status === "interrupted",
+        );
+        yield* harness.awaitEventOf(
+          "provider_thread.updated",
+          (e) => e.providerThread.pendingBackgroundTasks?.length === 0,
+        );
+      }),
   );
 
   it.effect.each([
