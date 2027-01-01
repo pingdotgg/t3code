@@ -262,26 +262,3 @@ it.effect.each(["provider-session", "thread", "all"] as const)(
       expect(yield* registry.resolve(token)).toBeUndefined();
     }),
 );
-
-it.effect("reports a provider session live until its credential expires or is revoked", () =>
-  Effect.gen(function* () {
-    let timestamp = 1_000;
-    const registry = yield* makeRegistry(() => timestamp);
-    const issue = (threadId: ThreadId) =>
-      registry.issue({ threadId, providerInstanceId: ProviderInstanceId.make("codex") });
-    const first = yield* issue(ThreadId.make("thread-a"));
-    const second = yield* issue(ThreadId.make("thread-b"));
-    const live = Effect.all([
-      registry.isProviderSessionLive(first.config.providerSessionId),
-      registry.isProviderSessionLive(second.config.providerSessionId),
-    ]);
-    expect(yield* live).toEqual([true, true]);
-
-    yield* registry.revokeThread(first.config.threadId);
-    expect(yield* live).toEqual([false, true]);
-
-    // No request has to present the token for it to count as expired.
-    timestamp += 101;
-    expect(yield* live).toEqual([false, false]);
-  }),
-);

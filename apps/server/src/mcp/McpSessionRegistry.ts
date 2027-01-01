@@ -6,8 +6,6 @@ import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as PubSub from "effect/PubSub";
-import * as Stream from "effect/Stream";
 import * as SynchronizedRef from "effect/SynchronizedRef";
 import * as HttpServer from "effect/http/HttpServer";
 import * as NetAddress from "effect/net/NetAddress";
@@ -36,9 +34,6 @@ export interface McpSessionRegistryShape {
     rawToken: string,
   ) => Effect.Effect<McpInvocationContext.McpThreadInvocationScope | undefined>;
   readonly touch: (threadId: ThreadId) => Effect.Effect<void>;
-  readonly isProviderSessionLive: (providerSessionId: string) => Effect.Effect<boolean>;
-  /** Emits after credentials end. Bursts coalesce, so check what you hold for liveness. */
-  readonly credentialsEnded: Stream.Stream<void>;
   readonly revokeProviderSession: (providerSessionId: string) => Effect.Effect<void>;
   readonly revokeThread: (threadId: ThreadId) => Effect.Effect<void>;
   readonly revokeAll: Effect.Effect<void>;
@@ -108,7 +103,6 @@ const makeWithOptions = Effect.fn("McpSessionRegistry.make")(function* (
   const environmentId = yield* environment.getEnvironmentId;
   const httpServer = yield* HttpServer.HttpServer;
   const state = yield* SynchronizedRef.make<RegistryState>({ records: new Map() });
-  const credentialsEnded = yield* PubSub.sliding<void>(1);
   const { now } = options;
   const currentAliveMark: Effect.Effect<AliveMark> = now
     ? Effect.sync(() => {
@@ -190,7 +184,6 @@ const makeWithOptions = Effect.fn("McpSessionRegistry.make")(function* (
         if (idleMs(record.lastAlive, alive) > livenessWindowMs) {
           const next = new Map(records);
           next.set(tokenHash, { ...record, expired: true });
-          yield* PubSub.publish(credentialsEnded, undefined);
           return [undefined, { records: next }] as const;
         }
         const next = new Map(records);
@@ -199,20 +192,6 @@ const makeWithOptions = Effect.fn("McpSessionRegistry.make")(function* (
       }),
     );
   });
-
-  const isProviderSessionLive: McpSessionRegistryShape["isProviderSessionLive"] = (
-    providerSessionId,
-  ) =>
-    Effect.zipWith(SynchronizedRef.get(state), currentAliveMark, ({ records }, alive) =>
-      records
-        .values()
-        .some(
-          (record) =>
-            record.scope.thread.providerSessionId === providerSessionId &&
-            !record.expired &&
-            idleMs(record.lastAlive, alive) <= livenessWindowMs,
-        ),
-    );
 
   const touch: McpSessionRegistryShape["touch"] = Effect.fn("McpSessionRegistry.touch")(
     function* (threadId) {
@@ -238,14 +217,12 @@ const makeWithOptions = Effect.fn("McpSessionRegistry.make")(function* (
   const revokeWhere = (predicate: (record: CredentialRecord) => boolean) =>
     SynchronizedRef.update(state, ({ records }) => ({
       records: new Map(Array.from(records).filter(([, record]) => !predicate(record))),
-    })).pipe(Effect.andThen(PubSub.publish(credentialsEnded, undefined)), Effect.asVoid);
+    }));
 
   return McpSessionRegistry.of({
     issue,
     resolve,
     touch,
-    isProviderSessionLive,
-    credentialsEnded: Stream.fromPubSub(credentialsEnded),
     revokeProviderSession: Effect.fn("McpSessionRegistry.revokeProviderSession")(
       function* (providerSessionId) {
         yield* revokeWhere((record) => record.scope.thread.providerSessionId === providerSessionId);
@@ -254,7 +231,7 @@ const makeWithOptions = Effect.fn("McpSessionRegistry.make")(function* (
     revokeThread: Effect.fn("McpSessionRegistry.revokeThread")(function* (threadId) {
       yield* revokeWhere((record) => record.scope.thread.threadId === threadId);
     }),
-    revokeAll: revokeWhere(() => true),
+    revokeAll: SynchronizedRef.set(state, { records: new Map() }),
   });
 });
 

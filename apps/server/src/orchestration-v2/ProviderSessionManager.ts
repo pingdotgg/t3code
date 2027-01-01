@@ -3103,7 +3103,7 @@ export const layerWithOptions = (
                   Ref.modify(sessions, (current) => {
                     const latest = current.get(key);
                     if (latest?.runtime !== entry.runtime || !unloadsLoadedThread) {
-                      return [{ detached: false, mcpCredentialId: undefined }, current] as const;
+                      return [false, current] as const;
                     }
                     // Session updates go to every attached thread, so a shared process that kept
                     // its finished threads attached wrote each update once per thread ever run.
@@ -3116,45 +3116,17 @@ export const layerWithOptions = (
                     const attachedThreadIds = new Set(latest.attachedThreadIds);
                     if (detach) attachedThreadIds.delete(input.threadId);
                     if (detach) latest.internetAddressByThread.delete(input.threadId);
-                    const detachedCredential = detach
-                      ? latest.mcpCredentialIdByThread.get(input.threadId)
-                      : undefined;
-                    const mcpCredentialIdByThread = new Map(latest.mcpCredentialIdByThread);
-                    if (detach) mcpCredentialIdByThread.delete(input.threadId);
-                    const updated = new Map(current).set(key, {
-                      ...latest,
-                      attachedThreadIds,
-                      mcpCredentialIdByThread,
-                      ...(detach ? { lastDetachedThreadId: input.threadId } : {}),
-                    });
-                    const heldElsewhere =
-                      detachedCredential !== undefined &&
-                      (isMcpCredentialReserved(input.threadId, detachedCredential) ||
-                        Array.from(updated.entries()).some(
-                          ([otherKey, other]) =>
-                            otherKey !== key &&
-                            (other.attachedThreadIds.has(input.threadId) ||
-                              other.mcpCredentialIdByThread.get(input.threadId) ===
-                                detachedCredential),
-                        ));
                     return [
-                      {
-                        detached: detach,
-                        mcpCredentialId: heldElsewhere ? undefined : detachedCredential,
-                      },
-                      updated,
+                      detach,
+                      new Map(current).set(key, {
+                        ...latest,
+                        attachedThreadIds,
+                        ...(detach ? { lastDetachedThreadId: input.threadId } : {}),
+                      }),
                     ] as const;
-                  }).pipe(
-                    // With the removal: nothing else still knows the credential to revoke it.
-                    Effect.tap(({ mcpCredentialId }) =>
-                      mcpCredentialId === undefined
-                        ? Effect.void
-                        : clearMcpSession(input.threadId, mcpCredentialId),
-                    ),
-                    Effect.uninterruptible,
-                  ),
+                  }),
                 ),
-                Effect.flatMap(({ detached }) =>
+                Effect.flatMap((detached) =>
                   detached
                     ? writeIdleDetachEvent({
                         runtime: entry.runtime,

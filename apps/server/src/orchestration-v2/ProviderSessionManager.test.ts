@@ -4048,14 +4048,10 @@ it.effect(
       const unloads = yield* Queue.unbounded<string>();
       const deferOnce = yield* Ref.make(true);
       const releaseRecorded = yield* Deferred.make<void>();
-      const mcpConfigs = yield* Ref.make<
-        ReadonlyArray<McpProviderSession.McpProviderSessionConfig | undefined>
-      >([]);
       yield* Effect.gen(function* () {
         const eventSink = yield* EventSink.EventSinkV2;
         const idAllocator = yield* IdAllocator.IdAllocatorV2;
         const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
-        const registry = yield* McpSessionRegistry.McpSessionRegistry;
         const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
         const eventStore = yield* EventStore.EventStoreV2;
         const now = yield* DateTime.now;
@@ -4079,10 +4075,6 @@ it.effect(
           modelSelection,
           runtimePolicy,
         });
-        const issuedMcp = (yield* Ref.get(mcpConfigs)).at(-1);
-        assert.isDefined(issuedMcp);
-        const mcpToken = issuedMcp!.authorizationHeader.replace(/^Bearer\s+/, "");
-        assert.isDefined(yield* registry.resolve(mcpToken));
         yield* runtime.resumeThread({ providerThread });
         yield* manager.holdForTurnStart(
           { providerSessionId, providerThreadId: providerThread.id, runOrdinal: 1 },
@@ -4093,8 +4085,6 @@ it.effect(
         yield* TestClock.adjust("1 second");
         assert.equal(yield* Queue.take(unloads), "unload:native-shared-idle-stop");
         assert.isTrue(yield* manager.isLive(providerSessionId));
-        assert.isUndefined(yield* registry.resolve(mcpToken));
-        assert.isFalse(yield* registry.isProviderSessionLive(issuedMcp!.providerSessionId));
         assert.deepEqual(yield* projectionStore.getRecoveryThreadIds("runtime"), [threadId]);
         yield* TestClock.adjust("1 second");
         assert.equal(yield* Queue.take(unloads), "close");
@@ -4119,7 +4109,6 @@ it.effect(
             state,
             idleTimeoutMs: 1000,
             unloads,
-            mcpConfigs,
             hasPendingBackgroundWork: Ref.getAndSet(deferOnce, false),
             releaseRecorded,
           }),

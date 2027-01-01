@@ -178,8 +178,9 @@ const selectorDiagnosticsFromInput = (
 const hostAssignmentKey = (scope: McpInvocationContext.McpThreadInvocationScope): string =>
   `${scope.environmentId}\u0000${scope.thread.providerSessionId}\u0000${scope.thread.threadId}`;
 
-/** The provider session in an automation owner key that `hostAssignmentKey` built. */
-export const automationOwnerProviderSession = (owner: string) => owner.split("\u0000")[1];
+/** A thread gets a new credential with each provider session, so its tabs belong to the thread. */
+const tabOwnerKey = (scope: McpInvocationContext.McpThreadInvocationScope): string =>
+  `${scope.environmentId}\u0000${scope.thread.threadId}`;
 
 const isPreviewTabId = Schema.is(PreviewTabId);
 const decodeControlReason = Schema.decodeUnknownOption(PreviewAutomationControlReason);
@@ -675,7 +676,7 @@ export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
                 }
               : {}),
             tabIdExplicit: input.tabId !== undefined,
-            agentSessionId: hostAssignmentKey(input.scope),
+            agentSessionId: tabOwnerKey(input.scope),
             operation: input.operation,
             input: input.input,
             timeoutMs,

@@ -96,7 +96,6 @@ import { PENDING_ATTACHMENT_THREAD_SEGMENT } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
 import { resolveRootCliCommand } from "../cli/invocation.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
-import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
 import * as PreviewAutomationBroker from "../mcp/PreviewAutomationBroker.ts";
 import * as DesktopBrowserChannel from "./DesktopBrowserChannel.ts";
 import * as PreviewAgentActivity from "./PreviewAgentActivity.ts";
@@ -654,7 +653,6 @@ const make = Effect.gen(function* () {
   const environment = yield* ServerEnvironment.ServerEnvironment;
   const previewBrowser = yield* PreviewBrowser.PreviewBrowser;
   const desktopChannel = yield* DesktopBrowserChannel.DesktopBrowserChannel;
-  const mcpSessionRegistry = yield* McpSessionRegistry.McpSessionRegistry;
   const agentTurns = yield* (yield* PreviewAgentActivity.PreviewAgentActivity).changes;
   const runFork = Effect.runForkWith(yield* Effect.context<never>());
   const runPromise = Effect.runPromiseWith(yield* Effect.context<never>());
@@ -2151,7 +2149,7 @@ const make = Effect.gen(function* () {
   const assertTabCapacity = (agentSessionId: string) => {
     if (atTabLimit(agentSessionId))
       throw new BrowserControlInterrupted({
-        message: `Too many server browser tabs are open (${AGENT_TAB_LIMIT} per agent session, ${SERVER_TAB_LIMIT} per server). Close one with t3_preview_close or reuse one from preview_status tabs.`,
+        message: `Too many server browser tabs are open (${AGENT_TAB_LIMIT} per thread, ${SERVER_TAB_LIMIT} per server). Close one with t3_preview_close or reuse one from preview_status tabs.`,
         reason: "tabLimit",
       });
   };
@@ -2160,39 +2158,6 @@ const make = Effect.gen(function* () {
 
   const isVisible = (tab: ServerTab, explicitReveal = false) =>
     hasActiveViewer(tab) || (tab.desktop !== null && desktopChannel.isShown(tab, !explicitReveal));
-
-  /** Someone is watching or recording the tab. A paused viewer counts. */
-  const isHeld = (tab: ServerTab) =>
-    tab.viewers.size > 0 ||
-    tab.recording !== null ||
-    (tab.desktop !== null && (desktopChannel.isShown(tab) || desktopChannel.isRecording(tab)));
-
-  // No later session can use these tabs: each one owns only the tabs it opened.
-  const closeEndedSessionTabs = Effect.fn("ServerBrowser.closeEndedSessionTabs")(function* () {
-    const ended = yield* Effect.filter([...tabs.values()], (tab) => {
-      const providerSessionId =
-        tab.control.agentId === null
-          ? undefined
-          : PreviewAutomationBroker.automationOwnerProviderSession(tab.control.agentId);
-      return providerSessionId === undefined
-        ? Effect.succeed(false)
-        : Effect.map(mcpSessionRegistry.isProviderSessionLive(providerSessionId), (live) => !live);
-    });
-    // Closing an isolated tab closes its context, which its popups share.
-    const heldContexts = new Set(
-      [...tabs.values()].filter(isHeld).map((tab) => tab.page.context()),
-    );
-    yield* Effect.forEach(
-      ended.filter(
-        (tab) => !isHeld(tab) && !(tab.isolatedContext && heldContexts.has(tab.page.context())),
-      ),
-      (tab) =>
-        manager
-          .close({ threadId: tab.threadId, tabId: tab.tabId })
-          .pipe(Effect.ignore, Effect.andThen(Effect.sync(() => dropTab(tab, false)))),
-      { concurrency: "unbounded", discard: true },
-    );
-  });
 
   const reclaimingTabs = new Set<ServerTab>();
   const idleAgentTabs = () => {
@@ -4607,20 +4572,10 @@ const make = Effect.gen(function* () {
     ),
     Effect.forkScoped,
   );
-  // In the background, because a credential can end while a turn that replaces it waits to start.
-  yield* mcpSessionRegistry.credentialsEnded.pipe(
-    Stream.runForEach(closeEndedSessionTabs),
-    Effect.forkScoped({ startImmediately: true }),
-  );
   yield* Effect.sync(() => {
     closeIdleAgentTabs();
     stopUnwatchedTabs();
-  }).pipe(
-    // Catches tabs released or finished opening after their session ended, and silent expiry.
-    Effect.andThen(closeEndedSessionTabs()),
-    Effect.repeat(Schedule.spaced(IDLE_SWEEP_INTERVAL)),
-    Effect.forkScoped,
-  );
+  }).pipe(Effect.repeat(Schedule.spaced(IDLE_SWEEP_INTERVAL)), Effect.forkScoped);
   const environmentId = yield* environment.getEnvironmentId;
   const hostSession = broker
     .connect(
