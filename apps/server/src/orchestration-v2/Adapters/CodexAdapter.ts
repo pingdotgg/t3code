@@ -95,6 +95,7 @@ import type {
   ServerProviderCompatibilityAdvisory,
   ServerProviderModel,
 } from "@t3tools/contracts/server";
+import type { ServerProviderUsageLimits } from "@t3tools/contracts/providerUsageLimits";
 import {
   type AgentFeedbackMode,
   type CodexMcpToolApproval,
@@ -2548,6 +2549,7 @@ export const createCodexAdapter = Effect.fn("CodexAdapter.createCodexAdapter")(f
     CodexAdapterOptions,
     | "onUsageLimits"
     | "usageLogin"
+    | "publishedUsageLimits"
     | "resolveRuntime"
     | "compatibility"
     | "models"
@@ -2618,6 +2620,8 @@ export interface CodexAdapterOptions {
   readonly clientFactory: CodexAppServerClientFactoryShape;
   readonly onUsageLimits?: ManagedServerProvider["applyUsageLimits"];
   readonly usageLogin?: () => { readonly account: string };
+  /** The current login's published limits, which a new session has not seen. */
+  readonly publishedUsageLimits?: Effect.Effect<ServerProviderUsageLimits | undefined>;
   /** The provider's published models, read per turn for catalog defaults. */
   readonly models?: Effect.Effect<ReadonlyArray<ServerProviderModel>>;
   /** Enabled skills per workspace, shared with the driver's scan for the composer. */
@@ -6556,7 +6560,11 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 turnItem: updated,
               });
             }
-            const update = codexRateLimitsToUpdate(payload.rateLimits, previous);
+            const update = codexRateLimitsToUpdate(
+              payload.rateLimits,
+              previous,
+              yield* adapterOptions.publishedUsageLimits ?? Effect.undefined,
+            );
             // A running app-server can still report the previous login's allowance.
             if (update && adapterOptions.onUsageLimits && isUsageLoginCurrent()) {
               const checkedAt = DateTime.formatIso(yield* DateTime.now);

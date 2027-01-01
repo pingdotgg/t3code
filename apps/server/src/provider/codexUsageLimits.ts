@@ -57,17 +57,19 @@ function labelForKind(kind: ServerProviderUsageWindow["kind"]): string {
   return kind === "session" ? "Session" : kind === "weekly" ? "Weekly" : "Monthly";
 }
 
+function primaryMinsForPlan(planType: string | null | undefined): number {
+  return planType === "free" || planType === "go" ? MONTH_MINS : SESSION_MINS;
+}
+
 /** primary/secondary are positions; without windowDurationMins, paid plans use 5-hour/weekly windows and Free/Go use monthly. */
 function codexRateLimitsToWindows(
   snapshot: CodexRateLimitSnapshot,
-  previousPlanType?: string | null,
+  primaryMins = primaryMinsForPlan(snapshot.planType),
 ): ReadonlyArray<ServerProviderUsageWindow> {
   // Keep model-specific limits out of main allowance rows; older CLIs omit limit IDs.
   if (snapshot.limitId && snapshot.limitId !== "codex") return [];
-  const planType = snapshot.planType ?? previousPlanType;
-  const isMonthlyPlan = planType === "free" || planType === "go";
   const positions = [
-    ["primary", snapshot.primary, isMonthlyPlan ? MONTH_MINS : SESSION_MINS],
+    ["primary", snapshot.primary, primaryMins],
     ["secondary", snapshot.secondary, WEEK_MINS],
   ] as const;
   const windows: ServerProviderUsageWindow[] = [];
@@ -141,10 +143,22 @@ export function codexRateLimitsToLimits(input: {
 export function codexRateLimitsToUpdate(
   snapshot: CodexRateLimitSnapshot,
   previous?: CodexRateLimitSnapshot,
+  published?: ServerProviderUsageLimits,
 ): ProviderUsageLimitsUpdate | undefined {
-  const previousWindows = previous ? codexRateLimitsToWindows(previous) : [];
+  // A new session has no plan until Codex names one; the provider's own probe already knows the window.
+  const primaryMins = (planType: string | null | undefined) =>
+    (planType
+      ? undefined
+      : published?.windows.find((window) => window.id === "primary")?.windowDurationMins) ??
+    primaryMinsForPlan(planType);
+  const previousWindows = previous
+    ? codexRateLimitsToWindows(previous, primaryMins(previous.planType))
+    : [];
   // Token ticks repeat session-cached limits that may predate an account probe or reset.
-  const windows = codexRateLimitsToWindows(snapshot, previous?.planType).filter((window) => {
+  const windows = codexRateLimitsToWindows(
+    snapshot,
+    primaryMins(snapshot.planType ?? previous?.planType),
+  ).filter((window) => {
     const existing = previousWindows.find((candidate) => candidate.id === window.id);
     return (
       !existing ||

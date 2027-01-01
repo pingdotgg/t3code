@@ -243,7 +243,7 @@ export const CodexDriver: ProviderDriver<
         : config;
     const homeLayout = yield* resolveCodexHomeLayout(homeConfig);
     const processEnv = withCodexSqliteHome(homeLayout, instanceEnv);
-    let login = { changed: Deferred.makeUnsafe<void>(), account: "" };
+    let login = { changed: Deferred.makeUnsafe<void>(), account: "", probed: false };
     const continuationIdentity = codexContinuationIdentity(homeLayout);
     const stampInstance = withInstanceIdentity({
       instanceId,
@@ -321,6 +321,11 @@ export const CodexDriver: ProviderDriver<
           {
             onUsageLimits: (update) => snapshot.applyUsageLimits(update),
             usageLogin: () => login,
+            publishedUsageLimits: Effect.suspend(() =>
+              login.probed
+                ? Effect.map(snapshot.getSnapshot, (value) => value.usageLimits)
+                : Effect.undefined,
+            ),
             models: Effect.suspend(() => snapshot.getSnapshot).pipe(
               Effect.map((value) => value.models),
             ),
@@ -373,8 +378,9 @@ export const CodexDriver: ProviderDriver<
         const provider = yield* checkProvider;
         const { email, workspaceId } = provider.auth;
         // An auth.json rewrite can renew the same login. Only trust a probe from this generation.
-        if (checked === login && email && workspaceId) {
-          login.account = `${email}\0${workspaceId}`;
+        if (checked === login) {
+          login.probed = true;
+          if (email && workspaceId) login.account = `${email}\0${workspaceId}`;
         }
         return provider;
       }),
@@ -511,7 +517,7 @@ export const CodexDriver: ProviderDriver<
     // A running app-server can keep using the previous login after auth.json changes.
     const invalidateLogin = Effect.sync(() => {
       const previous = login.changed;
-      login = { changed: Deferred.makeUnsafe<void>(), account: "" };
+      login = { changed: Deferred.makeUnsafe<void>(), account: "", probed: false };
       Deferred.doneUnsafe(previous, Exit.void);
     });
     // A missing home cannot be watched, so wait for it, watch it, and recheck once that watch
