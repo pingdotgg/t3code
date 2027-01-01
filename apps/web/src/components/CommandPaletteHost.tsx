@@ -25,6 +25,11 @@ function useKeepKeysTypedWhileOpening(open: boolean): void {
     if (!open) return;
     const listeners = new AbortController();
     let typed = "";
+    // Keys held for one search must not reach the next one.
+    const unsubscribe = useCommandPaletteStore.subscribe((state, previous) => {
+      if (state.mode !== previous.mode || state.session !== previous.session) typed = "";
+    });
+    listeners.signal.addEventListener("abort", unsubscribe, { once: true });
     window.addEventListener(
       "keydown",
       (event) => {
