@@ -71,6 +71,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("GitWorkflowServi
       yield* driver.execute({ operation: "test.setupRepo", cwd, args: ["init", "-b", "main"] });
       for (const [ignoreCase, expected] of [
         ["true", ["Feature", "Release/one", undefined, undefined, "main"]],
+        ["yes", ["Feature", "Release/one", undefined, undefined, "main"]],
         ["false", [undefined, undefined, undefined, undefined, "main"]],
       ] as const) {
         yield* driver.execute({

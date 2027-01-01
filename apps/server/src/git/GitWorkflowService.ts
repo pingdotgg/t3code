@@ -579,10 +579,17 @@ const makeWithGitManager = Effect.fn("GitWorkflowService.makeWithGitManager")(fu
       );
       if (caseConflict === undefined) return undefined;
       // Branches are files, so these only collide on a disk that ignores case.
-      const ignoreCase = yield* git
-        .readConfigValue(cwd, "core.ignoreCase")
-        .pipe(Effect.orElseSucceed(() => null));
-      return ignoreCase === "true" ? caseConflict : undefined;
+      const ignoresCase = yield* git
+        .execute({
+          operation: "GitWorkflowService.findConflictingBranch",
+          cwd,
+          args: ["config", "--bool", "--get", "core.ignoreCase"],
+        })
+        .pipe(
+          Effect.map(({ stdout }) => stdout.trim() === "true"),
+          Effect.orElseSucceed(() => false),
+        );
+      return ignoresCase ? caseConflict : undefined;
     }),
     fetchRemote: Effect.fn("GitWorkflowService.fetchRemote")(function (input) {
       return ensureGitCommand("GitWorkflowService.fetchRemote", input.cwd).pipe(
