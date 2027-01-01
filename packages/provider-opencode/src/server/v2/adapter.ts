@@ -4595,7 +4595,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     });
 
     const endIfSettled = (state: ThreadState, turn: ActiveTurn) =>
-      turn.heldEnd !== undefined && !shouldHoldEnd(state, turn, turn.heldEnd)
+      turn.heldEnd !== undefined && !unread.has(turn) && !shouldHoldEnd(state, turn, turn.heldEnd)
         ? finishTurn(state, turn.interrupted ? { status: "interrupted" } : turn.heldEnd)
         : Effect.void;
 
@@ -4664,6 +4664,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     ): Effect.fn.Return<void> {
       const end = turn.heldEnd;
       if (end?.marker === undefined || turn.steerReconciliation !== undefined) return;
+      // A later run may have answered the steer in the history still to be read.
+      if (unread.has(turn)) return;
       const starts = state.starts;
       let steers = sentSteers(turn);
       if (steers.size === 0) return;
@@ -5301,11 +5303,12 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       const start = before !== undefined ? before : promptId;
       const read = yield* OpenCode2Client.paginate(
         { sessionID: Session.ID.make(sessionId), order: "desc" as const, limit: 50 },
-        client.message.list,
+        // Limited per page, so a long history that keeps answering is still read.
+        (page: Parameters<typeof client.message.list>[0]) =>
+          client.message.list(page).pipe(Effect.timeout(INVENTORY_TIMEOUT)),
       ).pipe(
         Stream.takeUntil((message) => message.id === start),
         Stream.runCollect,
-        Effect.timeout(INVENTORY_TIMEOUT),
         Effect.catchTags({ SessionNotFoundError: () => Effect.succeed(null) }),
       );
       // With the stream open this only probes, and a turn waits for its subagents' history.

@@ -3992,53 +3992,66 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
-  it.effect("keeps a failure when its steer was answered while the connection was lost", () =>
-    Effect.gen(function* () {
-      const { harness, thread } = yield* openResumed(
-        [
-          ...promptSeq("<any>", PROMPT_ID),
-          execStart(),
-          ...steerSeq(STEER_ID, "steered"),
-          execFail({ type: "provider.unknown", message: "Execution failed" }),
-          { type: "runtime_exit", status: "success" },
-          out("event.subscribe"),
-          ...activeSeq(),
-          ...msgList(
-            [
-              idleMsg("msg_idle_gap", "succeeded", 6),
-              {
-                id: "msg_steer_reply",
-                time: { created: 5 },
-                type: "assistant",
-                agent: "build",
-                model: defaultModel,
-                content: [{ type: "text", text: "Steer processed" }],
-                finish: "stop",
-              },
-              userMsg(STEER_ID, "steered", 4),
-              idleMsg("msg_sessionexecutionfailed0000", "failed", 3),
-              userMsg(PROMPT_ID, "hi"),
-            ],
-            { limit: "50" },
-          ),
-        ],
-        { processExit: Effect.never },
-      );
-      const turn = yield* thread.startTurn("hi");
-      yield* turn.steer("steered");
-      assert.equal((yield* turn.awaitTerminal()).status, "completed");
-      assert.deepEqual(
-        harness.events().flatMap((e) => {
-          if (e.type === "steer.updated") return [`steer ${e.status}`];
-          if (e.type !== "turn_item.updated") return [];
-          if (e.turnItem.type === "error") return [e.turnItem.failure.message];
-          return e.turnItem.type === "assistant_message" && e.turnItem.status === "completed"
-            ? [e.turnItem.text]
-            : [];
-        }),
-        ["steer pending", "Execution failed", "steer completed", "Steer processed"],
-      );
-    }),
+  it.effect.each([{ read: "at once" }, { read: "only later" }])(
+    "keeps a failure when its steer was answered while the connection was lost, history read $read",
+    ({ read }) =>
+      Effect.gen(function* () {
+        const { harness, thread } = yield* openResumed(
+          [
+            ...promptSeq("<any>", PROMPT_ID),
+            execStart(),
+            ...steerSeq(STEER_ID, "steered"),
+            execFail({ type: "provider.unknown", message: "Execution failed" }),
+            { type: "runtime_exit", status: "success" },
+            out("event.subscribe"),
+            ...activeSeq(),
+            ...(read === "only later"
+              ? [
+                  ...req("message.list", "<any>", { status: 500, body: { message: "Broken" } }),
+                  ...req("message.list", "<any>", { status: 500, body: { message: "Broken" } }),
+                  ...msgList([], { limit: "50" }),
+                  out("event.subscribe"),
+                  ...activeSeq(),
+                ]
+              : []),
+            ...msgList(
+              [
+                idleMsg("msg_idle_gap", "succeeded", 6),
+                {
+                  id: "msg_steer_reply",
+                  time: { created: 5 },
+                  type: "assistant",
+                  agent: "build",
+                  model: defaultModel,
+                  content: [{ type: "text", text: "Steer processed" }],
+                  finish: "stop",
+                },
+                userMsg(STEER_ID, "steered", 4),
+                idleMsg("msg_sessionexecutionfailed0000", "failed", 3),
+                userMsg(PROMPT_ID, "hi"),
+              ],
+              { limit: "50" },
+            ),
+          ],
+          { processExit: Effect.never },
+        );
+        const turn = yield* thread.startTurn("hi");
+        yield* turn.steer("steered");
+        const ended = yield* turn.awaitTerminal().pipe(Effect.forkScoped);
+        yield* TestClock.adjust("10 seconds");
+        assert.equal((yield* Fiber.join(ended)).status, "completed");
+        assert.deepEqual(
+          harness.events().flatMap((e) => {
+            if (e.type === "steer.updated") return [`steer ${e.status}`];
+            if (e.type !== "turn_item.updated") return [];
+            if (e.turnItem.type === "error") return [e.turnItem.failure.message];
+            return e.turnItem.type === "assistant_message" && e.turnItem.status === "completed"
+              ? [e.turnItem.text]
+              : [];
+          }),
+          ["steer pending", "Execution failed", "steer completed", "Steer processed"],
+        );
+      }),
   );
 
   it.effect("fails a turn when OpenCode goes idle with its steer unread", () =>
