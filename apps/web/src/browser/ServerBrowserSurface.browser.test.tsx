@@ -6,10 +6,12 @@ import type {
   PreviewStreamEvents,
   PreviewStreamInput,
 } from "@t3tools/client-runtime/preview/server-browser-stream";
+import { createPortal } from "react-dom";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
 import { act, fakeTimers, render } from "../../test/render";
+import { OwnerWindowContext } from "../lib/ownerWindow";
 
 const mocks = vi.hoisted(() => ({
   createClient: vi.fn<(target: unknown, handlers: PreviewStreamEvents) => unknown>(),
@@ -178,10 +180,12 @@ describe("ServerBrowserSurface frames", () => {
     expect(container.querySelector('[role="alert"]')).toBeNull();
   });
 
-  it("pauses frame streaming while document.hidden is true without detaching the viewer", async () => {
+  it("pauses frame streaming while the window is hidden without detaching the viewer", async () => {
     setup();
     let hidden = false;
-    using _hidden = vi.spyOn(document, "hidden", "get").mockImplementation(() => hidden);
+    using _visibility = vi
+      .spyOn(document, "visibilityState", "get")
+      .mockImplementation(() => (hidden ? "hidden" : "visible"));
     const onNoFrames = vi.fn();
     const container = document.createElement("div");
     container.style.cssText = "width: 400px; height: 300px; display: flex;";
@@ -231,7 +235,9 @@ describe("ServerBrowserSurface frames", () => {
   it("releases held mouse buttons and keys before pausing when document becomes hidden", async () => {
     setup();
     let hidden = false;
-    using _hidden = vi.spyOn(document, "hidden", "get").mockImplementation(() => hidden);
+    using _visibility = vi
+      .spyOn(document, "visibilityState", "get")
+      .mockImplementation(() => (hidden ? "hidden" : "visible"));
     const { screen, input, canvas } = await renderSurface("you");
     await using _screen = screen;
     canvas.width = 400;
@@ -540,5 +546,112 @@ describe("ServerBrowserSurface frame cap", () => {
     ];
     expect(second.maxWidth).toBeGreaterThan(first.maxWidth);
     expect(second.maxHeight).toBeGreaterThan(first.maxHeight);
+  });
+});
+
+describe("ServerBrowserSurface thread pop-out", () => {
+  it("uses the pop-out window for visibility, scrolling and IME input", async () => {
+    setup();
+    const popout = window.open("about:blank", "", "popup,width=640,height=480");
+    if (!popout) throw new Error("expected a pop-out window");
+    using _close = { [Symbol.dispose]: () => popout.close() };
+    const host = popout.document.createElement("div");
+    host.style.cssText = "width: 400px; height: 300px; display: flex;";
+    popout.document.body.appendChild(host);
+
+    let popoutVisibility: DocumentVisibilityState = "visible";
+    using _visibility = vi
+      .spyOn(popout.document, "visibilityState", "get")
+      .mockImplementation(() => popoutVisibility);
+
+    await using _screen = await render(
+      createPortal(
+        <OwnerWindowContext value={popout}>
+          <ServerBrowserSurface
+            environmentId={EnvironmentId.make("environment-popout")}
+            threadId="thread-popout"
+            tabId="tab-popout"
+            visible
+            followSize={false}
+            className="flex-1"
+          />
+        </OwnerWindowContext>,
+        host,
+      ),
+      // Portaled surface in a pop-out; nothing here navigates.
+      { router: false },
+    );
+
+    await vi.waitFor(() => expect(mocks.createClient).toHaveBeenCalledTimes(1));
+    const canvas = host.querySelector("canvas")!;
+    expect(mocks.createClient.mock.calls[0]?.[0]).toMatchObject({ paused: false });
+
+    popoutVisibility = "hidden";
+    await act(() => {
+      popout.document.dispatchEvent(new Event("visibilitychange"));
+    });
+    expect(mocks.setPaused).toHaveBeenLastCalledWith(true);
+
+    popoutVisibility = "visible";
+    await act(() => {
+      popout.document.dispatchEvent(new Event("visibilitychange"));
+    });
+    expect(mocks.setPaused).toHaveBeenLastCalledWith(false);
+
+    const handlers = mocks.createClient.mock.calls[0]![1];
+    await act(() => {
+      handlers.onControl?.({ canOperate: true, controller: "you", generation: 1, dialog: null });
+      handlers.onViewport({ width: canvas.width, height: canvas.height });
+      mocks.painted?.();
+    });
+
+    // A minimized main window can stop receiving frames on Wayland.
+    {
+      using _noFrames = vi.spyOn(window, "requestAnimationFrame").mockReturnValue(1);
+      const { left, top, width, height } = canvas.getBoundingClientRect();
+      const wheel = new WheelEvent("wheel", {
+        clientX: left + width / 2,
+        clientY: top + height / 2,
+        deltaY: 42,
+        cancelable: true,
+      });
+      canvas.dispatchEvent(wheel);
+      expect(wheel.defaultPrevented).toBe(true);
+      await vi.waitFor(() =>
+        expect(mocks.sent).toContainEqual(expect.objectContaining({ type: "wheel", deltaY: 42 })),
+      );
+    }
+
+    // Cross-realm InputEvents from the pop-out window preserve IME composition and inputType.
+    mocks.sent.length = 0;
+    const textarea = host.querySelector("textarea")!;
+    const PopoutInputEvent = (popout as typeof window).InputEvent;
+    textarea.value = "\u200bに";
+    await act(() => {
+      textarea.dispatchEvent(
+        new PopoutInputEvent("input", {
+          bubbles: true,
+          isComposing: true,
+          inputType: "insertCompositionText",
+          data: "に",
+        }),
+      );
+    });
+    expect(mocks.sent).toEqual([]);
+    expect(textarea.value).toBe("\u200bに");
+
+    await act(() => {
+      textarea.dispatchEvent(
+        new PopoutInputEvent("input", {
+          bubbles: true,
+          isComposing: false,
+          inputType: "deleteContentBackward",
+        }),
+      );
+    });
+    expect(keys()).toMatchObject([
+      { action: "down", key: "Backspace" },
+      { action: "up", key: "Backspace" },
+    ]);
   });
 });
