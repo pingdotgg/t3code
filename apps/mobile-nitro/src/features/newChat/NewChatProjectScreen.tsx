@@ -197,12 +197,17 @@ function ProjectPicker(props: { readonly draft: NewChatDraft }) {
     pendingScratchRef.current?.abort();
     pendingScratchRef.current = null;
     dismissKeyboard();
-    updateNewChat({
-      environmentId: project.environmentId,
-      projectId: project.id,
-      baseBranch: null,
-      repositories: null,
-    });
+    if (
+      project.environmentId !== props.draft.environmentId ||
+      project.id !== props.draft.projectId
+    ) {
+      updateNewChat({
+        environmentId: project.environmentId,
+        projectId: project.id,
+        baseBranch: null,
+        repositories: null,
+      });
+    }
     navigation.goBack();
   };
   const startScratch = async () => {
