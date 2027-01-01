@@ -32,7 +32,6 @@ import {
 import { Button } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
-import { Spinner } from "../ui/spinner";
 import { SettingsRow } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
 
@@ -199,8 +198,7 @@ function TelemetryChangeDialog({
           <AlertDialogClose disabled={saving} render={<Button variant="outline" />}>
             <T>Cancel</T>
           </AlertDialogClose>
-          <Button disabled={saving} aria-busy={saving} onClick={confirm}>
-            {saving ? <Spinner aria-hidden /> : null}
+          <Button disabled={saving} onClick={confirm}>
             {tier === "off" ? gt`Turn off` : gt`Use ${{ level: m(TIER_LABELS[tier]) }}`}
           </Button>
         </AlertDialogFooter>
@@ -234,7 +232,6 @@ export function TelemetrySettings() {
   const [confirming, setConfirming] = useState<TelemetryTier | null>(null);
   const [failed, setFailed] = useState<ReadonlyArray<string>>([]);
   const [pendingSaves, setPendingSaves] = useState(0);
-  const saving = pendingSaves > 0;
 
   const choose = (next: TelemetryTier) => {
     setFailed([]);
@@ -261,9 +258,16 @@ export function TelemetrySettings() {
   // differs, or to this device after a save that failed.
   const canApplyAgain =
     lock === null && tier !== null && telemetryChangeStep(tier, loaded, hosts, unsaved) !== "none";
-  // The device can show the new level before the host reports the same change.
   const hasMismatch = differing.length > 0 || canApplyAgain;
-  const showMismatch = useDelayedStatus(tier ?? "", hasMismatch ? true : null);
+  const [mismatchOnOpen, setMismatchOnOpen] = useState(hasMismatch);
+  if (mismatchOnOpen && !hasMismatch) setMismatchOnOpen(false);
+  // A host reports a change shortly after this device shows it, so a new mismatch waits. One that
+  // was there on opening does not. The key restarts the wait each time the mismatch clears.
+  const showMismatch = useDelayedStatus(
+    hasMismatch ? "mismatch" : "match",
+    hasMismatch ? true : null,
+    mismatchOnOpen ? 0 : undefined,
+  );
 
   return (
     <SettingsRow
@@ -309,7 +313,7 @@ export function TelemetrySettings() {
         </div>
       }
     >
-      {failed.length > 0 || (hasMismatch && showMismatch) ? (
+      {failed.length > 0 || showMismatch ? (
         <div className="flex flex-col items-start gap-1 pb-2">
           {failed.length > 0 ? (
             <p role="alert" className="text-xs text-destructive">
@@ -321,11 +325,9 @@ export function TelemetrySettings() {
             <Button
               variant="outline"
               size="xs"
-              disabled={saving}
-              aria-busy={saving}
+              disabled={pendingSaves > 0}
               onClick={() => choose(tier)}
             >
-              {saving ? <Spinner aria-hidden /> : null}
               <T>Apply everywhere</T>
             </Button>
           ) : null}
