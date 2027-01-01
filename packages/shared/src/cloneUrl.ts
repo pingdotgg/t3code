@@ -42,9 +42,9 @@ function parseCloneUrl(url: string): {
 
 /**
  * Drops what a remote can carry as a login: an HTTP(S) URL's userinfo, any other URL's
- * password, and the query of URLs git does not reach over SSH. SSH URLs keep their user and
- * query, which git sends as part of the address and repository path; other URLs drop the user
- * too. Git's `<helper>::<address>` form is cleaned inside its address.
+ * password, and query parameters. SSH retains its user, and SSH and native Git retain
+ * literal question marks in their repository paths. Git's `<helper>::<address>` form is
+ * cleaned inside its address.
  */
 export function withoutRemoteUrlCredentials(url: string): string {
   const trimmed = url.trimStart();
@@ -59,6 +59,7 @@ export function withoutRemoteUrlCredentials(url: string): string {
   const address = authority.slice(at + 1) + path;
   // Git reaches these schemes over SSH (`get_protocol` in connect.c compares them exactly).
   const ssh = scheme === "ssh://" || scheme === "git+ssh://" || scheme === "ssh+git://";
+  if (scheme === "git://") return `${scheme}${address}`;
   if (!ssh) return `${scheme}${address.replace(/\?[^#]*/, "")}`;
   const user = login?.split(":", 1)[0] ?? "";
   return `${scheme}${user ? `${user}@` : ""}${address}`;
