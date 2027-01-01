@@ -24,6 +24,7 @@ import {
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
+import { IssueTrackerKind } from "@t3tools/contracts/issue";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
   type OrchestrationV2DelegatedFrom,
@@ -1990,12 +1991,20 @@ it.effect("reads a delegated child's recent, unfinished and task runs without it
     const at = (minutes: number) => DateTime.add(first.requestedAt, { minutes: minutes + 60 });
     const id = (ordinal: number) => RunId.make(`run:delegated-child-runs:${ordinal}`);
     const unstartedCancel = { status: "cancelled", startedAt: null } as const;
+    const other = ProviderInstanceId.make("other");
+    const queued = { status: "queued", startedAt: null, completedAt: null } as const;
     for (const [ordinal, patch] of [
       [3, { status: "running", completedAt: null }],
       // Unstarted cancelled runs are outside the window's index: one ends after the floor.
       [4, { ...unstartedCancel, completedAt: at(20) }],
       [5, { ...unstartedCancel, completedAt: at(1) }],
-      ...[2, 6, 7, 8, 9, 10, 11, 12].map((ordinal) => [ordinal, {}] as const),
+      // Only the last execution can block this provider's queue, even outside the window.
+      [6, { providerInstanceId: other }],
+      [7, { providerInstanceId: other, status: "failed" }],
+      [8, { providerInstanceId: other, ...unstartedCancel }],
+      [13, { providerInstanceId: other, ...queued }],
+      [14, { providerInstanceId: ProviderInstanceId.make("unused"), ...queued }],
+      ...[2, 9, 10, 11, 12].map((ordinal) => [ordinal, {}] as const),
     ] as const) {
       yield* store.apply({
         id: EventId.make(`event:delegated-child-runs:${ordinal}`),
@@ -2016,11 +2025,23 @@ it.effect("reads a delegated child's recent, unfinished and task runs without it
       });
     }
     const taskIds = [NodeId.make("node:delegated-child-runs:task:2")];
-    const bounded = yield* store.getDelegatedChildControls(threadId, { taskIds, windowSize: 3 });
+    const { statements, tracer } = traceSqlStatements();
+    const bounded = yield* store
+      .getDelegatedChildControls(threadId, { taskIds, windowSize: 3 })
+      .pipe(Effect.withTracer(tracer));
+    const latest = statements.find((statement) =>
+      statement.includes("provider_instance_id = instance.value"),
+    );
+    const plan = (yield* queryPlan(latest)).join("\n");
+    assert.include(
+      plan,
+      "orchestration_v2_projection_runs_thread_instance_idx (thread_id=? AND provider_instance_id=?)",
+    );
+    assert.notInclude(plan, "TEMP B-TREE");
     assert.equal(bounded.runsFloor?.id, id(11));
     assert.deepEqual(
       bounded.runs.map((run) => run.id),
-      [2, 3, 4, 11, 12].map(id),
+      [2, 3, 4, 7, 11, 12, 13, 14].map(id),
     );
     const whole = yield* store.getDelegatedChildControls(threadId, { taskIds, windowSize: 100 });
     assert.isUndefined(whole.runsFloor);
@@ -2290,6 +2311,47 @@ it.effect(
       yield* assertCount(1);
       yield* emitSubagentItem("b", "completed", ThreadId.make("thread:running-subagent-count:b"));
       yield* assertCount(undefined);
+
+      const workflowThreadId = ThreadId.make("thread:running-subagent-count:workflow");
+      yield* emitSubagentItem("workflow", "running", workflowThreadId);
+      for (const [states, expected] of [
+        [["completed", "running", "queued", "running"], 3],
+        [["completed", "completed"], 1],
+      ] as const) {
+        yield* store.apply({
+          id: EventId.make(`event:running-subagent-count:workflow:${expected}`),
+          type: "subagent.updated",
+          threadId,
+          runId: activeRun.id,
+          occurredAt: at,
+          payload: {
+            id: NodeId.make("node:running-subagent-count:workflow"),
+            threadId,
+            runId: activeRun.id,
+            parentNodeId: NodeId.make("node:running-subagent-count:root"),
+            origin: "provider_native",
+            createdBy: "agent",
+            driver,
+            providerInstanceId,
+            providerThreadId: null,
+            childThreadId: workflowThreadId,
+            nativeTaskRef: null,
+            prompt: "Workflow",
+            title: "Workflow",
+            model: null,
+            workflow: {
+              phases: [],
+              agents: states.map((state, index) => ({ index, label: `agent ${index}`, state })),
+            },
+            status: "running",
+            result: null,
+            startedAt: at,
+            completedAt: null,
+            updatedAt: at,
+          },
+        });
+        yield* assertCount(expected);
+      }
     }).pipe(Effect.provide(layerTest)),
 );
 
@@ -2460,6 +2522,32 @@ const threadWorktreePathsIncludeArchivedOnRequest = Effect.gen(function* () {
       [ThreadId.make("thread:archived")]: "Title for thread:archived",
     },
   );
+
+  // A settle script may delete what a thread with an unknown worktree still uses.
+  const project = ProjectId.make("project:worktree-paths");
+  const elsewhere = ProjectId.make("project:elsewhere");
+  const damaged = [ThreadId.make("thread:active"), ThreadId.make("thread:local")];
+  const unknownIn = (projectId: ProjectId) =>
+    store
+      .getWorktreeUse(projectId, "/worktrees/none", () => false)
+      .pipe(Effect.map(({ unknownThreadIds }) => [...unknownThreadIds].sort()));
+  assert.deepEqual(yield* unknownIn(project), []);
+  yield* sql`UPDATE orchestration_v2_projection_threads SET payload_json = '{}'
+    WHERE project_id = ${project}`;
+  // Without a stored project, the threads count for every project.
+  assert.deepEqual(yield* unknownIn(elsewhere), damaged);
+  yield* sql`INSERT INTO projection_projects
+    (project_id, title, workspace_root, scripts_json, created_at, updated_at)
+    VALUES (${project}, 'Worktree paths', '/worktree-paths', '[]', '', '')`;
+  for (const payload of ['{"worktreePath":', '{"worktreePath":" \\t"}']) {
+    yield* sql`UPDATE orchestration_v2_projection_threads SET payload_json = ${payload}
+      WHERE project_id = ${project}`;
+    assert.deepEqual(yield* unknownIn(project), damaged);
+  }
+  assert.deepEqual(yield* unknownIn(elsewhere), []);
+  // Later tests share this database.
+  yield* sql`DELETE FROM orchestration_v2_projection_threads WHERE project_id = ${project}`;
+  yield* sql`DELETE FROM projection_projects WHERE project_id = ${project}`;
 });
 
 const commandReadsSkipSettledLeafNodes = Effect.gen(function* () {
@@ -2853,7 +2941,6 @@ const commandReadsSkipSettledLeafNodes = Effect.gen(function* () {
     forTask.turnItems.map((item) => item.title),
     ["delivered"],
   );
-  assert.strictEqual(yield* store.getSubagentCount(threadId), subagents.length);
   assert.deepEqual(
     [...(yield* store.listAppOwnedChildThreadIds(threadId))],
     [childThreadIds.delivered, childThreadIds["no-delivery"]],
@@ -8268,18 +8355,20 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       );
       for (const excludeLocalSubagents of [false, true]) {
         const visible = excludeLocalSubagents ? expected.filter((id) => id !== childId) : expected;
-        for (let cursor = 0; cursor <= visible.length; cursor++) {
-          const page = yield* projectionStore.listActiveThreadPage({
-            projectId,
-            cursor,
-            limit: 1,
-            excludeLocalSubagents,
-          });
-          assert.equal(page.total, visible.length);
-          assert.deepEqual(
-            page.threads.map(({ id }) => id),
-            visible.slice(cursor, cursor + 1),
-          );
+        for (const limit of [1, 10]) {
+          for (let cursor = 0; cursor <= visible.length; cursor++) {
+            const page = yield* projectionStore.listActiveThreadPage({
+              projectId,
+              cursor,
+              limit,
+              excludeLocalSubagents,
+            });
+            assert.equal(page.total, visible.length);
+            assert.deepEqual(
+              page.threads.map(({ id }) => id),
+              visible.slice(cursor, cursor + limit),
+            );
+          }
         }
       }
       // Later tests in this shared store expect only listed threads in awareness snapshots.
@@ -8698,6 +8787,17 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
            'app_owned', 'completed', ${nowIso}, '{}'),
           ('subagent:turn-start-commands:running', ${threadId}, NULL, 'node', 'codex',
            'provider_native', 'running', ${nowIso}, '{}')
+      `;
+        // One child messaged again: its first call completed, its second still runs in the run that made it.
+        yield* sql`
+        INSERT INTO orchestration_v2_projection_subagents (
+          subagent_id, thread_id, run_id, parent_node_id, provider, origin, status, updated_at,
+          child_thread_id, payload_json
+        ) VALUES
+          ('subagent:turn-start-commands:call-1', ${threadId}, NULL, 'node', 'opencode',
+           'provider_native', 'completed', ${nowIso}, 'thread:turn-start-commands:busy-child', '{}'),
+          ('subagent:turn-start-commands:call-2', ${threadId}, NULL, 'node', 'opencode',
+           'provider_native', 'running', ${nowIso}, 'thread:turn-start-commands:busy-child', '{}')
       `;
         yield* sql`
         INSERT INTO orchestration_v2_projection_context_transfers (
@@ -9608,6 +9708,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         if (lastErrorClass === "usage_limit") {
           assert.deepEqual(candidate, {
             id: sqlShell.id,
+            lineage: sqlShell.lineage,
             providerInstanceId: sqlShell.providerInstanceId,
             status: sqlShell.status,
             lastErrorClass: sqlShell.lastErrorClass,
@@ -9769,6 +9870,20 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           ?.usageLimitResetAt,
         limitResetAt,
       );
+      const candidateTrace = traceSqlStatements();
+      yield* store
+        .getLimitRecoveryCandidates(activeLimits)
+        .pipe(Effect.withTracer(candidateTrace.tracer));
+      assert.isTrue(
+        candidateTrace.statements.some((query) =>
+          /json_remove\(t\.payload_json,[^)]*'\$\.issues'/.test(query),
+        ),
+      );
+      yield* sql`UPDATE orchestration_v2_projection_threads
+        SET payload_json = '{broken' WHERE thread_id = ${threadId}`;
+      assert.isFalse(
+        (yield* store.getLimitRecoveryCandidates(activeLimits)).some((row) => row.id === threadId),
+      );
       const departed = {
         state: "departed",
         handoffId: "move",
@@ -9855,6 +9970,30 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         now: reset,
       })).find((row) => row.id === threadId)!;
       assert.deepEqual(due.limitRecovery, recovery);
+      // The workflow owns the retry, so only a snooze or an existing arm selects its step.
+      yield* sql`UPDATE orchestration_v2_projection_threads
+        SET payload_json = json_set(payload_json, '$.lineage.workflowStep', json('true'))
+        WHERE thread_id = ${threadId}`;
+      const selected = (options: { now: DateTime.Utc; autoResume: boolean; snooze: boolean }) =>
+        store
+          .getLimitRecoveryCandidates(options)
+          .pipe(Effect.map((rows) => rows.some((row) => row.id === threadId)));
+      // An arm from an older server is selected before its reset, to keep or retire it.
+      assert.isTrue(yield* selected(recoveryOptions));
+      yield* sql`UPDATE orchestration_v2_projection_threads
+        SET payload_json = json_set(payload_json, '$.limitRecovery.explicitResume', json('true'))
+        WHERE thread_id = ${threadId}`;
+      assert.isFalse(yield* selected(recoveryOptions));
+      assert.isTrue(yield* selected({ ...recoveryOptions, now: reset }));
+      yield* sql`UPDATE orchestration_v2_projection_threads
+        SET payload_json = json_remove(payload_json, '$.limitRecovery')
+        WHERE thread_id = ${threadId}`;
+      assert.isFalse(yield* selected({ now, autoResume: true, snooze: false }));
+      assert.isTrue(yield* selected({ now, autoResume: false, snooze: true }));
+      yield* sql`UPDATE orchestration_v2_projection_threads
+        SET payload_json = json_set(json_remove(payload_json, '$.lineage.workflowStep'),
+          '$.limitRecovery', json(${encodeUnknownJsonString(recovery)}))
+        WHERE thread_id = ${threadId}`;
       yield* sql`INSERT INTO orchestration_v2_projection_runtime_requests
         (runtime_request_id, thread_id, node_id, kind, status, created_at, payload_json)
         VALUES ('limit-shell:pending-request', ${threadId}, ${original.rootNodeId}, 'approval', 'pending', ${DateTime.formatIso(now)}, '{}')`;
@@ -15129,6 +15268,18 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         const sql = yield* SqlClient.SqlClient;
         const now = yield* DateTime.now;
         const threadId = ThreadId.make("thread:active-shell-delegated-from");
+        const issue = {
+          tracker: IssueTrackerKind.make("github"),
+          host: "github.com",
+          scope: "acme/widgets",
+          key: "42",
+          projectId: ProjectId.make("project:active-shell-delegated-from"),
+          url: "https://github.com/acme/widgets/issues/42",
+          source: "agent" as const,
+          linkedAt: DateTime.formatIso(now),
+          displayKey: "#42",
+          title: "Linked issue",
+        };
         const delegatedFrom = {
           environmentId: EnvironmentId.make("env:origin"),
           threadId: ThreadId.make("thread:origin"),
@@ -15138,7 +15289,8 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           threadCreatedEvent(
             "event:active-shell-delegated-from:created",
             makeThread(threadId, now, {
-              projectId: ProjectId.make("project:active-shell-delegated-from"),
+              projectId: issue.projectId,
+              issues: [issue],
               title: "Delegated child",
               lineage: {
                 parentThreadId: null,
@@ -15184,6 +15336,10 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           statement.includes("FROM orchestration_v2_projection_threads t"),
         );
         assert.isDefined(awarenessQuery);
+        const rows = yield* sql.unsafe<{ thread_id: string; payload_json: string }>(awarenessQuery);
+        const row = rows.find((candidate) => candidate.thread_id === threadId)!;
+        assert.notProperty(JSON.parse(row.payload_json), "issues");
+        assert.deepEqual((yield* store.getThreadShell(threadId))?.issues, [issue]);
         const awarenessPlan = (yield* sql.unsafe<{ readonly detail: string }>(
           `EXPLAIN QUERY PLAN ${awarenessQuery}`,
         ))
