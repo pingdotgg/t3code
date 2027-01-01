@@ -105,6 +105,7 @@ import {
   isRefusedContinuationRetry,
   latestExecutedRun,
   latestRootProviderFailure,
+  latestRunToResume,
   orchestrationV2WorktreePending,
   runRanAfter,
   usageLimitBlockedRun,
@@ -9588,13 +9589,25 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     if (command.manualContinuationOfRunId !== undefined) {
       const source = projection.runs.find((run) => run.id === command.manualContinuationOfRunId);
       const failure = latestRootProviderFailure(source ?? null, projection.turnItems);
+      const laterWakeIds =
+        source === undefined
+          ? []
+          : projection.runs
+              .filter((run) => run.workStartedAt !== undefined && runRanAfter(run, source))
+              .map((run) => run.id);
+      const laterWakes =
+        laterWakeIds.length === 0
+          ? []
+          : (yield* projectionStore
+              .getThreadRecords(command.threadId, ["turnItems"], { turnItemRunIds: laterWakeIds })
+              .pipe(mapDispatchError(command))).turnItems;
       if (
         command.dispatchMode.type !== "start_immediately" ||
         source === undefined ||
         (source.status !== "interrupted" &&
           failure?.class !== "usage_limit" &&
           failure?.code !== WORKSPACE_MISSING_ERROR_CODE) ||
-        latestExecutedRun(projection.runs)?.id !== source.id ||
+        latestRunToResume(projection.runs, laterWakes)?.id !== source.id ||
         projection.thread.archivedAt !== null ||
         projection.thread.deletedAt !== null ||
         projection.runtimeRequests.some((request) => request.status === "pending")
