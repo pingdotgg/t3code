@@ -239,6 +239,7 @@ import {
   isBufferedProviderNotification,
   isDelegatedResultItem,
   isLaunchCompletion,
+  refusedMessageNotice,
   isUnreadSteer,
   isUndeliveredMailboxSteer,
 } from "./NotificationMailbox.ts";
@@ -21772,99 +21773,76 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         : finalize,
     );
   });
-  // The thread that sent a steer was told "steered" and moved on, so it hears when the run ended
-  // without confirming it read the steer. Ids derive from the message, so a repeated reaction
-  // sends one notice.
-  const notifyDroppedSteerSenders = Effect.fn("Orchestrator.notifyDroppedSteerSenders")(function* (
-    threadId: ThreadId,
-    runId: RunId,
-  ) {
-    const { turnItems } = yield* projectionStore.getThreadRecords(threadId, ["turnItems"], {
-      turnItemTypes: ["user_message"],
-      turnItemStatuses: ["cancelled"],
-      turnItemRunIds: [runId],
-    });
-    const dropped = turnItems.flatMap((item) =>
-      item.type === "user_message" &&
-      (item.inputIntent === "steer" || item.inputIntent === "promoted_queued_to_steer")
-        ? [item.messageId]
-        : [],
-    );
-    if (dropped.length === 0) return;
-    const { messages } = yield* projectionStore.getThreadRecords(threadId, ["messages"], {
-      messageIds: dropped,
-    });
-    for (const message of messages) {
-      const senderThreadId = message.senderThreadId;
-      if (senderThreadId === undefined || senderThreadId === threadId) continue;
-      const sender = yield* projectionStore.getThreadShell(senderThreadId);
-      if (sender === null || sender.archivedAt !== null) continue;
-      const key = `${threadId}:${message.id}`;
-      yield* dispatchWithReceipt({
-        type: "message.dispatch",
-        commandId: CommandId.make(`server:dropped-steer:${key}`),
-        threadId: senderThreadId,
-        messageId: MessageId.make(`message:dropped-steer:${key}`),
-        text: `Your steer to thread ${threadId} may not have been delivered: Stop ended its turn before the agent confirmed reading it, though the agent may already have acted on it. Read that thread with t3_thread_read before you send it again with t3_thread_send: "${message.text}"`,
-        notification: {
-          source: { kind: "system" },
-          outcome: "unknown",
-          summary: "Steer delivery not confirmed",
-          threads: [{ threadId }],
-        },
-        attachments: [],
-        dispatchMode: { type: "queue_after_active" },
-        createdBy: "agent",
-        creationSource: "server",
-      });
-    }
-  });
-  // The sending agent was told "started" before the provider refused to end its background work, so
-  // it hears that the message was lost. Only the run's current message: a restarted run also holds
-  // ones an earlier attempt delivered.
-  const notifyRefusedMessageSender = Effect.fn("Orchestrator.notifyRefusedMessageSender")(
+  // The sending thread was told "steered" or "started" and moved on, so it hears when the run ended
+  // without confirming it read the steer, or the provider refused the message to keep its background
+  // work. Ids derive from the message, so a repeated reaction sends one notice.
+  const notifyUndeliveredMessageSenders = Effect.fn("Orchestrator.notifyUndeliveredMessageSenders")(
     function* (threadId: ThreadId, run: OrchestrationV2Run) {
-      const { thread, messages, turnItems } = yield* projectionStore.getThreadRecords(
+      // One read for both, so a turn that failed for another reason costs no second query.
+      const failed = run.status === "failed";
+      const { thread, turnItems } = yield* projectionStore.getThreadRecords(
         threadId,
-        ["messages", "turnItems"],
+        ["turnItems"],
         {
-          messageIds: [run.userMessageId],
-          turnItemTypes: ["error"],
+          turnItemTypes: failed ? ["user_message", "error"] : ["user_message"],
+          turnItemStatuses: failed ? ["cancelled", "failed"] : ["cancelled"],
           turnItemRunIds: [run.id],
         },
       );
-      const message = messages[0];
-      const senderThreadId = message?.senderThreadId;
-      if (
-        message === undefined ||
-        senderThreadId === undefined ||
-        senderThreadId === threadId ||
-        // A parent hears of its follow-up as that task's failed result.
-        (run.delegatedTaskId !== undefined && senderThreadId === thread.lineage.parentThreadId) ||
-        latestRootProviderFailure(run, turnItems)?.code !==
-          ORCHESTRATION_V2_BACKGROUND_WORK_RUNNING_CODE
-      )
-        return;
-      const sender = yield* projectionStore.getThreadShell(senderThreadId);
-      if (sender === null || sender.archivedAt !== null) return;
-      const key = `${threadId}:${message.id}`;
-      yield* dispatchWithReceipt({
-        type: "message.dispatch",
-        commandId: CommandId.make(`server:refused-message:${key}`),
-        threadId: senderThreadId,
-        messageId: MessageId.make(`message:refused-message:${key}`),
-        text: `Your message to thread ${threadId} was not delivered: that thread has background or scheduled work that starting this turn would have cancelled. T3 Code will not retry it. Sending it again now would likely fail the same way. Wait until that work ends, then send it again with t3_thread_send if it still matters: "${message.text}"`,
-        notification: {
-          source: { kind: "system" },
-          outcome: "failed",
-          summary: "Message not delivered",
-          threads: [{ threadId }],
-        },
-        attachments: [],
-        dispatchMode: { type: "queue_after_active" },
-        createdBy: "agent",
-        creationSource: "server",
+      const undelivered = turnItems.flatMap((item) =>
+        item.type === "user_message" &&
+        item.status === "cancelled" &&
+        (item.inputIntent === "steer" || item.inputIntent === "promoted_queued_to_steer")
+          ? [item.messageId]
+          : [],
+      );
+      // Only the run's current message: a restarted run also holds ones an earlier attempt delivered.
+      const refusedMessageId =
+        latestRootProviderFailure(run, turnItems)?.code ===
+        ORCHESTRATION_V2_BACKGROUND_WORK_RUNNING_CODE
+          ? run.userMessageId
+          : undefined;
+      if (refusedMessageId !== undefined) undelivered.push(refusedMessageId);
+      if (undelivered.length === 0) return;
+      const { messages } = yield* projectionStore.getThreadRecords(threadId, ["messages"], {
+        messageIds: undelivered,
       });
+      for (const message of messages) {
+        const senderThreadId = message.senderThreadId;
+        if (senderThreadId === undefined || senderThreadId === threadId) continue;
+        const refused = message.id === refusedMessageId;
+        // A parent hears of its refused follow-up as that task's failed result.
+        if (
+          refused &&
+          run.delegatedTaskId !== undefined &&
+          senderThreadId === thread.lineage.parentThreadId
+        )
+          continue;
+        const sender = yield* projectionStore.getThreadShell(senderThreadId);
+        if (sender === null || sender.archivedAt !== null) continue;
+        const key = `${refused ? "refused-message" : "dropped-steer"}:${threadId}:${message.id}`;
+        yield* dispatchWithReceipt({
+          type: "message.dispatch",
+          commandId: CommandId.make(`server:${key}`),
+          threadId: senderThreadId,
+          messageId: MessageId.make(`message:${key}`),
+          ...(refused
+            ? refusedMessageNotice({ threadId }, message.text)
+            : {
+                text: `Your steer to thread ${threadId} may not have been delivered: Stop ended its turn before the agent confirmed reading it, though the agent may already have acted on it. Read that thread with t3_thread_read before you send it again with t3_thread_send: "${message.text}"`,
+                notification: {
+                  source: { kind: "system" as const },
+                  outcome: "unknown" as const,
+                  summary: "Steer delivery not confirmed",
+                  threads: [{ threadId }],
+                },
+              }),
+          attachments: [],
+          dispatchMode: { type: "queue_after_active" },
+          createdBy: "agent",
+          creationSource: "server",
+        });
+      }
     },
   );
   // Only these reactions tell a parent about its child before a restart; a dropped one leaves its task running.
@@ -21996,21 +21974,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ),
           );
         // Outside this thread's lock: the notice takes the sender's.
-        yield* notifyDroppedSteerSenders(threadId, run.id).pipe(
+        yield* notifyUndeliveredMessageSenders(threadId, run).pipe(
           Effect.catchCause((cause) =>
-            Effect.logWarning("Failed to tell a sender its steer was dropped", { threadId, cause }),
+            Effect.logWarning("Failed to tell a sender its message was not delivered", {
+              threadId,
+              cause,
+            }),
           ),
         );
-        if (run.status === "failed") {
-          yield* notifyRefusedMessageSender(threadId, run).pipe(
-            Effect.catchCause((cause) =>
-              Effect.logWarning("Failed to tell a sender its message was refused", {
-                threadId,
-                cause,
-              }),
-            ),
-          );
-        }
       }
       yield* parentUpdates.run(threadId, updateDelegatedParentTask(threadId, run.id));
     },

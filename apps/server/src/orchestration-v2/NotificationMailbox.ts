@@ -1,4 +1,4 @@
-import type { MessageId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   latestProviderTurnForAttempt,
   withMessageSenderNote,
@@ -15,6 +15,24 @@ export function delegatedCompletionText(taskIds: ReadonlyArray<string>): string 
   return taskIds.length === 1
     ? `Delegated task finished. Read the result with task_status ${JSON.stringify({ taskId: taskIds[0] })}`
     : `Delegated tasks finished. Call task_status once per taskId in ${JSON.stringify(taskIds)}`;
+}
+
+/** Tells an agent that the provider refused its message to keep that thread's background work. */
+export function refusedMessageNotice(
+  target: { readonly threadId: ThreadId; readonly environmentId?: EnvironmentId },
+  text: string,
+) {
+  const where =
+    target.environmentId === undefined ? "" : ` in linked environment ${target.environmentId}`;
+  return {
+    text: `Your message to thread ${target.threadId}${where} was not delivered: that thread has background or scheduled work that starting this turn would have cancelled. T3 Code will not retry it. Sending it again now would likely fail the same way. Wait until that work ends, then send it again with t3_thread_send if it still matters: "${text}"`,
+    notification: {
+      source: { kind: "system" as const },
+      outcome: "failed" as const,
+      summary: "Message not delivered",
+      threads: [target],
+    },
+  };
 }
 
 type PromptMessage =

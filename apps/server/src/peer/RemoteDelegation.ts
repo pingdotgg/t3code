@@ -10,9 +10,10 @@ import {
 } from "@t3tools/contracts/baseSchemas";
 import { canonicalJsonDigest } from "@t3tools/contracts/canonicalDigest";
 import { repositoryGroupingKeyOf } from "@t3tools/contracts/environment";
-import type {
-  OrchestrationV2RemoteTaskChild,
-  OrchestrationV2Subagent,
+import {
+  ORCHESTRATION_V2_BACKGROUND_WORK_RUNNING_CODE,
+  type OrchestrationV2RemoteTaskChild,
+  type OrchestrationV2Subagent,
 } from "@t3tools/contracts/orchestrationV2";
 import {
   OrchestratorMcpCapabilitiesInput,
@@ -42,6 +43,7 @@ import { withExecutedModelNote } from "@t3tools/provider-core/server/subagentPro
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { projectsWithRepository } from "@t3tools/shared/repositoryProjects";
 
+import { MAX_WAIT_TIMEOUT_MS } from "../mcp/threadAccess.ts";
 import * as ToolFailures from "../mcp/ToolFailures.ts";
 import type * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import { type ProjectListRow, ProjectToolkit } from "../mcp/toolkits/project/tools.ts";
@@ -53,6 +55,7 @@ import {
   withoutAgentModePicks,
 } from "../mcp/delegatedTaskModes.ts";
 import { followUpOwnerRun } from "../orchestration-v2/CommandPolicy.ts";
+import { refusedMessageNotice } from "../orchestration-v2/NotificationMailbox.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
@@ -71,6 +74,8 @@ import * as PeerLinks from "./PeerLinks.ts";
 /** How long one follow of a remote task waits on its thread there before checking again. */
 const FOLLOW_WAIT_MS = 10 * 60 * 1_000;
 const PENDING_WAIT_MS = 15 * 1_000;
+/** How long a plain send is followed for a refused start, such as behind a long queue. */
+const REFUSAL_WATCH_LIMIT = Duration.hours(24);
 /** A linked environment that stops answering is retried, backing off to this. */
 const FOLLOW_MAX_BACKOFF = Duration.minutes(5);
 /** A follower that hits this many defects in a row fails its task instead of retrying. */
@@ -116,10 +121,8 @@ export class RemoteDelegation extends Context.Service<
       },
     ) => Effect.Effect<{ readonly taskId: NodeId }, OrchestratorMcpFailure>;
     /**
-     * Records a new task when a send, or an answer to a question (`answeredRequestId`), started
-     * or queued a run on the thread of one of this thread's tasks, as a follow-up to a child
-     * here does. Anything else is returned as it came. So is an answer to a question of a task
-     * that is still open, since that task waits for the answer's run too.
+     * Makes a send or answer that started a run on one of this thread's tasks a new task, unless
+     * that task is still open and waits for the answer. Tells this thread if any other send is refused.
      */
     readonly followUp: (
       scope: McpInvocationContext.McpInvocationScope,
@@ -618,9 +621,18 @@ const make = Effect.gen(function* () {
     function* (scope, environmentId, request, sent) {
       const record = trackRun(scope, environmentId, request, sent);
       // An answer cannot be sent again, so retry in case the parent's run ended just now.
-      return yield* request.answeredRequestId === undefined
-        ? record
-        : Effect.retry(record, { times: 2 });
+      if (request.answeredRequestId !== undefined) return yield* Effect.retry(record, { times: 2 });
+      const recorded = yield* record;
+      if (
+        scope.thread !== undefined &&
+        recorded.taskId === undefined &&
+        recorded.delivery !== "steered"
+      ) {
+        yield* tellIfRefused(scope.thread, environmentId, request.message, recorded).pipe(
+          Effect.forkIn(followers),
+        );
+      }
+      return recorded;
     },
   );
 
@@ -676,7 +688,7 @@ const make = Effect.gen(function* () {
    */
   const followScope = (
     parent: { readonly threadId: ThreadId; readonly providerInstanceId: ProviderInstanceId },
-    remote: OrchestrationV2RemoteTaskChild,
+    remote: Pick<OrchestrationV2RemoteTaskChild, "threadId">,
   ): ThreadScope => ({
     environmentId: hereId,
     requestNamespace: `remote-task:${parent.threadId}`,
@@ -689,6 +701,59 @@ const make = Effect.gen(function* () {
     capabilities: new Set(["orchestration"]),
     issuedAt: 0,
   });
+
+  /**
+   * The other machine may have no link back, so this side watches the run it was told had started.
+   * A refusal comes as the turn starts, so a run still running after a whole wait was accepted.
+   */
+  const tellIfRefused = Effect.fn("RemoteDelegation.tellIfRefused")(
+    function* (
+      sender: ThreadScope["thread"],
+      environmentId: EnvironmentId,
+      text: string,
+      sent: OrchestratorMcpThreadSendResult,
+    ) {
+      const { threadId, runId } = sent;
+      let underWay = false;
+      while (true) {
+        const waited = yield* forwarding
+          .waitForThread(followScope(sender, { threadId }), environmentId, {
+            threadId,
+            runId,
+            timeoutMs: MAX_WAIT_TIMEOUT_MS,
+          })
+          .pipe(
+            // Every other code is a refusal no retry changes.
+            Effect.retry({
+              schedule: followRetry,
+              while: (error) => error.code === "orchestration_error",
+            }),
+          );
+        if (!waited.timedOut) {
+          if (waited.failureCode !== ORCHESTRATION_V2_BACKGROUND_WORK_RUNNING_CODE) return;
+          break;
+        }
+        if (underWay) return;
+        underWay = !["queued", "preparing", "starting"].includes(waited.status);
+      }
+      const { thread } = yield* threads.getThreadRecords(sender.threadId, []);
+      if (thread.archivedAt !== null || thread.deletedAt !== null) return;
+      const key = `refused-message:${environmentId}:${threadId}:${sent.messageId}`;
+      yield* threads.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make(`server:${key}`),
+        threadId: sender.threadId,
+        messageId: MessageId.make(`message:${key}`),
+        ...refusedMessageNotice({ threadId, environmentId }, text),
+        attachments: [],
+        dispatchMode: { type: "queue_after_active" },
+        createdBy: "agent",
+        creationSource: "server",
+      });
+    },
+    Effect.timeoutOption(REFUSAL_WATCH_LIMIT),
+    Effect.ignoreCause({ log: true }),
+  );
 
   /**
    * Stops the task's own thread there as its Stop button does: its running turn, queued
