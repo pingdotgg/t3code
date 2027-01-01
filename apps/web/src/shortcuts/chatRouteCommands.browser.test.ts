@@ -3,6 +3,7 @@ import type { AnyRouter } from "@tanstack/react-router";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { subscribePreviewAction, type PreviewAction } from "../components/preview/previewActionBus";
+import { startPopoutWindow } from "../components/ThreadPopoutHost";
 import * as chatThreadActions from "../lib/chatThreadActions";
 import { isMacPlatform } from "../lib/utils";
 import { appAtomRegistry } from "../rpc/atomRegistry";
@@ -49,16 +50,22 @@ function pressEscape(): KeyboardEvent {
   return event;
 }
 
-function pressMod(key: string): KeyboardEvent {
+function pressMod(
+  key: string,
+  options?: { readonly repeat?: boolean; readonly view?: Window },
+): KeyboardEvent {
+  const view = options?.view ?? window;
   const mac = isMacPlatform(navigator.platform);
-  const event = new KeyboardEvent("keydown", {
+  const KeyboardEventCtor = (view as typeof window).KeyboardEvent;
+  const event = new KeyboardEventCtor("keydown", {
     key,
     metaKey: mac,
     ctrlKey: !mac,
+    repeat: options?.repeat ?? false,
     cancelable: true,
     bubbles: true,
   });
-  document.activeElement?.dispatchEvent(event);
+  view.document.activeElement?.dispatchEvent(event);
   return event;
 }
 
@@ -109,6 +116,71 @@ describe("chat route commands", () => {
     panel.append(browser);
     for (const key of ["r", "l", "=", "+", "-", "0"])
       expect(pressMod(key).defaultPrevented).toBe(true);
+  });
+
+  it("consumes repeated preview refresh shortcuts without dispatching extra refreshes", () => {
+    const { router } = routerAt([
+      ...CHAT,
+      {
+        routeId: "/_chat/$environmentId/$threadId",
+        pathname: "/local/thread-1",
+        params: { environmentId: "local", threadId: "thread-1" },
+      },
+    ]);
+    using _scope = vi.spyOn(session, "readEnvironmentScope").mockReturnValue(true);
+    using stack = new DisposableStack();
+    stack.defer(installChatRouteCommands(router));
+    const actions: PreviewAction[] = [];
+    stack.defer(subscribePreviewAction((action) => actions.push(action)));
+
+    const panel = document.createElement("div");
+    panel.setAttribute("data-preview-panel-mode", "inline");
+    const addressInput = document.createElement("input");
+    const browser = document.createElement("div");
+    browser.setAttribute("data-preview-view", "");
+    panel.append(addressInput, browser);
+    document.body.append(panel);
+    stack.defer(() => panel.remove());
+    addressInput.focus();
+
+    expect(pressMod("r").defaultPrevented).toBe(true);
+    expect(actions).toEqual(["refresh"]);
+
+    expect(pressMod("r", { repeat: true }).defaultPrevented).toBe(true);
+    expect(actions).toEqual(["refresh"]);
+
+    expect(pressMod("r").defaultPrevented).toBe(true);
+    expect(actions).toEqual(["refresh", "refresh"]);
+  });
+
+  it("consumes repeated preview refresh shortcuts in a thread pop-out without extra refreshes", () => {
+    const frame = document.createElement("iframe");
+    document.body.append(frame);
+    const popout = frame.contentWindow as Window & typeof globalThis;
+    using stack = new DisposableStack();
+    stack.defer(() => frame.remove());
+    stack.defer(startPopoutWindow(popout));
+    const actions: PreviewAction[] = [];
+    stack.defer(subscribePreviewAction((action) => actions.push(action), popout));
+
+    // React portals create elements in the main document before mounting them into the pop-out.
+    const panel = document.createElement("div");
+    panel.setAttribute("data-preview-panel-mode", "inline");
+    const addressInput = document.createElement("input");
+    const browser = document.createElement("div");
+    browser.setAttribute("data-preview-view", "");
+    panel.append(addressInput, browser);
+    popout.document.body.append(panel);
+    addressInput.focus();
+
+    expect(pressMod("r", { view: popout }).defaultPrevented).toBe(true);
+    expect(actions).toEqual(["refresh"]);
+
+    expect(pressMod("r", { repeat: true, view: popout }).defaultPrevented).toBe(true);
+    expect(actions).toEqual(["refresh"]);
+
+    expect(pressMod("r", { view: popout }).defaultPrevented).toBe(true);
+    expect(actions).toEqual(["refresh", "refresh"]);
   });
 
   it("leaves Find unclaimed on Diff but routes it to Files and Browser on a thread", () => {
