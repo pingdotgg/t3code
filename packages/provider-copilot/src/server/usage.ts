@@ -17,7 +17,11 @@ import * as Schema from "effect/Schema";
 import type { CopilotSettings } from "../settings.ts";
 
 const ScanState = Schema.Struct({ sessionId: Schema.mutableKey(Schema.String) });
-const Identity = { id: Schema.NonEmptyString, timestamp: Schema.String };
+const Identity = {
+  id: Schema.NonEmptyString,
+  timestamp: Schema.String,
+  agentId: Schema.optional(Schema.Unknown),
+};
 const Tokens = {
   model: TrimmedNonEmptyString,
   inputTokens: Schema.optional(Schema.Unknown),
@@ -67,7 +71,11 @@ function parseRecord(value: unknown, state: typeof ScanState.Type): readonly Usa
     state.sessionId = entry.data.sessionId;
     return [];
   }
-  // Compactions omit the source session and can sum several requests.
+  // Compactions omit their session, and a fork copies them under its own `session.start`. The main
+  // agent's last call names the same session in every copy.
+  if (entry.type === "session.usage_record" && entry.agentId === undefined) {
+    state.sessionId = entry.data.usage.accounting.sourceSessionId;
+  }
   const { usage, model, sessionId, calls } =
     entry.type === "session.usage_record"
       ? {
@@ -136,6 +144,7 @@ const format: TranscriptUsageFormat<typeof ScanState.Type> = {
     type: true,
     id: true,
     timestamp: true,
+    agentId: true,
     data: {
       sessionId: true,
       usage: { ...tokenFields, accounting: { sourceSessionId: true } },

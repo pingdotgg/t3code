@@ -1268,8 +1268,8 @@ describe("UsageService", () => {
               },
             },
           }) + "\n";
-        const start =
-          encodeUnknownJsonString({ type: "session.start", data: { sessionId: "parent" } }) + "\n";
+        const start = (sessionId: string) =>
+          encodeUnknownJsonString({ type: "session.start", data: { sessionId } }) + "\n";
         const compaction = (id: string) =>
           encodeUnknownJsonString({
             type: "session.compaction_complete",
@@ -1288,14 +1288,24 @@ describe("UsageService", () => {
               },
             },
           }) + "\n";
-        const original = start + call("a", "parent", "claude-example-7.3") + compaction("summary");
+        const original = call("a", "parent", "claude-example-7.3") + compaction("summary");
         const child = call("b", "child", "unknown-model");
         const fork = NodePath.join(root, "fork", "events.jsonl");
+        // Read before the parent, with no calls of its own.
+        const copy = NodePath.join(root, "a-copy", "events.jsonl");
         yield* Effect.promise(async () => {
           await NodeFSP.mkdir(NodePath.join(root, "parent"), { recursive: true });
           await NodeFSP.mkdir(NodePath.dirname(fork), { recursive: true });
-          await NodeFSP.writeFile(NodePath.join(root, "parent", "events.jsonl"), original + child);
-          await NodeFSP.writeFile(fork, original + child + call("c", "fork", "claude-example-7.3"));
+          await NodeFSP.mkdir(NodePath.dirname(copy), { recursive: true });
+          await NodeFSP.writeFile(
+            NodePath.join(root, "parent", "events.jsonl"),
+            start("parent") + original + child,
+          );
+          await NodeFSP.writeFile(copy, start("copy") + original + child);
+          await NodeFSP.writeFile(
+            fork,
+            start("fork") + original + child + call("c", "fork", "claude-example-7.3"),
+          );
           await NodeFSP.writeFile(
             NodePath.join(root, "other.jsonl"),
             call("d", "other", "unexpected"),
@@ -1332,6 +1342,11 @@ describe("UsageService", () => {
           yield* setAccess("allowed");
           const first = yield* read(service);
           assert.lengthOf(first.buckets, 3);
+          // The parent, its subagent and the fork that made a call.
+          assert.strictEqual(
+            first.sources.find((s) => s.fingerprint.provider === "githubCopilot")?.distinctSessions,
+            3,
+          );
           const summary = first.buckets.find((b) => b.model === "summary-model");
           assert.strictEqual(summary?.records, 1);
           // Two 150k prompts stay below the 200k premium threshold.
