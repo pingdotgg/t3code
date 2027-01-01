@@ -278,8 +278,10 @@ export function CustomModelEditor({
       onKeyDown={(event) => {
         if (event.nativeEvent.isComposing || event.keyCode === 229) return;
         if (event.key === "Escape") {
-          event.preventDefault();
           event.stopPropagation();
+          if (event.repeat || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey)
+            return;
+          event.preventDefault();
           onCancel();
         }
         if (event.key !== "Enter" || event.repeat) return;
