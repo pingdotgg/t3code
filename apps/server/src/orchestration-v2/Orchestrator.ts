@@ -234,6 +234,7 @@ import {
   otherLostWorkOwners,
   restartContinuationBlockReason,
   runOutcome,
+  withoutLostTasks,
 } from "./RestartBackgroundNote.ts";
 import {
   isBufferedProviderNotification,
@@ -11135,6 +11136,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             })
             .pipe(mapDispatchError(command))
         : null;
+      const continuationSource =
+        command.restartContinuationOfRunId === undefined
+          ? undefined
+          : projection.runs.find((run) => run.id === command.restartContinuationOfRunId);
       const providerThread: OrchestrationV2ProviderThread =
         reusableProviderThread === undefined
           ? {
@@ -11155,7 +11160,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               updatedAt: now,
             }
           : {
-              ...reusableProviderThread,
+              ...(continuationSource === undefined
+                ? reusableProviderThread
+                : withoutLostTasks(reusableProviderThread, continuationSource)),
               providerSessionId,
               lastRunOrdinal: ordinal,
               handoffIds: appendContextHandoffId(

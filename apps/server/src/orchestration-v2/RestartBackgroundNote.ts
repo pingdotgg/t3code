@@ -157,6 +157,20 @@ export function rosterTaskOfItem(
   return tasks.find((task) => task.taskId === nativeId || task.nativeItemId === nativeId);
 }
 
+/** The continuation can start from a snapshot read before the lost work left the stored roster. */
+export function withoutLostTasks(
+  providerThread: OrchestrationV2ProviderThread,
+  source: Pick<OrchestrationV2Run, "restartCancelledBackgroundWork">,
+): OrchestrationV2ProviderThread {
+  const tasks = providerThread.pendingBackgroundTasks;
+  const lost = new Set(source.restartCancelledBackgroundWork?.map((work) => work.id));
+  if (tasks === undefined || lost.size === 0) return providerThread;
+  return {
+    ...providerThread,
+    pendingBackgroundTasks: tasks.filter((task) => !lost.has(task.parentTaskId ?? task.taskId)),
+  };
+}
+
 /** One entry for work that has both: the item describes it, and only the roster may know it is awaited. */
 export function withRosterTask(
   work: Work,

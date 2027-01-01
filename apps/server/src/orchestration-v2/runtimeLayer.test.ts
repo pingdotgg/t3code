@@ -3856,7 +3856,8 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           modelSelection,
           dispatchMode: { type: "start_immediately" },
         });
-        const original = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!;
+        const before = yield* orchestrator.getThreadProjection(threadId);
+        const original = before.runs[0]!;
         const now = yield* DateTime.now;
         yield* eventSink.commitCommand({
           commandId: CommandId.make(`restart-${status}-${kind}-reconcile`),
@@ -3873,6 +3874,19 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
               payload: { ...original, status, completedAt: now },
             },
             {
+              id: EventId.make(`restart-${status}-${kind}-roster`),
+              type: "provider-thread.updated",
+              threadId,
+              occurredAt: now,
+              payload: {
+                ...before.providerThreads[0]!,
+                pendingBackgroundTasks: [
+                  { taskId: "lost", kind: "monitor" },
+                  { taskId: "running", kind: "command" },
+                ],
+              },
+            },
+            {
               id: EventId.make(`restart-${status}-${kind}-work`),
               type: "run.background-work-cancelled",
               threadId,
@@ -3882,9 +3896,10 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
                 runId: original.id,
                 restartCancelledBackgroundWork: [
                   kind === "shell"
-                    ? { kind, label: "sleep 25" }
+                    ? { kind, id: "lost", label: "sleep 25" }
                     : {
                         kind: "monitor",
+                        id: "lost",
                         label: "sleep 25",
                         ...(kind === "awaited-monitor" ? { awaited: true as const } : {}),
                       },
@@ -3912,6 +3927,10 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         assert.deepEqual(
           projection.runs.slice(1).map((run) => run.restartContinuationOfRunId),
           admitted ? [original.id] : [],
+        );
+        assert.deepEqual(
+          projection.providerThreads[0]?.pendingBackgroundTasks?.map((task) => task.taskId),
+          admitted ? ["running"] : ["lost", "running"],
         );
       }),
   );
