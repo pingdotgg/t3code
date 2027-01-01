@@ -3459,7 +3459,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         }
         // OpenCode starts another run for a prompt that a failed run left unread.
         const carried =
-          terminal.status === "failed" && !endsBackground && !turn.missedEvents
+          terminal.status === "failed" && !endsBackground
             ? callsAttachedTo(state).filter((attached) => attached.unread !== undefined)
             : [];
         for (const attached of carried) {
@@ -5556,12 +5556,18 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       );
       const active = { ...(yield* client.session.active()) };
       for (const sessionId of busy) if (!(sessionId in active)) busy.delete(sessionId);
-      // The start of a run already going was missed, so its calls take the last known run here.
-      for (const state of threads.values()) {
-        if (state.subagent === undefined || state.active !== undefined) continue;
-        if (!(state.sessionId in active)) continue;
-        for (const call of callsAttachedTo(state)) call.run ??= state.subagent.turns;
-      }
+      // A run that waiting calls joined is going, and its start may be lost. If it is still to be
+      // read, it finds this turn.
+      yield* lock.withPermit(
+        Effect.gen(function* () {
+          for (const state of threads.values()) {
+            if (!(state.sessionId in active)) continue;
+            if (callsAttachedTo(state).every((call) => call.run !== undefined)) continue;
+            yield* startChildTurn(state);
+            if (state.active !== undefined) state.active.missedEvents = true;
+          }
+        }),
+      );
       for (const state of threads.values()) {
         if (state.unsettled && !state.stoppedEndAhead && !(state.sessionId in active)) {
           state.unsettledStarted = true;
@@ -5605,6 +5611,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         const turn = state.active;
         if (turn === undefined) continue;
         turn.missedEvents = true;
+        // The gap may have hidden that a prompt was read, so none is known to be unread.
+        for (const call of callsAttachedTo(state)) call.unread = undefined;
         const ended = yield* backfill(sessionId, state);
         yield* placeRemainingShells([state]);
         if (ended?.outcome === "missing") {
