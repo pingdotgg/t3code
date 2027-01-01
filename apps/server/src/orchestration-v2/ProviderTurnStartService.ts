@@ -3000,21 +3000,23 @@ export const layer: Layer.Layer<
         const recovery = yield* recoveryHandoff;
         if (recovery === undefined) return { handoff: undefined, turnItem: undefined, events: [] };
         const { handoff, transferId, createdAt } = recovery;
+        const hasKeptTurn = (records: Effect.Success<typeof fullTurnRecords>) => {
+          const rewoundRunIds = new Set(
+            records.runs.filter((source) => source.status === "rolled_back").map(({ id }) => id),
+          );
+          const rewoundAttemptIds = new Set<RunAttemptId | null>(
+            records.attempts.filter(({ runId }) => rewoundRunIds.has(runId)).map(({ id }) => id),
+          );
+          return records.providerTurns.some(
+            (turn) => deliveredHere(turn) && !rewoundAttemptIds.has(turn.runAttemptId),
+          );
+        };
         // A session with no prompts, or only rewound ones, has nothing to recover; its stopped
         // messages still go along.
-        const records = yield* fullTurnRecords;
-        const rewoundRunIds = new Set(
-          records.runs.filter((source) => source.status === "rolled_back").map(({ id }) => id),
-        );
-        const rewoundAttemptIds = new Set<RunAttemptId | null>(
-          records.attempts.filter(({ runId }) => rewoundRunIds.has(runId)).map(({ id }) => id),
-        );
         const hadConversation =
           providerThread.forkedFrom !== null ||
           projection.thread.historyOrigin === "v1_import" ||
-          records.providerTurns.some(
-            (turn) => deliveredHere(turn) && !rewoundAttemptIds.has(turn.runAttemptId),
-          );
+          hasKeptTurn(yield* fullTurnRecords);
         const previousRun = projection.runs.findLast(
           (candidate) =>
             candidate.providerThreadId === providerThread.id &&
