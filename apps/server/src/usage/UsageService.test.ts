@@ -3421,6 +3421,27 @@ describe("UsageService", () => {
                 await NodeFSP.writeFile(path, text);
               }
             });
+          } else {
+            // A stop halfway through the first load must leave every older file for the next start.
+            const fileSystem = yield* FileSystem.FileSystem;
+            const older = yield* cacheFiles;
+            const held = yield* Deferred.make<void>();
+            const stopped = yield* UsageService.make.pipe(
+              Effect.provideService(FileSystem.FileSystem, {
+                ...fileSystem,
+                stat: (path) =>
+                  path.endsWith("usage-scan-cache-v22.json.changes")
+                    ? Deferred.succeed(held, undefined).pipe(Effect.andThen(Effect.never))
+                    : fileSystem.stat(path),
+              }),
+            );
+            const read = yield* Effect.forkChild(stopped.readSummary(WINDOW));
+            yield* Deferred.await(held);
+            yield* stopped.awaitPersisted;
+            assert.lengthOf(older, 6);
+            assert.deepStrictEqual(yield* cacheFiles, older);
+            assert.isFalse(yield* fileSystem.exists(cachePath));
+            yield* Fiber.interrupt(read);
           }
 
           const merged = yield* UsageService.make;
