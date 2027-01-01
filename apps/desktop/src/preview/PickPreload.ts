@@ -1782,10 +1782,12 @@ function startAnnotation(
 
   const onPointerUp = (event: PointerEvent): void => {
     pressedPens.delete(event.pointerId);
-    if (!drag || isAnnotationNode(event.target as Element)) return;
+    if (!drag) return;
+    const ownsDrag = event.pointerId === drag.pointerId;
+    if (!ownsDrag && isAnnotationNode(event.target as Element)) return;
     event.preventDefault();
     event.stopPropagation();
-    if (event.pointerId !== drag.pointerId) return;
+    if (!ownsDrag) return;
     const { start: dragStart, stroke } = drag;
     drag = null;
     if (!stroke) {
@@ -1851,14 +1853,25 @@ function startAnnotation(
     }
     raiseOverlay();
   };
+  // Moving or replacing the pressed element drops capture, even before the first move.
+  const restoreDragCapture = (): void => {
+    if (drag?.capture && !drag.capture.hasPointerCapture(drag.pointerId)) {
+      drag.capture = document.documentElement;
+      drag.capture.setPointerCapture(drag.pointerId);
+    }
+  };
   // Removing an open dialog hides the overlay inside it without a toggle event.
   const detachObserver = new MutationObserver(() => {
     if (!host.isConnected || !host.matches(":popover-open")) raiseOverlay();
+    restoreDragCapture();
   });
 
   const onPointerCancel = (event: PointerEvent): void => {
     if (event.type === "pointercancel") pressedPens.delete(event.pointerId);
-    if (drag?.pointerId === event.pointerId) cancelDrag();
+    if (drag?.pointerId !== event.pointerId) return;
+    // The observer cannot see mutations inside a page's shadow roots.
+    if (event.type === "lostpointercapture" && drag.capture) return restoreDragCapture();
+    cancelDrag();
   };
   const onPointerOut = (event: PointerEvent): void => {
     if (event.relatedTarget === null) clearHoverOutline();
