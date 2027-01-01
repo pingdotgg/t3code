@@ -77,7 +77,10 @@ import { useOpenAssetUrlState } from "~/assets/openAssetUrl";
 import { clientHostEnvironmentAtom } from "~/state/clientHostEnvironment";
 import { dismissChatOverlaysIn } from "~/components/chat/dismissChatOverlaysIn";
 import { OpenInPicker } from "~/components/chat/OpenInPicker";
-import { fileManagerActionForPath } from "~/components/chat/OpenInPicker.logic";
+import {
+  fileManagerActionForPath,
+  shouldShowOpenInPicker,
+} from "~/components/chat/OpenInPicker.logic";
 import { MediaVideoPlayer } from "~/components/media/MediaVideoPlayer";
 import { MediaActions, type MediaActionSource } from "~/components/media/MediaActions";
 import { useRemoteOpenState } from "~/remoteOpen";
@@ -107,6 +110,8 @@ import { assetEnvironment } from "~/state/assets";
 import { useFileDownload } from "./useFileDownload";
 import { usePreviewAvailable } from "~/browser/previewRuntime";
 import { useEnvironmentHttpBaseUrl, usePrimaryEnvironmentId } from "~/state/environments";
+import { isDesktopWslTarget } from "~/connection/desktopLocal";
+import { useEnvironmentPresentation } from "~/state/presentation";
 import { hostEnvironmentIdAtom } from "~/state/primaryEnvironment";
 import { previewEnvironment } from "~/state/preview";
 import { serverEnvironment } from "~/state/server";
@@ -1651,6 +1656,16 @@ function FilePreviewPanelContent({
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const hostEnvironmentId = useAtomValue(hostEnvironmentIdAtom);
   const remoteOpenState = useRemoteOpenState(environmentId);
+  const openInTarget = useEnvironmentPresentation(environmentId).presentation?.entry.target;
+  const showOpenInPicker = shouldShowOpenInPicker({
+    activeProjectName: projectName,
+    activeThreadEnvironmentId: environmentId,
+    primaryEnvironmentId,
+    hostEnvironmentId,
+    remoteOpenMode: remoteOpenState.mode,
+    availableEditors,
+    isDesktopWslBackend: isDesktopWslTarget(openInTarget),
+  });
   const canRevealInFileManager = useAtomValue(
     serverEnvironment.configValueAtom(environmentId),
     (config) => config?.shellRevealInFileManager === true,
@@ -2046,10 +2061,7 @@ function FilePreviewPanelContent({
               />
             </div>
           </ScrollArea>
-          {absolutePath &&
-          (environmentId === primaryEnvironmentId ||
-            environmentId === hostEnvironmentId ||
-            remoteOpenState.mode !== "local-exec") ? (
+          {absolutePath && showOpenInPicker ? (
             <OpenInPicker
               environmentId={environmentId}
               openFavoriteEditorShortcutLabel={shortcutLabelForCommand(
