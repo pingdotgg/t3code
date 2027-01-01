@@ -947,26 +947,43 @@ describe("workspace document previews", () => {
   });
 });
 
-describe("workspace image previews", () => {
-  it("keeps an unchanged image loaded across commands and reloads it on refresh", async () => {
+const SILENT_WAV =
+  "data:audio/wav;base64,UklGRiUAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQEAAACA#preview";
+
+describe("unchanged workspace previews", () => {
+  it.each([
+    { path: "diagram.png", selector: "img[src^='/favicon-16x16.png']", url: "/favicon-16x16.png" },
+    {
+      path: "page.html",
+      selector: "iframe:not([aria-hidden='true'])",
+      url: "data:text/html,same",
+    },
+    { path: "demo.mp4", selector: "video", url: SILENT_WAV },
+    { path: "clip.wav", selector: "audio", url: SILENT_WAV },
+  ])("keeps $path loaded across commands and reloads it on refresh", async (file) => {
     using _settings = setup();
     localStorage.setItem("t3code.fileExplorerOpen", "true");
     state.assetUrl = {
       _tag: "Success",
-      url: "/favicon-16x16.png",
+      url: file.url,
       expiresAt: Number.MAX_SAFE_INTEGER,
       fileRevision: "revision-1",
     };
-    const image = () => screen.container.querySelector("img[src^='/favicon-16x16.png']");
-    await using screen = await render(filePreview("diagram.png", "mutation-1"));
-    await vi.waitFor(() => expect(image()).not.toBeNull(), { timeout: 5_000 });
-    const loaded = image();
+    const preview = () => screen.container.querySelector(file.selector);
+    await using screen = await render(filePreview(file.path, "mutation-1"));
+    await vi.waitFor(() => expect(preview()).not.toBeNull(), { timeout: 5_000 });
+    const loaded = preview();
+    const loadedSrc = loaded?.getAttribute("src");
 
-    await screen.rerender(filePreview("diagram.png", "mutation-2"));
-    expect(image(), "an unchanged image was remounted").toBe(loaded);
+    await screen.rerender(filePreview(file.path, "mutation-2"));
+    expect(preview(), "an unchanged preview was remounted").toBe(loaded);
+    expect(preview()?.getAttribute("src")).toBe(loadedSrc);
 
     await userEvent.click(screen.getByRole("button", { name: "Refresh workspace files" }));
-    await vi.waitFor(() => expect(image()).not.toBe(loaded));
+    await vi.waitFor(() => {
+      expect(preview()).not.toBeNull();
+      expect(preview()?.getAttribute("src")).not.toBe(loadedSrc);
+    });
   });
 });
 

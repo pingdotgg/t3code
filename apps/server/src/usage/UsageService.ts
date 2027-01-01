@@ -1340,7 +1340,8 @@ export const make = Effect.gen(function* () {
 
   // Clear dirty before encoding to retain concurrent changes; restore it on failure for retry.
   const persistCaches = Effect.gen(function* () {
-    if (cacheDirty) {
+    // Merging an older scan sets dirty before `fileCache` holds it; a shutdown then would save it empty.
+    if (cacheDirty && scanCacheLoaded) {
       cacheDirty = false;
       const snapshotFileCacheVersion = fileCacheVersion;
       yield* Effect.gen(function* () {
