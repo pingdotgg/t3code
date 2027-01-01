@@ -30,7 +30,6 @@ import {
   type PastedComposerClipboard,
   readPastedComposerClipboard,
   readPastedPlainText,
-  restoreRemovedFileChips,
 } from "../composerInlineTokenPaste";
 import {
   createPendingUserInputVoicePersistentDraft,
@@ -4223,10 +4222,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     const remaining = importPastedComposerText(
       {
         ...clipboard,
-        // A question answer keeps its files without chips.
+        // A removed key line can take a file's chip with it, and only question answers keep files without one.
         text: questionAttachmentTarget
           ? paste.text
-          : restoreRemovedFileChips(paste.text, clipboard.context),
+          : ensureInlineContextReferences(
+              paste.text,
+              clipboard.context?.records.filter((record) => record.kind === "file") ?? [],
+            ),
       },
       importContextFragment,
     );

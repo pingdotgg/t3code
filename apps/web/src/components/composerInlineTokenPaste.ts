@@ -70,24 +70,6 @@ export function readPastedComposerClipboard(
 
 export type PastedComposerClipboard = ReturnType<typeof readPastedComposerClipboard>;
 
-/** Gives a file whose chip went out with a pasted key's line a new one; a file without one leaves the draft. */
-export function restoreRemovedFileChips(
-  remainingText: string,
-  context: PastedComposerClipboard["context"],
-): string {
-  const keptIds = new Set<string>(
-    collectComposerContextReferences(remainingText).map((occurrence) => occurrence.contextId),
-  );
-  const chips = (context?.records ?? []).flatMap((record) =>
-    record.kind === "file" && !keptIds.has(record.contextId)
-      ? [formatComposerContextReference({ ...record, kind: "file" })]
-      : [],
-  );
-  if (chips.length === 0) return remainingText;
-  // Before the text: after it, a chip could land inside an open code block or undo a closing fence.
-  return `${chips.join(" ")}${remainingText ? "\n" : " "}${remainingText}`;
-}
-
 export function importPastedComposerText(
   { text: pastedText, context: fragment }: PastedComposerClipboard,
   importContextFragment?: (
