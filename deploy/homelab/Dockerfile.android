@@ -1,0 +1,41 @@
+# Self-contained Android APK builder for CabriCode Mobile (apps/mobile).
+# Keeps JDK 17, Android SDK, NDK, CMake, and Gradle isolated from the host OS.
+FROM ubuntu:24.04
+
+ENV DEBIAN_FRONTEND=noninteractive
+ENV ANDROID_HOME=/opt/android-sdk
+ENV ANDROID_SDK_ROOT=/opt/android-sdk
+ENV JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64
+ENV PATH="${JAVA_HOME}/bin:${ANDROID_HOME}/cmdline-tools/latest/bin:${ANDROID_HOME}/platform-tools:${PATH}"
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    bash \
+    ca-certificates \
+    ccache \
+    curl \
+    git \
+    ninja-build \
+    openjdk-17-jdk-headless \
+    python3 \
+    unzip \
+    xz-utils \
+  && rm -rf /var/lib/apt/lists/*
+
+# Install Node 26 (matching package.json engines) and pnpm 12.26.0
+ARG NODE_VERSION=26.15.1
+RUN curl -fsSL "https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-x64.tar.xz" \
+    | tar -xJ -C /usr/local --strip-components=1 \
+  && corepack enable \
+  && corepack prepare pnpm@12.26.0 --activate
+
+# Install Android SDK command-line tools and accept licenses
+ARG CMDLINE_TOOLS_URL=https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip
+RUN mkdir -p "${ANDROID_HOME}/cmdline-tools" \
+  && curl -fsSL -o /tmp/cmdline-tools.zip "${CMDLINE_TOOLS_URL}" \
+  && unzip -q /tmp/cmdline-tools.zip -d "${ANDROID_HOME}/cmdline-tools" \
+  && mv "${ANDROID_HOME}/cmdline-tools/cmdline-tools" "${ANDROID_HOME}/cmdline-tools/latest" \
+  && rm -f /tmp/cmdline-tools.zip \
+  && yes | sdkmanager --licenses >/dev/null \
+  && sdkmanager "platform-tools" "cmake;3.22.1"
+
+WORKDIR /workspace

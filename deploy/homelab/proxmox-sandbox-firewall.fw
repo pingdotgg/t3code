@@ -1,0 +1,25 @@
+# Proxmox VE VM Firewall Template for T3OS / Untrusted Agent & CI VMs
+# Copy to: /etc/pve/firewall/<VMID>.fw
+# Replace 192.168.1.50/32 below with your daily laptop's static LAN IP (or Tailscale CIDR).
+
+[OPTIONS]
+enable: 1
+policy_in: DROP
+policy_out: ACCEPT
+
+[RULES]
+# Allow SSH administration ONLY from your daily laptop / Tailnet
+IN ACCEPT -source 192.168.1.50/32 -p tcp -dport 22 -log nolog
+IN ACCEPT -source 100.64.0.0/10 -p tcp -dport 22 -log nolog
+
+# Allow DHCP and DNS to your router/gateway (adjust gateway IP if needed)
+OUT ACCEPT -dest 192.168.1.1/32 -p udp -dport 53 -log nolog
+OUT ACCEPT -dest 192.168.1.1/32 -p tcp -dport 53 -log nolog
+OUT ACCEPT -p udp -dport 67:68 -log nolog
+
+# Block passwordless-root agents from scanning or reaching your home LAN,
+# Windows workstation, daily laptop, or Control Plane Postgres
+OUT DROP -dest 10.0.0.0/8 -log nolog
+OUT DROP -dest 172.16.0.0/12 -log nolog
+OUT DROP -dest 192.168.0.0/16 -log nolog
+OUT DROP -dest 169.254.0.0/16 -log nolog

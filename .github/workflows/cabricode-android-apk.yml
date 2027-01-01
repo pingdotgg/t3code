@@ -1,0 +1,82 @@
+name: CabriCode Android APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      relay_url:
+        description: CabriCode Cloud URL baked into the APK (e.g. https://cloud.example.com). Leave empty for LAN/Tailscale-only.
+        required: false
+        default: ""
+        type: string
+      hosted_app_url:
+        description: Hosted web app URL (defaults to relay_url when empty).
+        required: false
+        default: ""
+        type: string
+      variant:
+        description: App variant
+        required: true
+        default: production
+        type: choice
+        options: [production, preview, development]
+      abi:
+        description: Target Android ABI
+        required: true
+        default: arm64-v8a
+        type: choice
+        options: [arm64-v8a, armeabi-v7a, "arm64-v8a,armeabi-v7a"]
+
+permissions:
+  contents: read
+
+jobs:
+  build-apk:
+    name: Build Android APK (${{ inputs.variant }} / ${{ inputs.abi }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      APP_VARIANT: ${{ inputs.variant }}
+      ANDROID_ABI: ${{ inputs.abi }}
+      T3CODE_RELAY_URL: ${{ inputs.relay_url }}
+      T3CODE_HOSTED_APP_URL: ${{ inputs.hosted_app_url || inputs.relay_url }}
+      NODE_OPTIONS: --max-old-space-size=6144
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+
+      - name: Setup Java 17
+        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Setup Node & pnpm
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "26.15.1"
+
+      - name: Enable Corepack
+        run: corepack enable && corepack prepare pnpm@12.26.0 --activate
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile --filter=@t3tools/mobile...
+
+      - name: Expo prebuild (Android)
+        working-directory: apps/mobile
+        run: EXPO_NO_GIT_STATUS=1 pnpm exec expo prebuild --clean --platform android --no-install
+
+      - name: Build Release APK
+        working-directory: apps/mobile/android
+        run: |
+          ./gradlew :app:assembleRelease \
+            -PreactNativeArchitectures="${ANDROID_ABI}" \
+            -x lintVitalAnalyzeRelease \
+            -x lintVitalRelease \
+            --no-daemon
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: cabricode-android-${{ inputs.variant }}-${{ inputs.abi }}
+          path: apps/mobile/android/app/build/outputs/apk/release/app-release.apk
+          retention-days: 14

@@ -19,6 +19,7 @@ import type { acpMcpBridgeCommand, acpMcpCallCommand } from "./cli/acpMcpBridge.
 import type { appCommand } from "./cli/app.ts";
 import type { authCommand } from "./cli/auth.ts";
 import type { browserCommand } from "./cli/browser.ts";
+import type { harnessCommand } from "./cli/cabricodeHarness.ts";
 import type { claudeHistoryCommand } from "./cli/claudeHistory.ts";
 import type { mcpCommand } from "./cli/connect.ts";
 import type { doctorCommand } from "./cli/doctor.ts";
@@ -150,6 +151,7 @@ type LoadedCliSubcommand =
   | typeof traceCommand
   | typeof doctorCommand
   | typeof policyCommand
+  | typeof harnessCommand
   | typeof triageCommand
   | typeof connectCommand
   | typeof connectUnavailableCommand;
@@ -326,6 +328,12 @@ function makeSubcommandEntries(
       name: "policy",
       description: "Inspect the administrator's managed policy.",
       load: () => import("./cli/policy.ts").then((m) => m.policyCommand),
+    },
+    {
+      name: "harness",
+      description:
+        "Unify AGENTS.md, skills, and MCP servers natively across installed coding harnesses.",
+      load: () => import("./cli/cabricodeHarness.ts").then((m) => m.harnessCommand),
     },
     {
       name: "triage",
