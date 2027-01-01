@@ -38,6 +38,9 @@ export interface McpThreadCaller {
   readonly subagent?: boolean;
 }
 
+/** The MCP client name the `t3` CLI connects with. */
+export const CLI_CLIENT_NAME = "t3-thread-cli";
+
 export interface McpClientCaller {
   readonly sessionId: string;
   readonly label: string;
@@ -159,6 +162,8 @@ export const withRuntimeModeCeiling = (
 
 /** Thread callers default to their own thread; client callers need thread for tools that act as the caller. */
 export interface McpInvocationScope {
+  /** HTTP requests can defer work until the server finishes writing the reply. */
+  readonly afterResponseSent?: (work: Effect.Effect<void>) => Effect.Effect<void>;
   readonly questionCursor?: string | undefined;
   readonly environmentId: EnvironmentId;
   readonly capabilities: ReadonlySet<McpCapability>;

@@ -2,4 +2,5 @@
 <paths xmlns:android="http://schemas.android.com/apk/res/android">
   <cache-path name="t3code_cache" path="t3code/" />
   <cache-path name="root_cache" path="." />
+  <files-path name="composer_attachments" path="composer-attachments/" />
 </paths>

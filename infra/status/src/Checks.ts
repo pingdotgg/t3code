@@ -1,3 +1,4 @@
+import * as D1Client from "@effect/sql-d1/D1Client";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -5,8 +6,7 @@ import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as HttpClient from "effect/http/HttpClient";
 
-import { Database } from "./Incidents.ts";
-import { dayKey, type Service, type State } from "./Uptime.ts";
+import { dayKey, Service, State } from "./Uptime.ts";
 
 /**
  * `/health` runs one database query and connecting runs two, inside the relay's 9 second deadline.
@@ -29,7 +29,6 @@ const TARGETS = [
 }>;
 
 type Target = (typeof TARGETS)[number];
-type Reading = "0" | "1" | "2";
 
 const TIMEOUT = Duration.seconds(8);
 const MINUTE = 60_000;
@@ -51,12 +50,16 @@ export class Checks extends Context.Service<
   }
 >()("@t3tools/status/Checks") {}
 
-interface ServiceRow {
-  readonly service: Service;
-  readonly checked_at: number;
-  readonly recent: string;
-  readonly state: State;
-}
+const decodeServices = Schema.decodeUnknownEffect(
+  Schema.Array(
+    Schema.Struct({
+      service: Service,
+      checkedAt: Schema.Int,
+      recent: Schema.String,
+      state: State,
+    }),
+  ),
+);
 
 /** One bad minute is a blip. Getting worse takes two or three in a row, and getting better five. */
 const settle = (held: State, recent: string): State => {
@@ -67,7 +70,7 @@ const settle = (held: State, recent: string): State => {
 };
 
 const make = Effect.gen(function* () {
-  const database = yield* Database;
+  const sql = yield* D1Client.D1Client;
   const client = (yield* HttpClient.HttpClient).pipe(HttpClient.filterStatusOk);
 
   const measure = Effect.fn("Checks.measure")(function* (target: Target) {
@@ -87,48 +90,41 @@ const make = Effect.gen(function* () {
     return "slowMs" in target && ms >= target.slowMs ? "1" : "0";
   });
 
-  const run = Effect.fn("Checks.run")(function* (at: number) {
-    const minute = at - (at % MINUTE);
-    const readings = yield* Effect.forEach(TARGETS, measure, { concurrency: "unbounded" });
-    yield* Effect.tryPromise({
-      try: async () => {
-        const { results } = await database
-          .prepare("SELECT service, checked_at, recent, state FROM services")
-          .all<ServiceRow>();
-        const statements = TARGETS.flatMap(({ service }, index) => {
-          const before = results.find((row) => row.service === service);
-          const reading: Reading = readings[index] ?? "2";
-          const unbroken = before?.checked_at === minute - MINUTE;
-          const recent = `${unbroken ? before.recent : ""}${reading}`.slice(-5);
-          const state = settle(before?.state ?? "working", recent);
-          return [
-            database
-              .prepare(
-                `INSERT INTO services (service, checked_at, recent, state) VALUES (?, ?, ?, ?)
-                 ON CONFLICT DO UPDATE SET checked_at = excluded.checked_at, recent = excluded.recent, state = excluded.state
-                 WHERE excluded.checked_at > services.checked_at AND services.checked_at = ?`,
-              )
-              .bind(service, minute, recent, state, before?.checked_at ?? null),
-            // Counts the minute only when the row above accepted it. It refuses a repeated minute, and
-            // one that was worked out from a row another run has replaced since.
-            database
-              .prepare(
-                `INSERT INTO days (service, day, checks, problems, down) SELECT ?, ?, 1, ?, ? WHERE changes() = 1
-                 ON CONFLICT DO UPDATE SET checks = checks + 1, problems = problems + excluded.problems, down = down + excluded.down`,
-              )
-              .bind(
-                service,
-                dayKey(minute),
-                Number(state === "problems"),
-                Number(state === "down"),
-              ),
-          ];
-        });
-        await database.batch(statements);
-      },
-      catch: (cause) => new ChecksStorageError({ cause }),
-    });
-  });
+  const run = Effect.fn("Checks.run")(
+    function* (at: number) {
+      const minute = at - (at % MINUTE);
+      const readings = yield* Effect.forEach(
+        TARGETS,
+        (target) =>
+          Effect.map(measure(target), (reading) => ({ service: target.service, reading })),
+        { concurrency: "unbounded" },
+      );
+      const services =
+        yield* sql`SELECT service, checked_at AS checkedAt, recent, state FROM services`.pipe(
+          Effect.flatMap(decodeServices),
+        );
+      const statements = readings.flatMap(({ service, reading }) => {
+        const before = services.find((row) => row.service === service);
+        const unbroken = before?.checkedAt === minute - MINUTE;
+        const recent = `${unbroken ? before.recent : ""}${reading}`.slice(-5);
+        const state = settle(before?.state ?? "working", recent);
+        return [
+          sql`INSERT INTO services (service, checked_at, recent, state)
+              VALUES (${service}, ${minute}, ${recent}, ${state})
+              ON CONFLICT DO UPDATE SET checked_at = excluded.checked_at, recent = excluded.recent, state = excluded.state
+              WHERE excluded.checked_at > services.checked_at AND services.checked_at = ${before?.checkedAt ?? null}`,
+          // Counts the minute only when the row above accepted it. It refuses a repeated minute, and
+          // one that was worked out from a row another run has replaced since.
+          sql`INSERT INTO days (service, day, checks, problems, down)
+              SELECT ${service}, ${dayKey(minute)}, 1, ${Number(state === "problems")}, ${Number(state === "down")}
+              WHERE changes() = 1
+              ON CONFLICT DO UPDATE SET checks = checks + 1, problems = problems + excluded.problems, down = down + excluded.down`,
+        ];
+      });
+      yield* sql.batch(statements);
+    },
+    Effect.mapError((cause) => new ChecksStorageError({ cause })),
+  );
 
   return Checks.of({ run });
 });
