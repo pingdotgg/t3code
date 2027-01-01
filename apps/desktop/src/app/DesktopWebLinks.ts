@@ -41,7 +41,8 @@ const make = Effect.gen(function* () {
     if (listening === null || pending.length === 0) return;
     const window = yield* electronWindow.currentMainOrFirst;
     if (Option.isNone(window) || window.value.webContents !== listening) return;
-    if (listening.isDestroyed()) {
+    // send() drops the link without throwing when a crashed renderer's frame is disposed.
+    if (listening.isDestroyed() || listening.mainFrame.isDestroyed()) {
       stopListening();
       return;
     }

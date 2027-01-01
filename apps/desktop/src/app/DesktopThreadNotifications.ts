@@ -83,6 +83,14 @@ const make = Effect.gen(function* () {
     detach = null;
     listening = null;
   };
+  // A crashed renderer's frame is disposed before "render-process-gone" fires, and send() then
+  // drops the event without throwing.
+  const liveRenderer = () => {
+    if (listening && (listening.isDestroyed() || listening.mainFrame.isDestroyed())) {
+      stopListening();
+    }
+    return listening;
+  };
   const remember = (id: string) => {
     activated.add(id);
     if (activated.size > MAX_NOTIFICATIONS) activated.delete(activated.values().next().value!);
@@ -100,22 +108,14 @@ const make = Effect.gen(function* () {
   const send = (event: DesktopThreadNotificationEvent) =>
     listening?.send(THREAD_NOTIFICATION_EVENT_CHANNEL, event);
   const reportFailure = (entry: PendingNotification) => {
-    if (!listening || pending.get(entry.input.tag) !== entry) return;
+    if (pending.get(entry.input.tag) !== entry || !liveRenderer()) return;
     pending.delete(entry.input.tag);
     send({ type: "failed", notification: entry.input });
   };
   const flush = () => {
-    if (!queued || !listening) return false;
-    try {
-      if (listening.isDestroyed() || listening.mainFrame.isDestroyed()) throw new Error();
-      listening.send(THREAD_NOTIFICATION_EVENT_CHANNEL, { type: "activated", target: queued });
-      if (listening.mainFrame.isDestroyed()) throw new Error();
-      queued = null;
-      return true;
-    } catch {
-      stopListening();
-      return false;
-    }
+    if (!queued || !liveRenderer()) return;
+    send({ type: "activated", target: queued });
+    queued = null;
   };
   const activate = (target: DesktopThreadNotificationTarget) => {
     if (activated.has(target.id)) return;
@@ -123,7 +123,8 @@ const make = Effect.gen(function* () {
     close(target.id);
     queued = target;
     // A listening renderer raises the window that shows the thread, which can be a pop-out.
-    if (listening && flush()) {
+    if (liveRenderer()) {
+      flush();
       return;
     }
     void runPromise(

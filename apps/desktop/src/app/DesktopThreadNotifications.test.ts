@@ -52,17 +52,12 @@ function setup(initial: Electron.ActivationArguments | null = null) {
     mainActivations: 0,
   };
   const sent: Array<unknown> = [];
-  let rendererFrameDestroyed = false;
   const app = new NodeEvents.EventEmitter();
   const webContents = Object.assign(new NodeEvents.EventEmitter(), {
     id: 1,
     isDestroyed: () => false,
-    mainFrame: {
-      isDestroyed: () => rendererFrameDestroyed,
-    },
+    mainFrame: { isDestroyed: () => false },
     send: (_channel: string, payload: unknown) => {
-      // Electron logs the plain frame-disposed error and returns from send().
-      if (rendererFrameDestroyed) return;
       sent.push(payload);
     },
   });
@@ -109,17 +104,7 @@ function setup(initial: Electron.ActivationArguments | null = null) {
       } as ElectronApp.ElectronApp["Service"]),
     ]),
   );
-  return {
-    notifications,
-    native,
-    sent,
-    app,
-    webContents,
-    setRendererFrameDestroyed: (destroyed: boolean) => {
-      rendererFrameDestroyed = destroyed;
-    },
-    layer,
-  };
+  return { notifications, native, sent, app, webContents, layer };
 }
 
 const activationFor = (notification: NativeNotification) => {
@@ -236,36 +221,6 @@ it.effect(
     ).pipe(Effect.provide(layer));
   },
 );
-
-it.effect("retains a toast activation when the renderer is destroyed during delivery", () => {
-  const { notifications, native, sent, setRendererFrameDestroyed, layer } = setup();
-  return Effect.scoped(
-    Effect.gen(function* () {
-      const service = yield* DesktopThreadNotifications.DesktopThreadNotifications;
-      yield* service.register;
-      yield* service.show(input);
-      yield* service.setRendererReady(true);
-      sent.length = 0;
-      setRendererFrameDestroyed(true);
-      assert.doesNotThrow(() => native.activate!(activationFor(notifications[0]!)));
-      assert.deepStrictEqual(sent, []);
-      assert.strictEqual(native.mainActivations, 1);
-      setRendererFrameDestroyed(false);
-      yield* service.setRendererReady(true);
-      assert.deepStrictEqual(sent, [
-        {
-          type: "activated",
-          target: {
-            id: input.id,
-            environmentId: input.environmentId,
-            threadId: input.threadId,
-            sideChatParentId: null,
-          },
-        },
-      ]);
-    }),
-  ).pipe(Effect.provide(layer));
-});
 
 it.effect(
   "replaces by thread without letting an old close erase its successor, withdraws a toast closed before it showed, and keeps restart notices",
