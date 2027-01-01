@@ -1,4 +1,4 @@
-import { useAtom, useAtomSet, useAtomValue } from "@effect/atom-react";
+import { useAtom, useAtomSet, useAtomSubscribe, useAtomValue } from "@effect/atom-react";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { SideThreadOpenIntent } from "@t3tools/client-runtime/side-thread";
 import {
@@ -150,7 +150,7 @@ const targetOf = (
 });
 
 /** One tab's subscription, which also keeps the tab's title to the thread's own. */
-const tabViewAtom = Atom.family((key: string) => {
+const tabView = Atom.family((key: string) => {
   const [panelEnvironmentId, panelThreadId, surfaceId, viaEnvironmentId, environmentId, threadId] =
     JSON.parse(key) as TabKey;
   const panelRef =
@@ -160,18 +160,18 @@ const tabViewAtom = Atom.family((key: string) => {
   const view = peerLinkEnvironment.threadView(
     targetOf({ viaEnvironmentId, environmentId, threadId }),
   );
-  return Atom.readable(
-    (get) => {
-      const live = get(view);
+  return {
+    view,
+    syncTitle(live: Atom.Type<typeof view>) {
       const title = AsyncResult.getOrElse(live, () => null)?.thread.projection?.thread.title;
       if (title && panelRef !== null) {
         useRightPanelStore.getState().setLinkedThreadTitle(panelRef, surfaceId, title);
       }
-      return live;
     },
-    (refresh) => refresh(view),
-  ).pipe(Atom.setIdleTTL(0), Atom.withLabel(`linked-thread-tab-view:${key}`));
+  };
 });
+
+const inactiveView = Atom.make(AsyncResult.initial<never, never>(false));
 
 /**
  * The thread of `surface`, streamed through the environment that links to it, for the tab in
@@ -191,7 +191,11 @@ export function useLinkedThreadView(
     surface.environmentId,
     surface.threadId,
   ];
-  const live = useEnvironmentQuery(visible ? tabViewAtom(JSON.stringify(key)) : null);
+  const tab = tabView(JSON.stringify(key));
+  const live = useEnvironmentQuery(visible ? tab.view : null);
+  useAtomSubscribe(visible && panelRef !== null ? tab.view : inactiveView, tab.syncTitle, {
+    immediate: true,
+  });
   const view = useAtomValue(peerLinkEnvironment.lastThreadView(targetOf(surface)));
   return {
     view,
