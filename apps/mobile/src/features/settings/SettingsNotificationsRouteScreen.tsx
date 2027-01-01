@@ -224,7 +224,7 @@ function PhoneAlertHoldRow() {
     <SettingsSwitchRow
       icon="desktopcomputer"
       label={m(PHONE_ALERT_HOLD_TITLE)}
-      subtitle={state.note ?? m(PHONE_ALERT_HOLD_DESCRIPTION)}
+      subtitle={[m(PHONE_ALERT_HOLD_DESCRIPTION), state.note].filter(Boolean).join("\n")}
       disabled={state.disabled || saving !== null}
       value={saving ?? (state.mixed ? null : state.value)}
       onValueChange={(on) => void save(on)}

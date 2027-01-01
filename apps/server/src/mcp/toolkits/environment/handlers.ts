@@ -36,7 +36,6 @@ export function preferences(settings: ServerSettings) {
     defaultThreadEnvMode,
     newWorktreesStartFromOrigin,
     enableProviderUpdateChecks,
-    holdPhoneAlertsAtComputer,
     backgroundActivity,
     sourceControlWritingStyle,
   } = settings;
@@ -46,7 +45,6 @@ export function preferences(settings: ServerSettings) {
     defaultThreadEnvMode,
     newWorktreesStartFromOrigin,
     enableProviderUpdateChecks,
-    holdPhoneAlertsAtComputer,
     backgroundActivity: { profile: backgroundActivity.profile },
     sourceControlWritingStyle: {
       ...sourceControlWritingStyle,
