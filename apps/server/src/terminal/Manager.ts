@@ -202,10 +202,13 @@ export class TerminalCwdRecovery extends Context.Reference<
 export class TerminalManager extends Context.Service<
   TerminalManager,
   {
-    /** `closeOnInterrupt` closes what a cancelled open started before another open can reuse it. */
+    /**
+     * `closeOnInterrupt` closes what a cancelled open started before another open can reuse it.
+     * `shellArgs` can replace the arguments of the shell this open starts; one already running keeps its own.
+     */
     readonly open: (
       input: TerminalOpenInput,
-      options?: { readonly closeOnInterrupt?: boolean },
+      options?: { readonly closeOnInterrupt?: boolean; readonly shellArgs?: ShellArgs },
     ) => Effect.Effect<TerminalSessionSnapshot, TerminalError>;
 
     readonly getShell: (input: TerminalObserveInput) => Effect.Effect<string, TerminalError>;
@@ -330,11 +333,14 @@ export interface ShellCandidate {
   args?: string[];
 }
 
+type ShellArgs = (shell: string) => Effect.Effect<ReadonlyArray<string> | undefined>;
+
 interface TerminalStartInput {
   readonly cwd: string;
   readonly worktreePath?: string | null;
   readonly cols: number;
   readonly rows: number;
+  readonly shellArgs?: ShellArgs | undefined;
 }
 
 interface TerminalOutputDeltaEntry {
@@ -3597,6 +3603,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     shellCandidates: ReadonlyArray<ShellCandidate>,
     spawnEnv: NodeJS.ProcessEnv,
     session: TerminalSessionState,
+    shellArgs: ShellArgs | undefined,
     index = 0,
     lastError: PtyAdapter.PtySpawnError | Cause.TimeoutError | null = null,
   ): Effect.fn.Return<
@@ -3649,6 +3656,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         shellCandidates,
         spawnEnv,
         session,
+        shellArgs,
         index + 1,
         Result.isFailure(lookup)
           ? lookup.failure
@@ -3663,7 +3671,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     const launch = yield* agentScope
       .wrap({
         command: lookup.success,
-        args: candidate.args ?? [],
+        args: (yield* shellArgs?.(candidate.shell) ?? Effect.undefined) ?? candidate.args ?? [],
         name: "terminal",
         env: spawnEnv,
         survivesRestart: true,
@@ -3698,6 +3706,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       shellCandidates,
       spawnEnv,
       session,
+      shellArgs,
       index + 1,
       Cause.isTimeoutError(lastError) ? lastError : spawnError,
     );
@@ -3812,7 +3821,12 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
                 }
               }
             }
-            const spawnResult = yield* trySpawn(shellCandidates, terminalEnv, session);
+            const spawnResult = yield* trySpawn(
+              shellCandidates,
+              terminalEnv,
+              session,
+              input.shellArgs,
+            );
             ptyProcess = spawnResult.process;
             startedShell = spawnResult.shellLabel;
             if (options.managedBinaryToolsDir !== undefined) {
@@ -4190,6 +4204,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
 
   const openWithWorkspaceLease = Effect.fn("terminal.openLocked")(function* (
     requestedInput: TerminalOpenInput & LaunchEnvironmentUnset,
+    shellArgs?: ShellArgs,
   ) {
     const terminalId = requestedInput.terminalId;
     yield* assertValidCwd(requestedInput.cwd);
@@ -4280,6 +4295,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
               ...(input.worktreePath !== undefined ? { worktreePath: input.worktreePath } : {}),
               cols,
               rows,
+              shellArgs,
             },
             "started",
           ),
@@ -4340,6 +4356,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
           worktreePath: liveSession.worktreePath,
           cols: targetCols,
           rows: targetRows,
+          shellArgs,
         },
         "started",
       );
@@ -4357,10 +4374,11 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     input: TerminalOpenInput & LaunchEnvironmentUnset,
     supportsSnapshotSequenceState?: boolean,
     maxHistoryBytes?: number,
+    shellArgs?: ShellArgs,
   ) =>
     withTerminalLease(
       path.resolve(input.worktreePath ?? input.cwd),
-      openWithWorkspaceLease(input).pipe(
+      openWithWorkspaceLease(input, shellArgs).pipe(
         Effect.scoped,
         Effect.map((session) => snapshot(session, supportsSnapshotSequenceState, maxHistoryBytes)),
       ),
@@ -4370,7 +4388,9 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     withThreadLock(
       input.threadId,
       resolveLaunchInputEnvironment(input).pipe(
-        Effect.flatMap(openLocked),
+        Effect.flatMap((resolved) =>
+          openLocked(resolved, undefined, undefined, options?.shellArgs),
+        ),
         options?.closeOnInterrupt
           ? Effect.onInterrupt(() =>
               closeSession(input.threadId, input.terminalId, false).pipe(Effect.ignore),

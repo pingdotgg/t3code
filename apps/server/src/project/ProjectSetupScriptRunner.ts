@@ -2,6 +2,7 @@ import { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { linkOriginIsFenced } from "@t3tools/contracts/orchestrationV2";
 import type { ProjectScript } from "@t3tools/contracts/project";
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
   projectScriptRuntimeEnv,
   projectScriptTerminalInput,
@@ -17,9 +18,11 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as Scope from "effect/Scope";
 
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -244,6 +247,7 @@ function wrapCommandForCompletion(
   command: string,
   shell: CompletionShell,
   sentinel: string,
+  platform: NodeJS.Platform,
 ): string {
   const body = command.replace(/\r?\n/g, "\r");
   switch (shell) {
@@ -255,11 +259,11 @@ function wrapCommandForCompletion(
         // Parse the script at run time: a syntax error or a throw would otherwise drop the sentinel.
         // Only the script itself sees its `$?`: record it at the end of its last block, inside a named block's braces.
         // A native success leaves `$LASTEXITCODE` at 0 through a later cmdlet failure, so a zero code defers to `$?`.
-        // `exit` ends this shell, so a script with one that fits a Windows command line runs in a child.
+        // `exit` ends this shell, so a script with one that fits a command line runs in a child.
         "try { $__t3a = [scriptblock]::Create($__t3s).Ast; $__t3e = @($__t3a.EndBlock, $__t3a.ProcessBlock, $__t3a.BeginBlock) | Where-Object { $_ } | Select-Object -First 1; if ($__t3e) { $__t3s = $__t3s.Insert($__t3e.Extent.EndOffset - [int](-not $__t3e.Unnamed), [char]13 + '$global:__t3ok = $?' + [char]13) };\r" +
           // On macOS the terminal holds a line over 1,023 bytes until the shell reads raw. PowerShell then
           // waits for a cursor reply and garbles the line when no viewer sends one, so keep each line shorter.
-          "$__t3q = $__t3s -replace '[''\\u2018-\\u201b]', '$0$0'; if ($__t3q.Length -lt 10000 -and $__t3a.Find({ $args[0] -is [System.Management.Automation.Language.ExitStatementAst] }, $true)) { & (Get-Process -Id $PID).Path -EncodedCommand ([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes('$global:LASTEXITCODE = $null; try { & ([scriptblock]::Create(''' + $__t3q + ''')) } catch { $_ | Out-Host; exit 1 }; exit $(if ($LASTEXITCODE) { $LASTEXITCODE } elseif ($false -eq $global:__t3ok) { 1 } else { 0 })'))) } else { & ([scriptblock]::Create($__t3s)) }; $__t3c = if ($LASTEXITCODE) { $LASTEXITCODE } elseif ($false -eq $__t3ok) { 1 } else { 0 } } catch { $_ | Out-Host; $__t3c = 1 }",
+          `$__t3q = $__t3s -replace '[''\\u2018-\\u201b]', '$0$0'; if ($__t3q.Length -lt ${platform === "win32" ? 10000 : 45000} -and $__t3a.Find({ $args[0] -is [System.Management.Automation.Language.ExitStatementAst] }, $true)) { & (Get-Process -Id $PID).Path -EncodedCommand ([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes('$global:LASTEXITCODE = $null; try { & ([scriptblock]::Create(''' + $__t3q + ''')) } catch { $_ | Out-Host; exit 1 }; exit $(if ($LASTEXITCODE) { $LASTEXITCODE } elseif ($false -eq $global:__t3ok) { 1 } else { 0 })'))) } else { & ([scriptblock]::Create($__t3s)) }; $__t3c = if ($LASTEXITCODE) { $LASTEXITCODE } elseif ($false -eq $__t3ok) { 1 } else { 0 } } catch { $_ | Out-Host; $__t3c = 1 }`,
         `Write-Host "${sentinel}$__t3c"`,
       ].join("; ");
     }
@@ -289,8 +293,10 @@ export const make = Effect.gen(function* () {
   const projects = yield* ProjectService.ProjectService;
   const threads = yield* ProjectionStore.ProjectionStoreV2;
   const terminalManager = yield* TerminalManager.TerminalManager;
+  const fs = yield* FileSystem.FileSystem;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const random = yield* SecureRandom.SecureRandom;
+  const platform = yield* HostProcess.Platform;
   const serviceScope = yield* Effect.scope;
 
   const observeTerminalCompletion = Effect.fn("ProjectSetupScriptRunner.observeTerminalCompletion")(
@@ -591,6 +597,49 @@ export const make = Effect.gen(function* () {
       terminalId,
       onStartupPrompt: observed?.flushPartialLine ?? Effect.void,
     });
+    const wrapFor = (shell: CompletionShell) =>
+      completionToken === null
+        ? script.command
+        : wrapCommandForCompletion(
+            script.command,
+            shell,
+            completionSentinel(completionToken),
+            platform,
+          );
+    // PowerShell runs a script file itself once its profile is done. Typed on Linux or macOS, the
+    // script can reach a program the profile started, and Enter before the prompt does not run it.
+    // A settle script needs its permission checked when the shell is ready, so it is still typed.
+    const launchScope = yield* Scope.fork(serviceScope);
+    let launched: Exit.Exit<ReadonlyArray<string> | undefined, unknown> | undefined;
+    const writeLaunchFile = Effect.gen(function* () {
+      if (!(yield* input.canWriteCommand ?? Effect.succeed(true))) return undefined;
+      const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-setup-" });
+      const file = `${directory}/script.ps1`;
+      // PowerShell reads the whole file first, so its first line can delete it. If that never runs,
+      // the end of the terminal does.
+      // The script stays a block of its own, because `using` and `param` have to come first in one.
+      const block = wrapFor("powershell")
+        .replace(/\r\n?/g, "\n")
+        .replace(/['\u2018-\u201b]/g, "$&$&");
+      const text = `[IO.Directory]::Delete($PSScriptRoot, $true); . ([scriptblock]::Create('${block}'))`;
+      yield* fs.writeFileString(file, text, { mode: 0o600 });
+      const unsubscribe = yield* terminalManager.subscribe((event) =>
+        event.threadId === input.threadId &&
+        event.terminalId === terminalId &&
+        (event.type === "exited" || event.type === "closed")
+          ? Scope.close(launchScope, Exit.void)
+          : Effect.void,
+      );
+      yield* Effect.addFinalizer(() => Effect.sync(unsubscribe));
+      return ["-NoExit", "-File", file];
+    }).pipe(Scope.provide(launchScope));
+    const shellArgs = Effect.fn("ProjectSetupScriptRunner.shellArgs")(function* (shell: string) {
+      launched =
+        resolveCompletionShell(shell) === "powershell"
+          ? yield* Effect.exit(writeLaunchFile)
+          : undefined;
+      return launched && Exit.isSuccess(launched) ? launched.value : undefined;
+    });
     const { completionShell, commandLine, shellPid } = yield* Effect.gen(function* () {
       const opened = yield* terminalManager
         .open(
@@ -602,7 +651,10 @@ export const make = Effect.gen(function* () {
             worktreePath: input.worktreePath,
             env: { ...env, NO_COLOR: "1", FORCE_COLOR: "0" },
           },
-          { closeOnInterrupt: true },
+          {
+            closeOnInterrupt: true,
+            ...(platform !== "win32" && trigger === "setup" ? { shellArgs } : {}),
+          },
         )
         .pipe(
           Effect.zipWith(
@@ -632,11 +684,7 @@ export const make = Effect.gen(function* () {
           yield* terminalManager.closeIdle({ threadId: input.threadId, terminalId });
           return yield* new ProjectSetupScriptUnsupportedShellError({ shell });
         }
-        commandLine = wrapCommandForCompletion(
-          script.command,
-          completionShell,
-          completionSentinel(completionToken),
-        );
+        commandLine = wrapFor(completionShell);
       }
       echoedWrapperLines.push(...commandLine.split("\r").filter((line) => line.length > 0));
       return { completionShell, commandLine, shellPid: opened.pid };
@@ -645,9 +693,11 @@ export const make = Effect.gen(function* () {
         Effect.sync(() => {
           observed?.unsubscribe();
           readiness.unsubscribe();
-        }),
+        }).pipe(Effect.andThen(Scope.close(launchScope, Exit.void))),
       ),
     );
+    if (!launched || Exit.isFailure(launched) || !launched.value)
+      yield* Scope.close(launchScope, Exit.void);
 
     // Return once the terminal exists so callers can show it while a startup prompt waits.
     // PowerShell and cmd have no line-editor signal.
@@ -663,6 +713,11 @@ export const make = Effect.gen(function* () {
       Effect.flatMap(
         Effect.fnUntraced(function* (shell) {
           if (shell === "exited" || commandLine === null) return false;
+          if (launched) {
+            if (yield* launched) return true;
+            yield* observed?.abandon(true) ?? Effect.void;
+            return false;
+          }
           const writeInput = {
             threadId: input.threadId,
             terminalId,

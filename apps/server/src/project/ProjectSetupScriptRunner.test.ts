@@ -130,10 +130,12 @@ const makeHarness = Effect.fn(function* (options: {
     processIds: [],
   };
   const writes = yield* Queue.unbounded<string>();
+  const launches: ReadonlyArray<string>[] = [];
   const outputLines = yield* Queue.unbounded<string>();
   const ptyAdapter: PtyAdapter.PtyAdapter["Service"] = {
-    spawn: () =>
+    spawn: ({ args = [] }) =>
       Effect.sync(() => {
+        launches.push(args);
         const proc = new FakePtyProcess(nextPid++, writes);
         processes.push(proc);
         return proc;
@@ -347,6 +349,7 @@ const makeHarness = Effect.fn(function* (options: {
   return {
     start,
     listeners,
+    launches,
     writes,
     outputLines,
     emitOutput,
@@ -382,7 +385,34 @@ describe("ProjectSetupScriptRunner", () => {
       const submitted = yield* Queue.take(writes);
       expect(submitted).toContain("$global:LASTEXITCODE");
       expect(submitted).not.toContain("\x1b[200~");
-    }),
+    }).pipe(Effect.provideService(HostProcess.Platform, "win32")),
+  );
+
+  const posixIt = it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32");
+  posixIt("starts PowerShell with the script on Linux and types nothing", () =>
+    Effect.gen(function* () {
+      const { launches, writes, result, completion, emitOutput } = yield* setup({
+        shell: "/usr/bin/pwsh",
+      });
+      const fs = yield* FileSystem.FileSystem;
+      const file = launches[0]!.at(-1)!;
+      const command = yield* fs.readFileString(file);
+      expect((yield* fs.stat(file)).mode & 0o777).toBe(0o600);
+      expect(command).toContain("$global:LASTEXITCODE");
+      expect(result.status === "started" && (yield* result.commandWritten!)).toBe(true);
+      // A program that the profile started asks for input.
+      yield* emitOutput("\x1b[6nChoose: ");
+      yield* TestClock.adjust("1 minute");
+      expect(yield* Queue.size(writes)).toBe(0);
+      const sentinel = command.match(/__T3_SETUP_DONE___[a-f0-9]+:/)?.[0];
+      yield* emitOutput(`\r\n${sentinel}0\r\nPS /work> `);
+      expect(yield* completion).toMatchObject({ exitCode: 0 });
+      // This fake shell never read the file, so closing its terminal has to remove it.
+      expect(yield* fs.exists(file)).toBe(false);
+    }).pipe(
+      Effect.provideService(HostProcess.Platform, "linux"),
+      Effect.provide(NodeServices.layer),
+    ),
   );
 
   it.effect("replaces a surviving setup shell and types only once the line editor starts", () =>
@@ -552,7 +582,9 @@ const runObservedSetup = Effect.fnUntraced(function* (
   const { writes, outputLines, emitOutput, emitClosed, completion } = yield* setup({
     command,
     ...(shell === "pwsh" ? { shell: "pwsh" } : {}),
-  });
+  }).pipe(
+    shell === "pwsh" ? Effect.provideService(HostProcess.Platform, "win32") : (effect) => effect,
+  );
   yield* emitOutput("\x1b[?2004h");
   const submitted = yield* Queue.take(writes);
   const shellInput = submitted.replace("\x1b[200~", "").replace("\x1b[201~", "");
