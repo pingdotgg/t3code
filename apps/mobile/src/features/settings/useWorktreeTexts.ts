@@ -1,4 +1,5 @@
 import {
+  discardSettingsTextDrafts,
   forgetSavedTextDrafts,
   readSettingsTextDrafts,
   type SettingsTextDrafts,
@@ -19,10 +20,10 @@ export function useWorktreeTexts(props: {
   readonly write: (patch: ServerSettingsPatch) => Promise<boolean>;
 }) {
   const { targetsKey, saved, write } = props;
-  const [drafts, setDrafts] = useState<SettingsTextDrafts<WorktreeTextKey>>({});
+  const [drafts, setDrafts] = useState<SettingsTextDrafts<WorktreeTextKey> | null>(null);
   const [landed, setLanded] = useState<{
     readonly targetsKey: string;
-    readonly drafts: SettingsTextDrafts<WorktreeTextKey>;
+    readonly drafts: SettingsTextDrafts<WorktreeTextKey> | null;
     readonly patch: Partial<Record<WorktreeTextKey, string>>;
   } | null>(null);
   // The typed text stays until the server reports it back, so the field never shows the old value.
@@ -42,9 +43,9 @@ export function useWorktreeTexts(props: {
   return {
     changed,
     /** For a reset: text typed before it must not be saved after it. */
-    discard: () => setDrafts((current) => ({ ...current, [targetsKey]: {} })),
+    discard: () => setDrafts((current) => discardSettingsTextDrafts(current, targetsKey)),
     save: () => {
-      if (!changed) return;
+      if (!changed || drafts === null) return;
       const sent = withSentTexts(drafts, targetsKey, patch);
       setDrafts(sent);
       void write(patch).then((done) => {

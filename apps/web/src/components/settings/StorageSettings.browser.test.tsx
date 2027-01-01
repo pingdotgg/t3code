@@ -49,6 +49,7 @@ vi.mock(import("./SettingsScopeContext"), async (original) => ({
             storageCleanup: true,
             storageCleanupRun: true,
             settledWorktreeCleanup: true,
+            worktreesDirectory: true,
           },
         },
       },
@@ -99,7 +100,7 @@ vi.mock(import("../ui/toast"), async (original) => {
 vi.mock("../chat/GlobalVoiceInputIndicator", () => ({ GlobalVoiceInputIndicator: () => null }));
 
 import { AppRouteModal } from "../AppRouteModal";
-import { StorageCleanupSections } from "./StorageSettings";
+import { StorageCleanupSections, WorktreesDirectoryRow } from "./StorageSettings";
 
 function setup() {
   state.settings = {
@@ -280,4 +281,33 @@ it("saves a stepped first age only once it is committed", async () => {
   expect(state.update).not.toHaveBeenCalled();
   await userEvent.keyboard("{Enter}");
   expect(saves()).toEqual([{ browserArtifactsAfterDays: 10 }]);
+});
+
+// regression: #70677 a failed save put the old folder back in the field
+it("keeps a worktree location whose save failed when another environment is edited", async () => {
+  setup();
+  const [first, second] = state.targets;
+  const row = () => (
+    <RegistryProvider>
+      <WorktreesDirectoryRow />
+    </RegistryProvider>
+  );
+  state.targets = [first!];
+  await using screen = await render(row());
+  const input = () => screen.getByLabelText("Worktree location");
+  await userEvent.fill(input(), "~/a");
+  await userEvent.tab();
+  expect(state.update).toHaveBeenCalledOnce();
+
+  state.targets = [second!];
+  await screen.rerender(row());
+  await expect.element(input()).toHaveValue("");
+  await userEvent.fill(input(), "~/b");
+  await userEvent.tab();
+  await act(() => state.update.mock.lastCall![1].onSaved());
+  await expect.element(input()).toHaveValue("");
+
+  state.targets = [first!];
+  await screen.rerender(row());
+  await expect.element(input()).toHaveValue("~/a");
 });

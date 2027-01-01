@@ -66,6 +66,7 @@ function useRunScopedPlan() {
     environments: Parameters<typeof writeScopedSettings>[0],
     planner: Parameters<typeof writeScopedSettings>[1],
     onFailed?: () => void,
+    onSaved?: () => void,
   ) => {
     const plan = planner(environments);
     if (plan.unavailableReason) {
@@ -123,7 +124,10 @@ function useRunScopedPlan() {
       },
       persistClientSettingsPatch,
     ).then(({ failedEnvironments, savedEnvironments, savedEnvironmentCount }) => {
-      if (failedEnvironments.length === 0) return;
+      if (failedEnvironments.length === 0) {
+        onSaved?.();
+        return;
+      }
       onFailed?.();
       toastManager.add({
         type: "error",
@@ -153,12 +157,17 @@ export function useUpdateScopedSettings() {
   const { scope, environments, deviceOnly, targets, target } = useSettingsScope();
   const run = useRunScopedPlan();
   /**
-   * `onFailed` runs when any target rejects or drops the patch, so a draft can fall back. `source`
-   * is the target the values come from, when that is not the one shown.
+   * `onFailed` runs when any target rejects or drops the patch, so a draft can fall back, and
+   * `onSaved` once every target saved it. `source` is the target the values come from, when that is
+   * not the one shown.
    */
   return (
     patch: ScopedSettingsPatch,
-    options?: { readonly onFailed?: () => void; readonly source?: ScopedSettingsTarget },
+    options?: {
+      readonly onFailed?: () => void;
+      readonly onSaved?: () => void;
+      readonly source?: ScopedSettingsTarget;
+    },
   ) => {
     const source = options?.source ?? target;
     const lacking = source && targets.length > 1 ? targetsLackingModel(targets, source, patch) : [];
@@ -185,6 +194,7 @@ export function useUpdateScopedSettings() {
       environments,
       (current) => planScopedSettingsPatch(receivingScope, current, patch, { deviceOnly }, m),
       options?.onFailed,
+      options?.onSaved,
     );
   };
 }

@@ -264,10 +264,12 @@ function ApplyToAll({
   settingKey,
   field,
   source,
+  onApply,
 }: {
   settingKey: keyof ServerSettings;
   field: SettingField | undefined;
   source: ScopedSettingsTarget;
+  onApply: (() => void) | undefined;
 }) {
   const updateSettings = useUpdateScopedSettings();
   const value = settingValueForLayer(source.settings, settingKey);
@@ -275,7 +277,14 @@ function ApplyToAll({
     [settingKey]: pickSettingField(value, typeof field === "string" ? [field] : field),
   };
   return (
-    <Button size="xs" variant="outline" onClick={() => updateSettings(patch, { source })}>
+    <Button
+      size="xs"
+      variant="outline"
+      onClick={() => {
+        onApply?.();
+        updateSettings(patch, { source });
+      }}
+    >
       <T>Apply to all</T>
     </Button>
   );
@@ -289,6 +298,7 @@ export function SettingInheritance({
   keys,
   field,
   canApplyToAll,
+  onApplyToAll,
   overridingProjects = [],
   onClearOverrides,
 }: {
@@ -302,6 +312,7 @@ export function SettingInheritance({
   keys: readonly (keyof ServerSettings)[];
   field?: SettingField | undefined;
   canApplyToAll: boolean;
+  onApplyToAll?: () => void;
   overridingProjects?: readonly SettingOverridingProject[];
   onClearOverrides?: (entries: readonly ProjectOverrideEntry[]) => void;
 }) {
@@ -535,7 +546,12 @@ export function SettingInheritance({
                 ) &&
                 winningLayer?.key === (target.projectId === null ? "environment" : "project") ? (
                   <div className="px-2.5 pt-1.5">
-                    <ApplyToAll settingKey={key} field={field} source={target} />
+                    <ApplyToAll
+                      onApply={onApplyToAll}
+                      settingKey={key}
+                      field={field}
+                      source={target}
+                    />
                   </div>
                 ) : null}
                 {(() => {

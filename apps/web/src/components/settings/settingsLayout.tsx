@@ -336,6 +336,7 @@ export function SettingsRow({
   status,
   resetAction,
   onResetOverride,
+  onReplaced,
   control,
   serverScoped = false,
   devicePreference = false,
@@ -353,6 +354,10 @@ export function SettingsRow({
   status?: ReactNode;
   resetAction?: ReactNode;
   onResetOverride?: () => void;
+  /** Runs when the row clears or overwrites the value of these targets, for a control that keeps unsaved text. */
+  onReplaced?: (
+    targets: readonly Pick<ScopedSettingsTarget, "environmentId" | "projectId">[],
+  ) => void;
   control?: ReactNode;
   serverScoped?: boolean;
   /** Saved on this device, so a project cannot override it and the row is read-only there. */
@@ -436,9 +441,11 @@ export function SettingsRow({
             : gt`Reset override to default`
         }
         tooltip={gt`Reset to inherited value`}
-        onClick={() =>
-          onResetOverride ? onResetOverride() : clearOverrides(scopedKeys, settingField)
-        }
+        onClick={() => {
+          onReplaced?.(context?.targets ?? []);
+          if (onResetOverride) onResetOverride();
+          else clearOverrides(scopedKeys, settingField);
+        }}
       />
     ) : null
   ) : (
@@ -495,11 +502,14 @@ export function SettingsRow({
         field={settingField}
         // Actions save together with their shortcuts, on their own page.
         canApplyToAll={writable && !settingKeys.includes("defaultProjectScripts")}
+        onApplyToAll={() => onReplaced?.(context.targets)}
         overridingProjects={overridingProjects}
         {...(canWriteSettings
           ? {
-              onClearOverrides: (entries: readonly ProjectOverrideEntry[]) =>
-                clearProjectOverrides(entries, scopedKeys, settingField),
+              onClearOverrides: (entries: readonly ProjectOverrideEntry[]) => {
+                onReplaced?.(entries);
+                clearProjectOverrides(entries, scopedKeys, settingField);
+              },
             }
           : {})}
       />
