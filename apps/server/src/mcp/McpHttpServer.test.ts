@@ -835,9 +835,12 @@ it.effect("keeps the snapshot text under the agent's output ceiling", () =>
   ).pipe(Effect.provide(layerTest)),
 );
 
-it.effect(
-  "a tool asks a sessionless client for approval and reads the answer on the next call",
-  () =>
+it.effect.each([
+  { name: "ask", args: {} },
+  { name: "tool_call", args: { name: "ask", arguments: {} } },
+])(
+  "a tool called with $name asks a sessionless client for approval and reads the answer on the next call",
+  ({ name, args }) =>
     Effect.scoped(
       Effect.gen(function* () {
         const registryContext = yield* Layer.build(layerSessionRegistry);
@@ -856,22 +859,25 @@ it.effect(
         );
         let runs = 0;
         const layerServer = McpHttpServer.layerMcpTransport(
-          McpHttpServer.toolkitRegistration(
-            AskToolkit,
-            McpToolAccess.toLayer(AskToolkit, {
-              ask: McpToolAccess.reads(() =>
-                Effect.sync(() => runs++).pipe(
-                  Effect.andThen(
-                    McpClientInput.askApproval({
-                      key: "go",
-                      state: "state-1",
-                      message: "Run it?",
-                    }),
+          Layer.mergeAll(
+            McpHttpServer.toolkitRegistration(
+              AskToolkit,
+              McpToolAccess.toLayer(AskToolkit, {
+                ask: McpToolAccess.reads(() =>
+                  Effect.sync(() => runs++).pipe(
+                    Effect.andThen(
+                      McpClientInput.askApproval({
+                        key: "go",
+                        state: "state-1",
+                        message: "Run it?",
+                      }),
+                    ),
+                    Effect.map((answer) => ({ answer })),
                   ),
-                  Effect.map((answer) => ({ answer })),
                 ),
-              ),
-            }),
+              }),
+            ),
+            McpHttpServer.layerToolSearch,
           ),
         ).pipe(
           Layer.provide(ServerSettings.layerTest()),
@@ -890,7 +896,7 @@ it.effect(
               headers: {
                 accept: "application/json, text/event-stream",
                 "mcp-method": "tools/call",
-                "mcp-name": "ask",
+                "mcp-name": name,
                 "mcp-protocol-version": "2026-07-28",
               },
               body: HttpBody.text(
@@ -899,8 +905,8 @@ it.effect(
                   id: 1,
                   method: "tools/call",
                   params: {
-                    name: "ask",
-                    arguments: {},
+                    name,
+                    arguments: args,
                     ...continuation,
                     _meta: {
                       "io.modelcontextprotocol/protocolVersion": "2026-07-28",
@@ -951,89 +957,6 @@ it.effect(
         expect(runs).toBe(6);
       }),
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
-);
-
-it.effect("forwards elicitation from a stateless tool_call proxy", () =>
-  Effect.scoped(
-    Effect.gen(function* () {
-      const registryContext = yield* Layer.build(layerSessionRegistry);
-      const registry = Context.get(registryContext, McpSessionRegistry.McpSessionRegistry);
-      const issued = yield* registry.issue({
-        threadId: ThreadId.make("thread-provider"),
-        providerInstanceId: ProviderInstanceId.make("codex"),
-        capabilities: new Set(["orchestration"]),
-      });
-      const token = issued.config.authorizationHeader.slice("Bearer ".length);
-      const AskToolkit = Toolkit.make(
-        Tool.make("ask", {
-          description: "Asks for approval.",
-          success: Schema.Struct({ answer: Schema.String }),
-        }),
-      );
-      const layerServer = McpHttpServer.layerMcpTransport(
-        Layer.mergeAll(
-          McpHttpServer.toolkitRegistration(
-            AskToolkit,
-            McpToolAccess.toLayer(AskToolkit, {
-              ask: McpToolAccess.reads(() =>
-                McpClientInput.askApproval({
-                  key: "go",
-                  state: "state-1",
-                  message: "Run it?",
-                }).pipe(Effect.map((answer) => ({ answer }))),
-              ),
-            }),
-          ),
-          McpHttpServer.layerToolSearch,
-        ),
-      ).pipe(
-        Layer.provide(ServerSettings.layerTest()),
-        Layer.provide(Layer.succeedContext(registryContext)),
-      );
-      yield* HttpRouter.serve(layerServer, {
-        disableListenLog: true,
-        disableLogger: true,
-      }).pipe(Layer.build);
-      const httpClient = (yield* HttpClient.HttpClient).pipe(
-        HttpClient.mapRequest(HttpClientRequest.bearerToken(token)),
-      );
-      const response = yield* httpClient.post("/mcp", {
-        headers: {
-          accept: "application/json, text/event-stream",
-          "mcp-method": "tools/call",
-          "mcp-name": "tool_call",
-          "mcp-protocol-version": "2026-07-28",
-        },
-        body: HttpBody.text(
-          JSON.stringify({
-            jsonrpc: "2.0",
-            id: 1,
-            method: "tools/call",
-            params: {
-              name: "tool_call",
-              arguments: { name: "ask", arguments: {} },
-              _meta: {
-                "io.modelcontextprotocol/protocolVersion": "2026-07-28",
-                "io.modelcontextprotocol/clientCapabilities": { elicitation: { form: {} } },
-                "io.modelcontextprotocol/clientInfo": { name: "mcp-test", version: "1.0.0" },
-              },
-            },
-          }),
-          "application/json",
-        ),
-      });
-      expect(response.status).toBe(200);
-      const body = (yield* response.json) as {
-        readonly result?: { readonly resultType?: string; readonly requestState?: string };
-        readonly error?: unknown;
-      };
-      expect(body.error).toBeUndefined();
-      expect(body.result).toMatchObject({
-        resultType: "input_required",
-        requestState: "state-1",
-      });
-    }),
-  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
 it.effect("answers 2026-07-28 discovery and keeps 2025-06-18 as the initialize fallback", () =>

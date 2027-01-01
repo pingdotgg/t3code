@@ -2085,38 +2085,31 @@ const registerToolCall = Effect.fn("McpHttpServer.registerToolCall")(function* (
         }
         const requestContext = Context.getOrUndefined(fiber.context, McpSchema.McpRequestContext);
         const client = Context.getOrUndefined(fiber.context, McpSchema.McpServerClient);
-        const initializePayload = client?.initializePayload ?? {
-          protocolVersion: enabledWhenFallbackClient.protocolVersion,
-          capabilities: requestContext?.clientCapabilities ?? {},
-          clientInfo: requestContext?.clientInfo ?? enabledWhenFallbackClient.clientInfo,
-        };
-        const entry = server.tools.find(
-          (candidate) =>
-            candidate.tool.name === name &&
-            isToolRegistrationEnabled(candidate.annotations, initializePayload),
-        );
-        if (entry === undefined) {
+        const entry = server.tools.find((candidate) => candidate.tool.name === name);
+        if (
+          entry === undefined ||
+          !isToolRegistrationEnabled(
+            entry.annotations,
+            client?.initializePayload ?? {
+              protocolVersion: enabledWhenFallbackClient.protocolVersion,
+              capabilities: requestContext?.clientCapabilities ?? {},
+              clientInfo: requestContext?.clientInfo ?? enabledWhenFallbackClient.clientInfo,
+            },
+          )
+        ) {
           return Effect.fail(new McpSchema.InvalidParams({ message: `Tool '${name}' not found` }));
         }
-        const arguments_ = withoutUndeclaredToolSummary(
+        const args = withoutUndeclaredToolSummary(
           (rawArgs as Record<string, unknown> | undefined) ?? {},
           entry.tool.inputSchema,
         );
+        // `callTool` needs a session client and rejects a request for the client's input, so a
+        // sessionless call runs the handler, which `tools` holds but does not declare.
         const call =
           client === undefined
-            ? (
-                entry as typeof entry & {
-                  readonly handle: (
-                    payload: Record<string, unknown>,
-                  ) => Effect.Effect<
-                    McpSchema.CallToolResult | McpSchema.InputRequired,
-                    McpSchema.InternalError | McpSchema.InvalidParams,
-                    McpSchema.McpRequestContext
-                  >;
-                }
-              ).handle(arguments_)
+            ? (entry as Parameters<typeof server.addTool>[0]).handle(args)
             : server
-                .callTool({ name, arguments: arguments_ })
+                .callTool({ name, arguments: args })
                 .pipe(Effect.provideService(McpSchema.McpServerClient, client));
         return call.pipe(
           Effect.provideService(McpInvocationContext.McpInvocationContext, invocation),
@@ -2126,15 +2119,9 @@ const registerToolCall = Effect.fn("McpHttpServer.registerToolCall")(function* (
             ): Effect.Effect<
               McpSchema.CallToolResult,
               McpSchema.InternalError | McpSchema.InvalidParams
-            > => {
-              if (isMcpInvalidParams(error)) {
-                const entry = server.tools.find(
-                  (candidate) =>
-                    candidate.tool.name === name &&
-                    isToolRegistrationEnabled(candidate.annotations, initializePayload),
-                );
-                if (entry !== undefined) {
-                  return Effect.succeed(
+            > =>
+              isMcpInvalidParams(error)
+                ? Effect.succeed(
                     new McpSchema.CallToolResult({
                       isError: true,
                       content: [
@@ -2144,16 +2131,12 @@ const registerToolCall = Effect.fn("McpHttpServer.registerToolCall")(function* (
                         },
                       ],
                     }),
-                  );
-                }
-                return Effect.fail(error);
-              }
-              return Effect.fail(
-                isMcpInternalError(error)
-                  ? error
-                  : new McpSchema.InternalError({ message: error.message }),
-              );
-            },
+                  )
+                : Effect.fail(
+                    isMcpInternalError(error)
+                      ? error
+                      : new McpSchema.InternalError({ message: error.message }),
+                  ),
           ),
         );
       }),
