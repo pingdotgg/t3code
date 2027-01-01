@@ -1757,6 +1757,15 @@ it.effect.each([
   }),
 );
 
+it.effect("opens a Git Bash drive path at the requested line and column on Windows", () =>
+  Effect.gen(function* () {
+    const { exit, spawned } = yield* launchWindowsShimEditor("/d/workspace/src/index.ts:12:4");
+    assert.isTrue(Exit.isSuccess(exit));
+    assert.ok(spawned);
+    assert.isTrue(spawned.command.endsWith('^"--goto^" ^"D:/workspace/src/index.ts:12:4^"'));
+  }),
+);
+
 it.effect("starts a Windows command shim for unicode paths with cmd metacharacters", () =>
   Effect.gen(function* () {
     const { exit, spawned } = yield* launchWindowsShimEditor(
