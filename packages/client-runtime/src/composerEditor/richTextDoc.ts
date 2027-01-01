@@ -1611,8 +1611,9 @@ function appendInlineRuns(
         const node = children[next]!;
         span += node.isText ? node.text! : readAtomSource(node);
       }
-      // Single-tick drafts already include any padding in their editable text.
-      code = span.includes("`") ? inlineCodeDelimiters(span) : SINGLE_TICK;
+      // Only an edge backtick or a lone interior backtick conflicts with a single-tick span.
+      const needsFence = span.startsWith("`") || span.endsWith("`") || /[^`]`[^`]/.test(span);
+      code = needsFence ? inlineCodeDelimiters(span) : SINGLE_TICK;
     }
     const open = opening
       .map((mark) => (mark === "code" ? code.open : RICH_TEXT_DELIMITERS[mark]))

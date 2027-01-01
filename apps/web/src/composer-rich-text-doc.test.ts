@@ -734,6 +734,10 @@ describe("inline code entry", () => {
     return editor;
   }
 
+  it.each(["`a``b` tail", "` `` `"])("keeps longer runs literal in %s", (draft) => {
+    expect(roundTrip(draft).value).toBe(draft);
+  });
+
   it.each([
     ["foo`bar", "``foo`bar``"],
     ["`users`", "`` `users` ``"],
