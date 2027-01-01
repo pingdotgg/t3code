@@ -44,6 +44,7 @@ import {
   cannotInheritWebhookSettings,
 } from "@t3tools/client-runtime/scheduled-task-webhook";
 import { scheduledTaskDefaultModel } from "@t3tools/client-runtime/scheduled-task-model";
+import { nextRunLabelChangeAt } from "@t3tools/client-runtime/scheduled-task-next-run";
 import {
   SCHEDULED_TASK_TEMPLATES,
   scheduledTaskGateScriptExample,
@@ -56,9 +57,9 @@ import {
 } from "@t3tools/client-runtime/scheduled-task-time-zone";
 import type { MessageResolver } from "../../i18n/messages";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { useFocusEffect, useNavigation, usePreventRemove } from "@react-navigation/native";
+import { useIsFocused, useNavigation, usePreventRemove } from "@react-navigation/native";
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
-import { AppState, Platform, Pressable, TextInput as RNTextInput, View } from "react-native";
+import { Platform, Pressable, TextInput as RNTextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { Button } from "../../components/ui/Button";
@@ -78,6 +79,8 @@ import {
   SCHEDULED_TASK_SEND_MODE_COPY,
   SCHEDULED_TASK_SEND_MODES,
 } from "@t3tools/client-runtime/scheduled-task-send-mode";
+import { useAppForeground } from "../../lib/appState";
+import { useDeadlinePassed } from "../../lib/clock";
 import { tryCopyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 import { usePreparedConnection } from "../../state/session";
 import { buildModelOptions } from "../../lib/modelOptions";
@@ -389,19 +392,8 @@ function PickerRow(props: {
 export function SettingsScheduledTasksRouteScreen() {
   const gt = useGT();
   const m = useMessages();
-  const [now, setNow] = useState(Date.now);
-  useFocusEffect(() => {
-    const updateNow = () => setNow(Date.now());
-    updateNow();
-    const timer = setInterval(updateNow, 60_000);
-    const subscription = AppState.addEventListener("change", (state) => {
-      if (state === "active") updateNow();
-    });
-    return () => {
-      clearInterval(timer);
-      subscription.remove();
-    };
-  });
+  const focused = useIsFocused();
+  const foreground = useAppForeground();
   const { availableTargets, selectedTargets, selectedProjectKey, projectGroups } =
     useSettingsEnvironmentFilter();
   const selectedGroup = projectGroups.find((group) => group.key === selectedProjectKey);
@@ -446,7 +438,7 @@ export function SettingsScheduledTasksRouteScreen() {
             <EnvironmentTasks
               key={environment.environmentId}
               environment={environment}
-              now={now}
+              live={focused && foreground}
               projectIds={
                 selectedProjectKey === null
                   ? null
@@ -1625,22 +1617,52 @@ function WebhookScheduleDetails({
   );
 }
 
+/** A clock for one task's label: it advances when that label may change, and catches up when `live`. */
+function useNextRunNow(nextRunAt: string | null, live: boolean): number {
+  const [now, setNow] = useState(Date.now);
+  const changeAt = live && nextRunAt !== null ? nextRunLabelChangeAt(nextRunAt, now) : null;
+  const passed = useDeadlinePassed(changeAt);
+  // At least the deadline, so a clock set back cannot render this again and again.
+  if (passed && changeAt !== null) setNow(() => Math.max(Date.now(), changeAt));
+  return now;
+}
+
+function TaskSummary(props: {
+  readonly task: ScheduledTask;
+  readonly timeZone: string | undefined;
+  readonly live: boolean;
+}) {
+  const gt = useGT();
+  const m = useMessages();
+  const locale = useLocale();
+  const { task } = props;
+  const now = useNextRunNow(task.enabled ? task.nextRunAt : null, props.live);
+  const schedule = describeSchedule(task, props.timeZone, m, locale);
+  return (
+    <Text className="text-sm text-foreground-muted" numberOfLines={2}>
+      {!task.enabled
+        ? gt`${{ schedule }} · Paused`
+        : task.nextRunAt
+          ? gt`${{ schedule }} · ${{ nextRun: formatNextScheduledTaskRun(task.nextRunAt, now, m) }}`
+          : schedule}
+    </Text>
+  );
+}
+
 function EnvironmentTasks({
   environment,
-  now,
+  live,
   projectIds,
   onEdit,
   onUseTemplate,
 }: {
   readonly environment: SettingsTarget;
-  readonly now: number;
+  readonly live: boolean;
   readonly projectIds: readonly ProjectId[] | null;
   readonly onEdit: (task: ScheduledTask) => void;
   readonly onUseTemplate: (template: ScheduledTaskTemplate) => void;
 }) {
   const gt = useGT();
-  const m = useMessages();
-  const locale = useLocale();
   const environmentId = environment.environmentId;
   const tasks = useEnvironmentQuery(
     serverEnvironment.scheduledTasksLive({ environmentId, input: {} }),
@@ -1739,13 +1761,7 @@ function EnvironmentTasks({
               <Text textRole="body" className="text-foreground" numberOfLines={1}>
                 {task.title}
               </Text>
-              <Text className="text-sm text-foreground-muted" numberOfLines={2}>
-                {!task.enabled
-                  ? gt`${{ schedule: describeSchedule(task, tasks.data?.timeZone, m, locale) }} · Paused`
-                  : task.nextRunAt
-                    ? gt`${{ schedule: describeSchedule(task, tasks.data?.timeZone, m, locale) }} · ${{ nextRun: formatNextScheduledTaskRun(task.nextRunAt, now, m) }}`
-                    : describeSchedule(task, tasks.data?.timeZone, m, locale)}
-              </Text>
+              <TaskSummary task={task} timeZone={tasks.data?.timeZone} live={live} />
               {task.blockedByPolicy ? (
                 <Text className="text-sm text-foreground-muted" numberOfLines={2}>
                   {task.blockedByPolicy}

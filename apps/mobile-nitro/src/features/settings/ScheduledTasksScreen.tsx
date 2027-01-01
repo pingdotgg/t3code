@@ -14,6 +14,7 @@ import {
 import { nextLocalHour } from "@t3tools/client-runtime/scheduled-task-time-zone";
 import { weekdayShortLabel } from "@t3tools/client-runtime/weekday-label";
 import { scheduledTaskDefaultModel } from "@t3tools/client-runtime/scheduled-task-model";
+import { nextRunLabelChangeAt } from "@t3tools/client-runtime/scheduled-task-next-run";
 import {
   SCHEDULED_TASK_TEMPLATES,
   scheduledTaskGateScriptExample,
@@ -65,6 +66,7 @@ import { useEnvironmentSymbol } from "../../state/environmentSymbol.ts";
 import type { SettingsRoutes } from "../../routes.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { environmentSession, serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
+import { useDeadlinePassed } from "../../state/threadList.ts";
 import { environmentProjects } from "../../state/threads.ts";
 import { Button } from "../../ui/Button.tsx";
 import { GroupedSection } from "../../ui/Grouped.tsx";
@@ -133,17 +135,8 @@ function alertFailure(title: string, result: AtomCommandResult<unknown, unknown>
 export function ScheduledTasksScreen() {
   const m = useMessages();
   const targets = useAtomValue(settingsTargetsAtom);
-  const [now, setNow] = useState(Date.now);
   const focused = useIsFocused();
   const foreground = useAppForeground();
-  // A task saved in the editor counts from now, not from this screen's last tick.
-  useEffect(() => {
-    if (!focused || !foreground) return;
-    const updateNow = () => setNow(Date.now());
-    updateNow();
-    const timer = setInterval(updateNow, 60_000);
-    return () => clearInterval(timer);
-  }, [focused, foreground]);
   return (
     <SettingsPage lazy>
       {targets.length === 0 ? (
@@ -151,7 +144,7 @@ export function ScheduledTasksScreen() {
       ) : null}
       {targets.map((target) => (
         <Fragment key={target.environmentId}>
-          <EnvironmentTasks target={target} now={now} />
+          <EnvironmentTasks target={target} live={focused && foreground} />
           <EnvironmentTaskTemplates target={target} />
         </Fragment>
       ))}
@@ -175,9 +168,35 @@ function taskSummary(
     : schedule;
 }
 
-function EnvironmentTasks(props: { readonly target: SettingsTarget; readonly now: number }) {
+/** A clock for one task's label: it advances when that label may change, and catches up when `live`. */
+function useNextRunNow(nextRunAt: string | null, live: boolean): number {
+  const [now, setNow] = useState(Date.now);
+  const changeAt = live && nextRunAt !== null ? nextRunLabelChangeAt(nextRunAt, now) : null;
+  const passed = useDeadlinePassed(changeAt);
+  // At least the deadline, so a clock set back cannot render this again and again.
+  if (passed && changeAt !== null) setNow(() => Math.max(Date.now(), changeAt));
+  return now;
+}
+
+function TaskSummary(props: {
+  readonly task: ScheduledTask;
+  readonly timeZone: string | undefined;
+  readonly live: boolean;
+}) {
   const m = useMessages();
   const locale = useLocale();
+  const theme = useTheme();
+  const { task } = props;
+  const now = useNextRunNow(task.enabled ? task.nextRunAt : null, props.live);
+  return (
+    <Text fontSize={14} color={theme.secondary} numberOfLines={2}>
+      {taskSummary(task, props.timeZone, now, m, locale)}
+    </Text>
+  );
+}
+
+function EnvironmentTasks(props: { readonly target: SettingsTarget; readonly live: boolean }) {
+  const m = useMessages();
   const theme = useTheme();
   const navigation = useNavigation<Navigation>();
   const environmentId = props.target.environmentId;
@@ -251,9 +270,7 @@ function EnvironmentTasks(props: { readonly target: SettingsTarget; readonly now
             <Text fontSize={17} color={theme.foreground} numberOfLines={1} iosRenderer="label">
               {task.title}
             </Text>
-            <Text fontSize={14} color={theme.secondary} numberOfLines={2}>
-              {taskSummary(task, data?.timeZone, props.now, m, locale)}
-            </Text>
+            <TaskSummary task={task} timeZone={data?.timeZone} live={props.live} />
             {task.blockedByPolicy ? (
               <Text fontSize={14} color={theme.secondary} numberOfLines={2}>
                 {task.blockedByPolicy}
