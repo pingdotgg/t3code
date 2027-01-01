@@ -412,6 +412,33 @@ describe("Spec: Run Execution", () => {
       );
     });
 
+    it.effect("[#70668] stores the text in front of a new tool call before the call", () => {
+      const t1 = Thread.ref("text-before-tool");
+      const reply = (id: string, text: string) =>
+        Story.emit(Provider.assistantSnapshot(t1, { id, text, streaming: true }));
+      return paragraphs(
+        Story.runningTurn(t1, "fix it"),
+        reply("intro", "I'll run the tests."),
+        Story.emit(Provider.commandItem(t1, { id: "tests", command: "npm test" })),
+        // The running command ends mid-sentence, which must not show half of it.
+        reply("meanwhile", "While that"),
+        Story.emit(
+          Provider.commandItem(t1, { id: "tests", command: "npm test", status: "completed" }),
+        ),
+        Story.events(t1, (events) =>
+          assert.deepEqual(
+            events.flatMap((event) => {
+              if (event.type !== "turn-item.updated") return [];
+              if (event.payload.type === "assistant_message") return [event.payload.text];
+              return event.payload.type === "command_execution" ? [event.payload.status] : [];
+            }),
+            ["I'll run the tests.", "running", "completed"],
+          ),
+        ),
+        Story.emit(Provider.turnCompleted(t1)),
+      );
+    });
+
     it.effect("stores only the final reply of a turn that streams many tiny deltas", () => {
       const t1 = Thread.ref("tiny-deltas");
       const deltas = Array.from({ length: 400 }, (_, index) =>

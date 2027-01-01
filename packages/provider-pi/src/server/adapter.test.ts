@@ -2430,24 +2430,34 @@ describe("PiAdapter", () => {
         pi.promptAck(),
         pi.agentStart,
         pi.assistantStart,
-        pi.textDelta("Let me check."),
-        {
-          type: "message_update",
-          assistantMessageEvent: {
-            type: "toolcall_start",
-            contentIndex: 1,
-            id: "call_1",
-            toolName: "bash",
-          },
-        },
+        pi.textDelta("Let me"),
+        pi.status("read", "done", "read"),
       );
+      yield* harness.awaitEventOf("provider_session.updated", (e) =>
+        (e.providerSession.extensionStatuses ?? []).some((status) => status.key === "read"),
+      );
+      yield* TestClock.adjust(Duration.millis(60));
+      // The rest of the sentence is still waiting for its flush when the call starts.
+      yield* fake.emitAll(pi.textDelta(" check."), {
+        type: "message_update",
+        assistantMessageEvent: {
+          type: "toolcall_start",
+          contentIndex: 1,
+          id: "call_1",
+          toolName: "bash",
+        },
+      });
       yield* harness.awaitEventOf(
         "turn_item.updated",
         (e) => e.turnItem.type === "command_execution",
       );
       assert.deepEqual(
-        harness.eventsOf("turn_item.updated").map((e) => e.turnItem.type),
-        ["assistant_message", "command_execution"],
+        harness
+          .eventsOf("turn_item.updated")
+          .map((e) =>
+            e.turnItem.type === "assistant_message" ? e.turnItem.text : e.turnItem.type,
+          ),
+        ["Let me", "Let me check.", "command_execution"],
       );
     }),
   );

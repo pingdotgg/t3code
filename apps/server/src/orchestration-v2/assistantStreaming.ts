@@ -1,3 +1,4 @@
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ResponseStreamingMode } from "@t3tools/contracts/settings";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 
@@ -177,6 +178,7 @@ const ASSISTANT_IDLE_FLUSH_MS = 800;
 
 type StreamedMessage = {
   readonly id: string;
+  readonly threadId: ThreadId;
   readonly text: string;
   readonly streaming: boolean;
 };
@@ -309,6 +311,31 @@ export function makeAssistantStreamingFilter(
       },
     };
   };
+  // Returns the held snapshots that are due and counts them as delivered.
+  const takeHeld = (
+    now: number,
+    isDue: (event: ProviderAdapter.ProviderAdapterEvent, dueAt: number) => boolean,
+  ): ReadonlyArray<ProviderAdapter.ProviderAdapterEvent> => {
+    const due: Array<ProviderAdapter.ProviderAdapterEvent> = [];
+    nextDueAt = null;
+    for (const [key, current] of tracks) {
+      const event = current.held;
+      if (event === null) continue;
+      if (!isDue(event, current.dueAt)) {
+        if (nextDueAt === null || current.dueAt < nextDueAt) nextDueAt = current.dueAt;
+        continue;
+      }
+      due.push(event);
+      tracks.set(key, {
+        text: streamedMessage(event)?.text ?? current.text,
+        at: now,
+        held: null,
+        dueAt: now,
+        scan: current.scan,
+      });
+    }
+    return due;
+  };
   return {
     filter(
       event: ProviderAdapter.ProviderAdapterEvent,
@@ -325,27 +352,10 @@ export function makeAssistantStreamingFilter(
     holds: (event: ProviderAdapter.ProviderAdapterEvent, now: number): boolean =>
       plan(event, now).delivered === null,
     nextIdleFlushAt: (): number | null => nextDueAt,
-    /** Returns the held snapshots due by `now` and counts them as delivered. */
-    takeIdleFlushes(now: number): ReadonlyArray<ProviderAdapter.ProviderAdapterEvent> {
-      const due: Array<ProviderAdapter.ProviderAdapterEvent> = [];
-      nextDueAt = null;
-      for (const [key, current] of tracks) {
-        const event = current.held;
-        if (event === null) continue;
-        if (current.dueAt > now) {
-          if (nextDueAt === null || current.dueAt < nextDueAt) nextDueAt = current.dueAt;
-          continue;
-        }
-        due.push(event);
-        tracks.set(key, {
-          text: streamedMessage(event)?.text ?? current.text,
-          at: now,
-          held: null,
-          dueAt: now,
-          scan: current.scan,
-        });
-      }
-      return due;
-    },
+    /** Takes the held snapshots due by `now`. */
+    takeIdleFlushes: (now: number) => takeHeld(now, (_, dueAt) => dueAt <= now),
+    /** Takes everything held of one thread, for a tool call that is about to follow it. */
+    takeThread: (threadId: ThreadId, now: number) =>
+      takeHeld(now, (event) => streamedMessage(event)?.threadId === threadId),
   };
 }

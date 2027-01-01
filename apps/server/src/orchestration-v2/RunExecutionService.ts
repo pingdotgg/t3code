@@ -195,6 +195,17 @@ const processBoundToolCallTypes: ReadonlySet<OrchestrationV2TurnItem["type"]> = 
   "dynamic_tool",
 ]);
 
+// Items a model's tool call adds to its thread, behind the text it wrote first. Approvals are left
+// out: a subagent's is stored on its parent thread, which may be mid-sentence.
+const toolCallItemTypes: ReadonlySet<OrchestrationV2TurnItem["type"]> = new Set([
+  ...processBoundToolCallTypes,
+  "subagent",
+  "file_change",
+  "file_search",
+  "web_search",
+  "user_input_request",
+]);
+
 type WorktreeHandoffTool = {
   readonly item: OrchestrationV2TurnItem;
   readonly node: OrchestrationV2ExecutionNode | undefined;
@@ -2222,6 +2233,8 @@ export const layer: Layer.Layer<
         // Held text writes nothing, so its item would take a position only
         // when finally written, behind every item that began after it.
         const reservedHeldTurnItemIds = new Set<TurnItemId>();
+        // Text is stored ahead of a call's first event only; later ones often land mid-sentence.
+        const seenToolCallIds = new Set<TurnItemId>(inheritedBackgroundTurnItemsById.keys());
         // Ends once the root turn and the children it drives settle. Background commands such
         // as a dev server keep this consumer alive afterwards and must not pin preview focus.
         const endPreviewActivity = yield* previewAgentActivity.begin(input.run.threadId);
@@ -2552,6 +2565,22 @@ export const layer: Layer.Layer<
           idleFlushWake = undefined;
           return wake === undefined ? Effect.void : Fiber.interrupt(wake.fiber);
         });
+        // Untraced like the ingestion steps that call it.
+        const storeHeldSnapshots = Effect.fnUntraced(function* (
+          held: ReadonlyArray<ProviderAdapter.ProviderAdapterEvent>,
+        ) {
+          const rootSettled = yield* Ref.get(rootRunFinalized);
+          for (const event of held) {
+            // Settling the root run closed its messages; only children may still stream.
+            if (rootSettled && streamedThreadId(event) === input.run.threadId) continue;
+            // The held text's child may have been handed to another run since it arrived.
+            if (!routeProviderEvent(event, routeIdentity, yield* Ref.get(eventRouting))[0])
+              continue;
+            // A failed write fails ingestion like any provider write.
+            yield* ingestDelivered(event, event);
+            yield* trackChildLifecycle(event, true);
+          }
+        });
         // Per-tick ingestion avoids adding a span for every idle wake.
         const flushIdleSnapshots = Effect.fnUntraced(function* (wokeAt: number | "view") {
           // A tick means its timer slept until `wokeAt`, but the wall clock can still read up
@@ -2569,17 +2598,7 @@ export const layer: Layer.Layer<
               ? usage.finish()
               : usage.takeDue(now);
           if (pending) yield* flushUsage(pending);
-          const rootSettled = yield* Ref.get(rootRunFinalized);
-          for (const event of assistantStreaming.takeIdleFlushes(now)) {
-            // Settling the root run closed its messages; only children may still stream.
-            if (rootSettled && streamedThreadId(event) === input.run.threadId) continue;
-            // The held text's child may have been handed to another run since it arrived.
-            if (!routeProviderEvent(event, routeIdentity, yield* Ref.get(eventRouting))[0])
-              continue;
-            // A failed write fails ingestion like any provider write.
-            yield* ingestDelivered(event, event);
-            yield* trackChildLifecycle(event, true);
-          }
+          yield* storeHeldSnapshots(assistantStreaming.takeIdleFlushes(now));
           yield* scheduleIdleFlush;
         });
         // Untraced: DelegateLaunches.finish already has a span.
@@ -2664,6 +2683,17 @@ export const layer: Layer.Layer<
             const { flush, hold } = usage.offer(event, now, immediate);
             if (flush) yield* flushUsage(flush);
             if (hold) return yield* scheduleIdleFlush;
+          }
+          if (
+            event.type === "turn_item.updated" &&
+            toolCallItemTypes.has(event.turnItem.type) &&
+            !seenToolCallIds.has(event.turnItem.id)
+          ) {
+            seenToolCallIds.add(event.turnItem.id);
+            if (!idleFlushClosed)
+              yield* storeHeldSnapshots(
+                assistantStreaming.takeThread(event.turnItem.threadId, now),
+              );
           }
           let storedEventCount = 0;
           const deliveredEvent = assistantStreaming.filter(event, now);
