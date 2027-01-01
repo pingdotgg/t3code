@@ -966,6 +966,7 @@
   "d87f14c8d9a1e099": "Vue d’ensemble",
   "bbb056dfb2f5537f": "Artefacts",
   "1fbb9b3b758e0d32": "Guide",
+  "3151a80d6b4fd3e3": "Copier les vérifications échouées",
   "abe99a26b344810d": "Approuver les workflows",
   "b0476c8482e006fa": [["count", "plural", { "one": [["count"], " en attente d’approbation"], "other": [["count"], " en attente d’approbation"] }]],
   "8b0e2886155800bd": ["Autoriser l’exécution des workflows de cette ", ["term", "select", { "cr": "demande de modification", "mr": "merge request", "other": "pull request" }], " ? Vérifiez d’abord les modifications des workflows."],

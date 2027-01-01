@@ -966,6 +966,7 @@
   "d87f14c8d9a1e099": "Przegląd",
   "bbb056dfb2f5537f": "Artefakty",
   "1fbb9b3b758e0d32": "Przewodnik",
+  "3151a80d6b4fd3e3": "Kopiuj nieudane kontrole",
   "abe99a26b344810d": "Zatwierdź workflowy",
   "b0476c8482e006fa": [["count", "plural", { "few": [["count"], " czekają na zatwierdzenie"], "many": ["Na zatwierdzenie czeka ", ["count"]], "one": [["count"], " czeka na zatwierdzenie"], "other": ["Na zatwierdzenie czeka ", ["count"]] }]],
   "8b0e2886155800bd": ["Pozwolić, aby workflowy tego ", ["term", "select", { "cr": "zgłoszenia zmiany", "mr": "merge requesta", "other": "pull requesta" }], " się uruchamiały? Najpierw przejrzyj zmiany workflowów."],

@@ -2258,7 +2258,7 @@ export function PullRequestDetailPanel({
                   icon={
                     checksState !== null ? (
                       <PullRequestChecksPopover
-                        checks={detail.checks}
+                        detail={detail}
                         stale={checksStale}
                         checksState={checksState}
                         threadRef={threadRef}

@@ -2,7 +2,7 @@ import type * as React from "react";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type {
-  PullRequestCheck,
+  PullRequestDetail,
   PullRequestChecksState,
   PullRequestRef,
 } from "@t3tools/contracts/pullRequest";
@@ -28,6 +28,9 @@ import {
   summarizePullRequestChecks,
 } from "./pullRequestPresentation";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { CopyFailedChecksButton } from "./CopyFailedChecksButton";
+
+type ChecksDetail = Pick<PullRequestDetail, "url" | "checks">;
 
 // Fetch only on open to avoid per-row requests.
 function LazyChecksBody({
@@ -54,18 +57,19 @@ function LazyChecksBody({
       </p>
     );
   }
-  return <ChecksBody checks={detailQuery.data.checks} threadRef={threadRef} />;
+  return <ChecksBody detail={detailQuery.data} threadRef={threadRef} />;
 }
 
 function ChecksBody({
-  checks,
+  detail,
   threadRef,
 }: {
-  checks: ReadonlyArray<PullRequestCheck>;
+  detail: ChecksDetail;
   threadRef: ScopedThreadRef | null;
 }) {
   const gt = useGT();
   const resolve = useMessages();
+  const { checks } = detail;
   const openLink = useOpenLink(threadRef);
   const [showAll, setShowAll] = useState(false);
   const { attention, running, completed } = groupPullRequestChecks(checks);
@@ -131,23 +135,26 @@ function ChecksBody({
           )}
         </ul>
       </ScrollArea>
-      {canCollapse ? (
-        <Button
-          variant="ghost"
-          size="xs"
-          aria-expanded={showAll}
-          onClick={() => setShowAll(!showAll)}
-        >
-          {showAll ? gt`Show less` : gt`Show all`}
-        </Button>
-      ) : null}
+      <div className="mt-2 flex flex-wrap items-center justify-between gap-2 empty:hidden">
+        <CopyFailedChecksButton detail={detail} />
+        {canCollapse ? (
+          <Button
+            variant="ghost"
+            size="xs"
+            aria-expanded={showAll}
+            onClick={() => setShowAll(!showAll)}
+          >
+            {showAll ? gt`Show less` : gt`Show all`}
+          </Button>
+        ) : null}
+      </div>
     </>
   );
 }
 
 export function PullRequestChecksPopover({
   checksState,
-  checks,
+  detail,
   stale = false,
   environmentId,
   reference,
@@ -159,7 +166,7 @@ export function PullRequestChecksPopover({
   render,
 }: {
   checksState: PullRequestChecksState;
-  checks?: ReadonlyArray<PullRequestCheck>;
+  detail?: ChecksDetail;
   stale?: boolean;
   environmentId?: EnvironmentId;
   reference?: PullRequestRef;
@@ -176,10 +183,10 @@ export function PullRequestChecksPopover({
   const [side, setSide] = useState<"top" | "bottom">("bottom");
   const presentation = pullRequestChecksStatePresentation(checksState, resolve);
   const summary =
-    checks === undefined || stale ? null : summarizePullRequestChecks(checks, resolve);
+    detail === undefined || stale ? null : summarizePullRequestChecks(detail.checks, resolve);
   const countLabel =
-    variant === "count" && checks !== undefined
-      ? pullRequestChecksCountLabel(checks, resolve)
+    variant === "count" && detail !== undefined
+      ? pullRequestChecksCountLabel(detail.checks, resolve)
       : null;
   return (
     <Popover
@@ -223,8 +230,8 @@ export function PullRequestChecksPopover({
         {variant === "count" &&
         checksState === "pending" &&
         !stale &&
-        checks !== undefined &&
-        !checks.some((check) => check.status === "action-required") ? (
+        detail !== undefined &&
+        !detail.checks.some((check) => check.status === "action-required") ? (
           <PullRequestCheckStatusIcon status="pending" />
         ) : (
           <presentation.Icon
@@ -258,8 +265,8 @@ export function PullRequestChecksPopover({
           <p className="text-muted-foreground text-xs">
             <T>Check details are out of date. Refresh the pull request to update them.</T>
           </p>
-        ) : checks !== undefined ? (
-          <ChecksBody checks={checks} threadRef={threadRef} />
+        ) : detail !== undefined ? (
+          <ChecksBody detail={detail} threadRef={threadRef} />
         ) : environmentId !== undefined && reference !== undefined ? (
           <LazyChecksBody
             environmentId={environmentId}

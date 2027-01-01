@@ -966,6 +966,7 @@
   "d87f14c8d9a1e099": "Visão geral",
   "bbb056dfb2f5537f": "Artefatos",
   "1fbb9b3b758e0d32": "Guia",
+  "3151a80d6b4fd3e3": "Copiar verificações com falha",
   "abe99a26b344810d": "Aprovar workflows",
   "b0476c8482e006fa": [["count", "plural", { "one": [["count"], " aguardando aprovação"], "other": [["count"], " aguardando aprovação"] }]],
   "8b0e2886155800bd": ["Permitir que os workflows ", ["term", "select", { "cr": "desta solicitação de alteração", "mr": "deste merge request", "other": "deste pull request" }], " sejam executados? Revise as alterações nos workflows primeiro."],

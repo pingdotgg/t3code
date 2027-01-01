@@ -1,10 +1,27 @@
 import type { PullRequestCheck, PullRequestDetail } from "@t3tools/contracts/pullRequest";
 import { describe, expect, it } from "vite-plus/test";
 
-import { resolvePullRequestDetailChecks } from "./pullRequestChecks.ts";
+import { failedChecksClipboardText, resolvePullRequestDetailChecks } from "./pullRequestChecks.ts";
 
 const detail = (overrides: Partial<PullRequestDetail> = {}): PullRequestDetail =>
   ({ title: "Cache the title", state: "open", checks: [], ...overrides }) as PullRequestDetail;
+
+it("copies only reported failures, keeping repeated names and checks without a link", () => {
+  const url = "https://github.com/owner/repo/pull/42";
+  const failed = { name: "Test", status: "failure", url: null, description: null } as const;
+  const checks = [
+    { ...failed, status: "cancelled" as const },
+    { ...failed, status: "action-required" as const },
+    { ...failed, placeholder: true },
+  ];
+  expect(failedChecksClipboardText({ url, checks })).toBeNull();
+  expect(
+    failedChecksClipboardText({
+      url,
+      checks: [...checks, { ...failed, url: "https://ci.example/job/1" }, failed],
+    }),
+  ).toBe(`${url}\n\n❌ Test · https://ci.example/job/1\n❌ Test`);
+});
 
 describe("resolvePullRequestDetailChecks", () => {
   it("uses fresh checks for detail counts without replacing other PR fields", () => {

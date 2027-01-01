@@ -1,3 +1,4 @@
+import { failedChecksClipboardText } from "@t3tools/client-runtime/pull-request-checks";
 import { useAtomValue } from "@effect/atom-react";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
@@ -285,6 +286,20 @@ export const PullRequestHeader = memo(function PullRequestHeader(props: {
   );
 });
 
+function CopyFailedChecksRow({ pr }: { readonly pr: PullRequestDetail }) {
+  const m = useMessages();
+  const failures = failedChecksClipboardText(pr);
+  if (failures === null) return null;
+  return (
+    <CardRow
+      indent
+      title={m(msg("Copy failed checks"))}
+      icon="doc.on.doc"
+      onPress={() => copyText(failures)}
+    />
+  );
+}
+
 function ChecksRow(props: { readonly pr: PullRequestDetail }) {
   const theme = useTheme();
   const m = useMessages();
@@ -306,6 +321,7 @@ function ChecksRow(props: { readonly pr: PullRequestDetail }) {
       />
       {open ? (
         <View>
+          <CopyFailedChecksRow pr={pr} />
           {action.available("approve-workflows") ? (
             <CardRow
               indent
