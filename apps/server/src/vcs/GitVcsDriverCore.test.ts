@@ -1806,6 +1806,7 @@ it.effect(
         let gateStatus = false;
         let reached = yield* Deferred.make<void>();
         let release = yield* Deferred.make<void>();
+        let mergeBaseDone: Deferred.Deferred<void> | null = null;
         const spawner = ChildProcessSpawner.make((command) => {
           if (
             gateStatus &&
@@ -1817,6 +1818,24 @@ it.effect(
               Effect.andThen(Deferred.await(release)),
               Effect.andThen(delegate.spawn(command)),
             );
+          }
+          if (
+            mergeBaseDone !== null &&
+            ChildProcess.isStandardCommand(command) &&
+            command.args.includes("merge-base")
+          ) {
+            const target = mergeBaseDone;
+            return delegate
+              .spawn(command)
+              .pipe(
+                Effect.tap((handle) =>
+                  handle.exitCode.pipe(
+                    Effect.ensuring(Deferred.succeed(target, undefined)),
+                    Effect.ignore,
+                    Effect.forkScoped,
+                  ),
+                ),
+              );
           }
           return delegate.spawn(command);
         });
@@ -2147,15 +2166,19 @@ it.effect(
           // (insertions = 1). Speculative merge-base must be invalidated and recomputed.
           reached = yield* Deferred.make<void>();
           release = yield* Deferred.make<void>();
+          mergeBaseDone = yield* Deferred.make<void>();
           const fiberReplace = yield* driver
             .statusDetailsLocal(cwd, { includeBranchChanges: true })
             .pipe(Effect.forkChild);
           yield* Deferred.await(reached);
+          yield* Deferred.await(mergeBaseDone);
+          mergeBaseDone = null;
           yield* git(cwd, ["update-ref", `refs/replace/${topicOid}`, replacedTopicOid]);
           yield* Deferred.succeed(release, undefined);
           const resReplace = yield* Fiber.join(fiberReplace);
           assert.equal(resReplace.branchChanges?.insertions, 1);
         } finally {
+          mergeBaseDone = null;
           yield* git(cwd, ["update-ref", "-d", `refs/replace/${topicOid}`]).pipe(Effect.ignore);
           yield* git(cwd, ["config", "--unset", "branch.topic.t3-merge-base"]).pipe(Effect.ignore);
           yield* git(cwd, ["branch", "-D", "replace-base"]).pipe(Effect.ignore);

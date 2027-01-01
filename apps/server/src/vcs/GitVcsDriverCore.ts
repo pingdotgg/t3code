@@ -4830,14 +4830,15 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   });
 
   const readAncestryStateStamp = Effect.fnUntraced(function* (gitCommonDir: string) {
+    const shallowPath = path.join(gitCommonDir, "shallow");
     const graftsPath = path.join(gitCommonDir, "info", "grafts");
     const replaceRoot = path.join(gitCommonDir, "refs", "replace");
-    const [graftsToken, replaceRootToken] = yield* Effect.all(
-      [preciseStatToken(graftsPath), preciseStatToken(replaceRoot)],
+    const [shallowToken, graftsToken, replaceRootToken] = yield* Effect.all(
+      [preciseStatToken(shallowPath), preciseStatToken(graftsPath), preciseStatToken(replaceRoot)],
       { concurrency: "unbounded" },
     );
     if (replaceRootToken === "-") {
-      return `${graftsToken}\0-`;
+      return `${shallowToken}\0${graftsToken}\0-`;
     }
     const replaceEntries: Array<string> = [replaceRootToken];
     const pendingDirs: Array<string> = [replaceRoot];
@@ -4863,7 +4864,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         }
       }
     }
-    return `${graftsToken}\0${replaceEntries.join("\0")}`;
+    return `${shallowToken}\0${graftsToken}\0${replaceEntries.join("\0")}`;
   });
 
   const readRefStateStamp = Effect.fnUntraced(function* (
