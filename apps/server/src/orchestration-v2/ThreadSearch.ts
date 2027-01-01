@@ -110,6 +110,8 @@ const SearchRequest = Schema.Struct({
   projectIds: Schema.NullOr(TokenList),
   /** Threads the caller already lists, left out before the hit limit. */
   excludedThreadIds: TokenList,
+  /** Read only messages the index holds with their link addresses. */
+  onlyRawLinks: Schema.optional(Schema.Boolean),
 });
 const SearchRow = Schema.Struct({
   messageId: MessageId,
@@ -212,11 +214,7 @@ function accentInsensitiveGlob(token: string): string {
  * trigram index as quoted phrases; shorter ones, and every token when the
  * index cannot serve the query, are checked as substrings of the hits.
  */
-function buildMessageSearch(
-  query: string,
-  hasIndex: boolean,
-  hasCjkIndex: boolean,
-): Omit<typeof SearchRequest.Type, "projectIds" | "excludedThreadIds"> | null {
+function buildMessageSearch(query: string, hasIndex: boolean, hasCjkIndex: boolean) {
   const { long, short, words, exact } = messageSearchTokens(query);
   if (long.length === 0) return null;
   const quoted = (tokens: ReadonlyArray<string>) =>
@@ -237,8 +235,11 @@ function buildMessageSearch(
     exact && long.length > 1
       ? words.join(" ").length + (words.length - 1) * (EXACT_PHRASE_GAP + PHRASE_WORD_ACCENTS)
       : null;
+  const nearMatch = near === null ? null : `NEAR(${phrases}, ${near})`;
   return {
-    match: !indexed ? null : near === null ? phrases : `NEAR(${phrases}, ${near})`,
+    match: indexed ? (nearMatch ?? phrases) : null,
+    // The index holds a plain link's address, which can push a phrase's words past NEAR.
+    rawLinkMatch: indexed && nearMatch !== null ? `(${phrases}) NOT ${nearMatch}` : null,
     cjkMatch: cjkPairs.length === 0 ? null : quoted(cjkPairs),
     // The matcher drops most hits that hold a phrase's words but not together, so a
     // phrase reads every candidate: the newest ones would otherwise hide an older match.
@@ -484,6 +485,7 @@ export const messageHitsQuery = (
     hitLimit,
     projectIds,
     excludedThreadIds,
+    onlyRawLinks,
   }: typeof SearchRequest.Encoded,
 ) => {
   const index = sql.literal(
@@ -602,6 +604,7 @@ export const messageHitsQuery = (
           INNER JOIN eligible ON eligible.thread_id = messages.thread_id
           WHERE ${deferToEligible ? sql`CASE WHEN eligible.thread_id IS NOT NULL AND` : sql``}
             ${nonPlaceholderMessageCondition(sql)}
+            ${onlyRawLinks ? sql`AND messages.search_text IS NULL AND instr(json_extract(messages.payload_json, '$.text'), '](') > 0` : sql``}
         `
     }
       -- Answers to an agent's question show inside its question card, where
@@ -1008,11 +1011,20 @@ export const make = Effect.gen(function* () {
           has("orchestration_v2_message_cjk_search"),
         );
         if (messageSearch === null) return [];
-        return yield* searchRows({
-          ...messageSearch,
+        const { rawLinkMatch, ...request } = messageSearch;
+        const scoped = {
+          ...request,
           projectIds: input.projectIds,
           excludedThreadIds: [...(input.excludedThreadIds ?? [])],
+        };
+        const hits = yield* searchRows(scoped);
+        if (rawLinkMatch === null) return hits;
+        const rawLinkHits = yield* searchRows({
+          ...scoped,
+          match: rawLinkMatch,
+          onlyRawLinks: true,
         });
+        return [...hits, ...rawLinkHits];
       }),
     );
     const best = new Map<ThreadId, Hit>();

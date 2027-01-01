@@ -599,6 +599,18 @@ it.layer(layerTest)("ThreadSearch filters before it ranks", (it) => {
         [
           thread(labeled, project),
           message(labeled, "heron-label", "assistant", "See [the heron plan](https://x.dev/a) now"),
+          message(
+            labeled,
+            "heron-long-link",
+            "assistant",
+            "Updated [ThreadSearch.ts](/workspace/projects/t3code/apps/server/src/orchestration-v2/ThreadSearch.ts) to fix the query.",
+          ),
+          message(
+            labeled,
+            "heron-short-link",
+            "assistant",
+            "Updated [ThreadSearch.ts](a.ts) to fix the query.",
+          ),
           thread(addressOnly, project),
           message(addressOnly, "heron-address", "user", "Read [this](https://heron.dev/b)"),
           thread(mention, project),
@@ -660,6 +672,14 @@ it.layer(layerTest)("ThreadSearch filters before it ranks", (it) => {
       assert.deepEqual(
         matches.map((match) => [match.threadId, match.snippet]),
         [[labeled, "See the heron plan now"]],
+      );
+      // A phrase spans a link however long its address is, and each message counts once.
+      const phraseAcrossLink = yield* search.search({
+        query: '"Updated ThreadSearch.ts to fix"',
+      });
+      assert.deepEqual(
+        phraseAcrossLink.matches.map((match) => [match.threadId, match.snippet, match.hits]),
+        [[labeled, "Updated ThreadSearch.ts to fix the query.", 2]],
       );
       for (const query of [
         "__init__.py",
