@@ -81,8 +81,7 @@ export const deregisterRelayEnvironment = createRuntimeCommand(connectionAtomRun
   label: "nitro:cloud:deregister-environment",
   concurrency: {
     mode: "serial",
-    key: (input: { readonly accountId: string; readonly environmentId: EnvironmentId }) =>
-      input.accountId,
+    key: (input: Parameters<typeof deregisterManagedRelayEnvironment>[1]) => input.accountId,
   },
   execute: (input, registry) => deregisterManagedRelayEnvironment(registry, input),
 });
@@ -147,9 +146,8 @@ function activate(): void {
   // The same account keeps the session restored at launch, so its connects stay authorized.
   setManagedRelaySession(appAtomRegistry, {
     accountId: user.id,
-    readClerkToken: readRelayClerkToken,
+    readClerkToken: rememberRelayAccount(user.id, readRelayClerkToken),
   });
-  rememberRelayAccount(user.id, readRelayClerkToken);
   const managedSession = appAtomRegistry.get(managedRelaySessionAtom);
   setPushRegistrationSession(
     managedSession && {

@@ -20,8 +20,8 @@ final class HybridT3UIKit: HybridT3UIKitSpec {
 
   func presentSheet(
     content: any HybridViewControllerSpec, title: String, searchPlaceholder: String,
-    onSearchTextChanged: any Callback<(String), Void>, onDismiss: any Callback<(), Void>,
-    onConfirm: (any Callback<(), Void>)?
+    fitsContent _: Bool, onSearchTextChanged: any Callback<(String), Void>,
+    onDismiss: any Callback<(), Void>, onConfirm: (any Callback<(), Void>)?
   ) throws {
     guard let hybrid = content as? HybridViewController else {
       throw RuntimeError("presentSheet needs a nitro-ui-renderer ViewController")
@@ -502,6 +502,10 @@ final class HybridT3UIKit: HybridT3UIKitSpec {
       guard let root = ComposeTab.rootView() else { return nil }
       return BottomChrome.railLine(in: root).map(Double.init)
     }
+  }
+
+  func reducesMotion() throws -> Bool {
+    MainActor.assumeIsolated { UIAccessibility.isReduceMotionEnabled }
   }
 
   func isListScrolling() throws -> Bool {
@@ -1111,6 +1115,8 @@ final class ComposeTab: UIView, UITabBarDelegate {
     configuration.cornerStyle = .capsule
     configuration.baseForegroundColor = .label
     configuration.image = Self.tabIcon(UIImage(systemName: systemImage))
+    // square.and.pencil sits about 1 pt below the center of its image; the tab symbols do not.
+    configuration.contentInsets.bottom += 2
     composeButton.configuration = configuration
   }
 

@@ -106,7 +106,10 @@ export class WorkspacePaths extends Context.Service<
   {
     readonly normalizeWorkspaceRoot: (
       workspaceRoot: string,
-      options?: { readonly createIfMissing?: boolean },
+      options?: {
+        readonly createIfMissing?: boolean;
+        readonly onStat?: (info: FileSystem.File.Info) => void;
+      },
     ) => Effect.Effect<
       string,
       | WorkspaceRootNotExistsError
@@ -233,6 +236,7 @@ const make = Effect.gen(function* () {
         normalizedWorkspaceRoot,
       });
     }
+    options?.onStat?.(workspaceStat);
     return normalizedWorkspaceRoot;
   });
 

@@ -103,6 +103,7 @@ export function FileReadResult({
         ref={attachViewport}
         role="region"
         aria-label={gt`File contents`}
+        aria-keyshortcuts="Space Shift+Space"
         tabIndex={0}
         dir="ltr"
         className="max-h-64 cursor-text overflow-auto overscroll-contain rounded-b-md px-2.5 py-1.5 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"

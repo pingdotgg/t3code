@@ -5,7 +5,9 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import { ProviderSessionId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { INDEFINITE_SNOOZE_UNTIL } from "@t3tools/contracts/settings";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import * as EffectAcpErrors from "effect-acp/errors";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -302,6 +304,44 @@ NodeV8.setFlagsFromString("--expose-gc");
 const collectGarbage = NodeVM.runInNewContext("gc") as () => void;
 
 describe("Regressions: Provider turn startup", () => {
+  it.effect("a pull request wake tells the agent its thread stays snoozed with no end", () => {
+    const thread = Thread.ref("snoozed-wake");
+    const wake = Thread.queue(thread, "Pull request #7 has a conflict", {
+      createdBy: "agent",
+      creationSource: "server",
+      notification: {
+        source: {
+          kind: "monitor",
+          pullRequest: {
+            host: "github.com",
+            repository: "pingdotgg/t3code",
+            number: 7,
+            watchStartedAt: "2026-07-24T09:00:00.000Z",
+            headSha: null,
+          },
+        },
+        outcome: "failed",
+        summary: "#7: merge conflict",
+      },
+    });
+    return Story.make({ name: "snoozed-pr-wake" })(
+      Story.runningTurn(thread, "Watch the PR"),
+      Story.emit(Provider.turnCompleted(thread)),
+
+      Story.when(Thread.snooze(thread, "2099-07-25T09:00:00.000Z")),
+      Story.when(wake),
+      Story.turnStarts(thread, /has a conflict$/),
+      Story.emit(Provider.turnCompleted(thread)),
+
+      Story.when(Thread.snooze(thread, INDEFINITE_SNOOZE_UNTIL)),
+      Story.when(wake),
+      Story.turnStarts(thread, /has a conflict\n\nThis thread is snoozed[\s\S]*unsnooze/),
+      Story.projection(thread, (projection) => {
+        assert.isNotNull(projection.thread.snoozedUntil);
+      }),
+    );
+  });
+
   it.effect("a turn started after a provider switch lets go of earlier handoffs", () => {
     const thread = Thread.ref("switch-back-release");
     const codexModel = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" };
@@ -669,4 +709,149 @@ describe("Regressions: Provider turn startup", () => {
       ),
     );
   });
+
+  it.effect(
+    "delivers a deferred retry handoff after a bare /compact on a nearly full thread",
+    () => {
+      const thread = Thread.ref("compact-handoff-budget");
+      return Story.make({ name: "compact-handoff-budget" })(
+        Story.runningTurn(thread, "Fill the context window"),
+        Story.emit(Provider.turnRunning(thread, 195_000)),
+        Story.emit(Provider.turnCompleted(thread)),
+        Story.when(Thread.send(thread, "Interrupted work before compact")),
+        Story.turnStarts(thread, "Interrupted work before compact"),
+        Story.emit(Provider.turnInterrupted(thread, { promptDropped: true })),
+        Story.advance("1 second"),
+        Story.when(Thread.send(thread, "/compact")),
+        Story.call(Provider.compactThread, { threadId: thread, text: "/compact" }),
+        Story.succeed(Provider.compactThread),
+        Story.emit(Provider.turnRunning(thread)),
+        Story.emit(Provider.turnCompleted(thread)),
+        Story.when(Thread.send(thread, "Continue after compact")),
+        Story.turnStarts(thread, /Interrupted work before compact[\s\S]*Continue after compact/),
+        Story.projection(thread, ({ providerThreads, contextHandoffs }) => {
+          assert.notMatch(
+            providerThreads[0]?.nativeThreadRef?.nativeId ?? "",
+            /:fresh-\d+$/,
+            "a freshly compacted session must not be discarded as full",
+          );
+          assert.equal(contextHandoffs.at(-1)?.strategy, "delta_since_target_last_seen");
+        }),
+      );
+    },
+  );
+
+  const recording = {
+    type: "file" as const,
+    id: "recording",
+    name: "recording.wav",
+    mimeType: "audio/wav",
+    sizeBytes: 1,
+  };
+  const wakeUp = { createdBy: "agent", creationSource: "provider" } as const;
+
+  it.effect.each([false, true])(
+    "[PR #69905] a provider wake-up leaves switched history and files to the prompt (injected = %s)",
+    (injectsHistory) => {
+      const thread = Thread.ref("wake-up-after-switch");
+      const model = { instanceId: ProviderInstanceId.make("claude"), model: "claude-sonnet-4-6" };
+      const story = Story.make({
+        name: "wake-up-after-switch",
+        providers: {
+          codex: { driver: "codex" },
+          claude: { driver: "claudeAgent", injectsHistory },
+        },
+      });
+      const { codex, claude } = story.providers;
+      return story(
+        Story.runningTurn(thread, "Remember SECRET-WAKE-42"),
+        Story.emit(Provider.turnCompleted(thread)),
+        Story.when(Thread.send(thread, "Transcribe this", { attachments: [recording] })),
+        Story.call(codex.startTurn, { threadId: thread, attachments: ["recording.wav"] }),
+        Story.succeed(codex.startTurn),
+        Story.emit(Provider.turnRunning(thread)),
+        Story.emit(Provider.turnFailed(thread, { message: "429 Too Many Requests" })),
+        Story.when(Thread.send(thread, "", wakeUp)),
+        Story.turnStarts(thread, "", { provider: codex }),
+        Story.emit(Provider.turnCompleted(thread)),
+        Story.when(Thread.switchProvider(thread, model)),
+        Story.when(Thread.send(thread, "", wakeUp)),
+        Story.call(codex.unloadThread, { threadId: thread }),
+        Story.succeed(codex.unloadThread),
+        Story.call(claude.startTurn, { threadId: thread, text: "", attachments: [] }),
+        Story.succeed(claude.startTurn),
+        Story.emit(Provider.turnRunning(thread)),
+        Story.emit(Provider.turnCompleted(thread)),
+        Story.when(Thread.send(thread, "What was the secret?")),
+        Story.call(claude.startTurn, {
+          threadId: thread,
+          text: injectsHistory
+            ? "What was the secret?"
+            : /SECRET-WAKE-42[\s\S]*What was the secret\?$/,
+          attachments: ["recording.wav"],
+        }),
+        Story.succeed(claude.startTurn),
+        Story.emit(Provider.turnRunning(thread)),
+        Story.emit(Provider.turnCompleted(thread)),
+        Story.projection(thread, ({ contextHandoffs }) => {
+          assert.equal(
+            contextHandoffs.at(-1)?.delivery?.status,
+            injectsHistory ? "injected" : "inline",
+          );
+        }),
+        Story.when(Thread.send(thread, "Thanks")),
+        Story.call(claude.startTurn, { threadId: thread, text: "Thanks", attachments: [] }),
+        Story.succeed(claude.startTurn),
+      );
+    },
+  );
+
+  it.effect("[PR #69905] a wake-up leaves an unsent file to the next prompt, sent once", () => {
+    const thread = Thread.ref("wake-up-unsent-file");
+    const turn = (text: string | RegExp, attachments: ReadonlyArray<string>) => [
+      Story.call(Provider.startTurn, { threadId: thread, text, attachments }),
+      Story.succeed(Provider.startTurn),
+      Story.emit(Provider.turnRunning(thread)),
+    ];
+    const wake = [
+      Story.when(Thread.send(thread, "", wakeUp)),
+      ...turn("", []),
+      Story.emit(Provider.turnCompleted(thread)),
+    ];
+    return Story.make({ name: "wake-up-unsent-file" })(
+      Story.when(Thread.create(thread)),
+      Story.when(Thread.send(thread, "Transcribe this", { attachments: [recording] })),
+      turn("Transcribe this", ["recording.wav"]),
+      Story.emit(Provider.turnInterrupted(thread, { promptDropped: true })),
+      wake,
+      Story.when(Thread.send(thread, "Try again")),
+      turn(/Transcribe this[\s\S]*Try again$/, ["recording.wav"]),
+      Story.emit(Provider.turnCompleted(thread)),
+      wake,
+      Story.when(Thread.send(thread, "Thanks")),
+      turn(/Thanks$/, []),
+    );
+  });
+
+  it.effect(
+    "[PR #69905] a wake-up cut off in a replacement session leaves history to the prompt",
+    () => {
+      const thread = Thread.ref("wake-up-lost-session");
+      return Story.make({ name: "wake-up-lost-session", continueThreadsAfterServerUpdate: false })(
+        Story.runningTurn(thread, "Remember SECRET-WAKE-42"),
+        Story.emit(Provider.turnCompleted(thread)),
+        Story.when(Thread.send(thread, "", wakeUp)),
+        Story.call(Provider.startTurn, { threadId: thread, text: "" }),
+        Story.advance("1 second"),
+        Story.fail(
+          Provider.startTurn,
+          Provider.startError(new EffectAcpErrors.AcpInputStreamEndedError()),
+        ),
+        Story.turnStarts(thread, /^$/),
+        Story.reconcile("startup"),
+        Story.when(Thread.send(thread, "What was the secret?")),
+        Story.turnStarts(thread, /SECRET-WAKE-42[\s\S]*What was the secret\?$/),
+      );
+    },
+  );
 });
