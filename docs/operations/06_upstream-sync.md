@@ -62,7 +62,7 @@ The window is `7d83e0cad9..54edf6af83`, 2,398 commits, pinned as `refs/upstream-
 | 4c    | The next 165, through `1485db88bf` (`#63769`), 17 commits missed by the first screening, and 5 older fixes  | Ported, 169 commits |
 | 4d    | The last 166, through `5c65240734` (`#65958`), 3 from earlier in the window, and 6 older fixes              | Ported, 155 commits |
 | 5     | 74 mobile fixes                                                                                             | Ported, 57 commits  |
-| 5b    | libghostty-vt 1.0.2, and the two terminal fixes that wait for it                                            | Open                |
+| 5b    | libghostty-vt 1.0.2, and the two terminal fixes that wait for it                                            | Ported, 3 commits   |
 | 6–7   | Named small features, then the missing mobile settings                                                      | Open                |
 
 Some commits came forward because later fixes build on them: `#60345`, `#53260` and `#61030` in batch 1a, and `#59604`, `#63508` and `#63601` in batch 1b. Batch 1b also takes `#64395`, which adds migration `153_WorkflowStepMessage`. A commit that leaves out part of its upstream fix has a `Not ported:` line in its message.
@@ -185,7 +185,7 @@ Things to know about the rest of 4b:
 Things to know about 4c:
 
 - The first screening of the window marked two groups as not applicable by mistake: 119 commits to `packages/terminal-ghostty`, and 152 commits whose files were missing when it ran. The terminal is here, in `apps/web/src/terminal/ghostty` and `apps/web/src/terminal-links.ts`, and earlier batches had since added some of the missing files. Both groups were screened again and 17 commits came out of them. Before skipping a commit because its files are absent, check the current tree and look for the same code under another path.
-- Two terminal performance fixes are on hold: `024556d14f` (`#60957`) and `4b93d067eb` (`#61331`) need libghostty-vt 1.0.2 (`6d49f5ec95`, `#47842`). That upgrade also replaces the Android libraries and the iOS headers. It is approved as a separate step beside batch 5 and needs an Android device to test on.
+- Two terminal performance fixes, `024556d14f` (`#60957`) and `4b93d067eb` (`#61331`), need libghostty-vt 1.0.2 (`6d49f5ec95`, `#47842`). They are in batch 5b.
 - Terminal links follow a few general patterns now (`#62883`) instead of about 90 rules for single tools. An emoji after a URL is no longer part of the link, and a position after a closing quote, as in `"src/a.ts":12:7`, opens the file without the position.
 - The older fixes are `#46335`, `#46856`, `#47044`, `#57321` and `#59345`. `#47044` bounds the `t3.json` retry of `#62533`, which could otherwise hold Send for as long as the host stalls.
 - Archive, delete and mark unread show before the server answers (`#62385`). The rules are inline in `packages/client-runtime/src/state/threadCommands.ts`. The rule for which failed sends are retried is in `state/threadOutbox.ts` and reads the English `message` of an error, so an error it should recognize must carry its translation with `translatableError`.
@@ -216,6 +216,14 @@ Things to know about 5:
 - `#44708` changes the Legend List patch, so `pnpm-lock.yaml` has a new patch hash. Several fixes change Swift and Kotlin code, so a development client has to be rebuilt.
 - Waiting for later batches: the secret sheet half of `#61676` and `b002407c35` (`#63543`) for `#60929` in batch 6, and the provider half of `8430537c8e` (`#64390`) for the provider screens in batch 7.
 - These do not apply because the code they fix is not here: `f04f0d90b1` (grouped rows), `88314b2f63` and `0797977d0b` (row layout settings), `3f6a5ae1a3` (usage limits), `b6c202376d` (cache savings, which the usage page here does not show), `5b8ded7516` (Move to project), `1741338e68` and `a18bb574b5` (MCP servers and gateway), `c5a0f723eb` (suggested prompts), and `880f4ed84c`, `40c2f88e9d` and `2a616555ee` (`apps/mobile-nitro`). `687a77aa94` was here already. Two settings switches are features nobody asked for yet: `202d1247e8` (`#61215`, suggest the next prompt) and `53c00a40b5` (`#61216`, unload the speech model).
+
+Things to know about 5b:
+
+- libghostty-vt 1.0.2 replaces the WebAssembly file of the web terminal and the four Android libraries. iOS draws its terminal with `GhosttyKit.xcframework`, a separate build, so nothing changes there.
+- The new library numbers its options differently and drops several functions. Terminal fixes from before the upgrade have to be adapted: use the named constants in `core.ts`, never a bare number.
+- The web terminal redraws a full screen in about 0.1 ms instead of 0.3 ms. The file the browser downloads grows from 198 KB to 233 KB compressed.
+- Empty and plain cells of a row now share objects, so code that reads a snapshot must not change a cell.
+- The Android libraries were checked on an x86_64 emulator with API 36: styles, wide characters, scrollback, `less`, selection, copy and paste. The other three link against the app but have not run on a device.
 
 Older commits that are not taken: `bb93db04cc` (`#56301`) needs the quota code this fork removed, `861a51a6c4` (`#26164`) is a feature this fork removed on purpose, `9c2f55756f` (`#51951`) belongs to Simlock, and `e1b810e48f` (`#48089`) saves little once `#47115` is in.
 
