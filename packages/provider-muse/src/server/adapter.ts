@@ -714,8 +714,11 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
         )
           return;
         const time = yield* DateTime.now;
+        // A stopped subagent can also end with its killed process.
+        const stopped =
+          item.kind === "subagent" && (turn.interruptRequested || childStops.has(item.itemId));
         const status =
-          terminal ??
+          (terminal && stopped ? "interrupted" : terminal) ??
           (item.controlStatus === "resultReady" && item.result?.errorKind === "cancelled"
             ? "interrupted"
             : itemStatus(item));
@@ -751,7 +754,10 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
         if (item.kind === "subagent") {
           yield* publishNativeSubagent(turn, item, base, status, time);
           const stop = streaming ? undefined : childStops.get(item.itemId);
-          if (stop) yield* Deferred.succeed(stop, undefined);
+          if (stop) {
+            childStops.delete(item.itemId);
+            yield* Deferred.succeed(stop, undefined);
+          }
           return;
         }
         const text = item.text ?? item.summary?.join("\n") ?? item.fallbackText ?? "";
@@ -1100,7 +1106,7 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
           yield* updateThread({ status: "error" });
           yield* updateSession("error", detail);
         }
-        yield* settleObservedChildren("failed");
+        yield* settleObservedChildren(turn?.interruptRequested ? "interrupted" : "failed");
         if (turn) yield* Queue.fail(events, protocolError(detail, cause));
         yield* Effect.tryPromise({
           try: () => failed.close(),
@@ -2438,7 +2444,6 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
                       }),
                     ),
                 }),
-                Effect.ensuring(Effect.sync(() => childStops.clear())),
               );
               if (children.length > 0 && observedChildren.size === 0) return;
             }
