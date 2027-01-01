@@ -889,7 +889,14 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
         Option.isSome(thread) &&
         held?.runId !== latestRunId
       ) {
-        held = holdCompletion(thread.value, snapshot.projectId, snapshot.state, held, nowMs);
+        held = holdCompletion(
+          thread.value,
+          snapshot.projectId,
+          snapshot.state,
+          held,
+          nowMs,
+          hasLivePublishedState(publishedStateByThread, threadId),
+        );
         heldCompletions.set(threadId, held);
       }
       // What to alert, which the thread can hide: it was settled, or its next run said nothing.
@@ -1057,6 +1064,8 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
     state: RelayAgentActivityState,
     previous: HeldCompletion | undefined,
     nowMs: number,
+    /** This process saw the thread working, so the result is new even if its run ended before. */
+    sawWorking: boolean,
   ): HeldCompletion => {
     const completedAtMs =
       thread.latestRunCompletedAt == null
@@ -1067,7 +1076,7 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
       projectId,
       state,
       resultAtMs:
-        nowMs - completedAtMs < RESULT_LAG_MS || completedAtMs <= startedAt
+        nowMs - completedAtMs < RESULT_LAG_MS || (completedAtMs <= startedAt && !sawWorking)
           ? completedAtMs
           : DateTime.toEpochMillis(thread.updatedAt),
       dueMs:

@@ -1542,6 +1542,32 @@ describe("phone alert hold", () => {
     }),
   );
 
+  it.effect("alerts for a background result of a run that ended before a restart", () =>
+    Effect.gen(function* () {
+      const runEndedAt = yield* DateTime.now;
+      yield* TestClock.adjust("1 minute");
+      const { relay, currentShell, publications } = yield* makeTestRelay();
+      // The user read the run's own answer, then its background work outlived the restart.
+      const ended = finished("run-1", runEndedAt, {
+        lastVisitedAt: DateTime.add(runEndedAt, { seconds: 10 }),
+      });
+      yield* Ref.set(currentShell, {
+        ...ended,
+        pendingBackgroundTasks: [{ taskId: "build", kind: "background_task" }],
+      });
+      yield* relay.publishThread(THREAD_ID);
+      yield* TestClock.adjust("1 minute");
+      yield* Ref.set(currentShell, { ...ended, updatedAt: yield* DateTime.now });
+      yield* relay.publishThread(THREAD_ID);
+      yield* TestClock.adjust("5 seconds");
+      yield* relay.drain;
+      assert.deepEqual(
+        publications.map((publication) => publication.state?.phase ?? null),
+        ["running", "completed"],
+      );
+    }),
+  );
+
   it.effect.each([
     { outcome: "sends an unread", read: false },
     { outcome: "drops a read", read: true },
