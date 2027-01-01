@@ -5215,45 +5215,23 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     const failAll = Effect.fnUntraced(function* (message: string, serverExited: boolean) {
       streamFailure = message;
       yield* Deferred.succeed(reconnected, undefined);
-      const pushLost = (
-        root: ThreadState,
-        task: OrchestrationV2PendingBackgroundTask | undefined,
-      ) => {
-        if (task !== undefined && !root.lostTasks.some((entry) => entry.taskId === task.taskId)) {
-          root.lostTasks.push(task);
-        }
-      };
+      // Settling the calls and shells below clears the roster this reads.
       for (const state of threads.values()) {
         if (state.subagent !== undefined) continue;
-        const roster = backgroundTasks(state);
-        if (serverExited) {
-          for (const call of runningCalls(state)) {
-            if (call.background) {
-              pushLost(
-                state,
-                roster.find((task) => task.taskId === call.nativeId),
-              );
-            }
-          }
-        }
         const sessions = sessionsOf(state);
-        for (const [id, shell] of shells) {
-          if (!shell.running || !sessions.includes(shell.state)) continue;
-          if (!serverExited && shell.serverExited !== true) continue;
-          const lost = roster.find((task) => task.taskId === id);
-          if (lost !== undefined) {
-            const runId = shell.recoveredRunId ?? null;
-            pushLost(state, runId === null ? lost : { ...lost, runId });
-          }
-        }
-        for (const session of sessions) {
-          for (const id of session.scriptJobs) {
-            if (!serverExited && !session.exitedScripts.has(id)) continue;
-            pushLost(
-              state,
-              roster.find((task) => task.taskId === id),
-            );
-          }
+        for (const task of backgroundTasks(state)) {
+          const { taskId } = task;
+          const shell = shells.get(taskId);
+          const isScript = sessions.some((session) => session.scriptJobs.has(taskId));
+          // Image jobs settle as failed below.
+          if (task.kind === "background_task" && !isScript) continue;
+          const died =
+            serverExited ||
+            shell?.serverExited === true ||
+            sessions.some((session) => session.exitedScripts.has(taskId));
+          if (!died || state.lostTasks.some((entry) => entry.taskId === taskId)) continue;
+          const runId = shell?.recoveredRunId ?? null;
+          state.lostTasks.push(runId === null ? task : { ...task, runId });
         }
       }
       for (const state of threads.values()) {
@@ -5595,12 +5573,45 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       }
     });
 
+    /** The running list omits a script that finished while disconnected, but its report is saved. */
+    const reportedScripts = Effect.fn("OpenCode2Adapter.reportedScripts")(function* (
+      state: ThreadState,
+    ) {
+      const sessionID = Session.ID.make(state.sessionId);
+      // Delivery moves a report from the inbox to history, so this order cannot miss one.
+      const inbox = yield* client.session.inbox.list({ sessionID });
+      const history = yield* client.message.list({
+        sessionID,
+        type: "synthetic",
+        order: "desc",
+        limit: 100,
+      });
+      const reports = [
+        ...inbox.flatMap((item) => (item.type === "synthetic" ? [item.payload.metadata] : [])),
+        ...history.data.flatMap((message) =>
+          message.type === "synthetic" ? [message.metadata] : [],
+        ),
+      ];
+      return new Set(
+        reports.flatMap((metadata) => {
+          const id = stringField(metadata, "jobID");
+          // A restarted server reports a script it cut off as cancelled, without waking the agent.
+          return stringField(metadata, "source") === "codemode" &&
+            id !== undefined &&
+            stringField(metadata, "state") !== "cancelled"
+            ? [id]
+            : [];
+        }),
+      );
+    });
+
     const recoverScripts = Effect.fn("OpenCode2Adapter.recoverScripts")(function* (
       state: ThreadState,
       serverExited = false,
     ) {
       const discovery = state.pendingScriptDiscovery;
       const known = [...state.scriptJobs];
+      if (serverExited) for (const id of known) state.exitedScripts.add(id);
       const inventory = yield* connection.runningScripts(state.sessionId).pipe(
         Effect.timeout(INVENTORY_TIMEOUT),
         Effect.retry({ times: 1, while: (error) => !isPermanentRecoveryError(error) }),
@@ -5608,16 +5619,26 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           Effect.logWarning("Could not list OpenCode scripts.", cause).pipe(Effect.as(undefined)),
         ),
       );
+      const running = new Set(
+        inventory?.data.flatMap((job) => (job.sessionID === state.sessionId ? [job.id] : [])),
+      );
+      const reported =
+        inventory !== undefined &&
+        known.some((id) => state.exitedScripts.has(id) && !running.has(id))
+          ? yield* reportedScripts(state).pipe(
+              Effect.timeout(INVENTORY_TIMEOUT),
+              Effect.catch((cause) =>
+                Effect.logWarning("Could not read OpenCode script reports.", cause).pipe(
+                  Effect.as(new Set<string>()),
+                ),
+              ),
+            )
+          : new Set<string>();
       yield* lock.withPermit(
         Effect.gen(function* () {
           if (threads.get(state.sessionId) !== state || state.pendingScriptDiscovery !== discovery)
             return;
           if (inventory !== undefined) {
-            const running = new Set(
-              inventory.data
-                .filter((job) => job.sessionID === state.sessionId)
-                .map((job) => job.id),
-            );
             if (discovery !== undefined) {
               delete state.pendingScriptDiscovery;
               for (const id of running) {
@@ -5626,25 +5647,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             }
             const root = rootOf(state);
             for (const id of known) {
-              if (running.has(id)) {
-                state.exitedScripts.delete(id);
-                continue;
-              }
+              const exited = state.exitedScripts.delete(id);
+              if (running.has(id) || !state.scriptJobs.has(id)) continue;
               const lost = backgroundTasks(root).find((task) => task.taskId === id);
-              const existed = state.scriptJobs.delete(id);
-              const diedWithServer = state.exitedScripts.delete(id) || serverExited;
-              if (
-                existed &&
-                diedWithServer &&
-                lost !== undefined &&
-                !root.lostTasks.some((entry) => entry.taskId === id)
-              ) {
-                root.lostTasks.push(lost);
-              }
-            }
-          } else if (serverExited) {
-            for (const id of known) {
-              if (state.scriptJobs.has(id)) state.exitedScripts.add(id);
+              state.scriptJobs.delete(id);
+              if (exited && !reported.has(id) && lost !== undefined) root.lostTasks.push(lost);
             }
           }
           yield* syncRosterAncestors(state);

@@ -3399,6 +3399,20 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           ...activeSeq(),
           ...unavailable,
           ...reqData("job.list", query, [{ ...job, id: "cm_running" }]),
+          ...reqData("session.inbox.list", { sessionID: SESSION }, [
+            {
+              id: "msg_done",
+              sessionID: SESSION,
+              time: { created: 1 },
+              type: "synthetic",
+              delivery: "steer",
+              payload: {
+                text: "Script done",
+                metadata: { source: "codemode", jobID: "cm_done", state: "completed" },
+              },
+            },
+          ]),
+          ...msgList([], { type: "synthetic", limit: "100" }),
           ...req("job.cancel", { id: "cm_running" }),
         ],
         { version: "2.3.1", replayGate: gate },
@@ -3436,6 +3450,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       );
       yield* session.stopTask!({ providerThread, taskId: "cm_running" });
       assert.isFalse(yield* session.hasPendingBackgroundWork!);
+      assert.deepEqual(harness.eventsOf("background_work.lost"), []);
     }),
   );
 
@@ -4365,8 +4380,8 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
   );
 
   // regression: #70622
-  it.effect.each(["exited", "dropped"] as const)(
-    "reports a background script lost with the OpenCode server only if it exited: %s",
+  it.effect.each(["exited", "exited after its report", "dropped"] as const)(
+    "reports a background script lost only if the OpenCode server exited before it finished: %s",
     (server) =>
       Effect.gen(function* () {
         const shellId = "sh_lost";
@@ -4408,7 +4423,26 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
             ),
             ...activeSeq(),
             ...reqData("job.list", query, []),
-            ...(server === "exited" ? dirModels(WORK) : []),
+            ...(server === "dropped"
+              ? []
+              : [
+                  ...reqData("session.inbox.list", { sessionID: SESSION }, []),
+                  ...msgList(
+                    server === "exited"
+                      ? []
+                      : [
+                          {
+                            id: "msg_script",
+                            time: { created: 3 },
+                            type: "synthetic",
+                            text: "Script done",
+                            metadata: { source: "codemode", jobID: scriptId, state: "completed" },
+                          },
+                        ],
+                    { type: "synthetic", limit: "100" },
+                  ),
+                  ...dirModels(WORK),
+                ]),
             ...reqData("session.get", { sessionID: SESSION }, sessionInfo()),
             ...promptSeq(),
             execOk(),
@@ -4430,7 +4464,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           harness
             .eventsOf("background_work.lost")
             .flatMap((e) => e.tasks.map((task) => task.taskId)),
-          server === "exited" ? [shellId, scriptId] : [],
+          server === "dropped" ? [] : server === "exited" ? [shellId, scriptId] : [shellId],
         );
       }),
   );
