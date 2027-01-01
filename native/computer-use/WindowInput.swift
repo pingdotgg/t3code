@@ -24,6 +24,39 @@ struct WindowInput {
     let windowID: CGWindowID
     let pid: pid_t
 
+    // AX doesn't expose a public window ID attribute. Resolve the private bridge
+    // at runtime so view-only sharing still works if the symbol disappears.
+    private typealias WindowLookup = @convention(c) (
+        AXUIElement, UnsafeMutablePointer<CGWindowID>
+    ) -> AXError
+    private static let windowLookup: WindowLookup? = {
+        guard let services = CFBundleGetBundleWithIdentifier("com.apple.ApplicationServices" as CFString),
+              let symbol = CFBundleGetFunctionPointerForName(services, "_AXUIElementGetWindow" as CFString)
+        else { return nil }
+        return unsafeBitCast(symbol, to: WindowLookup.self)
+    }()
+
+    private func requireInputFocus() throws {
+        guard AXIsProcessTrusted(), !IsSecureEventInputEnabled() else {
+            throw Refusal("Input is unavailable. Check Accessibility access or let the user handle secure input.")
+        }
+        guard let lookup = Self.windowLookup else {
+            throw Refusal("Input is unavailable. This Mac cannot verify the focused window.")
+        }
+        // A floating panel can be key while the selected window is still first on layer zero.
+        let app = AXUIElementCreateApplication(pid)
+        var focused: CFTypeRef?
+        var focusedID = kCGNullWindowID
+        guard AXUIElementSetMessagingTimeout(app, 0.25) == .success,
+              AXUIElementCopyAttributeValue(app, kAXFocusedWindowAttribute as CFString, &focused) == .success,
+              let focused, CFGetTypeID(focused) == AXUIElementGetTypeID(),
+              lookup(focused as! AXUIElement, &focusedID) == .success,
+              focusedID != kCGNullWindowID, focusedID == windowID,
+              NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else {
+            throw Refusal("Input paused. Ask the user to bring the shared window to the front.")
+        }
+    }
+
     func bounds(forInput: Bool) throws -> CGRect {
         let windows = CGWindowListCopyWindowInfo(
             [.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID
@@ -40,13 +73,10 @@ struct WindowInput {
             throw Refusal("The shared window is no longer visible.")
         }
         if forInput {
-            guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
-                  owned.first?[kCGWindowNumber as String] as? CGWindowID == windowID else {
+            guard owned.first?[kCGWindowNumber as String] as? CGWindowID == windowID else {
                 throw Refusal("Input paused. Ask the user to bring the shared window to the front.")
             }
-            guard AXIsProcessTrusted(), !IsSecureEventInputEnabled() else {
-                throw Refusal("Input is unavailable. Check Accessibility access or let the user handle secure input.")
-            }
+            try requireInputFocus()
         }
         return frame
     }
@@ -135,6 +165,8 @@ struct WindowInput {
             if !text.isEmpty {
                 event.keyboardSetUnicodeString(stringLength: text.count, unicodeString: text)
             }
+            // Events go to a process. Focus can change between chunks or even on key down.
+            try requireInputFocus()
             event.postToPid(pid)
         }
     }
