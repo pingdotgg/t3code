@@ -147,9 +147,13 @@ it.effect("reads maintainer edits and changes them through the update command", 
   }),
 );
 
-it.effect.each(["notes", "web"] as const)(
-  "shows a description an agent of a project without a remote edited during its turn (%s ref)",
-  (refProject) =>
+it.effect.each([
+  ["notes", "open"],
+  ["web", "open"],
+  ["web", "merged"],
+] as const)(
+  "shows a description an agent of a project without a remote edited during its turn (%s ref, %s)",
+  ([refProject, state]) =>
     Effect.gen(function* () {
       let body = "Old description";
       const service = yield* makeService({
@@ -159,7 +163,7 @@ it.effect.each(["notes", "web"] as const)(
         ],
         providers: [
           fakePullRequestProvider(SourceControlProviderKind.make("github"), {
-            getChangeRequest: () => Effect.sync(() => hostedChangeRequest(body)),
+            getChangeRequest: () => Effect.sync(() => ({ ...hostedChangeRequest(body), state })),
           }),
         ],
       });
@@ -2466,80 +2470,66 @@ it.effect("preserves check observation time on cache hits and advances it on ref
   }),
 );
 
-it.effect.each([
-  ["github", "github.com"],
-  ["bitbucket", "bitbucket.org"],
-] as const)(
-  "takes the checks of a %s detail read that runs, unless it fails or is too old",
-  ([provider, host]) =>
-    Effect.gen(function* () {
-      let checksReads = 0;
-      let failing = false;
-      const reference = { projectId: "p1" as ProjectId, repository: "acme/web", number: 1 };
-      const check = { name: "Test", status: "success" as const, description: null, url: null };
-      const service = yield* makeService({
-        projects: [
-          project({
-            id: "p1",
-            title: "web",
-            workspaceRoot: "/a",
-            repository: "acme/web",
-            provider,
-            host,
-          }),
-        ],
-        providers: [
-          fakePullRequestProvider(SourceControlProviderKind.make(provider), {
-            getChangeRequest: () =>
-              Effect.sleep("1 second").pipe(
-                Effect.andThen(
-                  Effect.suspend(() =>
-                    failing
-                      ? Effect.fail(requestFailed)
-                      : Effect.succeed({ ...hostedChangeRequest("Body"), checks: [check] }),
-                  ),
+it.effect("takes the checks of a detail read that runs, unless it fails or is too old", () =>
+  Effect.gen(function* () {
+    let checksReads = 0;
+    let failing = false;
+    const reference = { projectId: "p1" as ProjectId, repository: "acme/web", number: 1 };
+    const check = { name: "Test", status: "success" as const, description: null, url: null };
+    const service = yield* makeService({
+      projects: [project({ id: "p1", title: "web", workspaceRoot: "/a", repository: "acme/web" })],
+      providers: [
+        fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+          getChangeRequest: () =>
+            Effect.sleep("1 second").pipe(
+              Effect.andThen(
+                Effect.suspend(() =>
+                  failing
+                    ? Effect.fail(requestFailed)
+                    : Effect.succeed({ ...hostedChangeRequest("Body"), checks: [check] }),
                 ),
               ),
-            getChangeRequestChecks: () =>
-              Effect.sync(() => {
-                checksReads += 1;
-                return { state: "open" as const, checks: [] };
-              }),
-          }),
-        ],
-      });
-      const startDetail = Effect.gen(function* () {
-        yield* Effect.forkChild(Effect.exit(service.detail({ ...reference, allowStale: false })));
-        yield* TestClock.adjust("500 millis");
-      });
-      const checksMeanwhile = Effect.gen(function* () {
-        yield* startDetail;
-        const checks = yield* Effect.forkChild(service.checks(reference));
-        yield* TestClock.adjust("500 millis");
-        return yield* Fiber.join(checks);
-      });
-
-      // They are from 0 s, when the detail read started, so a newer answer still wins over them.
-      expect(yield* checksMeanwhile).toMatchObject({ checks: [check], observedAt: 0 });
-      // Asked for at 0.5 s, they last until 15.5 s, like checks that were read then.
-      yield* TestClock.adjust("14400 millis");
-      yield* service.checks(reference);
-      expect(checksReads).toBe(0);
-      yield* TestClock.adjust("200 millis");
-      yield* service.checks(reference);
-      expect(checksReads).toBe(1);
-
-      yield* service.invalidate({ reference });
-      failing = true;
-      expect(yield* checksMeanwhile).toMatchObject({ checks: [] });
-      expect(checksReads).toBe(2);
-
-      yield* service.invalidate({ reference });
+            ),
+          getChangeRequestChecks: () =>
+            Effect.sync(() => {
+              checksReads += 1;
+              return { state: "open" as const, checks: [] };
+            }),
+        }),
+      ],
+    });
+    const startDetail = Effect.gen(function* () {
+      yield* Effect.forkChild(Effect.exit(service.detail({ ...reference, allowStale: false })));
+      yield* TestClock.adjust("500 millis");
+    });
+    const checksMeanwhile = Effect.gen(function* () {
       yield* startDetail;
-      yield* service.invalidate({ reference });
-      yield* service.checks(reference);
-      expect(checksReads).toBe(3);
-    }),
+      const checks = yield* Effect.forkChild(service.checks(reference));
+      yield* TestClock.adjust("500 millis");
+      return yield* Fiber.join(checks);
+    });
+
+    // They are from 0 s, when the detail read started, so a newer answer still wins over them.
+    expect(yield* checksMeanwhile).toMatchObject({ checks: [check], observedAt: 0 });
+    // Asked for at 0.5 s, they last until 15.5 s, like checks that were read then.
+    yield* TestClock.adjust("14400 millis");
+    yield* service.checks(reference);
+    expect(checksReads).toBe(0);
+    yield* TestClock.adjust("200 millis");
+    yield* service.checks(reference);
+    expect(checksReads).toBe(1);
+
+    yield* service.invalidate({ reference });
+    failing = true;
+    expect(yield* checksMeanwhile).toMatchObject({ checks: [] });
+    expect(checksReads).toBe(2);
+
+    yield* service.invalidate({ reference });
+    yield* startDetail;
+    yield* service.invalidate({ reference });
+    yield* service.checks(reference);
+    expect(checksReads).toBe(3);
+  }),
 );
 
 it.effect.each(["merged", "closed"] as const)(
@@ -2592,13 +2582,12 @@ it.effect.each(["merged", "closed"] as const)(
       yield* show;
       yield* TestClock.adjust("11 minutes");
       yield* show;
-      expect({ detailReads, checksReads }).toEqual({ detailReads: 1, checksReads: 1 });
-      if (initialState === "merged") {
-        yield* service.refreshAfterTurn(ref.projectId);
-        yield* show;
-        expect({ detailReads, checksReads }).toEqual({ detailReads: 1, checksReads: 1 });
-        return;
-      }
+      // The detail brought the checks along.
+      expect({ detailReads, checksReads }).toEqual({ detailReads: 1, checksReads: 0 });
+      yield* service.refreshAfterTurn(ref.projectId, { hostUntouched: true });
+      yield* show;
+      expect({ detailReads, checksReads }).toEqual({ detailReads: 1, checksReads: 0 });
+      if (initialState === "merged") return;
       // Reopened on the host, which the next summary of the sync reports.
       state = "open";
       yield* service.summary({ ...ref, allowStale: false });
@@ -2607,7 +2596,10 @@ it.effect.each(["merged", "closed"] as const)(
     }),
 );
 
-it.effect("re-reads a merged pull request until its checks have settled", () =>
+it.effect.each([
+  ["pending", { checks: [{ name: "deploy", status: "pending", description: null, url: null }] }],
+  ["unread", { checks: [], checksUnread: true }],
+] as const)("re-reads a merged pull request while its checks are %s", ([, first]) =>
   Effect.gen(function* () {
     let detailReads = 0;
     const ref = { projectId: "p1" as ProjectId, repository: "acme/web", number: 1 };
@@ -2618,12 +2610,14 @@ it.effect("re-reads a merged pull request until its checks have settled", () =>
           getChangeRequest: () =>
             Effect.sync(() => {
               detailReads += 1;
-              const status = detailReads === 1 ? ("pending" as const) : ("success" as const);
               return {
                 ...hostedChangeRequest("body"),
                 state: "merged" as const,
                 mergedAt: "2026-07-02T00:00:00Z",
-                checks: [{ name: "deploy", status, description: null, url: null }],
+                checks: [
+                  { name: "deploy", status: "success" as const, description: null, url: null },
+                ],
+                ...(detailReads === 1 ? first : {}),
               };
             }),
         }),

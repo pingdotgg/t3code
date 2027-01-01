@@ -289,6 +289,8 @@ export interface ProviderChangeRequestDetail extends ProviderChangeRequest {
   readonly closedAt: string | null;
   readonly reviewers: ReadonlyArray<PullRequestActor>;
   readonly checks: ReadonlyArray<ProviderCheck>;
+  /** The checks could not be read, so an empty list does not say there are none. */
+  readonly checksUnread?: boolean;
   readonly mergeCapabilities: PullRequestMergeCapabilities;
   readonly viewerPermissions: PullRequestViewerPermissions;
   readonly baseComparison?: PullRequestBaseComparison;
@@ -519,11 +521,13 @@ export interface PullRequestProviderApi {
   /**
    * For a provider that holds change request reads of its own: called when the service drops its
    * reads, so a refresh or a finished turn reaches the host. No scope forgets everything; a scope
-   * without a number forgets the repository's change requests.
+   * without a number forgets the repository's change requests. `keepRunning` spares reads that
+   * still run: nothing changed, the caller only wants no answer older than those.
    */
   readonly forgetChangeRequestReads?: (scope?: {
     readonly repository: string;
     readonly number?: number;
+    readonly keepRunning?: boolean;
   }) => Effect.Effect<void>;
 
   readonly getChangeRequestPreview?: (

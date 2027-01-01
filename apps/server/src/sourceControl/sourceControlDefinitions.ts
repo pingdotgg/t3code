@@ -7,6 +7,42 @@ export const isChangeRequestCloseCommand = (command: string) =>
     (definition) => definition.changeRequestCloseCommand?.test(command) === true,
   );
 
+// A host CLI's change request and API commands other than its plain reads, or a host's API address.
+const CHANGE_REQUEST_CLI =
+  /\b(?:gh|glab|az\s+repos|tea|fj|gt|cafe|src|origin)\s+(?:pr|pulls?|mr|stack|api)\b(?!\s+(?:view|show|list|ls|status|checks|diff|checkout|create|new)\b)/u;
+const HOST_API = /\bapi\.(?:github|bitbucket)\b|\/api\/v\d|\/rest\/api\/|\/_apis\//u;
+const HOST_TOOL = /git(?:hub|lab|ea|cafe)|forgejo|bitbucket|azure|pull_?request|merge_?request/iu;
+const T3_TOOL = /t3[-_]code/u;
+
+/**
+ * Whether a turn's command or tool call may have changed a change request on its host. Generous,
+ * as a wrong yes only costs reads of the host. T3 Code's own tools report their writes themselves,
+ * and a script that calls the host inside goes unseen.
+ */
+export function mayChangeChangeRequest(
+  item:
+    | { readonly type: "command_execution"; readonly input: string }
+    | {
+        readonly type: "dynamic_tool";
+        readonly toolName: string | null;
+        readonly input: unknown;
+      },
+): boolean {
+  if (item.type === "command_execution") {
+    return CHANGE_REQUEST_CLI.test(item.input) || HOST_API.test(item.input);
+  }
+  if (item.toolName !== null && T3_TOOL.test(item.toolName)) return false;
+  if (item.toolName !== null && HOST_TOOL.test(item.toolName)) return true;
+  const { input } = item;
+  return (
+    typeof input === "object" &&
+    input !== null &&
+    "command" in input &&
+    typeof input.command === "string" &&
+    mayChangeChangeRequest({ type: "command_execution", input: input.command })
+  );
+}
+
 // A quoted or bare shell word. An unclosed quote, as `cd x && /bin/zsh -lc "gh pr merge 19"`
 // leaves after the match, runs to the end. A closed one right after `=` stays in that word and is
 // unquoted before matching, so `--id="19"` names 19 and `--subject="20"` names none, while the

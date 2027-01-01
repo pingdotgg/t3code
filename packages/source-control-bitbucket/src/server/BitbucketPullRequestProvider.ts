@@ -229,8 +229,22 @@ export const make = Effect.gen(function* () {
   const diffStats = yield* commitPairCache(api.getDiffStat);
   const conflicts = yield* commitPairCache(api.getMergeability);
 
+  // Detail, summary and checks reads overlap, so ones that run at the same time share these.
+  // Nothing is held once answered.
+  const sharedWhileRunning = <A>(
+    read: (
+      target: PullRequestTarget,
+    ) => Effect.Effect<A, BitbucketPullRequestApi.BitbucketPullRequestApiError>,
+  ) =>
+    Cache.makeWith((target: PullRequestTarget) => read(target), {
+      capacity: COMMIT_READ_CAPACITY,
+      timeToLive: () => Duration.zero,
+    });
+  const runningPullRequests = yield* sharedWhileRunning(api.getPullRequest);
+  const runningChecks = yield* sharedWhileRunning(api.listChecks);
+
   const pullRequestWithCommitReads = (target: PullRequestTarget) =>
-    api.getPullRequest(target).pipe(
+    Cache.get(runningPullRequests, target).pipe(
       Effect.flatMap((pullRequest) => {
         const { headSha, baseSha } = pullRequest;
         const pair = headSha === null || baseSha === null ? null : { ...target, headSha, baseSha };
@@ -278,11 +292,25 @@ export const make = Effect.gen(function* () {
           })),
         ),
 
-    getChangeRequestChecks: (input) =>
-      Effect.all([api.getPullRequest(input), api.listChecks(input)], { concurrency: 2 }).pipe(
+    getChangeRequestChecks: (input) => {
+      const target = { repository: input.repository, number: input.number };
+      return Effect.all(
+        [Cache.get(runningPullRequests, target), Cache.get(runningChecks, target)],
+        { concurrency: 2 },
+      ).pipe(
         Effect.map(([pullRequest, checks]) => ({ state: pullRequest.state, checks })),
         Effect.mapError(fail("getChangeRequestChecks")),
-      ),
+      );
+    },
+
+    // A read from before a write or a refresh must not answer one from after it.
+    forgetChangeRequestReads: (scope) =>
+      scope?.keepRunning === true
+        ? Effect.void
+        : Effect.andThen(
+            Cache.invalidateAll(runningPullRequests),
+            Cache.invalidateAll(runningChecks),
+          ),
 
     getCheckLogs: (input) => api.readCheckLogs(input).pipe(Effect.mapError(fail("getCheckLogs"))),
 
@@ -308,7 +336,7 @@ export const make = Effect.gen(function* () {
         [
           pullRequestWithCommitReads(target),
           // Null keeps the last known checks state; an empty list would claim no checks exist.
-          recoverRead(api.listChecks(target), null),
+          recoverRead(Cache.get(runningChecks, target), null),
           recoverRead(api.getRepositoryPermission(target), true),
         ],
         { concurrency: 3 },
@@ -330,6 +358,7 @@ export const make = Effect.gen(function* () {
             closedAt: pullRequest.state === "closed" ? pullRequest.closedAt : null,
             reviewers: pullRequest.reviewers,
             checks: checks ?? [],
+            checksUnread: checks === null,
             ...(checks === null
               ? {}
               : { checksState: rollupCheckStatuses(checks.map((check) => check.status)) }),
@@ -345,7 +374,7 @@ export const make = Effect.gen(function* () {
       const target = { repository: input.repository, number: input.number };
       // Statuses stay: sync's snapshot feeds the checks badge and a new watch's pending state.
       return Effect.all(
-        [pullRequestWithCommitReads(target), recoverRead(api.listChecks(target), null)],
+        [pullRequestWithCommitReads(target), recoverRead(Cache.get(runningChecks, target), null)],
         { concurrency: 2 },
       ).pipe(
         Effect.mapError(fail("getChangeRequestSummary")),

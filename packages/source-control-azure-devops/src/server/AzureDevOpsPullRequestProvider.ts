@@ -502,6 +502,7 @@ export const make = Effect.gen(function* () {
           closedAt: pullRequest.state === "closed" ? pullRequest.closedAt : null,
           reviewers: pullRequest.reviewers,
           checks: policies?.checks ?? [],
+          checksUnread: policies === undefined,
           mergeCapabilities: {
             merge: forbidden?.has("noFastForward") !== true,
             squash: forbidden?.has("squash") !== true,

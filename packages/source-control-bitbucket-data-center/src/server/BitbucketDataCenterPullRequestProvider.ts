@@ -921,6 +921,7 @@ export const make = Effect.gen(function* () {
           mergeCommitSha: pullRequest.properties?.mergeCommit?.id ?? null,
           reviewers: (pullRequest.reviewers ?? []).map(({ user }) => toActor(user, target.baseUrl)),
           checks: checks ?? [],
+          checksUnread: checks === null,
           ...(checks === null
             ? {}
             : { checksState: rollupCheckStatuses(checks.map(({ status }) => status)) }),

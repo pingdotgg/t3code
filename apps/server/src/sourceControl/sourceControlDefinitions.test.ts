@@ -1,6 +1,10 @@
 import { expect, it } from "@effect/vitest";
 
-import { changeRequestsClosedBy, sourceControlDefinitions } from "./sourceControlDefinitions.ts";
+import {
+  changeRequestsClosedBy,
+  mayChangeChangeRequest,
+  sourceControlDefinitions,
+} from "./sourceControlDefinitions.ts";
 
 it.each([
   ["https://github.com/Acme/Web/issues/42", "github", "github.com", "acme/web", "42"],
@@ -51,4 +55,26 @@ it.each([
   "code.acme.test/acme/projects/core/repos/web",
 ])("keeps the GitLab repository %s below a group named projects", (key) => {
   expect(sourceControlDefinitions.canonicalRepositoryKey(key)).toBe(key);
+});
+
+it("keeps ended pull requests only after turns that left their host alone", () => {
+  const command = (input: string) => mayChangeChangeRequest({ type: "command_execution", input });
+  for (const input of [
+    "gh pr edit 7 --body New",
+    `/bin/zsh -lc "cd web && gh pr reopen 7"`,
+    "gh api -X PATCH repos/acme/web/pulls/7 -f body=New",
+    "glab mr update 7 --description New",
+    "az repos pr update --id 7 --description New",
+    "curl -X PUT https://api.bitbucket.org/2.0/repositories/acme/web/pullrequests/7 -d @body.json",
+  ]) {
+    expect(command(input), input).toBe(true);
+  }
+  for (const input of ["vp test run", "git push origin main", "gh pr view 7", "gh pr checks 7"]) {
+    expect(command(input), input).toBe(false);
+  }
+  const tool = (toolName: string, input: unknown = {}) =>
+    mayChangeChangeRequest({ type: "dynamic_tool", toolName, input });
+  expect(tool("mcp__github__update_pull_request")).toBe(true);
+  expect(tool("shell", { command: "gh pr edit 7 --title New" })).toBe(true);
+  expect(tool("mcp__t3-code__pull_request_update")).toBe(false);
 });
