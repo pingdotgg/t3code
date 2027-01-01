@@ -1,7 +1,6 @@
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Socket from "effect/socket/Socket";
-import { requireOptionalNativeModule } from "expo";
 
 import { holdMessagesForLaunch } from "../lib/launchPaintGate";
 import { runEach } from "@t3tools/client-runtime/platform";
@@ -197,7 +196,7 @@ export class Sockets {
   }
 }
 
-function layerFromModule(native: NativeModule): Layer.Layer<Socket.WebSocketConstructor> {
+export function layerFromModule(native: NativeModule): Layer.Layer<Socket.WebSocketConstructor> {
   return Layer.effect(
     Socket.WebSocketConstructor,
     Effect.map(
@@ -214,11 +213,3 @@ function layerFromModule(native: NativeModule): Layer.Layer<Socket.WebSocketCons
     ),
   );
 }
-
-const native = requireOptionalNativeModule<NativeModule>("T3WebSocket");
-
-export const supportsHeaders = typeof native?.connectWithHeaders === "function";
-
-// A dev client built before this module shipped still has SocketRocket.
-export const layer: Layer.Layer<Socket.WebSocketConstructor> =
-  native === null ? Socket.layerWebSocketConstructorGlobal : layerFromModule(native);
