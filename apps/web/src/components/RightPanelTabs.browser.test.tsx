@@ -30,6 +30,7 @@ function trackpad() {
       onTrackpadScrollBegin: subscribe(begin),
       onTrackpadScrollEnd: subscribe(end),
       onMenuAction: () => () => {},
+      getWindowZoomFactor: () => 1,
     },
     scroll(target: Element, deltas: readonly number[]) {
       let scroller: Element | null = target;
