@@ -337,17 +337,22 @@ function limit(account: Account, now: number, until = now) {
   });
 }
 
-function modelReset({ modelResets }: Account, model: string | undefined) {
-  if (!model || !modelResets.size) return 0;
-  let reset = modelResets.get(model)?.reset ?? 0;
-  for (const { model: window, reset: end } of modelResets.values()) {
-    if (
-      typeof window === "object" &&
-      (window.modelIds?.includes(model) ?? windowLimitsModel(window, model))
+function modelHolds({ modelResets }: Account, model: string | undefined) {
+  if (!model || !modelResets.size) return [];
+  return modelResets
+    .entries()
+    .filter(
+      ([id, { model: window }]) =>
+        id === model ||
+        (typeof window === "object" &&
+          (window.modelIds?.includes(model) ?? windowLimitsModel(window, model))),
     )
-      reset = Math.max(reset, end);
-  }
-  return reset;
+    .map(([, hold]) => hold)
+    .toArray();
+}
+
+function modelReset(account: Account, model: string | undefined) {
+  return Math.max(0, ...modelHolds(account, model).map((hold) => hold.reset));
 }
 
 function nextJob(account: Account, waiting: ReadonlySet<string>) {
@@ -735,6 +740,8 @@ const make = Effect.gen(function* () {
     if (!providers) return false;
     const { key } = yield* accountKey(job.instanceId, undefined, job.slot.cwd);
     const pool = launchKey(key, job.model);
+    const { sources, latest } = yield* accountSnapshots(yield* providers.getProviders);
+    const now = yield* Clock.currentTimeMillis;
     const account = accounts.get(pool);
     if (!account) return true;
     const last = rechecks.get(pool);
@@ -742,12 +749,10 @@ const make = Effect.gen(function* () {
       yield* Deferred.await(last.done).pipe(Effect.timeoutOption(RECHECK_WAIT_MS));
       return true;
     }
-    const now = yield* Clock.currentTimeMillis;
-    const holds = [account.quota, ...account.modelResets.values()].filter(
+    const holds = [account.quota, ...modelHolds(account, job.model)].filter(
       (hold): hold is QuotaHold => hold !== undefined && hold.reset > now,
     );
     if (!holds.length) return true;
-    const { sources, latest } = yield* accountSnapshots(yield* providers.getProviders);
     const reports = latest.get(pool) ?? [];
     const readable = reports.find(
       ({ usageLimits }) =>
@@ -775,17 +780,22 @@ const make = Effect.gen(function* () {
     if (now - readAt < (contradicted ? CONTRADICTED_RECHECK_AFTER_MS : RECHECK_AFTER_MS))
       return false;
     const done = Deferred.makeUnsafe<void>();
-    for (const [id, { at }] of rechecks) if (now - at > RECHECK_AFTER_MS) rechecks.delete(id);
-    rechecks.set(pool, { at: now, done });
     // A slow read outlives this start's wait, so the next start still gets its answer.
-    yield* providers
-      .refreshUsageLimits(readable.instanceId)
-      .pipe(
-        Effect.andThen(Effect.flatMap(providers.getProviders, reconcile)),
-        Effect.ignoreCause({ log: true }),
-        Effect.ensuring(Deferred.succeed(done, undefined)),
-        Effect.forkIn(scope),
-      );
+    yield* Effect.uninterruptible(
+      Effect.suspend(() => {
+        for (const [id, { at }] of rechecks) if (now - at > RECHECK_AFTER_MS) rechecks.delete(id);
+        rechecks.set(pool, { at: now, done });
+        return providers
+          .refreshUsageLimits(readable.instanceId)
+          .pipe(
+            Effect.andThen(Effect.flatMap(providers.getProviders, reconcile)),
+            Effect.ignoreCause({ log: true }),
+            Effect.interruptible,
+            Effect.ensuring(Deferred.succeed(done, undefined)),
+            Effect.forkIn(scope),
+          );
+      }),
+    );
     yield* Deferred.await(done).pipe(Effect.timeoutOption(RECHECK_WAIT_MS));
     return true;
   });
