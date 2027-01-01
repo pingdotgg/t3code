@@ -675,6 +675,7 @@ const BACKTICK_RUN_PATTERN = /`+/g;
 function visitLineCodeSpans(
   line: string,
   visit: (open: number, close: number, ticks: number) => void,
+  skipOpaque?: (from: number, limit: number) => number,
 ) {
   const runs = line.includes("`") ? [...line.matchAll(BACKTICK_RUN_PATTERN)] : [];
   if (runs.length < 2) return;
@@ -686,8 +687,17 @@ function visitLineCodeSpans(
   }
   const cursorByLength = new Map<number, number>();
   let textStart = 0;
-  for (let i = 0; i < runs.length; i += 1) {
+  for (let i = 0; i < runs.length;) {
     const run = runs[i]!;
+    if (skipOpaque) {
+      const skippedTo = skipOpaque(textStart, run.index);
+      if (skippedTo > textStart) {
+        textStart = skippedTo;
+        if (textStart >= line.length) return;
+        while (i < runs.length && runs[i]!.index < textStart) i += 1;
+        continue;
+      }
+    }
     let backslashes = 0;
     while (run.index - backslashes > textStart && line[run.index - backslashes - 1] === "\\") {
       backslashes += 1;
@@ -699,9 +709,12 @@ function visitLineCodeSpans(
     while (cursor < candidates.length && candidates[cursor]! <= i) cursor += 1;
     cursorByLength.set(length, cursor);
     const close = candidates[cursor];
-    if (length === 0 || close === undefined) continue;
+    if (length === 0 || close === undefined) {
+      i += 1;
+      continue;
+    }
     visit(run.index, runs[close]!.index, run[0].length);
-    i = close;
+    i = close + 1;
     textStart = runs[close]!.index + runs[close]![0].length;
   }
 }
@@ -768,18 +781,29 @@ function blockquoteContentStart(source: string, marker: number): number {
 function matchMarkdownContainers(
   source: string,
   containers: readonly number[],
+  blockquoteIndices: readonly number[],
   blankEndsItemAt = -1,
 ) {
   let position = 0;
+  let spaceEnd = markdownIndent(source, 0);
   let matched = 0;
-  for (const container of containers) {
-    const indent = markdownIndent(source, position);
-    const first = source[position + indent];
+  let bqIndex = 0;
+  while (matched < containers.length) {
+    const first = source[spaceEnd];
+    if (first === undefined) {
+      const nextBq = blockquoteIndices[bqIndex] ?? containers.length;
+      return {
+        position,
+        matched: blankEndsItemAt >= matched && blankEndsItemAt < nextBq ? blankEndsItemAt : nextBq,
+      };
+    }
+    const container = containers[matched]!;
+    const indent = spaceEnd - position;
     if (container === BLOCKQUOTE) {
       if (indent > 3 || first !== ">") break;
-      position = blockquoteContentStart(source, position + indent);
-    } else if (first === undefined) {
-      if (matched === blankEndsItemAt) break;
+      position = blockquoteContentStart(source, spaceEnd);
+      spaceEnd = position + markdownIndent(source, position);
+      bqIndex += 1;
     } else if (indent >= Math.abs(container)) {
       position += Math.abs(container);
     } else {
@@ -797,10 +821,11 @@ function recoveredListStartsWithParagraph(
   index: number,
   header: string,
   containers: readonly number[],
+  blockquoteIndices: readonly number[],
 ): boolean {
   for (let next = index + 1; next < lines.length; next += 1) {
     const source = expandMarkdownLine(lines[next]!);
-    const { position, matched } = matchMarkdownContainers(source, containers);
+    const { position, matched } = matchMarkdownContainers(source, containers, blockquoteIndices);
     if (matched < containers.length) break;
     const indent = markdownIndent(source, position);
     const content = source.slice(position + indent);
@@ -852,18 +877,59 @@ export function extractInlineCodeSpans(text: string): string[] {
 }
 
 /** Fenced and indented code lines, and inline code that closes on its own line, in text order. */
-export function markdownCodeRanges(text: string) {
+export function markdownCodeRanges(
+  text: string,
+  opaque: ReadonlyArray<{ readonly start: number; readonly end: number }> = [],
+) {
   const ranges: Array<{ start: number; end: number }> = [];
   if (!/`|~~~| {4}|\t/.test(text)) return ranges;
-  visitMarkdownLines(normalizeLoneCarriageReturns(text), (line, start, code) => {
-    if (code) {
-      ranges.push({ start, end: start + line.length });
-      return;
+  // Updated inline during the scan rather than pre-masking, so an opaque span opened inside
+  // Markdown code cannot hide a real closing fence.
+  const mask = opaque.length > 0 ? { until: 0 } : undefined;
+  let next = 0;
+  let lineStart = 0;
+  let lineEnd = 0;
+  let lineCursor = 0;
+  const skipOpaque = (from: number, limit: number) => {
+    let cursor = Math.max(lineStart + from, lineCursor, mask!.until);
+    const docLimit = lineStart + limit;
+    while (next < opaque.length && opaque[next]!.start < docLimit) {
+      const item = opaque[next]!;
+      next += 1;
+      if (item.start < cursor) continue;
+      cursor = item.end;
+      if (item.end > lineEnd) {
+        mask!.until = item.end;
+        lineCursor = item.end;
+        return lineEnd - lineStart;
+      }
     }
-    visitLineCodeSpans(line, (open, close, ticks) => {
-      ranges.push({ start: start + open, end: start + close + ticks });
-    });
-  });
+    lineCursor = cursor;
+    return cursor - lineStart;
+  };
+  visitMarkdownLines(
+    normalizeLoneCarriageReturns(text),
+    (line, start, code) => {
+      lineStart = start;
+      lineEnd = start + line.length;
+      if (code) {
+        ranges.push({ start, end: lineEnd });
+        return;
+      }
+      lineCursor = start;
+      visitLineCodeSpans(
+        line,
+        (open, close, ticks) => {
+          lineCursor = start + close + ticks;
+          ranges.push({ start: start + open, end: lineCursor });
+        },
+        mask ? skipOpaque : undefined,
+      );
+      if (mask) skipOpaque(0, line.length);
+    },
+    false,
+    mask,
+  );
   return ranges;
 }
 
@@ -883,9 +949,21 @@ export function visitMarkdownLines(
     containerLine?: number,
   ) => void,
   blankHtmlComments = false,
+  mask?: { until: number },
 ): boolean {
   // Open containers, outermost first: blockquotes, indented content, and recovered list code.
   const containers: number[] = [];
+  const blockquoteIndices: number[] = [];
+  const recoveredListCodeIndices: number[] = [];
+  const truncateContainers = (length: number) => {
+    containers.length = length;
+    while (blockquoteIndices.length > 0 && blockquoteIndices.at(-1)! >= length) {
+      blockquoteIndices.pop();
+    }
+    while (recoveredListCodeIndices.length > 0 && recoveredListCodeIndices.at(-1)! >= length) {
+      recoveredListCodeIndices.pop();
+    }
+  };
   let fence: { marker: string; indented: boolean } | null = null;
   // An HTML block comment runs to its `-->`, past blank lines and fences.
   let comment = false;
@@ -919,14 +997,21 @@ export function visitMarkdownLines(
     paragraph = false;
   };
   const lines = text.split("\n");
-  for (const [index, line] of lines.entries()) {
+  for (const [index, rawLine] of lines.entries()) {
     const previousTable = table;
     table = undefined;
     const start = lineStart;
-    lineStart += line.length + 1;
+    lineStart += rawLine.length + 1;
+    const maskEnd = mask ? Math.min(rawLine.length, Math.max(0, mask.until - start)) : 0;
+    const line = maskEnd > 0 ? "x".repeat(maskEnd) + rawLine.slice(maskEnd) : rawLine;
     const source = expandMarkdownLine(line);
     const containerCount = containers.length;
-    const prefix = matchMarkdownContainers(source, containers, emptyItemDepth - 1);
+    const prefix = matchMarkdownContainers(
+      source,
+      containers,
+      blockquoteIndices,
+      emptyItemDepth - 1,
+    );
     const { matched } = prefix;
     let { position } = prefix;
     emptyItemDepth = 0;
@@ -972,7 +1057,7 @@ export function visitMarkdownLines(
         paragraph &&
         content !== "" &&
         !(blankHtmlComments && indent <= 3 && content.startsWith("<!--")) &&
-        containers.lastIndexOf(RECOVERED_LIST_CODE) < matched &&
+        (recoveredListCodeIndices.at(-1) ?? -1) < matched &&
         (indent >= 4 ||
           (!PARAGRAPH_INTERRUPTION_PATTERN.test(content) &&
             !FOOTNOTE_DEFINITION_PATTERN.test(content)))
@@ -980,7 +1065,7 @@ export function visitMarkdownLines(
         visit(line, start, false, undefined, index);
         continue;
       }
-      containers.length = matched;
+      truncateContainers(matched);
       paragraph = false;
       indentedCode = false;
     }
@@ -1019,6 +1104,7 @@ export function visitMarkdownLines(
         break;
       }
       if (content[0] === ">") {
+        blockquoteIndices.push(containers.length);
         containers.push(BLOCKQUOTE);
         position = blockquoteContentStart(source, position + indent);
         paragraph = false;
@@ -1066,8 +1152,9 @@ export function visitMarkdownLines(
         if (
           !emptyItem &&
           padding > 5 &&
-          recoveredListStartsWithParagraph(lines, index, content, containers)
+          recoveredListStartsWithParagraph(lines, index, content, containers, blockquoteIndices)
         ) {
+          recoveredListCodeIndices.push(containers.length);
           containers.push(RECOVERED_LIST_CODE);
           visit(line, start, false, "start");
           paragraph = true;

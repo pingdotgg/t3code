@@ -1,4 +1,3 @@
-import { nextCodeFence } from "./composerCodeFence.ts";
 import { collectComposerContextReferences } from "./composerContextReferences.ts";
 import { composerFileLinkPath } from "./composerTrigger.ts";
 import { markdownCodeRanges, SCRIPT_PUNCTUATION } from "./markdownLinks.ts";
@@ -65,28 +64,37 @@ export const SKILL_MENTION_PATTERN = new RegExp(
   "gu",
 );
 
-/** `items` must be in text order. */
-function excludeMarkdownCode<T extends { readonly start: number; readonly end: number }>(
-  text: string,
-  items: ReadonlyArray<T>,
-): T[] {
-  if (items.length === 0) return [];
-  const lastEnd = items.reduce((end, item) => Math.max(end, item.end), 0);
-  const lineEnd = text.indexOf("\n", lastEnd);
-  const source = lineEnd === -1 ? text : text.slice(0, lineEnd);
-  return excludeOverlappingRanges(items, markdownCodeRanges(source));
+const QUOTED_MENTION_SOURCE = String.raw`@"((?:\\.|[^"\\])+)"`;
+const QUOTED_MENTION_REGEX = new RegExp(String.raw`(^|\s)${QUOTED_MENTION_SOURCE}(?=\s|$)`, "g");
+
+function collectQuotedMentionRanges(text: string): Array<{ start: number; end: number }> {
+  const ranges: Array<{ start: number; end: number }> = [];
+  for (const match of text.matchAll(QUOTED_MENTION_REGEX)) {
+    const prefix = match[1] ?? "";
+    ranges.push({ start: match.index + prefix.length, end: match.index + match[0].length });
+  }
+  return ranges;
 }
 
-/** Skills named in Markdown source. In code, `$name` is a variable. */
+/** Ranges where `$skill` tokens are literal: Markdown code and accepted quoted file mentions. */
+export function skillMentionExcludedRanges(text: string): Array<{ start: number; end: number }> {
+  const quoted = text.includes('@"') ? collectQuotedMentionRanges(text) : [];
+  const code = markdownCodeRanges(text, quoted);
+  if (quoted.length === 0) return code;
+  const acceptedQuoted = excludeOverlappingRanges(quoted, code);
+  if (acceptedQuoted.length === 0) return code;
+  return [...code, ...acceptedQuoted].sort((a, b) => a.start - b.start);
+}
+
+/** Skills named in Markdown source. In code or quoted file mentions, `$name` is literal. */
 export function matchSkillMentions(text: string) {
-  return excludeMarkdownCode(
-    text,
-    Array.from(text.matchAll(SKILL_MENTION_PATTERN), (match) => ({
-      name: match[2] ?? "",
-      start: match.index + (match[1]?.length ?? 0),
-      end: match.index + match[0].length,
-    })),
-  );
+  const items = Array.from(text.matchAll(SKILL_MENTION_PATTERN), (match) => ({
+    name: match[2] ?? "",
+    start: match.index + (match[1]?.length ?? 0),
+    end: match.index + match[0].length,
+  }));
+  if (items.length === 0) return [];
+  return excludeOverlappingRanges(items, skillMentionExcludedRanges(text));
 }
 
 /** Rewrites the skills `matchSkillMentions` finds; `undefined` keeps one as written. */
@@ -103,7 +111,10 @@ export function replaceSkillMentions(text: string, replace: (name: string) => st
 // Markers that wrap a formula from the left: `($x$)`, `（$x$）`, `**$a + b$**`.
 const FORMULA_OPEN_MARKERS = "(（*~";
 const WRAPPED_FORMULA_REGEX = /\$\$[^$]+\$\$|\$(?!\s)[^$\r\n]*[^$\s]\$/y;
-const MENTION_TOKEN_REGEX = /(^|\s)@(?:"((?:\\.|[^"\\])*)"|([^\s@"]+))(?=\s)/g;
+const MENTION_TOKEN_REGEX = new RegExp(
+  String.raw`(^|\s)(?:${QUOTED_MENTION_SOURCE}|@([^\s@"]+))(?=\s)`,
+  "g",
+);
 // Bound unmatched-bracket rescans to avoid quadratic work; only basenames survive, and common filesystems cap them at 255.
 const MAX_FILE_LINK_LABEL_LENGTH = 512;
 // Sentence punctuation typed after a chip, as in `[a.md](a.md). Thanks`, is not part of the link, nor are bold, italic or strikethrough markers (`**[a.md](a.md)**`) or wrapping parentheses (`([a.md](a.md))`) or guillemets, single guillemets and German or Danish quotes (`«[a.md](a.md)»`, `‹[a.md](a.md)›`, `„[a.md](a.md)“`).
@@ -439,16 +450,16 @@ export function collectComposerInlineTokens(
   }
 
   // Before the formula scan, which a text whose only tokens are variables in code then skips.
-  const matches = [
-    ...excludeMarkdownCode(
-      text,
-      found.filter((token) => token.type !== "skill"),
-    ),
-    ...excludeMarkdownCode(
-      text,
-      found.filter((token) => token.type === "skill"),
-    ),
-  ];
+  const quotedMentions =
+    found.length > 0 && text.includes('@"')
+      ? found
+          .filter((token) => token.type === "mention" && token.source.startsWith('@"'))
+          .sort((left, right) => left.start - right.start || right.end - left.end)
+      : [];
+  const matches =
+    found.length === 0
+      ? []
+      : excludeOverlappingRanges(found, markdownCodeRanges(text, quotedMentions));
 
   // TeX can contain literal skill and file tokens, especially inside \text{}.
   // They remain formula source rather than becoming composer context chips.
@@ -462,26 +473,9 @@ export function collectComposerInlineTokens(
   );
   const resolved: ComposerInlineToken[] = [];
   let cursor = 0;
-  let lineStart = 0;
-  let fence: string | undefined;
   for (const token of sorted) {
     if (token.start < cursor) {
       continue;
-    }
-    // A quoted path opened inside a code block must not swallow the closing fence, while
-    // fence lines inside a real multi-line chip are part of its path.
-    if (token.source.includes("\n")) {
-      for (
-        let lineEnd = text.indexOf("\n", lineStart);
-        lineEnd !== -1 && lineEnd < token.start;
-        lineEnd = text.indexOf("\n", lineStart)
-      ) {
-        fence = nextCodeFence(text.slice(lineStart, lineEnd), fence);
-        lineStart = lineEnd + 1;
-      }
-      if (fence) continue;
-      const nextBreak = text.indexOf("\n", token.end);
-      lineStart = nextBreak === -1 ? text.length : nextBreak + 1;
     }
     resolved.push(token);
     cursor = token.end;
