@@ -600,6 +600,20 @@ describe("t3_worktree_handoff", () => {
 });
 
 describe("t3_worktree_status", () => {
+  it.effect("reports no branch after detaching HEAD in the thread worktree", () => {
+    const harness = makeHarness({
+      thread: { branch: "feature/start", worktreePath: "/worktrees/project/feature/start" },
+      currentBranch: null,
+    });
+    return Effect.gen(function* () {
+      const service = yield* WorktreeMcpService.WorktreeMcpService;
+      const result = yield* service.status(harness.scope);
+      expect(result.attached).toBe(true);
+      expect(result.branch).toBeNull();
+      expect(harness.refreshAfterCheckout).not.toHaveBeenCalled();
+    }).pipe(Effect.provide(harness.layer));
+  });
+
   // regression: #51676 status returned the recorded branch after the agent switched it in the shell
   it.effect("reports the branch Git has checked out in the thread's worktree", () => {
     const harness = makeHarness({

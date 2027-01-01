@@ -563,8 +563,18 @@ const make = Effect.gen(function* () {
       // The record follows HEAD only while a client watches it or at turn end; ask Git instead.
       const checkedOutBranch =
         worktreePath === null
-          ? null
-          : yield* gitWorkflow.currentBranch(worktreePath).pipe(Effect.orElseSucceed(() => null));
+          ? recordedBranch
+          : yield* gitWorkflow.currentBranch(worktreePath).pipe(
+              // A detached HEAD has no branch. Keep the record only if the checkout is unavailable.
+              Effect.filterOrElse(
+                (branch) => branch !== null || recordedBranch === null,
+                () =>
+                  gitWorkflow
+                    .repositoryRoot(worktreePath)
+                    .pipe(Effect.map((root) => (root === null ? recordedBranch : null))),
+              ),
+              Effect.orElseSucceed(() => recordedBranch),
+            );
       if (
         worktreePath !== null &&
         checkedOutBranch !== null &&
@@ -577,7 +587,7 @@ const make = Effect.gen(function* () {
       const result: WorktreeMcpStatusResult = {
         attached: worktreePath !== null,
         worktreePath,
-        branch: checkedOutBranch ?? recordedBranch,
+        branch: checkedOutBranch,
         projectWorkspaceRoot: project.workspaceRoot,
         defaultStartFromOrigin,
       };
