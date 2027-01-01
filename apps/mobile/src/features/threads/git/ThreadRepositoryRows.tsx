@@ -133,6 +133,7 @@ function OtherRepositoryRows(props: {
  * folder. Folded rows are not rendered, so they hold no subscription.
  */
 export function ThreadRepositoryRows(props: {
+  readonly isWorktree: boolean;
   readonly threadRef: ScopedThreadRef;
   readonly projectId: ProjectId;
   /** The thread's own folder, which has its own Git controls when it is a repository. */
@@ -168,6 +169,7 @@ export function ThreadRepositoryRows(props: {
     changed: structure === null ? [] : threadChangedRepositories(structure.projection),
     pinned,
     threadCwd: props.threadCwd,
+    isWorktree: props.isWorktree,
     showAll,
     taskFolder,
     reachesTracked: props.reachesTracked,

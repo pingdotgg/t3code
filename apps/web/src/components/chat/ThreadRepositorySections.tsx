@@ -53,6 +53,7 @@ interface ThreadRepositorySectionsProps {
   isServerThread: boolean;
   /** The thread's own folder, which has its own Git controls when it is a repository. */
   threadCwd: string | null;
+  isWorktree: boolean;
   /**
    * The thread's task folder. Its repositories are then the only ones listed, each bound to the
    * thread's own worktree of it, and adding one creates that worktree.
@@ -292,6 +293,7 @@ export function ThreadRepositorySections(props: ThreadRepositorySectionsProps) {
     changed: structure === null ? [] : threadChangedRepositories(structure.projection),
     pinned,
     threadCwd: props.threadCwd,
+    isWorktree: props.isWorktree,
     showAll,
     taskFolder,
     reachesTracked: props.reachesTracked,

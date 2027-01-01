@@ -492,6 +492,7 @@ function GitOverviewSheetContent(props: GitOverviewSheetProps) {
           threadRef={threadRef}
           projectId={selectedThreadProject.id}
           threadCwd={selectedThreadCwd}
+          isWorktree={selectedThreadWorktreePath !== null}
           taskFolder={taskFolder}
           reachesTracked={reachesTracked}
           onTaskFolderChange={taskFolderQuery.refresh}

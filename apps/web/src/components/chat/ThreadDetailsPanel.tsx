@@ -313,6 +313,7 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
               projectId={props.projectId}
               isServerThread={props.isServerThread}
               threadCwd={props.gitCwd}
+              isWorktree={props.worktreePath !== null}
               taskFolder={taskFolder}
               reachesTracked={props.worktreePath === null ? tracksFolders : taskFolder !== null}
               onTaskFolderChange={taskFolderQuery.refresh}

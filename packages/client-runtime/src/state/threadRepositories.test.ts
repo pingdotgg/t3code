@@ -200,7 +200,7 @@ describe("threadRepositorySections", () => {
     // A worktree thread reads its own checkouts, never the shared ones.
     expect(
       threadGitRepositories({
-        changed: [{ repositoryPath: "/work/api", name: "api", cwd: "/work/api" }],
+        changed: [...changed, { repositoryPath: "/work/api", name: "api", cwd: "/work/api" }],
         taskFolder: {
           repositories: [{ repositoryPath: "/work/api", worktreePath: "/wt/api", name: "api" }],
         },
@@ -208,6 +208,40 @@ describe("threadRepositorySections", () => {
         threadCwd: "/wt",
       }),
     ).toEqual([{ repositoryPath: "/work/api", name: "api", cwd: "/wt/api" }]);
+  });
+
+  it("drops the previous checkout from live changes and details after a worktree handoff", () => {
+    const projection = {
+      checkpoints,
+      checkpointScopes: [
+        ...scopes,
+        scope("scope-current", "/wt/task/vendor", {}),
+        scope("scope-other", "/wt/task-old/vendor", {}),
+      ],
+    };
+    const current = { threadCwd: "/wt/task", isWorktree: true, taskFolder: null };
+    const checkout = resolveThreadGitCheckout({
+      ...current,
+      projection,
+      folders: null,
+      threadFolderIsRepo: true,
+      repositoryPath: "/work/wrapper/web",
+      isPending: false,
+      discoveryError: null,
+    });
+    expect(checkout.gitCwd).toBe("/wt/task");
+    expect(checkout.gitRepositories.map((repo) => repo.cwd)).toEqual(["/wt/task/vendor"]);
+    const sections = threadRepositorySections({
+      ...current,
+      changed: threadChangedRepositories(projection),
+      pinned: [{ repositoryPath: "/work/shared", name: "shared" }],
+      reachesTracked: false,
+      showAll: true,
+    });
+    expect(sections.visible.map((repo) => repo.cwd)).toEqual(["/wt/task/vendor"]);
+    expect(
+      threadRepositoryScopes(projection).some((repo) => repo.cwd === "/work/wrapper/web"),
+    ).toBe(true);
   });
 
   it("reviews an explicitly chosen tracked checkout even before a turn changes it", () => {
