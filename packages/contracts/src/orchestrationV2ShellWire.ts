@@ -123,6 +123,7 @@ export const THREAD_SHELL_WIRE_POLICY = {
   activeOrderAt: "keep",
   tags: "keep",
   group: "keep",
+  captain: "keep",
   toolOverrides: "keep",
   lastResultAt: "null",
   lastVisitedAt: "null",

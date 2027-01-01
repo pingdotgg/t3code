@@ -249,6 +249,53 @@ describe("Spec: Steering & Completion Races", () => {
     );
   });
 
+  it.effect.each([
+    {
+      steer: "the provider refused",
+      outcome: (t1: Parameters<typeof Provider.turnCompleted>[0]) => [
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.fail(Provider.steerTurn, Provider.steerError("turn already completed")),
+      ],
+    },
+    {
+      steer: "the provider refused after reporting the turn interrupted",
+      outcome: (t1: Parameters<typeof Provider.turnCompleted>[0]) => [
+        Story.emit(Provider.turnInterrupted(t1)),
+        Story.fail(Provider.steerTurn, Provider.steerError("turn already interrupted")),
+      ],
+    },
+    {
+      steer: "the provider never answered",
+      outcome: () => [Story.advance("2 seconds")],
+    },
+  ])("[#70902] Stop marks a steer $steer as cancelled and says so", ({ outcome }) => {
+    const t1 = Thread.ref("stop-refused-steer-visible");
+    return story(
+      Story.runningTurn(t1, "first"),
+      Story.when(Thread.steer(t1, "redirect")),
+      Story.call(Provider.steerTurn, { threadId: t1, text: "redirect" }),
+      Story.when(Thread.stop(t1)),
+      Story.call(Provider.interruptTurn, { threadId: t1 }),
+      Story.succeed(Provider.interruptTurn),
+      ...outcome(t1),
+      Story.runs(t1, ["interrupted"]),
+      Story.projection(t1, (p) => {
+        const steer = p.turnItems.find(
+          (item) => item.type === "user_message" && item.inputIntent === "steer",
+        );
+        const notices = p.turnItems.flatMap((item) =>
+          item.type === "system_notice" && item.title === "Steer delivery not confirmed"
+            ? [item.message]
+            : [],
+        );
+        assert.deepEqual(
+          { steer: steer?.status, notices: notices.length, text: notices[0]?.includes("redirect") },
+          { steer: "cancelled", notices: 1, text: true },
+        );
+      }),
+    );
+  });
+
   it.effect(
     "queues a steering message until turn completion when the provider declines steering",
     () => {
@@ -700,7 +747,7 @@ describe("Spec: Thread Stop & Held Queues", () => {
   );
 
   it.effect(
-    "reaches the provider with Stop even while a steer on the same turn is still in flight",
+    "reaches the provider with an answer and Stop even while a steer on the same turn is still in flight",
     () => {
       const t1 = Thread.ref("stop-overtakes-steer");
       return story(
@@ -710,12 +757,25 @@ describe("Spec: Thread Stop & Held Queues", () => {
         Story.when(Thread.steer(t1, "slow steer")),
         Story.call(Provider.steerTurn, { threadId: t1, text: "slow steer" }),
 
+        // The provider may hold the steer until the user answers, so the answer goes first,
+        // past a title update queued behind that steer too.
+        Story.when(Thread.updateMetadata(t1, { title: "Renamed" })),
+        Story.emit(Provider.userInputRequest(t1, { id: "held-question" })),
+        Story.when(Thread.respond(t1, "held-question", { answers: { q: "Yes" } })),
+        Story.call(Provider.respondToRuntimeRequest, {
+          threadId: t1,
+          requestId: RuntimeRequestId.make("held-question"),
+        }),
+        Story.succeed(Provider.respondToRuntimeRequest),
+
         // Stop must NOT wait for steerTurn to return; interruptTurn reaches the provider immediately.
         Story.when(Thread.stop(t1)),
         Story.turnInterrupts(t1),
 
         // Once the slow steer RPC eventually returns, the thread stays cleanly interrupted.
         Story.succeed(Provider.steerTurn),
+        Story.call(Provider.applyThreadTitle, { threadId: t1, title: "Renamed" }),
+        Story.succeed(Provider.applyThreadTitle),
         Story.runs(t1, ["interrupted"]),
       );
     },

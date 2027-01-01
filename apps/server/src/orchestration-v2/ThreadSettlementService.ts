@@ -1,6 +1,5 @@
 import {
   backgroundWorkHoldsCompletion,
-  isPullRequestWatchTask,
   turnItemUpdateCanEndBackgroundWork,
 } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { resolveProjectScripts, settleProjectScript } from "@t3tools/shared/projectScripts";
@@ -12,6 +11,7 @@ import {
   isOrchestrationV2WorkActive,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2ThreadShell,
+  type OrchestrationV2ThreadShellSnapshot,
 } from "@t3tools/contracts/orchestrationV2";
 import type { ThreadPullRequestSnapshot } from "@t3tools/contracts/threadPullRequest";
 import { makeDrainableWorker } from "@t3tools/shared/DrainableWorker";
@@ -271,10 +271,11 @@ export function isAutoSettlementCandidate(
   // A guest is waiting on the owner; settling would hide the Request.
   if ((thread.pendingGuestMessageCount ?? 0) > 0) return false;
   if (thread.activityRunStatus != null) return false;
-  const pendingTasks = thread.pendingBackgroundTasks ?? [];
-  if (backgroundWorkHoldsCompletion(pendingTasks)) return false;
-  // Settling ends a watch, which would silently drop a reviewer's later comments.
-  if (pendingTasks.some(isPullRequestWatchTask)) return false;
+  if (backgroundWorkHoldsCompletion(thread.pendingBackgroundTasks ?? [])) return false;
+  // Settling ends a watch, which would silently drop a reviewer's later comments. Read the links:
+  // pending tasks leave watches out while a run is queued.
+  if (visibleThreadPullRequests(thread.pullRequests ?? []).some((link) => link.watch !== undefined))
+    return false;
   return !threadHasQueuedTurnStart(thread, nowMs);
 }
 
@@ -472,7 +473,8 @@ export const make = Effect.gen(function* () {
     const completedRunId = threadId === undefined ? undefined : completedRunIds.get(threadId);
     if (threadId !== undefined) completedRunIds.delete(threadId);
     const settlesWithoutTimer = (thread: ProjectionStore.ProjectionSettlementCandidate) =>
-      isDelegatedAppThread(thread) ||
+      // One a captain took over is still the user's thread, and settles like it.
+      (isDelegatedAppThread(thread) && thread.takenOver == null) ||
       (thread.latestRunQuiet === true && thread.latestRunId === completedRunId);
     // A thread that is not a candidate now (still running) must not keep a merged PR's quiet entry.
     if (mergedPullRequest !== null) yield* pauseQuietReads();
@@ -488,6 +490,8 @@ export const make = Effect.gen(function* () {
     // Merge events resweep all candidates because unlinked threads settle through branch lookup.
     const candidates = threads.filter(
       (thread) =>
+        // A captain is where the user finds its threads, however long it has nothing to say.
+        thread.captain == null &&
         (automaticSettlementEnabled || settlesWithoutTimer(thread)) &&
         isAutoSettlementCandidate(thread, nowMs),
     );
@@ -918,7 +922,11 @@ export const make = Effect.gen(function* () {
   // Scripts waiting for the last open thread in their worktree, bound to that worktree.
   const heldSettleScripts = new Map<
     ThreadId,
-    { readonly worktreePath: string; readonly settledAt: DateTime.Utc }
+    {
+      readonly worktreePath: string;
+      readonly settledAt: DateTime.Utc;
+      readonly damageLogged: boolean;
+    }
   >();
 
   // Skip settle scripts in shared checkouts where other threads may still work.
@@ -987,10 +995,28 @@ export const make = Effect.gen(function* () {
         );
         if (parent?.worktreePath === worktreePath) return yield* dequeue;
       }
-      const worktree = yield* projections.getShellSnapshot({ worktreePath });
+      const isUsed = (worktree: OrchestrationV2ThreadShellSnapshot) =>
+        worktreeUsedByOtherThread(threadId, worktree);
+      const { worktree, unknownThreadIds } = yield* projections.getWorktreeUse(
+        thread.projectId,
+        worktreePath,
+        isUsed,
+      );
+      // A thread whose damaged row hides its worktree may work in this one.
+      const damageLogged = heldIn !== undefined && held?.damageLogged === true;
+      if (unknownThreadIds.length > 0 && !damageLogged) {
+        yield* Effect.logWarning(
+          "settle script waits: a damaged thread may still use the worktree",
+          { threadId, worktreePath, damagedThreadIds: unknownThreadIds },
+        );
+      }
       // Stays queued: the last thread to leave the worktree retries it.
-      if (worktreeUsedByOtherThread(threadId, worktree)) {
-        heldSettleScripts.set(threadId, { worktreePath, settledAt: queuedAt });
+      if (unknownThreadIds.length > 0 || isUsed(worktree)) {
+        heldSettleScripts.set(threadId, {
+          worktreePath,
+          settledAt: queuedAt,
+          damageLogged: damageLogged || unknownThreadIds.length > 0,
+        });
         return;
       }
       const primary = { at: settledAtMs, pendingWrites: 1, waiting: false };
