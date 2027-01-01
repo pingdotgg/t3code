@@ -5,6 +5,7 @@ import {
   type PendingSubagentRequest,
   presentThreadShell,
 } from "@t3tools/client-runtime/state/models";
+import { hiddenProjectKeysAtom } from "../state/server";
 import { resolveThreadAlertKinds } from "@t3tools/client-runtime/state/thread-alert-kinds";
 import { isShownUnderParent } from "@t3tools/client-runtime/state/threads";
 import type { AnyRouter } from "@tanstack/react-router";
@@ -63,6 +64,7 @@ import { hasUnseenPermissionDenial } from "@t3tools/client-runtime/state/thread-
 import { selectProjectGroupingSettings } from "@t3tools/client-runtime/state/project-grouping";
 import {
   buildSidebarProjectSnapshots,
+  resolveHiddenProjectRefs,
   resolveSidebarProjectScope,
 } from "../sidebarProjectGrouping";
 import { useUiStateStore } from "../uiStateStore";
@@ -763,13 +765,16 @@ export function startThreadNotifications(
 
   const syncSidebarScope = () => {
     const { sidebarExcludedEnvironmentIds, sidebarProjectScopeKeys } = useUiStateStore.getState();
+    const hiddenProjectKeys = registry.get(hiddenProjectKeysAtom);
     excludedEnvironmentIds = new Set(sidebarExcludedEnvironmentIds);
     const settings = selectProjectGroupingSettings(getClientSettings());
+    const projects = registry.get(environmentProjects.projectsAtom);
     const groups = buildSidebarProjectSnapshots(
       {
-        projects: registry.get(environmentProjects.projectsAtom),
+        projects,
         settings,
         excludedEnvironmentIds,
+        hiddenProjectRefs: resolveHiddenProjectRefs({ projects, settings, hiddenProjectKeys }),
         groupScratchProjects: true,
         primaryEnvironmentId: registry.get(primaryEnvironmentIdAtom),
         resolveEnvironmentLabel: () => null,
@@ -795,6 +800,7 @@ export function startThreadNotifications(
   const unsubscribeProjects = [
     registry.subscribe(environmentProjects.projectsAtom, syncSidebarScope),
     registry.subscribe(primaryEnvironmentIdAtom, syncSidebarScope),
+    registry.subscribe(hiddenProjectKeysAtom, syncSidebarScope),
   ];
   const onSettings = () => {
     // A failed read leaves the default mode off. Only saved settings can withdraw retained toasts.

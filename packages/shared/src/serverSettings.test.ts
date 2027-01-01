@@ -611,6 +611,19 @@ describe("synchronized model preferences", () => {
     providerModelPreferences: { [provider]: { hiddenModels: ["astra"], modelOrder: ["sol"] } },
   };
 
+  it("applies project visibility changes to the saved list, not a client's stale copy", () => {
+    const hide = (settings: ServerSettings, keys: string[], hidden: boolean) =>
+      applyServerSettingsPatch(settings, { setProjectHidden: { keys, hidden } });
+    const both = hide(
+      hide(DEFAULT_SERVER_SETTINGS, ["work", "studio:/work"], true),
+      ["game"],
+      true,
+    );
+
+    expect(both.hiddenProjectKeys).toEqual(["work", "studio:/work", "game"]);
+    expect(hide(both, ["work", "studio:/work"], false).hiddenProjectKeys).toEqual(["game"]);
+  });
+
   it("preserves unrelated models and providers during bulk visibility and order edits", () => {
     const otherProvider = ProviderInstanceId.make("claude_work");
     const initial = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {

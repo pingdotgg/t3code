@@ -51,6 +51,7 @@ import { environmentSummaries } from "../state/presentation";
 import { environmentServerConfigsAtom } from "../state/server";
 import { resolveThreadRouteTarget } from "../threadRoutes";
 import { legacyProjectCwdPreferenceKey, useUiStateStore } from "../uiStateStore";
+import { useHiddenProjectRefs, withoutHiddenProjects } from "./useHiddenProjects";
 import { getClientSettings, useClientSettings } from "./useSettings";
 import { getLocalStorageItem, useLocalStorage } from "./useLocalStorage";
 import * as Schema from "effect/Schema";
@@ -513,7 +514,7 @@ export function useHandleNewThread() {
   const handleNewThread = useNewThreadHandler();
   const groupingSettings = useClientSettings(selectProjectGroupingSettings);
   const defaultProjectRef = resolveDefaultProjectRef(
-    projects,
+    withoutHiddenProjects(projects, useHiddenProjectRefs()),
     projectOrder,
     lastUsedProjectKey,
     defaultProjectFallbackReady,

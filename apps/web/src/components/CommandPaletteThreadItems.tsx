@@ -27,6 +27,7 @@ import {
   type ProviderInstanceEntry,
 } from "../providerInstances";
 import { readThreadShell, usePaletteThreadShells } from "../state/entities";
+import { useHiddenProjectRefs } from "../hooks/useHiddenProjects";
 import { useEnvironments } from "../state/environments";
 import { environmentPresentations } from "../state/presentation";
 import { primaryEnvironmentIdAtom } from "../state/primaryEnvironment";
@@ -154,7 +155,14 @@ function useThreadActionItems(input: {
   const { activeThread, runThread } = input;
   const messages = useMessages();
   const gt = useGT();
-  const threads = usePaletteThreadShells();
+  const allThreads = usePaletteThreadShells();
+  const hiddenProjectRefs = useHiddenProjectRefs();
+  const threads =
+    hiddenProjectRefs.size === 0
+      ? allThreads
+      : allThreads.filter(
+          (thread) => !hiddenProjectRefs.has(`${thread.environmentId}:${thread.projectId}`),
+        );
   const { projectEnvironmentLocationById } = useEnvironmentLookups();
   const providerEntryByEnvironmentAndInstanceId = useAtomValue(
     providerEntryByEnvironmentAndInstanceIdAtom,

@@ -15,6 +15,7 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "../components/
 import { SidebarInset } from "../components/ui/sidebar";
 import { WorkspacePageHeader } from "../components/WorkspacePageHeader";
 import { pickHomeProject } from "../homeDraft";
+import { useHiddenProjectRefs, withoutHiddenProjects } from "../hooks/useHiddenProjects";
 import { useDeadlinePassed } from "../hooks/useDeadline";
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
 import {
@@ -71,7 +72,7 @@ function IndexDraftLanding() {
   const timedOut = useDeadlinePassed(waitingForPrimary ? deadline : null);
 
   const homeProject = pickHomeProject({
-    projects,
+    projects: withoutHiddenProjects(projects, useHiddenProjectRefs()),
     threads,
     connectedEnvironmentIds: connected,
     primary,

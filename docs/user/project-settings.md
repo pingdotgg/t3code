@@ -4,6 +4,8 @@ Use the Settings filter to select a machine or project. **All environments** cha
 
 In **Settings → Projects** pin, archive or restore a project (under **Organize** on mobile). Connect every machine with that project first. Archiving keeps threads, files and settings.
 
+Under **Visibility** (web and desktop) turn an environment off to hide the project and its threads in the app on that machine, for example to keep work projects off a personal computer. You can set every connected environment from any of them. The mobile app and app.t3.codes show every project.
+
 ## Worktree settings
 
 In **Settings → Worktrees**, choose branch naming, submodule depth and the location for new worktrees. If a folder inside another repo can't start a worktree, add the repo root or initialize and commit a separate repo there.

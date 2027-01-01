@@ -1,3 +1,4 @@
+import { useHiddenProjectRefs } from "~/hooks/useHiddenProjects";
 import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
 import {
   pullRequestProjectRefKey,
@@ -74,6 +75,7 @@ export function usePullRequestScope(
 ) {
   const { environments } = useEnvironments();
   const allProjects = useProjects();
+  const hiddenProjectRefs = useHiddenProjectRefs();
   const projectsKnown = useAllEnvironmentShellsBootstrapped();
   const capableEnvironments = environments
     .filter((environment) => environment.serverConfig !== null)
@@ -94,12 +96,23 @@ export function usePullRequestScope(
   const projects = allProjects.filter(
     (project) => !project.isScratch && environmentIds.includes(project.environmentId),
   );
+  // Links still resolve against every project, so one to a hidden project opens.
+  const isHidden = (project: (typeof projects)[number]) =>
+    hiddenProjectRefs.has(`${project.environmentId}:${project.id}`);
+  const visibleProjects = projects.filter((project) => !isHidden(project));
+  const narrowedEnvironmentIds = new Set(
+    projects.filter(isHidden).map((project) => project.environmentId),
+  );
   const environmentLabels = new Map(
     environments.map((environment) => [environment.environmentId, environment.label] as const),
   );
   const scopedProjectId = resolveProjectScope(search.projectId, projects, projectsKnown);
   const scopedProject = findScopedProject(projects, scopedEnvironmentId, scopedProjectId);
-  const scopedProjects = pullRequestFilterProjects(projects, environmentLabels, scopedProject);
+  const scopedProjects = pullRequestFilterProjects(
+    visibleProjects,
+    environmentLabels,
+    scopedProject,
+  );
 
   const selectedHost = search.selectedHost ?? search.host;
   // A named server still connecting is kept named rather than falling back: falling back while it
@@ -145,7 +158,13 @@ export function usePullRequestScope(
   }> => {
     const plain = queryEnvironmentIds.map((environmentId) => ({ environmentId }));
     if (!projectsKnown || scopedProjectId !== undefined) return plain;
-    return pullRequestProjectQueries(projects, queryEnvironmentIds, availability, unreachable);
+    return pullRequestProjectQueries(
+      visibleProjects,
+      queryEnvironmentIds,
+      availability,
+      unreachable,
+      narrowedEnvironmentIds,
+    );
   };
   const environmentQueries = queriesFor(hostAvailability);
   // What the page reads once a refresh forgets host reads; refresh must refetch these too.
@@ -176,7 +195,11 @@ export function usePullRequestScope(
       : null;
   const expectedHosts = (() => {
     const byHost = new Map<string, PullRequestExpectedHost & { projectKeys: string[] }>();
-    for (const project of scopedProject ? [scopedProject] : scopedProjectId ? [] : projects) {
+    for (const project of scopedProject
+      ? [scopedProject]
+      : scopedProjectId
+        ? []
+        : visibleProjects) {
       const kind = project.repositoryIdentity?.provider;
       if (kind === undefined) continue;
       const host = sourceControlClients.changeRequestHost(project.repositoryIdentity, kind);
