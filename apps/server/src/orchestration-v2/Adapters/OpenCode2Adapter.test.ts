@@ -7034,6 +7034,35 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
+  it.effect("keeps a subagent running when its next prompt was unread as its run failed", () =>
+    Effect.gen(function* () {
+      const { harness, thread } = yield* openResumed([
+        ...launchedAndRunning,
+        ...callAgain(),
+        ev("session.inbox.enqueued", {
+          inboxID: "msg_again",
+          sessionID: CHILD,
+          item: { type: "user", payload: { text: "also" }, delivery: "steer" },
+        }),
+        execFail({ type: "provider", message: "Refused" }, CHILD),
+        subagentReport("msg_failed", "Refused", { state: "error" }),
+        execStart(CHILD),
+        ev("session.inbox.delivered", { sessionID: CHILD, inboxID: "msg_again" }),
+        textEnded("msg_child_2", "SECOND_OK", CHILD),
+        execOk(CHILD),
+        execOk(),
+        subagentReport("msg_report", "SECOND_OK"),
+      ]);
+      yield* thread.startTurn("hi");
+      const again = yield* harness.awaitEventOf(
+        "subagent.updated",
+        (e) => e.subagent.title === "Again" && e.subagent.status !== "running",
+      );
+      assert.deepEqual([again.subagent.status, again.subagent.result], ["completed", "SECOND_OK"]);
+      assert.equal(harness.subagents().find((s) => s.title === "Sleep")?.status, "failed");
+    }),
+  );
+
   it.effect("matches a whitespace-only subagent report after an earlier lost report", () =>
     Effect.gen(function* () {
       const childTool = (id: string) =>

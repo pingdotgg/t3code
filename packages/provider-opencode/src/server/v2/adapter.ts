@@ -273,6 +273,8 @@ interface SubagentCall {
   background: boolean;
   /** The child's turn this call prompted or steered; unset until that turn starts. */
   run: number | undefined;
+  /** Its prompt to a running child, until OpenCode reads it. */
+  unread: string | undefined;
   /** That turn's last text once it ended, which OpenCode sends as the run's report. */
   answer: string | undefined;
   child: ThreadState | undefined;
@@ -3455,14 +3457,25 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         for (const attached of callsAttachedTo(state)) {
           if (attached.run === state.subagent.turns) attached.answer = turn.answer;
         }
-        if (!call.background && terminal.status !== "completed") {
+        // OpenCode starts another run for a prompt that a failed run left unread.
+        const carried =
+          terminal.status === "failed" && !endsBackground
+            ? callsAttachedTo(state).filter((attached) => attached.unread !== undefined)
+            : [];
+        for (const attached of carried) {
+          state.subagent.queued ??= attached.unread;
+          attached.unread = undefined;
+          attached.run = undefined;
+        }
+        if (!call.background && terminal.status !== "completed" && !carried.includes(call)) {
           yield* settleCall(call, terminal.status);
         }
         if (terminal.status === "failed") {
           // Background calls settle when the parent reads a report; failed children have no report.
-          // Fail every attached call so earlier background calls cannot leave phantom work,
+          // Fail every other attached call so earlier background calls cannot leave phantom work,
           // regardless of which call joined last or is still foreground.
           for (const attached of callsAttachedTo(state)) {
+            if (carried.includes(attached)) continue;
             yield* settleCall(attached, terminal.status, terminal.failure.message);
           }
         }
@@ -4002,6 +4015,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         model: null,
         background: false,
         run: undefined,
+        unread: undefined,
         answer: undefined,
         child: undefined,
         status: "running",
@@ -4461,8 +4475,15 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       const childId = stringField(payload.metadata, "childID");
       if (stringField(payload.metadata, "source") !== "subagent" || childId === undefined) return;
       strays.delete(childId);
+      const outcome = reportOutcome(stringField(payload.metadata, "state"));
+      const child = threads.get(childId);
+      // A failed run settled its calls, so its report is not for a call whose run is still to end.
       const open = [...state.calls.values()].filter(
-        (candidate) => candidate.child?.sessionId === childId,
+        (candidate) =>
+          candidate.child?.sessionId === childId &&
+          (outcome !== "failed" ||
+            (candidate.run !== undefined &&
+              (child?.active === undefined || candidate.run !== child.subagent?.turns))),
       );
       const output = subagentOutput(payload.text);
       const started = open
@@ -4484,7 +4505,6 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       const lost = started.flatMap((candidate) =>
         written !== undefined && candidate.run < written ? [candidate.call] : [],
       );
-      const outcome = reportOutcome(stringField(payload.metadata, "state"));
       state.reports.set(inboxId, {
         inboxId,
         childId,
@@ -4999,12 +5019,22 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           state.abortedSends.set(event.data.inboxID, true);
         }
       }
-      if (
-        event.type === "session.inbox.enqueued" &&
-        state.subagent !== undefined &&
-        state.active === undefined
-      ) {
-        state.subagent.queued ??= event.data.inboxID;
+      if (event.type === "session.inbox.enqueued" && state.subagent !== undefined) {
+        const { inboxID, item } = event.data;
+        const { turns } = state.subagent;
+        if (state.active === undefined) state.subagent.queued ??= inboxID;
+        else if (item.type === "user") {
+          const joined = callsAttachedTo(state).findLast(
+            (call) =>
+              call.run === turns && call.unread === undefined && call.prompt === item.payload.text,
+          );
+          if (joined !== undefined) joined.unread = inboxID;
+        }
+      }
+      if (event.type === "session.inbox.delivered" || event.type === "session.inbox.cancelled") {
+        for (const call of callsAttachedTo(state)) {
+          if (call.unread === event.data.inboxID) call.unread = undefined;
+        }
       }
       if (event.type === "session.inbox.enqueued" && event.data.item.type === "synthetic") {
         return yield* onReport(state, event.data.inboxID, event.data.item.payload);
@@ -5526,6 +5556,18 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       );
       const active = { ...(yield* client.session.active()) };
       for (const sessionId of busy) if (!(sessionId in active)) busy.delete(sessionId);
+      // A run that waiting calls joined is going, and its start may be lost. If it is still to be
+      // read, it finds this turn.
+      yield* lock.withPermit(
+        Effect.gen(function* () {
+          for (const state of threads.values()) {
+            if (!(state.sessionId in active)) continue;
+            if (callsAttachedTo(state).every((call) => call.run !== undefined)) continue;
+            yield* startChildTurn(state);
+            if (state.active !== undefined) state.active.missedEvents = true;
+          }
+        }),
+      );
       for (const state of threads.values()) {
         if (state.unsettled && !state.stoppedEndAhead && !(state.sessionId in active)) {
           state.unsettledStarted = true;
@@ -5569,6 +5611,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         const turn = state.active;
         if (turn === undefined) continue;
         turn.missedEvents = true;
+        // The gap may have hidden that a prompt was read, so none is known to be unread.
+        for (const call of callsAttachedTo(state)) call.unread = undefined;
         const ended = yield* backfill(sessionId, state);
         yield* placeRemainingShells([state]);
         if (ended?.outcome === "missing") {
