@@ -362,6 +362,7 @@ describe("snapshot destination ownership", () => {
       popups: document.createElement("div"),
       ChatView: () => null,
       stopMirroringStyles: () => undefined,
+      lastMove: { current: null },
     };
     useThreadPopoutStore.setState({ popouts: [popout], workingKey: key });
     using _popouts = {

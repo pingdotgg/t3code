@@ -16,9 +16,9 @@ type Options = {
   onAttach: (sensor: SidebarPointerSensor) => void;
   onFinish: (started: boolean) => void;
   /** Return true to claim the move and hide this position from sorting. */
-  onMove?: (point: { x: number; y: number }) => boolean;
+  onMove?: (event: PointerEvent) => boolean | void;
   /** Return true to consume the release and cancel sorting. */
-  onDrop?: (point: { x: number; y: number }) => boolean;
+  onDrop?: (event: PointerEvent) => boolean;
   commitReleasePosition?: boolean;
 };
 
@@ -82,7 +82,7 @@ export class SidebarPointerSensor {
     if ((event.buttons & 1) === 0) {
       if (this.phase === "pending" || this.props.options.commitReleasePosition)
         return this.end(event);
-      this.props.options.onDrop?.(coordinates);
+      this.props.options.onDrop?.(event);
       return this.cancel();
     }
     if (this.phase === "pending") {
@@ -114,7 +114,7 @@ export class SidebarPointerSensor {
     }
     if (this.phase === "dragging") {
       if (event.cancelable) event.preventDefault();
-      if (this.props.options.onMove?.(coordinates) === true) return;
+      if (this.props.options.onMove?.(event) === true) return;
       this.props.onMove(coordinates);
     }
   };
@@ -123,7 +123,7 @@ export class SidebarPointerSensor {
     if (event.pointerId !== this.pointer.pointerId) return;
     if (this.phase === "dragging") {
       const point = { x: event.clientX, y: event.clientY };
-      if (this.props.options.onDrop?.(point)) return this.cancel();
+      if (this.props.options.onDrop?.(event)) return this.cancel();
       // A fast release can beat React's last pointermove commit. Measure the release before dnd-kit ends.
       if (this.props.options.commitReleasePosition) flushSync(() => this.props.onMove(point));
     }

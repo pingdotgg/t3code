@@ -67,7 +67,7 @@ describe("sidebar pointer lifecycle", () => {
     document.dispatchEvent(pointer("pointerup", { buttons: 0, clientX: 94, clientY: 32 }));
     document.dispatchEvent(pointer("pointermove", { buttons: 0, clientX: 100, clientY: 40 }));
 
-    expect(onDrop).toHaveBeenCalledExactlyOnceWith({ x: 94, y: 32 });
+    expect(onDrop).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ x: 94, y: 32 }));
     expect(drag.onCancel).toHaveBeenCalledOnce();
     expect(drag.onEnd).not.toHaveBeenCalled();
     expect(drag.onFinish).toHaveBeenCalledExactlyOnceWith(true);
