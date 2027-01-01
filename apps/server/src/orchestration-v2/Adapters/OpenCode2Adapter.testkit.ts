@@ -167,6 +167,7 @@ const replayHttpClient = (
   replayGate: ProviderReplayGate | undefined,
   onPrompt: ((input: unknown) => void) | undefined,
   beforeResponse: ((path: string) => Effect.Effect<void>) | undefined,
+  beforeRequest: ((path: string) => Effect.Effect<void>) | undefined,
 ) =>
   HttpClient.make((request, url) =>
     Effect.tryPromise({
@@ -232,6 +233,7 @@ const replayHttpClient = (
     }).pipe(
       Effect.map((response) => HttpClientResponse.fromWeb(request, response)),
       Effect.tap(() => beforeResponse?.(url.pathname) ?? Effect.void),
+      (send) => Effect.andThen(beforeRequest?.(url.pathname) ?? Effect.void, send),
     ),
   );
 
@@ -241,6 +243,8 @@ export const replayServer = (
     readonly external?: boolean;
     readonly processExit?: Effect.Effect<void>;
     readonly beforeResponse?: (path: string) => Effect.Effect<void>;
+    /** Runs before the transcript sees the request, so `Effect.never` withholds it in any order. */
+    readonly beforeRequest?: (path: string) => Effect.Effect<void>;
     readonly onPrompt?: (input: unknown) => void;
     readonly replayGate?: ProviderReplayGate;
     readonly borrowers?: { current: number };
@@ -262,6 +266,7 @@ export const replayServer = (
           options?.replayGate,
           options?.onPrompt,
           options?.beforeResponse,
+          options?.beforeRequest,
         ),
       ),
     );
@@ -308,6 +313,7 @@ const makeReplayAdapter = (
     readonly external?: boolean;
     readonly processExit?: Effect.Effect<void>;
     readonly beforeResponse?: (path: string) => Effect.Effect<void>;
+    readonly beforeRequest?: (path: string) => Effect.Effect<void>;
     readonly onPrompt?: (input: unknown) => void;
     readonly replayGate?: ProviderReplayGate;
     readonly borrowers?: { current: number };
@@ -369,6 +375,7 @@ export const openCode2ReplayAdapter = (
     readonly external?: boolean;
     readonly processExit?: Effect.Effect<void>;
     readonly beforeResponse?: (path: string) => Effect.Effect<void>;
+    readonly beforeRequest?: (path: string) => Effect.Effect<void>;
     readonly version?: string;
     readonly onPrompt?: (input: unknown) => void;
     readonly borrowers?: { current: number };

@@ -2237,6 +2237,56 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
+  // regression: #70643
+  it.effect("interrupts the turn promptly on Stop when background commands do not answer", () =>
+    Effect.gen(function* () {
+      const ids = ["sh_one", "sh_two"];
+      let withheld = false;
+      let interruptedAt: number | undefined;
+      const { harness, thread } = yield* openResumed(
+        [
+          ...promptSeq(),
+          execStart(),
+          ...ids.flatMap((id) => [
+            ...toolOk(
+              `call-${id}`,
+              "shell",
+              { command: "sleep 600", background: true },
+              [{ type: "text", text: "Launched" }],
+              { shellID: id },
+            ),
+            ...shellOut("", 0),
+          ]),
+          ...interruptSeq(),
+          execInt(),
+        ],
+        {
+          beforeRequest: (path) => {
+            if (withheld && path.startsWith("/api/shell/")) return Effect.never;
+            if (!path.endsWith("/interrupt")) return Effect.void;
+            return Clock.currentTimeMillis.pipe(
+              Effect.map((now) => {
+                interruptedAt ??= now;
+              }),
+            );
+          },
+        },
+      );
+      const turn = yield* thread.startTurn("hi");
+      yield* harness.awaitEventOf(
+        "provider_thread.updated",
+        (e) => e.providerThread.pendingBackgroundTasks?.length === ids.length,
+      );
+      withheld = true;
+      const stoppedAt = yield* Clock.currentTimeMillis;
+      yield* turn.interrupt({ requestRuntimeRestart: true }).pipe(Effect.forkScoped);
+      yield* TestClock.adjust("30 seconds");
+      assert.equal((yield* turn.awaitTerminal()).status, "interrupted");
+      assert.isDefined(interruptedAt);
+      assert.isAtMost(interruptedAt! - stoppedAt, 1_000);
+    }),
+  );
+
   it.effect("reports unanswered Stop as timeout and ignores its late end on the next turn", () =>
     Effect.gen(function* () {
       const gate = makeProviderReplayGate(["late-end"]);
