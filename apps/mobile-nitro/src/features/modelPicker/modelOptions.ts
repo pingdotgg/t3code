@@ -12,7 +12,10 @@ import { isProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import type { ServerConfig } from "@t3tools/contracts/server";
 import { resolveReportedProviderEnabled } from "@t3tools/contracts/settings";
-import { getProviderOptionDescriptors } from "@t3tools/shared/model";
+import {
+  compatibleProviderOptionSelections,
+  getProviderOptionDescriptors,
+} from "@t3tools/shared/model";
 
 export type ModelOption = {
   readonly key: string;
@@ -209,15 +212,21 @@ export function optionDescriptors(option: ModelOption | null, selection: ModelSe
     : [];
 }
 
-/** `selection` with option `id` set to `value`, replacing any earlier value. */
+/** `selection` with option `id` set to `value`. Other options the model cannot run with it move. */
 export function withOption(
+  option: ModelOption | null,
   selection: ModelSelection,
   id: string,
   value: ProviderOptionSelection["value"],
 ): ModelSelection {
+  const picked = { id, value };
   return {
     ...selection,
-    options: [...(selection.options ?? []).filter((option) => option.id !== id), { id, value }],
+    options: compatibleProviderOptionSelections(
+      option?.capabilities?.optionDescriptors ?? [],
+      [...(selection.options ?? []).filter((other) => other.id !== id), picked],
+      [picked],
+    ),
   };
 }
 

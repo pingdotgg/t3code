@@ -24,8 +24,9 @@ export const CursorProviderCapabilities = {
     supportsInterrupt: true,
     supportsNativeResume: true,
     supportsActiveSteering: true,
-    // A steer can move a foreground subagent to the background. Mailbox wakes
-    // stay queued so a notification does not cut into the live turn.
+    // A steer moves a running command to the background. Cursor's own subagents hold it instead,
+    // for up to five minutes. Mailbox wakes stay queued so a notification does not cut into the
+    // live turn.
     activeSteeringInterruptsTools: true,
     activeSteeringAcceptsAttachments: false,
     supportsSteeringByInterruptRestart: true,

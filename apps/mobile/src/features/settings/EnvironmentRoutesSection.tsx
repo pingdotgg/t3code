@@ -12,12 +12,14 @@ import {
 import {
   CONNECTION_ROUTE_ICONS,
   connectionRouteStatus,
+  isReachedPastTunnel,
 } from "@t3tools/client-runtime/environment-page";
 import { dropIndex, gapShift, type RowPlace } from "@t3tools/client-runtime/grouped-row-drag";
+import { Discovery } from "@t3tools/client-runtime/relay";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Haptics from "expo-haptics";
-import * as Option from "effect/Option";
 import { useGT, useMessages } from "gt-react-native";
-import { useState } from "react";
+import { useEffect, useEffectEvent, useState } from "react";
 import { StyleSheet, useWindowDimensions, View } from "react-native";
 
 import { HoldDragRow } from "../../components/ui/HoldDragRow";
@@ -48,13 +50,21 @@ export function EnvironmentRoutesSection(props: {
   const { entry, refusedRouteIds } = presentation;
   const { environmentId } = entry.target;
   const reorder = useAtomCommand(environmentCatalog.reorderRoutes, "route reorder");
-  const relayOffline = useAtomValue(
-    relayEnvironmentDiscovery.stateValueAtom,
-    ({ environments }) =>
-      Option.getOrNull(environments.get(environmentId)?.status ?? Option.none())?.status ===
-      "offline",
+  const relayStatus = useAtomValue(relayEnvironmentDiscovery.stateValueAtom, (state) =>
+    Discovery.relayTunnelStatus(state, environmentId),
   );
+  const check = useAtomCommand(relayEnvironmentDiscovery.check, { reportFailure: false });
   const saved = connectionRoutes(entry);
+  // Once the account's list is there, which a launch straight into this page gets later.
+  const listed = useAtomValue(relayEnvironmentDiscovery.stateValueAtom, (state) =>
+    state.environments.has(environmentId),
+  );
+  const asksAboutTunnel = isReachedPastTunnel(entry, active) && listed;
+  const checkTunnel = useEffectEvent((id: EnvironmentId) => void check(id));
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a launch does not ask T3 Connect about the tunnels of machines that are connected another way, so the page that shows one does
+  useEffect(() => {
+    if (asksAboutTunnel) checkTunnel(environmentId);
+  }, [asksAboutTunnel, environmentId]);
   const savedIds = saved.map((route) => connectionRouteId(route.target));
   const [pending, setPending] = useState<ReadonlyArray<string> | null>(null);
   const shownPending = pendingRouteOrder(pending, savedIds);
@@ -107,7 +117,7 @@ export function EnvironmentRoutesSection(props: {
             active,
             refusedRouteIds,
             failure: props.failure,
-            relayOffline,
+            relayStatus,
           },
           m,
         );
