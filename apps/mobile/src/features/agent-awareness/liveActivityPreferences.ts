@@ -5,7 +5,10 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 
 import type { SavedRemoteConnection } from "../../lib/connection";
 import type { CloudEnvironmentLinkError } from "../cloud/linkEnvironment";
-import { updateAgentAwarenessRegistrationPreferences } from "./remoteRegistration";
+import {
+  updateAgentAwarenessRegistrationPreferences,
+  withPendingLiveActivityPreference,
+} from "./remoteRegistration";
 
 export class LiveActivityEnvironmentUpdateError extends Schema.TaggedError<LiveActivityEnvironmentUpdateError>()(
   "LiveActivityEnvironmentUpdateError",
@@ -93,9 +96,13 @@ export const setLiveActivityUpdatesEnabled = Effect.fn("setLiveActivityUpdatesEn
     );
   });
 
-  return yield* updateRelayPreference(input.enabled).pipe(
-    // Saved here so a device that cannot keep the setting restores its registration too.
-    Effect.tap(() => input.saveLocalPreference(input.enabled)),
+  return yield* withPendingLiveActivityPreference(
+    input.enabled,
+    updateRelayPreference(input.enabled).pipe(
+      Effect.tap(() => input.saveLocalPreference(input.enabled)),
+    ),
+  ).pipe(
+    // Restore the previous setting if updating an environment or saving locally failed.
     Effect.onError(() =>
       updateAgentAwarenessRegistrationPreferences({
         liveActivitiesEnabled: input.previousEnabled,
