@@ -5,6 +5,7 @@ import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 import { readPlainHttpUrl } from "@t3tools/shared/url";
 
+import { environmentEndpointUrl } from "../environment/endpoint.ts";
 import { makeEnvironmentHttpApiGroupClient, makeEnvironmentHttpApiUrlBuilder } from "./http.ts";
 
 const recordingClient = (requested: Array<string>) =>
@@ -74,5 +75,21 @@ describe("environment HTTP API clients", () => {
       "not a url",
     ];
     for (const value of special) expect(readPlainHttpUrl(value), value).toBeNull();
+  });
+
+  it("puts a path on an address exactly as URL does", () => {
+    for (const base of [
+      "https://host.test",
+      "http://100.64.0.7:3773/base?a=1#b",
+      "http://[::1]/",
+    ]) {
+      for (const pathname of ["/oauth/token", "/.well-known/t3/environment", "/a/../b c/", "x"]) {
+        const url = new URL(base);
+        url.pathname = pathname;
+        url.search = "";
+        url.hash = "";
+        expect(environmentEndpointUrl(base, pathname)).toBe(url.toString());
+      }
+    }
   });
 });
