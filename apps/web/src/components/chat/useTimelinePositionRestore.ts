@@ -22,6 +22,9 @@ export function settleListScroll(
   onAligned?: () => void,
 ): Promise<void> {
   return new Promise((resolve) => {
+    // A cancelled caller's list may already be unmounted.
+    if (isCancelled()) return resolve();
+    const view = list.getScrollableNode()?.ownerDocument.defaultView ?? window;
     let stableFrames = 0;
     let frames = 0;
     const reconcile = () => {
@@ -33,16 +36,16 @@ export function settleListScroll(
       if (Math.abs(element.scrollTop - offset) > 1) {
         stableFrames = 0;
         void list.scrollToOffset({ offset, animated: false }).then(() => {
-          requestAnimationFrame(reconcile);
+          view.requestAnimationFrame(reconcile);
         });
         return;
       }
       if (stableFrames === 0) onAligned?.();
       stableFrames += 1;
       if (stableFrames >= 2) resolve();
-      else requestAnimationFrame(reconcile);
+      else view.requestAnimationFrame(reconcile);
     };
-    requestAnimationFrame(reconcile);
+    view.requestAnimationFrame(reconcile);
   });
 }
 

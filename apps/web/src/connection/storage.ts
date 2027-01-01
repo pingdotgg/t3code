@@ -5,6 +5,7 @@ import {
   ORCHESTRATION_CACHE_SCHEMA_VERSION,
   decodeOrDiscardOrchestrationCache,
   lastConnectedRoutesFromCatalog,
+  markDpopTunnelFailedInCatalog,
   putRemoteDpopTokenInCatalog,
   registerConnectionInCatalog,
   removeCatalogValue,
@@ -17,6 +18,7 @@ import {
   replaceCatalogValue,
   Persistence,
   StoredServerConfig,
+  storedServerConfig,
   ThreadTriageOutboxStore,
   decodeStoredServerConfig,
   decodeStoredShellRows,
@@ -974,6 +976,10 @@ export const layer = Layer.effectContext(
           ),
         ),
       put: (token) => catalog.update((document) => putRemoteDpopTokenInCatalog(document, token)),
+      markTunnelFailed: (environmentId, tunnelUrl) =>
+        catalog.update((document) =>
+          markDpopTunnelFailedInCatalog(document, environmentId, tunnelUrl),
+        ),
       remove: (environmentId) =>
         catalog.update((document) => ({
           ...document,
@@ -1051,11 +1057,9 @@ export const layer = Layer.effectContext(
       ),
       saveServerConfig: Effect.fn("storage.saveServerConfig")(
         function* (environmentId, config) {
-          const encoded = yield* encodeStoredServerConfig({
-            schemaVersion: 1,
-            environmentId,
-            config,
-          }).pipe(Effect.mapError((cause) => persistenceError("save-server-config", cause)));
+          const encoded = yield* encodeStoredServerConfig(
+            storedServerConfig(environmentId, config),
+          ).pipe(Effect.mapError((cause) => persistenceError("save-server-config", cause)));
           yield* writeDatabaseValue(database, SERVER_CONFIG_STORE_NAME, environmentId, encoded);
           serverConfigReuse.forget(environmentId);
         },

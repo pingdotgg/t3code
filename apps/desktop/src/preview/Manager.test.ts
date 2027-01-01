@@ -2531,7 +2531,7 @@ describe("PreviewManager", () => {
           );
 
           const result = yield* Fiber.join(pick);
-          expect(capturePage).toHaveBeenCalledExactlyOnceWith();
+          expect(capturePage).toHaveBeenLastCalledWith();
           expect(result?.annotation.comment).toBe("Tighten this spacing");
           expect(result?.submission).toBe("attach");
           return { result, crop };
@@ -2572,6 +2572,77 @@ describe("PreviewManager", () => {
         expect(result?.annotation.screenshot).toBeNull();
         expect(result?.screenshotFailed).toBe(true);
       }),
+    );
+
+    effectIt.effect("attaches the crop when a throttled guest draws no frames", () =>
+      withManager((manager) =>
+        Effect.gen(function* () {
+          let onPicked: ((event: unknown, ...args: unknown[]) => void) | undefined;
+          let throttled = true;
+          const image = {
+            isEmpty: () => false,
+            getSize: () => ({ width: 2000, height: 1200 }),
+            toBitmap: () => Buffer.alloc(0),
+            toPNG: () => Buffer.from("unused"),
+            toJPEG: () => Buffer.from("unused"),
+            toDataURL: () => "data:image/png;base64,full",
+            crop: (rect: Electron.Rectangle) => ({
+              isEmpty: () => false,
+              getSize: () => ({ width: rect.width, height: rect.height }),
+              toDataURL: () => "data:image/png;base64,cropped",
+            }),
+          };
+          const capturePage = vi.fn(() =>
+            throttled ? new Promise<typeof image>(() => {}) : Promise.resolve(image),
+          );
+          const wc = Object.assign(makeTestStillImageWebContents(capturePage), {
+            isFocused: () => true,
+            once: vi.fn(),
+            ipc: {
+              on: vi.fn((channel: string, listener: typeof onPicked) => {
+                if (channel === "preview:element-picked") onPicked = listener;
+              }),
+              off: vi.fn(),
+              removeListener: vi.fn(),
+            },
+          });
+          wc.setBackgroundThrottling.mockImplementation((enabled) => {
+            throttled = enabled;
+          });
+          fromId.mockReturnValue(wc);
+
+          yield* manager.createTab("tab_1");
+          yield* manager.registerWebview("tab_1", 42);
+          const pick = yield* manager
+            .pickElement("tab_1")
+            .pipe(Effect.forkChild({ startImmediately: true }));
+          yield* Effect.yieldNow;
+          onPicked?.(
+            {},
+            {
+              id: "annotation_1",
+              pageUrl: "https://example.com",
+              pageTitle: "Example",
+              comment: "Name this button",
+              elements: [],
+              regions: [{ id: "region_1", rect: { x: 20, y: 20, width: 100, height: 40 } }],
+              strokes: [],
+              styleChanges: [],
+              screenshot: null,
+              createdAt: "2026-06-11T00:00:00.000Z",
+            },
+            { x: 10, y: 10, width: 120, height: 60 },
+            "attach",
+            2,
+          );
+          yield* TestClock.adjust(10_000);
+
+          const result = yield* Fiber.join(pick);
+          expect(result?.screenshotFailed).toBeUndefined();
+          expect(result?.annotation.screenshot?.dataUrl).toBe("data:image/png;base64,cropped");
+          expect(throttled).toBe(true);
+        }),
+      ),
     );
   });
 

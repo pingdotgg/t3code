@@ -13,6 +13,7 @@ import {
 import { ChatAttachmentId, type ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
+  TOOL_STOPPED_AWAITING_APPROVAL,
   type OrchestrationV2ProviderThread,
   type OrchestrationV2ProviderTurn,
   type OrchestrationV2Subagent,
@@ -1183,17 +1184,17 @@ describe("PiAdapter", () => {
   );
 
   piTest(
-    "tells Pi where handed-off history ends before the prompt",
+    "tells Pi where handed-off history ends and code is before the prompt",
     Effect.gen(function* () {
       const { fake, thread } = yield* openPi();
       const history = "Earlier conversation:\nUser: $deploy the release\n\nUser message:\n";
-      const text = `${history}$review this`;
+      const text = `${history}$review \`echo $deploy now\``;
       yield* thread.startTurn(text, { inlineContextLength: history.length });
       const command = yield* fake.takeRequest("prompt");
       const prompt = yield* fake.takeRequest("prompt");
       assert.equal(
         command["message"],
-        `/${PI_T3_INLINE_CONTEXT_COMMAND} ${history.length} ${text.length}`,
+        `/${PI_T3_INLINE_CONTEXT_COMMAND} ${history.length} ${text.length} 8 26`,
       );
       assert.equal(prompt["message"], text);
     }),
@@ -2452,6 +2453,52 @@ describe("PiAdapter", () => {
   );
 
   piTest(
+    "hands over the rest of a partly shown sentence before the command it introduces",
+    Effect.gen(function* () {
+      const { fake, harness, thread } = yield* openPi();
+      yield* thread.startTurn("Hello pi");
+      yield* fake.takeRequest("prompt");
+      yield* fake.emitAll(
+        pi.promptAck(),
+        pi.agentStart,
+        pi.assistantStart,
+        pi.textDelta("I'll run "),
+        pi.status("read", "done", "read"),
+      );
+      // The status shows that Pi's chunk was read before the clock passes the flush.
+      yield* harness.awaitEventOf("provider_session.updated", (e) =>
+        (e.providerSession.extensionStatuses ?? []).some((s) => s.key === "read"),
+      );
+      yield* TestClock.adjust(Duration.millis(60));
+      yield* harness.awaitEventOf(
+        "turn_item.updated",
+        (e) => e.turnItem.type === "assistant_message",
+      );
+      yield* fake.emitAll(pi.textDelta("the tests."), {
+        type: "message_update",
+        assistantMessageEvent: {
+          type: "toolcall_start",
+          contentIndex: 1,
+          id: "call_1",
+          toolName: "bash",
+        },
+      });
+      yield* harness.awaitEventOf(
+        "turn_item.updated",
+        (e) => e.turnItem.type === "command_execution",
+      );
+      assert.deepEqual(
+        harness
+          .eventsOf("turn_item.updated")
+          .map((e) =>
+            e.turnItem.type === "assistant_message" ? e.turnItem.text : e.turnItem.type,
+          ),
+        ["I'll run ", "I'll run the tests.", "command_execution"],
+      );
+    }),
+  );
+
+  piTest(
     "does not reconcile a replacement session tree as a native rewind",
     Effect.gen(function* () {
       const { fake, harness, thread } = yield* openPi({
@@ -3246,6 +3293,50 @@ describe("PiAdapter", () => {
         );
       }
     }),
+  );
+
+  piEach(
+    ["second prompt", "after approval", "nested prompt"] as const,
+    "marks edits stopped while their batch waits for approval as never run: %s",
+    (stop) =>
+      Effect.gen(function* () {
+        const { fake, harness, thread } = yield* openPi();
+        const turn = yield* thread.startTurn("Edit both");
+        yield* fake.takeRequest("prompt");
+        // A nested call asks while the call that made it is already running.
+        const parent = stop === "nested prompt" ? { parentToolCallId: "edit-1" } : undefined;
+        // Pi asks about every call in a batch before it runs the first one.
+        for (const id of ["edit-1", "edit-2"]) {
+          const args = { path: `${id}.ts` };
+          yield* fake.emitAll(
+            pi.toolStart(id, "edit", args, id === "edit-2" ? parent : undefined),
+            pi.confirm(`ui-${id}`, "Allow edit?", JSON.stringify(args, null, 2)),
+          );
+          const request = yield* harness.awaitRequest(
+            (candidate) => candidate.nativeRequestRef?.nativeId === `ui-${id}`,
+          );
+          if (id === "edit-1" || stop === "after approval")
+            yield* turn.respond({ requestId: request.id, decision: "accept" });
+        }
+        yield* turn.interrupt();
+        const aborted = { content: [{ type: "text", text: "Operation aborted" }] };
+        yield* fake.emitAll(
+          pi.toolEnd("edit-2", "edit", aborted, { isError: true, ...parent }),
+          pi.toolEnd("edit-1", "edit", aborted, { isError: true }),
+          pi.agentEnd(),
+          pi.settled(),
+        );
+        assert.equal((yield* turn.awaitTerminal()).status, "interrupted");
+        const edits = harness.turnItems(turn).filter(({ type }) => type === "file_change");
+        assert.deepEqual(
+          edits.map(({ status, toolNonExecutionKind }) => [status, toolNonExecutionKind]),
+          [
+            // Only a nested prompt leaves the first call running.
+            ["interrupted", stop === "second prompt" ? TOOL_STOPPED_AWAITING_APPROVAL : undefined],
+            ["interrupted", stop === "after approval" ? undefined : TOOL_STOPPED_AWAITING_APPROVAL],
+          ],
+        );
+      }),
   );
 
   piTest(

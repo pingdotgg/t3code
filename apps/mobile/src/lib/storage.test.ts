@@ -201,6 +201,29 @@ describe("mobile connection storage", () => {
     }).pipe(Effect.provide(PreferencesLayer)),
   );
 
+  it.effect("saves what the app noticed only on top of preferences it could read", () =>
+    Effect.gen(function* () {
+      const saveNoticed = (patch: Partial<MobilePreferences.Preferences>) =>
+        Store.pipe(Effect.flatMap((store) => store.saveNoticed(patch)));
+      mocks.setPreferencesJson(JSON.stringify({ baseFontSize: 17 }), 10);
+      mocks.setDatabaseFailures(true, true);
+      expect(yield* loadPreferences).toEqual({});
+      yield* saveNoticed({ hingelessDeviceModel: "iPhone16,1" });
+      expect(mocks.getStoredValue("t3code.preferences.fallback")).toBeNull();
+
+      // Also when only the read failed: the row it would replace is intact.
+      mocks.setDatabaseFailures(true, false);
+      yield* saveNoticed({ hingelessDeviceModel: "iPhone16,1" });
+      expect(JSON.parse(mocks.getPreferencesJson() ?? "")).toEqual({ baseFontSize: 17 });
+
+      mocks.setDatabaseFailures(false, false);
+      yield* saveNoticed({ hingelessDeviceModel: "iPhone16,1" });
+      const expected = { baseFontSize: 17, hingelessDeviceModel: "iPhone16,1" };
+      expect(yield* loadPreferences).toEqual(expected);
+      expect(JSON.parse(mocks.getPreferencesJson() ?? "")).toEqual(expected);
+    }).pipe(Effect.provide(PreferencesLayer)),
+  );
+
   it.effect(
     "discards malformed saved PR and issue views without discarding other preferences",
     () =>
