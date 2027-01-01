@@ -635,6 +635,12 @@ it.effect.each([
     text: "Hm, Dr. " + "Böhm".normalize("NFD"),
     expected: "Dr. " + "Böhm".normalize("NFD"),
   },
+  {
+    cue: undefined,
+    remove: true,
+    text: "Um, mail hmm@example.com the x-uh header, um-um, from src/hmm -um now. Uh-uh.",
+    expected: "mail hmm@example.com the x-uh header, from src/hmm - now. Uh-uh.",
+  },
   { cue: "um", remove: true, text: "Make it red, um, blue.", expected: "Make it red, um, blue." },
   {
     cue: undefined,

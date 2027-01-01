@@ -127,6 +127,15 @@ const IGNORE_CHECK_CHUNK_SIZE = 1000;
 /** Below this many files, another Git process can cost more than the index lookups it saves. */
 const MIN_FILES_FOR_TRACKED_LOOKUP = 100;
 
+/** With a large index, the lookup already pays off for a folder with this many children. */
+const MIN_CHILDREN_FOR_TRACKED_LOOKUP = 32;
+
+/** Below this many paths, a second `git check-ignore` process costs what it saves. */
+const MIN_PATHS_FOR_SPLIT_CHECK = 48;
+
+/** Roughly 10,000 tracked files. */
+const LARGE_GIT_INDEX_BYTES = 1024 * 1024;
+
 /** A branch HEAD is `ref: refs/heads/<name>`; a longer file is not one to trust. */
 const HEAD_READ_LIMIT = 512;
 
@@ -237,6 +246,21 @@ export const make = Effect.gen(function* () {
       }
     } catch {
       return false;
+    }
+  };
+
+  // Only a hint for whether another Git process pays off. A `.git` link is not followed here
+  // either, so its index counts as large. Outside a repository there is nothing to look up.
+  const mayHaveLargeGitIndex = async (cwd: string) => {
+    for (let directory = cwd; ; directory = path.dirname(directory)) {
+      const gitDir = path.join(directory, ".git");
+      const info = await NodeFSP.lstat(gitDir).catch(() => undefined);
+      if (info?.isDirectory()) {
+        const index = await NodeFSP.lstat(path.join(gitDir, "index")).catch(() => undefined);
+        return index !== undefined && index.size >= LARGE_GIT_INDEX_BYTES;
+      }
+      if (info !== undefined) return true;
+      if (path.dirname(directory) === directory) return false;
     }
   };
 
@@ -694,15 +718,38 @@ export const make = Effect.gen(function* () {
           plainPaths.push(entry.path);
           if (entry.kind === "file") plainFileCount++;
         }
-        // check-ignore scans the index per path. A single glob lists only direct tracked files,
-        // even at the root. Keep the index for the rest: it can hold skip-worktree .gitignore files.
-        if (!throughSymlink && plainFileCount >= MIN_FILES_FOR_TRACKED_LOOKUP) {
-          const pathspec = directoryGitPath ? `:(glob)${directoryGitPath}/*` : ":(glob)*";
+        // check-ignore scans the index per path, so leave out the children one ls-files scan finds
+        // tracked. Keep the index for the rest: it can hold skip-worktree .gitignore files.
+        const isWide = plainFileCount >= MIN_FILES_FOR_TRACKED_LOOKUP;
+        let splitCheck = false;
+        if (
+          !throughSymlink &&
+          (isWide ||
+            (directoryGitPath !== "" &&
+              plainPaths.length >= MIN_CHILDREN_FOR_TRACKED_LOOKUP &&
+              (yield* Effect.promise(() =>
+                mayHaveLargeGitIndex(path.join(normalizedCwd, gitRoot)),
+              ))))
+        ) {
+          const directoryPrefix = directoryGitPath && `${directoryGitPath}/`;
+          const pathspecs = [`:(glob)${directoryPrefix}*`];
+          // A folder counts as tracked once a file in it is. One tracked only deeper stays unknown.
+          if (!isWide && plainFileCount < plainPaths.length) {
+            pathspecs.push(`:(glob)${directoryPrefix}*/*`);
+          }
           const tracked = yield* vcsProcess
             .run({
               operation: "WorkspaceEntries.list",
               command: "git",
-              args: ["-c", "core.fsmonitor=false", "ls-files", "-z", "--cached", "--", pathspec],
+              args: [
+                "-c",
+                "core.fsmonitor=false",
+                "ls-files",
+                "-z",
+                "--cached",
+                "--",
+                ...pathspecs,
+              ],
               cwd: path.join(normalizedCwd, gitRoot),
               allowNonZeroExit: true,
               timeoutMs: 10_000,
@@ -711,19 +758,42 @@ export const make = Effect.gen(function* () {
             })
             .pipe(Effect.orElseSucceed(() => undefined));
           if (tracked?.exitCode === 0 && !tracked.stdoutInvalidUtf8) {
-            const trackedPaths = new Set(tracked.stdout.split("\0"));
+            const trackedPaths = new Set(
+              tracked.stdout.split("\0").map((trackedPath) => {
+                const slash = trackedPath.indexOf("/", directoryPrefix.length);
+                return slash === -1 ? trackedPath : trackedPath.slice(0, slash);
+              }),
+            );
             plainPaths = plainPaths.filter((p) => !trackedPaths.has(p.slice(gitPrefix.length)));
           }
+          // A mostly untracked folder gains nothing from the lookup, so scan in two halves at
+          // once to win back the time it took.
+          splitCheck = !isWide && plainPaths.length >= MIN_PATHS_FOR_SPLIT_CHECK;
         }
-        for (let offset = 0; offset < plainPaths.length; offset += IGNORE_CHECK_CHUNK_SIZE) {
-          const result = yield* checkIgnore(
-            plainPaths.slice(offset, offset + IGNORE_CHECK_CHUNK_SIZE),
-          );
-          if (!result || (result.exitCode !== 0 && result.exitCode !== 1)) break;
-          for (const ignoredPath of result.stdout.split("\0")) {
-            ignored.add(gitPrefix + ignoredPath.replace(/^\.\//, ""));
-          }
+        const checkSize = splitCheck
+          ? Math.min(IGNORE_CHECK_CHUNK_SIZE, Math.ceil(plainPaths.length / 2))
+          : IGNORE_CHECK_CHUNK_SIZE;
+        const checkChunks: Array<ReadonlyArray<string>> = [];
+        for (let offset = 0; offset < plainPaths.length; offset += checkSize) {
+          checkChunks.push(plainPaths.slice(offset, offset + checkSize));
         }
+        let checkFailed = false;
+        yield* Effect.forEach(
+          checkChunks,
+          // Untraced: each Git process already has its own span.
+          Effect.fnUntraced(function* (chunk) {
+            if (checkFailed) return;
+            const result = yield* checkIgnore(chunk);
+            if (!result || (result.exitCode !== 0 && result.exitCode !== 1)) {
+              checkFailed = true;
+              return;
+            }
+            for (const ignoredPath of result.stdout.split("\0")) {
+              ignored.add(gitPrefix + ignoredPath.replace(/^\.\//, ""));
+            }
+          }),
+          { concurrency: splitCheck ? 2 : 1, discard: true },
+        );
         // Pathspecs go in arguments, so batches stay well under Windows' command-line limit.
         const globBatches: Array<Array<string>> = [];
         let batchLength = Infinity;
