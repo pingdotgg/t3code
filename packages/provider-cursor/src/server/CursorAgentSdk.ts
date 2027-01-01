@@ -224,6 +224,7 @@ export interface CursorAgentSdkSession {
 
 export interface CursorAgentSdkTextGenerateInput {
   readonly prompt: string;
+  readonly images?: SDKUserMessage["images"];
   readonly apiKey: string;
   readonly model: NonNullable<AgentOptions["model"]>;
   readonly cwd: string;
