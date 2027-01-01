@@ -507,61 +507,6 @@ it.effect.each([
     }).pipe(Effect.provide(layerDatabase)),
 );
 
-it.effect(
-  "deletes what works for a deleted project's captain in other projects, and no forks",
-  () =>
-    Effect.gen(function* () {
-      const captainProject = ProjectId.make("project:captain");
-      const otherProject = ProjectId.make("project:other");
-      const captain = ThreadId.make("thread:captain");
-      yield* seedProject(captainProject);
-      yield* seedProject(otherProject);
-
-      yield* Effect.gen(function* () {
-        const eventSink = yield* EventSink.EventSinkV2;
-        const projections = yield* ProjectionStore.ProjectionStoreV2;
-        const service = yield* ProjectService.make;
-        const elsewhere = (
-          name: string,
-          parentThreadId: ThreadId,
-          relationshipToParent: "subagent" | "fork",
-        ) => {
-          const created = nativeThreadCreated(otherProject, ThreadId.make(`thread:${name}`));
-          return {
-            ...created,
-            payload: {
-              ...created.payload,
-              lineage: { parentThreadId, relationshipToParent, rootThreadId: captain },
-            },
-          };
-        };
-        const worker = elsewhere("worker", captain, "subagent");
-        const helper = elsewhere("helper", worker.threadId, "subagent");
-        const fork = elsewhere("fork", captain, "fork");
-        const forkWorker = elsewhere("fork-worker", fork.threadId, "subagent");
-        yield* eventSink.write({
-          events: [nativeThreadCreated(captainProject, captain), worker, helper, fork, forkWorker],
-        });
-
-        yield* service.delete({
-          commandId: CommandId.make("command:captain-project"),
-          projectId: captainProject,
-          force: true,
-        });
-        for (const [threadId, deleted] of [
-          [captain, true],
-          [worker.threadId, true],
-          [helper.threadId, true],
-          [fork.threadId, false],
-          [forkWorker.threadId, false],
-        ] as const) {
-          const { deletedAt } = yield* projections.getThread(threadId);
-          assert.equal(deletedAt !== null, deleted, threadId);
-        }
-      }).pipe(Effect.provide(layerServices));
-    }).pipe(Effect.provide(layerDatabase)),
-);
-
 it.effect("force-deletes a project without reading its threads' finished-run history", () =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;

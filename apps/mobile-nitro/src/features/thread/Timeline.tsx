@@ -574,6 +574,7 @@ function UserMessageBubbleContent(props: {
                 color={theme.userBubbleForeground}
                 numberOfLines={1}
                 iosRenderer="label"
+                layout={FLEX_SHRINK}
               >
                 {assistantCitationLabel(match.citation)}
               </Text>

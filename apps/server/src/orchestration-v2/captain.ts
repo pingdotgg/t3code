@@ -23,7 +23,10 @@ import {
 } from "@t3tools/shared/toolOutput";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
 
+import * as ServerConfig from "../config.ts";
 import { isSlashCommandMessage, quoteStoredText } from "./ContextHandoffDelivery.ts";
 import type { ProjectionStoreV2 } from "./ProjectionStore.ts";
 
@@ -250,6 +253,28 @@ export const originalTaskId = (
     : undefined;
 
 /**
+ * A hidden override: `captain-instructions.md` next to the settings file replaces the built-in brief,
+ * so the wording can change without a build. Blank means the built-in one. Read for each message, and
+ * captains at work hear it again once it changes.
+ */
+export const makeReadCaptainInstructions = Effect.gen(function* () {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const { stateDir } = yield* ServerConfig.ServerConfig;
+  const file = `${stateDir}/captain-instructions.md`;
+  return Effect.fn("Captain.readCaptainInstructions")(
+    function* () {
+      const text = (yield* fileSystem.readFileString(file)).trim();
+      const { mtime } = yield* fileSystem.stat(file);
+      return { text, changedAt: Option.match(mtime, { onNone: () => 0, onSome: Number }) };
+    },
+    Effect.orElseSucceed(() => null),
+  );
+});
+type CaptainInstructions = Effect.Success<
+  ReturnType<Effect.Success<typeof makeReadCaptainInstructions>>
+>;
+
+/**
  * What the agent has to know about a role change, for the first message it gets after one, so the
  * change itself starts no turn. `heard` holds the earlier turns that reached the agent. A captain
  * hears its brief again when its conversation lost it (a new native session, a compaction) or the
@@ -264,13 +289,15 @@ export function captainBrief(
   }>,
   compactedAt: DateTime.Utc | null,
   now: DateTime.Utc,
+  custom: CaptainInstructions,
 ): string {
   const since = thread.captain?.promotedAt ?? thread.captainEndedAt;
   if (since == null) return "";
+  const changedAt = custom?.changedAt ?? BRIEF_CHANGED_AT;
   const sinceMs = Math.max(
     Date.parse(since),
     thread.captain == null || compactedAt === null ? 0 : DateTime.toEpochMillis(compactedAt),
-    thread.captain == null || DateTime.toEpochMillis(now) < BRIEF_CHANGED_AT ? 0 : BRIEF_CHANGED_AT,
+    thread.captain == null || DateTime.toEpochMillis(now) < changedAt ? 0 : changedAt,
   );
   const heardSince = heard.filter(({ startedAt }) => DateTime.toEpochMillis(startedAt) >= sinceMs);
   const told =
@@ -279,7 +306,9 @@ export function captainBrief(
     (thread.captain == null &&
       heardSince.length > 0 &&
       !heard.some(({ sameConversation }) => sameConversation));
-  return told ? "" : `[T3 Code: ${thread.captain ? PROMOTED_PROMPT : DEMOTED_PROMPT}]`;
+  return told
+    ? ""
+    : `[T3 Code: ${thread.captain ? custom?.text || PROMOTED_PROMPT : DEMOTED_PROMPT}]`;
 }
 
 const captainNotification = (
@@ -317,15 +346,18 @@ export const withCaptainNote = (
     OrchestrationV2ConversationMessage,
     "role" | "text" | "createdBy" | "scheduledTaskId"
   >,
+  custom: CaptainInstructions,
 ): string =>
   isSlashCommandMessage(message) ||
   message.text === UNANSWERED_PROMPT ||
   message.text === MOVED_PROMPT
     ? text
     : `${text}\n\n${
-        message.createdBy === "user" && message.scheduledTaskId === undefined
-          ? `[T3 Code: you are the captain; never do work yourself. The user sees only \`${MESSAGE_USER_TOOL_NAME}\`. Call it before any other tool: answer from fresh facts if you know it, or reply in one sentence and delegate in the same step, then send results later. Keep your sidebar status current with \`${USER_STATUS_UPDATE_TOOL_NAME}\`.]`
-          : `[T3 Code: you are the captain; never do work yourself. Call \`${MESSAGE_USER_TOOL_NAME}\` only when a request finishes (one combined result), an action needs an explicit yes or a user decision holds up work, review fixes hit the two-round or scope limit, or a finding is urgent or changes scope. Skip routine per-thread, review, commit, and CI updates, and never relay thread chatter or questions. Keep status current; each \`${USER_STATUS_UPDATE_TOOL_NAME}\` must stand alone.]`
+        custom?.text
+          ? `[T3 Code: you are the captain. The user sees only \`${MESSAGE_USER_TOOL_NAME}\`. Follow your captain instructions.]`
+          : message.createdBy === "user" && message.scheduledTaskId === undefined
+            ? `[T3 Code: you are the captain; never do work yourself. The user sees only \`${MESSAGE_USER_TOOL_NAME}\`. Call it before any other tool: answer from fresh facts if you know it, or reply in one sentence and delegate in the same step, then send results later. Keep your sidebar status current with \`${USER_STATUS_UPDATE_TOOL_NAME}\`.]`
+            : `[T3 Code: you are the captain; never do work yourself. Call \`${MESSAGE_USER_TOOL_NAME}\` only when a request finishes (one combined result), an action needs an explicit yes or a user decision holds up work, review fixes hit the two-round or scope limit, or a finding is urgent or changes scope. Skip routine per-thread, review, commit, and CI updates, and never relay thread chatter or questions. Keep status current; each \`${USER_STATUS_UPDATE_TOOL_NAME}\` must stand alone.]`
       }`;
 
 /** A thread forked from another keeps it as its parent, and works for it only as a subagent. */
