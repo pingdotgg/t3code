@@ -179,6 +179,51 @@ const read = Effect.gen(function* () {
 });
 
 describe("HostResources.layer", () => {
+  it.effect("reports the CPU and memory left in a shared parent of an unlimited server", () =>
+    Effect.gen(function* () {
+      expect(yield* read).toMatchObject({
+        cpuCount: 1,
+        cpuUtilization: 1,
+        totalMemoryBytes: 2 * GiB,
+        availableMemoryBytes: 80 * MiB,
+      });
+    }).pipe(
+      Effect.provide(
+        linuxHost({
+          ...unlimitedCgroup,
+          "/sys/fs/cgroup/t3.slice/cpu.max": ["100000 100000\n"],
+          "/sys/fs/cgroup/t3.slice/cpu.stat": ["usage_usec 0\n", "usage_usec 200000\n"],
+          "/sys/fs/cgroup/t3.slice/memory.max": [`${2 * GiB}\n`],
+          "/sys/fs/cgroup/t3.slice/memory.current": [`${2000 * MiB}\n`],
+          "/sys/fs/cgroup/t3.slice/memory.stat": [`inactive_file ${32 * MiB}\n`],
+        }),
+      ),
+    ),
+  );
+
+  it.effect("bounds a smaller server by the headroom left after sibling usage", () =>
+    Effect.gen(function* () {
+      expect(yield* read).toMatchObject({
+        cpuCount: 2,
+        cpuUtilization: 0.75,
+        totalMemoryBytes: GiB,
+        availableMemoryBytes: 48 * MiB,
+      });
+    }).pipe(
+      Effect.provide(
+        linuxHost({
+          ...unlimitedCgroup,
+          [`${cgroup}/cpu.max`]: ["200000 100000\n"],
+          [`${cgroup}/memory.max`]: [`${GiB}\n`],
+          "/sys/fs/cgroup/t3.slice/cpu.max": ["400000 100000\n"],
+          "/sys/fs/cgroup/t3.slice/cpu.stat": ["usage_usec 0\n", "usage_usec 700000\n"],
+          "/sys/fs/cgroup/t3.slice/memory.max": [`${2 * GiB}\n`],
+          "/sys/fs/cgroup/t3.slice/memory.current": [`${2000 * MiB}\n`],
+        }),
+      ),
+    ),
+  );
+
   it.effect("reports the CPU quota and usage of the server's cgroup", () =>
     Effect.gen(function* () {
       const snapshot = yield* read;
