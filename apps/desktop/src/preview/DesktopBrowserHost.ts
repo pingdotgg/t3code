@@ -4,6 +4,7 @@ import {
   DesktopBrowserCommand,
   DesktopBrowserEvent,
   type DesktopBrowserEvent as DesktopBrowserEventType,
+  PREVIEW_UNLOAD_BINDING_PREFIX,
 } from "@t3tools/contracts/desktopBrowser";
 import type { PreviewAutomationLoadError } from "@t3tools/contracts/previewAutomation";
 import * as Context from "effect/Context";
@@ -264,6 +265,8 @@ export class DesktopBrowserHost extends Context.Service<
     readonly agentLedPage: (source: Electron.WebContents) => boolean;
     /** Whether a person at this window made the page's last press; true for a page nothing relays to. */
     readonly pressedLocally: (source: Electron.WebContents) => boolean;
+    /** How often the server began closing the page; it stays attached until it has unloaded. */
+    readonly closesStarted: (source: Electron.WebContents) => number;
     readonly placeDownload: (
       source: Electron.WebContents,
       item: Electron.DownloadItem,
@@ -663,6 +666,9 @@ export const make = Effect.gen(function* () {
     }
   };
 
+  const closeStarts = new WeakMap<Electron.WebContents, number>();
+  const closesStarted = (source: Electron.WebContents) => closeStarts.get(source) ?? 0;
+
   const relayFor = (tab: AttachedTab) => {
     if (tab.relay) return tab.relay;
     const { webContents, debugger: debuggee, cookiesCleared } = tab.debuggee;
@@ -773,6 +779,12 @@ export const make = Effect.gen(function* () {
     const relay: CdpRelayConnection = createCdpRelayConnection(
       {
         send: (method, params, sessionId, owner, received) => {
+          if (
+            method === "Runtime.addBinding" &&
+            String(params["name"]).startsWith(PREVIEW_UNLOAD_BINDING_PREFIX)
+          ) {
+            closeStarts.set(webContents, closesStarted(webContents) + 1);
+          }
           // A child session's screencast is not the page's, such as a late one on a detached session.
           const stream =
             sessionId === undefined && method === "Page.startScreencast"
@@ -1259,6 +1271,7 @@ export const make = Effect.gen(function* () {
     personTookPage,
     agentLedPage,
     pressedLocally,
+    closesStarted,
   });
 });
 

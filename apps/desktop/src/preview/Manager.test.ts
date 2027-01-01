@@ -1,3 +1,4 @@
+import { PREVIEW_UNLOAD_BINDING_PREFIX } from "@t3tools/contracts/desktopBrowser";
 import * as NodeEvents from "node:events";
 
 import { it as effectIt } from "@effect/vitest";
@@ -837,6 +838,57 @@ describe("PreviewManager", () => {
       expect(preventDefault).not.toHaveBeenCalled();
       expect(preview.reload).not.toHaveBeenCalled();
     }).pipe(Effect.provide(managerLayer())),
+  );
+
+  effectIt.effect.each([true, false])(
+    "reloads a busy page after the refresh probe unless its tab began closing: closing=%s",
+    (closing) =>
+      Effect.gen(function* () {
+        const manager = yield* PreviewManager.PreviewManager;
+        const host = yield* DesktopBrowserHost.DesktopBrowserHost;
+        const preview = makeFaviconWebContents();
+        fromId.mockReturnValue(preview.webContents);
+        const serverTab = { threadId: "thread-closing", tabId: "closing" };
+        yield* manager.createTab("tab_closing", { serverTab });
+        yield* manager.registerWebview("tab_closing", 42);
+        yield* Effect.yieldNow;
+        const probing = yield* Deferred.make<void>();
+        const terminated = yield* Deferred.make<void>();
+        const previewDebugger = (preview.webContents as unknown as Electron.WebContents).debugger;
+        vi.mocked(previewDebugger.sendCommand).mockImplementation((method: string) => {
+          if (method === "Runtime.evaluate") {
+            Deferred.doneUnsafe(probing, Effect.void);
+            return new Promise(() => {});
+          }
+          if (method === "Runtime.terminateExecution") Deferred.doneUnsafe(terminated, Effect.void);
+          return Promise.resolve({});
+        });
+
+        preview.listeners.get("before-input-event")!(
+          { preventDefault: vi.fn() } as never,
+          { type: "keyDown", key: "r", code: "KeyR", meta: true } as never,
+        );
+        yield* Deferred.await(probing);
+        if (closing) {
+          yield* host.handleCommandLine(
+            JSON.stringify({
+              type: "cdp",
+              ...serverTab,
+              message: JSON.stringify({
+                id: 1,
+                method: "Runtime.addBinding",
+                sessionId: "t3-preview-page",
+                params: { name: `${PREVIEW_UNLOAD_BINDING_PREFIX}1` },
+              }),
+            }),
+          );
+        }
+        yield* TestClock.adjust(1_000);
+        yield* Deferred.await(terminated);
+        yield* Effect.yieldNow;
+
+        expect(preview.reload).toHaveBeenCalledTimes(closing ? 0 : 1);
+      }).pipe(Effect.provide(managerLayer())),
   );
 
   effectIt.effect("keeps mouse back and forward buttons inside the preview tab", () =>

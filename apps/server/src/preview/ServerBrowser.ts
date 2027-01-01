@@ -3,6 +3,7 @@
 // --disable-gpu uses cheaper software compositing while preserving SwiftShader WebGL.
 import { graphemePrefix } from "@t3tools/shared/graphemes";
 import { ThreadId } from "@t3tools/contracts/baseSchemas";
+import { PREVIEW_UNLOAD_BINDING_PREFIX } from "@t3tools/contracts/desktopBrowser";
 import {
   BrowserProfile,
   BrowserProfileId,
@@ -1174,7 +1175,7 @@ const make = Effect.gen(function* () {
   const unloadDesktopPage = async ({ page, cdp }: ServerTab) => {
     const unloaded = Promise.withResolvers<void>();
     const timeout = setTimeout(unloaded.resolve, PAGE_CLOSE_GRACE_MS);
-    const binding = `__t3PreviewUnloaded${NodeCrypto.randomUUID().replaceAll("-", "")}`;
+    const binding = `${PREVIEW_UNLOAD_BINDING_PREFIX}${NodeCrypto.randomUUID().replaceAll("-", "")}`;
     const onBinding = ({ name }: { name: string }) => {
       if (name === binding) unloaded.resolve();
     };

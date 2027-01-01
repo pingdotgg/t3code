@@ -1733,17 +1733,18 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
         return;
       }
       if (
+        isPreviewRefreshShortcut(input, hostPlatform) &&
         !input.isComposing &&
         holdsKeyboardFocus(wc) &&
-        browserHost.pressedLocally(wc) &&
-        isPreviewRefreshShortcut(input, hostPlatform)
+        browserHost.pressedLocally(wc)
       ) {
         event.preventDefault();
         if (input.isAutoRepeat) return;
         runFork(
           leaveBusyPage(wc).pipe(
-            Effect.andThen(
+            Effect.andThen((open) =>
               attempt({ operation: "shortcut.refresh", tabId, webContentsId: wc.id }, () => {
+                if (!open) return;
                 leavingGuests.add(wc.id);
                 wc.reload();
               }),
@@ -2279,23 +2280,27 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
   /**
    * A same-site navigation reuses the renderer, so it never commits while a page script holds it.
    * Runs before the navigation starts: Chromium does not deliver a terminate once one is pending.
+   * False once the tab began closing meanwhile: its page must not load again.
    */
   const leaveBusyPage = Effect.fn("PreviewManager.leaveBusyPage")(function* (
     wc: Electron.WebContents,
   ) {
     const control = (yield* SynchronizedRef.get(controlSessionsRef)).get(wc.id);
-    if (!control) return;
+    if (!control) return true;
+    const closes = browserHost.closesStarted(wc);
     const answered = yield* Effect.promise(() =>
       control.debugger.sendCommand("Runtime.evaluate", { expression: "0" }).then(
         () => undefined,
         () => undefined,
       ),
     ).pipe(Effect.timeoutOption(BUSY_PAGE_PROBE_MS));
-    if (Option.isSome(answered)) return;
-    // Not awaited: a renderer blocked on something other than script may never acknowledge it.
-    yield* Effect.sync(() => {
-      void control.debugger.sendCommand("Runtime.terminateExecution").catch(() => undefined);
-    });
+    if (Option.isNone(answered)) {
+      // Not awaited: a renderer blocked on something other than script may never acknowledge it.
+      yield* Effect.sync(() => {
+        void control.debugger.sendCommand("Runtime.terminateExecution").catch(() => undefined);
+      });
+    }
+    return browserHost.closesStarted(wc) === closes;
   });
 
   const navigate = Effect.fn("PreviewManager.navigate")(function* (tabId: string, rawUrl: string) {
@@ -2343,7 +2348,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
       yield* detachDestroyedWebContents(tabId, webContentsId);
       return;
     }
-    yield* leaveBusyPage(wc);
+    if (!(yield* leaveBusyPage(wc))) return;
     leavingGuests.add(wc.id);
     browserHost.personTookPage(wc);
     if (wc.getURL() === url) {
@@ -2378,7 +2383,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     use: (wc: Electron.WebContents) => void,
   ) {
     const wc = yield* requireWebContents(tabId);
-    yield* leaveBusyPage(wc);
+    if (!(yield* leaveBusyPage(wc))) return;
     yield* attempt({ operation, tabId, webContentsId: wc.id }, () => {
       leavingGuests.add(wc.id);
       browserHost.personTookPage(wc);
