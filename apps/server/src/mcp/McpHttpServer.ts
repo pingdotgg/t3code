@@ -2091,6 +2091,7 @@ const registerToolCall = Effect.fn("McpHttpServer.registerToolCall")(function* (
             clientCapabilities: requestContext?.clientCapabilities ?? {},
             clientInfo: requestContext?.clientInfo ?? enabledWhenFallbackClient.clientInfo,
             protocolVersion: enabledWhenFallbackClient.protocolVersion,
+            requestId: requestContext?.requestId,
             initializePayload: {
               protocolVersion: enabledWhenFallbackClient.protocolVersion,
               capabilities: requestContext?.clientCapabilities ?? {},

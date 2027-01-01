@@ -2553,6 +2553,9 @@ const make = Effect.gen(function* () {
     taskId: NodeId,
     source: TaskRead,
   ) {
+    // Only the transport can tell us that the reply was written.
+    const afterResponseSent = scope.afterResponseSent;
+    if (afterResponseSent === undefined) return;
     const parentProjection = yield* loadCallerRecords(scope.thread.threadId, ["runs"]);
     const observingRun = ThreadManagementService.latestActiveRun({
       runs: parentProjection.runs.filter(
@@ -2571,26 +2574,15 @@ const make = Effect.gen(function* () {
       taskId,
       observedByRunId: observingRun?.id ?? null,
     });
-    if (source === "task_status") {
-      // Only the transport can tell us that the reply was written.
-      if (scope.afterResponseSent === undefined) return;
-      return yield* scope.afterResponseSent(
-        acknowledge.pipe(
-          Effect.asVoid,
-          Effect.catch((error) =>
-            Effect.logWarning("orchestrator-mcp.task-status.acknowledge-failed", {
-              taskId,
-              reason: error._tag,
-            }),
-          ),
-        ),
-      );
-    }
-    yield* acknowledge.pipe(
-      Effect.mapError((error) =>
-        failure(
-          "orchestration_error",
-          `Unable to acknowledge delegated task ${taskId}: ${errorMessage(error)}`,
+    return yield* afterResponseSent(
+      acknowledge.pipe(
+        Effect.asVoid,
+        Effect.catch((error) =>
+          Effect.logWarning("orchestrator-mcp.delegated-task.acknowledge-failed", {
+            source,
+            taskId,
+            reason: error._tag,
+          }),
         ),
       ),
     );
