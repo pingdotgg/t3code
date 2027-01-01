@@ -1,48 +1,52 @@
 package expo.modules.t3websocket
 
+import com.facebook.react.modules.websocket.WebSocketModule
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
-import okhttp3.OkHttpClient
+import java.io.IOException
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
+import okhttp3.Dispatcher
+
+/** Past the 15 s JS waits for a socket to open, for when Android has stopped the timers of JS. */
+private const val HANDSHAKE_TIMEOUT_SECONDS = 20L
 
 /**
- * A WebSocket client with the interface of the iOS module. React Native's own reads the cookies of
- * every address it dials, which loads WebView first, and cannot cancel a socket that is connecting.
+ * Android uses React Native's own WebSocket. This sets up its HTTP client, and cancels a socket that
+ * is still connecting: React Native ignores a close until it is open.
  */
 class T3WebSocketModule : Module() {
-  private val sockets = Sockets { event, body -> sendEvent(event, body) }
+  // For sockets only, because React Native also numbers its `fetch` requests in this tag.
+  private val dispatcher = Dispatcher()
+  private val cancelled = ConcurrentHashMap.newKeySet<Any>()
 
   override fun definition() = ModuleDefinition {
     Name("T3WebSocket")
-    Events("open", "message", "close", "error")
 
-    OnCreate { runCatching { allowParallelFetches() } }
-
-    OnDestroy { sockets.destroy() }
-
-    Function("connect") { url: String, protocols: List<String> ->
-      sockets.connect(url, protocols, emptyMap())
+    OnCreate {
+      WebSocketModule.setCustomClientBuilder { builder ->
+        builder
+          .dispatcher(dispatcher)
+          // OkHttp stops counting this once the socket opens.
+          .callTimeout(HANDSHAKE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+          .addInterceptor { chain ->
+            val request = chain.request()
+            if (request.tag()?.let(cancelled::remove) == true) throw IOException("Canceled")
+            chain.proceed(request)
+          }
+      }
     }
 
-    Function("connectWithHeaders", sockets::connect)
+    OnDestroy { dispatcher.cancelAll() }
 
-    Function("sendText") { id: Int, text: String -> sockets.send(id, text) }
-
-    Function("sendBinary") { id: Int, bytes: ByteArray -> sockets.send(id, bytes) }
-
-    Function("close") { id: Int, code: Int, reason: String -> sockets.close(id, code, reason) }
-  }
-
-  /**
-   * OkHttp runs 5 requests to a host at a time, so the relay calls for a long list of environments
-   * waited in line. Expo keeps its fetch client private. Found by type, because release builds
-   * rename the field.
-   */
-  private fun allowParallelFetches() {
-    val fetch = appContext.registry.getModule("ExpoFetchModule") ?: return
-    val client = fetch.javaClass.declaredFields
-      .filter { Lazy::class.java.isAssignableFrom(it.type) }
-      .map { it.apply { isAccessible = true }.get(fetch) as Lazy<*> }
-      .firstNotNullOfOrNull { it.value as? OkHttpClient } ?: return
-    client.dispatcher.maxRequestsPerHost = 24
+    // React Native starts sockets on another thread, so the one to cancel may be yet to come.
+    Function("cancelConnecting") { socketId: Int ->
+      cancelled.add(socketId)
+      for (call in dispatcher.queuedCalls() + dispatcher.runningCalls()) {
+        if (call.request().tag() != socketId) continue
+        call.cancel()
+        cancelled.remove(socketId)
+      }
+    }
   }
 }

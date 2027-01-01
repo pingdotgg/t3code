@@ -19,7 +19,4 @@ android {
 dependencies {
   implementation project(':expo-modules-core')
   implementation 'com.facebook.react:react-android'
-  testImplementation 'junit:junit:4.13.2'
-  // With the OkHttp version the app resolves to.
-  testImplementation 'com.squareup.okhttp3:mockwebserver3:5.4.0'
 }
