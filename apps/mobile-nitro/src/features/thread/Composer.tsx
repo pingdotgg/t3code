@@ -1046,6 +1046,18 @@ export const Composer = memo(function Composer(props: {
     const paste = pastedSecretsInEdit(previous, next);
     if (paste === null) return;
     const key = draftKey;
+    const takePasteOut = () => {
+      if (latestDraftKey.current !== key) return null;
+      const current = draftRef.current;
+      const pasted = next.slice(paste.start, paste.end);
+      // A transcript can land while the alert is up and move the paste.
+      const start = current === next ? paste.start : current.indexOf(pasted);
+      if (start < 0) return null;
+      const removed = current.slice(0, start) + paste.text + current.slice(start + pasted.length);
+      const caret = start + paste.text.length;
+      latestReplaceDraft.current(removed, caret);
+      return { removed, caret };
+    };
     const [only] = paste.secrets;
     // A lone key answers the agent's pending request, as on web, and leaves the draft as it was.
     if (
@@ -1055,8 +1067,7 @@ export const Composer = memo(function Composer(props: {
       paste.text === "" &&
       fillPendingSecretRequest(environmentId, props.threadRef.threadId, only.value, () => {
         // Taken only once the request is confirmed; a cancelled one leaves the paste as typed.
-        if (latestDraftKey.current !== key || draftRef.current !== next) return;
-        latestReplaceDraft.current(next.slice(0, paste.start) + next.slice(paste.end), paste.start);
+        takePasteOut();
       })
     ) {
       return;
@@ -1065,11 +1076,9 @@ export const Composer = memo(function Composer(props: {
     securingPaste.current = true;
     void confirmSecurePaste(paste)
       .then(async (confirmed) => {
-        // An edit made while the alert was up leaves the paste as typed.
-        if (!confirmed || latestDraftKey.current !== key || draftRef.current !== next) return;
-        const removed = next.slice(0, paste.start) + paste.text + next.slice(paste.end);
-        const caret = paste.start + paste.text.length;
-        latestReplaceDraft.current(removed, caret);
+        const taken = confirmed ? takePasteOut() : null;
+        if (taken === null) return;
+        const { removed, caret } = taken;
         setSavingPaste(true);
         const references = await storePastedKeys({
           environmentId,

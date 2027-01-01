@@ -44,16 +44,15 @@ export function useSecurePastedKeys(input: {
   });
   const offering = useRef(false);
 
-  const secure = async (paste: Paste, pasted: string) => {
+  const secure = async (paste: Paste, next: string) => {
     const { draftKey } = input;
-    // The dialog is modal, so a changed draft means the paste is no longer where it landed.
-    if (getComposerDraftSnapshot(draftKey).text !== pasted) return;
-    insertComposerDraftText(draftKey, paste.text, {
-      text: pasted,
-      start: paste.start,
-      end: paste.end,
-    });
-    const caret = paste.start + paste.text.length;
+    const { text } = getComposerDraftSnapshot(draftKey);
+    const pasted = next.slice(paste.start, paste.end);
+    // A transcript can land while the dialog is up and move the paste.
+    const start = text === next ? paste.start : text.indexOf(pasted);
+    if (start < 0) return;
+    insertComposerDraftText(draftKey, paste.text, { text, start, end: start + pasted.length });
+    const caret = start + paste.text.length;
     const removed = getComposerDraftSnapshot(draftKey).text;
     const taken = new Set(pastedSecretReferenceFiles(removed).map((ref) => ref.name));
     const references: string[] = [];
