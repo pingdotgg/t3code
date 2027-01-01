@@ -33,6 +33,7 @@ import { readResponseSubagents, useAssistantMessageText } from "../../state/enti
 import { MessageCopyButton } from "./MessageCopyButton";
 import { AssistantCitationSource } from "./AssistantCitationSource";
 import { resolveAssistantMessageCopyState } from "./MessagesTimeline.logic";
+import { isQuotableAssistantMessage } from "@t3tools/shared/assistantCitations";
 import { cn } from "~/lib/utils";
 import { formatChatTimestampTooltip, formatDayAwareTimestamp } from "../../timestampFormat";
 import { readEnvironmentThreadsWithFamily, readThreadTurnItems } from "../../state/entities";
@@ -75,6 +76,7 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
             itemKey={row.id}
             request={ctx.citationRequest}
             listRef={ctx.listRef}
+            quotable={isQuotableAssistantMessage(row.projectedItem?.item.nativeItemRef)}
           >
             <ChatMarkdown
               text={messageText}
@@ -179,6 +181,7 @@ export function SentMessageTimelineRow({
         itemKey={row.id}
         request={ctx.citationRequest}
         listRef={ctx.listRef}
+        quotable
       >
         <ChatMarkdown
           text={row.text}
@@ -305,7 +308,9 @@ function AssistantMessageMeta({
       {projectedItem?.item.type === "assistant_message" ? (
         <AssistantForkButton projectedItem={projectedItem} />
       ) : null}
-      {!message.streaming && projectedItem ? (
+      {!message.streaming &&
+      projectedItem &&
+      isQuotableAssistantMessage(projectedItem.item.nativeItemRef) ? (
         <AssistantReplyButton message={message} itemId={projectedItem.sourceItemId} />
       ) : null}
       {!copyStreaming && message.text?.trim() && (
@@ -429,6 +434,7 @@ export function ProposedPlanTimelineRow({
           itemKey: row.id,
           request: ctx.citationRequest,
           listRef: ctx.listRef,
+          quotable: true,
         }}
       />
     </div>
@@ -462,6 +468,7 @@ export function HtmlRenderTimelineRow({
         {...(ctx.threadRef ? { threadRef: ctx.threadRef } : {})}
         request={ctx.citationRequest}
         listRef={ctx.listRef}
+        quotable
         textInFrame
       >
         <HtmlRenderFrame
