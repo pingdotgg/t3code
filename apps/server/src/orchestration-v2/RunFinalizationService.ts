@@ -18,7 +18,8 @@ import * as ProjectionStore from "./ProjectionStore.ts";
 
 const REPOSITORY_REFRESH_CONCURRENCY = 4;
 // Time for a message sent right after a turn to start the next one, whose end looks instead.
-const PULL_REQUEST_LOOKUP_DELAY = "2 seconds";
+// Not longer, or a short next turn can have ended already and no longer shows.
+const PULL_REQUEST_LOOKUP_DELAY = "1 second";
 
 export class RunFinalizationError extends Schema.TaggedError<RunFinalizationError>()(
   "RunFinalizationError",
@@ -225,8 +226,6 @@ export const layerObserver = Layer.effect(
             yield* Effect.sleep(PULL_REQUEST_LOOKUP_DELAY);
             const current = yield* projections.getThreadShell(threadId);
             if (!current || !shouldLookUp(current)) return;
-            // A short turn can have ended by now too. One that failed to start looks for nothing.
-            if (current.latestRunId !== thread.latestRunId && current.latestRunStartedAt) return;
             yield* vcsStatus.refreshPullRequestStatus(cwd, local.refName);
           }).pipe(
             Effect.catch((error) =>
