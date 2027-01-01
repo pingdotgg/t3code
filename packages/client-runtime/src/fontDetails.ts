@@ -26,7 +26,9 @@ export function readFontDetails(bytes: ArrayBuffer): FontDetails | null {
     const file = create(new Uint8Array(bytes) as Parameters<typeof create>[0]);
     const font = "fonts" in file ? file.fonts[0] : file;
     if (!font) return null;
-    const codes = new Set(font.characterSet);
+    // Older character tables list ranges with holes that map to no glyph.
+    const codes = new Set(font.characterSet.filter((code) => font.hasGlyphForCodePoint(code)));
+    const has = (character: string) => codes.has(character.codePointAt(0)!);
     const characters = [...codes]
       .sort((a, b) => a - b)
       .map((code) => String.fromCodePoint(code))
@@ -48,7 +50,11 @@ export function readFontDetails(bytes: ArrayBuffer): FontDetails | null {
       hasLatin: [/[a-z]/, /[A-Z]/].some(
         (letters) => characters.filter((character) => letters.test(character)).length >= 13,
       ),
-      supported: (character) => /\s/.test(character) || codes.has(character.codePointAt(0)!),
+      // Browsers also draw an accented letter from its base letter and accent.
+      supported: (character) =>
+        /[\s\p{DI}]/u.test(character) ||
+        has(character) ||
+        [...character.normalize("NFD")].every(has),
     };
   } catch {
     return null;
@@ -72,7 +78,8 @@ export function fontSample(pangram: string, details: FontDetails | null): string
 export function splitByCoverage(text: string, supported: (character: string) => boolean) {
   const runs: { start: number; text: string; covered: boolean }[] = [];
   let start = 0;
-  for (const character of text) {
+  // A letter typed with a separate accent is drawn with the font's combined one.
+  for (const character of text.normalize("NFC")) {
     const covered = supported(character);
     const last = runs.at(-1);
     if (last?.covered === covered) last.text += character;

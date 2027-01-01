@@ -246,7 +246,14 @@ function FontSpecimen(props: LoadedFont & { readonly name: string }) {
                   className="settings-slider w-28"
                   min={axis.min}
                   max={axis.max}
-                  step={axis.max - axis.min > 20 ? 1 : 0.01}
+                  // Fractional limits, such as a 62.5 to 100 width, are unreachable in whole steps.
+                  step={
+                    axis.max - axis.min <= 20
+                      ? 0.01
+                      : Number.isInteger(axis.min) && Number.isInteger(axis.max)
+                        ? 1
+                        : 0.1
+                  }
                   value={value}
                   style={
                     {
