@@ -277,6 +277,7 @@ export const make = (input: {
             name !== undefined && input.config.commands?.includes(name)
               ? turn.bareCommand
               : undefined;
+          rememberTurn(turn, startedAt, command !== undefined);
           yield* calls.suspend("startTurn", {
             ...base,
             threadId: turn.threadId,
@@ -296,7 +297,6 @@ export const make = (input: {
             raw: turn,
           });
           yield* command?.onSend ?? turn.onPromptOffer ?? Effect.void;
-          rememberTurn(turn, startedAt, command !== undefined);
         }),
         compactThread: Effect.fn("Story.StubAdapter.compactThread")(function* (turn) {
           const startedAt = yield* DateTime.now;

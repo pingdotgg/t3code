@@ -1227,6 +1227,20 @@ export const make = Effect.gen(function* () {
       );
       // Past this point nothing belongs to a run this pass cut: the rest ends leftover state.
       const cutRunEventCount = events.length;
+      // No turn survives the server, so one whose run already ended is over too.
+      for (const turn of projection.providerTurns) {
+        if (turn.runAttemptId === null) continue;
+        if (projection.attempts.some((attempt) => attempt.id === turn.runAttemptId)) continue;
+        events.push({
+          id: yield* allocateEventId(),
+          type: "provider-turn.updated",
+          threadId: projection.thread.id,
+          ...(turn.nodeId === null ? {} : { nodeId: turn.nodeId }),
+          providerInstanceId: projection.thread.providerInstanceId,
+          occurredAt: now,
+          payload: { ...turn, status: "cancelled", completedAt: now },
+        });
+      }
       const cancelledStaleNodeIds = new Set<string>();
       for (const item of projection.turnItems ?? []) {
         if (item.runId !== null && recoveredNonterminalRunIds.has(item.runId)) {
