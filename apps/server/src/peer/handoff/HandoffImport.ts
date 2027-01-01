@@ -1,9 +1,8 @@
+import type { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   OrchestratorMcpFailure,
   type OrchestratorMcpThreadImportInput,
-  type ProjectId,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestratorMcp";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import * as Context from "effect/Context";
@@ -26,6 +25,8 @@ import * as ServerSettings from "../../serverSettings.ts";
 import { resolveWorktreesDirectory } from "../../worktreesDirectory.ts";
 import * as HandoffGit from "./HandoffGit.ts";
 import * as HandoffScratch from "./HandoffScratch.ts";
+
+export const UPLOAD_OWNER_REFUSAL = "Only the caller that prepared a pending upload can import it.";
 
 /** A move spends its pending upload once, only when creating the destination thread. */
 export class HandoffImport extends Context.Service<
@@ -77,7 +78,7 @@ const make = Effect.gen(function* () {
     if (!uploadOwners.owns(attachmentId, uploadOwner)) {
       return yield* new OrchestratorMcpFailure({
         code: "invalid_request",
-        message: "Only the caller that prepared a pending upload can import it.",
+        message: UPLOAD_OWNER_REFUSAL,
       });
     }
     const bundlePath = resolveAttachmentPathById({
@@ -143,8 +144,13 @@ const make = Effect.gen(function* () {
           Effect.provideService(FileSystem.FileSystem, fileSystem),
           Effect.onError(() => undo),
         );
-        return { worktreePath: folder.value, branch: null, undo };
-      }).pipe(Effect.ensuring(cleanupPendingUpload));
+        return {
+          worktreePath: folder.value,
+          branch: null,
+          undo,
+          commit: cleanupPendingUpload,
+        } satisfies ThreadImportService.ImportedWorkspace;
+      }).pipe(Effect.tapError(() => cleanupPendingUpload));
     });
     return { projectId, workspace };
   });
@@ -188,17 +194,10 @@ const make = Effect.gen(function* () {
       // keeps. A branch like "\u00a0.\u00a0" trims to ".", which would name the parent itself.
       const trimmed = (input.bundle.branch ?? "").replace(/\//g, "-").trim();
       const name = trimmed === "" || trimmed === "." ? `handoff-${input.handoffId}` : trimmed;
-      const preferred = path.join(parent, path.basename(input.repoRoot), name);
-      // An earlier move of the same branch may still have its checkout there.
-      const worktreePath = (yield* fileSystem
-        .exists(preferred)
-        .pipe(Effect.orElseSucceed(() => true)))
-        ? `${preferred}-${input.handoffId.slice(0, 8)}`
-        : preferred;
       const applied = yield* git
         .apply({
           repoRoot: input.repoRoot,
-          worktreePath,
+          worktreePath: path.join(parent, path.basename(input.repoRoot), name),
           handoffId: input.handoffId,
           bundlePath,
           branch: input.bundle.branch,
@@ -219,11 +218,12 @@ const make = Effect.gen(function* () {
           ),
         );
       return {
-        worktreePath,
+        worktreePath: applied.worktreePath,
         branch: applied.branch,
         undo: applied.undo,
+        commit: cleanupPendingUpload,
       } satisfies ThreadImportService.ImportedWorkspace;
-    }).pipe(Effect.ensuring(cleanupPendingUpload));
+    }).pipe(Effect.tapError(() => cleanupPendingUpload));
   });
 
   return HandoffImport.of({ applyBundle, destination });

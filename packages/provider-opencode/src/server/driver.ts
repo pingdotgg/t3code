@@ -1,9 +1,7 @@
 import { resolveProviderProbeTimeoutMs } from "@t3tools/provider-core/server/snapshotProbe";
-import {
-  ProviderDriverKind,
-  settingsSecretLiteral,
-  type ServerProviderModel,
-} from "@t3tools/contracts";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import type { ServerProviderModel } from "@t3tools/contracts/server";
+import { settingsSecretLiteral } from "@t3tools/contracts/settingsSecretValue";
 import { OpenCodeSettings } from "../settings.ts";
 import * as Cause from "effect/Cause";
 import * as Digest from "effect/crypto/Digest";
@@ -35,6 +33,7 @@ import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import { AgentScope } from "@t3tools/shared/AgentScope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { isSameOrInsideProjectPath } from "@t3tools/shared/path";
 import { compareSemverVersions } from "@t3tools/shared/semver";
 import type * as OpenCodeAdapter from "./adapter.ts";
 import { OpenCode2ProviderCapabilities, OpenCodeProviderCapabilities } from "./capabilities.ts";
@@ -208,6 +207,12 @@ function selectOpenCodeRuntimeAdapter(input: {
     }),
     planSelectionTransition: (transition) =>
       Effect.flatMap(hot, (adapter) => adapter.planSelectionTransition(transition)),
+    // Restart recovery asks this unprompted, so it must not let mise install OpenCode.
+    readSteers: (steers) =>
+      Effect.flatMap(
+        pick(input.probe.get),
+        (adapter) => adapter.readSteers?.(steers) ?? Effect.succeed([]),
+      ),
     openSession: (session) =>
       Effect.flatMap(pick(input.resolve), (adapter) => adapter.openSession(session)),
   };
@@ -307,10 +312,11 @@ export const OpenCodeDriver: ProviderDriver<
       accentColor,
       continuationGroupKey: continuationIdentity.continuationKey,
     });
+    const home = yield* HostProcess.HomeDirectory;
     const effectiveConfig = {
       ...config,
       enabled,
-      binaryPath: expandHomePath(config.binaryPath, yield* HostProcess.HomeDirectory),
+      binaryPath: expandHomePath(config.binaryPath, home),
       // The instance registry has already read a referenced password from its secret provider.
       serverPassword: settingsSecretLiteral(config.serverPassword),
     } satisfies OpenCodeSettings;
@@ -423,6 +429,7 @@ export const OpenCodeDriver: ProviderDriver<
       driver: DRIVER_KIND,
       getCapabilities: () => Effect.succeed(OpenCode2ProviderCapabilities),
       planSelectionTransition: () => Effect.succeed(turnScopedSelectionTransition()),
+      hasReadSteers: true,
       loadModule: () => import("./v2/adapter.ts"),
       create: ({ make }) =>
         make(instanceId).pipe(
@@ -999,6 +1006,37 @@ export const OpenCodeDriver: ProviderDriver<
                 }),
               ),
             ),
+      needsWorkspaceModelScan: Effect.fn("OpenCodeDriver.needsWorkspaceModelScan")(function* (
+        cwd: string,
+      ) {
+        const runtime = Option.getOrUndefined(yield* runtimeProbe.lastSuccess);
+        if (runtime?.generation !== "v2" || (yield* openCode2Server.isRunning)) return true;
+
+        const machine = host.paths.cwd;
+        const exists = (file: string) =>
+          fileSystem.exists(file).pipe(Effect.orElseSucceed(() => true));
+        // Only OpenCode knows which project ID (and personal overlay) applies to a directory.
+        const configDir = OpenCode2Server.configDirectory(pathService, processEnv, home);
+        if (yield* exists(pathService.resolve(machine, configDir, "project"))) return true;
+
+        // OpenCode reads config up to the filesystem root. Only folders not shared with the
+        // machine catalog can change the models, including config unique to the host's cwd.
+        for (const [start, other] of [
+          [cwd, machine],
+          [machine, cwd],
+        ] as const) {
+          let directory = pathService.resolve(start);
+          while (!isSameOrInsideProjectPath(directory, other)) {
+            for (const name of ["opencode.json", "opencode.jsonc", ".opencode"]) {
+              if (yield* exists(pathService.join(directory, name))) return true;
+            }
+            const parent = pathService.dirname(directory);
+            if (parent === directory) break;
+            directory = parent;
+          }
+        }
+        return false;
+      }),
       workspaceRescans: Stream.merge(catalogWatch.rescans, Stream.fromQueue(skillRescans)),
       invalidateCaches: openCode2Server.forget,
       // On Windows a running server locks the executable the installer must replace.

@@ -6,13 +6,17 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import type * as EffectAcpSchema from "effect-acp/compat";
-import type { OrchestrationV2ProviderFailure } from "@t3tools/contracts";
+import type { OrchestrationV2ProviderFailure } from "@t3tools/contracts/orchestrationV2";
 
-import { watchAntigravityPromptOutcome } from "./AntigravityTurnOutcome.ts";
+import {
+  readAntigravityTurnUsage,
+  watchAntigravityPromptOutcome,
+} from "./AntigravityTurnOutcome.ts";
 
 const USER_INPUT = 14;
 const PLANNER_RESPONSE = 15;
 const TOOL = 8;
+const CHECKPOINT = 23;
 const ERROR_MESSAGE = 17;
 
 // Error-step payloads trimmed from Antigravity 1.4.5 against a local Gemini endpoint.
@@ -79,6 +83,38 @@ const INVALID_SIGNATURE_ERROR = errorPayload(
 // Trimmed from Antigravity 1.5.31 after one turn read two videos with read_file.
 const MEDIA_BUDGET_ERROR = errorPayload(
   "generating and executing: resolving message[47] media: mediaresolve: request inline media budget exceeded: request media exceeds limit 25165824",
+);
+// Gemini rejects a saved empty, corrupted, or malformed media item on every later prompt.
+const INVALID_MEDIA_JSON_ERROR = errorPayload(
+  `Agent execution terminated due to error.\u0012INVALID_ARGUMENT (code 400): Request failed.\u001aHTTP 400 Bad Request\n\n${JSON.stringify(
+    {
+      error: {
+        code: 400,
+        details: [
+          {
+            "@type": "type.googleapis.com/google.rpc.ErrorInfo",
+            domain: "cloudcode-pa.googleapis.com",
+            metadata: { error_number: "2011" },
+            reason: "INVALID_MEDIA",
+          },
+        ],
+        message: "Media input rejected.",
+        status: "INVALID_ARGUMENT",
+      },
+    },
+  )}\n`,
+);
+const INVALID_MEDIA_GO_MAP_ERROR = errorPayload(
+  "Error 400, Message: Media input rejected., Status: INVALID_ARGUMENT, Details: [map[@type:type.googleapis.com/google.rpc.ErrorInfo domain:cloudcode-pa.googleapis.com metadata:map[error_number:2011] reason:INVALID_MEDIA]]",
+);
+const INVALID_MEDIA_STATUS_ERROR = errorPayload(
+  "INVALID_ARGUMENT (code 400): Unable to process input: the file or media data is empty, corrupted, or malformed.",
+);
+const GENERIC_INVALID_ARGUMENT_ERROR = errorPayload(
+  "INVALID_ARGUMENT (code 400): Request contains an invalid argument.",
+);
+const EMPTY_DETAILS_QUOTING_INVALID_MEDIA = errorPayload(
+  "Error 400, Message: Unknown field reason:INVALID_MEDIA, Status: INVALID_ARGUMENT, Details: []",
 );
 const NOT_FOUND_ERROR = errorPayload(
   "Error 404, Message: Requested entity was not found., Status: NOT_FOUND, Details: []",
@@ -290,6 +326,24 @@ describe("watchAntigravityPromptOutcome", () => {
           message: "Bad Gateway: Failed to connect to backend API",
           retryable: true,
         },
+      );
+      // A gateway can return the HTTP code as the status. "D" is the protobuf length byte.
+      assert.deepEqual(
+        yield* turn([
+          [USER_INPUT, input],
+          [
+            ERROR_MESSAGE,
+            Buffer.from(
+              "\u0012D402 (code 402): insufficient credit balance, add credits to continue\u001a",
+            ),
+          ],
+        ]),
+        reusable({
+          class: "provider_error",
+          message: "insufficient credit balance, add credits to continue",
+          code: "402",
+          retryable: false,
+        }),
       );
       // A prompt the watchdog retired keeps an absolute reset time but drops a relative one.
       assert.deepEqual(
@@ -503,6 +557,9 @@ describe("watchAntigravityPromptOutcome", () => {
         [MISSING_SIGNATURE_ERROR, "INVALID_THINKING_SIGNATURE"],
         [INVALID_SIGNATURE_ERROR, "INVALID_THINKING_SIGNATURE"],
         [MEDIA_BUDGET_ERROR, "INLINE_MEDIA_BUDGET_EXCEEDED"],
+        [INVALID_MEDIA_JSON_ERROR, "INVALID_MEDIA"],
+        [INVALID_MEDIA_GO_MAP_ERROR, "INVALID_MEDIA"],
+        [INVALID_MEDIA_STATUS_ERROR, "INVALID_MEDIA"],
       ] as const) {
         const outcome = yield* turn([
           [USER_INPUT, input],
@@ -510,6 +567,18 @@ describe("watchAntigravityPromptOutcome", () => {
         ]);
         assert.equal(outcome?.failure.code, code);
         assert.equal(outcome?.threadDisposition, "broken");
+      }
+      // Other 400s, including ones that only quote INVALID_MEDIA, stay reusable.
+      for (const [error, code] of [
+        [GENERIC_INVALID_ARGUMENT_ERROR, "INVALID_ARGUMENT"],
+        [EMPTY_DETAILS_QUOTING_INVALID_MEDIA, "INVALID_ARGUMENT"],
+      ] as const) {
+        const outcome = yield* turn([
+          [USER_INPUT, input],
+          [ERROR_MESSAGE, error],
+        ]);
+        assert.equal(outcome?.failure.code, code);
+        assert.equal(outcome?.threadDisposition, "reusable");
       }
       // A completed tool keeps its usage, and the turn still fails.
       assert.equal(
@@ -547,7 +616,7 @@ describe("watchAntigravityPromptOutcome", () => {
   );
 
   it.effect(
-    "marks a retired prompt completed only for a final DONE planner response without tool calls",
+    "marks a retired prompt completed only for a final DONE planner response without tool calls, and a blank reply failed",
     () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
@@ -581,6 +650,7 @@ describe("watchAntigravityPromptOutcome", () => {
         const runRetired = (
           steps: ReadonlyArray<readonly [number, number, number, Uint8Array]>,
           steered = false,
+          retired = true,
         ) =>
           Effect.gen(function* () {
             const turnStart = steered
@@ -605,7 +675,7 @@ describe("watchAntigravityPromptOutcome", () => {
             } finally {
               database.close();
             }
-            return yield* check({ stopReason: "end_turn" }, { retired: true });
+            return yield* check({ stopReason: "end_turn" }, { retired });
           });
 
         assert.equal(
@@ -642,6 +712,210 @@ describe("watchAntigravityPromptOutcome", () => {
           ),
           "completed",
         );
+
+        assert.isUndefined(
+          yield* runRetired([
+            [USER_INPUT, 3, 0, protoField(19, protoField(2, Buffer.from("Explain /compact")))],
+            [CHECKPOINT, 3, 0, Buffer.alloc(0)],
+          ]),
+          "the model still replies after an automatic compaction",
+        );
+
+        // agy writes the reply to field 1. Only whitespace there is blank; a missing field is not.
+        const outcomeOf = (payload: Uint8Array, steered = false, retired = false) =>
+          runRetired(
+            [
+              [USER_INPUT, 3, 0, Buffer.from("Continue")],
+              [PLANNER_RESPONSE, 3, 0, payload],
+            ],
+            steered,
+            retired,
+          ).pipe(Effect.map(failureOf));
+        const blank = protoField(1, Buffer.from("\n"));
+        const thought = protoField(3, Buffer.from("Let me think."));
+        for (const [steered, retired] of [
+          [false, false],
+          [true, false],
+          [false, true],
+        ] as const) {
+          const outcome = yield* outcomeOf(
+            protoField(20, Buffer.concat([blank, thought])),
+            steered,
+            retired,
+          );
+          assert.equal(outcome?.failure.code, "EMPTY_RESPONSE");
+          assert.equal(outcome?.failure.retryable, true);
+          assert.equal(outcome?.threadDisposition, "reusable");
+        }
+        for (const payload of [
+          finalPlannerPayload,
+          protoField(20, Buffer.concat([blank, protoField(7, protoField(1, Buffer.from("call")))])),
+          protoField(20, thought),
+        ]) {
+          assert.isUndefined(yield* outcomeOf(payload));
+        }
       }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("replaces a session only after its stream drops twice before an answer", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const profileDirectory = yield* fs.makeTempDirectoryScoped();
+      const conversations = path.join(profileDirectory, "antigravity-acp", "conversations");
+      yield* fs.makeDirectory(conversations, { recursive: true });
+      const text = Buffer.from("text");
+      const input = [USER_INPUT, 3, text] as const;
+      const answer = [PLANNER_RESPONSE, 3, text] as const;
+      const aborted = [PLANNER_RESPONSE, 7, text] as const;
+      // agy 1.6.7 with an API key; the adapter test covers the "stream reading error" wording.
+      const eof = [
+        ERROR_MESSAGE,
+        3,
+        Buffer.from(
+          "There was a network issue connecting to the server, please try again.\u0012>agent executor error: generating and executing: unexpected EOF",
+        ),
+      ] as const;
+      const answered = [input, answer];
+      const dropped = [input, aborted, eof];
+
+      /** Runs each prompt against one new session and returns the last one's failure. */
+      const lastFailure = (
+        sessionId: string,
+        prompts: ReadonlyArray<ReadonlyArray<readonly [number, number, Uint8Array]>>,
+        hasBackgroundWork = false,
+      ) =>
+        Effect.forEach(prompts, (steps, prompt) =>
+          Effect.gen(function* () {
+            const check = yield* watchAntigravityPromptOutcome(profileDirectory, sessionId);
+            const database = new NodeSqlite.DatabaseSync(
+              path.join(conversations, `${sessionId}.db`),
+            );
+            try {
+              database.exec(
+                "CREATE TABLE IF NOT EXISTS steps (idx INTEGER PRIMARY KEY, step_type INTEGER, status INTEGER, step_payload BLOB)",
+              );
+              const insert = database.prepare("INSERT INTO steps VALUES (?, ?, ?, ?)");
+              steps.forEach((step, index) => insert.run(prompt * 10 + index, ...step));
+            } finally {
+              database.close();
+            }
+            return failureOf(
+              yield* check(
+                { stopReason: "end_turn" },
+                { hasBackgroundWork: Effect.succeed(hasBackgroundWork) },
+              ),
+            );
+          }),
+        ).pipe(Effect.map((failures) => failures.at(-1)));
+
+      const first = yield* lastFailure("first-drop", [answered, dropped]);
+      assert.equal(first?.failure.code, "NETWORK_ERROR");
+      assert.equal(first?.threadDisposition, "reusable");
+      assert.isUndefined(first?.resumeWith, "an aborted planner step is not an answer");
+
+      const second = yield* lastFailure("second-drop", [answered, dropped, dropped]);
+      assert.equal(second?.failure.code, "NETWORK_ERROR");
+      assert.equal(second?.threadDisposition, "broken");
+
+      const midTurn = yield* lastFailure("mid-turn-drop", [
+        answered,
+        dropped,
+        [input, answer, aborted, eof],
+      ]);
+      assert.equal(midTurn?.threadDisposition, "reusable");
+      assert.equal(midTurn?.resumeWith, "continue");
+
+      const working = yield* lastFailure("working", [answered, dropped, dropped], true);
+      assert.equal(working?.threadDisposition, "reusable", "a restart would end the work");
+
+      for (const [sessionId, prompts] of [
+        ["never-answered", [dropped, dropped]],
+        ["answered-between", [answered, dropped, answered, dropped]],
+        ["compacted", [answered, dropped, [input, [CHECKPOINT, 3, text], aborted, eof]]],
+      ] as const) {
+        const failure = yield* lastFailure(sessionId, prompts);
+        assert.equal(failure?.threadDisposition, "reusable", sessionId);
+      }
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+});
+
+describe("readAntigravityTurnUsage", () => {
+  it.effect("sums each request once, from where the last read ended, or reports nothing", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const profileDirectory = yield* fs.makeTempDirectoryScoped();
+      const sessionId = "d2e5c1f0-4a83-4b92-8e1a-7c9f0b2d3e4f";
+      const conversations = path.join(profileDirectory, "antigravity-acp", "conversations");
+      yield* fs.makeDirectory(conversations, { recursive: true });
+
+      const varint = (value: number): number[] =>
+        value < 0x80 ? [value] : [(value & 0x7f) | 0x80, ...varint(value >>> 7)];
+      const bytesField = (field: number, body: Uint8Array) =>
+        Buffer.concat([Buffer.from([...varint((field << 3) | 2), ...varint(body.length)]), body]);
+      const usage = (id: string, counters: Record<number, number>) =>
+        Buffer.concat([
+          Buffer.from(
+            Object.entries(counters).flatMap(([field, value]) => [
+              ...varint(Number(field) << 3),
+              ...varint(value),
+            ]),
+          ),
+          bytesField(11, Buffer.from(id)),
+        ]);
+      const retry = (body: Uint8Array) => bytesField(28, bytesField(2, body));
+
+      const db = yield* Effect.acquireRelease(
+        Effect.sync(() => new NodeSqlite.DatabaseSync(path.join(conversations, `${sessionId}.db`))),
+        (database) => Effect.sync(() => database.close()),
+      );
+      db.exec("CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_type INTEGER, metadata BLOB)");
+      const insert = db.prepare("INSERT INTO steps (step_type, metadata) VALUES (?, ?)");
+
+      insert.run(PLANNER_RESPONSE, bytesField(9, usage("earlier", { 2: 999, 3: 999 })));
+      const start = yield* watchAntigravityPromptOutcome(profileDirectory, sessionId);
+      const first = usage("first", { 2: 100, 3: 40, 4: 50, 5: 200, 9: 15 });
+      insert.run(USER_INPUT, null);
+      insert.run(132, bytesField(4, Buffer.alloc(600 * 1024)));
+      insert.run(
+        PLANNER_RESPONSE,
+        Buffer.concat([
+          bytesField(9, first),
+          retry(first),
+          retry(usage("second", { 2: 20, 3: 5, 5: 10, 9: 2 })),
+        ]),
+      );
+      const turn = yield* readAntigravityTurnUsage(start);
+      assert.deepInclude(turn, {
+        usage: {
+          inputTokens: 170,
+          cachedReadTokens: 210,
+          cachedWriteTokens: 50,
+          outputTokens: 45,
+          thoughtTokens: 17,
+          totalTokens: 425,
+        },
+        partial: false,
+      });
+
+      insert.run(PLANNER_RESPONSE, bytesField(9, usage("third", { 2: 12, 3: 7 })));
+      insert.run(PLANNER_RESPONSE, null);
+      insert.run(PLANNER_RESPONSE, bytesField(9, usage("fourth", { 2: 4, 3: 3 })));
+      const continuation = yield* readAntigravityTurnUsage(turn!.end);
+      assert.equal(continuation?.usage.totalTokens, 26);
+      assert.isTrue(continuation?.partial);
+
+      db.prepare("UPDATE steps SET metadata = ? WHERE step_type = ? AND metadata IS NULL").run(
+        bytesField(9, usage("late", { 2: 3, 3: 2 })),
+        PLANNER_RESPONSE,
+      );
+      const completed = yield* readAntigravityTurnUsage(continuation!.end);
+      assert.equal(completed?.usage.totalTokens, 5, "a step recorded late is counted once");
+
+      insert.run(PLANNER_RESPONSE, Buffer.from([0x4a, 0xff]));
+      assert.isUndefined(yield* readAntigravityTurnUsage(start));
+    }).pipe(Effect.provide(NodeServices.layer)),
   );
 });

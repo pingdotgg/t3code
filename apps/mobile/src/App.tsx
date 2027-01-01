@@ -5,11 +5,11 @@ import * as Linking from "expo-linking";
 import * as SplashScreen from "expo-splash-screen";
 import { requireNativeModule } from "expo";
 import { useLocale } from "gt-react-native";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { AppState, Platform, StatusBar } from "react-native";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { AppState, Platform, processColor, StatusBar } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { KeyboardProvider } from "react-native-keyboard-controller";
-import { SafeAreaProvider } from "react-native-safe-area-context";
+import { initialWindowMetrics, SafeAreaProvider } from "react-native-safe-area-context";
 import {
   CommonActions,
   createPathConfigForStaticNavigation,
@@ -19,7 +19,7 @@ import {
   type NavigationAction,
   type NavigationState,
 } from "@react-navigation/native";
-import { pipe } from "effect/Function";
+import * as Function from "effect/Function";
 import { DEFAULT_HOSTED_APP_URL } from "@t3tools/shared/connectAuth";
 
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
@@ -64,6 +64,7 @@ import {
 } from "./state/use-composer-drafts";
 import {
   environmentThreadShells,
+  appOpenedAtAtom,
   foregroundReturnsAtom,
   installIdleThreadPages,
   threadEnvironment,
@@ -79,6 +80,7 @@ import {
   takeCachedAndroidNotificationPath,
 } from "./lib/appLinking";
 import { consumeAndroidLaunchIntent } from "./native/androidLaunchIntent";
+import { consumeIosLaunchURL } from "./native/iosLaunchURL";
 import { hasCloudPublicConfig } from "./features/cloud/publicConfig";
 import { WelcomeAfterSignOut } from "./features/connection/WelcomeRouteScreen";
 import { takeScheduledTaskNewLink } from "./features/settings/scheduled-task-editor-state";
@@ -113,6 +115,7 @@ import { installSubscriptionUsageRefresh } from "./widgets/useSubscriptionUsage"
 import { GlobalVoiceInputControl } from "./features/voice-input/GlobalVoiceInputControl";
 import {
   launchSplashHomeRowsPending,
+  coverLaunchSplashHome,
   settleLaunchSplashHomeRows,
   splashCanHide,
   useLaunchSplashHomeRowsPending,
@@ -123,6 +126,7 @@ import {
 } from "./features/settings/settings-navigation";
 import {
   hydrateWorkspaceSelections,
+  launchOpensOnList,
   launchWorkspaceURL,
   markWorkspaceThreadReopened,
   recordWorkspaceSelections,
@@ -140,9 +144,16 @@ import {
 import { pruneNewTaskFlowStates } from "./features/threads/new-task-flow-state";
 import { pruneNewTaskBranchCheckouts } from "./features/threads/NewTaskDraftRouteScreen";
 import { installAppUpdateChecks } from "./features/updates/app-updates";
-import { markLaunchSettled } from "./lib/launchSettled";
+import { installStoreUpdateChecks } from "./features/app-store/storeUpdate";
+import { enableIdleFrames } from "./lib/idleFrames";
+import { openLaunchPaintGate } from "./lib/launchPaintGate";
+import { knownLaunchURL } from "./lib/launchURL";
+import { markLaunchSettled, whenLaunchQuiet, whenLaunchSettled } from "./lib/launchSettled";
 import { perfProbe } from "./features/development/perf-probe-hooks";
 
+// Bare, so that it loads now: it returns unsent answers to the draft when a request resolves, which
+// can happen before a thread opens.
+import "./state/use-selected-thread-requests";
 import "../global.css";
 
 if (process.env.EXPO_PUBLIC_SHOWCASE === "1") {
@@ -157,7 +168,7 @@ const linkingConfig = {
 } as const;
 
 function getAppStateFromPath(path: string, options: Parameters<typeof getStateFromPath>[1]) {
-  return pipe(
+  return Function.pipe(
     getStateFromPath(path, options),
     (state) => restoreDraftLinkState(state, path),
     (state) => restoreSettingsLinkState(state, settingsLinkPage()),
@@ -167,6 +178,21 @@ function getAppStateFromPath(path: string, options: Parameters<typeof getStateFr
     startDevAutoConnect,
     takeScheduledTaskNewLink,
   );
+}
+
+const launchOpensHome = (url: string | null) =>
+  url === null ? launchOpensOnList() : !shouldHandleAppLink(url, hasCloudPublicConfig());
+
+async function readInitialURL(): Promise<string | null> {
+  const url = await consumeInitialAppURL({
+    getInitialURL: () => Linking.getInitialURL(),
+    clearInitialURL: () => Linking.clearInitialURL(),
+    consumeNativeLaunchIntent: (launchURL) =>
+      Platform.OS === "ios" ? consumeIosLaunchURL(launchURL) : consumeAndroidLaunchIntent("url"),
+    cloudConfigured: hasCloudPublicConfig(),
+    isAndroid: Platform.OS === "android",
+  });
+  return url ?? (await launchWorkspaceURL());
 }
 
 const appLinking = {
@@ -188,14 +214,16 @@ const appLinking = {
       return () => subscription.remove();
     },
   }),
-  getInitialURL: async () =>
-    (await consumeInitialAppURL({
-      getInitialURL: () => Linking.getInitialURL(),
-      clearInitialURL: () => Linking.clearInitialURL(),
-      consumeNativeLaunchIntent: () => consumeAndroidLaunchIntent("url"),
-      cloudConfigured: hasCloudPublicConfig(),
-      isAndroid: Platform.OS === "android",
-    })) ?? (await launchWorkspaceURL()),
+  // Not async: React Navigation renders nothing until a promise resolves.
+  getInitialURL: () => {
+    const launch = knownLaunchURL();
+    // A link that came after the launch URL was read shows up in the second one.
+    return launch !== undefined &&
+      launch.url === Linking.getLinkingURL() &&
+      launchOpensHome(launch.url)
+      ? launch.url
+      : readInitialURL();
+  },
   getActionFromState: (
     state: Parameters<typeof getActionFromState>[0],
     options: Parameters<typeof getActionFromState>[1],
@@ -234,7 +262,10 @@ function handleNavigationStateChange(state: NavigationState | undefined): void {
   resolvePendingThreadPromptLink(state);
   if (!state) return;
   // A launch that opens another route has no Home rows for the splash to wait for.
-  if (state.routes[state.index]?.name !== "Home") settleLaunchSplashHomeRows();
+  if (state.routes[state.index]?.name !== "Home") {
+    coverLaunchSplashHome();
+    openLaunchPaintGate();
+  }
   setAgentNotificationPathname(workspaceLocationFromState(state).pathname);
   recordAppShortcutNavigationState(state);
   pruneNewTaskFlowStates(state);
@@ -257,7 +288,11 @@ declare const module: { readonly hot?: FoundationHotModule } | undefined;
 /** Counts returns from the background, not Control Center or the app switcher. */
 function installForegroundReturns(): () => void {
   let backgrounded = AppState.currentState === "background";
+  appAtomRegistry.set(appOpenedAtAtom, backgrounded ? null : 0);
   const subscription = AppState.addEventListener("change", (state) => {
+    appAtomRegistry.update(appOpenedAtAtom, (openedAt) =>
+      state === "background" ? null : (openedAt ?? Date.now()),
+    );
     if (state === "background") backgrounded = true;
     if (state !== "active" || !backgrounded) return;
     backgrounded = false;
@@ -295,10 +330,17 @@ const appServiceDisposers = [
   installAgentNotificationNavigation(linkToAppPath),
   installAppShortcuts(linkToAppPath),
   installAppUpdateChecks(),
+  installStoreUpdateChecks(),
   installShowcaseCapture(rootPathnameFromState),
 ];
 disposeOnFoundationReplace(typeof module === "undefined" ? undefined : module.hot, () => {
   for (const dispose of appServiceDisposers) dispose();
+});
+
+// The Markdown parser behind thread links is the one slow module that only an open thread uses. Load
+// it once Home is at rest, or the first thread to open waits for it.
+void whenLaunchSettled().then(() => {
+  setTimeout(() => void require("@t3tools/shared/threadLinks"), 1_000);
 });
 
 // Cached shells are local reads that end in a fraction of this time; the limit keeps a failed
@@ -326,6 +368,7 @@ function ConnectLaunch() {
       const routes = rootNavigationRef.getRootState()?.routes;
       if (routes?.length !== 1 || routes[0]?.name !== "Home") return;
       holdLaunchSplashForWelcome();
+      openLaunchPaintGate();
       // Welcome opens over the splash, so its first frame must already hold the decoded artwork.
       void Promise.race([
         preloadWelcomeArt(colorScheme).catch(() => {}),
@@ -377,10 +420,13 @@ function SplashScreenCoordinator({
     settleLaunchSplashHomeRows();
     void SplashScreen.hide();
     markLaunchSplashHidden();
-    if (Platform.OS === "android") {
-      // hide() lets Android draw. Give the first frame a chance to paint before starting speech.
-      requestAnimationFrame(() => requestAnimationFrame(markLaunchSettled));
-    }
+    // hide() lets Android draw. Give the first frame a chance to paint before other startup work.
+    requestAnimationFrame(() =>
+      requestAnimationFrame(() => {
+        markLaunchSettled();
+        enableIdleFrames();
+      }),
+    );
   }, [isReady, shellCachesRead, homeRowsPending, waitEnded, welcomeHeld, welcomePending]);
 
   return null;
@@ -398,6 +444,14 @@ function QuickActionsLanguage() {
   return null;
 }
 
+/** For what draws nothing and follows every machine: it mounts once they had time to connect. */
+function AfterLaunch(props: { readonly children: ReactNode }) {
+  const [ready, setReady] = useState(false);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the launch ends outside React, with the native splash and a timer
+  useEffect(() => void whenLaunchQuiet().then(() => setReady(true)), []);
+  return ready ? props.children : null;
+}
+
 export default function App() {
   return (
     <RegistryContext.Provider value={appAtomRegistry}>
@@ -413,31 +467,50 @@ export default function App() {
 }
 
 function AppContent() {
-  const { themeAppearance } = useAppearancePreferences();
+  const { themeAppearance, themeMode, isReady } = useAppearancePreferences();
   const navigationTheme = useMobileNavigationTheme();
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Android draws the next launch splash before JS can restore the saved theme.
+  useEffect(() => {
+    if (Platform.OS !== "android" || !isReady) return;
+    void requireNativeModule<{ setApplicationNightMode(mode: string): Promise<void> }>(
+      "T3NativeControls",
+    ).setApplicationNightMode(themeMode);
+  }, [isReady, themeMode]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- matches the Android navigation bar to the app theme, as StatusBar does for the status bar
   useEffect(() => {
     if (Platform.OS !== "android") return;
-    void requireNativeModule<{ setNavigationBarStyle(light: boolean): Promise<void> }>(
-      "T3NativeControls",
-    ).setNavigationBarStyle(themeAppearance === "light");
-  }, [themeAppearance]);
+    const backgroundColor = processColor(navigationTheme.colors.background);
+    void requireNativeModule<{
+      setNavigationBarStyle(light: boolean, backgroundColor: number | null): Promise<void>;
+    }>("T3NativeControls").setNavigationBarStyle(
+      themeAppearance === "light",
+      typeof backgroundColor === "number" ? backgroundColor : null,
+    );
+  }, [navigationTheme.colors.background, themeAppearance]);
 
   return (
     <>
       {hasCloudPublicConfig() ? <ConnectLaunch /> : <SplashScreenCoordinator />}
       <QuickActionsLanguage />
-      <SubscriptionUsageCoordinator />
-      <ConnectDeviceApprovalCoordinator />
+      <AfterLaunch>
+        <SubscriptionUsageCoordinator />
+        <ConnectDeviceApprovalCoordinator />
+      </AfterLaunch>
       <GestureHandlerRootView
         className="flex-1"
+        style={
+          Platform.OS === "android"
+            ? { flex: 1, backgroundColor: navigationTheme.colors.background }
+            : undefined
+        }
         onTouchStartCapture={perfProbe?.touchStart}
         onTouchEndCapture={perfProbe?.touchEnd}
         onTouchCancelCapture={perfProbe?.touchEnd}
       >
-        <KeyboardProvider statusBarTranslucent>
-          <SafeAreaProvider>
+        <KeyboardProvider statusBarTranslucent navigationBarTranslucent>
+          <SafeAreaProvider initialMetrics={initialWindowMetrics}>
             <StatusBar barStyle={themeAppearance === "dark" ? "light-content" : "dark-content"} />
             {/* native-stack needs the theme's dark flag to select dark native headers. */}
             <GlobalVoiceInputControl>

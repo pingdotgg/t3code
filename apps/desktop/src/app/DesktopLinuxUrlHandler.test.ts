@@ -22,6 +22,7 @@ interface RecordedRegistration {
   readonly icons: Array<{ readonly path: string; readonly bytes: ReadonlyArray<number> }>;
   readonly removals: string[];
   readonly renames: Array<{ readonly from: string; readonly to: string }>;
+  readonly links: Array<{ readonly target: string; readonly path: string }>;
 }
 
 const ICON_BYTES = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
@@ -142,6 +143,10 @@ const layerHandler = (
             Effect.sync(() => {
               recorded.removals.push(path);
             }),
+          symlink: (target, path) =>
+            Effect.sync(() => {
+              recorded.links.push({ target, path });
+            }),
           rename: (from, to) =>
             Effect.sync(() => {
               recorded.renames.push({ from, to });
@@ -167,7 +172,7 @@ const layerHandler = (
             };
             if (childProcess.command === "update-desktop-database") {
               assert.isTrue(
-                recorded.files.some(({ path }) => path === URL_HANDLER_ENTRY_PATH) ||
+                recorded.renames.some(({ to }) => to === URL_HANDLER_ENTRY_PATH) ||
                   input.existingEntries?.[URL_HANDLER_ENTRY_PATH] !== undefined,
                 "the URL handler entry must exist before refreshing the MIME cache",
               );
@@ -214,6 +219,7 @@ const emptyRecording = (): RecordedRegistration => ({
   icons: [],
   removals: [],
   renames: [],
+  links: [],
 });
 
 describe("DesktopLinuxUrlHandler", () => {
@@ -247,8 +253,15 @@ describe("DesktopLinuxUrlHandler", () => {
         yield* runRegister(recorded);
 
         assert.deepEqual(
+          recorded.renames,
+          [APP_ID_ENTRY_PATH, URL_HANDLER_ENTRY_PATH].map((to) => ({
+            from: `${to}.${process.pid}.tmp`,
+            to,
+          })),
+        );
+        assert.deepEqual(
           recorded.files.map(({ path }) => path),
-          [APP_ID_ENTRY_PATH, URL_HANDLER_ENTRY_PATH],
+          recorded.renames.map(({ from }) => from),
         );
         assert.include(recorded.files[1]?.content, `Exec=${HANDLER_PATH} %U`);
         // A second association would make the portal show a chooser.
@@ -273,7 +286,7 @@ describe("DesktopLinuxUrlHandler", () => {
 
       assert.equal(recorded.files[0]?.content, CURRENT_HANDLER);
       assert.notInclude(CURRENT_HANDLER, "T3CODE_HOME");
-      assert.deepEqual(recorded.renames, [{ from: recorded.files[0]?.path, to: HANDLER_PATH }]);
+      assert.deepEqual(recorded.renames[0], { from: recorded.files[0]?.path, to: HANDLER_PATH });
       assert.include(recorded.files[1]?.content, `Exec=${HANDLER_PATH} %U`);
 
       const refreshed = emptyRecording();
@@ -285,7 +298,7 @@ describe("DesktopLinuxUrlHandler", () => {
         refreshed.files[0]?.content,
         `[ -n "$T3CODE_HOME" ] || export T3CODE_HOME='/home/alice/T3'"'"'s $HOME'`,
       );
-      assert.deepEqual(refreshed.renames, [{ from: refreshed.files[0]?.path, to: HANDLER_PATH }]);
+      assert.deepEqual(refreshed.renames[0], { from: refreshed.files[0]?.path, to: HANDLER_PATH });
     });
   });
 
@@ -305,6 +318,30 @@ describe("DesktopLinuxUrlHandler", () => {
         }),
       );
     });
+  });
+
+  it.effect("registers a .deb install in a path with spaces so generic xdg-open finds it", () => {
+    const recorded = emptyRecording();
+    const execPath = process.execPath;
+
+    return Effect.gen(function* () {
+      process.execPath = "/opt/T3 Code (Beta)/t3code";
+      yield* runRegister(recorded, { environment: { appImagePath: Option.none() } });
+
+      // xdg-open's generic path takes the first Exec word without unquoting it.
+      const entry = recorded.files[0]?.content ?? "";
+      const command = /^Exec=(\S+)/mu.exec(entry)?.[1];
+      assert.match(command ?? "", /^\/[^"]*\/[^/"]+$/u);
+      assert.notEqual(command, "/opt/T3");
+      assert.equal(recorded.links[0]?.target, process.execPath);
+      assert.deepEqual(recorded.renames[0], { from: recorded.links[0]?.path, to: command });
+    }).pipe(
+      Effect.ensuring(
+        Effect.sync(() => {
+          process.execPath = execPath;
+        }),
+      ),
+    );
   });
 
   it.effect.each([
@@ -351,7 +388,7 @@ describe("DesktopLinuxUrlHandler", () => {
         });
 
         assert.deepEqual(
-          recorded.files.map(({ path }) => path),
+          recorded.renames.map(({ to }) => to),
           [URL_HANDLER_ENTRY_PATH],
         );
         assert.deepEqual(recorded.removals, removed ? [APP_ID_ENTRY_PATH] : []);

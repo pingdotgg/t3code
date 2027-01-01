@@ -1,16 +1,17 @@
+import type { AuthMcpClientAccess } from "@t3tools/contracts/auth";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2LinkedSender,
+  OrchestrationV2ThreadReference,
+} from "@t3tools/contracts/orchestrationV2";
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import {
-  type AgentFeedbackMode,
-  type AuthMcpClientAccess,
-  type EnvironmentId,
   McpCapabilityUnavailableError,
-  OrchestratorMcpFailure,
   PreviewAutomationUnavailableError,
-  type ProviderInstanceId,
-  type ProviderInteractionMode,
-  type OrchestrationV2LinkedSender,
-  type RuntimeMode,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/previewAutomation";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ProviderInteractionMode, RuntimeMode } from "@t3tools/contracts/providerPolicy";
+import type { AgentFeedbackMode } from "@t3tools/contracts/settings";
 import * as Context from "effect/Context";
 import type * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -36,6 +37,9 @@ export interface McpThreadCaller {
   /** A delegated child task; its parent owns the work it hands back. */
   readonly subagent?: boolean;
 }
+
+/** The MCP client name the `t3` CLI connects with. */
+export const CLI_CLIENT_NAME = "t3-thread-cli";
 
 export interface McpClientCaller {
   readonly sessionId: string;
@@ -72,6 +76,13 @@ export const MODE_LIMIT_HEADER = "t3-mode-limit";
  * session now ends. Using a link renews it, so the linking side keeps this.
  */
 export const LINK_EXPIRES_AT_HEADER = "t3-link-expires-at";
+
+/**
+ * `T3-Keep-Link-Expiry: 1` marks a peer link's request that its server makes on its own, with
+ * no user behind it. The session is verified as usual but keeps its expiry. Older peers ignore
+ * it; one with the `delegationClaims` capability reads it.
+ */
+export const KEEP_LINK_EXPIRY_HEADER = "t3-keep-link-expiry";
 
 /**
  * `T3-Sender-Thread: <environmentId>/<threadId>/<title>`, each URI-encoded: the
@@ -158,6 +169,8 @@ export const withRuntimeModeCeiling = (
 
 /** Thread callers default to their own thread; client callers need thread for tools that act as the caller. */
 export interface McpInvocationScope {
+  /** HTTP requests can defer work until the server finishes writing the reply. */
+  readonly afterResponseSent?: (work: Effect.Effect<void>) => Effect.Effect<void>;
   readonly questionCursor?: string | undefined;
   readonly environmentId: EnvironmentId;
   readonly capabilities: ReadonlySet<McpCapability>;
@@ -185,6 +198,12 @@ export interface McpInvocationScope {
   /** Set from `t3-tool-exposure` when an ACP client defers optional T3 MCP tools. */
   readonly toolExposure?: McpToolExposureMode | undefined;
 }
+
+/** The thread whose agent is calling: one here, or a linked environment's calling through its link. */
+export const callerThread = (
+  scope: Pick<McpInvocationScope, "thread" | "client">,
+): OrchestrationV2ThreadReference | undefined =>
+  scope.thread === undefined ? scope.client?.senderThread : { threadId: scope.thread.threadId };
 
 /**
  * T3 Code renders `t3-thread://` links as thread chips. Other MCP clients cannot open them, so

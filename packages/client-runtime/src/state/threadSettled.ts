@@ -6,7 +6,7 @@ import {
   type SnoozePresetSetting,
 } from "@t3tools/contracts/settings";
 
-import type { EnvironmentThreadShell, PendingSubagentRequest } from "./models.ts";
+import type { EnvironmentThreadShell, PendingSubagentRequest, ThreadRunSummary } from "./models.ts";
 import { mSource, msg, plural, part } from "gt-i18n";
 import type { M } from "gt-i18n";
 
@@ -56,7 +56,7 @@ export function hasQueuedTurnStart(
     return true;
   }
   if (shell.latestUserMessageAt == null) return false;
-  if (shell.session?.status === "error") return false;
+  if (shell.session?.status === "error" || shell.runtime?.status === "failed") return false;
   const messageAt = Date.parse(shell.latestUserMessageAt);
   if (Number.isNaN(messageAt)) return false;
   const nowMs = Date.parse(options.now);
@@ -213,7 +213,7 @@ const WEEKDAY_INDEX = {
   saturday: 6,
 } as const;
 
-export function isIndefiniteSnooze(snoozedUntil: string): boolean {
+function isIndefiniteSnooze(snoozedUntil: string): boolean {
   return Date.parse(snoozedUntil) >= Date.parse(INDEFINITE_SNOOZE_UNTIL);
 }
 
@@ -235,6 +235,27 @@ let timeOfDayFormat: Intl.DateTimeFormat | undefined;
 function snoozeTimeOfDayLabel(date: Date): string {
   timeOfDayFormat ??= new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
   return timeOfDayFormat.format(date);
+}
+
+const isSameLocalDay = (a: Date, b: Date) =>
+  a.getDate() === b.getDate() &&
+  a.getMonth() === b.getMonth() &&
+  a.getFullYear() === b.getFullYear();
+
+const snoozeDayFormats = new Map<string, Intl.DateTimeFormat>();
+/** Reuses its formatters, like the time above. In UTC, so that they outlive a time zone change. */
+function snoozeDayLabel(
+  date: Date,
+  locale: string | undefined,
+  options: Intl.DateTimeFormatOptions,
+): string {
+  const key = `${locale}:${Object.keys(options).join()}`;
+  let format = snoozeDayFormats.get(key);
+  if (!format) {
+    format = new Intl.DateTimeFormat(locale, { ...options, timeZone: "UTC" });
+    snoozeDayFormats.set(key, format);
+  }
+  return format.format(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()));
 }
 
 // Build the local date and time in one constructor call: advancing a Date that sits
@@ -376,15 +397,15 @@ export function resolveSnoozePreset(
       : {
           month: "short",
           day: "numeric",
-          year: wake.getFullYear() === now.getFullYear() ? undefined : "numeric",
+          ...(wake.getFullYear() === now.getFullYear() ? {} : { year: "numeric" }),
         };
   return {
     id: snoozePresetId(setting),
     label,
     whenLabel:
-      labelNamesDay || wake.toDateString() === now.toDateString()
+      labelNamesDay || isSameLocalDay(wake, now)
         ? time
-        : `${wake.toLocaleDateString(locale, day)} ${time}`,
+        : `${snoozeDayLabel(wake, locale, day)} ${time}`,
     snoozedUntil: wake.toISOString(),
   };
 }
@@ -458,13 +479,42 @@ export function snoozeWakeLabel(
   const now = () => resolve(msg({ context: "a snoozed thread wakes now" })`now`);
   if (Number.isNaN(wakeMs) || Number.isNaN(nowMs)) return now();
   if (wakeMs <= nowMs) return now();
+  return snoozeTimeLeft(wakeMs, nowMs, resolve).remaining;
+}
+
+function snoozeTimeLeft(wakeMs: number, nowMs: number, resolve: M) {
   // Count clock minutes: callers pass a minute-floored or live `now`, and durations keep seconds.
   const minutes = Math.max(1, Math.floor(wakeMs / 60_000) - Math.floor(nowMs / 60_000));
-  if (minutes < 60) return resolve(msg`${{ minutes: String(minutes) }}m`);
+  if (minutes < 60) return { minutes, remaining: resolve(msg`${{ minutes: String(minutes) }}m`) };
   if (minutes < 24 * 60) {
-    return resolve(msg`${{ hours: String(Math.ceil(minutes / 60)) }}h`);
+    const hours = Math.ceil(minutes / 60);
+    return { hours, remaining: resolve(msg`${{ hours: String(hours) }}h`) };
   }
-  return resolve(msg`${{ days: String(Math.ceil(minutes / (24 * 60))) }}d`);
+  const days = Math.ceil(minutes / (24 * 60));
+  return { days, remaining: resolve(msg`${{ days: String(days) }}d`) };
+}
+
+/**
+ * "Snoozed, 3h left", or null without a set wake time ahead. The unit picks the message because
+ * languages such as Polish and Russian agree the verb with its gender as well as the count.
+ */
+export function snoozeRemainingLabel(
+  snoozedUntil: string | null,
+  options: { readonly now: string },
+  resolve: M = mSource,
+): string | null {
+  if (snoozedUntil === null || isIndefiniteSnooze(snoozedUntil)) return null;
+  const wakeMs = Date.parse(snoozedUntil);
+  const nowMs = Date.parse(options.now);
+  if (!(wakeMs > nowMs)) return null;
+  const { minutes, hours, days, remaining } = snoozeTimeLeft(wakeMs, nowMs, resolve);
+  if (minutes !== undefined) {
+    return resolve(msg`Snoozed, ${plural({ minutes }, { other: part`${{ remaining }} left` })}`);
+  }
+  if (hours !== undefined) {
+    return resolve(msg`Snoozed, ${plural({ hours }, { other: part`${{ remaining }} left` })}`);
+  }
+  return resolve(msg`Snoozed, ${plural({ days }, { other: part`${{ remaining }} left` })}`);
 }
 
 export type CustomSnoozeInput =
@@ -478,7 +528,8 @@ export type CustomSnoozeInput =
 export function resolveCustomSnooze(input: CustomSnoozeInput, now: Date): string | null {
   let wake: Date;
   if (input.mode === "duration") {
-    const amount = Number(input.amount);
+    // Accept a decimal comma ("1,5") from free-text input, like the other typed number fields.
+    const amount = Number(input.amount.trim().replace(",", "."));
     if (!Number.isFinite(amount) || amount <= 0) return null;
     const unitMs = { minutes: 60_000, hours: HOUR_MS, days: 24 * HOUR_MS }[input.unit];
     wake = new Date(now.getTime() + amount * unitMs);
@@ -538,4 +589,15 @@ export function hasUnseenRunFailure(
   const lastVisitedAtMs = Date.parse(thread.lastVisitedAt);
   if (Number.isNaN(failedAtMs) || Number.isNaN(lastVisitedAtMs)) return true;
   return failedAtMs > lastVisitedAtMs;
+}
+
+/** The latest run ended on tool calls the provider blocked, and the user has not opened it since. */
+export function hasUnseenPermissionDenial(thread: {
+  readonly latestRun: Pick<ThreadRunSummary, "completedAt"> | null;
+  readonly lastVisitedAt?: string | null | undefined;
+  readonly source?: Pick<EnvironmentThreadShell["source"], "latestRunPermissionDenied"> | undefined;
+}): boolean {
+  if (thread.source?.latestRunPermissionDenied !== true) return false;
+  const endedAtMs = Date.parse(thread.latestRun?.completedAt ?? "");
+  return !(Date.parse(thread.lastVisitedAt ?? "") >= endedAtMs);
 }

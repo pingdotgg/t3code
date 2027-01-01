@@ -1,5 +1,9 @@
 import type { ThreadFindStart } from "./threadFind";
-import { collectThreadFindRanges } from "./threadFindHighlights";
+import {
+  collectThreadFindRanges,
+  findMatchRect,
+  THREAD_FIND_SCROLL_SELECTOR,
+} from "./threadFindHighlights";
 
 export function readThreadFindPosition(
   container: HTMLElement,
@@ -15,8 +19,12 @@ export function readThreadFindPosition(
     const rowId = row.dataset.timelineRowId;
     const entryId = rowId ? resolveEntry(rowId) : undefined;
     if (!entryId) continue;
+    if (entryId !== rowId) return { entryId, occurrence: 0 };
     const matches = collectThreadFindRanges(row, query);
-    const next = matches.find((match) => match.range.getBoundingClientRect().bottom > viewport.top);
+    // Text scrolled out above a message body can still be below the top of the timeline.
+    const body = row.querySelector(THREAD_FIND_SCROLL_SELECTOR)?.getBoundingClientRect();
+    const top = Math.max(viewport.top, body?.top ?? viewport.top);
+    const next = matches.find((match) => findMatchRect(match.range, row).bottom > top);
     return { entryId, occurrence: next?.occurrence ?? matches.length };
   }
   return undefined;

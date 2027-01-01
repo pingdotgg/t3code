@@ -1,11 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
-import {
-  ProjectId,
-  ProviderInstanceId,
-  RuntimeRequestId,
-  ThreadId,
-  type OrchestrationV2ThreadShell,
-} from "@t3tools/contracts";
+import { ProjectId, RuntimeRequestId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
 
 import type * as ProjectionStore from "./ProjectionStore.ts";
@@ -177,6 +173,38 @@ describe("resolveAutoSettlementAt", () => {
       autoSettleOnMerge: true,
     };
     expect(ThreadSettlementService.resolveAutoSettlementAt(input)).toBeNull();
+
+    const upper = {
+      ...link,
+      number: 43,
+      url: "https://example.test/owner/repository/pull/43",
+      snapshot: {
+        ...link.snapshot!,
+        baseBranch: "feature",
+        headBranch: "follow-up",
+        mergedAt: DateTime.formatIso(at(-500)),
+      },
+    };
+    const optedOut = {
+      ...thread,
+      pullRequests: [link, upper],
+      settleOnMerge: { "example.test/owner/repository#42": false },
+    };
+    expect(
+      ThreadSettlementService.resolveAutoSettlementAt({ ...input, thread: optedOut }),
+    ).toBeNull();
+
+    const requested = { ...thread, settleOnMerge: { "example.test/owner/repository#42": true } };
+    expect(
+      ThreadSettlementService.resolveAutoSettlementAt({ ...input, thread: requested }),
+    ).toEqual(thread.latestRunCompletedAt);
+    expect(
+      ThreadSettlementService.resolveAutoSettlementAt({
+        ...input,
+        thread: requested,
+        autoSettleOnMerge: false,
+      }),
+    ).toBeNull();
 
     const review = { ...link, reviewTarget: true };
     const worktree = {
@@ -425,6 +453,23 @@ describe("isSnoozed", () => {
         NOW_MS,
       ),
     ).toBe(false);
+  });
+  it("defers existing user-action waits while newly marked ones wake the thread", () => {
+    const waiting = (markedAt: DateTime.Utc) =>
+      shell({
+        ...snoozed,
+        pendingBackgroundTasks: [
+          {
+            taskId: "login",
+            kind: "command",
+            awaited: true,
+            needsUserAction: true,
+            needsUserActionAt: DateTime.formatIso(markedAt),
+          },
+        ],
+      });
+    expect(ThreadSettlementService.isSnoozed(waiting(snoozed.snoozedAt), NOW_MS)).toBe(true);
+    expect(ThreadSettlementService.isSnoozed(waiting(at(-DAY_MS)), NOW_MS)).toBe(false);
   });
   it("keeps a run completed after snoozing parked until the timer or a merge", () => {
     const thread = shell({

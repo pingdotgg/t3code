@@ -1,21 +1,20 @@
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import {
-  AuthOrchestrationOperateScope,
-  DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
   MessageId,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   RunId,
   RuntimeRequestId,
   ThreadId,
   TurnItemId,
-  type ModelSelection,
-  type OrchestrationMessageContext,
-  type OrchestrationV2ThreadProjection,
-  type RuntimeMode,
-  type ServerConfig,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationMessageContext } from "@t3tools/contracts/composerContext";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
+import type { ServerConfig } from "@t3tools/contracts/server";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import {
   v2Now,
   v2Projection,
@@ -24,8 +23,9 @@ import type { DraftComposerImageAttachment } from "../lib/composerImages";
 import type { QueuedRunEdit } from "./queued-run-edit";
 import type { PendingThreadRequests } from "@t3tools/client-runtime/state/thread-requests";
 import { sendApprovalFeedback } from "@t3tools/client-runtime/state/thread-requests";
-import { DateTime } from "effect";
-import { AsyncResult, type Atom } from "effect/reactivity";
+import * as DateTime from "effect/DateTime";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import type * as Atom from "effect/reactivity/Atom";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 const state = vi.hoisted(() => ({
@@ -58,6 +58,7 @@ const state = vi.hoisted(() => ({
   >,
   approve: vi.fn(),
   answer: vi.fn(),
+  dismiss: vi.fn(),
   feedback: vi.fn(),
   updateSettings: vi.fn(),
   question: {
@@ -158,6 +159,10 @@ vi.mock("@effect/atom-react", async () => {
 vi.mock("./entities", () => ({ useEnvironmentServerConfig: () => null }));
 vi.mock("./orchestration", () => ({ orchestrationEnvironment: {} }));
 vi.mock("./query", () => ({ useEnvironmentQuery: () => ({ data: undefined }) }));
+vi.mock("./server", async () => {
+  const { Atom } = await import("effect/reactivity");
+  return { environmentServerConfigsAtom: Atom.make(new Map()) };
+});
 vi.mock("./session", () => ({
   readEnvironmentScope: (environmentId: string, scope: string) =>
     scope === AuthOrchestrationOperateScope && state.grantedEnvironments.has(environmentId),
@@ -173,12 +178,15 @@ vi.mock("./use-thread-selection", () => ({
   }),
 }));
 vi.mock("./use-thread-detail", () => ({
-  useSelectedThreadProjection: () =>
+  useSelectedThreadOutline: () =>
     state.projection === null ? null : { projection: state.projection },
-  useSelectedQuietThreadStructure: () =>
-    state.projection === null ? null : { projection: state.projection },
-  useSelectedThreadVisibleTurnItems: () => [],
-  useSelectedQuietVisibleTurnItems: () => [],
+  useQuietThreadStructure: (ref: unknown) =>
+    ref === null || state.projection === null ? null : { projection: state.projection },
+  useQuietVisibleTurnItems: () => [],
+  useThreadStructureValue: <A>(ref: unknown, select: (structure: unknown) => A) =>
+    select(ref === null ? null : state.projection),
+  useQuietVisibleTurnItemsValue: <A>(_ref: unknown, select: (rows: ReadonlyArray<never>) => A) =>
+    select([]),
   useSelectedThreadPendingRequests: () => state.pendingRequests,
 }));
 vi.mock("./use-atom-command", () => ({ useAtomCommand: <A>(command: A) => command }));
@@ -194,6 +202,7 @@ vi.mock("./threads", async () => {
     threadEnvironment: {
       respondToApproval: state.approve,
       respondToUserInput: state.answer,
+      dismissUserInput: state.dismiss,
       uploadFeedback: state.feedback,
       editQueuedRun: state.editQueuedRun,
     },
@@ -223,6 +232,7 @@ vi.mock("./use-composer-drafts", async () => {
     setFreshSessionPending: state.setFreshPending,
     clearComposerDraftContent: state.clearDraft,
     clearComposerDraft: state.clearDraft,
+    flushComposerDrafts: async () => {},
     setComposerDraftText: (_key: string, text: string) => {
       state.draft.text = text;
     },
@@ -303,6 +313,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   state.approve.mockResolvedValue(AsyncResult.success(undefined));
   state.answer.mockResolvedValue(AsyncResult.success(undefined));
+  state.dismiss.mockResolvedValue(AsyncResult.success(undefined));
   state.feedback.mockResolvedValue(AsyncResult.success({ feedbackId: "feedback" }));
 });
 
@@ -441,7 +452,12 @@ describe("mobile task permissions", () => {
     expect(await composer.onSendMessage()).toBeNull();
     expect(startSideChat).toHaveBeenCalledExactlyOnceWith(
       { environmentId: "secondary", threadId: "thread" },
-      { text: "why does this fail?", attachments: [], titleSeed: "why does this fail?" },
+      {
+        text: "why does this fail?",
+        attachments: [],
+        draftAttachments: [],
+        titleSeed: "why does this fail?",
+      },
       { runtimeMode: "approval-required", modelSelection: selection },
     );
     expect(state.enqueue).not.toHaveBeenCalled();
@@ -473,6 +489,7 @@ describe("mobile task permissions", () => {
       expect.objectContaining({
         text: "what is this?",
         attachments: [expect.objectContaining({ id: "uploaded-shot" })],
+        draftAttachments: [expect.objectContaining({ id: "shot" })],
         context: { version: 1, records: [{ ...imageRecord, attachmentId: "uploaded-shot" }] },
       }),
       expect.anything(),
@@ -746,10 +763,14 @@ describe("mobile task permissions", () => {
     },
   );
 
-  it.each(["cancelled", "expired"] as const)(
-    "returns a typed custom answer to the thread draft when its question is %s",
-    (status) => {
-      const requestId = RuntimeRequestId.make(`unsent-${status}`);
+  it.each([
+    { closed: "cancelled", status: "cancelled" },
+    { closed: "expired", status: "expired" },
+    { closed: "dismissed", status: "resolved" },
+  ] as const)(
+    "returns a typed custom answer to the thread draft when its question is $closed",
+    async ({ closed, status }) => {
+      const requestId = RuntimeRequestId.make(`unsent-${closed}`);
       const environmentId = EnvironmentId.make("secondary");
       const threadId = ThreadId.make("thread");
       state.draft.text = "";
@@ -772,6 +793,11 @@ describe("mobile task permissions", () => {
         typed,
       );
 
+      if (closed === "dismissed") {
+        state.grantedEnvironments.add(environmentId);
+        await useSelectedThreadRequests().onDismissUserInput();
+        expect(state.dismiss).toHaveBeenCalledOnce();
+      }
       const announce = makeThreadRequestsResolvedAnnouncer(environmentId, threadId);
       announce([{ id: requestId, status: "pending" }]);
       announce([{ id: requestId, status }]);
@@ -818,7 +844,7 @@ describe("mobile task permissions", () => {
   });
 });
 
-describe("mobile handoff preview and submission", () => {
+describe("mobile handoff submission", () => {
   it("follows project enablement and provider availability for the selected destination", async () => {
     state.grantedEnvironments.add("secondary");
     const instanceId = ProviderInstanceId.make("antigravity");
@@ -900,27 +926,20 @@ describe("mobile handoff preview and submission", () => {
     };
 
     const disabled = useThreadComposerState(NO_SIDE_CHATS);
-    expect(disabled.pendingHandoff).toBeNull();
     expect(await disabled.onSendMessage()).toBeNull();
     expect(state.enqueue).not.toHaveBeenCalled();
     expect(state.clearDraft).not.toHaveBeenCalled();
 
     projectOverride.enabled = true;
-    expect(useThreadComposerState(NO_SIDE_CHATS).pendingHandoff).toEqual({
-      from: [source],
-      to: selection,
-    });
 
     provider.availability = "unavailable";
     const unavailable = useThreadComposerState(NO_SIDE_CHATS);
-    expect(unavailable.pendingHandoff).toBeNull();
     expect(await unavailable.onSendMessage()).toBeNull();
     expect(state.enqueue).not.toHaveBeenCalled();
     expect(state.clearDraft).not.toHaveBeenCalled();
 
     provider.availability = "available";
     const available = useThreadComposerState(NO_SIDE_CHATS);
-    expect(available.pendingHandoff).toEqual({ from: [source], to: selection });
     expect(await available.onSendMessage()).toBe("message");
     expect(state.enqueue).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({

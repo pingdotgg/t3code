@@ -1,4 +1,4 @@
-import { foldSearchText } from "@t3tools/shared/path";
+import { foldLatinLowercase } from "@t3tools/shared/path";
 import {
   displayedPlanMarkdown,
   planCodeFenceOpenAfterLine,
@@ -70,8 +70,8 @@ function truncateUtf8(input: string, maxBytes: number): string {
 }
 
 function sanitizePlanFileSegment(input: string): string {
-  const slug = foldSearchText(input)
-    .replace(/[`'".,!?()[\]{}\p{Cf}\p{Me}\p{Variation_Selector}]+/gu, "")
+  const slug = foldLatinLowercase(input)
+    .replace(/[`'‘’".,!?()[\]{}\p{Cf}\p{Me}\p{Variation_Selector}]+/gu, "")
     .replace(/[^\p{L}\p{M}\p{N}]+/gu, "-")
     .replace(/^-+/, "");
   const sanitized = truncateUtf8(slug, MAX_PLAN_FILE_SEGMENT_BYTES).replace(/-+$/, "");

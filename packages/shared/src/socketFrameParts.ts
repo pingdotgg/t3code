@@ -1,4 +1,4 @@
-import { WS_METHODS } from "@t3tools/contracts";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Socket from "effect/socket/Socket";
@@ -8,7 +8,7 @@ export const SOCKET_FRAME_PARTS_QUERY_PARAM = "frameParts";
 export const SOCKET_ACK_WINDOW_QUERY_PARAM = "ackWindow";
 export const DEFAULT_SOCKET_ACK_WINDOW = 4;
 export const MAX_SOCKET_ACK_WINDOW = 4;
-// Byte-windowed streams enforce a 64 KiB cap and stay 1-for-1 on Ack across client and server.
+// Byte-windowed streams cap the bytes in flight and stay 1-for-1 on Ack across client and server.
 export const SOCKET_BYTE_WINDOWED_STREAMS: ReadonlySet<string> = new Set([
   WS_METHODS.terminalAttach,
   WS_METHODS.terminalObserve,
@@ -33,6 +33,9 @@ function isSurrogatePairAt(text: string, index: number, code: number): boolean {
 // No JSON message starts with a record separator. It marks every part but the last.
 const PART_PREFIX = "\u001e";
 const LONG_ASCII_RUN = 16;
+
+/** Every part of a split message but its last. */
+export const isSocketFramePart = (frame: string): boolean => frame.startsWith(PART_PREFIX);
 
 // The RPC client only counts frames that decode to messages as liveness, and
 // ignores pongs, so each held-back part reads to it as one.
@@ -125,7 +128,7 @@ export function joinSocketFrameParts(socket: Socket.Socket): Socket.Socket {
       let pending = "";
       const join = (frame: string | Uint8Array) => {
         if (typeof frame !== "string") return frame;
-        if (frame.startsWith(PART_PREFIX)) {
+        if (isSocketFramePart(frame)) {
           pending += frame.slice(PART_PREFIX.length);
           return PART_RECEIVED_FRAME;
         }

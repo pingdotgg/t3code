@@ -1,6 +1,7 @@
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   RelayAccessTokenType,
+  type RelayAgentAwarenessPreferences,
   RelayDpopTokenExchangeGrantType,
   RelayEnvironmentConnectScope,
   RelayEnvironmentLinkResponse,
@@ -57,14 +58,7 @@ export interface DpopRef {
   readonly name: string;
 }
 
-export interface DevicePreferences {
-  readonly liveActivitiesEnabled: boolean;
-  readonly notificationsEnabled: boolean;
-  readonly notifyOnApproval: boolean;
-  readonly notifyOnInput: boolean;
-  readonly notifyOnCompletion: boolean;
-  readonly notifyOnFailure: boolean;
-}
+export type DevicePreferences = RelayAgentAwarenessPreferences;
 
 export const ALL_ENABLED_PREFERENCES: DevicePreferences = {
   liveActivitiesEnabled: true,
@@ -124,6 +118,10 @@ export interface StoryState {
   lastResponse: StoryResponse | undefined;
   lastChallenge: string | undefined;
   lastLinkProof: string | undefined;
+  readonly capturedPublishes: Map<
+    string,
+    { readonly url: string; readonly headers: Record<string, string>; readonly body: string }
+  >;
   /** The last sweep, merged with what the release queue consumer then did with its jobs. */
   lastSweep:
     | (ManagedEndpointReaper.ManagedEndpointSweepResult &
@@ -399,6 +397,7 @@ const runStory = Effect.fn("RelayStory.run")(function* (
     lastResponse: undefined,
     lastChallenge: undefined,
     lastLinkProof: undefined,
+    capturedPublishes: new Map(),
     lastSweep: undefined,
     lastApnsBatch: [],
     lastConcurrentStatuses: [],

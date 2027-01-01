@@ -3,17 +3,20 @@ import { MspError } from "@muse-code/sdk";
 import {
   EnvironmentId,
   MessageId,
-  MUSE_DEFAULT_MODEL,
   NodeId,
-  type OrchestrationV2ProviderThread,
-  ProviderInstanceId,
   ProviderSessionId,
   ProviderThreadId,
   ProviderTurnId,
   RunAttemptId,
   RunId,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { MUSE_DEFAULT_MODEL } from "@t3tools/contracts/model";
+import {
+  TOOL_STOPPED_AWAITING_APPROVAL,
+  type OrchestrationV2ProviderThread,
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import type * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
@@ -21,11 +24,14 @@ import type { ProviderUsageLimitsReport } from "@t3tools/provider-core/server/sn
 import * as AdapterHarness from "@t3tools/provider-testing/adapterHarness";
 import { AgentScope } from "@t3tools/shared/AgentScope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as TestClock from "effect/testing/TestClock";
 
 import { makeMuseAdapter } from "./adapter.ts";
@@ -39,6 +45,7 @@ import {
   type FakeMuse,
 } from "./fakeMuseHost.ts";
 import type { MuseItem, MuseSubscriptionUsage } from "./protocol.ts";
+import { museWorkspaceRoot } from "./sdk.ts";
 
 const INSTANCE_ID = ProviderInstanceId.make("muse_work");
 const THREAD_ID = ThreadId.make("thread-muse-test");
@@ -213,6 +220,8 @@ describe("MuseAdapter", () => {
         lastRunOrdinal: null,
         handoffIds: [],
         forkedFrom: null,
+        // Its process is gone, so nothing would report this task's end.
+        pendingBackgroundTasks: [{ taskId: "lost-workflow", kind: "background_task" }],
         createdAt: now,
         updatedAt: now,
       };
@@ -251,6 +260,7 @@ describe("MuseAdapter", () => {
 
         const thread = yield* harness.ensureThread({ existingProviderThread: allocated });
         assert.strictEqual(thread.currentProviderThread().id, allocated.id);
+        assert.deepStrictEqual(thread.currentProviderThread().pendingBackgroundTasks, []);
         assert.notStrictEqual(
           thread.currentProviderThread().nativeThreadRef?.nativeId,
           "missing-session",
@@ -296,6 +306,32 @@ describe("MuseAdapter", () => {
     ),
   );
 
+  it.effect.skipIf(!symlinksSupported)(
+    "sends one root when extra roots name a link and its target",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const repo = yield* fs.makeTempDirectoryScoped({ prefix: "t3-muse-repo-" });
+        const base = yield* fs.makeTempDirectoryScoped({ prefix: "t3-muse-roots-" });
+        const target = path.join(base, "target");
+        const link = path.join(base, "link");
+        yield* fs.makeDirectory(target);
+        yield* fs.symlink(target, link);
+        const fake = yield* makeMuse();
+        const { thread } = yield* openMuse(fake, {
+          runtimePolicy: { cwd: repo, workspace: { folders: [], extraRoots: [link, target] } },
+        });
+        yield* startTurn(thread, fake);
+        const turnStart = fake.calls.find((call) => call.method === "turn/start");
+        // WorkspaceFolders lists a link and its target; Muse rejects a turn that repeats a root.
+        assert.deepStrictEqual(turnStart?.params.workspaceRoots, [
+          yield* museWorkspaceRoot(repo),
+          yield* museWorkspaceRoot(target),
+        ]);
+      }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
+  );
+
   it.effect("stops at a Meta usage limit until every exhausted window resets", () =>
     Effect.gen(function* () {
       const fake = yield* makeMuse();
@@ -323,13 +359,10 @@ describe("MuseAdapter", () => {
       assert.strictEqual(terminal.failure?.resetAt, "2026-10-08T13:19:17.000Z");
       assert.deepStrictEqual(
         reports.map((report) => [report.authLabel, report.windows[0]?.usedPercent]),
-        [["tier-1", 100]],
+        [[undefined, 100]],
       );
-      assert.isTrue(
-        harness
-          .turnItems(first.turn)
-          .some((item) => item.type === "error" && item.title === "Usage limit reached"),
-      );
+      // The orchestrator stores the failure row from the terminal event.
+      assert.isFalse(harness.turnItems(first.turn).some((item) => item.type === "error"));
 
       const second = yield* startTurn(thread, fake);
       yield* fake.emit("turn/completed", {
@@ -433,6 +466,42 @@ describe("MuseAdapter", () => {
       assert.isTrue(harness.requests().some((request) => request.status === "cancelled"));
       yield* startTurn(thread, fake);
     }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
+  );
+
+  it.effect.each([false, true])(
+    "marks an edit stopped at its approval as never run (approved first: %s)",
+    (approved) =>
+      Effect.gen(function* () {
+        const fake = yield* makeMuse();
+        const { harness, thread } = yield* openMuse(fake);
+        const { turn, nativeId } = yield* startTurn(thread, fake);
+        yield* fake.emit("item/started", {
+          item: {
+            itemId: "edit-1",
+            turnId: nativeId,
+            kind: "toolCall",
+            status: "inProgress",
+            revision: 1,
+            tool: "edit_file",
+            args: JSON.stringify({ path: "a.ts" }),
+          },
+        });
+        yield* fake.emit("approval/requested", { ...approval(nativeId), itemId: "edit-1" });
+        yield* turn.awaitRequest();
+        if (approved)
+          yield* fake.emit("approval/resolved", { approvalId: "approval-1", decision: "approved" });
+        const interrupt = yield* turn.interrupt().pipe(Effect.forkScoped);
+        yield* fake.takeCall("turn/interrupt");
+        yield* fake.emit("turn/completed", { turnId: nativeId, terminal: "cancelled" });
+        yield* Fiber.join(interrupt);
+        yield* turn.awaitTerminal();
+        const edit = harness.turnItems(turn).find(({ type }) => type === "file_change");
+        assert.include(["interrupted", "cancelled"], edit?.status);
+        assert.equal(
+          edit?.toolNonExecutionKind,
+          approved ? undefined : TOOL_STOPPED_AWAITING_APPROVAL,
+        );
+      }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
   );
 
   it.effect.each(["normal", "inherited pipe"] as const)(
@@ -835,6 +904,48 @@ describe("MuseAdapter", () => {
     }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
   );
 
+  it.effect.each([
+    { workflow: "an earlier turn's workflow", joined: false },
+    { workflow: "the workflow of a follow-up an earlier turn joined", joined: true },
+  ])("reports $workflow as running after Stop, until it ends", ({ joined }) =>
+    Effect.gen(function* () {
+      const fake = yield* makeMuse();
+      const { harness, thread } = yield* openMuse(fake);
+      const first = yield* startTurn(thread, fake);
+      const turnId = joined ? "follow-up" : first.nativeId;
+      if (joined) yield* fake.emit("turn/started", { turnId });
+      const workflow = { itemId: "flow-1", kind: "workflow", turnId };
+      yield* fake.emit("item/started", {
+        turnId,
+        item: { ...workflow, revision: 1, status: "inProgress" },
+      });
+      yield* fake.emit("turn/completed", { turnId: first.nativeId, terminal: "completed" });
+      yield* first.turn.awaitTerminal();
+
+      const second = yield* startTurn(thread, fake, "Next");
+      const stop = yield* second.turn
+        .interrupt({ requestRuntimeRestart: true })
+        .pipe(Effect.forkScoped);
+      yield* fake.takeCall("turn/interrupt");
+      yield* fake.emit("turn/completed", { turnId: second.nativeId, terminal: "cancelled" });
+      yield* Fiber.join(stop);
+      const stopped = thread.currentProviderThread();
+      assert.lengthOf(stopped.pendingBackgroundTasks ?? [], 1);
+      // Without this answer the server drops the workflow from the thread's list on Stop.
+      const isTaskRunning = yield* harness.session.backgroundTaskProbeAfterStop!(stopped);
+      assert.isTrue(isTaskRunning("flow-1"));
+
+      yield* fake.emit("item/completed", {
+        turnId,
+        item: { ...workflow, revision: 2, status: "completed" },
+      });
+      yield* harness.awaitEventOf(
+        "provider_thread.updated",
+        (event) => event.providerThread.pendingBackgroundTasks?.length === 0,
+      );
+    }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
+  );
+
   it.effect("resumes the requested native session and reads the same session snapshot", () =>
     Effect.gen(function* () {
       const fake = yield* makeMuse();
@@ -967,7 +1078,7 @@ describe("MuseAdapter", () => {
       }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
   );
 
-  it.effect("keeps the command and description when Muse only sends the result", () =>
+  it.effect("keeps the command and description as Muse revises streamed output", () =>
     Effect.gen(function* () {
       const fake = yield* makeMuse();
       const { harness, thread } = yield* openMuse(fake);
@@ -983,9 +1094,19 @@ describe("MuseAdapter", () => {
           args: JSON.stringify({ command: "pwd", description: "Show working directory" }),
         },
       });
+      const append = (delta: string) =>
+        fake.emit("item/delta", { turnId, itemId: "shell", field: "output", delta });
+      yield* append("/old");
+      yield* fake.emit("item/updated", {
+        turnId,
+        item: { ...item, revision: 2, status: "inProgress", visibleOutput: "/work" },
+      });
+      yield* append("space");
+      // Cross the periodic flush before completion can remove a dirty item.
+      yield* TestClock.adjust("1 second");
       yield* fake.emit("item/completed", {
         turnId,
-        item: { ...item, revision: 2, status: "completed", visibleOutput: "/workspace" },
+        item: { ...item, revision: 3, status: "completed", visibleOutput: "/workspace" },
       });
       const { turnItem } = yield* harness.awaitEventOf(
         "turn_item.updated",
@@ -997,6 +1118,21 @@ describe("MuseAdapter", () => {
         description: "Show working directory",
         output: "/workspace",
       });
+      const frames = harness.eventsOf("command_output.delta");
+      assert.deepEqual(
+        frames.map(({ chunk, replace }) => [chunk, replace]),
+        [
+          ["/old", true],
+          ["/work", true],
+          ["space", undefined],
+        ],
+      );
+      assert.equal(frames.at(-1)?.snapshot?.(), "/workspace");
+      // Only the three provider revisions are stored, never the chunks between them.
+      assert.lengthOf(
+        harness.eventsOf("turn_item.updated").filter((event) => event.turnItem.id === turnItem.id),
+        3,
+      );
     }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
   );
 
@@ -1113,7 +1249,7 @@ describe("MuseAdapter", () => {
     Effect.gen(function* () {
       const fake = yield* makeMuse();
       const { harness, thread } = yield* openMuse(fake);
-      const { nativeId } = yield* startTurn(thread, fake);
+      const { turn, nativeId } = yield* startTurn(thread, fake);
       const revisions = [
         { revision: 1, status: "inProgress" },
         { revision: 2, status: "inProgress", subagentId: "" },
@@ -1132,6 +1268,7 @@ describe("MuseAdapter", () => {
         },
       ];
       const listed: Array<{ nativeId: string | null | undefined; roster: Array<string> }> = [];
+      let stored = thread.currentProviderThread();
       for (const fields of revisions) {
         const seen = new Set(harness.eventsOf("turn_item.updated"));
         yield* fake.emit(fields.revision === 1 ? "item/started" : "item/updated", {
@@ -1149,6 +1286,7 @@ describe("MuseAdapter", () => {
           nativeId: item.turnItem.nativeItemRef?.nativeId,
           roster: (roster?.providerThread.pendingBackgroundTasks ?? []).map((task) => task.taskId),
         });
+        if (fields.status === "inProgress") stored = thread.currentProviderThread();
       }
       assert.deepStrictEqual(listed, [
         { nativeId: "sub-1", roster: ["sub-1"] },
@@ -1157,6 +1295,69 @@ describe("MuseAdapter", () => {
         { nativeId: "child-session-1", roster: ["child-session-1"] },
         { nativeId: "child-session-1", roster: [] },
       ]);
+
+      // The next run can start before the server has stored the roster without the subagent.
+      yield* fake.emit("turn/completed", { turnId: nativeId, terminal: "completed" });
+      yield* turn.awaitTerminal();
+      assert.lengthOf(stored.pendingBackgroundTasks ?? [], 1);
+      yield* thread.startTurn("Next", { providerThread: stored });
+      const started = yield* harness.awaitEventOf(
+        "provider_thread.updated",
+        (event) => event.providerThread.lastRunOrdinal === 2,
+      );
+      assert.deepStrictEqual(started.providerThread.pendingBackgroundTasks, []);
     }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
+  );
+
+  it.effect(
+    "settles an unlaunched subagent without childSessionId as failed when its turn completes",
+    () =>
+      Effect.gen(function* () {
+        const fake = yield* makeMuse();
+        const { harness, thread } = yield* openMuse(fake);
+        const { nativeId, turn } = yield* startTurn(thread, fake);
+        yield* fake.emit("item/started", {
+          turnId: nativeId,
+          item: {
+            itemId: "failed-spawn-subagent",
+            kind: "subagent",
+            revision: 1,
+            status: "inProgress",
+            turnId: nativeId,
+            subagentId: "subagent-57",
+            objective: "Failed spawn task",
+          },
+        });
+        yield* harness.awaitEventOf(
+          "subagent.updated",
+          (event) =>
+            event.subagent.nativeTaskRef?.nativeId === "subagent-57" &&
+            event.subagent.status === "running",
+        );
+        assert.isTrue(yield* harness.session.hasPendingBackgroundWork!);
+
+        yield* fake.emit("turn/completed", { turnId: nativeId, terminal: "completed" });
+        assert.strictEqual((yield* turn.awaitTerminal()).status, "completed");
+
+        const settledSubagent = harness
+          .subagents()
+          .findLast((sub) => sub.nativeTaskRef?.nativeId === "subagent-57");
+        assert.strictEqual(settledSubagent?.status, "failed");
+        assert.isNotNull(settledSubagent?.completedAt);
+        assert.strictEqual(settledSubagent?.childThreadId, null);
+
+        const settledItem = harness
+          .eventsOf("turn_item.updated")
+          .findLast(
+            (event) =>
+              event.turnItem.type === "subagent" &&
+              event.turnItem.nativeItemRef?.nativeId === "subagent-57",
+          );
+        assert.strictEqual(settledItem?.turnItem.status, "failed");
+
+        const latestThread = harness.eventsOf("provider_thread.updated").at(-1)?.providerThread;
+        assert.deepStrictEqual(latestThread?.pendingBackgroundTasks ?? [], []);
+        assert.isFalse(yield* harness.session.hasPendingBackgroundWork!);
+      }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
   );
 });
