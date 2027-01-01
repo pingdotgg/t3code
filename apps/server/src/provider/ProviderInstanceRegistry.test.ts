@@ -1019,6 +1019,17 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
       yield* noAccess.refreshUsage!();
       expect(yield* usedPercent).toBe(12);
 
+      // The same email and usage in another organization must not inherit the previous reading's time.
+      yield* fs.writeFileString(
+        accountConfigPath,
+        JSON.stringify({ oauthAccount: { organizationUuid: "org-other" } }),
+      );
+      yield* setProbeState(accountA);
+      yield* claude!.invalidateCaches ?? Effect.void;
+      const switched = yield* claude!.snapshot.refresh;
+      expect(switched.auth.workspaceId).toBe("org-other");
+      expect(switched.usageLimits?.checkedAt).toBe("1970-01-01T00:04:04.000Z");
+
       yield* TestClock.adjust("1 second");
       yield* fs.writeFileString(
         accountConfigPath,
