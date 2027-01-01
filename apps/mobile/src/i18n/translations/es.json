@@ -3118,6 +3118,8 @@
   "6b5c7ae770d1cd1c": ["No se pudo añadir ", ["provider"]],
   "d9fa5c9ce5143da4": ["T3 Code usa el nombre ", ["name"], " para el propio proveedor. Elige otro para esta cuenta."],
   "964bf1f1730cb384": [["provider"], " no está instalado"],
+  "3ec291a05872d6fc": "Retener los avisos del teléfono mientras estás en el ordenador",
+  "cfeaffbcbdad649a": "Un turno terminado espera hasta dos minutos y, si lo lees antes, no se envía el aviso. Las aprobaciones, preguntas y fallos avisan al instante.",
   "a4656c0da1840e7b": ["Usar ", ["names"], " requiere ", ["providerName"], " ", ["version"], " o posterior, pero el cask de Homebrew claude-code solo tiene ", ["latestVersion"], ". Cambia al cask claude-code@latest: ", ["command"]],
   "20538d70a2b66a9f": [
     [
