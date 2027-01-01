@@ -104,6 +104,9 @@ export const sourceControlMediaResponse = Effect.fn(
   // It carries none of the upstream entity headers: a `content-length` with no body behind it
   // holds the connection open until the browser gives up on it.
   if (response.status >= 400) {
+    if (response.status === 416 && response.headers["content-range"] !== undefined) {
+      headers["content-range"] = response.headers["content-range"];
+    }
     return HttpServerResponse.empty({
       status: response.status >= 500 ? 502 : response.status,
       headers,
