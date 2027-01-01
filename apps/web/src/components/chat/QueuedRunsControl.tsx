@@ -107,8 +107,8 @@ export function QueuedRunsControl({
   >;
   readonly editingRunId: RunId | null;
   readonly isSavingEdit?: boolean;
-  /** Set while something else holds the composer, such as an open question. */
   readonly workspaceMissing?: boolean;
+  /** Set while something else holds the composer, such as an open question or another edit. */
   readonly editBlockedReason: string | null;
   readonly onEditQueuedRun: (request: EditQueuedRunRequest) => void;
   readonly onCancelEdit: () => void;
@@ -662,6 +662,7 @@ function QueuedMessage(props: {
         ) : null}
         {bodyVisible ? (
           <div
+            aria-keyshortcuts={fold !== null ? "Space Shift+Space" : undefined}
             className={cn(
               "flex flex-col gap-2",
               fold !== null && "max-h-96 overflow-auto px-3 pb-2",

@@ -27,6 +27,7 @@ const GENERATED_FILES = new Set([
   ".pnp.js",
   ".pnp.loader.mjs",
   ".terraform.lock.hcl",
+  "berksfile.lock",
   "buf.lock",
   "bun.lock",
   "bun.lockb",
@@ -35,8 +36,12 @@ const GENERATED_FILES = new Set([
   "chart.lock",
   "composer.lock",
   "conan.lock",
+  "conda-lock.yml",
   "deno.lock",
+  "devbox.lock",
+  "devenv.lock",
   "flake.lock",
+  "foundry.lock",
   "gemfile.lock",
   "gems.locked",
   "generated-uniwind-default-theme-variables.json",
@@ -47,6 +52,8 @@ const GENERATED_FILES = new Set([
   "gradle.lockfile",
   "gradlew",
   "gradlew.bat",
+  "jsonnetfile.lock.json",
+  "lake-manifest.json",
   "lint-baseline.xml",
   "mise.lock",
   "mix.lock",
@@ -57,6 +64,7 @@ const GENERATED_FILES = new Set([
   "npm-shrinkwrap.json",
   "package-lock.json",
   "package.resolved",
+  "packages-lock.json",
   "packages.lock.json",
   "paket.lock",
   "pdm.lock",
@@ -65,9 +73,12 @@ const GENERATED_FILES = new Set([
   "pnpm-lock.yaml",
   "podfile.lock",
   "poetry.lock",
+  "policyfile.lock.json",
   "pubspec.lock",
   "rebar.lock",
   "renv.lock",
+  "shard.lock",
+  "stack.yaml.lock",
   "symfony.lock",
   "uniwind-types.d.ts",
   "uv.lock",
@@ -149,8 +160,9 @@ const INTEGRATION_TEST_PATH = /^(?:(?!generators\/)[^/]+\/)*(?:e2e-tests|integra
 // Test folders in Ruby and JS projects, but `.kiro/specs/login/requirements.md` is a specification.
 const SPEC_DIRS = new Set(["spec", "specs"]);
 const SPEC_DOC_NAME = /\.(mdx?|markdown|mdown|mkd|rst|adoc)$/i;
-// `spec/openapi.yaml` is an API contract, but `spec/dummy/spec/openapi.yaml` belongs to a test app.
-const OPENAPI_NAME = /(?:^|[._-])openapi\.(?:ya?ml|json)$/i;
+// `spec/openapi.yaml` and `spec/swagger.json` are API contracts, but `spec/dummy/spec/openapi.yaml`
+// belongs to a test app.
+const OPENAPI_NAME = /(?:^|[._-])(?:openapi|swagger)\.(?:ya?ml|json)$/i;
 // Product code in Maven, Gradle and Kotlin Multiplatform projects, where `PodSpec.java` or a `spec`
 // package is a specification. Groovy and Scala test kits do keep `FooSpec` tests in `src/main`.
 const JVM_MAIN_SOURCE = /(^|\/)src\/(?:main|[a-z]\w*Main)\/(?:java|kotlin)\/.+\.(?:java|kts?)$/;

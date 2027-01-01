@@ -3,19 +3,20 @@ import { MspError, type ProcessExit, type SendUserTurnOptions } from "@muse-code
 import type { NodeId, PlanId, RuntimeRequestId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { MUSE_DEFAULT_MODEL } from "@t3tools/contracts/model";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import type {
-  OrchestrationV2AppThread,
-  OrchestrationV2ConversationMessage,
-  OrchestrationV2ExecutionNode,
-  OrchestrationV2ProviderRetry,
-  OrchestrationV2ProviderSession,
-  OrchestrationV2ProviderThread,
-  OrchestrationV2ProviderTurn,
-  OrchestrationV2RuntimeRequest,
-  OrchestrationV2Subagent,
-  OrchestrationV2TurnItemStatus,
-  OrchestrationV2TurnItem,
-  OrchestrationV2PlanStep,
+import {
+  TOOL_STOPPED_AWAITING_APPROVAL,
+  type OrchestrationV2AppThread,
+  type OrchestrationV2ConversationMessage,
+  type OrchestrationV2ExecutionNode,
+  type OrchestrationV2ProviderRetry,
+  type OrchestrationV2ProviderSession,
+  type OrchestrationV2ProviderThread,
+  type OrchestrationV2ProviderTurn,
+  type OrchestrationV2RuntimeRequest,
+  type OrchestrationV2Subagent,
+  type OrchestrationV2TurnItemStatus,
+  type OrchestrationV2TurnItem,
+  type OrchestrationV2PlanStep,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, type ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ProviderApprovalDecision } from "@t3tools/contracts/providerPolicy";
@@ -139,6 +140,8 @@ interface ActiveTurn {
   /** Commands whose viewers hold the output so far. */
   readonly streamedCommands: Set<string>;
   readonly settledRequests: Set<string>;
+  /** Items whose approval was still unanswered when Stop arrived. */
+  stoppedAwaitingApproval?: Set<string>;
   readonly retries: Array<MuseRetryRow>;
   readonly done: Deferred.Deferred<void>;
   todoPlanId?: PlanId;
@@ -776,7 +779,14 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
             summary: text || item.reason,
           };
         } else {
-          turnItem = { ...base, ...museToolPresentation(item, status) };
+          turnItem = {
+            ...base,
+            ...museToolPresentation(item, status),
+            ...((status === "interrupted" || status === "cancelled") &&
+            turn.stoppedAwaitingApproval?.has(item.itemId)
+              ? { toolNonExecutionKind: TOOL_STOPPED_AWAITING_APPROVAL }
+              : {}),
+          };
         }
         yield* emit({
           type: "node.updated",
@@ -1370,7 +1380,7 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
           : undefined;
         if (itemEvent) {
           const owner = observedChildren.get(itemEvent.itemId);
-          if (owner && owner !== active && itemEvent.turnId === owner.nativeId) {
+          if (owner && owner !== active && itemEvent.turnId && owns(owner, itemEvent.turnId)) {
             const previous = owner.items.get(itemEvent.itemId);
             if (!previous || itemEvent.revision > previous.revision) {
               owner.items.set(itemEvent.itemId, itemEvent);
@@ -2400,6 +2410,12 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
             )
               return yield* protocolError("This Muse turn is no longer active");
             turn.interruptRequested = true;
+            for (const { native, response } of pending.values()) {
+              const itemId = native.type === "approval" ? native.value.itemId : undefined;
+              // A command with output already ran and is asking again.
+              if (itemId && response === undefined && !turn.streamedCommands.has(itemId))
+                (turn.stoppedAwaitingApproval ??= new Set()).add(itemId);
+            }
             if (turn.compact) {
               yield* eventPermit.withPermits(1)(
                 Effect.gen(function* () {
