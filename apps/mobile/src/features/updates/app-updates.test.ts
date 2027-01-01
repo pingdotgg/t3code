@@ -15,6 +15,7 @@ import { createVoiceInputTarget } from "../voice-input/voiceInputSession";
 
 const voice = vi.hoisted(() => ({
   finish: undefined as ((transcript: string) => void) | undefined,
+  fail: undefined as ((error: Error) => void) | undefined,
 }));
 
 vi.mock("../../native/voiceTranscription", () => ({ getLocalVoiceTranscriber: vi.fn() }));
@@ -39,8 +40,9 @@ vi.mock("../voice-input/voiceDestination", async () => {
         prepare: async () => ({
           locale: "en-US",
           transcribe: () =>
-            new Promise<string>((resolve) => {
+            new Promise<string>((resolve, reject) => {
               voice.finish = resolve;
+              voice.fail = reject;
             }),
         }),
       },
@@ -128,6 +130,7 @@ function makeUpdateEnvironment(overrides: Partial<AppUpdateEnvironment> = {}): {
     environment: {
       confirmInstallNow: vi.fn(async () => true),
       flushPendingWrites: vi.fn(async () => {}),
+      hasUnsavedDictation: vi.fn(async () => false),
       isSafeToRestartInBackground: vi.fn(async () => true),
       onNextBackground: vi.fn((apply: () => void, _includeCurrent: boolean) => {
         backgroundCallbacks.push(apply);
@@ -199,6 +202,23 @@ describe("runAppUpdateCheck", () => {
     expect(client.reloadAsync).toHaveBeenCalledOnce();
   });
 
+  it("holds a rollback until dictation is saved", async () => {
+    const rollback = { isAvailable: false, isNew: false, isRollBackToEmbedded: true };
+    const client = makeUpdateClient({
+      checkForUpdateAsync: vi.fn(async () => rollback),
+      fetchUpdateAsync: vi.fn(async () => rollback),
+    });
+    const { backgroundCallbacks, environment } = makeUpdateEnvironment({
+      hasUnsavedDictation: vi.fn(async () => false).mockResolvedValueOnce(true),
+    });
+
+    await runAppUpdateCheck({ client, deferral: createAppUpdateDeferral(), environment });
+    expect(client.reloadAsync).not.toHaveBeenCalled();
+
+    backgroundCallbacks[0]!();
+    await vi.waitFor(() => expect(client.reloadAsync).toHaveBeenCalledOnce());
+  });
+
   it("coalesces overlapping launch and manual checks", async () => {
     let resolveCheck!: (result: {
       readonly isAvailable: boolean;
@@ -252,7 +272,11 @@ describe("installAppUpdateChecks", () => {
 });
 
 describe("a downloaded update and dictation", () => {
-  it("keeps the transcript when the app is left while transcribing", async () => {
+  it.each([
+    { name: "while transcribing", failFirst: false },
+    { name: "with a failed recording kept for Retry", failFirst: true },
+  ])("keeps the transcript when the app is left $name", async ({ failFirst }) => {
+    voice.finish = undefined;
     const listeners = new Set<(state: AppStateStatus) => void>();
     vi.mocked(AppState.addEventListener).mockImplementation((_type, listener) => {
       listeners.add(listener as (state: AppStateStatus) => void);
@@ -281,10 +305,20 @@ describe("a downloaded update and dictation", () => {
         { start: 5, end: 5 },
       ),
     );
-    const stopped = session.controller.stop();
+    let stopped = session.controller.stop();
     await vi.waitFor(() => expect(voice.finish).toBeDefined());
+    if (failFirst) {
+      voice.fail!(new Error("offline"));
+      await stopped;
+    }
 
     await moveTo("background");
+    if (failFirst) {
+      await moveTo("active");
+      voice.finish = undefined;
+      stopped = session.retry();
+      await vi.waitFor(() => expect(voice.finish).toBeDefined());
+    }
     voice.finish!("the schedule");
     await stopped;
     await moveTo("active");
