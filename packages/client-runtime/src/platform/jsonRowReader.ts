@@ -193,11 +193,16 @@ function buildReader(ast: SchemaAST.AST): Read | undefined {
 
 /** Rows mostly repeat these values, so each distinct one is decoded once per cache read. */
 export function memoizeRead(decode: (value: unknown) => Option.Option<unknown>): Read {
-  const decoded = new Map<string, unknown>();
+  const byText = new Map<string, unknown>();
+  const memoized = (key: string, value: unknown) => {
+    if (!byText.has(key)) byText.set(key, Option.getOrUndefined(decode(value)));
+    return byText.get(key);
+  };
   return (value) => {
-    const key = JSON.stringify(value);
-    if (!decoded.has(key)) decoded.set(key, Option.getOrUndefined(decode(value)));
-    return decoded.get(key);
+    // Most values are null or an empty list, which need no `JSON.stringify` call for each row.
+    if (value === null) return memoized("null", value);
+    if (Array.isArray(value) && value.length === 0) return memoized("[]", value);
+    return memoized(JSON.stringify(value), value);
   };
 }
 

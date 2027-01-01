@@ -18,6 +18,7 @@ import {
   ServerSelfUpdateError,
 } from "@t3tools/contracts/server";
 import {
+  type ServerSettings,
   SERVER_SETTINGS_DEFAULTS_DIGEST,
   resolveProviderInstanceEnabled,
   canReclaimDatabase,
@@ -1064,6 +1065,20 @@ export async function writeAgentMcpServerOff<A>(
   }
 }
 
+/** The settings that decide how thread lists show an environment's rows. */
+export type ThreadListSettings = Pick<
+  ServerSettings,
+  "hideTaggedThreads" | "hiddenThreadTags" | "threadGroupsEnabled"
+>;
+
+/** Null while hiding is off. */
+function hiddenTagsOf(settings: ThreadListSettings): ReadonlyArray<string> | null {
+  if (!settings.hideTaggedThreads) return null;
+  // Tags are trimmed on write; trim hand-edited entries so " private" still matches.
+  const tags = settings.hiddenThreadTags.map((tag) => tag.trim()).filter((tag) => tag !== "");
+  return tags.length > 0 ? tags : null;
+}
+
 /**
  * The config subscription's options come from `EnvironmentServers.layer`, which takes the
  * session's own options so only one config subscription opens per environment.
@@ -1082,6 +1097,12 @@ export function createServerEnvironmentAtoms<R, E>(
     ) => Atom.Atom<ServerConfig | null>;
     /** Machine refresh replies carry no providers; the config stream already delivers them. */
     readonly omitRefreshedProviders?: boolean;
+    /**
+     * For a host that shows thread rows before it reads any config: what it knows of these settings
+     * by then. Used only while an environment's config is not read, so hidden threads never show.
+     * Each config that is read replaces its entry, so a list that opens later starts from that.
+     */
+    readonly startupListSettingsAtom?: Atom.Atom<Map<EnvironmentId, ThreadListSettings>>;
   },
 ) {
   const configScheduler = createAtomCommandScheduler();
@@ -1233,24 +1254,38 @@ export function createServerEnvironmentAtoms<R, E>(
       Atom.withLabel(`environment-data:server:settings:${environmentId}`),
     ),
   );
+  const listSettings = (
+    get: Atom.AtomContext,
+    environmentId: EnvironmentId,
+  ): { readonly settings: ThreadListSettings | null; readonly fromConfig: boolean } => {
+    const settings = get(settingsValueAtom(environmentId));
+    const lastKnown =
+      options.startupListSettingsAtom === undefined
+        ? undefined
+        : get(options.startupListSettingsAtom);
+    if (settings === null) {
+      return { settings: lastKnown?.get(environmentId) ?? null, fromConfig: false };
+    }
+    lastKnown?.set(environmentId, settings);
+    return { settings, fromConfig: true };
+  };
   const hiddenThreadTagsAtom = Atom.family((environmentId: EnvironmentId) =>
     Atom.make((get) => {
-      const settings = get(settingsValueAtom(environmentId));
-      // Only an unknown filter (undefined) may use a replacement cache. Null means hiding is off.
-      const previous = Option.getOrUndefined(get.self<ReadonlyArray<string> | null | undefined>());
-      if (settings === null) return previous;
-      if (previous !== undefined && get(options.initialConfigValueAtom(environmentId)) === null) {
+      const { settings, fromConfig } = listSettings(get, environmentId);
+      const next = { tags: settings === null ? null : hiddenTagsOf(settings), fromConfig };
+      // Only a filter that no config has confirmed yet may use a replacement cache.
+      const previous = Option.getOrUndefined(get.self<typeof next>());
+      if (previous?.fromConfig !== true) return next;
+      if (!fromConfig) return previous;
+      if (get(options.initialConfigValueAtom(environmentId)) === null) {
         const projection = get(configProjectionFamily(environmentId));
         if (!AsyncResult.isSuccess(projection) || projection.value.source === "cache")
           return previous;
       }
-      if (!settings.hideTaggedThreads) return null;
-      // Tags are trimmed on write; trim hand-edited entries so " private" still matches.
-      const tags = settings.hiddenThreadTags.map((tag) => tag.trim()).filter((tag) => tag !== "");
-      return tags.length > 0 ? tags : null;
+      return next;
     }).pipe(
       Atom.setIdleTTL(0),
-      Atom.map((tags) => tags ?? null),
+      Atom.map(({ tags }) => tags),
       // Trimming makes a new array on every settings push; keep equal lists stable.
       Atom.withEquality(
         (a: ReadonlyArray<string> | null, b: ReadonlyArray<string> | null) =>
@@ -1265,9 +1300,9 @@ export function createServerEnvironmentAtoms<R, E>(
   );
   /** Whether the environment's Labs → Thread groups setting is on. Off until its config loads. */
   const threadGroupsEnabledAtom = Atom.family((environmentId: EnvironmentId) =>
-    Atom.make((get) => get(settingsValueAtom(environmentId))?.threadGroupsEnabled === true).pipe(
-      Atom.withLabel(`environment-data:server:thread-groups-enabled:${environmentId}`),
-    ),
+    Atom.make(
+      (get) => listSettings(get, environmentId).settings?.threadGroupsEnabled === true,
+    ).pipe(Atom.withLabel(`environment-data:server:thread-groups-enabled:${environmentId}`)),
   );
   const usagePricesAtom = Atom.family((environmentId: EnvironmentId) =>
     Atom.make((get) => {
