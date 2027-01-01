@@ -21,6 +21,9 @@ import * as ProjectionStore from "./ProjectionStore.ts";
 const REPOSITORY_REFRESH_CONCURRENCY = 4;
 // Turns in one folder end in bursts during a fan-out; one display read this often serves them all.
 const LOCAL_REFRESH_SPACING_MS = 1_000;
+// Time for a message sent right after a turn to start the next one, whose end looks instead.
+// Not longer, or a short next turn can have ended already and no longer shows.
+const PULL_REQUEST_LOOKUP_DELAY = "1 second";
 
 export class RunFinalizationError extends Schema.TaggedError<RunFinalizationError>()(
   "RunFinalizationError",
@@ -249,19 +252,25 @@ export const layerObserver = Layer.effect(
             FiberMap.run(identityRefreshes, thread.projectId),
           );
           // Which run is active comes from the shell, which only a branch with a lookup needs.
-          const wanted = (activeRunId: RunId | null) =>
+          const shouldLookUp = (activeRunId: RunId | null, branch = thread.branch) =>
             shouldRefreshPullRequestStatus({
               refName: local.refName,
               isDefaultRef: local.isDefaultRef,
-              threadBranch: thread.branch,
+              threadBranch: branch,
               activeRunId,
               completedRunId: runId,
             });
-          if (!wanted(null)) return;
-          if (!wanted((yield* projections.getThreadShell(threadId))?.activeRunId ?? null)) return;
+          if (!shouldLookUp(null)) return;
+          const shell = yield* projections.getThreadShell(threadId);
+          if (!shouldLookUp(shell?.activeRunId ?? null)) return;
           // The forge CLI can take minutes, so the next turn must not wait for it. A newer
           // turn's lookup replaces a running one instead of queueing behind the cwd's lock.
-          yield* vcsStatus.refreshPullRequestStatus(cwd).pipe(
+          yield* Effect.gen(function* () {
+            yield* Effect.sleep(PULL_REQUEST_LOOKUP_DELAY);
+            const current = yield* projections.getThreadShell(threadId);
+            if (!current || !shouldLookUp(current.activeRunId, current.branch)) return;
+            yield* vcsStatus.refreshPullRequestStatus(cwd, local.refName);
+          }).pipe(
             Effect.catch((error) =>
               Effect.logWarning("failed to refresh pull request status after run completion", {
                 threadId,
