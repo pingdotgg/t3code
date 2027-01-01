@@ -59,8 +59,10 @@ if (window.parent !== window || window.ReactNativeWebView) {
     "keydown",
     (event) => {
       if (event.isComposing) return;
-      // Firefox reports Select All again when everything is already selected.
-      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "a") dismissed = null;
+      // Firefox reports Select All again when everything is already selected. A non-Latin layout
+      // sends another letter with the same code.
+      const selectAll = event.key.toLowerCase() === "a" || event.code === "KeyA";
+      if ((event.ctrlKey || event.metaKey) && selectAll) dismissed = null;
       if (event.key !== "Escape") return;
       dismissed = ends();
       // A queued report would reopen the menu, since Escape leaves the text selected.
