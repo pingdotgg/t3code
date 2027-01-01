@@ -11012,6 +11012,29 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
   });
 
   describe("commit context", () => {
+    it.effect("drafts from a faster diff of the same changes when the minimal one is slow", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        yield* initRepoWithCommit(cwd);
+        yield* writeTextFile(cwd, "README.md", "changed\n");
+        const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const started = yield* Deferred.make<void>();
+        const spawner = ChildProcessSpawner.make((command) =>
+          ChildProcess.isStandardCommand(command) && command.args.includes("--minimal")
+            ? Deferred.succeed(started, undefined).pipe(Effect.andThen(Effect.never))
+            : delegate.spawn(command),
+        );
+        const driver = yield* makeGitVcsDriverCore().pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        );
+        const context = yield* driver.prepareCommitContext(cwd).pipe(Effect.forkScoped);
+        yield* Deferred.await(started);
+        yield* TestClock.adjust("2 seconds");
+        // The change is unstaged, so the retry only sees it through the draft's temporary index.
+        assert.include((yield* Fiber.join(context))?.stagedPatch ?? "", "+changed");
+      }),
+    );
+
     it.effect("previews and commits staged submodule updates hidden by diff.ignoreSubmodules", () =>
       withGitFileProtocol(
         Effect.gen(function* () {

@@ -400,17 +400,17 @@ export function toolOutputIndicatesFailure(text: string): boolean {
   );
 }
 
-/** Whether a command failed. A reported exit code outranks text in its output. */
+/** A reported exit code or an explicit result outranks text in the output. */
 export function commandIndicatesFailure(command: {
   readonly exitCode?: number | undefined;
   readonly outputIndicatesFailure?: boolean | undefined;
   readonly output?: string | undefined;
 }): boolean {
   if (command.exitCode !== undefined) return command.exitCode !== 0;
+  if (command.outputIndicatesFailure !== undefined) return command.outputIndicatesFailure;
   const output = command.output ?? "";
   // Exit markers print last, so check the tail as well as the head.
   return (
-    command.outputIndicatesFailure === true ||
     toolOutputIndicatesFailure(output.slice(0, 32_768)) ||
     (output.length > 32_768 && toolOutputIndicatesFailure(output.slice(-32_768)))
   );
