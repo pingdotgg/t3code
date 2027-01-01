@@ -509,7 +509,6 @@ function SidebarUpdateControl() {
     );
   };
 
-  const updateCheckFailed = state?.status === "error" || providerCheckFailed;
   const manualVersion =
     state?.status === "manual" && !updatesDenial ? state.availableVersion : null;
   const confirmDialog = (
@@ -533,7 +532,7 @@ function SidebarUpdateControl() {
       }
       restarts={everything.restarts}
       checking={runningDialogChecks > 0}
-      checkFailed={updateCheckFailed}
+      checkFailed={state?.status === "error" || providerCheckFailed === "versions"}
       onConfirm={() => void runEverything()}
     />
   );
@@ -541,7 +540,7 @@ function SidebarUpdateControl() {
   const canRetryUpdateCheck =
     isElectron &&
     state?.enabled === true &&
-    updateCheckFailed &&
+    (state.status === "error" || providerCheckFailed) &&
     getDesktopUpdateDisabledReason(state, updatesDenial, messages) === null;
 
   let control: ReactNode = null;
