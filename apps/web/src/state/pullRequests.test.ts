@@ -21,7 +21,9 @@ import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import type { PullRequestAnswerHandlers } from "@t3tools/client-runtime/state/pull-requests";
 import * as Cause from "effect/Cause";
 import * as TestClock from "effect/testing/TestClock";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
@@ -566,16 +568,16 @@ describe("pull request list answers across a reload", () => {
     expect(restored?.nextCursors).toEqual({});
   });
 
-  effectIt.effect("keeps the other held rows when a pull request closes and reopens", () =>
+  effectIt.effect("keeps held rows through refused, accepted and reversed actions", () =>
     Effect.gen(function* () {
       const { createPullRequestEnvironmentAtoms } = yield* Effect.promise(() =>
         vi.importActual<typeof import("@t3tools/client-runtime/state/pull-requests")>(
           "@t3tools/client-runtime/state/pull-requests",
         ),
       );
-      let reply: PullRequestSummary | undefined;
+      let answer: Effect.Effect<PullRequestSummary, Error> = Effect.die("no answer");
       const client = {
-        [WS_METHODS.pullRequestsRunAction]: () => Effect.sync(() => reply),
+        [WS_METHODS.pullRequestsRunAction]: () => Effect.suspend(() => answer),
         [WS_METHODS.pullRequestsUpdate]: () => Effect.void,
       };
       const target = new PrimaryConnectionTarget({
@@ -633,21 +635,28 @@ describe("pull request list answers across a reload", () => {
         environmentId: local,
         isDraft: number === 4,
       }));
-      const shown = Atom.make((get) =>
-        readHeldPullRequestListEntries(get, { state: "open", filters: { draft: "hide" } }, rows),
-      );
-      const titles = () => held.get(shown).map((row) => row.title);
+      const listing = (input: PullRequestListInput) =>
+        Atom.make((get) => readHeldPullRequestListEntries(get, input, rows));
+      const shown = listing({ state: "open", filters: { draft: "hide" } });
+      const titles = (list = shown) => held.get(list).map((row) => row.title);
       const reference = (number: number) => {
         const { projectId, host, repository } = listEntry(number);
         return { projectId, host, repository, number };
       };
-      const act = (number: number, action: "close" | "reopen" | "ready", updatedAt: string) =>
-        Effect.promise(() => {
-          const state = action === "close" ? "closed" : "open";
-          reply = pullRequestListEntryToSummary({ ...listEntry(number, updatedAt), state });
-          const input = { ...reference(number), action };
-          return runAtomCommand(held, atoms.runAction, { environmentId: local, input });
-        });
+      const act = (number: number, action: "close" | "reopen" | "ready") =>
+        Effect.promise(() =>
+          runAtomCommand(
+            held,
+            atoms.runAction,
+            { environmentId: local, input: { ...reference(number), action } },
+            { reportFailure: false },
+          ),
+        );
+      const accept = (number: number, state: "open" | "closed", updatedAt: string) => {
+        answer = Effect.succeed(
+          pullRequestListEntryToSummary({ ...listEntry(number, updatedAt), state }),
+        );
+      };
 
       const leave = held.mount(shown);
       yield* Effect.promise(() =>
@@ -656,16 +665,36 @@ describe("pull request list answers across a reload", () => {
           input: { ...reference(2), title: "Edited" },
         }),
       );
-      yield* act(1, "close", "2026-07-03T00:00:00Z");
+
+      const sent = yield* Deferred.make<void>();
+      const refusal = yield* Deferred.make<never, Error>();
+      answer = Deferred.succeed(sent, undefined).pipe(Effect.andThen(Deferred.await(refusal)));
+      const refused = yield* Effect.forkChild(act(1, "close"));
+      yield* Deferred.await(sent);
+      expect(titles()).toEqual(["Edited", "Pull request 3"]);
+      yield* Deferred.fail(refusal, new Error("refused"));
+      expect((yield* Fiber.join(refused))._tag).toBe("Failure");
+      expect(titles()).toEqual(["Pull request 1", "Edited", "Pull request 3"]);
+
+      accept(1, "closed", "2026-07-03T00:00:00Z");
+      yield* act(1, "close");
       expect(titles()).toEqual(["Edited", "Pull request 3"]);
       expect(held.get(shown)[1]).toBe(rows[2]);
+      // Another filter over the same rows shows the same edits.
+      expect(titles(listing({ state: "open" }))).toEqual([
+        "Edited",
+        "Pull request 3",
+        "Pull request 4",
+      ]);
       // The draft was hidden while the others were edited.
-      yield* act(4, "ready", "2026-07-03T00:00:00Z");
+      accept(4, "open", "2026-07-03T00:00:00Z");
+      yield* act(4, "ready");
       expect(titles()).toEqual(["Edited", "Pull request 3", "Pull request 4"]);
 
       leave();
-      yield* act(1, "reopen", "2026-07-04T00:00:00Z");
-      expect(titles()).toEqual(["Edited", "Pull request 3", "Pull request 4"]);
+      accept(1, "open", "2026-07-04T00:00:00Z");
+      yield* act(1, "reopen");
+      expect(titles()).toEqual(["Pull request 1", "Edited", "Pull request 3", "Pull request 4"]);
     }),
   );
 

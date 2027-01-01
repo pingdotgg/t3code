@@ -291,38 +291,27 @@ export function withObservedMergeability<Entry extends PullRequestListEntry>(
 
 type HeldRows = ReadonlyMap<string, EnvironmentPullRequestEntry>;
 
-interface HeldBatch {
-  readonly environmentId: EnvironmentId;
-  readonly shared: boolean;
-  readonly rows: Map<string, EnvironmentPullRequestEntry>;
-}
-
 interface HeldRowReader {
   readonly rows: Atom.Atom<HeldRows>;
   readonly key: string;
 }
 
-const heldRowReaders = new WeakMap<EnvironmentPullRequestEntry, Map<string, HeldRowReader>>();
+const heldRowReaders = new WeakMap<EnvironmentPullRequestEntry, HeldRowReader>();
 
-function heldRowsAtom(
-  environmentId: EnvironmentId,
-  input: PullRequestListInput,
-  held: HeldRows,
-): Atom.Atom<HeldRows> {
+function heldRowsAtom(environmentId: EnvironmentId, held: HeldRows): Atom.Atom<HeldRows> {
   const reader = heldPullRequestListEntriesAtom(
     environmentId,
-    // Held rows are never read again. As a continuation page, a reply that brings a removed row
-    // back cannot reset the others to what the host first said.
-    { ...input, cursors: {} },
+    // Every state, so a row that leaves one listing still takes the reply that brings it back.
+    { state: "all" },
     Array.from(held.values()),
   );
   return Atom.make((get) => {
     const previous = Option.getOrElse(get.self<HeldRows>(), () => held);
-    const shown = AsyncResult.getOrElse(get(reader), () => []);
+    const rows = AsyncResult.getOrElse(get(reader), () => []);
     return new Map(
-      shown.map((row) => {
+      rows.map((row) => {
         const key = pullRequestSummaryKey(environmentId, row);
-        const before = previous.get(key) ?? held.get(key);
+        const before = previous.get(key);
         // A reply that moves rows can copy the unchanged ones; readers compare them by identity.
         const unchanged =
           before !== undefined && row !== before && JSON.stringify(row) === JSON.stringify(before);
@@ -335,48 +324,44 @@ function heldRowsAtom(
 /**
  * Held rows with edits in flight, accepted edits and action replies applied, without the rows that
  * left the listing. Rows first read together share a reader, and each row object keeps its reader
- * across refreshes and appended pages.
+ * across filters, refreshes and appended pages.
  */
 export function readHeldPullRequestListEntries(
   get: <A>(atom: Atom.Atom<A>) => A,
   input: PullRequestListInput,
   entries: ReadonlyArray<EnvironmentPullRequestEntry>,
 ): ReadonlyArray<EnvironmentPullRequestEntry> {
-  const inputKey = JSON.stringify(input);
-  const arrived = entries.filter((entry) => !heldRowReaders.get(entry)?.has(inputKey));
-  const listed = new Set(editHeldPullRequestListEntries(input, arrived, () => []));
-  const batches: Array<HeldBatch> = [];
-  for (const entry of new Set(arrived)) {
+  const batches: Array<{
+    readonly environmentId: EnvironmentId;
+    readonly rows: Map<string, EnvironmentPullRequestEntry>;
+  }> = [];
+  for (const entry of new Set(entries)) {
+    if (heldRowReaders.has(entry)) continue;
     const { environmentId } = entry;
     const key = pullRequestSummaryKey(environmentId, entry);
-    // A second copy of a pull request reads apart, and so does a row the filters leave out now:
-    // an accepted edit to another row in its batch would drop it for good.
-    const shared = listed.has(entry);
+    // A second copy of a pull request reads apart.
     let batch = batches.find(
-      (held) =>
-        shared && held.shared && held.environmentId === environmentId && !held.rows.has(key),
+      (candidate) => candidate.environmentId === environmentId && !candidate.rows.has(key),
     );
     if (batch === undefined) {
-      batch = { environmentId, shared, rows: new Map() };
+      batch = { environmentId, rows: new Map() };
       batches.push(batch);
     }
     batch.rows.set(key, entry);
   }
   for (const batch of batches) {
-    const rows = heldRowsAtom(batch.environmentId, input, batch.rows);
-    for (const [key, entry] of batch.rows) {
-      const readers = heldRowReaders.get(entry) ?? new Map<string, HeldRowReader>();
-      heldRowReaders.set(entry, readers.set(inputKey, { rows, key }));
-    }
+    const rows = heldRowsAtom(batch.environmentId, batch.rows);
+    for (const [key, entry] of batch.rows) heldRowReaders.set(entry, { rows, key });
   }
   const read = new Map<Atom.Atom<HeldRows>, HeldRows>();
-  return entries.flatMap((entry) => {
-    const reader = heldRowReaders.get(entry)?.get(inputKey);
+  const rows = entries.flatMap((entry) => {
+    const reader = heldRowReaders.get(entry);
     if (reader === undefined) return [];
-    const rows = read.get(reader.rows) ?? get(reader.rows);
-    read.set(reader.rows, rows);
-    return rows.get(reader.key) ?? [];
+    const held = read.get(reader.rows) ?? get(reader.rows);
+    read.set(reader.rows, held);
+    return held.get(reader.key) ?? [];
   });
+  return editHeldPullRequestListEntries(input, rows, () => []);
 }
 
 function isNewerChecksRead(
