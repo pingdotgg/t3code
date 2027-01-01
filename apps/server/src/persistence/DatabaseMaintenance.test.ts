@@ -11,7 +11,9 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as NodeSqlite from "node:sqlite";
 
+import * as ProjectionMaintenance from "../orchestration-v2/ProjectionMaintenance.ts";
 import * as DatabaseMaintenance from "./DatabaseMaintenance.ts";
 import { BUILD_MIGRATION_HEAD } from "./Migrations.ts";
 import * as Sqlite from "./Sqlite.ts";
@@ -360,6 +362,85 @@ it.layer(DatabaseMaintenance.layer.pipe(Layer.provideMerge(NodeServices.layer)))
           );
         }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: dbPath, readonly: true })));
       }),
+    );
+
+    it.effect(
+      "history cleanup works around an event missing from an index until it is repaired",
+      () =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const maintenance = yield* DatabaseMaintenance.DatabaseMaintenance;
+          const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-damaged-index-" });
+          const dbPath = path.join(directory, "statev2.sqlite");
+          const open = NodeSqliteClient.layer({ filename: dbPath });
+          yield* Effect.void.pipe(Effect.provide(Sqlite.layerFromPath(dbPath)));
+          yield* Effect.gen(function* () {
+            const sql = yield* SqlClient.SqlClient;
+            yield* sql`
+            WITH RECURSIVE history(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM history WHERE n < 120)
+            INSERT INTO orchestration_events (
+              event_id, aggregate_kind, stream_id, stream_version, event_type,
+              occurred_at, actor_kind, payload_json, metadata_json, application_event_version
+            ) SELECT 'event-' || n, 'thread', 'thread-1', n, 'turn-item.updated',
+              '1960-01-01T00:00:00.000Z', 'server', '{}', '{}', 2 FROM history
+          `;
+            yield* sql`
+            INSERT OR REPLACE INTO orchestration_v2_projection_metadata (
+              projection_name, schema_version, last_sequence, updated_at
+            ) VALUES
+              ('thread-projections', 1, 120, '1960-01-01T00:00:00.000Z'),
+              ('event-log-prune-mark', 1, 120, '1960-01-01T00:00:00.000Z')
+          `;
+          }).pipe(Effect.provide(open));
+
+          // Rebuild one index without event 60, then restore its definition.
+          yield* Effect.sync(() => {
+            using raw = new NodeSqlite.DatabaseSync(dbPath, { defensive: false });
+            const name = "idx_orch_events_stream_version";
+            const definition = String(
+              raw.prepare("SELECT sql FROM sqlite_master WHERE name = ?").get(name)?.sql,
+            );
+            raw.exec(`DROP INDEX ${name}; ${definition} WHERE event_id <> 'event-60'`);
+            raw.exec("PRAGMA writable_schema = ON");
+            raw.prepare("UPDATE sqlite_master SET sql = ? WHERE name = ?").run(definition, name);
+            raw.exec("PRAGMA writable_schema = RESET");
+          });
+          const readState = Effect.gen(function* () {
+            const sql = yield* SqlClient.SqlClient;
+            return {
+              events: (yield* sql<{ readonly event_id: string }>`
+              SELECT event_id FROM orchestration_events NOT INDEXED ORDER BY sequence
+            `).map((row) => row.event_id),
+              problems: (yield* sql<{
+                readonly integrity_check: string;
+              }>`PRAGMA integrity_check`).map((row) => row.integrity_check),
+            };
+          }).pipe(Effect.provide(open));
+          const damaged = (yield* readState).problems;
+          assert.lengthOf(damaged, 2);
+
+          const pruned = yield* Effect.flatMap(
+            ProjectionMaintenance.ProjectionMaintenanceV2,
+            (projections) => projections.pruneEventStore(),
+          ).pipe(Effect.provide(ProjectionMaintenance.layer.pipe(Layer.provide(open))));
+          assert.equal(pruned.deletedEventCount, 118);
+          const afterCleanup = yield* readState;
+          assert.deepEqual(afterCleanup.events, ["event-60", "event-120"]);
+          // The refused delete left event 60 in every other index.
+          assert.lengthOf(afterCleanup.problems, 2);
+
+          yield* Effect.gen(function* () {
+            const sql = yield* SqlClient.SqlClient;
+            yield* sql`
+            UPDATE orchestration_v2_projection_metadata SET updated_at = '1960-01-01T00:00:00.000Z'
+            WHERE projection_name = 'event-log-prune-mark'
+          `;
+          }).pipe(Effect.provide(open));
+          const repaired = yield* maintenance.compact(dbPath, yield* maintenance.inspect(dbPath));
+          assert.equal(repaired.deletedEventCount, 1);
+          assert.deepEqual(yield* readState, { events: ["event-120"], problems: ["ok"] });
+        }),
     );
 
     it.effect("checks free space where a symlinked database really lives", () =>

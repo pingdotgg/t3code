@@ -13,6 +13,7 @@ import {
   EVENT_LOG_PRUNE_MARK,
   EVENT_LOG_PRUNED_THROUGH,
 } from "../persistence/OrchestrationEventStore.ts";
+import { isMissingIndexEntry } from "../persistence/Sqlite.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import { expiredOutputMark, makeStepRetention, shownThreads } from "./StepRetention.ts";
 
@@ -161,6 +162,33 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
       return referenced;
     });
 
+    // One row missing from an index fails the whole page, so delete such a page row by row and keep
+    // that row. Repairing the index here would hold the writer for minutes on a large database.
+    const deleteEvents = Effect.fnUntraced(function* (sequences: ReadonlyArray<number>) {
+      // The failed statement may already have changed other indexes, so each attempt rolls back.
+      const remove = (batch: ReadonlyArray<number>) =>
+        sql
+          .withTransaction(sql`DELETE FROM orchestration_events WHERE sequence IN ${sql.in(batch)}`)
+          .pipe(Effect.as(batch.length));
+      return yield* remove(sequences).pipe(
+        Effect.catchIf(isMissingIndexEntry, () =>
+          Effect.gen(function* () {
+            let deleted = 0;
+            for (const sequence of sequences) {
+              deleted += yield* remove([sequence]).pipe(
+                Effect.catchIf(isMissingIndexEntry, () => Effect.succeed(0)),
+              );
+            }
+            yield* Effect.logWarning(
+              "Kept history events that a damaged database index cannot delete.",
+              { keptEventCount: sequences.length - deleted },
+            );
+            return deleted;
+          }),
+        ),
+      );
+    });
+
     const pruneEvents = Effect.fnUntraced(function* (
       throughSequence: number,
       head: number,
@@ -282,8 +310,7 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
               }
               const obsolete = candidates.filter((sequence) => !referenced.has(sequence));
               if (obsolete.length === 0) return 0;
-              yield* sql`DELETE FROM orchestration_events WHERE sequence IN ${sql.in(obsolete)}`;
-              return obsolete.length;
+              return yield* deleteEvents(obsolete);
             }),
           );
           yield* Effect.yieldNow;
@@ -394,8 +421,7 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
         const obsolete = rows.filter((row) => row.imported === 1).map((row) => row.sequence);
         yield* Effect.yieldNow;
         if (obsolete.length > 0) {
-          yield* sql`DELETE FROM orchestration_events WHERE sequence IN ${sql.in(obsolete)}`;
-          deletedEventCount += obsolete.length;
+          deletedEventCount += yield* deleteEvents(obsolete);
           yield* Effect.yieldNow;
         }
         yield* betweenPages;
