@@ -2117,6 +2117,8 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
       const { threadId, key, watch } = yield* createWatchedThread("same-second");
       const stamp = `${watch.startedAt.slice(0, 19)}Z`;
       assert.isBelow(Date.parse(stamp), Date.parse(watch.startedAt));
+      // A host that keeps milliseconds shows this one was there before the watch.
+      const earlier = `${watch.startedAt.slice(0, 19)}.321Z`;
       yield* TestClock.adjust("100 millis");
       const projectId = ProjectId.make(`${threadId}-project`);
       const reactor = yield* PullRequestWatchReactor.makeFromSource.pipe(
@@ -2132,18 +2134,17 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
               activity: () =>
                 Effect.succeed({
                   comments: [
-                    {
-                      id: "same-second",
-                      kind: "issue-comment",
-                      author: { login: "reviewer", name: null, avatarUrl: null },
-                      body: "One more thing.",
-                      createdAt: stamp,
-                      url: null,
-                      path: null,
-                      reviewState: null,
-                    },
-                  ],
-                  commentCount: 1,
+                    { id: "same-second", body: "One more thing.", createdAt: stamp },
+                    { id: "precise", body: "Already there.", createdAt: earlier },
+                  ].map((comment) => ({
+                    ...comment,
+                    kind: "issue-comment" as const,
+                    author: { login: "reviewer", name: null, avatarUrl: null },
+                    url: null,
+                    path: null,
+                    reviewState: null,
+                  })),
+                  commentCount: 2,
                   commentsTruncated: false,
                   reviewThreads: [],
                   commits: [],
@@ -2165,6 +2166,8 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
         messages.map((message) => message.notification?.summary),
         ["#7: new comments"],
       );
+      assert.include(messages[0]?.text, "One more thing.");
+      assert.notInclude(messages[0]?.text, "Already there.");
     }),
   );
 });
