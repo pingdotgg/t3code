@@ -3731,6 +3731,178 @@ describe("AcpAdapter", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  const poisonedHistory = {
+    class: "provider_error",
+    message: "The saved conversation can no longer be sent.",
+    code: "INVALID_MEDIA",
+    retryable: true,
+  } as const;
+
+  it.effect(
+    "clears detached commands and quarantines late updates when a turn breaks its session",
+    () =>
+      Effect.gen(function* () {
+        let newCalls = 0;
+        let checks = 0;
+        const nextSession = () => Effect.succeed(acpStartResult(`mock-broken-${++newCalls}`));
+        const acp = yield* openAcpHarness({
+          continuation: true,
+          flavor: {
+            enablePostSettleContinuation: true,
+            toolOutlivesPrompt: (tool) => tool.kind === "execute",
+            deferFinalizeForBackgroundWork: true,
+            postSettleCommandHold: {
+              timeout: "1 minute",
+              isCommand: (tool) => tool.kind === "execute",
+            },
+            watchPromptOutcome: () =>
+              Effect.sync(() => {
+                const outcome =
+                  ++checks === 2
+                    ? { failure: poisonedHistory, threadDisposition: "broken" as const }
+                    : undefined;
+                return () => Effect.succeed(outcome);
+              }),
+          },
+          runtime: {
+            onStart: nextSession,
+            onNewSession: nextSession,
+            onPrompt: Effect.fn("leftCommand.onPrompt")(function* (_p, _o, ctrl) {
+              if (checks === 1) {
+                yield* ctrl.emitSessionUpdate(
+                  u.tc("left-command", "sleep 9000", "execute", "in_progress"),
+                );
+              }
+              return END_TURN;
+            }),
+          },
+        });
+        const commandStatus = () =>
+          acp.items().findLast((i) => i.nativeItemRef?.nativeId === "left-command")?.status;
+        const first = yield* acp.thread.startTurn("Start a long command.");
+        yield* acp.harness.awaitEventOf(
+          "turn_item.updated",
+          (e) => e.turnItem.nativeItemRef?.nativeId === "left-command",
+        );
+        yield* Effect.yieldNow;
+        yield* TestClock.adjust("2 minutes");
+        assert.equal((yield* first.awaitTerminal()).status, "completed");
+        assert.equal(commandStatus(), "running");
+
+        const original = acp.thread.currentProviderThread();
+        assert.equal((yield* acp.thread.turn("turn 2")).terminal.threadDisposition, "broken");
+        assert.equal(commandStatus(), "failed");
+        assert.isFalse(yield* acp.harness.session.hasRunningDetachedCommand!);
+
+        yield* acp.controller().emitSessionUpdate(u.msg("Background command finished."));
+        assert.isEmpty(acp.offers);
+        assert.isFalse(yield* acp.harness.session.hasPendingBackgroundWork!);
+
+        const replaced = yield* acp.harness.session.ensureThread({
+          threadId: acp.threadId,
+          modelSelection: acp.modelSelection,
+          runtimePolicy: acp.runtimePolicy,
+          existingProviderThread: { ...original, status: "error", nativeThreadRef: null },
+          forceNewNativeThread: true,
+        });
+        assert.notEqual(replaced.nativeThreadRef?.nativeId, original.nativeThreadRef?.nativeId);
+        assert.equal(acp.spawnCount(), 2);
+        yield* acp.harness.session.startTurn(yield* acp.turnInputFor(replaced, "turn 3", 3));
+        assert.equal(
+          (yield* acp.harness.awaitEventOf("turn.terminal", (e) => e.runOrdinal === 3)).status,
+          "completed",
+        );
+      }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect(
+    "cancels open approvals and fails running subagents when a turn breaks its session",
+    () =>
+      Effect.gen(function* () {
+        const asked = yield* Deferred.make<void>();
+        let checks = 0;
+        const acp = yield* openAcpHarness({
+          runtimeMode: "approval-required",
+          flavor: {
+            extractSubagentUpdate: (tool) =>
+              tool.toolCallId === "left-subagent"
+                ? {
+                    nativeTaskId: "left-task",
+                    prompt: "child work",
+                    title: "child work",
+                    model: null,
+                    status: "running",
+                    childSessionId: "left-child",
+                    result: null,
+                    suppressNormalTool: true,
+                  }
+                : undefined,
+            watchPromptOutcome: () =>
+              Effect.sync(() => {
+                const outcome =
+                  ++checks === 1
+                    ? { failure: poisonedHistory, threadDisposition: "broken" as const }
+                    : undefined;
+                return () => Effect.succeed(outcome);
+              }),
+          },
+          runtime: {
+            onPrompt: Effect.fn("openApproval.onPrompt")(function* (_p, _o, ctrl) {
+              if (checks > 1) return END_TURN;
+              yield* emit(
+                ctrl,
+                u.tcu("left-subagent", { title: "Subagent", kind: "other", status: "in_progress" }),
+              );
+              yield* Deferred.await(asked);
+              return END_TURN;
+            }),
+          },
+        });
+        const original = acp.thread.currentProviderThread();
+        const turn = yield* acp.thread.startTurn("turn 1");
+        yield* acp.harness.awaitEventOf("subagent.updated", (e) => e.subagent.status === "running");
+        const approval = yield* acp
+          .controller()
+          .requestPermission({
+            sessionId: SESSION_ID,
+            toolCall: { toolCallId: "asks", title: "Run cmd", kind: "execute" },
+            options: [{ optionId: "allow-once", name: "Allow", kind: "allow_once" }],
+          })
+          .pipe(Effect.forkScoped);
+        const request = yield* turn.awaitRequest();
+        yield* Deferred.succeed(asked, undefined);
+        const terminal = yield* turn.awaitTerminal();
+        if (terminal.status !== "failed") return assert.fail("expected failed terminal");
+        assert.equal(terminal.threadDisposition, "broken");
+        assert.isUndefined(terminal.childTurnsContinue);
+        assert.deepEqual((yield* Fiber.join(approval)).outcome, { outcome: "cancelled" });
+        assert.equal(
+          acp
+            .eventsOf("runtime_request.updated")
+            .findLast((e) => e.runtimeRequest.id === request.id)?.runtimeRequest.status,
+          "cancelled",
+        );
+        assert.equal(
+          acp.items().findLast((i) => i.nativeItemRef?.nativeId === "asks")?.status,
+          "cancelled",
+        );
+        assert.equal(acp.eventsOf("subagent.updated").at(-1)?.subagent.status, "failed");
+
+        const replaced = yield* acp.harness.session.ensureThread({
+          threadId: acp.threadId,
+          modelSelection: acp.modelSelection,
+          runtimePolicy: acp.runtimePolicy,
+          existingProviderThread: { ...original, status: "error", nativeThreadRef: null },
+          forceNewNativeThread: true,
+        });
+        yield* acp.harness.session.startTurn(yield* acp.turnInputFor(replaced, "turn 2", 2));
+        assert.equal(
+          (yield* acp.harness.awaitEventOf("turn.terminal", (e) => e.runOrdinal === 2)).status,
+          "completed",
+        );
+      }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("preserves new-session fallback when an eager ACP session load is stale", () =>
     Effect.gen(function* () {
       const idAllocator = yield* IdAllocator.IdAllocatorV2;

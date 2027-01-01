@@ -4228,7 +4228,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             });
           }
         });
-        const clearTerminatedBackgroundWork = Effect.fnUntraced(function* () {
+        const clearTerminatedBackgroundWork = Effect.fnUntraced(function* (
+          openTurnSessionId?: string,
+        ) {
           pendingWirePrompts.clear();
           yield* endReleasedTools("failed");
           agentRequests.clear();
@@ -4276,7 +4278,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           // A settled turn's snapshot is still cached as active; only an open turn still runs.
           const active = yield* Ref.get(activeTurn);
           yield* clearStoppedBackgroundThreads(
-            active === null || active.finalized ? undefined : active.nativeThreadId,
+            openTurnSessionId ??
+              (active === null || active.finalized ? undefined : active.nativeThreadId),
           );
         });
         const handleRuntimeTerminationAtGeneration = (runtimeGeneration: number) =>
@@ -11356,8 +11359,11 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           },
         ): Effect.fn.Return<void> {
           if (context.finalized) return;
+          const threadDisposition = options?.threadDisposition ?? "reusable";
           const keepsHeldWork =
-            options?.keepsBackgroundWork === true && hasDeferredBackgroundWork(context);
+            threadDisposition !== "broken" &&
+            options?.keepsBackgroundWork === true &&
+            hasDeferredBackgroundWork(context);
           if (keepsHeldWork) {
             yield* keepAwaitingTools(
               context,
@@ -11368,7 +11374,6 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           const settledStatus = context.interrupted ? "interrupted" : status;
           // Some agents answer the prompt only after the turn settles; a completed turn read it.
           if (settledStatus === "completed") confirmInstructions(context.openingInstructions);
-          const threadDisposition = options?.threadDisposition ?? "reusable";
           context.finalizedStatus = settledStatus;
           context.finalized = true;
           settledAgentWork = agentWork;
@@ -11377,6 +11382,24 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           context.inactivityWatchdog = undefined;
           if (watchdog !== undefined) {
             yield* Fiber.interrupt(watchdog).pipe(Effect.forkDetach, Effect.asVoid);
+          }
+          // A broken history cannot take later tool reports or answers, so end open work and
+          // quarantine late updates as on Stop; otherwise leftovers hold the broken session.
+          if (threadDisposition === "broken") {
+            yield* Ref.set(stoppedRunQuarantine, true);
+            yield* clearTerminatedBackgroundWork(context.nativeThreadId);
+            if (settledStatus === "failed") {
+              for (const tool of context.tools.values()) {
+                const toolState = toolStatus(tool.status);
+                if (
+                  (toolState === "pending" || toolState === "running" || toolState === "waiting") &&
+                  extractSubagentUpdate(tool) === undefined
+                ) {
+                  yield* emitTool(context, tool, "failed");
+                }
+              }
+              yield* terminalizeOpenSubagents(context, "failed");
+            }
           }
           const directStopQuarantine = yield* Ref.get(stoppedRunQuarantine);
           const readTranscript = flavor.makeSubagentTranscriptBatch?.();
@@ -11607,6 +11630,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           const rootSessionId = yield* Ref.get(activeSessionId);
           const childTurnsContinue =
             settledStatus === "failed" &&
+            threadDisposition !== "broken" &&
             (options?.childTurnsContinue === true ||
               (followsAgentWorkState &&
                 rootSessionId !== null &&
