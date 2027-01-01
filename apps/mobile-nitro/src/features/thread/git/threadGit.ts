@@ -186,6 +186,8 @@ function promotionActionId(threadId: string) {
 }
 
 const RESULT_DISMISS_MS = 5_000;
+// iOS attaches a toast to the top sheet, and one that is closing takes it along.
+const SHEET_CLOSE_MS = 600;
 
 /** apps/mobile's git result toast: five seconds, with View when the action left a PR. */
 function showResult(title: string, description?: string, prUrl?: string, onOpen?: () => void) {
@@ -397,7 +399,7 @@ export function promoteThreadToWorktree(
         warnings.length === 0
           ? result.value.branch
           : `${result.value.branch} · ${warnings.join(" ")}`;
-      showResult(m(msg("Moved to new worktree")), description);
+      setTimeout(() => showResult(m(msg("Moved to new worktree")), description), SHEET_CLOSE_MS);
       return AsyncResult.success({
         worktree: {
           path: result.value.worktreePath,
