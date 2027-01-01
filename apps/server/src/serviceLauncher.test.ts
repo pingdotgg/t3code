@@ -380,7 +380,7 @@ setInterval(() => {}, 1_000);
       const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-service-launcher-task-" });
       const unitPath = path.join(root, "t3code-task.xml");
       const unit = renderBootServiceTask(unitPlan(root, "1.1.0"), {
-        userId: "PC\\theo",
+        userId: "CÔTE\\theo",
         homeDir: "C:\\Users\\theo",
         conhostPath: "conhost.exe",
       });
@@ -388,7 +388,11 @@ setInterval(() => {}, 1_000);
       // Task Scheduler's copy: `t3 doctor` disabled it to keep the service stopped.
       let task = disabledServiceTask(unit.replace("1.1.0", "1.0.0"));
       const schtasks = async (...args: ReadonlyArray<string>) => {
-        if (args[0] === "/Create") task = decodeServiceUnit(await NodeFSP.readFile(args[2] ?? ""));
+        if (args[0] === "/Create") {
+          // schtasks reads a file without a BOM in the ANSI code page, not as UTF-8.
+          const bytes = await NodeFSP.readFile(args[2] ?? "");
+          task = bytes[0] === 0xff ? decodeServiceUnit(bytes) : bytes.toString("latin1");
+        }
         return { stdout: task };
       };
 
