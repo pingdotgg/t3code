@@ -97,6 +97,9 @@ The code runs in one window and the nodes live in another, so:
   A shortcut scope a pop-out registers passes its window as `view`.
 - A `ResizeObserver` made by the main window reports a pop-out's resize only when the main window
   next draws, which an idle one never does. `observeResize()` uses the element's own window.
+- A plain `requestAnimationFrame` waits for the main window too, and a Wayland compositor sends a
+  hidden window no frames, even with throttling off. Request frames from the owner window, and
+  cancel them there: handles are per window.
 - Two chats are mounted at once, each for a different checkout. A listener on the global `window`
   in code both can show makes a key in the main window act on the pop-out's thread. Listen on the
   owner window. A pop-out is not a background thread (`BackgroundThreadContext`): it is in the
