@@ -13,6 +13,10 @@ import {
 
 const first = EnvironmentId.make("environment-1");
 const second = EnvironmentId.make("environment-2");
+const target = (sessionGeneration: number, supportsDefaultViewport = true) => ({
+  sessionGeneration,
+  supportsDefaultViewport,
+});
 const input = (recordingFrameRate: number) =>
   ({ profiles: [], defaultProfileId: "default", recordingFrameRate }) as unknown as ProfileReport;
 
@@ -21,8 +25,8 @@ describe("takeDueProfileReports", () => {
     const reported: ReportedProfiles = new Map();
     const settings = input(10);
     const targets = new Map([
-      [first, 1],
-      [second, 1],
+      [first, target(1)],
+      [second, target(1)],
     ]);
 
     expect(
@@ -34,8 +38,8 @@ describe("takeDueProfileReports", () => {
       takeDueProfileReports(
         reported,
         new Map([
-          [first, 2],
-          [second, 1],
+          [first, target(2)],
+          [second, target(1)],
         ]),
         settings,
       ).map((due) => due.environmentId),
@@ -44,7 +48,7 @@ describe("takeDueProfileReports", () => {
 
   it("retries after failure without letting a late older failure erase a newer success", async () => {
     const reported: ReportedProfiles = new Map();
-    const targets = new Map([[first, 1]]);
+    const targets = new Map([[first, target(1)]]);
     const initial = input(10);
     const updated = input(30);
     const pending: Array<PromiseWithResolvers<AtomCommandResult<unknown, unknown>>> = [];
@@ -89,7 +93,7 @@ describe("takeDueProfileReports", () => {
 
   it("skips profile lists that are equal by content and reports any change", () => {
     const reported: ReportedProfiles = new Map();
-    const targets = new Map([[first, 1]]);
+    const targets = new Map([[first, target(1)]]);
     const work = { id: "work", name: "Work", kind: "persistent" } as const;
     const personal = { id: "personal", name: "Personal", kind: "incognito" } as const;
     const report = (profiles: ProfileReport["profiles"]): ProfileReport => ({
@@ -107,5 +111,24 @@ describe("takeDueProfileReports", () => {
     expect(
       takeDueProfileReports(reported, targets, report([personal, { ...work, kind: "incognito" }])),
     ).toHaveLength(1);
+  });
+
+  it("reports a viewport change only to servers that honor it", () => {
+    const reported: ReportedProfiles = new Map();
+    const targets = new Map([
+      [first, target(1)],
+      [second, target(1, false)],
+    ]);
+    const settings = input(30);
+    const viewport = { _tag: "freeform", width: 1440, height: 900 } as const;
+
+    takeDueProfileReports(reported, targets, { ...settings, defaultViewport: { _tag: "fill" } });
+    const due = takeDueProfileReports(reported, targets, {
+      ...settings,
+      defaultViewport: viewport,
+    });
+
+    expect(due.map(({ environmentId }) => environmentId)).toEqual([first]);
+    expect(due[0]!.entry.input.defaultViewport).toEqual(viewport);
   });
 });

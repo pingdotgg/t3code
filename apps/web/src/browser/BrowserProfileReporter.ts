@@ -21,19 +21,27 @@ export interface ProfileReport {
   readonly profiles: ClientSettings["browserProfiles"];
   readonly defaultProfileId: ClientSettings["browserDefaultProfileId"];
   readonly recordingFrameRate: ClientSettings["browserRecordingFrameRate"];
-  readonly defaultViewport: ClientSettings["browserDefaultViewport"];
+  readonly defaultViewport?: ClientSettings["browserDefaultViewport"] | undefined;
+}
+
+export interface ReportTarget {
+  readonly sessionGeneration: number;
+  readonly supportsDefaultViewport: boolean;
 }
 
 /** Server-browser environments this client may operate, keyed by live RPC session generation. */
 const reportTargetsAtom = Atom.make((get) => {
-  const targets = new Map<EnvironmentId, number>();
+  const targets = new Map<EnvironmentId, ReportTarget>();
   for (const [environmentId, config] of get(environmentPresentations.serverConfigsAtom)) {
     if (!config.environment.capabilities.serverBrowser) continue;
     const session = get(environmentSession.sessionStateAtom(environmentId));
     if (!sessionHasScope(session, AuthPreviewOperateScope)) continue;
     const sessionGeneration = get(environmentCatalog.sessionGenerationAtom(environmentId));
     if (sessionGeneration === 0) continue;
-    targets.set(environmentId, sessionGeneration);
+    targets.set(environmentId, {
+      sessionGeneration,
+      supportsDefaultViewport: config.environment.capabilities.browserDefaultViewport === true,
+    });
   }
   return targets;
 }).pipe(Atom.withLabel("browser-profile-report-targets"));
@@ -90,20 +98,21 @@ export interface DueProfileReport {
 }
 
 /**
- * Returns the targets that need `input` reported and records them in `reported`. An
+ * Returns the targets that need `settings` reported and records them in `reported`. An
  * environment that dropped out of `targets` is forgotten, so it is reported again once it
  * becomes operable.
  */
 export function takeDueProfileReports(
   reported: ReportedProfiles,
-  targets: ReadonlyMap<EnvironmentId, number>,
-  input: ProfileReport,
+  targets: ReadonlyMap<EnvironmentId, ReportTarget>,
+  settings: ProfileReport,
 ): DueProfileReport[] {
   for (const environmentId of reported.keys()) {
     if (!targets.has(environmentId)) reported.delete(environmentId);
   }
   const due: DueProfileReport[] = [];
-  for (const [environmentId, sessionGeneration] of targets) {
+  for (const [environmentId, { sessionGeneration, supportsDefaultViewport }] of targets) {
+    const input = supportsDefaultViewport ? settings : { ...settings, defaultViewport: undefined };
     const last = reported.get(environmentId);
     if (last && last.sessionGeneration === sessionGeneration && sameReportInput(last.input, input))
       continue;
@@ -117,7 +126,7 @@ export function takeDueProfileReports(
 /** Dispatches due profile reports and clears failed entries only if no newer report superseded them. */
 export function dispatchDueProfileReports(
   reported: ReportedProfiles,
-  targets: ReadonlyMap<EnvironmentId, number>,
+  targets: ReadonlyMap<EnvironmentId, ReportTarget>,
   input: ProfileReport,
   send: (
     environmentId: EnvironmentId,
@@ -125,7 +134,7 @@ export function dispatchDueProfileReports(
   ) => Promise<AtomCommandResult<unknown, unknown>>,
 ): Promise<void>[] {
   return takeDueProfileReports(reported, targets, input).map(({ environmentId, entry }) =>
-    send(environmentId, input).then(
+    send(environmentId, entry.input).then(
       (result) => {
         if (result._tag !== "Success" && reported.get(environmentId) === entry) {
           reported.delete(environmentId);
