@@ -17510,6 +17510,24 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           effects,
           now,
         });
+      } else if (
+        // Only Force stop gives a reason. After a plain Stop the provider can still report the end.
+        command.reason !== undefined &&
+        !isLiveRun(stoppedRun) &&
+        providerTurn.status === "running"
+      ) {
+        yield* emit(
+          events,
+          command,
+        )({
+          type: "provider-turn.updated",
+          threadId: command.threadId,
+          runId: stoppedRun.id,
+          ...(providerTurn.nodeId === null ? {} : { nodeId: providerTurn.nodeId }),
+          providerInstanceId: stoppedRun.providerInstanceId,
+          occurredAt: now,
+          payload: { ...providerTurn, status: "interrupted", completedAt: now },
+        });
       }
       // A fresh send can claim the thread while Stop is in flight. Its start effect
       // waits behind this interrupt, so it has no provider work of its own yet.
