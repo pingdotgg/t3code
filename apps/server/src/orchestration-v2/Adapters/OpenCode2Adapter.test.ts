@@ -64,6 +64,7 @@ import * as Queue from "effect/Queue";
 import * as TestClock from "effect/testing/TestClock";
 
 import { resolveAttachmentPath } from "../../attachmentStore.ts";
+import { rosterTaskOfItem } from "../RestartBackgroundNote.ts";
 import { makeProviderEventRoutingState, routeProviderEvent } from "../RunExecutionService.ts";
 import { openCode2ReplayAdapter } from "./OpenCode2Adapter.testkit.ts";
 
@@ -4184,6 +4185,81 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       }),
   );
 
+  it.effect("[#70622] reports a background script lost with the OpenCode server", () =>
+    Effect.gen(function* () {
+      const jobID = "cm_lost";
+      const gate = makeProviderReplayGate(["server-gone"]);
+      const { harness, thread } = yield* openResumed(
+        [
+          ...promptSeq(),
+          execStart(),
+          ...toolOk(
+            "call-script",
+            "execute",
+            { code: "work()", background: true },
+            [{ type: "text", text: "Running" }],
+            { jobID },
+          ),
+          execOk(),
+          ev("session.execution.succeeded", { sessionID: "ses_unrelated" }, "server-gone"),
+          { type: "runtime_exit", status: "success" },
+          out("event.subscribe"),
+          ...activeSeq(),
+          ...reqData("job.list", { sessionID: SESSION, kind: "codemode", status: "running" }, []),
+          ...dirModels(WORK),
+          ...reqData("session.get", { sessionID: SESSION }, sessionInfo()),
+          ...promptSeq(),
+          execOk(),
+        ],
+        { replayGate: gate },
+      );
+      assert.equal((yield* thread.turn("hi")).terminal.status, "completed");
+      assert.deepEqual(
+        thread.currentProviderThread().pendingBackgroundTasks?.map((task) => task.taskId),
+        [jobID],
+      );
+      const before = harness.events().length;
+      gate.release("server-gone");
+      yield* harness.awaitEventOf(
+        "provider_thread.updated",
+        (e) =>
+          harness.events().indexOf(e) >= before &&
+          e.providerThread.pendingBackgroundTasks?.length === 0,
+      );
+      assert.equal((yield* thread.turn("hi")).terminal.status, "completed");
+      assert.deepEqual(
+        harness
+          .eventsOf("background_work.lost")
+          .flatMap((e) => e.tasks.map((task) => [e.threadId, task.taskId])),
+        [[threadId, jobID]],
+      );
+    }),
+  );
+
+  it.effect("[#70622] reports a background subagent lost when OpenCode cannot reconnect", () =>
+    Effect.gen(function* () {
+      const { harness, thread } = yield* openResumed([
+        ...launchedAndRunning,
+        execOk(),
+        { type: "runtime_exit", status: "success" },
+        out("event.subscribe"),
+        ...req("session.active", undefined, { status: 401, body: { message: "Unavailable" } }),
+      ]);
+      assert.equal((yield* thread.turn("hi")).terminal.status, "completed");
+      yield* harness.awaitEventOf("subagent.updated", (e) => e.subagent.status === "failed");
+      yield* harness.awaitEventOf(
+        "provider_session.updated",
+        (e) => e.providerSession.status === "error",
+      );
+      assert.deepEqual(
+        harness
+          .eventsOf("background_work.lost")
+          .flatMap((e) => e.tasks.map((task) => [e.threadId, task.taskId])),
+        [[threadId, `attempt:${threadId}:1:call-background`]],
+      );
+    }),
+  );
+
   it.effect("keeps a thread loaded until its recovered command is reported lost", () =>
     Effect.gen(function* () {
       const id = "sh_lost";
@@ -5387,6 +5463,12 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
             "running",
             outcome === "error" ? "failed" : outcome === "cancelled" ? "interrupted" : "completed",
           ],
+        );
+        // A restart note lists work once only if its row matches its roster entry.
+        assert.equal(
+          rosterTaskOfItem(items[0]!, pendingEvent.providerThread.pendingBackgroundTasks ?? [])
+            ?.taskId,
+          "image_test",
         );
         assert.include(JSON.stringify(items.at(-1)), "Image outcome retained");
         if (outcome === "completed") {
