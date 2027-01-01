@@ -645,7 +645,11 @@ export class GitVcsDriver extends Context.Service<
       input: GitWriteConfigValueInput,
     ) => Effect.Effect<void, GitCommandError>;
     readonly removeWorktree: (
-      input: VcsRemoveWorktreeInput & { readonly allowUntracked?: boolean },
+      input: VcsRemoveWorktreeInput & {
+        readonly allowUntracked?: boolean;
+        /** Gives a process that is still exiting a few seconds to leave the folder. */
+        readonly waitWhileBusy?: boolean;
+      },
     ) => Effect.Effect<void, GitCommandError>;
     /**
      * Forgets the worktree at `path` when its folder is missing or empty, and the one on `branch`

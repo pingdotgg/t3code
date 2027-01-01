@@ -10302,6 +10302,32 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         }),
     );
 
+    // Windows refuses to delete a folder while it is the working directory of a process that is exiting.
+    it.effect("removes a worktree whose folder a stopped agent still holds for a moment", () =>
+      Effect.gen(function* () {
+        const pathService = yield* Path.Path;
+        const worktreePath = pathService.join(yield* makeTmpDir("git-worktrees-"), "finished");
+        const mark = pathService.join(yield* makeTmpDir("git-worktree-admin-"), "t3-removing");
+        yield* writeTextFile(worktreePath, ".git", "gitdir: elsewhere\n");
+        yield* writeTextFile(worktreePath, "src/app.ts", "content\n");
+        const fs = process.getBuiltinModule("node:fs");
+        const { rmdirSync } = fs;
+        let held = true;
+        const rmdir = vi.spyOn(fs, "rmdirSync").mockImplementation((path, options) => {
+          if (held && String(path) === worktreePath) {
+            held = false;
+            throw Object.assign(new Error("EBUSY: resource busy or locked"), { code: "EBUSY" });
+          }
+          return rmdirSync(path, options);
+        });
+        yield* Effect.addFinalizer(() => Effect.sync(() => rmdir.mockRestore()));
+
+        removeWorktreeContents(worktreePath, mark, process.pid, 10_000);
+
+        assert.deepEqual(fs.readdirSync(pathService.dirname(worktreePath)), []);
+      }),
+    );
+
     it.effect("removes a worktree on a disk with no room for a new folder", () =>
       Effect.gen(function* () {
         const pathService = yield* Path.Path;

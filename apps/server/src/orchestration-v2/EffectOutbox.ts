@@ -51,6 +51,7 @@ export const OrchestrationEffectRequestV2 = Schema.Union([
     providerSessionId: ProviderSessionId,
     detail: Schema.optional(Schema.String),
     revokeMcpCredential: Schema.optional(Schema.Boolean),
+    threadDeleted: Schema.optional(Schema.Boolean),
     handoffProviderThread: Schema.optional(Schema.toCodecJson(OrchestrationV2ProviderThread)),
     handoffRunId: Schema.optional(RunId),
   }),

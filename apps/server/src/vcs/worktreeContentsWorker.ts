@@ -79,7 +79,12 @@ function deleteTree(target: string) {
  * which `mark` names so `undoStoppedRemoval` can finish for a killed worker. If a move fails, it
  * all moves back, except over anything new: that stays, and the older copy is left aside.
  */
-export function removeWorktreeContents(worktreePath: string, mark: string, serverPid: number) {
+export function removeWorktreeContents(
+  worktreePath: string,
+  mark: string,
+  serverPid: number,
+  busyWaitMs = 0,
+) {
   const fs = unpatchedFs();
   // A crashed server does not take this process with it, and its successor may already be undoing
   // the move. Leave the rest to that.
@@ -88,6 +93,22 @@ export function removeWorktreeContents(worktreePath: string, mark: string, serve
       process.kill(serverPid, 0);
     } catch {
       process.exit(1);
+    }
+  };
+  // Windows keeps a folder while it is the working directory of an agent that was just stopped, or
+  // of a server that agent started. Those exit within seconds, so one removal waits for them once.
+  let heldUntil: number | undefined;
+  const removeEmptied = (folder: string) => {
+    for (;;) {
+      try {
+        return fs.rmdirSync(folder);
+      } catch (cause) {
+        if ((cause as NodeJS.ErrnoException).code !== "EBUSY") throw cause;
+        heldUntil ??= performance.now() + busyWaitMs;
+        if (performance.now() >= heldUntil) throw cause;
+        stopWithServer();
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
+      }
     }
   };
   // Links move as links, so nothing outside the tree is followed. `from` goes only once empty.
@@ -121,7 +142,7 @@ export function removeWorktreeContents(worktreePath: string, mark: string, serve
       }
     }
     if (created) fs.chmodSync(to, mode);
-    if (leftAside === leftAsideBefore) fs.rmdirSync(from);
+    if (leftAside === leftAsideBefore) removeEmptied(from);
   };
   // Deleting what moved as one piece must not stop partway, so whatever would have refused to
   // move refuses here.

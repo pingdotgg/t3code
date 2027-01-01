@@ -293,12 +293,14 @@ it.effect("queues provider and resource cleanup and preserves an earlier deletio
           providerSessionId: ProviderSessionId.make("session:delete-plan:running"),
           detail: "Thread deleted.",
           revokeMcpCredential: true,
+          threadDeleted: true,
         },
         {
           type: "provider-session.detach",
           providerSessionId: ProviderSessionId.make("session:delete-plan:error"),
           detail: "Thread deleted.",
           revokeMcpCredential: true,
+          threadDeleted: true,
         },
         { type: "scheduled-tasks.cleanup" },
         { type: "terminal.cleanup" },
@@ -306,6 +308,56 @@ it.effect("queues provider and resource cleanup and preserves an earlier deletio
         { type: "attachment.cleanup", attachmentIds: ["shared_file"] },
         { type: "thread-content.purge" },
       ],
+    );
+  }).pipe(Effect.provide(IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)))),
+);
+
+// The web client stops the session before it deletes the thread, which unbinds it.
+it.effect("detaches a shared session that still holds the native thread after a stop", () =>
+  Effect.gen(function* () {
+    const providerSessionId = ProviderSessionId.make("session:delete-plan:unbound");
+    const own = {
+      id: providerThreadId,
+      driver,
+      providerInstanceId,
+      providerSessionId,
+      appThreadId: threadId,
+      ownerNodeId: null,
+      nativeThreadRef: { driver, nativeId: "native-delete-plan", strength: "strong" as const },
+      nativeConversationHeadRef: null,
+      status: "idle" as const,
+      firstRunOrdinal: 1,
+      lastRunOrdinal: 1,
+      handoffIds: [],
+      forkedFrom: null,
+      createdAt,
+      updatedAt: createdAt,
+    };
+    const plan = yield* planThreadDeletion({
+      command,
+      projection: {
+        ...makeProjection(),
+        providerThreads: [
+          own,
+          {
+            ...own,
+            id: ProviderThreadId.make("provider-thread:delegated-child"),
+            appThreadId: ThreadId.make("thread:delegated-child"),
+            providerSessionId: ProviderSessionId.make("session:delegated-child"),
+          },
+        ],
+      },
+      attachmentIds: [],
+      now: deletedAt,
+      idAllocator: yield* IdAllocator.IdAllocatorV2,
+    });
+    assert.deepEqual(
+      plan.effects.flatMap(({ request }) =>
+        request.type === "provider-session.detach"
+          ? [[request.providerSessionId, request.threadDeleted]]
+          : [],
+      ),
+      [[providerSessionId, true]],
     );
   }).pipe(Effect.provide(IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)))),
 );

@@ -1163,6 +1163,8 @@ export interface ProviderAdapterSessionRuntime {
     readonly awaitClosed?: boolean;
     /** Also hide it from the provider's own clients where it can; resuming it must restore it. */
     readonly archive?: boolean;
+    /** Also end what it keeps running, such as MCP servers, without changing the provider's history. */
+    readonly stopProcesses?: boolean;
   }) => Effect.Effect<void, ProviderAdapterError>;
   /** True while an archive by `unloadThread` holds, so the thread is unloaded and asking again is futile. */
   readonly isThreadArchived?: (providerThread: OrchestrationV2ProviderThread) => boolean;

@@ -237,6 +237,9 @@ export const layerExecutor: Layer.Layer<
               ...(effect.request.revokeMcpCredential === undefined
                 ? {}
                 : { revokeMcpCredential: effect.request.revokeMcpCredential }),
+              ...(effect.request.threadDeleted === undefined
+                ? {}
+                : { threadDeleted: effect.request.threadDeleted }),
               ...(effect.request.handoffProviderThread === undefined
                 ? {}
                 : { handoffProviderThread: effect.request.handoffProviderThread }),
