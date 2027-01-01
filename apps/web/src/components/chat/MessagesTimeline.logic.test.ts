@@ -675,15 +675,7 @@ describe("deriveMessagesTimelineRows", () => {
       undefined,
       "The command writes a single line of JSON to standard output. Each line contains the command result, its exit status and any errors.",
     );
-    const agents = ["a", "b", "c", "d"].map((id): TimelineEntry => ({
-      kind: "event",
-      id,
-      createdAt: time(16),
-      projectedItem: {
-        item: { id, type: "subagent", status: "running", runId, subagentId: id },
-      } as OrchestrationV2ProjectedTurnItem,
-    }));
-    const afterReply = rows(new Set(), reply, agents);
+    const afterReply = rows(new Set(), reply);
     expect(afterReply.map((row) => row.id)).toEqual([
       "prompt",
       "reply",
@@ -692,9 +684,16 @@ describe("deriveMessagesTimelineRows", () => {
       "final",
       "late-subagent",
     ]);
-    expect(afterReply[3]).toMatchObject({ agents: { running: 4 } });
 
-    const bothFolded = rows(new Set(), work("before", 4), agents.slice(0, 2));
+    const agents = ["a", "b"].map((id): TimelineEntry => ({
+      kind: "event",
+      id,
+      createdAt: time(16),
+      projectedItem: {
+        item: { id, type: "subagent", status: "running", runId, subagentId: id },
+      } as OrchestrationV2ProjectedTurnItem,
+    }));
+    const bothFolded = rows(new Set(), undefined, agents);
     expect(bothFolded[1]).toMatchObject({ id: `turn-fold:${runId}`, agents: undefined });
     expect(bothFolded[3]).toMatchObject({ id: `turn-fold:${segmentKey}`, agents: { running: 2 } });
   });
