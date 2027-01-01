@@ -177,6 +177,8 @@ interface ActiveTurn {
   readonly input: TurnOwner;
   providerTurn: OrchestrationV2ProviderTurn;
   readonly texts: Map<string, OpenBlock>;
+  /** Assistant messages a reconnect recovered whole; events still queued for them are stale. */
+  readonly recoveredStreams: Set<string>;
   /** The last assistant text this turn completed. */
   answer: string | undefined;
   /** The completed text no tool has followed yet, which ends the turn unless a steer lands. */
@@ -2219,6 +2221,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       input: owner,
       providerTurn,
       texts: new Map(),
+      recoveredStreams: new Set(),
       answer: undefined,
       closingText: undefined,
       tools: new Map(),
@@ -3998,13 +4001,16 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         case "session.text.ended":
         case "session.reasoning.ended": {
           const data = event.data;
+          if (turn.recoveredStreams.has(data.assistantMessageID)) return;
           const kind = event.type.startsWith("session.text.") ? "text" : "reasoning";
           return yield* emitText(state, turn, data, kind, (text) =>
             "delta" in data ? text + data.delta : "text" in data ? data.text : text,
           );
         }
         case "session.tool.input.started":
-          turn.closingText = undefined;
+          if (!turn.recoveredStreams.has(event.data.assistantMessageID)) {
+            turn.closingText = undefined;
+          }
           if (event.data.name === "question") return;
           if (event.data.name === "subagent") return yield* startCall(state, turn, event.data.id);
           turn.tools.set(event.data.id, { name: event.data.name, input: {} });
@@ -5255,6 +5261,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               continue;
             }
             if (message.type !== "assistant") continue;
+            // OpenCode retries a step that failed before any output under the same message ID.
+            if (message.time.streamed !== undefined && message.content.length > 0) {
+              turn.recoveredStreams.add(message.id);
+            }
             const ordinals = { text: 0, reasoning: 0 };
             for (const [index, part] of message.content.entries()) {
               if (part.type === "text" || part.type === "reasoning") {
