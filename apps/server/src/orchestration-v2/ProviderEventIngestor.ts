@@ -706,13 +706,28 @@ export const layer: Layer.Layer<
               )
                 return [];
               const now = yield* DateTime.now;
+              // The adapter knows its thread as the turn started. A captain can have moved it since.
+              const parent =
+                existing === null &&
+                offered.lineage.relationshipToParent === "subagent" &&
+                offered.lineage.parentThreadId !== null
+                  ? yield* projections.findThread(offered.lineage.parentThreadId)
+                  : null;
               return [
                 yield* makeDomainEvent(input, {
                   type: existing === null ? "thread.created" : "thread.metadata-updated",
                   threadId: offered.id,
                   payload:
                     existing === null
-                      ? offered
+                      ? parent === null
+                        ? offered
+                        : {
+                            ...offered,
+                            lineage: {
+                              ...offered.lineage,
+                              rootThreadId: parent.lineage.rootThreadId,
+                            },
+                          }
                       : {
                           ...existing,
                           title: offered.title,

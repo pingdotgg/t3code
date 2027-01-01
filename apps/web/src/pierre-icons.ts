@@ -4,6 +4,7 @@ import {
   type FileTreeIcons,
 } from "@pierre/trees";
 import { T3_FILE_ICON_SPRITE, T3_PIERRE_ICONS } from "@t3tools/shared/fileTreeIcons";
+import { INLINE_CODE_POSITION_PATTERN } from "@t3tools/shared/markdownLinks";
 import { fileIconPathForMimeType } from "@t3tools/shared/mediaPreview";
 import { fileBasename } from "@t3tools/shared/path";
 
@@ -76,7 +77,10 @@ export function resolvePierreIconForEntry(
 function resolveFileIcon(pathValue: string) {
   // @pierre/trees only splits paths on `/` and reads extensions from plain objects
   // (so `.constructor` resolves to Object.prototype).
-  const icon = completeIconResolver.resolveIcon("file-tree-icon-file", fileBasename(pathValue));
+  const icon = completeIconResolver.resolveIcon(
+    "file-tree-icon-file",
+    fileBasename(pathValue).replace(INLINE_CODE_POSITION_PATTERN, ""),
+  );
   const token: unknown = icon?.token;
   return token === undefined || typeof token === "string"
     ? icon

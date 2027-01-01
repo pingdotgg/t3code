@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
   VoiceInputController,
+  retriesKeptDictation,
   resolveVoiceInputState,
   VoiceTranscriptionError,
   throwIfVoiceTranscriptionAborted,
@@ -25,7 +26,12 @@ import { onAppStateChange } from "../../platform/deviceSignals.ts";
 import { whenLaunchSettled } from "../../platform/startupTrace.ts";
 import { preferencesAtom, readPreferences, savePreferences } from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { dictationEnabledAtom, getNativeVoice, voiceRouteAtom } from "../../state/voice.ts";
+import {
+  dictationEnabledAtom,
+  disconnectedVoiceDestinationAtom,
+  getNativeVoice,
+  voiceRouteAtom,
+} from "../../state/voice.ts";
 import {
   type MicrophoneEntry,
   microphoneOrder,
@@ -214,7 +220,10 @@ class GlobalVoiceSession {
     this.publish({ ...this.snapshot, focusedOwners, pendingSend });
   }
 
-  start(target: VoiceInputTarget): Promise<void> {
+  start(requested: VoiceInputTarget): Promise<void> {
+    const target = retriesKeptDictation(this.snapshot, requested.ownerKey)
+      ? { ...requested, recordingHandler: null }
+      : requested;
     const rawAudio = target.recordingHandler !== null;
     if (!canStartVoice(rawAudio)) return Promise.resolve();
     const controller = this.ensureController();
@@ -520,6 +529,7 @@ export function useLocalSpeechAvailable(): boolean {
 export function useGlobalVoiceInput() {
   const enabled = useAtomValue(dictationEnabledAtom);
   const route = useAtomValue(voiceRouteAtom);
+  const disconnectedDestination = useAtomValue(disconnectedVoiceDestinationAtom);
   const snapshot = useSyncExternalStore(
     globalVoiceSession.subscribe,
     globalVoiceSession.getSnapshot,
@@ -532,6 +542,7 @@ export function useGlobalVoiceInput() {
     ...snapshot,
     state: resolveVoiceInputState(snapshot.state, m),
     isAvailable,
+    disconnectedDestination,
     canRetry: !snapshot.rawAudio && isAvailable,
     isBusy: voiceInputBlocksSubmission(snapshot.state),
     session: globalVoiceSession,

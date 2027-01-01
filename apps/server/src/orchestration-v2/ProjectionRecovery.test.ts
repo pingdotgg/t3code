@@ -383,6 +383,7 @@ it.effect("startup keeps other usage limits when one limited thread cannot be de
     const createLimitedThread = Effect.fnUntraced(function* (name: string, model: string) {
       const threadId = yield* createThread(name);
       const runId = yield* createRun(threadId, "failed", {
+        ordinal: 2,
         completedAt: now,
         modelSelection: { ...modelSelection, model },
       });
@@ -420,7 +421,41 @@ it.effect("startup keeps other usage limits when one limited thread cannot be de
       return threadId;
     });
     const unreadable = yield* createLimitedThread("a-unreadable-limit", "unreadable-model");
-    yield* createLimitedThread("b-readable-limit", "readable-model");
+    const readable = yield* createLimitedThread("b-readable-limit", "readable-model");
+    const malformed = yield* createLimitedThread("c-malformed-run", "malformed-model");
+    const malformedError = yield* createLimitedThread("e-malformed-error", "malformed-error-model");
+    const source = yield* createRun(readable, "failed", { completedAt: now });
+    const held = yield* createThread("d-malformed-below-held");
+    const presented = yield* createRun(held, "completed");
+    yield* createRun(held, "queued", { ordinal: 2, queueHeld: true });
+    yield* sql`
+      UPDATE orchestration_v2_projection_runs
+      SET payload_json = json_set(payload_json, '$.usageLimitContinuationOfRunId', ${source})
+      WHERE thread_id = ${readable} AND ordinal = 2
+    `;
+    yield* sql`
+      UPDATE orchestration_v2_projection_runs SET payload_json = '{'
+      WHERE thread_id = ${malformed} OR run_id IN (${source}, ${presented})
+    `;
+    yield* sql`
+      UPDATE orchestration_v2_projection_turn_items SET payload_json = '{'
+      WHERE thread_id = ${malformedError}
+    `;
+    // The thread list and the settlement sweep read the same rows once startup is done.
+    const listed = (yield* projections.getShellSnapshot()).threads.map((thread) => thread.id);
+    const swept = (yield* projections.getSettlementCandidates()).map((thread) => thread.id);
+    assert.sameMembers(listed, [unreadable, readable, malformed, malformedError, held]);
+    assert.sameMembers(swept, [unreadable, readable, malformed, malformedError, held]);
+    // Resuming would fail on the damaged source run, so only the intact thread is planned.
+    const resumable = yield* projections.getLimitRecoveryCandidates({
+      now,
+      autoResume: true,
+      snooze: false,
+    });
+    assert.deepEqual(
+      resumable.map((thread) => thread.id),
+      [unreadable],
+    );
     yield* sql`
       UPDATE orchestration_v2_projection_threads
       SET payload_json = json_set(payload_json, '$.settledOverride', 'from-a-newer-build')
@@ -900,6 +935,74 @@ it.effect("recovers only recorded follow-up results with SQLite projections", ()
     });
     assert.deepEqual(yield* projections.getRecoveryThreadIds("subagent-results"), []);
   }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect.each(["follow-up task", "held message"] as const)(
+  "a %s with damaged JSON does not hide other waiting subagent results",
+  (damaged) =>
+    Effect.gen(function* () {
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const sql = yield* SqlClient.SqlClient;
+      const now = yield* DateTime.now;
+      const createChild = Effect.fnUntraced(function* (name: string) {
+        const parent = yield* createThread(`${name}-parent`);
+        const child = yield* createThread(`${name}-child`, {
+          lineage: {
+            parentThreadId: parent,
+            relationshipToParent: "subagent",
+            rootThreadId: parent,
+          },
+          forkedFrom: { type: "node", nodeId: NodeId.make(`node:${name}`) },
+        });
+        yield* createRun(child, "completed");
+        return { parent, child };
+      });
+      const { parent, child } = yield* createChild("damaged");
+      const healthy = yield* createChild("healthy");
+      if (damaged === "held message") {
+        const runId = yield* createRun(child, "queued", { ordinal: 2, queueHeld: true });
+        yield* sql`
+          UPDATE orchestration_v2_projection_runs
+          SET payload_json = substr(payload_json, 1, 40) WHERE run_id = ${runId}
+        `;
+      } else {
+        const taskId = NodeId.make("node:damaged-followup");
+        yield* createRun(child, "completed", { ordinal: 2, delegatedTaskId: taskId });
+        yield* projections.apply({
+          id: EventId.make("event:damaged-followup"),
+          type: "subagent.updated",
+          threadId: parent,
+          occurredAt: now,
+          payload: {
+            id: taskId,
+            threadId: parent,
+            runId: null,
+            parentNodeId: NodeId.make("node:parent"),
+            origin: "app_owned",
+            createdBy: "agent",
+            driver,
+            providerInstanceId,
+            providerThreadId: null,
+            childThreadId: child,
+            nativeTaskRef: null,
+            prompt: "Check the follow-up.",
+            title: null,
+            model: null,
+            status: "completed",
+            result: "Follow-up result.",
+            startedAt: now,
+            completedAt: now,
+            updatedAt: now,
+          },
+        });
+        yield* sql`
+          UPDATE orchestration_v2_projection_subagents
+          SET payload_json = substr(payload_json, 1, 40) WHERE subagent_id = ${taskId}
+        `;
+      }
+
+      assert.include(yield* projections.getRecoveryThreadIds("subagent-results"), healthy.child);
+    }).pipe(Effect.provide(layerTest)),
 );
 
 it.effect("includes shared sessions and provider-owned background rosters in recovery", () =>

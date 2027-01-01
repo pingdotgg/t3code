@@ -1093,7 +1093,7 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
 
     it.effect("keeps a bot's open details blocks and shortens the collapsed ones in them", () =>
       Effect.gen(function* () {
-        const collapsed = `<details class="open" open-x="1" title= open><summary>Log</summary>${"x".repeat(500)}</details>`;
+        const collapsed = `<details class="open" open-x="1" title= open><summary><img title='Was alt="Passed"' data-alt="Passed" alt='Failed'> Build</summary>${"x".repeat(500)}</details>`;
         const body = ['<details class="files" open>', '<details title="1 < 2 > 0" open>']
           .map((tag) => `${tag}\nNeeds approval: **pkg/proxy/OWNERS**\n\n${collapsed}\n</details>`)
           .join("\n\n");
@@ -1121,7 +1121,7 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
           },
         });
         const read = yield* harness.call("pull_request_read", { include: ["comments"] });
-        const marker = `[Log: ${collapsed.length} characters left out, read with fullTextCursor]`;
+        const marker = `[Failed Build: ${collapsed.length} characters left out, read with fullTextCursor]`;
         expect(read.conversation?.comments?.[0]?.body).toBe(body.replaceAll(collapsed, marker));
       }),
     );
@@ -2247,7 +2247,8 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
           second: {
             patch:
               "diff --git a/b.ts b/b.ts\n--- a/b.ts\n+++ b/b.ts\n@@ -9,1 +9,2 @@\n kept\n+added\n" +
-              "diff --git a/old.ts b/renamed.ts\n--- a/old.ts\n+++ b/renamed.ts\n@@ -1,2 +1,2 @@\n kept\n-before\n+after\n",
+              "diff --git a/old.ts b/renamed.ts\n--- a/old.ts\n+++ b/renamed.ts\n@@ -1,2 +1,2 @@\n kept\n-before\n+after\n" +
+              "diff --git a/ old.txt  b/ renamed.txt \n--- a/ old.txt \t\n+++ b/ renamed.txt \t\n@@ -1,2 +1,2 @@\n kept\n-before\n+after\n",
             truncated: false,
             nextCursor: null,
           },
@@ -2266,6 +2267,7 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
             { path: "b.ts", line: 10, startLine: 9, body: "Why?" },
             { path: "a.ts", line: 1, side: "old", body: "Keep this." },
             { path: "renamed.ts", line: 2, startLine: 1, body: "Check rename." },
+            { path: " renamed.txt ", line: 2, body: "Check spaced path." },
           ],
         });
         expect(reviews).toMatchObject([
@@ -2285,6 +2287,11 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
                 oldPath: "old.ts",
                 position: { kind: "added", newLine: 2 },
                 startPosition: { kind: "context", oldLine: 1, newLine: 1, side: "right" },
+              },
+              {
+                path: " renamed.txt ",
+                oldPath: " old.txt ",
+                position: { kind: "added", newLine: 2 },
               },
             ],
           },
