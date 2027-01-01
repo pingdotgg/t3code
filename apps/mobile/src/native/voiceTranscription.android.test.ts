@@ -93,3 +93,34 @@ it.each([
   expect(controller.currentState.error).toMatch(expected);
   expect(prepareToRecordAsync).toHaveBeenCalledTimes(phase === "preparation" ? 0 : 1);
 });
+
+it("reports recognizer silence as no speech", async () => {
+  vi.resetAllMocks();
+  mocks.checkAvailability.mockResolvedValue(true);
+  mocks.prepare.mockResolvedValue({ locale: "en-US", mode: 0 });
+  mocks.transcribe.mockRejectedValue(
+    Object.assign(new Error("NO_SPEECH_DETECTED"), { code: "no-speech" }),
+  );
+  const transcriber = await getLocalVoiceTranscriber();
+  const controller = new VoiceInputController({
+    recorder: {
+      uri: "file:///silence.m4a",
+      prepareToRecordAsync: async () => {},
+      record: () => {},
+      stop: async () => {},
+    },
+    getTranscriber: () => transcriber,
+    requestPermission: async () => ({ granted: true, canAskAgain: true }),
+    configureRecording: async () => {},
+    releaseRecording: async () => {},
+    deleteRecording: () => {},
+    readDraft: () => ({ ownerKey: "silence", text: "", selection: { start: 0, end: 0 } }),
+    commitDraft: () => {},
+    onStateChange: () => {},
+  });
+  await controller.start();
+  await controller.stop();
+
+  // Only this code makes clients show the notice that clears itself.
+  expect(controller.currentState).toMatchObject({ phase: "error", errorCode: "no-speech" });
+});
