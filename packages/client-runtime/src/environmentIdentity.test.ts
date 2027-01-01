@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { environmentNameToSave, resolveEnvironmentNameEdit } from "./environmentIdentity.ts";
+import {
+  environmentNameToSave,
+  resolveEnvironmentNameEdit,
+  trackNameSelection,
+} from "./environmentIdentity.ts";
 
 const a = (length: number) => "a".repeat(length);
 
@@ -45,6 +49,21 @@ describe("resolveEnvironmentNameEdit", () => {
     expect(resolveEnvironmentNameEdit(edit)).toBe(prefix);
     expect(resolveEnvironmentNameEdit({ ...edit, text: `${prefix}👍` })).toBe(`${prefix}👍`);
   });
+
+  it.each([
+    ["replacing X", 63, `${a(61)}👍X`, `${a(61)}👍🏽`, `${a(61)}👍`],
+    ["replacing 👍X", 61, `${a(61)}👍X`, `${a(61)}👍🏽`, a(61)],
+    ["inserting after 👍", 62, `${a(62)}👍`, `${a(62)}👍🏽`, `${a(62)}👍`],
+  ] as const)(
+    "handles Android collapsing a selection before %s",
+    (_, start, text, proposedText, expected) => {
+      const range = trackNameSelection(null, { start, end: 64 });
+      const selectionBefore = trackNameSelection(range, { start: 64, end: 64 });
+      expect(
+        resolveEnvironmentNameEdit({ text, proposedText, selectionBefore, afterCaret: 0 }),
+      ).toBe(expected);
+    },
+  );
 
   it.each([
     ["ก้", "้"],

@@ -44,6 +44,15 @@ export function environmentIconLock(
   return canWriteSettings ? null : resolve(NO_PERMISSION);
 }
 
+type NameSelection = { start: number; end: number; collapsedFrom?: number };
+
+/** Android's Paste action moves the caret to the end of the selection before replacing it. */
+export function trackNameSelection(prev: NameSelection | null, next: NameSelection): NameSelection {
+  return next.start === next.end && prev?.end === next.end
+    ? { ...next, collapsedFrom: prev.collapsedFrom ?? prev.start }
+    : next;
+}
+
 /**
  * The text a name field accepts for an edit. An edit past the limit keeps the text around it and as
  * much of what it inserts as fits in whole graphemes. The platforms' own length limits cut flags,
@@ -64,7 +73,7 @@ export function resolveEnvironmentNameEdit({
   /** How much of `proposedText` follows the caret. */
   readonly afterCaret?: number;
   /** Last reported selection in `text`, before the change event. */
-  readonly selectionBefore?: { readonly start: number; readonly end: number } | null;
+  readonly selectionBefore?: NameSelection | null;
 }): string {
   const proposedLength = proposedText.trim().length;
   if (proposedLength <= ENVIRONMENT_NAME_MAX_LENGTH || proposedLength <= text.trim().length) {
@@ -94,6 +103,7 @@ export function resolveEnvironmentNameEdit({
   // A keyboard may collapse the selection before reporting a replacement behind the caret.
   let commonPrefix = 0;
   while (commonPrefix < end && text[commonPrefix] === proposedText[commonPrefix]) commonPrefix += 1;
+  if (start === end && start > commonPrefix) start = selectionBefore?.collapsedFrom;
   if (start === undefined || start > commonPrefix || !atBoundary(start)) {
     start = sliceCodeUnits(text, commonPrefix).length;
     // Without a range, only protect whole shared graphemes unless this was a pure insertion.

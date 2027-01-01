@@ -6,7 +6,10 @@ import {
   iconPickerAtom,
   renamingAtom,
 } from "@t3tools/client-runtime/environment-editing";
-import { resolveEnvironmentNameEdit } from "@t3tools/client-runtime/environment-identity";
+import {
+  resolveEnvironmentNameEdit,
+  trackNameSelection,
+} from "@t3tools/client-runtime/environment-identity";
 import { environmentPageLine } from "@t3tools/client-runtime/environment-page";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
@@ -150,7 +153,7 @@ function NameField(props: {
   const gt = useGT();
   const draft = environmentDraftAtom(props.environmentId, "name");
   const [name, setName] = useAtom(draft);
-  const beforeEdit = useRef<{ start: number; end: number } | null>(null);
+  const beforeEdit = useRef<ReturnType<typeof trackNameSelection> | null>(null);
   return (
     <AppTextInput
       autoFocus
@@ -161,7 +164,7 @@ function NameField(props: {
       editable={!props.saving}
       returnKeyType="done"
       onSelectionChange={({ nativeEvent }) => {
-        beforeEdit.current = nativeEvent.selection;
+        beforeEdit.current = trackNameSelection(beforeEdit.current, nativeEvent.selection);
       }}
       onChange={({ nativeEvent: { text: proposedText, selection } }) => {
         const selectionBefore = beforeEdit.current;
