@@ -33,6 +33,7 @@ import { providerOptionDescriptors, refuseAgentModePick } from "../../delegatedT
 import { firstLineTitle } from "../../firstLineTitle.ts";
 import * as RemoteDelegation from "../../../peer/RemoteDelegation.ts";
 import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
+import { withVisibleDel } from "../../../orchestration-v2/ContextHandoffDelivery.ts";
 import type * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as ThreadMessageIntake from "../../../orchestration-v2/ThreadMessageIntake.ts";
 import * as ThreadSearch from "../../../orchestration-v2/ThreadSearch.ts";
@@ -235,10 +236,15 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
         .pipe(Effect.mapError(unavailable));
       return {
         currentThreadId: scope.thread?.threadId ?? null,
-        matches: matches.map((match) => ({
-          ...match,
-          link: McpInvocationContext.threadLinkFor(scope, match.threadId, match.title),
-        })),
+        matches: matches.map((match) => {
+          const title = withVisibleDel(match.title);
+          return {
+            ...match,
+            title,
+            link: McpInvocationContext.threadLinkFor(scope, match.threadId, title),
+            ...(match.snippet === undefined ? {} : { snippet: withVisibleDel(match.snippet) }),
+          };
+        }),
       };
     }),
   ),
