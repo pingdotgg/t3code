@@ -79,7 +79,31 @@ vi.mock("./preferences.ts", () => ({
 vi.mock("../platform/native.ts", () => ({
   randomUUID: () => "id",
   t3Platform: () => ({
-    readDocumentFile: async () => undefined,
+    readDocumentFile: async () =>
+      JSON.stringify({
+        version: 1,
+        drafts: {
+          "restart:thread": {
+            text: "",
+            files: {
+              environmentId: "restart",
+              attachments: [
+                {
+                  id: "restored-recording",
+                  kind: "file",
+                  path: "composer-attachments/recording.wav",
+                  name: "recording-1700000000000.wav",
+                  mimeType: "audio/wav",
+                  sizeBytes: 48,
+                  width: 0,
+                  height: 0,
+                  thumbnailPath: "",
+                },
+              ],
+            },
+          },
+        },
+      }),
     readCacheFile: async () => undefined,
     writeDocumentFile,
     writeCacheFile: async () => {},
@@ -206,6 +230,29 @@ it("saves a finished voice recording with its draft at once", async () => {
 
   // The save timer never fires here.
   await saved;
+});
+
+// regression: #70509 an interrupted upload started again after a restart, before Send
+it("keeps a restored voice recording on the device until it is sent", async () => {
+  const { environmentId } = environment("restart", "connected", {
+    environment: { capabilities: { fileAttachments: { maxUploadBytes: 1_000_000 } } },
+  });
+  runAttachmentUploadCycle.mockClear();
+  runAttachmentUploadCycle.mockReturnValue(
+    Effect.succeed({ status: "uploaded", attachmentId: "uploaded" }),
+  );
+  await waitForComposerDraftsLoaded();
+  const { files } = readComposerDraft("restart:thread");
+  restoreDraftAttachments("restart:thread", environmentId, files!.attachments);
+  expect(readDraftAttachments("restart:thread")).toHaveLength(1);
+  expect(runAttachmentUploadCycle).not.toHaveBeenCalled();
+
+  const sent = await uploadAttachmentsForSend(
+    environmentId,
+    readDraftAttachments("restart:thread"),
+  );
+  expect(sent._tag).toBe("Ready");
+  expect(runAttachmentUploadCycle).toHaveBeenCalledOnce();
 });
 
 it("sends a folded paste as pasted text, and a picked file without a source", async () => {

@@ -217,7 +217,9 @@ import { prepareQueuedMessageAttachments } from "./threadOutboxDelivery";
 const environmentId = EnvironmentId.make("environment-1");
 const draftKey = "environment-1:thread-1";
 const draftsUri = "file:///documents/composer-drafts/drafts.json";
-const config = { environment: { capabilities: {} } };
+const config = {
+  environment: { capabilities: { fileAttachments: { maxUploadBytes: 1_000_000 } } },
+};
 const image: DraftComposerAttachment = {
   id: "image-1",
   type: "image",
@@ -335,6 +337,37 @@ it.effect("uploads again at send time when the server swept a finished upload", 
     expect(native.transfer).toHaveBeenCalledTimes(2);
   }),
 );
+
+// regression: #70509 an interrupted upload started again after a restart, before Send
+it("keeps a restored voice recording on the device until it is sent", async () => {
+  const recording: DraftComposerAttachment = {
+    id: "recording-1",
+    type: "file",
+    name: "recording-1700000000000.wav",
+    mimeType: "audio/wav",
+    sizeBytes: 48,
+    fileUri: "file:///documents/t3-composer-attachments/recording-1.wav",
+  };
+  native.files.set(recording.fileUri!, new Uint8Array(48));
+  appAtomRegistry.set(drafts.composerDraftsAtom, {
+    [draftKey]: { text: "Listen", attachments: [recording] },
+  });
+  drafts.schedulePersistComposerState();
+  await drafts.flushComposerDrafts();
+  // The restart: memory is gone and the draft comes back from its file.
+  drafts.resetComposerDraftsLoadState();
+  appAtomRegistry.set(drafts.composerDraftsAtom, {});
+
+  const queue = worker();
+  await drafts.waitForComposerDraftsLoaded();
+  await queue.settled();
+  expect(drafts.getComposerDraftSnapshot(draftKey).attachments).toHaveLength(1);
+  expect(native.transfer).not.toHaveBeenCalled();
+
+  await enqueueThreadOutboxMessage(queuedMessage());
+  await queue.settled();
+  expect(native.transfer).toHaveBeenCalledOnce();
+});
 
 it("keeps an upload running when its message is sent and the socket drops mid-upload", async () => {
   const transferStarted = Promise.withResolvers<void>();

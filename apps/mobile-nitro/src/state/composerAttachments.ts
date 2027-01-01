@@ -14,6 +14,8 @@ import {
   attachmentUploadError,
   type AttachmentUploadStatus,
   createAttachmentUploadRegistry,
+  recordingWaitsForSend,
+  releaseRestoredRecording,
 } from "@t3tools/client-runtime/state/attachment-uploads";
 import {
   type AttachmentAddition,
@@ -405,7 +407,13 @@ const uploadAttachment = Effect.fn("ComposerAttachments.upload")(function* (
 // like apps/mobile's composer upload worker; a send joins the running upload.
 const uploadRequestsAtom = Atom.make((get) => {
   const disconnected = new Set<EnvironmentId>();
-  const drafts = [...Object.values(get(draftsAtom)), ...get(unsentAttachmentsAtom)];
+  const drafts = [
+    ...Object.values(get(draftsAtom)).map(({ environmentId, attachments }) => ({
+      environmentId,
+      attachments: attachments.filter(({ id }) => !recordingWaitsForSend(id)),
+    })),
+    ...get(unsentAttachmentsAtom),
+  ];
   const requests = drafts.flatMap(({ environmentId, attachments }): UploadRequest[] => {
     // The session and prepared connection outlive a dropped socket (Android closes it while a
     // system picker covers the app), and an upload started before the reconnect fails to mint.
@@ -602,6 +610,7 @@ export function useAttachmentUploadStatuses() {
 const uploadForSend = Effect.fn("ComposerAttachments.uploadForSend")(function* (
   request: UploadRequest,
 ) {
+  releaseRestoredRecording(request.attachment.id);
   const queue = uploads();
   const key = uploadKey(request.environmentId, request.attachment.id);
   // An upload that finished earlier can outlive the server's pending-upload sweep.

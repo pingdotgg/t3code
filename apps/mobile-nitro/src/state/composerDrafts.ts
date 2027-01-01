@@ -20,6 +20,7 @@ import {
   readSavedDrafts,
   UnreadableSavedDraft,
 } from "@t3tools/client-runtime/state/saved-drafts";
+import { holdRestoredRecordings } from "@t3tools/client-runtime/state/attachment-uploads";
 import {
   collectComposerContextReferences,
   replaceComposerContextReferences,
@@ -233,6 +234,7 @@ function load() {
           drafts[threadKey] = { ...drafts[threadKey], ...draft, text };
         }
       }
+      holdRestoredRecordings(Object.values(saved).flatMap(draftFiles));
       appAtomRegistry.set(state, { drafts, ready: true });
       // Earlier builds left these files in the cache.
       keepDraftFiles(Object.values(drafts));

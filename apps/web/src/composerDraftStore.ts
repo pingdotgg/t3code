@@ -376,7 +376,7 @@ export interface ComposerFileAttachment extends Omit<ChatFileAttachment, "previe
   file: File | null;
   uploadedAttachmentId?: string;
   uploadEnvironmentId?: EnvironmentId;
-  /** Recovered after a crash, so its bytes leave this device only when the user acts. */
+  /** A recording restored after a reload or crash leaves this device only when the user acts. */
   uploadOnSend?: boolean;
 }
 
@@ -432,7 +432,6 @@ export const PersistedComposerDraftFileAttachment = Schema.Struct({
   attachmentId: Schema.optionalKey(Schema.String),
   environmentId: Schema.optionalKey(EnvironmentId),
   source: Schema.optional(PastedTextAttachmentSource),
-  uploadOnSend: Schema.optionalKey(Schema.Boolean),
 });
 export type PersistedComposerDraftFileAttachment = typeof PersistedComposerDraftFileAttachment.Type;
 const isPersistedComposerDraftFileAttachment = Schema.is(PersistedComposerDraftFileAttachment);
@@ -2665,7 +2664,6 @@ export function partializeComposerDraftStoreState(
               mimeType: file.mimeType,
               sizeBytes: file.sizeBytes,
               ...(file.source ? { source: file.source } : {}),
-              ...(file.uploadOnSend ? { uploadOnSend: true } : {}),
               ...(file.uploadedAttachmentId && file.uploadEnvironmentId
                 ? {
                     attachmentId: file.uploadedAttachmentId,
@@ -2989,7 +2987,6 @@ function toHydratedThreadDraft(
       sizeBytes: file.sizeBytes,
       file: null,
       ...(file.source ? { source: file.source } : {}),
-      ...(file.uploadOnSend ? { uploadOnSend: true } : {}),
       ...(file.attachmentId !== undefined && file.environmentId !== undefined
         ? { uploadedAttachmentId: file.attachmentId, uploadEnvironmentId: file.environmentId }
         : {}),
@@ -4189,7 +4186,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
                 [threadKey]: {
                   ...current,
                   files: current.files.map((entry) =>
-                    entry.id === fileId ? { ...entry, file } : entry,
+                    entry.id === fileId ? { ...entry, file, uploadOnSend: true } : entry,
                   ),
                 },
               },

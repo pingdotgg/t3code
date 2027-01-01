@@ -63,7 +63,6 @@ import {
   useComposerDraftStore,
 } from "~/composerDraftStore";
 import { buildMessageContext } from "~/lib/composerContextRecords";
-import { readAttachmentUpload } from "../lib/attachmentUploadQueue";
 import {
   forgetVoiceRecording,
   readVoiceRecording,
@@ -1498,40 +1497,54 @@ it("recovers a saved voice recording from IndexedDB when reloaded mid-upload", a
   await vi.waitFor(() => {
     const recovered = useComposerDraftStore.getState().getComposerDraft(threadRef)?.files[0];
     expect(recovered?.file).toBeInstanceOf(File);
-    expect(recovered?.uploadedAttachmentId).toBe("upload-1");
   });
   await expect.element(page.getByText("Attach again")).not.toBeInTheDocument();
+  expect(XMLHttpRequest.prototype.send).not.toHaveBeenCalled();
+  await userEvent.click(page.getByRole("button", { name: "Submit message" }));
+  await vi.waitFor(() => expect(XMLHttpRequest.prototype.send).toHaveBeenCalledOnce());
 });
 
 // regression: #70509 a crash before the browser saved the draft orphaned its recordings
-it("recovers a recording its lost draft held, without uploading or reviving a discarded one", async () => {
+it("recovers the recordings a partly saved draft lost, uploading none before Send", async () => {
   const thread = threadWithHistory("thread-voice-crash", 1);
   const threadRef = scopeThreadRef(ENVIRONMENT_ID, thread.id);
-  const recording = new File([new Uint8Array(32_044)], "recording-1700000070509.wav", {
-    type: "audio/wav",
-  });
-  const saved = { name: recording.name, sizeBytes: recording.size };
+  const [kept, lost] = ["recording-1700000070509.wav", "recording-1700000070510.wav"].map(
+    (name) => new File([new Uint8Array(32_044)], name, { type: "audio/wav" }),
+  ) as [File, File];
   using _cleanup = {
     [Symbol.dispose]: () => {
       useComposerDraftStore.getState().clearComposerContent(threadRef);
-      forgetVoiceRecording(recording.name);
+      for (const recording of [kept, lost]) forgetVoiceRecording(recording.name);
     },
   };
-  const draftFile = () => useComposerDraftStore.getState().getComposerDraft(threadRef)?.files[0];
-  useComposerDraftStore.getState().addFiles(threadRef, [
-    {
-      type: "file",
-      id: "voice-crash-1",
-      name: recording.name,
-      mimeType: recording.type,
-      sizeBytes: recording.size,
-      file: recording,
-    },
-  ]);
-  saveVoiceRecording(recording);
-  await vi.waitFor(async () => expect(await readVoiceRecording(saved)).not.toBeNull());
-  // The crash: the draft is gone, and nothing released its recording.
-  useComposerDraftStore.getState().clearComposerContent(threadRef);
+  const draftFiles = () =>
+    useComposerDraftStore.getState().getComposerDraft(threadRef)?.files ?? [];
+  for (const recording of [kept, lost]) {
+    useComposerDraftStore.getState().addFiles(
+      threadRef,
+      [
+        {
+          type: "file",
+          id: recording.name,
+          name: recording.name,
+          mimeType: recording.type,
+          sizeBytes: recording.size,
+          file: recording,
+        },
+      ],
+      { appendReference: true },
+    );
+    saveVoiceRecording(recording);
+    await vi.waitFor(async () =>
+      expect(
+        await readVoiceRecording({ name: recording.name, sizeBytes: recording.size }),
+      ).not.toBeNull(),
+    );
+  }
+  // The crash: the saved draft names only the first recording, and nothing released the second.
+  useComposerDraftStore.getState().removeFile(threadRef, lost.name);
+  window.dispatchEvent(new Event("beforeunload"));
+  await useComposerDraftStore.persist.rehydrate();
 
   using _environment = installFakeEnvironment([thread], { acceptCommands: true });
   using _uploads = acceptAttachmentUploads();
@@ -1539,14 +1552,16 @@ it("recovers a recording its lost draft held, without uploading or reviving a di
   await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
   await recoverVoiceRecordings();
 
-  await expect.element(page.getByRole("button", { name: "Play recording" })).toBeVisible();
-  expect(draftFile()?.file).toBeInstanceOf(File);
-  expect(readAttachmentUpload("voice-crash-1")).toBeUndefined();
+  await vi.waitFor(() => {
+    expect(draftFiles().map((file) => file.name)).toEqual([kept.name, lost.name]);
+    expect(draftFiles().every((file) => file.file !== null)).toBe(true);
+  });
+  expect(XMLHttpRequest.prototype.send).not.toHaveBeenCalled();
 
-  await userEvent.click(page.getByRole("button", { name: "Discard recording" }));
+  await userEvent.click(page.getByRole("button", { name: "Discard recording" }).last());
   window.dispatchEvent(new Event("beforeunload"));
   await recoverVoiceRecordings();
-  expect(draftFile()).toBeUndefined();
+  expect(draftFiles().map((file) => file.name)).toEqual([kept.name]);
 });
 
 // regression: #57058 clicking the open thread's sidebar row again left focus on the row

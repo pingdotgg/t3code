@@ -8,6 +8,8 @@ import {
   ATTACHMENT_UPLOADS_PER_ENVIRONMENT,
   attachmentUploadError,
   createAttachmentUploadRegistry,
+  recordingWaitsForSend,
+  releaseRestoredRecording,
 } from "@t3tools/client-runtime/state/attachment-uploads";
 import { verifyPersistedAttachmentUpload } from "@t3tools/client-runtime/state/attachments";
 import * as Atom from "effect/reactivity/Atom";
@@ -116,7 +118,7 @@ export function composerAttachmentUploadRequests(input: {
     ...Object.entries(input.drafts).flatMap(([key, draft]) =>
       uploadable(
         composerDraftEnvironmentId(key, input.knownEnvironmentIds, queued, draft),
-        draft.attachments,
+        draft.attachments.filter(({ id }) => !recordingWaitsForSend(id)),
       ),
     ),
     // Sending mid-upload hands the attachment to the outbox; requesting it here keeps that
@@ -289,6 +291,7 @@ function composerAttachmentUploads() {
 /** Every send uploads through here, so it joins the composer's upload of the same attachment. */
 export const uploadComposerAttachmentShared = Effect.fn("ComposerAttachments.uploadForSend")(
   function* (environmentId: EnvironmentId, attachment: DraftComposerAttachment) {
+    releaseRestoredRecording(attachment.id);
     const uploads = composerAttachmentUploads();
     const request = { environmentId, attachment };
     const key = composerAttachmentUploadKey(environmentId, attachment.id);

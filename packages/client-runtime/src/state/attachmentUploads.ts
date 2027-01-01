@@ -1,6 +1,7 @@
 import { msg } from "gt-i18n";
 import { MarkedText, messageFromError, translatableMessage } from "../errors/translatable.ts";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { voiceMessageDuration } from "@t3tools/shared/speech";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
 import * as Exit from "effect/Exit";
@@ -72,6 +73,33 @@ interface Owner {
   lostConnection: boolean;
   /** Where the transfer sends to. */
   address: string | undefined;
+}
+
+const recordingsWaitingForSend = new Set<string>();
+
+/** Recordings read back with a saved draft leave the device only when the user sends them. */
+export function holdRestoredRecordings(
+  attachments: ReadonlyArray<{
+    readonly id: string;
+    readonly name: string;
+    readonly mimeType: string;
+    readonly sizeBytes: number;
+    readonly uploadedAttachmentId?: string | undefined;
+  }>,
+): void {
+  for (const attachment of attachments) {
+    if (attachment.uploadedAttachmentId === undefined && voiceMessageDuration(attachment) !== null)
+      recordingsWaitingForSend.add(attachment.id);
+  }
+}
+
+export function recordingWaitsForSend(attachmentId: string): boolean {
+  return recordingsWaitingForSend.has(attachmentId);
+}
+
+/** The user sent it, so a draft restored by a failed send uploads like any other. */
+export function releaseRestoredRecording(attachmentId: string): void {
+  recordingsWaitingForSend.delete(attachmentId);
 }
 
 /** How many attachments the clients upload to one environment at once. */

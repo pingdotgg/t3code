@@ -7,7 +7,6 @@ import {
   useComposerDraftStore,
 } from "../composerDraftStore";
 import { usePromptStashStore } from "../promptStashStore";
-import { readRawAudioChoice, subscribeRawAudioChoice } from "../speech/voiceConsent";
 
 // The server deletes pending uploads after a day, and an in-app recording has no original file
 // to attach again, so its bytes stay here (too large for the localStorage drafts) until
@@ -116,24 +115,12 @@ export async function recoverVoiceRecordings(): Promise<void> {
   const links = (await withStore("readonly", (store) => store.getAll(range)).catch(
     () => undefined,
   )) as ReadonlyArray<RecordingDraftLink> | undefined;
-  if (!links?.length) return;
+  const lost = links?.filter((link) => findDraftLink(link.name) === undefined) ?? [];
+  if (lost.length === 0) return;
   const named = referencedRecordingNames();
-  for (const link of links) {
+  for (const link of lost) {
     if (!named.has(link.name)) restoreToDraft(link);
   }
-}
-
-/** Recordings exist only after raw audio was turned on, so nobody else pays for the read. */
-export function startVoiceRecordingRecovery(): void {
-  let started = false;
-  const recover = () => {
-    if (started || readRawAudioChoice() !== true) return;
-    started = true;
-    void recoverVoiceRecordings();
-  };
-  recover();
-  // A crash can lose the choice as well; choosing it again brings the recordings back.
-  subscribeRawAudioChoice(recover);
 }
 
 function restoreToDraft({
@@ -154,7 +141,7 @@ function restoreToDraft({
     .getState()
     .addFiles(
       parseScopedThreadKey(threadKey) ?? DraftId.make(threadKey),
-      [{ type: "file", id, name, mimeType, sizeBytes, file: null, uploadOnSend: true }],
+      [{ type: "file", id, name, mimeType, sizeBytes, file: null }],
       { appendReference: true },
     );
 }

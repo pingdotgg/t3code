@@ -59,6 +59,7 @@ import {
   readSavedDrafts,
   UnreadableSavedDraft,
 } from "@t3tools/client-runtime/state/saved-drafts";
+import { holdRestoredRecordings } from "@t3tools/client-runtime/state/attachment-uploads";
 import { draftModelPickMatchesThread } from "@t3tools/shared/model";
 
 import { writeFileAtomically } from "../lib/atomic-file";
@@ -1365,6 +1366,13 @@ export function ensureComposerDraftsLoaded(): void {
     return;
   }
   const loading = loadPersistedComposerState().then((persisted) => {
+    const savedDrafts = [
+      persisted.drafts,
+      ...Object.values(persisted.cloudDrafts.signedOut).map(({ drafts }) => drafts),
+    ];
+    for (const drafts of savedDrafts) {
+      for (const draft of Object.values(drafts)) holdRestoredRecordings(draft.attachments);
+    }
     appAtomRegistry.set(composerCloudDraftsAtom, persisted.cloudDrafts);
     unreadableDrafts = persisted.unreadableDrafts;
     if (unreadableDrafts.length > 0) {
