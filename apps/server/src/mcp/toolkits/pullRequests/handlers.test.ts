@@ -1093,7 +1093,7 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
 
     it.effect("keeps a bot's open details blocks and shortens the collapsed ones in them", () =>
       Effect.gen(function* () {
-        const collapsed = `<details class="open" open-x="1" title= open><summary><img alt='Failed' data-alt="Passed"> Build</summary>${"x".repeat(500)}</details>`;
+        const collapsed = `<details class="open" open-x="1" title= open><summary><img title='Was alt="Passed"' data-alt="Passed" alt='Failed'> Build</summary>${"x".repeat(500)}</details>`;
         const body = ['<details class="files" open>', '<details title="1 < 2 > 0" open>']
           .map((tag) => `${tag}\nNeeds approval: **pkg/proxy/OWNERS**\n\n${collapsed}\n</details>`)
           .join("\n\n");
