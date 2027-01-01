@@ -351,7 +351,9 @@ function PendingSecretRequestForm(props: {
               label={item.label}
               disabled={submitting}
               onValueChange={(next) => {
+                if (next === (source?.id ?? null)) return;
                 setSourceId(next);
+                setReference("");
                 setError(null);
               }}
             />

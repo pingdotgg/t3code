@@ -156,7 +156,9 @@ export function ComposerAddSecretSheet(props: {
                 selected={source === null}
                 disabled={saving}
                 onPress={() => {
+                  if (source === null) return;
                   setSourceId(null);
+                  setReference("");
                   setError(null);
                 }}
               />
@@ -168,7 +170,9 @@ export function ComposerAddSecretSheet(props: {
                   selected={candidate.id === source?.id}
                   disabled={saving}
                   onPress={() => {
+                    if (candidate.id === source?.id) return;
                     setSourceId(candidate.id);
+                    setReference("");
                     setError(null);
                   }}
                 />

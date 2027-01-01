@@ -363,7 +363,9 @@ function PendingSecretRequest(props: {
             selected={source === null}
             disabled={submitting}
             onPress={() => {
+              if (source === null) return;
               setSourceId(null);
+              setReference("");
               setError(null);
             }}
           />
@@ -374,7 +376,9 @@ function PendingSecretRequest(props: {
               selected={candidate.id === source?.id}
               disabled={submitting}
               onPress={() => {
+                if (candidate.id === source?.id) return;
                 setSourceId(candidate.id);
+                setReference("");
                 setError(null);
               }}
             />
