@@ -1646,6 +1646,18 @@ describe("buildThreadFeed", () => {
     expect(hideAll(new Set([hiddenToolsFoldRunId!])).map((entry) => entry.id)).toContain(
       "message-progress",
     );
+
+    // A steer before any output splits nothing, and the time before it still counts.
+    const earlySteer = buildThreadFeed(
+      [userMessage(), steer, after, assistantMessage("2026-06-20T00:00:09.000Z")].map(
+        (item, position) => projected(item, position),
+      ),
+    );
+    expect(
+      deriveThreadFeedPresentation(earlySteer, null, new Set()).flatMap((entry) =>
+        entry.type === "run-fold" ? [entry.label] : [],
+      ),
+    ).toEqual(["Worked for 8s"]);
   });
 
   it("folds subagents while keeping created-thread and fork cards visible", () => {
