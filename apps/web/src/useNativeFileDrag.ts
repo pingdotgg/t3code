@@ -1,5 +1,4 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { splitFilePathPosition } from "@t3tools/shared/fileLinks";
 import { isMacPlatform, isWindowsPlatform } from "./lib/utils";
 import { useAtomValue } from "@effect/atom-react";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
@@ -39,7 +38,7 @@ export function useNativeFileDrag(
       view.addEventListener("pointerup", markReleased, { once: true });
       view.addEventListener("pointercancel", markReleased, { once: true });
       void (async () => {
-        const { path } = splitFilePathPosition(await resolvePath());
+        const path = await resolvePath();
         if (released) return;
         const started = await window.desktopBridge?.startFileDrag({ environmentId, path });
         if (!started) throw new Error(m(msg("The file is unavailable on this computer.")));
