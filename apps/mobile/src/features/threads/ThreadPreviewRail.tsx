@@ -1,11 +1,8 @@
-import { useAtomValue } from "@effect/atom-react";
 import { LegendList } from "@legendapp/list/react-native";
 import {
   threadListPreviews,
   type ThreadListPreview,
   type ThreadListPreviewInput,
-  threadHasUnseenCompletion,
-  resolveThreadListRowStatus,
 } from "@t3tools/client-runtime/state/thread-list";
 import { projectMonogram } from "@t3tools/shared/projectMonogram";
 import { useMessages } from "gt-react-native";
@@ -18,7 +15,6 @@ import { AppText } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { cn } from "../../lib/cn";
 import type { PendingNewTask } from "../../state/pending-new-tasks-model";
-import { staleThreadRowEnvironmentIdsAtom } from "../../state/threads";
 import {
   useWorkspaceContentWidth,
   useWorkspaceSettledContentWidth,
@@ -27,7 +23,7 @@ import {
 } from "../layout/workspace-content-width";
 import { useWorkspacePaneState } from "../layout/adaptive-workspace-context";
 import { ThreadGroupIcon } from "./ThreadGroupEditSheet";
-import { FOLDER_DOT_CLASS_NAME, threadRowStatusLabel } from "./thread-list-items";
+import { FOLDER_DOT_CLASS_NAME, useThreadRowStatus } from "./thread-list-items";
 
 const EMPTY: readonly ThreadListPreview[] = [];
 const PreviewRows = createContext(EMPTY);
@@ -96,19 +92,8 @@ export function useThreadPreviewsEnabled() {
 function PreviewButton({ item }: { readonly item: ThreadListPreview }) {
   const m = useMessages();
   const { heading, title, selected, row, hint } = item;
-  const thread = row?.thread;
-  const syncing = useAtomValue(
-    staleThreadRowEnvironmentIdsAtom,
-    (ids) => thread && ids.has(thread.environmentId),
-  );
-  const status = thread && resolveThreadListRowStatus(thread);
-  const badge =
-    thread &&
-    status &&
-    threadRowStatusLabel(status, {
-      goalActive: thread.goal?.status === "active",
-      unread: status === "ready" && !syncing && threadHasUnseenCompletion(thread),
-    });
+  const activity = useThreadRowStatus(row?.thread);
+  const badge = activity?.statusEntry;
   return (
     <Pressable
       accessibilityRole="button"
@@ -171,7 +156,7 @@ function PreviewButton({ item }: { readonly item: ThreadListPreview }) {
         <View
           className={cn(
             "absolute bottom-0.5 right-1",
-            status !== "approval" && "rounded-full bg-drawer",
+            activity.status !== "approval" && "rounded-full bg-drawer",
           )}
         >
           <SymbolView name={badge.icon} size={15} tintColorClassName={badge.iconTintClassName} />

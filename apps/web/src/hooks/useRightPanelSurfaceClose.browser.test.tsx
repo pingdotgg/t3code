@@ -18,6 +18,7 @@ const fixture = vi.hoisted(() => ({
 vi.mock("../lib/terminalCloseConfirm", () => ({
   confirmTerminalClose: (labels: readonly string[]) => fixture.confirm(labels),
 }));
+vi.mock("../lib/draftHasUnsentWork", () => ({ draftHasUnsentWork: () => false }));
 vi.mock("../components/ChatView.logic", () => ({
   agentControlledBrowserCloseConfirmation: () => null,
 }));

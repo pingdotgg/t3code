@@ -22,6 +22,8 @@ import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2Pe
 import * as DateTime from "effect/DateTime";
 import { latestRootProviderFailure, runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
 
+import { originalTaskId } from "./captain.ts";
+
 type Work = OrchestrationV2RestartCancelledBackgroundWork;
 type Attempt = Pick<OrchestrationV2RunAttempt, "id" | "runId">;
 
@@ -485,12 +487,12 @@ export function cancelledBeforeStart(
  */
 export function isQuietFollowup(
   task: Pick<OrchestrationV2Subagent, "id" | "completionWake">,
-  child: Pick<OrchestrationV2AppThread, "forkedFrom">,
+  child: Pick<OrchestrationV2AppThread, "forkedFrom" | "takenOver">,
 ): boolean {
   return (
     task.completionWake === undefined &&
-    child.forkedFrom?.type === "node" &&
-    task.id !== child.forkedFrom.nodeId
+    (child.takenOver != null || child.forkedFrom?.type === "node") &&
+    task.id !== originalTaskId(child)
   );
 }
 
@@ -576,13 +578,14 @@ export function delegatedTaskAwaitsWork(
 }
 
 /**
- * A follow-up task's latest run, passing over queued work it no longer waits on, as the original
- * task does. A held answer to its question is still its next work; a cancelled task passes no
- * messages, as it waits for none.
+ * A follow-up task's latest run, passing over queued work it no longer waits on, held or blocked
+ * by a usage limit, as the original task does. A held answer to its question is still its next
+ * work; a cancelled task passes no messages, as it waits for none.
  */
 export function delegatedTaskResultRun(
   runs: ReadonlyArray<OrchestrationV2Run>,
   messages: ReadonlyArray<Pick<OrchestrationV2ConversationMessage, "id" | "runId">>,
+  limitedRunIds: ReadonlySet<RunId>,
 ): OrchestrationV2Run | undefined {
   const answerRunIds = new Set(
     messages.flatMap((message) => (message.id.startsWith("async-answer:") ? [message.runId] : [])),
@@ -591,7 +594,11 @@ export function delegatedTaskResultRun(
   const awaited = taskRuns.filter(
     (run) =>
       !cancelledBeforeStart(run) &&
-      !(run.status === "queued" && run.queueHeld === true && !answerRunIds.has(run.id)),
+      !(
+        run.status === "queued" &&
+        (run.queueHeld === true || limitedRunIds.has(run.id)) &&
+        !answerRunIds.has(run.id)
+      ),
   );
   // Executing work reports the task's state; a reordered queue can finish a newer run before an older one.
   const executing = awaited.find((run) =>

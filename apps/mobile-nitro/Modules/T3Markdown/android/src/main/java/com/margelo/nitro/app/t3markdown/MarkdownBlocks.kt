@@ -40,6 +40,7 @@ import android.widget.TextView
 import androidx.core.view.ViewCompat
 import androidx.core.view.accessibility.AccessibilityNodeInfoCompat
 import androidx.customview.widget.ExploreByTouchHelper
+import androidx.recyclerview.widget.RecyclerView
 import com.margelo.nitro.app.t3platform.canWriteClipboard
 import kotlin.math.abs
 import kotlin.math.ceil
@@ -910,6 +911,8 @@ internal class MarkdownContainerView(context: Context) : ViewGroup(context) {
     view.setLinkTextColor(style.linkColor)
     view.highlightColor = withAlpha(style.linkColor, 0x55)
     view.setTextIsSelectable(true)
+    // A scroll to reveal the focused run would move the text under a still finger, which reads as a drag.
+    view.revealOnFocusHint = false
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
       view.textSelectHandleLeft?.mutate()?.let { it.setTint(style.linkColor); view.setTextSelectHandleLeft(it) }
       view.textSelectHandleRight?.mutate()?.let { it.setTint(style.linkColor); view.setTextSelectHandleRight(it) }
@@ -1001,6 +1004,10 @@ internal class MarkdownContainerView(context: Context) : ViewGroup(context) {
     if (formulaSpan != null) {
       Selection.setSelection(view.text as Spannable, content.getSpanStart(formulaSpan), content.getSpanEnd(formulaSpan))
     }
+    // RecyclerView ignores revealOnFocusHint, so stop the scroll that focus started.
+    var ancestor = parent
+    while (ancestor != null && ancestor !is RecyclerView) ancestor = ancestor.parent
+    (ancestor as? RecyclerView)?.stopScroll()
     host.touchForward = view
   }
 

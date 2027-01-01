@@ -10,6 +10,10 @@ import {
   isOrchestrationV2WorkActive,
   isProviderNativeSubagentThread,
 } from "@t3tools/contracts/orchestrationV2";
+import {
+  subagentChildKey,
+  type WorkflowAgentCounts,
+} from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { graphemeCutIndex } from "@t3tools/shared/String";
 import { mSource, msg, plural, part } from "gt-i18n";
 import type { M } from "gt-i18n";
@@ -104,18 +108,46 @@ export function isLiveSubagentTurnItem(item: OrchestrationV2TurnItem): boolean {
   return item.type === "subagent" && isOrchestrationV2WorkActive(item.status);
 }
 
-/** Follow-ups queued to one linked-environment thread are separate items but one subagent. */
-export function countLiveSubagentTurnItems(items: Iterable<OrchestrationV2TurnItem>): number {
+/** The workflows whose agent counts differ, so timelines rebuild only from where those launched. */
+export function changedWorkflowAgents(
+  previous: WorkflowAgentCounts | undefined,
+  next: WorkflowAgentCounts | undefined,
+): ReadonlySet<string> {
+  const changed = new Set<string>();
+  if (previous === next) return changed;
+  for (const [id, count] of next ?? []) {
+    const before = previous?.get(id);
+    if (before?.live !== count.live || before.total !== count.total) changed.add(id);
+  }
+  for (const id of previous?.keys() ?? []) if (!next?.has(id)) changed.add(id);
+  return changed;
+}
+
+export function countLiveSubagentTurnItems(
+  items: Iterable<OrchestrationV2TurnItem>,
+  workflowAgents?: WorkflowAgentCounts,
+): number {
+  return countSubagentTurnItems(items, "live", workflowAgents);
+}
+
+/** Follow-ups to one child thread count once. A finished task must not hide a live follow-up. */
+export function countSubagentTurnItems(
+  items: Iterable<OrchestrationV2TurnItem>,
+  scope: "live" | "total",
+  workflowAgents?: WorkflowAgentCounts,
+): number {
   let count = 0;
-  const remoteThreads = new Set<string>();
+  let childThreads: Set<string> | undefined;
   for (const item of items) {
-    if (item.type !== "subagent" || !isOrchestrationV2WorkActive(item.status)) continue;
-    if (item.remoteChild !== undefined) {
-      const key = `${item.remoteChild.environmentId}:${item.remoteChild.threadId}`;
-      if (remoteThreads.has(key)) continue;
-      remoteThreads.add(key);
+    if (item.type !== "subagent") continue;
+    if (scope === "live" && !isOrchestrationV2WorkActive(item.status)) continue;
+    const key = subagentChildKey(item);
+    if (key !== null) {
+      childThreads ??= new Set<string>();
+      if (childThreads.has(key)) continue;
+      childThreads.add(key);
     }
-    count += 1;
+    count += workflowAgents?.get(item.subagentId)?.[scope] ?? 1;
   }
   return count;
 }

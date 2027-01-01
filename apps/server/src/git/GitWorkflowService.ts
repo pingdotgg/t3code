@@ -31,6 +31,7 @@ import {
 import type { VcsError } from "@t3tools/contracts/vcs";
 
 import * as GitManager from "./GitManager.ts";
+import { gitBool } from "../vcs/checkpointCaptureIndex.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
 import { withGitActionLease, withGitCheckoutLease } from "../workspace/workspaceLease.ts";
@@ -38,6 +39,12 @@ import { withGitActionLease, withGitCheckoutLease } from "../workspace/workspace
 export interface GitWorkflowCheckoutOptions {
   /** Runs inside the checkout lease before changing HEAD. */
   readonly beforeCheckout?: Effect.Effect<void, GitCommandError>;
+}
+
+interface BlockingBranch {
+  readonly name: string;
+  /** `same`: it has the requested name. `nested`: one of the two names is a parent path of the other. */
+  readonly relation: "same" | "nested";
 }
 
 export class GitWorkflowService extends Context.Service<
@@ -113,6 +120,14 @@ export class GitWorkflowService extends Context.Service<
       readonly worktreePath: string;
     }) => Effect.Effect<void, GitCommandError>;
     readonly listLocalBranchNames: (cwd: string) => Effect.Effect<string[], GitCommandError>;
+    /** The listed branch that keeps Git from creating `branch`, if any. */
+    readonly findBlockingBranch: (input: {
+      readonly cwd: string;
+      readonly branch: string;
+      readonly localBranchNames: ReadonlyArray<string>;
+      /** Compare names exactly, even in a repository that ignores case. */
+      readonly exactCase: boolean;
+    }) => Effect.Effect<BlockingBranch | undefined>;
     readonly fetchRemote: (input: {
       readonly cwd: string;
       readonly remoteName: string;
@@ -177,6 +192,21 @@ export class GitWorkflowService extends Context.Service<
     }) => Effect.Effect<{ readonly branch: string }, GitManagerServiceError>;
   }
 >()("t3/git/GitWorkflowService") {}
+
+function blockingBranch(
+  branch: string,
+  names: ReadonlyArray<string>,
+  key: (name: string) => string,
+): BlockingBranch | undefined {
+  const wanted = key(branch);
+  const same = names.find((name) => key(name) === wanted);
+  if (same !== undefined) return { name: same, relation: "same" };
+  const nested = names.find((name) => {
+    const existing = key(name);
+    return existing.startsWith(`${wanted}/`) || wanted.startsWith(`${existing}/`);
+  });
+  return nested === undefined ? undefined : { name: nested, relation: "nested" };
+}
 
 function nonRepositoryLocalStatus(): VcsStatusLocalResult {
   return {
@@ -558,6 +588,25 @@ const makeWithGitManager = Effect.fn("GitWorkflowService.makeWithGitManager")(fu
       return ensureGitCommand("GitWorkflowService.listLocalBranchNames", cwd).pipe(
         Effect.andThen(git.listLocalBranchNames(cwd)),
       );
+    }),
+    findBlockingBranch: Effect.fn("GitWorkflowService.findBlockingBranch")(function* (input) {
+      const exact = blockingBranch(input.branch, input.localBranchNames, (name) => name);
+      if (exact !== undefined || input.exactCase) return exact;
+      const otherCase = blockingBranch(input.branch, input.localBranchNames, (name) =>
+        name.toLowerCase(),
+      );
+      if (otherCase === undefined) return undefined;
+      // Reftable keeps branches out of the file system, so names differing in case never collide.
+      const [ignoreCase, refStorage] = yield* Effect.all(
+        [
+          git.readConfigValue(input.cwd, "core.ignoreCase"),
+          git.readConfigValue(input.cwd, "extensions.refStorage"),
+        ],
+        { concurrency: "unbounded" },
+      ).pipe(Effect.orElseSucceed(() => [null, null] as const));
+      return ignoreCase !== null && gitBool(ignoreCase) && refStorage?.toLowerCase() !== "reftable"
+        ? otherCase
+        : undefined;
     }),
     fetchRemote: Effect.fn("GitWorkflowService.fetchRemote")(function (input) {
       return ensureGitCommand("GitWorkflowService.fetchRemote", input.cwd).pipe(

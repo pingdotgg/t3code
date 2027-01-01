@@ -19,7 +19,7 @@ import { useTheme } from "../../ui/theme.ts";
 import { ThreadPreviewWidthContext } from "../thread/embedWidth.ts";
 import { ThreadGroupIcon } from "./ThreadGroupEditSheet.tsx";
 import { FOLDER_DOT_COLOR } from "./ThreadListParts.tsx";
-import { threadCardStatus } from "./ThreadListRow.tsx";
+import { threadCardStatus, useCaptainRowContext } from "./ThreadListRow.tsx";
 
 const EMPTY: readonly ThreadListPreview[] = [];
 const PreviewRows = createContext(EMPTY);
@@ -85,7 +85,8 @@ function PreviewButton({ item }: { readonly item: ThreadListPreview }) {
     staleThreadRowEnvironmentIdsAtom,
     (ids) => row !== undefined && ids.has(row.thread.environmentId),
   );
-  const card = row && threadCardStatus(row.thread, row.wokeAt, { selected, syncing });
+  const captain = useCaptainRowContext(row?.thread);
+  const card = row && threadCardStatus(row.thread, row.wokeAt, { selected, syncing, ...captain });
   const badge = card?.entry;
   return (
     <Pressable

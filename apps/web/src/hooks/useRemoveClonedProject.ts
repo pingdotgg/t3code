@@ -7,7 +7,7 @@ import { useMessages, msg } from "gt-react";
 import { DraftId, useComposerDraftStore } from "../composerDraftStore";
 import { resolveThreadRouteTarget } from "../threadRoutes";
 import { releaseComposerDraftUploads } from "../lib/composerDraftUploads";
-import { draftHasUnsentWork } from "../lib/moveDraftToProject";
+import { draftHasUnsentWork } from "../lib/draftHasUnsentWork";
 import { waitForProjectRemoval } from "../state/entities";
 import { projectEnvironment } from "../state/projects";
 import { useAtomCommand } from "../state/use-atom-command";

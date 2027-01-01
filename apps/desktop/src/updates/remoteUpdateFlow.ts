@@ -18,7 +18,7 @@ export interface RemoteDesktopUpdateAttempts {
   readonly downloads: number;
 }
 
-const MAX_REMOTE_UPDATE_CHECKS = 2;
+export const MAX_REMOTE_UPDATE_CHECKS = 2;
 export const MAX_REMOTE_UPDATE_DOWNLOADS = 3;
 
 function isInstallableDesktopUpdateState(state: DesktopUpdateState): boolean {
