@@ -757,6 +757,22 @@ describe("composerDraftStore context persistence", () => {
     const seedSettings = (uploader: DraftActions) =>
       uploader.setRuntimeMode(threadRef, "approval-required");
 
+    // regression: #70479 a message typed in one tab dropped the permission mode picked in another
+    it("keeps the permission mode the other tab picked when this tab types a message", async () => {
+      const { uploader: picker, editor } = await openTabs(() => {});
+      picker.setRuntimeMode(threadRef, "auto-accept-edits");
+      await vi.advanceTimersByTimeAsync(300);
+      expect(savedDraft()?.runtimeMode).toBe("auto-accept-edits");
+
+      editor.setPrompt(threadRef, "typed here");
+      await vi.advanceTimersByTimeAsync(300);
+
+      expect(savedDraft()).toMatchObject({
+        prompt: "typed here",
+        runtimeMode: "auto-accept-edits",
+      });
+    });
+
     it("keeps the first image the other tab saved when this tab edits the prompt", async () => {
       const editor = await openEditorBeforeUpload(seedText);
       editor.setPrompt(threadRef, "edited draft");
