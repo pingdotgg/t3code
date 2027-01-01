@@ -16,6 +16,7 @@ import {
 import { T, Var, useGT, useMessages, plural, part } from "gt-react";
 import type { Popover as PopoverPrimitive } from "@base-ui/react/popover";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
+import { usageLimitRows, type UsageLimitRow } from "@t3tools/client-runtime/state/usage";
 import { AlertTriangleIcon, ExternalLinkIcon, InfoIcon, TicketIcon } from "lucide-react";
 import {
   createContext,
@@ -642,7 +643,7 @@ function PoolBar({
   color,
   now,
 }: {
-  readonly pool: LimitPoolWindow;
+  readonly pool: UsageLimitRow;
   readonly color: string;
   readonly now: number;
 }) {
@@ -665,7 +666,7 @@ function PoolBar({
               color={normalizeProviderAccentColor(member.account.accentColor) ?? color}
               now={now}
               index={position + 1}
-              showAccountName={pool.columns.length > 1}
+              showAccountName={pool.multipleAccounts}
             />
           ) : pool.kind === "monthly" && member.account.limits.zeroSpendCap ? (
             <div
@@ -693,7 +694,7 @@ function PoolWindowCard({
   label,
   description,
 }: {
-  readonly pool: LimitPoolWindow;
+  readonly pool: UsageLimitRow;
   readonly color: string;
   readonly now: number;
   readonly label?: string | null | undefined;
@@ -723,7 +724,7 @@ function PoolWindowCard({
             {pool.pace ? <PaceIcon pace={pool.pace} /> : null}
           </span>
         </span>
-        {nextRefill && pool.columns.length > 1 ? (
+        {nextRefill && pool.multipleAccounts ? (
           <span className="text-xs text-muted-foreground tabular-nums">
             <T context="usage limit refill">
               <span className="font-medium text-foreground">
@@ -811,7 +812,7 @@ function PoolSection({
 }) {
   const color = barColor(pool.driver);
   const label = providerClients.get(pool.driver)?.label ?? String(pool.driver);
-  const windows = displayLimitWindows(pool);
+  const windows = usageLimitRows(pool, { showZeroSpendCap: true });
   const m = useMessages();
   return (
     <section className="flex flex-col gap-3">

@@ -4,11 +4,11 @@ import { useNavigation, type StaticScreenProps } from "@react-navigation/native"
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { providerClients } from "@t3tools/client-runtime/provider-clients";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
+import { usageLimitRows, type UsageLimitRow } from "@t3tools/client-runtime/state/usage";
 import {
   collectHttpQuotaSources,
   collectLimitAccounts,
   collectLimitPools,
-  displayLimitWindows,
   paceRemainingPercent,
   remainingPercent,
   usageLimitDisplayPercent,
@@ -216,7 +216,7 @@ function PoolWindowRow({
   description,
   wide,
 }: {
-  readonly pool: LimitPoolWindow;
+  readonly pool: UsageLimitRow;
   readonly color: string;
   readonly now: number;
   readonly environmentIds: readonly string[] | null;
@@ -244,7 +244,7 @@ function PoolWindowRow({
       windowKind: pool.kind,
       environmentIds,
     });
-  const single = pool.columns.length === 1 ? pool.members[0] : undefined;
+  const single = pool.multipleAccounts ? undefined : pool.members[0];
   const refill = nextRefill
     ? refillLabel(nextRefill.member.window, now, nextRefill.restoresPercent, m)
     : null;
@@ -626,7 +626,7 @@ export function UsageLimitsSection({
         </View>
       ))}
       {pools.map((pool) => {
-        const windows = displayLimitWindows(pool);
+        const windows = usageLimitRows(pool);
         const single = pool.accounts.length === 1 ? pool.accounts[0] : undefined;
         const provider = providerClients.get(pool.driver)?.label ?? pool.driver;
         const account = single && accountName(single, m);
