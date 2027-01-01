@@ -16,6 +16,7 @@ const OPERATOR_AFTER_COMMENT =
   /(\n(?=[ \t]*[=-][ \t]*\r?(?:\n|$))(?<=(?<!\\)(?:\\\\)*%[^\n]*\n)[ \t]*)([=-])([ \t]*(?:\r?\n[ \t]*)?)/g;
 const OPERATOR_BREAK = /\r?\n(?=[ \t]*[=-][ \t]*\r?(?:\n|$))(?<!(?<!\\)(?:\\\\)*%[^\n]*\n)/g;
 const QUOTE_OR_HEADING_START = /^[ \t]*(?:>|#{1,6}[ \t])/;
+const BLOCK_OPENER = /^\s*(?:(?:[-+*]|\d{1,9}[.)])[ \t]+)*\\\[[ \t]*\r?$/;
 
 /** Whether an underline starts in `start..end`; asked in document order, so the scan is linear. */
 function underlineFinder(text: string) {
@@ -49,7 +50,7 @@ function joinedFormula(tex: string, inlineOnly: boolean): string {
 /**
  * `markdown` with the line break before a lone `=` or `-` line of a display formula spaced out, at
  * the same offsets. md4c reads `$$…$$` and `\[…\]` only inside a paragraph (`inlineOnly`), remark
- * and Words only a `\[` with text after it; the line would end the paragraph as a Setext heading.
+ * and Words only a `\[` beside prose. The line would end the paragraph as a Setext heading.
  */
 export function markdownWithWholeDisplayMath(markdown: string, inlineOnly: boolean): string {
   if (!markdown.includes("\\[") && !(inlineOnly && markdown.includes("$$"))) return markdown;
@@ -88,13 +89,13 @@ export function markdownWithWholeDisplayMath(markdown: string, inlineOnly: boole
       open = undefined;
       if (!splitsFormula(start, token.index)) continue;
       const lineEnd = markdown.indexOf("\n", start);
-      // Alone on its line, the opener already starts a block for a parser that has math blocks.
-      if (!inlineOnly && markdown.slice(start, lineEnd).trim() === "") continue;
       const lineStart = markdown.lastIndexOf("\n", start - 2) + 1;
+      const opener = markdown.slice(lineStart, lineEnd);
+      // Alone on its line or after list markers, the opener already starts a math block.
+      if (!inlineOnly && BLOCK_OPENER.test(opener)) continue;
       // Prose pairs literal `$$` (a price, a shell PID), so only `$$` lines make a formula.
       if (text === "$$") {
         const closerEnd = markdown.indexOf("\n", token.index);
-        const opener = markdown.slice(lineStart, lineEnd);
         const closer = markdown.slice(
           markdown.lastIndexOf("\n", token.index) + 1,
           closerEnd === -1 ? undefined : closerEnd,
