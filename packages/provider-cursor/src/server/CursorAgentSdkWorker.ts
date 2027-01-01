@@ -207,7 +207,10 @@ const runCursorSdkWorkerWithStdio = Effect.fn("CursorAgentSdkWorker.run")(functi
           type: "response",
           id: req.id,
           ok: true,
-          result: { agentId: exit.value.agentId },
+          result: {
+            agentId: exit.value.agentId,
+            editsRequestContext: exit.value.editsRequestContext === true,
+          },
         });
         return;
       }
@@ -238,6 +241,7 @@ const runCursorSdkWorkerWithStdio = Effect.fn("CursorAgentSdkWorker.run")(functi
             ...(req.options === undefined ? {} : { options: req.options }),
             ...(req.summarize === undefined ? {} : { summarize: req.summarize }),
             ...(req.resume === undefined ? {} : { resume: req.resume }),
+            ...(req.requestContext === undefined ? {} : { requestContext: req.requestContext }),
             onDelta: (update) =>
               Effect.sync(() => {
                 if (sessions.has(req.sessionId) && !start.signal.aborted) {

@@ -32,6 +32,7 @@ import {
   type CursorWebToolUpdate,
   forwardCursorWebTools,
 } from "./webTools.ts";
+import { bindCursorRequestContext, type CursorRequestContextEdits } from "./requestContext.ts";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import { type CursorWorkerEnvironment, cursorStoreRoot } from "./workerEnvironment.ts";
 
@@ -155,6 +156,8 @@ export interface CursorAgentSdkSendInput<Error> {
   readonly summarize?: boolean;
   /** Continues the interrupted turn without sending a message. */
   readonly resume?: boolean;
+  /** Applied to this run's request context when the session `editsRequestContext`. */
+  readonly requestContext?: CursorRequestContextEdits;
   /**
    * Runs, in order, when a background shell this agent starts from now on starts and when it
    * ends, which is often long after the run.
@@ -225,6 +228,8 @@ export interface CursorAgentSdkSession {
    * The open agent keeps its old conversation in memory, so reopen it before the next send.
    */
   readonly rewindAfterRun?: (runId: string) => Effect.Effect<void, CursorAgentSdkRunnerError>;
+  /** Whether `send` applies `requestContext`. Absent on test doubles and unpatched SDKs. */
+  readonly editsRequestContext?: boolean;
   /** False once an out-of-process worker has terminated or started closing; absent on in-process sessions. */
   readonly isAlive?: () => boolean;
   /** Completes once `isAlive` turns false; absent on in-process sessions. */
@@ -278,6 +283,7 @@ export interface CursorAgentSdkLoggedSendOptions {
   readonly model?: SendOptions["model"];
   readonly mode?: SendOptions["mode"];
   readonly hasMcpServers?: boolean;
+  readonly hasRequestContext?: boolean;
   readonly mcpServerNames?: ReadonlyArray<string>;
   readonly local?: {
     readonly force?: boolean;
@@ -469,13 +475,16 @@ export function loggedCursorAgentOptions(options: AgentOptions): CursorAgentSdkL
 
 export function loggedCursorSendOptions(
   options: Omit<SendOptions, "onDelta"> | undefined,
+  requestContext?: CursorRequestContextEdits,
 ): CursorAgentSdkLoggedSendOptions {
+  const context = requestContext === undefined ? {} : { hasRequestContext: true };
   if (options === undefined) {
-    return {};
+    return context;
   }
   const mcpServerNames =
     options.mcpServers === undefined ? undefined : Object.keys(options.mcpServers).toSorted();
   return {
+    ...context,
     ...(options.model === undefined ? {} : { model: options.model }),
     ...(options.mode === undefined ? {} : { mode: options.mode }),
     ...(mcpServerNames === undefined ? {} : { hasMcpServers: true, mcpServerNames }),
@@ -819,6 +828,7 @@ export const makeCursorAgentSdkRunner = Effect.fn("makeCursorAgentSdkRunner")(fu
       }).pipe(Effect.onError(() => disposeOwnedStore));
       let shellListener: ((event: CursorBackgroundShellEvent) => void) | undefined;
       const mcpLeases = makeMcpLeaseCache();
+      const requestContext = bindCursorRequestContext(agent.agentId);
 
       const runOptions = {
         runtime: "local" as const,
@@ -835,9 +845,11 @@ export const makeCursorAgentSdkRunner = Effect.fn("makeCursorAgentSdkRunner")(fu
 
       return {
         agentId: agent.agentId,
+        editsRequestContext: requestContext !== undefined,
         send: Effect.fn("CursorAgentSdkSession.send")(function* (sendInput) {
           const context = yield* Effect.context();
-          const options = loggedCursorSendOptions(sendInput.options);
+          requestContext?.bind(sendInput.requestContext);
+          const options = loggedCursorSendOptions(sendInput.options, sendInput.requestContext);
           yield* sendInput.resume === true
             ? log({
                 direction: "outgoing",
@@ -1238,6 +1250,7 @@ export const makeCursorAgentSdkRunner = Effect.fn("makeCursorAgentSdkRunner")(fu
                   backgroundShellListeners.delete(agent.agentId);
                 }
                 mcpLeases.close();
+                requestContext?.release();
                 agent.close();
               },
               catch: (cause) => runnerError(cause, "agent.close"),

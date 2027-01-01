@@ -57,7 +57,7 @@ import { mcpToolPresentation } from "@t3tools/provider-core/server/mcpToolPresen
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as McpProviderSession from "@t3tools/provider-core/server/mcpSession";
 import type { CursorEnabledPlugin } from "./enabledPlugins.ts";
-import { CursorDeliveredInstructions } from "./deliveredInstructions.ts";
+import { CursorDeliveredInstructions, type ToolAccess } from "./deliveredInstructions.ts";
 import { CursorTransportFailure } from "./transportFailure.ts";
 import {
   cursorContextWindowTokens,
@@ -3315,8 +3315,7 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
         const resolveUserMessage = Effect.fnUntraced(function* (
           turnInput: ProviderAdapter.ProviderAdapterTurnInput,
           mcpServers: Record<string, McpServerConfig> | undefined,
-          hasDeviceTools: boolean,
-          hasBrowserTools: boolean,
+          promptAccess: ToolAccess | undefined,
           interrupted: string | undefined,
         ) {
           const rawText = turnInput.message.text;
@@ -3342,12 +3341,7 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
             interrupted === undefined
               ? newText
               : `Your previous turn was interrupted and is missing from your history. Some of its work may already be done. Its request was:\n\n${interrupted}\n\nThe new message, which may continue or change that request:\n\n${newText}`;
-          const { text: userText, added: instructions } = told.prepare(
-            prompt,
-            mcpServers === undefined
-              ? undefined
-              : { device: hasDeviceTools, browser: hasBrowserTools },
-          );
+          const { text: userText, added: instructions } = told.prepare(prompt, promptAccess);
           const images = yield* Effect.forEach(
             turnInput.message.attachments.filter(isProviderNativeImageAttachment),
             (attachment: ChatAttachment) =>
@@ -3393,6 +3387,8 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
             runtimePolicy: turnInput.runtimePolicy,
           });
           // Resend only on a new/compacted/rewound conversation or when the instructions change.
+          // They name the turn's model, so they stay on the prompt: changing the durable rule
+          // rebuilds the cached prompt.
           const sendRuntimeInstructions = told.runtime !== runtimeInstructions;
           const text = sendRuntimeInstructions
             ? userText.length === 0
@@ -3473,11 +3469,18 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
               const mcpServers = blocked.has(T3_MCP_SERVER)
                 ? undefined
                 : cursorMcpServers(mcpSession);
-              const hasDeviceTools =
-                mcpServers !== undefined && mcpSession?.capabilities?.has("device") === true;
-              const hasBrowserTools =
-                mcpServers !== undefined && mcpSession?.capabilities?.has("preview") === true;
-              // A replay resends the stopped request as written, T3 instructions included.
+              const access =
+                mcpServers === undefined
+                  ? undefined
+                  : {
+                      device: mcpSession?.capabilities?.has("device") === true,
+                      browser: mcpSession?.capabilities?.has("preview") === true,
+                    };
+              // Cursor's request context keeps T3's instructions through compaction. Without
+              // that hook they ride on the prompt.
+              const durable = agent.session.editsRequestContext === true;
+              const durableInstructions = durable ? told.durable(access) : undefined;
+              // A replay resends the stopped request as written, with any instructions it carried.
               const { message, prompt, instructions, runtimeInstructions } =
                 resume === "native"
                   ? {
@@ -3500,8 +3503,7 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
                     : yield* resolveUserMessage(
                         turnInput,
                         mcpServers,
-                        hasDeviceTools,
-                        hasBrowserTools,
+                        durable ? undefined : access,
                         dropped?.text,
                       );
               const compacted = resume === undefined && prompt === undefined;
@@ -3517,6 +3519,9 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
                   message,
                   summarize: compacted,
                   resume: resume === "native",
+                  ...(durableInstructions === undefined
+                    ? {}
+                    : { requestContext: { instructions: durableInstructions } }),
                   options: {
                     model: cursorSdkModelSelection(
                       turnInput.modelSelection,
