@@ -4,6 +4,7 @@ import { createUnpinBlockedGroupIdsAtom } from "@t3tools/client-runtime/state/th
 import * as Atom from "effect/reactivity/Atom";
 
 import { environmentCatalog } from "../connection/catalog";
+import { launchFreshAtom } from "./launch-fresh";
 import { threadListEnvironmentsAtom } from "./presentation";
 import { environmentServerConfigsAtom, serverEnvironment } from "./server";
 import { environmentSession } from "./session";
@@ -18,6 +19,7 @@ const enabledEnvironmentIdsAtom = Atom.make((get) =>
 // Every machine's session loads as it connects, and each one redrew the whole list.
 export const threadRowPermissionsAtom = groupUpdates(
   createThreadRowPermissionsAtom({
+    launchFreshAtom,
     environmentIdsAtom: enabledEnvironmentIdsAtom,
     configsAtom: environmentServerConfigsAtom,
     sessionStateAtom: environmentSession.sessionStateAtom,

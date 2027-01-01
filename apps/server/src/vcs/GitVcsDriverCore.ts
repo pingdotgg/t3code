@@ -1156,7 +1156,7 @@ function fetchFailureDetail(stderr: string): string | undefined {
 
 function isRemoteUnreachable(lines: ReadonlyArray<string>): boolean {
   return lines.some((line) =>
-    /^(?:(?:fatal: |ssh: )?Could not resolve host(?:name)?\b|fatal: unable to access .+: (?:Could not resolve host|Failed to connect)\b|ssh: connect to host \S+ port \d+: (?:Connection timed out|Connection refused|Network is unreachable)\b)/i.test(
+    /^(?:(?:fatal: |ssh: )?Could not resolve host(?:name)?\b|fatal: unable to access .+: (?:Could not resolve host|Failed to connect)\b|ssh: connect to host \S+ port \d+: (?:Connection timed out|Connection refused|Network is unreachable|No route to host)\b)/i.test(
       line,
     ),
   );
@@ -2585,13 +2585,24 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     const result = yield* executeGit(
       "GitVcsDriver.resolveCurrentUpstream",
       cwd,
-      ["rev-parse", "--symbolic-full-name", spec, "refs/remotes/origin/HEAD"],
+      [
+        "rev-parse",
+        "--revs-only",
+        ...(branch === undefined ? [] : [`refs/heads/${branch}`, spec]),
+        "--symbolic-full-name",
+        spec,
+        "refs/remotes/origin/HEAD",
+        "--",
+      ],
       { allowNonZeroExit: true },
     );
-    const [upstreamLine = "", originHeadLine = ""] = result.stdout.split("\n", 2);
+    const lines = result.stdout.split("\n");
+    const [headCommit, upstreamCommit] = branch === undefined ? [] : lines.splice(0, 2);
+    const [upstreamLine = "", originHeadLine = ""] = lines;
     const upstreamRef = parseCurrentUpstreamRef(upstreamLine, spec);
     return {
       upstreamRef,
+      atUpstream: headCommit !== undefined && headCommit === upstreamCommit,
       originDefault:
         upstreamRef === null
           ? undefined
@@ -2854,7 +2865,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       allowNonZeroExit: true,
       // Only `git config` honors this selector. Fetch reads the normal config stack.
       env: override("GIT_CONFIG", undefined),
-    });
+      // `git config` starts no hooks, so listing them to turn them off would only add a process.
+    }).pipe(Effect.provideService(GitVcsDriver.RepositoryHooks, { _tag: "all" }));
     const unreadable = new GitCommandError({
       ...gitCommandContext({ operation, cwd, args }),
       detail: "Could not read SSH settings for background Git fetch.",
@@ -4633,10 +4645,13 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     // branch's upstream or divergence. `<branch>@{upstream}` rejects a full ref.
     const statusBranch = headRef.startsWith("refs/heads/") && branch ? branch : undefined;
     // `%(upstream:remotename)` is empty exactly when `@{upstream}` does not resolve.
-    const { upstreamRef: currentUpstreamRef, originDefault } =
-      upstreamRemoteName === ""
-        ? { upstreamRef: null, originDefault: undefined }
-        : yield* readCurrentUpstreamRefAndOriginDefault(cwd, statusBranch);
+    const {
+      upstreamRef: currentUpstreamRef,
+      originDefault,
+      atUpstream,
+    } = upstreamRemoteName === ""
+      ? { upstreamRef: null, originDefault: undefined, atUpstream: false }
+      : yield* readCurrentUpstreamRefAndOriginDefault(cwd, statusBranch);
     let upstreamRef = currentUpstreamRef;
     // Trimming a remote that starts with Unicode whitespace can leave a leading slash.
     if (currentUpstreamRef?.startsWith("/")) {
@@ -4645,7 +4660,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     let aheadCount = 0;
     let behindCount = 0;
 
-    if (upstreamRef) {
+    if (upstreamRef && (requireDivergence || !atUpstream)) {
       const divergence = yield* executeGit(
         "GitVcsDriver.statusDetailsRemote.divergence",
         cwd,
@@ -4674,7 +4689,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           stderrLength: divergence.stderr.length,
         });
       }
-    } else if (branch && (includeAheadOfDefault || forPush)) {
+    } else if (!upstreamRef && branch && (includeAheadOfDefault || forPush)) {
       // Pushing without an upstream still needs this count to tell whether there is anything to push.
       aheadCount = yield* computeAheadCountAgainstBase(
         cwd,
@@ -7178,9 +7193,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       return true;
     },
     Effect.catch((cause) =>
-      Effect.logWarning("pushed, but could not record the branch upstream", { cause }).pipe(
-        Effect.as(false),
-      ),
+      Effect.logWarning("could not record the branch upstream", { cause }).pipe(Effect.as(false)),
     ),
   );
 
@@ -7212,15 +7225,26 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           };
         }
       }
-      const remoteName = yield* resolvePushRemoteName(cwd, branch, goneUpstream?.remoteName);
+      // Without a merge ref the branch remote is where plain `git push` goes; with one it may be the base's.
+      const branchRemote =
+        mergeRef === null && configuredRemoteName !== "." ? configuredRemoteName : null;
+      const remoteName = yield* resolvePushRemoteName(
+        cwd,
+        branch,
+        branchRemote ?? goneUpstream?.remoteName,
+      );
       if (!remoteName) return null;
-      // A gone local upstream still gets the full local name, as below.
+      // A gone local upstream still gets the full local name, as below. So does the branch remote,
+      // or `fork/main` would land on the fork's `main`.
       const branchName =
         goneUpstream?.branchName ??
-        (configuredRemoteName === "." ? branch : resolvePublishBranchName(branch, remoteName));
+        (configuredRemoteName === "." || remoteName === branchRemote
+          ? branch
+          : resolvePublishBranchName(branch, remoteName));
       return {
         remoteName,
         branchName,
+        viaBranchRemote: remoteName === branchRemote,
         publishes: true,
         upstream: goneBaseUpstream,
         pushRemote: null,
@@ -7347,6 +7371,12 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
 
     const hasNoLocalDelta = details.aheadCount === 0 && details.behindCount === 0;
     const destination = yield* resolvePushDestination(cwd, branch, details.hasUpstream);
+    // The local ref can be stale when a branch was deleted or rewound elsewhere.
+    const refreshAndCheck = (remoteName: string, remoteBranch: string) =>
+      fetchRemoteTrackingBranch({ cwd, remoteName, remoteBranch }).pipe(
+        Effect.andThen(remoteRefContainsHead(cwd, `${remoteName}/${remoteBranch}`, source)),
+        Effect.orElseSucceed(() => false),
+      );
     if (hasNoLocalDelta && details.hasUpstream) {
       if (!destination?.pushRemote) {
         // A local upstream and a separate push URL both leave the publish destination unchecked.
@@ -7367,17 +7397,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       } else {
         const { pushRemote, branchName } = destination;
         const pushRemoteRef = `${pushRemote}/${branchName}`;
-        // The local ref can be stale when the branch was deleted or rewound elsewhere.
         const pushRemoteHasHead =
           (yield* pushesOnlyToFetchUrl(cwd, pushRemote)) &&
-          (yield* fetchRemoteTrackingBranch({
-            cwd,
-            remoteName: pushRemote,
-            remoteBranch: branchName,
-          }).pipe(
-            Effect.andThen(remoteRefContainsHead(cwd, pushRemoteRef, source)),
-            Effect.orElseSucceed(() => false),
-          ));
+          (yield* refreshAndCheck(pushRemote, branchName));
         if (pushRemoteHasHead) {
           return {
             status: "skipped_up_to_date" as const,
@@ -7400,19 +7422,24 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         }
 
         // The configured diff base can contain HEAD while the publish branch is still behind.
+        const { remoteName, branchName } = destination;
+        const remoteRef = `${remoteName}/${branchName}`;
         if (
-          (yield* remoteRefContainsHead(
-            cwd,
-            `${destination.remoteName}/${destination.branchName}`,
-            source,
-          )) &&
-          (yield* pushesOnlyToFetchUrl(cwd, destination.remoteName)) &&
-          !(yield* remoteBranchGone(cwd, destination.remoteName, destination.branchName))
+          (yield* remoteRefContainsHead(cwd, remoteRef, source)) &&
+          (yield* pushesOnlyToFetchUrl(cwd, remoteName))
         ) {
-          return {
-            status: "skipped_up_to_date" as const,
-            branch,
-          };
+          if (!destination.viaBranchRemote) {
+            if (!(yield* remoteBranchGone(cwd, remoteName, branchName))) {
+              return { status: "skipped_up_to_date" as const, branch };
+            }
+          } else if (yield* refreshAndCheck(remoteName, branchName)) {
+            return {
+              status: "skipped_up_to_date" as const,
+              branch,
+              upstreamBranch: remoteRef,
+              setUpstream: yield* recordPushedUpstream(cwd, branch, remoteName, branchName),
+            };
+          }
         }
       }
     }
@@ -8230,12 +8257,13 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   });
 
   const readEmptyTreeHash = Effect.fn("readEmptyTreeHash")(function* (cwd: string) {
-    const stdout = yield* runGitStdout("GitVcsDriver.review.emptyTree", cwd, [
-      "hash-object",
-      "-t",
-      "tree",
-      (yield* HostProcess.Platform) === "win32" ? "NUL" : "/dev/null",
-    ]);
+    // Git for Windows resolves a NUL argument against the subfolder it runs in, so hash empty stdin.
+    const { stdout } = yield* executeGit(
+      "GitVcsDriver.review.emptyTree",
+      cwd,
+      ["hash-object", "-t", "tree", "--stdin"],
+      { stdin: "" },
+    );
     return stdout.trim();
   });
 
@@ -11220,9 +11248,10 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     );
   });
 
-  const findLockedRegistrations = Effect.fnUntraced(function* (
+  const findRegistrations = Effect.fnUntraced(function* (
     resolveCommonDir: ReturnType<typeof readGitCommonDir>,
-    reason: string,
+    file: "locked" | "gitdir",
+    matches: (value: string, adminDir: string) => boolean,
   ) {
     const commonDir = yield* resolveCommonDir;
     if (commonDir === null) return [];
@@ -11236,12 +11265,18 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     return yield* Effect.filter(
       entries.map((entry) => path.join(registrations, entry)),
       (adminDir) =>
-        fileSystem.readFileString(path.join(adminDir, "locked")).pipe(
-          Effect.map((locked) => locked.replace(/\r?\n$/, "") === reason),
+        fileSystem.readFileString(path.join(adminDir, file)).pipe(
+          Effect.map((value) => matches(value.replace(/\r?\n$/, ""), adminDir)),
           Effect.orElseSucceed(() => false),
         ),
+      { concurrency: 8 },
     );
   });
+
+  const findLockedRegistrations = (
+    resolveCommonDir: ReturnType<typeof readGitCommonDir>,
+    reason: string,
+  ) => findRegistrations(resolveCommonDir, "locked", (locked) => locked === reason);
 
   // Git writes the lock reason during registration, before checkout or user hooks can run.
   const releaseWorktreeRegistration = Effect.fn("releaseWorktreeRegistration")(function* (
@@ -12764,28 +12799,34 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   // the one with that reason is deleted. The folder is never written to, and an attempt that was
   // stopped halfway leaves a reason that the next one finishes.
   const forgetEmptied = Effect.fnUntraced(
-    function* (cwd: string, target: string, reason: string) {
+    function* (
+      cwd: string,
+      target: string,
+      adminDir: string,
+      reason: string,
+      legacyReason: string,
+    ) {
       if (Option.isSome(yield* fileSystem.readLink(target).pipe(Effect.option))) return;
       if (yield* fileSystem.exists(target)) {
         const { dev } = yield* fileSystem.stat(target);
         if (dev !== (yield* fileSystem.stat(path.dirname(target))).dev) return;
       }
-      yield* executeGit(
-        "GitVcsDriver.pruneWorktrees",
-        cwd,
-        ["worktree", "lock", "--reason", reason, "--", target],
-        { timeoutMs: 15_000, allowNonZeroExit: true },
-      );
+      const operation = "GitVcsDriver.pruneWorktrees";
+      yield* executeGit(operation, cwd, ["worktree", "lock", "--reason", reason, "--", target], {
+        timeoutMs: 15_000,
+        allowNonZeroExit: true,
+      });
+      const lock = yield* fileSystem.readFileString(path.join(adminDir, "locked"));
+      const locked = lock.replace(/\r?\n$/, "");
+      if (locked !== reason && locked !== legacyReason) return;
       // It holds files, or another restore of it finished before the lock.
       if (
         (yield* fileSystem.exists(target)) &&
         (yield* fileSystem.readDirectory(target)).length > 0
       ) {
-        return yield* releaseWorktreeRegistration(cwd, readGitCommonDir(cwd), reason, false);
+        return yield* runGit(operation, cwd, ["worktree", "unlock", "--", target]);
       }
-      for (const adminDir of yield* findLockedRegistrations(readGitCommonDir(cwd), reason)) {
-        yield* fileSystem.remove(adminDir, { recursive: true });
-      }
+      yield* fileSystem.remove(adminDir, { recursive: true });
     },
     Effect.uninterruptible,
     // `git worktree add` then refuses the folder, which is what the caller reports.
@@ -12795,24 +12836,60 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   const pruneWorktrees: GitVcsDriver.GitVcsDriver["Service"]["pruneWorktrees"] = Effect.fn(
     "pruneWorktrees",
   )(function* (input) {
-    // `git worktree prune` would also forget worktrees on a drive that is away. The invalid value
-    // fails the status check Git makes only when the folder exists, so Git never deletes one.
-    const forget = (target: string) =>
-      executeGitWithStableDiagnostics(
+    // Git records the physical parent. A symlink in place of the checkout itself must stay put.
+    const worktree = path.resolve(input.cwd, input.path);
+    const parent = yield* resolvePhysicalCwd(path.dirname(worktree));
+    const requested = parent === null ? worktree : path.join(parent, path.basename(worktree));
+    const forget = Effect.fnUntraced(function* (target: string) {
+      // Git skips its status check for missing folders, including ones moved outside Git.
+      // Their index can hold staged content that exists in neither HEAD nor the moved files.
+      const gitFile = path.join(target, ".git");
+      const registrations = yield* findRegistrations(
+        readGitCommonDir(input.cwd),
+        "gitdir",
+        (gitdir, adminDir) => path.relative(path.resolve(adminDir, gitdir), gitFile) === "",
+      ).pipe(Effect.orElseSucceed(() => []));
+      const [adminDir] = registrations;
+      if (adminDir === undefined || registrations.length !== 1) return;
+      const { exitCode } = yield* executeGit(
+        "GitVcsDriver.pruneWorktrees",
+        input.cwd,
+        [
+          "--git-dir",
+          adminDir,
+          "diff-index",
+          "--cached",
+          "--quiet",
+          "--ignore-submodules=none",
+          "HEAD",
+          "--",
+        ],
+        { timeoutMs: 15_000, allowNonZeroExit: true },
+      );
+      if (exitCode !== 0) return;
+      // The invalid value fails the status check if the folder exists, so Git never deletes one.
+      const { stderr } = yield* executeGitWithStableDiagnostics(
         "GitVcsDriver.pruneWorktrees",
         input.cwd,
         ["-c", "status.showUntrackedFiles=refuse", "worktree", "remove", "--", target],
         { timeoutMs: 15_000, allowNonZeroExit: true },
       );
-    const target = path.resolve(input.cwd, input.path);
-    const reason = `t3-forget ${target}`;
-    const { stderr } = yield* forget(target);
-    if (stderr.includes("/.git' does not exist") || stderr.includes(reason)) {
-      yield* withWorktreeCreationLock(reason, forgetEmptied(input.cwd, target, reason));
-    }
+      if (target !== requested) return;
+      const reason = `t3-forget ${target}`;
+      // Older cleanups locked this registration using the caller's symlinked path.
+      const legacyReason = `t3-forget ${worktree}`;
+      const interrupted = stderr.includes(reason) || stderr.includes(legacyReason);
+      if (stderr.includes("/.git' does not exist") || interrupted) {
+        yield* withWorktreeCreationLock(
+          reason,
+          forgetEmptied(input.cwd, target, adminDir, reason, legacyReason),
+        );
+      }
+    });
+    yield* forget(requested);
     const held =
       input.branch === undefined ? null : yield* readBranchWorktree(input.cwd, input.branch);
-    if (held) yield* forget(held);
+    if (held && path.relative(held, requested) !== "") yield* forget(held);
   });
 
   const deleteLocalBranch: GitVcsDriver.GitVcsDriver["Service"]["deleteLocalBranch"] = Effect.fn(

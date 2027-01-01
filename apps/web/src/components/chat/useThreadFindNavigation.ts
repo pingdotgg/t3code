@@ -1,7 +1,11 @@
 import type { LegendListRef } from "@legendapp/list/react";
 import { useEffect, useEffectEvent, useRef, type RefObject } from "react";
 import type { ThreadFindMatch } from "./threadFind";
-import { useThreadFindHighlights } from "./threadFindHighlights";
+import {
+  rangeElement,
+  THREAD_FIND_SCROLL_SELECTOR,
+  useThreadFindHighlights,
+} from "./threadFindHighlights";
 
 const FIND_MATCH_VIEW_MARGIN = 96;
 const FIND_SCROLL_VIEWPORT_SELECTOR =
@@ -28,6 +32,16 @@ interface RevealState {
   pagingPosition: { key: string; entries: FindEntries; top: number } | null;
   revealedMatch: string | null;
   positionedEntries: FindEntries | null;
+}
+
+/** How far to scroll a viewport spanning `top` to `bottom` to show a match with some margin. */
+function revealDelta(rect: DOMRect, top: number, bottom: number): number {
+  const margin = Math.min(FIND_MATCH_VIEW_MARGIN, Math.max(0, (bottom - top - rect.height) / 2));
+  const above = rect.top - (top + margin);
+  const below = rect.bottom - (bottom - margin);
+  // A match taller than the viewport aligns its top; aligning its bottom would push the top out
+  // and the next pass would scroll back, so the timeline would oscillate.
+  return above < 0 ? above : below > 0 ? Math.min(below, above) : 0;
 }
 
 /**
@@ -144,23 +158,16 @@ function revealThreadFindMatch(
     else if (rect.right > viewport.right)
       horizontalViewport.scrollLeft += rect.right - viewport.right + 16;
   }
-  const rect = range.getBoundingClientRect();
+  let rect = range.getBoundingClientRect();
   const viewport = container?.getBoundingClientRect();
   if (!viewport || rect.height === 0) return;
-  const margin = Math.min(
-    FIND_MATCH_VIEW_MARGIN,
-    Math.max(0, (viewport.height - contentInsetEndAdjustment - rect.height) / 2),
-  );
-  const top = viewport.top + margin;
-  const bottom = viewport.bottom - margin - contentInsetEndAdjustment;
-  // A match taller than the space above the composer aligns its top; aligning its bottom would
-  // push the top out and the next pass would scroll back, so the timeline would oscillate.
-  const delta =
-    rect.top < top
-      ? rect.top - top
-      : rect.bottom > bottom
-        ? Math.min(rect.bottom - bottom, rect.top - top)
-        : 0;
+  const body = rangeElement(range.startContainer)?.closest(THREAD_FIND_SCROLL_SELECTOR);
+  if (body) {
+    const bodyRect = body.getBoundingClientRect();
+    body.scrollTop += revealDelta(rect, bodyRect.top, bodyRect.bottom);
+    rect = range.getBoundingClientRect();
+  }
+  const delta = revealDelta(rect, viewport.top, viewport.bottom - contentInsetEndAdjustment);
   // DOM text can precede settled row sizes; wait before measuring offscreen matches.
   if (
     Math.abs(delta) >= 1 &&
