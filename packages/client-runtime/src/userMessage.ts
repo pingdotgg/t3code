@@ -21,7 +21,6 @@ import {
 import { filePreviewKind } from "@t3tools/shared/filePreview";
 import { imageMimeType } from "@t3tools/shared/image";
 import { isFileQuoteReviewComment } from "@t3tools/shared/reviewCommentFormat";
-import { visitMarkdownLines } from "@t3tools/shared/markdownLinks";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { videoMimeType } from "@t3tools/shared/video";
 import { msg } from "gt-i18n";
@@ -76,46 +75,6 @@ const BARE_MARKERS = /^(?:(?: {0,3}(?:[-+*]|>+|#{1,6}|\d{1,9}[.)]))?[ \t]*(?:\r?
 /** Markdown draws a message like "1." or "#" as an empty block, so its markers are escaped. */
 export function withLiteralBareMarkers(text: string): string {
   return BARE_MARKERS.test(text) ? text.replace(/[-+*>#.)]+/g, "\\$&") : text;
-}
-
-const BARE_ITEM = /^(.*?)([-+*]|\d{1,9}[.)])[ \t]*\r?$/;
-const ITEM_START = /^[ \t>]*(?:[-+*]|\d{1,9}[.)])(?:\s|$)/;
-const LINE_PREFIX = /^([ \t>]*)[^ \t>\r]/;
-
-/**
- * The native renderers draw no bullet or number for a list item without text, as in "1. a\n2.".
- * A no-break space gives such an item a line to draw it on.
- */
-export function withDrawnEmptyListItems(markdown: string): string {
-  const lines = markdown.split("\n");
-  if (!lines.some((line) => BARE_ITEM.test(line))) return markdown;
-  // The visitor skips lines that hold only container markers, so what it visits is no empty item.
-  const visited = new Set<number>();
-  visitMarkdownLines(markdown, (_line, start) => visited.add(start));
-  const columns = (prefix: string) => prefix.replaceAll("\t", "    ").length;
-  const quotes = (prefix: string) => prefix.split(">").length;
-  let start = 0;
-  return lines
-    .map((line, index) => {
-      const lineStart = start;
-      start += line.length + 1;
-      const [, before, marker] = BARE_ITEM.exec(line) ?? [];
-      if (before === undefined || marker === undefined || visited.has(lineStart)) return line;
-      let nextIndex = index + 1;
-      while (nextIndex < lines.length && !LINE_PREFIX.test(lines[nextIndex]!)) nextIndex += 1;
-      const next = lines[nextIndex] ?? "";
-      const prefix = LINE_PREFIX.exec(next)?.[1] ?? "";
-      // Text indented to the item's content is its own, or would become so after a blank line.
-      if (quotes(prefix) === quotes(before) && columns(prefix) > columns(before) + marker.length) {
-        return line;
-      }
-      const drawn = `${line.trimEnd()} \u00a0`;
-      // Text right below would continue the new line, so a blank line keeps it out of the item.
-      return next && nextIndex === index + 1 && !ITEM_START.test(next)
-        ? `${drawn}\n${prefix.slice(0, prefix.lastIndexOf(">") + 1)}`
-        : drawn;
-    })
-    .join("\n");
 }
 
 export function fileQuotePreview(record: ReviewCommentContextRecord) {
