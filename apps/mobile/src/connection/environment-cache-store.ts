@@ -5,6 +5,7 @@ import {
   decodeStoredThreadSnapshot,
   Persistence,
   StoredServerConfig,
+  storedServerConfig,
   makeServerConfigReuse,
   makeStoredShellSnapshotEncoder,
   makeStoredThreadSnapshotEncoder,
@@ -295,11 +296,9 @@ export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* (
     saveServerConfig: Effect.fn("MobileEnvironmentCache.saveServerConfig")(
       function* (environmentId, config) {
         yield* waitUntilScrollIdle;
-        const payload = yield* encodeStoredServerConfig({
-          schemaVersion: SERVER_CONFIG_CACHE_SCHEMA_VERSION,
-          environmentId,
-          config,
-        }).pipe(Effect.mapError((cause) => persistenceError("save-server-config", cause)));
+        const payload = yield* encodeStoredServerConfig(
+          storedServerConfig(environmentId, config),
+        ).pipe(Effect.mapError((cause) => persistenceError("save-server-config", cause)));
         yield* waitUntilScrollIdle;
         yield* database
           .saveCache(

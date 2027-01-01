@@ -293,13 +293,13 @@ function makeDatabase() {
   return { database, removed, schemaVersions, values };
 }
 
-function storedServerConfig(cwd: string) {
+function storedServerConfig(cwd: string, environmentId = ENVIRONMENT_ID) {
   return JSON.stringify({
     schemaVersion: 1,
-    environmentId: ENVIRONMENT_ID,
+    environmentId,
     config: {
       environment: {
-        environmentId: ENVIRONMENT_ID,
+        environmentId,
         label: "Host",
         platform: { os: "linux", arch: "x64" },
         serverVersion: "1.0.0",
@@ -355,6 +355,27 @@ describe("mobile SQLite environment cache store", () => {
       // Settings clears the database directly, without going through this store.
       yield* memory.database.clearAllCaches;
       expect(yield* load).toEqual(Option.none());
+    }),
+  );
+
+  it.effect("decodes each server config once at launch however many machines are saved", () =>
+    Effect.gen(function* () {
+      const memory = makeDatabase();
+      const store = yield* make().pipe(
+        Effect.provideService(MobileDatabase.MobileDatabase, memory.database),
+      );
+      const machines = Array.from({ length: 24 }, (_, index) =>
+        EnvironmentId.make(`machine-${index}`),
+      );
+      for (const id of machines) {
+        memory.values.set(cacheId(id, "server-config", "config"), storedServerConfig("/repo", id));
+      }
+      using parse = vi.spyOn(JSON, "parse");
+
+      // App start reads them all, then every connect reads its own again.
+      yield* Effect.forEach(machines, store.loadServerConfig);
+      yield* Effect.forEach(machines, store.loadServerConfig);
+      expect(parse).toHaveBeenCalledTimes(machines.length);
     }),
   );
 
