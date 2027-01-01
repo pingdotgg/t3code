@@ -37,8 +37,9 @@ import {
   defaultInstanceIdForDriver,
   type ProviderInstanceId,
 } from "@t3tools/contracts/providerInstance";
+import type { ServerProviderUsageLimits } from "@t3tools/contracts/providerUsageLimits";
 import type { ServerProviderModel } from "@t3tools/contracts/server";
-import { cursorTurnFailure } from "./limitFailure.ts";
+import { cursorTurnFailure, cursorUsageLimitResetAt } from "./limitFailure.ts";
 import * as Cache from "effect/Cache";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -1172,6 +1173,8 @@ export interface CursorAdapterOptions {
   readonly instanceId: ProviderInstanceId;
   readonly environment: NodeJS.ProcessEnv;
   readonly readEnabledPlugins?: Effect.Effect<ReadonlyArray<CursorEnabledPlugin>>;
+  /** The read behind the Limits page. Only a turn stopped by a usage limit runs it. */
+  readonly readUsageLimits?: Effect.Effect<ServerProviderUsageLimits>;
   readonly getModels?: () => ReadonlyArray<ServerProviderModel>;
   readonly getSdkModels?: () => ReadonlyArray<SDKModel>;
 }
@@ -3194,7 +3197,14 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
           });
           const threadDisposition = input.threadDisposition ?? "reusable";
           const { keptModel } = input.context;
-          const failure = input.failure ?? makeProviderFailure({ class: "provider_error" });
+          const reported = input.failure ?? makeProviderFailure({ class: "provider_error" });
+          const resetAt =
+            input.status === "failed" &&
+            reported.class === "usage_limit" &&
+            adapterOptions.readUsageLimits !== undefined
+              ? yield* cursorUsageLimitResetAt(adapterOptions.readUsageLimits)
+              : undefined;
+          const failure = resetAt === undefined ? reported : { ...reported, resetAt };
           yield* emitProviderEvent(
             input.status === "failed"
               ? {
@@ -3221,6 +3231,11 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
                     ? {}
                     : { retry: reconnect.retry, retryStartedAt: reconnect.startedAt }),
                   ...(input.rateLimited ? { rateLimited: true } : {}),
+                  // One spent window can leave other models usable, so delegates keep waiting
+                  // for the account-wide check of the next usage read.
+                  ...(resetAt === undefined
+                    ? {}
+                    : { modelCooldown: { resetAt: null, accountResetAt: null } }),
                   threadDisposition,
                   ...(promptDropped ? { promptDropped: true as const } : {}),
                 }
