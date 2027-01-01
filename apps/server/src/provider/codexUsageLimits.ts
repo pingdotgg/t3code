@@ -138,43 +138,28 @@ export function codexRateLimitsToLimits(input: {
   };
 }
 
-/**
- * A window that omits its duration keeps the one Codex reported earlier in the session, unless the
- * update names another plan. A duration guessed from the plan is never carried.
- */
-function withKnownDurations(
-  previous: CodexRateLimitSnapshot | undefined,
-  update: CodexRateLimitSnapshot,
-): CodexRateLimitSnapshot {
-  if (!previous || (update.planType && update.planType !== previous.planType)) return update;
-  const keep = (id: "primary" | "secondary") => {
-    const window = update[id];
-    const known = previous[id]?.windowDurationMins;
-    return window && window.windowDurationMins == null && known != null
-      ? { [id]: { ...window, windowDurationMins: known } }
-      : {};
-  };
-  return { ...update, ...keep("primary"), ...keep("secondary") };
-}
-
 export function codexRateLimitsToUpdate(
   snapshot: CodexRateLimitSnapshot,
   previous?: CodexRateLimitSnapshot,
 ): ProviderUsageLimitsUpdate | undefined {
   const previousWindows = previous ? codexRateLimitsToWindows(previous) : [];
+  // A notification is read with the plan and durations the session already knows.
+  const merged = mergeCodexRateLimits(previous, snapshot);
+  const named = (id: string) =>
+    (id === "individual" ? snapshot.individualLimit : snapshot[id as "primary" | "secondary"]) !=
+    null;
   // Token ticks repeat session-cached limits that may predate an account probe or reset.
-  const windows = codexRateLimitsToWindows(withKnownDurations(previous, snapshot)).filter(
-    (window) => {
-      const existing = previousWindows.find((candidate) => candidate.id === window.id);
-      return (
-        !existing ||
+  const windows = (merged ? codexRateLimitsToWindows(merged) : []).filter((window) => {
+    const existing = previousWindows.find((candidate) => candidate.id === window.id);
+    return (
+      named(window.id) &&
+      (!existing ||
         existing.kind !== window.kind ||
         existing.usedPercent !== window.usedPercent ||
         existing.resetsAt !== window.resetsAt ||
-        existing.windowDurationMins !== window.windowDurationMins
-      );
-    },
-  );
+        existing.windowDurationMins !== window.windowDurationMins)
+    );
+  });
   return windows.length > 0 ? { windows } : undefined;
 }
 
@@ -191,7 +176,10 @@ export function codexRateLimitsFailureMessage(error: CodexErrors.CodexAppServerE
   }
 }
 
-/** Rate-limit notifications are partial: omitted fields preserve earlier session values. */
+/**
+ * Rate-limit notifications are partial: an omitted field, a null plan and a window's omitted
+ * duration keep their earlier session values. A new plan drops the old plan's durations.
+ */
 export function mergeCodexRateLimits(
   previous: CodexRateLimitSnapshot | undefined,
   update: CodexRateLimitSnapshot,
@@ -199,16 +187,33 @@ export function mergeCodexRateLimits(
   // Model-specific snapshots must not overwrite the main allowance.
   if (update.limitId && update.limitId !== "codex") return previous;
   if (!previous) return update;
-  update = withKnownDurations(previous, update);
+  const planChanged =
+    !!previous.planType && !!update.planType && update.planType !== previous.planType;
+  const mergeWindow = (id: "primary" | "secondary") => {
+    const known = previous[id];
+    const next = update[id];
+    if (next === undefined) {
+      if (!planChanged || known?.windowDurationMins == null) return {};
+      const { windowDurationMins: _, ...withoutDuration } = known;
+      return { [id]: withoutDuration };
+    }
+    const duration = planChanged ? undefined : known?.windowDurationMins;
+    return {
+      [id]:
+        next && next.windowDurationMins == null && duration != null
+          ? { ...next, windowDurationMins: duration }
+          : next,
+    };
+  };
   return {
     ...previous,
     ...(update.limitId !== undefined ? { limitId: update.limitId } : {}),
-    ...(update.planType !== undefined ? { planType: update.planType } : {}),
+    ...(update.planType ? { planType: update.planType } : {}),
     ...(update.rateLimitReachedType !== undefined
       ? { rateLimitReachedType: update.rateLimitReachedType }
       : {}),
-    ...(update.primary !== undefined ? { primary: update.primary } : {}),
-    ...(update.secondary !== undefined ? { secondary: update.secondary } : {}),
+    ...mergeWindow("primary"),
+    ...mergeWindow("secondary"),
     ...(update.individualLimit !== undefined ? { individualLimit: update.individualLimit } : {}),
   };
 }

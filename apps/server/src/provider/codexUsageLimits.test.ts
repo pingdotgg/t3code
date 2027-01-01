@@ -139,22 +139,52 @@ describe("codexRateLimitsToLimits", () => {
 });
 
 describe("codexRateLimitsToUpdate", () => {
+  const replay = (
+    ...notifications: ReadonlyArray<Parameters<typeof codexRateLimitsToUpdate>[0]>
+  ) => {
+    let session: ReturnType<typeof mergeCodexRateLimits>;
+    return notifications.map((notification) => {
+      const update = codexRateLimitsToUpdate(notification, session);
+      session = mergeCodexRateLimits(session, notification);
+      return update?.windows;
+    });
+  };
+  const monthly = { id: "primary", kind: "monthly", label: "Monthly", windowDurationMins: 43200 };
+  const session = { id: "primary", kind: "session", label: "Session", windowDurationMins: 300 };
+
   it("keeps a window's reported duration when later notifications omit it", () => {
-    const first = { planType: "free", primary: { usedPercent: 40, windowDurationMins: 43200 } };
-    const second = { primary: { usedPercent: 41 } };
-    const third = { planType: null, primary: { usedPercent: 42 } };
-    const monthly = { id: "primary", kind: "monthly", label: "Monthly", windowDurationMins: 43200 };
-    expect(codexRateLimitsToUpdate(second, first)?.windows).toEqual([
-      { ...monthly, usedPercent: 41 },
-    ]);
-    const merged = mergeCodexRateLimits(first, second);
-    expect(codexRateLimitsToUpdate(third, merged)?.windows).toEqual([
-      { ...monthly, usedPercent: 42 },
-    ]);
-    // Another plan's window is not the one Codex described earlier.
     expect(
-      codexRateLimitsToUpdate({ planType: "plus", primary: { usedPercent: 1 } }, merged)?.windows,
-    ).toMatchObject([{ kind: "session", windowDurationMins: 300 }]);
+      replay(
+        { planType: "free", primary: { usedPercent: 40, windowDurationMins: 43200 } },
+        { primary: { usedPercent: 41 } },
+        { planType: null, primary: { usedPercent: 42 } },
+      ).slice(1),
+    ).toEqual([[{ ...monthly, usedPercent: 41 }], [{ ...monthly, usedPercent: 42 }]]);
+  });
+
+  it("keeps a Free plan monthly when later notifications name neither plan nor duration", () => {
+    expect(
+      replay(
+        { planType: "free", primary: { usedPercent: 40 } },
+        { primary: { usedPercent: 41 } },
+        { planType: null, primary: { usedPercent: 42 } },
+      ),
+    ).toEqual([
+      [{ ...monthly, usedPercent: 40 }],
+      [{ ...monthly, usedPercent: 41 }],
+      [{ ...monthly, usedPercent: 42 }],
+    ]);
+  });
+
+  it("drops the old plan's duration when the plan changes, with or without a window", () => {
+    const free = { planType: "free", primary: { usedPercent: 40, windowDurationMins: 43200 } };
+    expect(replay(free, { planType: "plus" }, { primary: { usedPercent: 41 } }).slice(1)).toEqual([
+      undefined,
+      [{ ...session, usedPercent: 41 }],
+    ]);
+    expect(replay(free, { planType: "plus", primary: { usedPercent: 1 } })[1]).toEqual([
+      { ...session, usedPercent: 1 },
+    ]);
   });
 
   it("carries only the windows the notification names", () => {
