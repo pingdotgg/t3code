@@ -7659,17 +7659,19 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       const thread = yield* harness.ensureThread({
         existingProviderThread: baseProviderThread(yield* DateTime.now),
       });
-      assert.deepEqual(thread.currentProviderThread().goal, {
+      const goal = {
         objective: "Write proof.txt",
-        status: "paused",
+        status: "paused" as const,
         startedAt,
         checks: 2,
         lastCheck: "Checked proof.txt",
-      });
+      };
+      assert.deepEqual(thread.currentProviderThread().goal, goal);
+      yield* TestClock.adjust("2 seconds");
       assert.equal((yield* thread.turn("/goal")).terminal.status, "completed");
-      assert.equal(
-        harness.eventsOf("provider_thread.updated").at(-1)?.providerThread.goal?.status,
-        "paused",
+      assert.deepEqual(
+        harness.eventsOf("provider_thread.updated").at(-1)?.providerThread.goal,
+        goal,
       );
       assert.equal((yield* thread.turn("/goal clear")).terminal.status, "completed");
       assert.isNull(
@@ -7885,11 +7887,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
               ? [textEnded("msg_goal_final", "Final goal output"), execOk()]
               : []),
           ],
-          {
-            version: "2.2.5",
-            beforeResponse: (path) =>
-              path.includes("rpc") ? TestClock.adjust("2 seconds") : Effect.void,
-          },
+          { version: "2.2.5" },
         );
         const startedAt = DateTime.formatIso(yield* DateTime.now);
         const { terminal } = yield* thread.turn("/goal Write proof.txt");
