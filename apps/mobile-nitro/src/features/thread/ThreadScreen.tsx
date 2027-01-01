@@ -1828,6 +1828,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
         message !== null &&
         message.role === "user" &&
         previous?.type === "message" &&
+        !previous.answeredQuestion &&
         resolveUserMessageGrouping(message, previous.message, undefined).continuesSteer;
       const showAssistantMeta =
         message !== null &&

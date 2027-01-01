@@ -467,7 +467,10 @@ export function UserMessageRow({ row }: { row: Extract<TimelineRow, { kind: "mes
       {specialRow ? (
         <>
           {specialRow}
-          {note ? <div className="flex justify-end pe-1 pt-1">{note}</div> : null}
+          <div className="flex items-center justify-end gap-x-2 pe-1 pt-1 empty:hidden">
+            {row.message.answeredQuestion ? <UserMessageDeliveryMarker row={row} /> : null}
+            {note}
+          </div>
         </>
       ) : resolveUserMessagePresentation(row.message).attribution === "automation" ? (
         <AutomationMessageRow row={row} note={note} />
@@ -1466,6 +1469,7 @@ function UserMessageDeliveryMarker({ row }: { row: Extract<TimelineRow, { kind: 
     continuesSteer: row.continuesSteer === true,
   });
   if (delivery === null) return null;
+  if (row.message.answeredQuestion && delivery.state === "delivered") return null;
   const failed = delivery.state === "failed";
   const cancelled = delivery.state === "cancelled";
   const unread = delivery.state === "unread";
