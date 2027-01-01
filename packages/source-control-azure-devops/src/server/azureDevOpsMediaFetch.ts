@@ -40,7 +40,7 @@ export const make = Effect.gen(function* () {
   const download = Effect.fn("AzureDevOpsMediaFetch.download")(function* (fetchUrl: string) {
     const attachment = azureDevOpsAttachment(new URL(fetchUrl))!;
     const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-azure-media-" });
-    const file = `${directory}/attachment`;
+    const file = "attachment";
     yield* azure.execute({
       cwd: directory,
       args: [
@@ -61,6 +61,7 @@ export const make = Effect.gen(function* () {
         `fileName=${attachment.fileName}`,
         "--accept-media-type",
         "application/octet-stream",
+        // Windows az inherits the working directory under WSL but cannot resolve /mnt/c/... paths.
         "--out-file",
         file,
         "--only-show-errors",
@@ -69,7 +70,7 @@ export const make = Effect.gen(function* () {
       ],
       timeoutMs: 120_000,
     });
-    return file;
+    return `${directory}/${file}`;
   });
   const downloads = yield* RcMap.make({
     capacity: 32,

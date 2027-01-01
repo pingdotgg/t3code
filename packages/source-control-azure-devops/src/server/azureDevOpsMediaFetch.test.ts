@@ -22,7 +22,9 @@ const url =
 it.effect("serves byte ranges of one attachment from a single az download", () => {
   const execute = vi.fn<SourceControlHost.SourceControlHost["Service"]["process"]["run"]>(
     (input) => {
-      NodeFS.writeFileSync(input.args[input.args.indexOf("--out-file") + 1]!, "0123456789");
+      const output = input.args[input.args.indexOf("--out-file") + 1]!;
+      expect(output).toBe("attachment");
+      NodeFS.writeFileSync(`${input.cwd}/${output}`, "0123456789");
       return Effect.succeed({
         exitCode: ChildProcessSpawner.ExitCode(0),
         stdout: "",
@@ -108,9 +110,7 @@ it.effect("serves byte ranges of one attachment from a single az download", () =
             yield* response.text;
           }),
         );
-        const paths = execute.mock.calls.map(
-          ([input]) => input.args[input.args.indexOf("--out-file") + 1]!,
-        );
+        const paths = execute.mock.calls.map(([input]) => `${input.cwd}/attachment`);
         expect(NodeFS.existsSync(paths.at(-1)!)).toBe(false);
         expect(paths.filter((path) => NodeFS.existsSync(path))).toHaveLength(32);
       }),
@@ -120,9 +120,7 @@ it.effect("serves byte ranges of one attachment from a single az download", () =
       headers: {},
     }))!;
     yield* response.text;
-    const paths = execute.mock.calls.map(
-      ([input]) => input.args[input.args.indexOf("--out-file") + 1]!,
-    );
+    const paths = execute.mock.calls.map(([input]) => `${input.cwd}/attachment`);
     expect(paths.filter((path) => NodeFS.existsSync(path))).toHaveLength(32);
     expect(NodeFS.existsSync(paths.at(-1)!)).toBe(true);
   }).pipe(
