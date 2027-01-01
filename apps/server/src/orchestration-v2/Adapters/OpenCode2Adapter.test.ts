@@ -5349,8 +5349,9 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
                 ...(mode === "overlapping-delta"
                   ? [
                       delta(" an"),
-                      delta("d after."),
-                      textEnded("msg_assistant_gap", "Before gap and after."),
+                      delta("d after"),
+                      delta(" that."),
+                      textEnded("msg_assistant_gap", "Before gap and after that."),
                     ]
                   : [delta(" and after.")]),
                 execOk(),
@@ -5375,50 +5376,14 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
                   "Before",
                   "Before gap and",
                   "Before gap and",
-                  "Before gap and",
-                  "Before gap and after.",
+                  "Before gap and after",
+                  "Before gap and after that.",
+                  "Before gap and after that.",
                 ]
               : ["Before", "Before", "Before and after.", "Before and after."],
           );
         }
       }),
-  );
-
-  it.effect.each([
-    { gap: "ab", delta: "a", final: "aba" },
-    { gap: " very", delta: " very good.", final: " very very good." },
-    { gap: "ab", delta: "ab", final: "ab" },
-    { gap: "x".repeat(12000), delta: "x".repeat(12000), final: "x".repeat(12000) },
-  ])("settles ambiguous reconnect text from history (case %#)", ({ gap, delta, final }) =>
-    Effect.gen(function* () {
-      const id = "msg_assistant_gap";
-      const { harness, thread } = yield* openResumed([
-        ...promptSeq("<any>", PROMPT_ID),
-        ...reconnected({ [SESSION]: { type: "running" } }, undefined, {
-          content: [{ type: "text", text: gap }],
-          finish: undefined,
-        }),
-        ...openRequests(),
-        ev("session.text.delta", { sessionID: SESSION, assistantMessageID: id, ordinal: 0, delta }),
-        execOk(),
-        ...msgList(
-          [
-            {
-              id,
-              time: { created: 2, streamed: 3 },
-              type: "assistant",
-              agent: "build",
-              model: defaultModel,
-              content: [{ type: "text", text: final }],
-              finish: "stop",
-            },
-          ],
-          { limit: "50" },
-        ),
-      ]);
-      assert.equal((yield* thread.turn("hi")).terminal.status, "completed");
-      assert.equal(asstTexts(harness).at(-1), final);
-    }),
   );
 
   it.effect("keeps blocks completed by history closed when the new stream catches up", () =>
