@@ -290,15 +290,15 @@ export const listen: Effect.Effect<
           state: DesktopUpdateState,
         ): Effect.fn.Return<boolean, never, Scope.Scope> {
           let next = nextRemoteDesktopUpdateStep(state, attempts, disabledReason);
+          const stale =
+            (next.action === "download" || next.action === "install") &&
+            behindTarget(state.downloadedVersion ?? state.availableVersion);
           // A retry can run during a feed check, or before the download releases its reservation.
-          if (next.action === "install" && (yield* updates.isActionActive)) {
+          if ((stale || next.action === "install") && (yield* updates.isActionActive)) {
             yield* retryLater();
             return false;
           }
-          if (
-            (next.action === "download" || next.action === "install") &&
-            behindTarget(state.downloadedVersion ?? state.availableVersion)
-          ) {
+          if (stale) {
             next =
               attempts.checks === 0
                 ? { action: "check" }
