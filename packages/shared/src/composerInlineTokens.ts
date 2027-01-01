@@ -65,7 +65,7 @@ export const SKILL_MENTION_PATTERN = new RegExp(
   "gu",
 );
 
-/** The text through the line of the last of `items`; a later line changes no earlier code. */
+/** The text through the line of the last of `items`. A later line changes no earlier code. */
 function throughLastLine(text: string, items: ReadonlyArray<{ readonly end: number }>): string {
   let last = 0;
   for (const { end } of items) last = Math.max(last, end);
@@ -73,7 +73,59 @@ function throughLastLine(text: string, items: ReadonlyArray<{ readonly end: numb
   return lineEnd === -1 ? text : text.slice(0, lineEnd);
 }
 
-// A file name may hold backticks, so a token is code only where code opened before it.
+const INLINE_CODE_OR_INDENT_REGEX = /`|\t| {4}/;
+
+/**
+ * Whether any of `tokens`, in text order, can sit in Markdown code: only after a fence, or after
+ * a backtick or an indent on its own line. Spares the line scan for every other draft.
+ */
+function mayStartInCode(source: string, tokens: ReadonlyArray<{ readonly start: number }>) {
+  if (source.includes("```") || source.includes("~~~")) return true;
+  let checked = 0;
+  for (const { start } of tokens) {
+    if (start <= checked) continue;
+    const gap = source.slice(checked, start);
+    if (INLINE_CODE_OR_INDENT_REGEX.test(gap.slice(gap.lastIndexOf("\n") + 1))) return true;
+    checked = start;
+  }
+  return false;
+}
+
+// A backtick in a file mention is part of the file name, so it opens or closes no code with one
+// outside it. A mention over several lines keeps its own: it may have swallowed a closing fence.
+function maskMentionBackticks(source: string, mentions: ReadonlyArray<ComposerInlineToken>) {
+  const holders = mentions.filter(
+    (mention) =>
+      mention.start < source.length &&
+      mention.source.includes("`") &&
+      !mention.source.includes("\n"),
+  );
+  if (holders.length === 0) return source;
+  let masked = "";
+  let maskedThrough = 0;
+  for (const { start, end } of holders.sort((a, b) => a.start - b.start)) {
+    if (end <= maskedThrough) continue;
+    const from = Math.max(start, maskedThrough);
+    masked += source.slice(maskedThrough, from) + "x".repeat(end - from);
+    maskedThrough = end;
+  }
+  return masked + source.slice(maskedThrough);
+}
+
+/** The Markdown code that can hold any of `tokens`, which are in text order. */
+function codeRangesAround(
+  text: string,
+  tokens: ReadonlyArray<{ readonly start: number; readonly end: number }>,
+  mentions: ReadonlyArray<ComposerInlineToken>,
+) {
+  if (tokens.length === 0) return [];
+  const source = throughLastLine(text, tokens);
+  return mayStartInCode(source, tokens)
+    ? markdownCodeRanges(maskMentionBackticks(source, mentions))
+    : [];
+}
+
+// A token is code only where code opened before it.
 function excludeStartingInCode<T extends { readonly start: number }>(
   items: ReadonlyArray<T>,
   code: ReadonlyArray<{ readonly start: number; readonly end: number }>,
@@ -96,11 +148,12 @@ function excludeStartingInCode<T extends { readonly start: number }>(
  * Where `$name` is no skill, in text order: Markdown code, where it is a variable, and file
  * mentions outside code, where it is part of a file name.
  */
-export function skillLiteralRanges(text: string, codeSource = text) {
-  const code = markdownCodeRanges(codeSource);
+export function skillLiteralRanges(text: string) {
   // Sending trims the space that confirms a trailing mention.
-  const mentions = excludeStartingInCode(collectMentionTokens(`${text} `), code);
-  return mentions.length === 0 ? code : mergeRanges([...code, ...mentions]);
+  const mentions = collectMentionTokens(`${text} `);
+  const code = markdownCodeRanges(maskMentionBackticks(text, mentions));
+  const prose = excludeStartingInCode(mentions, code);
+  return prose.length === 0 ? code : mergeRanges([...code, ...prose]);
 }
 
 /** Skills named in Markdown source, as the composer shows them. */
@@ -111,7 +164,10 @@ export function matchSkillMentions(text: string) {
     end: match.index + match[0].length,
   }));
   if (skills.length === 0) return skills;
-  return excludeOverlappingRanges(skills, skillLiteralRanges(text, throughLastLine(text, skills)));
+  const mentions = collectMentionTokens(`${text} `);
+  // A skill inside a mention that is in code is in that code too, so no other code is needed.
+  const code = codeRangesAround(text, skills, mentions);
+  return excludeOverlappingRanges(skills, [...code, ...excludeStartingInCode(mentions, code)]);
 }
 
 /** Rewrites the skills `matchSkillMentions` finds; `undefined` keeps one as written. */
@@ -464,10 +520,15 @@ export function collectComposerInlineTokens(
   }
 
   // Before the formula scan, which a text whose only tokens are in code then skips.
-  const matches =
-    found.length > 0
-      ? excludeStartingInCode(found, markdownCodeRanges(throughLastLine(text, found)))
-      : found;
+  found.sort((left, right) => left.start - right.start || right.end - left.end);
+  const matches = excludeStartingInCode(
+    found,
+    codeRangesAround(
+      text,
+      found,
+      found.filter((token) => token.type === "mention"),
+    ),
+  );
 
   // TeX can contain literal skill and file tokens, especially inside \text{}.
   // They remain formula source rather than becoming composer context chips.
@@ -476,9 +537,7 @@ export function collectComposerInlineTokens(
     matches.length > 0 && options.findMath
       ? composerMathRanges(text, options.findMath, matches, options.contextReferences)
       : [];
-  const sorted = excludeOverlappingRanges(matches, math).sort(
-    (left, right) => left.start - right.start || right.end - left.end,
-  );
+  const sorted = excludeOverlappingRanges(matches, math);
   const resolved: ComposerInlineToken[] = [];
   let cursor = 0;
   let lineStart = 0;
@@ -562,13 +621,11 @@ export function composerFileLinksToPlainText(text: string): string {
   let result = "";
   let cursor = 0;
   // The composer reads a link as a mention only before whitespace, so one may end the text.
-  const links = collectMentionTokens(`${text} `).filter((token) => token.source.startsWith("["));
+  const mentions = collectMentionTokens(`${text} `);
+  const links = mentions.filter((token) => token.source.startsWith("["));
   if (links.length === 0) return text;
   // A link in Markdown code is shown as written, as the composer shows it.
-  for (const token of excludeStartingInCode(
-    links,
-    markdownCodeRanges(throughLastLine(text, links)),
-  )) {
+  for (const token of excludeStartingInCode(links, codeRangesAround(text, links, mentions))) {
     result += text.slice(cursor, token.start) + fileBasename(token.value);
     cursor = token.end;
   }

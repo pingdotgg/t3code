@@ -85,6 +85,27 @@ describe("collectComposerInlineTokens", () => {
     ).toEqual(["docs/a`b`c.md", "my `old` notes.md"]);
   });
 
+  it("pairs no backtick in one file name with a backtick in another", () => {
+    const text =
+      'Compare @"notes `old.md" with [new.md](docs/new.md) and @"notes `new $deploy file.md" please';
+    expect(collectComposerInlineTokens(text).map((token) => token.value)).toEqual([
+      "notes `old.md",
+      "docs/new.md",
+      "notes `new $deploy file.md",
+    ]);
+    expect(composerFileLinksToPlainText(text)).toBe(
+      'Compare @"notes `old.md" with new.md and @"notes `new $deploy file.md" please',
+    );
+    expect(matchSkillMentions(text)).toEqual([]);
+    expect(skillLiteralRanges(text).map(({ start, end }) => text.slice(start, end))).toEqual([
+      '@"notes `old.md"',
+      "[new.md](docs/new.md)",
+      '@"notes `new $deploy file.md"',
+    ]);
+    // Code around the mentions still holds them, whatever backticks their names have.
+    expect(collectComposerInlineTokens(`Run \`cat @"notes \`old.md" now\` here `)).toEqual([]);
+  });
+
   it("takes no skill from a file name, in either spelling of the mention", () => {
     const link = serializeComposerFileLink("docs/my $deploy file.md");
     for (const mention of [link, '@"docs/my $deploy file.md"']) {
