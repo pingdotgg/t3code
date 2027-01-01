@@ -64,7 +64,7 @@ import { sanitizeNewRefName } from "@t3tools/shared/git";
 import { workspaceRelativeFilePath } from "@t3tools/shared/path";
 import { isWorkspaceImagePreviewPath } from "@t3tools/shared/mediaPreview";
 import { ChatMarkdownAssetImage } from "./chat/ChatMarkdownMedia";
-import { workspaceAssetResource } from "./files/filePreviewMode";
+import { isMarkdownPreviewFile, workspaceAssetResource } from "./files/filePreviewMode";
 import { useHideTestFiles } from "./diffs/useHideTestFiles";
 import { useRenderedAppearance } from "../hooks/useTheme";
 import { useStableCallback } from "../hooks/useStableCallback";
@@ -97,6 +97,11 @@ import { DiffPanelLoadingState, DiffPanelShell, type DiffPanelMode } from "./Dif
 import { useDiffWorkerPool, useDiffWorkerPoolReady } from "./DiffWorkerPoolProvider";
 import { DiffStatLabel } from "./chat/DiffStatLabel";
 import { AnnotatableCodeView, type AnnotatableCodeViewHandle } from "./diffs/AnnotatableCodeView";
+import { DiffMarkdownPreview, DiffMarkdownToggle } from "./diffs/DiffMarkdownPreview";
+import {
+  reconstructMarkdownFromFileDiff,
+  selectDiffMarkdownContents,
+} from "./diffs/diffMarkdownPreview.logic";
 import { DiffFileTree } from "./diffs/DiffFileTree";
 import { FileExplorerPane } from "./files/FileExplorerPane";
 import { diffFileTreeEntries } from "./diffs/diffFileTree.logic";
@@ -162,6 +167,12 @@ const DIFF_FILE_TREE_STORAGE_KEY = "t3code.diffFileTreeOpen";
 
 const EMPTY_COLLAPSED_DIFF_FILE_KEYS: ReadonlySet<string> = new Set();
 
+type MarkdownPreviewEntry =
+  | { readonly status: "loading" }
+  | { readonly status: "ready"; readonly contents: string };
+
+const EMPTY_MARKDOWN_PREVIEW_ENTRIES: ReadonlyMap<string, MarkdownPreviewEntry> = new Map();
+
 // The diff view calls its header slots again for every file whenever the panel renders;
 // memo keeps a file's header from rendering again while its own props are unchanged.
 const DiffFileCollapseToggle = memo(function DiffFileCollapseToggle({
@@ -220,25 +231,40 @@ const DiffFileCollapseToggle = memo(function DiffFileCollapseToggle({
 });
 
 const DiffFileHeaderSuffix = memo(function DiffFileHeaderSuffix({
+  fileKey,
   filePath,
   workspaceRoot,
   hasStat,
   error,
   truncated,
   onRetry,
+  isMarkdown,
+  markdownPreview,
+  onToggleMarkdownPreview,
 }: {
+  fileKey: string;
   filePath: string;
   workspaceRoot: string | undefined;
   hasStat: boolean;
   error: boolean;
   truncated: boolean;
   onRetry: (path: string) => void;
+  isMarkdown: boolean;
+  markdownPreview: boolean;
+  onToggleMarkdownPreview: (fileKey: string, filePath: string) => void;
 }) {
   return (
     <>
       <span data-diff-copy-path className="inline-flex">
         <DiffFilePathCopyButton filePath={filePath} workspaceRoot={workspaceRoot} />
       </span>
+      {isMarkdown ? (
+        <DiffMarkdownToggle
+          filePath={filePath}
+          pressed={markdownPreview}
+          onToggle={() => onToggleMarkdownPreview(fileKey, filePath)}
+        />
+      ) : null}
       {hasStat && (error || truncated) ? (
         <DiffFileStatus error={error} retry={() => onRetry(filePath)} />
       ) : null}
@@ -1325,6 +1351,125 @@ export default function DiffPanel({
       return next;
     });
   });
+  const [markdownPreviewState, setMarkdownPreviewState] = useState<{
+    readonly scopeKey: string;
+    readonly entries: ReadonlyMap<string, MarkdownPreviewEntry>;
+  }>(() => ({ scopeKey: codeViewMountKey, entries: EMPTY_MARKDOWN_PREVIEW_ENTRIES }));
+  const markdownPreviewEntries =
+    markdownPreviewState.scopeKey === codeViewMountKey
+      ? markdownPreviewState.entries
+      : EMPTY_MARKDOWN_PREVIEW_ENTRIES;
+  const markdownPreviewFileKeys =
+    markdownPreviewEntries.size === 0
+      ? EMPTY_COLLAPSED_DIFF_FILE_KEYS
+      : new Set(markdownPreviewEntries.keys());
+  const canLoadMarkdownFileContents = Boolean(
+    isGitSelection && activeThread && preview && selectedGitSource && canReadFiles,
+  );
+  const loadMarkdownFileContents = useStableCallback(async (fileDiff: FileDiffMetadata) => {
+    if (!isGitSelection || !activeThread || !preview || !selectedGitSource || !canReadFiles) {
+      throw new Error(gt`Diff file contents are unavailable for this selection.`);
+    }
+    const newPath = resolveFileDiffPath(fileDiff);
+    const oldPath = fileDiff.prevName
+      ? resolveFileDiffPath({ ...fileDiff, name: fileDiff.prevName })
+      : newPath;
+    const result = await getDiffFileContents({
+      environmentId: activeThread.environmentId,
+      input: {
+        cwd: preview.cwd,
+        sourceKind: selectedGitSource.kind,
+        changeType: fileDiff.type,
+        baseRef: selectedGitSource.baseRef,
+        headRef: selectedGitSource.headRef,
+        oldPath,
+        newPath,
+      },
+    });
+    if (result._tag !== "Success") {
+      throw squashAtomCommandFailure(result);
+    }
+    return result.value;
+  });
+  const toggleMarkdownPreview = useStableCallback((fileKey: string, filePath: string) => {
+    const enabling = !markdownPreviewEntries.has(fileKey);
+    const targetFileDiff = renderableFileEntries.find(
+      (entry) => entry.fileKey === fileKey,
+    )?.fileDiff;
+    const activeScopeKey = codeViewMountKey;
+    setMarkdownPreviewState((current) => {
+      const base =
+        current.scopeKey === activeScopeKey ? current.entries : EMPTY_MARKDOWN_PREVIEW_ENTRIES;
+      const next = new Map(base);
+      if (next.has(fileKey)) {
+        next.delete(fileKey);
+      } else {
+        next.set(
+          fileKey,
+          canLoadMarkdownFileContents && targetFileDiff
+            ? { status: "loading" }
+            : {
+                status: "ready",
+                contents: targetFileDiff ? reconstructMarkdownFromFileDiff(targetFileDiff) : "",
+              },
+        );
+      }
+      return { scopeKey: activeScopeKey, entries: next };
+    });
+    if (!enabling) return;
+    if (collapsedDiffFileKeys.has(fileKey)) {
+      setDiffFileCollapsed(fileKey, false);
+    }
+    if (lazySource) {
+      loadUnfoldedFile(filePath);
+    }
+    if (canLoadMarkdownFileContents && targetFileDiff) {
+      void loadMarkdownFileContents(targetFileDiff).then(
+        (loaded) => {
+          const contents = selectDiffMarkdownContents(targetFileDiff, loaded);
+          setMarkdownPreviewState((current) => {
+            if (current.scopeKey !== activeScopeKey || !current.entries.has(fileKey)) {
+              return current;
+            }
+            const next = new Map(current.entries);
+            next.set(fileKey, { status: "ready", contents });
+            return { scopeKey: activeScopeKey, entries: next };
+          });
+        },
+        () => {
+          const fallback = reconstructMarkdownFromFileDiff(targetFileDiff);
+          setMarkdownPreviewState((current) => {
+            if (current.scopeKey !== activeScopeKey || !current.entries.has(fileKey)) {
+              return current;
+            }
+            const next = new Map(current.entries);
+            next.set(fileKey, { status: "ready", contents: fallback });
+            return { scopeKey: activeScopeKey, entries: next };
+          });
+        },
+      );
+    }
+  });
+  const renderMarkdownPreview = (fileDiff: FileDiffMetadata, filePath: string, fileKey: string) => {
+    const repositoryFile = repositoryFileTarget(filePath);
+    const previewCwd = repositoryFile?.cwd ?? activeCwd;
+    const entry = markdownPreviewEntries.get(fileKey);
+    const loading = entry?.status === "loading";
+    const markdown =
+      entry?.status === "ready" ? entry.contents : reconstructMarkdownFromFileDiff(fileDiff);
+    return (
+      <DiffMarkdownPreview
+        filePath={filePath}
+        markdown={loading ? null : markdown}
+        loading={loading}
+        cwd={previewCwd}
+        threadRef={panelThreadRef ?? undefined}
+        environmentId={activeThread?.environmentId}
+        projectId={activeThread?.projectId}
+        workspaceMutationId={`${workspaceMutationId ?? ""}:${previewDataUpdatedAt}`}
+      />
+    );
+  };
 
   const toggleDiffFileCollapse = () => {
     codeViewScroll.discard();
@@ -2173,17 +2318,21 @@ export default function DiffPanel({
                     sectionId={reviewSection.id}
                     sectionTitle={reviewSection.title}
                     composerDraftTarget={composerDraftTarget}
-                    renderHeaderFilenameSuffix={(fileDiff) => {
+                    renderHeaderFilenameSuffix={(fileDiff, fileKey) => {
                       const path = resolveFileDiffPath(fileDiff);
                       const state = fileStates.get(path);
                       return (
                         <DiffFileHeaderSuffix
+                          fileKey={fileKey}
                           filePath={path}
                           workspaceRoot={activeCwd}
                           hasStat={fileStats.has(path)}
                           error={state?.error ?? false}
                           truncated={state?.truncated ?? false}
                           onRetry={retry}
+                          isMarkdown={isMarkdownPreviewFile(path)}
+                          markdownPreview={markdownPreviewFileKeys.has(fileKey)}
+                          onToggleMarkdownPreview={toggleMarkdownPreview}
                         />
                       );
                     }}
@@ -2208,6 +2357,8 @@ export default function DiffPanel({
                     onFileCollapsedChange={setDiffFileCollapsed}
                     imagePreviewPath={imagePreviewPath}
                     renderImagePreview={renderImagePreview}
+                    markdownPreviewFileKeys={markdownPreviewFileKeys}
+                    renderMarkdownPreview={renderMarkdownPreview}
                     renderHeaderPrefix={(fileDiff, fileKey, collapsed) => {
                       return (
                         <DiffFileCollapseToggle

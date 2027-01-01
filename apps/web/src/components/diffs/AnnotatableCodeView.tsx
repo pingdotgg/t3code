@@ -27,6 +27,7 @@ import {
 
 import { nextFileCommentId } from "../files/fileCommentAnnotations";
 import { DiffCommentAnnotation } from "./DiffCommentAnnotation";
+import { createPreviewFileDiff } from "./diffMarkdownPreview.logic";
 import { StyledDiffCodeView, type StyledDiffCodeViewOptions } from "./StyledDiffCodeView";
 
 interface DiffCommentAnnotationEntry {
@@ -40,6 +41,7 @@ interface DiffCommentAnnotationEntry {
 interface DiffCommentAnnotationGroup {
   entries: DiffCommentAnnotationEntry[];
   imagePath?: string;
+  markdownPreviewKey?: string;
 }
 
 type DiffCommentLineAnnotation = DiffLineAnnotation<DiffCommentAnnotationGroup>;
@@ -180,7 +182,7 @@ interface AnnotatableCodeViewProps {
   renderCodeViewFooter?: () => ReactNode;
   unsafeCSSExtra?: string;
   renderHeaderMetadata?: (fileDiff: FileDiffMetadata) => ReactNode;
-  renderHeaderFilenameSuffix: (fileDiff: FileDiffMetadata) => ReactNode;
+  renderHeaderFilenameSuffix: (fileDiff: FileDiffMetadata, fileKey: string) => ReactNode;
   renderHeaderPrefix: (
     fileDiff: FileDiffMetadata,
     fileKey: string,
@@ -190,6 +192,13 @@ interface AnnotatableCodeViewProps {
   /** Git sends no patch for an image, so its row can show the file at this path instead. */
   imagePreviewPath?: (fileDiff: FileDiffMetadata) => string | null;
   renderImagePreview?: (path: string) => ReactNode;
+  /** Files currently toggled to rendered markdown preview instead of diff lines. */
+  markdownPreviewFileKeys?: ReadonlySet<string>;
+  renderMarkdownPreview?: (
+    fileDiff: FileDiffMetadata,
+    filePath: string,
+    fileKey: string,
+  ) => ReactNode;
 }
 
 interface DiffSelectionContext {
@@ -217,6 +226,8 @@ export function AnnotatableCodeView({
   onFileCollapsedChange,
   imagePreviewPath,
   renderImagePreview,
+  markdownPreviewFileKeys,
+  renderMarkdownPreview,
 }: AnnotatableCodeViewProps) {
   const addReviewComment = useComposerDraftStore((store) => store.addReviewComment);
   const removeReviewComment = useComposerDraftStore((store) => store.removeReviewComment);
@@ -321,39 +332,55 @@ export function AnnotatableCodeView({
   }
   const items: CodeViewDiffItem<DiffCommentAnnotationGroup>[] = files.map(
     ({ fileDiff, filePath, fileKey, fileVersion, collapsed }) => {
-      const fileComments = commentsByFilePath?.get(filePath);
-      const hasDraftForFile = draftEntry !== null && draft?.fileKey === fileKey;
-      const imagePath = imagePreviewPath?.(fileDiff) ?? null;
+      const isMarkdownPreview = markdownPreviewFileKeys?.has(fileKey) === true;
+      const effectiveFileDiff = isMarkdownPreview ? createPreviewFileDiff(fileDiff) : fileDiff;
+      const fileComments = isMarkdownPreview ? undefined : commentsByFilePath?.get(filePath);
+      const hasDraftForFile =
+        !isMarkdownPreview && draftEntry !== null && draft?.fileKey === fileKey;
+      const imagePath = isMarkdownPreview ? null : (imagePreviewPath?.(fileDiff) ?? null);
       let annotations: DiffCommentLineAnnotation[];
-      if (fileComments === undefined && !hasDraftForFile && imagePath === null) {
+      if (
+        fileComments === undefined &&
+        !hasDraftForFile &&
+        imagePath === null &&
+        !isMarkdownPreview
+      ) {
         annotations = EMPTY_ANNOTATIONS;
       } else {
         annotations = [];
-        if (fileComments !== undefined) {
-          for (const comment of fileComments) {
-            const range = restoreDiffReviewCommentRange(fileDiff, comment);
-            if (!range) continue;
-            pushAnnotationEntry(annotations, range, {
-              id: comment.id,
-              kind: "comment",
-              range,
-              rangeLabel: comment.rangeLabel,
-              text: comment.text,
-            });
-          }
-        }
-        if (hasDraftForFile && draftEntry !== null) {
-          annotations.push(draftEntry);
-        }
-        if (imagePath !== null) {
+        if (isMarkdownPreview) {
           annotations.push({
             side: "additions" as const,
             lineNumber: 0,
-            metadata: { entries: [], imagePath },
+            metadata: { entries: [], markdownPreviewKey: fileKey },
           });
+        } else {
+          if (fileComments !== undefined) {
+            for (const comment of fileComments) {
+              const range = restoreDiffReviewCommentRange(fileDiff, comment);
+              if (!range) continue;
+              pushAnnotationEntry(annotations, range, {
+                id: comment.id,
+                kind: "comment",
+                range,
+                rangeLabel: comment.rangeLabel,
+                text: comment.text,
+              });
+            }
+          }
+          if (hasDraftForFile && draftEntry !== null) {
+            annotations.push(draftEntry);
+          }
+          if (imagePath !== null) {
+            annotations.push({
+              side: "additions" as const,
+              lineNumber: 0,
+              metadata: { entries: [], imagePath },
+            });
+          }
         }
       }
-      let versionInput = `${fileVersion}:${collapsed ? "1" : "0"}:${imagePath ?? ""}:`;
+      let versionInput = `${fileVersion}:${collapsed ? "1" : "0"}:${isMarkdownPreview ? "md" : ""}:${imagePath ?? ""}:`;
       if (annotations.length > 0) {
         let firstEntry = true;
         for (const annotation of annotations) {
@@ -366,7 +393,7 @@ export function AnnotatableCodeView({
       return {
         id: fileKey,
         type: "diff",
-        fileDiff,
+        fileDiff: effectiveFileDiff,
         annotations,
         collapsed,
         version: fnv1a32(versionInput),
@@ -431,7 +458,9 @@ export function AnnotatableCodeView({
       {...(renderHeaderMetadata
         ? {
             renderHeaderMetadata: (item: CodeViewItem<DiffCommentAnnotationGroup>) =>
-              item.type === "diff" ? renderHeaderMetadata(item.fileDiff) : null,
+              item.type === "diff"
+                ? renderHeaderMetadata(filesByKey.get(item.id)?.fileDiff ?? item.fileDiff)
+                : null,
           }
         : {})}
       {...(renderCodeViewFooter ? { renderCodeViewFooter } : {})}
@@ -447,14 +476,26 @@ export function AnnotatableCodeView({
           onFileCollapsedChange(nextItem.id, nextItem.collapsed === true),
       }}
       renderHeaderFilenameSuffix={(item) =>
-        item.type === "diff" ? renderHeaderFilenameSuffix(item.fileDiff) : null
+        item.type === "diff"
+          ? renderHeaderFilenameSuffix(filesByKey.get(item.id)?.fileDiff ?? item.fileDiff, item.id)
+          : null
       }
       renderHeaderPrefix={(item) =>
         item.type === "diff"
-          ? renderHeaderPrefix(item.fileDiff, item.id, item.collapsed === true)
+          ? renderHeaderPrefix(
+              filesByKey.get(item.id)?.fileDiff ?? item.fileDiff,
+              item.id,
+              item.collapsed === true,
+            )
           : null
       }
       renderAnnotation={(...[annotation]) => {
+        if (annotation.metadata.markdownPreviewKey !== undefined) {
+          const file = filesByKey.get(annotation.metadata.markdownPreviewKey);
+          return file
+            ? (renderMarkdownPreview?.(file.fileDiff, file.filePath, file.fileKey) ?? null)
+            : null;
+        }
         if (annotation.metadata.imagePath !== undefined) {
           return renderImagePreview?.(annotation.metadata.imagePath) ?? null;
         }
