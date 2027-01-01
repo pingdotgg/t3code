@@ -13,8 +13,10 @@ import { serverEnvironment } from "../../state/server.ts";
 import type { ScopedMobileSettingsTarget } from "./scopedServerSettings.ts";
 
 /** Every save that sends a setting whole goes through this, so none is built from older settings. */
-export const queueSettingsSave = createSettingsSaveQueue((environmentId) =>
-  appAtomRegistry.get(serverEnvironment.settingsValueAtom(environmentId)),
+export const queueSettingsSave = createSettingsSaveQueue(
+  (environmentId) => appAtomRegistry.get(serverEnvironment.settingsValueAtom(environmentId)),
+  (environmentId, onPush) =>
+    appAtomRegistry.subscribe(serverEnvironment.settingsValueAtom(environmentId), onPush),
 );
 
 /** Resolves what to show when a write did not land, or null once all did. */
