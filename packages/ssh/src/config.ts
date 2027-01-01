@@ -406,11 +406,16 @@ export const discoverSshHosts = Effect.fnUntraced(
     const knownHosts = yield* readKnownHosts(path.join(sshDirectory, "known_hosts"));
     const discovered = new Map<string, DesktopDiscoveredSshHost>();
 
+    // Omit the default. A null hint means the config could not be evaluated statically.
+    const portHint = (port: string) =>
+      port === "22" ? {} : { configuredPort: port === "*" ? null : Number(port) };
+
+    const portRules = hostNameRules.filter((rule) => rule.directive !== "hostname");
     const configuredNames = new Set<string>();
     const configuredDestinations = new Set<string>();
     for (const alias of configAliases) {
       const hostname = resolveConfiguredHostname(alias, hostNameRules);
-      const port = resolveConfiguredPort(alias, hostNameRules);
+      const port = resolveConfiguredPort(alias, portRules);
       for (const name of hostname === null ? [alias] : [alias, hostname]) {
         configuredNames.add(name.toLowerCase());
         configuredDestinations.add(`${name.toLowerCase()}\u0000${port}`);
@@ -420,6 +425,7 @@ export const discoverSshHosts = Effect.fnUntraced(
         hostname: hostname ?? alias,
         username: null,
         port: null,
+        ...portHint(port),
         source: "ssh-config",
       });
     }
@@ -440,6 +446,7 @@ export const discoverSshHosts = Effect.fnUntraced(
         hostname,
         username: null,
         port,
+        ...portHint(resolveConfiguredPort(hostname, portRules)),
         source: "known-hosts",
       });
     }

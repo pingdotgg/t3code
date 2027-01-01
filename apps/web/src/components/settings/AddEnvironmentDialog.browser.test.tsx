@@ -1,3 +1,7 @@
+import { SshConnectionProfile, SshConnectionTarget } from "@t3tools/client-runtime/connection";
+import type { DesktopDiscoveredSshHost } from "@t3tools/contracts/ipc";
+import * as Option from "effect/Option";
+import type { EnvironmentPresentation } from "~/state/environments";
 import * as Atom from "effect/reactivity/Atom";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import type { AtomCommandResult } from "@t3tools/client-runtime/state/runtime";
@@ -15,6 +19,7 @@ const mocks = vi.hoisted(() => ({
   connectPairing: vi.fn<(input: unknown) => Promise<AtomCommandResult<void, Error>>>(async () =>
     AsyncResult.success(undefined),
   ),
+  hosts: [] as DesktopDiscoveredSshHost[],
   refresh: () => {},
 }));
 
@@ -30,7 +35,7 @@ vi.mock(import("~/connection/onboarding"), async (original) => ({
 vi.mock(import("~/state/query"), async (original) => ({
   ...(await original()),
   useEnvironmentQuery: (() => ({
-    data: [],
+    data: mocks.hosts,
     isPending: false,
     error: null,
     refresh: mocks.refresh,
@@ -49,7 +54,13 @@ import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { AddEnvironmentPrefill } from "~/state/linkedThreadView";
 import { AddEnvironmentDialog } from "./AddEnvironmentDialog";
 
-function Owner({ prefill = null }: { readonly prefill?: AddEnvironmentPrefill | null }) {
+function Owner({
+  prefill = null,
+  savedEnvironments = [],
+}: {
+  readonly prefill?: AddEnvironmentPrefill | null;
+  readonly savedEnvironments?: ReadonlyArray<EnvironmentPresentation>;
+}) {
   const [open, setOpen] = useState(prefill !== null);
   const [error, setError] = useState<string | null>(null);
   return (
@@ -59,7 +70,7 @@ function Owner({ prefill = null }: { readonly prefill?: AddEnvironmentPrefill | 
         prefill={prefill}
         routeTarget={null}
         error={error}
-        savedEnvironments={[]}
+        savedEnvironments={savedEnvironments}
         onOpenChange={setOpen}
         onErrorChange={setError}
       />
@@ -67,10 +78,11 @@ function Owner({ prefill = null }: { readonly prefill?: AddEnvironmentPrefill | 
   );
 }
 
-function setup() {
+function setup(bridge = {}) {
+  mocks.hosts = [];
   mocks.connectSshEnvironment.mockClear();
   mocks.connectPairing.mockClear();
-  return stubGlobal("desktopBridge", {});
+  return stubGlobal("desktopBridge", bridge);
 }
 
 const remoteCard = () => page.getByRole("button", { name: /Remote link/ });
@@ -125,6 +137,74 @@ describe("AddEnvironmentDialog", () => {
       expectedEnvironmentId: vm,
     });
   });
+
+  it.each([
+    [2223, 2222, "ssh-config"],
+    [2222, 2222, "ssh-config"],
+    [2223, 2200, "ssh-config"],
+    [2222, 22, "known-hosts"],
+    [2223, 22, "known-hosts"],
+  ] as const)(
+    "keeps the other SSH suggestion after saving %i with OpenSSH resolving %i (%s)",
+    async (port, resolvedPort, source) => {
+      const host = { alias: "box", hostname: "box.example", username: "dev" };
+      const resolveSshHost = vi.fn(async () => ({ ...host, port: resolvedPort }));
+      using _bridge = setup({ resolveSshHost });
+      mocks.hosts = [
+        source === "ssh-config"
+          ? { ...host, username: null, port: null, configuredPort: 2222, source }
+          : { alias: "box", hostname: "box", username: null, port: 2222, source },
+        { alias: "box", hostname: "box", username: null, port: 2223, source: "known-hosts" },
+      ];
+      const connection = {
+        environmentId: EnvironmentId.make("box"),
+        label: "box",
+        connectionId: "ssh",
+      };
+      const saved: EnvironmentPresentation = {
+        environmentId: connection.environmentId,
+        label: connection.label,
+        displayUrl: null,
+        relayManaged: false,
+        pinned: false,
+        entry: {
+          target: new SshConnectionTarget(connection),
+          profile: Option.some(
+            new SshConnectionProfile({
+              ...connection,
+              target: { ...host, port },
+            }),
+          ),
+          alternateRoutes: [],
+          enabled: true,
+        },
+        connection: { phase: "available", error: null, traceId: null },
+        serverConfig: null,
+        refusedRouteIds: [],
+      };
+      await using _screen = await render(<Owner savedEnvironments={[saved]} />);
+
+      await openDialogOnSsh();
+      await userEvent.click(page.getByPlaceholder("Search hosts or type devbox"));
+      const first = source === "ssh-config" ? "box.example" : "box:2222";
+      const sibling = page.getByText(port === 2223 ? first : "box:2223");
+      expect(resolveSshHost).not.toHaveBeenCalled();
+      await expect.element(sibling).toBeVisible();
+      await expect
+        .element(page.getByText(port === 2223 ? "box:2223" : first))
+        .not.toBeInTheDocument();
+      await userEvent.click(sibling);
+      await vi.waitFor(() =>
+        expect(mocks.connectSshEnvironment).toHaveBeenCalledWith({
+          label: "",
+          target: {
+            ...host,
+            port: port === 2222 ? 2223 : source === "ssh-config" ? resolvedPort : 2222,
+          },
+        }),
+      );
+    },
+  );
 
   it("reopens on Remote link after adding an SSH environment", async () => {
     using _bridge = setup();

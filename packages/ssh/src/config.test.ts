@@ -2,6 +2,8 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import { DesktopDiscoveredSshHostSchema } from "@t3tools/contracts/ipc";
+import * as Schema from "effect/Schema";
 import * as Path from "effect/Path";
 
 import { discoverSshHosts, parseKnownHosts } from "./config.ts";
@@ -116,6 +118,46 @@ describe("ssh config", () => {
           source: "ssh-config",
         },
       ]);
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("keeps config port hints separate from explicit known_hosts ports across IPC", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const homeDir = yield* makeTempHomeDir();
+      const dir = path.join(homeDir, ".ssh");
+      yield* fs.makeDirectory(dir);
+      yield* fs.writeFileString(
+        path.join(dir, "config"),
+        "Host box\n HostName box.example\n Port 2222\nHost *.lab\n Port 2200\n",
+      );
+      yield* fs.writeFileString(
+        path.join(dir, "known_hosts"),
+        [
+          "[box]:2222",
+          "[box.example]:2222",
+          "[box]:2223",
+          "[box]:2223",
+          "other.lab",
+          "[other.lab]:22",
+        ]
+          .map((name) => name + " ssh-ed25519 AAAA")
+          .join("\n"),
+      );
+      const hosts = yield* discoverSshHosts({ homeDir });
+      const schema = Schema.Array(DesktopDiscoveredSshHostSchema);
+      const encoded = yield* Schema.encodeEffect(schema)(hosts);
+      const decoded = yield* Schema.decodeEffect(schema)(encoded);
+      assert.deepEqual(
+        decoded.map((h) => [h.source, h.alias, h.hostname, h.port, h.configuredPort]),
+        [
+          ["ssh-config", "box", "box.example", null, 2222],
+          ["known-hosts", "box", "box", 2223, 2222],
+          ["known-hosts", "other.lab", "other.lab", null, 2200],
+          ["known-hosts", "other.lab", "other.lab", 22, 2200],
+        ],
+      );
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 
