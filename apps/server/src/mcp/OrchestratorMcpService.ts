@@ -4249,6 +4249,19 @@ const make = Effect.gen(function* () {
             "Thread creation requires an active run owned by this MCP provider session.",
           );
         }
+        // Checked for the whole batch first, so a refusal creates nothing.
+        if (
+          input.threads.some(
+            ({ target }) =>
+              PeerForwarding.remoteTarget(scope, target?.environmentId) !== undefined ||
+              (target?.projectId !== undefined && target.projectId !== parent.thread.projectId),
+          )
+        ) {
+          return yield* failure(
+            "invalid_request",
+            "create_threads makes threads in this thread's project. Omit target.projectId and target.environmentId, or use t3_thread_launch with projectId or environmentId for another one.",
+          );
+        }
         const parentNodeId = parentRun.rootNodeId;
         const providers = yield* loadProviders;
         const cwd = yield* parentWorkspaceCwd(parent);

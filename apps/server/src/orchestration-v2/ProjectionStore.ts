@@ -977,6 +977,7 @@ export interface ProjectionStoreV2Shape {
       readonly threadId: ThreadId;
       readonly parentThreadId: ThreadId;
       readonly projectId: ProjectId;
+      readonly sideChat: boolean;
     }>,
     ProjectionStoreV2Error
   >;
@@ -10701,9 +10702,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         readonly thread_id: string;
         readonly parent_thread_id: string;
         readonly project_id: string;
+        readonly side_chat: number | null;
       }>`SELECT
           t.thread_id,
           t.project_id,
+          json_extract(t.payload_json, '$.lineage.sideChat') AS side_chat,
           json_extract(t.payload_json, '$.lineage.parentThreadId') AS parent_thread_id
         FROM orchestration_v2_projection_threads t
         WHERE CASE WHEN json_valid(t.payload_json)
@@ -10722,6 +10725,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             threadId: ThreadId.make(row.thread_id),
             parentThreadId: ThreadId.make(row.parent_thread_id),
             projectId: ProjectId.make(row.project_id),
+            sideChat: row.side_chat === 1,
           })),
         ),
         Effect.mapError(controlReadError(threadId)),

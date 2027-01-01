@@ -327,7 +327,6 @@ function worktreeSettlementChain(
     if (
       parent === undefined ||
       chain.some((member) => member.id === parent.id) ||
-      parent.projectId !== thread.projectId ||
       parent.lineage.rootThreadId !== thread.lineage.rootThreadId ||
       !threadIdle(parent, now, settings)
     )
@@ -2778,7 +2777,13 @@ const make = Effect.gen(function* () {
               if (parent === undefined || seen.has(parent.id)) break;
               seen.add(parent.id);
               child = parent;
-              if (parent.branch === null || parent.branch === thread.branch) continue;
+              // Another project's branch of the same name is unrelated work.
+              if (
+                parent.branch === null ||
+                parent.branch === thread.branch ||
+                parent.projectId !== thread.projectId
+              )
+                continue;
               const pullRequest = yield* gitManager.branchPullRequest(
                 { cwd: worktreePath, branch: parent.branch },
                 { refresh: true, retryFailure: trigger === "manual", includeHeadRepository: true },

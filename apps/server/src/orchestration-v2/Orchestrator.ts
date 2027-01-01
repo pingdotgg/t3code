@@ -21667,6 +21667,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ? threadDispatch.withDeletionLock(cascade)
         : cascade;
     }
+    if (command.type === "delegated_task.request" && command.projectId !== undefined)
+      return yield* threadDispatch.withProjectLock(command.projectId, dispatch);
     // Taken before the lineage read, so a message whose read yields keeps its
     // place ahead of later messages to the same thread.
     const message =

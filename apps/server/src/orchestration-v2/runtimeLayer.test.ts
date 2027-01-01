@@ -1049,10 +1049,11 @@ it.layer(layerProjectDeletionTest)("project deletion during thread commands", (i
       const projects = yield* ProjectService.ProjectService;
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const eventSink = yield* EventSink.EventSinkV2;
-      const [home, away, third] = ["home", "away", "third"].map((name) =>
+      const executor = yield* ThreadCommandExecutor.ThreadCommandExecutor;
+      const [home, away, third, closing] = ["home", "away", "third", "closing"].map((name) =>
         ProjectId.make(`cross-${name}`),
-      ) as [ProjectId, ProjectId, ProjectId];
-      for (const projectId of [home, away, third])
+      ) as [ProjectId, ProjectId, ProjectId, ProjectId];
+      for (const projectId of [home, away, third, closing])
         yield* projects.create({
           commandId: CommandId.make(projectId),
           projectId,
@@ -1144,14 +1145,52 @@ it.layer(layerProjectDeletionTest)("project deletion during thread commands", (i
       });
       assert.equal(child.lineage.parentThreadId, parentId);
       const grandchild = yield* delegate(child.id, third, "cross-grandchild");
+      const deletedAt = (threadId: ThreadId) =>
+        Effect.map(orchestrator.getThreadProjection(threadId), ({ thread }) => thread.deletedAt);
+
+      // Removing the destination waits for a child that was admitted but not yet committed.
+      const admitted = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      const removalQueued = yield* Deferred.make<void>();
+      const { commitCommand } = eventSink;
+      const { withProjectLock } = executor;
+      const commitSpy = vi
+        .spyOn(eventSink, "commitCommand")
+        .mockImplementation((input) =>
+          input.commandId === "cross-late"
+            ? Deferred.succeed(admitted, undefined).pipe(
+                Effect.andThen(Deferred.await(release)),
+                Effect.andThen(commitCommand(input)),
+              )
+            : commitCommand(input),
+        );
+      const late = yield* Effect.gen(function* () {
+        const delegating = yield* delegate(parentId, closing, "cross-late").pipe(
+          Effect.forkChild({ startImmediately: true }),
+        );
+        yield* Deferred.await(admitted);
+        const observe: typeof withProjectLock = (key, effect) =>
+          Effect.andThen(Deferred.succeed(removalQueued, undefined), withProjectLock(key, effect));
+        yield* Effect.acquireRelease(
+          Effect.sync(() => vi.spyOn(executor, "withProjectLock").mockImplementation(observe)),
+          (spy) => Effect.sync(() => spy.mockRestore()),
+        );
+        const removing = yield* projects
+          .delete({ commandId: CommandId.make("cross-close"), projectId: closing, force: true })
+          .pipe(Effect.forkChild({ startImmediately: true }));
+        yield* Effect.raceFirst(Deferred.await(removalQueued), Fiber.await(removing));
+        yield* Deferred.succeed(release, undefined);
+        const late = yield* Fiber.join(delegating);
+        yield* Fiber.join(removing);
+        return late;
+      }).pipe(Effect.scoped, Effect.ensuring(Effect.sync(() => commitSpy.mockRestore())));
+      assert.isNotNull(yield* deletedAt(late.id));
 
       yield* projects.delete({
         commandId: CommandId.make("cross-remove"),
         projectId: home,
         force: true,
       });
-      const deletedAt = (threadId: ThreadId) =>
-        Effect.map(orchestrator.getThreadProjection(threadId), ({ thread }) => thread.deletedAt);
       assert.isNotNull(yield* deletedAt(child.id));
       assert.isNotNull(yield* deletedAt(grandchild.id));
       assert.isNull(yield* deletedAt(bystanderId));
@@ -6312,6 +6351,13 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
       assert.equal(side?.lineage.parentThreadId, parentId);
       assert.isTrue(side?.lineage.sideChat);
       assert.equal((yield* shellOf(parentId))?.projectId, projectId);
+
+      yield* (yield* ProjectService.ProjectService).delete({
+        commandId: CommandId.make("side-recovery-remove"),
+        projectId,
+        force: true,
+      });
+      assert.isNull((yield* orchestrator.getThreadProjection(threadId)).thread.deletedAt);
     }).pipe(Effect.scoped),
   );
 

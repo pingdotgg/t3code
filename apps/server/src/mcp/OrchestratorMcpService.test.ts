@@ -3394,10 +3394,27 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
             attachments: [],
             dispatchMode: { type: "start_immediately" },
           });
+          const here = { projectId, environmentId: scope.environmentId };
           const request = {
-            threads: [{ target: { driverKind: driver, model } }],
+            threads: [{ target: { driverKind: driver, model, ...here } }],
             clientRequestId: "create-retry",
           };
+          // A batch naming another project or machine is refused whole, never created here.
+          for (const elsewhere of [
+            { projectId: ProjectId.make("project:elsewhere") },
+            { environmentId: EnvironmentId.make("environment:elsewhere") },
+          ]) {
+            const refused = yield* service
+              .createThreads(scope, {
+                threads: [
+                  ...request.threads,
+                  { target: { driverKind: driver, model, ...elsewhere } },
+                ],
+              })
+              .pipe(Effect.flip);
+            assert.equal(refused.code, "invalid_request");
+          }
+          assert.equal((yield* service.listThreads(scope, {})).total, 1);
           const first = yield* service.createThreads(scope, request);
           const child = first.threads[0]!;
           const selection = parentEnabled
