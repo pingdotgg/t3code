@@ -188,7 +188,18 @@ describe("directive copy adapter", () => {
 });
 
 describe("markdownWithCodexArtifactTemplateNames", () => {
+  it.each(["<strong>Saved</strong>", '<span title="a > b">Saved</span>', "<br> Saved"])(
+    "names a template immediately after inline HTML: %s",
+    (line) => {
+      expect(markdownWithCodexArtifactTemplateNames(`${line}\n${ARTIFACT_TEMPLATE}`, mSource)).toBe(
+        `${line}\n\n**Hello World**  \nDocument template\n`,
+      );
+    },
+  );
+
   it.each([
+    `<div>Saved</div>\n${ARTIFACT_TEMPLATE}`,
+    `<span title="a > b">\n${ARTIFACT_TEMPLATE}\n</span>`,
     `<div hidden>\n${ARTIFACT_TEMPLATE}\nInternal notes\n</div>`,
     `<pre>\n\n${ARTIFACT_TEMPLATE}\n</pre>`,
     `<div hidden>\n<!-- note --> tail\n${ARTIFACT_TEMPLATE}\n</div>`,
