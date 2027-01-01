@@ -1,5 +1,6 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { KiroSettings } from "@t3tools/provider-kiro/settings";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -11,6 +12,8 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import { checkKiroProviderStatus } from "@t3tools/provider-kiro/testing";
+
+import { mergeProviderSnapshot } from "./ProviderRegistry.ts";
 
 const encoder = new TextEncoder();
 const settings = Schema.decodeSync(KiroSettings)({ enabled: true });
@@ -152,21 +155,22 @@ describe("KiroProvider", () => {
   );
 
   // Shape of `kiro-cli chat --list-models --format json` on Kiro CLI 2.27.0, trimmed to three models.
-  const KIRO_MODEL_LIST = JSON.stringify({
-    models: [
-      { model_name: "auto", model_id: "auto", description: "Models chosen by task" },
-      { model_name: "claude-sonnet-4.5", model_id: "claude-sonnet-4.5" },
-      { model_name: "claude-haiku-4.5", model_id: "claude-haiku-4.5" },
-    ],
-    default_model: "auto",
-  });
+  const kiroModelList = (defaultModel = "auto") =>
+    JSON.stringify({
+      models: [
+        { model_name: "auto", model_id: "auto", description: "Models chosen by task" },
+        { model_name: "claude-sonnet-4.5", model_id: "claude-sonnet-4.5" },
+        { model_name: "claude-haiku-4.5", model_id: "claude-haiku-4.5" },
+      ],
+      default_model: defaultModel,
+    });
 
   it.effect("lists the signed-in account's models with auto as the Kiro default", () =>
     Effect.gen(function* () {
       const { snapshot } = yield* check({
         "--version": { stdout: "kiro-cli 2.27.0\n", code: 0 },
         "whoami --format json": { stdout: '{"accountType":"SocialGitHub"}\n', code: 0 },
-        "chat --list-models --format json": { stdout: `${KIRO_MODEL_LIST}\n`, code: 0 },
+        "chat --list-models --format json": { stdout: `${kiroModelList()}\n`, code: 0 },
       });
       assert.deepEqual(
         snapshot.models.map((model) => [model.slug, model.name, model.isDefault === true]),
@@ -179,13 +183,33 @@ describe("KiroProvider", () => {
     }),
   );
 
+  it.effect("does not restore the new Kiro default as a second model after refresh", () =>
+    Effect.gen(function* () {
+      const probe = (stdout: string) =>
+        check({
+          "--version": { stdout: "kiro-cli 2.27.0\n", code: 0 },
+          "whoami --format json": { stdout: '{"accountType":"SocialGitHub"}\n', code: 0 },
+          "chat --list-models --format json": { stdout, code: 0 },
+        }).pipe(
+          Effect.map(({ snapshot }) => ({
+            ...snapshot,
+            driver: ProviderDriverKind.make("kiro"),
+            instanceId: ProviderInstanceId.make("kiro"),
+          })),
+        );
+      const previous = yield* probe(kiroModelList());
+      const next = yield* probe(kiroModelList("claude-sonnet-4.5"));
+      assert.deepEqual(mergeProviderSnapshot(previous, next).models, next.models);
+    }),
+  );
+
   it.effect("gives every model, custom ones too, the agent picker Kiro's template lists", () =>
     Effect.gen(function* () {
       const { snapshot } = yield* check(
         {
           "--version": { stdout: "kiro-cli 2.27.0\n", code: 0 },
           "whoami --format json": { stdout: '{"accountType":"SocialGitHub"}\n', code: 0 },
-          "chat --list-models --format json": { stdout: KIRO_MODEL_LIST, code: 0 },
+          "chat --list-models --format json": { stdout: kiroModelList(), code: 0 },
         },
         {
           template: {
@@ -229,7 +253,7 @@ describe("KiroProvider", () => {
       const { snapshot, invoked } = yield* check({
         "--version": { stdout: "kiro-cli 2.27.0\n", code: 0 },
         "whoami --format json": { stdout: '{"account":null}\n', code: 1 },
-        "chat --list-models --format json": { stdout: `${KIRO_MODEL_LIST}\n`, code: 0 },
+        "chat --list-models --format json": { stdout: `${kiroModelList()}\n`, code: 0 },
       });
       assert.notInclude(invoked, "chat --list-models --format json");
       assert.deepEqual(

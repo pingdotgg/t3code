@@ -15,14 +15,24 @@ const decodeProviderStatusCache = Schema.decodeUnknownEffect(
   Schema.fromJsonString(ServerProviderSchema),
 );
 
+export function listedModelSlugs(provider: Pick<ServerProvider, "driver" | "models">) {
+  const slugs = new Set(provider.models.map((model) => model.slug));
+  // Kiro replaces the configured model's id with "default" and keeps the id as its alias.
+  if (provider.driver === "kiro") {
+    const current = provider.models.find((model) => model.isDefault);
+    for (const alias of current?.aliases ?? []) slugs.add(alias);
+  }
+  return slugs;
+}
+
 const mergeProviderModels = (
-  fallbackModels: ReadonlyArray<ServerProvider["models"][number]>,
+  fallback: ServerProvider,
   cachedModels: ReadonlyArray<ServerProvider["models"][number]>,
 ): ReadonlyArray<ServerProvider["models"][number]> => {
-  const fallbackSlugs = new Set(fallbackModels.map((model) => model.slug));
+  const fallbackSlugs = listedModelSlugs(fallback);
   // Settings already supply current custom models; cached rows could resurrect removed ones.
   return [
-    ...fallbackModels,
+    ...fallback.models,
     ...cachedModels.filter((model) => !model.isCustom && !fallbackSlugs.has(model.slug)),
   ];
 };
@@ -79,7 +89,7 @@ export const hydrateCachedProvider = (input: {
   }
 
   const { message: _fallbackMessage, ...fallbackWithoutMessage } = input.fallbackProvider;
-  const models = mergeProviderModels(input.fallbackProvider.models, input.cachedProvider.models);
+  const models = mergeProviderModels(input.fallbackProvider, input.cachedProvider.models);
   const hydratedProvider: ServerProvider = {
     ...fallbackWithoutMessage,
     models: input.fallbackProvider.auth.subscriptionSharing

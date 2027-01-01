@@ -48,6 +48,7 @@ import * as ProviderInstanceRegistryMutator from "./ProviderInstanceRegistryMuta
 import {
   hydrateCachedProvider,
   isCachedProviderCorrelated,
+  listedModelSlugs,
   orderProviderSnapshots,
   readProviderStatusCache,
   resolveProviderStatusCachePath,
@@ -391,7 +392,7 @@ const mergeProviderModels = (
         : {}),
     };
   });
-  const nextSlugs = new Set(nextModels.map((model) => model.slug));
+  const nextSlugs = listedModelSlugs(provider);
   return shouldRetainMissingModels
     ? [...mergedModels, ...retainablePreviousModels.filter((model) => !nextSlugs.has(model.slug))]
     : mergedModels;
