@@ -8,6 +8,10 @@ type SendOptions = Parameters<Send>[1];
 type SendCallback = NonNullable<Parameters<Send>[2]>;
 type SendData = Parameters<Send>[0];
 
+// The `ws` patch compresses frames up to this length without the libuv pool, which slow file calls
+// can occupy. A batch that starts small stays under it, or it and the pongs in it would wait.
+const SYNC_COMPRESSED_LENGTH = 1024;
+
 const rpcConnections = new WeakSet<NodeNet.Socket>();
 
 /** Only the RPC socket may be batched: previews and devices tunnel other programs' frames. */
@@ -40,6 +44,8 @@ class RpcFrameSocket extends NodeWS.WebSocket {
       typeof data !== "string" ||
       typeof options === "object" ||
       this.readyState !== NodeWS.WebSocket.OPEN ||
+      // Uncompressed frames are written at once, so waiting would only delay them.
+      this.extensions === "" ||
       !rpcConnections.has(connection as NodeNet.Socket)
     ) {
       this.sendQueued();
@@ -62,8 +68,10 @@ class RpcFrameSocket extends NodeWS.WebSocket {
     }
     // Each message brings a comma or the closing bracket; the last byte is the opening one.
     const bytes = Buffer.byteLength(data) + 1;
+    const startsSmall = (this.queued[0] ?? data).length <= SYNC_COMPRESSED_LENGTH;
     // As with split frames, a slow client must see a whole one before its liveness timeout.
-    if (this.queuedBytes + bytes + 1 > SOCKET_FRAME_PART_BYTES) this.sendQueued();
+    const limit = startsSmall ? SYNC_COMPRESSED_LENGTH : SOCKET_FRAME_PART_BYTES;
+    if (this.queuedBytes + bytes + 1 > limit) this.sendQueued();
     this.queued.push(data);
     this.queuedCallbacks.push(...callbacks);
     this.queuedBytes += bytes;
