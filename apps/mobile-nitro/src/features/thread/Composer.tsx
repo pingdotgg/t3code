@@ -1,4 +1,3 @@
-import { estimateDraftLines } from "@t3tools/client-runtime/composer-editor/draft-lines";
 import { leadingBoundary } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import { useAtomValue } from "@effect/atom-react";
 import {
@@ -796,14 +795,10 @@ export const Composer = memo(function Composer(props: {
     useAtomValue(preferencesAtom);
   // The draft's fitted text height, whether it has its own row above the controls (apps/mobile's
   // expanded editor), and the width it had inline, so a draft that fits there collapses again.
-  const [textSize, setTextSize] = useState(() => {
-    const rowWidth = sides.contentWidth - 2 * EXPANDED_TEXT_INSET;
-    const lines = estimateDraftLines(
-      draft,
-      Math.max(1, Math.floor(rowWidth / (FONT_SIZE / 2))),
-      Math.ceil(MAX_INPUT_HEIGHT / LINE_HEIGHT),
-    );
-    return { height: lines * LINE_HEIGHT, expanded: lines > 1, inlineWidth: 0 };
+  const [textSize, setTextSize] = useState({
+    height: LINE_HEIGHT,
+    expanded: false,
+    inlineWidth: 0,
   });
   const savingEdit = useQueuedRunEditSaving(props.threadRef);
   const editExitNotice = useQueuedEditExitNotice(props.run ? props.threadRef : null);

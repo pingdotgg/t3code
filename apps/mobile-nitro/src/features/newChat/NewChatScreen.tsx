@@ -60,6 +60,7 @@ import { KeyboardInset } from "../../ui/KeyboardInset.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useIOSChromePosture } from "../../ui/chromePosture.ts";
+import { useScreenSize } from "../thread/embedWidth.ts";
 import { useTheme } from "../../ui/theme.ts";
 import { alert, dismissKeyboard } from "../../ui/uikit.ts";
 import { changeRequestTermKind } from "../pull-requests/pullRequestPresentation.ts";
@@ -77,6 +78,8 @@ const HEADING_PROJECT_SLOT = "\uE000";
 // The hero sits a third of the way down the space above the composer, like apps/mobile; measured
 // against it, the composer's own top margin adds a little to the third.
 const HERO_RISE = 0.37;
+// Shorter than the phones without a home button, whose keyboard leaves the hero its room.
+const SHORT_SCREEN_HEIGHT = 750;
 
 /** apps/mobile's ComposerInlineControl: a quiet icon-and-label control above the draft. */
 function InlineControl(props: {
@@ -148,13 +151,18 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const [submitting, setSubmitting] = useState(false);
   const [openingScratch, setOpeningScratch] = useState(false);
-  // The Duo's keyboard (folded, or unfolded in landscape) leaves no room for the hero, so its pickers move above the draft
-  // like apps/mobile. Taller screens keep the hero; the keyboard's height is not known here.
+  // The keyboard leaves no room for the hero on a short screen or on the Duo (folded, or unfolded in
+  // landscape), so its pickers move above the draft like apps/mobile. Taller screens keep the hero;
+  // the keyboard's height is not known here.
   const [focused, setFocused] = useState(false);
   const posture = useIOSChromePosture();
+  const { height: screenHeight } = useScreenSize();
   // A sent draft keeps this layout until the thread replaces it, so the hero never returns.
   const editing =
-    (focused || submitting) && (posture === "duo-folded" || posture === "duo-unfolded-landscape");
+    (focused || submitting) &&
+    (posture === "duo-folded" ||
+      posture === "duo-unfolded-landscape" ||
+      screenHeight < SHORT_SCREEN_HEIGHT);
   const pendingScratchRef = useRef<AbortController | null>(null);
   useEffect(() => {
     const cancel = () => {
