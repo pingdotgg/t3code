@@ -93,9 +93,10 @@ const ROUTE_CHECK_HEAD_START_MS = 500;
 // even the one used last: a better-route check moves back to it if it answers.
 const NEARBY_ROUTE_GRACE_MS = 100;
 // A firewall drops requests to a closed port, so waiting for the saved address to fail takes the
-// whole request timeout. A healthy server answers sooner than this and is never searched for.
+// whole request timeout. Most servers answer sooner than this and are never searched for.
 const MOVED_SERVER_SEARCH_DELAY_MS = 1_000;
-// Ends with the check of a silent saved address, so searching adds no wait to it.
+// Ends with the check of a silent saved address, so searching adds no wait to it. After an address
+// that fails at once, the search can add this much to the attempt.
 const MOVED_SERVER_CHECK_TIMEOUT_MS = ROUTE_CHECK_TIMEOUT_MS - MOVED_SERVER_SEARCH_DELAY_MS;
 
 const TICKET_ADDRESS_TTL_NANOS = Duration.toNanosUnsafe("1 hour");
@@ -331,7 +332,8 @@ const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")(functi
     }
     if (stillSilent.length > 0) {
       for (const route of yield* Fiber.join(movedSearch)) {
-        const result = yield* attemptInTier(route);
+        // Not in the tier: its failure says nothing about the saved addresses still to try.
+        const result = yield* attempt(route, false);
         if (result._tag === "Success") return { ...result.success, refusedRouteIds };
         if (result.failure.reason === "unsupported") return yield* result.failure;
       }
@@ -732,6 +734,12 @@ export const make = Effect.gen(function* () {
       : yield* open(reportProgress, yield* ConnectionResolver.withTicket(socket));
   });
 
+  /** Only the environment's own server gives these, so it has not moved. */
+  const isFromRightServer = (error: ConnectionAttemptError) =>
+    isHostCredentialRefusal(error) ||
+    error.reason === "unsupported" ||
+    error.reason === "approval-pending";
+
   /** Opens a route nothing has checked, or its moved server when the saved address is silent. */
   const openUnchecked = Effect.fnUntraced(function* (
     entry: ConnectionCatalogEntry,
@@ -747,7 +755,7 @@ export const make = Effect.gen(function* () {
     const saved = yield* Effect.forkChild(prepare);
     const savedAnswered = Fiber.join(saved).pipe(
       Effect.asVoid,
-      Effect.catch((error) => (isHostCredentialRefusal(error) ? Effect.void : Effect.never)),
+      Effect.catch((error) => (isFromRightServer(error) ? Effect.void : Effect.never)),
       Effect.as(Option.none<ConnectionRoute>()),
     );
     const moved = yield* Effect.raceFirst(
@@ -771,17 +779,21 @@ export const make = Effect.gen(function* () {
     ).pipe(
       Scope.provide(movedScope),
       Effect.tap(() => Fiber.interrupt(saved)),
-      Effect.catch((error) =>
-        Scope.close(movedScope, Exit.fail(error)).pipe(
-          Effect.andThen(
-            openRoute(
-              reportProgress,
-              network,
-              route,
-              Fiber.join(saved).pipe(Effect.mapError(() => error)),
+      Effect.catch(
+        Effect.fnUntraced(function* (error) {
+          yield* Scope.close(movedScope, Exit.fail(error));
+          yield* reportProgress({ stage: "preparing", target: route.target });
+          // After a network change the address may be another machine's, so it is checked again.
+          const again = Deferred.isDoneUnsafe(network) ? prepare : Fiber.join(saved);
+          return yield* openRoute(
+            reportProgress,
+            network,
+            route,
+            again.pipe(
+              Effect.mapError((savedError) => (isFromRightServer(savedError) ? savedError : error)),
             ),
-          ),
-        ),
+          );
+        }),
       ),
     );
   });

@@ -1330,6 +1330,42 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
     },
   );
 
+  it.effect("[#19398] finds a server whose port another install took over", () => {
+    const saved = "http://100.101.102.54:3773";
+    const moved = "http://100.101.102.54:3774";
+    const box = Story.Host.define("env-taken-port", {
+      label: "Taken Port",
+      httpBaseUrl: saved,
+      aliasOrigins: [moved],
+    });
+    const otherInstall = Story.Host.define("env-other-install", {
+      label: "Other Install",
+      httpBaseUrl: "http://192.168.1.78:3773",
+    });
+
+    return Story.make({ name: "finds-server-behind-other-install", hosts: [box, otherInstall] })(
+      Story.Client.registerBearer(box),
+      Auth.seedDirectDpop(box, { accessToken: "direct-token", expiresInMs: 3_600_000 }),
+      Story.Client.awaitConnected(box, { minGeneration: 1 }),
+
+      Story.do("another install answers on the saved port", (state) => {
+        state.host(box).endpointBehavior(saved).descriptorOverride =
+          state.host(otherInstall).descriptor;
+      }),
+      Story.Client.restart(),
+      Connection.stepUntil(box, {
+        step: "500 millis",
+        maxSteps: 8,
+        preparedUrlIncludes: moved,
+        connected: true,
+      }),
+      Connection.expectState(box, {
+        phase: "connected",
+        prepared: { httpBaseUrlContains: moved },
+      }),
+    );
+  });
+
   it.effect("[#19398] does not send a reusable token to another port", () => {
     const saved = "http://100.101.102.53:3773";
     const other = "http://100.101.102.53:23773";
