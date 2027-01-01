@@ -2,19 +2,24 @@ import {
   ApplicationEventMetadata,
   ApplicationProjectEvent,
   type ApplicationStoredEvent,
+} from "@t3tools/contracts/applicationEvent";
+import {
   CommandId,
   EventId,
   IsoDateTime,
-  isKnownOrchestrationV2EventType,
   NonNegativeInt,
-  OrchestrationV2DomainEventJson,
-  OrchestrationV2StoredEvent,
   ProjectId,
-  StoredProjectIcon,
   ThreadId,
   TrimmedString,
+} from "@t3tools/contracts/baseSchemas";
+import {
+  isKnownOrchestrationV2EventType,
+  OrchestrationV2DomainEventJson,
+  OrchestrationV2DynamicToolInput,
+  OrchestrationV2StoredEvent,
   type OrchestrationV2DomainEvent,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import { StoredProjectIcon } from "@t3tools/contracts/project";
 import * as Context from "effect/Context";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -22,7 +27,7 @@ import type * as Statement from "effect/sql/Statement";
 import * as SqlSchema from "effect/sql/SqlSchema";
 import * as Effect from "effect/Effect";
 import * as DateTime from "effect/DateTime";
-import { identity } from "effect/Function";
+import * as Function from "effect/Function";
 import * as Layer from "effect/Layer";
 import * as PubSub from "effect/PubSub";
 import * as Option from "effect/Option";
@@ -42,12 +47,26 @@ import {
 /** Projection metadata rows: events at or below the pruned-through sequence may be gone. */
 export const EVENT_LOG_PRUNED_THROUGH = "event-log-pruned-through";
 export const EVENT_LOG_PRUNE_MARK = "event-log-prune-mark";
+/** One row per server run, in start order; its sequence is the log's head when that run began. */
+const EVENT_LOG_RUN_PREFIX = "event-log-run:";
+const RETAINED_EVENT_LOG_RUNS = 1_000;
 
 export type UnsequencedProjectEvent = ApplicationProjectEvent extends infer Event
   ? Event extends ApplicationProjectEvent
     ? Omit<Event, "sequence">
     : never
   : never;
+
+export interface PreparedAppend {
+  readonly inserts: ReadonlyArray<{
+    readonly statement: Statement.Statement<{ readonly sequence: number }>;
+    readonly payloadJson: string;
+  }>;
+  /** Builds the stored events from the rows each insert returned, in order. */
+  readonly stored: (
+    rows: ReadonlyArray<ReadonlyArray<unknown>>,
+  ) => ReadonlyArray<OrchestrationV2StoredEvent>;
+}
 
 export class OrchestrationEventStore extends Context.Service<
   OrchestrationEventStore,
@@ -72,6 +91,16 @@ export class OrchestrationEventStore extends Context.Service<
       },
       OrchestrationEventStoreError
     >;
+    /**
+     * The inserts of `appendAgentEvents`, for a caller that sends them with its own statements.
+     * Undefined when one insert needs the sequence of another; such events must be appended.
+     */
+    readonly prepareAppend: (input: {
+      readonly commandId?: CommandId;
+      readonly events: ReadonlyArray<OrchestrationV2DomainEvent>;
+      /** Replaces the ordinal of the event at the same index. */
+      readonly ordinals?: ReadonlyArray<Statement.Fragment | undefined>;
+    }) => Effect.Effect<PreparedAppend | undefined, OrchestrationEventStoreError>;
     readonly appendAgentEvents: (input: {
       readonly commandId?: CommandId;
       readonly events: ReadonlyArray<OrchestrationV2DomainEvent>;
@@ -121,6 +150,18 @@ export class OrchestrationEventStore extends Context.Service<
 
     /** Replay from a cursor below this misses pruned events; resync from a snapshot instead. */
     readonly prunedThroughSequence: Effect.Effect<number, OrchestrationEventStoreError>;
+
+    /** Names this server run's part of the log; clients keep it with the cursors they are sent. */
+    readonly eventLogId: string;
+
+    /**
+     * False when this log does not hold what the cursor's reader saw: the database was restored from
+     * a backup taken before it. A cursor without an id, from an older client, is trusted.
+     */
+    readonly holdsCursor: (cursor: {
+      readonly sequence: number;
+      readonly eventLogId: string | undefined;
+    }) => boolean;
 
     /** Unknown event types fail unless skipUnknownEventTypes logs and drops them; only client replay may opt in. */
     readonly readApplicationEvents: (input: {
@@ -216,10 +257,10 @@ const decodeV2StoredEventHeader = Schema.decodeUnknownEffect(
 const decodeJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
 const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
-// Trimming is idempotent and a UTC DateTime's toJSON writes the codec's ISO string, so these
-// encodings leave a freshly decoded value's JSON unchanged.
+// Trimming is idempotent, a UTC DateTime's toJSON writes the codec's ISO string, and a tool input's
+// default only applies on decode, so these encodings leave a freshly decoded value's JSON unchanged.
 const decodedJsonTransformations = new Set(
-  [TrimmedString, Schema.DateTimeUtcFromString].flatMap(
+  [TrimmedString, Schema.DateTimeUtcFromString, OrchestrationV2DynamicToolInput].flatMap(
     ({ ast }) => ast.encoding?.map(({ transformation }) => transformation) ?? [],
   ),
 );
@@ -416,6 +457,35 @@ const makeEventStore = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const committedEvents = yield* PubSub.unbounded<ApplicationStoredEvent>();
   const shellChanges = makeShellChangeLog();
+  // Recorded before this run appends: a cursor from the previous run is good up to here, and one
+  // from a run this database never recorded belongs to a history a restore dropped.
+  const runs = yield* Effect.gen(function* () {
+    yield* sql`
+      INSERT INTO orchestration_v2_projection_metadata (
+        projection_name, schema_version, last_sequence, updated_at
+      )
+      SELECT ${EVENT_LOG_RUN_PREFIX} || lower(hex(randomblob(8))), 1,
+        COALESCE((SELECT MAX(sequence) FROM orchestration_events), 0),
+        ${DateTime.formatIso(yield* DateTime.now)}
+    `;
+    return yield* sql<{ readonly id: string; readonly startedAfter: number }>`
+      SELECT substr(projection_name, ${EVENT_LOG_RUN_PREFIX.length + 1}) AS id,
+        last_sequence AS "startedAfter"
+      FROM orchestration_v2_projection_metadata
+      WHERE projection_name LIKE ${`${EVENT_LOG_RUN_PREFIX}%`}
+      ORDER BY rowid
+    `;
+  }).pipe(sql.withTransaction, Effect.orDie);
+  const eventLogId = runs.at(-1)!.id;
+  const runEnds = new Map(
+    runs.map((run, index) => [run.id, runs[index + 1]?.startedAfter ?? Infinity] as const),
+  );
+  if (runs.length > RETAINED_EVENT_LOG_RUNS) {
+    yield* sql`
+      DELETE FROM orchestration_v2_projection_metadata
+      WHERE projection_name = ${EVENT_LOG_RUN_PREFIX + runs[0]!.id}
+    `.pipe(Effect.orDie);
+  }
   const promptHints = new Map<string, number>();
   const hasPromptReference = sql`orchestration_events.event_type IN ('subagent.updated', 'turn-item.updated')
       AND json_type(orchestration_events.payload_json, '$.promptSequence') = 'integer'`;
@@ -547,11 +617,13 @@ const makeEventStore = Effect.gen(function* () {
         correlation_id
       FROM orchestration_events
       ${
-        // Otherwise the sequence index wins and command lookups scan every V2 event.
+        // Otherwise the sequence index wins, and command and thread lookups scan every V2 event.
         input.commandId !== undefined
           ? sql`INDEXED BY idx_orch_events_command_id`
           : input.onlyAgentEvents === true
-            ? sql``
+            ? input.threadId === undefined
+              ? sql``
+              : sql`INDEXED BY idx_orchestration_events_agent_stream_sequence`
             : sql`INDEXED BY idx_orchestration_events_application_high_water`
       }
       WHERE sequence > ${input.afterSequence}
@@ -674,6 +746,59 @@ const makeEventStore = Effect.gen(function* () {
     return { statement, promptKey, hint, event, payloadJson };
   });
 
+  const rememberPrompt = (
+    {
+      promptKey,
+      hint,
+    }: { readonly promptKey: string | undefined; readonly hint: number | undefined },
+    row: { readonly sequence: number; readonly stores_full_prompt?: number } | undefined,
+  ) => {
+    if (promptKey === undefined || row === undefined) return;
+    promptHints.delete(promptKey);
+    promptHints.set(
+      promptKey,
+      hint === undefined || row.stores_full_prompt === 1 ? row.sequence : hint,
+    );
+    if (promptHints.size > 4096) {
+      const oldest = promptHints.keys().next().value;
+      if (oldest !== undefined) promptHints.delete(oldest);
+    }
+  };
+
+  const prepareAppend: OrchestrationEventStore["Service"]["prepareAppend"] = Effect.fnUntraced(
+    function* ({ commandId, events, ordinals }) {
+      const prompts = new Set<string>();
+      const inserts: Array<NonNullable<Effect.Success<ReturnType<typeof prepareInsert>>>> = [];
+      for (const [i, event] of events.entries()) {
+        const insert = yield* prepareInsert(event, commandId, prompts, ordinals?.[i]);
+        if (insert === undefined) return undefined;
+        inserts.push(insert);
+      }
+      return {
+        inserts,
+        stored: (rows: ReadonlyArray<ReadonlyArray<unknown>>) =>
+          inserts.map((insert, i) => {
+            const row = rows[i]![0] as {
+              readonly sequence: number;
+              readonly stores_full_prompt?: number;
+              readonly ordinal?: number;
+            };
+            rememberPrompt(insert, row);
+            const { event } = insert;
+            return {
+              sequence: row.sequence,
+              commandId: commandId ?? null,
+              event:
+                event.type === "turn-item.updated" && row.ordinal !== undefined
+                  ? { ...event, payload: { ...event.payload, ordinal: row.ordinal } }
+                  : event,
+            };
+          }),
+      };
+    },
+    Effect.mapError(toPersistenceDecodeError("OrchestrationEventStore.prepareAppend")),
+  );
+
   const appendAgentEvents: OrchestrationEventStore["Service"]["appendAgentEvents"] =
     /* Each append runs under the EventStoreV2.append span. */
     Effect.fnUntraced(
@@ -693,24 +818,14 @@ const makeEventStore = Effect.gen(function* () {
             group.length === 1
               ? [yield* group[0]!.statement]
               : yield* sql.batch(group.map(({ statement }) => statement));
-          for (const [i, { event, promptKey, hint }] of group.entries()) {
+          for (const [i, insert] of group.entries()) {
             const row = results[i]?.[0];
-            if (promptKey !== undefined && row !== undefined) {
-              promptHints.delete(promptKey);
-              promptHints.set(
-                promptKey,
-                hint === undefined || row.stores_full_prompt === 1 ? row.sequence : hint,
-              );
-              if (promptHints.size > 4096) {
-                const oldest = promptHints.keys().next().value;
-                if (oldest !== undefined) promptHints.delete(oldest);
-              }
-            }
+            rememberPrompt(insert, row);
             const { sequence, commandId } = yield* decodeV2StoredEventHeader({
               sequence: row?.sequence,
               commandId: input.commandId ?? null,
             });
-            stored.push({ sequence, commandId, event });
+            stored.push({ sequence, commandId, event: insert.event });
           }
         }
         return stored;
@@ -763,7 +878,9 @@ const makeEventStore = Effect.gen(function* () {
     ).pipe(
       // Query the next page on the reader while this one decodes.
       Stream.bufferArray({ capacity: 1 }),
-      input?.skipUnknownEventTypes === true ? Stream.filterEffect(keepKnownEventTypeRow) : identity,
+      input?.skipUnknownEventTypes === true
+        ? Stream.filterEffect(keepKnownEventTypeRow)
+        : Function.identity,
       Stream.mapEffect((row) =>
         rowToV2StoredEvent(row).pipe(
           Effect.mapError(
@@ -901,7 +1018,9 @@ const makeEventStore = Effect.gen(function* () {
     ).pipe(
       // Query the next page on the reader while this one decodes.
       Stream.bufferArray({ capacity: 1 }),
-      input.skipUnknownEventTypes === true ? Stream.filterEffect(keepKnownEventTypeRow) : identity,
+      input.skipUnknownEventTypes === true
+        ? Stream.filterEffect(keepKnownEventTypeRow)
+        : Function.identity,
       Stream.mapEffect((row) =>
         rowToApplicationStoredEvent(row).pipe(
           Effect.mapError(
@@ -957,6 +1076,7 @@ const makeEventStore = Effect.gen(function* () {
       },
       Effect.mapError(toPersistenceDecodeError("OrchestrationEventStore.prepareProgressInsert")),
     ),
+    prepareAppend,
     appendAgentEvents,
     readAgentEvents,
     getAgentReplayStats,
@@ -964,6 +1084,9 @@ const makeEventStore = Effect.gen(function* () {
     latestAgentSequence,
     latestApplicationSequence,
     prunedThroughSequence,
+    eventLogId,
+    holdsCursor: (cursor) =>
+      cursor.eventLogId === undefined || cursor.sequence <= (runEnds.get(cursor.eventLogId) ?? -1),
     readApplicationEvents: catchUpApplicationEvents,
     shellChangesAfter: (afterSequence) =>
       Effect.sync(() => shellChanges.changesAfter(afterSequence)),

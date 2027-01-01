@@ -1,4 +1,5 @@
-import { makeProviderSettingsSchema, SourceControlProviderKind } from "@t3tools/contracts";
+import { makeProviderSettingsSchema } from "@t3tools/contracts/settings";
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import {
   buildCommitUrl,
   changeRequestUrlBelow,
@@ -14,12 +15,33 @@ import {
   remoteWebOrigin,
   type SourceControlAppSignIn,
 } from "@t3tools/source-control-core/shared/definition";
+import { tokenizeCliArgs } from "@t3tools/shared/cliArgs";
 
 import { gitHubMediaUrl, gitHubRawFileUrl } from "./gitHubMedia.ts";
 import { icon } from "./icon.ts";
 import { gitHubReferenceAutolinks } from "./referenceAutolinks.ts";
 
 const CHECKOUT_COMMAND = /^gh\s+(?:pr\s+(?:checkout|co)|co)\s+(.+)$/i;
+
+function checkoutCommandArgument(input: string) {
+  const args = tokenizeCliArgs(CHECKOUT_COMMAND.exec(input)?.[1]).values();
+  let reference: string | null = null;
+  for (const arg of args) {
+    if (arg === "-f" || arg === "--force" || arg === "--detach" || arg === "--recurse-submodules")
+      continue;
+    if (arg === "-b" || arg === "--branch" || arg === "--worktree") {
+      const value = args.next().value;
+      if (!value || value.startsWith("-")) return null;
+      continue;
+    }
+    if (arg.startsWith("--branch=") || arg.startsWith("--worktree=")) continue;
+    // Never drop a repository override and resolve its number against the current project.
+    if (arg.startsWith("-") || reference !== null) return null;
+    reference = arg;
+  }
+  return reference;
+}
+
 const CHANGE_REQUEST_REFERENCE =
   /^https?:\/\/[^/?#\s]+\/[^/\s]+\/[^/\s]+\/pull\/(\d+)(?:[/?#].*)?$/i;
 
@@ -29,7 +51,9 @@ const CHANGE_REQUEST_PATH = /^\/([^/]+\/[^/]+)\/pull\/(\d+)(?:\/|$)/u;
 const COMMIT_PATH =
   /^\/([^/]+\/[^/]+)\/(?:commit|pull\/\d+\/(?:commits|changes))\/([0-9a-f]+)\/?$/iu;
 const ISSUE_PATH = /^\/([^/]+\/[^/]+)\/issues\/(\d+)(?:\/|$)/u;
-const REPOSITORY_PAGE_PATH = /^\/([^/]+\/[^/]+)\/(?:tree|blob|pull|issues|commit)\/[^/]/u;
+// A repository is exactly two segments here, so its bare URL matches too and loses a `?tab=` suffix.
+const REPOSITORY_PAGE_PATH =
+  /^\/(?!(?:orgs|organizations|enterprises|settings|marketplace|sponsors|apps|topics|collections|users|pulls|issues)\/)([^/]+\/[^/]+)(?:\/?$|\/(?:tree|blob|blame|raw|archive|tarball|zipball|pulls?|stack|issues|commits?|compare|(?:releases|tags)(?:\.atom)?|branches|actions|runs|discussions|wiki|labels|milestones?|projects|packages|pkgs|queue|deployments|rules|settings|security|insights|pulse|graphs|network|activity|forks?|stargazers|watchers|custom-properties|attestations|edit|new|upload|delete|search|find|community|contribute|contributors|codespaces)(?:\/|$))/u;
 
 const KIND = SourceControlProviderKind.make("github");
 
@@ -107,8 +131,10 @@ export const definition = defineSourceControl({
   // project's host vouches for it as a GitHub Enterprise Server.
   parseIssueUrl: (url, known) =>
     known || isGitHubHost(url.hostname) ? parseIssuePath(url, ISSUE_PATH) : null,
-  repositoryUrlFromPage: (url) =>
-    isGitHubHost(url.hostname) ? repositoryUrlFromPagePath(url, REPOSITORY_PAGE_PATH) : null,
+  repositoryUrlFromPage: (url, known) =>
+    known || isGitHubHost(url.hostname)
+      ? repositoryUrlFromPagePath(url, REPOSITORY_PAGE_PATH)
+      : null,
   // GitHub writes every bare reference through `/issues/`, including pull requests.
   changeRequestUrlFromReferenceAutolink: (url) => {
     const match = isGitHubHost(url.hostname) ? ISSUE_PATH.exec(url.pathname) : null;
@@ -140,6 +166,8 @@ export const definition = defineSourceControl({
       ? null
       : new URL(`/${encodeURIComponent(login)}`, repositoryUrl).toString(),
   referenceAutolinks: gitHubReferenceAutolinks,
+  githubEmoji: true,
+  pageRelativeLinks: true,
   changeRequestChecksUrl: (changeRequestUrl) => `${changeRequestUrl.replace(/\/+$/u, "")}/checks`,
   changeRequestArtifactsUrl: (url) =>
     url.startsWith("https://github.com/") ? changeRequestUrlBelow(url, "artifacts") : null,
@@ -149,7 +177,7 @@ export const definition = defineSourceControl({
   changeRequestListScope: "host",
   hardLineBreaks: true,
   reviewSummaryRequired: () => false,
-  checkoutCommandArgument: (input) => CHECKOUT_COMMAND.exec(input)?.[1]?.trim() ?? null,
+  checkoutCommandArgument,
   isChangeRequestReference: (url) => CHANGE_REQUEST_REFERENCE.test(url),
   checkoutChangeRequestHost: (identity) => projectChangeRequestHost(identity, KIND),
   changeRequestHeadRef: (number) => `refs/pull/${number}/head`,

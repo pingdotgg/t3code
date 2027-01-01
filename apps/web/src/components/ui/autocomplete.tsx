@@ -4,12 +4,23 @@ import { ChevronsUpDownIcon, XIcon } from "lucide-react";
 import { cn } from "~/lib/utils";
 import { Input } from "~/components/ui/input";
 import { ScrollArea } from "~/components/ui/scroll-area";
+import { preventBaseUIModifiedNavKey } from "./combobox";
+import { PopupActionsProvider, renderWithCloseOnBack, usePopupActionsRef } from "./open-popups";
 import { usePortalContainer } from "./portal-container";
 
-const Autocomplete = AutocompletePrimitive.Root;
+// The cast keeps Base UI's overloads, which infer an item from flat or grouped `items`.
+const Autocomplete = ((props: AutocompletePrimitive.Root.Props<unknown>) => {
+  const actionsRef = usePopupActionsRef(props.actionsRef);
+  return (
+    <PopupActionsProvider value={actionsRef}>
+      <AutocompletePrimitive.Root {...props} actionsRef={actionsRef} />
+    </PopupActionsProvider>
+  );
+}) as typeof AutocompletePrimitive.Root;
 
 function AutocompleteInput({
   className,
+  onKeyDown,
   showTrigger = false,
   showClear = false,
   startAddon,
@@ -38,13 +49,17 @@ function AutocompleteInput({
       <AutocompletePrimitive.Input
         className={cn(
           startAddon &&
-            "data-[size=sm]:*:data-[slot=autocomplete-input]:ps-[calc(--spacing(7.5)-1px)] *:data-[slot=autocomplete-input]:ps-[calc(--spacing(8.5)-1px)] sm:data-[size=sm]:*:data-[slot=autocomplete-input]:ps-[calc(--spacing(7)-1px)] sm:*:data-[slot=autocomplete-input]:ps-[calc(--spacing(8)-1px)]",
+            "data-[size=sm]:*:data-[slot=autocomplete-input]:pl-[calc(--spacing(7.5)-1px)] *:data-[slot=autocomplete-input]:pl-[calc(--spacing(8.5)-1px)] sm:data-[size=sm]:*:data-[slot=autocomplete-input]:pl-[calc(--spacing(7)-1px)] sm:*:data-[slot=autocomplete-input]:pl-[calc(--spacing(8)-1px)]",
           sizeValue === "sm"
-            ? "has-[+[data-slot=autocomplete-trigger],+[data-slot=autocomplete-clear]]:*:data-[slot=autocomplete-input]:pe-6.5"
-            : "has-[+[data-slot=autocomplete-trigger],+[data-slot=autocomplete-clear]]:*:data-[slot=autocomplete-input]:pe-7",
+            ? "has-[+[data-slot=autocomplete-trigger],+[data-slot=autocomplete-clear]]:*:data-[slot=autocomplete-input]:pr-6.5"
+            : "has-[+[data-slot=autocomplete-trigger],+[data-slot=autocomplete-clear]]:*:data-[slot=autocomplete-input]:pr-7",
           className,
         )}
         data-slot="autocomplete-input"
+        onKeyDown={(event) => {
+          onKeyDown?.(event);
+          preventBaseUIModifiedNavKey(event);
+        }}
         render={<Input nativeInput size={sizeValue} />}
         {...props}
       />
@@ -98,6 +113,7 @@ function AutocompletePopup({
         anchor={anchor}
         className="z-[130] select-none data-anchor-hidden:pointer-events-none data-anchor-hidden:opacity-0"
         data-slot="autocomplete-positioner"
+        render={renderWithCloseOnBack}
         side={side}
         sideOffset={sideOffset}
       >

@@ -13,8 +13,8 @@ import {
 import { issueTrackerDetailText } from "@t3tools/client-runtime/state/issue-trackers";
 import { issueEntryKey } from "@t3tools/client-runtime/state/issues";
 import { leftOutEnvironmentIds } from "@t3tools/client-runtime/state/workspace";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type {
-  EnvironmentId,
   IssueInvolvement,
   IssueListCursors,
   IssueListInput,
@@ -22,8 +22,7 @@ import type {
   IssueListState,
   IssueTrackerKind,
   IssueTrackerSummary,
-  ProjectId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/issue";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import {
   ArrowDownUpIcon,
@@ -37,7 +36,7 @@ import {
   UserCheckIcon,
   UsersIcon,
 } from "lucide-react";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
 import {
   Fragment,
@@ -74,7 +73,12 @@ import {
 import { type MessageResolver, type Unresolved } from "~/i18n/messages";
 import { resolveFilterOptions } from "../pullRequest/pullRequestListOptions";
 import { IssueFiltersMenu } from "./IssueListFilterPickers";
-import { issueFilterProjects, issueListTargets, issueProjectKeys } from "./issuesSearch.logic";
+import {
+  clearedIssueSelection,
+  issueFilterProjects,
+  issueListTargets,
+  issueProjectKeys,
+} from "./issuesSearch.logic";
 import { ISSUE_SAVED_VIEWS } from "./issueSavedViews";
 import { SavedViewsMenu } from "~/components/SavedViewsMenu";
 import { PullRequestCompactFilterMenu } from "../pullRequest/PullRequestCompactFilterMenu";
@@ -108,6 +112,7 @@ import { workspaceAreaProps } from "~/lib/workspaceFocus";
 import { usePanelAnimationSettings, usePanelPresence } from "~/panelAnimations";
 import {
   ISSUES_PANEL_REF,
+  isRightPanelOpen,
   selectActiveRightPanelSurface,
   selectSelectedRightPanelSurface,
   selectThreadRightPanelState,
@@ -120,6 +125,7 @@ import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime"
 import { useProjects } from "~/state/entities";
 import { useEnvironments, useIssuesSupported } from "~/state/environments";
 import { issueEnvironment, useIssueList } from "~/state/issues";
+import { readPagePanelRef } from "~/state/pagePanel";
 import { environmentSummaries } from "~/state/presentation";
 import { useDebouncedValue } from "~/state/queries";
 import { primaryServerKeybindingsAtom } from "~/state/server";
@@ -168,6 +174,7 @@ function getShortcutContext() {
     terminalOpen: false,
     previewFocus: false,
     previewOpen: false,
+    rightPanelOpen: isRightPanelOpen(readPagePanelRef("/issues")),
     modelPickerOpen: false,
     isWeb: !isElectron,
     isDesktop: isElectron,
@@ -397,7 +404,10 @@ export function IssuesPage() {
     resolve,
   );
 
-  const updateSearch = (patch: { [Key in keyof IssuesSearch]?: IssuesSearch[Key] | undefined }) => {
+  const updateSearch = (
+    patch: { [Key in keyof IssuesSearch]?: IssuesSearch[Key] | undefined },
+    options?: { readonly replace: boolean },
+  ) => {
     const merged = { ...search, ...patch };
     const next: IssuesSearch = {
       who: merged.who ?? search.who,
@@ -418,16 +428,10 @@ export function IssuesPage() {
       ...(merged.key ? { key: merged.key } : {}),
     };
     writeIssueListPreferences(issueListPreferences(next));
-    void navigate({ search: next });
+    void navigate({ search: next, ...options });
   };
-  const clearedSelection = {
-    selectedEnvironmentId: undefined,
-    selectedProjectId: undefined,
-    selectedHost: undefined,
-    tracker: undefined,
-    scope: undefined,
-    key: undefined,
-  } as const;
+  // Typing must not add a history entry per character.
+  const updateQuery = (q: string) => updateSearch({ q: q || undefined }, { replace: true });
 
   // One shared panel for the page, with a fixed sentinel ref, as the pull-request page does.
   const rightPanelRef = capableEnvironments.length === 0 ? null : ISSUES_PANEL_REF;
@@ -483,7 +487,7 @@ export function IssuesPage() {
             scope: surface.scope,
             key: surface.key,
           }
-        : clearedSelection,
+        : clearedIssueSelection,
     );
 
   const prefetchEntry = useIssueIntentPrefetch((target) =>
@@ -559,7 +563,7 @@ export function IssuesPage() {
     if (rightPanelRef === null) return;
     if (rightPanelState.isOpen) {
       useRightPanelStore.getState().close(rightPanelRef);
-      updateSearch(clearedSelection);
+      updateSearch(clearedIssueSelection);
       return;
     }
     if (panelSurface === null) return;
@@ -578,7 +582,7 @@ export function IssuesPage() {
   const onRightPanelKeyDown = useEffectEvent((event: KeyboardEvent) => {
     if (event.defaultPrevented || isCommandPaletteOpen() || panelSurface === null) return;
     const command = resolveShortcutCommand(event, keybindings, {
-      context: { ...getShortcutContext(), rightPanelOpen: rightPanelState.isOpen },
+      context: getShortcutContext(),
     });
     if (command === "thread.copyReference") {
       const target = readActiveCopyTarget();
@@ -617,7 +621,7 @@ export function IssuesPage() {
       title={gt`Issues unavailable`}
       error={gt`Update this environment's T3 Code server to browse issues.`}
     />
-  ) : noneAnswered && list.isPending ? (
+  ) : noneAnswered && list.awaitingFirstAnswer ? (
     <PullRequestListGhost ariaLabel={gt`Loading issues`} />
   ) : noneAnswered && list.error ? (
     <PullRequestsUnavailableState
@@ -823,8 +827,8 @@ export function IssuesPage() {
                       (search.q ?? "") !== debouncedQuery ||
                       (debouncedQuery.length > 0 && list.isPending)
                     }
-                    onChange={(q) => updateSearch({ q: q || undefined })}
-                    onSubmit={(q) => updateSearch({ q: q || undefined })}
+                    onChange={updateQuery}
+                    onSubmit={updateQuery}
                   />
                 </div>
                 <PullRequestCompactFilterMenu
@@ -978,6 +982,7 @@ export function IssuesPage() {
                       ...(reference.host === undefined ? {} : { host: reference.host }),
                       environmentId: panelEnvironmentId,
                     });
+                    selectSurfaceInUrl(null);
                   }}
                   onSelectIssue={({ host, ...reference }) =>
                     selectEntry({

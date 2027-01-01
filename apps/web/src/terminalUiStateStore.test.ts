@@ -1,7 +1,8 @@
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
-import { ThreadId } from "@t3tools/contracts";
-import { beforeEach, describe, expect, it } from "vite-plus/test";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
+import { createMemoryStorage } from "./lib/storage";
 import { selectThreadTerminalUiState, useTerminalUiStateStore } from "./terminalUiStateStore";
 import { DEFAULT_THREAD_TERMINAL_ID } from "./types";
 
@@ -133,6 +134,75 @@ describe("terminalUiStateStore actions", () => {
 
       expect(layout().terminalOpen).toBe(true);
       expect(layout().terminalIds).toEqual([DEFAULT_THREAD_TERMINAL_ID]);
+    },
+  );
+
+  it("keeps the terminal drawers another browser tab saved or removed after this tab loaded", async () => {
+    vi.stubGlobal("window", { localStorage: createMemoryStorage() });
+    const openTab = async () => {
+      vi.resetModules();
+      return (await import("./terminalUiStateStore")).useTerminalUiStateStore;
+    };
+    const refB = scopeThreadRef(EnvironmentId.make("environment-a"), ThreadId.make("thread-2"));
+    const saved = async (ref: typeof THREAD_REF) =>
+      (await openTab()).getState().terminalUiStateByThreadKey[scopedThreadKey(ref)];
+    try {
+      const first = await openTab();
+      const second = await openTab();
+      first.getState().setTerminalOpen(THREAD_REF, true);
+      first.getState().splitTerminal(THREAD_REF, "terminal-2");
+      first.getState().setTerminalHeight(THREAD_REF, 420);
+      second.getState().setTerminalOpen(refB, true);
+      expect(await saved(THREAD_REF)).toMatchObject({
+        terminalHeight: 420,
+        terminalIds: [DEFAULT_THREAD_TERMINAL_ID, "terminal-2"],
+      });
+      expect((await saved(refB))?.terminalOpen).toBe(true);
+
+      // The second tab never held this thread's drawer.
+      second.getState().removeTerminalUiState(THREAD_REF);
+      expect(await saved(THREAD_REF)).toBeUndefined();
+      expect((await saved(refB))?.terminalOpen).toBe(true);
+    } finally {
+      vi.unstubAllGlobals();
+      vi.resetModules();
+    }
+  });
+
+  it.each(["the closing tab", "the tab with the older listing"])(
+    "drops a closed terminal after a reload when %s saved last",
+    async (last) => {
+      vi.stubGlobal("window", { localStorage: createMemoryStorage() });
+      const openTab = async () => {
+        vi.resetModules();
+        return (await import("./terminalUiStateStore")).useTerminalUiStateStore;
+      };
+      const both = [DEFAULT_THREAD_TERMINAL_ID, "terminal-2"];
+      try {
+        const seed = (await openTab()).getState();
+        seed.setTerminalOpen(THREAD_REF, true);
+        seed.splitTerminal(THREAD_REF, "terminal-2");
+        seed.reconcileTerminalIds(THREAD_REF, both, "snapshot-1");
+        const closing = (await openTab()).getState();
+        const stale = (await openTab()).getState();
+
+        closing.closeTerminal(THREAD_REF, "terminal-2");
+        if (last === "the closing tab") stale.setTerminalHeight(THREAD_REF, 510);
+        // The server confirms the close. The drawer already matches, so only the listing changes.
+        closing.reconcileTerminalIds(THREAD_REF, [DEFAULT_THREAD_TERMINAL_ID], "snapshot-1");
+        if (last !== "the closing tab") stale.setTerminalHeight(THREAD_REF, 510);
+
+        const reloaded = await openTab();
+        reloaded
+          .getState()
+          .reconcileTerminalIds(THREAD_REF, [DEFAULT_THREAD_TERMINAL_ID], "snapshot-1");
+        expect(
+          reloaded.getState().terminalUiStateByThreadKey[scopedThreadKey(THREAD_REF)],
+        ).toMatchObject({ terminalHeight: 510, terminalIds: [DEFAULT_THREAD_TERMINAL_ID] });
+      } finally {
+        vi.unstubAllGlobals();
+        vi.resetModules();
+      }
     },
   );
 });

@@ -1,23 +1,27 @@
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import {
-  DEFAULT_SERVER_SETTINGS,
-  EnvironmentId,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  SERVER_SETTINGS_DEFAULTS_DIGEST,
-  UsageLimitSourceId,
-  WS_METHODS,
-  diffServerSettingsWire,
   serverConfigSnapshotDigest,
   serverConfigSnapshotUnchangedEvent,
   type ServerConfig as ServerConfigType,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/server";
+import {
+  DEFAULT_SERVER_SETTINGS,
+  SERVER_SETTINGS_DEFAULTS_DIGEST,
+  diffServerSettingsWire,
+} from "@t3tools/contracts/settings";
+import { UsageLimitSourceId } from "@t3tools/contracts/usageLimitSourceId";
 import {
   DEFAULT_RESOLVED_KEYBINDINGS,
   KEYBINDINGS_DEFAULTS_DIGEST,
   compileResolvedKeybindingsConfig,
 } from "@t3tools/shared/keybindings";
 import { describe, expect, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 
+import { makeSharedServerConfigs } from "../src/platform/serverConfigReuse.ts";
 import * as Story from "../testkit/story/Story.ts";
 
 const { Rpc } = Story;
@@ -339,7 +343,8 @@ describe("Spec: RPC Session, Wire Protocol, and Server Config Stream", () => {
       return Story.make({
         name: "rpc-coalesced-pings",
         hosts: [hostA, hostB, hostC],
-        connection: { pingInterval: "10 seconds" },
+        // The phone apps' limits; the throttled clock story above checks the default timeout.
+        connection: { pingInterval: "10 seconds", pingTimeout: "20 seconds" },
       })(
         Story.Client.registerBearer(hostA, { bearerToken: "token-a" }),
         Story.Client.awaitConnected(hostA, { minGeneration: 1 }),
@@ -374,7 +379,7 @@ describe("Spec: RPC Session, Wire Protocol, and Server Config Stream", () => {
         Story.Host.configure(hostB, "suppress automatic Pong", (h) => {
           h.endpointBehavior(h.httpBaseUrl).suppressPong = true;
         }),
-        Story.advance("14999 millis"),
+        Story.advance("19999 millis"),
         Story.Client.awaitPhase(hostB, "connected"),
         Story.advance("1 millis"),
         Story.Client.awaitPhase(hostB, "backoff"),
@@ -954,7 +959,7 @@ describe("Spec: RPC Session, Wire Protocol, and Server Config Stream", () => {
           (c) => c.settings.defaultAutoPull === true,
           (c) => expect(c.settings.defaultAutoPull).toBe(true),
         ),
-        Story.advance("1 second"),
+        Story.advance("4 seconds"),
 
         Story.Host.configure(host, "bump provider checkedAt and serverTime", () => {
           nextServerTime = T1;
@@ -1017,4 +1022,142 @@ describe("Spec: RPC Session, Wire Protocol, and Server Config Stream", () => {
       );
     },
   );
+
+  describe("a stored config that is known by its digest", () => {
+    const setup = (name: string) => {
+      const host = Rpc.box(name);
+      const configured = (settings: Partial<ServerConfigType["settings"]>) =>
+        Story.Host.configure(host, "has its settings", (h) => {
+          h.serverConfig = {
+            ...h.serverConfig,
+            keybindings: DEFAULT_RESOLVED_KEYBINDINGS,
+            settings: { ...DEFAULT_SERVER_SETTINGS, ...settings },
+          };
+        });
+      const serve = (onRequest?: () => void) =>
+        Rpc.serveConfig(host, ({ config, input }) => {
+          onRequest?.();
+          return input.knownConfigDigest === serverConfigSnapshotDigest(config)
+            ? serverConfigSnapshotUnchangedEvent(config)
+            : Rpc.compactSnapshot(config, {
+                providers: config.providers,
+                settings: config.settings,
+              });
+        });
+      return { host, configured, serve };
+    };
+
+    it.effect("is asked about before it is read, and read only if it still holds", () => {
+      const { host, configured, serve } = setup("rpc-known-config");
+      let stored: ServerConfigType | undefined;
+      let readable = true;
+      const loadedAfter: Array<number> = [];
+      let requests = 0;
+      const expectSession = (label: string, autoPull: boolean) =>
+        Rpc.expectSession(host, label, ({ initialConfig }) => {
+          expect(initialConfig.settings.defaultAutoPull).toBe(autoPull);
+        });
+      const reconnect = (generation: number) => [
+        Story.Host.dropSockets(host, { code: 1006 }),
+        Story.Client.awaitPhase(host, "backoff"),
+        Story.advance("5 seconds"),
+        Story.Client.awaitConnected(host, { minGeneration: generation }),
+      ];
+      return Story.make({
+        name: "rpc-known-config",
+        hosts: [host],
+        connection: DELTA_OPTS,
+        seedStorage: (storage) => {
+          storage.serverConfigs = {
+            knownServerConfig: () =>
+              Effect.sync(
+                () =>
+                  stored && {
+                    digest: serverConfigSnapshotDigest(stored),
+                    load: Effect.sync(() => {
+                      loadedAfter.push(requests);
+                      return Option.some(readable ? stored! : { ...stored!, cwd: "/partly-read" });
+                    }),
+                  },
+              ),
+          };
+        },
+      })(
+        configured({ defaultAutoPull: true }),
+        Story.Host.configure(host, "was stored at the last launch", (h) => {
+          stored = h.serverConfig;
+        }),
+        serve(() => {
+          requests += 1;
+        }),
+        Story.Client.registerBearer(host, { bearerToken: "token" }),
+        Story.Client.awaitConnected(host, { minGeneration: 1 }),
+        expectSession("uses the stored config", true),
+        Story.Host.configure(host, "was asked first", () => expect(loadedAfter).toEqual([1])),
+
+        configured({ defaultAutoPull: false }),
+        ...reconnect(2),
+        expectSession("uses what the host sent", false),
+        Story.Host.configure(host, "read nothing", () => expect(loadedAfter).toEqual([1])),
+
+        configured({ defaultAutoPull: true }),
+        Story.Host.configure(host, "holds a config this app reads only part of", () => {
+          readable = false;
+        }),
+        ...reconnect(3),
+        expectSession("asks again for all of it", true),
+        Story.Host.configure(host, "without the digest", () => {
+          expect(loadedAfter).toEqual([1, 3]);
+          expect(requests).toBe(4);
+        }),
+      );
+    });
+
+    it.effect("is the one a host sent seconds ago, until the environment is cleared", () => {
+      const { host, configured, serve } = setup("rpc-kept-config");
+      let clears = 0;
+      const digests = (label: string, expected: ReadonlyArray<unknown>) =>
+        Rpc.expectRequests(host, WS_METHODS.subscribeServerConfig, label, (requests) => {
+          expect(
+            requests.map(
+              ({ payload }) => typeof (payload as Record<string, unknown>).knownConfigDigest,
+            ),
+          ).toEqual(expected);
+        });
+      const reconnect = (generation: number) => [
+        Story.Host.dropSockets(host, { code: 1006 }),
+        Story.Client.awaitPhase(host, "backoff"),
+        Story.advance("5 seconds"),
+        Story.Client.awaitConnected(host, { minGeneration: generation }),
+      ];
+      return Story.make({
+        name: "rpc-kept-config",
+        hosts: [host],
+        connection: DELTA_OPTS,
+        seedStorage: (storage) => {
+          const configs = makeSharedServerConfigs(
+            () => 0,
+            () => clears,
+          );
+          storage.serverConfigs = {
+            knownServerConfig: (id) => Effect.sync(() => configs.known(id)),
+            keepServerConfigs: configs.keep,
+          };
+        },
+      })(
+        configured({ defaultAutoPull: true }),
+        serve(),
+        Story.Client.registerBearer(host, { bearerToken: "token" }),
+        Story.Client.awaitConnected(host, { minGeneration: 1 }),
+        digests("the first connect knows none", ["undefined"]),
+        ...reconnect(2),
+        digests("a reconnect before any save names it", ["string"]),
+        Story.Host.configure(host, "is cleared", () => {
+          clears += 1;
+        }),
+        ...reconnect(3),
+        digests("a cleared one is forgotten", ["undefined"]),
+      );
+    });
+  });
 });

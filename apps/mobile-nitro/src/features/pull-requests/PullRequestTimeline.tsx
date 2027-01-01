@@ -1,4 +1,7 @@
-import type { ActivityFilter } from "@t3tools/client-runtime/pull-request-activity-filter";
+import {
+  isGitLabApprovalWithdrawal,
+  type ActivityFilter,
+} from "@t3tools/client-runtime/pull-request-activity-filter";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type {
   PullRequestComment,
@@ -7,7 +10,7 @@ import type {
   PullRequestDetail,
   PullRequestReaction,
   PullRequestReactionContent,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/pullRequest";
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import { memo, type ReactNode } from "react";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
@@ -22,12 +25,11 @@ import { fileIconName, Icon } from "../../ui/Icon.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { ReactionPills } from "../forge/ReactionPills.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
+import { RelativeTimeText } from "../../ui/RelativeTimeText.tsx";
 import { type Theme, useTheme } from "../../ui/theme.ts";
-import { formatCompactRelativeTime } from "@t3tools/client-runtime/relative-time";
 import { PullRequestBody, PullRequestBodyToggle } from "./PullRequestBody.tsx";
 import { pullRequestTarget, type PullRequestParams } from "./pullRequestDiff.ts";
 import type { PullRequestPermissions } from "./pullRequestPermissions.ts";
-import type { ActivityEvent } from "./pullRequestTimeline.ts";
 import { Avatar } from "./PullRequestUI.tsx";
 
 const normalizedReviewState = (state: string | null) => state?.toUpperCase().replaceAll("-", "_");
@@ -247,7 +249,6 @@ function EventHeader(props: {
   readonly author: PullRequestComment["author"];
   readonly verb: string;
   readonly date: string;
-  readonly nowMs: number;
 }) {
   const theme = useTheme();
   const m = useMessages();
@@ -269,9 +270,7 @@ function EventHeader(props: {
           {props.verb}
         </Text>
       </View>
-      <Text fontSize={11} color={theme.tertiary}>
-        {formatCompactRelativeTime(props.date, m, props.nowMs)}
-      </Text>
+      <RelativeTimeText timestamp={props.date} fontSize={11} color={theme.tertiary} />
     </View>
   );
 }
@@ -292,7 +291,6 @@ export const TimelineCommentRow = memo(function TimelineCommentRow(props: {
   readonly params: PullRequestParams;
   readonly pr: PullRequestDetail | null;
   readonly permissions: PullRequestPermissions;
-  readonly nowMs: number;
   readonly expanded: boolean;
   readonly onToggleExpanded: () => void;
 }) {
@@ -305,23 +303,39 @@ export const TimelineCommentRow = memo(function TimelineCommentRow(props: {
   const collapsed = long && !expanded;
   const state = normalizedReviewState(comment.reviewState);
   const approved = state === "APPROVED";
+  const historical = comment.approvalConfirmed === false;
   const changes = state === "CHANGES_REQUESTED";
   return (
     <TimelineEvent
       icon={approved ? "checkmark" : changes ? "doc.text" : "text.bubble"}
-      {...(approved ? { tone: "success" as const } : changes ? { tone: "danger" as const } : {})}
+      {...(approved && !historical
+        ? { tone: "success" as const }
+        : changes
+          ? { tone: "danger" as const }
+          : {})}
     >
       <EventHeader
         author={comment.author}
         verb={
           approved
-            ? m(msg({ context: "timeline event, follows the author's name" })`approved`)
+            ? historical
+              ? m(
+                  msg({
+                    context: "timeline event, follows the author's name",
+                  })`previously approved`,
+                )
+              : m(msg({ context: "timeline event, follows the author's name" })`approved`)
             : changes
               ? m(msg({ context: "timeline event, follows the author's name" })`requested changes`)
-              : m(msg({ context: "timeline event, follows the author's name" })`commented`)
+              : isGitLabApprovalWithdrawal(comment, props.pr?.provider)
+                ? m(
+                    msg({
+                      context: "timeline event, follows the author's name",
+                    })`withdrew approval`,
+                  )
+                : m(msg({ context: "timeline event, follows the author's name" })`commented`)
         }
         date={comment.createdAt}
-        nowMs={props.nowMs}
       />
       {comment.path ? (
         <Text fontSize={11} color={theme.secondary} numberOfLines={2}>
@@ -355,7 +369,6 @@ export const TimelineCommentRow = memo(function TimelineCommentRow(props: {
 export const TimelineDiscussionRow = memo(function TimelineDiscussionRow(props: {
   readonly thread: PullRequestConversationThread;
   readonly params: PullRequestParams;
-  readonly nowMs: number;
 }) {
   const theme = useTheme();
   const m = useMessages();
@@ -372,7 +385,6 @@ export const TimelineDiscussionRow = memo(function TimelineDiscussionRow(props: 
           msg({ context: "timeline event, follows the author's name" })`started a discussion`,
         )}
         date={first?.createdAt ?? ""}
-        nowMs={props.nowMs}
       />
       <Pressable
         onPress={() =>
@@ -439,39 +451,6 @@ export const TimelineCommitRow = memo(function TimelineCommitRow(props: {
     </TimelineEvent>
   );
 });
-
-/** One timeline row; comments get apps/mobile's footer with reactions and edit. */
-export function ActivityEventRow(props: {
-  readonly event: ActivityEvent;
-  readonly params: PullRequestParams;
-  readonly pr: PullRequestDetail | null;
-  readonly permissions: PullRequestPermissions;
-  readonly nowMs: number;
-  readonly expanded: boolean;
-  readonly onToggleExpanded: () => void;
-}) {
-  const { event } = props;
-  switch (event.kind) {
-    case "comment":
-      return (
-        <TimelineCommentRow
-          comment={event.comment}
-          params={props.params}
-          pr={props.pr}
-          permissions={props.permissions}
-          nowMs={props.nowMs}
-          expanded={props.expanded}
-          onToggleExpanded={props.onToggleExpanded}
-        />
-      );
-    case "discussion":
-      return (
-        <TimelineDiscussionRow thread={event.thread} params={props.params} nowMs={props.nowMs} />
-      );
-    case "commit":
-      return <TimelineCommitRow commit={event.commit} />;
-  }
-}
 
 const KINDS = [
   { id: "all", title: msg("All activity") },

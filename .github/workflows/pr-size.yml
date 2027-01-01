@@ -29,7 +29,7 @@ jobs:
       - name: Checkout base repository
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
-          fetch-depth: 0
+          fetch-depth: 1
           filter: blob:none
           sparse-checkout: .github/scripts/test-delta.cjs
           sparse-checkout-cone-mode: false
@@ -105,33 +105,16 @@ jobs:
               return "size:XXL";
             };
 
-            try {
-              execFileSync("git", ["cat-file", "-e", `${baseSha}^{commit}`], {
-                stdio: "ignore",
-              });
-            } catch {
-              execFileSync("git", ["fetch", "--no-tags", "--filter=blob:none", "origin", baseSha], {
-                stdio: "inherit",
-              });
-            }
+            const fetchHistory = (depth, head) =>
+              execFileSync(
+                "git",
+                ["fetch", "--no-tags", "--filter=blob:none", depth, "origin", baseSha, head],
+                { stdio: "inherit" },
+              );
+            fetchHistory("--depth=512", `+refs/pull/${issueNumber}/head:${headTrackingRef}`);
 
-            execFileSync(
-              "git",
-              [
-                "fetch",
-                "--no-tags",
-                "--filter=blob:none",
-                "origin",
-                `+refs/pull/${issueNumber}/head:${headTrackingRef}`,
-              ],
-              {
-                stdio: "inherit",
-              },
-            );
-
-            const resolvedHeadSha = execFileSync("git", ["rev-parse", headTrackingRef], {
-              encoding: "utf8",
-            }).trim();
+            const readGit = (...args) => execFileSync("git", args, { encoding: "utf8" }).trim();
+            const resolvedHeadSha = readGit("rev-parse", headTrackingRef);
 
             if (resolvedHeadSha !== headSha) {
               core.warning(
@@ -139,16 +122,25 @@ jobs:
               );
             }
 
-            execFileSync("git", ["cat-file", "-e", `${baseSha}^{commit}`], {
-              stdio: "inherit",
-            });
+            // Git treats a shallow boundary as a root. If one is reachable from
+            // only one tip, an unseen parent could change the merge base, even
+            // when git merge-base already finds a common ancestor. Two shared
+            // roots can also hide that one merge base is an ancestor of another.
+            const range = `${baseSha}...${resolvedHeadSha}`;
+            if (
+              readGit("rev-parse", "--is-shallow-repository") === "true" &&
+              (readGit("rev-list", "--max-parents=0", "-1", range) ||
+                readGit("merge-base", "--all", baseSha, resolvedHeadSha).includes("\n"))
+            ) {
+              fetchHistory("--unshallow", resolvedHeadSha);
+            }
 
             const diffArgs = [
               "diff",
               "--numstat",
               "--ignore-all-space",
               "--ignore-blank-lines",
-              `${baseSha}...${resolvedHeadSha}`,
+              range,
             ];
 
             const totalChangedLines = sumNumstat(

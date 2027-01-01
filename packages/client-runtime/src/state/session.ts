@@ -1,20 +1,23 @@
-import { pipe } from "effect/Function";
+import * as Function from "effect/Function";
 import {
   type AuthEnvironmentScope,
   AuthSessionState,
-  EnvironmentAuthInvalidError,
-  type EnvironmentId,
-  EnvironmentOperationForbiddenError,
-  EnvironmentScopeRequiredError,
-  type ServerConfig,
   sessionGrantsScope,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentScopeRequiredError } from "@t3tools/contracts/environmentConnectHttp";
+import {
+  EnvironmentAuthInvalidError,
+  EnvironmentOperationForbiddenError,
+} from "@t3tools/contracts/environmentHttp";
+import type { ServerConfig } from "@t3tools/contracts/server";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 
 import type * as EnvironmentRegistry from "../connection/registry.ts";
 import type { PreparedConnection } from "../connection/model.ts";
@@ -23,6 +26,7 @@ import {
   RemoteEnvironmentAuthUndeclaredStatusError,
 } from "../rpc/http.ts";
 import type { RpcSession } from "../rpc/session.ts";
+import { groupUpdates } from "./groupedUpdates.ts";
 import {
   EnvironmentSessions,
   initialConfigChanges,
@@ -95,12 +99,14 @@ function makeEnvironmentSessionAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry.EnvironmentRegistry | R, E>,
 ) {
   const initialConfigAtom = Atom.family((environmentId: EnvironmentId) =>
-    runtime.atom(
-      sharedOrDirectSessionStream(
-        (sessions) => sessions.initialConfig(environmentId),
-        initialConfigChanges(environmentId),
+    groupUpdates(
+      runtime.atom(
+        sharedOrDirectSessionStream(
+          (sessions) => sessions.initialConfig(environmentId),
+          initialConfigChanges(environmentId),
+        ),
+        { initialValue: Option.none() },
       ),
-      { initialValue: Option.none() },
     ),
   );
 
@@ -109,7 +115,7 @@ function makeEnvironmentSessionAtoms<R, E>(
   // createServerEnvironmentAtoms(...).configValueAtom instead.
   const initialConfigValueAtom = Atom.family((environmentId: EnvironmentId) =>
     Atom.make((get): ServerConfig | null =>
-      pipe(
+      Function.pipe(
         get(initialConfigAtom(environmentId)),
         AsyncResult.value,
         Option.flatten,

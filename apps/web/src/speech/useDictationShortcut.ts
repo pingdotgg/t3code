@@ -1,10 +1,11 @@
 import type { VoiceInputState } from "@t3tools/client-runtime/voice-input";
-import type { ResolvedKeybindingsConfig } from "@t3tools/contracts";
+import type { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
 import { useEffect, useRef, type RefObject } from "react";
 
 import { isCommandPaletteOpen } from "../commandPaletteBus";
 import {
   ESCAPE_LAYER_SELECTOR,
+  isComposerBehindModal,
   threadFindTakesEscape,
 } from "../components/chat/composerFocusRedirect";
 import { stashDrawerTakesEscape } from "../components/chat/ComposerStashMenu";
@@ -23,6 +24,7 @@ function shouldFinishDictationOnRelease(mode: "auto" | "hold" | "toggle", elapse
 
 type SpeechActions = {
   available: boolean;
+  setup?: { open: boolean };
   state: VoiceInputState;
   start(): Promise<void>;
   stop(): Promise<void>;
@@ -41,7 +43,7 @@ type ShortcutInput = {
   speech: SpeechActions;
   disabled: boolean;
   terminalOpen: boolean;
-  modelPickerOpen: boolean;
+  isModelPickerOpen?: () => boolean;
   menuOpen?: boolean;
   /** Resolve the chord as if the preview had focus; the keys arrive relayed from its guest. */
   previewFocus?: boolean;
@@ -91,7 +93,7 @@ function inOtherShortcutTarget(targets: ShortcutTargets, id: symbol, event: Even
     .filter(([other]) => other !== id)
     .map(([, read]) => read().targetRef?.current)
     .filter((field): field is HTMLElement => !!field?.getClientRects().length);
-  if (openLayerOutside(target, own, input?.modelPickerOpen ?? false)) return true;
+  if (openLayerOutside(target, own, input?.isModelPickerOpen?.() ?? false)) return true;
   for (const scope of [(field?: HTMLElement | null) => field, targetScope]) {
     if (scope(own)?.contains(target)) return false;
     if (others.some((field) => scope(field)?.contains(target))) return true;
@@ -197,6 +199,13 @@ export function useDictationShortcut(input: ShortcutInput) {
     targetsByWindow.set(view, targets);
     targets.set(id.current, () => current.current);
 
+    let composingIn: EventTarget | null = null;
+    const onCompositionStart = (event: CompositionEvent) => {
+      composingIn = event.target;
+    };
+    const onCompositionEnd = () => {
+      composingIn = null;
+    };
     const onKeyDown = (event: KeyboardEvent) => {
       if (!ownsShortcut(targets, id.current, view)) return;
       if (event.isComposing || event.keyCode === 229) return;
@@ -218,20 +227,22 @@ export function useDictationShortcut(input: ShortcutInput) {
             ? speech
             : backgroundVoiceInput();
         if (!recording) return;
-        event.preventDefault();
         event.stopImmediatePropagation();
+        // Some browsers drop isComposing on an Escape the input method still owns.
+        if (event.target === composingIn) return;
+        event.preventDefault();
         recording.cancel();
         cancelHold();
         return;
       }
-      const { keybindings, terminalOpen, modelPickerOpen, disabled } = current.current;
+      const { keybindings, terminalOpen, isModelPickerOpen, disabled } = current.current;
       const previewFocus = current.current.previewFocus ?? false;
       const command = resolveShortcutCommand(event, keybindings, {
         matchCommand: (candidate) => candidate === "composer.dictation",
         readContext: () => ({
           terminalFocus: getTerminalFocusOwner(view.document) !== null,
           terminalOpen,
-          modelPickerOpen,
+          modelPickerOpen: isModelPickerOpen?.() ?? false,
           previewFocus,
           previewOpen: previewFocus,
           ...(previewFocus ? { editableFocus: true } : {}),
@@ -243,6 +254,11 @@ export function useDictationShortcut(input: ShortcutInput) {
       event.preventDefault();
       event.stopPropagation();
       if (event.repeat || (!canStart && speech.state.phase !== "recording")) return;
+      // A dialog covers the main composer (the untargeted editor), except its own voice setup.
+      const { targetRef, ownsFocus } = current.current;
+      const canBeCovered = !targetRef && !ownsFocus && !speech.setup?.open;
+      if (canStart && canBeCovered && isComposerBehindModal(view.document, { embedded: false }))
+        return;
       // macOS may omit the previous non-modifier keyup while Command is held.
       endHold();
       holdGeneration += 1;
@@ -270,10 +286,14 @@ export function useDictationShortcut(input: ShortcutInput) {
       keyup: relay,
       blur: releaseHoldOnBlur,
     });
+    view.addEventListener("compositionstart", onCompositionStart, true);
+    view.addEventListener("compositionend", onCompositionEnd, true);
     view.addEventListener("keydown", onKeyDown, true);
     return () => {
       targets.delete(id.current);
       unsubscribe?.();
+      view.removeEventListener("compositionstart", onCompositionStart, true);
+      view.removeEventListener("compositionend", onCompositionEnd, true);
       view.removeEventListener("keydown", onKeyDown, true);
     };
   }, [mode, subscribeKeys, view]);

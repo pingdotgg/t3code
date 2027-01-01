@@ -1,5 +1,6 @@
 import { pastedSecretReferenceFiles } from "@t3tools/client-runtime/secret-request";
-import type { OrchestrationMessageContext } from "@t3tools/contracts";
+import { withLiteralBareMarkers } from "@t3tools/client-runtime/user-message";
+import type { OrchestrationMessageContext } from "@t3tools/contracts/composerContext";
 import { collectAssistantCitations } from "@t3tools/shared/assistantCitations";
 import {
   collectComposerContextReferences,
@@ -64,7 +65,9 @@ export function withoutAssistantCitations(text: string): string {
     // The composer follows a chip with one space, which would double the space before it.
     if (text[cursor] === " " && (typed === "" || /\s$/.test(typed))) cursor += 1;
   }
-  return typed + text.slice(cursor);
+  const rest = text.slice(cursor);
+  // A chip on its own first line leaves that line empty, and plain text would draw it.
+  return typed === "" ? rest.replace(/^(?:[ \t]*\r?\n)+/, "") : typed + rest;
 }
 
 const cache = new Map<string, string>();
@@ -92,6 +95,7 @@ export function userMessageMarkdown(source: string, shown: string): string | nul
       // Leading blank lines go, but not the indent that makes a first line code.
       .replace(/^(?:[ \t]*\n)+/, "")
       .trimEnd();
+    markdown = withLiteralBareMarkers(markdown);
     cache.set(source, markdown);
   }
   return markdown;

@@ -1,12 +1,11 @@
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type {
-  EnvironmentId,
   OrchestrationV2ProjectedTurnItem,
   OrchestrationV2ThreadHistoryPage,
   OrchestrationV2ThreadProjection,
   OrchestrationV2ThreadStreamItem,
-  PeerLinkClientPairingResult,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import type { PeerLinkClientPairingResult } from "@t3tools/contracts/peerLink";
 import * as Deferred from "effect/Deferred";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -220,8 +219,12 @@ export function linkedThreadFailure(
 
 const WORKING_STATUSES = new Set(["preparing", "queued", "starting", "running", "waiting"]);
 
-/** Whether the thread has work under way, for the note that stands where its composer would. */
-export function isLinkedThreadWorking(projection: OrchestrationV2ThreadProjection): boolean {
+/** A failed read leaves the transcript visible, but its last activity may be stale. */
+export function isLinkedThreadWorking(
+  projection: OrchestrationV2ThreadProjection | null,
+  failure: LinkedThreadFailure | null,
+): boolean {
+  if (projection === null || failure !== null) return false;
   return (
     WORKING_STATUSES.has(deriveThreadStructureRuntime(projection)?.status ?? "") ||
     deriveRunlessWorkStartedAt(projection) !== null

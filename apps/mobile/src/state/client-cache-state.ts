@@ -1,10 +1,11 @@
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 
 import * as MobileDatabase from "../persistence/mobile-database";
 import { projectFaviconDatabaseCache } from "../lib/projectFaviconDatabaseCache";
 import * as Runtime from "../lib/runtime";
+import { dropStartupShells } from "./startup-shells";
 
 export interface EnvironmentClientCacheSummary {
   readonly environmentId: EnvironmentId;
@@ -85,6 +86,7 @@ export const clearClientCacheAtom = clientCacheRuntime
       ),
       Effect.tap(() =>
         Effect.sync(() => {
+          dropStartupShells(scope.type === "all" ? undefined : scope.environmentId);
           get.refresh(clientCacheSummaryAtom);
         }),
       ),
