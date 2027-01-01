@@ -4581,6 +4581,9 @@ export default function ChatView(props: ChatViewProps) {
                                 environmentId={environmentId}
                                 prepareComputerUse={
                                   serverConfig?.environment.capabilities.computerUse &&
+                                  canOperateThread &&
+                                  !isSubagentThread &&
+                                  activeThread?.linkOrigin == null &&
                                   !isEnvironmentChanging
                                     ? pinDraftEnvironment
                                     : undefined
