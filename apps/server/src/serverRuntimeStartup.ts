@@ -287,21 +287,21 @@ export const autoPullProjects = Effect.fn("autoPullProjects")(function* (
     else if (pacing?.roots.get(workspaceRoot)?.projectId === id) pacing.roots.delete(workspaceRoot);
   }
   const passStartedAtMs = yield* Clock.currentTimeMillis;
-  const dueRoots = [...enabledRoots].filter(
-    ([cwd]) => (pacing?.roots.get(cwd)?.retryAtMs ?? 0) <= passStartedAtMs,
-  );
+  // A wait belongs to the project it was measured for, not to a later one in the same folder.
+  const dueRoots = [...enabledRoots].filter(([cwd, projectId]) => {
+    const paced = pacing?.roots.get(cwd);
+    return paced?.projectId !== projectId || paced.retryAtMs <= passStartedAtMs;
+  });
 
   yield* Effect.forEach(
     dueRoots,
     ([cwd, projectId]) =>
       Effect.gen(function* () {
-        const previous = {
-          consecutiveFailures: 0,
-          consecutiveIdle: 0,
-          retryAtMs: 0,
-          ...pacing?.roots.get(cwd),
-          projectId,
-        };
+        const paced = pacing?.roots.get(cwd);
+        const previous =
+          paced?.projectId === projectId
+            ? paced
+            : { projectId, consecutiveFailures: 0, consecutiveIdle: 0, retryAtMs: 0 };
         pacing?.roots.set(cwd, previous);
         const startedAtMs = yield* Clock.currentTimeMillis;
         // The driver reports a missing or non-Git folder as a successful non-repository status,
