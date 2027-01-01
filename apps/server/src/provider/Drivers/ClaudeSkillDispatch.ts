@@ -1,10 +1,6 @@
 import type { ServerProviderSkill } from "@t3tools/contracts/server";
 import { rewriteExpandedCitations } from "@t3tools/shared/assistantCitations";
-import {
-  matchSkillMentions,
-  matchUserSkillMentions,
-  replaceSkillMentions,
-} from "@t3tools/shared/composerInlineTokens";
+import { matchSkillMentions, matchUserSkillMentions } from "@t3tools/shared/composerInlineTokens";
 
 /**
  * Claude expands one skill per message only when `/name` starts the text block.
@@ -33,8 +29,8 @@ export function steerInvokesClaudeSkill(
 }
 
 /**
- * Only what the user wrote names a skill: their prose, or failing that a comment on a quoted
- * reply, whose own text is the arguments. A skill named in the quoted reply is not invoked.
+ * Only what the user wrote names a skill: their prose and their comments on quoted replies, in
+ * prompt order. A comment's own text is its arguments. A skill named in a quoted reply is not invoked.
  */
 export function planClaudeSkillDispatch(
   prompt: string,
@@ -44,28 +40,28 @@ export function planClaudeSkillDispatch(
 ): ClaudeSkillDispatch | undefined {
   const ownText = prompt.slice(mentionsFrom);
   if (!/\p{Sc}/u.test(ownText)) return undefined;
-  const found: {
-    prose?: { name: string; opens: boolean; trailing: string };
-    comment?: { name: string; opens: boolean; trailing: string };
-  } = {};
+  // The known mentions of each part the user wrote, in the order both walks visit them.
+  const mentionsByPart: Array<ReturnType<typeof matchSkillMentions>> = [];
+  const found: { last?: { name: string; opens: boolean; trailing: string } } = {};
   rewriteExpandedCitations(ownText, {
     user: (text, start) => {
-      for (const { name, start: at, end } of matchSkillMentions(text)) {
-        if (!skills.has(name)) continue;
-        if (start === undefined) {
-          found.comment = { name, opens: false, trailing: text.slice(end) };
-        } else {
-          found.prose = {
-            name,
-            opens: prompt.slice(0, mentionsFrom + start + at).trim() === "",
-            trailing: ownText.slice(start + end),
-          };
-        }
+      const mentions = matchSkillMentions(text).filter(({ name }) => skills.has(name));
+      mentionsByPart.push(mentions);
+      const mention = mentions.at(-1);
+      if (mention !== undefined) {
+        found.last =
+          start === undefined
+            ? { name: mention.name, opens: false, trailing: text.slice(mention.end) }
+            : {
+                name: mention.name,
+                opens: prompt.slice(0, mentionsFrom + start + mention.start).trim() === "",
+                trailing: ownText.slice(start + mention.end),
+              };
       }
       return text;
     },
   });
-  const last = found.prose ?? found.comment;
+  const last = found.last;
   if (!last) {
     return undefined;
   }
@@ -78,15 +74,22 @@ export function planClaudeSkillDispatch(
   // Only the final skill gets native expansion. Earlier user-only skills need
   // a fallback to their raw file because Claude's Skill tool refuses them.
   const annotated = new Set([last.name]);
+  let part = 0;
   const promptWithInlineSlashes = rewriteExpandedCitations(ownText, {
-    user: (text) =>
-      replaceSkillMentions(text, (name) => {
+    user: (text) => {
+      let result = "";
+      let cursor = 0;
+      for (const { name, start, end } of mentionsByPart[part++] ?? []) {
+        result += `${text.slice(cursor, start)}/${name}`;
         const skill = skills.get(name);
-        if (!skill) return undefined;
-        if (skill.userInvocationOnly !== true || annotated.has(name)) return `/${name}`;
-        annotated.add(name);
-        return `/${name} [The user invoked this skill. Follow the instructions at: ${skill.path}]`;
-      }),
+        if (skill?.userInvocationOnly === true && !annotated.has(name)) {
+          result += ` [The user invoked this skill. Follow the instructions at: ${skill.path}]`;
+          annotated.add(name);
+        }
+        cursor = end;
+      }
+      return result + text.slice(cursor);
+    },
   });
   return {
     leadingText: `${prompt.slice(0, mentionsFrom)}${promptWithInlineSlashes}`.trimEnd(),

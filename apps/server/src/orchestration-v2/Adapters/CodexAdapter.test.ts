@@ -717,6 +717,7 @@ const openCodexHarness = Effect.fn("CodexAdapter.test.openCodexHarness")(functio
     readonly attachmentsDir?: string;
     readonly runtimePolicy?: Partial<ProviderAdapter.ProviderAdapterRuntimePolicy>;
     readonly ensureThread?: boolean;
+    readonly skillNamesByCwd?: CodexAdapter.CodexAdapterOptions["skillNamesByCwd"];
   } = {},
 ) {
   const scenario = options.scenario ?? "codex-test";
@@ -746,6 +747,7 @@ const openCodexHarness = Effect.fn("CodexAdapter.test.openCodexHarness")(functio
     ...(options.compatibility === undefined ? {} : { compatibility: options.compatibility }),
     ...(options.onUsageLimits === undefined ? {} : { onUsageLimits: options.onUsageLimits }),
     ...(options.models === undefined ? {} : { models: options.models }),
+    ...(options.skillNamesByCwd === undefined ? {} : { skillNamesByCwd: options.skillNamesByCwd }),
     digest: yield* Digest.Digest,
     fileSystem: yield* FileSystem.FileSystem,
     idAllocator: yield* IdAllocator.IdAllocatorV2,
@@ -1685,26 +1687,9 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
     Effect.gen(function* () {
       const { thread, controller } = yield* openCodexHarness({
         scenario: "literal-skill-name",
-        client: {
-          onRequest: (method, params, _ctrl, fallback) =>
-            method === "skills/list"
-              ? Effect.succeed({
-                  data: ((params as { readonly cwds?: ReadonlyArray<string> }).cwds ?? []).map(
-                    (cwd) => ({
-                      cwd,
-                      errors: [],
-                      skills: ["deploy", "review"].map((name) => ({
-                        name,
-                        description: "A skill.",
-                        enabled: true,
-                        path: `${cwd}/.agents/skills/${name}/SKILL.md`,
-                        scope: "repo",
-                      })),
-                    }),
-                  ),
-                })
-              : fallback(),
-        },
+        skillNamesByCwd: new Map([
+          [CODEX_TEST_RUNTIME_POLICY.cwd ?? "", new Set(["deploy", "review"])],
+        ]),
       });
       const quote = serializeAssistantCitation({
         version: 1,

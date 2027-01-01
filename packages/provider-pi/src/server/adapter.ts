@@ -812,11 +812,12 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
         const message = String(prompt.record["message"]);
         const ownText = message.slice(prompt.inlineContextLength ?? 0);
         // A quoted reply names no skill either, so its ranges are skipped like code.
+        const quoted = /\p{Sc}/u.test(ownText) ? quotedRangesOfExpandedCitations(ownText) : [];
         const code = /\p{Sc}/u.test(ownText)
-          ? mergeRanges([
-              ...markdownCodeRanges(ownText),
-              ...quotedRangesOfExpandedCitations(ownText),
-            ]).filter(({ start, end }) => /\p{Sc}/u.test(ownText.slice(start, end)))
+          ? (quoted.length === 0
+              ? markdownCodeRanges(ownText)
+              : mergeRanges([...markdownCodeRanges(ownText), ...quoted])
+            ).filter(({ start, end }) => /\p{Sc}/u.test(ownText.slice(start, end)))
           : [];
         if (prompt.inlineContextLength !== undefined || code.length > 0) {
           const args = [

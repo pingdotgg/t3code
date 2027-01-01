@@ -575,25 +575,29 @@ const NO_CODEX_SKILL_NAMES: ReadonlySet<string> = new Set();
  * an installed skill's name where the user did not name it: in code and in a quoted reply.
  */
 export function codexSkillMentionText(text: string, skillNames: ReadonlySet<string>): string {
-  if (!/\p{Sc}/u.test(text)) return text;
+  const otherSigil = /(?!\$)\p{Sc}/u.test(text);
+  const namesSkill =
+    skillNames.size > 0 &&
+    text.includes("$") &&
+    text.matchAll(CODEX_SKILL_NAME).some(([, name]) => skillNames.has(name ?? ""));
+  if (!otherSigil && !namesSkill) return text;
   const literal = (source: string) =>
     source.replace(CODEX_SKILL_NAME, (match: string, name: string) =>
       skillNames.has(name) ? `$\u2060${name}` : match,
     );
-  const namesSkill =
-    skillNames.size > 0 &&
-    text.matchAll(CODEX_SKILL_NAME).some(([, name]) => skillNames.has(name ?? ""));
   return rewriteExpandedCitations(text, {
     user: (own) => {
-      const mentioned = replaceSkillMentions(own, (name) => `$${name}`);
-      if (!namesSkill) return mentioned;
-      let result = "";
-      let cursor = 0;
-      for (const { start, end } of markdownCodeRanges(mentioned)) {
-        result += mentioned.slice(cursor, start) + literal(mentioned.slice(start, end));
-        cursor = end;
+      let result = own;
+      if (namesSkill) {
+        result = "";
+        let cursor = 0;
+        for (const { start, end } of markdownCodeRanges(own)) {
+          result += own.slice(cursor, start) + literal(own.slice(start, end));
+          cursor = end;
+        }
+        result += own.slice(cursor);
       }
-      return result + mentioned.slice(cursor);
+      return otherSigil ? replaceSkillMentions(result, (name) => `$${name}`) : result;
     },
     ...(namesSkill ? { quoted: literal } : {}),
   });
@@ -5161,15 +5165,6 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           Effect.orElseSucceed(() => undefined),
         );
 
-        // The skills probe lists a folder's skills for the composer. Ask only when it has not and
-        // the prompt could name one in code or a quoted reply.
-        const skillNamesFor = (cwd: string | null, text: string) => {
-          const listed = cwd === null ? undefined : skillNamesByCwd.get(cwd);
-          if (listed !== undefined) return Effect.succeed(listed);
-          return text.includes("$") && /`|<assistant_citations>/.test(text)
-            ? readSkillNames(cwd, text).pipe(Effect.orElseSucceed(() => NO_CODEX_SKILL_NAMES))
-            : Effect.succeed(NO_CODEX_SKILL_NAMES);
-        };
         const toCodexInput = Effect.fn("CodexAdapter.toCodexInput")(function* (
           message: ProviderAdapter.ProviderAdapterTurnMessage,
           model: string,
@@ -5178,7 +5173,11 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           yield* waitForMentionedPlugin(message.text);
           const inputItems: Array<CodexSchema.V2UserInput> = [];
           const text = yield* providerMessageTextWithAttachmentPaths({
-            text: codexSkillMentionText(message.text, yield* skillNamesFor(cwd, message.text)),
+            // The skills probe lists a folder's skills for the composer; nothing waits for it here.
+            text: codexSkillMentionText(
+              message.text,
+              (cwd === null ? undefined : skillNamesByCwd.get(cwd)) ?? NO_CODEX_SKILL_NAMES,
+            ),
             attachments: message.attachments,
             resolveExtractedTextPath: (path) =>
               DocumentText.resolveExtractedTextPath(path).pipe(

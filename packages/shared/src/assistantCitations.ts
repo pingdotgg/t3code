@@ -259,6 +259,7 @@ export function rewriteExpandedCitations(
     result += block[0].replace(
       CITATION_TEXT_FIELD,
       (field: string, name: string, literal: string) => {
+        if (name !== "comment" && rewrite.quoted === undefined) return field;
         const text = decodeCitationField(literal);
         if (text === undefined) return field;
         const next = name === "comment" ? rewrite.user(text, undefined) : rewrite.quoted?.(text);

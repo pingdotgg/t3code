@@ -116,6 +116,21 @@ describe("planClaudeSkillDispatch", () => {
     expect(planned?.leadingText).toContain('"comment": "/implement the fix"');
     expect(planned?.leadingText).toContain("I ran $review on it.");
 
+    // The last thing the user named wins, wherever they wrote it, and an earlier user-only
+    // skill keeps its file fallback.
+    const both = planClaudeSkillDispatch(
+      expandAssistantCitationsForProvider(`$2spec this ${quoteReview("then $implement this")}`),
+      new Map<string, ClaudeSkillTarget>([
+        ...SKILLS,
+        ["2spec", { path: skillPath("2spec"), userInvocationOnly: true }],
+      ]),
+    );
+    expect(both?.commandText).toBe("/implement this");
+    expect(both?.leadingText).toMatch(
+      /^\/2spec \[The user invoked this skill\. Follow the instructions at: .*2spec\/SKILL\.md\] this /,
+    );
+    expect(both?.leadingText).toContain('"comment": "then /implement this"');
+
     const code = expandAssistantCitationsForProvider(quoteReview("Explain `echo $implement now`"));
     expect(planClaudeSkillDispatch(code, SKILLS)).toBeUndefined();
   });
