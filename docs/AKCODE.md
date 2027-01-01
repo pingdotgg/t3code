@@ -351,9 +351,18 @@ If macOS needs permission to send media keys, approve the Accessibility request.
 
 ![Desktop settings with the optional media controls enabled in a simulated Mac profile](./screenshots/ak-notch-settings.png)
 
-### Live command summaries
+### Command summaries and inline diffs
 
-Open **Settings → Appearance** and enable **Summarize running commands** to replace the current command with a short description. This option is off by default. AK Code generates the description on your device. Select the current command or summary to see its output and earlier calls. Scroll up to pause live following. Select **Tool calls** to collapse the history.
+Command summaries are on by default. AK Code uses the tool’s description or identifies common commands locally. For eligible running commands, it can send the command and nearby reasoning to the configured model for a more specific description. The label appears immediately and the model request times out after five seconds. Opening an old session doesn’t start new summary requests.
+
+Select a command to see the full invocation and output. To always show command text, turn off **Settings → Appearance → Summarize running commands**. AK Code remembers your choice.
+
+Expand a work group to see what each subagent did. Select a file edit to review the changed lines in place. On web and desktop, **Open diff** shows the full patch.
+
+<p>
+  <img src="./screenshots/ak-session-tools.png" width="72%" alt="AK Code showing a subagent result, a search summary and the changed lines of a TypeScript file" />
+  <img src="./screenshots/ak-session-tools-phone.png" width="21%" alt="A phone-width inline diff with wrapped context and highlighted changes" />
+</p>
 
 ![A live Git status check with summaries enabled](./screenshots/ak-command-summary.png)
 
