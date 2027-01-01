@@ -609,6 +609,12 @@ function codexSkillMentionText(text: string): string {
   return text.replace(SKILL_MENTION_PATTERN, "$1$$$2");
 }
 
+export function enabledSkillNames(
+  skills: ReadonlyArray<{ readonly name: string; readonly enabled: boolean }>,
+): ReadonlySet<string> {
+  return new Set(skills.flatMap((skill) => (skill.enabled ? [skill.name] : [])));
+}
+
 function mentionsCodexSkill(text: string, skillNames: ReadonlySet<string>): boolean {
   return text.matchAll(SKILL_MENTION_PATTERN).some((match) => skillNames.has(match[2] ?? ""));
 }
@@ -2423,7 +2429,7 @@ export const createCodexAdapterV2 = Effect.fn("CodexAdapterV2.createCodexAdapter
     Pick<CodexAdapterV2Options, "viewedIdlePolicy">,
   hooks: Pick<
     CodexAdapterV2Options,
-    "resolveRuntime" | "compatibility" | "models" | "onRateLimitsUpdated"
+    "resolveRuntime" | "compatibility" | "models" | "onRateLimitsUpdated" | "skillNamesByCwd"
   > = {},
 ) {
   const clientFactory = yield* CodexAppServerClientFactory;
@@ -2484,6 +2490,8 @@ export interface CodexAdapterV2Options {
   readonly clientFactory: CodexAppServerClientFactoryShape;
   /** The provider's published models, read per turn for catalog defaults. */
   readonly models?: Effect.Effect<ReadonlyArray<ServerProviderModel>>;
+  /** Enabled skills per workspace, shared with the driver's scan for the composer. */
+  readonly skillNamesByCwd?: Map<string, ReadonlySet<string>>;
   readonly resolveRuntime?: Effect.Effect<CodexEffectiveRuntime, ProviderSetupError, Scope.Scope>;
   readonly compatibility?: (
     version: string,
@@ -2517,6 +2525,9 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
   // Codex restarts a thread's MCP servers on each resume, and an idle thread or app-server
   // is released after minutes, so a server that keeps failing would repeat its notice.
   const shownMcpStartupFailures = new Map<string, Map<string, string>>();
+  const skillNamesByCwd = adapterOptions.skillNamesByCwd ?? new Map<string, ReadonlySet<string>>();
+  // Lets promotion find a loaded thread's skills without I/O.
+  const threadCwds = new Map<ProviderThreadId, string>();
 
   return ProviderAdapter.ProviderAdapterV2.of({
     instanceId: adapterOptions.instanceId,
@@ -2529,6 +2540,10 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
     }),
     planSelectionTransition: Effect.fn("CodexAdapterV2.planSelectionTransition")(function () {
       return Effect.succeed(turnScopedSelectionTransition());
+    }),
+    needsOwnTurn: Effect.fn("CodexAdapterV2.needsOwnTurn")(function ({ text, providerThreadId }) {
+      const skillNames = skillNamesByCwd.get(threadCwds.get(providerThreadId) ?? "");
+      return Effect.succeed(skillNames !== undefined && mentionsCodexSkill(text, skillNames));
     }),
     openSession: Effect.fn("CodexAdapterV2.openSession")(
       function* (input) {
@@ -2740,11 +2755,9 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             const response = yield* client
               .request("skills/list", { cwds: cwd === null ? [] : [cwd] })
               .pipe(Effect.timeout("5 seconds"));
-            return new Set(
-              response.data
-                .flatMap((entry) => entry.skills)
-                .flatMap((skill) => (skill.enabled ? [skill.name] : [])),
-            );
+            const skillNames = enabledSkillNames(response.data.flatMap((entry) => entry.skills));
+            if (cwd !== null) skillNamesByCwd.set(cwd, skillNames);
+            return skillNames;
           },
           // A lookup that fails must not lose the steer.
           Effect.catch(() =>
@@ -2966,6 +2979,12 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
         const turnTerminalizationPermit = yield* Semaphore.make(1);
         const goalsByNativeThread = new Map<string, OrchestrationV2ProviderGoal | null>();
         const rootProviderThreads = new Map<string, OrchestrationV2ProviderThread>();
+        yield* Scope.addFinalizer(
+          scope,
+          Effect.sync(() => {
+            for (const thread of rootProviderThreads.values()) threadCwds.delete(thread.id);
+          }),
+        );
         const goalHolds = new Map<string, CodexGoalHold>();
         const continuedRuns = new Map<ProviderTurnId, Array<ActiveCodexTurnContext>>();
         const turnContinuations = new Map<
@@ -3426,6 +3445,9 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             yield* watchProviderRetry(context, continuation.retry);
           }
           yield* rememberRootProviderThread(input.turnInput.providerThread);
+          if (input.turnInput.runtimePolicy.cwd !== null) {
+            threadCwds.set(input.turnInput.providerThread.id, input.turnInput.runtimePolicy.cwd);
+          }
           yield* emitMcpStartupFailures(context);
           return context;
         });
@@ -6641,6 +6663,8 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             const closing = threadClosings.get(payload.threadId);
             threadClosings.delete(payload.threadId);
             pinnedStdioMcpServers.delete(payload.threadId);
+            const closedThread = rootProviderThreads.get(payload.threadId);
+            if (closedThread !== undefined) threadCwds.delete(closedThread.id);
             yield* endOrphanTurn(payload.threadId);
             if (closing !== undefined) yield* Deferred.succeed(closing, undefined);
           }).pipe(

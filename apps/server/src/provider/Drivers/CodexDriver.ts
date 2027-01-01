@@ -31,6 +31,7 @@ import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEve
 import {
   codexViewedIdlePolicy,
   createCodexAdapterV2,
+  enabledSkillNames,
   type CodexAdapterV2DriverEnv,
 } from "../../orchestration-v2/Adapters/CodexAdapterV2.ts";
 import { ProviderDriverError } from "../Errors.ts";
@@ -267,6 +268,7 @@ export const CodexDriver: ProviderDriver<CodexSettings, CodexDriverEnv> = {
 
     const passiveUsageQueue = yield* Queue.unbounded<ServerProviderSubscriptionUsage, Cause.Done>();
     yield* Effect.addFinalizer(() => Queue.end(passiveUsageQueue));
+    const skillNamesByCwd = new Map<string, ReadonlySet<string>>();
     const orchestrationAdapter = yield* createCodexAdapterV2(
       {
         instanceId,
@@ -282,6 +284,7 @@ export const CodexDriver: ProviderDriver<CodexSettings, CodexDriverEnv> = {
           Effect.map((value) => value.models),
         ),
         compatibility: installation.compatibility,
+        skillNamesByCwd,
         onRateLimitsUpdated: (rateLimitSnapshot) =>
           DateTime.now.pipe(
             Effect.flatMap((now) => {
@@ -379,7 +382,12 @@ export const CodexDriver: ProviderDriver<CodexSettings, CodexDriverEnv> = {
               launchArgs: resolveCodexLaunchArgs(effectiveConfig.launchArgs, processEnv),
               cwd,
               environment: processEnv,
-            }).pipe(Effect.timeout(resolveProviderProbeTimeoutMs("codex", 20_000, processEnv))),
+            }).pipe(
+              Effect.timeout(resolveProviderProbeTimeoutMs("codex", 20_000, processEnv)),
+              Effect.tap((skills) =>
+                Effect.sync(() => skillNamesByCwd.set(cwd, enabledSkillNames(skills))),
+              ),
+            ),
           ]).pipe(
             Effect.map(([machineSnapshot, skills]) => ({ ...machineSnapshot, skills })),
             Effect.mapError(

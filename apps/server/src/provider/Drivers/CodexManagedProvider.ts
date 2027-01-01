@@ -24,7 +24,10 @@ import { chatGptModels } from "../CodexChatGptModels.ts";
 import { makeCodexManagedRuntime } from "../CodexManagedRuntime.ts";
 import type { CodexExecutable } from "../CodexInstallation.ts";
 import { ProviderDriverError } from "../Errors.ts";
-import { createCodexAdapterV2 } from "../../orchestration-v2/Adapters/CodexAdapterV2.ts";
+import {
+  createCodexAdapterV2,
+  enabledSkillNames,
+} from "../../orchestration-v2/Adapters/CodexAdapterV2.ts";
 import {
   checkCodexProviderStatus,
   makePendingCodexProvider,
@@ -292,9 +295,11 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
   // Launch settings bind the refresh command to the signed-in profile. The registry
   // already wraps openSession in withAccess, so resolve without re-entering it.
   const models = snapshot.getSnapshot.pipe(Effect.map((value) => value.models));
+  const skillNamesByCwd = new Map<string, ReadonlySet<string>>();
   const orchestrationAdapter = yield* createCodexAdapterV2(input, {
     models,
     resolveRuntime: runtime.resolve,
+    skillNamesByCwd,
   }).pipe(
     Effect.mapError(
       (cause) =>
@@ -372,6 +377,9 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
                   cwd,
                   environment: effective.environment,
                 }).pipe(
+                  Effect.tap((skills) =>
+                    Effect.sync(() => skillNamesByCwd.set(cwd, enabledSkillNames(skills))),
+                  ),
                   Effect.flatMap((skills) =>
                     snapshot.getSnapshot.pipe(Effect.map((draft) => ({ ...draft, skills }))),
                   ),

@@ -2057,6 +2057,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           > => event.type === "subagent.updated",
         );
       return {
+        adapter,
         runtime,
         providerThread,
         threadId,
@@ -3307,6 +3308,10 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           });
         const declined = yield* steer("then run $zebra-probe").pipe(Effect.flip);
         assert.equal(declined._tag, "ProviderAdapterSteerDeclinedError");
+        const needsOwnTurn = (text: string) =>
+          harness.adapter.needsOwnTurn!({ text, providerThreadId: harness.providerThread.id });
+        assert.isTrue(yield* needsOwnTurn("then run $zebra-probe"));
+        assert.isFalse(yield* needsOwnTurn("then check $HOME/cache"));
         yield* steer("then check $HOME");
         yield* harness.firstTerminal;
         assert.equal(harness.terminalEvents()[0]?.status, "completed");
