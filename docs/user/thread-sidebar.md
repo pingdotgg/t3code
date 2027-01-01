@@ -14,7 +14,7 @@ Pick **No project** (`mod+alt+n` on web or desktop). **Turn into project** keeps
 
 ## Move or repair a thread
 
-Choose **Move to project…** on an idle thread. The conversation, its side chats and [subagents](./subagents.md), and its link follow you. Files stay behind, and a subagent with its own worktree keeps working there. [Moving between machines](./remote-access.md#continue-a-thread-on-another-machine) can transfer files too.
+Choose **Move to project…** on an idle thread. The conversation, its side chats and [subagents](./subagents.md), and its link follow you. Files stay behind, and a subagent with its own worktree stays in the old project. [Moving between machines](./remote-access.md#continue-a-thread-on-another-machine) can transfer files too.
 
 For a missing workspace, restore it and choose **Check again**, **Choose folder** for a worktree, or **Continue without project** for an empty folder. **Change project folder** affects every thread using that project folder.
 

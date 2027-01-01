@@ -260,7 +260,7 @@ export interface EventSinkV2Shape {
     readonly cancelUnsettledEffects?: EffectCancellation;
     /** Like writeWithEffects' updateDelegatedCompletionOnly, for this run's run.updated only. */
     readonly updateDelegatedCompletionOnlyRunId?: RunId;
-    /** The threads a project move takes along; the commit is rejected if one gained a child since. */
+    /** The threads a project move considered; the commit is rejected if one gained a child since. */
     readonly workspaceMoveThreadIds?: ReadonlyArray<ThreadId>;
   }) => Effect.Effect<
     {

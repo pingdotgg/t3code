@@ -6330,7 +6330,10 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
       assert.equal(child?.projectId, newProjectId);
       assert.isNull(child?.worktreePath);
       assert.equal(child?.lineage.parentThreadId, sideId);
-      assert.deepInclude(yield* shellOf(isolatedId), { projectId: newProjectId, ...isolated });
+      assert.deepInclude(yield* shellOf(isolatedId), {
+        projectId: SCRATCH_PROJECT_ID,
+        ...isolated,
+      });
       assert.deepEqual(moved, { projectId: newProjectId, cwd: destination });
       const shell = yield* shellOf(threadId);
       assert.equal(shell?.id, threadId);
@@ -6376,10 +6379,6 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
         assert.equal(member?.projectId, SCRATCH_PROJECT_ID);
         assert.equal(member?.worktreePath, scratch.cwd);
       }
-      assert.deepInclude(yield* shellOf(isolatedId), {
-        projectId: SCRATCH_PROJECT_ID,
-        ...isolated,
-      });
       yield* workspace.moveWorkspace({ threadId, target });
 
       yield* orchestrator.dispatch({
