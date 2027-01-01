@@ -174,6 +174,9 @@ function reopenPanelTab(
     case "linked-thread":
       panels.openLinkedThread(ref, surface);
       break;
+    case "html-render":
+      panels.openHtmlRender(ref, surface.htmlRender, surface.messageId, surface.sourceThreadRef);
+      break;
     case "workflow-run":
       return false;
     default:

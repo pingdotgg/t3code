@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import type { RightPanelSurface } from "../../rightPanelStore";
-import { keptDocumentSurfaceIds } from "./rightPanelKeptDocuments.logic";
+import { keptDocumentSurfaceIds, keptHtmlRenderSurfaceIds } from "./rightPanelKeptDocuments.logic";
 
 const workspaceFile = (relativePath: string): RightPanelSurface => ({
   id: `file:${relativePath}`,
@@ -61,5 +61,46 @@ describe("keptDocumentSurfaceIds", () => {
   it("returns the same list when nothing changed, so the panel does not render again", () => {
     const kept = keptDocumentSurfaceIds([], surfaces, report.id);
     expect(keptDocumentSurfaceIds(kept, surfaces, diff.id)).toBe(kept);
+  });
+});
+
+describe("keptHtmlRenderSurfaceIds", () => {
+  const htmlSurface = (index: number): RightPanelSurface => ({
+    id: `html-render:att-${index}`,
+    kind: "html-render",
+    htmlRender: { attachmentId: `att-${index}`, title: `Card ${index}`, height: 300 },
+  });
+  const cards = [1, 2, 3, 4, 5, 6, 7].map(htmlSurface);
+  const surfaces: RightPanelSurface[] = [...cards, diff];
+
+  it("keeps up to 6 recently selected html-render tabs across tab switches and drops closed ones", () => {
+    let kept: ReadonlyArray<string> = [];
+    for (const card of cards) {
+      kept = keptHtmlRenderSurfaceIds(kept, surfaces, card.id);
+    }
+    expect(kept).toEqual([
+      "html-render:att-7",
+      "html-render:att-6",
+      "html-render:att-5",
+      "html-render:att-4",
+      "html-render:att-3",
+      "html-render:att-2",
+    ]);
+
+    const afterDiff = keptHtmlRenderSurfaceIds(kept, surfaces, diff.id);
+    expect(afterDiff).toBe(kept);
+
+    const afterClose = keptHtmlRenderSurfaceIds(
+      kept,
+      surfaces.filter((surface) => surface.id !== "html-render:att-5"),
+      diff.id,
+    );
+    expect(afterClose).toEqual([
+      "html-render:att-7",
+      "html-render:att-6",
+      "html-render:att-4",
+      "html-render:att-3",
+      "html-render:att-2",
+    ]);
   });
 });

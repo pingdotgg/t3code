@@ -326,6 +326,7 @@ export function resolveActiveReferenceCopyTarget(
       case "device":
       case "terminal":
       case "workflow-run":
+      case "html-render":
         break;
     }
   }
