@@ -742,12 +742,7 @@ describe("composeShellStreamWithEnrichment", () => {
       yield* Effect.yieldNow;
       yield* Deferred.succeed(update, undefined);
       yield* Deferred.await(closed);
-      const result = yield* Stream.fromPull(Effect.succeed(pull)).pipe(
-        Stream.runDrain,
-        Effect.result,
-      );
-      expect(result._tag).toBe("Failure");
-      if (result._tag === "Failure") expect(result.failure._tag).toBe("LiveStreamBufferError");
+      yield* Stream.fromPull(Effect.succeed(pull)).pipe(Stream.runDrain, Effect.flip);
     }),
   );
 

@@ -596,7 +596,7 @@ export function useUsageLimitBlocks(props: {
           : m(msg("No provider on the selected environments reports subscription limits."));
       blocks.push({
         key: "limits:empty",
-        signature: `empty:${emptyText}`,
+        signature: `empty:${emptyText}:${theme.secondary}`,
         node: (
           <View layout={CARD_SLOT_LAYOUT}>
             <Text

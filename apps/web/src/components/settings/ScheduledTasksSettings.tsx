@@ -4,6 +4,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { connectionStatusTitle } from "@t3tools/client-runtime/connection";
 import { isServerConfigPending } from "@t3tools/client-runtime/state/shared-settings";
 import { scheduledTaskDestinationRows } from "@t3tools/client-runtime/scheduled-task-destination";
+import type { RebasedDraft } from "@t3tools/client-runtime/scheduled-task-draft-rebase";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import {
@@ -64,11 +65,13 @@ import {
 } from "@t3tools/client-runtime/scheduled-task-webhook";
 import {
   nextLocalHour,
+  scheduledRunAtDraft,
   scheduleTimeZoneLabel,
 } from "@t3tools/client-runtime/scheduled-task-time-zone";
 import { scheduledTaskDefaultModel } from "@t3tools/client-runtime/scheduled-task-model";
 import {
   SCHEDULED_TASK_TEMPLATES,
+  scheduledTaskGateScriptExample,
   type ScheduledTaskTemplate,
 } from "@t3tools/client-runtime/scheduled-task-templates";
 import { scheduledTaskWorktreeBaseRef } from "@t3tools/client-runtime/scheduled-task-worktree";
@@ -144,13 +147,13 @@ import {
   WEBHOOK_SIGNATURE_DEFAULTS,
   changeDraftProject,
   scheduleDraftErrors,
-  toDateTimeLocalValue,
   webhookDeliveryLabel,
   defaultScheduledTaskProjectId,
   matchesScheduledTaskScope,
   scheduleFromDraft,
   scheduleLabel,
   weekdayShortLabel,
+  rebaseTaskDraft,
   taskToDraft,
   unbindDraftFromThread,
   type DraftState,
@@ -166,7 +169,7 @@ import { Empty, EmptyHeader, EmptyTitle, EmptyDescription, EmptyMedia } from "..
 import { Skeleton } from "../ui/skeleton";
 import { ProviderModelPicker } from "../chat/ProviderModelPicker";
 import { TraitsPicker } from "../chat/TraitsPicker";
-import { createModelSelection } from "@t3tools/shared/model";
+import { createModelSelection, pickModelSelection } from "@t3tools/shared/model";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import {
@@ -239,13 +242,11 @@ const EMPTY_DRAFT: DraftState = {
   scheduleMode: "fixed",
   intervalMinutes: "15",
   timeOfDay: "09:00",
-  runAt: "",
-  savedRunAt: "",
+  ...scheduledRunAtDraft(),
   weekdays: new Set([1, 2, 3, 4, 5]),
   projectId: "",
   threadId: "",
   target: "local",
-  savedThreadId: "",
   threadMode: "new_thread",
   loadBalance: false,
   sendMode: "queue",
@@ -1744,22 +1745,35 @@ function ScheduledTaskEditorForm({
   });
   const managedPolicy = useManagedPolicy(environmentId);
   const webhookDenial = managedCapabilityDenial(managedPolicy, "webhookTasks", messages);
-  const [draft, setDraft] = useState<DraftState>(() =>
-    task
+  const [session, setSession] = useState<
+    RebasedDraft<DraftState> & { readonly task: ScheduledTask | null }
+  >(() => {
+    const opened: DraftState = task
       ? taskToDraft(task)
       : {
           ...EMPTY_DRAFT,
           ...template,
           projectId: defaultScheduledTaskProjectId(scopedProjects, scope),
-        },
-  );
-  // Pinned first. The chosen project stays listed after it is archived.
-  const projects = scopedProjects
+        };
+    return { task, base: opened, draft: opened };
+  });
+  const { base, draft } = session;
+  const setDraft = (update: (current: DraftState) => DraftState) =>
+    setSession((current) => ({ ...current, draft: update(current.draft) }));
+  // Only a loaded list counts: while disconnected `liveTask` is the task as it was when opened.
+  const updatedTask = tasksQuery.data?.tasks.find((entry) => entry.id === draft.editingId);
+  if (updatedTask && updatedTask !== session.task) {
+    setSession({ ...rebaseTaskDraft(session, updatedTask), task: updatedTask });
+  }
+  // Pinned first. The chosen project stays listed after it is archived or leaves the Settings scope.
+  const projects = allProjects
     .filter(
       (project) =>
-        project.archivedAt == null ||
-        project.id === draft.projectId ||
-        project.id === task?.projectId,
+        project.environmentId === environmentId &&
+        ((project.archivedAt == null &&
+          matchesScheduledTaskScope(scope, environmentId, project.id)) ||
+          project.id === draft.projectId ||
+          project.id === session.task?.projectId),
     )
     .sort((left, right) => Number(right.pinnedAt != null) - Number(left.pinnedAt != null));
   const submissionPending = useRef(false);
@@ -1781,12 +1795,9 @@ function ScheduledTaskEditorForm({
     query: "",
   });
   const worktreeBaseRef = scheduledTaskWorktreeBaseRef(draft.baseRef, automaticBaseRefs.refs);
-  // Until the project's refs load, the automatic base would save as `main`. A failed lookup falls back to it.
+  // Until the project's refs load, the automatic base would save as `main`. A failed lookup is retried.
   const automaticBaseRefLoading =
-    automaticBaseRef &&
-    selectedProject !== undefined &&
-    automaticBaseRefs.data === null &&
-    automaticBaseRefs.error === null;
+    automaticBaseRef && selectedProject !== undefined && automaticBaseRefs.data === null;
   const instanceEntries = providerInstanceEntriesFor(
     providers,
     settings,
@@ -1865,7 +1876,7 @@ function ScheduledTaskEditorForm({
       return;
     }
     const sendWebhookSettings = cannotInheritWebhookSettings(
-      task?.schedule.type,
+      base.scheduleMode === "webhook" ? "webhook" : undefined,
       liveTask?.schedule.type,
     );
     if (
@@ -1935,11 +1946,12 @@ function ScheduledTaskEditorForm({
       projectId: selectedProjectId as ProjectId,
       threadId: draft.threadId ? (draft.threadId as ThreadId) : null,
       target,
-      ...(draft.threadId === "" && draft.savedThreadId !== "" ? { unbindThread: true } : {}),
+      // A thread bound elsewhere during the edit is not the user's to drop.
+      ...(draft.threadId === "" && base.threadId !== "" ? { unbindThread: true } : {}),
       ...(offersThreadModes ? { threadMode: destinationRules.threadMode } : {}),
       loadBalance: scheduledTaskLoadBalance({ ...draft, cloud }),
       // Only an edited mode is sent, so a stale form keeps a mode changed elsewhere.
-      ...(draft.sendMode === (task?.sendMode ?? "queue") ? {} : { sendMode: draft.sendMode }),
+      ...(draft.sendMode === (liveTask?.sendMode ?? "queue") ? {} : { sendMode: draft.sendMode }),
       workspaceStrategy,
       modelSelection: selection,
       // Tasks have no mode picker; a mode above the administrator's ceiling would fail every run.
@@ -2189,7 +2201,7 @@ function ScheduledTaskEditorForm({
               <Select
                 value={selectedProjectId}
                 onValueChange={(projectId) =>
-                  setDraft((current) => changeDraftProject(current, projectId ?? "", task))
+                  setDraft((current) => changeDraftProject(current, projectId ?? "", session.task))
                 }
               >
                 <SelectTrigger size="sm" id="scheduled-task-project">
@@ -2320,12 +2332,18 @@ function ScheduledTaskEditorForm({
                 modelOptionsByInstance={modelOptionsByInstance}
                 isComposerOwned={false}
                 triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
+                settingLabel={gt`Model`}
                 onInstanceModelChange={(instanceId, model) => {
                   if (instanceId === activeSelection?.instanceId && model === activeSelection.model)
                     return;
                   setDraft((current) => ({
                     ...current,
-                    modelSelection: createModelSelection(instanceId, model),
+                    modelSelection: pickModelSelection(
+                      activeSelection,
+                      instanceId,
+                      model,
+                      instanceEntries,
+                    ),
                   }));
                 }}
               />
@@ -2351,8 +2369,8 @@ function ScheduledTaskEditorForm({
           </Field>
 
           <div className="space-y-3">
-            {task?.schedule.type === "interval" &&
-            task.schedule.everyMs < MIN_SCHEDULED_TASK_INTERVAL_MS ? (
+            {session.task?.schedule.type === "interval" &&
+            session.task.schedule.everyMs < MIN_SCHEDULED_TASK_INTERVAL_MS ? (
               <p className="text-sm text-muted-foreground" role="status">
                 <T>
                   This task uses a legacy interval below one minute. Saving updates it to at least
@@ -2382,13 +2400,7 @@ function ScheduledTaskEditorForm({
                       return {
                         ...current,
                         scheduleMode: mode,
-                        // Keep the instant too, so an hour that repeats when clocks go back stays exact.
-                        ...(suggested === null
-                          ? {}
-                          : {
-                              runAt: toDateTimeLocalValue(suggested),
-                              savedRunAt: suggested.toISOString(),
-                            }),
+                        ...(suggested === null ? {} : scheduledRunAtDraft(suggested.toISOString())),
                         prompt:
                           mode === "webhook" && !current.prompt.trim()
                             ? DEFAULT_WEBHOOK_PROMPT
@@ -2708,8 +2720,9 @@ function ScheduledTaskEditorForm({
                 <Input
                   dir="ltr"
                   id="scheduled-task-gate"
-                  // oxlint-disable-next-line t3code/no-untranslated-copy -- example shell command
-                  placeholder='test -n "$(git status --porcelain)"'
+                  placeholder={scheduledTaskGateScriptExample(
+                    environment.serverConfig.environment.platform.os,
+                  )}
                   value={draft.gateScript}
                   onChange={(event) =>
                     setDraft((current) => ({ ...current, gateScript: event.target.value }))

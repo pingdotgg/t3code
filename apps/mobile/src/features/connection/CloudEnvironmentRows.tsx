@@ -27,7 +27,7 @@ import type { MarkedText } from "@t3tools/client-runtime/errors";
 import type { ConnectedEnvironmentSummary } from "../../state/remote-runtime-types";
 import { serverEnvironment } from "../../state/server";
 import { environmentPresentations } from "../../state/presentation";
-import { availableCloudEnvironmentPresentation } from "../cloud/cloudEnvironmentPresentation";
+import { availableCloudEnvironmentPresentation } from "@t3tools/client-runtime/cloud-environment-presentation";
 import { hasCloudPublicConfig } from "../cloud/publicConfig";
 import { ConnectionStatusDot } from "./ConnectionStatusDot";
 import { useConnectionDiagnosis } from "./ConnectionDiagnosisDetails";

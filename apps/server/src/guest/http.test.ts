@@ -124,6 +124,7 @@ const makeLayerGuest = () => {
           origin: null,
           protocol: "http2",
           connectedOrConfiguredAt: Effect.succeed(0),
+          tunnelChanged: Effect.succeed(false),
         }),
       }),
     ),

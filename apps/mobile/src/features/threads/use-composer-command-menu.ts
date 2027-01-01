@@ -3,6 +3,7 @@ import {
   composerSearchQuery,
   type ComposerTriggerSnapshot,
   continueComposerTrigger,
+  isInlineComposerCommand,
   sameComposerTrigger,
   settleComposerSearch,
 } from "@t3tools/client-runtime/composer-editor/trigger-continuation";
@@ -195,7 +196,7 @@ export function buildComposerSlashCommandItems(
     });
   }
 
-  // Only the model picker and /secret work inside a message.
+  // The commands below work only at the start of a message (see `isInlineComposerCommand`).
   if (!input.atMessageStart) return items;
   if (input.offersSideChat) {
     for (const [command, description] of [
@@ -289,7 +290,7 @@ export function buildComposerModelItems(
       driverKind: option.providerDriver,
       providerDisplayName: option.providerLabel,
     }),
-  ).map((option) => ({
+  ).map(({ candidate: option, searchText }) => ({
     id: `model:${option.key}`,
     type: "model",
     option,
@@ -297,6 +298,7 @@ export function buildComposerModelItems(
     description: option.subtitle
       ? `${option.providerLabel} · ${option.subtitle}`
       : option.providerLabel,
+    modelSearchText: searchText,
   }));
 }
 
@@ -781,9 +783,7 @@ export function useComposerCommandMenu({
       active = mapped;
       if (
         (item.type === "provider-slash-command" ||
-          (item.type === "slash-command" &&
-            item.command !== "model" &&
-            item.command !== "secret")) &&
+          (item.type === "slash-command" && !isInlineComposerCommand(item.command))) &&
         !isTriggerAtPromptStart(text, active)
       )
         return;
@@ -955,6 +955,7 @@ export function useComposerCommandMenu({
           draft.text === text &&
           draft.attachments.length === 0 &&
           draft.context === undefined &&
+          !appAtomRegistry.get(composerContextImportsAtom)[ownerKey] &&
           clearTrigger()
         );
       });

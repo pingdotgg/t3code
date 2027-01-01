@@ -85,9 +85,6 @@ const countEntries = (sql: SqlClient.SqlClient) =>
     (rows) => rows[0]?.count,
   );
 
-// oxlint-disable-next-line t3code/no-real-time-wait-in-tests -- a zero-delay macrotask boundary, not a wait for time
-const eventLoopTurn = Effect.promise(() => new Promise<void>((resolve) => setImmediate(resolve)));
-
 it.effect("commits a transaction's statements together and shows them to readers after", () =>
   withClient((sql) =>
     Effect.gen(function* () {
@@ -207,27 +204,17 @@ const slowCount = (sql: SqlClient.SqlClient) =>
     SELECT COUNT(*) AS n FROM slow
   `;
 
-it.effect("fails a statement whose reply cannot be read and reports the writer lost", () =>
-  Effect.gen(function* () {
-    const filename = yield* tempDatabase;
-    const lost: Array<string> = [];
-    yield* Effect.gen(function* () {
-      const sql = yield* SqlClient.SqlClient;
+it.effect("fails a statement whose reply cannot be read, then keeps writing", () =>
+  withClient((sql) =>
+    Effect.gen(function* () {
       yield* sql`CREATE TABLE entries(value INTEGER NOT NULL)`;
       failReplyTo("WITH RECURSIVE slow");
       const error = yield* slowCount(sql).pipe(Effect.flip);
       assert.include(String(error.reason.cause), "Database writer reply could not be read");
-      const next = yield* sql`INSERT INTO entries VALUES (1)`.pipe(Effect.flip);
-      assert.include(String(next.reason.cause), "Database writer reply could not be read");
-    }).pipe(
-      Effect.provide(
-        SqliteClient.layer({ filename, writerWorker: true, onWriterLost: (r) => lost.push(r) }),
-      ),
-      Effect.scoped,
-    );
-    assert.equal(lost.length, 1);
-    assert.include(lost[0], "Database writer reply could not be read");
-  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+      yield* sql`INSERT INTO entries VALUES (1)`;
+      assert.equal(yield* countEntries(sql), 1);
+    }),
+  ),
 );
 
 it.effect("fails a read whose reply cannot be read, then keeps reading", () =>
@@ -243,38 +230,13 @@ it.effect("fails a read whose reply cannot be read, then keeps reading", () =>
   ),
 );
 
-it.effect("reports a writer worker that stops on its own, not one closed at shutdown", () =>
-  Effect.gen(function* () {
-    const filename = yield* tempDatabase;
-    const lost: Array<string> = [];
-    let report: (reason: string) => void = () => {};
-    const reported = new Promise<string>((resolve) => {
-      report = resolve;
-    });
-    const layer = SqliteClient.layer({
-      filename,
-      writerWorker: true,
-      onWriterLost: (reason) => {
-        lost.push(reason);
-        report(reason);
-      },
-    });
-
-    yield* Effect.gen(function* () {
-      const sql = yield* SqlClient.SqlClient;
+it.effect("replaces a writer worker that stops on its own and keeps writing", () =>
+  withClient((sql) =>
+    Effect.gen(function* () {
       yield* sql`CREATE TABLE entries(value INTEGER NOT NULL)`;
-    }).pipe(Effect.provide(layer), Effect.scoped);
-    // The close finalizer has seen the worker exit by now.
-    yield* eventLoopTurn;
-    assert.deepEqual(lost, []);
-
-    yield* Effect.gen(function* () {
-      const sql = yield* SqlClient.SqlClient;
       yield* Effect.promise(() => latestWriter().terminate());
-      assert.include(yield* Effect.promise(() => reported), "Database writer exited");
-      const error = yield* sql`INSERT INTO entries VALUES (1)`.pipe(Effect.flip);
-      assert.include(String(error.reason.cause), "Database writer exited");
-    }).pipe(Effect.provide(layer), Effect.scoped);
-    assert.equal(lost.length, 1);
-  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+      yield* sql`INSERT INTO entries VALUES (1)`;
+      assert.equal(yield* countEntries(sql), 1);
+    }),
+  ),
 );

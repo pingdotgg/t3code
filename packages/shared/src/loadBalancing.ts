@@ -85,11 +85,13 @@ export function chooseLoadBalancedEnvironment(
     ) {
       continue;
     }
-    const memoryAvailable = resources.availableMemoryBytes / resources.totalMemoryBytes;
-    if (memoryAvailable <= 0.05) continue;
+    if (resources.availableMemoryBytes <= resources.totalMemoryBytes * 0.05) continue;
+    // Free memory in GiB, on a log scale so a large machine's memory cannot outweigh a busy CPU.
+    const memoryAvailable = Math.log1p(resources.availableMemoryBytes / GiB);
     const free = Math.max(0, freeCores(resources, resources.cpuUtilization) - pendingChats);
+    // Above linear so a preferred machine keeps winning over a larger idle one.
     const score =
-      weight *
+      weight ** 1.5 *
       free *
       memoryAvailable *
       diskRoom(resources) *

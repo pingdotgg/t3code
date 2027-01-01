@@ -3,6 +3,7 @@ import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
   type OrchestrationV2Command,
+  type OrchestrationV2ConversationMessage,
   type OrchestrationV2GoalCommand,
   type OrchestrationV2ProviderGoalStatus,
   type OrchestrationV2Run,
@@ -171,6 +172,19 @@ export function steerArrivesTooLate(
         turn !== undefined &&
         (turn.status === "completed" ||
           (mode === "restart_active" && turn.status !== "pending" && turn.status !== "running"))))
+  );
+}
+
+/** A person typed it into a client; agents, schedules and the server send the rest. */
+export function isDirectUserMessage(
+  message: Pick<OrchestrationV2ConversationMessage, "createdBy" | "creationSource"> & {
+    readonly scheduledTaskId?: OrchestrationV2ConversationMessage["scheduledTaskId"];
+  },
+): boolean {
+  return (
+    message.scheduledTaskId === undefined &&
+    message.createdBy === "user" &&
+    (message.creationSource === "web" || message.creationSource === "mobile")
   );
 }
 

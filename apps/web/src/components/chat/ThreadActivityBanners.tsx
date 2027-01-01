@@ -260,6 +260,7 @@ export function briefNowItem(
 export function runStopNowItem(input: {
   readonly resolve: MessageResolver;
   readonly locale: string | undefined;
+  readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
   readonly stop: RunStopPresentation;
   readonly canForceStop: boolean;
@@ -286,7 +287,7 @@ export function runStopNowItem(input: {
     actions: (
       <>
         <span
-          ref={tickLiveDuration(requestedAtMs, input.resolve, input.locale)}
+          ref={tickLiveDuration(input.environmentId, requestedAtMs, input.resolve, input.locale)}
           className="tabular-nums"
         />
         {unresponsive && input.canForceStop ? (
@@ -432,7 +433,7 @@ function backgroundWorkNowItem(
       <>
         {startedAtMs === null ? null : (
           <span
-            ref={tickLiveDuration(startedAtMs, resolve, input.locale)}
+            ref={tickLiveDuration(input.environmentId, startedAtMs, resolve, input.locale)}
             className="tabular-nums"
           />
         )}

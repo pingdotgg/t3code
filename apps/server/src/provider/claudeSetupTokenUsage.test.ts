@@ -94,7 +94,6 @@ describe("setup-token rate limit events", () => {
             kind: "weekly",
             label: "Weekly",
             usedPercent: 50,
-            windowDurationMins: 10080,
           },
         ],
       },

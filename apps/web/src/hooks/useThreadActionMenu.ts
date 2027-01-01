@@ -5,7 +5,7 @@ import {
   useSetThreadGroups,
 } from "../components/ThreadGroupDialog";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { scopeProjectRef } from "@t3tools/client-runtime/environment";
+import { scopedThreadKey, scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { requestCustomSnooze } from "../components/customSnoozeDialogStore";
 import { openGuestShareDialog } from "../components/chat/guestShareDialogState";
 import {
@@ -64,8 +64,11 @@ import {
 import { buildPhysicalToLogicalProjectKeyMap } from "../sidebarProjectGrouping";
 import { threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
 import * as SidebarCloud from "../cloud/sidebarCloud";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import { hasUnseenCompletion } from "@t3tools/client-runtime/state/thread-status";
+import { useUiStateStore } from "../uiStateStore";
 import { useCopyToClipboard } from "./useCopyToClipboard";
-import { useNewThreadHandler } from "./useHandleNewThread";
+import { type NewThreadHandler, useNewThreadHandler } from "./useHandleNewThread";
 import { useClientSettings } from "./useSettings";
 import { canTurnThreadIntoProject, useThreadActions } from "./useThreadActions";
 
@@ -77,6 +80,25 @@ function failureToast(title: string, error: unknown, m: M) {
       description: thrownErrorMessage(error, m) ?? m(msg("An error occurred.")),
     }),
   );
+}
+
+export async function newThreadOnBranch(
+  thread: EnvironmentThreadShell,
+  handleNewThread: NewThreadHandler,
+  m: M,
+) {
+  const result = await settlePromise(() =>
+    handleNewThread(scopeProjectRef(thread.environmentId, thread.projectId), {
+      branch: thread.branch,
+      worktreePath: thread.worktreePath,
+      envMode: thread.worktreePath ? "worktree" : "local",
+      startFromOrigin: false,
+      environmentSelection: "manual",
+    }),
+  );
+  if (result._tag === "Failure") {
+    failureToast(m(msg("Could not create thread")), squashAtomCommandFailure(result), m);
+  }
 }
 
 export function useThreadActionMenu(input: {
@@ -152,11 +174,20 @@ export function useThreadActionMenu(input: {
     const snoozePresets = resolveSnoozePresets(now, timestampFormat, threadRef.environmentId, m);
     const machineGone = SidebarCloud.isEnvironmentMachineGone(threadRef.environmentId);
     const groups = joinableGroups([thread]);
+    const canOperate = readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope);
+    // Server visits override local watermarks, including mark-unread rewinds.
+    const lastVisitedAt =
+      thread.lastVisitedAt === undefined
+        ? useUiStateStore.getState().threadLastVisitedAtById[scopedThreadKey(threadRef)]
+        : (thread.lastVisitedAt ?? undefined);
+    const canToggleUnread =
+      !hasUnseenCompletion({ ...thread, lastVisitedAt }) &&
+      (thread.lastVisitedAt === undefined || canOperate);
     // The menu item the user reads decides the action, also when the pop-out closes meanwhile.
     const wasPoppedOut = isThreadPoppedOut(threadRef);
     const items = buildThreadActionMenuItems(
       {
-        canOperate: readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope),
+        canOperate,
         canTriage: threadTriagePermitted(threadRef.environmentId),
         machineGone,
         canFind: onFind !== undefined,
@@ -176,6 +207,7 @@ export function useThreadActionMenu(input: {
         isRegeneratingTitle,
         isRunning: !threadRuntimeCanArchive(thread.runtime),
         hasCompletedRun: canMarkLatestRunUnread(thread.latestRun, thread.source),
+        canToggleUnread,
         supports,
         snoozePresets,
         canShareWithGuest,
@@ -281,20 +313,8 @@ export function useThreadActionMenu(input: {
           });
           return;
         }
-        case "new-thread-on-branch": {
-          const result = await settlePromise(() =>
-            handleNewThread(scopeProjectRef(threadRef.environmentId, thread.projectId), {
-              branch: thread.branch,
-              worktreePath: thread.worktreePath,
-              envMode: thread.worktreePath ? "worktree" : "local",
-              startFromOrigin: false,
-            }),
-          );
-          if (result._tag === "Failure") {
-            failureToast(m(msg("Could not create thread")), squashAtomCommandFailure(result), m);
-          }
-          return;
-        }
+        case "new-thread-on-branch":
+          return newThreadOnBranch(thread, handleNewThread, m);
         case "settle":
           if (settleAndAdvance(threadRef)) return;
           await reportFailure(m(msg("Failed to settle thread")), () => settleThread(threadRef));
@@ -464,7 +484,7 @@ export function useThreadActionMenu(input: {
           return;
       }
     };
-    return { items, run };
+    return { items, run, canToggleUnread };
   };
 
   const openMenu = (position: { x: number; y: number }, source?: ContextMenuSource) => {

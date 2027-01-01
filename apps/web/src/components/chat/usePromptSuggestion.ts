@@ -31,7 +31,7 @@ export function usePromptSuggestion(
   runs: ReadonlyArray<OrchestrationV2Run>,
   quickPrompt: string,
   running: boolean,
-): { readonly suggestion: string | null; readonly dismiss: () => void } {
+) {
   // Older servers decode the missing setting as false, so true also proves the method exists.
   const enabled = useServerConfigs().get(environmentId)?.settings.promptSuggestionsEnabled === true;
   const { data } = useEnvironmentQuery(
@@ -53,7 +53,7 @@ export function usePromptSuggestion(
     dismissed,
   });
   return {
-    suggestion: shown?.text ?? null,
+    suggestion: shown,
     dismiss: () => {
       if (shown === null) return;
       dismissedKeys = new Set(dismissedKeys).add(shown.key);

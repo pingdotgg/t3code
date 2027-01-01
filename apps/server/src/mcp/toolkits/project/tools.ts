@@ -43,6 +43,7 @@ import * as ThreadManagementService from "../../../orchestration-v2/ThreadManage
 import * as SourceControlRepositoryService from "../../../sourceControl/SourceControlRepositoryService.ts";
 import { homeRoutingDependencies } from "../../homeRouting.ts";
 import * as GitVcsDriver from "../../../vcs/GitVcsDriver.ts";
+import * as LaunchNotices from "../../LaunchNotices.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import { FleetThreadLaunchResult } from "@t3tools/contracts/home";
 
@@ -193,7 +194,11 @@ const ThreadLaunchTool = Tool.make("t3_thread_launch", {
         description: "First prompt. Omit it and `attachments` for idle.",
       }),
     ),
-    attachments: Schema.optional(Schema.Array(McpAttachmentInput).check(Schema.isMaxLength(8))),
+    attachments: Schema.optional(
+      Schema.Array(McpAttachmentInput).check(Schema.isMaxLength(8)).annotate({
+        description: "Fresh t3_attachment_prepare_upload ids, not sent ones.",
+      }),
+    ),
     outputSchema: Schema.optional(
       Schema.Record(Schema.String, Schema.Json).annotate({
         description: "As in `t3_thread_send`. Needs `message`.",
@@ -207,14 +212,18 @@ const ThreadLaunchTool = Tool.make("t3_thread_launch", {
       }),
     ),
     /** Set by a linked environment launching its agent's delegated task here; ignored otherwise. */
-    delegatedFrom: Schema.optional(OrchestrationV2DelegatedFrom),
+    delegatedFrom: Schema.optional(OrchestrationV2DelegatedFrom).annotateKey({ linkOnly: true }),
     /** Set by a linked environment whose workflow run this thread is a step of; ignored otherwise. */
-    workflowRun: Schema.optional(OrchestrationV2WorkflowOrigin),
+    workflowRun: Schema.optional(OrchestrationV2WorkflowOrigin).annotateKey({ linkOnly: true }),
   }),
-  success: FleetThreadLaunchResult,
+  success: Schema.Struct({
+    ...FleetThreadLaunchResult.fields,
+    next: Schema.optional(Schema.String),
+  }),
   dependencies: [
     ...shared.dependencies,
     ThreadLaunchService.ThreadLaunchService,
+    LaunchNotices.LaunchNotices,
     ManagedProjectFolders.ManagedProjectFolders,
     GitVcsDriver.GitVcsDriver,
     FileSystem.FileSystem,

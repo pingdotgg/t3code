@@ -162,6 +162,8 @@ effectIt.effect("hands a checkout left by a failed recreate to the next restore 
               repositoryRoot: (cwd) => Effect.succeed(cwd),
               pruneWorktrees: () => Effect.void,
               createWorktree,
+              findSavedWorktreeHead: () =>
+                Effect.succeed({ refName: "feature/restore", savedRef: null } as never),
               localBranchExists: () => Effect.succeed(true),
             }),
             Layer.mock(ProjectService.ProjectService)({
@@ -1432,6 +1434,7 @@ function makeLocalCommandHarness(input: {
             } as never),
         }),
         Layer.mock(ProjectionStore.ProjectionStoreV2)({
+          getProviderWakeUpIds: () => Effect.succeed(new Set()),
           getForkSourceRunIds: () => Effect.succeed(parentRecords.runs.map((run) => run.id)),
           getProviderSwitchHistory: (_threadId, runIds) =>
             Effect.sync(() =>

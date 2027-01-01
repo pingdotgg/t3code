@@ -65,6 +65,7 @@
     "guestSharingEnabled": { "value": false, "locked": true },
     "hiddenThreadTags": { "value": [], "locked": true },
     "hideTaggedThreads": { "value": false, "locked": true },
+    "holdPhoneAlertsAtComputer": { "value": false, "locked": true },
     "home": { "value": { "threadId": null, "watchAll": false, "watches": [] }, "locked": true },
     "idleCompaction": { "value": "off", "locked": true },
     "keepAwakeWhileAgentsWork": { "value": true, "locked": true },

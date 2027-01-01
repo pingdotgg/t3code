@@ -273,6 +273,7 @@ export function useChatRunOnTargets(input: {
   const projectEnvironments = useLogicalProjectEnvironments(
     input.activeProject,
     input.scratchDraft,
+    draftId !== null,
   );
   const knownEnvironments = knownRunOnEnvironments(projectEnvironments, environmentById);
   const runTargets = newChatRunTargets({

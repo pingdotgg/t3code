@@ -349,7 +349,7 @@ export function SidebarProjectScopeMenu({
             ) {
               event.preventDefault();
               event.stopPropagation();
-              toggleProjectGroupPin(project);
+              if (!event.repeat) toggleProjectGroupPin(project);
               return;
             }
             if (event.ctrlKey || event.altKey || event.metaKey) return;

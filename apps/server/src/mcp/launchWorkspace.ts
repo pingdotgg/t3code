@@ -1,4 +1,4 @@
-import { GitRefName } from "@t3tools/contracts/baseSchemas";
+import { GitRefName, trimAsciiWhitespace } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationV2ThreadLaunchWorkspaceStrategy } from "@t3tools/contracts/orchestrationV2";
 import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import * as Effect from "effect/Effect";
@@ -26,6 +26,7 @@ export const defaultWorktreeStrategy = Effect.fn("mcp.defaultWorktreeStrategy")(
     .execute({
       operation: "mcp.defaultWorktreeStrategy",
       cwd: workspaceRoot,
+      env: { LANGUAGE: "C" },
       // Not peeled: a branch whose tip object is missing still resolves, so only an unborn HEAD exits 1.
       args: ["rev-parse", "--verify", "--quiet", "HEAD"],
       allowNonZeroExit: true,
@@ -47,7 +48,7 @@ export const defaultWorktreeStrategy = Effect.fn("mcp.defaultWorktreeStrategy")(
     })
     .pipe(Effect.orElseSucceed(() => null));
   if (head?.exitCode === 1) return undefined;
-  const branch = head?.exitCode === 0 ? head.stdout.trim() : "";
+  const branch = head?.exitCode === 0 ? trimAsciiWhitespace(head.stdout) : "";
   if (branch.length === 0) return yield* unreadable;
   return { type: "worktree" as const, baseRef: branch };
 });

@@ -2,6 +2,7 @@ import * as Schema from "effect/Schema";
 
 import {
   AssetImageDimensions,
+  NonBlankString,
   NonNegativeInt,
   ThreadId,
   TrimmedNonEmptyString,
@@ -18,6 +19,9 @@ import { ToolActivityNativeAppReference } from "./providerRuntime.ts";
 import { EnvironmentThemeId } from "./server.ts";
 
 const ASSET_PATH_MAX_LENGTH = 4096;
+// Real file names and directories can begin or end with spaces; trimming resolves a different entry.
+const AssetFilePath = Schema.NonEmptyString.check(Schema.isMaxLength(ASSET_PATH_MAX_LENGTH));
+const AssetWorkspacePath = NonBlankString.check(Schema.isMaxLength(ASSET_PATH_MAX_LENGTH));
 
 /**
  * The wire tag of a source control host's credentialed media. It names GitHub because GitHub had
@@ -28,7 +32,7 @@ export const SOURCE_CONTROL_MEDIA_ASSET = "github-media" as const;
 export const NativeAppIconReference = Schema.Union([
   ToolActivityNativeAppReference,
   Schema.TaggedStruct("app-path", {
-    path: TrimmedNonEmptyString.check(Schema.isMaxLength(ASSET_PATH_MAX_LENGTH)),
+    path: AssetWorkspacePath,
   }),
 ]);
 export type NativeAppIconReference = typeof NativeAppIconReference.Type;
@@ -36,18 +40,18 @@ export type NativeAppIconReference = typeof NativeAppIconReference.Type;
 export const AssetResource = Schema.Union([
   Schema.TaggedStruct("workspace-file", {
     threadId: ThreadId,
-    path: TrimmedNonEmptyString.check(Schema.isMaxLength(ASSET_PATH_MAX_LENGTH)),
+    path: AssetFilePath,
   }),
   Schema.TaggedStruct("media-file", {
     threadId: ThreadId,
-    path: TrimmedNonEmptyString.check(Schema.isMaxLength(ASSET_PATH_MAX_LENGTH)),
+    path: AssetFilePath,
     disposition: Schema.optionalKey(Schema.Literal("attachment")),
     // Written relative to the thread's workspace, so only that host's file is meant.
     hostOnly: Schema.optionalKey(Schema.Literal(true)),
   }),
   Schema.TaggedStruct("draft-workspace-file", {
-    cwd: TrimmedNonEmptyString.check(Schema.isMaxLength(ASSET_PATH_MAX_LENGTH)),
-    path: TrimmedNonEmptyString.check(Schema.isMaxLength(ASSET_PATH_MAX_LENGTH)),
+    cwd: AssetWorkspacePath,
+    path: AssetFilePath,
     disposition: Schema.optionalKey(Schema.Literal("attachment")),
   }),
   Schema.TaggedStruct("attachment", {
@@ -65,7 +69,7 @@ export const AssetResource = Schema.Union([
     index: NonNegativeInt,
   }),
   Schema.TaggedStruct("project-favicon", {
-    cwd: TrimmedNonEmptyString.check(Schema.isMaxLength(ASSET_PATH_MAX_LENGTH)),
+    cwd: AssetWorkspacePath,
     // Cache-key hint only; the project projection supplies the authoritative path.
     path: Schema.optional(ProjectFaviconPath),
   }),
@@ -80,7 +84,7 @@ export const AssetResource = Schema.Union([
     themeId: EnvironmentThemeId,
   }),
   Schema.TaggedStruct(SOURCE_CONTROL_MEDIA_ASSET, {
-    cwd: TrimmedNonEmptyString.check(Schema.isMaxLength(ASSET_PATH_MAX_LENGTH)),
+    cwd: AssetWorkspacePath,
     url: TrimmedNonEmptyString.check(Schema.isMaxLength(2048)),
     repository: Schema.optionalKey(TrimmedNonEmptyString.check(Schema.isMaxLength(512))),
   }),
@@ -101,9 +105,7 @@ export const AssetCreateUrlResult = Schema.Struct({
     Schema.isPattern(/^\/api\/assets\/(?!\.{1,2}\/)[\w.-]+\/(?!(?:\.|%2[eE]){1,2}$)[^/\\?#\s]+$/u),
   ),
   expiresAt: Schema.Number,
-  sourcePath: Schema.optional(
-    TrimmedNonEmptyString.check(Schema.isMaxLength(ASSET_PATH_MAX_LENGTH)),
-  ),
+  sourcePath: Schema.optional(AssetWorkspacePath),
   imageDimensions: Schema.optional(AssetImageDimensions),
   /** Changes only when the file's contents or identity change, unlike `relativeUrl`, which is re-signed on every mint. */
   fileRevision: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(256))),

@@ -58,12 +58,29 @@ export class GitHubApiRequestError extends Schema.TaggedError<GitHubApiRequestEr
   }
 }
 
+export function refusedCredentialMessage(
+  host: string,
+  credential?: GitHubCredentials.GitHubCredentialSource,
+): string {
+  if (credential === "settings") return GitHubCredentials.savedTokenRefusedDetail(host);
+  // It outranks the gh login and the account in Settings, and is read once at startup.
+  if (credential === "env") {
+    return `GitHub refused the server's environment token for ${host}. Replace or unset it, then restart the server.`;
+  }
+  return `GitHub refused the credential for ${host}. Run \`gh auth login --hostname ${host}\`, or check the account in Settings → Source control & issues.`;
+}
+
 export class GitHubApiAuthenticationError extends Schema.TaggedError<GitHubApiAuthenticationError>()(
   "GitHubApiAuthenticationError",
-  { host: Schema.String, operation: Schema.String },
+  {
+    host: Schema.String,
+    operation: Schema.String,
+    /** The source of the refused credential, when known. */
+    credential: Schema.optionalKey(GitHubCredentials.GitHubCredentialSource),
+  },
 ) {
   override get message(): string {
-    return `GitHub refused the credential for ${this.host}. Run \`gh auth login --hostname ${this.host}\`, or check the account in Settings → Source control & issues.`;
+    return refusedCredentialMessage(this.host, this.credential);
   }
 }
 
@@ -190,12 +207,14 @@ function rateLimitAttributes(
   return attributes;
 }
 
-function retryAtFrom(
-  headers: Readonly<Record<string, string | undefined>>,
-  now: number,
-): number | undefined {
+function retryAtFrom(answer: GitHubAnswer<unknown>, now: number): number | undefined {
+  const { headers } = answer;
   const fromRetryAfter = SourceControlRateLimit.retryAtFromHeader(headers["retry-after"], now);
   if (fromRetryAfter !== undefined) return fromRetryAfter;
+  // The reset belongs to the primary quota; it says nothing about a secondary limit.
+  if (answer._tag === "SecondaryRateLimited" && headers["x-ratelimit-remaining"] !== "0") {
+    return undefined;
+  }
   const reset = Number(headers["x-ratelimit-reset"]) * 1_000;
   return Number.isFinite(reset) && reset > now ? reset : undefined;
 }
@@ -567,10 +586,18 @@ export const make = Effect.gen(function* () {
           return answer.value;
         case "SecondaryRateLimited":
         case "RateLimited": {
-          const retryAt = retryAtFrom(answer.headers, yield* Clock.currentTimeMillis);
+          const deadline = retryAtFrom(answer, yield* Clock.currentTimeMillis);
           // Only a confirmed primary limit is fully enforced by quota.admit.
           const primary = answer._tag === "RateLimited" && exhausted === input.resource;
-          if (!primary) yield* limits.recordRateLimit({ ...key, lease, retryAt });
+          const retryAt = primary
+            ? deadline
+            : yield* limits.recordRateLimit({
+                ...key,
+                lease,
+                retryAt: deadline,
+                initialCooldown:
+                  answer._tag === "SecondaryRateLimited" ? Duration.minutes(1) : undefined,
+              });
           yield* Effect.annotateCurrentSpan({
             "github.rate_limited": true,
             ...(retryAt === undefined ? {} : { "github.retry_at": retryAt }),
@@ -583,7 +610,10 @@ export const make = Effect.gen(function* () {
         }
         case "Unauthorized":
           yield* drop(rung);
-          return yield* new GitHubApiAuthenticationError(context);
+          return yield* new GitHubApiAuthenticationError({
+            ...context,
+            ...(rung.held.source === undefined ? {} : { credential: rung.held.source }),
+          });
         case "NotFound":
           return yield* new GitHubApiNotFoundError({
             ...context,
@@ -615,11 +645,14 @@ export const make = Effect.gen(function* () {
       const { lease, answer } = sent.success;
       yield* quota.observe(host, answer.headers);
       switch (answer._tag) {
+        case "SecondaryRateLimited":
         case "RateLimited":
           return yield* limits.recordRateLimit({
             ...key,
             lease,
-            retryAt: retryAtFrom(answer.headers, yield* Clock.currentTimeMillis),
+            retryAt: retryAtFrom(answer, yield* Clock.currentTimeMillis),
+            initialCooldown:
+              answer._tag === "SecondaryRateLimited" ? Duration.minutes(1) : undefined,
           });
         case "Unauthorized":
           return yield* drop(rung);
@@ -651,8 +684,9 @@ export const make = Effect.gen(function* () {
     ) {
       const now = yield* Clock.currentTimeMillis;
       if (Result.isSuccess(sent)) {
-        return sent.success.answer._tag === "RateLimited"
-          ? (retryAtFrom(sent.success.answer.headers, now) ?? now + 60_000)
+        const { answer } = sent.success;
+        return answer._tag === "RateLimited" || answer._tag === "SecondaryRateLimited"
+          ? (retryAtFrom(answer, now) ?? now + 60_000)
           : undefined;
       }
       return isPaused(sent.failure) ? sent.failure.retryAt : undefined;

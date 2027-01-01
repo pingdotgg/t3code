@@ -140,7 +140,7 @@ describe("checkCursorProviderStatus", () => {
 
       expect(provider).toMatchObject({
         status: "ready",
-        slashCommands: [COMPACT_SLASH_COMMAND],
+        slashCommands: [COMPACT_SLASH_COMMAND, { name: "goal" }],
         auth: {
           status: "authenticated",
           type: "api-key",

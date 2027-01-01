@@ -3,6 +3,7 @@ import { repositoryGroupingKeyOf, type RepositoryIdentity } from "@t3tools/contr
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { PullRequestLinkedThreadsResult } from "@t3tools/contracts/pullRequest";
 import type { ServerProvider } from "@t3tools/contracts/server";
+import type { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import type {
   ThreadLinkedPullRequest,
   ThreadPullRequestLink,
@@ -21,6 +22,8 @@ import {
   type PromptLinkFormatOptions,
   parseNewThreadLink as parseNewThreadLinkWith,
 } from "@t3tools/shared/promptLinksCopy";
+import { isSshRemoteUrl } from "@t3tools/shared/sourceControl";
+import { parseUrl } from "@t3tools/shared/url";
 import { mSource, type M } from "gt-i18n";
 import { sourceControlClients } from "./sourceControlClients.ts";
 import {
@@ -39,7 +42,7 @@ function gitHostUrlOf(repositoryUrl: string): string {
 }
 
 /** The repository URL a change request, commit or page URL is in; else the value itself. */
-function repositoryUrlOf(value: string): string {
+function repositoryUrlOf(value: string, kind?: SourceControlProviderKind): string {
   const changeRequest = sourceControlClients.parseChangeRequestUrl(value);
   if (changeRequest !== null) return gitHostUrlOf(changeRequest.link.repositoryUrl);
   const commit = sourceControlClients.parseCommitUrl(value);
@@ -50,7 +53,7 @@ function repositoryUrlOf(value: string): string {
       `${url.origin}/${url.pathname.split("/").filter(Boolean).slice(0, depth).join("/")}`,
     );
   }
-  return sourceControlClients.repositoryUrlFromPage(value) ?? value;
+  return sourceControlClients.repositoryUrlFromPage(value, kind) ?? value;
 }
 
 // Only the host knows how deep its repository paths go, so a path is a repository when the host
@@ -70,20 +73,62 @@ function isRepositoryRoot(kind: string, host: string, path: string, webUrl: stri
   );
 }
 
-function readRepository(value: string): PromptLinkRepository | null {
+type PromptLinkProject = { readonly repositoryIdentity?: RepositoryIdentity | null | undefined };
+
+interface PromptLinkHosts {
+  /** Each vouches for the host it is on. */
+  readonly projects?: ReadonlyArray<PromptLinkProject> | undefined;
+  /** Also read a host nothing vouches for, for a caller that cannot see the projects yet. */
+  readonly anyHost?: boolean | undefined;
+}
+
+/**
+ * A host whose hostname does not name it, such as a self-hosted Forgejo, is vouched for by a
+ * project on it. An SSH alias names another host than the web URL the server resolved. Another
+ * port is another server, but a link without one may come from a key, which has none.
+ */
+function vouchedKind(value: string, projects: ReadonlyArray<PromptLinkProject> = []) {
+  const link = parseUrl(value);
+  if (link === null || sourceControlClients.recognizeRemote(value)?.kind !== "unknown") {
+    return undefined;
+  }
+  let otherwise: SourceControlProviderKind | undefined;
+  for (const { repositoryIdentity: identity } of projects) {
+    if (identity?.provider === undefined || identity.provider === "unknown") continue;
+    if (
+      identity.canonicalKey.split("/")[0]?.toLowerCase() !== link.hostname &&
+      parseUrl(identity.webUrl ?? "")?.hostname !== link.hostname
+    ) {
+      continue;
+    }
+    // The provider is the primary remote's, so the port must be too, not a fork origin's.
+    const { origin: _origin, ...primary } = identity;
+    const authority = remoteAuthorityOf(primary);
+    if (authority === link.host) return identity.provider;
+    if (link.port === "" || authority === null) otherwise ??= identity.provider;
+  }
+  return otherwise;
+}
+
+function readRepository(
+  value: string,
+  { projects, anyHost }: PromptLinkHosts,
+): PromptLinkRepository | null {
+  const vouched = vouchedKind(value, projects);
   // An issue's page reduces to its repository on some hosts; a link naming one is a mistake.
-  if (sourceControlClients.parseIssueUrl(value) !== null) return null;
+  if (sourceControlClients.parseIssueUrl(value, vouched) !== null) return null;
   let url: URL;
   try {
-    url = new URL(repositoryUrlOf(value));
+    url = new URL(repositoryUrlOf(value, vouched));
   } catch {
     return null;
   }
   if (url.protocol !== "https:" && url.protocol !== "http:") return null;
   if (url.hostname.toLowerCase() === "www.github.com") url.hostname = "github.com";
   // A link may only clone from a host T3 Code knows.
-  const kind = sourceControlClients.recognizeRemote(url.href)?.kind ?? "unknown";
-  if (kind === "unknown") return null;
+  const recognized = sourceControlClients.recognizeRemote(url.href)?.kind ?? "unknown";
+  const kind = recognized === "unknown" ? (vouched ?? "unknown") : recognized;
+  if (kind === "unknown" && !anyHost) return null;
   const written = url.pathname.replace(/\/+$/u, "").replace(/^\/+/u, "");
   // Most hosts drop a trailing `.git`; one whose repository keys keep it (Azure) names it literally.
   const keepsGitSuffix = /\.git$/iu.test(
@@ -95,17 +140,31 @@ function readRepository(value: string): PromptLinkRepository | null {
   const host = url.hostname.toLowerCase();
   // A link may say http, but the clone it offers always goes over https.
   const webUrl = `https://${url.host}/${path}`;
-  return isRepositoryRoot(kind, host, path, webUrl) ? { host, path, url: webUrl } : null;
+  return kind === "unknown" || isRepositoryRoot(kind, host, path, webUrl)
+    ? { host, path, url: webUrl }
+    : null;
+}
+
+// Bitbucket Data Center clones from another path than its web page. An address above the page is a
+// page route that cut the repository's own path, as in `gitHostUrlOf`.
+function withCloneUrl(repository: PromptLinkRepository): PromptLinkRepository {
+  const cloneUrl = sourceControlClients.repositoryUrlFromPage(repository.url);
+  return cloneUrl === null || repository.url.startsWith(`${cloneUrl}/`)
+    ? repository
+    : { ...repository, url: cloneUrl };
 }
 
 /** Reads a link's repository and pull request URLs with every built-in source control host. */
-export const promptLinkSourceControl: PromptLinkSourceControl = {
-  repository: readRepository,
+const promptLinkSourceControl = (hosts: PromptLinkHosts): PromptLinkSourceControl => ({
+  repository: (value) => {
+    const repository = readRepository(value, hosts);
+    return repository && withCloneUrl(repository);
+  },
   pullRequest: (value) => {
     const parsed = sourceControlClients.parseChangeRequestUrl(value);
     if (parsed === null) return null;
     const { definition, link } = parsed;
-    const repository = readRepository(value);
+    const repository = readRepository(value, hosts);
     if (repository === null) return null;
     const url = definition.changeRequestUrl({
       host: link.host,
@@ -113,16 +172,84 @@ export const promptLinkSourceControl: PromptLinkSourceControl = {
       number: link.number,
       webUrl: repository.url,
     });
-    return { repository, number: link.number, url: url ?? value };
+    return { repository: withCloneUrl(repository), number: link.number, url: url ?? value };
   },
-};
+});
+
+const sshRemoteOf = (identity: RepositoryIdentity): boolean =>
+  isSshRemoteUrl((identity.origin ?? identity.locator).remoteUrl ?? "");
+
+/**
+ * The web server the checkout's own remote names. An SSH remote names none, so the web URL the
+ * server resolved for the primary remote says it, but not for a fork: its own server may differ.
+ */
+function remoteAuthorityOf(identity: RepositoryIdentity): string | null {
+  const url = parseUrl((identity.origin ?? identity.locator).remoteUrl ?? "");
+  if (url?.protocol === "https:" || url?.protocol === "http:") return url.host.toLowerCase();
+  return identity.origin === undefined
+    ? (parseUrl(identity.webUrl ?? "")?.host.toLowerCase() ?? null)
+    : null;
+}
+
+/**
+ * The checkout's own repository where its key lacks part of the web address: a path (`/git`), a
+ * port, or a hostname other than SSH's. Only the web URL the server resolved for the primary remote
+ * says those. A fork cloned over SSH from the same server borrows the path in front of its
+ * upstream's repository, which is as deep as its own.
+ */
+function mountedRepositoryOf(identity: RepositoryIdentity) {
+  const web = identity.webUrl === undefined ? null : parseUrl(identity.webUrl);
+  if (web === null || (web.protocol !== "https:" && web.protocol !== "http:")) return null;
+  if (!sshRemoteOf(identity)) return null;
+  const [host, ...own] = repositoryGroupingKeyOf(identity).split("/");
+  const [primaryHost, ...primary] = identity.canonicalKey.split("/");
+  const webPath = web.pathname.split("/").filter(Boolean);
+  const mount = webPath.slice(0, -own.length);
+  const upstream = webPath.slice(mount.length);
+  if (
+    host === undefined ||
+    (mount.length === 0 && host === web.host.toLowerCase()) ||
+    host !== primaryHost ||
+    canonicalRepositoryPath(upstream.join("/")) !==
+      canonicalRepositoryPath(primary.slice(-own.length).join("/"))
+  ) {
+    return null;
+  }
+  const path = [...mount, ...(identity.origin ? own : upstream)].join("/");
+  return {
+    host: web.hostname.toLowerCase(),
+    authority: web.host.toLowerCase(),
+    path,
+    url: `${web.origin}/${path}`,
+  };
+}
+
+/** The repository a link to work in this checkout names, or null when no link can name it. */
+export function promptLinkRepositoryOf(
+  identity: RepositoryIdentity | null | undefined,
+): PromptLinkRepository | null {
+  if (identity == null) return null;
+  const sourceControl = promptLinkSourceControl({ projects: [{ repositoryIdentity: identity }] });
+  const mounted = mountedRepositoryOf(identity);
+  if (mounted !== null) {
+    const repository = sourceControl.repository(mounted.url);
+    if (repository?.path === mounted.path) return repository;
+  }
+  const key = sourceControlClients.canonicalRepositoryKey(repositoryGroupingKeyOf(identity));
+  // Keys carry no port.
+  const [host = ""] = key.split("/");
+  const authority = remoteAuthorityOf(identity);
+  return sourceControl.repository(
+    `https://${authority?.startsWith(`${host}:`) ? authority : host}${key.slice(host.length)}`,
+  );
+}
 
 export function parseNewThreadLink(
   search: string,
   resolve: M = mSource,
-  options?: PromptLinkFormatOptions,
+  options: PromptLinkFormatOptions & PromptLinkHosts = {},
 ): PromptLinkResult<NewThreadLink> {
-  return parseNewThreadLinkWith(search, promptLinkSourceControl, resolve, options);
+  return parseNewThreadLinkWith(search, promptLinkSourceControl(options), resolve, options);
 }
 
 // GitCafe syncs a repository two-way with GitHub under the same path, so a checkout cloned from
@@ -146,17 +273,52 @@ export function findPromptLinkProjects<
 >(projects: ReadonlyArray<P>, repository: PromptLinkRepository): P[] {
   const hosts = [repository.host, ...(PROMPT_LINK_REPOSITORY_MIRRORS[repository.host] ?? [])];
   const keys = new Set(hosts.map((host) => repositoryKey(`${host}/${repository.path}`)));
-  return projects.filter(
-    (project) =>
-      project.archivedAt == null &&
-      project.repositoryIdentity != null &&
-      keys.has(repositoryKey(repositoryGroupingKeyOf(project.repositoryIdentity))),
-  );
+  const linked = parseUrl(repository.url);
+  const authority = linked?.host.toLowerCase();
+  const exact = projects.filter(({ archivedAt, repositoryIdentity: identity }) => {
+    if (archivedAt != null || identity == null) return false;
+    if (keys.has(repositoryKey(repositoryGroupingKeyOf(identity)))) {
+      // Keys carry no port. A link that names one is to that server only, so a checkout whose
+      // remote names another is not it; a link without one may come from a key.
+      const remote = linked?.port ? remoteAuthorityOf(identity) : null;
+      return remote === null || remote === authority;
+    }
+    const mounted = mountedRepositoryOf(identity);
+    // A known web address names its port, and another port is another server.
+    return (
+      mounted !== null &&
+      mounted.authority === authority &&
+      keys.has(repositoryKey(`${mounted.host}/${mounted.path}`))
+    );
+  });
+  // Only a login on the checkout's machine tells a Forgejo server's path, so without one an SSH
+  // checkout stands for its repository below any path. Elsewhere a longer path is another
+  // repository, as in a GitLab subgroup.
+  const kind =
+    vouchedKind(repository.url, projects) ??
+    sourceControlClients.recognizeRemote(repository.url)?.kind;
+  if (exact.length > 0 || kind !== "forgejo") return exact;
+  const linkedPath = `/${canonicalRepositoryPath(repository.path)}`;
+  return projects.filter(({ archivedAt, repositoryIdentity: identity }) => {
+    if (archivedAt != null || identity == null) return false;
+    if (!sshRemoteOf(identity)) return false;
+    const [host, ...path] = repositoryKey(repositoryGroupingKeyOf(identity)).split("/");
+    // The web URL and provider are the primary remote's. On another host they say nothing of this
+    // server.
+    const primaryHere =
+      identity.origin === undefined || identity.canonicalKey.split("/")[0] === host;
+    const { provider = "unknown", webUrl } = identity;
+    if (primaryHere && (webUrl !== undefined || !["unknown", "forgejo"].includes(provider))) {
+      return false;
+    }
+    return host === repository.host && linkedPath.endsWith(`/${path.join("/")}`);
+  });
 }
 
 export function findPromptLinkPullRequestThread<
   T extends {
     readonly updatedAt: string;
+    readonly archivedAt?: string | null | undefined;
     readonly pullRequests?: ReadonlyArray<ThreadPullRequestLink> | undefined;
     readonly linkedPullRequest?: ThreadLinkedPullRequest | null | undefined;
     readonly lineage?: { readonly sideChat?: boolean | undefined } | undefined;
@@ -171,6 +333,8 @@ export function findPromptLinkPullRequestThread<
   let latest: T | undefined;
   for (const thread of threads) {
     if (latest !== undefined && thread.updatedAt <= latest.updatedAt) continue;
+    // Optimistic archive/delete updates stamp archivedAt before the server removes the row.
+    if (thread.archivedAt != null) continue;
     // Side chats inherit their parent's links but stay hidden.
     if (thread.lineage?.sideChat === true) continue;
     const linked = visibleThreadPullRequests(threadPullRequestsOf(thread)).some(

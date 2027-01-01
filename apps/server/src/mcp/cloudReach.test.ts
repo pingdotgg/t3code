@@ -26,6 +26,7 @@ import * as DocumentText from "../provider/DocumentText.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
+import * as LaunchNotices from "./LaunchNotices.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as McpToolAccess from "./McpToolAccess.ts";
 import { routeHome, runAsHome } from "./homeRouting.ts";
@@ -181,6 +182,7 @@ it.effect("hands a cloud chat's launch elsewhere to its host, which picks the th
     Layer.mock(Project.ProjectService)({}),
     Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({ namedProjectsRoot: "/projects" }),
     Layer.mock(GitVcsDriver.GitVcsDriver)({}),
+    Layer.mock(LaunchNotices.LaunchNotices)({}),
     DocumentText.layer.pipe(Layer.provideMerge(NodeServices.layer)),
     ServerConfig.layerTest(process.cwd(), { prefix: "t3-cloud-reach-" }).pipe(
       Layer.provide(NodeServices.layer),

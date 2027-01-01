@@ -37,6 +37,7 @@ import { useProjects, useServerConfigs } from "../../state/entities";
 import { readNewThreadProject } from "../../state/new-thread-project";
 import { projectEnvironment } from "../../state/projects";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { uuidv4 } from "../../lib/uuid";
 import {
   getComposerDraftSnapshot,
   retargetSavedNewTaskDraft,
@@ -50,6 +51,7 @@ import { useIncomingShare } from "../sharing/IncomingShareProvider";
 import { useNewTaskFlow } from "./new-task-flow-provider";
 import { newChatScopeTarget, resolveNewThreadStart } from "./new-task-cloud-placement";
 import { filterProjectScopes, resolveNewTaskScratchOption } from "./new-task-project-selection";
+import { useNewTaskProjectScopes } from "./use-new-task-project-scopes";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
 
 type NewTaskRouteParams = {
@@ -175,7 +177,8 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
   const m = useMessages();
   const projects = useProjects();
   const [searchText, setSearchText] = useState("");
-  const { projectScopes, selectedEnvironmentId, setProject, cloud, draftKey } = useNewTaskFlow();
+  const { selectedEnvironmentId, setProject, cloud, draftKey } = useNewTaskFlow();
+  const projectScopes = useNewTaskProjectScopes();
   const { state: catalogState } = useWorkspaceState();
   const navigation = useNavigation();
   const selectDetail = useSelectWorkspaceDetail();
@@ -295,8 +298,8 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
       });
       return;
     }
-    if (routeDraftId === undefined && isDraftThreadRoute(threadRoute)) {
-      setProject(project);
+    const onDraft = routeDraftId === undefined && isDraftThreadRoute(threadRoute);
+    if (onDraft && setProject(project)) {
       root?.goBack();
       return;
     }
@@ -326,6 +329,8 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
           projectId: String(project.id),
           draftId,
           incomingShareId: incomingShare?.id,
+          // The open draft stays on the machine that saved its secret; the project gets its own.
+          requestId: onDraft ? uuidv4() : undefined,
         },
       },
     });

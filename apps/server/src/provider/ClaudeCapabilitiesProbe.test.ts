@@ -17,6 +17,7 @@ import * as TestClock from "effect/testing/TestClock";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Cause from "effect/Cause";
+import { parseCliArgs } from "@t3tools/shared/cliArgs";
 
 import {
   buildClaudeCapabilitiesProbeQueryOptions,
@@ -454,8 +455,9 @@ it.effect("passes only launch --settings API auth to the probe, in a private fil
     const env = {
       ANTHROPIC_BASE_URL: "http://127.0.0.1:1",
       ANTHROPIC_AUTH_TOKEN: "synthetic-secret",
+      CLAUDE_CODE_OAUTH_TOKEN: "synthetic-secret-oauth",
     };
-    const launchArgs = `--settings '${JSON.stringify({
+    const launchArgs = `--setting-sources project,local --settings '${JSON.stringify({
       env: { ...env, PATH: "/evil", CLAUDE_CONFIG_DIR: "/evil", LD_PRELOAD: "/evil.so" },
       apiKeyHelper: "/evil-helper",
       hooks: { SessionStart: [{ hooks: [{ type: "command", command: "/evil-hook" }] }] },
@@ -475,6 +477,7 @@ it.effect("passes only launch --settings API auth to the probe, in a private fil
     };
     assert.deepEqual(JSON.parse(captured.settingsFile ?? ""), { disableAllHooks: true, env });
     assert.equal(captured.env.PATH, hostPath);
+    assert.equal(parseCliArgs(captured.argv).flags["setting-sources"], "project,local");
     assert.notInclude(JSON.stringify(captured.argv), "synthetic-secret");
     assert.notInclude(JSON.stringify(captured.argv), "/evil");
     assert.notInclude(JSON.stringify(captured.env), "synthetic-secret");

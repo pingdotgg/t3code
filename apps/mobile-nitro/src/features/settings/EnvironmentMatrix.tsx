@@ -19,7 +19,12 @@ import type { ReactNode } from "react";
 import { useMessages } from "../../i18n/messages.ts";
 import { GroupedSection } from "../../ui/Grouped.tsx";
 import { Icon } from "../../ui/Icon.tsx";
-import { type MenuItem, MenuOverlay } from "../../ui/MenuButton.tsx";
+import {
+  DisabledButtonOverlay,
+  MenuChevron,
+  type MenuItem,
+  MenuOverlay,
+} from "../../ui/MenuButton.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { useTheme } from "../../ui/theme.ts";
@@ -375,7 +380,7 @@ export function MatrixListRow(props: {
               </Text>
               {aside.notice === null ? null : (
                 <Icon
-                  name="arrow.up.circle"
+                  name={aside.notice.isUpdate ? "arrow.up.circle" : "info.circle"}
                   size={15}
                   color={
                     aside.notice.tone === "warning" ? theme.warningForeground : theme.iconMuted
@@ -439,7 +444,7 @@ export function MatrixListRow(props: {
       )}
       {menu === undefined || split ? null : (
         <>
-          <Icon name="chevron.down" size={14} color={theme.chevron} />
+          <MenuChevron />
           <MenuOverlay
             items={menu.items}
             // The menu's native button covers the row, so its label carries the row's text.
@@ -450,6 +455,13 @@ export function MatrixListRow(props: {
           />
         </>
       )}
+      {disabled && menu === undefined && onPress === undefined ? (
+        <DisabledButtonOverlay
+          accessibilityTitle={[props.title, note == null ? undefined : m(note.text), props.value]
+            .filter(Boolean)
+            .join(", ")}
+        />
+      ) : null}
       {props.trailing}
       {props.chevron === true ? (
         <Icon name="chevron.right" size={16} color={theme.chevron} />

@@ -48,6 +48,7 @@ import {
 import { scheduledTaskDefaultModel } from "@t3tools/client-runtime/scheduled-task-model";
 import {
   SCHEDULED_TASK_TEMPLATES,
+  scheduledTaskGateScriptExample,
   type ScheduledTaskTemplate,
 } from "@t3tools/client-runtime/scheduled-task-templates";
 import { scheduledTaskWorktreeBaseRef } from "@t3tools/client-runtime/scheduled-task-worktree";
@@ -83,6 +84,7 @@ import { tryCopyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 import { buildModelOptions } from "../../lib/modelOptions";
 import { withImplicitFastModeSelection } from "../../lib/providerOptions";
 import { useProjects, useEnvironmentServerConfig } from "../../state/entities";
+import { appAtomRegistry } from "../../state/atom-registry";
 import { useEnvironmentQuery } from "../../state/query";
 import { usePaginatedBranches } from "../../state/queries";
 import { serverEnvironment } from "../../state/server";
@@ -117,6 +119,8 @@ import {
 import {
   discardScheduledTaskEditor,
   markScheduledTaskEditorSaved,
+  rebaseScheduledTaskEditor,
+  scheduledTaskEditorSessionAtom,
 } from "./scheduled-task-editor-state";
 import {
   formatNextScheduledTaskRun,
@@ -651,10 +655,19 @@ function SettingsScheduledTaskEditorScreen({ title }: { readonly title: string }
                     : current,
                 );
             }}
-            onSaved={() => {
-              saved.current = true;
+            onSaved={(task) => {
+              if (navigation.isFocused()) {
+                saved.current = true;
+                markScheduledTaskEditorSaved();
+                navigation.goBack();
+                return;
+              }
+              if (readEditor() === null) return;
+              // A covered editor now edits the task it created, so saving again does not create another.
+              setEditor((current) =>
+                current ? { ...current, draft: { ...current.draft, task } } : current,
+              );
               markScheduledTaskEditorSaved();
-              if (navigation.isFocused()) navigation.goBack();
             }}
             onChangeEnvironment={(target) => {
               setEditor((current) =>
@@ -710,7 +723,7 @@ function TaskForm({
   readonly promptField: ReactNode;
   readonly setDraft: (update: (current: Draft) => Draft) => void;
   readonly setEnvironmentDraft: (update: (current: Draft) => Draft) => void;
-  readonly onSaved: () => void;
+  readonly onSaved: (task: ScheduledTask) => void;
   readonly onChangeEnvironment: (target: SettingsTarget) => void;
 }) {
   const gt = useGT();
@@ -721,6 +734,11 @@ function TaskForm({
   const tasks = useEnvironmentQuery(
     serverEnvironment.scheduledTasksLive({ environmentId, input: {} }),
   );
+  const updatedTask = tasks.data?.tasks.find((task) => task.id === draft.task?.id);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the draft lives in an atom shared with the picker routes, so a task update from the server is written there
+  useEffect(() => {
+    if (updatedTask) rebaseScheduledTaskEditor(environmentId, updatedTask);
+  }, [environmentId, updatedTask]);
   // Pinned first. The chosen project stays listed after it is archived.
   const projects = useProjects()
     .filter(
@@ -741,11 +759,8 @@ function TaskForm({
     query: "",
   });
   const worktreeBaseRef = scheduledTaskWorktreeBaseRef(draft.baseRef, automaticBaseRefs.refs);
-  // Until the project's refs load, the automatic base would save as `main`. A failed lookup falls back to it.
-  const automaticBaseRefLoading =
-    automaticBaseRefCwd !== null &&
-    automaticBaseRefs.data === null &&
-    automaticBaseRefs.error === null;
+  // Until the project's refs load, the automatic base would save as `main`. A failed lookup is retried.
+  const automaticBaseRefLoading = automaticBaseRefCwd !== null && automaticBaseRefs.data === null;
   const config = useEnvironmentServerConfig(environmentId);
   const destinationLabel = useScheduledTaskDestinationLabel(environmentId, draft.threadId);
   const boundThread = useScheduledTaskThread(environmentId, draft.threadId);
@@ -804,6 +819,7 @@ function TaskForm({
     const current = readEditor();
     if (!current || current.environmentId !== environmentId) return;
     const draft = current.draft;
+    const base = appAtomRegistry.get(scheduledTaskEditorSessionAtom)?.initial?.draft;
     if (
       !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope) ||
       submissionPending.current ||
@@ -816,7 +832,7 @@ function TaskForm({
       return;
     const liveTask = tasks.data?.tasks.find((task) => task.id === draft.task?.id);
     const sendWebhookSettings = cannotInheritWebhookSettings(
-      draft.task?.schedule.type,
+      base?.schedule.mode,
       liveTask?.schedule.type,
     );
     // Preserve signatures edited on other clients by sending the task's current value.
@@ -889,7 +905,8 @@ function TaskForm({
       enabled: draft.enabled,
       threadId: draft.threadId,
       target,
-      ...(draft.threadId === null && draft.task?.threadId != null ? { unbindThread: true } : {}),
+      // A thread bound elsewhere during the edit is not the user's to drop.
+      ...(draft.threadId === null && base?.threadId != null ? { unbindThread: true } : {}),
       ...(offersThreadModes ? { threadMode } : {}),
       loadBalance: loadBalanceForTarget(draft, target),
       ...(draft.sendMode === (draft.task?.sendMode ?? "queue") ? {} : { sendMode: draft.sendMode }),
@@ -914,12 +931,12 @@ function TaskForm({
     setSaving(true);
     const result = await upsert({ environmentId, input });
     setSaving(false);
+    submissionPending.current = false;
     if (result._tag === "Failure") {
-      submissionPending.current = false;
       failure(gt`Could not save task`, result);
       return;
     }
-    onSaved();
+    onSaved(result.value.task);
   };
 
   return (
@@ -1343,7 +1360,7 @@ function TaskForm({
                   setDraft((current) => {
                     const weekdays =
                       id === "every_day"
-                        ? DAYS.map((day) => day.index)
+                        ? [0, 1, 2, 3, 4, 5, 6]
                         : id === "weekdays"
                           ? [1, 2, 3, 4, 5]
                           : (() => {
@@ -1351,7 +1368,7 @@ function TaskForm({
                               if (!day) return current.schedule.weekdays;
                               return current.schedule.weekdays.includes(day.index)
                                 ? current.schedule.weekdays.filter((index) => index !== day.index)
-                                : [...current.schedule.weekdays, day.index];
+                                : [...current.schedule.weekdays, day.index].sort((a, b) => a - b);
                             })();
                     return { ...current, schedule: { ...current.schedule, weekdays } };
                   });
@@ -1533,8 +1550,7 @@ function TaskForm({
               <FormField
                 label={gt`Gate script (optional)`}
                 value={draft.gateScript}
-                // oxlint-disable-next-line t3code/no-untranslated-copy -- example shell command
-                placeholder='test -n "$(git status --porcelain)"'
+                placeholder={scheduledTaskGateScriptExample(config.environment.platform.os)}
                 disabled={saving}
                 borderTop
                 onChange={(gateScript) => setDraft((current) => ({ ...current, gateScript }))}

@@ -19,6 +19,10 @@ import {
   type ComposerCommandItem,
 } from "../chat/ComposerCommandMenu";
 import { ComposerControl, ComposerControlIcon } from "../chat/ComposerControl";
+import {
+  createComposerMenuHighlight,
+  useComposerMenuActiveItemId,
+} from "../chat/composerMenuHighlight";
 
 const decodeSkills = Schema.decodeUnknownSync(GuestSkills);
 async function fetchGuestSkills(shareId: string, signal: AbortSignal) {
@@ -55,7 +59,7 @@ export function useGuestSkillMenu(
   const listId = useId();
   const input = useRef<HTMLTextAreaElement>(null);
   const [cursor, setCursor] = useState<number | null>(null);
-  const [highlight, setHighlight] = useState<string | null>(null);
+  const [highlight] = useState(createComposerMenuHighlight);
   const token = provider && cursor !== null ? detectComposerTrigger(text, cursor) : null;
   const trigger = token?.kind === "slash-command" || token?.kind === "skill" ? token : null;
   const result = useAtomValue(guestSkills(trigger ? `${shareId}\0${instanceId ?? ""}` : null));
@@ -74,12 +78,13 @@ export function useGuestSkillMenu(
           description: skill.displayName ? `$${skill.name}` : "",
         }))
       : [];
-  const active = items.find((item) => item.id === highlight) ?? items[0];
+  const activeId = useComposerMenuActiveItemId(highlight, items, null);
+  const active = items.find((item) => item.id === activeId);
   const updateCursor = (element: HTMLTextAreaElement) => {
     const next = element.selectionStart === element.selectionEnd ? element.selectionStart : null;
     if (next === cursor && element.value === text) return;
     setCursor(next);
-    setHighlight(null);
+    highlight.clear();
   };
   const replace = (start: number, end: number, replacement: string) => {
     const element = input.current;
@@ -115,7 +120,10 @@ export function useGuestSkillMenu(
       if (active && !event.repeat) select(active);
     } else if (active && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
       const offset = event.key === "ArrowDown" ? 1 : -1;
-      setHighlight(items[(items.indexOf(active) + offset + items.length) % items.length]!.id);
+      highlight.setState({
+        highlightedItemId:
+          items[(items.indexOf(active) + offset + items.length) % items.length]!.id,
+      });
     } else {
       return false;
     }
@@ -170,8 +178,8 @@ export function useGuestSkillMenu(
           emptyStateText={
             AsyncResult.isFailure(result) ? gt`Something went wrong.` : gt`No matches.`
           }
-          activeItemId={active?.id ?? null}
-          onHighlightedItemChange={setHighlight}
+          highlight={highlight}
+          searchKey={null}
           onSelect={select}
         />
       </div>

@@ -125,6 +125,62 @@ const TURN = {
 };
 
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService", (it) => {
+  it.effect("batches thread reads by route, provider and result only at Full", () =>
+    Effect.gen(function* () {
+      const read = {
+        tool: "t3_thread_read",
+        callerProvider: "codex",
+        delivery: "local",
+        outcome: "ok",
+      };
+      const miss = {
+        ...read,
+        outcome: "error",
+        errorCode: "thread_not_found",
+        mode: "environment_id",
+      };
+      const batches = yield* sentBy(
+        (analytics) =>
+          Effect.gen(function* () {
+            for (const properties of [
+              read,
+              miss,
+              { ...read, delivery: "linked" },
+              read,
+              miss,
+              { ...miss, mode: "missing_prefix" },
+              { ...read, callerProvider: "claudeAgent" },
+              { ...read, callerOrigin: "cli" },
+            ]) {
+              yield* analytics.record("mcp.tool.invoked", {
+                ...properties,
+                durationMs: 42,
+                threadId: "private",
+              });
+            }
+            yield* analytics.flush;
+            yield* analytics.record("mcp.tool.invoked", read);
+            yield* analytics.setTier({ tier: "minimal" });
+            assert.isFalse(yield* analytics.record("mcp.tool.invoked", read));
+            yield* analytics.record("mcp.tool.invoked", miss);
+          }),
+        { settings: { telemetryTier: "full" } },
+      );
+      assert.deepEqual(
+        batches.flatMap((batch) => batch.events.map((event) => event.properties)),
+        [
+          { ...read, batchSize: 2 },
+          { ...miss, batchSize: 2 },
+          { ...read, delivery: "linked", batchSize: 1 },
+          { ...miss, mode: "missing_prefix", batchSize: 1 },
+          { ...read, callerProvider: "claudeAgent", batchSize: 1 },
+          { ...read, callerOrigin: "cli", batchSize: 1 },
+          miss,
+        ],
+      );
+    }),
+  );
+
   it.effect("Minimal keeps only the listed fields and sends them in batches of one tier", () =>
     Effect.gen(function* () {
       const batches = yield* sentBy((analytics) =>

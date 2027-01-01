@@ -44,6 +44,8 @@ import { threadTranscriptHeader } from "@t3tools/shared/threadTranscript";
 import * as Effect from "effect/Effect";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as PubSub from "effect/PubSub";
 import * as Schema from "effect/Schema";
@@ -412,6 +414,56 @@ it.effect("exports full history with size, scope, and missing-thread checks", ()
 
 const decodeThreadSnapshot = Schema.decodeUnknownSync(
   Schema.toCodecJson(OrchestrationV2ThreadDetailSnapshot),
+);
+
+it.effect("shares a fresh full snapshot across requests queued behind an older read", () =>
+  Effect.gen(function* () {
+    const started = yield* Deferred.make<void>();
+    const release = yield* Deferred.make<void>();
+    let reads = 0;
+    const holdFirst: ThreadManagementService.ThreadManagementServiceShape["getThreadSnapshot"] = (
+      id,
+    ) =>
+      Context.get(services, ThreadManagementService.ThreadManagementService)
+        .getThreadSnapshot(id)
+        .pipe(
+          Effect.tap(() =>
+            ++reads === 1
+              ? Deferred.succeed(started, undefined).pipe(Effect.andThen(Deferred.await(release)))
+              : Effect.void,
+          ),
+        );
+    const { services, eventSink, handler } = yield* serveOrchestrationHttp(() => true, holdFirst);
+    const read = Effect.promise(async (signal) => {
+      const response = await handler(
+        new Request(`http://localhost/api/orchestration/threads/${thread.id}`, {
+          headers: { [ORCHESTRATION_PROTOCOL_HEADER]: ORCHESTRATION_PROTOCOL_VERSION_TEXT },
+          signal,
+        }),
+      );
+      return decodeThreadSnapshot(await response.json()).projection.turnItems.length;
+    });
+    const fork = Effect.forkChild(read, { startImmediately: true });
+    const first = yield* fork;
+    yield* Deferred.await(started);
+    yield* eventSink.write({
+      events: [
+        {
+          id: EventId.make("new-item"),
+          type: "turn-item.updated",
+          threadId: thread.id,
+          occurredAt: now,
+          payload: items[0]!,
+        },
+      ],
+    });
+    const others = yield* Effect.all([fork, fork, fork]);
+    yield* Deferred.succeed(release, undefined);
+    expect(yield* Effect.forEach([first, ...others], Fiber.join)).toEqual([0, 1, 1, 1]);
+    expect(reads).toBe(2);
+    expect(yield* read).toBe(1);
+    expect(reads).toBe(3);
+  }),
 );
 
 it.effect("streams the full snapshot with the endpoint's errors", () =>

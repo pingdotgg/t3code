@@ -123,6 +123,9 @@ const withLivePresentation = (
       if (stamped) next[key] = stamped;
       else delete next[key];
     }
+    if (current.usageAccess === "denied" && snapshot.usageLimits?.needsUsageAccess) {
+      next.usageLimits = { ...snapshot.usageLimits, usageAccessDenied: true };
+    }
     return next;
   };
   const { snapshot, snapshotForCwd } = instance;

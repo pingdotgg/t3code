@@ -1019,6 +1019,10 @@ const gatewayHarness = Effect.gen(function* () {
     }),
   );
   const projections = Layer.mock(ProjectionStore.ProjectionStoreV2)({
+    findThread: (tid) =>
+      Effect.succeed(
+        tid === threadId ? ({ id: threadId, deletedAt: null, projectId: null } as never) : null,
+      ),
     getThreadShell: (tid) =>
       Effect.succeed(
         tid === threadId
