@@ -1530,6 +1530,35 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
       ).toEqual({ kind: "file", path: attachmentPath });
     }).pipe(Effect.provide(layerTest)),
   );
+  it.effect("serves an external project favicon when the workspace folder is missing", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "t3-asset-favicon-missing-root-",
+      });
+      const externalIcon = path.join(root, "custom.png");
+      yield* fileSystem.writeFile(externalIcon, screenshotPng);
+
+      const issued = yield* issueAssetUrl({
+        resource: {
+          _tag: "project-favicon",
+          cwd: path.join(root, "deleted"),
+          path: externalIcon,
+        },
+        projectFaviconPath: externalIcon,
+      });
+
+      const [token = "", name = ""] = issued.relativeUrl
+        .slice(`${ASSET_ROUTE_PREFIX}/`.length)
+        .split("/");
+      expect(yield* resolveAsset(token, name)).toEqual({
+        kind: "file",
+        path: yield* fileSystem.realPath(externalIcon),
+      });
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("issues project favicon capabilities with a signed fallback", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
