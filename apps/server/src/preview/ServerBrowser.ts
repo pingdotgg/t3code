@@ -79,6 +79,7 @@ import * as Queue from "effect/Queue";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
+import * as Equal from "effect/Equal";
 import * as Exit from "effect/Exit";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
@@ -140,11 +141,7 @@ export const ServerBrowserContextsProvider = Context.Reference<ServerBrowserCont
 const SERVER_HOST_CLIENT_ID = SERVER_BROWSER_AUTOMATION_CLIENT_ID;
 // Each client's report is capped, but the saved catalog is their union, so it has no cap.
 const SavedProfilesJson = Schema.fromJsonString(
-  Schema.Struct({
-    profiles: Schema.Array(BrowserProfile),
-    defaultProfileId: BrowserProfileId,
-    defaultViewport: Schema.optional(PreviewViewportSettingSchema),
-  }),
+  Schema.Struct({ profiles: Schema.Array(BrowserProfile), defaultProfileId: BrowserProfileId }),
 );
 const decodeSavedProfiles = Schema.decodeUnknownEffect(SavedProfilesJson);
 const encodeSavedProfiles = Schema.encodeSync(SavedProfilesJson);
@@ -2361,11 +2358,6 @@ const make = Effect.gen(function* () {
     readonly profiles: ReadonlyArray<BrowserProfile>;
     readonly defaultProfileId: string;
   } | null = yield* decodeSavedProfiles(savedProfiles).pipe(
-    Effect.tap((saved) =>
-      Effect.sync(() => {
-        defaultViewport = saved.defaultViewport ?? defaultViewport;
-      }),
-    ),
     Effect.map(resolveReportedProfiles),
     Effect.tapError((cause) =>
       savedProfiles === ""
@@ -2406,7 +2398,6 @@ const make = Effect.gen(function* () {
     const contents = encodeSavedProfiles({
       profiles: catalogToSave.profiles.filter((profile) => !isBuiltInBrowserProfileId(profile.id)),
       defaultProfileId: catalogToSave.defaultProfileId,
-      defaultViewport,
     });
     if (contents === savedProfiles) return;
     yield* writeFileStringAtomically({ filePath: savedProfilesPath, contents }).pipe(
@@ -2433,16 +2424,26 @@ const make = Effect.gen(function* () {
     Effect.map(
       (client): ProfileReporter =>
         (input) =>
-          Effect.sync(() => {
+          Effect.suspend(() => {
+            if (input.defaultViewport !== undefined) defaultViewport = input.defaultViewport;
+            const previous = reportsByClient.get(client);
+            // A new viewport alone must not make this client's default profile or frame rate win.
+            if (
+              previous !== undefined &&
+              !Equal.equals(previous.defaultViewport, input.defaultViewport) &&
+              Equal.equals({ ...previous, defaultViewport: input.defaultViewport }, input)
+            ) {
+              reportsByClient.set(client, input);
+              return Effect.void;
+            }
             if (input.recordingFrameRate !== undefined)
               recordingFrameRate = input.recordingFrameRate;
-            if (input.defaultViewport !== undefined) defaultViewport = input.defaultViewport;
             reportsByClient.delete(client);
             reportsByClient.set(client, input);
             rebuildReportedProfiles();
             catalogToSave = reportedProfiles;
+            return saveReportedProfiles();
           }).pipe(
-            Effect.andThen(saveReportedProfiles),
             // A disconnect, even while an earlier save holds the lock, must not drop this
             // report's save or leave the saved-content cache stale.
             Effect.uninterruptible,

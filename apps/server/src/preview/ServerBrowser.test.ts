@@ -4372,10 +4372,18 @@ it.effect(
         const broker = yield* Broker.PreviewAutomationBroker;
         const manager = yield* Manager.PreviewManager;
         yield* Effect.yieldNow;
+        const reportFromOther = yield* browser.profileReporter;
         const reportProfiles = yield* browser.profileReporter;
+        const other = { profiles: [], defaultProfileId: "default" };
+        yield* reportFromOther({ ...other, defaultViewport: { _tag: "fill" } });
         yield* reportProfiles({
           profiles: [{ id: "profile-work", name: "Work", kind: "persistent" }],
           defaultProfileId: "profile-work",
+          defaultViewport: { _tag: "fill" },
+        });
+        // Changing only the viewport must not make the other client's default profile win.
+        yield* reportFromOther({
+          ...other,
           defaultViewport: { _tag: "freeform", width: 1440, height: 900 },
         });
         const openWith = (profileId?: string) =>
@@ -4479,7 +4487,6 @@ it.effect(
         const savingB = yield* reportFromB({
           profiles: fromB,
           defaultProfileId: "profile-shared",
-          defaultViewport: { _tag: "freeform", width: 1440, height: 900 },
         }).pipe(Effect.forkScoped({ startImmediately: true }));
         // A save that ends without reaching the gate fails the test instead of hanging it.
         yield* Effect.raceFirst(
@@ -4520,8 +4527,6 @@ it.effect(
       expect(contextRequests).toEqual([{ profileId: "profile-work", isolated: false }]);
       expect(restarted.tabs).toMatchObject([{ profileId: "profile-work" }]);
       expect(restarted).toMatchObject({
-        viewportSetting: { _tag: "freeform", width: 1440, height: 900 },
-        viewport: { width: 1440, height: 900 },
         defaultProfileId: "profile-shared",
         profiles: [
           { id: "default", name: "Default" },
