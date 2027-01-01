@@ -276,7 +276,10 @@ const CURSOR_AGENT_SETTING_SOURCES = [
   "plugins",
 ] as const satisfies ReadonlyArray<SettingSource>;
 
-/** Whether the checkout's own Cursor config (settings, hooks, MCP servers) may load: only unrestricted turns. */
+/**
+ * Whether the checkout's own Cursor config (settings, hooks, MCP servers) may load: only
+ * unrestricted turns. Other turns get the checkout's rules through the request context.
+ */
 function cursorLoadsProjectConfig(
   runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy,
   platform: NodeJS.Platform,
@@ -3683,6 +3686,8 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
               // that hook they ride on the prompt.
               const durable = agent.session.editsRequestContext === true;
               const durableInstructions = durable ? told.durable(access) : undefined;
+              // Restricted agents open without project settings, so their rules come separately.
+              const projectRules = !cursorLoadsProjectConfig(turnInput.runtimePolicy, platform);
               // A replay resends the stopped request as written, with any instructions it carried.
               const { message, prompt, instructions, runtimeInstructions } =
                 resume === "native"
@@ -3724,7 +3729,10 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
                   message,
                   summarize: compacted,
                   resume: resume === "native",
-                  ...(!durable || (durableInstructions === undefined && disabledSkills.length === 0)
+                  ...(!durable ||
+                  (durableInstructions === undefined &&
+                    disabledSkills.length === 0 &&
+                    !projectRules)
                     ? {}
                     : {
                         requestContext: {
@@ -3732,6 +3740,7 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
                             ? {}
                             : { instructions: durableInstructions }),
                           ...(disabledSkills.length === 0 ? {} : { disabledSkills }),
+                          ...(projectRules ? { projectRules } : {}),
                         },
                       }),
                   options: {
