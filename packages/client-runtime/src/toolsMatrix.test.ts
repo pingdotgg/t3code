@@ -7,7 +7,7 @@ import { mSource } from "gt-i18n";
 import { describe, expect, it } from "vite-plus/test";
 
 import { environmentWriteFailure, matrixColumnWidth, matrixCount } from "./environmentMatrix.ts";
-import { draftProblem, initialDraft } from "./mcpServerForm.ts";
+import { draftProblem, initialDraft, startupPatch } from "./mcpServerForm.ts";
 import { environmentFormChoice, settleFormSave, toggleFormEnvironment } from "./environmentForm.ts";
 import {
   addsWithoutForm,
@@ -111,6 +111,45 @@ describe("tools matrix", () => {
       ["docs", undefined, ["on", "found"]],
       ["docs", "web", ["on"]],
     ]);
+  });
+
+  it("clears eager startup when switching mixed environments to Save memory", async () => {
+    const config: McpServerConfig = {
+      enabled: true,
+      transport: { type: "stdio", command: "docs", args: [], env: [] },
+    };
+    const mcpServers = { docs: config };
+    const environments = [
+      environment("a", { mcpServers, eagerMcpServers: ["docs"] }),
+      environment("b", { mcpServers }),
+    ];
+    const mode = { kind: "edit" as const, name: "docs", config };
+    const draft = toolFormDraft(
+      mode,
+      environments,
+      environments.map((env) => env.environmentId),
+    );
+    const patches: object[] = [];
+    await saveServerDraftTo(
+      environments,
+      mode,
+      { ...draft, ...startupPatch("release") },
+      () => ({
+        signOut: async () => AsyncResult.success(undefined),
+        save: async (patch) => {
+          patches.push(patch);
+          return AsyncResult.success(undefined);
+        },
+      }),
+      (id) => environments.find((env) => env.environmentId === id)!.settings,
+    );
+    expect(patches).toHaveLength(2);
+    for (const patch of patches) {
+      expect(patch).toMatchObject({
+        setMcpServerEager: { name: "docs", eager: false },
+        mcpServers: { docs: { transport: { releaseAfterDiscovery: true } } },
+      });
+    }
   });
 
   it("edits a project's own server without touching the environment's", async () => {

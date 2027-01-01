@@ -441,9 +441,15 @@ export async function saveServerDraft(
         ? { enabled: mode.server.sources.some((source) => source.disabled !== true) }
         : undefined,
   );
-  const setsStartup = canSetStartup && draft.kind === "stdio" && draft.eager !== draft.openedEager;
   const projectId = mode.kind === "edit" ? mode.projectId : undefined;
   const previous = mode.kind === "edit" ? mode.config.transport : undefined;
+  const setsStartup =
+    canSetStartup &&
+    draft.kind === "stdio" &&
+    (draft.eager !== draft.openedEager ||
+      (draft.releaseAfterDiscovery &&
+        previous?.type === "stdio" &&
+        !previous.releaseAfterDiscovery));
   if (
     previous?.type === "http" &&
     (config.transport.type !== "http" || config.transport.url !== previous.url)
