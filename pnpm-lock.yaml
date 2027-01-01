@@ -457,12 +457,12 @@ patchedDependencies:
   '@clerk/expo-native-components@1.1.3': a9b5006674a044e9d5007b0100de6e6cb32a61589b6e564974afa759cca092df
   '@cursor/sdk@1.7.0': 47a9f46b03981430fe70c5ba27df1918bd979e5d93385d4e0f7898c6b46b6b12
   '@e2e-dev/core@0.24.0': 1ae727a1515d4eac9f3ca0f36964d3255255215424d1d224eb59473d7f94065c
-  '@effect/platform-node-shared@4.2.2': 95fd646fc352cb31aaf9005e7d3bbd8599d9848ba6ba9cf016908ad1fc797ab8
+  '@effect/platform-node-shared@4.2.2': fcdeac011196c7a38263bbcaa4942747bf32097422f4f394f0bee80eab24622c
   '@effect/vitest@4.2.0': ad2db0b4df808cf52800fb8320afbf7b7a008b16c9c5e3d19c97c489581b20c0
   '@exodus/bytes@1.15.1': ceab67463db8cb74dcb2ced48eff4cc8ae9de925ae4cd2173a59a0dfba667bd8
   '@expo/ui@58.0.29': 2346ac02073363a401e85357e541055e9737bcbc1cdcb63e056cda9368fa79f6
   '@ff-labs/fff-node@0.11.0': 93f62a76399b435a76588b2bef237db0a1e85880c1ac0d0759c416e9cc579252
-  '@legendapp/list@3.9.0': 00130a62a8c723a6c1464fee22eb6ebd3551271d1d7943c4995df1f6ff09476a
+  '@legendapp/list@3.9.0': b95fea5d0924182e1c1720a7b897c92ab80bdb1bad6d1278805e0c7482bd5fa9
   '@microsoft/copilot-sdk@2.0.16': 574004af7bf5ac3f41b5f6fec93d45c670e6415c02dcbbb0e31fb6a80e8288bc
   '@muse-code/sdk@1.4.6': e77dbb28105a39fad317279d9f89343903dcdd4e7048dfc6733338cdb9c234f9
   '@opencode-ai/sdk@1.15.13': 8baa895f1aa22188d41ec6b96e3cbce8d43af74e7e8f57ea497341df40bc1fe4
@@ -477,7 +477,7 @@ patchedDependencies:
   dbus-next@0.10.2: 106e4eb30a91772bdbd43527c94c8b69e4a6fd487119a572f9c9b7c68a0fe86a
   effect@4.2.2: e1da98d4a21fddb18e560660e7d9cfb450961e1d793f208221c610750111f453
   electron-updater@6.8.9: 14ea8a7eefb722f97bca9e23f36c09813cabf9e11aba4459b843bf5f7375e8a0
-  expo-audio@58.0.12: ba2ac6874680097b41e03051641696887cc84e875ca157075aa7aeb33e200cb2
+  expo-audio@58.0.12: 0177f029c5f0546e45c2d6432b0b898da130f7b0e6c36517fb9964a3f9fbfa68
   expo-camera@58.0.14: 1764985677bc2215652889506d6505cfed4b3d83b706ce69456cf9865c261c1b
   expo-document-picker@58.0.5: b2fbdb3c261f81a1e292b9dbf514ba1d14c1bf223a51b3c27aee1cf94a211399
   expo-image-manipulator@58.0.16: f287251b6a1a6977d3caf5e65cfb48c4660637f812dbc0ecf2b5e44b46082b66
@@ -498,6 +498,7 @@ patchedDependencies:
   nitro-ui-bundler@0.6.1: a551ae293bb32cf2aef5361ecdf9dad3bc8bfe325b29265652c47e6e06c7d22d
   nitro-ui-cli@0.6.1: 09b0db0e69af859c6ad78f54552a1ecc40fa8926872911db771d02298eba1fcc
   nitro-ui-dev@0.6.1: 3181fd30580eb6d844ddde83bbbea197c33dd4dcbfe9d8b369403834dc1860de
+  nitro-ui-layout-starlight@0.6.1: a56920804afabd1ddf1de021960b542de7df1d68ee25292cd80c66d7b8939a59
   nitro-ui-navigation@0.6.1: 48a9d9850d86147796c993e6f49d5724d58ce1cf0bcd833e9d511e1e4cc4dab5
   nitro-ui-renderer@0.6.1: fd76b1c32280b9f77eacc41dd1925e1d620640e211047f6c47b40234955c1810
   nitro-ui-runtime@0.6.1: 8f0ab04c397f5a8b094bef519276c1231e21aacb16057b3cde9d571aa1a34718
@@ -711,7 +712,7 @@ importers:
         version: 5.4.6
       '@legendapp/list':
         specifier: 3.9.0
-        version: 3.9.0(patch_hash=00130a62a8c723a6c1464fee22eb6ebd3551271d1d7943c4995df1f6ff09476a)(react-dom@19.3.0(react@19.3.0))(react-native@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.0)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0)
+        version: 3.9.0(patch_hash=b95fea5d0924182e1c1720a7b897c92ab80bdb1bad6d1278805e0c7482bd5fa9)(react-dom@19.3.0(react@19.3.0))(react-native@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.0)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0)
       '@material/material-color-utilities':
         specifier: 0.3.0
         version: 0.3.0
@@ -777,7 +778,7 @@ importers:
         version: 58.0.21(a401faf132b2fb4e7c6444596cf5bc03)
       expo-audio:
         specifier: 58.0.12
-        version: 58.0.12(patch_hash=ba2ac6874680097b41e03051641696887cc84e875ca157075aa7aeb33e200cb2)(85934d06beaf795e9810813f21edc0b8)
+        version: 58.0.12(patch_hash=0177f029c5f0546e45c2d6432b0b898da130f7b0e6c36517fb9964a3f9fbfa68)(85934d06beaf795e9810813f21edc0b8)
       expo-auth-session:
         specifier: ~58.0.19
         version: 58.0.19(a401faf132b2fb4e7c6444596cf5bc03)
@@ -1181,7 +1182,7 @@ importers:
         version: 4.2.0(effect@4.2.2(patch_hash=e1da98d4a21fddb18e560660e7d9cfb450961e1d793f208221c610750111f453))(redis@6.2.1)
       '@effect/platform-node-shared':
         specifier: 4.2.2
-        version: 4.2.2(patch_hash=95fd646fc352cb31aaf9005e7d3bbd8599d9848ba6ba9cf016908ad1fc797ab8)(effect@4.2.2(patch_hash=e1da98d4a21fddb18e560660e7d9cfb450961e1d793f208221c610750111f453))
+        version: 4.2.2(patch_hash=fcdeac011196c7a38263bbcaa4942747bf32097422f4f394f0bee80eab24622c)(effect@4.2.2(patch_hash=e1da98d4a21fddb18e560660e7d9cfb450961e1d793f208221c610750111f453))
       '@ff-labs/fff-node':
         specifier: 0.11.0
         version: 0.11.0(patch_hash=93f62a76399b435a76588b2bef237db0a1e85880c1ac0d0759c416e9cc579252)
@@ -1446,7 +1447,7 @@ importers:
         version: 5.3.0
       '@legendapp/list':
         specifier: 3.9.0
-        version: 3.9.0(patch_hash=00130a62a8c723a6c1464fee22eb6ebd3551271d1d7943c4995df1f6ff09476a)(react-dom@19.3.0(react@19.3.0))(react-native@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.0)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0)
+        version: 3.9.0(patch_hash=b95fea5d0924182e1c1720a7b897c92ab80bdb1bad6d1278805e0c7482bd5fa9)(react-dom@19.3.0(react@19.3.0))(react-native@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.0)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0)
       '@noble/ciphers':
         specifier: 2.4.0
         version: 2.4.0
@@ -17876,13 +17877,13 @@ snapshots:
 
   '@effect/platform-bun@4.2.0(effect@4.2.2(patch_hash=e1da98d4a21fddb18e560660e7d9cfb450961e1d793f208221c610750111f453))':
     dependencies:
-      '@effect/platform-node-shared': 4.2.2(patch_hash=95fd646fc352cb31aaf9005e7d3bbd8599d9848ba6ba9cf016908ad1fc797ab8)(effect@4.2.2(patch_hash=e1da98d4a21fddb18e560660e7d9cfb450961e1d793f208221c610750111f453))
+      '@effect/platform-node-shared': 4.2.2(patch_hash=fcdeac011196c7a38263bbcaa4942747bf32097422f4f394f0bee80eab24622c)(effect@4.2.2(patch_hash=e1da98d4a21fddb18e560660e7d9cfb450961e1d793f208221c610750111f453))
       effect: 4.2.2(patch_hash=e1da98d4a21fddb18e560660e7d9cfb450961e1d793f208221c610750111f453)
     transitivePeerDependencies:
       - bufferutil
       - utf-8-validate
 
-  '@effect/platform-node-shared@4.2.2(patch_hash=95fd646fc352cb31aaf9005e7d3bbd8599d9848ba6ba9cf016908ad1fc797ab8)(effect@4.2.2(patch_hash=e1da98d4a21fddb18e560660e7d9cfb450961e1d793f208221c610750111f453))':
+  '@effect/platform-node-shared@4.2.2(patch_hash=fcdeac011196c7a38263bbcaa4942747bf32097422f4f394f0bee80eab24622c)(effect@4.2.2(patch_hash=e1da98d4a21fddb18e560660e7d9cfb450961e1d793f208221c610750111f453))':
     dependencies:
       '@types/ws': 8.18.2
       effect: 4.2.2(patch_hash=e1da98d4a21fddb18e560660e7d9cfb450961e1d793f208221c610750111f453)
@@ -17893,7 +17894,7 @@ snapshots:
 
   '@effect/platform-node@4.2.0(effect@4.2.2(patch_hash=e1da98d4a21fddb18e560660e7d9cfb450961e1d793f208221c610750111f453))(redis@6.2.1)':
     dependencies:
-      '@effect/platform-node-shared': 4.2.2(patch_hash=95fd646fc352cb31aaf9005e7d3bbd8599d9848ba6ba9cf016908ad1fc797ab8)(effect@4.2.2(patch_hash=e1da98d4a21fddb18e560660e7d9cfb450961e1d793f208221c610750111f453))
+      '@effect/platform-node-shared': 4.2.2(patch_hash=fcdeac011196c7a38263bbcaa4942747bf32097422f4f394f0bee80eab24622c)(effect@4.2.2(patch_hash=e1da98d4a21fddb18e560660e7d9cfb450961e1d793f208221c610750111f453))
       effect: 4.2.2(patch_hash=e1da98d4a21fddb18e560660e7d9cfb450961e1d793f208221c610750111f453)
       redis: 6.2.1
       undici: 8.12.4
@@ -19297,7 +19298,7 @@ snapshots:
   '@koromix/koffi-win32-x64@3.3.8':
     optional: true
 
-  '@legendapp/list@3.9.0(patch_hash=00130a62a8c723a6c1464fee22eb6ebd3551271d1d7943c4995df1f6ff09476a)(react-dom@19.3.0(react@19.3.0))(react-native@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.0)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0)':
+  '@legendapp/list@3.9.0(patch_hash=b95fea5d0924182e1c1720a7b897c92ab80bdb1bad6d1278805e0c7482bd5fa9)(react-dom@19.3.0(react@19.3.0))(react-native@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.0)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0)':
     dependencies:
       react: 19.3.0
       use-sync-external-store: 1.7.0(react@19.3.0)
@@ -24128,7 +24129,7 @@ snapshots:
       - supports-color
       - typescript
 
-  expo-audio@58.0.12(patch_hash=ba2ac6874680097b41e03051641696887cc84e875ca157075aa7aeb33e200cb2)(85934d06beaf795e9810813f21edc0b8):
+  expo-audio@58.0.12(patch_hash=0177f029c5f0546e45c2d6432b0b898da130f7b0e6c36517fb9964a3f9fbfa68)(85934d06beaf795e9810813f21edc0b8):
     dependencies:
       expo: 58.0.26(21442c6c0c06fd7f99a2e39b76bd3d1b)
       expo-asset: 58.0.21(a401faf132b2fb4e7c6444596cf5bc03)
@@ -27215,7 +27216,7 @@ snapshots:
       nitro-ui-dev: 0.6.1(patch_hash=3181fd30580eb6d844ddde83bbbea197c33dd4dcbfe9d8b369403834dc1860de)
       nitro-ui-harness: 0.6.1(@oxc-project/types@0.161.0)(@types/react@19.3.0)(oxc-parser@0.161.0)
       nitro-ui-layout: 0.6.1
-      nitro-ui-layout-starlight: 0.6.1
+      nitro-ui-layout-starlight: 0.6.1(patch_hash=a56920804afabd1ddf1de021960b542de7df1d68ee25292cd80c66d7b8939a59)
       nitro-ui-navigation: 0.6.1(patch_hash=48a9d9850d86147796c993e6f49d5724d58ce1cf0bcd833e9d511e1e4cc4dab5)(@types/react@19.3.0)
       nitro-ui-renderer: 0.6.1(patch_hash=fd76b1c32280b9f77eacc41dd1925e1d620640e211047f6c47b40234955c1810)(@types/react@19.3.0)
       nitro-ui-runtime: 0.6.1(patch_hash=8f0ab04c397f5a8b094bef519276c1231e21aacb16057b3cde9d571aa1a34718)
@@ -27258,7 +27259,7 @@ snapshots:
       - '@types/react'
       - oxc-parser
 
-  nitro-ui-layout-starlight@0.6.1:
+  nitro-ui-layout-starlight@0.6.1(patch_hash=a56920804afabd1ddf1de021960b542de7df1d68ee25292cd80c66d7b8939a59):
     dependencies:
       nitro-ui-layout: 0.6.1
 
