@@ -18,6 +18,8 @@ import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
+import { browserDeviceType } from "../connection/clientMetadata";
+import { useThreadPopoutStore } from "../threadPopoutStore";
 import { isPageInView, subscribePageInView } from "./documentActivity";
 import { randomUUID } from "./utils";
 
@@ -111,7 +113,10 @@ function getClientId(): string {
 }
 
 function resolveClientKind(): ClientActivityReportInput["clientKind"] {
-  return window.desktopBridge ? "desktop-renderer" : "web";
+  if (window.desktopBridge) return "desktop-renderer";
+  const device = browserDeviceType(navigator);
+  // The web app on a phone or tablet is not someone at a computer.
+  return device === "mobile" || device === "tablet" ? "mobile" : "web";
 }
 
 function wasRecentlyInteracted(lastInteractionAtMs: number, observedAtMs: number): boolean {
@@ -251,6 +256,7 @@ export const layer = Layer.effectDiscard(
     let nextAttemptSeq = 0;
     let disposed = false;
     let stopWatchingView = () => {};
+    let stopWatchingPopouts = () => {};
 
     const cancelPendingLookup = (environmentId: EnvironmentId) => {
       const pending = lookupInFlightByEnvironment.get(environmentId);
@@ -332,7 +338,12 @@ export const layer = Layer.effectDiscard(
         requestReport();
       }
     };
-    const passiveListenerOptions = { passive: true } as const;
+    const listenForInput = (view: Window) => {
+      view.addEventListener("pointermove", recordInteraction);
+      view.addEventListener("keydown", recordInteraction);
+      view.addEventListener("wheel", recordInteraction, { passive: true });
+      view.addEventListener("touchstart", recordInteraction, { passive: true });
+    };
 
     const syncStateWatchers = Effect.fn("BackgroundActivityReporter.syncStateWatchers")(function* (
       entries: ReadonlyMap<EnvironmentId, { readonly enabled: boolean }>,
@@ -605,10 +616,13 @@ export const layer = Layer.effectDiscard(
         window.addEventListener("focus", requestReport);
         window.addEventListener("blur", requestReport);
         window.addEventListener("online", handleOnline);
-        window.addEventListener("pointermove", recordInteraction);
-        window.addEventListener("keydown", recordInteraction);
-        window.addEventListener("wheel", recordInteraction, passiveListenerOptions);
-        window.addEventListener("touchstart", recordInteraction, passiveListenerOptions);
+        listenForInput(window);
+        // A thread pop-out is its own window, and its listeners end with it.
+        stopWatchingPopouts = useThreadPopoutStore.subscribe(({ popouts }, previous) => {
+          for (const popout of popouts) {
+            if (!previous.popouts.includes(popout)) listenForInput(popout.window);
+          }
+        });
       }),
       () =>
         Effect.sync(() => {
@@ -619,6 +633,7 @@ export const layer = Layer.effectDiscard(
           }
           retainedScopeListeners.delete(requestReport);
           stopWatchingView();
+          stopWatchingPopouts();
           window.removeEventListener("focus", requestReport);
           window.removeEventListener("blur", requestReport);
           window.removeEventListener("online", handleOnline);
