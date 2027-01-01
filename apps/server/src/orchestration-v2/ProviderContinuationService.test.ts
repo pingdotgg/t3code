@@ -148,8 +148,41 @@ describe("ProviderContinuationService", () => {
       const completed = NodeId.make("node:unread-completed");
       const cutOff = NodeId.make("node:unread-cut-off");
       const nested = NodeId.make("node:unread-nested");
+      const waiting = NodeId.make("node:unread-waiting");
       yield* sink.write({
-        events: [completed, cutOff, nested].map((id) => ({
+        events: [
+          {
+            id: EventId.make("evt:unread-roster"),
+            type: "provider-thread.updated",
+            threadId,
+            driver,
+            occurredAt: now,
+            payload: {
+              id: providerThreadId,
+              driver,
+              providerInstanceId: instanceId,
+              providerSessionId: null,
+              appThreadId: threadId,
+              ownerNodeId: null,
+              nativeThreadRef: null,
+              nativeConversationHeadRef: null,
+              status: "idle",
+              firstRunOrdinal: null,
+              lastRunOrdinal: null,
+              handoffIds: [],
+              forkedFrom: null,
+              pendingBackgroundTasks: [
+                { taskId: "export", kind: "command", parentTaskId: waiting },
+                { taskId: "server", kind: "command" },
+              ],
+              createdAt: now,
+              updatedAt: now,
+            },
+          },
+        ],
+      });
+      yield* sink.write({
+        events: [completed, cutOff, nested, waiting].map((id) => ({
           id: EventId.make(`evt:${id}`),
           type: "subagent.updated" as const,
           threadId,
@@ -166,7 +199,7 @@ describe("ProviderContinuationService", () => {
             providerInstanceId: instanceId,
             providerThreadId: null,
             childThreadId: null,
-            nativeTaskRef: null,
+            nativeTaskRef: { driver, nativeId: id, strength: "strong" as const },
             prompt: "Export",
             title: "Export",
             model: null,
@@ -183,7 +216,7 @@ describe("ProviderContinuationService", () => {
         (event) => event.type === "message.updated" && event.payload.text === "Last request.",
       );
       const wake = { threadId, providerThreadId, driver, delivery: "message_text" as const };
-      for (const unreadReportOf of [cutOff, nested, completed, completed])
+      for (const unreadReportOf of [cutOff, nested, waiting, completed, completed])
         yield* requests.offer({ ...wake, detail: null, unreadReportOf });
       yield* requests.offer({ ...wake, detail: "Last request." });
       yield* Fiber.join(handled);

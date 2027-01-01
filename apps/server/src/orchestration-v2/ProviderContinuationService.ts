@@ -172,7 +172,7 @@ export const layer = Layer.effectDiscard(
 
     // The ids name one completion, so the command receipt drops a repeat after another restart.
     const unreadReport = Effect.fn("ProviderContinuationService.unreadReport")(function* (
-      threadId: ThreadId,
+      { threadId, providerThreadId }: ProviderContinuationRequests.ProviderContinuationRequest,
       subagentId: NodeId,
     ) {
       const { subagents } = yield* threads.getThreadRecords(threadId, ["subagents"], {
@@ -191,6 +191,30 @@ export const layer = Layer.effectDiscard(
         subagentIds: [agent.parentNodeId],
       });
       if (parents.subagents.some((parent) => parent.id === agent.parentNodeId)) return undefined;
+      // Claude also completes an agent that only waits for its own background command, and wakes it
+      // later. The command was then still listed when the agent completed.
+      const { completedAt } = agent;
+      const listed = yield* threads
+        .streamStoredEventsFrom({
+          threadId,
+          throughSequence: yield* threads.getThreadEventSequence(threadId),
+          eventType: "provider-thread.updated",
+        })
+        .pipe(
+          Stream.filterMap(({ event }) =>
+            event.type === "provider-thread.updated" &&
+            event.payload.id === providerThreadId &&
+            !DateTime.isGreaterThan(event.occurredAt, completedAt)
+              ? Result.succeed(event.payload.pendingBackgroundTasks ?? [])
+              : Result.failVoid,
+          ),
+          Stream.runLast,
+        );
+      const isWaiting = Option.getOrElse(listed, () => []).some(
+        ({ parentTaskId }) =>
+          parentTaskId !== undefined && parentTaskId === agent.nativeTaskRef?.nativeId,
+      );
+      if (isWaiting) return undefined;
       const title = collapseWhitespace(agent.title ?? "") || undefined;
       const result = collapseWhitespace(agent.result);
       // A crash can save the result before the agent's own thread has it.
@@ -230,7 +254,7 @@ export const layer = Layer.effectDiscard(
         const unread =
           offered.unreadReportOf === undefined
             ? undefined
-            : yield* unreadReport(offered.threadId, offered.unreadReportOf);
+            : yield* unreadReport(offered, offered.unreadReportOf);
         if (offered.unreadReportOf !== undefined && unread === undefined) return;
         const request = { ...offered, ...unread };
         // The interrupted turn is already cancelled, so a result sent now would start in its place.
