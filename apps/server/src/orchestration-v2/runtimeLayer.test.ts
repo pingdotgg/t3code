@@ -5024,7 +5024,17 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
     }).pipe(Effect.provide(Layer.fresh(layerTest))),
   );
 
-  it.effect("removing a waiting message after a failed worktree setup starts no other one", () =>
+  it.effect.each([
+    { read: "throws", failure: Effect.die(new Error("database is locked")) },
+    {
+      read: "returns an error",
+      failure: Effect.fail(
+        new ProjectionStore.ProjectionStoreReadError({
+          threadId: ThreadId.make("failed-setup-queue"),
+        }),
+      ),
+    },
+  ])("messages wait after a failed worktree setup when a queue read $read", ({ failure }) =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const projections = yield* ProjectionStore.ProjectionStoreV2;
@@ -5057,8 +5067,8 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           workspaceStrategy: { type: "worktree", baseRef: "main" },
         },
       });
-      for (const key of ["second", "third"])
-        yield* orchestrator.dispatch({
+      const send = (key: string, type: "queue_after_active" | "start_immediately") =>
+        orchestrator.dispatch({
           type: "message.dispatch",
           commandId: CommandId.make(key),
           threadId,
@@ -5067,19 +5077,17 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           attachments: [],
           createdBy: "user",
           creationSource: "web",
-          dispatchMode: { type: "queue_after_active" },
+          dispatchMode: { type },
           deliveryIntent: "auto",
         });
+      yield* send("second", "queue_after_active");
+      yield* send("third", "queue_after_active");
       const { runs } = yield* orchestrator.getThreadProjection(threadId);
       // One read fails as the queue should be held.
       const readAttempted = yield* Deferred.make<void>();
-      const read = vi
-        .spyOn(projections, "canStartQueuedRun")
-        .mockImplementationOnce(() =>
-          Deferred.succeed(readAttempted, undefined).pipe(
-            Effect.andThen(Effect.die(new Error("database is locked"))),
-          ),
-        );
+      vi.spyOn(projections, "canStartQueuedRun").mockImplementationOnce(() =>
+        Deferred.succeed(readAttempted, undefined).pipe(Effect.andThen(failure)),
+      );
       yield* orchestrator.dispatch({
         type: "prepared-run.fail",
         commandId: CommandId.make("setup-failed"),
@@ -5093,7 +5101,6 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         },
       });
       yield* Deferred.await(readAttempted);
-      assert.equal(read.mock.calls.length, 1);
       const eventSink = yield* EventSink.EventSinkV2;
       yield* orchestrator.dispatch({
         type: "queued-run.cancel",
@@ -5111,13 +5118,14 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         ),
         Stream.runHead,
       );
+      yield* send("fourth", "start_immediately");
       const after = yield* orchestrator.getThreadProjection(threadId);
       assert.isNull(after.thread.worktreePath);
+      assert.isTrue(after.runs.slice(2).every(({ queueHeld }) => queueHeld === true));
       assert.deepEqual(
         after.runs.map(({ status }) => status),
-        ["failed", "cancelled", "queued"],
+        ["failed", "cancelled", "queued", "queued"],
       );
-      assert.isTrue(after.runs[2]?.queueHeld);
     }).pipe(Effect.provide(Layer.fresh(layerTest))),
   );
 

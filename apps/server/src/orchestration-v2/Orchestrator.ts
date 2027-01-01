@@ -3053,6 +3053,23 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     },
   );
 
+  const holdQueuedRuns = Effect.fn("Orchestrator.holdQueuedRuns")(function* (
+    threadId: ThreadId,
+    runs: ReadonlyArray<OrchestrationV2Run>,
+  ) {
+    const now = yield* DateTime.now;
+    yield* writeSystemEvents(
+      runs.map((run) => ({
+        type: "run.updated" as const,
+        threadId,
+        runId: run.id,
+        providerInstanceId: run.providerInstanceId,
+        occurredAt: now,
+        payload: { ...run, queueHeld: true },
+      })),
+    );
+  });
+
   const failQueuedRunStart = Effect.fn("Orchestrator.failQueuedRunStart")(function* (
     threadId: ThreadId,
     cause: unknown,
@@ -3068,6 +3085,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ? nextQueuedRun(projection)
         : projection.runs.find((run) => run.id === queuedRunId && run.status === "queued");
     if (queuedRun === undefined) return;
+    // Failing this run would make it the latest one and hide the unresolved setup from later messages.
+    if (worktreeSetupBlocksQueue(projection)) {
+      yield* holdQueuedRuns(
+        threadId,
+        projection.runs.filter((run) => run.status === "queued"),
+      );
+      return;
+    }
     // A steer that fell back to the queue keeps its user item, hidden while the
     // run is queued. Republish it before the failure so clients whose bounded
     // snapshot omitted it can show the prompt beside the error.
@@ -3466,8 +3491,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         failedRun && failedRunId !== undefined && failedRun.id === failedRunId
           ? latestRootProviderFailure(failedRun, projection.turnItems)?.class
           : undefined;
-      // The run that just ended may be a removed waiting message, not the failed
-      // setup itself; the unresolved setup still decides whether the queue holds.
+      // The run that just ended may be a removed waiting message, not the failed setup.
       const worktreeMissing = worktreeSetupBlocksQueue(projection);
       const settings = yield* serverSettings.getSettings.pipe(Effect.orDie);
       const instanceDisabled = instanceDisabledForProject(
@@ -3502,18 +3526,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                       message.scheduledTaskId === failedTaskId))
                 );
               });
-        const now = yield* DateTime.now;
-        yield* writeSystemEvents(
-          projection.runs
-            .filter((run) => run.status === "queued" && !unheld.includes(run))
-            .map((run) => ({
-              type: "run.updated" as const,
-              threadId,
-              runId: run.id,
-              providerInstanceId: run.providerInstanceId,
-              occurredAt: now,
-              payload: { ...run, queueHeld: true },
-            })),
+        yield* holdQueuedRuns(
+          threadId,
+          projection.runs.filter((run) => run.status === "queued" && !unheld.includes(run)),
         );
         return unheld.length > 0;
       }
