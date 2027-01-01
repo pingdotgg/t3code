@@ -162,11 +162,6 @@ export interface AntigravityAdapterOptions {
   readonly defaultModel: Effect.Effect<string | undefined>;
   readonly models?: Effect.Effect<ReadonlyArray<ServerProviderModel>>;
   readonly supportsNativeGoals?: Effect.Effect<boolean>;
-  readonly observeSessionStart?: (
-    start: ReturnType<AcpSessionRuntime.AcpSessionRuntime["Service"]["start"]>,
-    cwd: string,
-    resumeSessionId: string | undefined,
-  ) => ReturnType<AcpSessionRuntime.AcpSessionRuntime["Service"]["start"]>;
   readonly onSessionEvent?: AcpAdapterFlavor["onSessionEvent"];
   readonly nativeLogging?: Parameters<typeof makeAcpAdapter>[0]["nativeLogging"];
   readonly continuationRequests?: Parameters<typeof makeAcpAdapter>[0]["continuationRequests"];
@@ -406,8 +401,7 @@ export function makeAntigravityAcpAdapterFlavor(
               errorMessage: "The Antigravity session belongs to another workspace.",
             });
           }
-          const start = runtime.start();
-          return yield* options.observeSessionStart?.(start, input.cwd, resumeSessionId) ?? start;
+          return yield* runtime.start();
         }),
       } satisfies typeof runtime;
     },

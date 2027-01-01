@@ -1384,16 +1384,21 @@ export const AntigravityDriver: ProviderDriver<
           instanceId,
           selfInvocation,
           environment: processEnvironment,
-          makeRuntime: (input) => makeRuntime(input, { shareProcess: true }),
+          makeRuntime: (input) =>
+            makeRuntime(input, { shareProcess: true }).pipe(
+              Effect.map((runtime) => ({
+                ...runtime,
+                start: () =>
+                  provider
+                    .observeSessionStart(runtime.start(), input.cwd, input.resumeSessionId)
+                    .pipe(Effect.tap(() => authFlow.onSignedInElsewhere)),
+              })),
+            ),
           withProcess: authFlow.withProcess,
           defaultModel,
           models,
           supportsNativeGoals,
           profileDirectory,
-          observeSessionStart: (start, cwd, resumeSessionId) =>
-            provider
-              .observeSessionStart(start, cwd, resumeSessionId)
-              .pipe(Effect.tap(() => authFlow.onSignedInElsewhere)),
           onSessionEvent: (event, cwd) => {
             if (event._tag === "ConfigOptionsUpdated") {
               return provider.onConfigOptionsUpdated(event.configOptions);

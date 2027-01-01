@@ -262,7 +262,8 @@ interface AntigravityProviderState {
   readonly authResetRevision: number;
   readonly supportsAudioInput: boolean;
   readonly runtimeModesEmail: string | undefined;
-  readonly runtimeModesResetRevision: number;
+  readonly modeOwnerChangeRevision: number;
+  readonly usageRevocationRevision: number;
 }
 
 export class AntigravityProbeIncompatibility extends Schema.TaggedError<AntigravityProbeIncompatibility>()(
@@ -307,18 +308,36 @@ interface AntigravityProviderOptions {
   readonly rememberedMetadata?: Pick<ServerProvider, "version" | "slashCommands" | "models">;
 }
 
-const RUNTIME_MODES_WITHOUT_AUTO = [
-  "approval-required",
-  "auto-accept-edits",
-  "full-access",
-] as const;
-
 const RUNTIME_MODES_WITH_AUTO = [
   "approval-required",
   "auto-accept-edits",
   "auto",
   "full-access",
 ] as const;
+const RUNTIME_MODES_WITHOUT_AUTO = RUNTIME_MODES_WITH_AUTO.filter((mode) => mode !== "auto");
+
+function recordAccountObservation(
+  state: AntigravityProviderState,
+  draft: ServerProviderDraft,
+  authRevision = state.authRevision,
+): AntigravityProviderState {
+  const email = draft.auth.email?.toLowerCase();
+  if (
+    state.runtimeModesEmail === undefined ||
+    email === undefined ||
+    state.runtimeModesEmail === email
+  ) {
+    return { ...state, draft, authRevision };
+  }
+  const resetRevision = state.authRevision + 1;
+  return {
+    ...state,
+    authRevision: resetRevision,
+    runtimeModesEmail: undefined,
+    modeOwnerChangeRevision: resetRevision,
+    draft: { ...draft, supportedRuntimeModes: RUNTIME_MODES_WITHOUT_AUTO },
+  };
+}
 
 export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(function* (
   settings: AntigravitySettings,
@@ -365,7 +384,8 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     authResetRevision: 0,
     supportsAudioInput: false,
     runtimeModesEmail: options.rememberedRuntimeModes?.accountEmail,
-    runtimeModesResetRevision: 0,
+    modeOwnerChangeRevision: 0,
+    usageRevocationRevision: 0,
   });
   // Skills from the registry's last scan of each folder. A folder without them stays pending so it is scanned.
   const discoveredSkills = new Map<string, ServerProvider["skills"]>();
@@ -468,26 +488,24 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       usageRead,
       options.probeUsage.pipe(
         Effect.flatMap((result: AntigravityUsageResult) =>
-          SubscriptionRef.update(metadata, (state) => {
+          SubscriptionRef.modify(metadata, (state) => {
             const { cliEmail, ...probed } = result;
             const { draft } = state;
             const cliRead = "cliEmail" in result && draft.auth.status !== "unauthenticated";
-            return {
-              ...state,
-              // An older health check or session must not relabel these windows.
-              authRevision: cliRead ? state.authRevision + 1 : state.authRevision,
-              draft: {
+            const next = recordAccountObservation(
+              state,
+              {
                 ...draft,
                 auth: cliRead ? { ...draft.auth, email: cliEmail } : draft.auth,
                 usageLimits: cliRead
                   ? probed
-                  : resolveUsageLimitsAfterProbe({
-                      published: draft.usageLimits,
-                      probed,
-                    }),
+                  : resolveUsageLimitsAfterProbe({ published: draft.usageLimits, probed }),
               },
-            };
-          }),
+              // An older health check or session must not relabel these windows.
+              cliRead ? state.authRevision + 1 : state.authRevision,
+            );
+            return [next.runtimeModesEmail !== state.runtimeModesEmail, next] as const;
+          }).pipe(Effect.tap((cleared) => (cleared ? saveRuntimeModes : Effect.void))),
         ),
         Effect.andThen(publishUsage),
         // A health check publishes the limits of a new account together with its address.
@@ -536,7 +554,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
         true,
         Option.some({
           ...state,
-          ...(dropSavedModes ? { authRevision, runtimeModesResetRevision: authRevision } : {}),
+          ...(dropSavedModes ? { authRevision, usageRevocationRevision: authRevision } : {}),
           runtimeModesEmail: undefined,
           draft: {
             ...state.draft,
@@ -595,10 +613,6 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
         auth.status !== "unauthenticated" && !draft.usageLimits?.needsUsageAccess
           ? email
           : undefined;
-      const changedModeOwner =
-        state.runtimeModesEmail !== undefined &&
-        publishedEmail !== undefined &&
-        state.runtimeModesEmail !== publishedEmail.toLowerCase();
       const previousVersion =
         initialized?.invalidatedVersion === draft.version ? null : draft.version;
       const authenticated = draft.auth.status === "authenticated";
@@ -609,41 +623,35 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
           : draft.auth.status === "unauthenticated"
             ? signInMessage
             : authUncheckedMessage);
-      return {
-        ...state,
-        ...(changedModeOwner ? { runtimeModesEmail: undefined } : {}),
-        draft: {
-          ...draft,
-          auth: { ...auth, ...(publishedEmail ? { email: publishedEmail } : {}) },
-          ...(changedModeOwner ? { supportedRuntimeModes: RUNTIME_MODES_WITHOUT_AUTO } : {}),
-          installed: !missingInstallation,
-          // Lightweight custom-launcher probes lack versions; preserve the real handshake's version.
-          version: version === "unknown" ? previousVersion : version || previousVersion,
-          status: errorMessage ? "error" : authenticated ? "ready" : "warning",
-          checkedAt: updatedAt,
-          usageLimits:
-            missingInstallation ||
-            (draft.usageLimits?.windows.length && isOtherAccount(draft, email))
-              ? undefined
-              : draft.usageLimits,
-          ...(missingInstallation
-            ? {
-                models: [],
-                slashCommands: [],
-                skills: [],
-                workspaceSnapshots: [],
-                supportsTextGeneration: false,
-              }
-            : {}),
-          ...(initialized !== undefined
-            ? {
-                supportsTextGeneration:
-                  supportsTextGeneration && draft.auth.status !== "unauthenticated",
-              }
-            : {}),
-          ...(message ? { message } : {}),
-        },
-      } satisfies AntigravityProviderState;
+      return recordAccountObservation(state, {
+        ...draft,
+        auth: { ...auth, ...(publishedEmail ? { email: publishedEmail } : {}) },
+        installed: !missingInstallation,
+        // Lightweight custom-launcher probes lack versions; preserve the real handshake's version.
+        version: version === "unknown" ? previousVersion : version || previousVersion,
+        status: errorMessage ? "error" : authenticated ? "ready" : "warning",
+        checkedAt: updatedAt,
+        usageLimits:
+          missingInstallation || (draft.usageLimits?.windows.length && isOtherAccount(draft, email))
+            ? undefined
+            : draft.usageLimits,
+        ...(missingInstallation
+          ? {
+              models: [],
+              slashCommands: [],
+              skills: [],
+              workspaceSnapshots: [],
+              supportsTextGeneration: false,
+            }
+          : {}),
+        ...(initialized !== undefined
+          ? {
+              supportsTextGeneration:
+                supportsTextGeneration && draft.auth.status !== "unauthenticated",
+            }
+          : {}),
+        ...(message ? { message } : {}),
+      });
     };
     // This state is published as it changes, so a failure the managed provider discards stays out.
     const deferFailure = errorMessage !== undefined && (yield* DeferringFailedCheck);
@@ -753,18 +761,22 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       const publishedEmail = draft.auth.email?.toLowerCase();
       const freshRead = state.authRevision === before.authRevision;
       const sameStartupRevision = state.authRevision === authRevision;
-      // A passive health check can identify the account without advancing authRevision.
-      const startupEmail =
-        (sameStartupRevision &&
+      const modeOwnerChanged = state.modeOwnerChangeRevision > authRevision;
+      // A fresh handshake can confirm the account that health or quota just identified.
+      const confirmedStartup =
+        (sameStartupRevision || modeOwnerChanged) &&
         fresh &&
+        freshRead &&
+        publishedEmail !== undefined &&
         observedEmail === publishedEmail &&
-        readEmail === publishedEmail
-          ? observedEmail
-          : undefined) ??
+        readEmail === publishedEmail;
+      const startupEmail =
+        (confirmedStartup ? observedEmail : undefined) ??
         startedEmail ??
         (sameStartupRevision ? readEmail : undefined);
       const staleModes =
-        state.runtimeModesResetRevision > authRevision ||
+        state.usageRevocationRevision > authRevision ||
+        (modeOwnerChanged && !confirmedStartup) ||
         (publishedEmail !== undefined &&
           (startupEmail !== publishedEmail ||
             (!freshRead && readEmail !== undefined && readEmail !== publishedEmail)));
@@ -952,11 +964,11 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     if (!settings.enabled) return;
     const updatedAt = DateTime.formatIso(yield* DateTime.now);
     yield* SubscriptionRef.update(metadata, (state): AntigravityProviderState => ({
+      ...state,
       authRevision: state.authRevision + 1,
       authResetRevision: state.authRevision + 1,
       supportsAudioInput: false,
       runtimeModesEmail: undefined,
-      runtimeModesResetRevision: state.runtimeModesResetRevision,
       draft: {
         ...state.draft,
         auth: {
