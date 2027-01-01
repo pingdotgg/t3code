@@ -1,4 +1,5 @@
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { makeCacheClearOrder } from "@t3tools/client-runtime/platform";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -140,6 +141,7 @@ type DatabaseReady =
 const makeLazy = Effect.gen(function* () {
   let closed = false;
   let openedDatabase: SQLiteDatabase | null = null;
+  const clearOrder = makeCacheClearOrder();
 
   const readyPromise: Promise<DatabaseReady> = (async (): Promise<DatabaseReady> => {
     let database: SQLiteDatabase;
@@ -220,7 +222,7 @@ const makeLazy = Effect.gen(function* () {
     service: MobileDatabase.of({
       loadCache: Effect.fn("MobileDatabase.loadCache")(function* (environmentId, kind, cacheKey) {
         const now = yield* Clock.currentTimeMillis;
-        const payload = yield* withDatabase("load-cache", async (database) => {
+        const load = withDatabase("load-cache", async (database) => {
           const row = await database.getFirstAsync<{ readonly payload: string | Uint8Array }>(
             `SELECT payload
                    FROM client_cache
@@ -233,7 +235,7 @@ const makeLazy = Effect.gen(function* () {
           );
           return row?.payload instanceof Uint8Array ? decompressText(row.payload) : row?.payload;
         });
-        return Option.fromNullishOr(payload);
+        return yield* clearOrder.read(environmentId, Effect.map(load, Option.fromNullishOr));
       }),
       listCache: Effect.fn("MobileDatabase.listCache")((kind) =>
         withDatabase("list-cache", (database) =>
@@ -244,8 +246,9 @@ const makeLazy = Effect.gen(function* () {
         ).pipe(Effect.map((rows) => rows.map((row) => row.payload))),
       ),
       saveCache: Effect.fn("MobileDatabase.saveCache")(
-        (environmentId, kind, cacheKey, schemaVersion, payload) =>
-          withDatabase("save-cache", async (database) => {
+        function* (environmentId, kind, cacheKey, schemaVersion, payload) {
+          const generation = clearOrder.generation(environmentId);
+          yield* withDatabase("save-cache", async (database) => {
             // Bound offline PR caches to 32 MiB and 256 responses per environment; reject huge diffs that would evict everything.
             if (
               kind === "pull-request" &&
@@ -289,8 +292,11 @@ const makeLazy = Effect.gen(function* () {
                 );
               }
             };
-            await save(database);
-          }).pipe(Effect.asVoid),
+            await clearOrder.write(environmentId, `${kind}\u0000${cacheKey}`, generation, () =>
+              save(database),
+            );
+          });
+        },
       ),
       removeCache: Effect.fn("MobileDatabase.removeCache")((environmentId, kind, cacheKey) =>
         withDatabase("remove-cache", (database) =>
@@ -313,13 +319,19 @@ const makeLazy = Effect.gen(function* () {
         ).pipe(Effect.asVoid),
       ),
       clearEnvironmentCache: Effect.fn("MobileDatabase.clearEnvironmentCache")((environmentId) =>
-        withDatabase("clear-environment-cache", (database) =>
-          database.runAsync("DELETE FROM client_cache WHERE environment_id = ?", environmentId),
+        clearOrder.clear(
+          environmentId,
+          withDatabase("clear-environment-cache", (database) =>
+            database.runAsync("DELETE FROM client_cache WHERE environment_id = ?", environmentId),
+          ).pipe(Effect.asVoid),
+        ),
+      ),
+      clearAllCaches: clearOrder.clear(
+        null,
+        withDatabase("clear-all-caches", (database) =>
+          database.runAsync("DELETE FROM client_cache"),
         ).pipe(Effect.asVoid),
       ),
-      clearAllCaches: withDatabase("clear-all-caches", (database) =>
-        database.runAsync("DELETE FROM client_cache"),
-      ).pipe(Effect.asVoid),
       inspectCaches: withDatabase("inspect-caches", (database) =>
         database.getAllAsync<unknown>(`
               SELECT

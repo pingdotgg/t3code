@@ -7,6 +7,7 @@ import {
   decodeOrDiscardOrchestrationCache,
   decodeStoredServerConfig,
   decodeStoredThreadSnapshot,
+  makeCacheClearOrder,
   makeServerConfigReuse,
   makeStoredShellSnapshotEncoder,
   makeStoredThreadSnapshotEncoder,
@@ -274,7 +275,10 @@ const paths = {
     `${paths.environment(environmentId)}/threads/${encodeURIComponent(threadId)}.json`,
 };
 
+const clearOrder = makeCacheClearOrder();
+
 const sharedQueryStore = createEnvironmentQueryStore({
+  clearOrder,
   readFile: (path) => t3Platform().readCacheFile(path),
   writeFile: (path, contents) => t3Platform().writeCacheFile(path, contents),
   waitUntilIdle: waitUntilScrollIdle,
@@ -304,14 +308,28 @@ const read = (path: string, operation: Operation) =>
     try: () => t3Platform().readCacheFile(path),
     catch: persistenceError(operation),
   });
-const write = (path: string, contents: string, operation: Operation) =>
+const unlessCleared =
+  (environmentId: EnvironmentId) =>
+  <A, E, R>(load: Effect.Effect<Option.Option<A>, E, R>) =>
+    clearOrder.read(environmentId, load);
+const orderedWrite = (environmentId: EnvironmentId, path: string, run: () => Promise<void>) =>
+  clearOrder.write(environmentId, path, clearOrder.generation(environmentId), run);
+const write = (
+  environmentId: EnvironmentId,
+  path: string,
+  contents: string,
+  operation: Operation,
+) =>
   Effect.tryPromise({
-    try: () => t3Platform().writeCacheFile(path, contents),
+    try: () => orderedWrite(environmentId, path, () => t3Platform().writeCacheFile(path, contents)),
     catch: persistenceError(operation),
   });
-const writeThread = (path: string, contents: string) =>
+const writeThread = (environmentId: EnvironmentId, path: string, contents: string) =>
   Effect.tryPromise({
-    try: () => t3Platform().writeCompressedCacheFile(path, contents),
+    try: () =>
+      orderedWrite(environmentId, path, () =>
+        t3Platform().writeCompressedCacheFile(path, contents),
+      ),
     catch: persistenceError("save-thread"),
   });
 const remove = (path: string, operation: Operation) =>
@@ -376,6 +394,7 @@ export const layer = Layer.sync(Persistence.EnvironmentCacheStore, () => {
             remove(paths.shell(environmentId), "load-shell"),
           );
         }),
+        unlessCleared(environmentId),
       ),
     ),
     saveShell: Effect.fn("NitroCache.saveShell")(function* (environmentId, snapshot, origin) {
@@ -387,7 +406,7 @@ export const layer = Layer.sync(Persistence.EnvironmentCacheStore, () => {
         snapshot,
         ...(origin === undefined ? {} : { origin }),
       }).pipe(Effect.mapError(persistenceError("save-shell")));
-      yield* write(paths.shell(environmentId), encoded, "save-shell");
+      yield* write(environmentId, paths.shell(environmentId), encoded, "save-shell");
     }),
     loadThread: Effect.fn("NitroCache.loadThread")((environmentId, threadId) =>
       loadRecord({
@@ -398,7 +417,7 @@ export const layer = Layer.sync(Persistence.EnvironmentCacheStore, () => {
           stored.environmentId === environmentId && stored.threadId === threadId
             ? Option.some(stored.snapshot)
             : Option.none(),
-      }),
+      }).pipe(unlessCleared(environmentId)),
     ),
     saveThread: Effect.fn("NitroCache.saveThread")(function* (environmentId, snapshot) {
       const threadId = snapshot.projection.thread.id;
@@ -417,7 +436,7 @@ export const layer = Layer.sync(Persistence.EnvironmentCacheStore, () => {
           // A thread now too large to keep must not reopen from an older copy.
           yield* Option.match(encoded, {
             onNone: () => remove(path, "save-thread"),
-            onSome: (payload) => writeThread(path, payload),
+            onSome: (payload) => writeThread(environmentId, path, payload),
           });
         }),
       );
@@ -435,7 +454,7 @@ export const layer = Layer.sync(Persistence.EnvironmentCacheStore, () => {
         const stored = yield* read(path, "save-thread");
         // This app is the store's only writer, and `wanted` rules out its own readers.
         if (!wanted() || !storedThreadIsOlderThan(stored, snapshot)) return false;
-        yield* writeThread(path, encoded.value);
+        yield* writeThread(environmentId, path, encoded.value);
         return true;
       },
     ),
@@ -456,6 +475,7 @@ export const layer = Layer.sync(Persistence.EnvironmentCacheStore, () => {
             remove(paths.serverConfig(environmentId), "load-server-config"),
           );
         }),
+        unlessCleared(environmentId),
       ),
     ),
     saveServerConfig: Effect.fn("NitroCache.saveServerConfig")(function* (environmentId, config) {
@@ -464,7 +484,7 @@ export const layer = Layer.sync(Persistence.EnvironmentCacheStore, () => {
       const encoded = yield* encodeStoredServerConfig(
         storedServerConfig(environmentId, config),
       ).pipe(Effect.mapError(persistenceError("save-server-config")));
-      yield* write(paths.serverConfig(environmentId), encoded, "save-server-config");
+      yield* write(environmentId, paths.serverConfig(environmentId), encoded, "save-server-config");
       serverConfigReuse.forget(environmentId);
     }),
     // The trial has no git UI, so refs are never cached.
@@ -474,10 +494,13 @@ export const layer = Layer.sync(Persistence.EnvironmentCacheStore, () => {
     clearVcsRefs: Effect.fn("NitroCache.clearVcsRefs")(() => Effect.void),
     clear: Effect.fn("NitroCache.clear")(function* (environmentId) {
       threadWriteOrder.clearEnvironment(environmentId);
-      sharedQueryStore.clearEnvironment(environmentId);
       serverConfigReuse.forget(environmentId);
-      yield* Effect.promise(() => imageStore.clearEnvironment(environmentId));
-      yield* remove(paths.environment(environmentId), "clear-environment");
+      yield* sharedQueryStore.clearEnvironment(
+        environmentId,
+        Effect.promise(() => imageStore.clearEnvironment(environmentId)).pipe(
+          Effect.andThen(remove(paths.environment(environmentId), "clear-environment")),
+        ),
+      );
     }),
   });
 });

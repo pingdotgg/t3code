@@ -1,10 +1,11 @@
 import { describe, expect, it } from "@effect/vitest";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 
 import { createImageStore } from "./imageStore.ts";
-import { createEnvironmentQueryStore, hashQueryKey } from "./queryCache.ts";
+import { createEnvironmentQueryStore, hashQueryKey, queryCachePath } from "./queryCache.ts";
 
 describe("createEnvironmentQueryStore", () => {
   const envA = EnvironmentId.make("env-a");
@@ -51,7 +52,10 @@ describe("createEnvironmentQueryStore", () => {
       yield* queryStore.store.save(envA, "key-1", "payload-a");
       yield* queryStore.store.save(envB, "key-1", "payload-b");
 
-      queryStore.clearEnvironment(envA);
+      yield* queryStore.clearEnvironment(
+        envA,
+        Effect.sync(() => files.clear()),
+      );
       files.clear();
 
       expect(yield* queryStore.store.load(envA, "key-1")).toEqual(Option.none());
@@ -68,6 +72,83 @@ describe("createEnvironmentQueryStore", () => {
         JSON.stringify({ key: "different-key", payload: "wrong" }),
       );
       expect(yield* queryStore.store.load(envA, key)).toEqual(Option.none());
+    }),
+  );
+
+  function gate() {
+    let open = () => {};
+    const opened = new Promise<void>((resolve) => {
+      open = resolve;
+    });
+    return { open, opened: Effect.promise(() => opened), promise: opened };
+  }
+
+  it.effect("a clear removes what a save was still writing and keeps saves made during it", () =>
+    Effect.gen(function* () {
+      const files = new Map<string, string>();
+      const writing = gate();
+      const native = gate();
+      const fresh = gate();
+      const queryStore = createEnvironmentQueryStore({
+        readFile: async (path) => files.get(path),
+        writeFile: async (path, contents) => {
+          writing.open();
+          await native.promise;
+          files.set(path, contents);
+          if (path === queryCachePath(envA, "fresh")) fresh.open();
+        },
+      });
+      const save = yield* queryStore.store
+        .save(envA, "key", "payload")
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      yield* writing.opened;
+      const clear = yield* queryStore
+        .clearEnvironment(
+          envA,
+          Effect.sync(() => files.clear()),
+        )
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      expect(yield* queryStore.store.load(envA, "key")).toEqual(Option.none());
+      yield* queryStore.store.save(envA, "fresh", "saved during the clear");
+      native.open();
+      yield* Fiber.join(save);
+      yield* Fiber.join(clear);
+      expect(yield* queryStore.store.load(envA, "key")).toEqual(Option.none());
+      yield* fresh.opened;
+      expect([...files.keys()]).toEqual([queryCachePath(envA, "fresh")]);
+    }),
+  );
+
+  it.effect("a disk read does not replace a result saved and evicted while it ran", () =>
+    Effect.gen(function* () {
+      const files = new Map<string, string>();
+      const reading = gate();
+      const native = gate();
+      const queryStore = createEnvironmentQueryStore({
+        maxEntries: 1,
+        readFile: async (path) => {
+          const contents = files.get(path);
+          if (contents !== undefined) {
+            reading.open();
+            await native.promise;
+          }
+          return contents;
+        },
+        writeFile: async (path, contents) => {
+          files.set(path, contents);
+        },
+      });
+      yield* queryStore.store.save(envA, "key", "old");
+      yield* queryStore.store.save(envA, "other", "evicts key");
+      const load = yield* queryStore.store
+        .load(envA, "key")
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      yield* reading.opened;
+      yield* queryStore.store.save(envA, "key", "new");
+      yield* queryStore.store.save(envA, "other", "evicts key again");
+      native.open();
+      expect(yield* Fiber.join(load)).toEqual(Option.some("new"));
+      expect(yield* queryStore.store.load(envA, "key")).toEqual(Option.some("new"));
     }),
   );
 });

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import { vi } from "vite-plus/test";
 
@@ -15,18 +16,40 @@ describe("offline pull request cache", () => {
   const otherEnvironment =
     "other-environment" as import("@t3tools/contracts/baseSchemas").EnvironmentId;
 
-  async function sqliteDatabase() {
+  /** Holds the next statement starting with `prefix`: `before` it runs, or before it answers. */
+  interface Hold {
+    readonly prefix: string;
+    readonly when: "before" | "after";
+    readonly reached: () => void;
+    readonly release: Promise<void>;
+  }
+
+  async function sqliteDatabase(holds: Array<Hold> = []) {
     const { DatabaseSync } = await import("node:sqlite");
     const sqlite = new DatabaseSync(":memory:");
     sqlite.exec("PRAGMA user_version = 1");
+    const held = async <A>(sql: string, run: () => A) => {
+      const index = holds.findIndex((hold) => sql.trimStart().startsWith(hold.prefix));
+      const hold = index === -1 ? undefined : holds.splice(index, 1)[0];
+      if (hold === undefined) return run();
+      if (hold.when === "after") {
+        const result = run();
+        hold.reached();
+        await hold.release;
+        return result;
+      }
+      hold.reached();
+      await hold.release;
+      return run();
+    };
     const database = {
       execAsync: async (sql: string) => {
         sqlite.exec(sql);
       },
-      runAsync: async (sql: string, ...args: Array<string | number>) =>
-        sqlite.prepare(sql).run(...args),
-      getFirstAsync: async (sql: string, ...args: Array<string | number>) =>
-        sqlite.prepare(sql).get(...args),
+      runAsync: (sql: string, ...args: Array<string | number>) =>
+        held(sql, () => sqlite.prepare(sql).run(...args)),
+      getFirstAsync: (sql: string, ...args: Array<string | number>) =>
+        held(sql, () => sqlite.prepare(sql).get(...args)),
       getAllAsync: async (sql: string, ...args: Array<string | number>) =>
         sqlite.prepare(sql).all(...args),
       withExclusiveTransactionAsync: async (run: (transaction: unknown) => Promise<void>) => {
@@ -42,7 +65,7 @@ describe("offline pull request cache", () => {
 
   it.effect("restores saved records and clears them with the environment", () =>
     Effect.gen(function* () {
-      yield* Effect.promise(sqliteDatabase);
+      yield* Effect.promise(() => sqliteDatabase());
       const database = yield* MobileDatabase.make;
       yield* database.saveCache(environmentId, "pull-request", "v1:list", 1, '{"entries":[]}');
       yield* database.saveCache(otherEnvironment, "pull-request", "v1:list", 1, "other");
@@ -63,7 +86,7 @@ describe("offline pull request cache", () => {
     "trims pull-request caches by expiry, count, and UTF-8 bytes without touching other scopes",
     () =>
       Effect.gen(function* () {
-        const sqlite = yield* Effect.promise(sqliteDatabase);
+        const sqlite = yield* Effect.promise(() => sqliteDatabase());
         const database = yield* MobileDatabase.make;
         const now = 1_700_000_000_000;
         using _now = vi.spyOn(Date, "now").mockReturnValue(now);
@@ -184,6 +207,81 @@ describe("offline pull request cache", () => {
         Option.some('{"ok":true}'),
       );
       sqlite.close();
+    }),
+  );
+
+  function hold(prefix: string, when: Hold["when"], holds: Array<Hold>) {
+    let release = () => {};
+    let reached = () => {};
+    const isReached = new Promise<void>((resolve) => {
+      reached = resolve;
+    });
+    holds.push({
+      prefix,
+      when,
+      reached,
+      release: new Promise<void>((resolve) => {
+        release = resolve;
+      }),
+    });
+    return { reached: Effect.promise(() => isReached), release: () => release() };
+  }
+
+  it.effect("clears what a save was still writing and answers no read across the clear", () =>
+    Effect.gen(function* () {
+      const holds: Array<Hold> = [];
+      const sqlite = yield* Effect.promise(() => sqliteDatabase(holds));
+      const database = yield* MobileDatabase.make;
+      const rows = () => sqlite.prepare("SELECT cache_key FROM client_cache").all().length;
+      yield* database.saveCache(environmentId, "pull-request", "v1:list", 1, "old");
+
+      const insert = hold("INSERT", "before", holds);
+      const save = yield* database
+        .saveCache(environmentId, "pull-request", "v1:detail", 1, "new")
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      yield* insert.reached;
+      const clear = yield* database
+        .clearEnvironmentCache(environmentId)
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      expect(yield* database.loadCache(environmentId, "pull-request", "v1:list")).toEqual(
+        Option.none(),
+      );
+      insert.release();
+      yield* Fiber.join(save);
+      yield* Fiber.join(clear);
+      expect(rows()).toBe(0);
+
+      yield* database.saveCache(environmentId, "pull-request", "v1:list", 1, "old");
+      const select = hold("SELECT payload", "after", holds);
+      const load = yield* database
+        .loadCache(environmentId, "pull-request", "v1:list")
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      yield* select.reached;
+      yield* database.clearEnvironmentCache(environmentId);
+      select.release();
+      expect(yield* Fiber.join(load)).toEqual(Option.none());
+    }),
+  );
+
+  it.effect("a save between two clears does not survive the second", () =>
+    Effect.gen(function* () {
+      const holds: Array<Hold> = [];
+      const sqlite = yield* Effect.promise(() => sqliteDatabase(holds));
+      const database = yield* MobileDatabase.make;
+      const removal = hold("DELETE FROM client_cache WHERE environment_id = ?", "before", holds);
+      const first = yield* database
+        .clearEnvironmentCache(environmentId)
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      yield* removal.reached;
+      yield* database.saveCache(environmentId, "pull-request", "v1:list", 1, "between");
+      yield* database.saveCache(otherEnvironment, "pull-request", "v1:list", 1, "other");
+      yield* database.clearAllCaches;
+      removal.release();
+      yield* Fiber.join(first);
+      yield* database.saveCache(environmentId, "pull-request", "v1:after", 1, "after");
+      expect(sqlite.prepare("SELECT cache_key FROM client_cache").all()).toEqual([
+        { cache_key: "v1:after" },
+      ]);
     }),
   );
 });

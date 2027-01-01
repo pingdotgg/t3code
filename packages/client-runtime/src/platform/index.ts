@@ -9,6 +9,7 @@ export * from "./serverConfigDecoding.ts";
 export { rememberServerConfigDigest } from "./serverConfigDigest.ts";
 export * from "./serverConfigReuse.ts";
 export * from "./shellCacheEncoding.ts";
+export * from "./cacheClearOrder.ts";
 export * from "./threadCacheEncoding.ts";
 export * as PlatformConnectionSource from "./source.ts";
 export * from "./storageDocument.ts";

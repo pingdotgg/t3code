@@ -1,3 +1,4 @@
+import { makeCacheClearOrder } from "@t3tools/client-runtime/platform";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -32,6 +33,8 @@ export interface QueryStoreBackend {
   readonly writeFile: (path: string, contents: string) => Promise<void>;
   readonly waitUntilIdle?: Effect.Effect<void>;
   readonly maxEntries?: number;
+  /** Shared with the environment's other cache files so one clear orders all of them. */
+  readonly clearOrder?: ReturnType<typeof makeCacheClearOrder>;
 }
 
 /**
@@ -42,7 +45,9 @@ export interface QueryStoreBackend {
 export function createEnvironmentQueryStore(backend: QueryStoreBackend) {
   const maxEntries = backend.maxEntries ?? MAX_MEMORY_QUERY_ENTRIES;
   const memory = new Map<string, string>();
-  const generations = new Map<EnvironmentId, number>();
+  const clearOrder = backend.clearOrder ?? makeCacheClearOrder();
+  /** Disk reads in flight, and what was saved for their key meanwhile: the read is older. */
+  const reading = new Map<string, { readers: number; saved: string | undefined }>();
 
   const cacheKey = (environmentId: EnvironmentId, key: string) => `${environmentId}\0${key}`;
   const remember = (fullKey: string, payload: string) => {
@@ -54,13 +59,21 @@ export function createEnvironmentQueryStore(backend: QueryStoreBackend) {
     }
   };
 
-  const clearEnvironment = (environmentId: EnvironmentId) => {
-    generations.set(environmentId, (generations.get(environmentId) ?? 0) + 1);
-    const prefix = `${environmentId}\0`;
-    for (const key of memory.keys()) {
-      if (key.startsWith(prefix)) memory.delete(key);
-    }
-  };
+  /** Forgets the environment, then runs `remove`, which deletes its files. */
+  const clearEnvironment = <A, E, R>(
+    environmentId: EnvironmentId,
+    remove: Effect.Effect<A, E, R>,
+  ) =>
+    Effect.suspend(() => {
+      const prefix = `${environmentId}\0`;
+      for (const key of memory.keys()) {
+        if (key.startsWith(prefix)) memory.delete(key);
+      }
+      for (const [key, read] of reading) {
+        if (key.startsWith(prefix)) read.saved = undefined;
+      }
+      return clearOrder.clear(environmentId, remove);
+    });
 
   const store = {
     load: Effect.fn("NitroQueryCache.load")(function* (environmentId: EnvironmentId, key: string) {
@@ -70,18 +83,38 @@ export function createEnvironmentQueryStore(backend: QueryStoreBackend) {
         remember(fullKey, cached);
         return Option.some(cached);
       }
-      const generation = generations.get(environmentId) ?? 0;
-      const raw = yield* Effect.tryPromise({
-        try: () => backend.readFile(queryCachePath(environmentId, key)),
-        catch: () => undefined,
-      }).pipe(Effect.orElseSucceed(() => undefined));
-      if (raw === undefined) return Option.none<string>();
-      const decoded = decodeStoredQueryEntry(raw);
-      if (Option.isNone(decoded) || decoded.value.key !== key) return Option.none<string>();
-      if ((generations.get(environmentId) ?? 0) === generation) {
-        remember(fullKey, decoded.value.payload);
-      }
-      return Option.some(decoded.value.payload);
+      const read = reading.get(fullKey) ?? { readers: 0, saved: undefined };
+      reading.set(fullKey, read);
+      read.readers += 1;
+      const stored = yield* clearOrder
+        .read(
+          environmentId,
+          Effect.tryPromise({
+            try: () => backend.readFile(queryCachePath(environmentId, key)),
+            catch: () => undefined,
+          }).pipe(
+            Effect.orElseSucceed(() => undefined),
+            Effect.map((raw) =>
+              raw === undefined
+                ? Option.none<string>()
+                : decodeStoredQueryEntry(raw).pipe(
+                    Option.filter((entry) => entry.key === key),
+                    Option.map((entry) => entry.payload),
+                  ),
+            ),
+          ),
+        )
+        .pipe(
+          Effect.ensuring(
+            Effect.sync(() => {
+              read.readers -= 1;
+              if (read.readers === 0) reading.delete(fullKey);
+            }),
+          ),
+        );
+      if (read.saved !== undefined) return Option.some(read.saved);
+      if (Option.isSome(stored)) remember(fullKey, stored.value);
+      return stored;
     }),
     save: Effect.fn("NitroQueryCache.save")(function* (
       environmentId: EnvironmentId,
@@ -89,17 +122,19 @@ export function createEnvironmentQueryStore(backend: QueryStoreBackend) {
       payload: string,
     ) {
       const fullKey = cacheKey(environmentId, key);
-      const generation = generations.get(environmentId) ?? 0;
+      const generation = clearOrder.generation(environmentId);
       remember(fullKey, payload);
+      const read = reading.get(fullKey);
+      if (read !== undefined) read.saved = payload;
       if (backend.waitUntilIdle !== undefined) yield* backend.waitUntilIdle;
-      if ((generations.get(environmentId) ?? 0) !== generation || memory.get(fullKey) !== payload) {
-        return;
-      }
+      if (memory.get(fullKey) !== payload) return;
       yield* Effect.tryPromise({
         try: () =>
-          backend.writeFile(
-            queryCachePath(environmentId, key),
-            encodeStoredQueryEntry({ key, payload }),
+          clearOrder.write(environmentId, key, generation, () =>
+            backend.writeFile(
+              queryCachePath(environmentId, key),
+              encodeStoredQueryEntry({ key, payload }),
+            ),
           ),
         catch: () => undefined,
       }).pipe(Effect.ignore);
