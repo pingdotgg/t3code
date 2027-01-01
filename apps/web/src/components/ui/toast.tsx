@@ -114,6 +114,7 @@ const toastManager = createBufferedToastManager();
 const anchoredToastManager = createBufferedToastManager();
 type ToastId = ReturnType<typeof toastManager.add>;
 const threadToastVisibleTimeoutRemainingMs = new Map<ToastId, number>();
+const TOAST_LIMIT = 3;
 
 const TOAST_ICONS = {
   error: CircleAlertIcon,
@@ -630,7 +631,7 @@ const consumeToastEscape: NonNullable<Toast.Root.Props["onKeyDown"]> = (event) =
 
 function ToastProvider({ children, position = "top-right", ...props }: ToastProviderProps) {
   return (
-    <Toast.Provider toastManager={toastManager} {...props}>
+    <Toast.Provider toastManager={toastManager} limit={TOAST_LIMIT} {...props}>
       {children}
       <Toasts position={position} />
     </Toast.Provider>
@@ -756,7 +757,10 @@ function Toasts({ position }: { position: ToastPosition }) {
                     ? ["left", isTop ? "up" : "down"]
                     : ["right", isTop ? "up" : "down"]
               }
-              toast={toast}
+              // Base UI counts its limit over every thread, not only the toasts shown here.
+              toast={
+                toast.limited && visibleIndex < TOAST_LIMIT ? { ...toast, limited: false } : toast
+              }
             >
               <ThreadToastVisibleAutoDismiss
                 dismissAfterVisibleMs={toast.data?.dismissAfterVisibleMs}
