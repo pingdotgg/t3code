@@ -72,28 +72,33 @@ export function resolveEnvironmentNameEdit({
   }
   const added = proposedText.length - text.length;
   let end = text.length;
-  while (end > 0 && text[end - 1] === proposedText[end - 1 + added]) end -= 1;
-  // An insert can end like the text before it. Without a hint, all the text that can follow the edit
-  // is kept, so none of the name is lost.
-  if (afterCaret !== undefined) {
-    end = Math.max(end, text.length - afterCaret);
-  } else if (replacement) {
-    while (end < text.length && !proposedText.slice(0, end + added).endsWith(replacement)) end += 1;
+  const earliest = Math.max(0, text.length - (afterCaret ?? text.length));
+  while (end > earliest && text[end - 1] === proposedText[end - 1 + added]) end -= 1;
+  const atBoundary = (offset: number) => sliceCodeUnits(text, offset).length === offset;
+  while (!atBoundary(end)) end += 1;
+
+  // A paste can repeat part of the name. Only match ranges that leave whole characters on both sides.
+  let start = selectionBefore?.end === end ? selectionBefore.start : undefined;
+  if (replacement && replacement.length >= added) {
+    const removed = replacement.length - added;
+    const last = afterCaret === undefined ? text.length : end;
+    for (let to = Math.max(end, removed); to <= last; to += 1) {
+      const from = to - removed;
+      if (proposedText.startsWith(replacement, from) && atBoundary(from) && atBoundary(to)) {
+        start = from;
+        end = to;
+        break;
+      }
+    }
   }
-  // The replacement can start with the same emoji it replaces, then add a modifier.
-  const editStart =
-    replacement && proposedText.endsWith(replacement, end + added)
-      ? end + added - replacement.length
-      : selectionBefore?.end === end
-        ? selectionBefore.start
-        : undefined;
-  // Different emoji can share a surrogate, so both ends of the edit move out to whole graphemes.
-  while (sliceCodeUnits(text, end).length !== end) end += 1;
-  let start = 0;
-  while (start < (editStart ?? end) && text[start] === proposedText[start]) start += 1;
-  start = sliceCodeUnits(text, start).length;
-  // Without a range, only protect whole shared graphemes unless this was a pure insertion.
-  if (editStart === undefined && start < end) start = sliceCodeUnits(proposedText, start).length;
+  // A keyboard may collapse the selection before reporting a replacement behind the caret.
+  let commonPrefix = 0;
+  while (commonPrefix < end && text[commonPrefix] === proposedText[commonPrefix]) commonPrefix += 1;
+  if (start === undefined || start > commonPrefix || !atBoundary(start)) {
+    start = sliceCodeUnits(text, commonPrefix).length;
+    // Without a range, only protect whole shared graphemes unless this was a pure insertion.
+    if (start < end) start = sliceCodeUnits(proposedText, start).length;
+  }
 
   const suffix = text.slice(end);
   const leadingSpace = proposedText.length - proposedText.trimStart().length;

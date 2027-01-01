@@ -40,8 +40,33 @@ describe("resolveEnvironmentNameEdit", () => {
       resolveEnvironmentNameEdit({ ...edit, afterCaret: 0, selectionBefore: { start, end: 64 } });
     expect(replaceFrom(61)).toBe(prefix);
     expect(replaceFrom(63)).toBe(`${prefix}👍`);
+    // A keyboard can report the collapsed caret before replacing text behind it.
+    expect(replaceFrom(64)).toBe(prefix);
     expect(resolveEnvironmentNameEdit(edit)).toBe(prefix);
     expect(resolveEnvironmentNameEdit({ ...edit, text: `${prefix}👍` })).toBe(`${prefix}👍`);
+  });
+
+  it.each([
+    ["ก้", "้"],
+    ["नि", "ि"],
+    ["👍🏽", "🏽"],
+  ])("keeps %s when its last mark is entered again", (ending, replacement) => {
+    const text = a(64 - ending.length) + ending;
+    expect(
+      resolveEnvironmentNameEdit({ text, proposedText: text + replacement, replacement }),
+    ).toBe(text);
+  });
+
+  it("matches a repeated paste only at whole emoji boundaries", () => {
+    const prefix = `${a(58)}👍🏽`;
+    const replacement = "👍🏽👍";
+    expect(
+      resolveEnvironmentNameEdit({
+        text: prefix + "👍",
+        proposedText: prefix + replacement,
+        replacement,
+      }),
+    ).toBe(prefix);
   });
 
   it("keeps the name around a paste that repeats part of it", () => {

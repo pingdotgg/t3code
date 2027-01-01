@@ -62,11 +62,20 @@ function RenameEnvironmentForm({
 
   // An input method's text is provisional until its composition ends, so the limit waits for that.
   const textBeforeComposition = useRef<string | null>(null);
+  const beforeEdit = useRef<{ start: number; end: number } | null>(null);
   const changeName = (next: string) => setDraft(next === target.label ? null : next);
   const acceptEdit = (input: HTMLInputElement, text: string, replacement: string | null) => {
     const proposedText = input.value;
     const afterCaret = proposedText.length - (input.selectionEnd ?? proposedText.length);
-    const next = resolveEnvironmentNameEdit({ text, proposedText, afterCaret, replacement });
+    const selectionBefore = beforeEdit.current;
+    beforeEdit.current = null;
+    const next = resolveEnvironmentNameEdit({
+      text,
+      proposedText,
+      afterCaret,
+      replacement,
+      selectionBefore,
+    });
     if (next !== proposedText) {
       const caret = Math.max(0, next.length - afterCaret);
       // Written here because React moves the caret to the end when it corrects the value itself.
@@ -112,17 +121,20 @@ function RenameEnvironmentForm({
           <Input
             id="environment-label"
             value={name}
-            onChange={(event) => {
-              if (textBeforeComposition.current !== null) {
-                changeName(event.currentTarget.value);
-                return;
-              }
-              const { nativeEvent } = event;
-              acceptEdit(
-                event.currentTarget,
-                name,
-                nativeEvent instanceof InputEvent ? nativeEvent.data : null,
-              );
+            ref={(input) => {
+              if (!input) return;
+              // React's onBeforeInput can miss pastes and drops, whose input event may omit the text.
+              const rememberSelection = () => {
+                const { selectionStart: start, selectionEnd: end } = input;
+                beforeEdit.current = start !== null && end !== null ? { start, end } : null;
+              };
+              input.addEventListener("beforeinput", rememberSelection);
+              return () => input.removeEventListener("beforeinput", rememberSelection);
+            }}
+            onChange={({ currentTarget, nativeEvent }) => {
+              const data = nativeEvent instanceof InputEvent ? nativeEvent.data : null;
+              if (textBeforeComposition.current === null) acceptEdit(currentTarget, name, data);
+              else changeName(currentTarget.value);
             }}
             onCompositionStart={(event) => {
               textBeforeComposition.current = event.currentTarget.value;
