@@ -1272,6 +1272,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       yield* client.session
         .background({ sessionID: Session.ID.make(state.sessionId) })
         .pipe(
+          Effect.timeout(REQUEST_REPLY_TIMEOUT),
           Effect.ignore({ log: true }),
           Effect.forkIn(sessionScope, { startImmediately: true }),
         );
