@@ -1,0 +1,130 @@
+diff --git a/android/src/main/java/expo/modules/pasteinput/ExpoPasteInputView.kt b/android/src/main/java/expo/modules/pasteinput/ExpoPasteInputView.kt
+index 99b0fa68814e57404d4c7f97c7fb47ced5ca59f1..a417784eb9f6d9bb0b5a8c9ab6b9b0f021db23a1 100644
+--- a/android/src/main/java/expo/modules/pasteinput/ExpoPasteInputView.kt
++++ b/android/src/main/java/expo/modules/pasteinput/ExpoPasteInputView.kt
+@@ -2,8 +2,6 @@ package expo.modules.pasteinput
+ 
+ import android.content.ClipboardManager
+ import android.content.Context
+-import android.graphics.Bitmap
+-import android.graphics.BitmapFactory
+ import android.net.Uri
+ import android.os.Build
+ import android.os.SystemClock
+@@ -17,10 +15,13 @@ import androidx.core.view.ViewCompat
+ import expo.modules.kotlin.AppContext
+ import expo.modules.kotlin.viewevent.EventDispatcher
+ import expo.modules.kotlin.views.ExpoView
+-import java.io.File
+-import java.io.FileOutputStream
+ 
+ class ExpoPasteInputView(context: Context, appContext: AppContext) : ExpoView(context, appContext) {
++  private companion object {
++    // A keyboard's read grant ends once its payload is collected, and JS reads the URIs later.
++    var lastImagePayload: ContentInfoCompat? = null
++  }
++
+   private val onPaste by EventDispatcher()
+   private var textInputView: EditText? = null
+   private var isMonitoring: Boolean = false
+@@ -182,6 +183,7 @@ class ExpoPasteInputView(context: Context, appContext: AppContext) : ExpoView(co
+       
+       val parsed = parseClipboardPayload(payload.clip, context)
+       if (parsed.hasImages) {
++        lastImagePayload = payload
+         processMultipleImagePaste(parsed.imageUris, parsed.gifUris)
+         // Consume image content to prevent default EditText "can't paste image" UX.
+         return@OnReceiveContentListener null
+@@ -413,87 +415,11 @@ class ExpoPasteInputView(context: Context, appContext: AppContext) : ExpoView(co
+   }
+   
+   internal fun processMultipleImagePaste(imageUris: List<Uri>, gifUris: List<Uri> = emptyList()) {
+-    try {
+-      val filePaths = mutableListOf<String>()
+-      
+-      // Process GIFs first - copy them directly without decoding
+-      for (gifUri in gifUris) {
+-        val gifPath = copyGifFile(gifUri)
+-        if (gifPath != null) {
+-          filePaths.add(gifPath)
+-        }
+-      }
+-      
+-      // Process regular images - decode and compress
+-      for (uri in imageUris) {
+-        val inputStream = context.contentResolver.openInputStream(uri) ?: continue
+-        
+-        // Use try-with-resources equivalent (use block) to ensure stream is closed
+-        inputStream.use { stream ->
+-          val bitmap = BitmapFactory.decodeStream(stream)
+-          
+-          if (bitmap == null) {
+-            return@use // Skip this image if we can't decode it
+-          }
+-          
+-          // Save to cache directory
+-          val cacheDir = context.cacheDir
+-          val usePng = bitmap.hasAlpha()
+-          val fileExtension = if (usePng) "png" else "jpg"
+-          // Use UUID-like approach for better uniqueness: timestamp + counter
+-          val fileName = "${System.currentTimeMillis()}_${filePaths.size}.$fileExtension"
+-          val file = File(cacheDir, fileName)
+-          
+-          FileOutputStream(file).use { outputStream ->
+-            if (usePng) {
+-              bitmap.compress(Bitmap.CompressFormat.PNG, 100, outputStream)
+-            } else {
+-              bitmap.compress(Bitmap.CompressFormat.JPEG, 80, outputStream)
+-            }
+-            outputStream.flush()
+-          }
+-          
+-          val filePath = "file://${file.absolutePath}"
+-          filePaths.add(filePath)
+-        }
+-      }
+-      
+-      if (filePaths.isEmpty()) {
+-        handleUnsupportedPaste()
+-        return
+-      }
+-      
+-      // Always use images format with array, even for single image
+-      onPaste(mapOf(
+-        "type" to "images",
+-        "uris" to filePaths
+-      ))
+-    } catch (e: Exception) {
+-      handleUnsupportedPaste()
+-    }
+-  }
+-  
+-  private fun copyGifFile(uri: Uri): String? {
+-    return try {
+-      val inputStream = context.contentResolver.openInputStream(uri) ?: return null
+-      
+-      // Save to cache directory
+-      val cacheDir = context.cacheDir
+-      // Use timestamp + counter for better uniqueness instead of random
+-      val fileName = "${System.currentTimeMillis()}_${System.nanoTime()}.gif"
+-      val file = File(cacheDir, fileName)
+-      
+-      inputStream.use { input ->
+-        FileOutputStream(file).use { output ->
+-          input.copyTo(output)
+-          output.flush()
+-        }
+-      }
+-      
+-      "file://${file.absolutePath}"
+-    } catch (e: Exception) {
+-      null
+-    }
++    // JS copies these off the UI thread; decoding them here would block it.
++    onPaste(mapOf(
++      "type" to "images",
++      "uris" to (gifUris + imageUris).map { it.toString() }
++    ))
+   }
+   
+   private fun handleTextPaste(text: String) {

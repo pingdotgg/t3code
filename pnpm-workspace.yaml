@@ -395,6 +395,9 @@ patchedDependencies:
   # A hover trigger whose `render` switches element (a disabled button in a span, a row that becomes a
   # button) moves its native hover listeners to the new node; its tooltip never opened again before.
   "@base-ui/react@1.9.0": patches/@base-ui__react@1.9.0.patch
+  # Android: a pasted image reaches JS as its content URI instead of being decoded and re-encoded on
+  # the UI thread first.
+  expo-paste-input@0.2.2: patches/expo-paste-input@0.2.2.patch
 
 # Unmet peers fail resolution, so a pin outside a dependency's peer range is
 # caught when the lockfile changes instead of scrolling past as a warning.
