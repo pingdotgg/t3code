@@ -4776,6 +4776,52 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
+  it.effect("[#70640] a report that beats the stopped turn's history read starts no run", () =>
+    Effect.gen(function* () {
+      const [reading, resume] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()];
+      const wakeStopped = yield* Deferred.make<void>();
+      const offers: Array<ProviderContinuationRequests.ProviderContinuationRequest> = [];
+      let [reads, parentStops] = [0, 0];
+      const gap = gapWith(CHILD);
+      const { thread } = yield* openResumed(
+        [
+          ...promptSeq("<any>", PROMPT_ID),
+          execStart(),
+          ...gap,
+          ...interruptSeq(),
+          ...openRequests(),
+          // Held until the run the subagent's report started has been stopped.
+          ...gap.slice(-2),
+          execInt(),
+          subagentReport("msg_report", "Done."),
+          execStart(),
+          ...interruptSeq(),
+          execInt(),
+        ],
+        {
+          beforeResponse: (path) => {
+            if (path.endsWith("/message") && ++reads === 1) {
+              return Deferred.succeed(reading, undefined).pipe(
+                Effect.andThen(Deferred.await(resume)),
+              );
+            }
+            if (path.endsWith("/message")) return Deferred.await(wakeStopped);
+            return path.endsWith(`/${SESSION}/interrupt`) && ++parentStops === 2
+              ? Deferred.succeed(wakeStopped, undefined).pipe(Effect.asVoid)
+              : Effect.void;
+          },
+        },
+      ).pipe(offerLayer((r) => Effect.sync(() => void offers.push(r))));
+      const turn = yield* thread.startTurn("hi");
+      yield* Deferred.await(reading);
+      yield* turn.interrupt({ requestRuntimeRestart: true });
+      assert.equal((yield* turn.awaitTerminal()).status, "interrupted");
+      yield* Deferred.succeed(resume, undefined);
+      yield* Deferred.await(wakeStopped);
+      assert.deepEqual(offers, []);
+    }),
+  );
+
   it.effect("[#70640] a subagent that reports before its stop is sent is left alone", () =>
     Effect.gen(function* () {
       const [reading, resume] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()];

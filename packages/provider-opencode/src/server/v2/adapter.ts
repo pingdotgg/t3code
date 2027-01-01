@@ -1239,8 +1239,14 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     const strays = new Map<string, ThreadState>();
     /** Running subagent sessions only the history named after a reconnect, by calling session. */
     const unseenChildren = new Map<string, ThreadState>();
-    /** Turns a user Stop ended while the stream was down; the reconnect reads what they launched unseen. */
-    const stoppedUnread = new Map<ThreadState, ActiveTurn>();
+    /**
+     * Turns a user Stop ended while the stream was down, until the reconnect has read what they
+     * launched unseen. Until then a report from a session nobody owns is that turn's.
+     */
+    const stoppedUnread = new Map<
+      ThreadState,
+      { turn: ActiveTurn; reported: Set<string>; reading: boolean }
+    >();
     /** A session Stop must end that no call tracks: its report must not wake the stopped thread. */
     const abandonChild = (caller: ThreadState, childId: string) => {
       caller.stoppedChildren.add(childId);
@@ -4454,6 +4460,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       if (stringField(payload.metadata, "source") !== "subagent" || childId === undefined) return;
       strays.delete(childId);
       unseenChildren.delete(childId);
+      const unread = stoppedUnread.get(state);
+      if (unread !== undefined && ownerOf(childId) === undefined) {
+        state.stoppedChildren.add(childId);
+        unread.reported.add(childId);
+      }
       const open = [...state.calls.values()].filter(
         (candidate) => candidate.child?.sessionId === childId,
       );
@@ -5658,12 +5669,14 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             yield* Effect.forkIn(stopStrays(thread), sessionScope);
           }
           // No turn can start before the stream is back, so these commands are the stopped turn's.
-          for (const [state, turn] of stoppedUnread) {
+          for (const [state, unread] of stoppedUnread) {
+            if (unread.reading) continue;
+            unread.reading = true;
             const sessions = sessionsOf(state);
             const commands = [...shells].flatMap(([id, shell]) =>
               shell.running && sessions.includes(shell.state) ? [id] : [],
             );
-            yield* Effect.forkIn(stopUnread(state, turn, active, commands), sessionScope);
+            yield* Effect.forkIn(stopUnread(state, unread, active, commands), sessionScope);
           }
         }),
       );
@@ -6766,7 +6779,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         });
       }
       state.active = turn;
-      stoppedUnread.delete(state);
+      // Its cleanup never began, so what runs from here on is this turn's.
+      if (stoppedUnread.get(state)?.reading === false) stoppedUnread.delete(state);
       state.sessionScopedBackground = false;
       yield* emitProviderTurn(turn, providerTurn);
       state.providerThread = {
@@ -6837,28 +6851,29 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     // Off the reconnect: resumed events and the next message do not wait for these requests.
     const stopUnread = Effect.fn("OpenCode2Adapter.stopUnread")(function* (
       state: ThreadState,
-      turn: ActiveTurn,
+      unread: { readonly turn: ActiveTurn; readonly reported: ReadonlySet<string> },
       active: Readonly<Record<string, unknown>>,
       commands: ReadonlyArray<string>,
     ) {
       for (const id of commands) {
         yield* lock.withPermit(stopShell(id)).pipe(Effect.ignore({ log: true }));
       }
-      const recent = yield* readTurn(state.sessionId, turn).pipe(
+      const recent = yield* readTurn(state.sessionId, unread.turn).pipe(
         Effect.catch((cause) =>
           Effect.logWarning("Could not read a stopped OpenCode turn.", cause).pipe(
             Effect.as(undefined),
           ),
         ),
       );
-      // A turn started since owns what runs now.
-      if (stoppedUnread.get(state) !== turn) return;
-      stoppedUnread.delete(state);
+      // A later Stop during another outage has its own read.
+      if (stoppedUnread.get(state) === unread) stoppedUnread.delete(state);
+      // A turn started since announces what it launches, so an unowned session is still the stopped turn's.
       for (const message of recent ?? []) {
         if (message.type !== "assistant") continue;
         for (const part of message.content) {
           const unseen = part.type === "tool" ? unseenChild(part, active) : undefined;
-          if (unseen !== undefined) abandonChild(state, unseen);
+          // One that already reported has ended, and its session may run again for a new call.
+          if (unseen !== undefined && !unread.reported.has(unseen)) abandonChild(state, unseen);
         }
       }
       yield* stopStrays(rootOf(state));
@@ -7806,7 +7821,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                 if (state.active !== turn) return;
                 // Only a stream already open when Stop was sent is sure to bring the run's end.
                 markUnsettled(state, resubscribed && currentScope === sentOn);
-                if (interruptInput.requestRuntimeRestart === true) stoppedUnread.set(state, turn);
+                if (interruptInput.requestRuntimeRestart === true) {
+                  stoppedUnread.set(state, { turn, reported: new Set(), reading: false });
+                }
                 yield* finishTurn(state, { status: "interrupted" });
               }),
             );
