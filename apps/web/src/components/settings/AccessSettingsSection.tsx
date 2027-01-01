@@ -265,6 +265,9 @@ function Permissions({
   );
 }
 
+/** The newest save of each switch. A toast can still be clicked while it closes, so its retry checks this. */
+const latestSaves = new Map<AccessSettingId, symbol>();
+
 function AccessSwitch(props: {
   readonly id: AccessSettingId;
   readonly title: string;
@@ -281,24 +284,31 @@ function AccessSwitch(props: {
   const saving = isAccessSettingSaving(id, settings);
 
   const save = async (environments: ReadonlyArray<AccessEnvironment>, on: boolean) => {
+    const toastId = `access-setting-failed:${id}`;
+    const current = Symbol();
+    latestSaves.set(id, current);
+    toastManager.close(toastId);
     const outcome = await saveSwitch(id, environments, on, m);
     const failure = environmentWriteFailure(outcome, m);
-    if (failure === null) return;
-    toastManager.add(
-      stackedThreadToast({
+    if (failure === null || latestSaves.get(id) !== current) return;
+    toastManager.add({
+      id: toastId,
+      ...stackedThreadToast({
         type: "error",
         title: failure.title,
         description: failure.message,
         actionProps: {
           children: gt`Try again`,
-          onClick: () =>
+          onClick: () => {
+            if (latestSaves.get(id) !== current) return;
             void save(
               outcome.failed.map(({ environment }) => environment),
               on,
-            ),
+            );
+          },
         },
       }),
-    );
+    });
   };
   const change = async (on: boolean) => {
     const environments = state.writes(on);
