@@ -219,6 +219,7 @@ export function UsageScreen() {
       usageHiddenEnvironmentIds: toggleHiddenUsageEnvironment(
         readPreferences().usageHiddenEnvironmentIds,
         id,
+        environments,
       ),
     }).catch((error) => console.error("Could not save Usage environment filter.", error));
 

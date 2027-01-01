@@ -94,8 +94,13 @@ export function changeUsageEnvironmentSelection(
 export function toggleHiddenUsageEnvironment(
   hiddenIds: readonly EnvironmentId[] | undefined,
   id: EnvironmentId | null,
+  environments: readonly Pick<EnvironmentUsageStatus, "environmentId">[],
 ) {
   return id === null
-    ? []
+    ? changeUsageEnvironmentSelection(
+        hiddenIds,
+        environments.map((entry) => entry.environmentId),
+        true,
+      )
     : changeUsageEnvironmentSelection(hiddenIds, [id], hiddenIds?.includes(id) ?? false);
 }

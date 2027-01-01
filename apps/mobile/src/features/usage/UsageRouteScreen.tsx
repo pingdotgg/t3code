@@ -177,20 +177,21 @@ function UsageScreen(props: {
     ? preferences.value.usageHiddenEnvironmentIds
     : undefined;
   const savePreferences = useAtomCommand(saveMobilePreferences);
+  const [hiddenProviders, setHiddenProviders] = useState<ReadonlySet<UsageProviderKind>>(
+    () => new Set(),
+  );
+  const { merged, environments, selectedEnvironments, selectedEnvironmentIds, isPending, refresh } =
+    useUsage(window, hiddenEnvironmentIds, hiddenProviders, !headerOnly);
   const selectEnvironment = (id: EnvironmentId | null) =>
     void savePreferences({
       transform: (current) => ({
         usageHiddenEnvironmentIds: toggleHiddenUsageEnvironment(
           current.usageHiddenEnvironmentIds,
           id,
+          environments,
         ),
       }),
     });
-  const [hiddenProviders, setHiddenProviders] = useState<ReadonlySet<UsageProviderKind>>(
-    () => new Set(),
-  );
-  const { merged, environments, selectedEnvironments, selectedEnvironmentIds, isPending, refresh } =
-    useUsage(window, hiddenEnvironmentIds, hiddenProviders, !headerOnly);
   const isFocused = useIsFocused();
   const limits = useRefreshLimits(
     selectedEnvironmentIds,

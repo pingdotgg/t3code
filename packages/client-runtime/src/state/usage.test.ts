@@ -29,12 +29,13 @@ it("keeps hidden machines across changes while showing new machines by default",
   ] as const;
   const environments = [a, b, c].map((environmentId) => ({ environmentId }));
   const first = changeUsageEnvironmentSelection(undefined, [a], false);
-  const both = toggleHiddenUsageEnvironment(first, b);
-  expect(toggleHiddenUsageEnvironment(both, b)).toEqual(first);
-  expect(toggleHiddenUsageEnvironment(both, null)).toEqual([]);
+  const both = toggleHiddenUsageEnvironment(first, b, environments);
+  expect(toggleHiddenUsageEnvironment(both, b, environments)).toEqual(first);
+  expect(toggleHiddenUsageEnvironment(both, null, environments)).toEqual([]);
   expect(selectedUsageEnvironmentIds(environments.slice(0, 2), both)).toEqual(new Set());
   expect(selectedUsageEnvironmentIds(environments, both)).toEqual(new Set([c]));
-  const restored = changeUsageEnvironmentSelection(both, [b, c], true);
+  const restored = toggleHiddenUsageEnvironment(both, null, environments.slice(1));
+  expect(restored).toEqual(changeUsageEnvironmentSelection(both, [b, c], true));
   expect(selectedUsageEnvironmentIds(environments.slice(1), restored)).toBeNull();
   expect(selectedUsageEnvironmentIds(environments, restored)).toEqual(new Set([b, c]));
   expect(
