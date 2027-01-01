@@ -1,4 +1,5 @@
 import { graphemePrefix } from "@t3tools/shared/graphemes";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import { HTML_RENDER_COLUMN_WIDTH } from "@t3tools/shared/htmlRender";
 import type { ThemeAppearance } from "@t3tools/shared/themePalettes";
 import * as Deferred from "effect/Deferred";
@@ -18,6 +19,16 @@ import { publicProxy } from "./publicProxy.ts";
 export class HtmlRenderBrowserError extends Schema.TaggedError<HtmlRenderBrowserError>()(
   "HtmlRenderBrowserError",
   {
+    stage: Schema.Literals([
+      "temp_directory",
+      "proxy_start",
+      "browser_spawn",
+      "browser_disconnect",
+      "cdp",
+      "navigation",
+      "screenshot",
+      "timeout",
+    ]),
     reason: Schema.String,
     cause: Schema.optional(Schema.Defect()),
     output: Schema.optional(Schema.String),
@@ -37,6 +48,17 @@ export class HtmlRenderBrowserError extends Schema.TaggedError<HtmlRenderBrowser
 }
 
 type BrowserFailure = HtmlRenderBrowserError;
+
+const commandStage = (method: string) => {
+  switch (method) {
+    case "Page.navigate":
+      return "navigation";
+    case "Page.captureScreenshot":
+      return "screenshot";
+    default:
+      return "cdp";
+  }
+};
 
 export interface ConsoleMessage {
   readonly level: "log" | "info" | "warning" | "error";
@@ -165,7 +187,8 @@ const consoleMessageFromEvent = (method: string, params: unknown): ConsoleMessag
       event.type === "dir"
         ? event.args.map(remoteObjectText).join(" ")
         : consoleArgsText(event.args);
-    return { level, text };
+    // Chrome sends only the message; its own console adds this prefix.
+    return { level, text: event.type === "assert" ? `Assertion failed: ${text}` : text };
   }
   if (method === "Runtime.exceptionThrown") {
     const details = Option.getOrUndefined(decodeExceptionThrown(params))?.exceptionDetails;
@@ -213,9 +236,15 @@ const launchBrowser = Effect.fnUntraced(function* (input: {
   readonly profileDirectory: string;
 }) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const platform = yield* HostProcess.Platform;
   const proxy = yield* publicProxy.pipe(
     Effect.mapError(
-      (cause) => new HtmlRenderBrowserError({ reason: "the preview proxy could not start", cause }),
+      (cause) =>
+        new HtmlRenderBrowserError({
+          stage: "proxy_start",
+          reason: "the preview proxy could not start",
+          cause,
+        }),
     ),
   );
   const outgoing = yield* Queue.unbounded<Uint8Array>();
@@ -237,6 +266,8 @@ const launchBrowser = Effect.fnUntraced(function* (input: {
           "--proxy-bypass-list=<-loopback>",
           // WebRTC would otherwise send UDP, which no proxy carries.
           "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
+          // The Linux headless shell dies on any WebAssembly trap unless V8 checks bounds itself.
+          ...(platform === "linux" ? ["--disable-features=WebAssemblyTrapHandler"] : []),
           ...(input.noSandbox ? ["--no-sandbox"] : []),
           `--user-data-dir=${input.profileDirectory}`,
           "about:blank",
@@ -256,13 +287,21 @@ const launchBrowser = Effect.fnUntraced(function* (input: {
     .pipe(
       Effect.mapError(
         (cause) =>
-          new HtmlRenderBrowserError({ reason: "the browser could not be started", cause }),
+          new HtmlRenderBrowserError({
+            stage: "browser_spawn",
+            reason: "the browser could not be started",
+            cause,
+          }),
       ),
       // Node throws some spawn errors synchronously, such as `spawn UNKNOWN`
       // when policy blocks the executable; `mapError` cannot catch those.
       Effect.catchDefect((cause) =>
         Effect.fail(
-          new HtmlRenderBrowserError({ reason: "the browser could not be started", cause }),
+          new HtmlRenderBrowserError({
+            stage: "browser_spawn",
+            reason: "the browser could not be started",
+            cause,
+          }),
         ),
       ),
     );
@@ -316,6 +355,7 @@ const launchBrowser = Effect.fnUntraced(function* (input: {
         ? Deferred.fail(
             waiter.reply,
             new HtmlRenderBrowserError({
+              stage: commandStage(waiter.method),
               reason: `${waiter.method} failed`,
               cause: message.error.message,
             }),
@@ -376,6 +416,7 @@ const launchBrowser = Effect.fnUntraced(function* (input: {
       Effect.timeoutOption("1 second"),
     );
     const error = new HtmlRenderBrowserError({
+      stage: "browser_disconnect",
       reason: "the browser exited unexpectedly",
       output: stderrTail,
       ...Option.getOrElse(exit, () => ({})),
@@ -442,6 +483,7 @@ const launchBrowser = Effect.fnUntraced(function* (input: {
         error._tag === "HtmlRenderBrowserError"
           ? error
           : new HtmlRenderBrowserError({
+              stage: commandStage(method),
               reason: `${method} returned an unexpected result`,
               cause: error,
             }),
@@ -526,7 +568,10 @@ const launchBrowser = Effect.fnUntraced(function* (input: {
         sessionId,
       );
       if (navigation.errorText) {
-        return yield* new HtmlRenderBrowserError({ reason: "the page could not be opened" });
+        return yield* new HtmlRenderBrowserError({
+          stage: "navigation",
+          reason: "the page could not be opened",
+        });
       }
       yield* Deferred.await(loaded);
       yield* send(
@@ -617,7 +662,11 @@ const scratchDirectory = Effect.gen(function* () {
   ).pipe(
     Effect.mapError(
       (cause) =>
-        new HtmlRenderBrowserError({ reason: "a temporary directory could not be created", cause }),
+        new HtmlRenderBrowserError({
+          stage: "temp_directory",
+          reason: "a temporary directory could not be created",
+          cause,
+        }),
     ),
   );
 });
@@ -655,6 +704,7 @@ export const captureHtmlScreenshot = Effect.fn("headlessChrome.captureHtmlScreen
     orElse: () =>
       Effect.fail(
         new HtmlRenderBrowserError({
+          stage: "timeout",
           reason: `the page did not finish loading within ${CAPTURE_TIMEOUT}`,
         }),
       ),

@@ -3,7 +3,7 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it as effectIt } from "@effect/vitest";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { DesktopHostTelemetryMessage } from "@t3tools/contracts";
+import { DesktopHostTelemetryMessage } from "@t3tools/contracts/resourceTelemetry";
 import * as Schema from "effect/Schema";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -37,6 +37,7 @@ import {
   readEnvironmentFromLoginShell,
   readEnvironmentFromWindowsShell,
   resolveCommandPath,
+  resolveCommandPaths,
   resolveSpawnCommand,
   resolveWindowsEnvironment,
   runsGitWithoutConsole,
@@ -44,6 +45,7 @@ import {
   WindowsPathRegistry,
   WindowsShellEnvironment,
   type WindowsShellEnvironmentReader,
+  withPathScanIndex,
   XcodeGitLocation,
 } from "./shell.ts";
 
@@ -52,12 +54,19 @@ const decodeDesktopHostMessage = Schema.decodeUnknownSync(DesktopHostTelemetryMe
 const nativeProbe = vi.hoisted(() => ({
   execFile: vi.fn<typeof import("node:child_process").execFile>(),
   original: undefined as unknown as typeof import("node:child_process").execFile,
+  execFileSync: vi.fn<(file: string, ...rest: Array<unknown>) => unknown>(),
+  originalSync: undefined as unknown as (file: string, ...rest: Array<unknown>) => unknown,
 }));
 
 vi.mock("node:child_process", async (importOriginal) => {
   const original = await importOriginal<typeof import("node:child_process")>();
   nativeProbe.original = original.execFile;
-  return { ...original, execFile: nativeProbe.execFile.mockImplementation(original.execFile) };
+  nativeProbe.originalSync = original.execFileSync as typeof nativeProbe.originalSync;
+  return {
+    ...original,
+    execFile: nativeProbe.execFile.mockImplementation(original.execFile),
+    execFileSync: nativeProbe.execFileSync.mockImplementation(nativeProbe.originalSync),
+  };
 });
 
 const withWindowsEnvironmentMocks = <A, E, R>(
@@ -449,6 +458,87 @@ effectIt.layer(NodeServices.layer)("resolveCommandPath", (it) => {
   );
 });
 
+// Drive letters would split a Windows host's directories at the POSIX PATH delimiter.
+effectIt.layer(NodeServices.layer)("withPathScanIndex", (it) => {
+  it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+    "finds the same commands as probing every PATH directory",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-path-scan-" });
+        const install = Effect.fn(function* (file: string, mode: number) {
+          yield* fs.makeDirectory(path.dirname(path.join(root, file)), { recursive: true });
+          yield* fs.writeFileString(path.join(root, file), "");
+          yield* fs.chmod(path.join(root, file), mode);
+        });
+        yield* install("searchable/hidden", 0o755);
+        yield* install("first/shadowed", 0o644);
+        yield* install("first/twice", 0o755);
+        yield* install("relative/local", 0o755);
+        yield* install("last/shadowed", 0o755);
+        yield* install("last/twice", 0o755);
+        yield* fs.makeDirectory(path.join(root, "first/folder"));
+        yield* fs.symlink(path.join(root, "last/twice"), path.join(root, "first/linked"));
+        const searchable = path.join(root, "searchable");
+        const relative = path.relative(process.cwd(), path.join(root, "relative"));
+        const env = {
+          PATH: [searchable, `${root}/missing`, `${root}/first`, relative, `${root}/last`].join(
+            ":",
+          ),
+        };
+        const commands = ["hidden", "shadowed", "twice", "folder", "linked", "local", "absent"];
+        const probed: Array<string> = [];
+        const listed: Array<string> = [];
+        const lookUp = Effect.forEach(
+          commands,
+          (command) =>
+            Effect.all([
+              resolveCommandPath(command, { env }),
+              resolveCommandPaths(command, { env, until: () => false }),
+            ]),
+          { concurrency: "unbounded" },
+        );
+        const run = (scan: typeof lookUp) =>
+          scan.pipe(
+            Effect.provideService(CommandResolutionCache, new Map()),
+            Effect.provideService(HostProcess.Platform, "linux"),
+            Effect.provideService(FileSystem.FileSystem, {
+              ...fs,
+              stat: (file) => {
+                probed.push(file);
+                return fs.stat(file);
+              },
+              // Search permission without read permission; root ignores the real mode.
+              readDirectory: (directory, options) => {
+                listed.push(directory);
+                return fs.readDirectory(
+                  directory === searchable ? `${searchable}/hidden` : directory,
+                  options,
+                );
+              },
+            }),
+          );
+
+        const direct = yield* run(lookUp);
+        expect(direct.map(([first]) => first)).toEqual([
+          path.join(searchable, "hidden"),
+          path.join(root, "last/shadowed"),
+          path.join(root, "first/twice"),
+          null,
+          path.join(root, "first/linked"),
+          path.join(relative, "local"),
+          null,
+        ]);
+        probed.length = 0;
+        expect(yield* run(withPathScanIndex(lookUp, env))).toEqual(direct);
+        expect(probed).not.toContain(path.join(root, "last/absent"));
+        // Concurrent lookups share one read of each directory.
+        expect(listed.toSorted()).toEqual([`${root}/first`, `${root}/last`, searchable]);
+      }),
+  );
+});
+
 describe("runsGitWithoutConsole", () => {
   const git = "C:\\Program Files\\Git\\ucrt64\\bin\\git.exe";
 
@@ -457,6 +547,12 @@ describe("runsGitWithoutConsole", () => {
     [["--git-dir", "C:\\repo\\.git", "symbolic-ref", "refs/remotes/origin/HEAD"], true],
     [["rev-parse", "HEAD"], false],
     [["config", "--get", "--edit"], false],
+    [["-C", "C:\\repo", "--git-dir=.", "config", "--get-regexp", "^remote\\."], true],
+    [["rev-parse", "--symbolic-full-name", "a@{upstream}", "refs/remotes/origin/HEAD"], true],
+    [["rev-parse", "--verify", "--quiet", "--symbolic-full-name", "HEAD^{tree}"], false],
+    [["for-each-ref", "--format=%(refname)%00%(upstream:short)", "refs/heads/a", "refs/b"], true],
+    [["for-each-ref", "--format=%(upstream:track)", "refs/heads"], false],
+    [["for-each-ref", "--format=%(refname)", "--contains", "HEAD"], false],
   ])("Git for Windows %j without a console: %s", (args, expected) => {
     expect(runsGitWithoutConsole("win32", git, args)).toBe(expected);
   });
@@ -756,6 +852,35 @@ effectIt.layer(NodeServices.layer)("resolveSpawnCommand", (it) => {
         const linux = setup({ platform: "linux", gitOnPath: "/usr/bin/git", xcrunGit: XCODE_GIT });
         expect(yield* linux.resolve).toBe("git");
       }).pipe(Effect.provideService(CommandResolutionCache, new Map())),
+    );
+
+    it.effect(
+      "does not spawn a developer tools shim when no developer directory is installed",
+      () =>
+        Effect.gen(function* () {
+          const shims: Array<string> = [];
+          nativeProbe.execFileSync.mockImplementation((file) => {
+            if (file.startsWith("/usr/bin/") && !file.endsWith("/xcode-select")) shims.push(file);
+            throw new Error("no developer tools were found");
+          });
+          yield* Effect.addFinalizer(() =>
+            Effect.sync(() =>
+              nativeProbe.execFileSync.mockImplementation(nativeProbe.originalSync),
+            ),
+          );
+
+          const { command } = yield* resolveSpawnCommand("git", ["status"], {
+            env: { PATH: "/usr/bin" },
+          }).pipe(
+            Effect.provideService(HostProcess.Platform, "darwin"),
+            Effect.provideService(SpawnExecutableResolution, (file) =>
+              file === "git" || file === "/usr/bin/git" ? "/usr/bin/git" : undefined,
+            ),
+          );
+
+          expect(shims).toEqual([]);
+          expect(["git", "/usr/bin/git"]).not.toContain(command);
+        }).pipe(Effect.scoped, Effect.provideService(CommandResolutionCache, new Map())),
     );
   });
 

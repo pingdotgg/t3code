@@ -1,7 +1,8 @@
 import { createReviewEnvironmentAtoms } from "@t3tools/client-runtime/state/review";
-import type { EnvironmentId, ReviewDiffPreviewSource } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ReviewDiffPreviewSource } from "@t3tools/contracts/review";
 import * as Effect from "effect/Effect";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 
 import { connectionAtomRuntime } from "../connection/runtime";
 
@@ -16,14 +17,22 @@ const lastGitSectionsFamily = Atom.family((key: string) =>
   ),
 );
 
-export function lastReviewGitSectionsAtom(environmentId: EnvironmentId, cwd: string) {
-  return lastGitSectionsFamily(JSON.stringify([environmentId, cwd]));
+export function lastReviewGitSectionsAtom(
+  environmentId: EnvironmentId,
+  cwd: string,
+  ignoreWhitespace: boolean,
+) {
+  return lastGitSectionsFamily(JSON.stringify([environmentId, cwd, ignoreWhitespace]));
 }
 
 export const reviewEnvironment = createReviewEnvironmentAtoms(connectionAtomRuntime, {
   onDiffPreviewAnswer: (target, value, registry) =>
     Effect.sync(() => {
-      const atom = lastReviewGitSectionsAtom(target.environmentId, target.input.cwd);
+      const atom = lastReviewGitSectionsAtom(
+        target.environmentId,
+        target.input.cwd,
+        target.input.ignoreWhitespace === true,
+      );
       const kind = target.input.sourceKind;
       registry.set(
         atom,

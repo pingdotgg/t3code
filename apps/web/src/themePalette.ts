@@ -1,8 +1,8 @@
-import type { EnvironmentTheme } from "@t3tools/contracts";
+import type { EnvironmentTheme } from "@t3tools/contracts/server";
 import * as Equal from "effect/Equal";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-react";
 
 import type { MessageResolver } from "./i18n/messages";
@@ -37,7 +37,6 @@ import {
   parseThemeCollection,
   parseThemeFile as parseSharedThemeFile,
   parseThemeSyntax,
-  renameTheme as renameSharedTheme,
   THEME_FILE_VERSION,
   type ThemeFile,
 } from "@t3tools/shared/themeFile";
@@ -302,7 +301,7 @@ function publishedThemeColors(
   const base =
     appearance === theme.appearance && theme.canvas !== undefined && theme.accent !== undefined
       ? createVividThemeColors(appearance, theme.canvas, theme.accent)
-      : getDefaultThemeColors(appearance);
+      : getStandardPaintedThemeColors(appearance);
   return { ...base, ...lenientThemeColorOverrides(colors ?? {}) };
 }
 
@@ -463,13 +462,20 @@ function legacyThemeMode(theme: ThemePreference): ThemeAppearance | null {
   return theme === LEGACY_T3_CHAT_DARK_THEME_ID ? "dark" : null;
 }
 
-// index.css paints the light bubble a step darker than the shared palette mobile uses.
+// Roles where index.css visibly differs from the shared palette mobile uses: the message
+// bubbles, and the true black dark canvas, chrome, toolbar and terminal.
 const STANDARD_WEB_PAINTED_COLORS: Record<ThemeAppearance, Partial<ThemeColors>> = {
   light: { messageSurface: "#ebebed" },
-  dark: { canvas: "#000000", messageSurface: "#1e1e1e" },
+  dark: {
+    canvas: "#000000",
+    chrome: "#000000",
+    toolbar: "#000000",
+    terminalBackground: "#000000",
+    messageSurface: "#1e1e1e",
+  },
 };
 
-/** The standard theme as index.css paints it, for solves that measure the page. */
+/** Close to what index.css paints with no theme selected; other roles, like muted text, differ. */
 function getStandardPaintedThemeColors(appearance: ThemeAppearance): ThemeColors {
   return { ...getStandardThemeColors(appearance), ...STANDARD_WEB_PAINTED_COLORS[appearance] };
 }
@@ -779,11 +785,6 @@ export function removeCustomThemes(themeIds: ReadonlyArray<string>): void {
 
 export function parseThemeFile(value: unknown, resolve?: MessageResolver): ThemeDefinition {
   return parseSharedThemeFile(value, resolve);
-}
-
-/** A copy of `theme` under `name` and the id it derives. The collection stays behind. */
-export function renameTheme(theme: ThemeDefinition, name: string): ThemeDefinition {
-  return renameSharedTheme(theme, name);
 }
 
 function canonicalizeThemeDefinition(theme: ThemeDefinition): ThemeDefinition {

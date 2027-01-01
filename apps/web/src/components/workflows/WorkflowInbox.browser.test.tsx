@@ -1,11 +1,12 @@
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import * as Cause from "effect/Cause";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
-  EnvironmentId,
   WorkflowRequestError,
   type WorkflowQuestion,
   type WorkflowRun,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/workflow";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page as browserPage, userEvent } from "vite-plus/test/browser";
 
@@ -236,6 +237,13 @@ describe("WorkflowInbox", () => {
     await userEvent.keyboard("1");
     expect(state.commands).toEqual([]);
     await expect.element(screen.getByText("Answer Bug? Press", { exact: false })).toBeVisible();
+
+    // Escape leaves the filter. Holding it must not disarm the choice, which the last Enter sends.
+    await userEvent.keyboard("/{Escape>2/}");
+
+    // Enter leaves the filter. Holding it must not answer the armed question.
+    await userEvent.keyboard("/{Enter>2/}");
+    expect(state.commands).toEqual([]);
 
     await userEvent.keyboard("{Enter}");
     await expect

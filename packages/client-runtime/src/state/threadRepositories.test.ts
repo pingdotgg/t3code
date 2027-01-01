@@ -5,10 +5,12 @@ import {
   NodeId,
   RunId,
   ThreadId,
-  type OrchestrationV2Checkpoint,
-  type OrchestrationV2CheckpointScope,
-  type VcsStatusResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type { VcsStatusResult } from "@t3tools/contracts/git";
+import type {
+  OrchestrationV2Checkpoint,
+  OrchestrationV2CheckpointScope,
+} from "@t3tools/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -20,6 +22,9 @@ import {
   repositoryFilePath,
   repositorySectionForPath,
   repositorySectionSummary,
+  resolveThreadGitCheckout,
+  reviewRepositoryChoices,
+  reviewSectionForRepository,
   resolveWorktreeRepositorySelection,
   rewindFileRestore,
   THREAD_REPOSITORY_SECTIONS_VISIBLE,
@@ -203,6 +208,49 @@ describe("threadRepositorySections", () => {
         threadCwd: "/wt",
       }),
     ).toEqual([{ repositoryPath: "/work/api", name: "api", cwd: "/wt/api" }]);
+  });
+
+  it("reviews an explicitly chosen tracked checkout even before a turn changes it", () => {
+    const input = {
+      discoveryError: null,
+      projection: null,
+      threadCwd: "/work",
+      threadFolderIsRepo: false,
+      repositoryPath: "/work/tracks",
+      folders: [
+        { path: "/work/engine", name: "engine", state: "git" },
+        { path: "/work/tracks", name: "tracks", state: "git" },
+      ],
+      taskFolder: null,
+      isPending: false,
+    } as const;
+    expect(
+      resolveThreadGitCheckout({ ...input, folders: null, isPending: true }).gitCwd,
+    ).toBeNull();
+    const checkout = resolveThreadGitCheckout(input);
+    expect(checkout.gitCwd).toBe("/work/tracks");
+    expect(
+      reviewRepositoryChoices(checkout, "Project").map((choice) => [choice.name, choice.selected]),
+    ).toEqual([
+      ["engine", false],
+      ["tracks", true],
+    ]);
+    const root = resolveThreadGitCheckout({
+      ...input,
+      threadFolderIsRepo: true,
+      repositoryPath: null,
+    });
+    expect(root.gitCwd).toBe("/work");
+    expect(reviewRepositoryChoices(root, "Project")[0]?.selected).toBe(true);
+    const section = { id: "git:working-tree", kind: "working-tree", title: "Uncommitted" };
+    expect(reviewSectionForRepository(section, checkout.gitRepository).title).toContain(
+      "/work/tracks",
+    );
+    expect(reviewSectionForRepository(section, checkout.gitRepository).id).not.toBe(
+      reviewSectionForRepository(section, checkout.gitRepositories[0]!).id,
+    );
+    const turn = { id: "turn:1", kind: "turn", title: "Turn 1" };
+    expect(reviewSectionForRepository(turn, checkout.gitRepository)).toBe(turn);
   });
 
   it("lists a task folder's worktrees, changed first, and never a shared checkout", () => {
@@ -470,8 +518,6 @@ describe("repositorySectionSummary", () => {
       branch: "feature/summary",
       isRepository: true,
       changedFiles: 1,
-      insertions: 3,
-      deletions: 1,
       pullRequest: null,
     });
     expect(
@@ -489,8 +535,6 @@ describe("repositorySectionSummary", () => {
       branch: "feature/summary",
       isRepository: true,
       changedFiles: 7,
-      insertions: 12,
-      deletions: 4,
       pullRequest: null,
     });
   });

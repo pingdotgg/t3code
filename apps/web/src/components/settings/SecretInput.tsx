@@ -8,12 +8,15 @@ import { Input, type InputProps } from "../ui/input";
 type SecretInputProps = Omit<InputProps, "type" | "autoComplete" | "defaultValue" | "value"> & {
   /** Pass only the replacement draft as `value`. */
   readonly configured?: boolean;
+  /** Shows the value unmasked, for a caller that renders its own reveal button. */
+  readonly revealed?: boolean;
   readonly value: string;
   readonly onCommit?: DraftInputProps["onCommit"];
 };
 
 export function SecretInput({
   configured = false,
+  revealed = false,
   placeholder,
   onCommit,
   ...props
@@ -32,19 +35,18 @@ export function SecretInput({
     "data-lpignore": "true",
     "data-bwignore": true,
     className: cn(
-      "[&:has(input:not(:placeholder-shown))]:[-webkit-text-security:disc] [&:has(input:not(:placeholder-shown))]:[text-security:disc]",
+      !revealed &&
+        "[&:has(input:not(:placeholder-shown))]:[-webkit-text-security:disc] [&:has(input:not(:placeholder-shown))]:[text-security:disc]",
       props.className,
     ),
-    placeholder: configured
-      ? gt`Stored secret, enter a new value to replace`
-      : (placeholder ?? gt`Not set`),
+    placeholder: configured ? gt`Saved, type to replace` : (placeholder ?? gt`Not set`),
   };
   if (onCommit) {
     return (
       <DraftInput
         {...shared}
         onCommit={(next) => {
-          if (configured && next === "") return;
+          if (configured && next.trim() === "") return;
           onCommit(next);
         }}
       />
