@@ -1,5 +1,5 @@
 diff --git a/react-native.js b/react-native.js
-index 785118ab1ac204e831ea6167331a6e8dbc34ed98..46448e90593f6433bdb5dea4082bbe5fbe30ec2f 100644
+index 785118ab1ac204e831ea6167331a6e8dbc34ed98..f23980aeeae60463136e293ecf6c59602bbeae2a 100644
 --- a/react-native.js
 +++ b/react-native.js
 @@ -1344,7 +1344,8 @@ function checkAtBottom(ctx, allowedEdge, allowGateCreatedInCurrentCheck) {
@@ -35,7 +35,29 @@ index 785118ab1ac204e831ea6167331a6e8dbc34ed98..46448e90593f6433bdb5dea4082bbe5f
      const size = knownSize !== void 0 ? knownSize : getItemSize(ctx, id, i, data[i], useAverageSize, preferCachedSize, notifyTotalSizeWhileCachingSizes);
      if (IS_DEV && needsIndexByKey) {
        if (indexByKeyForChecking.has(id)) {
-@@ -5940,15 +5946,29 @@ var ContainerLayoutCoordinator = typedMemo(function ContainerLayoutCoordinatorCo
+@@ -5298,6 +5304,21 @@ function calculateItemsInView(ctx, params = {}) {
+         state.userScrollAnchorReset = void 0;
+       }
+     }
++    // T3 Code: with recycleItems and itemLayoutAnimation, findAvailableContainers never reuses a
++    // container that holds a row, so every row scrolled past stayed mounted. Free rows that left
++    // the buffer; a free container is reused like a spare one.
++    if (state.props.recycleItems && state.props.positionComponentInternal && startBuffered !== null && endBuffered !== null) {
++      for (let i = 0; i < numContainers; i++) {
++        const itemKey = peek$(ctx, `containerItemKey${i}`);
++        if (itemKey === void 0 || state.stickyContainerPool.has(i) || (protectedContainerKeys == null ? void 0 : protectedContainerKeys.has(itemKey))) {
++          continue;
++        }
++        const itemIndex = indexByKey.get(itemKey);
++        if (itemIndex !== void 0 && (itemIndex < startBuffered || itemIndex > endBuffered)) {
++          pendingRemoval.push(i);
++        }
++      }
++    }
+     if (state.stickyContainerPool.size > 0) {
+       handleStickyRecycling(
+         ctx,
+@@ -5940,15 +5961,29 @@ var ContainerLayoutCoordinator = typedMemo(function ContainerLayoutCoordinatorCo
  }) {
    const ctx = useStateContext();
    const [containerLayoutEpoch] = useArr$(["containerLayoutEpoch"]);
@@ -69,7 +91,7 @@ index 785118ab1ac204e831ea6167331a6e8dbc34ed98..46448e90593f6433bdb5dea4082bbe5f
      }
    }, [ctx, containerLayoutEpoch]);
    return children;
-@@ -7486,6 +7506,10 @@ function handleLayout(ctx, layoutParam, setCanRender) {
+@@ -7486,6 +7521,10 @@ function handleLayout(ctx, layoutParam, setCanRender) {
      if (state) {
        const crossAxisPadding = state.props.horizontal ? (state.props.stylePaddingTop || 0) + (state.props.stylePaddingBottom || 0) : (state.props.stylePaddingLeft || 0) + (state.props.stylePaddingRight || 0);
        state.needsOtherAxisSize = otherAxisSize - crossAxisPadding < 10;
@@ -80,7 +102,7 @@ index 785118ab1ac204e831ea6167331a6e8dbc34ed98..46448e90593f6433bdb5dea4082bbe5f
      }
      if (IS_DEV && measuredLength === 0) {
        warnDevOnce(
-@@ -7804,6 +7828,13 @@ var ScrollAdjustHandler = class {
+@@ -7804,6 +7843,13 @@ var ScrollAdjustHandler = class {
      if (PlatformAdjustBreaksScroll && (scrollingTo == null ? void 0 : scrollingTo.animated) && !scrollingTo.isInitialScroll) {
        this.pendingAdjust += add;
        set$(this.ctx, "scrollAdjustPending", this.pendingAdjust);
@@ -94,7 +116,7 @@ index 785118ab1ac204e831ea6167331a6e8dbc34ed98..46448e90593f6433bdb5dea4082bbe5f
      } else {
        this.appliedAdjust += add;
        if (Platform.OS === "web") this.webAdjustSignal = this.appliedAdjust;
-@@ -8288,7 +8319,10 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
+@@ -8288,7 +8334,10 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
        contentLength: getContentSize(ctx),
        data: state.props.data,
        dataKey: state.props.dataKey,
@@ -107,7 +129,7 @@ index 785118ab1ac204e831ea6167331a6e8dbc34ed98..46448e90593f6433bdb5dea4082bbe5f
          var _a3;
          return (_a3 = ctx.viewRefs.get(findContainerId(ctx, getId(state, index)))) == null ? void 0 : _a3.current;
 diff --git a/react-native.mjs b/react-native.mjs
-index 8aae009e1fcd890150e5f216c488ef8ee1747940..a8df98fd493e33f2ab5cc86ee7052095caf9dc33 100644
+index 8aae009e1fcd890150e5f216c488ef8ee1747940..90ef40960d19388d0bc7c7be2121d16c5271a262 100644
 --- a/react-native.mjs
 +++ b/react-native.mjs
 @@ -1323,7 +1323,8 @@ function checkAtBottom(ctx, allowedEdge, allowGateCreatedInCurrentCheck) {
@@ -143,7 +165,29 @@ index 8aae009e1fcd890150e5f216c488ef8ee1747940..a8df98fd493e33f2ab5cc86ee7052095
      const size = knownSize !== void 0 ? knownSize : getItemSize(ctx, id, i, data[i], useAverageSize, preferCachedSize, notifyTotalSizeWhileCachingSizes);
      if (IS_DEV && needsIndexByKey) {
        if (indexByKeyForChecking.has(id)) {
-@@ -5919,15 +5925,29 @@ var ContainerLayoutCoordinator = typedMemo(function ContainerLayoutCoordinatorCo
+@@ -5277,6 +5283,21 @@ function calculateItemsInView(ctx, params = {}) {
+         state.userScrollAnchorReset = void 0;
+       }
+     }
++    // T3 Code: with recycleItems and itemLayoutAnimation, findAvailableContainers never reuses a
++    // container that holds a row, so every row scrolled past stayed mounted. Free rows that left
++    // the buffer; a free container is reused like a spare one.
++    if (state.props.recycleItems && state.props.positionComponentInternal && startBuffered !== null && endBuffered !== null) {
++      for (let i = 0; i < numContainers; i++) {
++        const itemKey = peek$(ctx, `containerItemKey${i}`);
++        if (itemKey === void 0 || state.stickyContainerPool.has(i) || (protectedContainerKeys == null ? void 0 : protectedContainerKeys.has(itemKey))) {
++          continue;
++        }
++        const itemIndex = indexByKey.get(itemKey);
++        if (itemIndex !== void 0 && (itemIndex < startBuffered || itemIndex > endBuffered)) {
++          pendingRemoval.push(i);
++        }
++      }
++    }
+     if (state.stickyContainerPool.size > 0) {
+       handleStickyRecycling(
+         ctx,
+@@ -5919,15 +5940,29 @@ var ContainerLayoutCoordinator = typedMemo(function ContainerLayoutCoordinatorCo
  }) {
    const ctx = useStateContext();
    const [containerLayoutEpoch] = useArr$(["containerLayoutEpoch"]);
@@ -177,7 +221,7 @@ index 8aae009e1fcd890150e5f216c488ef8ee1747940..a8df98fd493e33f2ab5cc86ee7052095
      }
    }, [ctx, containerLayoutEpoch]);
    return children;
-@@ -7465,6 +7485,10 @@ function handleLayout(ctx, layoutParam, setCanRender) {
+@@ -7465,6 +7500,10 @@ function handleLayout(ctx, layoutParam, setCanRender) {
      if (state) {
        const crossAxisPadding = state.props.horizontal ? (state.props.stylePaddingTop || 0) + (state.props.stylePaddingBottom || 0) : (state.props.stylePaddingLeft || 0) + (state.props.stylePaddingRight || 0);
        state.needsOtherAxisSize = otherAxisSize - crossAxisPadding < 10;
@@ -188,7 +232,7 @@ index 8aae009e1fcd890150e5f216c488ef8ee1747940..a8df98fd493e33f2ab5cc86ee7052095
      }
      if (IS_DEV && measuredLength === 0) {
        warnDevOnce(
-@@ -7783,6 +7807,13 @@ var ScrollAdjustHandler = class {
+@@ -7783,6 +7822,13 @@ var ScrollAdjustHandler = class {
      if (PlatformAdjustBreaksScroll && (scrollingTo == null ? void 0 : scrollingTo.animated) && !scrollingTo.isInitialScroll) {
        this.pendingAdjust += add;
        set$(this.ctx, "scrollAdjustPending", this.pendingAdjust);
@@ -202,7 +246,7 @@ index 8aae009e1fcd890150e5f216c488ef8ee1747940..a8df98fd493e33f2ab5cc86ee7052095
      } else {
        this.appliedAdjust += add;
        if (Platform.OS === "web") this.webAdjustSignal = this.appliedAdjust;
-@@ -8267,7 +8298,10 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
+@@ -8267,7 +8313,10 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
        contentLength: getContentSize(ctx),
        data: state.props.data,
        dataKey: state.props.dataKey,
