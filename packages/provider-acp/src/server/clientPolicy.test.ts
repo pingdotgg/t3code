@@ -8,6 +8,8 @@ import type * as EffectAcpSchema from "effect-acp/compat";
 import * as NodePath from "node:path";
 
 import {
+  acpCanonicalPathForContainment,
+  acpCheckablePath,
   acpClientExecuteDisposition,
   acpMcpToolApprovalElicitationDisposition,
   acpPermissionDisposition,
@@ -204,7 +206,100 @@ describe("acpPermissionDisposition", () => {
       for (const path of ["C:\\work\\a.ts", "C:a.ts", "\\\\host\\share\\a.ts", "src\\..\\a.ts"]) {
         assert.equal(edit(path), "ask", path);
       }
+    } else {
+      const slashCwd = cwd.replaceAll("\\", "/");
+      assert.equal(edit(NodePath.join(cwd, "src", "a.ts")), "allow");
+      assert.equal(edit(`${slashCwd}/src/a.ts`), "allow");
+      for (const path of [
+        `/${slashCwd}/src/a.ts`,
+        `\\${cwd}\\src\\a.ts`,
+        "/foo",
+        "\\foo",
+        `\\\\?\\${cwd}\\src\\a.ts`,
+        `\\\\.\\${cwd}\\src\\a.ts`,
+        "\\\\server",
+        "\\\\server\\",
+      ]) {
+        assert.equal(edit(path), "ask", path);
+        assert.equal(
+          acpPermissionDisposition(policy, permissionRequest("edit", [{ path }])),
+          "deny",
+          path,
+        );
+      }
     }
+  });
+
+  it("fails closed on ambiguous Windows paths across platforms while keeping valid Windows and POSIX paths", () => {
+    for (const valid of [
+      "D:\\repo\\a.ts",
+      "D:/repo/a.ts",
+      "\\\\server\\share\\a.ts",
+      "//server/share/a.ts",
+      "src/a.ts",
+      "src\\a.ts",
+    ]) {
+      assert.equal(acpCheckablePath(valid, NodePath.win32), valid, valid);
+    }
+    for (const rejected of [
+      "/D:/repo/a.ts",
+      "\\D:\\repo\\a.ts",
+      "/foo",
+      "\\foo",
+      "\\\\?\\D:\\repo\\a.ts",
+      "\\\\.\\D:\\repo\\a.ts",
+      "//?/D:/repo/a.ts",
+      "\\\\server",
+      "\\\\server\\",
+      "D:a.ts",
+    ]) {
+      assert.isUndefined(acpCheckablePath(rejected, NodePath.win32), rejected);
+    }
+    for (const posixValid of ["/work/a.ts", "/D:/repo/a.ts", "src/a.ts"]) {
+      assert.equal(acpCheckablePath(posixValid, NodePath.posix), posixValid, posixValid);
+    }
+
+    const existing = new Map<string, string>([
+      ["/", "D:\\"],
+      ["D:\\", "D:\\"],
+      ["D:\\workspace", "D:\\workspace"],
+      ["D:\\workspace\\link", "D:\\outside"],
+      ["\\\\server\\share\\", "\\\\server\\share\\"],
+    ]);
+    const enoent = () => Object.assign(new Error("ENOENT"), { code: "ENOENT" });
+    const fakeFs = {
+      realpathSync: {
+        native: (target: string) => {
+          const hit = existing.get(target);
+          if (hit === undefined) throw enoent();
+          return hit;
+        },
+      },
+      lstatSync: (target: string) => {
+        if (!existing.has(target)) throw enoent();
+        return {};
+      },
+    };
+    for (const blocked of [
+      "/D:/workspace/link/escape.txt",
+      "\\foo",
+      "\\\\?\\D:\\workspace\\a.ts",
+      "D:\\workspace\\missing\\C:\\evil.txt",
+    ]) {
+      assert.isUndefined(acpCanonicalPathForContainment(blocked, NodePath.win32, fakeFs), blocked);
+    }
+    assert.equal(
+      acpCanonicalPathForContainment("D:\\workspace\\src\\new.ts", NodePath.win32, fakeFs),
+      "D:\\workspace\\src\\new.ts",
+    );
+    assert.equal(
+      acpCanonicalPathForContainment("D:\\workspace\\link\\new.ts", NodePath.win32, fakeFs),
+      "D:\\outside\\new.ts",
+    );
+    assert.equal(
+      acpCanonicalPathForContainment("\\\\server\\share\\sub\\new.ts", NodePath.win32, fakeFs),
+      "\\\\server\\share\\sub\\new.ts",
+    );
   });
 
   it("reads a request's diffs and raw input as well as its locations", () => {

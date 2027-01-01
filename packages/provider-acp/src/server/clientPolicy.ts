@@ -20,10 +20,16 @@ export function unknownRecord(value: unknown): Record<string, unknown> | undefin
     : undefined;
 }
 
+// Standard Windows drive (`C:\`, `C:/`) or UNC share (`\\server\share`), excluding `\\?\` and `\\.\`.
+const WINDOWS_ABSOLUTE_PATH =
+  /^(?:[A-Za-z]:[\\/]|(?:\\\\|\/\/)(?![.?](?:[\\/]|$))[^\\/]+[\\/][^\\/]+)/;
+const isSupportedAbsolutePath = (value: string, pathApi: NodePath.PlatformPath = NodePath) =>
+  pathApi.isAbsolute(value) && (pathApi.sep !== "\\" || WINDOWS_ABSOLUTE_PATH.test(value));
+
 // The path is joined and resolved exactly as written; only the operating system may read it differently.
 function resolveAcpPermissionPath(path: string, cwd: string | null): string | undefined {
   if (path.trim().length === 0) return undefined;
-  if (NodePath.isAbsolute(path)) return path;
+  if (NodePath.isAbsolute(path)) return isSupportedAbsolutePath(path) ? path : undefined;
   if (cwd === null || cwd.trim().length === 0) return undefined;
   return `${cwd}${cwd.endsWith(NodePath.sep) ? "" : NodePath.sep}${path}`;
 }
@@ -38,15 +44,24 @@ function acpPathIsWithinRoot(path: string, root: string): boolean {
   );
 }
 
+type ContainmentFs = { lstatSync(p: string): unknown; realpathSync: { native(p: string): string } };
+
 // Canonicalize existing ancestors for symlink-aware checks of new paths; fail closed on errors.
-function acpCanonicalPathForContainment(path: string): string | undefined {
+export function acpCanonicalPathForContainment(
+  path: string,
+  pathApi: NodePath.PlatformPath = NodePath,
+  fsApi: ContainmentFs = NodeFS,
+): string | undefined {
+  if (pathApi.sep === "\\" && !isSupportedAbsolutePath(path, pathApi)) return undefined;
   // realpath must resolve symlinks before ..; lexical normalization can hide traversal.
   let candidate = path;
   const missingSuffix: Array<string> = [];
 
   while (true) {
     try {
-      return NodePath.resolve(NodeFS.realpathSync.native(candidate), ...missingSuffix);
+      const realAncestor = fsApi.realpathSync.native(candidate);
+      const resolved = pathApi.resolve(realAncestor, ...missingSuffix);
+      return pathApi.isAbsolute(pathApi.relative(realAncestor, resolved)) ? undefined : resolved;
     } catch (cause) {
       if ((cause as NodeJS.ErrnoException | undefined)?.code !== "ENOENT") {
         return undefined;
@@ -54,7 +69,7 @@ function acpCanonicalPathForContainment(path: string): string | undefined {
     }
 
     try {
-      NodeFS.lstatSync(candidate);
+      fsApi.lstatSync(candidate);
       return undefined;
     } catch (cause) {
       if ((cause as NodeJS.ErrnoException | undefined)?.code !== "ENOENT") {
@@ -62,9 +77,10 @@ function acpCanonicalPathForContainment(path: string): string | undefined {
       }
     }
 
-    const parent = NodePath.dirname(candidate);
-    if (parent === candidate) return undefined;
-    missingSuffix.unshift(NodePath.basename(candidate));
+    const parent = pathApi.dirname(candidate);
+    const segment = pathApi.basename(candidate);
+    if (parent === candidate || (pathApi.sep === "\\" && /[:/\\]/.test(segment))) return undefined;
+    missingSuffix.unshift(segment);
     candidate = parent;
   }
 }
@@ -84,15 +100,15 @@ const MAX_ACP_CHANGED_PATHS = 256;
  * prefix, or uses backslashes on a POSIX host may mean another file to the agent than it does
  * when joined to the working directory.
  */
-function acpCheckablePath(value: unknown): string | undefined {
+export const acpCheckablePath = (value: unknown, pathApi: NodePath.PlatformPath = NodePath) => {
   if (typeof value !== "string" || value.trim().length === 0 || value.includes("\0")) {
     return undefined;
   }
-  if (NodePath.isAbsolute(value)) return value;
+  if (pathApi.isAbsolute(value)) return isSupportedAbsolutePath(value, pathApi) ? value : undefined;
   if (value.startsWith("~") || /^[A-Za-z][A-Za-z0-9+.-]*:/.test(value)) return undefined;
-  if (NodePath.sep === "/" && value.includes("\\")) return undefined;
+  if (pathApi.sep === "/" && value.includes("\\")) return undefined;
   return value;
-}
+};
 
 /** Both sets together; unknown stays unknown. */
 export function mergeAcpChangedPaths(
