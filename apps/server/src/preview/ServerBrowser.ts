@@ -3100,6 +3100,20 @@ const make = Effect.gen(function* () {
         message: "No server preview tab is open for this thread. Call preview_open first.",
       });
     }
+    // An earlier session's tab is the thread's to act on, but picking one of several for the
+    // agent could navigate away from the page it meant to keep.
+    if (
+      !request.tabIdExplicit &&
+      !READ_OPERATIONS.has(request.operation) &&
+      tab.control.agentId !== null &&
+      tab.control.agentId !== request.agentSessionId &&
+      tabs.values().some((other) => other !== tab && other.threadId === request.threadId)
+    )
+      throw new BrowserControlInterrupted({
+        message:
+          "Several tabs are open in this thread and this session opened none of them. Pass a tabId from preview_status tabs.",
+        reason: "tabRequired",
+      });
     return tab;
   };
 

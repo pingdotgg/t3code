@@ -1273,6 +1273,36 @@ it.effect("a thread's later agent session acts on and closes a tab an earlier on
       const { broker, tabId } = yield* ready;
       // A thread gets a new provider session whenever its MCP credential is reissued.
       const later = asSession("agent-a-later-session");
+      // The thread's only tab needs no tabId.
+      expect(
+        yield* broker.invoke({
+          scope: later,
+          operation: "evaluate",
+          input: { expression: "location.href" },
+        }),
+      ).toBe("evaluated");
+      // With a second one, nothing is picked for it, not even the tab it just used.
+      yield* broker.invoke({
+        scope,
+        operation: "open",
+        input: { reuseExistingTab: false, show: false },
+      });
+      const unnamed = yield* broker
+        .invoke<void>({
+          scope: later,
+          operation: "navigate",
+          input: { url: "http://localhost:5173/unnamed" },
+        })
+        .pipe(Effect.flip);
+      expect(unnamed).toMatchObject({
+        _tag: "PreviewAutomationControlInterruptedError",
+        reason: "tabRequired",
+      });
+      for (const { page } of contexts)
+        expect(page.goto).not.toHaveBeenCalledWith(
+          "http://localhost:5173/unnamed",
+          expect.anything(),
+        );
       yield* broker.invoke({
         scope: later,
         tabId,
