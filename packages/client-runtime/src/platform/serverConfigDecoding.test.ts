@@ -139,6 +139,55 @@ it.effect("reads stored providers as the server config contract does", () =>
   }),
 );
 
+it.effect(
+  "decodes what the configs of several machines share once, and still checks each one",
+  () =>
+    Effect.gen(function* () {
+      const settings = encodeServerSettings(DEFAULT_SERVER_SETTINGS) as object;
+      const capabilities = { repositoryIdentity: true, threadForceStop: true };
+      const configOf = (label: string, extra: object = {}) =>
+        storedConfig([storedProvider], {
+          environment: { ...ENVIRONMENT, label, capabilities },
+          hostname: label,
+          settings: { ...settings, worktreesDirectory: `/worktrees/${label}` },
+          ...extra,
+        });
+      const configs: Array<ServerConfig> = [];
+      for (const raw of [
+        configOf("First"),
+        configOf("Second"),
+        // An optional field that is missing, one that is null, and defaults that fill in.
+        configOf("1", { hostname: undefined, settings: { favorites: null } }),
+        configOf("Third", { cwd: "1", availableEditors: ["vscode", "newer-editor"] }),
+      ]) {
+        const config = Option.getOrThrow(yield* decodeStoredServerConfig(raw, ENVIRONMENT_ID));
+        expect(config).toStrictEqual((yield* decodeWithContract(raw)).config);
+        configs.push(config);
+      }
+      const [first, second] = configs;
+      expect(second!.environment.capabilities).toBe(first!.environment.capabilities);
+      expect(second!.settings.snoozePresets).toBe(first!.settings.snoozePresets);
+      expect(second!.providers[0]!.models).toBe(first!.providers[0]!.models);
+
+      for (const invalid of [
+        { cwd: undefined },
+        { cwd: 1 },
+        { cwd: "" },
+        { environment: { ...ENVIRONMENT, label: 1 } },
+        { environment: [] },
+        { settings: null },
+        { settings: { ...settings, worktreesDirectory: 1 } },
+        { providers: {} },
+        { threadFind: "true" },
+      ]) {
+        const raw = configOf("First", invalid);
+        const read = yield* Effect.flip(decodeStoredServerConfig(raw, ENVIRONMENT_ID));
+        yield* Effect.flip(decodeWithContract(raw));
+        expect(Schema.isSchemaError(read), JSON.stringify(invalid)).toBe(true);
+      }
+    }),
+);
+
 it.effect("keeps a stored digest only for a config that it read completely", () =>
   Effect.gen(function* () {
     const digest = "00112233445566aa";
