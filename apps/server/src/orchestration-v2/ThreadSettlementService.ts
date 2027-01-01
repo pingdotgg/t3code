@@ -228,7 +228,13 @@ export function threadHasQueuedTurnStart(
 function pullRequestSettles(
   thread: Pick<
     ProjectionStore.ProjectionSettlementCandidate,
-    "createdAt" | "latestResumingMessageAt" | "settledOverride" | "snoozedAt" | "settleOnMerge"
+    | "createdAt"
+    | "latestResumingMessageAt"
+    | "latestRunCompletedAt"
+    | "settledOverride"
+    | "snoozedAt"
+    | "settleOnMerge"
+    | "status"
   >,
   pullRequest: SettlementPullRequest,
   autoSettleOnMerge: boolean,
@@ -245,6 +251,8 @@ function pullRequestSettles(
     toMillis(thread.createdAt),
     toMillis(thread.latestResumingMessageAt),
     thread.settledOverride === "active" ? toMillis(thread.snoozedAt) : null,
+    // A run that failed after the merge or close left work the pull request does not cover.
+    thread.status === "failed" ? toMillis(thread.latestRunCompletedAt) : null,
   ]);
   if (userAnchorMs === null) return false;
   const pullRequestAtMs = Date.parse(terminalAt);
