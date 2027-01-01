@@ -965,6 +965,24 @@ describe("Regressions: Run Execution", () => {
     );
   });
 
+  it.effect("[#70637] closing the session ends the command its run had open", () => {
+    const t1 = Thread.ref("closed-session-command");
+    return story(
+      Story.runningTurn(t1, "build"),
+      Story.emit(Provider.commandItem(t1, { id: "build", command: "sleep 900" })),
+      Story.closeSession(t1),
+      Story.advance("30 seconds"),
+      Story.runs(t1, ["failed"]),
+      Story.projection(t1, (p) => {
+        assert.deepEqual(
+          p.turnItems.flatMap((item) => (item.type === "command_execution" ? [item.status] : [])),
+          ["interrupted"],
+        );
+      }),
+      Story.shell(t1, (shell) => assert.deepEqual(shell.pendingBackgroundTasks, [])),
+    );
+  });
+
   it.effect("[#65778] a native child's completion is stored once writes work again", () => {
     const parent = Thread.ref("failed-completion-parent");
     const child = Thread.ref("failed-completion-child");
