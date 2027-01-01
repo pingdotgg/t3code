@@ -74,6 +74,11 @@ const LOCK_ATTEMPTS = 240;
 // Match contracts' SERVER_EXIT_CODE_STATE_DIR_OWNED without depending on Effect.
 const STATE_DIR_OWNED_EXIT_CODE = 78;
 const STATE_DIR_OWNER_POLL_MS = 30_000;
+// Match contracts' DESKTOP_UPDATE_IN_PROGRESS_MARKER_FILE without depending on Effect.
+const DESKTOP_UPDATE_MARKER_FILE = "desktop-update-in-progress";
+// The marker's own expiry bounds an SSH launch someone is watching; an install can outlast it.
+// Match the desktop app's INSTALL_APPLY_GRACE_MS.
+const DESKTOP_UPDATE_GRACE_MS = 5 * 60_000;
 
 type TerminalStatus = "committed" | "rolled-back" | "failed";
 type ChildRole = "active" | "trial";
@@ -1557,6 +1562,20 @@ export async function stateDirOwned(baseDir: string): Promise<boolean> {
   return legacyOwnerStartedBeforeRecord(output, recordedAt, platform);
 }
 
+async function desktopUpdateInProgress(baseDir: string): Promise<boolean> {
+  try {
+    const { startedAt } = JSON.parse(
+      await NodeFSP.readFile(NodePath.join(baseDir, "runtime", DESKTOP_UPDATE_MARKER_FILE), "utf8"),
+    ) as { readonly startedAt?: unknown };
+    if (typeof startedAt !== "number") return false;
+    // oxlint-disable-next-line effecttsgo/global-date -- Standalone launcher has no Effect runtime.
+    const age = Date.now() - startedAt;
+    return age >= 0 && age < DESKTOP_UPDATE_GRACE_MS;
+  } catch {
+    return false;
+  }
+}
+
 const stopMarkerPath = (baseDir: string) =>
   NodePath.join(baseDir, "runtime", SERVICE_STOP_MARKER_FILE);
 const restartPendingPath = (baseDir: string) =>
@@ -2287,7 +2306,8 @@ export class Launcher {
       return;
     }
     if (this.#timer === undefined || this.#child !== null) return;
-    const owned = await stateDirOwned(this.#baseDir);
+    const owned =
+      (await stateDirOwned(this.#baseDir)) || (await desktopUpdateInProgress(this.#baseDir));
     // A stop during the probe clears the timer.
     if (this.#timer === undefined) return;
     // A relaunching desktop app frees the home for a few seconds; leave it that gap.

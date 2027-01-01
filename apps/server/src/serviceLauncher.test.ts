@@ -751,7 +751,23 @@ process.exit(0);
     }),
   );
 
-  it.effect("keeps waiting for a freed T3 home while a desktop update is in progress", () =>
+  it.effect.each([
+    {
+      title: "keeps waiting for a freed T3 home while a desktop update is in progress",
+      markerAgeMs: 0,
+      expectClaim: false,
+    },
+    {
+      title: "keeps waiting for a freed T3 home when a desktop update outlasts its marker",
+      markerAgeMs: 2 * DESKTOP_UPDATE_IN_PROGRESS_TTL_MS,
+      expectClaim: false,
+    },
+    {
+      title: "takes a freed T3 home after a desktop update that never came back",
+      markerAgeMs: 10 * DESKTOP_UPDATE_IN_PROGRESS_TTL_MS,
+      expectClaim: true,
+    },
+  ])("$title", ({ markerAgeMs, expectClaim }) =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
@@ -799,7 +815,7 @@ process.exit(0);
         },
       );
       const markerPath = path.join(root, "runtime", DESKTOP_UPDATE_IN_PROGRESS_MARKER_FILE);
-      const startedAt = yield* TestClock.withLive(Clock.currentTimeMillis);
+      const startedAt = (yield* TestClock.withLive(Clock.currentTimeMillis)) - markerAgeMs;
       yield* fs.writeFileString(
         markerPath,
         JSON.stringify({ startedAt, expiresAt: startedAt + DESKTOP_UPDATE_IN_PROGRESS_TTL_MS }),
@@ -810,13 +826,16 @@ process.exit(0);
       // Two free polls are enough to claim the home; waiting 50 leaves ample opportunity.
       const claimed = yield* Effect.promise(() => owned.promise).pipe(
         Effect.as(true),
-        Effect.timeoutOrElse({ duration: 500, orElse: () => Effect.succeed(false) }),
+        Effect.timeoutOrElse({
+          duration: expectClaim ? 10_000 : 500,
+          orElse: () => Effect.succeed(false),
+        }),
         TestClock.withLive,
       );
       yield* Effect.promise(() => launcher.stop("SIGTERM"));
       yield* Effect.promise(() => running);
-      assert.isFalse(claimed, "the service took the T3 home during a desktop update");
-      assert.strictEqual(spawnCount, 1);
+      assert.strictEqual(claimed, expectClaim, "whether the service took the T3 home");
+      assert.strictEqual(spawnCount, expectClaim ? 2 : 1);
     }),
   );
 
