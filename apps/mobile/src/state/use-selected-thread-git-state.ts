@@ -6,22 +6,30 @@ import { dedupeRemoteBranchesWithLocalMatches } from "@t3tools/shared/git";
 
 import { useBranches } from "./queries";
 import { useVcsActionState } from "./use-vcs-action-state";
-import type { GitRepositoryTarget } from "./thread-git-target";
+import { worktreePromotionActionId, type GitRepositoryTarget } from "./thread-git-target";
 import { useThreadSelection } from "./use-thread-selection";
 import { useSelectedThreadWorktree } from "./use-selected-thread-worktree";
 
 /** Git state for the selected thread's own folder, or for `repository` when given. */
 export function useSelectedThreadGitState(repository?: GitRepositoryTarget) {
   const messages = useMessages();
-  const { selectedThread } = useThreadSelection();
+  const { selectedThread, selectedThreadProject } = useThreadSelection();
   const threadWorktree = useSelectedThreadWorktree();
   const selectedThreadCwd = repository?.cwd ?? threadWorktree.selectedThreadCwd;
 
-  const selectedThreadGitTarget = {
+  // Promotion stays on the project root while setup runs in the newly bound worktree.
+  const rootTarget = {
     environmentId: selectedThread?.environmentId ?? null,
-    cwd: selectedThreadCwd,
+    cwd: repository === undefined ? (selectedThreadProject?.workspaceRoot ?? null) : null,
   };
-  const gitActionState = useVcsActionState(selectedThreadGitTarget);
+  const rootAction = useVcsActionState(rootTarget);
+  const gitActionTarget =
+    selectedThread !== null &&
+    rootAction.isRunning &&
+    rootAction.actionId === worktreePromotionActionId(selectedThread.id)
+      ? rootTarget
+      : { environmentId: selectedThread?.environmentId ?? null, cwd: selectedThreadCwd };
+  const gitActionState = useVcsActionState(gitActionTarget);
 
   const selectedThreadBranchTarget = {
     environmentId: selectedThread?.environmentId ?? null,
@@ -38,6 +46,7 @@ export function useSelectedThreadGitState(repository?: GitRepositoryTarget) {
   );
 
   return {
+    gitActionTarget,
     gitOperationLabel: vcsActionLabelText(gitActionState, messages),
     selectedThreadBranches,
   };

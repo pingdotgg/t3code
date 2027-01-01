@@ -13339,5 +13339,14 @@
   "b6a3887f9f88accc": ["Mixte · connecté sur ", ["count"], " sur ", ["total"]],
   "48f84d1e9a268072": ["Mixte · connecté sur ", ["count"], " sur ", ["total"]],
   "e093287cf174e3bb": "Pas d'autorisation de le modifier",
-  "2b2a670d42a82cb0": "Désactivé"
+  "2b2a670d42a82cb0": "Désactivé",
+  "4aac86fe315944c1": "Déplacement vers un worktree…",
+  "6bd4c46bc29e6252": "Déplacer vers un nouveau worktree",
+  "3db70727fe49e7da": "Déplacé vers un nouveau worktree",
+  "1233bc04fbbaaf15": "Échec du déplacement vers un nouveau worktree",
+  "4f86e8bdea30ccbe": "Échec du script de configuration du worktree",
+  "ab9142991cdd8544": "Certains dépôts ont été omis",
+  "66bd8e1d719144da": "Les modifications non commitées et les commits non poussés restent dans le dossier du projet",
+  "41a8cd7bc438c2e1": "Les modifications non commitées restent dans le dossier du projet",
+  "fed0ae969ff3b6c2": "Les commits non poussés restent dans le dossier du projet"
 }

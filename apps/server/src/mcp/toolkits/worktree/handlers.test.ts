@@ -31,6 +31,7 @@ import * as ProjectStore from "../../../orchestration-v2/ProjectStore.ts";
 import type * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as ManagedPolicy from "../../../policy/ManagedPolicy.ts";
 import * as ProjectSetupScriptRunner from "../../../project/ProjectSetupScriptRunner.ts";
+import * as ThreadWorktreePromotionService from "../../../project/ThreadWorktreePromotionService.ts";
 import * as DesktopTelemetryReceiver from "../../../resourceTelemetry/DesktopTelemetryReceiver.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
 import * as GitVcsDriver from "../../../vcs/GitVcsDriver.ts";
@@ -62,9 +63,11 @@ const belowFullAccess: ReadonlyArray<Modes> = [
 type HandoffServices =
   | McpInvocationContext.McpInvocationContext
   | ThreadManagementService.ThreadManagementService
+  | ThreadWorktreePromotionService.ThreadWorktreePromotionService
   | WorktreeMcpService.WorktreeMcpService
   | TaskFolders.TaskFolders
-  | FileSystem.FileSystem;
+  | FileSystem.FileSystem
+  | Path.Path;
 
 /**
  * A project folder that is one repository, and the handoff tool as a live thread in `modes`
@@ -81,10 +84,11 @@ const handoffFrom = <A, E>(
     readonly writeLayout: Effect.Effect<void>;
     readonly approveLayout: Effect.Effect<void, never, HandoffServices>;
     readonly layoutRan: Effect.Effect<boolean>;
+    readonly projectRoot: string;
     readonly setupScriptRuns: ReadonlyArray<string>;
   }) => Effect.Effect<A, E, HandoffServices>,
   managedPolicy?: ManagedPolicySummary,
-  options?: { readonly plainFolderRepositories?: number },
+  options?: { readonly plainFolderRepositories?: number; readonly idle?: boolean },
 ) => {
   const scope: McpInvocationContext.McpInvocationScope = {
     environmentId,
@@ -168,6 +172,7 @@ const handoffFrom = <A, E>(
     Layer.provide(layerWithSetupRecorder),
   );
   const layerWorktree = WorktreeMcpService.layer.pipe(
+    Layer.provideMerge(ThreadWorktreePromotionService.layer),
     Layer.provideMerge(layerVcsStatusBroadcaster),
     Layer.provideMerge(layerWithSetupRecorder),
     Layer.provideMerge(Layer.succeed(McpInvocationContext.McpInvocationContext, scope)),
@@ -250,7 +255,7 @@ const handoffFrom = <A, E>(
           userMessageId: MessageId.make("msg:handoff:1"),
           rootNodeId: null,
           activeAttemptId: null,
-          status: "running",
+          status: options?.idle === true ? "completed" : "running",
           requestedAt: DateTime.makeUnsafe(0),
           startedAt: null,
           completedAt: null,
@@ -290,6 +295,7 @@ const handoffFrom = <A, E>(
         .pipe(Effect.orDie),
       approveLayout: Ref.set(approvedRef, true),
       layoutRan: fileSystem.exists(marker).pipe(Effect.orDie),
+      projectRoot: project,
       setupScriptRuns,
     });
   }).pipe(Effect.provide(layerWorktree), Effect.scoped);
@@ -411,4 +417,62 @@ it.live(
       undefined,
       { plainFolderRepositories: 9 },
     ),
+);
+
+it.live(
+  "user worktree promotion creates a clean worktree without moving dirty project root edits",
+  () =>
+    handoffFrom(
+      { runtimeMode: "approval-required", interactionMode: "default" },
+      ({ projectRoot, setupScriptRuns }) =>
+        Effect.gen(function* () {
+          const fileSystem = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const promotion = yield* ThreadWorktreePromotionService.ThreadWorktreePromotionService;
+          const dirtyFile = path.join(projectRoot, "README.md");
+          const untrackedFile = path.join(projectRoot, "dirty-note.txt");
+          yield* fileSystem.writeFileString(dirtyFile, "dirty uncommitted root change\n");
+          yield* fileSystem.writeFileString(untrackedFile, "untracked root file\n");
+
+          const outcome = yield* promotion.promote({
+            threadId,
+            caller: { kind: "user" },
+            startFromOrigin: false,
+          });
+
+          assert.match(outcome.branch, /^t3\/[0-9a-f]{8}$/);
+          assert.equal(
+            yield* fileSystem.readFileString(dirtyFile),
+            "dirty uncommitted root change\n",
+          );
+          assert.isTrue(yield* fileSystem.exists(untrackedFile));
+          assert.equal(
+            yield* fileSystem.readFileString(path.join(outcome.worktreePath, "README.md")),
+            "project\n",
+          );
+          assert.isFalse(
+            yield* fileSystem.exists(path.join(outcome.worktreePath, "dirty-note.txt")),
+          );
+          assert.deepEqual(setupScriptRuns, [outcome.worktreePath]);
+        }),
+      undefined,
+      { idle: true },
+    ),
+);
+
+it.live("user worktree promotion rejects a base ref the tracked repositories do not have", () =>
+  handoffFrom(
+    fullAccess,
+    () =>
+      Effect.gen(function* () {
+        const promotion = yield* ThreadWorktreePromotionService.ThreadWorktreePromotionService;
+        const error = yield* promotion
+          .promote({ threadId, caller: { kind: "user" }, baseRef: "release" })
+          .pipe(Effect.flip);
+        assert.equal(error.code, "invalid_request");
+        assert.include(error.reason, "Base ref 'release' was not found in repo1, repo2");
+      }),
+    undefined,
+    { idle: true, plainFolderRepositories: 2 },
+  ),
 );

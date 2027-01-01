@@ -4693,6 +4693,15 @@ const layerWsRpc = (
                     new OrchestrationDispatchCommandError({ message: cause.message, cause }),
                 ),
               ),
+          [WS_METHODS.threadsPromoteToWorktree]: (input) =>
+            threadWorkspace
+              .promoteToWorktree(input)
+              .pipe(
+                Effect.mapError(
+                  (cause) =>
+                    new OrchestrationDispatchCommandError({ message: cause.message, cause }),
+                ),
+              ),
           [WS_METHODS.projectsCreateFromThread]: (input) =>
             threadWorkspace
               .promote(input)

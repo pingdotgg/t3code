@@ -9217,5 +9217,15 @@
   "090873a9148d7a14": "Użyj najwyżej 48 znaków.",
   "e16b34af251301d1": "Inny motyw ma już tę nazwę.",
   "b1735c6043d3add0": ["Wpisz kolor, na przykład ", ["example"], "."],
-  "3bc863e1b606f92e": "Wklej JSON"
+  "3bc863e1b606f92e": "Wklej JSON",
+  "6bd4c46bc29e6252": "Przenieś do nowego worktree",
+  "2c1641c58c272c52": "Opcjonalnie (generowane automatycznie)",
+  "856887db7d2d43c8": "Odizoluj ten wątek na nowej gałęzi worktree",
+  "52e6b006b1dede88": "Przenoszenie do worktree",
+  "3db70727fe49e7da": "Przeniesiono do nowego worktree",
+  "1233bc04fbbaaf15": "Nie udało się przenieść do nowego worktree",
+  "c7af90c204e2faee": "Skrypt konfiguracji zakończył się błędem.",
+  "66bd8e1d719144da": "Niezacommitowane zmiany i niewypchnięte commity zostają w folderze projektu",
+  "41a8cd7bc438c2e1": "Niezacommitowane zmiany zostają w folderze projektu",
+  "fed0ae969ff3b6c2": "Niewypchnięte commity zostają w folderze projektu"
 }

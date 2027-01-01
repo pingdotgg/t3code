@@ -47,6 +47,10 @@ import {
   getFilesystemBrowseTabCompletion,
 } from "@t3tools/client-runtime/state/filesystem";
 import {
+  canPromoteThreadToWorktree,
+  worktreePromotionLeavesBehind,
+} from "@t3tools/client-runtime/state/models";
+import {
   isAtomCommandInterrupted,
   settlePromise,
   squashAtomCommandFailure,
@@ -140,6 +144,12 @@ import { projectEnvironment } from "../state/projects";
 import { useEnvironmentQuery } from "../state/query";
 import { serverEnvironment } from "../state/server";
 import { threadEnvironment } from "../state/threads";
+import {
+  canPromoteThreadToWorktreeAtom,
+  isPromotingThreadToWorktreeAtom,
+  promoteThreadToWorktree,
+} from "../state/threadWorkspace";
+import { vcsEnvironment } from "../state/vcs";
 import { readEnvironmentScope, useEnvironmentScope } from "~/state/session";
 import { sourceControlEnvironment } from "../state/sourceControl";
 import { useAtomCommand } from "../state/use-atom-command";
@@ -254,7 +264,7 @@ import {
   reduceCommandPaletteSearchState,
   type SearchOverlayMode,
 } from "./CommandPalette.logic";
-import { resolveEnvironmentOptionLabel } from "./BranchToolbar.logic";
+import { offersWorkspaceModes, resolveEnvironmentOptionLabel } from "./BranchToolbar.logic";
 import { CommandPaletteContent, type PendingInputSelection } from "./CommandPaletteContent";
 import {
   selectCommandPaletteClientSettings,
@@ -504,6 +514,9 @@ function OpenCommandPaletteDialog(props: {
   const clientSettings = useClientSettings(selectCommandPaletteClientSettings);
   const boringSidebarEnabled = useClientSettings((settings) => settings.boringSidebarEnabled);
   const moveWorkspace = useAtomCommand(projectEnvironment.moveThreadWorkspace, {
+    reportFailure: false,
+  });
+  const promoteToWorktree = useAtomCommand(projectEnvironment.promoteThreadToWorktree, {
     reportFailure: false,
   });
   const [workspaceFolderPending, setWorkspaceFolderPending] = useState(false);
@@ -940,6 +953,60 @@ function OpenCommandPaletteDialog(props: {
     currentProjectId,
   );
   const currentProjectCwd = currentProject?.workspaceRoot ?? null;
+  const activeThreadEnvironmentId = activeThread?.environmentId ?? primaryEnvironmentId;
+  const canPromoteActiveThreadInEnvironment =
+    useAtomValue(canPromoteThreadToWorktreeAtom(activeThreadEnvironmentId)) === true;
+  const isPromotingActiveThreadToWorktree =
+    useAtomValue(isPromotingThreadToWorktreeAtom(activeThreadKey ?? "")) === true;
+  const activeThreadProject = activeThread !== null ? (currentProject ?? null) : null;
+  const activeThreadProjectIsScratch =
+    activeThreadProject !== null &&
+    isScratchProject(
+      activeThreadProject,
+      scratchWorkspaceRootFor(activeThreadProject.environmentId),
+    );
+  const activeThreadEligibleForWorktree = canPromoteThreadToWorktree({
+    thread: activeThread,
+    project: activeThreadProject,
+    serverSupportsWorktreePromotion: canPromoteActiveThreadInEnvironment,
+    canOperateThread: canPromoteActiveThreadInEnvironment,
+    scratchWorkspaceRoot:
+      activeThreadProject !== null
+        ? scratchWorkspaceRootFor(activeThreadProject.environmentId)
+        : null,
+  });
+  const activeThreadTracksFolders = (activeThreadProject?.trackedFolders?.length ?? 0) > 0;
+  const activeThreadVcsStatusQuery = useEnvironmentQuery(
+    activeThreadEligibleForWorktree && activeThread !== null && activeThreadProject !== null
+      ? vcsEnvironment.status({
+          environmentId: activeThread.environmentId,
+          input: { cwd: activeThreadProject.workspaceRoot },
+        })
+      : null,
+  );
+  const activeThreadFoldersQuery = useEnvironmentQuery(
+    activeThreadEligibleForWorktree &&
+      activeThread !== null &&
+      activeThreadProject !== null &&
+      activeThreadTracksFolders
+      ? filesystemEnvironment.listFolders({
+          environmentId: activeThread.environmentId,
+          input: { projectId: activeThreadProject.id },
+        })
+      : null,
+  );
+  const activeThreadTracksGitRepositories =
+    activeThreadTracksFolders &&
+    (activeThreadFoldersQuery.data === null ||
+      activeThreadFoldersQuery.data.folders.some((folder) => folder.state === "git"));
+  const canPromoteActiveThreadToWorktree =
+    activeThreadEligibleForWorktree &&
+    activeThreadProject !== null &&
+    offersWorkspaceModes({
+      isScratchProject: activeThreadProjectIsScratch,
+      isGitRepo: activeThreadVcsStatusQuery.data?.isRepo === true,
+      tracksGitRepositories: activeThreadTracksGitRepositories,
+    });
   const currentThreadActionItems = useCommandPaletteThreadActions({
     threadRef: activeThread ? scopeThreadRef(activeThread.environmentId, activeThread.id) : null,
     projectCwd: currentProjectCwd,
@@ -1818,6 +1885,27 @@ function OpenCommandPaletteDialog(props: {
       icon: <UserPlusIcon className={ITEM_ICON_CLASS} />,
       run: async () => {
         openGuestShareDialog(threadRef);
+      },
+    });
+  }
+
+  if (activeThread !== null && canPromoteActiveThreadToWorktree) {
+    const threadRef = scopeThreadRef(activeThread.environmentId, activeThread.id);
+    const leftBehind = worktreePromotionLeavesBehind({
+      status: activeThreadVcsStatusQuery.data,
+      settings: serverConfigs.get(activeThread.environmentId)?.settings,
+      project: activeThreadProject,
+    });
+    actionItems.push({
+      kind: "action",
+      value: "action:move-thread-to-new-worktree",
+      searchTerms: ["move", "worktree", "branch", "isolate", "checkout", "workspace", "promote"],
+      title: gt`Move to new worktree`,
+      ...(leftBehind ? { description: messages(leftBehind), descriptionBelow: true } : {}),
+      disabled: isPromotingActiveThreadToWorktree,
+      icon: <FolderGit2Icon className={ITEM_ICON_CLASS} />,
+      run: async () => {
+        await promoteThreadToWorktree(threadRef, messages, { promote: promoteToWorktree });
       },
     });
   }

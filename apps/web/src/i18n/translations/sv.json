@@ -13026,5 +13026,14 @@
   "b6a3887f9f88accc": ["Blandat · ansluten på ", ["count"], " av ", ["total"]],
   "48f84d1e9a268072": ["Blandat · inloggad på ", ["count"], " av ", ["total"]],
   "e093287cf174e3bb": "Ingen behörighet att ändra",
-  "2b2a670d42a82cb0": "Avstängd"
+  "2b2a670d42a82cb0": "Avstängd",
+  "4aac86fe315944c1": "Flyttar till worktree…",
+  "6bd4c46bc29e6252": "Flytta till ny worktree",
+  "3db70727fe49e7da": "Flyttad till ny worktree",
+  "1233bc04fbbaaf15": "Kunde inte flytta till ny worktree",
+  "4f86e8bdea30ccbe": "Konfigurationsskriptet för worktree misslyckades",
+  "ab9142991cdd8544": "Vissa repon utelämnades",
+  "66bd8e1d719144da": "Ej committade ändringar och opushade commits stannar i projektmappen",
+  "41a8cd7bc438c2e1": "Ej committade ändringar stannar i projektmappen",
+  "fed0ae969ff3b6c2": "Opushade commits stannar i projektmappen"
 }

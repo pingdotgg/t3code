@@ -8539,5 +8539,15 @@
   "090873a9148d7a14": "Use no máximo 48 caracteres.",
   "e16b34af251301d1": "Outro tema já tem este nome.",
   "b1735c6043d3add0": ["Insira uma cor, como ", ["example"], "."],
-  "3bc863e1b606f92e": "Colar JSON"
+  "3bc863e1b606f92e": "Colar JSON",
+  "6bd4c46bc29e6252": "Mover para novo worktree",
+  "2c1641c58c272c52": "Opcional (gerado automaticamente)",
+  "856887db7d2d43c8": "Isolar esta thread em uma nova branch de worktree",
+  "52e6b006b1dede88": "Movendo para worktree",
+  "3db70727fe49e7da": "Movido para novo worktree",
+  "1233bc04fbbaaf15": "Falha ao mover para novo worktree",
+  "c7af90c204e2faee": "Falha no script de setup.",
+  "66bd8e1d719144da": "As alterações sem commit e os commits não enviados ficam na pasta do projeto",
+  "41a8cd7bc438c2e1": "As alterações sem commit ficam na pasta do projeto",
+  "fed0ae969ff3b6c2": "Os commits não enviados ficam na pasta do projeto"
 }

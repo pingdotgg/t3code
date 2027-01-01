@@ -8341,5 +8341,15 @@
   "090873a9148d7a14": "Använd högst 48 tecken.",
   "e16b34af251301d1": "Ett annat tema har redan det namnet.",
   "b1735c6043d3add0": ["Ange en färg, till exempel ", ["example"], "."],
-  "3bc863e1b606f92e": "Klistra in JSON"
+  "3bc863e1b606f92e": "Klistra in JSON",
+  "6bd4c46bc29e6252": "Flytta till ny worktree",
+  "2c1641c58c272c52": "Valfritt (autogenereras)",
+  "856887db7d2d43c8": "Isolera tråden på en ny worktree-gren",
+  "52e6b006b1dede88": "Flyttar till worktree",
+  "3db70727fe49e7da": "Flyttad till ny worktree",
+  "1233bc04fbbaaf15": "Kunde inte flytta till ny worktree",
+  "c7af90c204e2faee": "Konfigurationsskriptet misslyckades.",
+  "66bd8e1d719144da": "Ej committade ändringar och opushade commits stannar i projektmappen",
+  "41a8cd7bc438c2e1": "Ej committade ändringar stannar i projektmappen",
+  "fed0ae969ff3b6c2": "Opushade commits stannar i projektmappen"
 }

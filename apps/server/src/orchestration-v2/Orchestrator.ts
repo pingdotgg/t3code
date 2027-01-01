@@ -782,6 +782,8 @@ export interface OrchestratorV2Shape {
   ) => Effect.Effect<ProjectionRecords<K>, OrchestratorV2Error>;
   readonly getWorkspaceMoveBlocker: (
     records: Pick<OrchestrationV2ThreadProjection, "thread" | "runs" | "runtimeRequests">,
+    /** A worktree promotion binds while it holds the workspace itself. */
+    options?: { readonly ignoreWorkspaceHold?: boolean },
   ) => Effect.Effect<"unfinished-work" | "checkpoint-capture" | null, OrchestratorProjectionError>;
   readonly hasUnsettledCheckpointCapture: (
     threadId: ThreadId,
@@ -4681,11 +4683,29 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
   const getWorkspaceMoveBlocker: OrchestratorV2Shape["getWorkspaceMoveBlocker"] = Effect.fn(
     "Orchestrator.getWorkspaceMoveBlocker",
-  )(function* (records) {
+  )(function* (records, options) {
     if (threadHasUnfinishedWork(records)) return "unfinished-work" as const;
     // A launch without a message has no run, but its setup can still bind a worktree or fail.
-    if (yield* worktreeSetupTracker.workspaceIsHeld(records.thread.id)) {
+    if (
+      options?.ignoreWorkspaceHold !== true &&
+      (yield* worktreeSetupTracker.workspaceIsHeld(records.thread.id))
+    ) {
       return "unfinished-work" as const;
+    }
+    const { providerSessions: threadSessions, providerThreads } = yield* projectionStore
+      .getThreadRecords(records.thread.id, ["providerSessions", "providerThreads"], {
+        omitSettledSubagentRecords: true,
+      })
+      .pipe(
+        Effect.mapError(
+          (cause) => new OrchestratorProjectionError({ threadId: records.thread.id, cause }),
+        ),
+      );
+    for (const session of threadSessions) {
+      if (session.status === "stopped" || session.status === "error") continue;
+      if (yield* sessionHasBackgroundWork(session, providerThreads)) {
+        return "unfinished-work" as const;
+      }
     }
     return (yield* hasUnsettledCheckpointCapture(records.thread.id))
       ? ("checkpoint-capture" as const)
@@ -6163,6 +6183,56 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           commandType: command.type,
           cause: `Thread ${command.threadId} is no longer empty.`,
         });
+    }
+    if (
+      command.type === "thread.metadata.update" &&
+      command.expectedWorktreePath === null &&
+      command.worktreePath != null &&
+      thread.archivedAt !== null
+    ) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: "Archived threads cannot be moved to a worktree.",
+      });
+    }
+    if (command.type === "thread.metadata.update" && command.expectedIdle === true) {
+      yield* refuseMovedThread(command, thread.handoff);
+      const reject = (cause: string) =>
+        new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause,
+        });
+      if (thread.archivedAt !== null) {
+        return yield* reject("Archived threads cannot be moved to a worktree.");
+      }
+      if (thread.lineage.relationshipToParent === "subagent") {
+        return yield* reject("This thread cannot move to a worktree.");
+      }
+      if (thread.handoff != null && thread.handoff.state !== "failed") {
+        return yield* reject("Cancel the current machine move before moving to a worktree.");
+      }
+      const project = yield* projects.get(thread.projectId).pipe(mapDispatchError(command));
+      if (Option.isNone(project) || project.value.deletedAt !== null) {
+        return yield* reject("The thread's project is unavailable.");
+      }
+      if (project.value.archivedAt != null) {
+        return yield* reject("Archived projects cannot create new worktrees.");
+      }
+      const records = yield* loadProjectionForCommand(
+        command,
+        ["runs", "runtimeRequests"],
+        UNFINISHED_WORK_RECORD_FILTER,
+      );
+      const blocker = yield* getWorkspaceMoveBlocker(records, { ignoreWorkspaceHold: true });
+      if (blocker !== null) {
+        return yield* reject(
+          blocker === "unfinished-work"
+            ? "Finish or stop the thread's current work before moving it to a worktree."
+            : "This thread is still saving a checkpoint. Try again after it finishes.",
+        );
+      }
     }
     if (command.type === "thread.archive" && thread.archivedAt !== null) {
       return yield* new OrchestratorDispatchError({

@@ -13534,5 +13534,14 @@
   "b6a3887f9f88accc": ["Gemischt · verbunden auf ", ["count"], " von ", ["total"]],
   "48f84d1e9a268072": ["Gemischt · angemeldet auf ", ["count"], " von ", ["total"]],
   "e093287cf174e3bb": "Keine Berechtigung zum Ändern",
-  "2b2a670d42a82cb0": "Ausgeschaltet"
+  "2b2a670d42a82cb0": "Ausgeschaltet",
+  "4aac86fe315944c1": "In Worktree wird verschoben…",
+  "6bd4c46bc29e6252": "In neuen Worktree verschieben",
+  "3db70727fe49e7da": "In neuen Worktree verschoben",
+  "1233bc04fbbaaf15": "Verschieben in neuen Worktree fehlgeschlagen",
+  "4f86e8bdea30ccbe": "Worktree-Setup-Skript fehlgeschlagen",
+  "ab9142991cdd8544": "Einige Repositorys wurden ausgelassen",
+  "66bd8e1d719144da": "Nicht committete Änderungen und nicht gepushte Commits bleiben im Projektordner",
+  "41a8cd7bc438c2e1": "Nicht committete Änderungen bleiben im Projektordner",
+  "fed0ae969ff3b6c2": "Nicht gepushte Commits bleiben im Projektordner"
 }

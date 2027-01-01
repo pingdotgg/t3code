@@ -34,6 +34,7 @@ function useMounted(mounted: Map<string, PressProps>, props: PressProps) {
   });
 }
 
+vi.mock("../../../components/ui/AppText", () => ({ AppText: () => null }));
 vi.mock("@react-navigation/native", () => ({
   useFocusEffect: () => {},
   useNavigation: () => ({ goBack: () => {}, isFocused: () => true }),
@@ -72,6 +73,7 @@ vi.mock("../../../state/use-selected-thread-worktree", () => ({
 }));
 vi.mock("../../../state/use-selected-thread-git-actions", () => ({
   useSelectedThreadGitActions: () => ({
+    worktreePromotionDetail: () => null,
     canChangeThreadBranch: true,
     onCheckoutSelectedThreadBranch: (name: string) => {
       harness.checkouts.push(name);
@@ -91,7 +93,7 @@ vi.mock("../../../state/orchestration", () => ({ orchestrationEnvironment: {} })
 vi.mock("../../../state/threads", () => ({ olderSettledThreads: {}, threadFamilies: {} }));
 vi.mock("../../../state/vcs", () => ({
   vcsEnvironment: {
-    branch: () => null,
+    status: () => null,
     listRefs: ({ input }: { input: VcsListRefsInput }) => {
       const key = JSON.stringify(input);
       if (!harness.pages.has(key)) {

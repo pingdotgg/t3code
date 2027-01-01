@@ -528,6 +528,23 @@ function GitOverviewSheetContent(props: GitOverviewSheetProps) {
                 )
               }
             />
+            {gitActions.canPromoteToWorktree && (isRepo || trackedRepositoryCount > 0) ? (
+              <ListRow
+                icon="square.split.2x1"
+                label={gt`Move to new worktree`}
+                description={
+                  gitActions.worktreePromotionDetail(gitStatus.data) ??
+                  gt`Isolate this thread on a new worktree branch`
+                }
+                disabled={busy}
+                onPress={() => {
+                  void gitActions.onCreateSelectedThreadWorktree().then((result) => {
+                    if (result === null || isInspector || !navigation.isFocused()) return;
+                    navigation.goBack();
+                  });
+                }}
+              />
+            ) : null}
             {linkedPrActions.canLink ? (
               <ListRow
                 icon="link"

@@ -14153,5 +14153,14 @@
   "b6a3887f9f88accc": ["Różnie · połączono na ", ["count"], " z ", ["total"]],
   "48f84d1e9a268072": ["Różnie · zalogowano na ", ["count"], " z ", ["total"]],
   "e093287cf174e3bb": "Brak uprawnień do zmiany",
-  "2b2a670d42a82cb0": "Wyłączone"
+  "2b2a670d42a82cb0": "Wyłączone",
+  "4aac86fe315944c1": "Przenoszenie do worktree…",
+  "6bd4c46bc29e6252": "Przenieś do nowego worktree",
+  "3db70727fe49e7da": "Przeniesiono do nowego worktree",
+  "1233bc04fbbaaf15": "Nie udało się przenieść do nowego worktree",
+  "4f86e8bdea30ccbe": "Skrypt konfiguracji worktree zakończył się błędem",
+  "ab9142991cdd8544": "Pominięto niektóre repozytoria",
+  "66bd8e1d719144da": "Niezacommitowane zmiany i niewypchnięte commity zostają w folderze projektu",
+  "41a8cd7bc438c2e1": "Niezacommitowane zmiany zostają w folderze projektu",
+  "fed0ae969ff3b6c2": "Niewypchnięte commity zostają w folderze projektu"
 }
