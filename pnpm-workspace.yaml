@@ -379,6 +379,9 @@ patchedDependencies:
   # Its warning pill's window took the status bar, keeping the iPhone Duo's clock in the rail over sheets.
   nitro-ui-dev@0.6.1: patches/nitro-ui-dev@0.6.1.patch
   nitro-ui-runtime@0.6.1: patches/nitro-ui-runtime@0.6.1.patch
+  # Children of a sideways ScrollView were capped at its width, so overflowing rows could not scroll to
+  # their end. The layout engine already lifted the same cap for heights.
+  nitro-ui-layout-starlight@0.6.1: patches/nitro-ui-layout-starlight@0.6.1.patch
   # The SDK spawns the CLI itself. The hook reports that process, so an agent scope can hold and reap it.
   "@microsoft/copilot-sdk@2.0.16": patches/@microsoft__copilot-sdk@2.0.16.patch
   # Clamps the caret to the live DOM: dictation can shorten the text before ProseMirror reads the edit,
