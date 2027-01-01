@@ -120,6 +120,14 @@ export function pasteList(tr: Transaction, pastedList: ListPaste): void {
       tr.setNodeMarkup(listPos + 1 + offset, undefined, { ...child.attrs, marker: next });
     });
     splitListByBullet(tr, listPos);
+  } else if (pasted.type.name === "taskList") {
+    // When the target keeps text or nested items, the open slice also keeps its checkbox.
+    const pos = $from.before(-1);
+    const item = tr.doc.nodeAt(pos);
+    const checked = pasted.child(0).attrs.checked;
+    if (item?.type.name === "taskItem" && item.attrs.checked !== checked) {
+      tr.setNodeAttribute(pos, "checked", checked);
+    }
   }
   // The caret's item may already have nested items, which now follow the pasted ones.
   const { $from: $end } = tr.selection;
