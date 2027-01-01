@@ -48,6 +48,8 @@ const oauthServer = (
           readonly grants: Array<string>;
           readonly tokenRequests: Array<TokenRequest>;
           /** What the next refresh answers; a normal grant when unset. */
+          /** What changed at the server since the first sign-in. */
+          now: "outage" | "refused" | "no registration" | undefined;
           refresh: { readonly status: number; readonly body: unknown } | undefined;
           /** A refresh with a set answer says it arrived, and sends it once released. */
           held: { readonly arrived: () => void; readonly release: Promise<void> } | undefined;
@@ -66,6 +68,7 @@ const oauthServer = (
                 response.end(JSON.stringify(value));
               };
               const path = (request.url ?? "").split("?")[0] ?? "";
+              if (mock.now === "outage") return json(503, {});
               const issuer =
                 options.issuer ?? (discovery === "oidc-appended" ? `${base}/tenant` : base);
               const resourceDocument = {
@@ -95,12 +98,15 @@ const oauthServer = (
                   issuer,
                   authorization_endpoint: `${base}/authorize`,
                   token_endpoint: `${options.tokenEndpointBase ?? base}/token`,
-                  registration_endpoint: `${options.tokenEndpointBase ?? base}/register`,
+                  ...(mock.now === "no registration"
+                    ? {}
+                    : { registration_endpoint: `${options.tokenEndpointBase ?? base}/register` }),
                   ...(options.basicOnly
                     ? { token_endpoint_auth_methods_supported: ["client_secret_basic"] }
                     : {}),
                 });
               }
+              if (path === "/register" && mock.now === "refused") return json(403, {});
               if (path === "/register") return json(201, { client_id: "registered" });
               if (path === "/token") {
                 const form = new URLSearchParams(body);
@@ -132,6 +138,7 @@ const oauthServer = (
             url: "",
             grants,
             tokenRequests,
+            now: undefined as "outage" | "refused" | "no registration" | undefined,
             refresh: undefined as { readonly status: number; readonly body: unknown } | undefined,
             held: undefined as
               | { readonly arrived: () => void; readonly release: Promise<void> }
@@ -393,10 +400,55 @@ it.effect("keeps a grant through a token-endpoint outage, and forgets one the is
     assert.isUndefined(yield* oauth.accessToken(server, "third"));
     assert.isTrue(yield* oauth.holdsToken(server));
 
-    // The issuer says the grant is gone for good: it is forgotten.
+    // The issuer says the grant is gone for good: its tokens are forgotten, but T3 still signs
+    // the server in, so sessions opened now keep the gateway's address.
     mock.refresh = { status: 400, body: { error: "invalid_grant" } };
     assert.isUndefined(yield* oauth.accessToken(server, "third"));
     assert.isFalse(yield* oauth.holdsToken(server));
+    assert.isTrue(yield* oauth.signsIn(server));
+    assert.strictEqual(yield* oauth.status(server), "signedOut");
+    // Another client never had that grant.
+    const otherClient: ResolvedMcpServer = {
+      name: "flaky",
+      transport: { type: "http", url: mock.url, headers: [], oauth: { clientId: "mine" } },
+    };
+    assert.isFalse(yield* oauth.signsIn(otherClient));
+    // Nor does one that now has a key of its own, which the gateway would drop.
+    const keyed: ResolvedMcpServer = {
+      name: "flaky",
+      transport: {
+        type: "http",
+        url: mock.url,
+        headers: [{ name: "Authorization", value: "Bearer key", sensitive: true }],
+      },
+    };
+    assert.isFalse(yield* oauth.signsIn(keyed));
+    // Signing out leaves the server to the agent.
+    yield* oauth.signOut(server);
+    assert.isFalse(yield* oauth.signsIn(server));
+  }).pipe(Effect.scoped, Effect.provide(layer)),
+);
+
+it.effect("leaves a server to the agent once it refuses T3 as a client, not in an outage", () =>
+  Effect.gen(function* () {
+    for (const change of ["outage", "refused", "no registration"] as const) {
+      const mock = yield* oauthServer();
+      const server: ResolvedMcpServer = {
+        name: "changed",
+        transport: { type: "http", url: mock.url, headers: [] },
+      };
+      const oauth = yield* signedIn(server);
+      mock.refresh = { status: 400, body: { error: "invalid_grant" } };
+      assert.isUndefined(yield* oauth.accessToken(server, "first"));
+      assert.isTrue(yield* oauth.signsIn(server), change);
+
+      mock.now = change;
+      // Past the time discovery is remembered.
+      yield* TestClock.adjust("11 minutes");
+      yield* oauth.status(server);
+      yield* Effect.flip(oauth.start(server));
+      assert.strictEqual(yield* oauth.signsIn(server), change === "outage", change);
+    }
   }).pipe(Effect.scoped, Effect.provide(layer)),
 );
 

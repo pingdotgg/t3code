@@ -65,6 +65,8 @@ const mockUpstream = Effect.acquireRelease(
         readonly hits: Array<UpstreamHit>;
         /** Access tokens /mcp refuses as if the upstream revoked them. */
         readonly refused: Set<string>;
+        /** Once ended, the sign-in server refuses to refresh. */
+        readonly grant: { ended: boolean };
         /** Resolves when a held stream's caller disconnects. */
         readonly heldClosed: Promise<void>;
         /** Resolves when a stalled call reached the upstream. */
@@ -74,6 +76,7 @@ const mockUpstream = Effect.acquireRelease(
       }>((resolve) => {
         const hits: Array<UpstreamHit> = [];
         const refused = new Set<string>();
+        const grant = { ended: false };
         let held: NodeHttp.ServerResponse | undefined;
         let markClosed: () => void = () => undefined;
         const heldClosed = new Promise<void>((done) => (markClosed = done));
@@ -104,6 +107,9 @@ const mockUpstream = Effect.acquireRelease(
             if (path === "/register") return json(201, { client_id: "registered" });
             if (path === "/token") {
               const form = new URLSearchParams(body);
+              if (form.get("grant_type") === "refresh_token" && grant.ended) {
+                return json(400, { error: "invalid_grant" });
+              }
               return form.get("grant_type") === "refresh_token"
                 ? json(200, { access_token: "second", expires_in: 3600 })
                 : json(200, { access_token: "first", expires_in: 3600, refresh_token: "r" });
@@ -199,6 +205,7 @@ const mockUpstream = Effect.acquireRelease(
             base: `http://127.0.0.1:${(server.address() as { port: number }).port}`,
             hits,
             refused,
+            grant,
             heldClosed,
             stallArrived,
             releaseHeld: () => held?.end(),
@@ -877,6 +884,52 @@ it.live("asks for a sign-in when a routed grant is lost, and recovers without a 
     const recovered = yield* call(handler, "/mcp/up/logs", { bearer: "session-a" });
     assert.strictEqual(recovered.status, 200);
     assert.isFalse(yield* gateway.signInRequired(threadA, "logs"));
+  }).pipe(Effect.scoped),
+);
+
+it.live("a session opened after the sign-in ended takes the next one without a restart", () =>
+  Effect.gen(function* () {
+    const { route, services, upstream, servers, logs } = yield* setup;
+    const { handler } = yield* handlerFor(services, { servers });
+    yield* route();
+    // "" refuses a request without a token.
+    for (const token of ["", "first"]) upstream.refused.add(token);
+    upstream.grant.ended = true;
+    const lost = yield* call(handler, "/mcp/up/logs", { bearer: "session-a" });
+    assert.strictEqual(lost.status, 401);
+
+    // T3 holds no sign-in now, and the agent opens its next session.
+    const logsOf = (tools: { readonly servers: ReadonlyArray<ResolvedMcpServer> }) =>
+      tools.servers.find((server) => server.name === "logs")?.transport;
+    const opened = logsOf(yield* route());
+    assert.strictEqual(
+      opened?.type === "http" ? opened.url : undefined,
+      "http://127.0.0.1:3773/mcp/up/logs",
+    );
+
+    const waiting = yield* call(handler, "/mcp/up/logs", { bearer: "session-a" });
+    assert.strictEqual(waiting.status, 401);
+
+    upstream.refused.delete("first");
+    yield* signIn(logs).pipe(Effect.provide(services));
+    const recovered = yield* call(handler, "/mcp/up/logs", { bearer: "session-a" });
+    assert.strictEqual(recovered.status, 200);
+  }).pipe(Effect.scoped),
+);
+
+it.live("reaches a server that stopped asking for a sign-in after T3's ended", () =>
+  Effect.gen(function* () {
+    const { route, services, upstream, servers } = yield* setup;
+    const { handler } = yield* handlerFor(services, { servers });
+    yield* route();
+    upstream.refused.add("first");
+    upstream.grant.ended = true;
+    yield* call(handler, "/mcp/up/logs", { bearer: "session-a" });
+    yield* route();
+
+    const open = yield* call(handler, "/mcp/up/logs", { bearer: "session-a" });
+    assert.strictEqual(open.status, 200);
+    assert.isUndefined(upstream.hits.at(-1)?.headers.authorization);
   }).pipe(Effect.scoped),
 );
 

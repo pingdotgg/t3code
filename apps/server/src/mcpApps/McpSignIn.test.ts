@@ -373,6 +373,7 @@ const withHarness = <A, E>(
       status: () => Effect.succeed("signedOut"),
       accessToken: () => Effect.undefined,
       holdsToken: (server) => Effect.succeed(server.name === "logs" && holdsToken),
+      signsIn: (server) => Effect.succeed(server.name === "logs" && holdsToken),
       signOut: () => Effect.void,
     }),
   );
@@ -705,6 +706,7 @@ const withToolsHarness = <A, E, R = never>(
         ),
       accessToken: () => Effect.undefined,
       holdsToken: (server) => Effect.succeed(signedIn.has(grantOf(server))),
+      signsIn: (server) => Effect.succeed(signedIn.has(grantOf(server))),
       start: () => Effect.succeed({ authorizationUrl: "https://logs.example/authorize" }),
       complete: (server) => Effect.sync(() => void signedIn.add(grantOf(server))),
       signOut: (server) =>

@@ -72,8 +72,8 @@ export class McpGateway extends Context.Service<
   McpGateway,
   {
     /**
-     * Records the thread's upstreams and returns its tools with every server T3 holds a sign-in
-     * for pointed at the gateway. Off, or for another provider, the tools come back unchanged.
+     * Records the thread's upstreams and returns its tools with every server T3 signs in to, now
+     * or before, pointed at the gateway. Off, or for another provider, the tools come back unchanged.
      */
     readonly route: (input: McpGatewayRouteInput) => Effect.Effect<McpProviderSessionTools>;
     /** Command servers join once their adapter knows what environment the agent gives them. */
@@ -180,7 +180,7 @@ const make = Effect.gen(function* () {
         continue;
       }
       candidates.set(server.name, upstream);
-      if (!(yield* oauth.holdsToken(server))) {
+      if (!(yield* oauth.signsIn(server))) {
         servers.push(withoutConfiguredSecret(server));
         continue;
       }

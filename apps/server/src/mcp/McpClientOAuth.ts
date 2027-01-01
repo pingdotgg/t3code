@@ -61,6 +61,19 @@ const StoredToken = Schema.fromJsonString(
 type StoredToken = typeof StoredToken.Type;
 const decodeStored = Schema.decodeUnknownOption(StoredToken);
 const encodeStored = Schema.encodeEffect(StoredToken);
+/** What stays of a grant that ended: no token or secret, only which server and client it was for. */
+const LapsedGrant = Schema.fromJsonString(
+  Schema.Struct({
+    lapsed: Schema.Literal(true),
+    tokenEndpoint: Schema.String,
+    clientId: Schema.String,
+    configuredClient: Schema.optional(Schema.Boolean),
+    issuer: Schema.String,
+    url: Schema.String,
+  }),
+);
+const decodeLapsed = Schema.decodeUnknownOption(LapsedGrant);
+const encodeLapsed = Schema.encodeEffect(LapsedGrant);
 const JsonObject = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown));
 const decodeJsonObject = Schema.decodeUnknownOption(JsonObject);
 const encodeRegistration = Schema.encodeEffect(
@@ -269,6 +282,8 @@ export class McpClientOAuth extends Context.Service<
       refused?: string,
     ) => Effect.Effect<string | undefined>;
     readonly holdsToken: (server: ResolvedMcpServer) => Effect.Effect<boolean>;
+    /** Whether T3 signs this server in itself: it holds a sign-in, or held one that ended. */
+    readonly signsIn: (server: ResolvedMcpServer) => Effect.Effect<boolean>;
     /** Forgets T3's sign-in to the server, and any sign-in still waiting for its address. */
     readonly signOut: (server: ResolvedMcpServer) => Effect.Effect<void, McpClientOAuthError>;
   }
@@ -419,10 +434,48 @@ const make = Effect.gen(function* () {
     const text = yield* encodeStored(token);
     yield* store.set(yield* keyOf(server), new TextEncoder().encode(text));
   });
-  const forget = (server: ResolvedMcpServer) =>
+  const readLapsed = Effect.fn("McpClientOAuth.readLapsed")(function* (server: ResolvedMcpServer) {
+    const value = yield* store
+      .get(yield* keyOf(server))
+      .pipe(Effect.orElseSucceed(() => Option.none<Uint8Array>()));
+    return Option.flatMap(value, (bytes) => decodeLapsed(new TextDecoder().decode(bytes))).pipe(
+      Option.filter((grant) => grant.url === urlOf(server) && grantMatches(server, grant)),
+    );
+  });
+  /**
+   * Drops a grant that ended but remembers T3 signed the server in. Sessions opened until the next
+   * sign-in then still get the gateway's address, where that sign-in reaches them as they run.
+   */
+  const lapse = Effect.fn("McpClientOAuth.lapse")(
+    function* (server: ResolvedMcpServer, grant: StoredToken) {
+      const key = yield* keyOf(server);
+      unsaved.delete(key);
+      const { tokenEndpoint, clientId, configuredClient, issuer, url } = grant;
+      const text = yield* encodeLapsed({
+        lapsed: true,
+        tokenEndpoint,
+        clientId,
+        ...(configuredClient === undefined ? {} : { configuredClient }),
+        issuer,
+        url,
+      });
+      yield* store
+        .set(key, new TextEncoder().encode(text))
+        .pipe(Effect.catch(() => store.remove(key)));
+    },
+    (effect) => effect.pipe(Effect.ignore),
+  );
+  /** The server no longer takes T3 as a client: the next session leaves it to the agent again. */
+  const forgetLapsed = (server: ResolvedMcpServer) =>
     keyOf(server).pipe(
-      Effect.tap((key) => Effect.sync(() => unsaved.delete(key))),
-      Effect.flatMap(store.remove),
+      Effect.flatMap((key) =>
+        refreshLock.withLock(
+          key,
+          Effect.gen(function* () {
+            if (Option.isSome(yield* readLapsed(server))) yield* store.remove(key);
+          }),
+        ),
+      ),
       Effect.ignore,
     );
 
@@ -497,6 +550,8 @@ const make = Effect.gen(function* () {
     ).pipe(Effect.mapError(() => fail(server, `Couldn't reach ${server.name}'s sign-in server.`)));
     const clientId = stringOf(response.body?.client_id);
     if (clientId === undefined) {
+      // An outage says nothing about the client; only a refusal does.
+      if (response.status < 500 && response.status !== 429) yield* forgetLapsed(server);
       return yield* fail(server, `${server.name} didn't register T3 Code as a client.`);
     }
     return { clientId, issuedClientSecret: stringOf(response.body?.client_secret) };
@@ -528,6 +583,7 @@ const make = Effect.gen(function* () {
     } else if (discovery.registrationEndpoint !== undefined) {
       client = yield* register(server, discovery.registrationEndpoint, redirectUri);
     } else {
+      yield* forgetLapsed(server);
       return yield* fail(
         server,
         `${server.name} needs a client you register with it. Add its client ID (and secret) to the server.`,
@@ -703,7 +759,7 @@ const make = Effect.gen(function* () {
             if (token.refreshToken === undefined) {
               // A token that still works lasts until it expires; then the user signs in again.
               if (!rejected && token.expiresAt !== undefined && token.expiresAt > now) return token;
-              yield* forget(server);
+              yield* lapse(server, token);
               return undefined;
             }
             const refreshed = yield* tokenRequest(
@@ -726,7 +782,7 @@ const make = Effect.gen(function* () {
                   : undefined;
               // Only a refused grant is forgotten; an outage keeps it for the next try.
               if (refreshed.failure.rejected === true && usable === undefined) {
-                yield* forget(server);
+                yield* lapse(server, token);
               }
               return usable;
             }
@@ -839,6 +895,16 @@ const make = Effect.gen(function* () {
     );
   });
 
+  const signsIn = Effect.fn("McpClientOAuth.signsIn")(function* (server: ResolvedMcpServer) {
+    if (yield* holdsToken(server)) return true;
+    // A server given its own key since then needs no sign-in, and the gateway would drop the key.
+    const ownKey =
+      server.transport.type === "http" &&
+      server.transport.headers.some((header) => header.name.toLowerCase() === "authorization");
+    if (ownKey) return false;
+    return Option.isSome(yield* readStored(server)) || Option.isSome(yield* readLapsed(server));
+  });
+
   const signOut = Effect.fn("McpClientOAuth.signOut")(function* (server: ResolvedMcpServer) {
     const key = yield* keyOf(server);
     yield* refreshLock.withLock(
@@ -858,7 +924,7 @@ const make = Effect.gen(function* () {
     );
   });
 
-  return McpClientOAuth.of({ start, complete, status, accessToken, holdsToken, signOut });
+  return McpClientOAuth.of({ start, complete, status, accessToken, holdsToken, signsIn, signOut });
 });
 
 export const layer = Layer.effect(McpClientOAuth, make);
