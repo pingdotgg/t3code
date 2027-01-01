@@ -6054,77 +6054,86 @@ describe("CodexAdapter background commands, Stop containment & MCP apps", () => 
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
-  it.effect("keeps commands interrupted after native thread closure and waits on awaitClosed", () =>
-    Effect.gen(function* () {
-      const releaseClose = yield* Deferred.make<void>();
-      const {
-        harness,
-        thread,
-        controller,
-        hasPendingBackgroundWork,
-        nativeThreadId,
-        continuationRequests,
-      } = yield* openCodexHarness({
-        scenario: "codex-bg-thread-closed",
-        client: {
-          onTurnStart: ({ threadId, turnId, controller }) =>
-            Effect.gen(function* () {
-              yield* controller.emitCommand({
-                threadId,
-                turnId,
-                id: "bg-cmd",
-                command: BG_COMMAND,
-                processId: "4242",
-                status: "inProgress",
-              });
-              yield* controller.completeTurn({ threadId, turnId, status: "completed" });
-            }),
-          onRequest: (method, params, ctrl, fallback) => {
-            if (method === "thread/backgroundTerminals/list") {
-              return Effect.succeed({ data: [{ processId: "4242" }], nextCursor: null });
-            }
-            if (method === "thread/unsubscribe") {
-              const threadId = (params as { readonly threadId: string }).threadId;
-              return ctrl
-                .schedule(
-                  Deferred.await(releaseClose).pipe(
-                    Effect.andThen(ctrl.emitNotification("thread/closed", { threadId })),
-                  ),
-                )
-                .pipe(Effect.as({ status: "unsubscribed" }));
-            }
-            return fallback();
+  it.effect.each([{ stopProcesses: false }, { stopProcesses: true }])(
+    "keeps commands interrupted after native thread closure (stopProcesses: $stopProcesses)",
+    ({ stopProcesses }) =>
+      Effect.gen(function* () {
+        const releaseClose = yield* Deferred.make<void>();
+        const {
+          harness,
+          thread,
+          controller,
+          hasPendingBackgroundWork,
+          nativeThreadId,
+          continuationRequests,
+        } = yield* openCodexHarness({
+          scenario: "codex-bg-thread-closed",
+          client: {
+            onTurnStart: ({ threadId, turnId, controller }) =>
+              Effect.gen(function* () {
+                yield* controller.emitCommand({
+                  threadId,
+                  turnId,
+                  id: "bg-cmd",
+                  command: BG_COMMAND,
+                  processId: "4242",
+                  status: "inProgress",
+                });
+                yield* controller.completeTurn({ threadId, turnId, status: "completed" });
+              }),
+            onRequest: (method, params, ctrl, fallback) => {
+              if (method === "thread/backgroundTerminals/list") {
+                return Effect.succeed({ data: [{ processId: "4242" }], nextCursor: null });
+              }
+              // Codex sends no thread/closed after an archive.
+              if (method === "thread/archive") return Effect.succeed({});
+              if (method === "thread/unsubscribe") {
+                const threadId = (params as { readonly threadId: string }).threadId;
+                return ctrl
+                  .schedule(
+                    Deferred.await(releaseClose).pipe(
+                      Effect.andThen(ctrl.emitNotification("thread/closed", { threadId })),
+                    ),
+                  )
+                  .pipe(Effect.as({ status: "unsubscribed" }));
+              }
+              return fallback();
+            },
           },
-        },
-      });
-      yield* thread.turn("Start bg.");
-      assert.isTrue(yield* hasPendingBackgroundWork);
+        });
+        yield* thread.turn("Start bg.");
+        assert.isTrue(yield* hasPendingBackgroundWork);
 
-      const unload = yield* harness.session.unloadThread!({
-        providerThread: thread.currentProviderThread(),
-        awaitClosed: true,
-      }).pipe(Effect.forkScoped);
-      yield* controller.emitNotification("thread/closed", { threadId: "unrelated-thread" });
-      assert.isTrue(yield* hasPendingBackgroundWork);
+        const providerThread = thread.currentProviderThread();
+        if (stopProcesses) {
+          yield* harness.session.unloadThread!({ providerThread, stopProcesses });
+        } else {
+          const unload = yield* harness.session.unloadThread!({
+            providerThread,
+            awaitClosed: true,
+          }).pipe(Effect.forkScoped);
+          yield* controller.emitNotification("thread/closed", { threadId: "unrelated-thread" });
+          assert.isTrue(yield* hasPendingBackgroundWork);
 
-      yield* Deferred.succeed(releaseClose, undefined);
-      yield* Fiber.join(unload);
-      yield* harness.awaitEventOf(
-        "turn_item.updated",
-        (e) => e.turnItem.type === "command_execution" && e.turnItem.status === "interrupted",
-      );
-      // A late item/completed after thread/closed must not wake or reopen the command.
-      yield* controller.emitCommand({
-        threadId: nativeThreadId(),
-        turnId: "fake-codex-turn-1",
-        id: "bg-cmd",
-        command: BG_COMMAND,
-        processId: "4242",
-        status: "completed",
-      });
-      assert.isFalse(yield* hasPendingBackgroundWork);
-      assert.isEmpty(continuationRequests);
-    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+          yield* Deferred.succeed(releaseClose, undefined);
+          yield* Fiber.join(unload);
+        }
+        yield* harness.awaitEventOf(
+          "turn_item.updated",
+          (e) => e.turnItem.type === "command_execution" && e.turnItem.status === "interrupted",
+        );
+        // A late item/completed after thread/closed must not wake or reopen the command.
+        yield* controller.emitCommand({
+          threadId: nativeThreadId(),
+          turnId: "fake-codex-turn-1",
+          id: "bg-cmd",
+          command: BG_COMMAND,
+          processId: "4242",
+          status: "completed",
+        });
+        assert.isFalse(yield* hasPendingBackgroundWork);
+        assert.isEmpty(continuationRequests);
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
   it.effect.each([true, "still_running", "thread_unloaded"] as const)(

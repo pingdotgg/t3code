@@ -51,6 +51,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import type * as PlatformError from "effect/PlatformError";
 import * as Result from "effect/Result";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 
 import * as ServerConfig from "../config.ts";
@@ -76,6 +77,14 @@ import { withWorkspaceLease } from "./workspaceLease.ts";
 // to leave Git's server-wide process slots to running threads.
 const REPOSITORY_CONCURRENCY = 4;
 const LAYOUT_COMMAND_TIMEOUT_MS = 600_000;
+
+const isBusy = (error: PlatformError.PlatformError | RemoveEmptyDirectoryError) =>
+  error._tag === "PlatformError"
+    ? error.reason._tag === "Busy"
+    : (error.cause as NodeJS.ErrnoException | undefined)?.code === "EBUSY";
+const busyFolderRetry = Schedule.spaced("100 millis").pipe(
+  Schedule.upTo({ duration: "10 seconds" }),
+);
 
 /** What a new task folder will hold, decided before anything is created. */
 export interface TaskFolderPlan {
@@ -1084,6 +1093,8 @@ const make = Effect.gen(function* () {
       readonly checkUnused?: Effect.Effect<void, TaskFolderError>;
     },
   ) {
+    // Storage cleanup inspects, and tries a busy folder again on its next sweep.
+    const waitWhileBusy = input.inspect === undefined;
     const failed = failedCreations.get(taskFolder.root);
     const laidOut = failed?.layoutStarted ?? true;
     const keepBranchIn = failed?.hadBranch ?? new Set<string>();
@@ -1181,8 +1192,7 @@ const make = Effect.gen(function* () {
           ? undefined
           : input.deleteBranch,
         allowUntracked,
-        // Storage cleanup inspects, and tries a busy folder again on its next sweep.
-        input.inspect === undefined,
+        waitWhileBusy,
       );
       return yield* (
         resumeBranch === undefined
@@ -1229,15 +1239,43 @@ const make = Effect.gen(function* () {
       if (holders.some((holder) => holds(holder, repository.worktreePath))) continue;
       yield* forgetWithin(repository.worktreePath);
     }
+    /** Why `folder` stays, or null once it is gone. */
+    const removeLeftFolder = (
+      folder: string,
+      removeLinked: Effect.Effect<boolean, PlatformError.PlatformError | RemoveEmptyDirectoryError>,
+    ) =>
+      removeLinked.pipe(
+        Effect.catchIf(
+          (error) => !isBusy(error),
+          () => Effect.succeed(false),
+        ),
+        Effect.filterOrElse(
+          (gone) => gone || !input.force || input.inspect !== undefined,
+          // Forced: what is left are files the thread wrote beside the links.
+          () => fileSystem.remove(folder, { recursive: true, force: true }).pipe(Effect.as(true)),
+        ),
+        // An agent that is still exiting holds its working directory on Windows.
+        Effect.retry({
+          while: (error) => waitWhileBusy && isBusy(error),
+          schedule: busyFolderRetry,
+        }),
+        Effect.map((gone) => (gone ? null : "has files that exist only in this folder")),
+        Effect.catch((error) =>
+          Effect.succeed(
+            isBusy(error)
+              ? "is in use by another program"
+              : "has files that exist only in this folder",
+          ),
+        ),
+      );
     const projectPath = taskFolder.projectPath;
     const projectHoldsKept = kept.some((entry) => isWithinRoot(path, entry.path, projectPath));
-    let projectGone = false;
     if (taskFolder.projectIsWorktree) {
       if (projectHoldsKept) {
         if (yield* exists(projectPath))
           kept.push({ path: projectPath, reason: "holds a repository that was kept" });
       } else {
-        projectGone = yield* removeOne({
+        const projectGone = yield* removeOne({
           worktreePath: projectPath,
           repositoryPath: taskFolder.projectRoot,
         });
@@ -1245,32 +1283,21 @@ const make = Effect.gen(function* () {
       }
     } else if (!projectHoldsKept) {
       // A folder that stays keeps its links: restoring relinks only a folder that is gone.
-      projectGone = yield* holdsOnlyLinks(projectPath).pipe(
-        Effect.flatMap((onlyLinks) =>
-          onlyLinks ? removeLinks(projectPath) : Effect.succeed(false),
+      const reason = yield* removeLeftFolder(
+        projectPath,
+        holdsOnlyLinks(projectPath).pipe(
+          Effect.flatMap((onlyLinks) =>
+            onlyLinks ? removeLinks(projectPath) : Effect.succeed(false),
+          ),
         ),
-        Effect.orElseSucceed(() => false),
       );
-      if (!projectGone && input.force && input.inspect === undefined) {
-        // Forced: what is left are files the thread wrote beside the links.
-        projectGone = yield* fileSystem.remove(projectPath, { recursive: true, force: true }).pipe(
-          Effect.as(true),
-          Effect.orElseSucceed(() => false),
-        );
-      }
-      if (projectGone) removed.push(projectPath);
-      else kept.push({ path: projectPath, reason: "has files that exist only in this folder" });
+      if (reason === null) removed.push(projectPath);
+      else kept.push({ path: projectPath, reason });
     }
     if (kept.length === 0) {
-      let rootGone = yield* removeLinks(taskFolder.root).pipe(Effect.orElseSucceed(() => false));
-      if (!rootGone && input.force && input.inspect === undefined) {
-        rootGone = yield* fileSystem.remove(taskFolder.root, { recursive: true, force: true }).pipe(
-          Effect.as(true),
-          Effect.orElseSucceed(() => false),
-        );
-      }
-      if (!rootGone) {
-        kept.push({ path: taskFolder.root, reason: "has files that exist only in this folder" });
+      const reason = yield* removeLeftFolder(taskFolder.root, removeLinks(taskFolder.root));
+      if (reason !== null) {
+        kept.push({ path: taskFolder.root, reason });
       } else if (input.forget) {
         yield* store.remove(taskFolder.root);
         failedCreations.delete(taskFolder.root);

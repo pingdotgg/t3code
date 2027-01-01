@@ -6998,56 +6998,55 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
 
         // Unloading an idle thread kills its terminals without completing
         // their command items, while the shared provider session stays alive.
+        const closeNativeThread = Effect.fn("CodexAdapter.closeNativeThread")(function* (
+          nativeThreadId: string,
+        ) {
+          const closing = threadClosings.get(nativeThreadId);
+          threadClosings.delete(nativeThreadId);
+          loadedConfig.delete(nativeThreadId);
+          endMcpStartupLoad(nativeThreadId);
+          const closedThread = rootProviderThreads.get(nativeThreadId);
+          if (closedThread !== undefined) threadCwds.delete(closedThread.id);
+          yield* endOrphanTurn(nativeThreadId);
+          if (closing !== undefined) yield* Deferred.succeed(closing, undefined);
+          yield* Effect.gen(function* () {
+            const completedAt = yield* DateTime.now;
+            for (const context of (yield* Ref.get(settledTurns)).values()) {
+              if (context.providerThread.nativeThreadRef?.nativeId !== nativeThreadId) continue;
+              const commands = (yield* Ref.get(runningCommandItemsByTurn)).get(
+                context.nativeTurnId,
+              );
+              const cancelled = (yield* Ref.get(unknownOutcomeCommandItemsByTurn)).get(
+                context.nativeTurnId,
+              );
+              context.closedCommandItemIds = new Set([
+                ...(context.closedCommandItemIds ?? []),
+                ...(commands?.keys() ?? []),
+                ...(cancelled ?? []),
+              ]);
+              yield* terminalizeRunningCommandItems(
+                context,
+                context.nativeTurnId,
+                "interrupted",
+                completedAt,
+              );
+              yield* Ref.update(runningCommandItemsByTurn, (current) => {
+                const updated = new Map(current);
+                updated.delete(context.nativeTurnId);
+                return updated;
+              });
+              yield* Ref.update(unknownOutcomeCommandItemsByTurn, (current) => {
+                const updated = new Map(current);
+                updated.delete(context.nativeTurnId);
+                return updated;
+              });
+              yield* clearImageWork(context);
+              yield* releaseSettledTurnIfIdle(context.nativeTurnId);
+            }
+          }).pipe(Effect.orDie, turnTerminalizationPermit.withPermits(1));
+        });
         yield* client.handleServerNotification("thread/closed", (payload) =>
-          Effect.gen(function* () {
-            const closing = threadClosings.get(payload.threadId);
-            threadClosings.delete(payload.threadId);
-            loadedConfig.delete(payload.threadId);
-            endMcpStartupLoad(payload.threadId);
-            const closedThread = rootProviderThreads.get(payload.threadId);
-            if (closedThread !== undefined) threadCwds.delete(closedThread.id);
-            yield* endOrphanTurn(payload.threadId);
-            if (closing !== undefined) yield* Deferred.succeed(closing, undefined);
-          }).pipe(
-            Effect.andThen(
-              Effect.gen(function* () {
-                const completedAt = yield* DateTime.now;
-                for (const context of (yield* Ref.get(settledTurns)).values()) {
-                  if (context.providerThread.nativeThreadRef?.nativeId !== payload.threadId)
-                    continue;
-                  const commands = (yield* Ref.get(runningCommandItemsByTurn)).get(
-                    context.nativeTurnId,
-                  );
-                  const cancelled = (yield* Ref.get(unknownOutcomeCommandItemsByTurn)).get(
-                    context.nativeTurnId,
-                  );
-                  context.closedCommandItemIds = new Set([
-                    ...(context.closedCommandItemIds ?? []),
-                    ...(commands?.keys() ?? []),
-                    ...(cancelled ?? []),
-                  ]);
-                  yield* terminalizeRunningCommandItems(
-                    context,
-                    context.nativeTurnId,
-                    "interrupted",
-                    completedAt,
-                  );
-                  yield* Ref.update(runningCommandItemsByTurn, (current) => {
-                    const updated = new Map(current);
-                    updated.delete(context.nativeTurnId);
-                    return updated;
-                  });
-                  yield* Ref.update(unknownOutcomeCommandItemsByTurn, (current) => {
-                    const updated = new Map(current);
-                    updated.delete(context.nativeTurnId);
-                    return updated;
-                  });
-                  yield* clearImageWork(context);
-                  yield* releaseSettledTurnIfIdle(context.nativeTurnId);
-                }
-              }).pipe(Effect.orDie, turnTerminalizationPermit.withPermits(1)),
-            ),
-          ),
+          closeNativeThread(payload.threadId),
         );
 
         yield* client.handleServerNotification("item/autoApprovalReview/completed", (payload) =>
@@ -10875,12 +10874,8 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 // minutes. An archive ends them before it answers; the session stays in the user's
                 // history because it is unarchived again.
                 yield* client.request("thread/archive", { threadId: nativeThreadId });
-                loadedConfig.delete(nativeThreadId);
-                endMcpStartupLoad(nativeThreadId);
-                // No thread/closed follows an archive, and an earlier unsubscribe may await one.
-                const closing = threadClosings.get(nativeThreadId);
-                threadClosings.delete(nativeThreadId);
-                if (closing !== undefined) yield* Deferred.succeed(closing, undefined);
+                // No thread/closed follows an archive.
+                yield* closeNativeThread(nativeThreadId);
                 yield* client.request("thread/unarchive", { threadId: nativeThreadId });
               } else {
                 const closing = yield* unsubscribeNativeThread(nativeThreadId);

@@ -21,6 +21,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as PlatformError from "effect/PlatformError";
 import * as Queue from "effect/Queue";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
@@ -43,13 +44,17 @@ import { withWorkspaceLease } from "./workspaceLease.ts";
 
 const threadId = ThreadId.make("thread:task-folders");
 
-const layerFor = (state: TaskFoldersTestState, policy?: ManagedPolicyDocument) =>
+const layerFor = (
+  state: TaskFoldersTestState,
+  policy?: ManagedPolicyDocument,
+  layerPlatform: typeof NodeServices.layer = NodeServices.layer,
+) =>
   layerTaskFoldersWithGit(state, policy).pipe(
     Layer.provideMerge(ProjectionStore.layer.pipe(Layer.provide(SqlitePersistence.layerMemory))),
     Layer.provideMerge(
       GitVcsDriver.layer.pipe(
         Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "t3-task-folders-" })),
-        Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+        Layer.provideMerge(Layer.mergeAll(layerPlatform, NodeCrypto.layer)),
       ),
     ),
   );
@@ -113,9 +118,10 @@ const withState = <A, E>(
     state: TaskFoldersTestState,
   ) => Effect.Effect<A, E, Layer.Success<ReturnType<typeof layerFor>> | Scope.Scope>,
   policy?: ManagedPolicyDocument,
+  layerPlatform?: typeof NodeServices.layer,
 ) => {
   const state: TaskFoldersTestState = { workspaceRoot: "/unset", trackedFolders: [], thread: null };
-  return test(state).pipe(Effect.provide(layerFor(state, policy)), Effect.scoped);
+  return test(state).pipe(Effect.provide(layerFor(state, policy, layerPlatform)), Effect.scoped);
 };
 
 it.live("lays a plain wrapper out as links around its repositories' worktrees", () =>
@@ -193,6 +199,48 @@ it.live("lays a plain wrapper out as links around its repositories' worktrees", 
     }),
   ),
 );
+
+// Windows refuses to delete a folder while it is the working directory of a process that is exiting.
+it.live("removes a plain project's folder that a stopped agent still holds for a moment", () => {
+  let heldFolder: string | undefined;
+  const layerHeldFolder = Layer.effect(
+    FileSystem.FileSystem,
+    Effect.map(FileSystem.FileSystem, (fileSystem) =>
+      FileSystem.make({
+        ...fileSystem,
+        remove: (target, options) => {
+          if (target !== heldFolder) return fileSystem.remove(target, options);
+          heldFolder = undefined;
+          return Effect.fail(
+            PlatformError.systemError({ _tag: "Busy", module: "FileSystem", method: "remove" }),
+          );
+        },
+      }),
+    ),
+  ).pipe(Layer.provideMerge(NodeServices.layer));
+  return withState(
+    (state) =>
+      Effect.gen(function* () {
+        const { fileSystem, path, tmp, repository } = yield* fixture;
+        const api = yield* repository("shop/api");
+        state.workspaceRoot = path.join(tmp, "shop");
+        state.trackedFolders = tracked(api);
+        const { root } = (yield* create("feature", [{ path: api }])).taskFolder;
+        yield* fileSystem.writeFileString(path.join(root, "draft.md"), "mine\n");
+        const taskFolders = yield* TaskFolders.TaskFolders;
+        heldFolder = root;
+        yield* taskFolders.removeWorktree({
+          cwd: state.workspaceRoot,
+          path: root,
+          force: true,
+          projectCommands: "permitted",
+        });
+        assert.isFalse(yield* fileSystem.exists(root));
+      }),
+    undefined,
+    layerHeldFolder,
+  );
+});
 
 const byName = (left: { readonly name: string }, right: { readonly name: string }) =>
   left.name.localeCompare(right.name);
