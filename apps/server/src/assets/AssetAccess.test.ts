@@ -394,6 +394,22 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
           expect(yield* resolveAsset(url, name), name).toBeNull();
         }
       }
+
+      // Reloading an unchanged page keeps its URL, so an edited stylesheet must not come from cache.
+      const style = Effect.fn(function* (ifNoneMatch?: string) {
+        const asset = yield* resolveAsset(token, "style.css");
+        if (asset?.kind !== "file") throw new Error("Expected the stylesheet");
+        return HttpServerResponse.toWeb(
+          yield* assetFileResponse(asset, undefined, undefined, "GET", false, { ifNoneMatch }),
+        );
+      });
+      const first = yield* style();
+      const etag = first.headers.get("etag") ?? undefined;
+      expect(first.headers.get("cache-control")).toBe("private, no-cache");
+      expect((yield* style(etag)).status).toBe(304);
+      yield* fs.writeFileString(path.join(site, "style.css"), "edited stylesheet");
+      expect((yield* style(etag)).status).toBe(200);
+
       const download = yield* tokenFor({ ...page, disposition: "attachment" });
       const hidden = yield* tokenFor({ ...page, path: path.join(site, ".index.html") });
       const relative = yield* tokenFor({ ...page, path: path.relative(workspaceRoot, entry) });

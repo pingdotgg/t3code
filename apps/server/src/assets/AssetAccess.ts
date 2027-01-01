@@ -225,6 +225,8 @@ export type ResolvedAsset =
       readonly mimeType?: string;
       readonly file?: OpenMediaFile;
       readonly renderIntent?: "mcp-app" | "file-preview";
+      /** The file can change while its signed URL stays the same. */
+      readonly revalidate?: boolean;
       readonly mcpAppDocumentProof?: string;
     }
   | {
@@ -1224,7 +1226,9 @@ export const resolveAsset = Effect.fn("AssetAccess.resolveAsset")(function* (
       // The folder itself may have become a link since the URL was signed.
       if (!dependency || !isWithinRoot(path, dependency, directory)) return null;
       const file = yield* openMediaFile(dependency).pipe(Effect.orElseSucceed(() => null));
-      return file ? ({ kind: "file", path: dependency, file } satisfies ResolvedAsset) : null;
+      return file
+        ? ({ kind: "file", path: dependency, file, revalidate: true } satisfies ResolvedAsset)
+        : null;
     }
     const canonicalFile = yield* resolveCanonicalFile(claims.filePath).pipe(
       Effect.tapError((cause) =>
