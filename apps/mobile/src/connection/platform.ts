@@ -4,7 +4,10 @@ import {
   ConnectionTransientError,
   Wakeups,
 } from "@t3tools/client-runtime/connection";
-import { managedRelayAccountChanges, managedRelaySessionAtom } from "@t3tools/client-runtime/relay";
+import {
+  managedRelayCredentialWakeups,
+  managedRelaySessionAtom,
+} from "@t3tools/client-runtime/relay";
 import * as Clock from "effect/Clock";
 import { translatableDetail } from "@t3tools/client-runtime/errors";
 import { msg } from "gt-react-native";
@@ -61,9 +64,7 @@ const layerWakeups = Wakeups.layer({
           (subscription) => Effect.sync(() => subscription.remove()),
         ).pipe(Effect.asVoid),
       ),
-      managedRelayAccountChanges(appAtomRegistry).pipe(
-        Stream.map(() => "credentials-changed" as const),
-      ),
+      managedRelayCredentialWakeups(appAtomRegistry),
       networkPathChanges,
     ],
     { concurrency: "unbounded" },
@@ -73,6 +74,8 @@ const layerWakeups = Wakeups.layer({
 const layerCapabilities = Layer.effectContext(
   Effect.gen(function* () {
     const storage = yield* MobileStorage.MobileStorage;
+    // Ahead of the first connect, whose socket carries its token in headers only if this is there.
+    yield* storage.loadOrCreateAnalyticsDeviceId.pipe(Effect.ignore, Effect.forkScoped);
     return Context.make(
       ClientCapabilities.CloudSession,
       ClientCapabilities.CloudSession.of({

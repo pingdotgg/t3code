@@ -87,6 +87,7 @@ import { ProviderDriverError } from "@t3tools/provider-core/server/errors";
 import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
 import { makeManualOnlyProviderMaintenanceCapabilities } from "@t3tools/provider-core/server/maintenanceResolver";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
+import { buildUnavailableProviderSnapshot } from "./unavailableProviderSnapshot.ts";
 import * as ProviderHostPathWatcher from "./ProviderHostPathWatcher.ts";
 import { runUnlessUpdating } from "./providerMaintenanceCommandCoordinator.ts";
 import * as DesktopTelemetryReceiver from "../resourceTelemetry/DesktopTelemetryReceiver.ts";
@@ -576,6 +577,7 @@ const layerDefaultCodexAndSecrets = Layer.mergeAll(
   ServerSecretStore.layer,
   CodexInstallation.CodexInstallation.layer.pipe(
     Layer.provide(Layer.succeed(HostProcess.Environment, {})),
+    Layer.provide(ServerSettingsModule.layerTest()),
   ),
 ).pipe(
   Layer.provide(
@@ -1488,6 +1490,32 @@ it.layer(
         message: "Pi is available, but T3 Code could not refresh its models and commands.",
       } satisfies ServerProvider;
 
+      it("clears default options after a completed Pi refresh but not a failed one", () => {
+        const thinking = createModelCapabilities({
+          optionDescriptors: [
+            selectDescriptor("thinking", "Thinking", [{ id: "high", label: "High" }]),
+          ],
+        });
+        const plain = createModelCapabilities({ optionDescriptors: [] });
+        const previous = {
+          ...cachedProvider,
+          models: [{ ...defaultModel, capabilities: thinking }],
+        } satisfies ServerProvider;
+        const completed = {
+          ...cachedProvider,
+          models: [{ ...defaultModel, capabilities: plain }],
+        } satisfies ServerProvider;
+
+        assert.deepStrictEqual(
+          ProviderRegistry.mergeProviderSnapshot(previous, failedProvider).models[0]?.capabilities,
+          thinking,
+        );
+        assert.deepStrictEqual(
+          ProviderRegistry.mergeProviderSnapshot(previous, completed).models,
+          completed.models,
+        );
+      });
+
       it("retains Pi inventories during incomplete probes without restoring removed custom models", () => {
         const incompleteProviders = [
           pendingProvider,
@@ -2021,6 +2049,104 @@ it.layer(
           merged,
         );
       });
+
+      it.effect.each([
+        { name: "after boot", duringBoot: false },
+        { name: "while the registry boots", duringBoot: true },
+      ])("keeps the saved account and models when secrets arrive $name", ({ duringBoot }) =>
+        Effect.gen(function* () {
+          const { providerStatusCacheDir } = yield* ServerConfig.ServerConfig;
+          const { instanceId, driver } = signedIn;
+          const filePath = yield* resolveProviderStatusCachePath({
+            cacheDir: providerStatusCacheDir,
+            instanceId,
+          });
+          yield* writeProviderStatusCache({ filePath, provider: signedIn });
+
+          const instance = {
+            instanceId,
+            driverKind: driver,
+            continuationIdentity: { driverKind: driver, continuationKey: "antigravity" },
+            displayName: undefined,
+            enabled: true,
+            snapshot: {
+              resolveMaintenance: () =>
+                Effect.succeed(
+                  makeManualOnlyProviderMaintenanceCapabilities({
+                    provider: driver,
+                    packageName: null,
+                  }),
+                ),
+              getSnapshot: Effect.succeed(restartProbe),
+              refresh: Effect.succeed(restartProbe),
+              streamChanges: Stream.empty,
+              applyUsageLimits: () => Effect.void,
+            },
+            orchestrationAdapter: {} as ProviderInstance["orchestrationAdapter"],
+            textGeneration: {} as ProviderInstance["textGeneration"],
+          } satisfies ProviderInstance;
+          const readingSecrets = yield* buildUnavailableProviderSnapshot({
+            driverKind: driver,
+            instanceId,
+            reason: "Reading secrets…",
+          });
+          const live = yield* Ref.make(false);
+          const instanceChanges = yield* PubSub.unbounded<void>();
+
+          yield* Effect.gen(function* () {
+            const registry = yield* ProviderRegistry.ProviderRegistry;
+            if (!duringBoot) {
+              assert.strictEqual((yield* registry.getProviders)[0]?.availability, "unavailable");
+
+              const probed = yield* awaitPersistedProvider(registry, restartProbe.checkedAt);
+              yield* Effect.yieldNow;
+              yield* Ref.set(live, true);
+              yield* PubSub.publish(instanceChanges, undefined);
+              yield* Fiber.join(probed);
+            }
+
+            const saved = { auth: signedIn.auth, models: signedIn.models };
+            const pick = (provider: ServerProvider | undefined) => ({
+              auth: provider?.auth,
+              models: provider?.models,
+            });
+            assert.deepStrictEqual(pick((yield* registry.getProviders)[0]), saved);
+            assert.deepStrictEqual(pick(yield* readProviderStatusCache(filePath)), saved);
+          }).pipe(
+            Effect.provide(
+              ProviderRegistry.layer.pipe(
+                Layer.provide(
+                  Layer.succeed(ProviderInstanceRegistry.ProviderInstanceRegistry, {
+                    getInstance: (id) =>
+                      Ref.get(live).pipe(
+                        Effect.map((isLive) =>
+                          isLive && id === instanceId ? instance : undefined,
+                        ),
+                      ),
+                    listInstances: Ref.get(live).pipe(
+                      Effect.map((isLive) => (isLive ? [instance] : [])),
+                      Effect.tap(() => (duringBoot ? Ref.set(live, true) : Effect.void)),
+                    ),
+                    listUnavailable: Ref.get(live).pipe(
+                      Effect.map((isLive) => (isLive ? [] : [readingSecrets])),
+                    ),
+                    streamChanges: Stream.fromPubSub(instanceChanges),
+                    subscribeChanges: PubSub.subscribe(instanceChanges),
+                  }),
+                ),
+                Layer.provide(layerUnusedMutator),
+              ),
+            ),
+            Effect.scoped,
+          );
+        }).pipe(
+          Effect.provide(
+            ServerConfig.layerTest(process.cwd(), {
+              prefix: "t3-antigravity-deferred-secrets-",
+            }).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+          ),
+        ),
+      );
     });
 
     it("fills missing capabilities from the previous provider snapshot", () => {
@@ -2589,10 +2715,60 @@ it.layer(
           yield* h.registry.refreshWorkspaceSnapshot({
             instanceId,
             cwd: "/workspace",
-            modelsOnly: true,
+            modelLookup: "list",
           });
           assert.equal(yield* Queue.size(h.scans), 0);
           assert.isUndefined(yield* h.skillsOf("/workspace"));
+        }),
+    );
+
+    it.effect(
+      "rechecks a rejected option even when a model list would reuse the machine catalog",
+      () =>
+        Effect.gen(function* () {
+          const h = yield* makeWorkspaceRescanHarness;
+          const cwd = "/workspace";
+          const instanceId = h.first.instance.instanceId;
+          yield* Ref.set(h.instances, [
+            { ...h.first.instance, needsWorkspaceModelScan: () => Effect.succeed(false) },
+          ]);
+          yield* h.registry.refreshWorkspaceSnapshot({ instanceId, cwd, modelLookup: "list" });
+          assert.equal(yield* Queue.size(h.scans), 0);
+
+          const retry = yield* h.registry
+            .refreshWorkspaceSnapshot({
+              instanceId,
+              cwd,
+              modelLookup: "recheck",
+            })
+            .pipe(Effect.forkChild);
+          const complete = yield* Effect.raceFirst(
+            h.nextScan(cwd),
+            Fiber.join(retry).pipe(Effect.andThen(Effect.die("skipped the option recheck"))),
+          );
+          yield* complete("before", [
+            { slug: "project", name: "Project", isCustom: false, capabilities: null },
+          ]);
+          assert.equal(
+            (yield* Fiber.join(retry))[0]?.workspaceSnapshots?.[0]?.models?.[0]?.slug,
+            "project",
+          );
+
+          // Once the config is gone, a list must clear the expired override.
+          yield* TestClock.adjust("6 minutes");
+          const listing = yield* h.registry
+            .refreshWorkspaceSnapshot({
+              instanceId,
+              cwd,
+              modelLookup: "list",
+            })
+            .pipe(Effect.forkChild);
+          const finish = yield* Effect.raceFirst(
+            h.nextScan(cwd),
+            Fiber.join(listing).pipe(Effect.andThen(Effect.die("returned stale folder models"))),
+          );
+          yield* finish("after");
+          assert.isUndefined((yield* Fiber.join(listing))[0]?.workspaceSnapshots?.[0]?.models);
         }),
     );
 

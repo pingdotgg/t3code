@@ -34,6 +34,7 @@ import {
 import { imageMimeType } from "@t3tools/shared/image";
 import { uuidv4 } from "./uuid";
 import {
+  attachmentUploadAdvice,
   attachmentUploadError,
   type AttachmentUploadError,
 } from "@t3tools/client-runtime/state/attachment-uploads";
@@ -274,12 +275,15 @@ async function uploadFileBytes(
       throw new ConnectionTransientError({
         reason: "transport",
         detail: cause instanceof Error ? cause.message : String(cause),
+        i18nMessage: [msg("Check the connection and try again.")],
       });
     } finally {
       clearTimeout(stallTimer);
     }
     if (result.status < 200 || result.status >= 300) {
-      const detail = msg`Upload failed for '${{ name: attachment.name }}' (${{ status: String(result.status) }}).`;
+      const detail =
+        attachmentUploadAdvice(result.status) ??
+        msg`Upload failed for '${{ name: attachment.name }}' (${{ status: String(result.status) }}).`;
       if (RETRYABLE_UPLOAD_STATUSES.has(result.status)) {
         throw new ConnectionTransientError({
           reason: "remote-unavailable",

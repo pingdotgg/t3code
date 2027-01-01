@@ -1205,6 +1205,53 @@ const currentPathListing = Effect.fnUntraced(function* (
   return yield* Cache.get(listings, directory);
 });
 
+const PLAIN_NAME_PATTERN = /^[ -~]*$/;
+// Reading a directory of several thousand names costs more than the probes it saves.
+const PATH_SCAN_DIRECTORY_MAX_BYTES = 128 * 1024;
+
+// Lowercased names, or undefined for a directory whose commands must be probed.
+const scanPathDirectory = Effect.fnUntraced(
+  function* (directory: string) {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const { size } = yield* fileSystem.stat(directory);
+    if (size > PATH_SCAN_DIRECTORY_MAX_BYTES) return undefined;
+    const entries = yield* fileSystem.readDirectory(directory);
+    // On a case-insensitive filesystem a non-ASCII name can fold to an ASCII command in ways JS does not.
+    return entries.every((entry) => PLAIN_NAME_PATTERN.test(entry))
+      ? new Set(entries.map((entry) => entry.toLowerCase()))
+      : undefined;
+  },
+  // Other failures, such as a directory that is searchable but not readable, prove nothing.
+  Effect.catch((error) =>
+    Effect.succeed(error.reason._tag === "NotFound" ? NO_DIRECTORY_NAMES : undefined),
+  ),
+);
+
+const makePathScanIndex = Cache.make({
+  lookup: scanPathDirectory,
+  capacity: PATH_DIRECTORY_LISTINGS_MAX_ENTRIES,
+  requireServicesAt: "lookup",
+});
+
+const PathScanIndex = Context.Reference<Effect.Success<typeof makePathScanIndex> | undefined>(
+  "@t3tools/shared/shell/PathScanIndex",
+  { defaultValue: () => undefined },
+);
+
+/**
+ * On Linux, lists each absolute PATH directory at most once while `scan` runs, so its many command
+ * lookups probe only names that exist. Only for one bounded scan: listings are never rechecked.
+ */
+export const withPathScanIndex = Effect.fnUntraced(function* <A, E, R>(
+  scan: Effect.Effect<A, E, R>,
+  env: NodeJS.ProcessEnv,
+) {
+  // WSL's PATH includes Windows folders, which are large and slow to list.
+  const isWsl = env.WSL_DISTRO_NAME !== undefined || env.WSL_INTEROP !== undefined;
+  if ((yield* HostProcess.Platform) !== "linux" || isWsl) return yield* scan;
+  return yield* Effect.provideService(scan, PathScanIndex, yield* makePathScanIndex);
+});
+
 // Called within the traced command resolvers.
 const findOnPath = Effect.fnUntraced(function* (
   pathValue: string,
@@ -1227,13 +1274,20 @@ const findOnPath = Effect.fnUntraced(function* (
       .split(pathDelimiterForPlatform(platform))
       .find((entry) => entry === "" || entry === ".") === "";
 
-  // Only Windows multiplies the candidates per directory; elsewhere a listing saves no probe.
+  // Only Windows multiplies the candidates per directory; elsewhere a listing saves probes only
+  // across the lookups of one scan.
   const listings = platform === "win32" ? yield* PathDirectoryListings : undefined;
+  const scanIndex = platform === "win32" ? undefined : yield* PathScanIndex;
   const matches: string[] = [];
   for (const pathEntry of pathEntries) {
     const listing = listings && (yield* currentPathListing(listings, pathEntry));
+    // `path.join` normalizes `..`, so list the directory the probe below reads.
+    const names =
+      scanIndex && path.isAbsolute(pathEntry)
+        ? yield* Cache.get(scanIndex, path.join(pathEntry))
+        : listing?.names;
     for (const candidate of candidateProbeOrder(commandCandidates, listing?.listedByLower)) {
-      if (isAbsentFromListing(listing?.names, candidate)) continue;
+      if (isAbsentFromListing(names, candidate)) continue;
       // Probe what is returned: other relative entries stay relative, since the cached cwd
       // spelling goes stale when the directory is renamed.
       const match =

@@ -23,6 +23,7 @@ import { useMessages } from "../../i18n/messages.ts";
 import { useInspectorPane } from "../../navigation/splitView.ts";
 import { useFilesystemReadAccess } from "../../state/filesystem.ts";
 import { formatQueryError } from "../../state/forge.ts";
+import { usePullRefresh } from "../../lib/usePullRefresh.ts";
 import { useOptionalAtomValue } from "../../state/optionalAtom.ts";
 import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
@@ -212,10 +213,12 @@ function initialExpandedSet(
   return expanded;
 }
 
-function ThreadFilesBrowser(props: {
+export function ThreadFilesBrowser(props: {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
   readonly initialDirectory: string;
+  /** An absolute folder to list instead of the thread's workspace. */
+  readonly linkedDirectory?: string;
   readonly selectedPath?: string | null;
   readonly onOpenFile: (path: string) => void;
 }) {
@@ -227,7 +230,8 @@ function ThreadFilesBrowser(props: {
     environmentId: props.environmentId,
     threadId: props.threadId,
   }));
-  const { cwd, projectName } = useThreadWorkspace(threadRef);
+  const { cwd: workspaceRoot, projectName } = useThreadWorkspace(threadRef);
+  const cwd = props.linkedDirectory ?? workspaceRoot;
   const m = useMessages();
   const access = useFilesystemReadAccess(props.environmentId);
   const [query, setQuery] = useState("");
@@ -556,20 +560,25 @@ function ThreadFilesBrowser(props: {
     props.selectedPath,
   ]);
 
-  const refresh = () => {
-    if (rootAtom !== null) appAtomRegistry.refresh(rootAtom);
-    if (searchAtom !== null) appAtomRegistry.refresh(searchAtom);
+  const pull = usePullRefresh(async () => {
     for (const dir of expandedPaths) loadDirectory(dir, true);
-  };
+    const options = { refresh: true, reportFailure: false, reportDefect: false };
+    await Promise.all([
+      rootAtom === null ? null : executeAtomQuery(appAtomRegistry, rootAtom, options),
+      searchAtom === null ? null : executeAtomQuery(appAtomRegistry, searchAtom, options),
+    ]);
+  });
 
+  const titleDirectory = props.linkedDirectory ?? props.initialDirectory;
   const title =
-    props.initialDirectory !== "" && inspectorPane === null
-      ? fileBasename(props.initialDirectory)
+    titleDirectory !== "" && inspectorPane === null
+      ? fileBasename(titleDirectory)
       : m(msg({ context: "screen title, workspace files" })`Files`);
   const subtitle =
-    props.initialDirectory !== "" && inspectorPane === null
+    props.linkedDirectory ??
+    (props.initialDirectory !== "" && inspectorPane === null
       ? `${projectName} · ${props.initialDirectory}`
-      : projectName;
+      : projectName);
 
   return (
     <FileTreeHandlersContext.Provider value={rowHandlers}>
@@ -597,7 +606,7 @@ function ThreadFilesBrowser(props: {
             // Android screens draw under the navigation bar; iOS lists inset themselves.
             bottom: listBottomPadding,
           }}
-          refreshControl={{ refreshing: false, onRefresh: refresh }}
+          refreshControl={pull}
           layout={{ flex: 1 }}
         />
       </View>
