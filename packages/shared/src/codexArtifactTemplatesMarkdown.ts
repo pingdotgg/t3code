@@ -18,33 +18,28 @@ const plainText = (text: string) =>
  * stays one document, so its link references, image gallery and quotes still span the template.
  */
 export function markdownWithCodexArtifactTemplateNames(markdown: string, resolve: M): string {
-  if (!markdown.includes("::artifact-template{")) return markdown;
+  const last = markdown.lastIndexOf("::artifact-template{");
+  if (last < 0) return markdown;
 
-  const candidates = [...markdown.matchAll(TEMPLATE_LINE)];
-  const last = candidates.at(-1);
-  if (!last) return markdown;
-
-  // A flush-left directive can only be hidden by raw HTML or a code fence. Indented ones
-  // also depend on the surrounding list and paragraph.
-  const source = markdown.slice(0, last.index + last[0].length);
-  const offsets =
-    candidates.some((match) => match[1]) || /<|`{3}|~{3}/.test(source)
-      ? codexArtifactTemplateOffsets(source)
-      : undefined;
-
-  let result = "";
-  let copied = 0;
-  for (const match of candidates) {
-    const prefix = match[1]!;
-    if (offsets && !offsets.has(match.index + prefix.length)) continue;
-    const [segment] = splitCodexArtifactTemplateMarkdown(match[2]!);
-    if (segment?.kind !== "artifact-template") continue;
-    const { displayName, artifactKind } = segment.template;
-    // A directive ends the paragraph above it; the text that replaces it needs a blank line to.
-    const gap = prefix.trim() === "" ? "\n" : "";
-    const label = codexArtifactTemplatePresentationLabel(artifactKind, resolve);
-    result += `${markdown.slice(copied, match.index)}${gap}${prefix}**${plainText(displayName)}**  \n${label}${gap}`;
-    copied = match.index + match[0].length;
-  }
-  return result + markdown.slice(copied);
+  // Only HTML, fences and container prefixes need block context. Skip the streaming tail.
+  const end = markdown.slice(last).search(/[\r\n]/);
+  const source = end < 0 ? markdown : markdown.slice(0, last + end);
+  const checkBlocks = /<|`{3}|~{3}/.test(source);
+  let offsets: Set<number> | undefined;
+  return markdown.replace(
+    TEMPLATE_LINE,
+    (line, prefix: string, directive: string, start: number) => {
+      if (prefix || checkBlocks) {
+        offsets ??= codexArtifactTemplateOffsets(source);
+        if (!offsets.has(start + prefix.length)) return line;
+      }
+      const [segment] = splitCodexArtifactTemplateMarkdown(directive);
+      if (segment?.kind !== "artifact-template") return line;
+      const { displayName, artifactKind } = segment.template;
+      // A directive ends the paragraph above it; the text that replaces it needs a blank line to.
+      const gap = prefix.trim() === "" ? "\n" : "";
+      const label = codexArtifactTemplatePresentationLabel(artifactKind, resolve);
+      return `${gap}${prefix}**${plainText(displayName)}**  \n${label}${gap}`;
+    },
+  );
 }
