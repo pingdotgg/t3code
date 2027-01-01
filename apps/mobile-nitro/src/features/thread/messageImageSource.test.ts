@@ -6,11 +6,12 @@ import { decodeDataImageUri, decodeInlineSvgDataUrl } from "../../ui/dataImageUr
 import { galleryAssetUrl } from "../forge/forgeMediaSource.ts";
 import {
   extractInlineMarkdownImageUrls,
+  markdownParts,
   rewriteInlineMarkdownImageUrls,
 } from "../markdown/markdownDocument.ts";
 import {
   buildMessageImageGallery,
-  inlineImageHref,
+  createImageHrefResolver,
   resolveMessageMedia,
 } from "./messageImageSource.ts";
 
@@ -204,15 +205,20 @@ describe("resolveMessageMedia", () => {
 });
 
 describe("buildMessageImageGallery", () => {
-  it("opens signed HTML list images at their original gallery positions", () => {
-    const text = '- <img src="./before.png">\n- <img src="./after.png">';
+  it("opens standalone and listed copies of a signed image at the same gallery position", () => {
+    const text =
+      '<img src="./before.png">\n\n- <img src="./before.png">\n- <img src="./after.png">';
     const images = extractInlineMarkdownImageUrls(text).map((url) => ({ url, alt: "" }));
     const gallery = buildMessageImageGallery(images, baseContext);
     const signed = new Map(images.map(({ url }, i) => [url, `https://env/signed/${i}`]));
-    const rendered = rewriteInlineMarkdownImageUrls(text, signed);
-    const taps = extractInlineMarkdownImageUrls(rendered);
-    expect(taps).toEqual([...signed.values()]);
-    expect(taps.map((url) => gallery.indexByUrl.get(inlineImageHref(url, signed)))).toEqual([0, 1]);
+    const [block, list] = markdownParts(rewriteInlineMarkdownImageUrls(text, signed));
+    if (block?.kind !== "image" || list?.kind !== "markdown") {
+      throw new Error("Expected image and list");
+    }
+    const taps = [block.image.url, ...extractInlineMarkdownImageUrls(list.text)];
+    expect(taps).toEqual(["https://env/signed/0", ...signed.values()]);
+    const originalHref = createImageHrefResolver(signed);
+    expect(taps.map((url) => gallery.indexByUrl.get(originalHref(url)))).toEqual([0, 0, 1]);
   });
 
   it("keeps a direct fallback for every forge image when signing fails", () => {

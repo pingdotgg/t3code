@@ -122,7 +122,7 @@ import {
 } from "./messageLinks.ts";
 import {
   buildMessageImageGallery,
-  inlineImageHref,
+  createImageHrefResolver,
   type MessageImageContext,
   type MessageImageGallery,
   type ResolvedMessageMedia,
@@ -877,10 +877,11 @@ function InlineResolvedMarkdown(props: {
     [props.text, signedByHref],
   );
 
+  const originalHref = useMemo(() => createImageHrefResolver(signedByHref), [signedByHref]);
   const { onImagePress } = props;
   const handleImagePress = useCallback(
-    (url: string) => onImagePress(inlineImageHref(url, signedByHref)),
-    [onImagePress, signedByHref],
+    (url: string) => onImagePress(originalHref(url)),
+    [onImagePress, originalHref],
   );
 
   return (
@@ -907,7 +908,9 @@ function InlineResolvedMarkdown(props: {
         variant={props.variant}
         windowsDrivePaths={props.windowsDrivePaths}
         onImagePress={handleImagePress}
-        renderImage={props.renderImage}
+        renderImage={(image, index) =>
+          props.renderImage({ ...image, url: originalHref(image.url) }, index)
+        }
         renderTemplate={props.renderTemplate}
       />
     </>

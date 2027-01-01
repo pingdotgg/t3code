@@ -215,12 +215,13 @@ export function resolveMessageMedia(
   };
 }
 
-/** Native inline images report the signed destination, but the gallery uses the original href. */
-export function inlineImageHref(url: string, signedByHref: ReadonlyMap<string, string>): string {
+/** An inline URL rewrite can also reach a standalone copy of the same image. */
+export function createImageHrefResolver(signedByHref: ReadonlyMap<string, string>) {
+  const hrefs = new Map<string, string>();
   for (const [href, signed] of signedByHref) {
-    if (signed === url) return href;
+    if (!hrefs.has(signed)) hrefs.set(signed, href);
   }
-  return url;
+  return (url: string) => hrefs.get(url) ?? url;
 }
 
 export interface MessageImageGallery {
