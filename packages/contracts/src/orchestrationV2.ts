@@ -5259,34 +5259,38 @@ const OrchestrationV2ThreadTextDelta = Schema.Union([
 ]);
 export type OrchestrationV2ThreadTextDelta = typeof OrchestrationV2ThreadTextDelta.Type;
 
-export const OrchestrationV2ThreadStreamItem = withRecordIdTable(
-  Schema.Union([
-    Schema.Struct({
-      kind: Schema.Literal("synchronized"),
-      eventLogId: EventLogId,
-    }),
-    Schema.Struct({
-      kind: Schema.Literal("snapshot"),
-      snapshotSequence: NonNegativeInt,
-      projection: OrchestrationV2ThreadProjection,
-      historyCursor: Schema.optionalKey(Schema.NullOr(TrimmedNonEmptyString)),
-      hasMoreHistory: Schema.optionalKey(Schema.Boolean),
-      latestLocalTurnOrdinal: Schema.optionalKey(Schema.NullOr(NonNegativeInt)),
-      historyGapCursor: Schema.optionalKey(TrimmedNonEmptyString),
-      turnItemsOmitLocalVisible: Schema.optionalKey(Schema.Literal(true)),
-      /** For linked thread views that opt in to reusing an unchanged snapshot. */
-      snapshotHash: Schema.optionalKey(Schema.String),
-      idTable: IdTableMarker,
-    }),
-    Schema.Struct({
-      kind: Schema.Literal("event"),
-      sequence: NonNegativeInt,
-      event: OrchestrationV2DomainEvent,
-    }),
-    ...OrchestrationV2ThreadTextDelta.members,
-    OrchestrationV2UnknownThreadStreamEvent,
-  ]),
-  (item) => (item.kind === "snapshot" ? "projection" : undefined),
+export const OrchestrationV2ThreadStreamItemBase = Schema.Union([
+  Schema.Struct({
+    kind: Schema.Literal("synchronized"),
+    eventLogId: EventLogId,
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("snapshot"),
+    snapshotSequence: NonNegativeInt,
+    projection: OrchestrationV2ThreadProjection,
+    historyCursor: Schema.optionalKey(Schema.NullOr(TrimmedNonEmptyString)),
+    hasMoreHistory: Schema.optionalKey(Schema.Boolean),
+    latestLocalTurnOrdinal: Schema.optionalKey(Schema.NullOr(NonNegativeInt)),
+    historyGapCursor: Schema.optionalKey(TrimmedNonEmptyString),
+    turnItemsOmitLocalVisible: Schema.optionalKey(Schema.Literal(true)),
+    /** For linked thread views that opt in to reusing an unchanged snapshot. */
+    snapshotHash: Schema.optionalKey(Schema.String),
+    idTable: IdTableMarker,
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("event"),
+    sequence: NonNegativeInt,
+    event: OrchestrationV2DomainEvent,
+  }),
+  ...OrchestrationV2ThreadTextDelta.members,
+  OrchestrationV2UnknownThreadStreamEvent,
+]);
+
+export const withThreadStreamItemIdTable = <S extends Schema.Top>(schema: S) =>
+  withRecordIdTable(schema, (item) => (item.kind === "snapshot" ? "projection" : undefined));
+
+export const OrchestrationV2ThreadStreamItem = withThreadStreamItemIdTable(
+  OrchestrationV2ThreadStreamItemBase,
 );
 export type OrchestrationV2ThreadStreamItem = typeof OrchestrationV2ThreadStreamItem.Type;
 
