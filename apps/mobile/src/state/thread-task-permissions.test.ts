@@ -796,7 +796,7 @@ describe("mobile handoff preview and submission", () => {
       installed: true,
       auth: { status: "authenticated" as const },
       availability: "available" as "available" | "unavailable",
-      models: [{ slug: selection.model }],
+      models: [{ slug: selection.model, name: "Gemini", isCustom: false }],
       slashCommands: [],
     };
     const projectOverride = { enabled: false };
