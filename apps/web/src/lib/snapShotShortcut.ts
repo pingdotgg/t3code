@@ -13,13 +13,8 @@ import { formatShortcutKeyLabel, formatShortcutLabel, shortcutConflictKey } from
 import { isMacPlatform, isWindowsPlatform } from "./utils";
 
 const DESKTOP_KEY_ALIASES: Readonly<Record<string, string>> = {
-  return: "enter",
   page_up: "pageup",
   page_down: "pagedown",
-  left: "arrowleft",
-  right: "arrowright",
-  up: "arrowup",
-  down: "arrowdown",
   plus: "+",
   minus: "-",
   equal: "=",

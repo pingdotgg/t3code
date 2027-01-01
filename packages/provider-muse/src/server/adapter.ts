@@ -1,20 +1,22 @@
+import { LISTENER_OWNER_ENV, listenerOwner } from "@t3tools/provider-core/server/listenerOwner";
 import { MspError, type ProcessExit, type SendUserTurnOptions } from "@muse-code/sdk";
 import type { NodeId, PlanId, RuntimeRequestId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { MUSE_DEFAULT_MODEL } from "@t3tools/contracts/model";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import type {
-  OrchestrationV2AppThread,
-  OrchestrationV2ConversationMessage,
-  OrchestrationV2ExecutionNode,
-  OrchestrationV2ProviderRetry,
-  OrchestrationV2ProviderSession,
-  OrchestrationV2ProviderThread,
-  OrchestrationV2ProviderTurn,
-  OrchestrationV2RuntimeRequest,
-  OrchestrationV2Subagent,
-  OrchestrationV2TurnItemStatus,
-  OrchestrationV2TurnItem,
-  OrchestrationV2PlanStep,
+import {
+  TOOL_STOPPED_AWAITING_APPROVAL,
+  type OrchestrationV2AppThread,
+  type OrchestrationV2ConversationMessage,
+  type OrchestrationV2ExecutionNode,
+  type OrchestrationV2ProviderRetry,
+  type OrchestrationV2ProviderSession,
+  type OrchestrationV2ProviderThread,
+  type OrchestrationV2ProviderTurn,
+  type OrchestrationV2RuntimeRequest,
+  type OrchestrationV2Subagent,
+  type OrchestrationV2TurnItemStatus,
+  type OrchestrationV2TurnItem,
+  type OrchestrationV2PlanStep,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, type ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ProviderApprovalDecision } from "@t3tools/contracts/providerPolicy";
@@ -138,6 +140,8 @@ interface ActiveTurn {
   /** Commands whose viewers hold the output so far. */
   readonly streamedCommands: Set<string>;
   readonly settledRequests: Set<string>;
+  /** Items whose approval was still unanswered when Stop arrived. */
+  stoppedAwaitingApproval?: Set<string>;
   readonly retries: Array<MuseRetryRow>;
   readonly done: Deferred.Deferred<void>;
   todoPlanId?: PlanId;
@@ -775,7 +779,14 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
             summary: text || item.reason,
           };
         } else {
-          turnItem = { ...base, ...museToolPresentation(item, status) };
+          turnItem = {
+            ...base,
+            ...museToolPresentation(item, status),
+            ...((status === "interrupted" || status === "cancelled") &&
+            turn.stoppedAwaitingApproval?.has(item.itemId)
+              ? { toolNonExecutionKind: TOOL_STOPPED_AWAITING_APPROVAL }
+              : {}),
+          };
         }
         yield* emit({
           type: "node.updated",
@@ -1030,19 +1041,7 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
                 }
               : {}),
           });
-          const base = baseItem(turn, `failure:${turn.nativeId}`, completedAt);
-          yield* emit({
-            type: "turn_item.updated",
-            driver: MUSE_PROVIDER,
-            turnItem: {
-              ...base,
-              type: "error",
-              status: "failed",
-              title: usageLimited ? "Usage limit reached" : null,
-              completedAt,
-              failure,
-            },
-          });
+          // The orchestrator stores the failure row from this event; an item here would show it twice.
           yield* emit({
             type: "turn.terminal",
             driver: MUSE_PROVIDER,
@@ -1051,7 +1050,7 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
             runOrdinal: turn.input.runOrdinal,
             status,
             failure,
-            failureItemOrdinal: base.ordinal,
+            failureItemOrdinal: baseItem(turn, `failure:${turn.nativeId}`, completedAt).ordinal,
             threadDisposition: disposition,
           });
         } else {
@@ -1063,6 +1062,10 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
             runOrdinal: turn.input.runOrdinal,
             status,
             failure: null,
+            // An earlier turn's work outlives this Stop, and only this run can store its end.
+            ...(status === "interrupted" && disposition === "reusable" && observedChildren.size > 0
+              ? { childTurnsContinue: true as const }
+              : {}),
             threadDisposition: disposition,
           });
         }
@@ -1243,18 +1246,26 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
                 ...base,
                 type: "user_input_request",
                 requestId,
-                questions: native.value.questions.map((question) => ({
-                  id: question.id,
-                  header: question.header || "Question",
-                  question: question.question,
-                  options: question.options.map((option) => ({
-                    label: option.label,
-                    description: option.description || option.label,
-                  })),
-                  multiSelect: question.selection.mode === "multiple",
-                  allowCustomAnswer: true,
-                  required: true,
-                })),
+                questions: native.value.questions.map((question) => {
+                  const { mode, maxSelections = 0 } = question.selection;
+                  return {
+                    id: question.id,
+                    header: question.header || "Question",
+                    question: question.question,
+                    options: question.options.map((option) => ({
+                      label: option.label,
+                      description: option.description || option.label,
+                    })),
+                    multiSelect: mode === "multiple",
+                    ...(mode === "multiple" &&
+                    maxSelections > 0 &&
+                    maxSelections < question.options.length
+                      ? { maxSelections }
+                      : {}),
+                    allowCustomAnswer: true,
+                    required: true,
+                  };
+                }),
               };
         // Muse does not propagate allowAll to workflow children; T3 answers for them.
         const autoApprove = child && input.runtimePolicy.runtimeMode === "full-access";
@@ -1369,7 +1380,7 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
           : undefined;
         if (itemEvent) {
           const owner = observedChildren.get(itemEvent.itemId);
-          if (owner && owner !== active && itemEvent.turnId === owner.nativeId) {
+          if (owner && owner !== active && itemEvent.turnId && owns(owner, itemEvent.turnId)) {
             const previous = owner.items.get(itemEvent.itemId);
             if (!previous || itemEvent.revision > previous.revision) {
               owner.items.set(itemEvent.itemId, itemEvent);
@@ -1755,6 +1766,7 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
             ...ProviderAdapter.runtimePolicyEnvironment(input.runtimePolicy),
             // PortScanner.AGENT_THREAD_ENV, as a literal because this package cannot reach apps/server.
             T3CODE_THREAD_ID: input.threadId,
+            [LISTENER_OWNER_ENV]: listenerOwner(input.providerSessionId),
           },
           mcpSession,
         );
@@ -1981,6 +1993,8 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
                 ...existing,
                 providerSessionId: input.providerSessionId,
                 nativeThreadRef: nativeRef(result.session.sessionId),
+                // Work ends with its host, and this one is new.
+                pendingBackgroundTasks: [],
                 status: "idle",
                 updatedAt: createdAt,
               }
@@ -2138,7 +2152,11 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
           compact,
         };
         yield* Effect.gen(function* () {
-          thread = turnInput.providerThread;
+          // The caller's roster can list work whose end is still queued behind the last run's events.
+          thread = {
+            ...turnInput.providerThread,
+            pendingBackgroundTasks: thread?.pendingBackgroundTasks,
+          };
           active = turn;
           yield* emit({
             type: "provider_turn.updated",
@@ -2196,6 +2214,7 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
                         model: session.model ?? undefined,
                         reasoningEffort: effort,
                         runtimePolicy: turnInput.runtimePolicy,
+                        pullRequestLinking: turnInput.appThread.captain == null,
                       }) +
                       (hasBrowserTools ? `\n${T3_CODE_BROWSER_TOOL_INSTRUCTIONS.trim()}\n` : ""),
                   },
@@ -2285,6 +2304,18 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
         hasPendingBackgroundWork: Effect.sync(
           () => observedChildren.size > 0 || wake !== undefined,
         ),
+        // Muse's Stop ends the turn, not a workflow an earlier turn left running.
+        backgroundTaskProbeAfterStop: () =>
+          Effect.sync(() => {
+            const running = new Set<string>();
+            for (const [itemId, owner] of observedChildren) {
+              const item = owner.items.get(itemId);
+              running.add(item ? backgroundTaskId(item) : itemId);
+              for (const child of item?.children ?? [])
+                if (child.terminal === undefined) running.add(child.childId);
+            }
+            return (nativeTaskId) => running.has(nativeTaskId);
+          }),
         ensureThread: (args) =>
           register(args).pipe(
             commands.withPermits(1),
@@ -2380,6 +2411,12 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
             )
               return yield* protocolError("This Muse turn is no longer active");
             turn.interruptRequested = true;
+            for (const { native, response } of pending.values()) {
+              const itemId = native.type === "approval" ? native.value.itemId : undefined;
+              // A command with output already ran and is asking again.
+              if (itemId && response === undefined && !turn.streamedCommands.has(itemId))
+                (turn.stoppedAwaitingApproval ??= new Set()).add(itemId);
+            }
             if (turn.compact) {
               yield* eventPermit.withPermits(1)(
                 Effect.gen(function* () {

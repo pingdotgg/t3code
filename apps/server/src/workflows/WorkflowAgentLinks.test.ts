@@ -5,6 +5,7 @@ import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import { assert, it } from "@effect/vitest";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
@@ -433,16 +434,20 @@ it.effect("a turn someone stopped there is stopped, and a refused link fails at 
       { length: 6 },
       () => new OrchestratorMcpFailure({ code: "orchestration_error", message: "unreachable" }),
     );
-    for (const seen of [true, false]) {
-      const dropped = peer({
-        t3_thread_wait: [...(seen ? [{ ...waited, timedOut: true }] : []), ...down],
-      });
-      const lost = yield* Effect.provide(
-        Effect.flatMap(WorkflowAgentLinks.make, (links) =>
-          links.result({ threadId: "thread-1", turnId: "turn-1" }, "env-b"),
-        ),
-        dropped.layer,
-      ).pipe(Effect.flip, Effect.raceFirst(Effect.forever(TestClock.adjust("1 second"))));
+    const working = { ...waited, status: "running", timedOut: true };
+    const finished = { ...waited, status: "completed", timedOut: false };
+    for (const { seen, ...answers } of [
+      { seen: false, t3_thread_wait: down },
+      { seen: true, t3_thread_wait: [working, ...down] },
+      { seen: false, t3_thread_wait: [finished], t3_thread_read: down },
+      { seen: true, t3_thread_wait: [working, finished], t3_thread_read: down },
+    ]) {
+      const links = yield* Effect.provide(WorkflowAgentLinks.make, peer(answers).layer);
+      const reading = yield* links
+        .result({ threadId: "thread-1", turnId: "turn-1" }, "env-b")
+        .pipe(Effect.flip, Effect.forkChild);
+      yield* TestClock.adjust("2 minutes");
+      const lost = yield* Fiber.join(reading);
       assert.deepStrictEqual([lost.reached === true, lost.final === true], [seen, false]);
     }
   }),
@@ -471,8 +476,30 @@ it.effect("a turn that failed there reports the turn's error, not only its statu
     assert.equal(result.ending, "failed");
     assert.match(result.detail, /^failed: .*Codex exited with code 1: connection reset/);
 
+    assert.isUndefined(result.refused);
+
     // The error comes with the status read: ending the step costs no extra call.
     assert.equal(there.calls.filter((call) => call.tool === "t3_thread_read").length, 1);
+
+    // regression: #69022 a refusal lost on the way back has the step send the prompt again
+    const refusals = [];
+    for (const latestRunId of ["turn-1", "turn-2"]) {
+      const refusing = peer({
+        t3_thread_wait: [{ ...waited, timedOut: false }],
+        t3_thread_read: [
+          { ...page, thread: { ...threadDetail, latestRunId, lastErrorCode: "refusal" } },
+        ],
+      });
+      const refused = yield* Effect.provide(
+        Effect.flatMap(WorkflowAgentLinks.make, (links) =>
+          links.result({ threadId: "thread-1", turnId: "turn-1" }, "env-b"),
+        ),
+        refusing.layer,
+      );
+      refusals.push(refused.refused);
+    }
+    // A later turn's refusal says nothing about this one.
+    assert.deepStrictEqual(refusals, [true, undefined]);
   }),
 );
 
