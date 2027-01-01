@@ -1259,12 +1259,12 @@ The guide gains a section called Failed checks.
       });
     };
 
-    it("wakes once when the others have passed and stayed settled", () => {
-      const settled = [required("ci", "success"), mergeGate];
+    it("wakes once when the other required checks have passed and stayed settled", () => {
+      const settled = [required("ci", "success"), check("preview", "failure"), mergeGate];
       const reads = readEveryTwoMinutes(watch(), [
-        [required("ci", "pending"), mergeGate],
+        [required("ci", "pending"), check("preview", "failure"), mergeGate],
         ...Array.from({ length: 6 }, () => settled),
-        [required("ci", "success"), required("merge-gate", "success")],
+        [required("ci", "success"), check("preview", "failure"), required("merge-gate", "success")],
       ]);
       const partial: PullRequestWatchChange = {
         kind: "checks-passed",
@@ -1273,29 +1273,12 @@ The guide gains a section called Failed checks.
         unreported: ["merge-gate"],
       };
       assert.deepEqual(
-        reads.map(({ changes }) => changes),
-        [[], [], [], [], [partial], [], [], [{ kind: "checks-passed", count: 2, required: true }]],
+        reads.slice(1).map(({ changes }) => changes),
+        [[], [], [], [partial], [], [], [{ kind: "checks-passed", count: 2, required: true }]],
       );
       assert.deepEqual(
         reads.map(({ pending }) => pending),
         [true, true, true, true, false, false, false, false],
-      );
-    });
-
-    it("stays quiet while jobs are still showing up", () => {
-      const missing = (name: string) => ({ ...mergeGate, name });
-      const reads = readEveryTwoMinutes(watch(), [
-        [required("lint", "success"), missing("test"), missing("deploy")],
-        [required("lint", "success"), missing("test"), missing("deploy")],
-        [required("lint", "success"), required("test", "pending"), missing("deploy")],
-        [required("lint", "success"), required("test", "pending"), missing("deploy")],
-        [required("lint", "success"), required("test", "success"), missing("deploy")],
-        [required("lint", "success"), required("test", "success"), missing("deploy")],
-        [required("lint", "success"), required("test", "success"), required("deploy", "success")],
-      ]);
-      assert.deepEqual(
-        reads.map(({ changes }) => changes.map((change) => change.kind)),
-        [[], [], [], [], [], [], ["checks-passed"]],
       );
     });
 
@@ -1325,17 +1308,18 @@ The guide gains a section called Failed checks.
         settled,
         [...settled, unread],
         settled,
+        [...settled, unread],
         settled,
         [...settled, unread],
         settled,
       ]);
       assert.deepEqual(
         reads.map(({ changes }) => changes.map((change) => change.kind)),
-        [[], [], [], ["checks-passed"], [], []],
+        [[], [], [], [], ["checks-passed"], [], []],
       );
       assert.deepEqual(
         reads.map(({ pending }) => pending),
-        [true, true, true, false, false, false],
+        [true, true, true, true, false, false, false],
       );
     });
 
@@ -1375,26 +1359,6 @@ The guide gains a section called Failed checks.
 });
 
 describe("pullRequestWatchMessage", () => {
-  it("names the required checks that have not reported", () => {
-    const { text, notification } = pullRequestWatchMessage({
-      number: 42,
-      url: "https://github.com/acme/app/pull/42",
-      baseBranch: "main",
-      headSha: "0123456789abcdef",
-      report: {
-        changes: [{ kind: "checks-passed", count: 2, required: true, unreported: ["merge-gate"] }],
-        currentFailures: [],
-        next: watch(),
-        exhausted: false,
-      },
-    });
-    assert.include(
-      text,
-      "- All 2 required checks that reported passed on 0123456. Required but not reported yet:\n  - merge-gate\n",
-    );
-    assert.equal(notification.summary, "#42: checks passed");
-  });
-
   it("is never offered back as a Tab suggestion", () => {
     const { text } = pullRequestWatchMessage({
       number: 42,

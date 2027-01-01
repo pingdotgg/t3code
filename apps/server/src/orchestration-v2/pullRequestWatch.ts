@@ -279,6 +279,8 @@ export function evaluatePullRequestWatch(
   // A required check can be posted only at merge time, which may be waiting for this agent. Jobs
   // still to come look the same, so it stops counting only once the others have stayed passed.
   const reported = listedChecks.filter((check) => check.unreported !== true);
+  const reportedRequired = reported.filter((check) => check.required === true);
+  const reportedGate = reportedRequired.length > 0 ? reportedRequired : reported;
   const priorWait = headMoved ? undefined : watch.awaitingUnreported;
   // An unavailable approval read is no reason to start the wait, or to start it over.
   const awaitsUnreported =
@@ -286,7 +288,7 @@ export function evaluatePullRequestWatch(
     reported.length > 0 &&
     reported.length < listedChecks.length &&
     reported.every((check) => check.status !== "pending" && check.status !== "action-required") &&
-    !reported.some(isFailedCheck);
+    !reportedGate.some(isFailedCheck);
   // Checks can start and finish between sweeps, so a new name starts the wait over too.
   const awaitingUnreported = awaitsUnreported
     ? {
@@ -298,8 +300,10 @@ export function evaluatePullRequestWatch(
         reported: reported.map((check) => check.name),
       }
     : undefined;
+  // Without approvals the wake cannot be sent, so the thread stays held unless it was released before.
   const checks =
     awaitingUnreported !== undefined &&
+    (!unread || watch.checksPending === false) &&
     now - Date.parse(awaitingUnreported.since) >= PULL_REQUEST_WATCH_UNREPORTED_MS
       ? reported
       : listedChecks;
