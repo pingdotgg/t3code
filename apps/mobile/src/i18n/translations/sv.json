@@ -3118,6 +3118,8 @@
   "6b5c7ae770d1cd1c": ["Det gick inte att lägga till ", ["provider"]],
   "d9fa5c9ce5143da4": ["T3 Code använder namnet ", ["name"], " för själva leverantören. Välj ett annat för det här kontot."],
   "964bf1f1730cb384": [["provider"], " är inte installerat"],
+  "3ec291a05872d6fc": "Håll tillbaka mobilnotiser medan du är vid datorn",
+  "cfeaffbcbdad649a": "En avslutad tur väntar i upp till två minuter, och läser du den först skickas ingen notis. Godkännanden, frågor och fel meddelas direkt.",
   "a4656c0da1840e7b": [["names"], " kräver ", ["providerName"], " ", ["version"], " eller senare, men Homebrew-casken claude-code har bara ", ["latestVersion"], ". Byt till casken claude-code@latest: ", ["command"]],
   "20538d70a2b66a9f": [
     [
