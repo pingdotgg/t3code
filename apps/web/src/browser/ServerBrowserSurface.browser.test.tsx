@@ -550,7 +550,7 @@ describe("ServerBrowserSurface frame cap", () => {
 });
 
 describe("ServerBrowserSurface thread pop-out", () => {
-  it("tracks visibility, DPR cap changes, and cross-realm IME input in the owning pop-out window", async () => {
+  it("uses the pop-out window for visibility, display scale, scrolling and IME input", async () => {
     setup();
     const popout = window.open("about:blank", "", "popup,width=640,height=480");
     if (!popout) throw new Error("expected a pop-out window");
@@ -600,7 +600,8 @@ describe("ServerBrowserSurface thread pop-out", () => {
     );
 
     await vi.waitFor(() => expect(mocks.createClient).toHaveBeenCalledTimes(1));
-    const rect = host.querySelector("canvas")!.parentElement!.getBoundingClientRect();
+    const canvas = host.querySelector("canvas")!;
+    const rect = canvas.parentElement!.getBoundingClientRect();
     expect(mocks.createClient.mock.calls[0]?.[0]).toMatchObject({
       maxWidth: Math.round(rect.width) * 3,
       maxHeight: Math.round(rect.height) * 3,
@@ -631,11 +632,30 @@ describe("ServerBrowserSurface thread pop-out", () => {
     });
     expect(mocks.setPaused).toHaveBeenLastCalledWith(false);
 
-    // Cross-realm InputEvents from the pop-out window preserve IME composition and inputType.
     const handlers = mocks.createClient.mock.calls[0]![1];
-    await act(() =>
-      handlers.onControl?.({ canOperate: true, controller: "you", generation: 1, dialog: null }),
-    );
+    await act(() => {
+      handlers.onControl?.({ canOperate: true, controller: "you", generation: 1, dialog: null });
+      handlers.onViewport({ width: canvas.width, height: canvas.height });
+      mocks.painted?.();
+    });
+
+    // A minimized main window can stop receiving frames on Wayland.
+    {
+      using _noFrames = vi.spyOn(window, "requestAnimationFrame").mockReturnValue(1);
+      const { left, top, width, height } = canvas.getBoundingClientRect();
+      const wheel = new WheelEvent("wheel", {
+        clientX: left + width / 2,
+        clientY: top + height / 2,
+        deltaY: 42,
+        cancelable: true,
+      });
+      canvas.dispatchEvent(wheel);
+      expect(wheel.defaultPrevented).toBe(true);
+      await new Promise((resolve) => popout.requestAnimationFrame(resolve));
+      expect(mocks.sent).toContainEqual(expect.objectContaining({ type: "wheel", deltaY: 42 }));
+    }
+
+    // Cross-realm InputEvents from the pop-out window preserve IME composition and inputType.
     mocks.sent.length = 0;
     const textarea = host.querySelector("textarea")!;
     const PopoutInputEvent = (popout as typeof window).InputEvent;

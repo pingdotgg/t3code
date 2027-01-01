@@ -324,9 +324,13 @@ export function ServerBrowserSurface(props: {
     clientRef.current?.send(input);
   };
 
-  const clearInput = () => {
-    if (inputFrameRef.current !== null) cancelAnimationFrame(inputFrameRef.current);
+  const cancelInputFrame = () => {
+    if (inputFrameRef.current !== null) view.cancelAnimationFrame(inputFrameRef.current);
     inputFrameRef.current = null;
+  };
+
+  const clearInput = () => {
+    cancelInputFrame();
     pendingMoveRef.current = pendingWheelRef.current = null;
     mouseButtonsRef.current = 0;
     mouseClicksRef.current = { left: 1, middle: 1, right: 1, none: 1 };
@@ -340,8 +344,7 @@ export function ServerBrowserSurface(props: {
   };
 
   const flushInput = () => {
-    if (inputFrameRef.current !== null) cancelAnimationFrame(inputFrameRef.current);
-    inputFrameRef.current = null;
+    cancelInputFrame();
     const move = pendingMoveRef.current;
     const wheel = pendingWheelRef.current;
     pendingMoveRef.current = null;
@@ -388,7 +391,8 @@ export function ServerBrowserSurface(props: {
   };
 
   const scheduleFlush = () => {
-    if (inputFrameRef.current === null) inputFrameRef.current = requestAnimationFrame(flushInput);
+    if (inputFrameRef.current === null)
+      inputFrameRef.current = view.requestAnimationFrame(flushInput);
   };
 
   const queueWheel = (point: PagePoint, deltaX: number, deltaY: number, modifiers: number) => {
@@ -712,14 +716,6 @@ export function ServerBrowserSurface(props: {
     canvas.addEventListener("wheel", onWheel, { passive: false });
     return () => canvas.removeEventListener("wheel", onWheel);
   }, [pagePoint, queueWheel]);
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels the pending input animation frame when the component unmounts
-  useEffect(
-    () => () => {
-      if (inputFrameRef.current !== null) cancelAnimationFrame(inputFrameRef.current);
-    },
-    [],
-  );
 
   const handlePointer = (event: PointerEvent<HTMLCanvasElement>) => {
     if (controlRef.current?.controller !== "you") return;
