@@ -3048,14 +3048,30 @@ export const make = Effect.gen(function* () {
         const { owner, name } = parseRepositorySelector(input.repository);
         const operation = "getPullRequestPreview";
         const variables = { owner, name, number: input.number };
-        const legacy = yield* isLegacy(input.host);
-        return yield* (
-          legacy ? client.PullRequestPreviewLegacy(variables) : client.PullRequestPreview(variables)
-        ).pipe(
-          graphql({ ...input, operation }),
-          Effect.map(toPullRequestPreview),
-          Effect.flatMap(found({ ...input, operation })),
+        const legacyPreview = client
+          .PullRequestPreviewLegacy(variables)
+          .pipe(graphql({ ...input, operation }), Effect.map(toPullRequestPreview));
+        // A hover should not wait for the schema probe: ask for the queue, and let a server
+        // without the field say so.
+        const host = normalizeHost(input.host);
+        const knownLegacy = Option.getOrElse(
+          yield* Cache.getSuccess(legacyHosts, host),
+          () => false,
         );
+        return yield* (
+          knownLegacy
+            ? legacyPreview
+            : client.PullRequestPreview(variables).pipe(
+                graphql({ ...input, operation }),
+                Effect.map(toPullRequestPreview),
+                Effect.catchTags({
+                  GitHubApiResponseError: (error) =>
+                    (error.githubErrors ?? []).some((message) => message.includes("isInMergeQueue"))
+                      ? Cache.set(legacyHosts, host, true).pipe(Effect.andThen(legacyPreview))
+                      : Effect.fail(error),
+                }),
+              )
+        ).pipe(Effect.flatMap(found({ ...input, operation })));
       },
     ),
     listWorkflowRunsRequiringApproval,

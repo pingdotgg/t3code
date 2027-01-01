@@ -2254,6 +2254,45 @@ it.effect("keeps routed reads separate when the GitHub account changes", () =>
   }),
 );
 
+it.effect("previews a listed row from the host only when it could be queued", () =>
+  Effect.gen(function* () {
+    for (const listsOmitMergeQueue of [true, undefined] as const) {
+      const previewed: Array<number> = [];
+      const service = yield* makeService({
+        projects: [
+          project({ id: "p1", title: "web", workspaceRoot: "/a", repository: "acme/web" }),
+        ],
+        providers: [
+          fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+            ...(listsOmitMergeQueue ? { listsOmitMergeQueue } : {}),
+            listChangeRequests: () =>
+              Effect.succeed({
+                items: [
+                  changeRequest(1, "2026-07-02T00:00:00Z"),
+                  { ...changeRequest(2, "2026-07-01T00:00:00Z"), state: "merged" },
+                ],
+                truncated: false,
+                continues: false,
+              }),
+            getChangeRequestPreview: ({ number }) =>
+              Effect.sync(() => {
+                previewed.push(number);
+                return { ...changeRequest(number, "2026-07-02T00:00:00Z"), isInMergeQueue: true };
+              }),
+          }),
+        ],
+      });
+      const { entries } = yield* service.list({ state: "all" });
+      assert.strictEqual(entries.length, 2);
+      const queued: Array<boolean | undefined> = [];
+      for (const entry of entries) queued.push((yield* service.preview(entry)).isInMergeQueue);
+
+      assert.deepStrictEqual(previewed, listsOmitMergeQueue ? [1] : []);
+      assert.strictEqual(queued[0], listsOmitMergeQueue);
+    }
+  }),
+);
+
 it.effect("isolates routed caches for two credentials belonging to the same account", () =>
   Effect.gen(function* () {
     for (const operation of [

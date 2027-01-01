@@ -279,7 +279,6 @@ const rowDefaults = {
   author: null,
   state: "OPEN",
   isDraft: false,
-  isInMergeQueue: false,
   mergeable: "UNKNOWN",
   reviewDecision: null,
   latestOpinionatedReviews: { nodes: [] },
@@ -1631,7 +1630,6 @@ layer("GitHubPullRequestApi.layer", (it) => {
       const date = "Fri, 03 Jul 2026 00:00:00 GMT";
       let label = "before";
       let checks = "PENDING";
-      let queued = false;
       let updatedAt = "2026-07-02T23:30:00Z";
       let reviews: ReadonlyArray<object> = [
         { state: "APPROVED", isMinimized: false, author: { __typename: "User", login: "octocat" } },
@@ -1640,7 +1638,6 @@ layer("GitHubPullRequestApi.layer", (it) => {
       const row = (number: number) => ({
         ...rows(1, number, () => ({
           updatedAt,
-          isInMergeQueue: number === 2 && queued,
           latestReviews: { nodes: reviews },
           labels: { nodes: [{ name: label, color: "ff0000", description: null }] },
           checks,
@@ -1673,7 +1670,6 @@ layer("GitHubPullRequestApi.layer", (it) => {
           viewer: "bilal",
           limit: 99,
         });
-        expect(items[1]?.isInMergeQueue).toBe(queued);
         return items.map((item) => [item.labels[0]?.name, item.reviewDecision, item.checksState]);
       });
 
@@ -1685,7 +1681,6 @@ layer("GitHubPullRequestApi.layer", (it) => {
 
       // Nothing moved the second row, so its label is the one that was read before.
       checks = "SUCCESS";
-      queued = true;
       label = "after";
       expect(yield* read).toEqual([
         ["after", "approved", "passing"],
@@ -2290,24 +2285,39 @@ layer("GitHubPullRequestApi.layer", (it) => {
   });
 
   it.effect.each([
-    { host: "github.com", version: null, queued: true },
-    { host: "preview-old.example.com", version: "3.9.0", queued: undefined },
-  ])("reads preview queue status when $host supports it", ({ host, version, queued }) =>
+    { host: "preview-new.example.com", queued: true },
+    { host: "preview-old.example.com", queued: undefined },
+  ])("previews a pull request on $host when its schema cannot be probed", ({ host, queued }) =>
     Effect.gen(function* () {
-      if (version !== null) {
-        mockedMeta.mockReturnValue(
-          Effect.succeed(output(encodeJson({ installed_version: version }))),
-        );
-      }
-      const preview = coreResponse({ isInMergeQueue: queued });
-      route(["PullRequestPreview", preview]);
-      const api = yield* GitHubPullRequestApi.GitHubPullRequestApi;
-
-      expect((yield* api.getPullRequestPreview({ ...pullRequestInput, host })).isInMergeQueue).toBe(
-        queued,
+      mockedMeta.mockReturnValue(
+        Effect.fail(
+          new GitHubRequestPolicy.GitHubApiResponseError({
+            host,
+            operation: "getGitHubVersion",
+            status: 403,
+          }),
+        ),
       );
-      expect(queryAt(0).includes("isInMergeQueue")).toBe(queued !== undefined);
-      expect(mockedMeta).toHaveBeenCalledTimes(version === null ? 0 : 1);
+      const rejected = (message: string) => ({ errors: [{ message }] });
+      route(
+        ["__type(name:", rejected("introspection is disabled")],
+        ["query PullRequestPreviewLegacy(", coreResponse()],
+        [
+          "query PullRequestPreview(",
+          queued === undefined
+            ? rejected("Field 'isInMergeQueue' doesn't exist on type 'PullRequest'")
+            : coreResponse({ isInMergeQueue: queued }),
+        ],
+      );
+      const api = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+      const read = api.getPullRequestPreview({ ...pullRequestInput, host });
+
+      expect(yield* read).toMatchObject({ title: "Pull request 7", state: "open" });
+      const first = mockedExecute.mock.calls.length;
+      expect((yield* read).isInMergeQueue).toBe(queued);
+      expect(first).toBe(queued === undefined ? 2 : 1);
+      // The rejected field is remembered, so only the first preview asks twice.
+      expect(mockedExecute).toHaveBeenCalledTimes(first + 1);
     }),
   );
 

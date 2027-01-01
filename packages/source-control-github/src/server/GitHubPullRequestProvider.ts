@@ -474,6 +474,7 @@ export const make = Effect.gen(function* () {
   const provider = {
     kind: SourceControlProviderKind.make("github"),
     capabilities: CAPABILITIES,
+    listsOmitMergeQueue: true,
     // What works differs per host, so the error's own detail says it.
     unavailableRequirement: {},
     readsPublicHostWithoutCheckout: true,

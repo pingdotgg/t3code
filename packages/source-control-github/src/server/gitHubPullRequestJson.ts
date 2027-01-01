@@ -132,7 +132,6 @@ interface ListItemFields {
   readonly baseRefName: string;
   readonly state?: string | null | undefined;
   readonly isDraft?: boolean | undefined;
-  readonly isInMergeQueue?: boolean | undefined;
   readonly mergeable?: string | null | undefined;
   readonly reviewDecision?: string | null | undefined;
   readonly additions?: number | undefined;
@@ -435,7 +434,6 @@ export interface GitHubPullRequestListItem {
   readonly baseBranch: string;
   readonly state: PullRequestState;
   readonly isDraft: boolean;
-  readonly isInMergeQueue?: boolean | undefined;
   readonly mergeability: PullRequestMergeability;
   readonly reviewDecision: PullRequestReviewDecision | null;
   readonly additions: number;
@@ -945,7 +943,6 @@ function toListItem(raw: ListItemFields): GitHubPullRequestListItem {
     baseBranch: raw.baseRefName,
     state: toState(raw),
     isDraft: raw.isDraft ?? false,
-    ...(raw.isInMergeQueue === undefined ? {} : { isInMergeQueue: raw.isInMergeQueue }),
     mergeability: toMergeability(raw.mergeable),
     reviewDecision: toReviewDecisionWithReviews(raw.reviewDecision, raw.latestReviews),
     additions: raw.additions ?? 0,
@@ -970,6 +967,7 @@ interface DetailFields extends ListItemFields {
     | { readonly mergeMethod?: string | null | undefined }
     | null
     | undefined;
+  readonly isInMergeQueue?: boolean | undefined;
   readonly mergeQueueEntry?: MergeQueueEntryFields | null | undefined;
 }
 

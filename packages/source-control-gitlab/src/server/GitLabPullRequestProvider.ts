@@ -380,6 +380,7 @@ export const make = Effect.gen(function* () {
   const provider: PullRequestProviderApi = {
     kind: SourceControlProviderKind.make("gitlab"),
     capabilities: CAPABILITIES,
+    listsOmitMergeQueue: true,
     mergeMessageRewrite: removeAgentCredits,
     unavailableRequirement: UNAVAILABLE_REQUIREMENT,
 
@@ -464,7 +465,14 @@ export const make = Effect.gen(function* () {
     },
 
     getChangeRequestPreview: (input) =>
-      cli.getMergeRequestPreview(input).pipe(Effect.mapError(fail("getChangeRequestPreview"))),
+      cli.getMergeRequestPreview(input).pipe(
+        Effect.flatMap((mergeRequest) => withMergeTrain(input, mergeRequest)),
+        Effect.map((mergeRequest) => ({
+          ...mergeRequest,
+          isInMergeQueue: "mergeQueue" in mergeRequest,
+        })),
+        Effect.mapError(fail("getChangeRequestPreview")),
+      ),
 
     getChangeRequestSummary: (input) =>
       Effect.all(

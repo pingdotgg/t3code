@@ -394,7 +394,6 @@ export const PullRequestListEntry = Schema.Struct({
   baseBranch: GitRefName,
   state: PullRequestState,
   isDraft: Schema.Boolean,
-  isInMergeQueue: Schema.optional(Schema.Boolean),
   mergeability: PullRequestMergeability,
   rebaseRequired: Schema.optional(Schema.Boolean),
   /** Zero until fetched through `PullRequestListStatsInput`; GitHub listings omit counts. */

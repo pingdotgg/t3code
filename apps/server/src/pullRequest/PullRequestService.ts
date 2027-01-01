@@ -713,6 +713,9 @@ function withRateLimitBackoff(
       ? {}
       : { readsPublicHostWithoutCheckout: api.readsPublicHostWithoutCheckout }),
     ...(api.batchesReads === undefined ? {} : { batchesReads: api.batchesReads }),
+    ...(api.listsOmitMergeQueue === undefined
+      ? {}
+      : { listsOmitMergeQueue: api.listsOmitMergeQueue }),
     getViewer:
       options?.viewerAllowsPause === true
         ? interactive("getViewer", api.getViewer)
@@ -1816,9 +1819,6 @@ const make = Effect.gen(function* () {
       baseBranch: input.item.baseBranch,
       state: input.item.state,
       isDraft: input.item.isDraft,
-      ...(input.item.isInMergeQueue === undefined
-        ? {}
-        : { isInMergeQueue: input.item.isInMergeQueue }),
       mergeability: input.item.mergeability,
       ...(input.item.rebaseRequired === undefined
         ? {}
@@ -2250,8 +2250,12 @@ const make = Effect.gen(function* () {
     // Hover cards on listed rows read from here. A pinned account or a mid-read refresh is another
     // scope; half the cache stays free for previews read directly.
     if ((yield* routingCredential) === null && epochCounter === epochAtStart) {
+      const queuedProviders = new Set(
+        projects.flatMap(({ api }) => (api.listsOmitMergeQueue === true ? [api.kind] : [])),
+      );
       const seeds = entries
         .slice(0, DETAIL_CACHE_CAPACITY / 2)
+        .filter((entry) => entry.state !== "open" || !queuedProviders.has(entry.provider))
         .map((entry) => {
           // Reads of a repository with its own account are cached under that account.
           const scope =

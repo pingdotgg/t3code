@@ -103,7 +103,6 @@ export interface ProviderChangeRequest {
   readonly baseBranch: string;
   readonly state: PullRequestState;
   readonly isDraft: boolean;
-  readonly isInMergeQueue?: boolean | undefined;
   readonly mergeability: PullRequestMergeability;
   readonly rebaseRequired?: boolean | undefined;
   readonly additions: number;
@@ -421,6 +420,11 @@ export interface PullRequestProviderApi {
    * permission read. It must still refuse a number that is not a change request.
    */
   readonly readersMayComment?: true;
+  /**
+   * Open change requests can wait in a merge queue, and list rows do not say so. A row then cannot
+   * stand in for `getChangeRequestPreview`, which does.
+   */
+  readonly listsOmitMergeQueue?: true;
   readonly mergeMessageRewrite?: (message: string) => string;
   /** Use matching checkout keys instead of `owner/name`. */
   readonly repositoryKey?: (input: { readonly canonicalKey: string }) => string;

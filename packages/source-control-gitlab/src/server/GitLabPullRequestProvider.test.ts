@@ -1084,4 +1084,26 @@ describe("review decisions", () => {
       expect(summary.reviewDecision).toBeUndefined();
     }),
   );
+
+  it.effect("previews an armed merge request with its merge train", () =>
+    Effect.gen(function* () {
+      const previewed = (autoMergeEnabled: boolean) =>
+        providerWith(() => Effect.die("a preview needs no list state"), {
+          getMergeRequestPreview: () => Effect.succeed({ ...detail, autoMergeEnabled }),
+          getProjectMergeCapabilities: () =>
+            autoMergeEnabled
+              ? Effect.succeed({
+                  merge: true,
+                  squash: true,
+                  rebase: false,
+                  mergeTrainsEnabled: true,
+                })
+              : Effect.die("only an armed merge request can be in a train"),
+          getMergeTrainEntry: () => Effect.succeed({ state: "queued", position: 1 }),
+        }).pipe(Effect.flatMap((provider) => provider.getChangeRequestPreview!(reference)));
+
+      expect((yield* previewed(true)).isInMergeQueue).toBe(true);
+      expect((yield* previewed(false)).isInMergeQueue).toBe(false);
+    }),
+  );
 });
