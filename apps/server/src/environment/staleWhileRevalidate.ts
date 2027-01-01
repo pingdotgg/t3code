@@ -28,6 +28,7 @@ export const makeStaleWhileRevalidate = Effect.fn("StaleWhileRevalidate.make")(f
   const ttlNanos = Duration.toNanosUnsafe(Duration.fromInputUnsafe(ttl));
   const scope = yield* Effect.scope;
   const state = yield* Ref.make<Entry<A>>({ _tag: "Empty" });
+  let closed = false;
 
   const settle = Effect.fn("StaleWhileRevalidate.settle")(function* (exit: Exit.Exit<A>) {
     const now = yield* Clock.monotonicTimeNanos;
@@ -57,16 +58,23 @@ export const makeStaleWhileRevalidate = Effect.fn("StaleWhileRevalidate.make")(f
     );
   const refresh = fork(discover.pipe(Effect.onExit(settle), Effect.timeoutOption(REFRESH_TIMEOUT)));
 
-  // A refresh interrupted by scope close before it starts never settles; release its waiters.
+  // A scan or refresh interrupted by scope close before it starts never settles; release its waiters.
   yield* Scope.addFinalizer(
     scope,
-    Ref.get(state).pipe(
-      Effect.flatMap((entry) =>
-        entry._tag === "Ready" && entry.refresh !== undefined
-          ? Deferred.succeed(entry.refresh, undefined)
-          : Effect.void,
-      ),
-    ),
+    Ref.modify(state, (entry): readonly [Effect.Effect<unknown>, Entry<A>] => {
+      closed = true;
+      switch (entry._tag) {
+        case "Empty":
+          return [Effect.void, entry];
+        case "Scanning":
+          return [Deferred.interrupt(entry.scan), { _tag: "Empty" }];
+        case "Ready":
+          return [
+            entry.refresh !== undefined ? Deferred.succeed(entry.refresh, undefined) : Effect.void,
+            entry.refresh !== undefined ? { ...entry, refresh: undefined } : entry,
+          ];
+      }
+    }).pipe(Effect.flatten, Effect.asVoid),
   );
 
   const currentValue = (fallback: A) =>
@@ -82,6 +90,7 @@ export const makeStaleWhileRevalidate = Effect.fn("StaleWhileRevalidate.make")(f
       (entry): readonly [readonly [Effect.Effect<unknown>, Effect.Effect<A>], Entry<A>] => {
         switch (entry._tag) {
           case "Empty": {
+            if (closed) return [[Effect.void, Effect.interrupt], entry];
             const scan = Deferred.makeUnsafe<A>();
             return [[firstScan(scan), Deferred.await(scan)], { _tag: "Scanning", scan }];
           }
@@ -95,7 +104,7 @@ export const makeStaleWhileRevalidate = Effect.fn("StaleWhileRevalidate.make")(f
             if (entry.refresh !== undefined) {
               return [[Effect.void, awaitRefresh(entry.refresh)], entry];
             }
-            if (entry.expiresAtNanos > now) {
+            if (closed || entry.expiresAtNanos > now) {
               return [[Effect.void, Effect.succeed(entry.value)], entry];
             }
             const pending = Deferred.makeUnsafe<void>();

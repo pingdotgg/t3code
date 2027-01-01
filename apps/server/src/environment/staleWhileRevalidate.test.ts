@@ -1,9 +1,11 @@
 import { assert, it } from "@effect/vitest";
+import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Ref from "effect/Ref";
+import * as Scope from "effect/Scope";
 import * as TestClock from "effect/testing/TestClock";
 
 import { makeStaleWhileRevalidate } from "./staleWhileRevalidate.ts";
@@ -78,5 +80,36 @@ it.effect("starts over after a failed first scan", () =>
 
     assert.isTrue(Exit.isFailure(yield* Effect.exit(read)));
     assert.equal(yield* read, 2);
+  }),
+);
+
+it.effect("releases first-scan and post-close callers when its scope closes", () =>
+  Effect.gen(function* () {
+    // Closing the scope before the forked first scan starts must not strand its waiter.
+    const firstScope = yield* Scope.make();
+    const first = yield* makeStaleWhileRevalidate(Effect.succeed(1), "60 seconds").pipe(
+      Scope.provide(firstScope),
+    );
+    const waiting = yield* first.read.pipe(Effect.forkChild({ startImmediately: true }));
+    yield* Scope.close(firstScope, Exit.void);
+    const firstExit = yield* Fiber.await(waiting);
+    assert.isTrue(Exit.isFailure(firstExit) && Cause.hasInterruptsOnly(firstExit.cause));
+
+    // Calling read on an empty cache after its scope has closed must not hang.
+    const postCloseExit = yield* Effect.exit(first.read);
+    assert.isTrue(Exit.isFailure(postCloseExit) && Cause.hasInterruptsOnly(postCloseExit.cause));
+
+    // Calling settled on an expired cache after its scope has closed returns the last value.
+    const warmCalls = yield* Ref.make(0);
+    const warmScope = yield* Scope.make();
+    const warm = yield* makeStaleWhileRevalidate(
+      Ref.updateAndGet(warmCalls, (count) => count + 1),
+      "60 seconds",
+    ).pipe(Scope.provide(warmScope));
+    assert.equal(yield* warm.read, 1);
+    yield* TestClock.adjust("61 seconds");
+    yield* Scope.close(warmScope, Exit.void);
+    assert.equal(yield* warm.settled, 1);
+    assert.equal(yield* Ref.get(warmCalls), 1);
   }),
 );
