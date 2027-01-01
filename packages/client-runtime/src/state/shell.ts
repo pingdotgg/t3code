@@ -110,6 +110,49 @@ export function createEnvironmentServerConfigsAtom(input: {
   }).pipe(Atom.withLabel("environment-server-configs"));
 }
 
+/** Whether an environment's cached shell is read, and whether any of its threads has tags. */
+export type CachedRows = "unread" | "read" | "tagged";
+
+/** True once `readAtom` is for every enabled environment. */
+export function createEnvironmentCachesReadAtom(input: {
+  readonly catalogValueAtom: Atom.Atom<EnvironmentCatalogState>;
+  readonly readAtom: (environmentId: EnvironmentId) => Atom.Atom<boolean>;
+}) {
+  return Atom.make((get) => {
+    const catalog = get(input.catalogValueAtom);
+    if (!catalog.isReady) return false;
+    // Reads every environment, so each one loads its cache now and not after the one before it.
+    let allRead = true;
+    for (const environmentId of enabledEnvironmentIds(catalog)) {
+      if (!get(input.readAtom(environmentId))) allRead = false;
+    }
+    return allRead;
+  }).pipe(Atom.withLabel("environment-caches-read"));
+}
+
+/**
+ * True once a launch has read what its first list shows: every enabled environment's rows, and the
+ * config of one with tagged rows, which can hide them. The other configs do not hold up the list:
+ * decoding them takes as long as the rows themselves.
+ */
+export function createFirstListReadAtom(input: {
+  readonly catalogValueAtom: Atom.Atom<EnvironmentCatalogState>;
+  readonly cachedRowsAtom: (environmentId: EnvironmentId) => Atom.Atom<CachedRows>;
+  readonly configCacheReadAtom: (environmentId: EnvironmentId) => Atom.Atom<boolean>;
+}) {
+  return createEnvironmentCachesReadAtom({
+    catalogValueAtom: input.catalogValueAtom,
+    readAtom: Atom.family((environmentId: EnvironmentId) =>
+      Atom.make((get) => {
+        const rows = get(input.cachedRowsAtom(environmentId));
+        return rows === "tagged"
+          ? get(input.configCacheReadAtom(environmentId))
+          : rows !== "unread";
+      }),
+    ),
+  });
+}
+
 /**
  * Every shell push replaces the state, so views that gate on load progress read these
  * primitives instead and stay put while threads stream.
@@ -136,25 +179,21 @@ export function createEnvironmentShellAtoms<R, E>(
 ) {
   const stateOf = (result: AsyncResult.AsyncResult<EnvironmentShellState, unknown>) =>
     AsyncResult.getOrElse(result, () => EMPTY_SHELL_STATE);
-  const stateAtom = Atom.family((environmentId: EnvironmentId) =>
-    groupUpdates(
-      runtime.atom(
-        Stream.unwrap(
-          Effect.map(EnvironmentShells.EnvironmentShells, (shells) =>
-            shells.changes(environmentId),
-          ),
-        ),
-        {
-          initialValue: EMPTY_SHELL_STATE,
-        },
+  const sourceAtom = Atom.family((environmentId: EnvironmentId) =>
+    runtime.atom(
+      Stream.unwrap(
+        Effect.map(EnvironmentShells.EnvironmentShells, (shells) => shells.changes(environmentId)),
       ),
       {
-        // The placeholder stands until the environment has read its cached shell.
-        loaded: (result) => stateOf(result) !== EMPTY_SHELL_STATE,
-        awaited: (previous, next) =>
-          stateOf(next).status === "live" && stateOf(previous).status !== "live",
+        initialValue: EMPTY_SHELL_STATE,
       },
     ),
+  );
+  const stateAtom = Atom.family((environmentId: EnvironmentId) =>
+    groupUpdates(sourceAtom(environmentId), {
+      awaited: (previous, next) =>
+        stateOf(next).status === "live" && stateOf(previous).status !== "live",
+    }),
   );
 
   const stateValueAtom = Atom.family((environmentId: EnvironmentId) =>
@@ -168,6 +207,15 @@ export function createEnvironmentShellAtoms<R, E>(
   return {
     stateAtom,
     stateValueAtom,
+    /** Follows the shell itself, which `stateAtom` can show later (see `groupUpdates`). */
+    cachedRowsAtom: Atom.family((environmentId: EnvironmentId) =>
+      Atom.make((get): CachedRows => {
+        const state = stateOf(get(sourceAtom(environmentId)));
+        if (state === EMPTY_SHELL_STATE) return "unread";
+        const threads = Option.getOrUndefined(state.snapshot)?.threads ?? [];
+        return threads.some((thread) => (thread.tags?.length ?? 0) > 0) ? "tagged" : "read";
+      }).pipe(Atom.withLabel(`environment-shell-cached-rows:${environmentId}`)),
+    ),
     commandHistoryAtom: Atom.family((id: EnvironmentId) =>
       Atom.make((get) => get(stateValueAtom(id)).commandHistory),
     ),

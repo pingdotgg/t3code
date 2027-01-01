@@ -19,11 +19,24 @@ const runInHostTurn = (task: () => void): void => {
   else native.unstable_scheduleCallback(native.unstable_NormalPriority, () => task());
 };
 
-/** Runs `task` once no fiber is ready to run, such as when all of them wait for native reads. */
+/** The longest `runWhenFibersWait` lets fibers go first. */
+const MAX_FIBERS_FIRST_MS = 50;
+
+/**
+ * Runs `task` once no fiber is ready to run, such as when all of them wait for native reads, or
+ * soon after if they stay busy.
+ */
 export const runWhenFibersWait = (task: () => void): void => {
   const native = nativeRuntimeScheduler();
-  if (native === undefined) setTimeout(task, 0);
-  else native.unstable_scheduleCallback(native.unstable_LowPriority, () => task());
+  let done = false;
+  const run = () => {
+    if (done) return;
+    done = true;
+    clearTimeout(timer);
+    task();
+  };
+  const timer = setTimeout(run, native === undefined ? 0 : MAX_FIBERS_FIRST_MS);
+  native?.unstable_scheduleCallback(native.unstable_LowPriority, run);
 };
 
 // Effect's own yield resumes through `setImmediate` where the host defines it and a

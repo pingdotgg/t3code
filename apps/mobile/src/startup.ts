@@ -3,6 +3,7 @@ import {
   holdUpdateGroupsForLaunch,
   pauseUpdateGroups,
 } from "@t3tools/client-runtime/state/grouped-updates";
+import { createFirstListReadAtom } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as SplashScreen from "expo-splash-screen";
@@ -15,10 +16,11 @@ import {
   disposeOnFoundationReplace,
   type FoundationHotModule,
 } from "./lib/foundation-fast-refresh";
-import { whenLaunchSettled } from "./lib/launchSettled";
+import { whenLaunchSplashHidden } from "./lib/launch-splash";
 import { appAtomRegistry } from "./state/atom-registry";
 import { mobilePreferencesAtom } from "./state/preferences";
-import { shellCachesReadAtom } from "./state/shell";
+import { serverEnvironment } from "./state/server";
+import { environmentShell, shellCachesReadAtom } from "./state/shell";
 
 declare const module: { readonly hot?: FoundationHotModule } | undefined;
 
@@ -113,9 +115,6 @@ function pauseUpdateGroupsInBackground(): () => void {
   return () => subscription.remove();
 }
 
-// Holds from now until the first frame is drawn.
-void whenLaunchSettled().then(holdUpdateGroupsForLaunch());
-
 const startupDisposers = [
   pauseUpdateGroupsInBackground(),
   // Mounts the connection catalog and fans out to each enabled environment's cached shell
@@ -125,6 +124,17 @@ const startupDisposers = [
   startRelaySessionRestore(),
   startRememberedThreadPreopen(),
 ];
+
+whenLaunchSplashHidden(
+  holdUpdateGroupsForLaunch(
+    appAtomRegistry,
+    createFirstListReadAtom({
+      catalogValueAtom: environmentCatalog.catalogValueAtom,
+      cachedRowsAtom: environmentShell.cachedRowsAtom,
+      configCacheReadAtom: serverEnvironment.configCacheReadAtom,
+    }),
+  ),
+);
 
 disposeOnFoundationReplace(typeof module === "undefined" ? undefined : module.hot, () => {
   for (const dispose of startupDisposers) dispose();
@@ -181,8 +191,8 @@ export function waitForEarlyStartup(): Promise<void> {
         done();
         return;
       }
-      // The cap is for storage that does not answer. With many machines the kickoff can take
-      // longer, and one that has not started its reads by now waits for all of App to load.
+      // `runWhenFibersWait` has the limit from here. With many machines the kickoff can outlast
+      // the cap, and one that has not started its reads by now waits for all of App to load.
       if (capTimer !== null) clearTimeout(capTimer);
       capTimer = null;
       yieldTimer = setTimeout(() => runWhenFibersWait(done), CONNECTION_KICKOFF_YIELD_MS);

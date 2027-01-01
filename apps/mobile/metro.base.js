@@ -31,9 +31,9 @@ config.resolver = {
 };
 
 // Load a module where it is first used, so a launch evaluates what Home needs and no other screen.
-// A module that acts when it loads needs a bare import (`import "./x"`), which stays in place.
-// Packages load as before: some depend on it, and each use of an inlined import is a lookup that
-// slows Effect's hot loops by 40%.
+// What acts when it loads needs a bare import (`import "./x"`) in a file that imports nothing else
+// from it, or Metro joins the two. Packages load as before: some depend on it, and a lookup at each
+// use slows Effect's hot loops by 40%.
 const installedPackages = `${path.sep}node_modules${path.sep}`;
 const { getTransformOptions } = config.transformer;
 config.transformer = {

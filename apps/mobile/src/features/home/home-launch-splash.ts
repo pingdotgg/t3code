@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from "react";
+import { useLayoutEffect, useSyncExternalStore } from "react";
 
 /**
  * Whether the launch splash still waits for Home's list. A list holds the splash while it
@@ -55,6 +55,17 @@ const homeRows = createLaunchSplashHomeRows();
 export const holdLaunchSplashForHomeRows = homeRows.hold;
 export const settleLaunchSplashHomeRows = homeRows.settle;
 export const launchSplashHomeRowsPending = homeRows.pending;
+
+/**
+ * Holds the splash while a list has rows to lay out. Its `onLoad` calls `settleLaunchSplashHomeRows`.
+ */
+export function useLaunchSplashHold(hasRowsToLayOut: boolean): void {
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- holds the native launch splash, which is outside React, until the rows are gone or this list unmounts; a layout effect runs before the splash hides in this commit
+  useLayoutEffect(
+    () => (hasRowsToLayOut ? holdLaunchSplashForHomeRows() : undefined),
+    [hasRowsToLayOut],
+  );
+}
 
 export function useLaunchSplashHomeRowsPending(): boolean {
   return useSyncExternalStore(homeRows.subscribe, homeRows.pending);

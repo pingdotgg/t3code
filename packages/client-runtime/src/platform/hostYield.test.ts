@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 
-import { scheduleFiberTask, yieldToHostTimer } from "./hostYield.ts";
+import { runWhenFibersWait, scheduleFiberTask, yieldToHostTimer } from "./hostYield.ts";
 
 const NORMAL_PRIORITY = 3;
 
@@ -32,6 +32,7 @@ function stubReactNativeHost() {
 
 describe("yields on React Native", () => {
   afterEach(() => {
+    vi.useRealTimers();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });
@@ -71,4 +72,26 @@ describe("yields on React Native", () => {
       expect(host.ran).toEqual(["render", "fiber"]);
     }),
   );
+
+  it("lets fibers go first for a bounded time only", () => {
+    vi.useFakeTimers();
+    const lowPriority: Array<() => void> = [];
+    vi.stubGlobal("nativeRuntimeScheduler", {
+      unstable_LowPriority: 4,
+      unstable_scheduleCallback: (_priority: number, task: () => void) => lowPriority.push(task),
+    });
+    const task = vi.fn();
+    runWhenFibersWait(task);
+    // Fibers that stay busy keep the low-priority task waiting.
+    vi.advanceTimersByTime(50);
+    expect(task).toHaveBeenCalledOnce();
+    lowPriority[0]!();
+    expect(task).toHaveBeenCalledOnce();
+
+    runWhenFibersWait(task);
+    lowPriority[1]!();
+    expect(task).toHaveBeenCalledTimes(2);
+    vi.advanceTimersByTime(50);
+    expect(task).toHaveBeenCalledTimes(2);
+  });
 });

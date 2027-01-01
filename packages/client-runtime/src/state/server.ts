@@ -1111,16 +1111,21 @@ export function createServerEnvironmentAtoms<R, E>(
     (subscription) =>
       subscription.omitKeybindings !== true && subscription.keybindingsOverridesOnly === true,
   );
-  const configProjectionStreamFamily = Atom.family((environmentId: EnvironmentId) =>
-    groupUpdates(
-      runtime.atom(
-        Stream.unwrap(
-          Effect.map(EnvironmentServers.EnvironmentServers, (servers) =>
-            servers.projection(environmentId),
-          ),
+  const configProjectionSourceFamily = Atom.family((environmentId: EnvironmentId) =>
+    runtime.atom(
+      Stream.unwrap(
+        Effect.map(EnvironmentServers.EnvironmentServers, (servers) =>
+          servers.projection(environmentId),
         ),
       ),
     ),
+  );
+  /** True once the cached config is read, also when none was saved. */
+  const configCacheReadAtom = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make((get) => !AsyncResult.isInitial(get(configProjectionSourceFamily(environmentId)))),
+  );
+  const configProjectionStreamFamily = Atom.family((environmentId: EnvironmentId) =>
+    groupUpdates(configProjectionSourceFamily(environmentId)),
   );
   const configProjectionFamily = Atom.family((environmentId: EnvironmentId) =>
     Atom.make((get) => {
@@ -1594,6 +1599,7 @@ export function createServerEnvironmentAtoms<R, E>(
 
   return {
     configValueAtom,
+    configCacheReadAtom,
     skillMentionsAtom,
     runStorageCleanup: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:run-storage-cleanup",

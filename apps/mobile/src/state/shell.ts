@@ -1,5 +1,5 @@
-import { enabledEnvironmentIds } from "@t3tools/client-runtime/state/connections";
 import {
+  createEnvironmentCachesReadAtom,
   createEnvironmentShellAtoms,
   createEnvironmentSnapshotAtom,
   createShellEnvironmentAtoms,
@@ -35,16 +35,10 @@ const shellCacheReadAtom = Atom.family((environmentId: EnvironmentId) =>
  * True once every enabled environment has read its cached shell. A list that paints before
  * then gets the cached rows of one environment at a time.
  */
-export const shellCachesReadAtom = Atom.make((get) => {
-  const catalog = get(environmentCatalog.catalogValueAtom);
-  if (!catalog.isReady) return false;
-  // Reads every environment, so each one loads its cache now and not after the one before it.
-  let allRead = true;
-  for (const environmentId of enabledEnvironmentIds(catalog)) {
-    if (!get(shellCacheReadAtom(environmentId))) allRead = false;
-  }
-  return allRead;
-}).pipe(Atom.withLabel("mobile-shell-caches-read"));
+export const shellCachesReadAtom = createEnvironmentCachesReadAtom({
+  catalogValueAtom: environmentCatalog.catalogValueAtom,
+  readAtom: shellCacheReadAtom,
+});
 
 /** Whether the shell applied this thread's removal (archived or deleted) in this session. */
 export function useShellRemovedThread(

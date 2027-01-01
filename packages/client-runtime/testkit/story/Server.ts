@@ -1005,6 +1005,19 @@ export const Server = {
     );
   },
 
+  expectConfigCacheRead(host: HostRef, read: boolean): StoryStep {
+    return expectStep(`${host.environmentId} config cache is ${read ? "" : "not "}read`, (state) =>
+      Effect.gen(function* () {
+        const { registry, atoms } = booted(state);
+        const atom = atoms.configCacheReadAtom(host.environmentId);
+        yield* AtomRegistry.mount(registry, atom);
+        // Long enough for a value that should not come.
+        yield* TestClock.adjust("1 second");
+        expect(registry.get(atom)).toBe(read);
+      }),
+    );
+  },
+
   expectConfigProjection(
     host: HostRef,
     expected: { readonly source: "cache" | "live"; readonly keybindingsConfigPath?: string },

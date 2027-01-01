@@ -32,15 +32,7 @@ import type { ScopedProjectRef } from "@t3tools/contracts/environment";
 import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
 import type { SidebarProjectGroupingMode } from "@t3tools/contracts/settings";
 import { useAtomValue } from "@effect/atom-react";
-import {
-  use,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-  type ComponentProps,
-} from "react";
+import { use, useEffect, useMemo, useRef, useState, type ComponentProps } from "react";
 import {
   Platform,
   ScrollView,
@@ -133,7 +125,7 @@ import { createSwipeRowActivation } from "./swipe-row-activation";
 import { SwipeableScrollGateProvider, useSwipeableScrollGate } from "./thread-swipe-actions";
 import { FabTopContext, useFabScroll } from "./FabScrollContext";
 import { useAndroidFloatingTabs } from "../settings/appearance/AppearancePreferencesProvider";
-import { holdLaunchSplashForHomeRows, settleLaunchSplashHomeRows } from "./home-launch-splash";
+import { settleLaunchSplashHomeRows, useLaunchSplashHold } from "./home-launch-splash";
 import {
   useWorkspaceTabControls,
   useWorkspaceTabsSelector,
@@ -952,11 +944,7 @@ export function HomeScreen(props: HomeScreenProps) {
   // Duo's bar edge), then jumps. The column reports presented only after that, so check the tab.
   const awaitsColumnInsets =
     sidebarSurface && tabActive && usesNativeWorkspaceColumns && columnMetrics === null;
-  const holdsLaunchSplash = hasRowsToLayOut || awaitsColumnInsets;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- holds the native launch splash, which is outside React, until the rows are gone or this list unmounts; a layout effect runs before the splash hides in this commit
-  useLayoutEffect(() => {
-    return holdsLaunchSplash ? holdLaunchSplashForHomeRows() : undefined;
-  }, [holdsLaunchSplash]);
+  useLaunchSplashHold(hasRowsToLayOut || awaitsColumnInsets);
   const selectedEnvironmentLabel =
     props.selectedEnvironmentId === null
       ? null

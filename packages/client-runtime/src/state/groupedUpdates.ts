@@ -9,18 +9,12 @@ export const MAX_GROUP_MS = 300;
 /** Once no value changed for this long, the group has everyone it can get and publishes. */
 const QUIET_MS = 30;
 /**
- * The longest values wait for a launch: for a source that is still loading, or for the first
- * frame. A phone's launch screen stays up this long for the same reasons, so nobody sees the wait.
+ * The longest values wait for a launch. A phone's launch screen stays up this long for what it
+ * shows first, so nobody sees the wait.
  */
 const MAX_LAUNCH_MS = 1_500;
 
 export interface GroupUpdatesOptions<A> {
-  /**
-   * False until the source has its first real value. Until every source has one, their values wait
-   * for each other, and the last publishes them at once: the launch draws next, and a timer could
-   * not run before that.
-   */
-  readonly loaded?: (value: A) => boolean;
   /**
    * A change the user waits for, such as an environment that is up to date. It waits only for
    * others like it, and not for values that keep changing meanwhile.
@@ -45,8 +39,6 @@ let firstChangeAt = 0;
 let lastChangeAt = 0;
 /** When the last awaited change came, if one waits. */
 let lastAwaitedAt = Infinity;
-/** How many sources have no first value yet. */
-let loading = 0;
 /** The launch has not drawn its first frame. */
 let launching = false;
 let timersPaused = false;
@@ -73,7 +65,7 @@ const publishGroup = () => {
 };
 
 const groupDueAt = () =>
-  launching || loading > 0
+  launching
     ? firstChangeAt + MAX_LAUNCH_MS
     : Math.min(nextGroupAt, lastChangeAt + QUIET_MS, lastAwaitedAt + QUIET_MS);
 
@@ -95,12 +87,22 @@ export const publishWaitingUpdates = (): void => {
 };
 
 /**
- * Keeps later changes out of a launch's first frame, which shows cached values: a redraw for each
- * environment that connects would come before it. Call the result once that frame is drawn.
+ * Gives a launch's first frame everything it shows in one update, as soon as `firstFrameReadAtom` is
+ * true, and nothing later: a redraw for each environment that connects would come before that
+ * frame. Call the result once that frame is on its way to the screen.
  */
-export const holdUpdateGroupsForLaunch = (): (() => void) => {
+export const holdUpdateGroupsForLaunch = (
+  registry: AtomRegistry.AtomRegistry,
+  firstFrameReadAtom: Atom.Atom<boolean>,
+): (() => void) => {
   launching = true;
+  const stop = registry.subscribe(firstFrameReadAtom, (read) => {
+    // A source tells the atoms that read it before it tells its group. No timer either: App can
+    // hold the thread from here to the first frame.
+    if (read) queueMicrotask(publishWaitingUpdates);
+  });
   return () => {
+    stop();
     launching = false;
     publishWaitingUpdates();
   };
@@ -123,19 +125,14 @@ export const pauseUpdateGroups = (paused: boolean): void => {
  */
 export const groupUpdates = <A>(
   source: Atom.Atom<A>,
-  { loaded, awaited }: GroupUpdatesOptions<A> = {},
+  { awaited }: GroupUpdatesOptions<A> = {},
 ): Atom.Atom<A> =>
   Atom.readable(
     (get) => {
       if (!groupingRegistries.has(get.registry)) return get(source);
       let latest = get.once(source);
-      let isLoading = loaded !== undefined && !loaded(latest);
-      if (isLoading) loading += 1;
       const publish = () => get.setSelf(get.once(source));
-      get.addFinalizer(() => {
-        waiting.delete(publish);
-        if (isLoading) loading -= 1;
-      });
+      get.addFinalizer(() => waiting.delete(publish));
       get.subscribe(source, (value) => {
         const previous = latest;
         latest = value;
@@ -143,14 +140,6 @@ export const groupUpdates = <A>(
         if (waiting.size === 0) firstChangeAt = lastChangeAt;
         waiting.add(publish);
         if (awaited?.(previous, value)) lastAwaitedAt = lastChangeAt;
-        if (isLoading && loaded?.(value)) {
-          isLoading = false;
-          loading -= 1;
-          if (loading === 0) {
-            publishWaitingUpdates();
-            return;
-          }
-        }
         if (timersPaused) publishGroup();
         else if (timer === undefined) scheduleGroup();
       });
