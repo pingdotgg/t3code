@@ -2044,6 +2044,55 @@ it.effect("stopDelegatedTasks stops running work before finished remote tasks at
   }).pipe(Effect.provide(makeLayer())),
 );
 
+it.effect("stopDelegatedTasks stops a finished child that running work wakes meanwhile", () =>
+  Effect.gen(function* () {
+    const threads = yield* ThreadManagementService.ThreadManagementService;
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const sink = yield* EventSink.EventSinkV2;
+    const now = yield* DateTime.now;
+    const childId = ThreadId.make(`${stopHistoryId}:finished`);
+    const siblingId = ThreadId.make(`${stopHistoryId}:sibling`);
+    yield* sink.write({
+      events: [
+        threadCreatedEvent("parent", makeThread(stopHistoryId, now)),
+        threadCreatedEvent("finished", makeThread(childId, now)),
+        threadCreatedEvent("sibling", makeThread(siblingId, now)),
+        runEvent("finished-run", "run.created", makeRun(childId, RunId.make("finished-run"), now)),
+        delegatedTaskEvent("finished", now, { childThreadId: childId }),
+        delegatedTaskEvent("sibling", now, { childThreadId: siblingId }),
+        delegatedTaskEvent("running", now, {
+          remoteChild: { ...finishedRemoteChild, stoppedThere: undefined },
+          status: "running",
+          result: null,
+          startedAt: DateTime.add(now, { seconds: 1 }),
+          completedAt: null,
+        }),
+      ],
+    });
+    yield* threads.stopDelegatedTasks({
+      threadId: stopHistoryId,
+      commandId: CommandId.make("stop"),
+      remoteDispatch: (command) =>
+        orchestrator
+          .dispatch({
+            type: "message.dispatch",
+            createdBy: "agent",
+            creationSource: "mcp",
+            senderThreadId: siblingId,
+            commandId: CommandId.make("wake"),
+            threadId: childId,
+            messageId: MessageId.make("wake"),
+            text: "Continue",
+            attachments: [],
+            dispatchMode: { type: "start_immediately" },
+          })
+          .pipe(Effect.andThen(orchestrator.dispatch(command))),
+    });
+    const { runs } = yield* threads.getThreadRecords(childId, ["runs"]);
+    expect(runs.map((run) => run.status)).toEqual(["completed", "interrupted"]);
+  }).pipe(Effect.provide(makeLayer())),
+);
+
 it.effect(
   "a stopDelegatedTasks retried after its events are pruned stops no remote task again",
   () =>
