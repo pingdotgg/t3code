@@ -1,4 +1,3 @@
-import { toAsciiDigits } from "@t3tools/client-runtime/ascii-digits";
 import { AuthTerminalOperateScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { DesktopPortForward } from "@t3tools/contracts/ipc";
@@ -34,7 +33,7 @@ import { toastManager } from "./ui/toast";
 export const PORT_FORWARD_GROUP_PREFIX = "port-forwards:";
 
 const parsePort = (query: string) => {
-  const trimmed = toAsciiDigits(query.trim());
+  const trimmed = query.trim();
   if (!/^\d{1,5}$/.test(trimmed)) return null;
   const port = Number(trimmed);
   return port >= 1 && port <= 65_535 ? port : null;
@@ -86,11 +85,6 @@ export function useCommandPalettePortForwardItem(input: {
     });
   };
 
-  const typedPort = parsePort(input.query);
-  // The palette filters on the text as typed, which can hold Persian or Arabic-Indic digits.
-  const portSearchTerms = (port: number) =>
-    port === typedPort ? [String(port), input.query] : [String(port)];
-
   const forwardedItem = (forward: DesktopPortForward): CommandPaletteSubmenuItem => {
     const address = `localhost:${forward.localPort}`;
     const environment = labelOf(forward.environmentId);
@@ -99,7 +93,7 @@ export function useCommandPalettePortForwardItem(input: {
       value: `port-forward:${forward.environmentId}:${forward.remotePort}`,
       title: address,
       description: gt`Port ${{ port: forward.remotePort }} on ${{ environment }}`,
-      searchTerms: [address, ...portSearchTerms(forward.remotePort), environment, "forwarded port"],
+      searchTerms: [address, String(forward.remotePort), environment, "forwarded port"],
       icon: <CableIcon className={ITEM_ICON_CLASS} />,
       addonIcon: <CableIcon className={ADDON_ICON_CLASS} />,
       groups: [
@@ -151,11 +145,12 @@ export function useCommandPalettePortForwardItem(input: {
       value: `port-forward:start:${environmentId}:${server.port}`,
       title: gt`Forward localhost:${{ port: server.port }}`,
       description: [labelOf(environmentId), server.processName].filter(Boolean).join(" · "),
-      searchTerms: [...portSearchTerms(server.port), server.processName ?? "", "forward"],
+      searchTerms: [String(server.port), server.processName ?? "", "forward"],
       icon: <CableIcon className={ITEM_ICON_CLASS} />,
       run: () => start(environmentId, server.port),
     });
   }
+  const typedPort = parsePort(input.query);
   if (typedPort !== null) {
     for (const environment of sources) {
       if (findPortForward(forwards, environment.environmentId, typedPort)) continue;
@@ -167,7 +162,7 @@ export function useCommandPalettePortForwardItem(input: {
         kind: "action",
         value: `port-forward:start:${environment.environmentId}:${typedPort}`,
         title: gt`Forward port ${{ port: typedPort }} from ${{ environment: environment.label }}`,
-        searchTerms: [...portSearchTerms(typedPort), "forward"],
+        searchTerms: [String(typedPort), "forward"],
         icon: <CableIcon className={ITEM_ICON_CLASS} />,
         run: () => start(environment.environmentId, typedPort),
       });

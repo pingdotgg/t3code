@@ -1,9 +1,9 @@
-import { toAsciiDigits } from "@t3tools/client-runtime/ascii-digits";
 import { T, useGT, plural, part } from "gt-react";
 import { useState } from "react";
 import * as Option from "effect/Option";
 import type { SshDeviceHostConfig } from "@t3tools/contracts/device";
 import { CheckIcon, ChevronDownIcon, MonitorIcon, XIcon } from "lucide-react";
+import { insertLocalizedDigitsAsAscii } from "~/lib/localizedDigits";
 import { Button, InlineButton } from "../ui/button";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
 import { Input } from "../ui/input";
@@ -87,7 +87,6 @@ function DeviceHostEditorForm({
 }) {
   const gt = useGT();
   const [draft, setDraft] = useState(host);
-  const [portInput, setPortInput] = useState(String(host.port ?? ""));
   const [expandedChecks, setExpandedChecks] = useState<{ key: string; open: boolean } | null>(null);
   const { checks, testConnection } = useHostConnectionChecks(targets);
   const connectionKey = deviceHostConnectionKey(draft);
@@ -198,16 +197,17 @@ function DeviceHostEditorForm({
                 <T>Port</T>
               </span>
               <Input
-                inputMode="numeric"
-                value={portInput}
+                type="number"
+                min={1}
+                max={65535}
+                value={draft.port ?? ""}
                 disabled={busy}
+                onBeforeInput={insertLocalizedDigitsAsAscii}
                 onChange={(event) => {
-                  setPortInput(event.target.value);
-                  const port = toAsciiDigits(event.target.value.trim());
+                  const port = event.target.value;
                   setDraft((current) => {
                     const { port: _, ...rest } = current;
-                    // 0 is out of range, so text that is not a number keeps Save disabled.
-                    return port ? { ...rest, port: /^\d+$/.test(port) ? Number(port) : 0 } : rest;
+                    return port ? { ...rest, port: Number(port) } : rest;
                   });
                 }}
                 placeholder={gt({ context: "uses the default SSH port" })`Default`}
