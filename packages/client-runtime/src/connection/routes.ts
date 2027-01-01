@@ -206,6 +206,15 @@ export function isNearbyAddress(httpBaseUrl: string): boolean {
   }
 }
 
+/** A server on this device, which can answer late while it is busy without being unreachable. */
+export function isLoopbackAddress(httpBaseUrl: string): boolean {
+  try {
+    return directAddressKind(hostnameOf(httpBaseUrl)) === "loopback";
+  } catch {
+    return false;
+  }
+}
+
 const ROUTE_KIND_RANK: Record<ConnectionRouteKind, number> = {
   loopback: 0,
   lan: 1,

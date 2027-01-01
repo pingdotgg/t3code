@@ -2547,4 +2547,47 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
       Shell.expectLive(box, { sequence: 2 }),
     );
   });
+
+  it.effect("a loopback backend that answers its descriptor slowly still reconnects", () => {
+    const primary = Story.Host.define("env-loopback-slow-descriptor", {
+      label: "Local Mac",
+      httpBaseUrl: "http://127.0.0.1:3773",
+    });
+
+    return Story.make({ name: "loopback-slow-descriptor-reconnect", hosts: [primary] })(
+      Story.Client.setPlatformPrimary(primary, { bearerToken: "desktop-token" }),
+      Story.Client.awaitConnected(primary, { minGeneration: 1 }),
+      Connection.setEndpoint(primary, { httpDelay: "4 seconds" }),
+      Story.Host.dropSockets(primary, { code: 1012 }),
+      // The descriptor and the ticket each take 4s; the loopback timeout must cover them.
+      Connection.stepUntil(primary, { step: "100 millis", maxSteps: 120, connected: true }),
+      Connection.expectState(primary, { phase: "connected", generation: 2 }),
+    );
+  });
+
+  it.effect(
+    "a loopback descriptor timeout names the failing request in the connection details",
+    () => {
+      const primary = Story.Host.define("env-loopback-silent-descriptor", {
+        label: "Local Mac",
+        httpBaseUrl: "http://127.0.0.1:3773",
+      });
+
+      return Story.make({ name: "loopback-descriptor-timeout-detail", hosts: [primary] })(
+        Story.Client.setPlatformPrimary(primary, { bearerToken: "desktop-token" }),
+        Story.Client.awaitConnected(primary, { minGeneration: 1 }),
+        Connection.setEndpoint(primary, { httpSilent: true }),
+        Story.Host.dropSockets(primary, { code: 1012 }),
+        ...Array.from({ length: 140 }, () => Story.advance("100 millis")),
+        Story.do("the failure identifies the loopback descriptor request", (state) =>
+          Effect.gen(function* () {
+            const current = yield* state.currentState(primary.environmentId);
+            expect(current?.lastFailure?.detail).toContain(
+              "http://127.0.0.1:3773/.well-known/t3/environment",
+            );
+          }),
+        ),
+      );
+    },
+  );
 });
