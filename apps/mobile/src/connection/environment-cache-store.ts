@@ -230,7 +230,7 @@ export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* (
   compress: (text: string) => Promise<string | Uint8Array> = compressText,
 ) {
   const database = yield* MobileDatabase.MobileDatabase;
-  attachProjectFaviconDatabase(database);
+  attachProjectFaviconDatabase(database, launchFresh);
   const encodeStoredShellSnapshot = makeStoredShellSnapshotEncoder({
     yieldToHost: yieldToScrollIdle,
   });
