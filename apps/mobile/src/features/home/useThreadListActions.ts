@@ -379,7 +379,7 @@ export function useThreadListActions(): {
           case "unsnooze":
             return unsnoozeThread(thread);
           case "pin":
-            return pinThread(thread, step.orderKey);
+            return pinThread(thread, step.orderKey, true);
           case "reorderActive": {
             const result = await reorderActiveMutation({
               environmentId: thread.environmentId,
@@ -631,9 +631,16 @@ export function useThreadListActions(): {
     onSucceeded?: (value: unknown) => void,
   ) =>
     (await executeAction("unsettle", thread, undefined, restoreUnsettledAt, onSucceeded)) === true;
-  const pinThread = async (thread: EnvironmentThreadShell, restoreOrderKey?: string | null) => {
-    if (!checkThreadOperationPermission(m, thread, m(msg("Could not pin thread")))) return false;
-    if (!environmentConfigLoaded(thread.environmentId)) {
+  const pinThread = async (
+    thread: EnvironmentThreadShell,
+    restoreOrderKey?: string | null,
+    /** A launch can settle a pinned thread before it has read the config, or this session. */
+    isUndo = false,
+  ) => {
+    if (!checkThreadOperationPermission(m, thread, m(msg("Could not pin thread")), isUndo)) {
+      return false;
+    }
+    if (!(isUndo ? environmentSupportsTriage : environmentConfigLoaded)(thread.environmentId)) {
       Dialog.alert(
         m(msg("Could not pin thread")),
         m(

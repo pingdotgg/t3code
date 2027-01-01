@@ -72,8 +72,9 @@ vi.mock("../archive/useArchivedThreadSnapshots", () => ({
   },
 }));
 vi.mock("../../state/session", () => ({
+  // A session is read later still than the config.
   readEnvironmentScope: (environmentId: string, scope: string) =>
-    state.scopes.get(environmentId)?.has(scope) === true,
+    !state.configUnread.has(environmentId) && state.scopes.get(environmentId)?.has(scope) === true,
   readEnvironmentScopeDenied: (environmentId: string, scope: string) =>
     state.scopes.get(environmentId)?.has(scope) !== true,
 }));
@@ -425,13 +426,20 @@ describe("thread action undo", () => {
     expect(state.archivedRefreshes).toEqual([primaryEnvironmentId]);
   });
 
-  it("restores pin placement and snooze after settling, only once", async () => {
+  it.each([
+    ["settleThread", "after the launch"],
+    ["settleThread", "before the config is read"],
+    ["settleThreads", "before the config is read"],
+  ] as const)("restores pin placement and snooze after %s, only once, %s", async (settle, when) => {
+    if (when !== "after the launch") state.configUnread.add(primaryEnvironmentId);
     const thread = makeThread({
       pinnedAt: "2026-09-02T00:00:00.000Z",
       pinOrderKey: "m",
       snoozedUntil: "2099-01-01T09:00:00.000Z",
     });
-    expect(await useThreadListActions().settleThread(thread)).toBe(true);
+    const actions = useThreadListActions();
+    if (settle === "settleThread") expect(await actions.settleThread(thread)).toBe(true);
+    else expect(await actions.settleThreads([thread])).toBe(1);
     const undo = readThreadUndoNotice()!.undo;
     expect(readThreadUndoNotice()?.action).toBe("Settled");
     await undo();
