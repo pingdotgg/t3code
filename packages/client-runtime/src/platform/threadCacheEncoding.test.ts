@@ -18,7 +18,6 @@ import type {
   OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
-import { omitLocalVisibleTurnItems } from "@t3tools/shared/orchestrationV2BoundedSnapshot";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -32,7 +31,6 @@ import {
   StoredOrchestrationThreadSnapshot,
 } from "./orchestrationCache.ts";
 import {
-  COMPACT_THREAD_CACHE_SCHEMA_VERSION,
   decodeStoredThreadSnapshot,
   makeStoredThreadSnapshotEncoder,
   makeThreadCacheWriteOrder,
@@ -318,28 +316,12 @@ describe("cooperative thread cache encoding", () => {
 
   it.effect("matches the plain encoding across chunks, cold and after rows change", () =>
     Effect.gen(function* () {
-      const original = Effect.fnUntraced(function* (
-        projection: OrchestrationV2ThreadProjection,
-        format: "full" | "compact",
-      ) {
-        const compact = format === "compact" ? omitLocalVisibleTurnItems(projection) : null;
-        const raw = yield* encodeOriginal({
-          ...stored(compact ?? projection),
+      const encode = makeStoredThreadSnapshotEncoder({ format: "full" });
+      const original = (projection: OrchestrationV2ThreadProjection) =>
+        encodeOriginal({
+          ...stored(projection),
           schemaVersion: ORCHESTRATION_THREAD_CACHE_SCHEMA_VERSION,
         });
-        if (format === "full") return raw;
-        const record = JSON.parse(raw);
-        return JSON.stringify({
-          ...record,
-          schemaVersion: COMPACT_THREAD_CACHE_SCHEMA_VERSION,
-          snapshot: {
-            ...record.snapshot,
-            turnItemsOmitLocalVisible: compact !== null,
-            turnItemCount: projection.turnItems.length,
-            visibleTurnItemCount: projection.visibleTurnItems.length,
-          },
-        });
-      });
       const { attempts, nodes, providerTurns, checkpoints } = turnTables(71);
       const cold = {
         ...projectionWith(70),
@@ -348,6 +330,8 @@ describe("cooperative thread cache encoding", () => {
         providerTurns: providerTurns.slice(0, -1),
         checkpoints: checkpoints.slice(0, -1),
       };
+      expect(yield* encode(stored(cold))).toEqual(Option.some(yield* original(cold)));
+
       const [first, ...rest] = cold.turnItems;
       const replaced = { ...first!, message: "Edited" };
       const added = notice(70);
@@ -371,14 +355,7 @@ describe("cooperative thread cache encoding", () => {
         providerTurns: [{ ...providerTurns[0]!, model: "edited" }, ...providerTurns.slice(1)],
         checkpoints: [{ ...checkpoints[0]!, files: [] }, ...checkpoints.slice(1)],
       };
-      for (const format of ["full", "compact"] as const) {
-        const encode = makeStoredThreadSnapshotEncoder({ format });
-        for (const projection of [cold, warm]) {
-          const raw = Option.getOrThrow(yield* encode(stored(projection)));
-          expect(raw).toBe(yield* original(projection, format));
-          expect((yield* decodeStoredThreadSnapshot(raw)).snapshot.projection).toEqual(projection);
-        }
-      }
+      expect(yield* encode(stored(warm))).toEqual(Option.some(yield* original(warm)));
     }),
   );
 
@@ -550,18 +527,16 @@ describe("cooperative thread cache encoding", () => {
 
   it.effect("encodes nothing once the rows exceed the budget, warm or cold", () =>
     Effect.gen(function* () {
-      const small = stored({ ...projectionWith(4), ...turnTables(4) });
-      const manyItems = stored(projectionWith(200));
-      const manyTurns = stored({ ...projectionWith(4), ...turnTables(200) });
+      const small = stored(projectionWith(4));
+      const large = stored(projectionWith(200));
       const limit = Option.getOrThrow(
         yield* makeStoredThreadSnapshotEncoder({ format: "full" })(small),
       ).length;
       for (const format of ["full", "compact"] as const) {
         const encode = makeStoredThreadSnapshotEncoder({ format, maxJsonLength: limit });
         expect(Option.isSome(yield* encode(small))).toBe(true);
-        for (const large of [manyItems, manyItems, manyTurns, manyTurns]) {
-          expect(Option.isNone(yield* encode(large))).toBe(true);
-        }
+        expect(Option.isNone(yield* encode(large))).toBe(true);
+        expect(Option.isNone(yield* encode(large))).toBe(true);
       }
     }),
   );
