@@ -2652,16 +2652,25 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
     );
   });
 
-  it.effect.each(["already advertised", "newly advertised", "still unavailable"] as const)(
-    "rechecks a delegated model that is %s",
-    (availability) =>
+  const delegatedModels = [
+    { availability: "already advertised", byDriver: false },
+    { availability: "newly advertised", byDriver: false },
+    { availability: "newly advertised", byDriver: true },
+    { availability: "recovered", byDriver: true },
+    { availability: "still unavailable", byDriver: false },
+  ] as const;
+  it.effect.each(delegatedModels)(
+    "rechecks a delegated model that is $availability (by driver: $byDriver)",
+    ({ availability, byDriver }) =>
       Effect.gen(function* () {
         const museInstanceId = ProviderInstanceId.make("muse");
         const model = "muse-wonder-1.0";
+        const driverKind = ProviderDriverKind.make("muse");
+        const disabled = ProviderInstanceId.make("muse-disabled");
         const provider = (advertisedModel: string) =>
           providerSnapshot({
             instanceId: museInstanceId,
-            driver: ProviderDriverKind.make("muse"),
+            driver: driverKind,
             model: advertisedModel,
           });
         const commands: Array<OrchestrationV2ServerCommand> = [];
@@ -2671,7 +2680,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
           threadId: parentThreadId,
           childThreadId,
           providerInstanceId: museInstanceId,
-          driver: ProviderDriverKind.make("muse"),
+          driver: driverKind,
           model,
           status: "running",
         });
@@ -2679,7 +2688,9 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
           const service = yield* OrchestratorMcpService.OrchestratorMcpService;
           const delegation = service.delegateTask(scope, {
             task: "Review the change.",
-            target: { providerInstanceId: museInstanceId, model },
+            target: byDriver
+              ? { driverKind, model }
+              : { providerInstanceId: museInstanceId, model },
             mode: "async",
             clientRequestId: availability,
           });
@@ -2704,7 +2715,10 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
           Effect.provide(
             layerOrchestratorMcp({
               providers: [
-                provider(availability === "already advertised" ? model : "muse-spark-1.3"),
+                { ...provider(model), instanceId: disabled },
+                availability === "recovered"
+                  ? { ...provider(model), status: "error", auth: { status: "unauthenticated" } }
+                  : provider(availability === "already advertised" ? model : "muse-spark-1.3"),
               ],
               wrapProviderRegistry: (real) =>
                 ProviderRegistry.ProviderRegistry.of({
@@ -2717,11 +2731,13 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
                       ];
                     }),
                 }),
-              adapterInstanceIds: [museInstanceId],
+              adapterInstanceIds: [disabled, museInstanceId],
               wrapThreads: (real) =>
                 ThreadManagementService.ThreadManagementService.of({
                   ...real,
                   hasReceipt: () => Effect.succeed(false),
+                  isProviderInstanceEnabledForProject: ({ instanceId }) =>
+                    Effect.succeed(instanceId !== disabled),
                   getThreadRecords: (threadId) =>
                     Effect.succeed(
                       threadId === parentThreadId
