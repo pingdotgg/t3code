@@ -268,7 +268,10 @@ class HybridT3Platform : HybridT3PlatformSpec() {
 
   override fun copyCacheFile(path: String, destination: String): Promise<String> =
     Promise.async {
-      val copy = cacheFile(path).copyTo(cacheFile(destination))
+      val source = cacheFile(path)
+      val copy = cacheFile(destination)
+      require(source.isFile && source != copy && !copy.isDirectory)
+      source.copyTo(copy, overwrite = true)
       Uri.fromFile(copy).toString()
     }
 

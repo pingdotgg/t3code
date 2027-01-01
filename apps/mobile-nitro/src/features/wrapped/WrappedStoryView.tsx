@@ -28,6 +28,8 @@ function decodeMessage(data: string): StoryMessage {
 
 const PNG_CACHE_PATH = "wrapped/share-card.png";
 const PNG_COPY_PATH = "wrapped/share-card-copy.png";
+// The web view finishes sending before Photos finishes reading these shared files.
+let savingCard = false;
 
 // Large and only needed here, so it stays out of the launch path.
 const loadBundle = () =>
@@ -87,16 +89,23 @@ export function WrappedStoryView(props: {
     }
   };
   const save = async (dataUrl: string) => {
+    if (savingCard) return;
+    savingCard = true;
     try {
       const bytes = decodeDataImageUri(dataUrl);
       if (bytes === null) throw new Error("The card is not an image");
       const platform = t3Platform();
-      await platform.writeCacheFileBytes(PNG_CACHE_PATH, bytes);
-      const url = await platform.copyCacheFile(PNG_CACHE_PATH, PNG_COPY_PATH);
-      await saveMediaUrlToLibrary(url, { name, mimeType: "image/png" }, m);
-      await platform.removeCacheFiles("wrapped");
+      try {
+        await platform.writeCacheFileBytes(PNG_CACHE_PATH, bytes);
+        const url = await platform.copyCacheFile(PNG_CACHE_PATH, PNG_COPY_PATH);
+        await saveMediaUrlToLibrary(url, { name, mimeType: "image/png" }, m);
+      } finally {
+        await platform.removeCacheFiles("wrapped").catch(() => undefined);
+      }
     } catch {
       alert(m(msg("Could not save image")), m(msg("Try again.")));
+    } finally {
+      savingCard = false;
     }
   };
 

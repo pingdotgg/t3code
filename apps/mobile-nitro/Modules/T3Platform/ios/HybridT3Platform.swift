@@ -232,10 +232,16 @@ final class HybridT3Platform: HybridT3PlatformSpec {
 
   func copyCacheFile(path: String, destination: String) throws -> any Promise<String> {
     return .async {
+      let source = try Self.cacheURL(path)
       let copy = try Self.cacheURL(destination)
       try FileManager.default.createDirectory(
         at: copy.deletingLastPathComponent(), withIntermediateDirectories: true)
-      try FileManager.default.copyItem(at: Self.cacheURL(path), to: copy)
+      do {
+        try FileManager.default.copyItem(at: source, to: copy)
+      } catch CocoaError.fileWriteFileExists where source != copy {
+        // Replace a stale copy atomically without removing the destination first.
+        try Data(contentsOf: source, options: .mappedIfSafe).write(to: copy, options: .atomic)
+      }
       return copy.absoluteString
     }
   }
