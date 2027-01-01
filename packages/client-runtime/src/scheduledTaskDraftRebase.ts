@@ -132,8 +132,16 @@ export function rebaseScheduledTaskSchedule<
     key === "filters" || key === "savedFilters"
       ? filtersChanged
       : !sameValue(base[key], remote[key]);
-  if (base[mode] === draft[mode] && draft[mode] === remote[mode]) {
-    return rebaseFields(groups, session, remote, movedElsewhere);
+  // A local switch hides the previous fields. Keep merging updates for a switch back,
+  // but leave the new type's own defaults (like the suggested Once time and offset) alone.
+  if (base[mode] === remote[mode]) {
+    const fields =
+      draft[mode] === base[mode]
+        ? groups
+        : groups.filter((keys) =>
+            keys.some((key) => session.kept?.has(key) || movedElsewhere(key)),
+          );
+    return rebaseFields(fields, session, remote, movedElsewhere);
   }
   // Fields of different schedule types do not combine, so a type change moves the schedule whole.
   const keys = [mode, ...groups.flat()];
@@ -144,14 +152,7 @@ export function rebaseScheduledTaskSchedule<
     return takeRemote(session, keys, remote);
   }
   // A type changed elsewhere contests the whole edited schedule, whichever field was edited.
-  const contested =
-    base[mode] === remote[mode]
-      ? keys.filter(
-          (key) =>
-            !unused.includes(key) && movedElsewhere(key) && !sameValue(base[key], draft[key]),
-        )
-      : [mode];
-  return contested.length > 0 ? keep(session, contested) : session;
+  return keep(session, [mode]);
 }
 
 type MobileScheduleDraft = WebhookDedupeDraft & {
