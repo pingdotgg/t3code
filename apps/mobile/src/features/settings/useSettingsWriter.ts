@@ -1,7 +1,8 @@
-import { useGT, useMessages } from "gt-react-native";
+import { msg, useGT, useMessages } from "gt-react-native";
 import { environmentWriteFailure } from "@t3tools/client-runtime/environment-matrix";
 import {
   createSettingsSaveQueue,
+  createSettingsSaveReporter,
   saveScopedWrites,
 } from "@t3tools/client-runtime/settings-save-queue";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -11,12 +12,35 @@ import { appAtomRegistry } from "../../state/atom-registry";
 import * as Dialog from "../../components/ui/Dialog";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
+import type { SettingsTarget } from "./settings-environment-filter";
 import type { ScopedMobileSettingsTarget } from "./settings-scoped-server";
 
 /** Every save that sends a setting whole goes through this, so none is built from older settings. */
 export const queueSettingsSave = createSettingsSaveQueue((environmentId) =>
   appAtomRegistry.get(serverEnvironment.settingsValueAtom(environmentId)),
 );
+
+const reportSave = createSettingsSaveReporter(
+  (message, m) =>
+    new Promise<void>((resolve) => {
+      const buttons = [{ text: m(msg("OK")), onPress: () => resolve() }];
+      Dialog.alert(m(msg("Could not save settings")), message, buttons, { onDismiss: resolve });
+    }),
+);
+
+/** Saves one environment's own setting, and says so when it did not take it. */
+export function useEnvironmentSettingSave(commandLabel: string) {
+  const m = useMessages();
+  const updateSettings = useAtomCommand(serverEnvironment.updateSettings, {
+    label: commandLabel,
+    reportFailure: false,
+  });
+  return async (environment: SettingsTarget, patch: ServerSettingsPatch) => {
+    const { environmentId, label, serverConfig } = environment;
+    const result = await updateSettings({ environmentId, input: { patch } });
+    reportSave({ label, previous: serverConfig.settings, patch }, result, m);
+  };
+}
 
 type SettingsPlan = (targets: readonly ScopedMobileSettingsTarget[]) => readonly {
   readonly environmentId: EnvironmentId;

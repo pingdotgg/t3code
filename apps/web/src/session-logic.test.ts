@@ -224,7 +224,11 @@ describe("V2 session presentation", () => {
     const targets = (
       ordinals: ReadonlyArray<number>,
       checkpoints: ReadonlyArray<ReturnType<typeof checkpoint>>,
-      options: { threadStartCheckpointAvailable?: boolean; unsettledRunId?: RunId } = {},
+      options: {
+        threadStartCheckpointAvailable?: boolean;
+        unsettledRunId?: RunId;
+        availableRevertTurnCounts?: ReadonlyMap<RunId, number>;
+      } = {},
     ) =>
       Object.fromEntries(
         deriveRevertTurnCountByUserMessageId({
@@ -232,6 +236,7 @@ describe("V2 session presentation", () => {
           checkpoints,
           threadStartCheckpointAvailable: options.threadStartCheckpointAvailable ?? true,
           unsettledRunId: options.unsettledRunId ?? null,
+          availableRevertTurnCounts: options.availableRevertTurnCounts,
         }),
       );
 
@@ -320,6 +325,19 @@ describe("V2 session presentation", () => {
           }),
         ),
       ).toEqual({ "user-1": 0, "user-3": 2 });
+    });
+
+    it("keeps the turns that a captain's chat leaves out", () => {
+      // Turns 2 and 3 were started by the captain's threads.
+      expect(targets([1, 4], [checkpoint(1), checkpoint(2), checkpoint(3), checkpoint(4)])).toEqual(
+        { "user-1": 0, "user-4": 3 },
+      );
+      // The same when turn 4 failed to start: it has a checkpoint, but nothing goes back to it.
+      expect(
+        targets([1, 4], [checkpoint(1), checkpoint(2), checkpoint(3), checkpoint(4)], {
+          availableRevertTurnCounts: new Map([1, 2, 3].map((ordinal) => [runId(ordinal), ordinal])),
+        }),
+      ).toEqual({ "user-4": 3 });
     });
 
     it("hides edit when the predecessor is unavailable or the run is unsettled", () => {

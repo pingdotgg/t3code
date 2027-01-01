@@ -4,6 +4,7 @@ import { cn } from "../../lib/cn";
 import type { SubagentRowTone } from "./threadAgentsPresentation";
 
 const TONE_CLASS = {
+  needsYou: "bg-warning-foreground",
   working: "bg-adaptive-sky-600-400",
   completed: "bg-adaptive-emerald-600-400",
   failed: "bg-adaptive-rose-600-400",
@@ -11,6 +12,7 @@ const TONE_CLASS = {
 } as const satisfies Record<SubagentRowTone, string>;
 
 export const SUBAGENT_TONE_TEXT_CLASS = {
+  needsYou: "text-warning-foreground",
   working: "text-adaptive-sky-600-400",
   completed: "text-adaptive-emerald-600-400",
   failed: "text-adaptive-rose-600-400",
