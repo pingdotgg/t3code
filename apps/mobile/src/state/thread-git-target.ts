@@ -11,6 +11,7 @@ export interface GitRepositoryTarget {
 
 // A type alias, not an interface: route params need an implicit index signature.
 export type GitRepositoryRouteParams = {
+  readonly repositoryPath?: string;
   readonly repositoryCwd?: string;
   readonly repositoryName?: string;
 };
@@ -26,7 +27,7 @@ export function gitRepositoryTargetFromRoute(
   const cwd = params.repositoryCwd?.trim() ?? "";
   if (cwd.length === 0) return undefined;
   const name = params.repositoryName?.trim() ?? "";
-  return { key: cwd, cwd, name: name.length > 0 ? name : folderName(cwd) };
+  return { key: params.repositoryPath ?? cwd, cwd, name: name.length > 0 ? name : folderName(cwd) };
 }
 
 export function gitRepositoryRouteParams(
@@ -34,5 +35,9 @@ export function gitRepositoryRouteParams(
 ): GitRepositoryRouteParams {
   return repository === undefined
     ? {}
-    : { repositoryCwd: repository.cwd, repositoryName: repository.name };
+    : {
+        repositoryPath: repository.key,
+        repositoryCwd: repository.cwd,
+        repositoryName: repository.name,
+      };
 }

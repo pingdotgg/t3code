@@ -11,7 +11,8 @@ import * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
-  SKILL_MENTION_PATTERN,
+  matchSkillMentions,
+  replaceSkillMentions,
   SKILL_TRAILING_BOUNDARY,
 } from "@t3tools/shared/composerInlineTokens";
 import { SCRIPT_PUNCTUATION } from "@t3tools/shared/markdownLinks";
@@ -20,7 +21,6 @@ import { routineSpan } from "@t3tools/shared/routineSpan";
 import { CURSOR_PUBLIC_MARKETPLACE, type CursorEnabledPlugin } from "./enabledPlugins.ts";
 
 const FRONTMATTER_PATTERN = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/;
-const HAS_SKILL_MENTION_PATTERN = new RegExp(SKILL_MENTION_PATTERN.source, "u");
 const SLASH_SKILL_PATTERN = new RegExp(
   `(?:^|\\s|${SCRIPT_PUNCTUATION.source})\\/([a-zA-Z0-9][a-zA-Z0-9_-]*(?::[a-zA-Z0-9_-]+)*)${SKILL_TRAILING_BOUNDARY}`,
   "gu",
@@ -142,6 +142,13 @@ function parseSkillFrontmatter(
   };
 }
 
+function pluginSkillName(name: string) {
+  return name
+    .toLowerCase()
+    .replace(/\s+/g, "-")
+    .replace(/[^a-z0-9.-]/g, "");
+}
+
 const discoverSkillsInRoot = Effect.fn("discoverCursorSkillsInRoot")(function* (input: {
   readonly directory: string;
   readonly scope: "user" | "project" | "system";
@@ -225,12 +232,7 @@ const discoverSkillsInRoot = Effect.fn("discoverCursorSkillsInRoot")(function* (
         }
       }
       const folder = pluginRoot ? plugin.name : path.basename(directory).trim();
-      const name = plugin
-        ? (frontmatter?.displayName ?? folder)
-            .toLowerCase()
-            .replace(/\s+/g, "-")
-            .replace(/[^a-z0-9.-]/g, "")
-        : folder;
+      const name = plugin ? pluginSkillName(frontmatter?.displayName ?? folder) : folder;
       if (frontmatter?.cliVisible && name) {
         skills.push({
           name,
@@ -459,6 +461,8 @@ const inspectCursorSkills = Effect.fn("inspectCursorSkills")(function* (
     if (budget.exhausted) break;
     const skills = yield* discoverSkillsInRoot({ ...root, budget, scannedRoots });
     for (const skill of skills) {
+      // `/goal` is T3's own goal command, which replaces the built-in skill of that name.
+      if (skill.name === "goal" && skill.scope === "system") continue;
       if (!skillsByName.has(skill.name)) skillsByName.set(skill.name, skill);
     }
   }
@@ -495,18 +499,29 @@ export const probeCursorSkills = Effect.fn("probeCursorSkills")(function* (
   return inspection.skills;
 });
 
+/**
+ * Names a plugin's skill as `discoverCursorSkills` does: by its frontmatter `name`, which often
+ * differs from its folder. Other skills go by their folder.
+ */
+export async function loadCursorPluginSkillNamer() {
+  const { parse } = await import("yaml");
+  return (folder: string, contents: string) => {
+    const match = FRONTMATTER_PATTERN.exec(contents);
+    const declared = match ? parseSkillFrontmatter(match[1] ?? "", parse)?.displayName : undefined;
+    return pluginSkillName(declared ?? folder);
+  };
+}
+
 /** Cursor invokes Agent Skills with `/name`; T3 composers insert `$name`. */
 export function hasCursorSkillMention(prompt: string): boolean {
-  return HAS_SKILL_MENTION_PATTERN.test(prompt);
+  return matchSkillMentions(prompt).length > 0;
 }
 
 export function rewriteCursorSkillMentions(
   prompt: string,
   skillNames: ReadonlySet<string>,
 ): string {
-  return prompt.replace(SKILL_MENTION_PATTERN, (match, prefix: string, name: string) =>
-    skillNames.has(name) ? `${prefix}/${name}` : match,
-  );
+  return replaceSkillMentions(prompt, (name) => (skillNames.has(name) ? `/${name}` : undefined));
 }
 
 /** Names invoked as `/name`, the form Cursor uses and `rewriteCursorSkillMentions` produces. */

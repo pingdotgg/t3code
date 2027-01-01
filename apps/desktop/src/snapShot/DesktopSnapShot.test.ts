@@ -506,7 +506,8 @@ const layerTest = (
         Layer.succeed(
           DesktopWindow.DesktopWindow,
           DesktopWindow.DesktopWindow.of({
-            activate: Effect.void,
+            activateForCapture: Effect.void,
+            workingThreadPopout: Effect.succeedNone,
             prepareCaptureReveal: Effect.sync(prepareCaptureRevealMock),
             dispatchMenuAction: () => Effect.void,
             dispatchSnapShotEvent: () => Effect.void,
@@ -674,7 +675,8 @@ function concurrentCaptureFixture(platform: NodeJS.Platform, animations: boolean
     Layer.succeed(
       DesktopWindow.DesktopWindow,
       DesktopWindow.DesktopWindow.of({
-        activate: handoff,
+        activateForCapture: handoff,
+        workingThreadPopout: Effect.succeedNone,
         prepareCaptureReveal: Effect.sync(() => {
           state.preparations++;
           state.preparedWithoutOverlay &&= flashWindows.every((window) => window.destroyed);
