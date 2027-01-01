@@ -7,11 +7,13 @@ import { useSettingsEnvironmentFilter } from "../settings-environment-filter";
 
 /**
  * The settings scope filter, as an `AppBar` menu. A page without project settings passes
- * `projects: false`, which leaves a picked project alone and doesn't show it.
+ * `projects: false`, which leaves a picked project alone and doesn't show it. A caller that does not
+ * show the menu passes `shown: false`, which skips the work of grouping the projects.
  */
 export function useSettingsEnvironmentMenu({
   projects = true,
-}: { readonly projects?: boolean } = {}): AppBarMenu {
+  shown = true,
+}: { readonly projects?: boolean; readonly shown?: boolean } = {}): AppBarMenu {
   const gt = useGT();
   const {
     availableTargets,
@@ -22,7 +24,7 @@ export function useSettingsEnvironmentMenu({
     selectableProjectGroups,
     selectedProjectKey,
     selectProject,
-  } = useSettingsEnvironmentFilter();
+  } = useSettingsEnvironmentFilter(shown);
   const environments = [
     {
       id: "all",
