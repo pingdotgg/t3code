@@ -1824,10 +1824,11 @@ export const make = Effect.gen(function* () {
                 new ServerAuthInvalidCredentialError({ diagnostic: "Device approval is pending." }),
               ),
             ),
+          ServerAuthInvalidScopeError: (cause) =>
+            Effect.fail(new ServerAuthInvalidCredentialError({ cause })),
+          ServerAuthScopeNotGrantedError: (cause) =>
+            Effect.fail(new ServerAuthInvalidCredentialError({ cause })),
         }),
-        Effect.catchIf(isServerAuthInvalidRequestError, (cause) =>
-          Effect.fail(new ServerAuthInvalidCredentialError({ cause })),
-        ),
       );
       return { session: yield* authenticateToken(accessToken.access_token), accessToken };
     });
