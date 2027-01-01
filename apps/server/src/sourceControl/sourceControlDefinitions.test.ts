@@ -61,6 +61,7 @@ it("keeps ended pull requests only after turns that left their host alone", () =
   const command = (input: string) => mayChangeChangeRequest({ type: "command_execution", input });
   for (const input of [
     "gh pr edit 7 --body New",
+    "gh --repo acme/web pr edit 7 --body New",
     `/bin/zsh -lc "cd web && gh pr reopen 7"`,
     "gh api -X PATCH repos/acme/web/pulls/7 -f body=New",
     "glab mr update 7 --description New",
@@ -69,7 +70,13 @@ it("keeps ended pull requests only after turns that left their host alone", () =
   ]) {
     expect(command(input), input).toBe(true);
   }
-  for (const input of ["vp test run", "git push origin main", "gh pr view 7", "gh pr checks 7"]) {
+  for (const input of [
+    "vp test run",
+    "git push origin main",
+    "gh pr view 7",
+    "gh -R acme/web pr view 7",
+    "gh pr checks 7",
+  ]) {
     expect(command(input), input).toBe(false);
   }
   const tool = (toolName: string, input: unknown = {}) =>

@@ -9,7 +9,7 @@ export const isChangeRequestCloseCommand = (command: string) =>
 
 // A host CLI's change request and API commands other than its plain reads, or a host's API address.
 const CHANGE_REQUEST_CLI =
-  /\b(?:gh|glab|az\s+repos|tea|fj|gt|cafe|src|origin)\s+(?:pr|pulls?|mr|stack|api)\b(?!\s+(?:view|show|list|ls|status|checks|diff|checkout|create|new)\b)/u;
+  /\b(?:gh|glab|az\s+repos|tea|fj|gt|cafe|src|origin)\s+(?:-{1,2}\w[\w-]*(?:=\S+|\s+[^\s-]\S*)?\s+)*(?:pr|pulls?|mr|stack|api)\b(?!\s+(?:view|show|list|ls|status|checks|diff|checkout|create|new)\b)/u;
 const HOST_API = /\bapi\.(?:github|bitbucket)\b|\/api\/v\d|\/rest\/api\/|\/_apis\//u;
 const HOST_TOOL = /git(?:hub|lab|ea|cafe)|forgejo|bitbucket|azure|pull_?request|merge_?request/iu;
 const T3_TOOL = /t3[-_]code/u;

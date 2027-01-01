@@ -4394,9 +4394,10 @@ const make = Effect.gen(function* () {
         const summary = summaryFromDetail(value, lastGoodSummary.peek(summaryKey));
         return noteDetailReading(input, summary).pipe(
           Effect.andThen(
-            // A detail kept across a turn is no summary from after it.
-            key === summaryKey && shouldReplaceHeldSummary(key, summary)
-              ? lastGoodSummary.record(key, summary)
+            // A closed detail kept across a turn is no summary from after it.
+            (key === summaryKey || value.state !== "closed") &&
+              shouldReplaceHeldSummary(summaryKey, summary)
+              ? lastGoodSummary.record(summaryKey, summary)
               : Effect.void,
           ),
         );
@@ -4848,6 +4849,8 @@ const make = Effect.gen(function* () {
     } else if (ref.host !== undefined) {
       addRepository(ref.host, ref.repository);
     }
+    // Before the epoch moves, or a read from after a write could join one from before it.
+    yield* forgetProviderReads({ repository: ref.repository, number: ref.number });
     yield* invalidateRefCache(ref);
     const epoch = bumpRefEpoch(ref);
     const invalidatedRepoRefScopes = new Set<string>();

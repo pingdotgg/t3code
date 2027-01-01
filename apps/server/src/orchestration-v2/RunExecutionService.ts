@@ -1549,11 +1549,15 @@ export const layer: Layer.Layer<
           subagent: input.appThread.lineage.relationshipToParent === "subagent",
         };
         let hostUntouched = true;
+        let refreshed = false;
         // Startup failure and stream shutdown can report the same attempt.
         const refreshAfterTurn = yield* Effect.cached(
-          Effect.suspend(() =>
-            finalizationObserver.refreshAfterTurn(input.appThread.projectId, { hostUntouched }),
-          ).pipe(
+          Effect.suspend(() => {
+            refreshed = true;
+            return finalizationObserver.refreshAfterTurn(input.appThread.projectId, {
+              hostUntouched,
+            });
+          }).pipe(
             Effect.catchCause((cause) =>
               Effect.logWarning("failed to refresh pull requests after run termination", {
                 threadId: input.run.threadId,
@@ -2090,12 +2094,26 @@ export const layer: Layer.Layer<
           }
           if (event.type === "turn_item.updated") {
             if (
-              hostUntouched &&
+              (hostUntouched || refreshed) &&
               (event.turnItem.type === "command_execution" ||
                 event.turnItem.type === "dynamic_tool") &&
               mayChangeChangeRequest(event.turnItem)
             ) {
               hostUntouched = false;
+              // A child can outlive the root turn, whose refresh could not know of this.
+              if (refreshed && isSettledTurnItemStatus(event.turnItem.status)) {
+                yield* finalizationObserver
+                  .refreshAfterTurn(input.appThread.projectId, { hostUntouched })
+                  .pipe(
+                    Effect.catchCause((cause) =>
+                      Effect.logWarning("failed to refresh pull requests after a late command", {
+                        threadId: input.run.threadId,
+                        runId: input.run.id,
+                        cause,
+                      }),
+                    ),
+                  );
+              }
             }
             const belongsToRootRun = event.turnItem.runId === input.run.id;
             const belongsToOwnedChildThread =
