@@ -502,19 +502,24 @@ it.effect.each(checkpointLfsStorageCases)(
       // Older than the index, so Git trusts its stat data instead of filtering it again.
       yield* fs.utimes(path.join(cwd, "weights.npz"), 1_700_000_000, 1_700_000_000);
 
-      if (prepared) {
+      const prepareAfterTimeout = Effect.fnUntraced(function* (ref: CheckpointRef) {
         const jobs: Array<Effect.Effect<void, VcsError>> = [];
         timeOut = true;
-        yield* Effect.flip(
+        const capture = yield* Effect.result(
           driver.checkpoints.captureCheckpoint({
             cwd,
-            checkpointRef,
+            checkpointRef: ref,
             onStagingTimeout: (job) => jobs.push(job),
           }),
         );
-        yield* jobs[0]!;
         timeOut = false;
-      }
+        assert.isTrue(
+          capture._tag === "Failure" && capture.failure._tag === "VcsProcessTimeoutError",
+        );
+        assert.lengthOf(jobs, 1);
+        yield* jobs[0]!;
+      });
+      if (prepared) yield* prepareAfterTimeout(checkpointRef);
       yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef });
 
       const pointer = yield* git(["show", `${checkpointRef}:weights.npz`]);
@@ -539,7 +544,13 @@ it.effect.each(checkpointLfsStorageCases)(
 
       yield* fs.writeFileString(copy, "b".repeat(32_768));
       const changed = { cwd, checkpointRef: CheckpointRef.make(`${checkpointRef}-changed`) };
-      const result = yield* Effect.result(driver.checkpoints.captureCheckpoint(changed));
+      // An unborn HEAD prevents preparation from saving a reusable capture index.
+      if (prepared) yield* git(["symbolic-ref", "HEAD", "refs/heads/unborn"]);
+      const result = yield* Effect.result(
+        prepared
+          ? prepareAfterTimeout(changed.checkpointRef)
+          : driver.checkpoints.captureCheckpoint(changed),
+      );
       assert.strictEqual(result._tag, "Failure");
       if (result._tag === "Failure") {
         assert.strictEqual(result.failure._tag, "VcsCheckpointSizeLimitError");

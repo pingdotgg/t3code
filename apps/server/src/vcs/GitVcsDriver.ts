@@ -3201,8 +3201,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           }),
         );
 
-        const newLfsObjects =
-          preparing && captureIndex === undefined ? [] : yield* listNewLfsObjects;
+        const newLfsObjects = yield* listNewLfsObjects;
         // Also before preparing publishes: a later capture finds those stored and measures nothing.
         if (!input.anySize) {
           yield* checkNewObjectsBudget({
