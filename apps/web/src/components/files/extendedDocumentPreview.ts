@@ -889,6 +889,14 @@ function notebookOutputText(output: Record<string, unknown>, data: Record<string
   const trimmedPlain = plain.trim();
   const plainIsBlank = !trimmedPlain;
   if (!plainIsBlank && output.text == null && output.output_type !== "stream") {
+    // fastai clears a finished progress bar by saving empty HTML, so there is nothing to show.
+    if (
+      trimmedPlain === "<IPython.core.display.HTML object>" &&
+      Object.keys(data).length === 2 &&
+      data["text/html"] != null &&
+      !notebookText(data["text/html"]).trim()
+    )
+      return "";
     if (trimmedPlain === "<IPython.display.GeoJSON object>") {
       return notebookJsonText(data["application/geo+json"], NOTEBOOK_TEXT_LIMIT) || plain;
     }
