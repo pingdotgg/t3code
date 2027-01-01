@@ -2,13 +2,11 @@ import type { ListRunsOptions, SDKAgent } from "@cursor/sdk";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import { ProviderSessionId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Exit from "effect/Exit";
-import * as Path from "effect/Path";
 import { vi } from "vite-plus/test";
 
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
@@ -156,7 +154,6 @@ const layerTest = CursorAgentSdk.layer.pipe(
     }),
   ),
   Layer.provide(CursorSdk.layer),
-  Layer.provide(Layer.succeed(HostProcess.Environment, {})),
   Layer.provide(NodeServices.layer),
 );
 
@@ -522,59 +519,5 @@ describe("CursorAgentSdkRunner", () => {
         assert(Exit.isFailure(failed));
         assert.equal(failingDispose.mock.calls.length, 1);
       }).pipe(Effect.provide(layerTest)),
-  );
-
-  it.effect("[#70243] stores agents in CURSOR_DATA_DIR and still resumes older ones", () =>
-    Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "cursor-data-dir-" });
-      const home = path.join(root, "home");
-      const dataDir = path.join(root, "cursor-data");
-      const workspace = path.join(root, "workspace");
-      yield* Effect.forEach([home, dataDir, workspace], (directory) =>
-        fileSystem.makeDirectory(directory),
-      );
-      yield* Effect.acquireRelease(
-        Effect.sync(() => {
-          vi.stubEnv("HOME", home);
-          vi.stubEnv("USERPROFILE", home);
-        }),
-        () => Effect.sync(() => vi.unstubAllEnvs()),
-      );
-      const { loadCursorSdk, loadCursorSqlite } = yield* Effect.promise(() =>
-        vi.importActual<typeof import("./sdk.ts")>("./sdk.ts"),
-      );
-      const makeRunner = (environment: NodeJS.ProcessEnv) =>
-        CursorAgentSdk.makeCursorAgentSdkRunner(() => undefined).pipe(
-          Effect.provideService(CursorSdk.CursorSdk, {
-            load: loadCursorSdk,
-            loadSqlite: loadCursorSqlite,
-          }),
-          Effect.provideService(HostProcess.Environment, environment),
-        );
-      const openAgent = Effect.fn("openAgent")(function* (
-        runner: CursorAgentSdk.CursorAgentSdkRunner["Service"],
-        agentId?: string,
-      ) {
-        const session = yield* runner.open({
-          operation: agentId === undefined ? "create" : "resume",
-          ...(agentId === undefined ? {} : { agentId }),
-          options: { apiKey: "synthetic-cursor-key", local: { cwd: workspace } },
-          threadId: ThreadId.make("thread-cursor-data-dir"),
-          providerSessionId: ProviderSessionId.make("provider-session-cursor-data-dir"),
-        });
-        yield* session.close;
-        return session.agentId;
-      });
-
-      const redirected = yield* makeRunner({ CURSOR_DATA_DIR: dataDir });
-      const created = yield* openAgent(redirected);
-      assert.isFalse(yield* fileSystem.exists(path.join(home, ".cursor", "projects")));
-      assert.equal(yield* openAgent(redirected, created), created);
-
-      const older = yield* openAgent(yield* makeRunner({}));
-      assert.equal(yield* openAgent(redirected, older), older);
-    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 });

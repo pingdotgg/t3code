@@ -8,6 +8,8 @@ import type {
   SettingSource,
   ToolCall,
 } from "@cursor/sdk";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- the store path is derived synchronously; Crypto.digest is effectful.
+import * as NodeCrypto from "node:crypto";
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
 import { formatReadToolLabel, formatSearchToolLabel } from "@t3tools/shared/toolActivity";
@@ -69,7 +71,7 @@ import {
   hasCursorSkillMention,
   rewriteCursorSkillMentions,
 } from "./skills.ts";
-import { cursorWorkspaceMcpServers } from "./workspaceMcpServers.ts";
+import { cursorProjectSlug, cursorWorkspaceMcpServers } from "./workspaceMcpServers.ts";
 import { t3OrchestrationPrompt } from "@t3tools/provider-core/server/orchestrationInstructions";
 import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
@@ -184,6 +186,22 @@ function providerSession(input: {
   };
 }
 
+// The SDK builds its default store from homedir() alone, so CURSOR_DATA_DIR needs the same layout here.
+function cursorDataDirStateRoot(
+  path: Path.Path,
+  cursorDataDir: string | undefined,
+  workspaceRef: string,
+): string | undefined {
+  if (!cursorDataDir?.trim()) return undefined;
+  return path.resolve(
+    cursorDataDir,
+    "projects",
+    cursorProjectSlug(workspaceRef),
+    "sdk-agent-store",
+    NodeCrypto.createHash("sha256").update(workspaceRef).digest("hex"),
+  );
+}
+
 function makeProviderThread(input: {
   readonly idAllocator: IdAllocator.IdAllocatorV2["Service"];
   readonly providerInstanceId: ProviderInstanceId;
@@ -191,6 +209,7 @@ function makeProviderThread(input: {
   readonly providerSessionId: OrchestrationV2ProviderThread["providerSessionId"];
   readonly nativeThreadId: string;
   readonly storeCwd: string;
+  readonly storeStateRoot: string | undefined;
   readonly ownerNodeId?: OrchestrationV2ProviderThread["ownerNodeId"];
   readonly forkedFrom?: OrchestrationV2ProviderThread["forkedFrom"];
   readonly now: DateTime.Utc;
@@ -211,7 +230,10 @@ function makeProviderThread(input: {
       strength: "strong",
     },
     nativeConversationHeadRef: null,
-    nativeMetadata: { cursorStoreCwd: input.storeCwd },
+    nativeMetadata: {
+      cursorStoreCwd: input.storeCwd,
+      ...(input.storeStateRoot === undefined ? {} : { cursorStoreStateRoot: input.storeStateRoot }),
+    },
     status: "idle",
     firstRunOrdinal: null,
     lastRunOrdinal: null,
@@ -1098,6 +1120,7 @@ const addCursorTurnUsage = (
 interface CursorLiveAgent {
   readonly nativeThreadId: string;
   readonly storeCwd: string;
+  readonly storeStateRoot: string | undefined;
   readonly session: CursorAgentSdk.CursorAgentSdkSession;
 }
 
@@ -1118,6 +1141,7 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
   const idAllocator = yield* IdAllocator.IdAllocatorV2;
   const runner = yield* CursorAgentSdk.CursorAgentSdkRunner;
   const platform = yield* HostProcess.Platform;
+  const hostEnvironment = yield* HostProcess.Environment;
   const host = yield* ProviderHost.ProviderHost;
   const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
   const continuationRequests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
@@ -2973,6 +2997,7 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
           readonly runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy;
           readonly agentId?: string;
           readonly storeCwd?: string | undefined;
+          readonly storeStateRoot?: string | undefined;
           readonly reportLaunch?: boolean;
         }) {
           const existing = yield* Ref.get(liveAgent);
@@ -2985,6 +3010,14 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
                 : input.resumeFromSession?.cwd
               : undefined) ??
             cwd;
+          // An agent stays in the store it was created in, whatever CURSOR_DATA_DIR says now.
+          const storeStateRoot =
+            openInput.operation === "create"
+              ? cursorDataDirStateRoot(path, hostEnvironment.CURSOR_DATA_DIR, storeCwd)
+              : (openInput.storeStateRoot ??
+                (existing?.nativeThreadId === openInput.agentId
+                  ? existing?.storeStateRoot
+                  : undefined));
           if (
             existing !== null &&
             openInput.operation === "resume" &&
@@ -3025,6 +3058,7 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
               operation: openInput.operation,
               ...(openInput.agentId === undefined ? {} : { agentId: openInput.agentId }),
               storeCwd,
+              ...(storeStateRoot === undefined ? {} : { storeStateRoot }),
               options,
               threadId: openInput.threadId,
               providerSessionId: input.providerSessionId,
@@ -3038,6 +3072,7 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
           const next = {
             nativeThreadId: sdkSession.agentId,
             storeCwd,
+            storeStateRoot,
             session: sdkSession,
           } satisfies CursorLiveAgent;
           yield* Ref.set(liveAgent, next);
@@ -3212,6 +3247,7 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
               operation: "resume",
               agentId,
               storeCwd: turnInput.providerThread.nativeMetadata?.cursorStoreCwd,
+              storeStateRoot: turnInput.providerThread.nativeMetadata?.cursorStoreStateRoot,
               threadId: turnInput.threadId,
               modelSelection: turnInput.modelSelection,
               runtimePolicy: turnInput.runtimePolicy,
@@ -3641,6 +3677,7 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
                 providerSessionId: input.providerSessionId,
                 nativeThreadId: opened.nativeThreadId,
                 storeCwd: opened.storeCwd,
+                storeStateRoot: opened.storeStateRoot,
                 now,
               });
             },
@@ -3663,6 +3700,7 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
                 operation: "resume",
                 agentId,
                 storeCwd: threadInput.providerThread.nativeMetadata?.cursorStoreCwd,
+                storeStateRoot: threadInput.providerThread.nativeMetadata?.cursorStoreStateRoot,
                 threadId: threadInput.providerThread.appThreadId ?? input.threadId,
                 modelSelection: input.modelSelection,
                 runtimePolicy: input.runtimePolicy,
@@ -3715,6 +3753,7 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
                 operation: "resume",
                 agentId: nativeThreadId(keptInput.providerThread),
                 storeCwd: keptInput.providerThread.nativeMetadata?.cursorStoreCwd,
+                storeStateRoot: keptInput.providerThread.nativeMetadata?.cursorStoreStateRoot,
                 threadId: keptInput.providerThread.appThreadId ?? input.threadId,
                 modelSelection: input.modelSelection,
                 runtimePolicy: input.runtimePolicy,
@@ -3892,6 +3931,7 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
                 operation: "resume",
                 agentId: requestedAgentId,
                 storeCwd: snapshotInput.providerThread.nativeMetadata?.cursorStoreCwd,
+                storeStateRoot: snapshotInput.providerThread.nativeMetadata?.cursorStoreStateRoot,
                 threadId: snapshotInput.providerThread.appThreadId ?? input.threadId,
                 modelSelection: input.modelSelection,
                 runtimePolicy: input.runtimePolicy,
@@ -3993,6 +4033,7 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
                   operation: "resume",
                   agentId: nativeThreadId(rollbackInput.providerThread),
                   storeCwd: rollbackInput.providerThread.nativeMetadata?.cursorStoreCwd,
+                  storeStateRoot: rollbackInput.providerThread.nativeMetadata?.cursorStoreStateRoot,
                   threadId,
                   modelSelection: input.modelSelection,
                   runtimePolicy: input.runtimePolicy,
@@ -4039,6 +4080,7 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
                   nativeMetadata: {
                     ...rollbackInput.providerThread.nativeMetadata,
                     cursorStoreCwd: opened.storeCwd,
+                    cursorStoreStateRoot: opened.storeStateRoot,
                   },
                   status: "idle" as const,
                   updatedAt: now,

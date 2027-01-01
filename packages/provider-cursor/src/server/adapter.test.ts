@@ -26,6 +26,7 @@ import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter"
 import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import type * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import { spawnAndCollect } from "@t3tools/provider-core/server/snapshotProbe";
+import * as AdapterHarness from "@t3tools/provider-testing/adapterHarness";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 import { toolOutputImages } from "@t3tools/shared/toolOutput";
@@ -1917,6 +1918,56 @@ describe("CursorAdapter", () => {
         Exit.isFailure(exit) ? Cause.pretty(exit.cause) : "opened",
       );
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.live("[#70243] stores new agents in CURSOR_DATA_DIR and resumes each from its own store", () =>
+    Effect.gen(function* () {
+      const { fileSystem, path, home } = yield* liveCursorEnv("cursor-data-dir-");
+      const workspace = path.join(home, "repo");
+      const unusable = path.join(home, "not-a-directory");
+      yield* fileSystem.makeDirectory(workspace);
+      yield* fileSystem.writeFileString(unusable, "");
+      const runner = yield* CursorAgentSdk.makeCursorAgentSdkRunner(() => undefined).pipe(
+        Effect.provide(CursorSdk.layer),
+      );
+      const createThread = (environment: NodeJS.ProcessEnv) =>
+        openCursorHarness({
+          cwd: workspace,
+          model: "composer-2",
+          environment: { CURSOR_API_KEY: "synthetic-cursor-api-key" },
+          runtimePolicy: { runtimeMode: "auto-accept-edits" },
+          open: runner.open,
+        }).pipe(Effect.provideService(HostProcess.Environment, environment));
+      const resumeInNewSession = Effect.fn("CursorDataDir.resume")(function* ({
+        adapter,
+        thread,
+        threadId,
+        modelSelection,
+      }: Effect.Success<ReturnType<typeof createThread>>) {
+        const providerThread = thread.currentProviderThread();
+        const { session } = yield* AdapterHarness.open(adapter, {
+          threadId,
+          providerSessionId: ProviderSessionId.make("cursor-data-dir-resumed"),
+          modelSelection,
+          runtimePolicy: {
+            runtimeMode: "auto-accept-edits",
+            interactionMode: "default",
+            cwd: workspace,
+          },
+        });
+        yield* session.resumeThread({ providerThread });
+      });
+
+      const created = yield* createThread({ CURSOR_DATA_DIR: path.join(home, "cursor-data") });
+      assert.isFalse(yield* fileSystem.exists(path.join(home, ".cursor", "projects")));
+      yield* resumeInNewSession(created);
+
+      // A thread from before CURSOR_DATA_DIR was honored must not depend on that directory.
+      const environment: NodeJS.ProcessEnv = {};
+      const older = yield* createThread(environment);
+      environment.CURSOR_DATA_DIR = unusable;
+      yield* resumeInNewSession(older);
+    }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
   );
 
   it("maps runtime modes to the SDK sandbox and auto-review controls", () => {

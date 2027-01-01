@@ -166,6 +166,7 @@ const runCursorSdkWorkerWithStdio = Effect.fn("CursorAgentSdkWorker.run")(functi
             operation: req.operation,
             ...(req.agentId === undefined ? {} : { agentId: req.agentId }),
             ...(req.storeCwd === undefined ? {} : { storeCwd: req.storeCwd }),
+            ...(req.storeStateRoot === undefined ? {} : { storeStateRoot: req.storeStateRoot }),
             options: req.options,
             threadId: req.threadId,
             providerSessionId: req.providerSessionId,

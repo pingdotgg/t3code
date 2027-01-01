@@ -10,26 +10,20 @@ import type {
   SteerAckOutcome,
 } from "@cursor/sdk";
 import * as NodeAsyncHooks from "node:async_hooks";
-// oxlint-disable-next-line effecttsgo/node-builtin-import -- the store path is derived synchronously; Crypto.digest is effectful.
-import * as NodeCrypto from "node:crypto";
 import { NonNegativeInt, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationV2ProviderSession } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import type { ProviderAdapterTurnInput } from "@t3tools/provider-core/server/ProviderAdapter";
-import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
-import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
 import * as CursorSdk from "./CursorSdk.ts";
-import { cursorProjectSlug } from "./workspaceMcpServers.ts";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 
 export const CURSOR_AGENT_SDK_PROTOCOL = "cursor-agent-sdk.local" as const;
@@ -128,6 +122,8 @@ export interface CursorAgentSdkOpenInput {
   readonly operation: "create" | "resume";
   readonly agentId?: string;
   readonly storeCwd?: string;
+  /** Where the agent's store lives. Without it, the SDK's default under `~/.cursor`. */
+  readonly storeStateRoot?: string;
   // Credential callbacks cannot cross the worker boundary.
   readonly options: Omit<AgentOptions, "apiKey"> & { readonly apiKey?: string };
   readonly threadId: ThreadId;
@@ -593,29 +589,10 @@ function listenForBackgroundShells(
   backgroundShellListeners.set(agentId, listener);
 }
 
-// The SDK builds its default store from homedir() alone, so CURSOR_DATA_DIR needs the same layout here.
-function cursorDataDirStateRoot(
-  path: Path.Path,
-  cursorDataDir: string | undefined,
-  workspaceRef: string,
-): string | undefined {
-  if (!cursorDataDir?.trim()) return undefined;
-  return path.join(
-    cursorDataDir,
-    "projects",
-    cursorProjectSlug(workspaceRef),
-    "sdk-agent-store",
-    NodeCrypto.createHash("sha256").update(workspaceRef).digest("hex"),
-  );
-}
-
 export const makeCursorAgentSdkRunner = Effect.fn("makeCursorAgentSdkRunner")(function* (
   protocolLoggerFor: (input: CursorAgentSdkOpenInput) => CursorAgentSdkProtocolLogger | undefined,
 ) {
   const sdk = yield* CursorSdk.CursorSdk;
-  const fileSystem = yield* FileSystem.FileSystem;
-  const path = yield* Path.Path;
-  const hostEnvironment = yield* HostProcess.Environment;
 
   // Prime with cursorsandbox before any Full access run; the SDK caches sandbox support per process.
   const sandboxSupportPrimeStarted = yield* Ref.make(false);
@@ -710,63 +687,6 @@ export const makeCursorAgentSdkRunner = Effect.fn("makeCursorAgentSdkRunner")(fu
       }),
     );
 
-  const storeHasAgent = (lease: WorkspaceStoreLease, agentId: string) =>
-    Effect.tryPromise({
-      try: () => lease.store.agents.get({ agentId }),
-      catch: (cause) => runnerError(cause, "agent.resume"),
-    }).pipe(
-      Effect.map((agent) => agent != null),
-      Effect.orElseSucceed(() => false),
-    );
-
-  // Untraced: runs inside the open span.
-  const acquireDefaultStoreWithAgent = Effect.fnUntraced(function* (
-    workspaceRef: string,
-    agentId: string,
-  ) {
-    // Opening the store would create ~/.cursor, so look for its database first.
-    const exists = yield* Effect.try({
-      try: () => sdk.load().getDefaultSdkStateRoot(workspaceRef),
-      catch: (cause) => runnerError(cause, "agent.resume"),
-    }).pipe(
-      Effect.flatMap((stateRoot) => fileSystem.exists(path.join(stateRoot, "index.db"))),
-      Effect.orElseSucceed(() => false),
-    );
-    if (!exists) return undefined;
-    const lease = yield* acquireWorkspaceStore(workspaceRef, undefined, "agent.resume").pipe(
-      Effect.orElseSucceed(() => undefined),
-    );
-    if (lease === undefined) return undefined;
-    const found = yield* storeHasAgent(lease, agentId).pipe(
-      Effect.onInterrupt(() => releaseWorkspaceStore(lease)),
-    );
-    if (found) return lease;
-    yield* Effect.uninterruptible(releaseWorkspaceStore(lease));
-    return undefined;
-  });
-
-  // Agents created before CURSOR_DATA_DIR was honored live in the SDK's default store.
-  // Untraced: runs inside the open span.
-  const acquireResumeStore = Effect.fnUntraced(function* (
-    workspaceRef: string,
-    stateRoot: string,
-    agentId: string,
-  ) {
-    const lease = yield* acquireWorkspaceStore(workspaceRef, stateRoot, "agent.resume");
-    if (lease === undefined) return undefined;
-    const defaultLease = yield* storeHasAgent(lease, agentId).pipe(
-      Effect.flatMap((found) =>
-        found ? Effect.undefined : acquireDefaultStoreWithAgent(workspaceRef, agentId),
-      ),
-      Effect.onInterrupt(() => releaseWorkspaceStore(lease)),
-    );
-    if (defaultLease === undefined) return lease;
-    yield* Effect.uninterruptible(releaseWorkspaceStore(lease)).pipe(
-      Effect.onInterrupt(() => releaseWorkspaceStore(defaultLease)),
-    );
-    return defaultLease;
-  });
-
   return CursorAgentSdkRunner.of({
     open: Effect.fn("CursorAgentSdkRunner.open")(function* (input) {
       const { Agent, createAgentPlatform } = yield* Effect.try({
@@ -796,16 +716,14 @@ export const makeCursorAgentSdkRunner = Effect.fn("makeCursorAgentSdkRunner")(fu
       const storeCwd = input.storeCwd;
       const storeWorkspace =
         input.operation === "resume" && storeCwd !== undefined ? storeCwd : cwd;
-      const stateRoot =
-        storeWorkspace === undefined
-          ? undefined
-          : cursorDataDirStateRoot(path, hostEnvironment.CURSOR_DATA_DIR, storeWorkspace);
       const ownedStoreLease =
-        input.options.local?.store !== undefined || storeWorkspace === undefined
-          ? undefined
-          : stateRoot !== undefined && input.operation === "resume" && input.agentId !== undefined
-            ? yield* acquireResumeStore(storeWorkspace, stateRoot, input.agentId)
-            : yield* acquireWorkspaceStore(storeWorkspace, stateRoot, `agent.${input.operation}`);
+        input.options.local?.store === undefined && storeWorkspace !== undefined
+          ? yield* acquireWorkspaceStore(
+              storeWorkspace,
+              input.storeStateRoot,
+              `agent.${input.operation}`,
+            )
+          : undefined;
       let storeReleased = false;
       const disposeOwnedStore =
         ownedStoreLease === undefined
