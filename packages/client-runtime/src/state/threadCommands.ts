@@ -528,6 +528,27 @@ export function createThreadEnvironmentAtoms<R, E>(
     snapshotAtom: optimistic.snapshotAtom,
     pendingThreadIdsAtom: optimistic.pendingThreadIdsAtom,
     pendingSyncAtom: optimistic.pendingSyncAtom,
+    queuedRequestsAtom: optimistic.queuedRequestsAtom,
+    cancelQueuedRequest: optimistic.cancelQueuedRequest,
+    respondToApproval: optimistic.queueRequestWhenOffline(commands.respondToApproval, (input) => ({
+      type: "approval.respond" as const,
+      decision: input.decision,
+      ...(input.feedback === undefined ? {} : { feedback: input.feedback }),
+    })),
+    respondToUserInput: optimistic.queueRequestWhenOffline(
+      commands.respondToUserInput,
+      (input) => ({
+        type: "user-input.respond" as const,
+        answers: input.answers,
+        ...(input.modelSelection === undefined ? {} : { modelSelection: input.modelSelection }),
+        ...(input.attachmentsByQuestionId === undefined
+          ? {}
+          : { attachmentsByQuestionId: input.attachmentsByQuestionId }),
+      }),
+    ),
+    dismissUserInput: optimistic.queueRequestWhenOffline(commands.dismissUserInput, () => ({
+      type: "user-input.dismiss" as const,
+    })),
     // Queued inside the optimistic update, so it stays shown until the queued entry replaces it.
     settle: optimistic.wrap(
       optimistic.queueWhenOffline(commands.settle, () => ({ type: "settle" as const })),

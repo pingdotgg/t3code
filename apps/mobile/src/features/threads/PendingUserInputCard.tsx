@@ -1,3 +1,5 @@
+import { useAtomValue } from "@effect/atom-react";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import { projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
 import { Button } from "../../components/ui/Button";
 import { QuestionAttachments } from "./QuestionAttachments";
@@ -37,6 +39,9 @@ import {
   resolveWorkspaceRelativeFilePath,
 } from "../files/filePath";
 import { appAtomRegistry } from "../../state/atom-registry";
+import { useEnvironmentScopeDenied } from "../../state/session";
+import { threadEnvironment } from "../../state/threads";
+import { useAtomCommand } from "../../state/use-atom-command";
 import { useLiveThreadLinkLabels } from "./useLiveThreadLinkLabels";
 import { serverEnvironment } from "../../state/server";
 import {
@@ -188,9 +193,24 @@ export function PendingUserInputBody(
 ) {
   const gt = useGT();
   const footerHeight = useSharedValue(0);
+  const queuedRequests = useAtomValue(threadEnvironment.queuedRequestsAtom(props.environmentId));
+  const queuedResponse =
+    queuedRequests.find(
+      (entry) =>
+        entry.threadId === props.threadId && entry.requestId === props.pendingUserInput.requestId,
+    ) ?? null;
+  const cancelQueuedRequest = useAtomCommand(
+    threadEnvironment.cancelQueuedRequest,
+    "cancel queued thread request",
+  );
+  const operateDenied = useEnvironmentScopeDenied(
+    props.environmentId,
+    AuthOrchestrationOperateScope,
+  );
+  const canSubmit = props.canOperateThread || !operateDenied;
   const canRespond = props.pendingUserInput.responseCapability !== "not_resumable";
   const isResponding = props.respondingUserInputId === props.pendingUserInput.requestId;
-  const responseDisabled = !canRespond || isResponding;
+  const responseDisabled = !canRespond || isResponding || queuedResponse !== null;
   const setDirection = markdownFieldsDirection(
     props.pendingUserInput.questions.flatMap((question) => [
       question.header,
@@ -350,32 +370,61 @@ export function PendingUserInputBody(
         className="gap-2.5"
         onLayout={(event) => footerHeight.set(event.nativeEvent.layout.height)}
       >
-        <View className="flex-row items-center gap-3">
-          {props.leading}
-          <View className="min-w-0 flex-1">
-            <Button
-              label={
-                props.pendingUserInput.questions.length === 1
-                  ? gt`Submit answer`
-                  : gt`Submit answers`
-              }
-              fullWidth
-              tone={props.answers ? "primary" : "secondary"}
-              disabled={!props.canOperateThread || responseDisabled || props.answers === null}
-              onPress={() => void props.onSubmit()}
-            />
+        {queuedResponse ? (
+          <View className="flex-row items-center gap-3">
+            {props.leading}
+            <View className="min-w-0 flex-1 flex-row items-center justify-between gap-2 rounded-2xl bg-subtle px-3.5 py-2.5">
+              <Text className="flex-1 font-t3-medium text-sm text-foreground-secondary">
+                {gt`Queued to send on reconnect`}
+              </Text>
+              {queuedResponse.attempted !== true ? (
+                <Button
+                  label={gt`Cancel`}
+                  tone="text"
+                  onPress={() =>
+                    void cancelQueuedRequest({
+                      environmentId: props.environmentId,
+                      input: {
+                        threadId: props.threadId,
+                        requestId: props.pendingUserInput.requestId,
+                      },
+                    })
+                  }
+                />
+              ) : null}
+            </View>
+            {props.trailing}
           </View>
-          {props.trailing}
-        </View>
-        {props.pendingUserInput.dismissible && props.onDismiss ? (
-          <Button
-            label={gt`Dismiss without answering`}
-            tone="text"
-            disabled={isResponding}
-            onPress={() => void props.onDismiss?.()}
-          />
-        ) : null}
-        {!props.canOperateThread ? (
+        ) : (
+          <>
+            <View className="flex-row items-center gap-3">
+              {props.leading}
+              <View className="min-w-0 flex-1">
+                <Button
+                  label={
+                    props.pendingUserInput.questions.length === 1
+                      ? gt`Submit answer`
+                      : gt`Submit answers`
+                  }
+                  fullWidth
+                  tone={props.answers ? "primary" : "secondary"}
+                  disabled={!canSubmit || responseDisabled || props.answers === null}
+                  onPress={() => void props.onSubmit()}
+                />
+              </View>
+              {props.trailing}
+            </View>
+            {props.pendingUserInput.dismissible && props.onDismiss ? (
+              <Button
+                label={gt`Dismiss without answering`}
+                tone="text"
+                disabled={!canSubmit || isResponding}
+                onPress={() => void props.onDismiss?.()}
+              />
+            ) : null}
+          </>
+        )}
+        {!canSubmit ? (
           <Text className="font-sans text-xs text-foreground-tertiary">
             <T>This connection cannot submit answers.</T>
           </Text>

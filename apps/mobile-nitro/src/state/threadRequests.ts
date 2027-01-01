@@ -202,7 +202,15 @@ export function submitUserInput(ref: ThreadRef, request: ThreadPendingUserInput)
         ...selection,
       },
     });
-    if (result._tag === "Success" && selection.modelSelection) {
+    if (
+      result._tag === "Success" &&
+      !(
+        result.value != null &&
+        typeof result.value === "object" &&
+        "queuedOffline" in result.value
+      ) &&
+      selection.modelSelection
+    ) {
       reconcileAnswerModel(ref, selection.modelSelection, result.value.sequence);
     }
     return result;
@@ -216,4 +224,11 @@ export function dismissUserInput(ref: ThreadRef, request: ThreadPendingUserInput
       input: { threadId: ref.threadId, requestId: request.requestId },
     }),
   );
+}
+
+export function cancelQueuedRequest(ref: ThreadRef, requestId: RuntimeRequestId) {
+  return runAtomCommand(appAtomRegistry, threadEnvironment.cancelQueuedRequest, {
+    environmentId: ref.environmentId,
+    input: { threadId: ref.threadId, requestId },
+  });
 }

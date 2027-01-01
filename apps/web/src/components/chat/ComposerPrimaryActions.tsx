@@ -44,6 +44,10 @@ interface PendingActionState {
   canAdvance: boolean;
   isResponding: boolean;
   isComplete: boolean;
+  queuedOffline?: {
+    readonly canCancel: boolean;
+    readonly onCancel: () => void;
+  } | null;
 }
 
 interface ComposerPrimaryActionsProps {
@@ -410,6 +414,24 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
   );
 
   if (pendingAction) {
+    if (pendingAction.queuedOffline) {
+      const { canCancel, onCancel } = pendingAction.queuedOffline;
+      return (
+        <div className={cn("flex items-center justify-end", compact ? "gap-1.5" : "gap-2")}>
+          <span className="text-xs font-medium text-muted-foreground">
+            {gt`Queued to send on reconnect`}
+          </span>
+          {canCancel ? (
+            <Button size="sm" variant="outline" {...pointerFocusProps} onClick={onCancel}>
+              {gt`Cancel`}
+            </Button>
+          ) : null}
+          {canInterrupt || stopPhase === "pending" || stopPhase === "timedOut"
+            ? renderStopGenerationButton(true)
+            : null}
+        </div>
+      );
+    }
     return (
       <div className={cn("flex items-center justify-end", compact ? "gap-1.5" : "gap-2")}>
         {pendingAction.questionIndex > 0 ? (

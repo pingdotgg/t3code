@@ -70,4 +70,14 @@ describe("isComposerSubmissionBlocked", () => {
       true,
     );
   });
+
+  it("allows submitting a pending answer while the environment is offline", () => {
+    expect(
+      isComposerSubmissionBlocked({
+        ...sendBlocked,
+        environmentUnavailable: true,
+        submissionTarget: "pending-user-input",
+      }),
+    ).toBe(false);
+  });
 });

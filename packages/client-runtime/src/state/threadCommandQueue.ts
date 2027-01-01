@@ -1,4 +1,9 @@
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type {
+  CommandId,
+  EnvironmentId,
+  RuntimeRequestId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import {
   ORCHESTRATION_V2_WS_METHODS,
@@ -20,7 +25,19 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 
 import * as EnvironmentRegistry from "../connection/registry.ts";
-import { settleThread, snoozeThread, withCommandDispatch } from "../operations/commands.ts";
+import {
+  dismissThreadUserInput,
+  respondToThreadApproval,
+  respondToThreadUserInput,
+  settleThread,
+  snoozeThread,
+  withCommandDispatch,
+} from "../operations/commands.ts";
+import type {
+  PendingThreadRequestAction,
+  PendingThreadRequestResponses,
+  ThreadRequestOutboxStorageError,
+} from "../platform/threadRequestOutboxStore.ts";
 import type {
   PendingThreadTriage,
   PendingThreadTriages,
@@ -29,6 +46,11 @@ import type {
 import { request } from "../rpc/client.ts";
 import * as EnvironmentShells from "./environmentShells.ts";
 import { type ShellCommandDispatch, shellCommandHistoryInvalidated } from "./environmentShells.ts";
+import {
+  applyQueuedRequestResponses,
+  makeThreadRequestOutbox,
+  type QueuedRequestResponseResult,
+} from "./threadRequestOutbox.ts";
 import {
   applyQueuedTriages,
   type CANCELLED_ON_DEVICE,
@@ -130,6 +152,26 @@ export class ThreadCommandQueue extends Context.Service<
     ) => Effect.Effect<A | typeof CANCELLED_ON_DEVICE, E | ThreadTriageOutboxStorageError, R>;
     /** The environment's changes kept on the device, then each change. */
     readonly queued: (environmentId: EnvironmentId) => Stream.Stream<PendingThreadTriages>;
+    /**
+     * Sends a runtime request response, or queues it on the device while the environment is
+     * disconnected or loses transport mid-flight; replays under the same command id on reconnect.
+     */
+    readonly queueRequestWhenOffline: <A extends { readonly sequence: number }, E, R>(
+      thread: ScopedThreadRef,
+      requestId: RuntimeRequestId,
+      action: PendingThreadRequestAction,
+      send: (commandId: CommandId) => Effect.Effect<A, E, R>,
+      existingCommandId?: CommandId,
+    ) => Effect.Effect<A | QueuedRequestResponseResult, E | ThreadRequestOutboxStorageError, R>;
+    /** Cancels a queued runtime request response that has not yet been attempted on the wire. */
+    readonly cancelQueuedRequest: (
+      thread: ScopedThreadRef,
+      requestId: RuntimeRequestId,
+    ) => Effect.Effect<boolean, ThreadRequestOutboxStorageError>;
+    /** The environment's queued runtime request responses, then each change. */
+    readonly queuedRequests: (
+      environmentId: EnvironmentId,
+    ) => Stream.Stream<PendingThreadRequestResponses>;
     /** The environment's updates its shell may not reflect yet, then each change. */
     readonly pending: (
       environmentId: EnvironmentId,
@@ -291,6 +333,48 @@ const make = Effect.gen(function* () {
       ),
   });
 
+  const requestOutbox = yield* makeThreadRequestOutbox({
+    shells,
+    runInLane: serial,
+    send: (entry) => {
+      const operation = (() => {
+        switch (entry.action.type) {
+          case "user-input.respond":
+            return respondToThreadUserInput({
+              threadId: entry.threadId,
+              requestId: entry.requestId,
+              commandId: entry.commandId,
+              answers: entry.action.answers,
+              ...(entry.action.modelSelection === undefined
+                ? {}
+                : { modelSelection: entry.action.modelSelection }),
+              ...(entry.action.attachmentsByQuestionId === undefined
+                ? {}
+                : { attachmentsByQuestionId: entry.action.attachmentsByQuestionId }),
+            });
+          case "user-input.dismiss":
+            return dismissThreadUserInput({
+              threadId: entry.threadId,
+              requestId: entry.requestId,
+              commandId: entry.commandId,
+            });
+          case "approval.respond":
+            return respondToThreadApproval({
+              threadId: entry.threadId,
+              requestId: entry.requestId,
+              commandId: entry.commandId,
+              decision: entry.action.decision,
+              ...(entry.action.feedback === undefined ? {} : { feedback: entry.action.feedback }),
+            });
+        }
+      })();
+      return registry.run(
+        entry.environmentId,
+        Effect.provideService(operation, SecureRandom.SecureRandom, random),
+      );
+    },
+  });
+
   const pending = (environmentId: EnvironmentId) =>
     SubscriptionRef.changes(pendingByEnvironment).pipe(
       Stream.map((current) => current.get(environmentId) ?? EMPTY_PENDING),
@@ -303,17 +387,26 @@ const make = Effect.gen(function* () {
     queueWhenOffline: outbox.queueWhenOffline,
     cancelQueued: outbox.cancelQueued,
     queued: outbox.queued,
+    queueRequestWhenOffline: requestOutbox.queueWhenOffline,
+    cancelQueuedRequest: requestOutbox.cancelQueued,
+    queuedRequests: requestOutbox.queued,
     pending,
     snapshots: (environmentId) =>
       shells.changes(environmentId).pipe(
         Stream.map((state) => Option.getOrNull(state.snapshot)),
         Stream.changesWith((a, b) => a === b),
         Stream.zipLatest(outbox.queued(environmentId)),
+        Stream.zipLatest(requestOutbox.queued(environmentId)),
         Stream.zipLatest(pending(environmentId)),
-        Stream.map(([[snapshot, queued], updates]) =>
+        Stream.map(([[[snapshot, queued], queuedRequests], updates]) =>
           snapshot === null
             ? Option.none()
-            : Option.some(applyPendingThreadUpdates(applyQueuedTriages(snapshot, queued), updates)),
+            : Option.some(
+                applyPendingThreadUpdates(
+                  applyQueuedRequestResponses(applyQueuedTriages(snapshot, queued), queuedRequests),
+                  updates,
+                ),
+              ),
         ),
       ),
   });

@@ -157,6 +157,8 @@ vi.mock("./server", async () => {
 vi.mock("./session", () => ({
   readEnvironmentScope: (environmentId: string, scope: string) =>
     scope === AuthOrchestrationOperateScope && state.grantedEnvironments.has(environmentId),
+  readEnvironmentScopeDenied: (environmentId: string, scope: string) =>
+    scope === AuthOrchestrationOperateScope && !state.grantedEnvironments.has(environmentId),
 }));
 vi.mock("./use-thread-selection", () => ({
   useThreadSelection: () => ({

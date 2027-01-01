@@ -13356,5 +13356,6 @@
   "d5bca7e6f5971a0d": [["count", "plural", { "=1": "Movido,", "other": ["Movidos ", ["count"], ","] }]],
   "7c25781fb54f6d63": [["count", "plural", { "=1": "Quitado,", "other": ["Quitados ", ["count"], ","] }]],
   "40bd74cc95beb06e": "No se pudo quitar el hilo del capitán",
-  "5aabe752b834d77e": "No se pudo mover el hilo al capitán"
+  "5aabe752b834d77e": "No se pudo mover el hilo al capitán",
+  "8411f9fef4a210c3": "En cola para enviar al reconectar"
 }

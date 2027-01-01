@@ -13310,5 +13310,6 @@
   "d5bca7e6f5971a0d": [["count", "plural", { "=1": "Movida,", "other": [["count"], " movidas,"] }]],
   "7c25781fb54f6d63": [["count", "plural", { "=1": "Removida,", "other": [["count"], " removidas,"] }]],
   "40bd74cc95beb06e": "Não foi possível remover a thread do capitão",
-  "5aabe752b834d77e": "Não foi possível mover a thread para o capitão"
+  "5aabe752b834d77e": "Não foi possível mover a thread para o capitão",
+  "8411f9fef4a210c3": "Na fila para enviar ao reconectar"
 }

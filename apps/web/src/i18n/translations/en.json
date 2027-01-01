@@ -12822,5 +12822,6 @@
   "d5bca7e6f5971a0d": [["count", "plural", { "=1": "Moved,", "other": ["Moved ", ["count"], ","] }]],
   "7c25781fb54f6d63": [["count", "plural", { "=1": "Removed,", "other": ["Removed ", ["count"], ","] }]],
   "40bd74cc95beb06e": "Could not remove the thread from the captain",
-  "5aabe752b834d77e": "Could not move the thread to the captain"
+  "5aabe752b834d77e": "Could not move the thread to the captain",
+  "8411f9fef4a210c3": "Queued to send on reconnect"
 }

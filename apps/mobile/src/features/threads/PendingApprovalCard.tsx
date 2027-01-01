@@ -1,5 +1,6 @@
+import { useAtomValue } from "@effect/atom-react";
 import { Button } from "../../components/ui/Button";
-import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
+import { AuthOrchestrationOperateScope, AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId, RuntimeRequestId } from "@t3tools/contracts/baseSchemas";
 import type {
   ProviderApprovalDecision,
@@ -21,7 +22,9 @@ import { Pressable, ScrollView, View } from "react-native";
 import { AppText as Text } from "../../components/ui/AppText";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
 import type { PendingApproval } from "@t3tools/client-runtime/work-log/thread-feed";
-import { useEnvironmentScope } from "../../state/session";
+import { useEnvironmentScope, useEnvironmentScopeDenied } from "../../state/session";
+import { threadEnvironment } from "../../state/threads";
+import { useAtomCommand } from "../../state/use-atom-command";
 
 export interface PendingApprovalCardProps {
   readonly environmentId: EnvironmentId;
@@ -40,6 +43,18 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
   const gt = useGT();
   const m = useMessages();
   const canRememberApproval = useEnvironmentScope(props.environmentId, AuthSettingsWriteScope);
+  const operateDenied = useEnvironmentScopeDenied(
+    props.environmentId,
+    AuthOrchestrationOperateScope,
+  );
+  const canSubmit = props.canOperateThread || !operateDenied;
+  const queuedRequests = useAtomValue(threadEnvironment.queuedRequestsAtom(props.environmentId));
+  const queuedResponse =
+    queuedRequests.find((entry) => entry.requestId === props.approval.requestId) ?? null;
+  const cancelQueuedRequest = useAtomCommand(
+    threadEnvironment.cancelQueuedRequest,
+    "cancel queued thread request",
+  );
   const locale = useFormattingLocale();
   const options: ReadonlyArray<ProviderApprovalOption> = props.approval.options ?? [
     { decision: "accept", label: gt`Allow once` },
@@ -129,27 +144,50 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
       {warning ? (
         <Text className="font-sans text-xs leading-normal text-warning-foreground">{warning}</Text>
       ) : null}
-      <View className="gap-2">
-        {options
-          .filter((option) => option.scope !== "project" || canRememberApproval)
-          .map((option) => (
+      {queuedResponse ? (
+        <View className="flex-row items-center justify-between gap-2 rounded-2xl bg-subtle px-3.5 py-2.5">
+          <Text className="flex-1 font-t3-medium text-sm text-foreground-secondary">
+            {gt`Queued to send on reconnect`}
+          </Text>
+          {queuedResponse.attempted !== true ? (
             <Button
-              key={option.decision}
-              label={option.scope === "project" ? m(PROJECT_APPROVAL_LABEL) : option.label}
-              tone={
-                option.decision === "accept"
-                  ? "primary"
-                  : option.decision === "decline"
-                    ? "danger"
-                    : "secondary"
+              label={gt`Cancel`}
+              tone="text"
+              onPress={() =>
+                void cancelQueuedRequest({
+                  environmentId: props.environmentId,
+                  input: {
+                    threadId: queuedResponse.threadId,
+                    requestId: props.approval.requestId,
+                  },
+                })
               }
-              disabled={disabled || !props.canOperateThread}
-              onPress={() => void props.onRespond(props.approval.requestId, option.decision)}
-              fullWidth
             />
-          ))}
-      </View>
-      {!props.canOperateThread ? (
+          ) : null}
+        </View>
+      ) : (
+        <View className="gap-2">
+          {options
+            .filter((option) => option.scope !== "project" || canRememberApproval)
+            .map((option) => (
+              <Button
+                key={option.decision}
+                label={option.scope === "project" ? m(PROJECT_APPROVAL_LABEL) : option.label}
+                tone={
+                  option.decision === "accept"
+                    ? "primary"
+                    : option.decision === "decline"
+                      ? "danger"
+                      : "secondary"
+                }
+                disabled={disabled || !canSubmit}
+                onPress={() => void props.onRespond(props.approval.requestId, option.decision)}
+                fullWidth
+              />
+            ))}
+        </View>
+      )}
+      {!canSubmit ? (
         <Text className="font-sans text-xs text-foreground-muted">
           <T>This connection cannot respond to approvals.</T>
         </Text>

@@ -1,3 +1,4 @@
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import {
   FULL_ACCESS_OVERRIDE_QUESTION,
   fullAccessOverrideExplanation,
@@ -14,6 +15,7 @@ import { ApprovalText } from "./ApprovalText";
 import { ComposerPendingApprovalActions } from "./ComposerPendingApprovalActions";
 import { PushHooksApprovalDetails } from "./PushHooksApprovalDetails";
 import { TimelineRowCtx } from "./timelineRowContext";
+import { useEnvironmentScopeDenied } from "../../state/session";
 
 const APPROVAL_PRESENTATION = {
   command: {
@@ -34,6 +36,11 @@ export const TimelinePendingApprovalRow = memo(function TimelinePendingApprovalR
 }) {
   const { respondingRequestIds, canOperateThread, onRespondToApproval, activeThreadEnvironmentId } =
     use(TimelineRowCtx);
+  const operateDenied = useEnvironmentScopeDenied(
+    activeThreadEnvironmentId,
+    AuthOrchestrationOperateScope,
+  );
+  const canRespondOffline = canOperateThread || !operateDenied;
   const m = useMessages();
   const presentation = APPROVAL_PRESENTATION[approval.requestKind];
   // T3 Code's own question reads as the app asking: a plain sentence, then what it names.
@@ -104,7 +111,7 @@ export const TimelinePendingApprovalRow = memo(function TimelinePendingApprovalR
             <ComposerPendingApprovalActions
               environmentId={activeThreadEnvironmentId}
               requestId={approval.requestId}
-              disabled={!canOperateThread}
+              disabled={!canRespondOffline}
               isResponding={respondingRequestIds.includes(approval.requestId)}
               canRespond={canRespond}
               options={approval.options}

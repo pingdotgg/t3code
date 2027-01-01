@@ -59,7 +59,7 @@ import { appAtomRegistry } from "./atom-registry";
 import { useSelectedThreadPendingRequests } from "./use-thread-detail";
 import { useThreadSelection } from "./use-thread-selection";
 import { useAtomCommand } from "./use-atom-command";
-import { readEnvironmentScope } from "./session";
+import { readEnvironmentScopeDenied } from "./session";
 
 const EMPTY_PENDING_REQUESTS: PendingThreadRequests = { approvals: [], userInputs: [] };
 
@@ -375,7 +375,10 @@ export function useThreadRequests(
     decision: ProviderApprovalDecision,
     feedback?: string,
   ) => {
-    if (!thread || !readEnvironmentScope(thread.environmentId, AuthOrchestrationOperateScope)) {
+    if (
+      !thread ||
+      readEnvironmentScopeDenied(thread.environmentId, AuthOrchestrationOperateScope)
+    ) {
       return;
     }
     if (
@@ -405,7 +408,7 @@ export function useThreadRequests(
       !activePendingUserInput ||
       activePendingUserInput.responseCapability === "not_resumable" ||
       !activePendingUserInputAnswers ||
-      !readEnvironmentScope(thread.environmentId, AuthOrchestrationOperateScope)
+      readEnvironmentScopeDenied(thread.environmentId, AuthOrchestrationOperateScope)
     ) {
       return;
     }
@@ -475,7 +478,10 @@ export function useThreadRequests(
     setRespondingUserInputId((current) =>
       current === activePendingUserInput.requestId ? null : current,
     );
-    if (result._tag === "Success") {
+    if (
+      result._tag === "Success" &&
+      !(result.value != null && typeof result.value === "object" && "queuedOffline" in result.value)
+    ) {
       collectAnsweredRequestDrafts(
         thread.environmentId,
         thread.id,
@@ -489,7 +495,7 @@ export function useThreadRequests(
     if (
       !thread ||
       !activePendingUserInput ||
-      !readEnvironmentScope(thread.environmentId, AuthOrchestrationOperateScope)
+      readEnvironmentScopeDenied(thread.environmentId, AuthOrchestrationOperateScope)
     ) {
       return;
     }

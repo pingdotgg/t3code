@@ -5,6 +5,7 @@ import {
   MessageId,
   RunId,
   ProjectId,
+  RuntimeRequestId,
   ThreadId,
 } from "@t3tools/contracts/baseSchemas";
 import {
@@ -38,6 +39,10 @@ import {
 } from "../connection/model.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import type { RpcSession } from "../rpc/session.ts";
+import {
+  makeThreadRequestOutboxStore,
+  ThreadRequestOutboxStore,
+} from "../platform/threadRequestOutboxStore.ts";
 import {
   makeThreadTriageOutboxStore,
   ThreadTriageOutboxStore,
@@ -111,6 +116,7 @@ const makeHarness = Effect.fn("TestThreadCommands.makeHarness")(function* (optio
   readonly connected?: boolean;
   /** Shared between harnesses to stand in for a restart. */
   readonly storage?: { value: string | null };
+  readonly requestStorage?: { value: string | null };
   /** Another tab's writes to `storage`. */
   readonly changes?: Stream.Stream<void>;
   readonly family?: (input: {
@@ -160,6 +166,14 @@ const makeHarness = Effect.fn("TestThreadCommands.makeHarness")(function* (optio
     (next) =>
       Effect.sync(() => {
         storage.value = next(storage.value) ?? storage.value;
+      }),
+    options?.changes,
+  );
+  const requestStorage = options?.requestStorage ?? { value: null };
+  const requestStore = makeThreadRequestOutboxStore(
+    (next) =>
+      Effect.sync(() => {
+        requestStorage.value = next(requestStorage.value) ?? requestStorage.value;
       }),
     options?.changes,
   );
@@ -216,6 +230,7 @@ const makeHarness = Effect.fn("TestThreadCommands.makeHarness")(function* (optio
             SecureRandom.make((size) => new Uint8Array(size).fill(++randomCalls % 256)),
           ),
           Layer.succeed(ThreadTriageOutboxStore, store),
+          Layer.succeed(ThreadRequestOutboxStore, requestStore),
           Layer.succeed(
             EnvironmentThreads.EnvironmentThreads,
             EnvironmentThreads.EnvironmentThreads.of({
@@ -236,6 +251,8 @@ const makeHarness = Effect.fn("TestThreadCommands.makeHarness")(function* (optio
   registry.mount(visibleAtom);
   const pendingSyncAtom = commands.pendingSyncAtom(ENVIRONMENT_ID);
   registry.mount(pendingSyncAtom);
+  const queuedRequestsAtom = commands.queuedRequestsAtom(ENVIRONMENT_ID);
+  registry.mount(queuedRequestsAtom);
   const reconnect = (status: EnvironmentShellStatus = "live") =>
     SubscriptionRef.set(session, liveSession).pipe(
       Effect.andThen(Effect.sync(() => registry.set(statusAtom(ENVIRONMENT_ID), status))),
@@ -248,8 +265,10 @@ const makeHarness = Effect.fn("TestThreadCommands.makeHarness")(function* (optio
     history,
     visibleAtom,
     pendingSyncAtom,
+    queuedRequestsAtom,
     reconnect,
     store,
+    requestStore,
     requests,
     cancelled,
     reconciled,
@@ -809,6 +828,129 @@ describe("settle and snooze while the environment is offline", () => {
       yield* nothingPending(live);
       yield* expectNothingSent(live);
     }),
+  );
+});
+
+describe("offline runtime request outbox", () => {
+  const REQUEST_ID = RuntimeRequestId.make("req-1");
+  const snapshotWithPendingRequest: OrchestrationV2ShellSnapshot = {
+    ...SNAPSHOT,
+    threads: [
+      {
+        ...SNAPSHOT.threads[0]!,
+        pendingRuntimeRequest: {
+          id: REQUEST_ID,
+          kind: "user_input",
+          createdAt: NOW,
+        },
+      },
+    ],
+  };
+
+  it.effect(
+    "queues a question answer offline and replays it with the same commandId on reconnect",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* makeHarness({ connected: false });
+        h.registry.set(h.snapshotAtom(ENVIRONMENT_ID), snapshotWithPendingRequest);
+
+        const res = yield* h.commands.respondToUserInput.run(h.registry, {
+          environmentId: ENVIRONMENT_ID,
+          input: {
+            threadId: THREAD_ID,
+            requestId: REQUEST_ID,
+            answers: { q1: "Option A" },
+          },
+        });
+        expect(res).toMatchObject({ queuedOffline: true });
+        const entries = h.registry.get(h.queuedRequestsAtom);
+        expect(entries).toHaveLength(1);
+        expect(entries[0]?.requestId).toBe(REQUEST_ID);
+        expect(entries[0]?.attempted).toBeUndefined();
+        expect(h.registry.get(h.visibleAtom)?.threads[0]?.pendingRuntimeRequest).toBeNull();
+
+        yield* h.reconnect();
+        const dispatched = yield* Queue.take(h.requests);
+        expect(dispatched.command).toMatchObject({
+          type: "runtime-request.respond",
+          threadId: THREAD_ID,
+          requestId: REQUEST_ID,
+          commandId: entries[0]!.commandId,
+          answers: { q1: "Option A" },
+        });
+        yield* Deferred.succeed(dispatched.reply, { sequence: 2 });
+        yield* waitFor(h.registry, h.queuedRequestsAtom, (items) => items.length === 0);
+        expect(h.registry.get(h.queuedRequestsAtom)).toEqual([]);
+      }),
+  );
+
+  it.effect("cancels an unsent queued response without contacting the server on reconnect", () =>
+    Effect.gen(function* () {
+      const h = yield* makeHarness({ connected: false });
+      h.registry.set(h.snapshotAtom(ENVIRONMENT_ID), snapshotWithPendingRequest);
+
+      yield* h.commands.respondToApproval.run(h.registry, {
+        environmentId: ENVIRONMENT_ID,
+        input: {
+          threadId: THREAD_ID,
+          requestId: REQUEST_ID,
+          decision: "accept",
+        },
+      });
+      expect(h.registry.get(h.queuedRequestsAtom)).toHaveLength(1);
+
+      const cancelled = yield* h.commands.cancelQueuedRequest.run(h.registry, {
+        environmentId: ENVIRONMENT_ID,
+        input: { threadId: THREAD_ID, requestId: REQUEST_ID },
+      });
+      expect(cancelled).toBe(true);
+      expect(h.registry.get(h.queuedRequestsAtom)).toEqual([]);
+      expect(h.registry.get(h.visibleAtom)?.threads[0]?.pendingRuntimeRequest?.id).toBe(REQUEST_ID);
+
+      yield* h.reconnect();
+      const sentinel = yield* Effect.forkChild(
+        h.commands.pin.run(h.registry, {
+          environmentId: ENVIRONMENT_ID,
+          input: { threadId: THREAD_ID, orderKey: "a" },
+        }),
+        { startImmediately: true },
+      );
+      const next = yield* Queue.take(h.requests);
+      expect(next.command.type).toBe("thread.pin");
+      yield* Deferred.succeed(next.reply, { sequence: 2 });
+      yield* Fiber.join(sentinel);
+    }),
+  );
+
+  it.effect(
+    "replays a queued question response after a restart and drops stale server rejections",
+    () =>
+      Effect.gen(function* () {
+        const requestStorage = { value: null as string | null };
+        const before = yield* makeHarness({ connected: false, requestStorage });
+        yield* before.commands.dismissUserInput.run(before.registry, {
+          environmentId: ENVIRONMENT_ID,
+          input: { threadId: THREAD_ID, requestId: REQUEST_ID },
+        });
+        const [entry] = yield* before.requestStore.update((stored) => stored);
+        expect(entry?.action).toEqual({ type: "user-input.dismiss" });
+
+        const after = yield* makeHarness({ connected: false, requestStorage });
+        yield* waitFor(after.registry, after.queuedRequestsAtom, (items) => items.length === 1);
+        expect(after.registry.get(after.queuedRequestsAtom)).toHaveLength(1);
+
+        yield* after.reconnect();
+        const dispatched = yield* Queue.take(after.requests);
+        expect(dispatched.command).toMatchObject({
+          type: "thread.user-input.dismiss",
+          threadId: THREAD_ID,
+          requestId: REQUEST_ID,
+          commandId: entry!.commandId,
+        });
+        yield* Deferred.fail(dispatched.reply, new Error("Runtime request already resolved"));
+        yield* waitFor(after.registry, after.queuedRequestsAtom, (items) => items.length === 0);
+        expect(after.registry.get(after.queuedRequestsAtom)).toEqual([]);
+      }),
   );
 });
 

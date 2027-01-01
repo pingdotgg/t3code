@@ -207,6 +207,10 @@ export const ComposerFooterPrimaryActions = memo(function ComposerFooterPrimaryA
     canAdvance: boolean;
     isResponding: boolean;
     isComplete: boolean;
+    queuedOffline?: {
+      readonly canCancel: boolean;
+      readonly onCancel: () => void;
+    } | null;
   } | null;
   isRunning: boolean;
   canInterrupt: boolean;

@@ -11,7 +11,7 @@ import {
   type ThreadPendingUserInput,
 } from "@t3tools/client-runtime/state/thread-requests";
 import { buildPendingUserInputAnswers } from "@t3tools/client-runtime/state/pending-user-input";
-import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
+import { AuthOrchestrationOperateScope, AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ProviderApprovalOption } from "@t3tools/contracts/providerPolicy";
 import { textDirection, withTextDirectionMark } from "@t3tools/shared/textDirection";
@@ -29,8 +29,9 @@ import {
 
 import { m as mNow, useFormattingLocale, useMessages } from "../../i18n/messages.ts";
 import { copyText } from "../../platform/native.ts";
-import { useEnvironmentScope } from "../../state/server.ts";
+import { useEnvironmentScope, useEnvironmentScopeDenied } from "../../state/server.ts";
 import {
+  cancelQueuedRequest,
   dismissUserInput,
   respondingRequestsAtom,
   respondToApproval,
@@ -40,6 +41,7 @@ import {
   userInputDrafts,
   userInputDraftsAtom,
 } from "../../state/threadRequests.ts";
+import { threadEnvironment } from "../../state/threads.ts";
 import { Button } from "../../ui/Button.tsx";
 import { ContextMenu } from "../../ui/ContextMenu.tsx";
 import { GlassSurface } from "../../ui/GlassSurface.tsx";
@@ -233,6 +235,16 @@ export function PendingApprovalCard(props: {
     props.threadRef.environmentId,
     AuthSettingsWriteScope,
   );
+  const operateDenied = useEnvironmentScopeDenied(
+    props.threadRef.environmentId,
+    AuthOrchestrationOperateScope,
+  );
+  const canSubmit = props.canOperate || !operateDenied;
+  const queuedResponse =
+    useAtomValue(threadEnvironment.queuedRequestsAtom(props.threadRef.environmentId)).find(
+      (entry) =>
+        entry.threadId === props.threadRef.threadId && entry.requestId === approval.requestId,
+    ) ?? null;
   const responding = useAtomValue(respondingRequestsAtom)[approval.requestId] === true;
   const [explanationOpen, setExplanationOpen] = useState(false);
   const options: ReadonlyArray<ProviderApprovalOption> = approval.options ?? [
@@ -310,29 +322,56 @@ export function PendingApprovalCard(props: {
           {warning}
         </Text>
       ) : null}
-      <View layout={{ gap: 8 }}>
-        {options
-          .filter((option) => option.scope !== "project" || canRememberApproval)
-          .map((option) => (
+      {queuedResponse ? (
+        <View
+          layout={{
+            flexDirection: "row",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: 8,
+            paddingLeft: 14,
+            paddingRight: 10,
+            paddingTop: 10,
+            paddingBottom: 10,
+          }}
+          style={{ background: theme.subtle, cornerRadius: 16 }}
+        >
+          <Text fontSize={14} fontWeight="medium" color={theme.secondary} layout={{ flex: 1 }}>
+            {m(msg("Queued to send on reconnect"))}
+          </Text>
+          {queuedResponse.attempted !== true ? (
             <Button
-              key={option.decision}
-              label={option.scope === "project" ? m(PROJECT_APPROVAL_LABEL) : option.label}
-              tone={
-                option.decision === "accept"
-                  ? "primary"
-                  : option.decision === "decline"
-                    ? "danger"
-                    : "secondary"
-              }
-              disabled={!canRespond || responding || !props.canOperate}
-              onPress={() =>
-                void respondToApproval(props.threadRef, approval.requestId, option.decision)
-              }
-              fullWidth
+              label={m(msg("Cancel"))}
+              tone="text"
+              onPress={() => void cancelQueuedRequest(props.threadRef, approval.requestId)}
             />
-          ))}
-      </View>
-      {props.canOperate ? null : (
+          ) : null}
+        </View>
+      ) : (
+        <View layout={{ gap: 8 }}>
+          {options
+            .filter((option) => option.scope !== "project" || canRememberApproval)
+            .map((option) => (
+              <Button
+                key={option.decision}
+                label={option.scope === "project" ? m(PROJECT_APPROVAL_LABEL) : option.label}
+                tone={
+                  option.decision === "accept"
+                    ? "primary"
+                    : option.decision === "decline"
+                      ? "danger"
+                      : "secondary"
+                }
+                disabled={!canRespond || responding || !canSubmit}
+                onPress={() =>
+                  void respondToApproval(props.threadRef, approval.requestId, option.decision)
+                }
+                fullWidth
+              />
+            ))}
+        </View>
+      )}
+      {canSubmit ? null : (
         <Text fontSize={12} color={theme.muted}>
           {m(msg("This connection cannot respond to approvals."))}
         </Text>
@@ -392,9 +431,19 @@ export function PendingUserInputCard(props: {
   const footer = useRef<ViewRef>(null);
   const drafts = userInputDrafts(useAtomValue(userInputDraftsAtom), props.threadRef, request);
   const responding = useAtomValue(respondingRequestsAtom)[request.requestId] === true;
+  const operateDenied = useEnvironmentScopeDenied(
+    props.threadRef.environmentId,
+    AuthOrchestrationOperateScope,
+  );
+  const canSubmit = props.canOperate || !operateDenied;
+  const queuedResponse =
+    useAtomValue(threadEnvironment.queuedRequestsAtom(props.threadRef.environmentId)).find(
+      (entry) =>
+        entry.threadId === props.threadRef.threadId && entry.requestId === request.requestId,
+    ) ?? null;
   const answers = buildPendingUserInputAnswers(request.questions, drafts);
   const canRespond = request.responseCapability !== "not_resumable";
-  const disabled = !canRespond || responding;
+  const disabled = !canRespond || responding || queuedResponse !== null;
   const stop = props.onStop ? (
     <View
       layout={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}
@@ -590,44 +639,93 @@ export function PendingUserInputCard(props: {
         </ScrollViewContent>
       </ScrollView>
       <View ref={footer} layout={{ gap: 10 }}>
-        <View layout={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
-          {props.embedded ? null : (
+        {queuedResponse ? (
+          <View layout={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
+            {props.embedded ? null : (
+              <View
+                layout={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}
+                style={{ background: theme.subtle, cornerRadius: 22 }}
+              >
+                <Icon name="chevron.down" size={16} color={theme.icon} />
+                <MenuOverlay
+                  items={[]}
+                  onSelect={NOOP_SELECT}
+                  accessibilityTitle={m(msg("Collapse user input"))}
+                  onPress={() => setCollapsed(true)}
+                />
+              </View>
+            )}
             <View
-              layout={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}
-              style={{ background: theme.subtle, cornerRadius: 22 }}
+              layout={{
+                flex: 1,
+                flexDirection: "row",
+                alignItems: "center",
+                justifyContent: "space-between",
+                gap: 8,
+                paddingLeft: 14,
+                paddingRight: 10,
+                paddingTop: 10,
+                paddingBottom: 10,
+              }}
+              style={{ background: theme.subtle, cornerRadius: 16 }}
             >
-              <Icon name="chevron.down" size={16} color={theme.icon} />
-              <MenuOverlay
-                items={[]}
-                onSelect={NOOP_SELECT}
-                accessibilityTitle={m(msg("Collapse user input"))}
-                onPress={() => setCollapsed(true)}
-              />
+              <Text fontSize={14} fontWeight="medium" color={theme.secondary} layout={{ flex: 1 }}>
+                {m(msg("Queued to send on reconnect"))}
+              </Text>
+              {queuedResponse.attempted !== true ? (
+                <Button
+                  label={m(msg("Cancel"))}
+                  tone="text"
+                  onPress={() => void cancelQueuedRequest(props.threadRef, request.requestId)}
+                />
+              ) : null}
             </View>
-          )}
-          <View layout={{ flex: 1 }}>
-            <Button
-              label={
-                request.questions.length === 1 ? m(msg("Submit answer")) : m(msg("Submit answers"))
-              }
-              fullWidth
-              tone={answers ? "primary" : "secondary"}
-              disabled={!props.canOperate || disabled || answers === null}
-              onPress={() => void submitUserInput(props.threadRef, request)}
-            />
+            {stop}
           </View>
-          {stop}
-        </View>
-        {request.dismissible && !props.embedded ? (
-          <Button
-            label={m(msg("Dismiss without answering"))}
-            tone="text"
-            fullWidth
-            disabled={responding}
-            onPress={() => void dismissUserInput(props.threadRef, request)}
-          />
-        ) : null}
-        {props.canOperate ? null : (
+        ) : (
+          <>
+            <View layout={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
+              {props.embedded ? null : (
+                <View
+                  layout={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}
+                  style={{ background: theme.subtle, cornerRadius: 22 }}
+                >
+                  <Icon name="chevron.down" size={16} color={theme.icon} />
+                  <MenuOverlay
+                    items={[]}
+                    onSelect={NOOP_SELECT}
+                    accessibilityTitle={m(msg("Collapse user input"))}
+                    onPress={() => setCollapsed(true)}
+                  />
+                </View>
+              )}
+              <View layout={{ flex: 1 }}>
+                <Button
+                  label={
+                    request.questions.length === 1
+                      ? m(msg("Submit answer"))
+                      : m(msg("Submit answers"))
+                  }
+                  fullWidth
+                  tone={answers ? "primary" : "secondary"}
+                  disabled={!canSubmit || disabled || answers === null}
+                  onPress={() => void submitUserInput(props.threadRef, request)}
+                />
+              </View>
+              {stop}
+            </View>
+            {request.dismissible && !props.embedded ? (
+              <Button
+                label={m(msg("Dismiss without answering"))}
+                tone="text"
+                fullWidth
+                disabled={!canSubmit || responding}
+                onPress={() => void dismissUserInput(props.threadRef, request)}
+              />
+            ) : null}
+          </>
+        )}
+        {canSubmit ? null : (
           <Text fontSize={12} color={theme.tertiary}>
             {m(msg("This connection cannot submit answers."))}
           </Text>

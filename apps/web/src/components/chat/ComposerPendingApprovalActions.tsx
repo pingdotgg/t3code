@@ -1,3 +1,4 @@
+import { useAtomValue } from "@effect/atom-react";
 import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId, RuntimeRequestId } from "@t3tools/contracts/baseSchemas";
 import type {
@@ -14,6 +15,8 @@ import { composerFloatingLayerProps } from "./composerEventScope";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import type { Unresolved } from "~/i18n/messages";
 import { useEnvironmentScope } from "../../state/session";
+import { threadEnvironment } from "../../state/threads";
+import { useAtomCommand } from "../../state/use-atom-command";
 
 interface ComposerPendingApprovalActionsProps {
   environmentId: EnvironmentId;
@@ -56,6 +59,34 @@ export const ComposerPendingApprovalActions = memo(function ComposerPendingAppro
   const gt = useGT();
   const m = useMessages();
   const canRememberApproval = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
+  const queuedResponse =
+    useAtomValue(threadEnvironment.queuedRequestsAtom(environmentId)).find(
+      (entry) => entry.requestId === requestId,
+    ) ?? null;
+  const cancelQueuedRequest = useAtomCommand(threadEnvironment.cancelQueuedRequest, {
+    reportFailure: false,
+  });
+  if (queuedResponse !== null) {
+    return (
+      <div className="flex items-center gap-2 text-xs text-muted-foreground">
+        <span>{gt`Queued to send on reconnect`}</span>
+        {queuedResponse.attempted !== true ? (
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() =>
+              void cancelQueuedRequest({
+                environmentId,
+                input: { threadId: queuedResponse.threadId, requestId },
+              })
+            }
+          >
+            {gt`Cancel`}
+          </Button>
+        ) : null}
+      </div>
+    );
+  }
   // Provider options carry server-authored labels; only the built-in defaults are translated.
   const options: ReadonlyArray<ProviderApprovalOption> =
     providerOptions ??
