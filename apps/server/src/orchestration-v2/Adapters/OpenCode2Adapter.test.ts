@@ -6067,6 +6067,140 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
+  it.effect("keeps T3 MCP for a session that stays when another moves after a dropped stream", () =>
+    Effect.gen(function* () {
+      const mcp = yield* McpProviderSessions.McpProviderSessions;
+      yield* Effect.addFinalizer(() => mcp.clear(threadId));
+      yield* setMcpSession(mcp);
+      const server = "t3-code-c26f2f1fb6fbbcc2";
+      const moved = "/work/opencode2-moved";
+      const freshSession = "ses_fresh_context";
+      const addT3 = (directory: string) => [
+        ...req("mcp.add", { server, "location[directory]": directory, config: "<any>" }),
+        ...listMcp(server, "connected", directory),
+      ];
+      const goal = req("rpc.call", "<any>", { output: null });
+      const jobs = reqData("job.list", { kind: "shell" }, []);
+      const requested: Array<string> = [];
+      const { thread, session, harness } = yield* openResumed(
+        [
+          ...addT3(WORK),
+          ...promptSeq(),
+          execOk(),
+          ...reqData("session.get", { sessionID: freshSession }, sessionInfo({ id: freshSession })),
+          ...openRequests([], [], freshSession),
+          ...activeSeq(),
+          ...goal,
+          ...jobs,
+          ...addT3(WORK),
+          ...req("session.instructions.entry.put", "<any>"),
+          ...promptSeq("<any>", undefined, freshSession),
+          execOk(freshSession),
+          ...req("mcp.add", { server, "location[directory]": WORK, config: "<any>" }),
+          ...promptSeq("<any>", PROMPT_ID),
+          ...reconnected({}, "succeeded", {}, [], [...goal, ...goal, ...jobs, ...jobs]),
+          ...reqData(
+            "session.get",
+            { sessionID: freshSession },
+            sessionInfo({ id: freshSession, location: { directory: moved } }),
+          ),
+          ...addT3(moved),
+          ...promptSeq("<any>", undefined, freshSession),
+          execOk(freshSession),
+          ...req("mcp.remove", { server, "location[directory]": WORK }),
+          ...req("mcp.remove", { server, "location[directory]": moved }),
+        ],
+        {
+          version: "2.2.6",
+          processExit: Effect.never,
+          beforeResponse: (path) => Effect.sync(() => void requested.push(path)),
+        },
+      );
+      assert.equal((yield* thread.turn("hi")).terminal.status, "completed");
+      const fresh = yield* harness.ensureThread({
+        threadId,
+        existingProviderThread: baseProviderThread(yield* DateTime.now, {
+          id: ProviderThreadId.make("provider-thread:fresh-context"),
+          nativeThreadRef: {
+            driver: OPENCODE_PROVIDER,
+            nativeId: freshSession,
+            strength: "strong",
+          },
+        }),
+      });
+      assert.equal((yield* fresh.turn("hi")).terminal.status, "completed");
+      assert.equal((yield* thread.turn("hi")).terminal.status, "completed");
+      assert.equal((yield* fresh.turn("hi")).terminal.status, "completed");
+      requested.length = 0;
+      yield* session.unloadThread!({ providerThread: thread.currentProviderThread() });
+      assert.deepEqual(requested, [`/api/experimental/mcp/${server}`]);
+    }),
+  );
+
+  it.effect.each(["credential changed", "configuration gone"] as const)(
+    "does not hold up the turn after a dropped stream for the old T3 MCP (%s)",
+    (change) =>
+      Effect.gen(function* () {
+        const mcp = yield* McpProviderSessions.McpProviderSessions;
+        yield* Effect.addFinalizer(() => mcp.clear(threadId));
+        yield* setMcpSession(mcp);
+        const t3 = { server: "t3-code-c26f2f1fb6fbbcc2", "location[directory]": WORK };
+        const addT3 = [
+          ...req("mcp.add", { ...t3, config: "<any>" }),
+          ...listMcp(t3.server, "connected"),
+        ];
+        const prompted = yield* Deferred.make<void>();
+        let prompts = 0;
+        let mcpChanges = 0;
+        const { thread } = yield* openResumed(
+          [
+            ...addT3,
+            ...promptSeq("<any>", PROMPT_ID),
+            ...reconnected(
+              {},
+              "succeeded",
+              {},
+              [],
+              [
+                ...req("rpc.call", "<any>", { output: null }),
+                ...reqData("job.list", { kind: "shell" }, []),
+              ],
+            ),
+            ...reqData("session.get", { sessionID: SESSION }, sessionInfo()),
+            ...(change === "credential changed"
+              ? addT3
+              : [...req("mcp.remove", t3), ...req("session.instructions.entry.put", "<any>")]),
+            ...promptSeq(),
+            execOk(),
+            ...(change === "credential changed" ? req("mcp.remove", t3) : []),
+          ],
+          {
+            version: "2.2.6",
+            processExit: Effect.never,
+            beforeResponse: (path) => {
+              if (path.endsWith("/prompt") && ++prompts === 2)
+                return Deferred.succeed(prompted, undefined).pipe(Effect.asVoid);
+              return path === `/api/experimental/mcp/${t3.server}` &&
+                ++mcpChanges === 2 &&
+                change === "configuration gone"
+                ? Deferred.await(prompted)
+                : Effect.void;
+            },
+          },
+        );
+        assert.equal((yield* thread.turn("hi")).terminal.status, "completed");
+        if (change === "credential changed") {
+          yield* mcp.set({
+            ...(yield* mcp.read(threadId))!,
+            authorizationHeader: "Bearer new-credential",
+          });
+        } else {
+          yield* mcp.clear(threadId);
+        }
+        assert.equal((yield* thread.turn("hi")).terminal.status, "completed");
+      }),
+  );
+
   it.effect("keeps a thread's own MCP servers and skill switches in step with settings", () =>
     Effect.gen(function* () {
       const mcp = yield* McpProviderSessions.McpProviderSessions;

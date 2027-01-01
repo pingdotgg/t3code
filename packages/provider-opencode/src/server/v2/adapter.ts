@@ -6597,12 +6597,20 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           state.mcp.directory !== wanted.directory ||
           state.mcp.credential !== wanted.credential)
       ) {
-        releaseMcp(state, state.mcp);
-        const removal = removeMcp(state.mcp);
-        // The session no longer sees the directory it left, so the turn need not wait for it.
-        yield* wanted !== undefined && state.mcp.directory !== wanted.directory
-          ? removal.pipe(Effect.forkIn(sessionScope, { startImmediately: true }))
-          : removal;
+        const previous = state.mcp;
+        const unused = releaseMcp(state, previous);
+        const moved = wanted !== undefined && previous.directory !== wanted.directory;
+        if (moved || previous.connected === undefined) {
+          // The turn does not wait: a session no longer sees the directory it left, and after a
+          // dropped stream the add below replaces a server whose credential changed.
+          if (unused && (moved || wanted === undefined)) {
+            yield* removeMcp(previous).pipe(
+              Effect.forkIn(sessionScope, { startImmediately: true }),
+            );
+          }
+        } else {
+          yield* removeMcp(previous);
+        }
         state.mcp = undefined;
       }
       let mcpAvailable = false;
