@@ -129,7 +129,7 @@ describe("parseGrepOutput", () => {
 
   it("reads Gemini's File and L-numbered form", () => {
     const output = [
-      'Found 2 matches for pattern "needle" in path "src":',
+      'Found 2 matches for pattern "needle" in path "src:12:archive":',
       "---",
       "File: one.ts",
       "L2: const needle = 1;",
@@ -138,15 +138,17 @@ describe("parseGrepOutput", () => {
       "L7: needle();",
       "---",
     ].join("\n");
-    expect(parseGrepOutput(output, "src")).toEqual([
+    expect(parseGrepOutput(output, "src:12:archive")).toEqual([
       { fileName: "one.ts", line: 2, preview: "const needle = 1;" },
       { fileName: "two.ts", line: 7, preview: "needle();" },
     ]);
   });
 
   it("keeps files named like a summary and skips punctuated summaries", () => {
-    expect(parseGrepOutput("Found 2 files.txt:3:needle", ".")).toEqual([
+    const output = "Found 2 files.txt:3:needle\nFound 2 matches (copy).txt:4:needle";
+    expect(parseGrepOutput(output, ".")).toEqual([
       { fileName: "Found 2 files.txt", line: 3, preview: "needle" },
+      { fileName: "Found 2 matches (copy).txt", line: 4, preview: "needle" },
     ]);
     expect(parseGrepOutput("Found 2 files.txt\n3:needle", ".")).toEqual([
       { fileName: "Found 2 files.txt", line: 3, preview: "needle" },
