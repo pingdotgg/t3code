@@ -65,33 +65,52 @@ export const SKILL_MENTION_PATTERN = new RegExp(
 );
 
 const QUOTED_MENTION_SOURCE = String.raw`@"((?:\\.|[^"\\])+)"`;
-const QUOTED_MENTION_REGEX = new RegExp(String.raw`(^|\s)${QUOTED_MENTION_SOURCE}(?=\s|$)`, "g");
+const QUOTED_MENTION_REGEX = new RegExp(String.raw`(?<=^|\s)${QUOTED_MENTION_SOURCE}(?=\s|$)`, "g");
 
-function collectQuotedMentionRanges(text: string): Array<{ start: number; end: number }> {
-  const ranges: Array<{ start: number; end: number }> = [];
-  for (const match of text.matchAll(QUOTED_MENTION_REGEX)) {
-    const prefix = match[1] ?? "";
-    ranges.push({ start: match.index + prefix.length, end: match.index + match[0].length });
+function collectQuotedMentionRanges(text: string) {
+  if (!text.includes('@"')) return [];
+  return Array.from(text.matchAll(QUOTED_MENTION_REGEX), (match) => ({
+    start: match.index,
+    end: match.index + match[0].length,
+  }));
+}
+
+/** Where tokens ending by `through` are literal: code for every token, quoted paths too for skills. */
+function literalRanges(text: string, through: number) {
+  const quoted = collectQuotedMentionRanges(text);
+  const last = quoted.findLast((range) => range.start < through);
+  const lineEnd = text.indexOf("\n", Math.max(through, last?.end ?? 0));
+  let source = lineEnd === -1 ? text : text.slice(0, lineEnd);
+  let code = markdownCodeRanges(source);
+  let next = 0;
+  for (const { start, end } of quoted) {
+    while (next < code.length && code[next]!.end <= start) next += 1;
+    const range = code[next];
+    if (!range) break;
+    if (range.start <= start || range.start >= end) continue;
+    // Backticks and fence lines in a path that opens outside code are not Markdown. One that opens
+    // inside code stays unmasked, so its quote cannot hide the closing fence.
+    source = source.slice(0, start) + "x".repeat(end - start) + source.slice(end);
+    code = markdownCodeRanges(source);
+    next = 0;
   }
-  return ranges;
+  return { code, skills: [...code, ...excludeOverlappingRanges(quoted, code)] };
 }
 
-function mentionExclusions(text: string) {
-  const quoted = text.includes('@"') ? collectQuotedMentionRanges(text) : [];
-  const code = markdownCodeRanges(text, quoted);
-  const acceptedQuoted = excludeOverlappingRanges(quoted, code);
-  return {
+/** Drops mentions that open in code. Backticks in a file name do not make its chip code. */
+function excludeCodeMentions(
+  mentions: ReadonlyArray<ComposerInlineToken>,
+  code: ReadonlyArray<{ readonly start: number; readonly end: number }>,
+) {
+  return excludeOverlappingRanges(
+    mentions.map((token) => ({ token, start: token.start, end: token.start + 1 })),
     code,
-    skills:
-      acceptedQuoted.length === 0
-        ? code
-        : [...code, ...acceptedQuoted].sort((a, b) => a.start - b.start),
-  };
+  ).map(({ token }) => token);
 }
 
-/** Ranges where `$skill` tokens are literal: Markdown code and accepted quoted file mentions. */
-export function skillMentionExcludedRanges(text: string): Array<{ start: number; end: number }> {
-  return mentionExclusions(text).skills;
+/** Ranges where `$name` is literal, in text order: Markdown code and quoted file mentions. */
+export function skillMentionExcludedRanges(text: string) {
+  return literalRanges(text, text.length).skills.sort((a, b) => a.start - b.start);
 }
 
 /** Skills named in Markdown source. In code or quoted file mentions, `$name` is literal. */
@@ -101,8 +120,8 @@ export function matchSkillMentions(text: string) {
     start: match.index + (match[1]?.length ?? 0),
     end: match.index + match[0].length,
   }));
-  if (items.length === 0) return [];
-  return excludeOverlappingRanges(items, skillMentionExcludedRanges(text));
+  const last = items.at(-1);
+  return last ? excludeOverlappingRanges(items, literalRanges(text, last.end).skills) : [];
 }
 
 /** Rewrites the skills `matchSkillMentions` finds; `undefined` keeps one as written. */
@@ -458,10 +477,13 @@ export function collectComposerInlineTokens(
 
   if (mentions.length === 0 && skills.length === 0) return [];
   // A closing quote protects the path from skill matching even before a space confirms the chip.
-  const excluded = mentionExclusions(text);
+  const literal = literalRanges(
+    text,
+    [...mentions, ...skills].reduce((through, { end }) => Math.max(through, end), 0),
+  );
   const matches = [
-    ...excludeOverlappingRanges(mentions, excluded.code),
-    ...excludeOverlappingRanges(skills, excluded.skills),
+    ...excludeCodeMentions(mentions, literal.code),
+    ...excludeOverlappingRanges(skills, literal.skills),
   ];
 
   // TeX can contain literal skill and file tokens, especially inside \text{}.
@@ -535,8 +557,10 @@ export function composerFileLinksToPlainText(text: string): string {
   let result = "";
   let cursor = 0;
   // The composer reads a link as a mention only before whitespace, so one may end the text.
-  for (const token of collectMentionTokens(`${text} `)) {
-    if (!token.source.startsWith("[")) continue;
+  const links = collectMentionTokens(`${text} `).filter(({ source }) => source.startsWith("["));
+  const last = links.at(-1);
+  if (!last) return text;
+  for (const token of excludeCodeMentions(links, literalRanges(text, last.end).code)) {
     result += text.slice(cursor, token.start) + fileBasename(token.value);
     cursor = token.end;
   }

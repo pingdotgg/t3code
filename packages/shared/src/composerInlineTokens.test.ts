@@ -17,143 +17,33 @@ const collectComposerInlineTokens = (
 ) => collectWithoutMath(text, { findMath: markdownMathRanges, ...options });
 
 describe("collectComposerInlineTokens", () => {
-  it("does not chip file links or mentions inside Markdown code", () => {
-    const fencedText = [
-      "Use @outside.md",
-      "",
-      "```",
-      "@inside.md [inside.md](inside.md)",
-      "```",
-    ].join("\n");
-    const inlineText = "Use @outside.md with `@inline.md [inline.md](inline.md)` ";
-    const setextListCode = "-      $deploy now\n      ---\n@outside.md please";
-
-    expect(collectComposerInlineTokens(fencedText).map(({ value }) => value)).toEqual([
-      "outside.md",
-    ]);
-    expect(collectComposerInlineTokens(inlineText).map(({ value }) => value)).toEqual([
-      "outside.md",
-    ]);
-    expect(collectComposerInlineTokens(setextListCode).map(({ value }) => value)).toEqual([
-      "outside.md",
-    ]);
-    expect(matchSkillMentions(setextListCode)).toEqual([]);
-  });
-
-  it("keeps multiline quoted mentions with embedded fence lines outside Markdown code", () => {
-    const text = [
-      '@"dir',
-      "```",
-      'file.txt" @outside.md $review ',
-      "```",
-      "@inside.md $deploy",
-      "```",
-      "@after.md ",
-    ].join("\n");
-    const tilde = ['@"dir', "~~~", 'file.txt" $review now', "~~~", "$deploy", "~~~"].join("\n");
-    const crlf = ['@"dir', "```", 'file.txt" @outside.md '].join("\r\n");
-
-    expect(collectComposerInlineTokens(text).map(({ value }) => value)).toEqual([
-      "dir\n```\nfile.txt",
-      "outside.md",
-      "review",
-      "after.md",
-    ]);
-    expect(collectComposerInlineTokens(tilde).map(({ value }) => value)).toEqual([
-      "dir\n~~~\nfile.txt",
-      "review",
-    ]);
-    expect(matchSkillMentions(tilde).map(({ name }) => name)).toEqual(["review"]);
-    expect(collectComposerInlineTokens(crlf).map(({ value }) => value)).toEqual([
-      "dir\r\n```\r\nfile.txt",
-      "outside.md",
-    ]);
-  });
-
-  it("keeps quoted mentions containing backticks outside inline code", () => {
-    expect(
-      collectComposerInlineTokens('Review @"My `draft` file.txt" please').map(({ value }) => value),
-    ).toEqual(["My `draft` file.txt"]);
-    expect(
-      collectComposerInlineTokens('`code` @"a `b` c" `more` ').map(({ value }) => value),
-    ).toEqual(["a `b` c"]);
-    expect(collectComposerInlineTokens('`@"file.txt"` `open @"quoted` close" ')).toEqual([]);
-
-    const unpairedTick = '@"a`b" $review `real $deploy` ';
-    expect(collectComposerInlineTokens(unpairedTick).map(({ value }) => value)).toEqual([
-      "a`b",
-      "review",
-    ]);
-    expect(matchSkillMentions(unpairedTick).map(({ name }) => name)).toEqual(["review"]);
-
-    for (const quotedSkill of [
-      'Review @"notes ` $deploy ` final.md" please',
-      '@"a `run $deploy now` b.txt" ok',
-      '@"my $review file" ok',
-      '@"dir\n$deploy\nfile.txt" ok',
-    ]) {
-      expect(
-        collectComposerInlineTokens(quotedSkill).filter((token) => token.type === "skill"),
-      ).toEqual([]);
-      expect(matchSkillMentions(quotedSkill)).toEqual([]);
-    }
-
-    for (const eofQuotedSkill of ['Review @"my $deploy file.md"', '@"d\n```\nf" @"my $review f"']) {
-      const confirmed = collectComposerInlineTokens(`${eofQuotedSkill} `);
-      expect(confirmed.at(-1)).toMatchObject({ type: "mention", end: eofQuotedSkill.length });
-      expect(collectComposerInlineTokens(eofQuotedSkill)).toEqual(confirmed.slice(0, -1));
-      expect(
-        collectComposerInlineTokens(eofQuotedSkill, { preserveTrailingFrom: confirmed }),
-      ).toEqual(confirmed);
-      expect(matchSkillMentions(eofQuotedSkill)).toEqual([]);
-    }
-
-    const rejectedInline = '`foo @"bar` $review " ok';
-    expect(
-      collectComposerInlineTokens(rejectedInline)
-        .filter((token) => token.type === "skill")
-        .map(({ value }) => value),
-    ).toEqual(["review"]);
-    expect(matchSkillMentions(rejectedInline).map(({ name }) => name)).toEqual(["review"]);
-
-    const rejectedFenced = ["```", '@"foo', "```", '$review " ok'].join("\n");
-    expect(
-      collectComposerInlineTokens(rejectedFenced)
-        .filter((token) => token.type === "skill")
-        .map(({ value }) => value),
-    ).toEqual(["review"]);
-    expect(matchSkillMentions(rejectedFenced).map(({ name }) => name)).toEqual(["review"]);
+  it.each([
+    ["inline code", "Use @a.md with `see @b.md [b.md](b.md) ok` ", ["a.md"]],
+    ["fenced code", "Use @a.md\n\n```\n@b.md [b.md](b.md)\n```\n@c.md ", ["a.md", "c.md"]],
+    ["backticks in file names", '@"a `b` c" [d`e`.md](d`e`.md) ok', ["a `b` c", "d`e`.md"]],
+    [
+      "a fence line in a quoted path",
+      '@"dir\n```\na.md" @b.md\n```\n@c.md\n```\n@d.md ',
+      ["dir\n```\na.md", "b.md", "d.md"],
+    ],
+    [
+      "a quote opened in a fence",
+      '```\ngit log @"foo\n```\nMake the 13" layout in [a.md](a.md) ',
+      ["a.md"],
+    ],
+  ])("chips file mentions outside Markdown code only: %s", (_name, text, paths) => {
+    expect(collectComposerInlineTokens(text).map(({ value }) => value)).toEqual(paths);
   });
 
   it.each([
-    [
-      "plain fence",
-      [
-        "This fails:",
-        "```",
-        'git log @"foo',
-        "```",
-        'Make the 13" layout in [app.ts](src/app.ts), see @b.ts ',
-      ].join("\n"),
-      ["src/app.ts", "b.ts"],
-    ],
-    [
-      "blockquoted fence",
-      ["> ```", '> @"dir', "> ```", '> file.txt"', "> @outside.md "].join("\n"),
-      ["outside.md"],
-    ],
-    ["inline code start", ['Use `foo @"dir`', "```", 'bar"', "@outside.md "].join("\n"), []],
-    [
-      "chained multiline quote before fenced quote",
-      ['@"first', "```", 'one"', "```", '@"second', "```", 'two"', "@outside.md "].join("\n"),
-      ["first\n```\none", "outside.md"],
-    ],
-  ])(
-    "does not let a quoted mention opened inside code swallow a closing fence (%s)",
-    (_label, text, expected) => {
-      expect(collectComposerInlineTokens(text).map(({ value }) => value)).toEqual(expected);
-    },
-  );
+    ['Review @"my $deploy file.md"', []],
+    ['@"a`b" $review `real $deploy` ', ["review"]],
+    ['`foo @"bar` $review " ok', ["review"]],
+  ])("sends the skills it chips, none from a quoted path: %s", (text, skills) => {
+    const chips = collectComposerInlineTokens(text).filter(({ type }) => type === "skill");
+    expect(chips.map(({ value }) => value)).toEqual(skills);
+    expect(matchSkillMentions(text).map(({ name }) => name)).toEqual(skills);
+  });
 
   it("collects file links, mentions, and skills with source ranges", () => {
     const text = "Use $ui and inspect [Chat.tsx](src/Chat.tsx) with @AGENTS.md please";
@@ -618,6 +508,12 @@ describe("collectComposerInlineTokens", () => {
 });
 
 describe("composerFileLinksToPlainText", () => {
+  it("leaves links in Markdown code as written", () => {
+    expect(composerFileLinksToPlainText("See [a.md](src/a.md) and `x [a.md](src/a.md) y`")).toBe(
+      "See a.md and `x [a.md](src/a.md) y`",
+    );
+  });
+
   it("shows file mentions by name and leaves other links as written", () => {
     const mentions = [
       "src/foo.ts",

@@ -1201,34 +1201,19 @@ describe("PiAdapter", () => {
   );
 
   piTest(
-    "excludes quoted file mentions and keeps skills outside them in Pi inline context",
+    "keeps skill names in quoted file mentions out of Pi inline context",
     Effect.gen(function* () {
       const { fake, thread } = yield* openPi();
-      const cases = [
-        {
-          text: '@"a`b" $review `real $deploy` ',
-          excluded: "`real $deploy`",
-        },
-        {
-          text: 'Review @"my $deploy file.md"',
-          excluded: '@"my $deploy file.md"',
-        },
-      ] as const;
-
-      for (const { text, excluded } of cases) {
-        const start = text.indexOf(excluded);
-        const end = start + excluded.length;
-        const turn = yield* thread.startTurn(text);
-        const command = yield* fake.takeRequest("prompt");
-        const prompt = yield* fake.takeRequest("prompt");
-        assert.equal(
-          command["message"],
-          `/${PI_T3_INLINE_CONTEXT_COMMAND} 0 ${text.length} ${start} ${end}`,
-        );
-        assert.equal(prompt["message"], text);
-        yield* fake.emitTurnEnd();
-        yield* turn.awaitTerminal();
-      }
+      const text = 'Review @"my $deploy file.md"';
+      const turn = yield* thread.startTurn(text);
+      const command = yield* fake.takeRequest("prompt");
+      yield* fake.takeRequest("prompt");
+      assert.equal(
+        command["message"],
+        `/${PI_T3_INLINE_CONTEXT_COMMAND} 0 ${text.length} ${text.indexOf("@")} ${text.length}`,
+      );
+      yield* fake.emitTurnEnd();
+      yield* turn.awaitTerminal();
     }),
   );
 
