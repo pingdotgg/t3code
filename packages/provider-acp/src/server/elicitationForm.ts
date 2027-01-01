@@ -288,7 +288,7 @@ export function withOptionalChoices(
 
 // Decline unaskable forms; validate types and selection counts, leaving other constraints to the agent.
 // `allowOther` lets single choices take typed text, sent as the field's value unless a companion field takes it.
-// `keepMessage` puts a lone field's description after the message (MCP), not in its place (ACP repeats it).
+// `keepMessage` puts the first field's description after the message (MCP), not in its place (ACP repeats it).
 export function parseElicitationForm(
   requestedSchema: unknown,
   message: string,
@@ -330,7 +330,6 @@ export function parseElicitationForm(
   }
   const folded = new Set(companions.values());
   const severalQuestions = fields.size - folded.size > 1;
-  const lone = keepMessage && !severalQuestions;
   let messageShown = false;
   const questions: OrchestrationV2UserInputQuestion[] = [];
   for (const { id, property, options } of parsedFields) {
@@ -344,9 +343,12 @@ export function parseElicitationForm(
     // truncate or scroll long question text.
     const titleAsks = severalQuestions && title !== undefined && description === undefined;
     const intro = messageShown || text(message) === title ? undefined : text(message);
-    if (description === undefined) messageShown = true;
+    if (description === undefined || keepMessage) messageShown = true;
     const header = titleAsks || title === undefined ? `Question ${questions.length + 1}` : title;
-    const asks = lone ? [text(message), description] : [description ?? text(message)];
+    const asks =
+      keepMessage && questions.length === 0
+        ? [text(message), description]
+        : [description ?? text(message)];
     const prompt = titleAsks
       ? [title, intro].filter((part) => part !== undefined).join("\n\n")
       : [...new Set(asks)].filter((part) => part !== undefined).join(" ") || header;

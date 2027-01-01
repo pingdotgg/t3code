@@ -195,6 +195,25 @@ describe("parseElicitationForm", () => {
     assert.strictEqual(form?.questions[0]?.question, `Pick toppings.${hint}`);
   });
 
+  it("keeps the message on only the first of several described fields", () => {
+    const form = parseElicitationForm(
+      {
+        type: "object",
+        properties: {
+          code: { type: "string", description: "Type 713321." },
+          reason: { type: "string", description: "Say why." },
+          ticket: { type: "string", title: "Ticket" },
+        },
+      },
+      "Delete the staging database?",
+      { keepMessage: true },
+    );
+    assert.deepStrictEqual(
+      form?.questions.map((question) => question.question),
+      ["Delete the staging database? Type 713321.", "Say why.", "Ticket"],
+    );
+  });
+
   it("marks integer questions as whole numbers", () => {
     const form = parseElicitationForm(
       {
