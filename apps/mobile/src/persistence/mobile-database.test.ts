@@ -129,7 +129,11 @@ describe("startup cache rows", () => {
   it.effect("reads list rows only with the shell they were saved with and a stored config", () =>
     Effect.gen(function* () {
       const { sqlite, openSync, database } = yield* openTestDatabase();
-      const settings = { hideTaggedThreads: true, hiddenThreadTags: ["private"] };
+      const settings = {
+        hideTaggedThreads: true,
+        hiddenThreadTags: ["private"],
+        snoozePresets: [{ kind: "after", minutes: 45 }],
+      };
       for (const id of [first, second, third]) {
         yield* database.saveCaches(id, shellRows(id), 0);
         yield* database.saveCaches(id, [configRow(settings)], 0);
@@ -141,7 +145,7 @@ describe("startup cache rows", () => {
       const row = {
         environmentId: first,
         payload: `home of ${first}`,
-        listSettings: '[true,["private"],null]',
+        listSettings: '[true,["private"],null,[{"kind":"after","minutes":45}]]',
         configDigest: null,
       };
       expect(MobileDatabase.readHomeRowsSync([first], 1, 1, openSync).rows).toEqual([row]);

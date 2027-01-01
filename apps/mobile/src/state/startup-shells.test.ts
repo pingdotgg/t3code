@@ -20,7 +20,12 @@ describe("startup shells", () => {
           archivedThreads: [],
         },
         configDigest: null,
-        settings: { hideTaggedThreads: true, hiddenThreadTags: [], threadGroupsEnabled: false },
+        settings: {
+          hideTaggedThreads: true,
+          hiddenThreadTags: [],
+          threadGroupsEnabled: false,
+          snoozePresets: [],
+        },
       };
       showStartupShells(
         new Map([

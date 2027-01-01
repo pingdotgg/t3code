@@ -538,7 +538,12 @@ describe("mobile SQLite environment cache store", () => {
         opens: { openedAt: 1, score: 1, picks: [] },
       };
       const config = JSON.parse(storedServerConfig("/repo"));
-      config.config.settings = { hideTaggedThreads: true, hiddenThreadTags: ["private"] };
+      const snoozePresets = [{ kind: "after", minutes: 45 }];
+      config.config.settings = {
+        hideTaggedThreads: true,
+        hiddenThreadTags: ["private"],
+        snoozePresets,
+      };
       memory.values.set(cacheId(ENVIRONMENT_ID, "server-config", "config"), JSON.stringify(config));
       yield* store.saveShell(ENVIRONMENT_ID, { ...SHELL_SNAPSHOT, threads: [thread] });
 
@@ -547,6 +552,7 @@ describe("mobile SQLite environment cache store", () => {
         hideTaggedThreads: true,
         hiddenThreadTags: ["private"],
         threadGroupsEnabled: false,
+        snoozePresets,
       });
       const [row] = home.snapshot.threads;
       expect(isThreadShell(row)).toBe(true);

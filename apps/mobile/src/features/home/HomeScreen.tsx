@@ -83,8 +83,7 @@ import { ThreadJumpHintBadge } from "../keyboard/ThreadJumpHintBadge";
 import { useThreadJumpShortcuts } from "../keyboard/threadKeyboardShortcuts";
 import { usePendingThreadOrder } from "../../state/thread-order";
 import { relayEnvironmentDiscovery } from "../../state/relay";
-import { threadListEnvironmentsAtom } from "../../state/presentation";
-import { startupListSettingsAtom } from "../../state/startup-shells";
+import { threadListEnvironmentsAtom, threadListSnoozePresetsAtom } from "../../state/presentation";
 import { threadRowPermissionsAtom } from "../../state/thread-row-permissions-atom";
 import { DEFAULT_THREAD_ROW_PERMISSIONS } from "../../state/thread-row-permissions";
 import type { PendingNewTask } from "../../state/use-pending-new-tasks";
@@ -535,16 +534,13 @@ export function HomeScreen(props: HomeScreenProps) {
     machineByEnvironmentId,
     settlementEnvironmentIds,
     snoozeEnvironmentIds,
-    snoozePresetsByEnvironmentId,
     pinningEnvironmentIds,
     autoSettleOptOutEnvironmentIds,
     pinReorderEnvironmentIds,
     activeReorderEnvironmentIds,
     titleRegenerationEnvironmentIds,
   } = listEnvironments;
-  // What is stored for these has a config, and every machine with one settles and snoozes. Without
-  // this, each row gets its swipe and menu after the first frame, which builds all of it again.
-  const startupEnvironments = useAtomValue(startupListSettingsAtom);
+  const snoozePresetsByEnvironmentId = useAtomValue(threadListSnoozePresetsAtom);
   const rowPermissionsByEnvironmentId = useAtomValue(threadRowPermissionsAtom);
   const [readGroupDestinations] = useState(createThreadGroupDestinationsCache);
   const groupDestinationsOf = readGroupDestinations({
@@ -917,15 +913,9 @@ export function HomeScreen(props: HomeScreenProps) {
         triageOnly={rowPermissions.triageOnly}
         canShareWithGuest={rowPermissions.canShareWithGuest}
         canMoveThreads={rowPermissions.canMoveThreads}
-        settlementSupported={
-          settlementEnvironmentIds.has(thread.environmentId) ||
-          startupEnvironments.has(thread.environmentId)
-        }
+        settlementSupported={snoozePresetsByEnvironmentId.has(thread.environmentId)}
         onSettleThread={handleSettleThread}
-        snoozeSupported={
-          snoozeEnvironmentIds.has(thread.environmentId) ||
-          startupEnvironments.has(thread.environmentId)
-        }
+        snoozeSupported={snoozePresetsByEnvironmentId.has(thread.environmentId)}
         snoozePresets={snoozePresetsByEnvironmentId.get(thread.environmentId)}
         pinningSupported={pinningEnvironmentIds.has(thread.environmentId)}
         autoSettleOptOutSupported={autoSettleOptOutEnvironmentIds.has(thread.environmentId)}
