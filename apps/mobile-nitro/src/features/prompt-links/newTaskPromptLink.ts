@@ -24,7 +24,7 @@ import {
   promptLinkRepositoryName,
 } from "@t3tools/shared/promptLinks";
 import * as Atom from "effect/reactivity/Atom";
-import type * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg } from "gt-i18n";
 
 import { m } from "../../i18n/messages.ts";
@@ -206,28 +206,29 @@ async function openProjectDraft(project: EnvironmentProject, request: LinkedDraf
   let pullRequestUnavailable: number | null = null;
   let draft = appAtomRegistry.get(newChatDraftAtom);
   if (request.pullRequest) {
-    const detail = await runQuery(
-      pullRequests.detail({
-        environmentId: project.environmentId,
-        input: {
-          projectId: project.id,
-          // A GitHub link can match a checkout of its git.cafe mirror, on another host, so only
-          // other hosts name theirs; Azure needs it to match a repository by its full path.
-          ...(request.pullRequest.repository.host === "github.com"
-            ? {}
-            : { host: request.pullRequest.repository.host }),
-          repository: request.pullRequest.repository.path,
-          number: request.pullRequest.number,
-        },
-      }),
-    );
-    if (detail._tag === "Success") {
+    const detailAtom = pullRequests.detail({
+      environmentId: project.environmentId,
+      input: {
+        projectId: project.id,
+        // A GitHub link can match a checkout of its git.cafe mirror, on another host, so only
+        // other hosts name theirs; Azure needs it to match a repository by its full path.
+        ...(request.pullRequest.repository.host === "github.com"
+          ? {}
+          : { host: request.pullRequest.repository.host }),
+        repository: request.pullRequest.repository.path,
+        number: request.pullRequest.number,
+      },
+    });
+    await runQuery(detailAtom);
+    // A refused read keeps the copy the server held, which is enough to start from.
+    const detail = AsyncResult.getOrElse(appAtomRegistry.get(detailAtom), () => null);
+    if (detail !== null) {
       draft = beginNewChatFromPullRequest({
         environmentId: project.environmentId,
         projectId: project.id,
-        pullRequestReference: detail.value.url,
+        pullRequestReference: detail.url,
       });
-      updateNewChat({ baseBranch: detail.value.headBranch, startFromOrigin: false });
+      updateNewChat({ baseBranch: detail.headBranch, startFromOrigin: false });
     } else {
       pullRequestUnavailable = request.pullRequest.number;
       beginNewChat();

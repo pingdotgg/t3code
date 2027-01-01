@@ -31,7 +31,7 @@ import {
   promptLinkRepositoryName,
 } from "@t3tools/shared/promptLinks";
 import * as Atom from "effect/reactivity/Atom";
-import type * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { getMessages, msg, type M } from "gt-react-native";
 
 import { findLinkedRoute, findStackRoute, updateLinkedRoute } from "../../lib/appLinking";
@@ -241,29 +241,30 @@ async function openProjectDraft(project: EnvironmentProject, request: LinkedDraf
   });
   let pullRequestUnavailable: number | null = null;
   if (request.pullRequest) {
-    const detail = await runQuery(
-      composerPullRequests.detail({
-        environmentId: project.environmentId,
-        input: {
-          projectId: project.id,
-          // A GitHub link can match a checkout of its git.cafe mirror, on another host, so only
-          // other hosts name theirs; Azure needs it to match a repository by its full path.
-          ...(request.pullRequest.repository.host === "github.com"
-            ? {}
-            : { host: request.pullRequest.repository.host }),
-          repository: request.pullRequest.repository.path,
-          number: request.pullRequest.number,
-        },
-      }),
-    );
-    if (detail._tag === "Success") {
+    const detailAtom = composerPullRequests.detail({
+      environmentId: project.environmentId,
+      input: {
+        projectId: project.id,
+        // A GitHub link can match a checkout of its git.cafe mirror, on another host, so only
+        // other hosts name theirs; Azure needs it to match a repository by its full path.
+        ...(request.pullRequest.repository.host === "github.com"
+          ? {}
+          : { host: request.pullRequest.repository.host }),
+        repository: request.pullRequest.repository.path,
+        number: request.pullRequest.number,
+      },
+    });
+    await runQuery(detailAtom);
+    // A refused read keeps the copy the server held, which is enough to start from.
+    const detail = AsyncResult.getOrElse(appAtomRegistry.get(detailAtom), () => null);
+    if (detail !== null) {
       updateComposerDraftSettings(draftKey, {
         workspaceSelection: {
           mode: "worktree",
-          branch: detail.value.headBranch,
+          branch: detail.headBranch,
           worktreePath: null,
           startFromOrigin: false,
-          pullRequestReference: detail.value.url,
+          pullRequestReference: detail.url,
         },
       });
     } else {

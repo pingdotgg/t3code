@@ -212,6 +212,7 @@ export function useComposerMenuItems({
             projectId: pullRequestProjectId,
             repository: pullRequestRepository,
             number: settledPullRequestNumber,
+            allowStale: true,
           },
         }),
   );
