@@ -97,7 +97,7 @@ import { isHostPath } from "@t3tools/shared/path";
 import { resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
 import { ScrollArea } from "~/components/ui/scroll-area";
 import { stackedThreadToast, toastManager } from "~/components/ui/toast";
-import { type DraftId, useComposerDraftStore } from "~/composerDraftStore";
+import { composerTargetKey, type DraftId, useComposerDraftStore } from "~/composerDraftStore";
 import {
   buildFileReviewComment,
   fileLineRange,
@@ -137,6 +137,7 @@ import {
   remapFileCommentAnnotations,
   promptFileCommentEntries,
   restoreFileCommentAnnotations,
+  syncFileCommentAnnotations,
 } from "./fileCommentAnnotations";
 import { clearFileEditorNativeSelection, installFileEditorDismissal } from "./fileEditorDismissal";
 import {
@@ -1280,31 +1281,47 @@ function EditableFileSurface({
     editableFileContents(environmentId, cwd, relativePath, contents),
   );
   const [editedContents, setEditedContents] = useState<string | null>(null);
-  if (contents !== (editedContents ?? externalFile.contents)) {
-    setExternalFile(editableFileContents(environmentId, cwd, relativePath, contents));
-    setEditedContents(null);
-    // A reload from disk can remove the line a comment draft sits on; the draft would stay
-    // hidden yet keep line selection and the comment button off for the whole file.
-    const lastLine = Math.max(0, ...lineAnnotations.map((annotation) => annotation.lineNumber));
-    const linesBefore = fileLineRange(editedContents ?? externalFile.contents, 1, lastLine);
-    const linesAfter = fileLineRange(contents, 1, lastLine);
-    // The next edit requotes a comment from its lines, so one whose lines the reload changed is
-    // dropped. The composer is no guide here: it lacks the comment while a send is in flight.
-    const isStale = (entry: FileCommentAnnotationEntry) => {
-      if (entry.endLine > linesAfter.length) return true;
-      if (entry.kind === "draft") return false;
-      const start = entry.startLine - 1;
-      return linesBefore
-        .slice(start, entry.endLine)
-        .some((line, index) => line !== linesAfter[start + index]);
-    };
-    if (lineAnnotations.some((annotation) => annotation.metadata.entries.some(isStale))) {
-      setLineAnnotations(
-        lineAnnotations.flatMap((annotation) => {
+  const [syncedReviewComments, setSyncedReviewComments] = useState(reviewComments);
+  const contentsChanged = contents !== (editedContents ?? externalFile.contents);
+  const reviewCommentsChanged = syncedReviewComments !== reviewComments;
+  if (contentsChanged || reviewCommentsChanged) {
+    let nextAnnotations = lineAnnotations;
+    if (contentsChanged) {
+      setExternalFile(editableFileContents(environmentId, cwd, relativePath, contents));
+      setEditedContents(null);
+      // A reload from disk can remove the line a comment draft sits on; the draft would stay
+      // hidden yet keep line selection and the comment button off for the whole file.
+      const lastLine = Math.max(0, ...nextAnnotations.map((annotation) => annotation.lineNumber));
+      const linesBefore = fileLineRange(editedContents ?? externalFile.contents, 1, lastLine);
+      const linesAfter = fileLineRange(contents, 1, lastLine);
+      // The next edit requotes a comment from its lines, so one whose lines the reload changed is
+      // dropped. The composer is no guide here: it lacks the comment while a send is in flight.
+      const isStale = (entry: FileCommentAnnotationEntry) => {
+        if (entry.endLine > linesAfter.length) return true;
+        if (entry.kind === "draft") return false;
+        const start = entry.startLine - 1;
+        return linesBefore
+          .slice(start, entry.endLine)
+          .some((line, index) => line !== linesAfter[start + index]);
+      };
+      if (nextAnnotations.some((annotation) => annotation.metadata.entries.some(isStale))) {
+        nextAnnotations = nextAnnotations.flatMap((annotation) => {
           const entries = annotation.metadata.entries.filter((entry) => !isStale(entry));
           return entries.length > 0 ? [{ ...annotation, metadata: { entries } }] : [];
-        }),
-      );
+        });
+      }
+    }
+    if (reviewCommentsChanged) {
+      setSyncedReviewComments(reviewComments);
+    }
+    nextAnnotations = syncFileCommentAnnotations(
+      nextAnnotations,
+      reviewComments,
+      relativePath,
+      contentsChanged ? contents : (editedContents ?? externalFile.contents),
+    );
+    if (nextAnnotations !== lineAnnotations) {
+      setLineAnnotations(nextAnnotations);
     }
   }
   const { ready: editable, onPostRender: onEditablePostRender } =
@@ -2637,7 +2654,7 @@ function FilePreviewPanelContent({
             ) : (
               <DiffWorkerPoolProvider>
                 <EditableFileSurface
-                  key={`${threadRef.threadId}:${relativePath}`}
+                  key={`${environmentId}:${cwd}:${composerTargetKey(composerDraftTarget)}:${relativePath}`}
                   environmentId={environmentId}
                   projectId={projectId}
                   cwd={cwd}

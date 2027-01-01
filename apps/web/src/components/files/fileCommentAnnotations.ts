@@ -212,6 +212,38 @@ export function restoreFileCommentAnnotations(
   }));
 }
 
+/**
+ * Adds newly arrived draft comments for this file without changing existing entries' indices
+ * (which would remount an open draft form) or overwriting remapped line positions already
+ * tracked by the editor.
+ */
+export function syncFileCommentAnnotations(
+  current: FileCommentLineAnnotation[],
+  reviewComments: ReadonlyArray<ReviewCommentContext>,
+  relativePath: string,
+  contents: string,
+): FileCommentLineAnnotation[] {
+  const existingIds = new Set(
+    current.flatMap(({ metadata }) => metadata.entries.map((entry) => entry.id)),
+  );
+  const added = restoreFileCommentAnnotations(
+    reviewComments.filter((comment) => !existingIds.has(comment.id)),
+    relativePath,
+    contents,
+  );
+  if (added.length === 0) return current;
+  const next = current.map((annotation) => ({
+    ...annotation,
+    metadata: { entries: [...annotation.metadata.entries] },
+  }));
+  for (const annotation of added) {
+    const existing = next.find(({ lineNumber }) => lineNumber === annotation.lineNumber);
+    if (existing) existing.metadata.entries.push(...annotation.metadata.entries);
+    else next.push(annotation);
+  }
+  return next;
+}
+
 /** Drafts and the comments still in the prompt; sent or removed ones are not shown or re-added. */
 export function promptFileCommentEntries(
   entries: ReadonlyArray<FileCommentAnnotationEntry>,

@@ -8,8 +8,10 @@ import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { buildFileReviewComment } from "~/reviewCommentContext";
 import {
+  type FileCommentLineAnnotation,
   remapFileCommentAnnotations,
   restoreFileCommentAnnotations,
+  syncFileCommentAnnotations,
 } from "./fileCommentAnnotations";
 import { resolveEditorSelectedLineRange } from "./FileSelectionToolbar";
 import {
@@ -55,6 +57,77 @@ describe("file comment annotations", () => {
               endLine: 3,
               text: "Second",
             },
+          ],
+        },
+      },
+    ]);
+  });
+
+  it("syncs newly arrived comments without shifting an open draft's index or overwriting remapped entries", () => {
+    const draft: FileCommentLineAnnotation = {
+      lineNumber: 2,
+      metadata: {
+        entries: [{ id: "draft", kind: "draft", startLine: 2, endLine: 2, text: "" }],
+      },
+    };
+    const remapped: FileCommentLineAnnotation = {
+      lineNumber: 3,
+      metadata: {
+        entries: [{ id: "sent", kind: "comment", startLine: 3, endLine: 3, text: "Sent note" }],
+      },
+    };
+    const current = [draft, remapped];
+    const staleRollback = buildFileReviewComment({
+      id: "sent",
+      filePath: "a.ts",
+      startLine: 1,
+      endLine: 1,
+      text: "Sent note",
+      contents: "one\ntwo\nthree",
+    });
+    expect(syncFileCommentAnnotations(current, [staleRollback], "a.ts", "one\ntwo\nthree")).toBe(
+      current,
+    );
+
+    const external = buildFileReviewComment({
+      id: "external",
+      filePath: "a.ts",
+      startLine: 1,
+      endLine: 1,
+      text: "Check line 1",
+      contents: "one\ntwo\nthree",
+    });
+    const sameLine = buildFileReviewComment({
+      id: "same-line",
+      filePath: "a.ts",
+      startLine: 2,
+      endLine: 2,
+      text: "Check line 2",
+      contents: "one\ntwo\nthree",
+    });
+    expect(
+      syncFileCommentAnnotations(
+        current,
+        [staleRollback, external, sameLine],
+        "a.ts",
+        "one\ntwo\nthree",
+      ),
+    ).toEqual([
+      {
+        lineNumber: 2,
+        metadata: {
+          entries: [
+            draft.metadata.entries[0]!,
+            { id: "same-line", kind: "comment", startLine: 2, endLine: 2, text: "Check line 2" },
+          ],
+        },
+      },
+      remapped,
+      {
+        lineNumber: 1,
+        metadata: {
+          entries: [
+            { id: "external", kind: "comment", startLine: 1, endLine: 1, text: "Check line 1" },
           ],
         },
       },

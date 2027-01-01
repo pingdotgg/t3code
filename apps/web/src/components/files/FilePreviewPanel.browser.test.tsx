@@ -217,7 +217,7 @@ vi.mock(import("./projectFilesQueryState"), async (original) => ({
 }));
 
 import { __resetClientSettingsPersistenceForTests } from "~/hooks/useSettings";
-import { useComposerDraftStore } from "~/composerDraftStore";
+import { DraftId, useComposerDraftStore } from "~/composerDraftStore";
 import { buildFileReviewComment } from "~/reviewCommentContext";
 import { shouldTypeToFocusComposer } from "~/components/chat/composerFocusRedirect";
 import FilePreviewPanel from "./FilePreviewPanel";
@@ -271,15 +271,17 @@ function filePreview(
   workspaceMutationId: string | null = null,
   reveal: { line: number; requestId: number } | null = null,
   thread = threadRef,
+  composerDraftTarget: typeof thread | DraftId = thread,
+  cwd = "/workspace",
 ) {
   return (
     <FilePreviewPanel
       environmentId={environmentId}
-      cwd="/workspace"
+      cwd={cwd}
       projectName="Project"
       relativePath={relativePath}
       threadRef={thread}
-      composerDraftTarget={thread}
+      composerDraftTarget={composerDraftTarget}
       keybindings={[]}
       availableEditors={[]}
       openInShortcutEnabled={false}
@@ -1504,6 +1506,152 @@ describe("source file highlight quoting", () => {
       expect(
         screen.container.querySelector("[data-diff-comment-annotation]")?.textContent ?? "",
       ).toContain("Rename these"),
+    );
+  });
+
+  it("syncs externally added comments into the mounted editor without losing an open draft and remaps them on edit", async () => {
+    using _settings = setup();
+    await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["typescript"] });
+    const commentThread = { environmentId, threadId: ThreadId.make("comment-live-sync-thread") };
+    const contents = "const one = 1;\nconst two = 2;\n";
+    state.file = {
+      relativePath: "src/live.ts",
+      contents,
+      byteLength: contents.length,
+      truncated: false,
+    };
+
+    await using screen = await render(
+      <div style={{ height: 500, width: 800, display: "flex", flexDirection: "column" }}>
+        {filePreview("src/live.ts", null, null, commentThread)}
+      </div>,
+    );
+    const lineTwo = await vi.waitFor(() => {
+      const cell = screen.container
+        .querySelector("diffs-container")
+        ?.shadowRoot?.querySelector<HTMLElement>('[data-column-number="2"]');
+      expect(cell).toBeTruthy();
+      return cell!;
+    });
+    await userEvent.click(lineTwo);
+    await screen.getByRole("textbox", { name: "Comment on lines L2" }).fill("Still typing");
+
+    useComposerDraftStore.getState().addReviewComment(
+      commentThread,
+      buildFileReviewComment({
+        id: "external-live-comment",
+        filePath: "src/live.ts",
+        startLine: 1,
+        endLine: 1,
+        text: "Review this line",
+        contents,
+      }),
+    );
+
+    await vi.waitFor(() => {
+      const texts = Array.from(
+        screen.container.querySelectorAll("[data-diff-comment-annotation]"),
+      ).map((node) => node.textContent ?? "");
+      expect(texts.some((text) => text.includes("Review this line"))).toBe(true);
+    });
+    await expect
+      .element(screen.getByRole("textbox", { name: "Comment on lines L2" }))
+      .toHaveValue("Still typing");
+
+    await userEvent.click(screen.getByRole("button", { name: "Cancel", exact: true }));
+    const editor = await vi.waitFor(() => {
+      const content = screen.container
+        .querySelector("diffs-container")
+        ?.shadowRoot?.querySelector<HTMLElement>('[data-content][contenteditable="true"]');
+      expect(content?.textContent).toContain("const one = 1;");
+      return content!;
+    });
+    await userEvent.click(editor.querySelector<HTMLElement>('[data-line="1"]')!);
+    await userEvent.keyboard("{Home}{Enter}");
+    await vi.waitFor(() =>
+      expect(
+        useComposerDraftStore
+          .getState()
+          .getComposerDraft(commentThread)
+          ?.reviewComments.find((entry) => entry.id === "external-live-comment"),
+      ).toMatchObject({ rangeLabel: "L2", diff: "const one = 1;" }),
+    );
+  });
+
+  it("resets file comments and open drafts across composerDraftTarget and workspace cwd switches", async () => {
+    using _settings = setup();
+    await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["typescript"] });
+    const switchThread = { environmentId, threadId: ThreadId.make("comment-switch-thread") };
+    const queuedDraftId = DraftId.make("queued-edit:comment-switch-thread:run-1");
+    const repoAContents = "const repo = 'a';\nconst second = 2;\n";
+    const repoBContents = "const repo = 'b';\nconst second = 2;\n";
+
+    useComposerDraftStore.getState().addReviewComment(
+      queuedDraftId,
+      buildFileReviewComment({
+        id: "queued-comment",
+        filePath: "src/app.ts",
+        startLine: 1,
+        endLine: 1,
+        text: "Queued follow-up note",
+        contents: repoAContents,
+      }),
+    );
+
+    const view = (target: typeof switchThread | DraftId, cwd: string, contents: string) => {
+      state.file = {
+        relativePath: "src/app.ts",
+        contents,
+        byteLength: contents.length,
+        truncated: false,
+      };
+      return (
+        <div style={{ height: 500, width: 800, display: "flex", flexDirection: "column" }}>
+          {filePreview("src/app.ts", null, null, switchThread, target, cwd)}
+        </div>
+      );
+    };
+
+    await using screen = await render(view(switchThread, "/workspace-a", repoAContents));
+    const lineTwo = await vi.waitFor(() => {
+      const cell = screen.container
+        .querySelector("diffs-container")
+        ?.shadowRoot?.querySelector<HTMLElement>('[data-column-number="2"]');
+      expect(cell).toBeTruthy();
+      return cell!;
+    });
+    await userEvent.click(lineTwo);
+    await screen.getByRole("textbox", { name: "Comment on lines L2" }).fill("Main draft");
+
+    await screen.rerender(view(queuedDraftId, "/workspace-a", repoAContents));
+    await vi.waitFor(() => {
+      expect(
+        screen.container.querySelector("[data-diff-comment-annotation]")?.textContent,
+      ).toContain("Queued follow-up note");
+      expect(screen.container.querySelector("[data-diff-comment-annotation] textarea")).toBeNull();
+    });
+
+    await screen.rerender(view(switchThread, "/workspace-a", repoAContents));
+    await vi.waitFor(() =>
+      expect(screen.container.querySelector("[data-diff-comment-annotation]")).toBeNull(),
+    );
+
+    useComposerDraftStore.getState().addReviewComment(
+      switchThread,
+      buildFileReviewComment({
+        id: "repo-b-comment",
+        filePath: "src/app.ts",
+        startLine: 1,
+        endLine: 1,
+        text: "Repo B note",
+        contents: repoBContents,
+      }),
+    );
+    await screen.rerender(view(switchThread, "/workspace-b", repoBContents));
+    await vi.waitFor(() =>
+      expect(
+        screen.container.querySelector("[data-diff-comment-annotation]")?.textContent,
+      ).toContain("Repo B note"),
     );
   });
 
