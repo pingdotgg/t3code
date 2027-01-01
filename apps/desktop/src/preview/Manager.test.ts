@@ -473,13 +473,6 @@ const makeFaviconWebContents = (options?: {
         listener(...args);
       });
     }),
-    prependListener: vi.fn((event: string, listener: (...args: never[]) => void) => {
-      const previous = listeners.get(event);
-      listeners.set(event, (...args: never[]) => {
-        listener(...args);
-        previous?.(...args);
-      });
-    }),
     off,
     ipc: { on: vi.fn(), off: vi.fn() },
     send: webviewSend,
@@ -784,60 +777,67 @@ describe("PreviewManager", () => {
     ),
   );
 
-  effectIt.effect("does not intercept an agent refresh dispatched through CDP", () =>
-    Effect.gen(function* () {
-      const manager = yield* PreviewManager.PreviewManager;
-      const host = yield* DesktopBrowserHost.DesktopBrowserHost;
-      const preview = makeFaviconWebContents();
-      fromId.mockReturnValue(preview.webContents);
-      yield* manager.createTab("tab_refresh_agent", {
-        serverTab: { threadId: "thread-refresh", tabId: "agent-refresh" },
-      });
-      yield* manager.registerWebview("tab_refresh_agent", 42);
-      yield* Effect.yieldNow;
-      const preventDefault = vi.fn();
-      const previewDebugger = (preview.webContents as unknown as Electron.WebContents).debugger;
-      vi.mocked(previewDebugger.sendCommand).mockImplementation(async (method: string) => {
-        if (method === "Input.dispatchKeyEvent") {
-          preview.listeners.get("before-input-event")!(
-            { preventDefault } as never,
-            {
-              type: "keyDown",
-              key: "r",
-              code: "KeyR",
-              meta: true,
-              control: false,
-              shift: false,
-              alt: false,
-            } as never,
+  effectIt.effect.each([
+    ["agent", true, 0],
+    ["viewer", false, 1],
+  ] as const)(
+    "refreshes for a key relayed from another device's viewer, not from an agent: %s",
+    ([sender, focused, reloads]) =>
+      Effect.gen(function* () {
+        const manager = yield* PreviewManager.PreviewManager;
+        const host = yield* DesktopBrowserHost.DesktopBrowserHost;
+        const preview = makeFaviconWebContents();
+        fromId.mockReturnValue(preview.webContents);
+        const serverTab = { threadId: "thread-refresh", tabId: "relayed-refresh" };
+        yield* manager.createTab("tab_refresh_relayed", { serverTab });
+        yield* manager.registerWebview("tab_refresh_relayed", 42);
+        yield* Effect.yieldNow;
+        Object.assign(preview.webContents, { isFocused: () => focused });
+        const preventDefault = vi.fn();
+        const keyReported = yield* Deferred.make<void>();
+        const previewDebugger = (preview.webContents as unknown as Electron.WebContents).debugger;
+        vi.mocked(previewDebugger.sendCommand).mockImplementation(async (method: string) => {
+          if (method === "Target.getTargetInfo") return { targetInfo: { targetId: "GUEST" } };
+          if (method === "Input.dispatchKeyEvent") {
+            preview.listeners.get("before-input-event")!(
+              { preventDefault } as never,
+              { type: "keyDown", key: "r", code: "KeyR", meta: true } as never,
+            );
+            Deferred.doneUnsafe(keyReported, Effect.void);
+          }
+          return {};
+        });
+        const send = (message: Record<string, unknown>) =>
+          host.handleCommandLine(
+            JSON.stringify({ type: "cdp", ...serverTab, message: JSON.stringify(message) }),
           );
+        const replies = yield* Queue.unbounded<string>();
+        yield* host.events.pipe(
+          Stream.map((line) => new TextDecoder().decode(line)),
+          Stream.filter((line) => line.includes('"cdp"')),
+          Stream.runForEach((line) => Queue.offer(replies, line)),
+          Effect.forkScoped({ startImmediately: true }),
+        );
+        let sessionId = "t3-preview-page";
+        if (sender === "viewer") {
+          yield* send({ id: 1, method: "Target.attachToTarget", params: { targetId: "GUEST" } });
+          yield* Queue.take(replies);
+          sessionId = "t3-preview-page-1";
+          yield* send({ id: 2, method: "Page.startScreencast", sessionId });
         }
-        return {};
-      });
-      yield* host.handleCommandLine(
-        JSON.stringify({
-          type: "cdp",
-          threadId: "thread-refresh",
-          tabId: "agent-refresh",
-          message: JSON.stringify({
-            id: 1,
-            method: "Input.dispatchKeyEvent",
-            sessionId: "t3-preview-page",
-            params: {
-              type: "rawKeyDown",
-              key: "r",
-              code: "KeyR",
-              modifiers: 4,
-              nativeVirtualKeyCode: 15,
-            },
-          }),
-        }),
-      );
-      yield* Effect.yieldNow;
+        yield* send({
+          id: 3,
+          method: "Input.dispatchKeyEvent",
+          sessionId,
+          params: { type: "rawKeyDown", key: "r", code: "KeyR", modifiers: 4 },
+        });
+        yield* Deferred.await(keyReported);
+        yield* Effect.yieldNow;
+        yield* Effect.yieldNow;
 
-      expect(preventDefault).not.toHaveBeenCalled();
-      expect(preview.reload).not.toHaveBeenCalled();
-    }).pipe(Effect.provide(managerLayer())),
+        expect(preventDefault).toHaveBeenCalledTimes(reloads);
+        expect(preview.reload).toHaveBeenCalledTimes(reloads);
+      }).pipe(Effect.provide(managerLayer())),
   );
 
   effectIt.effect.each([true, false])(
@@ -1976,9 +1976,6 @@ describe("PreviewManager", () => {
             once: vi.fn(),
             on: (event: string, listener: (...args: unknown[]) => void) => {
               listeners.set(event, [...(listeners.get(event) ?? []), listener]);
-            },
-            prependListener: (event: string, listener: (...args: unknown[]) => void) => {
-              listeners.set(event, [listener, ...(listeners.get(event) ?? [])]);
             },
           },
         );

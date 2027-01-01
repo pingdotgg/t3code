@@ -1732,12 +1732,10 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
         }
         return;
       }
-      if (
-        isPreviewRefreshShortcut(input, hostPlatform) &&
-        !input.isComposing &&
-        holdsKeyboardFocus(wc) &&
-        browserHost.pressedLocally(wc)
-      ) {
+      if (isPreviewRefreshShortcut(input, hostPlatform) && !input.isComposing) {
+        const relayedFor = browserHost.relayingFor(wc);
+        // A viewer on another device types into the page without this window's focus.
+        if (relayedFor === "agent" || (relayedFor === null && !holdsKeyboardFocus(wc))) return;
         event.preventDefault();
         if (input.isAutoRepeat) return;
         runFork(

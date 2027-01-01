@@ -180,10 +180,9 @@ interface AttachedTab {
   relayedPresses: number;
   /** The guest's last press was made at this window, not relayed for the agent or a viewer. */
   pressedLocally: boolean;
-  /** True only while Electron is synchronously dispatching a relayed input into the guest. */
-  relayingInput: boolean;
+  /** Whose input is being relayed right now: Electron reports its keys during the dispatch. */
+  relayingFor: "agent" | "viewer" | null;
   readonly onLocalInput: (event: Electron.Event, input: { readonly type: string }) => void;
-  readonly onBeforeInput: (event: Electron.Event, input: { readonly type: string }) => void;
   focusEmulated: boolean;
   focusChange: Promise<void> | null;
   /** The server's streamed viewer size, which the renderer gives the webview while it hides it. */
@@ -265,6 +264,8 @@ export class DesktopBrowserHost extends Context.Service<
     readonly agentLedPage: (source: Electron.WebContents) => boolean;
     /** Whether a person at this window made the page's last press; true for a page nothing relays to. */
     readonly pressedLocally: (source: Electron.WebContents) => boolean;
+    /** Who the key Electron is reporting right now was relayed for; null for one pressed here. */
+    readonly relayingFor: (source: Electron.WebContents) => "agent" | "viewer" | null;
     /** How often the server began closing the page; it stays attached until it has unloaded. */
     readonly closesStarted: (source: Electron.WebContents) => number;
     readonly placeDownload: (
@@ -723,11 +724,11 @@ export const make = Effect.gen(function* () {
         tab.relayedPresses += 1;
       };
       const duringInputDispatch = <A>(dispatch: () => A): A => {
-        tab.relayingInput = true;
+        tab.relayingFor = fromAgent(owner) ? "agent" : "viewer";
         try {
           return dispatch();
         } finally {
-          tab.relayingInput = false;
+          tab.relayingFor = null;
         }
       };
       // Input can wait its turn or be refused, and a person's press until then is still theirs.
@@ -954,7 +955,7 @@ export const make = Effect.gen(function* () {
     tab.downloadCompletions.clear();
     tab.debuggee.debugger.off("message", tab.onMessage);
     tab.debuggee.webContents.off("before-mouse-event", tab.onLocalInput);
-    tab.debuggee.webContents.off("before-input-event", tab.onBeforeInput);
+    tab.debuggee.webContents.off("before-input-event", tab.onLocalInput);
     tab.debuggee.webContents.off("input-event", tab.onLocalInput);
     tab.debuggee.webContents.off("did-navigate", tab.onNewDocument);
     tab.debuggee.webContents.off("will-prevent-unload", tab.onPreventUnload);
@@ -989,15 +990,10 @@ export const make = Effect.gen(function* () {
       agentOwnsPage: false,
       relayedPresses: 0,
       pressedLocally: false,
-      relayingInput: false,
+      relayingFor: null,
       onLocalInput: (_event, input) => {
         if (!LOCAL_PRESS.has(input.type)) return;
         tab.pressedLocally = tab.relayedPresses === 0;
-        if (tab.pressedLocally) tab.agentOwnsPage = false;
-      },
-      onBeforeInput: (_event, input) => {
-        if (input.type !== "keyDown") return;
-        tab.pressedLocally = !tab.relayingInput;
         if (tab.pressedLocally) tab.agentOwnsPage = false;
       },
       focusEmulated: false,
@@ -1085,8 +1081,7 @@ export const make = Effect.gen(function* () {
     tabs.set(id, tab);
     debuggee.debugger.on("message", tab.onMessage);
     debuggee.webContents.on("before-mouse-event", tab.onLocalInput);
-    // The preview manager's own listener, already attached, reads `pressedLocally` for its shortcuts.
-    debuggee.webContents.prependListener("before-input-event", tab.onBeforeInput);
+    debuggee.webContents.on("before-input-event", tab.onLocalInput);
     // The two above miss touch, and this one misses cross-site frames.
     debuggee.webContents.on("input-event", tab.onLocalInput);
     debuggee.webContents.on("did-navigate", tab.onNewDocument);
@@ -1220,6 +1215,10 @@ export const make = Effect.gen(function* () {
     return tab === undefined || tab.pressedLocally;
   };
 
+  const relayingFor = (source: Electron.WebContents) =>
+    [...tabs.values()].find((candidate) => candidate.debuggee.webContents === source)
+      ?.relayingFor ?? null;
+
   let latestSubscription = 0;
   const announceAll = Effect.suspend(() => {
     // A new backend: the old one's turns ended without telling us.
@@ -1271,6 +1270,7 @@ export const make = Effect.gen(function* () {
     personTookPage,
     agentLedPage,
     pressedLocally,
+    relayingFor,
     closesStarted,
   });
 });
