@@ -3,7 +3,7 @@ import type { MessageId, RunId } from "@t3tools/contracts/baseSchemas";
 import type { ChatAttachment, UploadChatAttachment } from "@t3tools/contracts/chatAttachment";
 import type { OrchestrationMessageContext } from "@t3tools/contracts/composerContext";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import * as Equal from "effect/Equal";
+import { modelSelectionsEqual } from "@t3tools/shared/model";
 import { useAtomValue } from "@effect/atom-react";
 import { msg } from "gt-react-native";
 import {
@@ -172,7 +172,8 @@ function exitQueuedRunEdit(threadKey: string, edit: QueuedRunEdit): void {
     recoveredText.trim().length > 0 || editDraft.attachments.length > 0 || importing;
   const modelChanged =
     editDraft.modelSelection !== undefined &&
-    !Equal.equals(editDraft.modelSelection, edit.modelSelection);
+    (edit.modelSelection === undefined ||
+      !modelSelectionsEqual(editDraft.modelSelection, edit.modelSelection));
   const recovery = resolveQueuedEditExit({
     editChanged:
       modelChanged ||

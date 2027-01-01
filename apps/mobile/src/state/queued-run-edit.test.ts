@@ -28,6 +28,7 @@ import {
   flushComposerDrafts,
   getComposerDraftSnapshot,
   setComposerDraftText,
+  updateComposerDraftSettings,
   waitForComposerDraftsLoaded,
 } from "./use-composer-drafts";
 
@@ -290,6 +291,30 @@ describe("beginQueuedRunEdit", () => {
     expect(getQueuedRunEdit(threadKey)).toBeNull();
     expect(getComposerDraftSnapshot(threadKey).text).toBe("");
     expect(getComposerDraftSnapshot(queuedEditDraftKey(threadKey, runId)).text).toBe("");
+    expect(appAtomRegistry.get(threadComposerErrorsAtom)[threadKey]?.message).toBeUndefined();
+  });
+
+  it("silently drops a model-equivalent edit when empty options normalize away", async () => {
+    await waitForComposerDraftsLoaded();
+    const threadKey = "env-exit:thread-empty-model-options";
+    const runId = RunId.make("run-1");
+    const modelSelection = {
+      instanceId: ProviderInstanceId.make("codex"),
+      model: "gpt-5.4",
+    };
+    const runs = Atom.make<ReadonlyArray<{ readonly id: RunId; readonly status: string }> | null>([
+      { id: runId, status: "queued" },
+    ]);
+    beginQueuedRunEdit(threadKey, { ...edit([]), modelSelection }, runs);
+    updateComposerDraftSettings(queuedEditDraftKey(threadKey, runId), {
+      modelSelection: { ...modelSelection, options: [] },
+    });
+
+    appAtomRegistry.set(runs, [{ id: runId, status: "running" }]);
+    await flushComposerDrafts();
+
+    expect(getQueuedRunEdit(threadKey)).toBeNull();
+    expect(getComposerDraftSnapshot(threadKey).text).toBe("");
     expect(appAtomRegistry.get(threadComposerErrorsAtom)[threadKey]?.message).toBeUndefined();
   });
 
