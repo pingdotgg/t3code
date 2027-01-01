@@ -9,8 +9,7 @@ import {
   openLaunchPaintGate,
   openLaunchPaintGateInBackground,
   shutLaunchPaintGate,
-  markLaunchRowsCommitted,
-  whenLaunchRowsCommitted,
+  whenLaunchPainted,
 } from "./launchPaintGate";
 
 beforeEach(() => void vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] }));
@@ -28,7 +27,7 @@ it("passes messages straight on when no launch holds them", async () => {
   const { receive, delivered } = socket();
   receive(1);
   expect(delivered).toEqual([1]);
-  await whenLaunchRowsCommitted();
+  await whenLaunchPainted();
 });
 
 it("holds each socket's messages in order until the first frame, then no more", () => {
@@ -124,20 +123,15 @@ it("delivers the rest when one message's handler throws", () => {
   expect(() => vi.runAllTimers()).toThrow("unreadable");
 });
 
-it("lets other work start once the rows are committed, or when there are none", async () => {
-  for (const begin of [markLaunchRowsCommitted, openLaunchPaintGate]) {
-    shutLaunchPaintGate();
-    const a = socket();
-    a.receive(1);
-    const started = vi.fn();
-    void whenLaunchRowsCommitted().then(started);
-    await Promise.resolve();
-    expect(started).not.toHaveBeenCalled();
-    begin();
-    await whenLaunchRowsCommitted();
-    expect(started).toHaveBeenCalledOnce();
-    expect(a.delivered).toEqual(begin === markLaunchRowsCommitted ? [] : [1]);
-  }
+it("lets other work start with the held messages", async () => {
+  shutLaunchPaintGate();
+  const started = vi.fn();
+  void whenLaunchPainted().then(started);
+  await Promise.resolve();
+  expect(started).not.toHaveBeenCalled();
+  openLaunchPaintGate();
+  await whenLaunchPainted();
+  expect(started).toHaveBeenCalledOnce();
 });
 
 it("rebuilds what reads every machine once for all held messages", () => {

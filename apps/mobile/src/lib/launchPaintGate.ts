@@ -13,8 +13,6 @@ export const LAUNCH_PAINT_LIMIT_MS = 3_000;
 /** How long the gate may stay shut, on `performance.now()`; undefined while it is open. */
 let shutUntil: number | undefined;
 const waiting = new Set<() => void>();
-let rowsCommitted = false;
-const waitingForRows = new Set<() => void>();
 
 /**
  * Holds what hosts send until the first frame is on its way to the screen. Handling the answers of
@@ -22,27 +20,17 @@ const waitingForRows = new Set<() => void>();
  * for. Requests still leave, so the hosts work on their answers meanwhile.
  */
 export function shutLaunchPaintGate(): void {
-  rowsCommitted = false;
   shutUntil = performance.now() + LAUNCH_PAINT_LIMIT_MS;
   setTimeout(openLaunchPaintGate, LAUNCH_PAINT_LIMIT_MS);
 }
 
 export function openLaunchPaintGate(): void {
   shutUntil = undefined;
-  markLaunchRowsCommitted();
   const ready = [...waiting];
   waiting.clear();
   // Each answer changes atoms while it is handled. What reads all machines is rebuilt once.
   // Its readers run at its end, and an error there must not stop what opened the gate.
   runIsolated(() => Atom.batch(() => runEach(ready, (run) => run())));
-}
-
-/** The first rows are in the native views, which now lay them out while the JS thread has little to do. */
-export function markLaunchRowsCommitted(): void {
-  rowsCommitted = true;
-  const ready = [...waitingForRows];
-  waitingForRows.clear();
-  runEach(ready, (run) => run());
 }
 
 /**
@@ -62,14 +50,9 @@ const isShut = () => {
   return shutUntil !== undefined;
 };
 
-/**
- * For work that the first answers need and that no row shows: it fits in while the rows lay out, if
- * it leaves the thread free in between. Resolves at once after the launch.
- */
-export const whenLaunchRowsCommitted = (): Promise<void> =>
-  isShut() && !rowsCommitted
-    ? new Promise((resolve) => waitingForRows.add(resolve))
-    : Promise.resolve();
+/** For work that the first answers need and that no row shows. Resolves at once after the launch. */
+export const whenLaunchPainted = (): Promise<void> =>
+  isShut() ? new Promise((resolve) => waiting.add(resolve)) : Promise.resolve();
 
 /** Passes one socket's messages on in their order, after the gate opens. */
 export function holdMessagesForLaunch<Message>(deliver: (message: Message) => void) {
