@@ -195,6 +195,6 @@ describe("EnvironmentsMap", () => {
 
     await expect.element(page.getByText(/Failed to connect/)).toBeVisible();
     await page.getByRole("button", { name: "Details" }).click({ timeout: 2_000 });
-    await expect.element(page.getByText(descriptorUrl)).toBeVisible();
+    await expect.element(page.getByText(descriptorUrl, { exact: false })).toBeVisible();
   });
 });

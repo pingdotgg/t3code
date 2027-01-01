@@ -17,12 +17,18 @@ import { textDirection } from "~/textDirection";
 import type { EnvironmentPresentation } from "~/state/environments";
 import type { AddEnvironmentPrefill } from "~/state/linkedThreadView";
 import { peerLinkEnvironment } from "~/state/peerLinks";
+import { serverEnvironment } from "~/state/server";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { useClientSettings } from "../../hooks/useSettings";
 import { accessConfig } from "../auth/ConnectAgentSurface";
 import { retryClerkLoad } from "../clerk/clerkLoadFailure";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
+import {
+  ConnectionDiagnosisPanel,
+  ConnectionDiagnosisSummary,
+  useConnectionDiagnosis,
+} from "./ConnectionDiagnosisDetails";
 import { formatAccessTimestamp } from "./ConnectionsSettings.logic";
 import { EnvironmentRow, EnvironmentTransportLabel } from "./EnvironmentRow";
 import {
@@ -683,6 +689,65 @@ function LinkList({
   );
 }
 
+/** An environment the list has no row for: this app's own one, or a local one such as WSL. */
+function UnlistedEnvironmentRow({
+  environment,
+}: {
+  readonly environment: EnvironmentPresentation;
+}) {
+  const gt = useGT();
+  const m = useMessages();
+  const { environmentId, connection, serverConfig } = environment;
+  const retryNow = useAtomCommand(environmentCatalog.retryNow);
+  const updateState = useAtomValue(serverEnvironment.updateStateAtom(environmentId));
+  const resumingUpdate = updateState.status === "running" && updateState.stage === "resuming";
+  const { diagnosis: currentDiagnosis, state } = useConnectionDiagnosis(environment);
+  const diagnosis = resumingUpdate ? null : currentDiagnosis;
+  const [diagnosisOpen, setDiagnosisOpen] = useState(false);
+  return (
+    <EnvironmentRow
+      kind={resolveEnvironmentMachineKind(serverConfig)}
+      label={environment.label}
+      subtitle={
+        <>
+          <EnvironmentTransportLabel environment={environment} />
+          {" · "}
+          {connectionStatusTitle(connection, m)}
+          {serverConfig
+            ? ` · ${
+                connection.phase === "connected"
+                  ? serverConfig.environment.serverVersion
+                  : gt`Last known host version ${{ version: serverConfig.environment.serverVersion }}`
+              }`
+            : ""}
+        </>
+      }
+      below={
+        diagnosis ? (
+          <ConnectionDiagnosisSummary
+            diagnosis={diagnosis}
+            retryAt={state.phase === "backoff" ? state.retryAt : null}
+            attempt={state.attempt}
+            expanded={diagnosisOpen}
+            onToggle={() => setDiagnosisOpen((open) => !open)}
+          />
+        ) : null
+      }
+      detail={
+        diagnosis && diagnosisOpen ? (
+          <ConnectionDiagnosisPanel
+            hostLabel={environment.label}
+            diagnosis={diagnosis}
+            onRetry={() => void retryNow(environmentId)}
+            reloadsToRetry={connection.signInMissing === true}
+            onAddRoute={null}
+          />
+        ) : null
+      }
+    />
+  );
+}
+
 function NodeDetails({
   node,
   graph,
@@ -699,7 +764,6 @@ function NodeDetails({
   readonly onSelect: (focus: FleetFocus) => void;
 }) {
   const gt = useGT();
-  const m = useMessages();
   const labelOf = (id: string) => graph.nodes.find((entry) => entry.id === id)?.label ?? "";
   if (node.kind === "client") {
     const hosts = graph.nodes.filter((entry) => entry.kind === "environment");
@@ -792,27 +856,7 @@ function NodeDetails({
   const loaded = node.outgoing === "loaded";
   return (
     <>
-      {saved ??
-        (environment ? (
-          <EnvironmentRow
-            kind={resolveEnvironmentMachineKind(environment.serverConfig)}
-            label={environment.label}
-            subtitle={
-              <>
-                <EnvironmentTransportLabel environment={environment} />
-                {" · "}
-                {connectionStatusTitle(environment.connection, m)}
-                {environment.serverConfig
-                  ? ` · ${
-                      environment.connection.phase === "connected"
-                        ? environment.serverConfig.environment.serverVersion
-                        : gt`Last known host version ${{ version: environment.serverConfig.environment.serverVersion }}`
-                    }`
-                  : ""}
-              </>
-            }
-          />
-        ) : null)}
+      {saved ?? (environment ? <UnlistedEnvironmentRow environment={environment} /> : null)}
       <div className={cn(SECTION, "space-y-3 border-t border-border/60")}>
         {environment && saved !== null ? <Reconnect environment={environment} /> : null}
         {note ? <p className="max-w-2xl text-muted-foreground">{note}</p> : null}
