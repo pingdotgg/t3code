@@ -1,7 +1,7 @@
 // oxlint-disable effecttsgo/node-builtin-import -- A loopback fake of Cursor's backend drives the real SDK.
 import * as NodeHttp from "node:http";
 
-import { Agent, createAgentPlatform, type InteractionUpdate } from "@cursor/sdk";
+import { Agent, type InteractionUpdate } from "@cursor/sdk";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import {
@@ -52,7 +52,7 @@ import {
   openCursorHarness,
   reopenCursorHarness,
 } from "./fakeCursorRunner.ts";
-import { loadCursorSqlite } from "./sdk.ts";
+import { loadCursorSdk, loadCursorSqlite } from "./sdk.ts";
 import { cursorWebToolCall, type CursorWebToolUpdate } from "./webTools.ts";
 import { cursorWorkspaceMcpServers } from "./workspaceMcpServers.ts";
 
@@ -2191,7 +2191,7 @@ describe("CursorAdapter", () => {
             (store) => Effect.promise(() => store.dispose()),
           );
           const platform = yield* Effect.promise(() =>
-            createAgentPlatform({ workspaceRef, localStore: store }),
+            loadCursorSdk().createAgentPlatform({ workspaceRef, localStore: store }),
           );
           return { store, platform };
         });

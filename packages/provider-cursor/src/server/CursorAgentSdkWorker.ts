@@ -226,7 +226,10 @@ const runCursorSdkWorkerWithStdio = Effect.fn("CursorAgentSdkWorker.run")(functi
           return;
         }
         if (pendingClosedSessionIds.delete(req.id)) {
-          yield* exit.value.close.pipe(Effect.timeoutOption(CLOSE_GRACE), Effect.ignore);
+          yield* (exit.value.discard ?? exit.value.close).pipe(
+            Effect.timeoutOption(CLOSE_GRACE),
+            Effect.ignore,
+          );
           const aborted = Object.assign(new Error("Cursor session was closed while opening."), {
             name: "AbortError",
           });
