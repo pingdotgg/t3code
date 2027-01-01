@@ -321,6 +321,7 @@ export function makeAssistantStreamingFilter(
     isReleased: (event: ProviderAdapter.ProviderAdapterEvent, dueAt: number) => boolean,
   ): ReadonlyArray<ProviderAdapter.ProviderAdapterEvent> => {
     const released: Array<ProviderAdapter.ProviderAdapterEvent> = [];
+    if (nextDueAt === null) return released;
     nextDueAt = null;
     for (const [key, current] of tracks) {
       const event = current.held;

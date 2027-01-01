@@ -2231,6 +2231,9 @@ export const layer: Layer.Layer<
         // when finally written, behind every item that began after it.
         const reservedHeldTurnItemIds = new Set<TurnItemId>();
         const storedCallIds = new Set<TurnItemId>();
+        // Text items the provider has not closed, by thread, as of the last event read from the
+        // stream. The filter cannot answer this: it has not seen snapshots still queued.
+        const openTextItems = new Map<TurnItemId, ThreadId>();
         // Ends once the root turn and the children it drives settle. Background commands such
         // as a dev server keep this consumer alive afterwards and must not pin preview focus.
         const endPreviewActivity = yield* previewAgentActivity.begin(input.run.threadId);
@@ -2848,15 +2851,28 @@ export const layer: Layer.Layer<
               event: ProviderAdapter.ProviderAdapterEvent | { readonly type: "idle_flush" },
             ) {
               if (event.type === "idle_flush") return false;
+              if (
+                event.type === "turn_item.updated" &&
+                (event.turnItem.type === "assistant_message" || event.turnItem.type === "reasoning")
+              ) {
+                if (event.turnItem.streaming)
+                  openTextItems.set(event.turnItem.id, event.turnItem.threadId);
+                else openTextItems.delete(event.turnItem.id);
+              }
               // A write that may be held must not hold the shared commit with it.
               if (yield* rootTurnReportedEnded) return false;
               // Tool lifecycles commit as worker mutations. Waiting on the stream's
               // earlier items here also keeps starts and completions in order.
               if (event.type === "node.updated" && event.node.kind === "tool_call") return false;
               if (event.type === "turn_item.updated") {
-                // Releases held text, which a retried shared commit would find already counted
-                // as delivered. Text still queued may be held too, so don't ask the filter.
-                if (startsAgentCall(event.turnItem)) return false;
+                // May release held text, which a retried shared commit would find already
+                // counted as delivered.
+                if (
+                  openTextItems.size > 0 &&
+                  startsAgentCall(event.turnItem) &&
+                  Array.from(openTextItems.values()).includes(event.turnItem.threadId)
+                )
+                  return false;
                 if (
                   processBoundToolCallTypes.has(event.turnItem.type) &&
                   (isSettledTurnItemStatus(event.turnItem.status) ||
