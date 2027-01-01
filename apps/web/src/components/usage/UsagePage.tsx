@@ -170,13 +170,16 @@ function UsageModelDialogHost({
   readonly onSetPrice: (model: string) => void;
 }) {
   const selectedKey = useAtomValue(selectedUsageModelKeyAtom);
+  const model = selectedKey
+    ? models.find((candidate) => `${candidate.provider}:${candidate.model}` === selectedKey)
+    : undefined;
+  const isOpen = model !== undefined;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears the shared selected-model atom on unmount
-  useEffect(() => () => selectUsageModel(null), []);
-  const model =
-    selectedKey === null
-      ? undefined
-      : models.find((candidate) => `${candidate.provider}:${candidate.model}` === selectedKey);
-  if (model === undefined) return null;
+  useEffect(() => {
+    if (!isOpen) return;
+    return () => selectUsageModel(null);
+  }, [isOpen]);
+  if (!isOpen) return null;
   return (
     <UsageModelDialog
       {...dialogProps}
