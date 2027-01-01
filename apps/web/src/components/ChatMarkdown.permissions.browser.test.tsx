@@ -1,4 +1,8 @@
-import { AuthOrchestrationOperateScope, type AuthEnvironmentScope } from "@t3tools/contracts/auth";
+import {
+  AuthFilesystemReadScope,
+  AuthOrchestrationOperateScope,
+  type AuthEnvironmentScope,
+} from "@t3tools/contracts/auth";
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { EditorId } from "@t3tools/contracts/editor";
 import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
@@ -11,6 +15,7 @@ import { useRightPanelStore } from "../rightPanelStore";
 
 const state = vi.hoisted(() => ({
   allowed: true,
+  canReadFiles: true,
   listeners: new Set<() => void>(),
   openEditor: vi.fn(),
   link: vi.fn(),
@@ -44,6 +49,7 @@ vi.mock(import("../state/session"), async (original) => {
   const { useSyncExternalStore } = await import("react");
   const readEnvironmentScope = (id: EnvironmentId | null, scope: AuthEnvironmentScope) =>
     id !== null &&
+    (scope !== AuthFilesystemReadScope || state.canReadFiles) &&
     (scope !== AuthOrchestrationOperateScope || id !== threadRef.environmentId || state.allowed);
   return {
     ...(await original()),
@@ -99,7 +105,13 @@ vi.mock(import("../hooks/useFileMetadata"), async (original) => ({
       ? null
       : { kind: path.includes("src") ? "directory" : "file" }) as never,
 }));
-vi.mock(import("./files/useFileDownload"), () => ({ useFileDownload: () => state.download }));
+vi.mock(import("./files/useFileDownload"), async (original) => {
+  const { useFileDownload } = await original();
+  return {
+    useFileDownload: (...args: Parameters<typeof useFileDownload>) =>
+      useFileDownload(...args) === null ? null : state.download,
+  };
+});
 vi.mock(import("../env"), async (original) => ({ ...(await original()), isElectron: true }));
 // Desktop can forward this environment's ports: it runs on another machine.
 vi.mock(import("../state/portForwards"), async (original) => ({
@@ -164,6 +176,7 @@ const serverConfig = {
 function setup() {
   using stack = new DisposableStack();
   state.allowed = true;
+  state.canReadFiles = true;
   state.listeners.clear();
   state.pullRequests = [];
   state.openEditor.mockReset().mockResolvedValue(AsyncResult.success(undefined));
@@ -330,8 +343,9 @@ it("opens an IPv6 loopback link in the system browser through a forward", async 
   expect(state.openExternal).not.toHaveBeenCalledWith("http://[::1]:5173/docs?x=1#top");
 });
 
-it("downloads raw GitHub HTML on an ordinary click and leaves modified clicks alone", async () => {
+it("downloads raw GitHub HTML without filesystem access and leaves modified clicks alone", async () => {
   using _setup = setup();
+  state.canReadFiles = false;
   await using screen = await renderMarkdown(
     "[Guide](https://github.com/o/r/raw/main/Team%20Guide.html)",
   );

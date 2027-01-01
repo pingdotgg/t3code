@@ -850,6 +850,7 @@ function useChatMarkdownState(
   const isClientHost = useAtomValue(clientHostEnvironmentAtom(environmentId));
   const remoteOpen = useRemoteOpenResolution(environmentId);
   const downloadFile = useFileDownload(environmentId);
+  const downloadSourceControlFile = useFileDownload(environmentId, "source-control");
   const copyFile = useFileCopy(environmentId);
   const canUseShellActions =
     canOperateHost &&
@@ -1387,7 +1388,7 @@ function useChatMarkdownState(
     canOperatePreview,
     cwd,
     diffThemeName,
-    downloadFile,
+    downloadSourceControlFile,
     environmentId,
     expandMedia,
     fileLinkChip,
@@ -1640,7 +1641,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
       canOperateHost,
       canOperatePreview,
       cwd,
-      downloadFile,
+      downloadSourceControlFile,
       environmentId,
       homeDirectory,
       imageBaseDir,
@@ -1846,10 +1847,10 @@ const CHAT_MARKDOWN_COMPONENTS = {
               !event.altKey
             ) {
               const download = sourceControlDownload(href, cwd);
-              if (download && downloadFile) {
+              if (download && downloadSourceControlFile) {
                 event.preventDefault();
                 event.stopPropagation();
-                void downloadFile(download.resource.cwd, download);
+                void downloadSourceControlFile(download.resource.cwd, download);
                 return;
               }
               const kind = mediaKindFromPath(href);

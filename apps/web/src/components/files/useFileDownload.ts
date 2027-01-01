@@ -6,12 +6,15 @@ import { readHostEnvironmentId } from "~/state/primaryEnvironment";
 
 import { downloadMedia } from "../media/mediaContent";
 import { toastManager } from "../ui/toast";
-import { type DownloadFile, useFileUrl } from "./useFileUrl";
+import { type DownloadFile, type DownloadSource, useFileUrl } from "./useFileUrl";
 
-export function useFileDownload(environmentId: EnvironmentId | null) {
+export function useFileDownload(
+  environmentId: EnvironmentId | null,
+  source: DownloadSource = "workspace",
+) {
   const m = useMessages();
   const gt = useGT();
-  const fileUrl = useFileUrl(environmentId);
+  const fileUrl = useFileUrl(environmentId, source);
   if (fileUrl === null) return null;
   return (cwd: string, filePath: DownloadFile | Promise<string> | readonly string[]) => {
     const files = [filePath].flat();

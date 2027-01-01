@@ -60,6 +60,7 @@ import { Image, Text, View } from "nitro-ui-renderer";
 import type { View as NativeView } from "nitro-ui-renderer/hybrids";
 
 import { m, type MessageResolver, useMessages } from "../../i18n/messages.ts";
+import { platformFetch } from "../../platform/globals.ts";
 import {
   copyText,
   notifyClipboardWriteStart,
@@ -762,7 +763,7 @@ function shareMessageFile(environmentId: EnvironmentId, resource: AssetResource,
       if (url === null) throw new Error(m(msg("Try again.")));
       // The file itself, not its link: a share target wants the document.
       const download = new AbortController();
-      const response = await fetch(url, { signal: download.signal });
+      const response = await platformFetch(url, { signal: download.signal });
       if (!response.ok) {
         download.abort();
         throw new Error(m(msg("Try again.")));
@@ -779,7 +780,9 @@ function shareMessageFile(environmentId: EnvironmentId, resource: AssetResource,
         download.abort(),
       );
       if (bytes === null) throw new Error(m(msg("Could not share file")));
-      await shareFile(bytes, name);
+      const shared = await shareFile(bytes, name);
+      // On iOS false can also mean the user dismissed the share sheet.
+      if (!shared && Platform.OS === "android") throw new Error(m(msg("Could not share file")));
     })
     .catch(() => showAlert(m(msg("Could not share file")), m(msg("Try again."))));
 }
