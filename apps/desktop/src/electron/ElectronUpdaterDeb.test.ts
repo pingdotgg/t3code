@@ -130,4 +130,91 @@ describe.skipIf(!electronApp.isLinux)("ElectronUpdater .deb install", () => {
       assert.strictEqual(electronApp.relaunches, 1);
     }).pipe(Effect.provide([ElectronUpdater.layer, NodeServices.layer])),
   );
+
+  const NO_AGENT = 'echo "No authentication agent found." >&2; exit 127';
+  const installWith = Effect.fn(function* (tools: { pkexec: string; sudo: string; dpkg: string }) {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const dir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-deb-install-" });
+    const ranPath = path.join(dir, "ran");
+    const installerPath = path.join(dir, "t3-code_1.0.1_amd64.deb");
+    for (const [name, script] of Object.entries({ ...tools, "apt-get": "exit 0" })) {
+      const file = path.join(dir, name);
+      yield* fileSystem.writeFileString(
+        file,
+        `#!/bin/bash\necho "${name} $1" >> '${ranPath}'\n${script}\n`,
+      );
+      yield* fileSystem.chmod(file, 0o755);
+    }
+    yield* Effect.acquireRelease(
+      Effect.sync(() => vi.stubEnv("PATH", `${dir}:${inheritedPath}`)),
+      () => Effect.sync(() => vi.unstubAllEnvs()),
+    );
+    autoUpdater.logger = null;
+    Object.assign(autoUpdater, {
+      quitAndInstallCalled: false,
+      downloadedUpdateHelper: {
+        file: installerPath,
+        downloadedFileInfo: { isAdminRightsRequired: false },
+      },
+    });
+    const quit = yield* Deferred.make<void>();
+    electronApp.onQuit = () => Deferred.doneUnsafe(quit, Effect.void);
+    const electronUpdater = yield* ElectronUpdater.ElectronUpdater;
+    const error = yield* electronUpdater
+      .quitAndInstall({ isSilent: true, isForceRunAfter: true })
+      .pipe(
+        Effect.andThen(Deferred.await(quit)),
+        Effect.as(undefined),
+        Effect.catchTags({
+          ElectronUpdaterQuitAndInstallError: ({ cause }) => Effect.succeed(String(cause)),
+        }),
+      );
+    const ran = (yield* fileSystem.readFileString(ranPath)).trim().split("\n");
+    return { error, ran, installerPath };
+  });
+
+  it.live("installs and repairs dependencies through sudo -n when pkexec cannot prompt", () =>
+    Effect.gen(function* () {
+      const { error, ran } = yield* installWith({
+        pkexec: NO_AGENT,
+        sudo: 'shift\nexec "$@"',
+        dpkg: "exit 1",
+      });
+      assert.isUndefined(error);
+      assert.deepStrictEqual(ran, [
+        "pkexec --disable-internal-agent",
+        "sudo -n",
+        "dpkg -i",
+        "pkexec --disable-internal-agent",
+        "sudo -n",
+        "apt-get install",
+      ]);
+    }).pipe(Effect.provide([ElectronUpdater.layer, NodeServices.layer])),
+  );
+
+  it.live("names the manual install command when sudo needs a password too", () =>
+    Effect.gen(function* () {
+      const { error, ran, installerPath } = yield* installWith({
+        pkexec: NO_AGENT,
+        sudo: 'echo "sudo: unable to resolve host t3" >&2\necho "sudo: a password is required" >&2\nexit 1',
+        dpkg: "exit 0",
+      });
+      assert.include(error, "pkexec exited with code 127: No authentication agent found.");
+      assert.include(error, `run as root: dpkg -i ${installerPath}`);
+      assert.deepStrictEqual(ran, ["pkexec --disable-internal-agent", "sudo -n"]);
+    }).pipe(Effect.provide([ElectronUpdater.layer, NodeServices.layer])),
+  );
+
+  it.live("does not use sudo after pkexec denies authorization", () =>
+    Effect.gen(function* () {
+      const { error, ran } = yield* installWith({
+        pkexec: 'echo "Error executing command as another user: Not authorized" >&2; exit 127',
+        sudo: 'shift\nexec "$@"',
+        dpkg: "exit 0",
+      });
+      assert.include(error, "Not authorized");
+      assert.notInclude(ran, "sudo -n");
+    }).pipe(Effect.provide([ElectronUpdater.layer, NodeServices.layer])),
+  );
 });

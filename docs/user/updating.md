@@ -33,6 +33,10 @@ Each server checks npm/Homebrew/pnpm using its own local registry and proxy sett
 
 For a version mismatch, update the side named in the notice. Reload the web app. Check that only one server owns the T3 home. If desktop reports incompatible migrations, use the last build that wrote the database or a compatible update.
 
+### Linux .deb update cannot ask for a password
+
+Without a desktop session, such as on a headless server, nothing can show the password prompt for a `.deb` update. T3 Code then installs it only if your account has passwordless `sudo`. Otherwise the error names the command to run: run it as root on that machine, then restart the app.
+
 ### Update refused: old service launcher
 
 If the error gives a `t3 service restart` command, run it on the host including any `--base-dir`, wait for reconnect and retry the app update. Otherwise, for an unverified launcher or database timeout directing you to update manually, follow these steps.

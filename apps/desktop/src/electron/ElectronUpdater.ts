@@ -46,32 +46,54 @@ interface DebUpdaterInternals {
   };
   hasCommand: (cmd: string) => boolean;
   detectPackageManager: (pms: Array<string>) => string;
+  sudoWithArgs: (installComment: string) => Array<string>;
   runCommandWithSudoIfNeeded: (commandWithArgs: Array<string>) => string;
   spawnSyncLog: (cmd: string, args?: Array<string>, env?: object) => string;
   sanitizeEnvPath: (envPath: string) => string;
   doInstall: (options: { readonly isForceRunAfter: boolean }) => boolean;
 }
 
+interface InstallCommandResult {
+  readonly failure?: string;
+  /** No root without a prompt nobody can answer, so another command would fail the same way. */
+  readonly cannotElevate?: boolean;
+}
+
+// "interactive authentication" is sudo-rs. "sorry" means sudoers does not allow this command.
+const SUDO_REFUSAL =
+  /^(?:sudo: )?(?:a password is required|a terminal is required|interactive authentication is required|sorry, user .+ is not allowed)/im;
+
 // DebUpdater runs pkexec/sudo and dpkg through spawnSync, which freezes the main thread for the
 // whole polkit prompt and install. This resolves the exact command it would run (sudo choice,
 // quoting, PATH sanitizing) and runs it asynchronously instead.
-const runWithSudoInBackground = (updater: DebUpdaterInternals, commandWithArgs: Array<string>) => {
+const runInBackground = (
+  updater: DebUpdaterInternals,
+  commandWithArgs: Array<string>,
+  sudo?: Array<string>,
+) => {
   let resolved: { cmd: string; args: Array<string> } | undefined;
   updater.spawnSyncLog = function (cmd, args = [], env) {
     if (cmd === "command") return DebUpdater.prototype["spawnSyncLog"].call(this, cmd, args, env);
     resolved = { cmd, args };
     return "";
   };
+  if (sudo) updater.sudoWithArgs = () => sudo;
   try {
     updater.runCommandWithSudoIfNeeded(commandWithArgs);
   } finally {
     delete (updater as Partial<DebUpdaterInternals>).spawnSyncLog;
+    delete (updater as Partial<DebUpdaterInternals>).sudoWithArgs;
   }
   const { cmd, args } = resolved!;
   updater._logger.info(`Executing: ${cmd} with args: ${args}`);
-  return new Promise<void>((resolve, reject) => {
+  return new Promise<InstallCommandResult & { readonly cmd: string }>((resolve, reject) => {
     const child = NodeChildProcess.spawn(cmd, args, {
-      env: { ...process.env, PATH: updater.sanitizeEnvPath(process.env.PATH ?? "") },
+      env: {
+        ...process.env,
+        // SUDO_REFUSAL matches sudo's untranslated messages.
+        LC_ALL: "C",
+        PATH: updater.sanitizeEnvPath(process.env.PATH ?? ""),
+      },
       shell: true,
       stdio: ["ignore", "ignore", "pipe"],
     });
@@ -81,11 +103,38 @@ const runWithSudoInBackground = (updater: DebUpdaterInternals, commandWithArgs: 
     });
     child.once("error", reject);
     child.once("close", (status) => {
-      if (status === 0) return resolve();
+      if (status === 0) return resolve({ cmd });
       updater._logger.error(stderr);
-      reject(new Error(`Command ${cmd} exited with code ${status}`));
+      const detail = stderr.trim().replace(/\s+/g, " ").slice(0, 300);
+      resolve({
+        cmd,
+        failure: `Command ${cmd} exited with code ${status}${detail && `: ${detail}`}`,
+        // pkexec exits 127 both without an authentication agent and after a failed password. Only
+        // the latter says "Not authorized", and that answer must stand.
+        cannotElevate:
+          status === 127
+            ? !stderr.includes("Not authorized")
+            : cmd === "sudo" && SUDO_REFUSAL.test(stderr),
+      });
     });
   });
+};
+
+const runWithSudoInBackground = async (
+  updater: DebUpdaterInternals,
+  commandWithArgs: Array<string>,
+): Promise<InstallCommandResult> => {
+  const result = await runInBackground(updater, commandWithArgs);
+  if (!result.cannotElevate) return result;
+  if (result.cmd !== "sudo") {
+    updater._logger.warn(`${result.failure}. Retrying with sudo -n`);
+    const fallback = await runInBackground(updater, commandWithArgs, ["sudo", "-n"]);
+    if (!fallback.cannotElevate) return fallback;
+  }
+  return {
+    failure: `${result.failure} To install the update manually, run as root: ${commandWithArgs.join(" ")}`,
+    cannotElevate: true,
+  };
 };
 
 const installDebInBackground = async (
@@ -113,14 +162,15 @@ const installDebInBackground = async (
   );
   updater.quitAndInstallCalled = true;
   try {
-    await runWithSudoInBackground(updater, install!).catch((error) => {
-      if (install![0] !== "dpkg") throw error;
-      updater._logger.warn(String(error instanceof Error ? error.message : error));
+    let result = await runWithSudoInBackground(updater, install!);
+    if (result.failure && !result.cannotElevate && install![0] === "dpkg") {
+      updater._logger.warn(result.failure);
       updater._logger.warn(
         "dpkg installation failed, trying to fix broken dependencies with apt-get",
       );
-      return runWithSudoInBackground(updater, ["apt-get", "install", "-f", "-y"]);
-    });
+      result = await runWithSudoInBackground(updater, ["apt-get", "install", "-f", "-y"]);
+    }
+    if (result.failure) throw new Error(result.failure);
   } finally {
     updater.quitAndInstallCalled = false;
   }
