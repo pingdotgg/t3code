@@ -268,34 +268,41 @@ interface JumpAnchor {
 interface ThoughtAnchor {
   readonly groupId: string;
   readonly rowId: string | null;
+  readonly lastUserMessageKey: string | undefined;
 }
 
 const thoughtCellKey = (groupId: string) => `${workGroupDetailsId(groupId)}:thought`;
 
+type ActivityGroupEntry = Extract<ThreadFeedEntry, { type: "activity-group" }>;
+
+// Cells are skipped while their entry is the same object, so an unchanged group keeps its split.
+const thoughtSplits = new WeakMap<
+  ActivityGroupEntry,
+  { readonly rowId: string; readonly cells: ReadonlyArray<ActivityGroupEntry> }
+>();
+
 /** The list can only hold whole cells in view, so an opened thought starts a cell of its own. */
 function splitAtThought(
-  entry: ThreadFeedEntry,
-  anchor: ThoughtAnchor | null,
-): ReadonlyArray<ThreadFeedEntry> {
-  if (
-    anchor === null ||
-    entry.type !== "activity-group" ||
-    entry.id !== workGroupDetailsId(anchor.groupId)
-  ) {
-    return [entry];
-  }
-  const index = entry.activities.findIndex((activity) => activity.id === anchor.rowId);
-  if (index < 0) return [entry];
+  entry: ActivityGroupEntry,
+  groupId: string,
+  rowId: string,
+): ReadonlyArray<ActivityGroupEntry> {
+  const known = thoughtSplits.get(entry);
+  if (known?.rowId === rowId) return known.cells;
+  const index = entry.activities.findIndex((activity) => activity.id === rowId);
   const thought = {
     ...entry,
-    id: thoughtCellKey(anchor.groupId),
+    id: thoughtCellKey(groupId),
     activities: entry.activities.slice(index),
   };
-  if (index === 0) return [thought];
-  return [
-    { ...entry, activities: entry.activities.slice(0, index), continuesWorkLog: true },
-    thought,
-  ];
+  const before = {
+    ...entry,
+    activities: entry.activities.slice(0, index),
+    continuesWorkLog: true as const,
+  };
+  const cells = index < 0 ? [entry] : index === 0 ? [thought] : [before, thought];
+  thoughtSplits.set(entry, { rowId, cells });
+  return cells;
 }
 
 function entryCellType(entry: TimelineRow["entry"]): EntryCellType {
@@ -1888,11 +1895,23 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
       };
     };
 
+    const heldThought = thoughtAnchor?.rowId
+      ? {
+          groupId: thoughtAnchor.groupId,
+          rowId: thoughtAnchor.rowId,
+          entryId: workGroupDetailsId(thoughtAnchor.groupId),
+        }
+      : null;
     const listed: Array<ListItem<Rows>> = [];
     for (let index = 0; index < presented.length; index += 1) {
       // The worktree setup card sits between two messages, so the second starts a group of its own.
       const previous = index - 1 === setupAnchorIndex ? undefined : presented[index - 1];
-      for (const entry of splitAtThought(presented[index]!, thoughtAnchor)) {
+      const entry = presented[index]!;
+      if (entry.type === "activity-group" && entry.id === heldThought?.entryId) {
+        for (const cell of splitAtThought(entry, heldThought.groupId, heldThought.rowId)) {
+          listed.push(toRow(cell, previous));
+        }
+      } else {
         listed.push(toRow(entry, previous));
       }
       if (index === setupAnchorIndex && (worktreeSetupProps !== null || preparingWorktree)) {
@@ -1980,6 +1999,9 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     ) {
       // A message sent after opening takes the anchor, so its turn comes into view.
       setOpenAnchorKey(lastUserMessage.key);
+    }
+    if (thoughtAnchor !== null && lastUserMessage?.key !== thoughtAnchor.lastUserMessageKey) {
+      // A sent message takes the view back from the thought, wherever the thread opens.
       setThoughtAnchor(null);
     }
     if (jumpId !== null) {
@@ -2024,7 +2046,6 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     } else if (jumpAnchor !== null && lastUserMessage?.key !== jumpAnchor.lastUserMessageKey) {
       // A sent message takes the view back from the jump.
       setJumpAnchor(null);
-      setThoughtAnchor(null);
       if (openAtLastUserMessage && lastUserMessage) setOpenAnchorKey(lastUserMessage.key);
     }
     // Retaining row versions alone still queues a UIKit snapshot.
@@ -2256,12 +2277,18 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
         setExpandedGroups((current) => toggled(current, groupId));
         if (thoughtRowId === undefined) {
           setThoughtAnchor((current) =>
-            current?.groupId === groupId ? { groupId, rowId: null } : current,
+            current?.groupId === groupId ? { ...current, rowId: null } : current,
           );
           return;
         }
         setExpandedRows((current) => new Set(current).add(thoughtRowId));
-        setThoughtAnchor({ groupId, rowId: thoughtRowId });
+        let index = rows.itemCount - 1;
+        while (index >= 0 && rows.getItem(index).type !== "user-message") index -= 1;
+        setThoughtAnchor({
+          groupId,
+          rowId: thoughtRowId,
+          lastUserMessageKey: index < 0 ? undefined : rows.getItem(index).key,
+        });
       },
       openAgents,
       toggleFold: (runId, deferredWorkItemIds) => foldExpansion.toggle(runId, deferredWorkItemIds),
@@ -2279,6 +2306,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
       foldExpansion,
       openAgents,
       renderTemplate,
+      rows,
       threadId,
       threadRef,
     ],
