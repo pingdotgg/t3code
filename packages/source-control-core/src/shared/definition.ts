@@ -357,6 +357,11 @@ export interface SourceControlDefinition {
    */
   readonly changeRequestCloseCommand?: RegExp;
   /**
+   * Matches the flag that makes that command only arm or disarm auto-merge, so the host merges
+   * later or not at all. Absent for a CLI with no such flag.
+   */
+  readonly changeRequestAutoMergeFlag?: RegExp;
+  /**
    * Matches a shell command that opens a change request with this host's CLI and prints its URL
    * on a line of its own. Absent for a host with no such CLI.
    */
