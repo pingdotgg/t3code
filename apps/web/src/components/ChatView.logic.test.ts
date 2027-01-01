@@ -2,6 +2,7 @@ import { deriveRevertTurnCountByUserMessageId } from "../session-logic";
 import { findRevertCheckpoint } from "@t3tools/client-runtime/state/thread-checkpoints";
 import { rewindFileRestore } from "@t3tools/client-runtime/state/thread-repositories";
 import { rewindToMessage } from "./chat/chatViewSend";
+import { shouldShowOpenInPicker } from "./chat/OpenInPicker.logic";
 import * as session from "../state/session";
 import {
   attachmentContextRecord,
@@ -1288,5 +1289,38 @@ describe("reconcileProjectedSubagent", () => {
     expect(reconciled?.startedAt).toBe("2026-03-29T00:00:12.000Z");
     expect(reconciled?.completedAt).toBe("2026-03-29T00:00:20.000Z");
     expect(reconciled?.result).toBeNull();
+  });
+});
+
+describe("desktop WSL picker visibility", () => {
+  const primary = EnvironmentId.make("primary");
+  const selected = EnvironmentId.make("selected");
+
+  it("requires an editor available in the WSL environment", () => {
+    const input = {
+      activeProjectName: "Project",
+      activeThreadEnvironmentId: selected,
+      primaryEnvironmentId: primary,
+      hostEnvironmentId: null,
+      remoteOpenMode: "local-exec" as const,
+      isDesktopWslBackend: true,
+    };
+
+    expect(shouldShowOpenInPicker({ ...input, availableEditors: [] })).toBe(false);
+    expect(shouldShowOpenInPicker({ ...input, availableEditors: ["vscode"] })).toBe(true);
+  });
+
+  it("requires an editor when the WSL environment is primary", () => {
+    expect(
+      shouldShowOpenInPicker({
+        activeProjectName: "Project",
+        activeThreadEnvironmentId: primary,
+        primaryEnvironmentId: primary,
+        hostEnvironmentId: null,
+        remoteOpenMode: "local-exec",
+        availableEditors: [],
+        isDesktopWslBackend: true,
+      }),
+    ).toBe(false);
   });
 });
