@@ -58,7 +58,10 @@ if (window.parent !== window || window.ReactNativeWebView) {
   window.addEventListener(
     "keydown",
     (event) => {
-      if (event.key !== "Escape" || event.isComposing) return;
+      if (event.isComposing) return;
+      // Firefox reports Select All again when everything is already selected.
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "a") dismissed = null;
+      if (event.key !== "Escape") return;
       dismissed = ends();
       dismiss(false);
     },
