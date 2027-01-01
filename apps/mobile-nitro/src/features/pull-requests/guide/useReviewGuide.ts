@@ -46,13 +46,16 @@ export function useReviewGuide(params: PullRequestParams, visible = true) {
   const [starting, setStarting] = useState(false);
   const [startError, setStartError] = useState<string | null>(null);
   const pending = useRef(false);
-  const running = starting || reviewGuideState(data).running;
+  // A failed read retains the last run, which may already have finished.
+  const running = starting || (error === null && reviewGuideState(data).running);
 
-  // Polls the server while the guide is on screen and an agent is writing it.
+  // Refresh on reveal. Stopping the poll after a failed read must not immediately retry it.
   useEffect(() => {
-    if (!enabled || !visible) return;
-    appAtomRegistry.refresh(guideAtom);
-    if (!running) return;
+    if (enabled && visible) appAtomRegistry.refresh(guideAtom);
+  }, [enabled, visible, guideAtom]);
+
+  useEffect(() => {
+    if (!enabled || !visible || !running) return;
     const timer = setInterval(() => {
       // Refreshing interrupts an in-flight read, so a read slower than the interval would never land.
       if (appAtomRegistry.get(guideAtom).waiting) return;
