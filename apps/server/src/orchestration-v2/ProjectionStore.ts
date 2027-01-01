@@ -13951,17 +13951,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         SELECT thread_id FROM (
           SELECT t.thread_id
           FROM orchestration_v2_projection_threads t
-            INDEXED BY orchestration_v2_projection_threads_root_thread_idx
-          WHERE ${indexedField("$.lineage.rootThreadId")} = (
-              SELECT json_extract(member.payload_json, '$.lineage.rootThreadId')
-              FROM orchestration_v2_projection_threads member
-              WHERE member.thread_id = ${familyOf}
-            )
-            AND t.deleted_at IS NULL
+            -- Holds every field read here, so a subagent with many siblings parses no payloads.
+            INDEXED BY orchestration_v2_projection_threads_active_shell_idx
+          WHERE t.deleted_at IS NULL
             AND t.archived_at IS NULL
-            AND json_extract(t.payload_json, '$.lineage.parentThreadId') = ${familyOf}
-            AND json_extract(t.payload_json, '$.lineage.relationshipToParent') = 'subagent'
-            AND json_extract(t.payload_json, '$.lineage.sideChat') IS NOT 1
+            AND ${indexedField("$.lineage.parentThreadId")} = ${familyOf}
+            AND ${indexedField("$.lineage.relationshipToParent")} = 'subagent'
+            AND ${indexedField("$.lineage.sideChat")} IS NOT 1
             AND t.thread_id NOT IN (SELECT value FROM json_each(${related}))
           LIMIT 1
         )
