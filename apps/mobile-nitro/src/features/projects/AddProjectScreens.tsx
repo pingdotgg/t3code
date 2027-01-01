@@ -118,11 +118,12 @@ function Field(props: {
           {...(props.inputRef === undefined ? {} : { ref: props.inputRef })}
           defaultValue={props.defaultValue}
           placeholder={props.placeholder}
-          onBeforeTextChange={({ text, proposedText }) => {
+          onBeforeTextChange={({ text, proposedText, replacement }) => {
             if (props.disabled === true) return text;
-            const next = props.resolveEdit?.(text, proposedText) ?? proposedText;
+            if (!props.resolveEdit) return proposedText;
+            const next = props.resolveEdit(text, proposedText);
             // Nitro skips onTextChanged when a paste resolves back to the displayed path.
-            if (next === text && proposedText !== text) props.onChange(next);
+            if (next === text && (proposedText !== text || replacement)) props.onChange(next);
             return next;
           }}
           onTextChanged={(change) => props.onChange(change.text)}
@@ -408,23 +409,26 @@ function usePathInput(environment: AddProjectEnvironment | null, cloneDirectoryP
     cloneDirectoryPath,
   );
   const [paths, setPaths] = useState<ReadonlyMap<EnvironmentId, string>>(new Map());
-  const editedPath = environment ? paths.get(environment.environmentId) : undefined;
-  const path = editedPath ?? seed;
+  const latestPaths = useRef(paths);
+  const environmentId = environment?.environmentId;
+  const path = (environment && paths.get(environment.environmentId)) ?? seed;
   const inputRef = useRef<TextInputRef>(null);
 
-  // A lazy list cell can mount with an older defaultValue after the host settings arrive.
-  const defaultPath = editedPath === undefined ? seed : undefined;
+  // A queued list row can attach after an edit, before React renders the updated paths.
   const attachInput = useCallback(
     (input: TextInputRef | null) => {
       inputRef.current = input;
-      if (defaultPath !== undefined) input?.setText(defaultPath);
+      if (environmentId !== undefined) {
+        input?.setText(latestPaths.current.get(environmentId) ?? seed);
+      }
     },
-    [defaultPath],
+    [environmentId, seed],
   );
 
   const commit = (next: string) => {
-    if (environment === null) return;
-    setPaths((current) => new Map(current).set(environment.environmentId, next));
+    if (environmentId === undefined) return;
+    latestPaths.current = new Map(latestPaths.current).set(environmentId, next);
+    setPaths(latestPaths.current);
   };
   /** A folder picked in the browser, written into the field too. */
   const browseTo = (next: string) => {
