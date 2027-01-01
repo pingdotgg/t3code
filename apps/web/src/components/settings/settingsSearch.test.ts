@@ -5,6 +5,7 @@ import {
   filterAvailableSettingsSearchItems,
   getSettingsSearchTargetScope,
   isSettingsSearchScopeAvailable,
+  movedSettingsPath,
   searchSettings,
   SETTINGS_NAV_LABELS,
   SETTINGS_SECTION_LABELS,
@@ -108,6 +109,7 @@ describe("searchSettings", () => {
         "git-fetch-interval",
       ]);
     }
+    expect(ids("microphone shortcut")).toContain("dictation-shortcut-mode");
     expect(ids("recognition")).toEqual(
       expect.arrayContaining([
         "speech-translate-to-english",
@@ -211,7 +213,16 @@ describe("searchSettings", () => {
       )
       .map((item) => item.id);
 
-    expect(blockedInAllScope).toEqual(["worktree-fast-checkout"]);
+    expect(blockedInAllScope).toEqual([]);
+  });
+
+  it("follows settings that left Labs", () => {
+    expect(movedSettingsPath("/settings/labs", "boring-sidebar")).toBe("/settings/general");
+    expect(movedSettingsPath("/settings/labs", "worktree-fast-checkout")).toBe(
+      "/settings/worktrees",
+    );
+    expect(movedSettingsPath("/settings/labs", "")).toBeNull();
+    expect(movedSettingsPath("/settings/labs", "guest-links")).toBeNull();
   });
 
   it("opens commit and pull request writing targets from project and checkout scopes", () => {
