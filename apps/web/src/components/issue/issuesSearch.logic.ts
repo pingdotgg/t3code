@@ -50,6 +50,15 @@ export const issuesSearchFromUrl = (raw: Record<string, unknown>): IssuesSearch 
   key: bounded(raw.key),
 });
 
+export const clearedIssueSelection = {
+  selectedEnvironmentId: undefined,
+  selectedProjectId: undefined,
+  selectedHost: undefined,
+  tracker: undefined,
+  scope: undefined,
+  key: undefined,
+} as const satisfies Partial<Record<keyof IssuesSearch, undefined>>;
+
 /**
  * One choice per project: projects on one repository can read different Linear teams. Scratch
  * projects stay, since Settings can bind one to a Linear team.
