@@ -4276,7 +4276,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         const id = "sh_gap";
         const command = "sleep 1; echo done";
         const ended = shellInfo(id, { command, status: "exited", exit: 0 });
-        const gate = makeProviderReplayGate(["stream-down"]);
+        const gate = makeProviderReplayGate(["stream-down", "child-report"]);
         const offers =
           yield* Queue.unbounded<ProviderContinuationRequests.ProviderContinuationRequest>();
         const assistant = (messageId: string, text: string, created: number) => ({
@@ -4296,6 +4296,20 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           text: `<background-result kind="shell" id="${shellID}" state="completed" command="${command}">\ndone\n\n</background-result>`,
           description: command,
           metadata: { source: "shell", shellID, jobID: shellID, state: "completed", exit: 0 },
+        });
+        const CHILD_B = "ses_f1485c529ffeBBBBBBBBBBBBBB";
+        // The run launched both subagents, and only the second one's report is in history.
+        const launched = (callId: string, sessionID: string, description: string) => ({
+          type: "tool",
+          id: callId,
+          name: "subagent",
+          time: { created: 5, completed: 5 },
+          state: {
+            status: "completed",
+            input: { description, prompt: "work", background: true },
+            content: [{ type: "text", text: "Working." }],
+            metadata: { sessionID, status: "running" },
+          },
         });
         const { harness, thread } = yield* openResumed(
           [
@@ -4332,8 +4346,23 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
                 idleMsg("msg_external_idle", "succeeded", 9),
                 assistant("msg_assistant_external", "Two files.", 8),
                 userMsg("msg_external", "What changed?", 7),
+                {
+                  id: "msg_report_child",
+                  time: { created: 7 },
+                  type: "synthetic",
+                  sessionID: SESSION,
+                  text: "B_OK",
+                  metadata: { source: "subagent", childID: CHILD_B, state: "completed" },
+                },
                 idleMsg("msg_wake", "succeeded", 6),
-                assistant("msg_assistant_wake", "It is done.", 5),
+                {
+                  ...assistant("msg_assistant_wake", "It is done.", 5),
+                  content: [
+                    launched("call-open", CHILD, "Open"),
+                    launched("call-reported", CHILD_B, "Reported"),
+                    { type: "text", text: "It is done." },
+                  ],
+                },
                 report("msg_report", id, 4),
                 idleMsg("msg_idle_first", "succeeded", 3),
                 assistant("msg_assistant", "Started it.", 2),
@@ -4356,14 +4385,22 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
             execStart(),
             textEnded("msg_assistant_later", "One more thing."),
             execEnd("evt_later"),
+            modelSel(SESSION, "buffered"),
+            ...[CHILD, CHILD_B].flatMap((child) => [
+              ...req("session.update", { sessionID: child, permissions: "<any>" }),
+              ...instructionsPut(child),
+            ]),
+            ev("session.execution.succeeded", { sessionID: "ses_unrelated" }, "child-report"),
+            subagentReport("msg_report_open", "A_OK"),
           ],
           { version: "2.2.1", replayGate: gate, processExit: Effect.never },
         ).pipe(offerLayer((request) => Queue.offer(offers, request).pipe(Effect.asVoid)));
         assert.equal((yield* thread.turn("hi")).terminal.status, "completed");
         gate.release("stream-down");
+        // Every buffered event is read before the first continuation starts.
         yield* harness.awaitEventOf(
-          "turn_item.updated",
-          (e) => e.turnItem.type === "command_execution" && e.turnItem.status === "completed",
+          "provider_thread.updated",
+          (e) => e.providerThread.nativeMetadata?.modelSelection?.model === "opencode/buffered",
         );
         for (const [suffix, answer] of [
           ["wake", "It is done."],
@@ -4383,6 +4420,17 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           "assistant_message: One more thing.",
         ]);
         assert.equal(yield* Queue.size(offers), 0);
+        const subagents = () => harness.subagents().map((s) => [s.title, s.status, s.result]);
+        assert.deepEqual(subagents(), [
+          ["Open", "running", null],
+          ["Reported", "completed", "B_OK"],
+        ]);
+        gate.release("child-report");
+        yield* harness.awaitEventOf(
+          "subagent.updated",
+          (e) => e.subagent.title === "Open" && e.subagent.status === "completed",
+        );
+        assert.deepEqual(subagents()[0], ["Open", "completed", "A_OK"]);
       }),
   );
 
