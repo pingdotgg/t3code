@@ -772,7 +772,10 @@ export const make = Effect.gen(function* () {
       // Signing took longer than this socket may be late.
       if (ticketOpens) return Option.none();
       headerToken = dpopToken(prepared);
-      const session = yield* sessions.connect(prepared).pipe(Scope.provide(socketScope));
+      const trusted = yield* Deferred.make<void, ConnectionAttemptError>();
+      const session = yield* sessions
+        .connect(prepared, reading === undefined ? undefined : Deferred.await(trusted))
+        .pipe(Scope.provide(socketScope));
       if (reading === undefined) {
         yield* expose(prepared, session);
         yield* session.socketOpened;
@@ -780,19 +783,25 @@ export const make = Effect.gen(function* () {
       }
       // Shown as soon as the descriptor is here, so that the thread list is asked for beside the
       // config. After a failed read the ticket path takes over and says what went wrong.
-      const checked = yield* Fiber.join(reading).pipe(
-        Effect.flatMap((descriptor) => expose({ ...prepared, descriptor }, session)),
-        Effect.tapError(() => Scope.close(socketScope, Exit.void)),
-        Effect.forkIn(headerScope, { startImmediately: true }),
+      const checked = yield* Effect.gen(function* () {
+        // A socket that ended meanwhile is not shown.
+        const descriptor = yield* Effect.raceFirst(Fiber.join(reading), session.closed);
+        first = { prepared: { ...prepared, descriptor }, session };
+        if (!ticketOpens) yield* expose(first.prepared, session);
+      }).pipe(
+        Effect.onExit((exit) => Deferred.done(trusted, Exit.asVoid(exit))),
+        Effect.forkIn(socketScope, { startImmediately: true }),
+      );
+      yield* Fiber.await(checked).pipe(
+        Effect.flatMap((exit) =>
+          Exit.isFailure(exit) ? Scope.close(socketScope, Exit.void) : Effect.void,
+        ),
+        Effect.forkIn(headerScope),
       );
       yield* session.socketOpened.pipe(
         Effect.raceFirst(Fiber.join(checked).pipe(Effect.andThen(Effect.never))),
       );
-      const ready = Effect.all([Fiber.join(checked), session.ready], {
-        concurrency: "unbounded",
-        discard: true,
-      });
-      return Option.some<RouteConnection>({ prepared, session: { ...session, ready } });
+      return Option.some({ prepared, session } satisfies RouteConnection);
     }).pipe(
       // The address may be another machine's now, so a token that has not arrived stays here. The
       // ticket path sends none after its request.

@@ -966,11 +966,19 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
       aliasOrigins: [moved],
       dpopEnabled: true,
     });
+    const kept = { configs: 0 };
     const story = Story.make({
       name,
       connection: { directWebSocketHeaders: "dpop" },
       initialCloudAccount: { accountId: "account-1" },
       hosts: [box],
+      seedStorage: (storage) => {
+        storage.serverConfigs = {
+          keepServerConfigs: () => () => {
+            kept.configs += 1;
+          },
+        };
+      },
     });
     const saved = [
       Story.Relay.linkHost(box),
@@ -989,7 +997,7 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
           state.host(box).sockets.map(({ headers }) => (headers ? "headers" : "ticket")),
         ).toEqual(kinds);
       });
-    return { tunnel, moved, box, story, saved, reconnect, expectSockets };
+    return { tunnel, moved, box, kept, story, saved, reconnect, expectSockets };
   };
 
   it.effect(
@@ -1121,7 +1129,7 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
   it.effect(
     "a header socket on a T3 Connect tunnel is dropped when another environment or protocol answers",
     () => {
-      const { tunnel, moved, box, story, saved, reconnect } = tunnelHost("tunnel-identity");
+      const { tunnel, moved, box, kept, story, saved, reconnect } = tunnelHost("tunnel-identity");
       return story(
         ...saved,
         Connection.seedServerConfigCache(box),
@@ -1132,11 +1140,13 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
           endpoint: { httpBaseUrl: moved, wsBaseUrl: moved.replace("https", "wss") },
         }),
         ...reconnect,
+        Story.settle(20),
         Story.advance("50 millis"),
-        Story.do("the synced socket is not shown", (state) =>
+        Story.do("the synced socket is not shown, and its config is not kept", (state) =>
           Effect.gen(function* () {
             expect(state.host(box).sockets[1]!.readyState).toBe(FakeWebSocket.OPEN);
             expect(yield* state.currentPrepared(box.environmentId)).toBeUndefined();
+            expect(kept.configs).toBe(1);
           }),
         ),
         Connection.stepUntil(box, { step: "100 millis", maxSteps: 10, connected: true }),
@@ -1144,6 +1154,7 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
         Auth.expectCounts(box, { relayConnectsDelta: 1 }),
         Story.do("the socket to the other environment was closed", (state) => {
           expect(state.host(box).sockets[1]!.readyState).toBe(FakeWebSocket.CLOSED);
+          expect(kept.configs).toBe(2);
         }),
 
         Connection.setEndpoint(box, { origin: moved, httpDelay: "100 millis" }),
@@ -1155,6 +1166,37 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
       );
     },
   );
+
+  it.effect("a descriptor that arrives after its header socket failed shows nothing", () => {
+    const { box, story, saved, reconnect } = tunnelHost("tunnel-late-descriptor");
+    const answer = Deferred.makeUnsafe<void>();
+    return story(
+      ...saved,
+      Story.do("the first descriptor is late", (state) => {
+        const host = state.host(box);
+        host.setHttpHandler("/.well-known/t3/environment", () => {
+          host.setHttpHandler("/.well-known/t3/environment", undefined);
+          return Deferred.await(answer).pipe(Effect.as(Response.json(host.descriptor)));
+        });
+      }),
+      Auth.setHostFault(box, { wsTicket: { status: "slow", delay: "500 millis" } }),
+      ...reconnect,
+      Story.settle(20),
+      // It had its config already, and the ticket is asked for without waiting for the descriptor.
+      Story.Host.dropSockets(box, { code: 1012 }),
+      Story.advance("100 millis"),
+      Auth.expectCounts(box, { wsTicketFetchesDelta: 1 }),
+      Story.do("the descriptor arrives", () => Deferred.succeed(answer, undefined)),
+      Story.settle(20),
+      Story.do("the closed socket stays hidden", (state) =>
+        Effect.map(state.currentPrepared(box.environmentId), (prepared) => {
+          expect(prepared).toBeUndefined();
+        }),
+      ),
+      Connection.stepUntil(box, { step: "100 millis", maxSteps: 10, connected: true }),
+      Connection.expectState(box, { phase: "connected" }),
+    );
+  });
 
   it.effect(
     "a saved T3 Connect token goes in no header once the account changed or to another host",

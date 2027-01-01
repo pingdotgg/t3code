@@ -350,6 +350,8 @@ export class RpcSessionFactory extends Context.Service<
   {
     readonly connect: (
       connection: PreparedConnection,
+      /** The config is asked for at once, and applied only after this succeeds. */
+      checked?: Effect.Effect<void, ConnectionAttemptError>,
     ) => Effect.Effect<RpcSession, ConnectionAttemptError, Scope.Scope>;
   }
 >()("@t3tools/client-runtime/rpc/session/RpcSessionFactory") {}
@@ -521,7 +523,10 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
     return rest;
   };
 
-  const connect = Effect.fnUntraced(function* (connection: PreparedConnection) {
+  const connect = Effect.fnUntraced(function* (
+    connection: PreparedConnection,
+    checked?: Effect.Effect<void, ConnectionAttemptError>,
+  ) {
     const serverConfigInput = serverConfigInputFor(connection.target);
     const sessionWireSubscriptionInput = normalizedSubscriptionInput(serverConfigInput);
     const configs = Option.getOrUndefined(cacheStore);
@@ -914,6 +919,9 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
         );
       }),
     ).pipe(
+      checked === undefined
+        ? (stream) => stream
+        : Stream.tap(() => Effect.raceFirst(checked, Deferred.await(disconnected))),
       Stream.runForEach((event) =>
         Effect.gen(function* () {
           const isInitialConfig =
