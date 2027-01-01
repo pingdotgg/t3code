@@ -588,9 +588,9 @@ describe("source file line selection", () => {
     await point("pointerup", 3);
 
     await vi.waitFor(() =>
-      expect(
-        screen.container.querySelector('textarea[aria-label="Comment on lines L1 to L3"]'),
-      ).not.toBeNull(),
+      expect(screen.container.querySelector("textarea")?.getAttribute("aria-label")).toBe(
+        "Comment on lines L1 to L3",
+      ),
     );
   });
 });
@@ -665,6 +665,58 @@ describe("source file scroll", () => {
 
     await vi.waitFor(() => expect(scroller()?.scrollTop).toBeGreaterThan(0));
     expect(scroller()?.scrollTop).toBe(9000);
+  });
+
+  it.each([
+    { label: "short lines", wraps: false },
+    { label: "a wrapped line that fills the view", wraps: true },
+  ])("types in view after reopening a line link scrolled to $label", async ({ wraps }) => {
+    using _settings = setup();
+    const style = document.createElement("style");
+    style.textContent = appCss;
+    document.head.append(style);
+    using _style = { [Symbol.dispose]: () => style.remove() };
+    await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["typescript"] });
+    const lines = Array.from({ length: 2000 }, (_, i) => `const line${i} = ${i};`);
+    if (wraps) lines[9] = `// ${"wrapped words ".repeat(2000)}`;
+    const contents = lines.join("\n");
+    const relativePath = `typed-${wraps}.ts`;
+    state.file = { relativePath, contents, byteLength: contents.length, truncated: false };
+    const linkedFile = () => (
+      <div style={{ height: 400, width: 600, display: "flex", flexDirection: "column" }}>
+        {filePreview(relativePath, null, { line: wraps ? 1 : 200, requestId: 1 })}
+      </div>
+    );
+    const scroller = () => document.querySelector<HTMLElement>(".file-preview-virtualizer");
+    const row = (line: number) =>
+      document.querySelector("diffs-container")?.shadowRoot?.querySelector(`[data-line="${line}"]`);
+
+    await using screen = await render(linkedFile());
+    await vi.waitFor(() => expect(row(wraps ? 10 : 200)).toBeTruthy());
+    scroller()!.dispatchEvent(new WheelEvent("wheel"));
+    const scrolled = wraps ? 3000 : 9000;
+    await vi.waitFor(() => {
+      scroller()!.scrollTop = scrolled;
+      expect(scroller()!.scrollTop).toBe(scrolled);
+      expect(row(wraps ? 10 : 460)).toBeTruthy();
+    });
+
+    await screen.rerender(<div />);
+    await vi.waitFor(() => expect(scroller()).toBeNull());
+    await screen.rerender(linkedFile());
+    document.querySelector<HTMLElement>("[data-file-content-focus]")!.focus();
+    await vi.waitFor(() => expect(deepActiveElement()?.matches("[data-content]")).toBe(true));
+    await vi.waitFor(() => expect(scroller()?.scrollTop).toBe(scrolled));
+    await userEvent.keyboard("@");
+
+    await vi.waitFor(() => expect(state.optimistic?.contents).toContain("@"));
+    const typedAt = state.optimistic!.contents.indexOf("@");
+    const typedLine = contents.slice(0, typedAt).split("\n").length;
+    const view = scroller()!.getBoundingClientRect();
+    const edited = row(typedLine)!.getBoundingClientRect();
+    expect(edited.top).toBeLessThan(view.bottom);
+    expect(edited.bottom).toBeGreaterThan(view.top);
+    expect(scroller()!.scrollTop).toBe(scrolled);
   });
 
   it("centers a linked line in a scrolled read-only file, and again when the viewer is rebuilt", async () => {
