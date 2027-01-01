@@ -1,4 +1,6 @@
 // oxlint-disable effecttsgo/node-builtin-import -- fake systemd binaries live in a temp dir.
+import * as NodeChildProcess from "node:child_process";
+import * as NodeEvents from "node:events";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -661,6 +663,58 @@ describe("AgentScope service", () => {
         expect(yield* scope.oomKilled("a")).toBe(false);
       }),
     ),
+  );
+
+  it.live.skipIf(!NodeFS.existsSync("/proc/self/environ"))(
+    "without systemd, kills only the commands of the thread's own agent",
+    () =>
+      Effect.gen(function* () {
+        const start = (script: string, T3CODE_THREAD_ID: string, T3CODE_LISTENER_OWNER?: string) =>
+          Effect.acquireRelease(
+            Effect.sync(() =>
+              NodeChildProcess.spawn("/bin/sh", ["-c", script], {
+                env: { PATH: "/usr/bin:/bin", T3CODE_THREAD_ID, T3CODE_LISTENER_OWNER },
+                stdio: ["ignore", "pipe", "ignore"],
+                detached: true,
+              }),
+            ),
+            (child) => Effect.sync(() => child.exitCode ?? process.kill(-child.pid!, "SIGKILL")),
+          ).pipe(
+            Effect.tap((child) =>
+              Effect.promise(() => NodeEvents.EventEmitter.once(child.stdout, "data")),
+            ),
+          );
+        // The real process table is shared with any other run of this test.
+        const session = `session-${process.pid}`;
+        // Each exits by itself once its commands are gone, also the one that hides its environment.
+        const waits = "sleep 600 & env -i sh -c 'sleep 600; :' & echo ready; wait; exit 7";
+        const agent = yield* start(waits, "a", `${session}/1`);
+        const others = [
+          yield* start(waits, "b", `${session}/2`),
+          yield* start(waits, "a", `${session}-2`),
+          yield* start(waits, "a"),
+        ];
+        const exited = NodeEvents.EventEmitter.once(agent, "exit");
+        const scope = yield* make.pipe(
+          Effect.provideService(HostProcess.Platform, "linux"),
+          Effect.provideService(HostProcess.Environment, {}),
+        );
+        yield* scope.killCommands!({ threadId: "a", owner: session });
+        expect(yield* Effect.promise(() => exited)).toEqual([7, null]);
+        expect(others.map((child) => child.exitCode ?? child.signalCode)).toEqual([
+          null,
+          null,
+          null,
+        ]);
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          ServerConfig.layerTest(process.cwd(), { prefix: "t3-agent-scope-" }).pipe(
+            Layer.provideMerge(ProcessRunner.layer),
+            Layer.provideMerge(NodeServices.layer),
+          ),
+        ),
+      ),
   );
 });
 

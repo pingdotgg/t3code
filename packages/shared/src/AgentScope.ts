@@ -56,6 +56,15 @@ export interface AgentScopeShape {
    */
   readonly kill: (threadId: string) => Effect.Effect<boolean>;
   /**
+   * A frozen agent cannot end its commands, and without a scope or job they outlive it. This
+   * SIGKILLs those whose launch environment names the thread and the session's `listenerOwner`, so
+   * no other session may run under that owner meanwhile. The agent is left to its session's close.
+   */
+  readonly killCommands?: (input: {
+    readonly threadId: string;
+    readonly owner: string;
+  }) => Effect.Effect<void>;
+  /**
    * Where agents' memory can be read: the cgroup of the agents slice and of each
    * live agent scope, with the thread that owns it. Undefined without scopes.
    */

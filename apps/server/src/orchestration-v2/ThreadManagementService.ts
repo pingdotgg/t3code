@@ -2575,6 +2575,7 @@ const make = Effect.gen(function* () {
             // A promoted follow-up may not have marked its turn busy yet.
             keepIf: laterRunActive(providerSessionId),
             retireProcess: true,
+            killCommandsOf: input.threadId,
             reason: "manual_shutdown",
             detail: FORCE_STOP_REASON,
           })

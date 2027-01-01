@@ -1,4 +1,5 @@
 import * as NodeUtil from "node:util";
+import { listenerOwner } from "@t3tools/provider-core/server/listenerOwner";
 import { AgentScope } from "@t3tools/shared/AgentScope";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
@@ -372,6 +373,8 @@ export interface ProviderSessionManagerV2Shape {
     readonly keepIf?: Effect.Effect<boolean>;
     /** Also ends a process the provider would keep for its next session. */
     readonly retireProcess?: boolean;
+    /** Also kills the commands the session's agent runs for this thread, even if it is frozen. */
+    readonly killCommandsOf?: ThreadId;
     readonly reason: ProviderSessionReleaseReason;
     readonly detail?: string;
   }) => Effect.Effect<boolean, ProviderSessionManagerV2Error>;
@@ -2159,62 +2162,85 @@ export const layerWithOptions = (
         readonly keepIfBusyOtherThan?: OwnBusyTurns;
         readonly keepIf?: Effect.Effect<boolean>;
         readonly retireProcess?: boolean;
+        readonly killCommandsOf?: ThreadId;
         readonly gracefulSubscribers?: boolean;
         readonly eventStreamCause?: Cause.Cause<ProviderAdapter.ProviderAdapterError>;
-      }) =>
-        Effect.acquireUseRelease(
-          removeLiveEntry(input),
-          ([entry, releasedAt]) =>
-            Option.match(entry, {
+      }) => {
+        const endEntry = Effect.fnUntraced(function* (
+          entry: LiveSessionEntry,
+          releasedAt: DateTime.Utc,
+        ) {
+          // First, so a session opened while this one closes gets a new process.
+          if (input.retireProcess === true) {
+            yield* entry.runtime.retireProcess ?? Effect.void;
+          }
+          const detachedThread =
+            input.detachedThreadId === undefined
+              ? {}
+              : { detachedThreadId: input.detachedThreadId };
+          const releasedProviderThreads = yield* readReleasedProviderThreads({
+            entry,
+            reason: input.reason,
+            ...detachedThread,
+          });
+          if (input.cancelIdleFiber !== false) {
+            yield* cancelIdleFiber(entry.idleFiber);
+          }
+          const afterDrain = Effect.forEach(
+            releasedProviderThreads,
+            (thread) =>
+              writeReleasedToolCallEvents(thread, releasedAt).pipe(
+                Effect.andThen(writeReleasedSubagentEvents(thread, releasedAt)),
+              ),
+            { discard: true },
+          ).pipe(logReleaseFailure(input.providerSessionId));
+          let interrupted: ReadonlyArray<SessionSubscriber> = [];
+          if (input.gracefulSubscribers === true) {
+            yield* endSubscribers(entry, afterDrain);
+          } else if (input.reason === "server_shutdown") {
+            interrupted = yield* interruptSubscribers(entry);
+          } else {
+            yield* failSubscribers(
+              entry,
+              input.detail ?? `Provider session released: ${input.reason}.`,
+              afterDrain,
+              input.eventStreamCause,
+              input.detachedThreadId,
+            );
+          }
+          // Started before the kill: a follow-up needs the old process gone as soon as possible.
+          const closing = yield* closeScopeWithin(entry.scope, {
+            providerSessionId: input.providerSessionId,
+            reason: input.reason,
+          }).pipe(Effect.forkDetach({ startImmediately: true }));
+          if (input.killCommandsOf !== undefined && agentScope.killCommands !== undefined) {
+            yield* agentScope.killCommands({
+              threadId: input.killCommandsOf,
+              owner: listenerOwner(input.providerSessionId),
+            });
+          }
+          return { closing, detachedThread, interrupted, releasedProviderThreads };
+        });
+        const remove = Effect.gen(function* () {
+          const [entry, releasedAt] = yield* removeLiveEntry(input);
+          if (Option.isNone(entry)) return Option.none();
+          const ended = yield* Effect.exit(endEntry(entry.value, releasedAt));
+          return Option.some({ entry: entry.value, releasedAt, ended });
+        });
+        return Effect.acquireUseRelease(
+          // A session opened meanwhile would reuse the id that tells which commands to kill.
+          input.killCommandsOf === undefined
+            ? remove
+            : sessionOpen.withLock(input.providerSessionId, remove),
+          (removed) =>
+            Option.match(removed, {
               onNone: () => Effect.void,
-              onSome: (entry) =>
+              onSome: ({ entry, releasedAt, ended }) =>
                 Effect.gen(function* () {
-                  // First, so a session opened while this one closes gets a new process.
-                  if (input.retireProcess === true) {
-                    yield* entry.runtime.retireProcess ?? Effect.void;
-                  }
-                  const detachedThread =
-                    input.detachedThreadId === undefined
-                      ? {}
-                      : { detachedThreadId: input.detachedThreadId };
-                  const releasedProviderThreads = yield* readReleasedProviderThreads({
-                    entry,
-                    reason: input.reason,
-                    ...detachedThread,
-                  });
-                  if (input.cancelIdleFiber !== false) {
-                    yield* cancelIdleFiber(entry.idleFiber);
-                  }
-                  const afterDrain = Effect.forEach(
-                    releasedProviderThreads,
-                    (thread) =>
-                      writeReleasedToolCallEvents(thread, releasedAt).pipe(
-                        Effect.andThen(writeReleasedSubagentEvents(thread, releasedAt)),
-                      ),
-                    { discard: true },
-                  ).pipe(logReleaseFailure(input.providerSessionId));
-                  let interrupted: ReadonlyArray<SessionSubscriber> = [];
-                  if (input.gracefulSubscribers === true) {
-                    yield* endSubscribers(entry, afterDrain);
-                  } else if (input.reason === "server_shutdown") {
-                    interrupted = yield* interruptSubscribers(entry);
-                  } else {
-                    yield* failSubscribers(
-                      entry,
-                      input.detail ?? `Provider session released: ${input.reason}.`,
-                      afterDrain,
-                      input.eventStreamCause,
-                      input.detachedThreadId,
-                    );
-                  }
+                  const { closing, detachedThread, interrupted, releasedProviderThreads } =
+                    yield* ended;
                   const [closeExit] = yield* Effect.all(
-                    [
-                      closeScopeWithin(entry.scope, {
-                        providerSessionId: input.providerSessionId,
-                        reason: input.reason,
-                      }),
-                      awaitInterruptedSubscribers(entry, interrupted),
-                    ],
+                    [Fiber.join(closing), awaitInterruptedSubscribers(entry, interrupted)],
                     { concurrency: 2 },
                   );
                   const records = {
@@ -2244,10 +2270,10 @@ export const layerWithOptions = (
                   }),
                 ),
             }),
-          ([entry]) =>
-            Option.match(entry, {
+          (removed) =>
+            Option.match(removed, {
               onNone: () => Effect.void,
-              onSome: (entry) =>
+              onSome: ({ entry }) =>
                 // Revoke recorded credentials after process death, except those held by live replacements.
                 Ref.get(sessions).pipe(
                   Effect.flatMap((current) =>
@@ -2285,6 +2311,7 @@ export const layerWithOptions = (
           // The session has left the live map, so nothing else would finish an interrupted release.
           Effect.uninterruptible,
         );
+      };
 
       const releaseIfStillIdle = Effect.fn("ProviderSessionManager.releaseIfStillIdle")(
         function* (input: {
@@ -4663,6 +4690,7 @@ export const layerWithOptions = (
             },
             ...(input.keepIf === undefined ? {} : { keepIf: input.keepIf }),
             ...(input.retireProcess === undefined ? {} : { retireProcess: input.retireProcess }),
+            ...(input.killCommandsOf === undefined ? {} : { killCommandsOf: input.killCommandsOf }),
           });
           // Scope, not presence: open can install a replacement under the same id meanwhile, and
           // a kept entry is rewritten with the same scope.
