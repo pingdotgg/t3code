@@ -1,4 +1,5 @@
 import { graphemePrefix } from "@t3tools/shared/graphemes";
+import { resolveProjectScripts, setupProjectScript } from "@t3tools/shared/projectScripts";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { isAttachmentOnlyBootstrapPrompt } from "@t3tools/shared/composerContextReferences";
 import { CommandId, type MessageId, type RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
@@ -189,6 +190,7 @@ const make = Effect.gen(function* () {
       requestId: CommandId,
       projectId: OrchestrationV2AppThread["projectId"],
       worktree: string | null,
+      blockingSetup: boolean,
     ) {
       const { thread, runs } = yield* threads.getThreadRecords(threadId, ["runs"], {
         runForMessageId: messageId,
@@ -200,7 +202,9 @@ const make = Effect.gen(function* () {
         thread.titleRegeneration?.requestId !== requestId ||
         thread.projectId !== projectId ||
         thread.worktreePath !== worktree ||
-        (workspace?.type === "existing_worktree" && workspace.worktreePath !== worktree) ||
+        // Existing worktrees release the run without observing script completion.
+        (workspace?.type === "existing_worktree" &&
+          (blockingSetup || workspace.worktreePath !== worktree)) ||
         (workspace?.type === "worktree" && worktree === null) ||
         (worktree !== null &&
           (run?.status === "preparing" || (run?.startedAt === null && run.completedAt !== null)))
@@ -300,12 +304,17 @@ const make = Effect.gen(function* () {
           ? {
               resolveNamingBackup: (failure: TextGenerationError) => {
                 refusal = failure;
+                const scripts = resolveProjectScripts(settings, {
+                  id: projection.thread.projectId,
+                  scripts: project.value.scripts,
+                });
                 return initialRunModel(
                   input.threadId,
                   kind.messageId,
                   input.requestId,
                   projection.thread.projectId,
                   worktreeExists ? worktreePath : null,
+                  setupProjectScript(scripts)?.async === false,
                 );
               },
             }
