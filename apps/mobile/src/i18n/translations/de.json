@@ -8735,5 +8735,7 @@
   "090873a9148d7a14": "Verwende höchstens 48 Zeichen.",
   "e16b34af251301d1": "Ein anderes Design hat diesen Namen.",
   "b1735c6043d3add0": ["Gib eine Farbe ein, zum Beispiel ", ["example"], "."],
-  "3bc863e1b606f92e": "JSON einfügen"
+  "3bc863e1b606f92e": "JSON einfügen",
+  "da7f101b5fff35ed": "Nur Hintergrunddienste und die Desktop-App können sich selbst aktualisieren.",
+  "d1b8b8bb723d2bdd": "Updates installieren, wenn nichts läuft und die App 10 Minuten lang nicht benutzt wurde. Nach 72 Stunden Wartezeit halten kürzliche Nutzung, Terminalbefehle und geplante Aufgaben ein Update nicht mehr auf, aber es unterbricht nie einen Thread, der arbeitet oder auf eine Freigabe, eine Antwort oder eine Anmeldung wartet."
 }

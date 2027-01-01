@@ -11,8 +11,10 @@ import {
   resolveServerBackgroundActivitySettings,
   type ResolvedBackgroundActivitySettings,
 } from "@t3tools/shared/backgroundActivitySettings";
+import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Context from "effect/Context";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
@@ -37,6 +39,11 @@ export class BackgroundPolicy extends Context.Service<
     readonly shouldRunOpportunisticWork: Effect.Effect<boolean>;
     /** Host power and lock state only, for server-owned work that no client lease asks for. */
     readonly shouldRunHostWork: Effect.Effect<boolean>;
+    /**
+     * Time since any client last reported input (a mobile one: came to the foreground), on the
+     * monotonic clock.
+     */
+    readonly sinceLastClientInteraction: Effect.Effect<Duration.Duration>;
   }
 >()("t3/background/BackgroundPolicy") {}
 
@@ -217,6 +224,8 @@ export const make = Effect.fn("background.policy.make")(function* () {
   const hostPowerMonitor = yield* HostPowerMonitor.HostPowerMonitor;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const leasesRef = yield* Ref.make(new Map<string, ClientActivityLease>());
+  // Starts at boot: a client may have been in use right before a restart.
+  const lastClientInteractionNanosRef = yield* Ref.make(yield* Clock.monotonicTimeNanos);
 
   const backgroundActivitySettings = serverSettings.getSettings.pipe(
     Effect.map(resolveServerBackgroundActivitySettings),
@@ -253,7 +262,21 @@ export const make = Effect.fn("background.policy.make")(function* () {
       updatedAt: now,
       expiresAt,
     };
-    yield* Ref.update(leasesRef, (leases) => upsertClientActivityLease(leases, lease, now));
+    const previous = yield* Ref.modify(leasesRef, (leases) => {
+      const current = leases.get(leaseKey(lease));
+      return [
+        current !== undefined && isLeaseActive(current, now) ? current : undefined,
+        upsertClientActivityLease(leases, lease, now),
+      ] as const;
+    });
+    // Mobile clients report being in the foreground, not input, so only coming to the
+    // foreground counts as use; a phone left open on a desk does not hold updates back.
+    if (
+      input.recentlyInteracted &&
+      (input.clientKind !== "mobile" || previous?.recentlyInteracted !== true)
+    ) {
+      yield* Ref.set(lastClientInteractionNanosRef, yield* Clock.monotonicTimeNanos);
+    }
   });
 
   const removeRpcClient: BackgroundPolicy["Service"]["removeRpcClient"] = (
@@ -318,6 +341,11 @@ export const make = Effect.fn("background.policy.make")(function* () {
     shouldRunScopeWork,
     shouldRunOpportunisticWork,
     shouldRunHostWork,
+    sinceLastClientInteraction: Effect.zipWith(
+      Clock.monotonicTimeNanos,
+      Ref.get(lastClientInteractionNanosRef),
+      (now, last) => Duration.nanos(now - last),
+    ),
   });
 });
 

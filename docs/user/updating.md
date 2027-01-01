@@ -4,6 +4,16 @@ On web or desktop hover over **Update** in the sidebar to preview affected apps,
 
 Use **Settings → Environments** for a single server or **Settings → Providers → Update** for one agent. Running chats keep their CLI until the session ends. On mobile use **Update all** in either section and the app store for the app itself.
 
+## Automatic updates
+
+**Settings → Maintenance → Automatic updates** is on by default for the desktop app and background services (`t3 service install`). Once a release is downloaded, T3 Code installs it when no thread, workflow or terminal command is running, no scheduled task is about to start and nobody has used T3 Code for 10 minutes. The desktop app also waits until the computer has been idle.
+
+- Machines that are always on download releases in advance. Others download when you choose to update.
+- After 72 hours, recent use, terminal commands and scheduled tasks no longer hold an update back. Working threads, workflows, browser recordings and threads waiting for an approval, answer or sign-in always do.
+- The desktop app does not install on its own while it runs another backend, such as WSL.
+- A background service rolls back a release that fails to start and does not try it again automatically.
+- `npx` and foreground `t3` runs cannot update themselves.
+
 ## Switch between Stable and Nightly
 
 In the desktop app, change **Settings → About → Update track** to switch connected machines together.

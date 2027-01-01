@@ -45,6 +45,11 @@ export class HeldHooks extends Context.Service<
       readonly environmentId: string;
       readonly environmentPublicKey: string;
     }) => Effect.Effect<boolean, PersistenceError | HookInbox.HookInboxError>;
+    readonly holdForRestart: (input: {
+      readonly environmentId: string;
+      readonly environmentPublicKey: string;
+      readonly untilMs: number;
+    }) => Effect.Effect<void, PersistenceError | HookInbox.HookInboxError>;
   }
 >()("t3code-relay/hooks/HeldHooks") {}
 
@@ -122,7 +127,15 @@ const make = Effect.gen(function* () {
     return pending;
   });
 
-  return HeldHooks.of({ resolveEndpoint, setHoldWhileOffline, wake });
+  const holdForRestart: HeldHooks["Service"]["holdForRestart"] = Effect.fn(
+    "relay.hooks.hold_for_restart",
+  )(function* (input) {
+    for (const endpointKey of yield* ownEndpointKeys(input)) {
+      yield* inbox.holdForRestart({ endpointKey, untilMs: input.untilMs });
+    }
+  });
+
+  return HeldHooks.of({ resolveEndpoint, setHoldWhileOffline, wake, holdForRestart });
 });
 
 export const layer = Layer.effect(HeldHooks, make);

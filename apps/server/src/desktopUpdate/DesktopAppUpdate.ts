@@ -40,16 +40,21 @@ export class DesktopAppUpdate extends Context.Service<
   DesktopAppUpdate,
   {
     readonly available: boolean;
+    /** The release the desktop app has on disk, ready to install. */
+    readonly downloadedVersion: Effect.Effect<string | undefined>;
     readonly run: (
       reportProgress: (
         stage: ServerSelfUpdateProgressStage,
       ) => Effect.Effect<void, ServerSelfUpdateError>,
       target?: DesktopTelemetryReceiver.DesktopUpdateTarget,
+      automatic?: boolean,
     ) => Effect.Effect<ServerSelfUpdateResult, ServerSelfUpdateError>;
     /** Success stops the server; returns only on installation failure or timeout. */
     readonly commit: (
       requestId: string,
       onHandoffAccepted?: () => Effect.Effect<void>,
+      /** An automatic update: the desktop refuses it while other backends run. */
+      automatic?: boolean,
     ) => Effect.Effect<never, ServerSelfUpdateError>;
   }
 >()("t3/desktopUpdate/DesktopAppUpdate") {}
@@ -152,7 +157,7 @@ export const make = Effect.fn("desktopUpdate.desktopAppUpdate.make")(function* (
   });
 
   const run: DesktopAppUpdate["Service"]["run"] = Effect.fn("desktopUpdate.desktopAppUpdate.run")(
-    function* (reportProgress, target) {
+    function* (reportProgress, target, automatic) {
       if (!available) {
         return yield* failWith(
           "This server was not started by the T3 Code desktop app, so it cannot drive a desktop update.",
@@ -174,7 +179,7 @@ export const make = Effect.fn("desktopUpdate.desktopAppUpdate.make")(function* (
           // Subscribe before requesting to catch fast reports.
           const { changes } = yield* receiver.desktopUpdates;
           yield* receiver
-            .requestDesktopUpdate(requestId, target)
+            .requestDesktopUpdate(requestId, target, automatic)
             .pipe(
               Effect.mapError((error) =>
                 failWith("Could not reach the T3 Code desktop app on this machine.", error),
@@ -201,7 +206,7 @@ export const make = Effect.fn("desktopUpdate.desktopAppUpdate.make")(function* (
 
   const commit: DesktopAppUpdate["Service"]["commit"] = Effect.fn(
     "desktopUpdate.desktopAppUpdate.commit",
-  )(function* (requestId, onHandoffAccepted = () => Effect.void) {
+  )(function* (requestId, onHandoffAccepted = () => Effect.void, automatic) {
     if (!available) {
       return yield* failWith("This server cannot commit a desktop app update.");
     }
@@ -213,7 +218,7 @@ export const make = Effect.fn("desktopUpdate.desktopAppUpdate.make")(function* (
           onSome: (report) => Stream.concat(Stream.make(report), changes),
         });
         yield* Effect.uninterruptible(
-          receiver.commitDesktopUpdate(requestId).pipe(
+          receiver.commitDesktopUpdate(requestId, automatic).pipe(
             Effect.mapError((error) => failWith("Could not reach the T3 Code desktop app.", error)),
             Effect.tap(() => onHandoffAccepted()),
           ),
@@ -239,7 +244,11 @@ export const make = Effect.fn("desktopUpdate.desktopAppUpdate.make")(function* (
     );
   });
 
-  return DesktopAppUpdate.of({ available, run, commit });
+  const downloadedVersion = Effect.scoped(receiver.desktopUpdates).pipe(
+    Effect.map(({ latest }) => Option.getOrUndefined(latest)?.state.downloadedVersion ?? undefined),
+  );
+
+  return DesktopAppUpdate.of({ available, downloadedVersion, run, commit });
 });
 
 export const layer = Layer.effect(DesktopAppUpdate, make());

@@ -72,15 +72,18 @@ export class ServerSelfUpdate extends Context.Service<
   ServerSelfUpdate,
   {
     readonly update: (
-      input: ServerSelfUpdateInput,
+      input: ServerSelfUpdateInput & { readonly automatic?: true },
       reportProgress?: (
         stage: ServerSelfUpdateProgressStage,
       ) => Effect.Effect<void, ServerSelfUpdateError>,
       onHandoffAccepted?: () => Effect.Effect<void>,
     ) => Effect.Effect<ServerSelfUpdateResult, ServerSelfUpdateError>;
+    /** The newer release already downloaded in the background, ready to install. */
+    readonly stagedVersion: Effect.Effect<string | undefined>;
     readonly commitDesktopUpdate: (
       requestId: string,
       onHandoffAccepted?: () => Effect.Effect<void>,
+      automatic?: boolean,
     ) => Effect.Effect<never, ServerSelfUpdateError>;
   }
 >()("t3/cloud/selfUpdate/ServerSelfUpdate") {}
@@ -220,10 +223,14 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
       const unsafeCrossing = input.channel === undefined ? null : crossesTrackUnsafely(input);
       if (unsafeCrossing !== null) return yield* failWith(unsafeCrossing);
       if (desktopAppUpdate.available) {
-        return yield* desktopAppUpdate.run(reportProgress, {
-          targetVersion: input.targetVersion,
-          ...(input.channel === undefined ? {} : { channel: input.channel }),
-        });
+        return yield* desktopAppUpdate.run(
+          reportProgress,
+          {
+            targetVersion: input.targetVersion,
+            ...(input.channel === undefined ? {} : { channel: input.channel }),
+          },
+          input.automatic,
+        );
       }
       return yield* failWith(
         "This server is managed by the T3 Code desktop app on its machine; update the desktop app to update it.",
@@ -330,6 +337,7 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
   });
 
   const channel = cliReleaseChannelOf(packageJson.version);
+  let staged: string | undefined;
   if (
     capability === "boot-service" &&
     launcher.protocol !== undefined &&
@@ -337,7 +345,6 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
     channel !== "preview" &&
     managedUpdateRefusal(policy.document, channel) === undefined
   ) {
-    let staged: string | undefined;
     // A refused runtime is deleted, so staging it again would download it every hour.
     let refused: string | undefined;
     // Releases from before `untilRestart` do not say whether a refusal lasts. They check the
@@ -398,9 +405,13 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
 
   return ServerSelfUpdate.of({
     update,
+    stagedVersion:
+      capability === "desktop-managed"
+        ? desktopAppUpdate.downloadedVersion
+        : Effect.sync(() => staged),
     commitDesktopUpdate: Effect.fn("ServerSelfUpdate.commitDesktopUpdate")(
-      function (requestId, onHandoffAccepted) {
-        return desktopAppUpdate.commit(requestId, onHandoffAccepted);
+      function (requestId, onHandoffAccepted, automatic) {
+        return desktopAppUpdate.commit(requestId, onHandoffAccepted, automatic);
       },
     ),
   });

@@ -14153,5 +14153,11 @@
   "b6a3887f9f88accc": ["Różnie · połączono na ", ["count"], " z ", ["total"]],
   "48f84d1e9a268072": ["Różnie · zalogowano na ", ["count"], " z ", ["total"]],
   "e093287cf174e3bb": "Brak uprawnień do zmiany",
-  "2b2a670d42a82cb0": "Wyłączone"
+  "2b2a670d42a82cb0": "Wyłączone",
+  "488894c9b68517b1": "Automatyczne aktualizacje",
+  "f15db006554159e9": "Przywróć domyślne ustawienie automatycznych aktualizacji",
+  "da7f101b5fff35ed": "Tylko usługi w tle i aplikacja desktopowa mogą aktualizować się same.",
+  "b70a451d295a71b9": "auto automatyczna aktualizacja tło instalacja restart bezczynność serwer aplikacja desktopowa",
+  "47aad580579c1d43": ["T3 Code zaktualizowano z ", ["from"], " do ", ["to"]],
+  "d1b8b8bb723d2bdd": "Instaluje aktualizacje, gdy nic nie działa, a aplikacja nie była używana przez 10 minut. Po 72 godzinach oczekiwania niedawne użycie, polecenia terminala i zaplanowane zadania nie wstrzymują już aktualizacji, ale nigdy nie przerywa ona wątku, który pracuje lub czeka na zatwierdzenie, odpowiedź albo logowanie."
 }

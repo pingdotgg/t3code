@@ -24,3 +24,23 @@ without that deadline.
 Retire lost-process effects before admitting work. Continue from the durable outbox only after
 activation. Bound consecutive crash recoveries. Never auto-resume archived, settled, snoozed,
 user-stopped turns or those awaiting approval, a question response or a secret.
+
+## Automatic updates
+
+[`AutoUpdater`](../../apps/server/src/updates/AutoUpdater.ts) installs only a release that is
+already on disk. `ServerSelfUpdate` and the desktop pollers own downloads because they know whether
+the machine is always on and the network unmetered. Installation uses the manual update paths.
+
+- Ask [`UpdateReadiness`](../../apps/server/src/updates/UpdateReadiness.ts) again after the relay
+  hold, and read the setting before and after it. A failed read blocks the restart. Never gate work
+  during the handoff: terminal writes queued behind such a gate were lost.
+- Read running turns and pending sign-ins from one snapshot. A turn can end as it starts a sign-in.
+- The server sees only its own work. Desktop must also refuse while another backend runs or a
+  native browser recording is active.
+- The deadline relaxes idle time, terminals, devices, background work and schedules. Turns, queued
+  runs being started, approvals, questions, sign-ins, workflows and recordings always block,
+  because a restart cannot restore them.
+- Never retry a target automatically after it failed or rolled back.
+- The schedule lookahead and the scheduler's grace for missed slots must together cover a normal
+  restart. Past the deadline only the grace applies.
+- Mobile reports foreground, not input. Count it as use only when the app comes forward.

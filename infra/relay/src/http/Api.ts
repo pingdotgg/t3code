@@ -1,4 +1,5 @@
 import { sql as drizzleSql } from "drizzle-orm";
+import * as Clock from "effect/Clock";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -1752,6 +1753,19 @@ export const layerServerApi = HttpApiBuilder.group(
           yield* appendRelayCredentialResponseHeaders;
           // The relay holds one mint key, so there is nothing to retire yet.
           return { manifests: [] };
+        }, mapRelayCommonApiErrors("not_authorized")),
+      )
+      .handle(
+        "holdHooksForRestart",
+        Effect.fn("relay.api.server.holdHooksForRestart")(function* ({ params, payload }) {
+          yield* requireOwnEnvironment(params.environmentId);
+          const principal = yield* RelayEnvironmentPrincipal;
+          yield* heldHooks.holdForRestart({
+            environmentId: params.environmentId,
+            environmentPublicKey: principal.environmentPublicKey,
+            untilMs: (yield* Clock.currentTimeMillis) + payload.seconds * 1_000,
+          });
+          return { ok: true };
         }, mapRelayCommonApiErrors("not_authorized")),
       )
       .handle(

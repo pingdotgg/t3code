@@ -8341,5 +8341,7 @@
   "090873a9148d7a14": "Använd högst 48 tecken.",
   "e16b34af251301d1": "Ett annat tema har redan det namnet.",
   "b1735c6043d3add0": ["Ange en färg, till exempel ", ["example"], "."],
-  "3bc863e1b606f92e": "Klistra in JSON"
+  "3bc863e1b606f92e": "Klistra in JSON",
+  "da7f101b5fff35ed": "Endast bakgrundstjänster och skrivbordsappen kan uppdatera sig själva.",
+  "d1b8b8bb723d2bdd": "Installerar uppdateringar när inget körs och appen inte har använts på 10 minuter. Efter 72 timmars väntan håller inte längre nylig användning, terminalkommandon eller schemalagda uppgifter tillbaka en uppdatering, men den avbryter aldrig en tråd som arbetar eller väntar på ett godkännande, ett svar eller en inloggning."
 }

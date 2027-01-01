@@ -214,6 +214,8 @@ import * as CodexManagedTokenBroker from "./provider/CodexManagedTokenBroker.ts"
 import * as WebhookRoute from "./scheduledTasks/webhookRoute.ts";
 import * as RelayDeliveryProof from "./scheduledTasks/RelayDeliveryProof.ts";
 import * as HeldHooksWaker from "./relay/HeldHooksWaker.ts";
+import * as AutoUpdater from "./updates/AutoUpdater.ts";
+import * as UpdateReadiness from "./updates/UpdateReadiness.ts";
 import * as McpOAuth from "./auth/McpOAuth.ts";
 import * as McpOAuthHttp from "./auth/mcpOAuthHttp.ts";
 import {
@@ -1095,6 +1097,16 @@ const layerMakeRoutes = Layer.mergeAll(
   ),
   // Shares the WebSocket's ProviderMaintenanceRunner, so its updates queue behind manual ones.
   ProviderAutoUpdate.layer,
+  // Shares the routes' ServerSelfUpdate, so a manual and an automatic update never overlap.
+  AutoUpdater.layer.pipe(
+    Layer.provide(
+      UpdateReadiness.layer.pipe(
+        Layer.provide(ProjectionStoreV2.layer),
+        Layer.provide(layerHostPowerMonitor),
+      ),
+    ),
+    Layer.provide(layerDesktopAppUpdate),
+  ),
 ).pipe(
   Layer.provide(
     PullRequestReviewGuideService.layer.pipe(Layer.provide(PullRequestReviewGuides.layer)),

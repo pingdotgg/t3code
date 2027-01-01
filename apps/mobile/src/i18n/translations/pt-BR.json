@@ -8539,5 +8539,7 @@
   "090873a9148d7a14": "Use no máximo 48 caracteres.",
   "e16b34af251301d1": "Outro tema já tem este nome.",
   "b1735c6043d3add0": ["Insira uma cor, como ", ["example"], "."],
-  "3bc863e1b606f92e": "Colar JSON"
+  "3bc863e1b606f92e": "Colar JSON",
+  "da7f101b5fff35ed": "Somente serviços em segundo plano e o app para desktop podem se atualizar sozinhos.",
+  "d1b8b8bb723d2bdd": "Instala atualizações quando nada está em execução e o app não é usado há 10 minutos. Após 72 horas de espera, uso recente, comandos de terminal e tarefas agendadas não seguram mais uma atualização, mas ela nunca interrompe um thread que esteja trabalhando ou aguardando uma aprovação, uma resposta ou um login."
 }

@@ -852,6 +852,7 @@ const unreadableSettings = (
 ): ServerSettings => ({
   ...managed.defaults,
   continueThreadsAfterServerUpdate: false,
+  automaticUpdates: false,
   usageHistoryRetentionDays: "unlimited",
   deleteOldToolCalls: false,
   requireConnectDeviceApproval: true,

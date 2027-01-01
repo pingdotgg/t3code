@@ -1368,6 +1368,16 @@ export const RelayEnvironmentLinkPreferencesRequest = Schema.Struct({
 export type RelayEnvironmentLinkPreferencesRequest =
   typeof RelayEnvironmentLinkPreferencesRequest.Type;
 
+/** Longest hold a planned restart may ask for; past it the relay answers as if offline. */
+const RELAY_RESTART_HOLD_MAX_SECONDS = 30 * 60;
+
+export const RelayHoldHooksForRestartRequest = Schema.Struct({
+  seconds: Schema.Int.check(
+    Schema.isBetween({ minimum: 1, maximum: RELAY_RESTART_HOLD_MAX_SECONDS }),
+  ),
+});
+export type RelayHoldHooksForRestartRequest = typeof RelayHoldHooksForRestartRequest.Type;
+
 export const RelayWakeHeldHooksResponse = Schema.Struct({
   pending: Schema.Boolean,
 });
@@ -1437,6 +1447,19 @@ const RelayServerGroup = HttpApiGroup.make("server")
       success: RelayMintKeyReadinessResponse,
       error: RelayAuthAndInternalErrors,
     }).annotate(OpenApi.Summary, "Report which mint keys an environment can verify"),
+    HttpApiEndpoint.post(
+      "holdHooksForRestart",
+      "/v1/environments/:environmentId/hooks/hold-for-restart",
+      {
+        params: Schema.Struct({ environmentId: EnvironmentId }),
+        payload: RelayHoldHooksForRestartRequest,
+        success: RelayOkResponse,
+        error: RelayAuthAndInternalErrors,
+      },
+    ).annotate(
+      OpenApi.Summary,
+      "Hold webhook requests through a planned restart, without the link opting into holding",
+    ),
     HttpApiEndpoint.post("wakeHeldHooks", "/v1/environments/:environmentId/hooks/wake", {
       params: Schema.Struct({ environmentId: EnvironmentId }),
       success: RelayWakeHeldHooksResponse,

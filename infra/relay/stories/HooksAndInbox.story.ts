@@ -241,6 +241,27 @@ describe("Spec: Webhook Forwarding and Offline Hook Inbox", () => {
           );
         }),
 
+        // A planned restart holds without opting in, and only until its announced end.
+        Story.do("boxA announces a planned restart", (state) =>
+          state.http("POST", `/v1/environments/${boxA.id}/hooks/hold-for-restart`, {
+            headers: {
+              authorization: `Bearer ${state.getLinkedHost(boxA).environmentCredential}`,
+              "content-type": "application/json",
+            },
+            body: '{"seconds":600}',
+          }),
+        ),
+        Story.ok({ ok: true }),
+        Story.Hook.send(boxA, { query: "seq=restart", body: "{}" }),
+        Story.status(202),
+        Story.Hook.send(boxB, { body: "{}" }),
+        Story.status(503),
+        Story.advance("10 minutes"),
+        Story.Hook.send(boxA, { body: "{}" }),
+        Story.status(503),
+        Story.Host.setPreferences(boxA, { holdWebhooksWhileOffline: false }),
+        Story.ok(),
+
         // Opt both hosts in to holding webhooks while offline.
         Story.Host.setPreferences(boxA, { holdWebhooksWhileOffline: true }),
         Story.ok({ holdWebhooksWhileOffline: true }),

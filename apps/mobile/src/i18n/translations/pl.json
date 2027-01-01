@@ -9217,5 +9217,7 @@
   "090873a9148d7a14": "Użyj najwyżej 48 znaków.",
   "e16b34af251301d1": "Inny motyw ma już tę nazwę.",
   "b1735c6043d3add0": ["Wpisz kolor, na przykład ", ["example"], "."],
-  "3bc863e1b606f92e": "Wklej JSON"
+  "3bc863e1b606f92e": "Wklej JSON",
+  "da7f101b5fff35ed": "Tylko usługi w tle i aplikacja desktopowa mogą aktualizować się same.",
+  "d1b8b8bb723d2bdd": "Instaluje aktualizacje, gdy nic nie działa, a aplikacja nie była używana przez 10 minut. Po 72 godzinach oczekiwania niedawne użycie, polecenia terminala i zaplanowane zadania nie wstrzymują już aktualizacji, ale nigdy nie przerywa ona wątku, który pracuje lub czeka na zatwierdzenie, odpowiedź albo logowanie."
 }

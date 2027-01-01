@@ -360,6 +360,8 @@ export class ServerBrowser extends Context.Service<
     readonly clearProfile: (profileId: string) => Effect.Effect<void, PreviewClearProfileError>;
 
     readonly profileReporter: Effect.Effect<ProfileReporter, never, Scope.Scope>;
+    /** Tabs recording now; an update restart would cut the recording off. */
+    readonly activeRecordings: Effect.Effect<number>;
   }
 >()("t3/preview/ServerBrowser") {}
 
@@ -4631,6 +4633,13 @@ const make = Effect.gen(function* () {
     profileReporter,
     openDownload,
     answerFileChooser,
+    activeRecordings: Effect.sync(() => {
+      let count = 0;
+      for (const tab of tabs.values()) {
+        if (tab.recording !== null) count += 1;
+      }
+      return count;
+    }),
   });
 });
 

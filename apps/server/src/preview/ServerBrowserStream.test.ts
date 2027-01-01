@@ -128,6 +128,7 @@ it.effect.each([
       { _tag: "frame", data: frame, ack: Effect.void },
     ]);
     const browser = ServerBrowser.ServerBrowser.of({
+      activeRecordings: Effect.succeed(0),
       clearProfile: () => Effect.void,
       profileReporter: Effect.succeed(() => Effect.void),
       openDownload: () => Effect.succeedNone,
@@ -231,6 +232,7 @@ it.effect("sends replies ahead of stale frames and only the newest frame after a
           }),
       );
     const browser = ServerBrowser.ServerBrowser.of({
+      activeRecordings: Effect.succeed(0),
       clearProfile: () => Effect.void,
       profileReporter: Effect.succeed(() => Effect.void),
       openDownload: () => Effect.succeedNone,
@@ -345,6 +347,7 @@ it.effect.each([
   Effect.gen(function* () {
     let attachments = 0;
     const browser = ServerBrowser.ServerBrowser.of({
+      activeRecordings: Effect.succeed(0),
       clearProfile: () => Effect.void,
       profileReporter: Effect.succeed(() => Effect.void),
       openDownload: () => Effect.succeedNone,
@@ -380,6 +383,7 @@ it.effect("serves a tab's download only to an authorized session", () =>
     yield* fs.writeFileString(path, "report contents");
     const requests: Array<unknown> = [];
     const browser = ServerBrowser.ServerBrowser.of({
+      activeRecordings: Effect.succeed(0),
       clearProfile: () => Effect.void,
       profileReporter: Effect.succeed(() => Effect.void),
       openDownload: (input) =>
@@ -423,6 +427,7 @@ it.effect("passes uploaded files to the page's open picker and needs operate sco
       files: Array<{ name: string; mimeType: string; text: string }>;
     }> = [];
     const browser = ServerBrowser.ServerBrowser.of({
+      activeRecordings: Effect.succeed(0),
       clearProfile: () => Effect.void,
       profileReporter: Effect.succeed(() => Effect.void),
       openDownload: () => Effect.succeedNone,
@@ -512,6 +517,7 @@ it.effect.each([
 ])("gives viewers recovery guidance ($need)", ({ error, need, command }) =>
   Effect.gen(function* () {
     const browser = ServerBrowser.ServerBrowser.of({
+      activeRecordings: Effect.succeed(0),
       clearProfile: () => Effect.void,
       profileReporter: Effect.succeed(() => Effect.void),
       openDownload: () => Effect.succeedNone,
@@ -583,6 +589,7 @@ it.effect("pauses, resumes and resizes frame streaming over the wire for read-on
       ack: Queue.offer(ackedFrames, id).pipe(Effect.asVoid),
     });
     const browser = ServerBrowser.ServerBrowser.of({
+      activeRecordings: Effect.succeed(0),
       clearProfile: () => Effect.void,
       profileReporter: Effect.succeed(() => Effect.void),
       openDownload: () => Effect.succeedNone,

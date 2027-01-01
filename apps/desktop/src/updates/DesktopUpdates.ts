@@ -230,6 +230,7 @@ export class DesktopUpdates extends Context.Service<
     readonly getState: Effect.Effect<DesktopUpdateState>;
     readonly isActionActive: Effect.Effect<boolean>;
     readonly isInstallActive: Effect.Effect<boolean>;
+    readonly hasFailedInstall: (version: string) => Effect.Effect<boolean>;
     readonly subscribe: Effect.Effect<
       {
         readonly latest: DesktopUpdateState;
@@ -259,6 +260,7 @@ export class DesktopUpdates extends Context.Service<
     readonly install: Effect.Effect<DesktopUpdateActionResult>;
     readonly installPrepared: (
       expectedVersion: string,
+      automatic?: boolean,
     ) => Effect.Effect<DesktopPreparedUpdateInstallResult>;
   }
 >()("@t3tools/desktop/updates/DesktopUpdates") {}
@@ -485,6 +487,11 @@ export const make = Effect.gen(function* () {
   const lastLoggedDownloadMilestoneRef = yield* Ref.make(-1);
   const notAppliedVersionRef = yield* Ref.make(Option.none<string>());
   let previousInstallTarget: string | undefined;
+  // Recovery starts fresh backends, so the desktop owns the automatic retry guard.
+  const failedInstallVersions = new Set<string>();
+  const appliedUpdateRef = yield* Ref.make(
+    Option.none<{ readonly fromVersion: string; readonly toVersion: string }>(),
+  );
   const downloadedFileRef = yield* Ref.make(Option.none<string>());
   // The release a track switch's database check cleared. A build crosses to another track only
   // through such a switch, and never below that release: version order alone cannot tell whether
@@ -1059,6 +1066,12 @@ export const make = Effect.gen(function* () {
       Option.fromNullishOr(resolveNotAppliedInstallVersion(value, environment.appVersion)),
     );
     if (Option.isNone(record) || Option.isNone(version)) {
+      if (Option.isSome(record) && record.value.targetVersion === environment.appVersion) {
+        yield* Ref.set(
+          appliedUpdateRef,
+          Option.some({ fromVersion: record.value.fromVersion, toVersion: environment.appVersion }),
+        );
+      }
       yield* removeInstallRecord;
       return { version, pendingMs: 0 };
     }
@@ -1081,8 +1094,12 @@ export const make = Effect.gen(function* () {
     );
 
   const baseUpdateState = (channel: DesktopUpdateChannel, disabledReason: Option.Option<string>) =>
-    Ref.get(notAppliedVersionRef).pipe(
-      Effect.map((notAppliedVersion) => ({
+    Effect.zip(Ref.get(notAppliedVersionRef), Ref.get(appliedUpdateRef)).pipe(
+      Effect.map(([notAppliedVersion, appliedUpdate]) => ({
+        ...Option.match(appliedUpdate, {
+          onNone: () => ({}),
+          onSome: (update) => ({ appliedUpdate: update }),
+        }),
         ...createBaseUpdateState(channel, disabledReason, manualInstall, environment),
         // Callers fall back to the channel's reason only when nothing else turns updates off.
         ...(Option.isSome(disabledReason) &&
@@ -1118,6 +1135,8 @@ export const make = Effect.gen(function* () {
     );
     if (!ownsRecovery) return;
 
+    const { downloadedVersion } = yield* Ref.get(updateStateRef);
+    if (downloadedVersion !== null) failedInstallVersions.add(downloadedVersion);
     yield* Ref.set(desktopState.quitting, false);
     yield* removeUpdateRestartMarker;
     yield* removeUpdateInProgressMarker;
@@ -1144,7 +1163,7 @@ export const make = Effect.gen(function* () {
   });
 
   let preparingInstall: { error: Option.Option<unknown> } | undefined;
-  const installDownloadedUpdate = (expectedVersion?: string) =>
+  const installDownloadedUpdate = (expectedVersion?: string, automatic = false) =>
     Effect.scoped(
       Effect.gen(function* () {
         const admission = yield* admitAfterCheck(
@@ -1153,6 +1172,7 @@ export const make = Effect.gen(function* () {
             const activeAction = yield* Ref.get(activeUpdateActionRef);
             const hasExpectedDownload =
               state.downloadedVersion !== null &&
+              !(automatic && failedInstallVersions.has(state.downloadedVersion)) &&
               (expectedVersion === undefined || state.downloadedVersion === expectedVersion);
             if (
               (yield* Ref.get(desktopState.quitting)) ||
@@ -1163,7 +1183,7 @@ export const make = Effect.gen(function* () {
               return "refused" as const;
             }
             if (Option.isSome(activeAction)) {
-              return activeAction.value === "check"
+              return !automatic && activeAction.value === "check"
                 ? ("wait-for-check" as const)
                 : ("refused" as const);
             }
@@ -1288,6 +1308,7 @@ export const make = Effect.gen(function* () {
 
   const installWithExpectedVersion = Effect.fn("desktop.updates.install")(function* (
     expectedVersion?: string,
+    automatic = false,
   ) {
     if (yield* Ref.get(desktopState.quitting)) {
       return {
@@ -1332,6 +1353,15 @@ export const make = Effect.gen(function* () {
         };
       }
       yield* emitState;
+      if (automatic) {
+        // A replacement download needs a fresh readiness check before automatic installation.
+        return {
+          accepted: false,
+          completed: false,
+          failed: false,
+          state: yield* Ref.get(updateStateRef),
+        };
+      }
       yield* logUpdaterWarning("the downloaded update file is gone; downloading it again", {
         version: retainedVersion,
       });
@@ -1345,7 +1375,10 @@ export const make = Effect.gen(function* () {
         };
       }
     }
-    const result = yield* installDownloadedUpdate(expectedVersion ?? retainedVersion ?? undefined);
+    const result = yield* installDownloadedUpdate(
+      expectedVersion ?? retainedVersion ?? undefined,
+      automatic,
+    );
     return {
       accepted: result.accepted,
       completed: result.completed,
@@ -1665,6 +1698,9 @@ export const make = Effect.gen(function* () {
   return DesktopUpdates.of({
     getState: Ref.get(updateStateRef),
     isActionActive: activeUpdateAction.pipe(Effect.map(Option.isSome)),
+    hasFailedInstall: Effect.fn("DesktopUpdates.hasFailedInstall")(function (version) {
+      return Effect.sync(() => failedInstallVersions.has(version));
+    }),
     isInstallActive: activeUpdateAction.pipe(
       Effect.map((action) => Option.isSome(action) && action.value === "install"),
     ),
@@ -1882,9 +1918,11 @@ export const make = Effect.gen(function* () {
     install: installWithExpectedVersion().pipe(
       Effect.map(({ accepted, completed, state }) => ({ accepted, completed, state })),
     ),
-    installPrepared: Effect.fn("DesktopUpdates.installPrepared")(function (expectedVersion) {
-      return installWithExpectedVersion(expectedVersion);
-    }),
+    installPrepared: Effect.fn("DesktopUpdates.installPrepared")(
+      function (expectedVersion, automatic) {
+        return installWithExpectedVersion(expectedVersion, automatic);
+      },
+    ),
   });
 });
 

@@ -864,6 +864,19 @@ const makeRealSqliteHookInbox = (
           Effect.tap(() => Effect.sync(() => void clearedEndpoints.push(endpointKey))),
           Effect.provideService(Scope.Scope, scope),
         ),
+      holdForRestart: ({ endpointKey, untilMs }) =>
+        getStore(endpointKey).pipe(
+          Effect.flatMap((store) =>
+            HookInboxStore.holdForRestart(untilMs).pipe(Effect.provide(store), Effect.orDie),
+          ),
+          Effect.provideService(Scope.Scope, scope),
+        ),
+      isHoldingForRestart: ({ endpointKey }) => {
+        const store = stores.get(endpointKey);
+        return store === undefined
+          ? Effect.succeed(false)
+          : HookInboxStore.isHoldingForRestart.pipe(Effect.provide(store), Effect.orDie);
+      },
     });
 
   const drain = (endpointKey: string) =>

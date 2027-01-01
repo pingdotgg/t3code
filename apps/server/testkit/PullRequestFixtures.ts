@@ -187,6 +187,7 @@ export function backgroundPolicyTestLayer(
     shouldRunScopeWork: () => Effect.succeed(true),
     shouldRunOpportunisticWork: Effect.succeed(true),
     shouldRunHostWork: Effect.succeed(true),
+    sinceLastClientInteraction: Effect.never,
     ...overrides,
   });
 }

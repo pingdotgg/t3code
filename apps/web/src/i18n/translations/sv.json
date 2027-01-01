@@ -13026,5 +13026,11 @@
   "b6a3887f9f88accc": ["Blandat · ansluten på ", ["count"], " av ", ["total"]],
   "48f84d1e9a268072": ["Blandat · inloggad på ", ["count"], " av ", ["total"]],
   "e093287cf174e3bb": "Ingen behörighet att ändra",
-  "2b2a670d42a82cb0": "Avstängd"
+  "2b2a670d42a82cb0": "Avstängd",
+  "488894c9b68517b1": "Automatiska uppdateringar",
+  "f15db006554159e9": "Återställ automatiska uppdateringar till standard",
+  "da7f101b5fff35ed": "Endast bakgrundstjänster och skrivbordsappen kan uppdatera sig själva.",
+  "b70a451d295a71b9": "auto automatisk uppdatering bakgrund installera omstart inaktiv server skrivbordsapp",
+  "47aad580579c1d43": ["T3 Code uppdaterades från ", ["from"], " till ", ["to"]],
+  "d1b8b8bb723d2bdd": "Installerar uppdateringar när inget körs och appen inte har använts på 10 minuter. Efter 72 timmars väntan håller inte längre nylig användning, terminalkommandon eller schemalagda uppgifter tillbaka en uppdatering, men den avbryter aldrig en tråd som arbetar eller väntar på ett godkännande, ett svar eller en inloggning."
 }
