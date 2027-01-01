@@ -469,6 +469,8 @@ interface ServerTab {
   agentOperating: boolean;
   /** Playwright reports a picker after the click returns, and pages may open one a moment later. */
   pickerUntil: number;
+  /** Older desktops never report a person's input, so their tabs must not keep listening. */
+  reportsLocalInput: boolean;
   /** Marks the pickers the agent may answer, until a person's input or the turn's end. */
   agentPickers: object | null;
   fileChooserIntercepted: boolean;
@@ -805,6 +807,13 @@ const make = Effect.gen(function* () {
 
   const broadcastControl = (tab: ServerTab) => {
     updateFileChooserInterception(tab);
+    if (tab.desktop) {
+      // Read by the desktop, not Chromium. An older desktop rejects it.
+      const active = tab.control.controller !== null;
+      void tab.cdp.send("T3.viewerControl" as never, { active } as never).then(() => {
+        tab.reportsLocalInput = true;
+      }, Function.constVoid);
+    }
     for (const viewer of tab.viewers)
       viewer.push({
         _tag: "control",
@@ -1411,6 +1420,7 @@ const make = Effect.gen(function* () {
       control,
       agentOperating: false,
       pickerUntil: 0,
+      reportsLocalInput: false,
       agentPickers: null,
       fileChooserIntercepted: false,
       onFileChooser: (chooser) => {
@@ -1692,7 +1702,7 @@ const make = Effect.gen(function* () {
       broadcastControl(tab);
     });
     page.on("download", (download) => void saveDownload(tab, download));
-    updateFileChooserInterception(tab);
+    broadcastControl(tab);
     // Popups become tabs and keep `window.opener`, so sign-in popups can report back.
     page.on("popup", (popup) => void adoptPopup(tab, popup));
     const key = tabKey(tab.threadId, tab.tabId);
@@ -3442,6 +3452,7 @@ const make = Effect.gen(function* () {
           tab.agentOperating = false;
           // A person's input meanwhile cleared the mark, and the next picker may be theirs.
           if (
+            tab.reportsLocalInput &&
             tab.agentPickers &&
             (request.operation === "click" || request.operation === "press")
           ) {

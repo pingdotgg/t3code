@@ -186,6 +186,8 @@ interface AttachedTab {
   personPickerUntil: number;
   /** What the server last asked for, to put back after a person's picker was let through. */
   pickerInterception: Record<string, unknown>;
+  /** Null until the server says; an older one never does. */
+  viewerControls: boolean | null;
   readonly onLocalInput: (event: Electron.Event, input: { readonly type: string }) => void;
   focusEmulated: boolean;
   focusChange: Promise<void> | null;
@@ -624,6 +626,7 @@ export const make = Effect.gen(function* () {
     tab.pendingDownloadGuid = null;
     tab.leave = null;
     tab.agentUsed = false;
+    tab.viewerControls = null;
     setViewerSize(tab, null);
     dropFocusHolds(tab);
   };
@@ -786,6 +789,10 @@ export const make = Effect.gen(function* () {
             if (tab.screencasts.size > 0) return Promise.resolve({});
           }
           if (annotated(method)) return Promise.reject(new Error(ANNOTATING_MESSAGE));
+          if (method === "T3.viewerControl") {
+            tab.viewerControls = params["active"] === true;
+            return Promise.resolve({});
+          }
           if (method === "Page.setInterceptFileChooserDialog") tab.pickerInterception = params;
           // A person's input through a viewer, or Playwright's own housekeeping, is not the agent's.
           if (AGENT_INPUT_METHOD.test(method)) {
@@ -962,17 +969,10 @@ export const make = Effect.gen(function* () {
   const openForPerson = async (tab: AttachedTab, opened: unknown, sessionId?: string) => {
     const send = (method: string, params: Record<string, unknown>) =>
       tab.debuggee.debugger.sendCommand(method, params, sessionId);
-    if (tab.screencasts.size > 0) {
-      // The server stops intercepting after a person's input unless a viewer has control.
-      await new Promise<void>((resolve) => {
-        runFork(Effect.sleep("250 millis").pipe(Effect.andThen(Effect.sync(resolve))));
-      });
-    }
     const { backendNodeId } = opened as { readonly backendNodeId?: number };
     const { object } = await send("DOM.resolveNode", { backendNodeId });
     // Meanwhile the agent can have used the page, or a viewer, whose input clears the deadline.
     if (tab.agentOwnsPage || tab.personPickerUntil === 0) return;
-    if (tab.screencasts.size > 0 && tab.pickerInterception["enabled"] === true) return;
     // Sent together, so no picker of the agent's can open in between.
     await Promise.all([
       send("Page.setInterceptFileChooserDialog", { enabled: false }),
@@ -1007,6 +1007,7 @@ export const make = Effect.gen(function* () {
       pressedLocally: false,
       personPickerUntil: 0,
       pickerInterception: { enabled: false },
+      viewerControls: null,
       onLocalInput: (_event, input) => {
         const press = LOCAL_PRESS.has(input.type);
         if (!press && !RELEASE.has(input.type)) return;
@@ -1036,12 +1037,14 @@ export const make = Effect.gen(function* () {
       onMessage: (_event, method, params, sessionId) => {
         if (method === "Page.fileChooserOpened" && performance.now() < tab.personPickerUntil) {
           tab.relay?.event("T3.localInput", {}, "");
-          // Electron names the page's own session "" here and refuses that name in a command.
-          if (!tab.agentOwnsPage) {
-            void openForPerson(tab, params, sessionId || undefined).catch(() => {});
+          // A viewer in control is offered the picker instead.
+          if (!(tab.viewerControls ?? tab.screencasts.size > 0)) {
+            // Electron names the page's own session "" here and refuses that name in a command.
+            if (!tab.agentOwnsPage) {
+              void openForPerson(tab, params, sessionId || undefined).catch(() => {});
+            }
+            return;
           }
-          // A viewer in control is offered the picker; only the server knows who controls the tab.
-          if (tab.screencasts.size === 0) return;
         }
         if (method === "Page.downloadWillBegin") {
           const guid = (params as { guid?: unknown } | undefined)?.guid;
