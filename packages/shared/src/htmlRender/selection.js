@@ -1,10 +1,24 @@
 import { SELECTION_METHOD } from "./protocol.ts";
 
 if (window.parent !== window || window.ReactNativeWebView) {
-  let pending = false;
+  let pending = 0;
   let shown = false;
+  // Escape can come before the event that reports the selection it closed.
+  let dismissed = null;
+  function ends() {
+    const selection = document.getSelection();
+    return [
+      selection?.anchorNode,
+      selection?.anchorOffset,
+      selection?.focusNode,
+      selection?.focusOffset,
+    ];
+  }
   function report() {
-    pending = false;
+    pending = 0;
+    const current = ends();
+    if (dismissed?.every((end, index) => end === current[index])) return;
+    dismissed = null;
     const selection = document.getSelection();
     const range = selection?.rangeCount && !selection.isCollapsed ? selection.getRangeAt(0) : null;
     const text =
@@ -25,6 +39,7 @@ if (window.parent !== window || window.ReactNativeWebView) {
       params: {
         text,
         left: rect?.left ?? 0,
+        right: rect?.right ?? 0,
         top: rect?.top ?? 0,
         bottom: rect?.bottom ?? 0,
         scrolled,
@@ -43,12 +58,22 @@ if (window.parent !== window || window.ReactNativeWebView) {
   window.addEventListener(
     "keydown",
     (event) => {
-      if (event.key === "Escape" && !event.isComposing) dismiss(false);
+      if (event.isComposing) return;
+      // Firefox reports Select All again when everything is already selected. A non-Latin layout
+      // sends another letter with the same code.
+      const selectAll = event.key.toLowerCase() === "a" || event.code === "KeyA";
+      if ((event.ctrlKey || event.metaKey) && selectAll) dismissed = null;
+      if (event.key !== "Escape") return;
+      dismissed = ends();
+      // A queued report would reopen the menu, since Escape leaves the text selected.
+      cancelAnimationFrame(pending);
+      pending = 0;
+      dismiss(false);
     },
     true,
   );
+  window.addEventListener("pointerdown", () => (dismissed = null), true);
   document.addEventListener("selectionchange", () => {
-    if (!pending) requestAnimationFrame(report);
-    pending = true;
+    pending ||= requestAnimationFrame(report);
   });
 }
