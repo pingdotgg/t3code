@@ -1,6 +1,7 @@
 import { assert, describe, it } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
@@ -227,16 +228,23 @@ describe("ssh command", () => {
       Effect.succeed(makeHangingSshProcess(approvalUrl)),
     );
 
+    const openerCalled = Deferred.makeUnsafe<void>();
+
     return Effect.gen(function* () {
       const fiber = yield* runSshCommand(
         { alias: "tsbox", hostname: "tsbox", username: null, port: null },
         { remoteCommandArgs: ["sh", "-s"], timeoutMs: 1_000 },
       ).pipe(Effect.flip, Effect.forkChild);
+      yield* Deferred.await(openerCalled);
+
+      assert.deepEqual(opened, [approvalUrl]);
+      assert.isUndefined(fiber.pollUnsafe());
+
       yield* TestClock.adjust("1 second");
       const failure = yield* Fiber.join(fiber);
 
-      assert.deepEqual(opened, [approvalUrl]);
       assert.instanceOf(failure, SshCommandError);
+      assert.include(failure.message, "SSH command timed out after 1000ms.");
       assert.include(failure.message, approvalUrl);
     }).pipe(
       Effect.provideService(SshAuthUrlOpener, {
@@ -244,7 +252,41 @@ describe("ssh command", () => {
           Effect.sync(() => {
             opened.push(url);
             return true;
-          }),
+          }).pipe(Effect.tap(() => Deferred.succeed(openerCalled, undefined))),
+      }),
+      Effect.provide(
+        Layer.mergeAll(
+          NodeServices.layer,
+          NodeCrypto.layer,
+          Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        ),
+      ),
+    );
+  });
+
+  it.effect("keeps a later SSH failure after a Tailscale check-mode approval banner", () => {
+    const approvalUrl = "https://login.tailscale.com/a/abc123example";
+    const spawner = ChildProcessSpawner.make(() =>
+      Effect.succeed(
+        makeFailedProcess({
+          stdout: "",
+          stderr: `# Tailscale SSH requires an additional check.\n# To authenticate, visit: ${approvalUrl}\nno space left on device\n`,
+        }),
+      ),
+    );
+
+    return Effect.gen(function* () {
+      const failure = yield* runSshCommand(
+        { alias: "tsbox", hostname: "tsbox", username: null, port: null },
+        { remoteCommandArgs: ["sh", "-s"] },
+      ).pipe(Effect.flip);
+
+      assert.instanceOf(failure, SshCommandError);
+      assert.include(failure.message, "no space left on device");
+      assert.include(failure.message, approvalUrl);
+    }).pipe(
+      Effect.provideService(SshAuthUrlOpener, {
+        open: () => Effect.succeed(true),
       }),
       Effect.provide(
         Layer.mergeAll(

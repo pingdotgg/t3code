@@ -178,6 +178,12 @@ function tailscaleCheckApprovalMessage(url: string): string {
   return `Tailscale SSH requires approval. Open ${url} to continue.`;
 }
 
+function withTailscaleCheckApproval(message: string, url: string | null | undefined): string {
+  return url === null || url === undefined
+    ? message
+    : `${message}\n${tailscaleCheckApprovalMessage(url)}`;
+}
+
 // Appends as chunks arrive so a timeout can still report what was printed.
 const collectProcessOutput = <E>(
   stream: Stream.Stream<Uint8Array, E>,
@@ -408,20 +414,20 @@ const runSshCommandInScope = Effect.fn("ssh/command.runSshCommand.inScope")(func
       exitCode,
       stdout: diagnosticStdout,
       stderr,
-      message:
-        output.tailscaleCheckUrl !== undefined
-          ? tailscaleCheckApprovalMessage(output.tailscaleCheckUrl)
-          : (hostKeyVerificationMessage({
-              target,
-              hostSpec,
-              stderr,
-              platform: yield* HostProcess.Platform,
-            }) ??
-            normalizeSshErrorMessage({
-              stdout: diagnosticStdout,
-              stderr,
-              fallbackMessage: `SSH command failed for ${hostSpec} (exit ${exitCode}).`,
-            })),
+      message: withTailscaleCheckApproval(
+        hostKeyVerificationMessage({
+          target,
+          hostSpec,
+          stderr,
+          platform: yield* HostProcess.Platform,
+        }) ??
+          normalizeSshErrorMessage({
+            stdout: diagnosticStdout,
+            stderr,
+            fallbackMessage: `SSH command failed for ${hostSpec} (exit ${exitCode}).`,
+          }),
+        output.tailscaleCheckUrl,
+      ),
     });
   }
 
@@ -468,10 +474,10 @@ export const runSshCommand = Effect.fn("ssh/command.runSshCommand")(function* (
             exitCode: null,
             stdout: diagnosticStdout,
             stderr,
-            message:
-              tailscaleCheckUrl === null || tailscaleCheckUrl === undefined
-                ? `SSH command timed out after ${input.timeoutMs ?? DEFAULT_SSH_COMMAND_TIMEOUT_MS}ms.`
-                : tailscaleCheckApprovalMessage(tailscaleCheckUrl),
+            message: withTailscaleCheckApproval(
+              `SSH command timed out after ${input.timeoutMs ?? DEFAULT_SSH_COMMAND_TIMEOUT_MS}ms.`,
+              tailscaleCheckUrl,
+            ),
           });
         }),
       }),
