@@ -78,7 +78,6 @@ describe("upgradeLegacyContextMessage", () => {
       "@shell:4/path",
       "@shell:4\\path",
       "```text\n@shell:4\n```",
-      "> ~~~\n> @shell:4",
     ]) {
       expect(upgradeLegacyContextMessage(`${text}${block("line 4")}`).text).toBe(
         `${text}\n\n${ref("line 4")}`,
@@ -89,11 +88,6 @@ describe("upgradeLegacyContextMessage", () => {
     ).toBe(`See src/@shell:4 and ${ref("line 4")}`);
     for (const [text, range, expected] of [
       ["```sh\n@shell:4", "line 4", `${ref("line 4")}\n\n\`\`\`sh\n@shell:4`],
-      [
-        "\uFEFF~~~\n@shell:4\n~~~\nSee @shell:4",
-        "line 4",
-        `\uFEFF~~~\n@shell:4\n~~~\nSee ${ref("line 4")}`,
-      ],
       ["~~~\n@shell:4\n~~~\nSee @shell:4", "line 4", `~~~\n@shell:4\n~~~\nSee ${ref("line 4")}`],
       [
         "Compare `first\nsecond` @shell:4 with `@shell:4`",

@@ -418,11 +418,13 @@ function urlScanner(text: string): (at: number) => boolean {
   };
 }
 
+// Most prompts have no code, so they skip the Markdown scan when a thread opens.
+const MAYBE_MARKDOWN_CODE = /[`\t]|~~~| {4}|<!--/;
+
 /** First standalone `label` outside Markdown code, paths and addresses, or -1. */
 export function indexOfStandaloneTerminalLabel(text: string, label: string): number {
   if (!text.includes(label)) return -1;
-  // Markdown ignores a leading BOM. Keep its offset without indenting the first line.
-  const prose = blankMarkdownCode(text.replace(/^\uFEFF/, "\n"));
+  const prose = MAYBE_MARKDOWN_CODE.test(text) ? blankMarkdownCode(text) : text;
   const isInsideUrl = urlScanner(text);
   let at = prose.indexOf(label);
   // Alternation instead of a character class: on Electron 44's V8 (15.2) a class
@@ -549,13 +551,13 @@ export function upgradeLegacyContextMessage(text: string): UpgradedLegacyContext
     .map((record) => formatComposerContextReference(record))
     .join(" ");
   let upgradedText = [body, appended].filter(Boolean).join("\n\n");
-  // An open top-level fence swallows appended links. Leave the example itself untouched.
+  // An open top-level fence would swallow appended links, so they go before it.
   if (
-    placedTerminals.size < terminals.length &&
+    appended.length > 0 &&
     (body.includes("```") || body.includes("~~~")) &&
     isInsideMarkdownCode(upgradedText, body.length + 2)
   ) {
-    upgradedText = body.replace(/^\uFEFF?/, (bom) => `${bom}${appended}\n\n`);
+    upgradedText = `${appended}\n\n${body}`;
   }
 
   const records = [...terminals, ...elements, ...previews, ...reviews];
