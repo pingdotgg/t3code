@@ -9,7 +9,7 @@ import {
 import type { MessageResolver } from "../i18n/messages";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
-  threadRuntimeIsActive,
+  threadFollowsConnection,
   type EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/shell";
 import * as Atom from "effect/reactivity/Atom";
@@ -835,7 +835,7 @@ function sideChatTabState(shell: EnvironmentThreadShell | null) {
   if (shell.hasPendingUserInput || shell.pendingSubagentRequest === "user_input") {
     return "needs input";
   }
-  return threadRuntimeIsActive(shell.runtime) ? "running" : null;
+  return threadFollowsConnection(shell) || shell.remoteWorking ? "running" : null;
 }
 
 const NO_THREAD_SHELL = Atom.make<EnvironmentThreadShell | null>(null);
