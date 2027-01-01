@@ -7613,6 +7613,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       ["rev-parse", "HEAD"],
       true,
     ).pipe(Effect.map((stdout) => stdout.trim()));
+    const hostEnv = yield* HostProcess.Environment;
+    const mergeOptionsKey = `branch.${refName}.mergeOptions`;
+    const mergeOptions = yield* readConfigValue(cwd, mergeOptionsKey);
     // After a successful pull, HEAD before and after decides the result, so its output is not
     // needed. A large fast-forward's diffstat can exceed the output cap, which must not fail a
     // pull Git applied.
@@ -7621,6 +7624,14 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       timeoutMs: null,
       appendTruncationMarker: true,
       allowNonZeroExit: true,
+      // Git overwrites an ignored file the new commits track, and no copy is left. Pull has no flag
+      // against that, but its merge reads these options. Git before 2.31 ignores this.
+      env: gitConfigEnv(
+        hostEnv,
+        mergeOptionsKey,
+        `${mergeOptions ?? ""} --no-overwrite-ignore`.trim(),
+        hostPlatform,
+      ),
     };
     let args = ["pull", "--ff-only"];
     let result = yield* executeGitWithStableDiagnostics(

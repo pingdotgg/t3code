@@ -1996,6 +1996,23 @@ describe("pullCurrentBranch", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("keeps an ignored file that the pulled commits would replace", () =>
+    Effect.gen(function* () {
+      const { cwd } = yield* cloneBehindRemote;
+      const fs = yield* FileSystem.FileSystem;
+      yield* writeTextFile(cwd, ".git/info/exclude", "remote.txt\n");
+      yield* writeTextFile(cwd, "remote.txt", "mine\n");
+      const head = yield* git(cwd, ["rev-parse", "HEAD"]);
+      const driver = yield* makeGitVcsDriverCore();
+
+      const error = yield* Effect.flip(driver.pullCurrentBranch(cwd));
+
+      assert.include(error.detail, "Untracked files would be overwritten by the pull.");
+      assert.equal(yield* fs.readFileString(NodePath.join(cwd, "remote.txt")), "mine\n");
+      assert.equal(yield* git(cwd, ["rev-parse", "HEAD"]), head);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("pulls projects in subfolders of one checkout at the same time", () =>
     Effect.gen(function* () {
       const { cwd, remoteHead } = yield* cloneBehindRemote;
