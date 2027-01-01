@@ -155,9 +155,10 @@ const SOCKET_BUDGETS = {
   longTurnColdOpen: { decodedBytes: LONG_TURN_FINISHED_BUDGET.decodedBytes, messages: 1 },
   // These three send no rows. A snapshot in their place is 393 KB for the thread, 42 KB for the shell.
   idleThreadResume: { decodedBytes: 200, messages: 1 },
-  // A subscribe that does not name the snapshot's project identities gets the project again: 851 B.
-  fleetShellSubscribe: { decodedBytes: 200, messages: 1 },
-  staleShellResume: { decodedBytes: 400, messages: 2 },
+  // Each shell subscription starts with a 1.1 KB bootstrap, which saves a session request. One that
+  // does not name the snapshot's project identities gets the project again: 750 B more.
+  fleetShellSubscribe: { decodedBytes: 1_500, messages: 1 },
+  staleShellResume: { decodedBytes: 1_600, messages: 3 },
   // One changed chat replays in 1.9 KB. The snapshot in its place is 42 KB.
   longGapShellReplay: { decodedBytes: 2_250, messages: 2 },
 };

@@ -5,7 +5,11 @@ import { assert, it } from "@effect/vitest";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeHttpPlatform from "@effect/platform-node/NodeHttpPlatform";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
+import {
+  AuthAdministrativeClientScopes,
+  AuthEnvironmentMaintainScope,
+  AuthOrchestrationReadScope,
+} from "@t3tools/contracts/auth";
 import { AuthSessionId, EnvironmentId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   ORCHESTRATION_PROTOCOL_HEADER,
@@ -37,6 +41,7 @@ import {
 import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import * as Context from "effect/Context";
 import * as Config from "effect/Config";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -55,6 +60,7 @@ import * as RpcGroup from "effect/rpc/RpcGroup";
 import * as RpcServer from "effect/rpc/RpcServer";
 import * as RpcSerialization from "effect/rpc/RpcSerialization";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import * as EnvironmentAuth from "../src/auth/EnvironmentAuth.ts";
 import * as ServerConfig from "../src/config.ts";
 import * as ServerEnvironment from "../src/environment/ServerEnvironment.ts";
 import * as ServerSettings from "../src/serverSettings.ts";
@@ -291,11 +297,33 @@ const group = RpcGroup.make(
     stream: true,
   }),
 );
+// What the `bootstrap` item says: a paired device with every grant, the most a session carries.
+const shellHost = Effect.succeed({
+  environmentId: EnvironmentId.make("00000000-0000-4000-8000-000000000000"),
+  serverVersion: "0.0.0-transfer-test",
+  databaseMigration: 100,
+  session: EnvironmentAuth.authenticatedSessionState(
+    {
+      policy: "remote-reachable",
+      bootstrapMethods: ["one-time-token"],
+      sessionMethods: ["browser-session-cookie", "bearer-access-token", "dpop-access-token"],
+      serverUpdateScope: AuthEnvironmentMaintainScope,
+      sessionCookieName: "t3_session",
+    },
+    {
+      sessionId: AuthSessionId.make("00000000-0000-4000-8000-000000000001"),
+      subject: "transfer-test",
+      method: "dpop-access-token",
+      scopes: AuthAdministrativeClientScopes,
+      expiresAt: DateTime.makeUnsafe("2027-01-31T00:00:00.000Z"),
+    },
+  ),
+});
 const layerHandlers = group.toLayer({
   [ORCHESTRATION_V2_WS_METHODS.subscribeThread]: (input) =>
     Stream.unwrap(subscribeOrchestrationV2Thread(input)),
   [ORCHESTRATION_V2_WS_METHODS.subscribeShell]: (input) =>
-    Stream.unwrap(subscribeOrchestrationV2Shell(input)),
+    Stream.unwrap(subscribeOrchestrationV2Shell(input, shellHost)),
 });
 const layerRoutes = Layer.mergeAll(
   HttpApiBuilder.layer(TransferApi).pipe(
@@ -514,7 +542,7 @@ it.live("reports V2 thread HTTP and WebSocket transfer budgets", () =>
           const reconnectSqlStatements = counter.count() - reconnectSqlStart;
           assert.equal(threadMode, "snapshot");
           assert.equal(shellMode, "replay");
-          assert.equal(reconnectShell.messages, 1);
+          assert.equal(reconnectShell.messages, 2);
 
           const get = (path: string) =>
             measureHttpGet({
@@ -659,7 +687,7 @@ it.live("reports V2 thread HTTP and WebSocket transfer budgets", () =>
             afterSequence: sequence,
             httpSnapshotFallback: true,
           });
-          assert.deepEqual(staleShellResume.kinds, ["snapshot-required"]);
+          assert.deepEqual(staleShellResume.kinds, ["bootstrap", "snapshot-required"]);
 
           for (const events of staleTodoListThreadBatches(provider)) yield* sink.write({ events });
           // The fleet's client comes back after a gap over the event replay's caps that changed one
@@ -683,7 +711,7 @@ it.live("reports V2 thread HTTP and WebSocket transfer budgets", () =>
           });
           assert.deepEqual(
             longGapShellReplay.items.flatMap((item) =>
-              item.kind === "synchronized"
+              item.kind === "synchronized" || item.kind === "bootstrap"
                 ? []
                 : [item.kind === "thread.updated" ? item.thread.id : item.kind],
             ),
