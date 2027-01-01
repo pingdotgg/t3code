@@ -5498,6 +5498,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
 
     const recoverScripts = Effect.fn("OpenCode2Adapter.recoverScripts")(function* (
       state: ThreadState,
+      stop?: BackgroundStop,
     ) {
       const discovery = state.pendingScriptDiscovery;
       const known = [...state.scriptJobs];
@@ -5508,29 +5509,26 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           Effect.logWarning("Could not list OpenCode scripts.", cause).pipe(Effect.as(undefined)),
         ),
       );
-      yield* lock.withPermit(
-        Effect.gen(function* () {
-          if (threads.get(state.sessionId) !== state || state.pendingScriptDiscovery !== discovery)
-            return;
-          if (inventory !== undefined) {
-            const running = new Set(
-              inventory.data
-                .filter((job) => job.sessionID === state.sessionId)
-                .map((job) => job.id),
-            );
-            if (discovery !== undefined) {
-              delete state.pendingScriptDiscovery;
-              for (const id of running) {
-                if (!discovery.has(id)) state.scriptJobs.add(id);
-              }
-            }
-            for (const id of known) {
-              if (!running.has(id)) state.scriptJobs.delete(id);
+      const record = Effect.gen(function* () {
+        if (threads.get(state.sessionId) !== state || state.pendingScriptDiscovery !== discovery)
+          return;
+        if (inventory !== undefined) {
+          const running = new Set(
+            inventory.data.filter((job) => job.sessionID === state.sessionId).map((job) => job.id),
+          );
+          if (discovery !== undefined) {
+            delete state.pendingScriptDiscovery;
+            for (const id of running) {
+              if (!discovery.has(id)) state.scriptJobs.add(id);
             }
           }
-          yield* syncRosterAncestors(state);
-        }),
-      );
+          for (const id of known) {
+            if (!running.has(id)) state.scriptJobs.delete(id);
+          }
+        }
+        yield* syncRosterAncestors(state);
+      });
+      yield* stop === undefined ? lock.withPermit(record) : recordStop(stop, () => record);
     });
 
     const reconcile = Effect.fn("OpenCode2Adapter.reconcile")(function* (serverExited: boolean) {
@@ -5866,13 +5864,15 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
 
     yield* Effect.gen(function* () {
       for (const [id, shell] of shells) {
-        if (shell.running && shell.unconfirmed === true)
+        if (shell.running && shell.unconfirmed === true && shell.stopping !== true)
           yield* confirmShell(id, shell).pipe(Effect.ignore({ log: true }));
       }
       const snapshots = yield* lock.withPermit(
         Effect.sync(() =>
           [...shells]
-            .filter(([, shell]) => shell.running && shell.unplaced !== true)
+            .filter(
+              ([, shell]) => shell.running && shell.unplaced !== true && shell.stopping !== true,
+            )
             .map(([id, shell]) => ({
               id,
               shell,
@@ -6883,6 +6883,24 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       yield* Fiber.await(fiber).pipe(Effect.timeoutOption(BACKGROUND_STOP_GRACE));
     });
 
+    // Part of one Stop's span, like the other stops it starts.
+    const stopScripts = Effect.fnUntraced(function* (caller: ThreadState, stop: BackgroundStop) {
+      const stoppedJobs = stop.turn?.stoppedJobs;
+      const { lastRunOrdinal } = stop.state.providerThread;
+      const known = new Set(caller.scriptJobs);
+      for (const id of known) stoppedJobs?.add(id);
+      if (caller.pendingScriptDiscovery !== undefined) yield* recoverScripts(caller, stop);
+      // The listing does not say when a script started, so after a new turn began it may be that turn's.
+      const sameTurn = stop.state.providerThread.lastRunOrdinal === lastRunOrdinal;
+      const ids = [...caller.scriptJobs].filter((id) => sameTurn || known.has(id));
+      for (const id of ids) stoppedJobs?.add(id);
+      yield* Effect.forEach(
+        ids,
+        (id) => stopScript(caller, id, stop).pipe(Effect.ignore({ log: true })),
+        { concurrency: "unbounded", discard: true },
+      );
+    });
+
     const stopBackground = Effect.fnUntraced(function* (
       state: ThreadState,
       turn: ActiveTurn | undefined,
@@ -6904,18 +6922,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       );
       for (const call of calls) call.stopped = true;
       const callers = sessionsOf(state);
-      const listings = callers
-        .filter((caller) => caller.pendingScriptDiscovery !== undefined)
-        .map((caller) => recoverScripts(caller));
-      // A running turn's end stops what a slow listing finds later. Without one, only this Stop can.
-      yield* turn === undefined
-        ? Effect.all(listings, { concurrency: "unbounded", discard: true })
-        : stopWithinGrace(listings);
-      const scripts = callers.flatMap((caller) =>
-        [...caller.scriptJobs].map((id) => ({ caller, id })),
-      );
-      for (const { id } of scripts) stoppedJobs?.add(id);
-      yield* stopWithinGrace(scripts.map(({ caller, id }) => stopScript(caller, id, stop)));
+      yield* stopWithinGrace(callers.map((caller) => stopScripts(caller, stop)));
       // Ended subagent calls can run again to answer their own background reports.
       const followUps = callers.filter(
         (caller) =>
