@@ -138,13 +138,15 @@ import {
   type FileCommentAnnotationEntry,
   type FileCommentAnnotationGroup,
   type FileCommentLineAnnotation,
+  compactFileCommentAnnotations,
+  createRestoredFileCommentResolver,
   filterFileCommentAnnotations,
   formatFileCommentRange,
   nextFileCommentId,
   normalizeFileCommentRange,
-  remapFileCommentAnnotations,
   promptFileCommentEntries,
   reconcileThreadFileCommentAnnotations,
+  remapFileCommentAnnotations,
   restoreThreadFileCommentAnnotations,
 } from "./fileCommentAnnotations";
 import { clearFileEditorNativeSelection, installFileEditorDismissal } from "./fileEditorDismissal";
@@ -1244,6 +1246,10 @@ function isDraftKeyForThread(
   );
 }
 
+function isQueuedEditTargetKey(targetKey: string): boolean {
+  return queuedRunEditThreadRef(targetKey) !== null;
+}
+
 function collectThreadReviewComments(
   draftsByThreadKey: Record<
     string,
@@ -1255,16 +1261,14 @@ function collectThreadReviewComments(
   >,
   threadRef: ScopedThreadRef,
   activeDraftKey: string,
-  threadDraftKey: string | null,
-  seenTargetKeys: ReadonlySet<string>,
+  threadKey: string,
 ): Record<string, ReadonlyArray<ReviewCommentContext>> {
   const result: Record<string, ReadonlyArray<ReviewCommentContext>> = {};
   for (const [draftKey, draft] of Object.entries(draftsByThreadKey)) {
     if (draft.reviewComments.length === 0) continue;
     if (
       draftKey === activeDraftKey ||
-      draftKey === threadDraftKey ||
-      seenTargetKeys.has(draftKey) ||
+      draftKey === threadKey ||
       isDraftKeyForThread(draftThreadsByThreadKey, draftKey, threadRef)
     ) {
       result[draftKey] = draft.reviewComments;
@@ -1315,18 +1319,11 @@ function EditableFileSurface({
   const messages = useMessages();
   const addReviewComment = useComposerDraftStore((store) => store.addReviewComment);
   const removeReviewComment = useComposerDraftStore((store) => store.removeReviewComment);
+  const threadKey = composerTargetKey(threadRef);
   const activeDraftKey = useComposerDraftStore(
     (store) =>
       resolveComposerDraftKey(store, composerDraftTarget) ?? composerTargetKey(composerDraftTarget),
   );
-  const [seenTargetKeys, setSeenTargetKeys] = useState<ReadonlySet<string>>(
-    () => new Set([activeDraftKey]),
-  );
-  if (!seenTargetKeys.has(activeDraftKey)) {
-    const nextSeen = new Set(seenTargetKeys);
-    nextSeen.add(activeDraftKey);
-    setSeenTargetKeys(nextSeen);
-  }
   const liveReviewCommentsByTarget = useComposerDraftStore(
     useShallow((store) =>
       collectThreadReviewComments(
@@ -1334,8 +1331,7 @@ function EditableFileSurface({
         store.draftThreadsByThreadKey,
         threadRef,
         activeDraftKey,
-        resolveComposerDraftKey(store, threadRef),
-        seenTargetKeys,
+        threadKey,
       ),
     ),
   );
@@ -1346,8 +1342,7 @@ function EditableFileSurface({
         store.draftThreadsByThreadKey,
         threadRef,
         activeDraftKey,
-        resolveComposerDraftKey(store, threadRef),
-        seenTargetKeys,
+        threadKey,
       ),
     ),
   );
@@ -1356,6 +1351,7 @@ function EditableFileSurface({
   const [lineAnnotations, setLineAnnotations] = useState<FileCommentLineAnnotation[]>(() =>
     restoreThreadFileCommentAnnotations(liveReviewCommentsByTarget, relativePath, contents),
   );
+  const [sentCommentIds, setSentCommentIds] = useState<ReadonlySet<string>>(() => new Set());
   const [selectionOverride, setSelectionOverride] = useState<FileSelectionOverride | null>(null);
   const selectedRange =
     selectionOverride?.revealRequestId === revealRequestId ? selectionOverride.range : null;
@@ -1394,8 +1390,8 @@ function EditableFileSurface({
   const sendingCommentsChanged =
     syncedSendingReviewCommentsByTarget !== sendingReviewCommentsByTarget;
   if (contentsChanged || liveCommentsChanged || sendingCommentsChanged || activeDraftKeyChanged) {
-    const previousActiveDraftKey = syncedActiveDraftKey;
     let nextAnnotations = lineAnnotations;
+    let nextSentCommentIds = sentCommentIds;
     if (activeDraftKeyChanged) {
       setSyncedActiveDraftKey(activeDraftKey);
     }
@@ -1418,6 +1414,17 @@ function EditableFileSurface({
           .some((line, index) => line !== linesAfter[start + index]);
       };
       nextAnnotations = filterFileCommentAnnotations(nextAnnotations, (entry) => !isStale(entry));
+      if (nextSentCommentIds.size > 0) {
+        const survivingIds = new Set(
+          nextAnnotations.flatMap(({ metadata }) =>
+            metadata.entries.filter((entry) => entry.kind === "comment").map((entry) => entry.id),
+          ),
+        );
+        const pruned = new Set([...nextSentCommentIds].filter((id) => survivingIds.has(id)));
+        if (pruned.size !== nextSentCommentIds.size) {
+          nextSentCommentIds = pruned;
+        }
+      }
     }
     if (liveCommentsChanged) {
       setSyncedLiveReviewCommentsByTarget(liveReviewCommentsByTarget);
@@ -1425,17 +1432,21 @@ function EditableFileSurface({
     if (sendingCommentsChanged) {
       setSyncedSendingReviewCommentsByTarget(sendingReviewCommentsByTarget);
     }
-    nextAnnotations = reconcileThreadFileCommentAnnotations({
+    const reconciled = reconcileThreadFileCommentAnnotations({
       current: nextAnnotations,
-      previousActiveTargetKey: previousActiveDraftKey,
       activeTargetKey: activeDraftKey,
       liveCommentsByTarget: liveReviewCommentsByTarget,
       sendingCommentsByTarget: sendingReviewCommentsByTarget,
+      sentCommentIds: nextSentCommentIds,
       relativePath,
       contents: contentsChanged ? contents : (editedContents ?? externalFile.contents),
+      isQueuedEditTarget: isQueuedEditTargetKey,
     });
-    if (nextAnnotations !== lineAnnotations) {
-      setLineAnnotations(nextAnnotations);
+    if (reconciled.annotations !== lineAnnotations) {
+      setLineAnnotations(reconciled.annotations);
+    }
+    if (reconciled.sentCommentIds !== sentCommentIds) {
+      setSentCommentIds(reconciled.sentCommentIds);
     }
   }
   const { ready: editable, onPostRender: onEditablePostRender } =
@@ -1489,7 +1500,6 @@ function EditableFileSurface({
         if (
           stored.startIndex === updated.startIndex &&
           stored.endIndex === updated.endIndex &&
-          stored.rangeLabel === updated.rangeLabel &&
           stored.diff === updated.diff
         ) {
           return stored;
@@ -1529,7 +1539,20 @@ function EditableFileSurface({
     const remapped =
       nextLineAnnotations === lineAnnotations
         ? lineAnnotations
-        : remapFileCommentAnnotations(nextLineAnnotations, lineAnnotations, changes, editedText);
+        : remapFileCommentAnnotations(
+            nextLineAnnotations,
+            lineAnnotations,
+            changes,
+            editedText,
+            createRestoredFileCommentResolver({
+              activeTargetKey: activeDraftKey,
+              liveCommentsByTarget: liveReviewCommentsByTarget,
+              sendingCommentsByTarget: sendingReviewCommentsByTarget,
+              sentCommentIds,
+              relativePath,
+              isQueuedEditTarget: isQueuedEditTargetKey,
+            }),
+          );
     setLineAnnotations(remapped);
     reconcileTrackedCommentsToStore(remapped, editedText);
   };
@@ -1538,6 +1561,14 @@ function EditableFileSurface({
     setSelectedRange(null);
     if (kind === "comment") {
       removeReviewComment(composerDraftTarget, entryId);
+      if (sentCommentIds.has(entryId)) {
+        setSentCommentIds((current) => {
+          if (!current.has(entryId)) return current;
+          const next = new Set(current);
+          next.delete(entryId);
+          return next;
+        });
+      }
     }
     setLineAnnotations((current) =>
       filterFileCommentAnnotations(current, (entry) =>
@@ -1587,11 +1618,7 @@ function EditableFileSurface({
           ),
         },
       }));
-      return updated.some(({ metadata }) =>
-        metadata.entries.some((annotationEntry) => annotationEntry.kind === "draft"),
-      )
-        ? updated
-        : updated.filter(({ metadata }) => metadata.entries.length > 0);
+      return compactFileCommentAnnotations(updated);
     });
   };
 

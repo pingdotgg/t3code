@@ -84,12 +84,32 @@ export function remapFileCommentAnnotations(
   current: ReadonlyArray<FileCommentLineAnnotation>,
   changes: ReadonlyArray<TextChange>,
   editedText: EditedText,
+  resolveRestoredComment?: (entry: FileCommentAnnotationEntry) => FileCommentAnnotationEntry | null,
 ): FileCommentLineAnnotation[] {
   const saved = new Map(
     editorAnnotations.flatMap(({ metadata }) =>
       metadata.entries.map((entry) => [annotationEntryKey(entry), entry] as const),
     ),
   );
+  const currentKeys = new Set(
+    current.flatMap(({ metadata }) => metadata.entries.map((entry) => annotationEntryKey(entry))),
+  );
+  const findSavedKey = (entry: FileCommentAnnotationEntry): string | null => {
+    const key = annotationEntryKey(entry);
+    if (saved.has(key)) return key;
+    if (entry.kind !== "comment") return null;
+    for (const [candidateKey, candidate] of saved) {
+      if (
+        candidate.kind === "comment" &&
+        candidate.id === entry.id &&
+        !currentKeys.has(candidateKey)
+      ) {
+        return candidateKey;
+      }
+    }
+    const draftKey = `draft:${entry.id}`;
+    return saved.has(draftKey) && !currentKeys.has(draftKey) ? draftKey : null;
+  };
   const edits = lineEdits(changes, editedText);
   // Pierre keys annotations by index, so merging or dropping one would remount an open draft
   // after it and lose the typed text.
@@ -98,16 +118,14 @@ export function remapFileCommentAnnotations(
   );
   const diverged: FileCommentAnnotationEntry[] = [];
   const mapped: FileCommentLineAnnotation[] = [];
+  const mappedCommentKeys = new Set<string>();
+  const trackMapped = (entry: FileCommentAnnotationEntry) => {
+    if (entry.kind === "comment") mappedCommentKeys.add(commentIdentityKey(entry));
+  };
   for (const annotation of current) {
     let { lineNumber } = annotation;
     const entries = annotation.metadata.entries.flatMap((entry) => {
-      const key = annotationEntryKey(entry);
-      const draftKey = entry.kind === "comment" ? `draft:${entry.id}` : null;
-      const savedKey = saved.has(key)
-        ? key
-        : draftKey !== null && saved.has(draftKey)
-          ? draftKey
-          : null;
+      const savedKey = findSavedKey(entry);
       const savedEntry = savedKey !== null ? saved.get(savedKey)! : entry;
       if (savedKey !== null) saved.delete(savedKey);
       if (savedEntry !== entry) {
@@ -116,7 +134,9 @@ export function remapFileCommentAnnotations(
           savedEntry.kind === entry.kind &&
           savedEntry.targetKey === entry.targetKey &&
           savedEntry.text === entry.text;
-        return [unchanged ? savedEntry : { ...entry, startLine, endLine }];
+        const restored = unchanged ? savedEntry : { ...entry, startLine, endLine };
+        trackMapped(restored);
+        return [restored];
       }
       const { deleted, ...range } = mapRangeThroughEdits(entry, edits);
       // An open draft holds typed text that exists nowhere else, so it stays where its code was.
@@ -130,6 +150,7 @@ export function remapFileCommentAnnotations(
           ? previous
           : { ...entry, ...range };
       lastMapped.set(entry, next);
+      trackMapped(next);
       return [next];
     });
     if (entries.length === 0) {
@@ -154,16 +175,46 @@ export function remapFileCommentAnnotations(
     }
   };
   appendEntriesByLine(diverged);
-  const restoredEntries = editorAnnotations.flatMap(({ metadata }) =>
-    metadata.entries.filter((entry) => {
+  const restoredEntries: FileCommentAnnotationEntry[] = [];
+  for (const { metadata } of editorAnnotations) {
+    for (const entry of metadata.entries) {
       const key = annotationEntryKey(entry);
-      if (!saved.has(key)) return false;
+      if (!saved.has(key)) continue;
       saved.delete(key);
-      return true;
-    }),
-  );
+      // Open draft forms live only in `current`; never resurrect them from undo history.
+      if (entry.kind !== "comment") continue;
+      const resolved = resolveRestoredComment ? resolveRestoredComment(entry) : entry;
+      if (resolved === null || resolved.kind !== "comment") continue;
+      const resolvedKey = commentIdentityKey(resolved);
+      if (mappedCommentKeys.has(resolvedKey)) continue;
+      mappedCommentKeys.add(resolvedKey);
+      restoredEntries.push(resolved);
+    }
+  }
   appendEntriesByLine(restoredEntries);
   return mapped;
+}
+
+/**
+ * Drops empty annotation groups unless an open draft remains (Pierre keys annotations by index,
+ * so removing an earlier slot while a draft is open would remount the draft textarea).
+ */
+export function compactFileCommentAnnotations(
+  annotations: FileCommentLineAnnotation[],
+  fallback?: ReadonlyArray<FileCommentLineAnnotation>,
+  mutated = true,
+): FileCommentLineAnnotation[] {
+  const hasDraft = annotations.some(({ metadata }) =>
+    metadata.entries.some((entry) => entry.kind === "draft"),
+  );
+  if (
+    !mutated &&
+    fallback !== undefined &&
+    (hasDraft || annotations.every(({ metadata }) => metadata.entries.length > 0))
+  ) {
+    return fallback as FileCommentLineAnnotation[];
+  }
+  return hasDraft ? annotations : annotations.filter(({ metadata }) => metadata.entries.length > 0);
 }
 
 /**
@@ -181,13 +232,7 @@ export function filterFileCommentAnnotations(
     changed = true;
     return { ...annotation, metadata: { entries } };
   });
-  const hasDraft = filtered.some(({ metadata }) =>
-    metadata.entries.some((entry) => entry.kind === "draft"),
-  );
-  if (!changed && (hasDraft || filtered.every(({ metadata }) => metadata.entries.length > 0))) {
-    return annotations as FileCommentLineAnnotation[];
-  }
-  return hasDraft ? filtered : filtered.filter(({ metadata }) => metadata.entries.length > 0);
+  return compactFileCommentAnnotations(filtered, annotations, changed);
 }
 
 function lineEdits(changes: ReadonlyArray<TextChange>, editedText: EditedText): LineEdit[] {
@@ -287,17 +332,100 @@ export function restoreFileCommentAnnotations(
   }));
 }
 
+function indexFileCommentsByTarget(
+  commentsByTarget: Readonly<Record<string, ReadonlyArray<ReviewCommentContext>>>,
+  relativePath: string,
+): Map<string, Map<string, ReviewCommentContext>> {
+  const fileSectionId = `file:${relativePath}`;
+  const indexed = new Map<string, Map<string, ReviewCommentContext>>();
+  for (const [targetKey, comments] of Object.entries(commentsByTarget)) {
+    const byId = new Map<string, ReviewCommentContext>();
+    for (const comment of comments) {
+      if (comment.sectionId === fileSectionId && comment.text.length > 0) {
+        byId.set(comment.id, comment);
+      }
+    }
+    if (byId.size > 0) indexed.set(targetKey, byId);
+  }
+  return indexed;
+}
+
+function findLiveCommentTarget(
+  liveByTarget: ReadonlyMap<string, ReadonlyMap<string, ReviewCommentContext>>,
+  activeTargetKey: string,
+  commentId: string,
+): { targetKey: string; comment: ReviewCommentContext } | null {
+  const activeComment = liveByTarget.get(activeTargetKey)?.get(commentId);
+  if (activeComment !== undefined) {
+    return { targetKey: activeTargetKey, comment: activeComment };
+  }
+  for (const [targetKey, byId] of liveByTarget) {
+    const comment = byId.get(commentId);
+    if (comment !== undefined) return { targetKey, comment };
+  }
+  return null;
+}
+
+function syncThreadFileCommentAnnotations(
+  current: FileCommentLineAnnotation[],
+  reviewCommentsByTarget: Readonly<Record<string, ReadonlyArray<ReviewCommentContext>>>,
+  relativePath: string,
+  contents: string,
+): FileCommentLineAnnotation[] {
+  let result = current;
+  for (const [targetKey, reviewComments] of Object.entries(reviewCommentsByTarget)) {
+    result = syncFileCommentAnnotations(result, reviewComments, relativePath, contents, targetKey);
+  }
+  return result;
+}
+
 /** Restores annotations across every live composer draft belonging to the open thread. */
 export function restoreThreadFileCommentAnnotations(
   reviewCommentsByTarget: Readonly<Record<string, ReadonlyArray<ReviewCommentContext>>>,
   relativePath: string,
   contents: string,
 ): FileCommentLineAnnotation[] {
-  let result: FileCommentLineAnnotation[] = [];
-  for (const [targetKey, reviewComments] of Object.entries(reviewCommentsByTarget)) {
-    result = syncFileCommentAnnotations(result, reviewComments, relativePath, contents, targetKey);
-  }
-  return result;
+  return syncThreadFileCommentAnnotations([], reviewCommentsByTarget, relativePath, contents);
+}
+
+/**
+ * Resolves a comment restored from editor undo history against live/sending drafts and tracked
+ * sent comments so undo never resurrects cancelled queued-edit comments and transfers restored
+ * sent comments cleanly when their live owner has moved to a queued edit.
+ */
+export function createRestoredFileCommentResolver(input: {
+  readonly activeTargetKey: string;
+  readonly liveCommentsByTarget: Readonly<Record<string, ReadonlyArray<ReviewCommentContext>>>;
+  readonly sendingCommentsByTarget: Readonly<Record<string, ReadonlyArray<ReviewCommentContext>>>;
+  readonly sentCommentIds: ReadonlySet<string>;
+  readonly relativePath: string;
+  readonly isQueuedEditTarget: (targetKey: string) => boolean;
+}): (entry: FileCommentAnnotationEntry) => FileCommentAnnotationEntry | null {
+  const liveByTarget = indexFileCommentsByTarget(input.liveCommentsByTarget, input.relativePath);
+  const sendingByTarget = indexFileCommentsByTarget(
+    input.sendingCommentsByTarget,
+    input.relativePath,
+  );
+  return (entry) => {
+    if (entry.kind !== "comment") return null;
+    const ownerKey = entry.targetKey;
+    if (ownerKey !== undefined) {
+      const ownerLive = liveByTarget.get(ownerKey)?.get(entry.id);
+      if (ownerLive !== undefined) {
+        return ownerLive.text === entry.text ? entry : { ...entry, text: ownerLive.text };
+      }
+      if (sendingByTarget.get(ownerKey)?.has(entry.id)) {
+        return entry;
+      }
+    }
+    if (ownerKey === undefined || !input.isQueuedEditTarget(ownerKey)) {
+      const liveTarget = findLiveCommentTarget(liveByTarget, input.activeTargetKey, entry.id);
+      if (liveTarget !== null) {
+        return { ...entry, targetKey: liveTarget.targetKey, text: liveTarget.comment.text };
+      }
+    }
+    return input.sentCommentIds.has(entry.id) ? entry : null;
+  };
 }
 
 /**
@@ -340,41 +468,57 @@ export function syncFileCommentAnnotations(
   return next;
 }
 
+export interface ReconcileThreadFileCommentAnnotationsResult {
+  readonly annotations: FileCommentLineAnnotation[];
+  readonly sentCommentIds: ReadonlySet<string>;
+}
+
 /**
- * Keeps live inactive-target comments and pending/active sent comments tracked across target
- * switches while dropping cancelled or discarded inactive-target comments so they cannot bypass
+ * Keeps live inactive-target comments and tracked sent comments across target switches while
+ * dropping cancelled or discarded queued-edit comments so they cannot bypass
  * `fileReviewCommentMatches` on reopen.
  */
 export function reconcileThreadFileCommentAnnotations(input: {
   readonly current: FileCommentLineAnnotation[];
-  readonly previousActiveTargetKey: string;
   readonly activeTargetKey: string;
   readonly liveCommentsByTarget: Readonly<Record<string, ReadonlyArray<ReviewCommentContext>>>;
   readonly sendingCommentsByTarget: Readonly<Record<string, ReadonlyArray<ReviewCommentContext>>>;
+  readonly sentCommentIds: ReadonlySet<string>;
   readonly relativePath: string;
   readonly contents: string;
-}): FileCommentLineAnnotation[] {
-  const targetChanged = input.previousActiveTargetKey !== input.activeTargetKey;
-  const fileSectionId = `file:${input.relativePath}`;
-  const liveCommentMapByTarget = new Map<string, Map<string, ReviewCommentContext>>();
-  for (const [targetKey, comments] of Object.entries(input.liveCommentsByTarget)) {
-    const byId = new Map<string, ReviewCommentContext>();
-    for (const comment of comments) {
-      if (comment.sectionId === fileSectionId && comment.text.length > 0) {
-        byId.set(comment.id, comment);
-      }
+  readonly isQueuedEditTarget: (targetKey: string) => boolean;
+}): ReconcileThreadFileCommentAnnotationsResult {
+  const liveCommentMapByTarget = indexFileCommentsByTarget(
+    input.liveCommentsByTarget,
+    input.relativePath,
+  );
+  const sendingCommentMapByTarget = indexFileCommentsByTarget(
+    input.sendingCommentsByTarget,
+    input.relativePath,
+  );
+
+  let nextSentCommentIds: Set<string> | null = null;
+  const ensureSentIds = () => {
+    if (nextSentCommentIds === null) {
+      nextSentCommentIds = new Set(input.sentCommentIds);
     }
-    if (byId.size > 0) liveCommentMapByTarget.set(targetKey, byId);
-  }
-  const sendingIdsByTarget = new Map<string, Set<string>>();
-  for (const [targetKey, comments] of Object.entries(input.sendingCommentsByTarget)) {
-    const ids = new Set<string>();
-    for (const comment of comments) {
-      if (comment.sectionId === fileSectionId && comment.text.length > 0) {
-        ids.add(comment.id);
-      }
+    return nextSentCommentIds;
+  };
+  const markSent = (id: string) => {
+    if (!(nextSentCommentIds ?? input.sentCommentIds).has(id)) {
+      ensureSentIds().add(id);
     }
-    if (ids.size > 0) sendingIdsByTarget.set(targetKey, ids);
+  };
+  const unmarkSent = (id: string) => {
+    if ((nextSentCommentIds ?? input.sentCommentIds).has(id)) {
+      ensureSentIds().delete(id);
+    }
+  };
+
+  for (const byId of liveCommentMapByTarget.values()) {
+    for (const id of byId.keys()) {
+      unmarkSent(id);
+    }
   }
 
   const existingCommentKeys = new Set(
@@ -384,7 +528,6 @@ export function reconcileThreadFileCommentAnnotations(input: {
         .map((entry) => commentIdentityKey(entry)),
     ),
   );
-  const activeLiveComments = liveCommentMapByTarget.get(input.activeTargetKey);
 
   let mutated = false;
   const updated = input.current.map((annotation) => {
@@ -399,6 +542,8 @@ export function reconcileThreadFileCommentAnnotations(input: {
       const ownerLiveComment =
         ownerKey === undefined ? undefined : liveCommentMapByTarget.get(ownerKey)?.get(entry.id);
       if (ownerLiveComment !== undefined) {
+        // Clone the group when store positions/quotes lag behind the editor so the new
+        // `lineAnnotations` identity triggers post-render store reconciliation.
         const needsStoreSync =
           ownerLiveComment.startIndex !== entry.startLine - 1 ||
           ownerLiveComment.endIndex !== entry.endLine - 1 ||
@@ -409,29 +554,37 @@ export function reconcileThreadFileCommentAnnotations(input: {
         );
         continue;
       }
-      if (
-        targetChanged &&
-        ownerKey === input.previousActiveTargetKey &&
-        activeLiveComments?.has(entry.id) &&
-        !existingCommentKeys.has(
-          commentIdentityKey({ id: entry.id, targetKey: input.activeTargetKey }),
-        )
-      ) {
-        const claimed = activeLiveComments.get(entry.id)!;
-        const nextEntry: FileCommentAnnotationEntry = {
-          ...entry,
-          targetKey: input.activeTargetKey,
-          text: claimed.text,
-        };
-        existingCommentKeys.add(commentIdentityKey(nextEntry));
-        entries.push(nextEntry);
-        groupChanged = true;
-        continue;
-      }
-      if (
-        (ownerKey !== undefined && sendingIdsByTarget.get(ownerKey)?.has(entry.id)) ||
-        ownerKey === input.activeTargetKey
-      ) {
+      const isSending =
+        ownerKey !== undefined && sendingCommentMapByTarget.get(ownerKey)?.has(entry.id) === true;
+      const isTrackedSent =
+        isSending ||
+        ownerKey === undefined ||
+        !input.isQueuedEditTarget(ownerKey) ||
+        input.sentCommentIds.has(entry.id);
+      if (isTrackedSent) {
+        const reclaimedTarget = findLiveCommentTarget(
+          liveCommentMapByTarget,
+          input.activeTargetKey,
+          entry.id,
+        );
+        if (reclaimedTarget !== null) {
+          if (
+            !existingCommentKeys.has(
+              commentIdentityKey({ id: entry.id, targetKey: reclaimedTarget.targetKey }),
+            )
+          ) {
+            const nextEntry: FileCommentAnnotationEntry = {
+              ...entry,
+              targetKey: reclaimedTarget.targetKey,
+              text: reclaimedTarget.comment.text,
+            };
+            existingCommentKeys.add(commentIdentityKey(nextEntry));
+            entries.push(nextEntry);
+          }
+          groupChanged = true;
+          continue;
+        }
+        markSent(entry.id);
         entries.push(entry);
         continue;
       }
@@ -442,26 +595,17 @@ export function reconcileThreadFileCommentAnnotations(input: {
     return { ...annotation, metadata: { entries } };
   });
 
-  const hasDraft = updated.some(({ metadata }) =>
-    metadata.entries.some((entry) => entry.kind === "draft"),
+  const compacted = compactFileCommentAnnotations(updated, input.current, mutated);
+  const annotations = syncThreadFileCommentAnnotations(
+    compacted,
+    input.liveCommentsByTarget,
+    input.relativePath,
+    input.contents,
   );
-  let next: FileCommentLineAnnotation[];
-  if (!mutated && (hasDraft || updated.every(({ metadata }) => metadata.entries.length > 0))) {
-    next = input.current;
-  } else {
-    next = hasDraft ? updated : updated.filter(({ metadata }) => metadata.entries.length > 0);
-  }
-
-  for (const [targetKey, comments] of Object.entries(input.liveCommentsByTarget)) {
-    next = syncFileCommentAnnotations(
-      next,
-      comments,
-      input.relativePath,
-      input.contents,
-      targetKey,
-    );
-  }
-  return next;
+  return {
+    annotations,
+    sentCommentIds: nextSentCommentIds ?? input.sentCommentIds,
+  };
 }
 
 /** Drafts and the active target's comments still in the prompt; inactive or sent ones stay hidden. */
