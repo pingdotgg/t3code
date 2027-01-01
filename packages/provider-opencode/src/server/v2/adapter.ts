@@ -6967,6 +6967,31 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       return turn;
     });
 
+    // A subagent launched during the gap had no owner when the reconnect listed open requests.
+    const recoverChildRequests = Effect.fn("OpenCode2Adapter.recoverChildRequests")(
+      function* (child: ThreadState) {
+        const known = new Set([...pending.values()].map((entry) => entry.native.id));
+        const sessionID = Session.ID.make(child.sessionId);
+        const [permissions, forms] = yield* Effect.all([
+          client.permission.list({ sessionID }),
+          client.session.form.list({ sessionID }),
+        ]).pipe(Effect.timeout(REQUEST_REPLY_TIMEOUT));
+        yield* lock.withPermit(
+          Effect.gen(function* () {
+            if (threads.get(child.sessionId) !== child) return;
+            for (const { native } of pending.values()) known.add(native.id);
+            for (const request of permissions) {
+              if (!known.has(request.id)) yield* onAsked({ type: "permission", request });
+            }
+            for (const form of forms) {
+              if (!known.has(form.id)) yield* onAsked({ type: "form", form });
+            }
+          }),
+        );
+      },
+      Effect.ignore({ log: true }),
+    );
+
     const replayMissed = Effect.fn("OpenCode2Adapter.replayMissed")(function* (
       state: ThreadState,
       missed: MissedRun,
@@ -6976,6 +7001,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       turn.missedEvents = true;
       const end = yield* applyHistory(state, turn, missed.messages, missed);
       yield* Effect.forEach(missed.requests, onAsked, { discard: true });
+      for (const { child, turn: launchedIn } of state.calls.values()) {
+        // Off the event lock, which this replay holds.
+        if (child !== undefined && launchedIn === turn)
+          yield* Effect.forkIn(recoverChildRequests(child), sessionScope);
+      }
       if (!missed.ended) return;
       yield* endExecution(
         state,

@@ -4390,6 +4390,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
               ...req("session.update", { sessionID: child, permissions: "<any>" }),
               ...instructionsPut(child),
             ]),
+            ...openRequests([{ ...shellAsk, sessionID: CHILD }], [], CHILD),
             ev("session.execution.succeeded", { sessionID: "ses_unrelated" }, "child-report"),
             subagentReport("msg_report_open", "A_OK"),
           ],
@@ -4420,6 +4421,11 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           "assistant_message: One more thing.",
         ]);
         assert.equal(yield* Queue.size(offers), 0);
+        // The open subagent asked during the gap, before anything tracked it.
+        yield* harness.awaitEventOf(
+          "runtime_request.updated",
+          (e) => e.runtimeRequest.status === "pending",
+        );
         const subagents = () => harness.subagents().map((s) => [s.title, s.status, s.result]);
         assert.deepEqual(subagents(), [
           ["Open", "running", null],
