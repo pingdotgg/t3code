@@ -36,6 +36,7 @@ import {
   ClaudeOrchestratorReplayHarness,
 } from "./Adapters/ClaudeAdapter.testkit.ts";
 import { ClaudeSdkFrames as F } from "./Adapters/ClaudeQueryFake.ts";
+import { UsageLimitResetFallback } from "../usage/UsageLimitSources.ts";
 import * as EffectWorker from "./EffectWorker.ts";
 import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
@@ -787,10 +788,20 @@ it.effect.each([
     parentLimited: false,
     armingFails: true,
   },
+  {
+    stopped: "only its Claude subagent and its error text names the reset",
+    parentLimited: false,
+    gatewayReset: " (reset after 1m0s)",
+  },
+  {
+    stopped: "only its Claude subagent and only the hub knows the reset",
+    parentLimited: false,
+    gatewayReset: "",
+  },
   { stopped: "both it and its Claude subagent", parentLimited: true },
 ])(
   "continues the thread at the reset after a usage limit stops $stopped",
-  ({ parentLimited, armingFails = false }) =>
+  ({ parentLimited, armingFails = false, gatewayReset }) =>
     Effect.gen(function* () {
       const name = "claude-subagent-limit";
       const threadId = ThreadId.make(`thread:${name}`);
@@ -800,7 +811,11 @@ it.effect.each([
       };
       const prompt = "Have a subagent count the words in README.md.";
       const limit = "You've hit your weekly limit";
-      const agentError = `Agent terminated early due to an API error: ${limit} (error type rate_limit, HTTP 429)`;
+      const agentError = `Agent terminated early due to an API error: ${
+        gatewayReset === undefined
+          ? limit
+          : `API Error: Request rejected (429) · All credentials for model haylo-alpha are cooling down${gatewayReset}`
+      } (error type rate_limit, HTTP 429, model sent to the API: haylo-alpha)`;
       const agent = { taskId: "task-limited", toolUseId: "toolu-limited" };
       const frames = [
         F.init(),
@@ -816,7 +831,9 @@ it.effect.each([
           isBackgrounded: false,
           prompt: "Count the words in README.md",
         }),
-        F.rateLimit({ status: "rejected", rateLimitType: "seven_day_sonnet", resetsAt: 60 }),
+        ...(gatewayReset === undefined
+          ? [F.rateLimit({ status: "rejected", rateLimitType: "seven_day_sonnet", resetsAt: 60 })]
+          : []),
         F.taskNotification({ ...agent, status: "failed", summary: agentError }),
         F.toolResult({ toolUseId: agent.toolUseId, content: agentError, isError: true }),
         ...(parentLimited
@@ -885,6 +902,14 @@ it.effect.each([
         {
           runEffectWorker: false,
           settings,
+          providerInstances: {
+            getInstance: () =>
+              Effect.succeed({
+                snapshot: {
+                  getSnapshot: Effect.succeed({ auth: { endpoint: "http://hub.test" } }),
+                },
+              } as never),
+          },
           wrapProjectionStore: (store) => ({
             ...store,
             getLimitRecoveryCandidates: (options) => {
@@ -895,6 +920,15 @@ it.effect.each([
             },
           }),
         },
+      ).pipe(
+        Layer.provide(
+          Layer.succeed(UsageLimitResetFallback, {
+            resetAt: (_driver, _endpoint, model) =>
+              Effect.succeed(
+                gatewayReset === "" && model === "haylo-alpha" ? "1970-01-01T00:01:00.000Z" : null,
+              ),
+          }),
+        ),
       );
       let sweep: Effect.Effect<void> = Effect.void;
       const recovery = UsageLimitRecoveryWorker.layer.pipe(

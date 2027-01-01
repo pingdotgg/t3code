@@ -1007,6 +1007,8 @@ export type OrchestrationV2RunOutput = typeof OrchestrationV2RunOutput.Type;
 export const OrchestrationV2LimitedSubagents = Schema.Struct({
   ids: Schema.Array(NodeId),
   resetAt: Schema.NullOr(Schema.String),
+  /** The limited model when the provider named it; the subagent's own record can miss it. */
+  model: Schema.optional(Schema.String),
 });
 export type OrchestrationV2LimitedSubagents = typeof OrchestrationV2LimitedSubagents.Type;
 

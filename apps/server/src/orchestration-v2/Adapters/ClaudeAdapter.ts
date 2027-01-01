@@ -6267,21 +6267,40 @@ function claudeAssistantRateLimit(
       };
 }
 
+const CLAUDE_SUBAGENT_API_ERROR = "Agent terminated early due to an API error: ";
+const CLAUDE_SUBAGENT_RATE_LIMIT = " (error type rate_limit";
+const CLAUDE_SUBAGENT_MODEL = "model sent to the API: ";
+
 /** The limit that ended a failed subagent, with a null reset when unknown; undefined for another outcome. */
 function claudeSubagentLimit(
   context: ActiveClaudeTurnContext,
   message: Extract<SDKMessage, { readonly subtype: "task_notification" }>,
   reported: { readonly resetAt: string | null } | undefined,
-): { readonly resetAt: string | null } | undefined {
+  failedAt: DateTime.Utc,
+): { readonly resetAt: string | null; readonly model?: string } | undefined {
   if (message.status !== "failed") return undefined;
-  if (reported?.resetAt != null) return reported;
-  const limited =
-    reported !== undefined ||
-    (message.summary.startsWith("Agent terminated early due to an API error:") &&
-      message.summary.includes("(error type rate_limit"));
-  if (!limited) return undefined;
+  if (reported?.resetAt != null) return { resetAt: reported.resetAt };
+  const details = message.summary.startsWith(CLAUDE_SUBAGENT_API_ERROR)
+    ? message.summary.lastIndexOf(CLAUDE_SUBAGENT_RATE_LIMIT)
+    : -1;
+  if (details === -1 && reported === undefined) return undefined;
+  const textResetAt =
+    details === -1
+      ? undefined
+      : gatewayLimitResetAt(
+          message.summary.slice(CLAUDE_SUBAGENT_API_ERROR.length, details),
+          failedAt,
+        );
+  if (textResetAt !== undefined) return { resetAt: textResetAt };
   const resets = [...context.rateLimitResetTimes.values()];
-  return { resetAt: resets.includes(null) ? null : (resets.sort().at(-1) ?? null) };
+  const resetAt = resets.includes(null) ? null : (resets.sort().at(-1) ?? null);
+  // An agent definition can choose a model that no frame names.
+  const modelStart = details === -1 ? -1 : message.summary.indexOf(CLAUDE_SUBAGENT_MODEL, details);
+  const model =
+    modelStart === -1
+      ? undefined
+      : message.summary.slice(modelStart + CLAUDE_SUBAGENT_MODEL.length).split(/[\s,)]/, 1)[0];
+  return { resetAt, ...(model ? { model } : {}) };
 }
 
 function gatewayCooldownResetAt(
@@ -6295,6 +6314,23 @@ function gatewayCooldownResetAt(
   return seconds > 0 && resetMs < 8.64e15
     ? DateTime.formatIso(DateTime.makeUnsafe(resetMs))
     : undefined;
+}
+
+/** The reset a gateway's 429 names in its error text. */
+function gatewayLimitResetAt(text: string, receivedAt: DateTime.Utc): string | undefined {
+  if (!text.startsWith("API Error:")) return undefined;
+  return gatewayCooldownResetAt(
+    // CLIProxyAPI nests upstream errors in its message; only its own cooldown counts.
+    text.startsWith("API Error: Request rejected (429) · All credentials for model ")
+      ? (/^API Error: Request rejected \(429\) · All credentials for model [^\s()]+ are cooling down(?: via provider [^\s()]+)? \((?:reset|retry) after (?:(\d+)h ?)?(?:(\d+)m ?)?(?:(\d+)s)?\)/.exec(
+          text,
+        ) ??
+          /^API Error: Request rejected \(429\) · All credentials for model [^\s()]+ are cooling down(?: via provider [^\s()]+)? \(last error: [\s\S]*\) \((?:reset|retry) after (?:(\d+)h ?)?(?:(\d+)m ?)?(?:(\d+)s)?\)$/.exec(
+            text,
+          ))
+      : /\((?:reset|retry) after (?:(\d+)h ?)?(?:(\d+)m ?)?(?:(\d+)s)?\)/.exec(text),
+    receivedAt,
+  );
 }
 
 const CLAUDE_UNSUPPORTED_VERSION_ERROR =
@@ -6401,23 +6437,8 @@ function providerFailureFromResult(
   const apiErrorStatus = message.api_error_status ?? null;
   // API-key sessions get no rate_limit_info, so a gateway's 429 carries its reset only as text.
   const resetAt =
-    !creditsRequired && apiErrorStatus === 429 && message.result.startsWith("API Error:")
-      ? gatewayCooldownResetAt(
-          // CLIProxyAPI nests upstream errors in its message; only its own cooldown counts.
-          message.result.startsWith(
-            "API Error: Request rejected (429) · All credentials for model ",
-          )
-            ? (/^API Error: Request rejected \(429\) · All credentials for model [^\s()]+ are cooling down(?: via provider [^\s()]+)? \((?:reset|retry) after (?:(\d+)h ?)?(?:(\d+)m ?)?(?:(\d+)s)?\)/.exec(
-                message.result,
-              ) ??
-                /^API Error: Request rejected \(429\) · All credentials for model [^\s()]+ are cooling down(?: via provider [^\s()]+)? \(last error: [\s\S]*\) \((?:reset|retry) after (?:(\d+)h ?)?(?:(\d+)m ?)?(?:(\d+)s)?\)$/.exec(
-                  message.result,
-                ))
-            : /\((?:reset|retry) after (?:(\d+)h ?)?(?:(\d+)m ?)?(?:(\d+)s)?\)/.exec(
-                message.result,
-              ),
-          receivedAt,
-        )
+    !creditsRequired && apiErrorStatus === 429
+      ? gatewayLimitResetAt(message.result, receivedAt)
       : undefined;
   const text = listedError ?? structuredError ?? failureHint ?? message.result;
   return makeProviderFailure({
@@ -6703,7 +6724,11 @@ interface ActiveClaudeTurnContext {
   /** The subagents a usage limit stopped, by task. */
   readonly limitedSubagents: Map<
     string,
-    { readonly id: OrchestrationV2Subagent["id"]; readonly resetAt: string | null }
+    {
+      readonly id: OrchestrationV2Subagent["id"];
+      readonly resetAt: string | null;
+      readonly model?: string;
+    }
   >;
   // Set while this turn's latest compaction status reports a failure, with
   // Claude's error text when it sent one.
@@ -12997,6 +13022,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           }
 
           const limited = [...input.context.limitedSubagents.values()];
+          const limitedModel = limited.findLast(({ model }) => model !== undefined)?.model;
           const limitedSubagents =
             limited.length === 0
               ? undefined
@@ -13007,6 +13033,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                       .flatMap(({ resetAt }) => resetAt ?? [])
                       .sort()
                       .at(-1) ?? null,
+                  ...(limitedModel === undefined ? {} : { model: limitedModel }),
                 };
           const threadDisposition = input.threadDisposition ?? "reusable";
           const promptDropped = input.status !== "completed" && input.promptDropped === true;
@@ -15734,12 +15761,12 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               ([toolUseId]) =>
                 toolUseId === message.tool_use_id || taskIds.get(toolUseId) === message.task_id,
             )?.[1];
-            const limit = claudeSubagentLimit(context, message, reported);
+            const failedAt = registeredTask?.completedAt ?? (yield* DateTime.now);
+            const limit = claudeSubagentLimit(context, message, reported, failedAt);
             if (registeredTask === undefined || limit === undefined) {
               context.limitedSubagents.delete(message.task_id);
             } else {
               // A reset already past when the subagent failed is stale; resuming on it could loop.
-              const failedAt = registeredTask.completedAt ?? (yield* DateTime.now);
               context.limitedSubagents.set(message.task_id, {
                 id: registeredTask.id,
                 resetAt:
@@ -15747,6 +15774,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                   Date.parse(limit.resetAt) > DateTime.toEpochMillis(failedAt)
                     ? limit.resetAt
                     : null,
+                ...(limit.model === undefined ? {} : { model: limit.model }),
               });
             }
             // A task whose start is still held for the next wake drain has no
