@@ -2,6 +2,7 @@ import { scopedIdleCompaction } from "@t3tools/client-runtime/provider-advanced"
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 
 import { useAtomValue } from "@effect/atom-react";
+import { BoringSidebarRow } from "./BoringSidebarSettings";
 import { NotificationSettings } from "./NotificationSettings";
 import { TelemetrySettings } from "./TelemetrySettings";
 import { SidebarNavigationSettings } from "./SidebarNavigationSettings";
@@ -105,6 +106,7 @@ import { DraftInput } from "../ui/draft-input";
 import { Input } from "../ui/input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Switch } from "../ui/switch";
+import { PhoneAlertHoldSetting } from "./PhoneAlertHoldSetting";
 import { ScopedSwitch } from "./ScopedSwitch";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
@@ -554,6 +556,12 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(settings.sidebarWorkingShelfEnabled !== DEFAULT_UNIFIED_SETTINGS.sidebarWorkingShelfEnabled
       ? [gt`Working section`]
       : []),
+    ...(settings.boringSidebarEnabled !== DEFAULT_UNIFIED_SETTINGS.boringSidebarEnabled
+      ? [gt`Boring sidebar (group by project)`]
+      : []),
+    ...(settings.boringSidebarMultilineRows !== DEFAULT_UNIFIED_SETTINGS.boringSidebarMultilineRows
+      ? [gt`Two-line folder rows`]
+      : []),
     ...(settings.sidebarAutoSettleAfterDays !== DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleAfterDays
       ? [gt`Auto-settle inactive threads`]
       : []),
@@ -770,6 +778,8 @@ export function useSettingsRestore(onRestored?: () => void) {
       sidebarProjectGroupingMode: DEFAULT_UNIFIED_SETTINGS.sidebarProjectGroupingMode,
       sidebarProjectSortOrder: DEFAULT_UNIFIED_SETTINGS.sidebarProjectSortOrder,
       sidebarWorkingShelfEnabled: DEFAULT_UNIFIED_SETTINGS.sidebarWorkingShelfEnabled,
+      boringSidebarEnabled: DEFAULT_UNIFIED_SETTINGS.boringSidebarEnabled,
+      boringSidebarMultilineRows: DEFAULT_UNIFIED_SETTINGS.boringSidebarMultilineRows,
       sidebarAutoSettleAfterDays: DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleAfterDays,
       sidebarAutoSettleKeepPullRequests: DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleKeepPullRequests,
       sidebarAutoSettleOnMerge: DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleOnMerge,
@@ -917,6 +927,7 @@ export function GeneralSettingsPanel() {
             />
           }
         />
+        <PhoneAlertHoldSetting />
         <SettingsRow
           {...setting("in-app-notifications")}
           description={
@@ -1041,7 +1052,7 @@ export function GeneralSettingsPanel() {
           description={
             <T>
               Fold working and monitoring threads into a Working section. They return to the top of
-              the inbox when they need you. The boring sidebar in Labs has no Working section.
+              the inbox when they need you. The boring sidebar has no Working section.
             </T>
           }
           resetAction={
@@ -1067,6 +1078,7 @@ export function GeneralSettingsPanel() {
             />
           }
         />
+        <BoringSidebarRow />
       </SettingsSection>
 
       <SettingsSection {...subsection("confirmations")}>
@@ -2489,6 +2501,7 @@ export function ThreadsSettingsPanel() {
                             mixedTextGenerationModel ? null : textGenerationModelSelection,
                             instanceId,
                             model,
+                            textGenerationModelInstanceEntries,
                           ),
                         },
                         textGenerationProviders,

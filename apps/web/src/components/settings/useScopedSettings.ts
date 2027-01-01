@@ -1,4 +1,5 @@
 import { targetsLackingModel } from "@t3tools/client-runtime/scoped-model-selection";
+import { scopedSettingsAreMixed } from "@t3tools/client-runtime/scoped-settings";
 import { AuthSettingsWriteScope, EnvironmentAuthorizationError } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
@@ -30,7 +31,6 @@ import {
   planProjectOverridesClear,
   planScopedSettingsClear,
   planScopedSettingsPatch,
-  scopedSettingsAreMixed,
   scopedSettingsSource,
   settlePendingScopedWrites,
   type ProjectOverrideEntry,
