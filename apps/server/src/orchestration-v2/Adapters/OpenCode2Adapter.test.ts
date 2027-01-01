@@ -8132,42 +8132,47 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
-  it.effect(
-    "[#70865] finishes a turn that joins an autonomous run started while preparing after Stop",
-    () =>
+  it.effect.each(["an autonomous run", "the stopped run's late start"] as const)(
+    "[#70865] finishes a turn that meets %s while preparing after Stop",
+    (met) =>
       Effect.gen(function* () {
         const reconciling = yield* Deferred.make<void>();
         const releaseReconcile = yield* Deferred.make<void>();
         const wakeOffered = yield* Deferred.make<void>();
+        const late = met === "the stopped run's late start";
         let activeCalls = 0;
         const { harness, thread } = yield* openResumed(
           [
             ...promptSeq(),
-            execStart(),
+            ...(late ? [] : [execStart()]),
             { type: "runtime_exit", status: "success" },
             out("event.subscribe"),
             ...activeSeq(),
             ...interruptSeq(),
-            // Turn 2 checks session.active while state.unsettled is still true; before it prepares,
-            // the stopped run ends and OpenCode starts an autonomous run on its own.
             ...activeSeq(),
-            execInt(),
-            ev("session.inbox.enqueued", {
-              inboxID: "msg_report",
-              sessionID: SESSION,
-              item: {
-                type: "synthetic",
-                payload: {
-                  text: '<shell id="sh_1" state="completed">\npassed\n</shell>',
-                  metadata: { source: "shell", shellID: "sh_1", state: "completed" },
-                },
-                delivery: "steer",
-              },
-            }),
-            execStart(),
-            delivered("msg_report"),
+            ...(late
+              ? []
+              : [
+                  execInt(),
+                  ev("session.inbox.enqueued", {
+                    inboxID: "msg_report",
+                    sessionID: SESSION,
+                    item: {
+                      type: "synthetic",
+                      payload: {
+                        text: '<shell id="sh_1" state="completed">\npassed\n</shell>',
+                        metadata: { source: "shell", shellID: "sh_1", state: "completed" },
+                      },
+                      delivery: "steer",
+                    },
+                  }),
+                  execStart(),
+                  delivered("msg_report"),
+                ]),
             ...reqData("session.get", { sessionID: SESSION }, sessionInfo()),
+            ...(late ? [execStart()] : []),
             ...promptSeq(),
+            ...(late ? [execInt(), execStart()] : []),
             textEnded("msg_reply", "To this one."),
             execOk(),
           ],
@@ -8182,8 +8187,11 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
                     Effect.andThen(Deferred.await(releaseReconcile)),
                   );
                 }
-                if (call === 2) return Deferred.await(wakeOffered);
+                // The late start is read only after OpenCode has answered that it is idle.
+                if (call === 2 && !late) return Deferred.await(wakeOffered);
               }
+              if (late && activeCalls === 2 && path.endsWith(SESSION))
+                return Deferred.await(wakeOffered);
               return Effect.void;
             },
           },

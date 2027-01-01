@@ -352,6 +352,8 @@ interface ThreadState {
   unsettled: boolean;
   /** A late first start belongs to the failed prompt; only a subsequent start proves a lost end. */
   unsettledStarted: boolean;
+  /** The last start read may be the locally ended run's own, so that run's end may still follow. */
+  lateStart: boolean;
   /** Stopped after the stream was resubscribed: its end, and maybe its start, are still to be read. */
   stoppedEndAhead: boolean;
   /** Execution starts seen; lets a check that awaited OpenCode notice a run that began meanwhile. */
@@ -1315,6 +1317,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       model: undefined,
       unsettled: false,
       unsettledStarted: false,
+      lateStart: false,
       stoppedEndAhead: false,
       starts: 0,
       abortedSends: new Map(),
@@ -4917,16 +4920,19 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         ) {
           // Executions are serial: a second start proves the unsettled run lost its end.
           const state = threads.get(sessionId);
-          if (state !== undefined) state.starts += 1;
-          if (state?.unsettled === true) {
+          if (state !== undefined) {
+            state.starts += 1;
+            state.lateStart = !state.unsettledStarted;
             if (state.unsettledStarted) state.unsettled = false;
-            else state.unsettledStarted = true;
+            state.unsettledStarted = true;
           }
           busy.add(sessionId);
           const commandStart = commandStarts.get(sessionId);
           if (commandStart !== undefined) yield* Deferred.succeed(commandStart, undefined);
         } else if (event.type === "unreadable.execution.ended" || executionEnd(event.type)) {
           busy.delete(sessionId);
+          const state = threads.get(sessionId);
+          if (state !== undefined) state.unsettledStarted = true;
         }
       }
       if (event.type === "session.created" && event.data.parentID !== undefined) {
@@ -6916,8 +6922,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       const wake = state.wakes.at(-1);
       if (wake?.running !== true) return;
       state.wakes.pop();
-      // This turn joins an execution whose start already passed; clear a stale post-Stop wait.
-      if (!state.unsettled) turn.awaitingStart = false;
+      // The joined run's start already passed. A stopped run's late start keeps the wait, so that
+      // run's end cannot settle this turn; an idle answer clears unsettled before either is read.
+      if (!state.unsettled && !state.lateStart) turn.awaitingStart = false;
       if (wake.first !== undefined) startHistoryAt(turn, wake.first);
       yield* replay(wake);
       for (const session of sessionsOf(state).toReversed()) yield* syncRoster(session);
