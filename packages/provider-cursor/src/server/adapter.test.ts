@@ -55,6 +55,7 @@ import {
   reopenCursorHarness,
 } from "./fakeCursorRunner.ts";
 import type { CursorNativeGoal } from "./nativeGoal.ts";
+import { CURSOR_QUESTION_UNANSWERED, type CursorQuestionRequest } from "./questions.ts";
 import { loadCursorSdk, loadCursorSqlite } from "./sdk.ts";
 import { cursorWebToolCall, type CursorWebToolUpdate } from "./webTools.ts";
 import { cursorWorkspaceMcpServers } from "./workspaceMcpServers.ts";
@@ -1104,6 +1105,12 @@ describe("CursorAdapter", () => {
       assert.deepEqual(yield* send(), told(false, false, false));
       assert.include(durableInstructions, "Use `delegate_task` for subagents");
       assert.include(durableInstructions, "## T3 Code devices");
+      teamBlocksT3 = true;
+      yield* send();
+      assert.isUndefined(sentServers.at(-1));
+      assert.include(durableInstructions, "ask_user_question", "the question tool outlives MCP");
+      assert.notInclude(durableInstructions, "## T3 Code orchestration");
+      teamBlocksT3 = false;
       durable = false;
       yield* reopen();
       assert.deepEqual(
@@ -2773,6 +2780,7 @@ describe("CursorAdapter", () => {
       const send = (token: string) =>
         session.send({
           message: "Hello.",
+          onQuestion: () => Effect.succeed(CURSOR_QUESTION_UNANSWERED),
           options: {
             mcpServers: {
               "t3-code": {
@@ -2802,6 +2810,7 @@ describe("CursorAdapter", () => {
       const second = yield* turn("one");
       assert.deepEqual(second.connections, []);
       assert.include(second.seen, "fixture_tool");
+      assert.include(second.seen, "ask_user_question");
 
       assert.deepEqual((yield* turn("two")).connections, ["/docs", "/t3 Bearer two"]);
       assert.deepEqual((yield* turn("two")).connections, []);
@@ -2821,6 +2830,14 @@ describe("CursorAdapter", () => {
       vi.setSystemTime(openedAt + 33 * 60_000);
       const blocked = yield* Effect.flip(send("two"));
       assert.deepEqual(CursorAgentSdk.blockedInlineMcpServers(blocked), ["t3-code"]);
+      // Every turn offers the question tool, so that policy must not stop turns.
+      const context = (backend.requestContext = yield* Deferred.make<Buffer>());
+      const run = yield* session.send({
+        message: "Hello.",
+        onQuestion: () => Effect.succeed(CURSOR_QUESTION_UNANSWERED),
+      });
+      yield* Deferred.await(context);
+      yield* run.cancel;
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
@@ -2978,6 +2995,60 @@ describe("CursorAdapter", () => {
       assert.isNull(yield* session.readGoal!);
       yield* session.rewindAfterRun!(run.runId);
       assert.deepEqual(yield* session.readGoal!, goal);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.live("steers a run with images the backend fetches from the agent's blob store", () =>
+    Effect.gen(function* () {
+      const { home, backend } = yield* liveCursorEnv("cursor-steer-images-");
+      const runner = yield* CursorAgentSdk.makeCursorAgentSdkRunner(() => undefined).pipe(
+        Effect.provide(CursorSdk.layer),
+      );
+      const session = yield* Effect.acquireRelease(
+        runner.open({
+          operation: "create",
+          options: liveAgentOptions("composer-2", home, "cursor-steer-images", "auto-accept-edits"),
+          threadId: ThreadId.make("cursor-steer-images"),
+          providerSessionId: ProviderSessionId.make("cursor-steer-images"),
+        }),
+        (session) => Effect.ignore(session.close),
+      );
+      const image = Buffer.from("89504e470d0a1a0a0000000d49484452", "hex");
+      const fetched = yield* Deferred.make<Buffer>();
+      let steered: { readonly text: string; readonly mimeType: string } | undefined;
+      backend.onClientMessage = (message, reply) => {
+        // conversationAction (4) > injectContextAction (19) > userContext (3) > userMessage (1).
+        const injection = protoPath(message, [4, 19]);
+        if (injection !== undefined) {
+          const userMessage = protoPath(injection, [3, 1]) ?? Buffer.alloc(0);
+          // selectedContext (3) > selectedImages (1): blobId (1), mimeType (7).
+          const selected = protoPath(userMessage, [3, 1]) ?? Buffer.alloc(0);
+          steered = {
+            text: protoGet(userMessage, 1)?.toString() ?? "",
+            mimeType: protoGet(selected, 7)?.toString() ?? "",
+          };
+          // kvServerMessage (4) > getBlobArgs (2).
+          reply(protoField(4, protoField(2, protoField(1, protoGet(selected, 1)))));
+          // interactionUpdate (1) > contextInjectionState (23) > state (2) > delivered (2).
+          const delivered = protoField(2, protoField(2));
+          const state = Buffer.concat([protoField(1, protoGet(injection, 1)), delivered]);
+          reply(protoField(1, protoField(23, state)));
+        }
+        // kvClientMessage (3) > getBlobResult (2) > blobData (1).
+        const blob = protoPath(message, [3, 2, 1]);
+        if (blob !== undefined) Deferred.doneUnsafe(fetched, Effect.succeed(blob));
+      };
+
+      const run = yield* session.send({ message: "Hello." });
+      yield* Deferred.await(backend.requestContext);
+      const outcome = yield* run.steer!("Look at this.", [
+        { data: image.toString("base64"), mimeType: "image/png" },
+      ]);
+      assert.equal(outcome, "complete_delivered");
+      assert.deepEqual(steered, { text: "Look at this.", mimeType: "image/png" });
+      assert.isTrue(image.equals(yield* Deferred.await(fetched)));
+      yield* run.cancel;
+      yield* Effect.ignore(run.wait);
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
@@ -3168,6 +3239,109 @@ describe("CursorAdapter", () => {
         turn.respond({ requestId: stoppedRequest.id, decision: "accept" }),
       );
       assert.isTrue(Exit.isFailure(late));
+      yield* harness.assertCanonicalInvariants();
+    }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
+  );
+
+  it.effect("asks the user the agent's questions and settles them when the turn stops", () =>
+    Effect.gen(function* () {
+      const finished = yield* Deferred.make<void>();
+      let sent: CursorSendContext | undefined;
+      const { harness, thread } = yield* openCursorHarness({
+        onSend: (context) =>
+          Effect.sync(() => {
+            sent = context;
+            const { agentId, runId } = context;
+            return {
+              agentId,
+              runId,
+              wait: Deferred.await(finished).pipe(
+                Effect.as(cursorRunResult("cancelled", { id: runId })),
+              ),
+              cancel: Deferred.succeed(finished, undefined).pipe(Effect.asVoid),
+            };
+          }),
+      });
+      assert.isTrue(harness.capabilities.planning.supportsStructuredQuestions);
+      const turn = yield* thread.startTurn("Go.");
+      const ask = sent!.input.onQuestion!;
+      const request: CursorQuestionRequest = {
+        kind: "question",
+        args: {
+          questions: [
+            {
+              question: "Which database?",
+              header: "Database",
+              options: [
+                { label: "SQLite", description: "One file" },
+                { label: "Postgres", description: "A server" },
+              ],
+            },
+            {
+              question: "Which features?",
+              options: [{ label: "Search" }, "Tags"],
+              multiSelect: true,
+            },
+          ],
+        },
+      };
+      const toolArgs = {
+        providerIdentifier: "custom-user-tools",
+        toolName: "ask_user_question",
+        args: request.args,
+      };
+
+      assert.isTrue((yield* ask({ kind: "question", args: { questions: [] } })).isError);
+      assert.lengthOf(harness.requests(), 0);
+
+      yield* sent!.emitDelta(
+        toolDelta("tool-call-started", "ask-1", { type: "mcp", args: toolArgs }),
+      );
+      const asked = yield* Effect.forkChild(ask(request));
+      const pending = yield* turn.awaitRequest();
+      assert.equal(pending.kind, "user_input");
+      yield* turn.respond({
+        requestId: pending.id,
+        answers: { q1: "Postgres", q2: ["Search", "Tags"] },
+      });
+      assert.equal(
+        (yield* Fiber.join(asked)).text,
+        "The user answered:\n\nWhich database?\nPostgres\n\nWhich features?\nSearch, Tags",
+      );
+      yield* sent!.emitDelta(toolOk("ask-1", "mcp", toolArgs, { content: [], isError: false }));
+
+      // The card is the only row for the call.
+      const items = harness.turnItems(turn);
+      assert.deepEqual(
+        items.map((item) => item.type),
+        ["user_input_request"],
+      );
+      const [card] = items;
+      assert.deepEqual(card?.type === "user_input_request" ? card.questions[1] : undefined, {
+        id: "q2",
+        header: "Question 2",
+        question: "Which features?",
+        options: [
+          { label: "Search", description: "Search" },
+          { label: "Tags", description: "Tags" },
+        ],
+        multiSelect: true,
+      });
+
+      const stopped = yield* Effect.forkChild(ask(request));
+      const stoppedRequest = yield* turn.awaitRequest(({ id }) => id !== pending.id);
+      yield* turn.interrupt();
+      assert.equal((yield* turn.awaitTerminal()).status, "interrupted");
+      assert.equal(
+        harness.requests().find(({ id }) => id === stoppedRequest.id)?.status,
+        "cancelled",
+      );
+      // No made-up result for the SDK to replay on resume, and no new card.
+      const late = yield* Effect.forkChild(ask(request), { startImmediately: true });
+      assert.isUndefined(stopped.pollUnsafe());
+      assert.isUndefined(late.pollUnsafe());
+      assert.lengthOf(harness.requests(), 2);
+      yield* Fiber.interruptAll([stopped, late]);
       yield* harness.assertCanonicalInvariants();
     }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
   );
@@ -3453,8 +3627,6 @@ describe("CursorAdapter", () => {
                 }),
             }),
         });
-        assert.equal(harness.capabilities.turns.activeSteeringAcceptsAttachments, false);
-
         for (const [name, body] of [
           ["review", "# Review\nReview the code."],
           [
@@ -3975,10 +4147,15 @@ const fakeCursorBackend = Effect.gen(function* () {
     updates,
     // When set, each agent request is answered with these server messages and ends.
     reply: undefined as (() => ReadonlyArray<Buffer>) | undefined,
+    // Sees each AgentClientMessage and can answer on the run's stream.
+    onClientMessage: undefined as
+      | ((message: Buffer, reply: (message: Buffer) => void) => void)
+      | undefined,
     teamPolicy: undefined as
       | { readonly blockAllMcp?: boolean; readonly allowOnly?: string }
       | undefined,
   };
+  let runStream: NodeHttp.ServerResponse | undefined;
   const handleRequest = (request: NodeHttp.IncomingMessage, response: NodeHttp.ServerResponse) => {
     const chunks: Array<Buffer> = [];
     request.on("data", (chunk: Buffer) => chunks.push(chunk));
@@ -4032,12 +4209,15 @@ const fakeCursorBackend = Effect.gen(function* () {
             response.end(end);
             return;
           }
+          runStream = response;
           response.write(frame(requestContextExec));
           for (const update of updates) response.write(frame(protoField(1, update)));
           return;
         case "/aiserver.v1.BidiService/BidiAppend": {
           const appended = protoGet(Buffer.concat(chunks), 1);
-          const success = protoPath(Buffer.from(appended?.toString() ?? "", "hex"), [2, 10, 1]);
+          const message = Buffer.from(appended?.toString() ?? "", "hex");
+          backend.onClientMessage?.(message, (reply) => runStream?.write(frame(reply)));
+          const success = protoPath(message, [2, 10, 1]);
           if (success !== undefined) {
             const context = protoGet(success, 1);
             Deferred.doneUnsafe(
