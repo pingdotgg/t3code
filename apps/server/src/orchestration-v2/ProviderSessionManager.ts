@@ -3119,13 +3119,8 @@ export const layerWithOptions = (
                     const detachedCredential = detach
                       ? latest.mcpCredentialIdByThread.get(input.threadId)
                       : undefined;
-                    const mcpCredentialIdByThread = detach
-                      ? (() => {
-                          const pruned = new Map(latest.mcpCredentialIdByThread);
-                          pruned.delete(input.threadId);
-                          return pruned;
-                        })()
-                      : latest.mcpCredentialIdByThread;
+                    const mcpCredentialIdByThread = new Map(latest.mcpCredentialIdByThread);
+                    if (detach) mcpCredentialIdByThread.delete(input.threadId);
                     const updated = new Map(current).set(key, {
                       ...latest,
                       attachedThreadIds,
@@ -3149,20 +3144,22 @@ export const layerWithOptions = (
                       },
                       updated,
                     ] as const;
-                  }),
+                  }).pipe(
+                    // With the removal: nothing else still knows the credential to revoke it.
+                    Effect.tap(({ mcpCredentialId }) =>
+                      mcpCredentialId === undefined
+                        ? Effect.void
+                        : clearMcpSession(input.threadId, mcpCredentialId),
+                    ),
+                    Effect.uninterruptible,
+                  ),
                 ),
-                Effect.flatMap(({ detached, mcpCredentialId }) =>
+                Effect.flatMap(({ detached }) =>
                   detached
                     ? writeIdleDetachEvent({
                         runtime: entry.runtime,
                         threadId: input.threadId,
-                      }).pipe(
-                        Effect.andThen(
-                          mcpCredentialId === undefined
-                            ? Effect.void
-                            : clearMcpSession(input.threadId, mcpCredentialId),
-                        ),
-                      )
+                      })
                     : Effect.void,
                 ),
                 Effect.catchCause((cause) =>

@@ -1,6 +1,7 @@
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Stream from "effect/Stream";
 
 import * as McpSessionRegistry from "./McpSessionRegistry.ts";
 
@@ -22,7 +23,7 @@ export const layer = Layer.succeed(
     resolve: () => Effect.undefined,
     touch: () => Effect.void,
     isProviderSessionLive: () => Effect.succeed(true),
-    registerOnRevoke: () => Effect.void,
+    credentialsEnded: Stream.empty,
     revokeProviderSession: () => Effect.void,
     revokeThread: () => Effect.void,
     revokeAll: Effect.void,

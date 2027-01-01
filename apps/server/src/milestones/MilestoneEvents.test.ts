@@ -198,7 +198,7 @@ const serve = Effect.gen(function* () {
               Effect.succeed(presented === threadToken ? threadScope : undefined),
             touch: () => Effect.void,
             isProviderSessionLive: () => Effect.succeed(true),
-            registerOnRevoke: () => Effect.void,
+            credentialsEnded: Stream.empty,
             revokeProviderSession: () => Effect.void,
             revokeThread: () => Effect.void,
             revokeAll: Effect.void,

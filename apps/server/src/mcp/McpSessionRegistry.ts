@@ -6,7 +6,8 @@ import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import type * as Scope from "effect/Scope";
+import * as PubSub from "effect/PubSub";
+import * as Stream from "effect/Stream";
 import * as SynchronizedRef from "effect/SynchronizedRef";
 import * as HttpServer from "effect/http/HttpServer";
 import * as NetAddress from "effect/net/NetAddress";
@@ -29,11 +30,6 @@ export interface McpIssuedCredential {
   readonly config: McpProviderSession.McpProviderSessionConfig;
 }
 
-export type McpSessionRevocation =
-  | { readonly type: "providerSession"; readonly providerSessionId: string }
-  | { readonly type: "thread"; readonly threadId: ThreadId }
-  | { readonly type: "all" };
-
 export interface McpSessionRegistryShape {
   readonly issue: (request: McpCredentialRequest) => Effect.Effect<McpIssuedCredential>;
   readonly resolve: (
@@ -41,9 +37,8 @@ export interface McpSessionRegistryShape {
   ) => Effect.Effect<McpInvocationContext.McpThreadInvocationScope | undefined>;
   readonly touch: (threadId: ThreadId) => Effect.Effect<void>;
   readonly isProviderSessionLive: (providerSessionId: string) => Effect.Effect<boolean>;
-  readonly registerOnRevoke: (
-    handler: (revocation: McpSessionRevocation) => Effect.Effect<void>,
-  ) => Effect.Effect<void, never, Scope.Scope>;
+  /** Emits after credentials end. Bursts coalesce, so check what you hold for liveness. */
+  readonly credentialsEnded: Stream.Stream<void>;
   readonly revokeProviderSession: (providerSessionId: string) => Effect.Effect<void>;
   readonly revokeThread: (threadId: ThreadId) => Effect.Effect<void>;
   readonly revokeAll: Effect.Effect<void>;
@@ -113,7 +108,7 @@ const makeWithOptions = Effect.fn("McpSessionRegistry.make")(function* (
   const environmentId = yield* environment.getEnvironmentId;
   const httpServer = yield* HttpServer.HttpServer;
   const state = yield* SynchronizedRef.make<RegistryState>({ records: new Map() });
-  const revokeListeners = new Set<(revocation: McpSessionRevocation) => Effect.Effect<void>>();
+  const credentialsEnded = yield* PubSub.sliding<void>(1);
   const { now } = options;
   const currentAliveMark: Effect.Effect<AliveMark> = now
     ? Effect.sync(() => {
@@ -182,105 +177,41 @@ const makeWithOptions = Effect.fn("McpSessionRegistry.make")(function* (
     },
   );
 
-  const notifyRevoked = (revocation: McpSessionRevocation) =>
-    Effect.suspend(() =>
-      Effect.forEach(
-        Array.from(revokeListeners),
-        (handler) =>
-          handler(revocation).pipe(
-            Effect.catchCause((cause) =>
-              Effect.logWarning("mcp session revoke listener failed", { revocation, cause }),
-            ),
-          ),
-        { discard: true },
-      ),
-    );
-
-  type ResolveOutcome = {
-    readonly scope: McpInvocationContext.McpThreadInvocationScope | undefined;
-    readonly expiredProviderSessionId: string | undefined;
-  };
-
-  const resolveRecord = (tokenHash: string) =>
-    SynchronizedRef.modifyEffect(
-      state,
-      ({ records }): Effect.Effect<readonly [ResolveOutcome, RegistryState]> =>
-        Effect.gen(function* () {
-          const record = records.get(tokenHash);
-          if (!record || record.expired) {
-            return [
-              { scope: undefined, expiredProviderSessionId: undefined },
-              { records },
-            ] as const;
-          }
-          const alive = yield* currentAliveMark;
-          if (idleMs(record.lastAlive, alive) > livenessWindowMs) {
-            const next = new Map(records);
-            next.set(tokenHash, { ...record, expired: true });
-            const providerSessionId = record.scope.thread.providerSessionId;
-            const stillLive = Array.from(next.values()).some(
-              (entry) =>
-                entry.scope.thread.providerSessionId === providerSessionId &&
-                !entry.expired &&
-                idleMs(entry.lastAlive, alive) <= livenessWindowMs,
-            );
-            return [
-              {
-                scope: undefined,
-                expiredProviderSessionId: stillLive ? undefined : providerSessionId,
-              },
-              { records: next },
-            ] as const;
-          }
-          const next = new Map(records);
-          next.set(tokenHash, { ...record, lastAlive: latestAliveMark(record.lastAlive, alive) });
-          return [
-            { scope: record.scope, expiredProviderSessionId: undefined },
-            { records: next },
-          ] as const;
-        }),
-    );
-
   const resolve: McpSessionRegistryShape["resolve"] = Effect.fn("McpSessionRegistry.resolve", {
     attributes: routineSpan,
   })(function* (rawToken) {
     if (rawToken.length === 0) return undefined;
     const tokenHash = yield* hashToken(rawToken);
-    const outcome = yield* resolveRecord(tokenHash);
-    if (outcome.expiredProviderSessionId !== undefined) {
-      yield* notifyRevoked({
-        type: "providerSession",
-        providerSessionId: outcome.expiredProviderSessionId,
-      });
-    }
-    return outcome.scope;
-  });
-
-  const isProviderSessionLive: McpSessionRegistryShape["isProviderSessionLive"] = Effect.fn(
-    "McpSessionRegistry.isProviderSessionLive",
-  )(function* (providerSessionId) {
-    const [{ records }, alive] = yield* Effect.all([SynchronizedRef.get(state), currentAliveMark]);
-    for (const record of records.values()) {
-      if (
-        record.scope.thread.providerSessionId === providerSessionId &&
-        !record.expired &&
-        idleMs(record.lastAlive, alive) <= livenessWindowMs
-      ) {
-        return true;
-      }
-    }
-    return false;
-  });
-
-  const registerOnRevoke: McpSessionRegistryShape["registerOnRevoke"] = (handler) =>
-    Effect.acquireRelease(
-      Effect.sync(() => {
-        revokeListeners.add(handler);
+    return yield* SynchronizedRef.modifyEffect(state, ({ records }) =>
+      Effect.gen(function* () {
+        const record = records.get(tokenHash);
+        if (!record || record.expired) return [undefined, { records }] as const;
+        const alive = yield* currentAliveMark;
+        if (idleMs(record.lastAlive, alive) > livenessWindowMs) {
+          const next = new Map(records);
+          next.set(tokenHash, { ...record, expired: true });
+          yield* PubSub.publish(credentialsEnded, undefined);
+          return [undefined, { records: next }] as const;
+        }
+        const next = new Map(records);
+        next.set(tokenHash, { ...record, lastAlive: latestAliveMark(record.lastAlive, alive) });
+        return [record.scope, { records: next }] as const;
       }),
-      () =>
-        Effect.sync(() => {
-          revokeListeners.delete(handler);
-        }),
+    );
+  });
+
+  const isProviderSessionLive: McpSessionRegistryShape["isProviderSessionLive"] = (
+    providerSessionId,
+  ) =>
+    Effect.zipWith(SynchronizedRef.get(state), currentAliveMark, ({ records }, alive) =>
+      records
+        .values()
+        .some(
+          (record) =>
+            record.scope.thread.providerSessionId === providerSessionId &&
+            !record.expired &&
+            idleMs(record.lastAlive, alive) <= livenessWindowMs,
+        ),
     );
 
   const touch: McpSessionRegistryShape["touch"] = Effect.fn("McpSessionRegistry.touch")(
@@ -307,27 +238,23 @@ const makeWithOptions = Effect.fn("McpSessionRegistry.make")(function* (
   const revokeWhere = (predicate: (record: CredentialRecord) => boolean) =>
     SynchronizedRef.update(state, ({ records }) => ({
       records: new Map(Array.from(records).filter(([, record]) => !predicate(record))),
-    }));
+    })).pipe(Effect.andThen(PubSub.publish(credentialsEnded, undefined)), Effect.asVoid);
 
   return McpSessionRegistry.of({
     issue,
     resolve,
     touch,
     isProviderSessionLive,
-    registerOnRevoke,
+    credentialsEnded: Stream.fromPubSub(credentialsEnded),
     revokeProviderSession: Effect.fn("McpSessionRegistry.revokeProviderSession")(
       function* (providerSessionId) {
         yield* revokeWhere((record) => record.scope.thread.providerSessionId === providerSessionId);
-        yield* notifyRevoked({ type: "providerSession", providerSessionId });
       },
     ),
     revokeThread: Effect.fn("McpSessionRegistry.revokeThread")(function* (threadId) {
       yield* revokeWhere((record) => record.scope.thread.threadId === threadId);
-      yield* notifyRevoked({ type: "thread", threadId });
     }),
-    revokeAll: SynchronizedRef.set(state, { records: new Map() }).pipe(
-      Effect.andThen(notifyRevoked({ type: "all" })),
-    ),
+    revokeAll: revokeWhere(() => true),
   });
 });
 

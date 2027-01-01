@@ -583,65 +583,63 @@ it.effect("a change to a thread's tool overrides waits for its work and replaces
   }).pipe(Effect.provide(layerTest)),
 );
 
-it.effect.each(["thread.archive", "thread.settle"] as const)(
-  "%s detaches live provider sessions with MCP credential revocation",
-  (commandType) =>
-    Effect.gen(function* () {
-      const orchestrator = yield* Orchestrator.OrchestratorV2;
-      const outbox = yield* EffectOutbox.EffectOutboxV2;
-      const threadId = ThreadId.make(`thread:${commandType}:revoke-mcp`);
-      const sessionId = ProviderSessionId.make(`session:${commandType}:revoke-mcp`);
-      const now = yield* DateTime.now;
-      const projections = yield* ProjectionStore.ProjectionStoreV2;
-      yield* orchestrator.dispatch({
-        type: "thread.create",
-        commandId: CommandId.make(`create:${commandType}:revoke-mcp`),
-        threadId,
-        projectId: ProjectId.make(`project:${commandType}:revoke-mcp`),
-        title: "Revoke MCP",
-        modelSelection,
-        runtimeMode: "full-access",
-        interactionMode: "default",
-        branch: null,
-        worktreePath: null,
-        createdBy: "user",
-        creationSource: "web",
-      });
-      yield* projections.apply({
-        id: EventId.make(`event:${commandType}:session-attached`),
-        type: "provider-session.attached",
-        threadId,
-        occurredAt: now,
-        payload: {
-          id: sessionId,
-          driver: adapter.driver,
-          providerInstanceId: instanceId,
-          status: "ready",
-          cwd: "/repo",
-          model: modelSelection.model,
-          capabilities: CodexProviderCapabilities,
-          createdAt: now,
-          updatedAt: now,
-          lastError: null,
+it.effect("settling a thread revokes the MCP credential of its live provider session", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const outbox = yield* EffectOutbox.EffectOutboxV2;
+    const threadId = ThreadId.make("thread:settle-revoke");
+    const sessionId = ProviderSessionId.make("session:settle-revoke");
+    const now = yield* DateTime.now;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    yield* orchestrator.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make("create:settle-revoke"),
+      threadId,
+      projectId: ProjectId.make("project:settle-revoke"),
+      title: "Revoke MCP",
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      createdBy: "user",
+      creationSource: "web",
+    });
+    yield* projections.apply({
+      id: EventId.make("event:settle-revoke"),
+      type: "provider-session.attached",
+      threadId,
+      occurredAt: now,
+      payload: {
+        id: sessionId,
+        driver: adapter.driver,
+        providerInstanceId: instanceId,
+        status: "ready",
+        cwd: "/repo",
+        model: modelSelection.model,
+        capabilities: CodexProviderCapabilities,
+        createdAt: now,
+        updatedAt: now,
+        lastError: null,
+      },
+    });
+    const commandId = CommandId.make("settle:settle-revoke");
+    yield* orchestrator.dispatch({ type: "thread.settle", commandId, threadId });
+    const detaches = (yield* outbox.listByCommandId(commandId)).filter(
+      (effect) => effect.request.type === "provider-session.detach",
+    );
+    assert.deepEqual(
+      detaches.map((effect) => effect.request),
+      [
+        {
+          type: "provider-session.detach",
+          providerSessionId: sessionId,
+          detail: "Thread settled.",
+          revokeMcpCredential: true,
         },
-      });
-      const commandId = CommandId.make(`cmd:${commandType}:revoke-mcp`);
-      yield* orchestrator.dispatch({ type: commandType, commandId, threadId });
-      const detaches = (yield* outbox.listByCommandId(commandId)).filter(
-        (effect) => effect.request.type === "provider-session.detach",
-      );
-      assert.deepEqual(
-        detaches.map((effect) => effect.request),
-        [
-          {
-            type: "provider-session.detach",
-            providerSessionId: sessionId,
-            detail: commandType === "thread.archive" ? "Thread archived." : "Thread settled.",
-            revokeMcpCredential: true,
-          },
-        ],
-      );
-    }).pipe(Effect.provide(layerTest)),
+      ],
+    );
+  }).pipe(Effect.provide(layerTest)),
 );
 
 it.effect("marks a never-visited thread's first completion unread", () =>

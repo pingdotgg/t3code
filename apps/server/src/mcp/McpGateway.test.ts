@@ -23,6 +23,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Stream from "effect/Stream";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpRouter from "effect/http/HttpRouter";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
@@ -248,7 +249,7 @@ const registry = Layer.succeed(
     resolve: (token) => Effect.succeed(sessions.get(token)),
     touch: () => Effect.void,
     isProviderSessionLive: () => Effect.succeed(true),
-    registerOnRevoke: () => Effect.void,
+    credentialsEnded: Stream.empty,
     revokeProviderSession: () => Effect.void,
     revokeThread: () => Effect.void,
     revokeAll: Effect.void,

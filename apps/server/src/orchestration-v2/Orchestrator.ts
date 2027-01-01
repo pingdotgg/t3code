@@ -7825,7 +7825,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                           : command.type === "thread.tool-overrides.set"
                             ? "Tools changed."
                             : "Provider or model selection changed.",
-                // Terminal and settled detaches revoke MCP credentials; workspace/model/tool switches preserve them for reattachment.
+                // Archive and settle end the credential; other detaches keep it for reattachment.
                 ...(command.type === "thread.archive" || command.type === "thread.settle"
                   ? { revokeMcpCredential: true }
                   : {}),
