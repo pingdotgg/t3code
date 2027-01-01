@@ -1227,11 +1227,15 @@ export const layer: Layer.Layer<
             : [];
         // The run settles now; turn-end checkpoint capture follows on this thread's effect lane.
         const persistedStatus = input.terminal.status;
-        // Omit delegatedCompletion; the startup snapshot must not overwrite newer acknowledgements, successors, or Stop barriers.
-        const { delegatedCompletion: _delegatedCompletion, ...runWithoutDelegatedCompletion } =
-          input.run;
+        // The startup snapshot must not overwrite newer acknowledgements, successors, or Stop
+        // barriers, nor the task a captain that took over the thread gave this run.
+        const {
+          delegatedCompletion: _delegatedCompletion,
+          delegatedTaskId: _delegatedTaskId,
+          ...runWithoutDelegation
+        } = input.run;
         const finalizedRun: OrchestrationV2Run = {
-          ...runWithoutDelegatedCompletion,
+          ...runWithoutDelegation,
           status: persistedStatus,
           completedAt,
           ...(input.terminal.status === "completed" && input.terminal.permissionDenied === true
@@ -3141,7 +3145,10 @@ export const layer: Layer.Layer<
                             : toolCalls,
                         ),
                         Effect.catchCauseIf(
-                          (loadCause) => !Cause.hasInterruptsOnly(loadCause),
+                          // An unavailable database goes to the write retry: settling without these leaves
+                          // them running for good. An unreadable row would hold up the run forever.
+                          (loadCause) =>
+                            !Cause.hasInterruptsOnly(loadCause) && !isStorageUnavailable(loadCause),
                           (loadCause) => {
                             if (toolCallsReadFailureLogged) return Effect.succeed([]);
                             toolCallsReadFailureLogged = true;

@@ -3017,4 +3017,38 @@ describe("EventSinkV2 commit ordering and interruption consistency", () => {
         }).pipe(Effect.provide(layerWorkerSink(wrappedOutbox)));
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
+
+  it.effect("changes only the named run field when the run settled after the command read it", () =>
+    Effect.gen(function* () {
+      const sink = yield* EventSink.EventSinkV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const now = yield* DateTime.now;
+      const threadId = ThreadId.make("thread:run-field");
+      const snapshot = makeRun(threadId, RunId.make("run:run-field"), now, { status: "running" });
+      yield* sink.write({
+        events: [
+          threadCreatedEvent("event:run-field:thread", makeThread(threadId, now)),
+          runEvent("event:run-field:run", "run.created", snapshot),
+        ],
+      });
+      yield* sink.write({
+        events: [
+          runEvent("event:run-field:settled", "run.updated", { ...snapshot, status: "completed" }),
+        ],
+      });
+
+      yield* sink.commitCommand({
+        commandId: CommandId.make("command:run-field"),
+        threadId,
+        commandType: "thread.captain.assign",
+        acceptedAt: now,
+        effects: [],
+        events: [runEvent("event:run-field:command", "run.updated", snapshot)],
+        runFieldUpdates: new Map([[snapshot.id, "delegatedCompletion"]]),
+      });
+
+      const projection = yield* projections.getThreadProjection(threadId);
+      assert.equal(projection.runs[0]?.status, "completed");
+    }).pipe(Effect.provide(Layer.fresh(layerTest))),
+  );
 });
