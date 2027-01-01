@@ -2177,9 +2177,7 @@ it.effect.each([
       yield* move("src", "lib");
       // Git calls config.txt a rename of this file, though one line is only there.
       yield* fs.remove(path.join(cwd, "settings.sample"));
-      // The checkpoint holds what is in copy.db, but not the rows beside it.
       yield* fs.remove(path.join(cwd, "seed.db"));
-      yield* write("data-v2/copy.db-wal", "recent rows\n");
       yield* write("data-v2/app \u00e9.db-wal", "recent rows\n");
       yield* write("data-v2/turn.txt", "turn\n");
       yield* write("turn.txt", "turn\n");
@@ -2187,9 +2185,10 @@ it.effect.each([
       yield* fs.link(path.join(cwd, ".git/config"), path.join(cwd, "linked.txt"));
       if (staged) yield* git(["add", "-A"]);
       // The restore removes this rule, which then no longer hides the file from clean.
-      yield* write("data-v2/.gitignore", "hidden.*\n*-shm\n");
+      yield* write("data-v2/.gitignore", "hidden.*\ncopy.db-wal\n");
       yield* write("data-v2/hidden.turn", "turn\n");
-      yield* write("data-v2/copy.db-shm", "recent rows\n");
+      // The checkpoint holds what is in copy.db, but not the rows beside it.
+      yield* write("data-v2/copy.db-wal", "recent rows\n");
       yield* fs.link(path.join(cwd, ".git/config"), path.join(cwd, "data-v2/hidden.link"));
       // Git cannot add a repository without a commit, so the capture leaves it out.
       if (incomplete) yield* git(["init", "-q", "nested"]);
@@ -2210,7 +2209,6 @@ it.effect.each([
         "data-v2/app \u00e9.db",
         "data-v2/app \u00e9.db-wal",
         "data-v2/copy.db",
-        "data-v2/copy.db-shm",
         "data-v2/copy.db-wal",
         "data-v2/hidden.txt",
         "data-v2/pair-1.bin",

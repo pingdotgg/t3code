@@ -3870,38 +3870,32 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
     const older = new Set<string>();
     const since = Exit.getSuccess(yield* capturedAt.pipe(Effect.exit));
     if (Option.isNone(since)) return older;
-    // SQLite keeps recent writes beside the database, in files it makes again.
+    // SQLite keeps recent writes beside the database, in files it makes again. A rule can hide them
+    // from `changed`.
     const databaseOf = (entry: string) => entry.replace(/-(?:wal|shm|journal)("?)$/, "$1");
-    const databases = new Set(
-      changed.flatMap(({ entry, deleted }) =>
-        deleted && databaseOf(entry) !== entry ? [databaseOf(entry)] : [],
-      ),
-    );
+    const hasWritesBeside = (file: string) =>
+      Effect.forEach(["-wal", "-shm", "-journal"], (suffix) =>
+        fileSystem.exists(file + suffix).pipe(Effect.orElseSucceed(() => false)),
+      ).pipe(Effect.map((found) => found.includes(true)));
     const onDisk = (yield* Effect.forEach(
       changed,
-      ({ entry, deleted }) =>
-        fileSystem.lstat(path.join(topLevel, unquoteGitPatchPath(entry))).pipe(
-          Effect.map(({ type, birthtime, nlink, dev, ino }) => {
-            // A file system that keeps no creation time reports zero.
-            const madeAt = Option.match(birthtime, {
-              onNone: () => 0,
-              onSome: (at) => at.getTime(),
-            });
-            return [
-              {
-                entry,
-                links: Option.getOrElse(nlink, () => 1n),
-                inode: Option.match(ino, { onNone: () => "", onSome: (id) => `${dev}:${id}` }),
-                old:
-                  (deleted || (renamed.has(entry) && databases.has(entry))) &&
-                  type !== "Directory" &&
-                  madeAt > 0 &&
-                  madeAt < since.value,
-              },
-            ];
-          }),
-          Effect.orElseSucceed(() => []),
-        ),
+      Effect.fnUntraced(
+        function* ({ entry, deleted }) {
+          const file = path.join(topLevel, unquoteGitPatchPath(entry));
+          const { type, birthtime, nlink, dev, ino } = yield* fileSystem.lstat(file);
+          // A file system that keeps no creation time reports zero.
+          const madeAt = Option.match(birthtime, { onNone: () => 0, onSome: (at) => at.getTime() });
+          const links = Option.getOrElse(nlink, () => 1n);
+          const inode = Option.match(ino, { onNone: () => "", onSome: (id) => `${dev}:${id}` });
+          const isOld = type !== "Directory" && madeAt > 0 && madeAt < since.value;
+          const isDatabase =
+            isOld &&
+            (renamed.has(entry) || (deleted && links > 1n)) &&
+            (yield* hasWritesBeside(file));
+          return [{ entry, links, inode, isDatabase, old: isDatabase || (isOld && deleted) }];
+        },
+        Effect.orElseSucceed(() => []),
+      ),
       { concurrency: 32 },
     )).flat();
     const names = new Map<string, bigint>();
@@ -3909,9 +3903,9 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
     // An installed package is a link to an older file. It can go while the restore leaves a name
     // for that file elsewhere, as it can when the inode is unknown. A database's recent writes are in
     // no other name.
-    for (const { entry, links, inode, old } of onDisk) {
+    for (const { entry, links, inode, isDatabase, old } of onDisk) {
       const isLastName = links <= 1n || (inode !== "" && names.get(inode)! >= links);
-      if (old && (isLastName || databases.has(entry))) older.add(entry);
+      if (old && (isLastName || isDatabase)) older.add(entry);
     }
     for (const { entry, deleted } of changed)
       if (
