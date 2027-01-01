@@ -139,7 +139,7 @@ export const copyFile = makeIpcMethod({
           ? null
           : yield* Effect.promise(() => hostFileOutsideState(hostPath, stateDir));
       let directory: string | null = null;
-      if (original !== null) {
+      if (original !== null && path.basename(original) === input.name) {
         yield* writeFileToClipboard(original);
       } else {
         const root = yield* copiesDirectory;
