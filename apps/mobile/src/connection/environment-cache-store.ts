@@ -570,10 +570,14 @@ export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* (
     clear: Effect.fn("MobileEnvironmentCache.clear")((environmentId) => {
       threadWriteOrder.clearEnvironment(environmentId);
       serverConfigs.forget(environmentId);
-      return Effect.promise(() => projectFaviconDatabaseCache.clearEnvironment(environmentId)).pipe(
-        Effect.andThen(database.clearEnvironmentCache(environmentId)),
-        Effect.mapError(mapDatabaseError("clear-environment")),
-      );
+      // The delete is queued at once, not after the icons: a save made meanwhile would be lost to it.
+      return Effect.all(
+        [
+          Effect.promise(() => projectFaviconDatabaseCache.clearEnvironment(environmentId)),
+          database.clearEnvironmentCache(environmentId),
+        ],
+        { concurrency: "unbounded", discard: true },
+      ).pipe(Effect.mapError(mapDatabaseError("clear-environment")));
     }),
   });
   return store;

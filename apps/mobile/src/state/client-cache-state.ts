@@ -73,16 +73,22 @@ export const clientCacheSummaryAtom = clientCacheRuntime
 
 export const clearClientCacheAtom = clientCacheRuntime
   .fn((scope: ClientCacheClearScope, get) =>
-    Effect.promise(() =>
-      scope.type === "all"
-        ? projectFaviconDatabaseCache.clearAll()
-        : projectFaviconDatabaseCache.clearEnvironment(scope.environmentId),
-    ).pipe(
-      Effect.andThen(MobileDatabase.MobileDatabase),
+    MobileDatabase.MobileDatabase.pipe(
+      // The delete is queued at once, not after the icons: a save made meanwhile would be lost to it.
       Effect.flatMap((database) =>
-        scope.type === "all"
-          ? database.clearAllCaches
-          : database.clearEnvironmentCache(scope.environmentId),
+        Effect.all(
+          [
+            Effect.promise(() =>
+              scope.type === "all"
+                ? projectFaviconDatabaseCache.clearAll()
+                : projectFaviconDatabaseCache.clearEnvironment(scope.environmentId),
+            ),
+            scope.type === "all"
+              ? database.clearAllCaches
+              : database.clearEnvironmentCache(scope.environmentId),
+          ],
+          { concurrency: "unbounded", discard: true },
+        ),
       ),
       Effect.tap(() =>
         Effect.sync(() => {

@@ -1,10 +1,9 @@
 import * as Effect from "effect/Effect";
-import * as Option from "effect/Option";
 
 /**
  * Native cache stores run their calls concurrently, so a clear's delete can overtake an older
- * write and a read can return what a clear has since deleted. A clear waits for the writes
- * already started and holds back the ones that arrive while it deletes; nothing else waits.
+ * write. A clear waits for the writes already started and holds back the ones that arrive
+ * while it deletes; nothing else waits.
  */
 export function makeCacheClearOrder() {
   const generations = new Map<string, number>();
@@ -88,18 +87,8 @@ export function makeCacheClearOrder() {
     cancelHeld: (environmentId: string, slot: string) => {
       held.delete(slotKey(environmentId, slot));
     },
-    /** None while a clear of the environment runs, or when one started during the read. */
-    read: <A, E, R>(
-      environmentId: string,
-      load: Effect.Effect<Option.Option<A>, E, R>,
-    ): Effect.Effect<Option.Option<A>, E, R> =>
-      Effect.suspend(() => {
-        if (isClearing(environmentId)) return Effect.succeedNone;
-        const readGeneration = generation(environmentId);
-        return Effect.map(load, (value) =>
-          readGeneration === generation(environmentId) ? value : Option.none(),
-        );
-      }),
+    /** Whether a clear of the environment is running. */
+    isClearing,
     /** Runs `remove`, which deletes the environment's records. */
     clear: <A, E, R>(
       environmentId: string,

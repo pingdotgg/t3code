@@ -308,23 +308,30 @@ const read = (path: string, operation: Operation) =>
     try: () => t3Platform().readCacheFile(path),
     catch: persistenceError(operation),
   });
-const orderedWrite = (environmentId: EnvironmentId, path: string, run: () => Promise<void>) =>
-  clearOrder.write(environmentId, path, clearOrder.generation(environmentId), run);
-const write = (
-  environmentId: EnvironmentId,
-  path: string,
-  contents: string,
-  operation: Operation,
-) =>
-  Effect.tryPromise({
-    try: () => orderedWrite(environmentId, path, () => t3Platform().writeCacheFile(path, contents)),
-    catch: persistenceError(operation),
-  });
-const writeThread = (environmentId: EnvironmentId, path: string, contents: string) =>
+/** Where a save writes. It takes `generation` before it first waits, so a clear since drops it. */
+interface WriteTarget {
+  readonly environmentId: EnvironmentId;
+  readonly path: string;
+  readonly generation: number;
+}
+const writeTarget = (environmentId: EnvironmentId, path: string): WriteTarget => ({
+  environmentId,
+  path,
+  generation: clearOrder.generation(environmentId),
+});
+const write = (target: WriteTarget, contents: string, operation: Operation) =>
   Effect.tryPromise({
     try: () =>
-      orderedWrite(environmentId, path, () =>
-        t3Platform().writeCompressedCacheFile(path, contents),
+      clearOrder.write(target.environmentId, target.path, target.generation, () =>
+        t3Platform().writeCacheFile(target.path, contents),
+      ),
+    catch: persistenceError(operation),
+  });
+const writeThread = (target: WriteTarget, contents: string) =>
+  Effect.tryPromise({
+    try: () =>
+      clearOrder.write(target.environmentId, target.path, target.generation, () =>
+        t3Platform().writeCompressedCacheFile(target.path, contents),
       ),
     catch: persistenceError("save-thread"),
   });
@@ -400,6 +407,7 @@ export const layer = Layer.sync(Persistence.EnvironmentCacheStore, () => {
       ),
     ),
     saveShell: Effect.fn("NitroCache.saveShell")(function* (environmentId, snapshot, origin) {
+      const target = writeTarget(environmentId, paths.shell(environmentId));
       yield* waitForLaunchSettled;
       yield* waitUntilScrollIdle;
       const encoded = yield* encodeShell({
@@ -408,7 +416,7 @@ export const layer = Layer.sync(Persistence.EnvironmentCacheStore, () => {
         snapshot,
         ...(origin === undefined ? {} : { origin }),
       }).pipe(Effect.mapError(persistenceError("save-shell")));
-      yield* write(environmentId, paths.shell(environmentId), encoded, "save-shell");
+      yield* write(target, encoded, "save-shell");
     }),
     loadThread: Effect.fn("NitroCache.loadThread")((environmentId, threadId) =>
       loadRecord({
@@ -423,6 +431,8 @@ export const layer = Layer.sync(Persistence.EnvironmentCacheStore, () => {
     ),
     saveThread: Effect.fn("NitroCache.saveThread")(function* (environmentId, snapshot) {
       const threadId = snapshot.projection.thread.id;
+      const path = paths.thread(environmentId, threadId);
+      const target = writeTarget(environmentId, path);
       yield* threadWriteOrder.save(environmentId, threadId, (isLatest) =>
         Effect.gen(function* () {
           // Let thread open and live delta bursts settle before Schema-encoding large projections.
@@ -434,11 +444,10 @@ export const layer = Layer.sync(Persistence.EnvironmentCacheStore, () => {
             Effect.mapError(persistenceError("save-thread")),
           );
           if (!isLatest()) return;
-          const path = paths.thread(environmentId, threadId);
           // A thread now too large to keep must not reopen from an older copy.
           yield* Option.match(encoded, {
             onNone: () => removeThreadFile(environmentId, path, "save-thread"),
-            onSome: (payload) => writeThread(environmentId, path, payload),
+            onSome: (payload) => writeThread(target, payload),
           });
         }),
       );
@@ -446,17 +455,18 @@ export const layer = Layer.sync(Persistence.EnvironmentCacheStore, () => {
     saveThreadIfNewer: Effect.fn("NitroCache.saveThreadIfNewer")(
       function* (environmentId, snapshot, wanted) {
         const threadId = snapshot.projection.thread.id;
+        const path = paths.thread(environmentId, threadId);
+        const target = writeTarget(environmentId, path);
         yield* waitUntilScrollIdle;
         if (!wanted()) return false;
         const encoded = yield* encodeThread({ environmentId, threadId, snapshot }).pipe(
           Effect.mapError(persistenceError("save-thread")),
         );
         if (Option.isNone(encoded)) return false;
-        const path = paths.thread(environmentId, threadId);
         const stored = yield* read(path, "save-thread");
         // This app is the store's only writer, and `wanted` rules out its own readers.
         if (!wanted() || !storedThreadIsOlderThan(stored, snapshot)) return false;
-        yield* writeThread(environmentId, path, encoded.value);
+        yield* writeThread(target, encoded.value);
         return true;
       },
     ),
@@ -484,12 +494,13 @@ export const layer = Layer.sync(Persistence.EnvironmentCacheStore, () => {
       ),
     ),
     saveServerConfig: Effect.fn("NitroCache.saveServerConfig")(function* (environmentId, config) {
+      const target = writeTarget(environmentId, paths.serverConfig(environmentId));
       yield* waitForLaunchSettled;
       yield* waitUntilScrollIdle;
       const encoded = yield* encodeStoredServerConfig(
         storedServerConfig(environmentId, config),
       ).pipe(Effect.mapError(persistenceError("save-server-config")));
-      yield* write(environmentId, paths.serverConfig(environmentId), encoded, "save-server-config");
+      yield* write(target, encoded, "save-server-config");
       serverConfigReuse.forget(environmentId);
     }),
     // The trial has no git UI, so refs are never cached.

@@ -86,34 +86,34 @@ export function createEnvironmentQueryStore(backend: QueryStoreBackend) {
       const read = reading.get(fullKey) ?? { readers: 0, saved: undefined };
       reading.set(fullKey, read);
       read.readers += 1;
-      const stored = yield* clearOrder
-        .read(
-          environmentId,
-          Effect.tryPromise({
-            try: () => backend.readFile(queryCachePath(environmentId, key)),
-            catch: () => undefined,
-          }).pipe(
-            Effect.orElseSucceed(() => undefined),
-            Effect.map((raw) =>
-              raw === undefined
-                ? Option.none<string>()
-                : decodeStoredQueryEntry(raw).pipe(
-                    Option.filter((entry) => entry.key === key),
-                    Option.map((entry) => entry.payload),
-                  ),
-            ),
-          ),
-        )
-        .pipe(
-          Effect.ensuring(
-            Effect.sync(() => {
-              read.readers -= 1;
-              if (read.readers === 0) reading.delete(fullKey);
-            }),
-          ),
-        );
+      // What is read around a clear is answered once, as before, but not kept in memory.
+      const generation = clearOrder.isClearing(environmentId)
+        ? undefined
+        : clearOrder.generation(environmentId);
+      const stored = yield* Effect.tryPromise({
+        try: () => backend.readFile(queryCachePath(environmentId, key)),
+        catch: () => undefined,
+      }).pipe(
+        Effect.orElseSucceed(() => undefined),
+        Effect.map((raw) =>
+          raw === undefined
+            ? Option.none<string>()
+            : decodeStoredQueryEntry(raw).pipe(
+                Option.filter((entry) => entry.key === key),
+                Option.map((entry) => entry.payload),
+              ),
+        ),
+        Effect.ensuring(
+          Effect.sync(() => {
+            read.readers -= 1;
+            if (read.readers === 0) reading.delete(fullKey);
+          }),
+        ),
+      );
       if (read.saved !== undefined) return Option.some(read.saved);
-      if (Option.isSome(stored)) remember(fullKey, stored.value);
+      if (Option.isSome(stored) && generation === clearOrder.generation(environmentId)) {
+        remember(fullKey, stored.value);
+      }
       return stored;
     }),
     save: Effect.fn("NitroQueryCache.save")(function* (
