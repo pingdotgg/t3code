@@ -6,6 +6,7 @@ import {
 } from "@t3tools/contracts/orchestrationV2";
 import {
   COMPACTION_SUGGESTION_MIN_TOKENS,
+  queuedRunsBlockReturnCompaction,
   resumeCompactionAvailableAtMs,
 } from "@t3tools/shared/claudeCompaction";
 import { derivePendingBackgroundWork } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
@@ -173,12 +174,16 @@ export function isStaleReturnCompaction(
   {
     thread,
     runs,
+    messages,
     attempts,
     providerTurns,
-  }: Pick<OrchestrationV2ThreadProjection, "thread" | "runs" | "attempts" | "providerTurns">,
+  }: Pick<
+    OrchestrationV2ThreadProjection,
+    "thread" | "runs" | "messages" | "attempts" | "providerTurns"
+  >,
   nowMs: number,
 ): boolean {
-  if (runs.some((run) => run.status === "queued" || isActiveRun(run))) return true;
+  if (runs.some(isActiveRun) || queuedRunsBlockReturnCompaction(runs, messages)) return true;
   const latestRun = runs
     .filter((run) => run.startedAt !== null)
     .reduce<(typeof runs)[number] | null>(

@@ -1508,6 +1508,35 @@ function instanceDisabledForProject(
 }
 
 /**
+ * The run that filled this session, unless a later one completed there. The next turn with that
+ * model fails too and would use up its message. A failed or stopped /compact leaves it full.
+ */
+function runThatFilledContext(
+  projection: Pick<OrchestrationV2ThreadProjection, "runs" | "turnItems">,
+  providerThreadId: ProviderThreadId,
+  modelSelection: ModelSelection,
+): OrchestrationV2Run | undefined {
+  const fullRunIds = new Set(
+    projection.turnItems.flatMap((item) =>
+      item.type === "error" && item.failure.code === CONTEXT_WINDOW_FULL_ERROR_CODE
+        ? [item.runId]
+        : [],
+    ),
+  );
+  if (fullRunIds.size === 0) return undefined;
+  const latest = latestExecutedRun(
+    projection.runs.filter(
+      (run) =>
+        run.providerThreadId === providerThreadId &&
+        (run.status === "completed" || (run.status === "failed" && fullRunIds.has(run.id))),
+    ),
+  );
+  return latest?.status === "failed" && modelSelectionsEqual(latest.modelSelection, modelSelection)
+    ? latest
+    : undefined;
+}
+
+/**
  * The provider's latest run stopped on its usage limit and nothing ran after it.
  * With `now` (automatic starts), a run on another provider since does not lift
  * a reported reset still in the future; an unknown reset is lifted, as transient 429s are.
@@ -10493,26 +10522,22 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ? undefined
         : projection.runs.find((run) => run.id === deferred.runId && run.status === "queued");
     const pendingMergeBackTransfers = pendingMergeBackTransfersForThread(projection);
-    const sentAutomatically =
-      delegatedCompletion !== undefined ||
-      (command.restartContinuationOfRunId === undefined &&
-        (notification === undefined
-          ? command.createdBy === "agent" &&
-            command.creationSource === "mcp" &&
-            command.scheduledTaskId === undefined &&
-            !isNativeMaintenanceCommand(command)
-          : !isBufferedProviderNotification(command)));
-    // The next turn in that session fails too, and would use up the message.
     const contextFullRun =
-      sentAutomatically &&
+      activeRun === undefined &&
+      latestRun !== null &&
+      latestRun.status !== "completed" &&
+      activeProviderThread !== undefined &&
       !freshContext &&
-      latestRun?.status === "failed" &&
-      activeProviderThread?.id === latestRun.providerThreadId &&
-      modelSelectionsEqual(latestRun.modelSelection, modelSelection) &&
       pendingMergeBackTransfers.length === 0 &&
-      latestRootProviderFailure(latestRun, projection.turnItems)?.code ===
-        CONTEXT_WINDOW_FULL_ERROR_CODE
-        ? latestRun
+      (delegatedCompletion !== undefined ||
+        (command.restartContinuationOfRunId === undefined &&
+          (notification === undefined
+            ? command.createdBy === "agent" &&
+              command.creationSource === "mcp" &&
+              command.scheduledTaskId === undefined &&
+              !isNativeMaintenanceCommand(command)
+            : !isBufferedProviderNotification(command))))
+        ? runThatFilledContext(projection, activeProviderThread.id, modelSelection)
         : undefined;
     const queueBehindRun =
       activeRun ??

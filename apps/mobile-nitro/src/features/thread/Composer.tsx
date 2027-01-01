@@ -1312,7 +1312,7 @@ export const Composer = memo(function Composer(props: {
       !(freshSession && local.offersFreshSession),
     selection: picks.selection,
     config: picks.config,
-    idle: controls?.busy !== true && (controls?.queuedCount ?? 0) === 0,
+    idle: controls?.busy !== true,
   });
 
   // Attachments upload with their progress in the strip, then leave the draft with the text.

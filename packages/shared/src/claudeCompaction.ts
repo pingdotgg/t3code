@@ -1,3 +1,8 @@
+import type {
+  OrchestrationV2ConversationMessage,
+  OrchestrationV2Run,
+} from "@t3tools/contracts/orchestrationV2";
+
 /** Adapter and client match these dialog strings; reword them only here. */
 export const CLAUDE_RESUME_COMPACTION_NEVER_ANSWER = "Don't ask again";
 export const CLAUDE_RESUME_COMPACTION_COMPACT_ANSWER = "Compact and continue";
@@ -68,4 +73,25 @@ export function resumeCompactionAvailableAtMs(input: {
   const updatedAt = Date.parse(input.updatedAt ?? "");
   if (!Number.isFinite(updatedAt)) return null;
   return updatedAt + (input.promptCacheTtlMs ?? CLAUDE_RESUME_COMPACTION_FALLBACK_MS);
+}
+
+/**
+ * Whether messages queued on an idle thread keep a send after a long break from compacting first.
+ * Those from agents, the server and scheduled tasks do not: nobody reviews them, and they run
+ * after the compaction.
+ */
+export function queuedRunsBlockReturnCompaction(
+  runs: ReadonlyArray<Pick<OrchestrationV2Run, "status" | "userMessageId">>,
+  messages: ReadonlyArray<
+    Pick<OrchestrationV2ConversationMessage, "id" | "createdBy" | "scheduledTaskId">
+  >,
+): boolean {
+  const queued = runs.filter((run) => run.status === "queued");
+  if (queued.length === 0) return false;
+  const unattended = new Set(
+    messages
+      .filter((message) => message.createdBy !== "user" || message.scheduledTaskId !== undefined)
+      .map((message) => message.id),
+  );
+  return queued.some((run) => !unattended.has(run.userMessageId));
 }

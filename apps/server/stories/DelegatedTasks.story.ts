@@ -1117,6 +1117,7 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
   ] as const)(
     "[#48668] a $full with a full context window keeps automatic messages until $sender sends $release",
     ({ full, sender, release }) => {
+      const failedCompact = sender === "another agent";
       const outer = Thread.ref("full-parent-outer");
       const parent = Thread.ref("full-parent");
       const child = Thread.ref("full-parent-child");
@@ -1141,8 +1142,22 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
         Story.emit(Provider.assistantMessage(child, "CHILD_DONE")),
         Story.emit(Provider.turnCompleted(child)),
         Story.when(Thread.queue(parent, "COMMAND_DONE", commandDone)),
+        ...(failedCompact
+          ? [
+              Story.when(Thread.send(parent, "/compact")),
+              Story.call(Provider.compactThread, { threadId: parent }),
+              Story.succeed(Provider.compactThread),
+              Story.emit(Provider.turnRunning(parent)),
+              Story.emit(Provider.turnFailed(parent, usageLimit)),
+            ]
+          : []),
         Story.when(Thread.send(parent, "PEER_MESSAGE", fromAgent)),
-        Story.runs(parent, ["failed", "queued:held", "queued:held", "queued:held"]),
+        Story.runs(
+          parent,
+          failedCompact
+            ? ["failed", "queued", "queued", "failed", "queued:held"]
+            : ["failed", "queued:held", "queued:held", "queued:held"],
+        ),
         // Nobody may ever free the context, so the outer parent hears about the failure now.
         ...(full === "parent"
           ? []
@@ -1164,7 +1179,14 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
         Story.emit(Provider.turnCompleted(parent)),
         Story.turnStarts(parent, /PEER_MESSAGE/),
         Story.emit(Provider.turnCompleted(parent)),
-        Story.runs(parent, ["failed", "completed", "completed", "completed", "completed"]),
+        Story.runs(parent, [
+          "failed",
+          ...(failedCompact ? (["failed"] as const) : []),
+          "completed",
+          "completed",
+          "completed",
+          "completed",
+        ]),
         ...(full === "parent" ? [] : [Story.turnStarts(outer, /PARENT_RECOVERED/)]),
       );
     },
