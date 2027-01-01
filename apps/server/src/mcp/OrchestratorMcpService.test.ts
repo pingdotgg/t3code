@@ -2006,6 +2006,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
   it.effect.each([
     { name: "default", timeoutMs: undefined, budgetMs: 30_000 },
     { name: "capped", timeoutMs: 3_600_000, budgetMs: 45_000 },
+    { name: "user-steered", timeoutMs: undefined, budgetMs: 5_000, steerMs: 5_000 },
   ])("returns task and thread handles at the $name wait budget", (scenario) =>
     Effect.gen(function* () {
       const subscribed = yield* Deferred.make<void>();
@@ -2044,7 +2045,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
 
         if (scenario.timeoutMs === undefined) {
           yield* service.waitForThread(scope, { threadId: parentThreadId });
-          assert.deepEqual(yield* Ref.get(threadWaitBudgets), [scenario.budgetMs]);
+          assert.deepEqual(yield* Ref.get(threadWaitBudgets), [30_000]);
         } else {
           const overCap = yield* service
             .waitForThread(scope, { threadId: parentThreadId, timeoutMs: scenario.timeoutMs })
@@ -2111,6 +2112,8 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
                     Stream.drain,
                     Stream.concat(Stream.never),
                   ),
+                awaitUserSteer: () =>
+                  scenario.steerMs === undefined ? Effect.never : Effect.sleep(scenario.steerMs),
                 waitForThread: (input) =>
                   Ref.update(threadWaitBudgets, (budgets) => [...budgets, input.timeoutMs]).pipe(
                     Effect.as({ threadId: parentThreadId, run: null, timedOut: true }),
@@ -4783,6 +4786,23 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
             expected: { instanceId: codexInstanceId, model: "config-fast" },
           },
           {
+            name: "an inherited option gives way to a picked one it cannot run with",
+            parent: {
+              instanceId: codexInstanceId,
+              model: "partial-model",
+              options: [{ id: "contextWindow", value: "1m" }],
+            },
+            target: { options: { fastMode: true } },
+            expected: {
+              instanceId: codexInstanceId,
+              model: "partial-model",
+              options: [
+                { id: "contextWindow", value: "300k" },
+                { id: "fastMode", value: true },
+              ],
+            },
+          },
+          {
             name: "a configured Flex tier still applies",
             target: { model: "config-flex" },
             expected: { instanceId: codexInstanceId, model: "config-flex" },
@@ -4825,6 +4845,29 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
                   ],
                 },
               })),
+              {
+                slug: "partial-model",
+                name: "partial-model",
+                isCustom: false,
+                capabilities: {
+                  optionDescriptors: [
+                    {
+                      id: "contextWindow",
+                      label: "Context",
+                      type: "select",
+                      options: [
+                        { id: "300k", label: "300K" },
+                        {
+                          id: "1m",
+                          label: "1M",
+                          conflictsWith: [{ id: "fastMode", value: true }],
+                        },
+                      ],
+                    },
+                    { id: "fastMode", label: "Fast", type: "boolean" },
+                  ],
+                },
+              },
               {
                 slug: "ultracode-model",
                 name: "ultracode-model",
@@ -4891,6 +4934,13 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
             ],
           },
         ];
+        const refused = yield* Effect.flip(
+          OrchestratorMcpService.validateModelOptions(providers[0]!, "partial-model", [
+            { id: "contextWindow", value: "1m" },
+            { id: "fastMode", value: true },
+          ]),
+        );
+        assert.include(refused.message, "contextWindow=1m cannot run with fastMode=true.");
         for (const testCase of cases) {
           const commands: Array<OrchestrationV2ServerCommand> = [];
           const parent: ModelSelection = "parent" in testCase ? testCase.parent : inherited;

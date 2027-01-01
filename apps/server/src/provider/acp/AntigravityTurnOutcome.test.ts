@@ -722,21 +722,26 @@ describe("watchAntigravityPromptOutcome", () => {
         );
 
         // agy writes the reply to field 1. Only whitespace there is blank; a missing field is not.
-        const outcomeOf = (payload: Uint8Array, steered = false) =>
+        const outcomeOf = (payload: Uint8Array, steered = false, retired = false) =>
           runRetired(
             [
               [USER_INPUT, 3, 0, Buffer.from("Continue")],
               [PLANNER_RESPONSE, 3, 0, payload],
             ],
             steered,
-            false,
+            retired,
           ).pipe(Effect.map(failureOf));
         const blank = protoField(1, Buffer.from("\n"));
         const thought = protoField(3, Buffer.from("Let me think."));
-        for (const steered of [false, true]) {
+        for (const [steered, retired] of [
+          [false, false],
+          [true, false],
+          [false, true],
+        ] as const) {
           const outcome = yield* outcomeOf(
             protoField(20, Buffer.concat([blank, thought])),
             steered,
+            retired,
           );
           assert.equal(outcome?.failure.code, "EMPTY_RESPONSE");
           assert.equal(outcome?.failure.retryable, true);
