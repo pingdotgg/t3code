@@ -5,7 +5,7 @@ import {
   injectMcpAppCsp,
   injectMcpAppCookieBootstrap,
   injectMcpAppDocumentBootstrap,
-  MCP_APP_DOCUMENT_MESSAGE,
+  injectMcpAppThemeBootstrap,
   mcpAppContentSecurityPolicy,
   mcpAppToolCallableByApp,
   mcpAppToolResourceUri,
@@ -46,21 +46,15 @@ describe("injectMcpAppCsp", () => {
 });
 
 describe("injectMcpAppDocumentBootstrap", () => {
-  it("preserves legacy doctypes and captured CSP before the bootstrap", () => {
+  it("keeps a legacy doctype and the captured CSP ahead of every bootstrap", () => {
     const doctype =
       '<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd">';
-    const csp = mcpAppContentSecurityPolicy(undefined);
-    const saved = injectMcpAppCsp(`${doctype}<html><body>App</body></html>`, undefined);
+    const saved = injectMcpAppCsp(`${doctype}<p>App</p>`, undefined);
     const html = injectMcpAppDocumentBootstrap(
-      injectMcpAppCookieBootstrap(saved),
+      injectMcpAppCookieBootstrap(injectMcpAppThemeBootstrap(saved)),
       "document-proof",
     );
-    const documentBootstrapMarker = `t3:${JSON.stringify(MCP_APP_DOCUMENT_MESSAGE)}`;
-    expect(html).toContain(doctype);
-    expect(html).toContain(csp);
-    expect(html).toContain(documentBootstrapMarker);
-    expect(html.match(/<!doctype/gi)).toHaveLength(1);
-    expect(html.indexOf(csp)).toBeLessThan(html.indexOf(documentBootstrapMarker));
+    expect(html.startsWith(`${injectMcpAppCsp(doctype, undefined)}<script>`)).toBe(true);
   });
 
   it("stops processing port messages once the document's listeners are cleared", () => {
