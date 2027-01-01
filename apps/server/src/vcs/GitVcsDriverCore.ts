@@ -1156,7 +1156,7 @@ function fetchFailureDetail(stderr: string): string | undefined {
 
 function isRemoteUnreachable(lines: ReadonlyArray<string>): boolean {
   return lines.some((line) =>
-    /^(?:(?:fatal: |ssh: )?Could not resolve host(?:name)?\b|fatal: unable to access .+: (?:Could not resolve host|Failed to connect)\b|ssh: connect to host \S+ port \d+: (?:Connection timed out|Connection refused|Network is unreachable)\b)/i.test(
+    /^(?:(?:fatal: |ssh: )?Could not resolve host(?:name)?\b|fatal: unable to access .+: (?:Could not resolve host|Failed to connect)\b|ssh: connect to host \S+ port \d+: (?:Connection timed out|Connection refused|Network is unreachable|No route to host)\b)/i.test(
       line,
     ),
   );
@@ -7580,7 +7580,24 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         detail: "Current branch has no upstream configured. Push with upstream first.",
       });
     }
-    const remote = yield* readConfigValue(cwd, `branch.${refName}.remote`);
+    const branchPattern = refName.replace(/[.+(){}|$]/g, "\\$&");
+    // `git config` alone reads only the file `GIT_CONFIG` names, and a pull reads all of them.
+    const branchConfig = yield* executeGit(
+      "GitVcsDriver.pullCurrentBranch.branchConfig",
+      cwd,
+      ["config", "--null", "--get-regexp", `^branch\\.${branchPattern}\\.(remote|mergeoptions)$`],
+      { allowNonZeroExit: true, env: { GIT_CONFIG: undefined } },
+    );
+    let remote = "";
+    let mergeOptions = "";
+    // One `key\nvalue` per record. As in Git, the last value of a key wins.
+    for (const record of branchConfig.stdout.split("\0")) {
+      const end = record.indexOf("\n");
+      if (end === -1) continue;
+      const value = trimAsciiWhitespace(record.slice(end + 1));
+      if (record.slice(0, end).endsWith(".remote")) remote = value;
+      else mergeOptions = value;
+    }
     // The upstream-only retry leaves other remote-tracking refs stale, so a claimed status
     // fetch must still run after it.
     let fetchedUpstreamOnly = false;
@@ -7613,6 +7630,13 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       ["rev-parse", "HEAD"],
       true,
     ).pipe(Effect.map((stdout) => stdout.trim()));
+    // Git overwrites an ignored file the new commits track, and no copy is left. Pull has no flag
+    // against that, but its merge reads these options. Only `-c` reaches Git before 2.31, and it
+    // splits at the first `=`, so a branch name with one needs the environment.
+    const mergeOptionsKey = `branch.${refName}.mergeOptions`;
+    const keepIgnored = `${mergeOptions} --no-overwrite-ignore`.trim();
+    const configInEnv = refName.includes("=");
+    const configArgs = configInEnv ? [] : ["-c", `${mergeOptionsKey}=${keepIgnored}`];
     // After a successful pull, HEAD before and after decides the result, so its output is not
     // needed. A large fast-forward's diffstat can exceed the output cap, which must not fail a
     // pull Git applied.
@@ -7621,12 +7645,15 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       timeoutMs: null,
       appendTruncationMarker: true,
       allowNonZeroExit: true,
+      env: configInEnv
+        ? gitConfigEnv(yield* HostProcess.Environment, mergeOptionsKey, keepIgnored, hostPlatform)
+        : {},
     };
     let args = ["pull", "--ff-only"];
     let result = yield* executeGitWithStableDiagnostics(
       "GitVcsDriver.pullCurrentBranch.pull",
       cwd,
-      args,
+      [...configArgs, ...args],
       options,
     );
     if (result.exitCode !== 0 && isRefLockFailure(result.stderr)) {
@@ -7663,7 +7690,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         result = yield* executeGitWithStableDiagnostics(
           "GitVcsDriver.pullCurrentBranch.pull",
           cwd,
-          args,
+          [...configArgs, ...args],
           options,
         );
       }
@@ -11248,9 +11275,10 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     );
   });
 
-  const findLockedRegistrations = Effect.fnUntraced(function* (
+  const findRegistrations = Effect.fnUntraced(function* (
     resolveCommonDir: ReturnType<typeof readGitCommonDir>,
-    reason: string,
+    file: "locked" | "gitdir",
+    matches: (value: string, adminDir: string) => boolean,
   ) {
     const commonDir = yield* resolveCommonDir;
     if (commonDir === null) return [];
@@ -11264,12 +11292,18 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     return yield* Effect.filter(
       entries.map((entry) => path.join(registrations, entry)),
       (adminDir) =>
-        fileSystem.readFileString(path.join(adminDir, "locked")).pipe(
-          Effect.map((locked) => locked.replace(/\r?\n$/, "") === reason),
+        fileSystem.readFileString(path.join(adminDir, file)).pipe(
+          Effect.map((value) => matches(value.replace(/\r?\n$/, ""), adminDir)),
           Effect.orElseSucceed(() => false),
         ),
+      { concurrency: 8 },
     );
   });
+
+  const findLockedRegistrations = (
+    resolveCommonDir: ReturnType<typeof readGitCommonDir>,
+    reason: string,
+  ) => findRegistrations(resolveCommonDir, "locked", (locked) => locked === reason);
 
   // Git writes the lock reason during registration, before checkout or user hooks can run.
   const releaseWorktreeRegistration = Effect.fn("releaseWorktreeRegistration")(function* (
@@ -12792,28 +12826,34 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   // the one with that reason is deleted. The folder is never written to, and an attempt that was
   // stopped halfway leaves a reason that the next one finishes.
   const forgetEmptied = Effect.fnUntraced(
-    function* (cwd: string, target: string, reason: string) {
+    function* (
+      cwd: string,
+      target: string,
+      adminDir: string,
+      reason: string,
+      legacyReason: string,
+    ) {
       if (Option.isSome(yield* fileSystem.readLink(target).pipe(Effect.option))) return;
       if (yield* fileSystem.exists(target)) {
         const { dev } = yield* fileSystem.stat(target);
         if (dev !== (yield* fileSystem.stat(path.dirname(target))).dev) return;
       }
-      yield* executeGit(
-        "GitVcsDriver.pruneWorktrees",
-        cwd,
-        ["worktree", "lock", "--reason", reason, "--", target],
-        { timeoutMs: 15_000, allowNonZeroExit: true },
-      );
+      const operation = "GitVcsDriver.pruneWorktrees";
+      yield* executeGit(operation, cwd, ["worktree", "lock", "--reason", reason, "--", target], {
+        timeoutMs: 15_000,
+        allowNonZeroExit: true,
+      });
+      const lock = yield* fileSystem.readFileString(path.join(adminDir, "locked"));
+      const locked = lock.replace(/\r?\n$/, "");
+      if (locked !== reason && locked !== legacyReason) return;
       // It holds files, or another restore of it finished before the lock.
       if (
         (yield* fileSystem.exists(target)) &&
         (yield* fileSystem.readDirectory(target)).length > 0
       ) {
-        return yield* releaseWorktreeRegistration(cwd, readGitCommonDir(cwd), reason, false);
+        return yield* runGit(operation, cwd, ["worktree", "unlock", "--", target]);
       }
-      for (const adminDir of yield* findLockedRegistrations(readGitCommonDir(cwd), reason)) {
-        yield* fileSystem.remove(adminDir, { recursive: true });
-      }
+      yield* fileSystem.remove(adminDir, { recursive: true });
     },
     Effect.uninterruptible,
     // `git worktree add` then refuses the folder, which is what the caller reports.
@@ -12823,24 +12863,60 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   const pruneWorktrees: GitVcsDriver.GitVcsDriver["Service"]["pruneWorktrees"] = Effect.fn(
     "pruneWorktrees",
   )(function* (input) {
-    // `git worktree prune` would also forget worktrees on a drive that is away. The invalid value
-    // fails the status check Git makes only when the folder exists, so Git never deletes one.
-    const forget = (target: string) =>
-      executeGitWithStableDiagnostics(
+    // Git records the physical parent. A symlink in place of the checkout itself must stay put.
+    const worktree = path.resolve(input.cwd, input.path);
+    const parent = yield* resolvePhysicalCwd(path.dirname(worktree));
+    const requested = parent === null ? worktree : path.join(parent, path.basename(worktree));
+    const forget = Effect.fnUntraced(function* (target: string) {
+      // Git skips its status check for missing folders, including ones moved outside Git.
+      // Their index can hold staged content that exists in neither HEAD nor the moved files.
+      const gitFile = path.join(target, ".git");
+      const registrations = yield* findRegistrations(
+        readGitCommonDir(input.cwd),
+        "gitdir",
+        (gitdir, adminDir) => path.relative(path.resolve(adminDir, gitdir), gitFile) === "",
+      ).pipe(Effect.orElseSucceed(() => []));
+      const [adminDir] = registrations;
+      if (adminDir === undefined || registrations.length !== 1) return;
+      const { exitCode } = yield* executeGit(
+        "GitVcsDriver.pruneWorktrees",
+        input.cwd,
+        [
+          "--git-dir",
+          adminDir,
+          "diff-index",
+          "--cached",
+          "--quiet",
+          "--ignore-submodules=none",
+          "HEAD",
+          "--",
+        ],
+        { timeoutMs: 15_000, allowNonZeroExit: true },
+      );
+      if (exitCode !== 0) return;
+      // The invalid value fails the status check if the folder exists, so Git never deletes one.
+      const { stderr } = yield* executeGitWithStableDiagnostics(
         "GitVcsDriver.pruneWorktrees",
         input.cwd,
         ["-c", "status.showUntrackedFiles=refuse", "worktree", "remove", "--", target],
         { timeoutMs: 15_000, allowNonZeroExit: true },
       );
-    const target = path.resolve(input.cwd, input.path);
-    const reason = `t3-forget ${target}`;
-    const { stderr } = yield* forget(target);
-    if (stderr.includes("/.git' does not exist") || stderr.includes(reason)) {
-      yield* withWorktreeCreationLock(reason, forgetEmptied(input.cwd, target, reason));
-    }
+      if (target !== requested) return;
+      const reason = `t3-forget ${target}`;
+      // Older cleanups locked this registration using the caller's symlinked path.
+      const legacyReason = `t3-forget ${worktree}`;
+      const interrupted = stderr.includes(reason) || stderr.includes(legacyReason);
+      if (stderr.includes("/.git' does not exist") || interrupted) {
+        yield* withWorktreeCreationLock(
+          reason,
+          forgetEmptied(input.cwd, target, adminDir, reason, legacyReason),
+        );
+      }
+    });
+    yield* forget(requested);
     const held =
       input.branch === undefined ? null : yield* readBranchWorktree(input.cwd, input.branch);
-    if (held) yield* forget(held);
+    if (held && path.relative(held, requested) !== "") yield* forget(held);
   });
 
   const deleteLocalBranch: GitVcsDriver.GitVcsDriver["Service"]["deleteLocalBranch"] = Effect.fn(
