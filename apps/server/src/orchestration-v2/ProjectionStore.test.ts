@@ -536,27 +536,16 @@ it.effect("routes full projection reads to readers and retains uncommitted write
     assert.isAbove(queries.length, 1);
     assert.deepEqual([...new Set(queries.map((row) => row.connection))], ["reader"]);
     // Independent reads wait for the event loop together, not one after another.
-    const runId = parent.runs[0]!.id;
-    const [records, context, run, inherited, checkpoints, running, provider] = yield* Effect.all([
-      countQueryWaits(
-        store.getThreadRecords(parentId, ["runs", "attempts", "nodes", "messages", "plans"]),
-      ),
-      countQueryWaits(store.getTurnStartContext(parentId, runId)),
-      countQueryWaits(store.getRun(parentId, runId)),
-      countQueryWaits(
-        store.getInheritedBackgroundTurnItems({
-          threadId: parentId,
-          currentProviderThreadId: ProviderThreadId.make("provider-thread:reader-routing"),
-          currentRunOrdinal: 2,
-        }),
-      ),
-      countQueryWaits(store.getCheckpointContext(parentId)),
-      countQueryWaits(store.getRunningTurnContext(parentId)),
-      countQueryWaits(store.getThreadProviderContext(parentId)),
-    ]);
-    assert.deepEqual([records, run, inherited, checkpoints, provider], [2, 1, 1, 1, 1]);
-    assert.isAtMost(running, 2);
-    assert.isAtMost(context, 6);
+    assert.deepEqual(
+      yield* Effect.all([
+        countQueryWaits(
+          store.getThreadRecords(parentId, ["runs", "attempts", "nodes", "messages", "plans"]),
+        ),
+        countQueryWaits(store.getTurnStartContext(parentId, parent.runs[0]!.id)),
+        countQueryWaits(store.getCheckpointContext(parentId)),
+      ]),
+      [2, 4, 1],
+    );
     const commitRequested = yield* Deferred.make<void>();
     const writer = yield* Deferred.await(commitRequested).pipe(
       Effect.andThen(
@@ -15982,50 +15971,6 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         assert.deepStrictEqual(yield* countFts, [1, 1]);
         yield* sql`UPDATE orchestration_v2_projection_threads SET deleted_at = '2026-12-01T00:07:00.000Z' WHERE thread_id = ${threadId}`;
         assert.deepStrictEqual(yield* countFts, [0, 0]);
-      }),
-  );
-
-  it.effect(
-    "reads message and answer attachments in one snapshot and keeps missing-thread error precedence",
-    () =>
-      Effect.gen(function* () {
-        const store = yield* ProjectionStore.ProjectionStoreV2;
-        const sql = yield* SqlClient.SqlClient;
-        const threadId = ThreadId.make("thread:attachment-snapshot-tx");
-        const createdAt = DateTime.makeUnsafe("2026-12-01T00:00:00.000Z");
-        yield* store.apply(
-          threadCreatedEvent("event:attachment-snapshot:create", makeThread(threadId, createdAt)),
-        );
-        const { tracer, statements, queryTransactions } = traceSqlStatements();
-        yield* store.getThreadAttachmentIds(threadId).pipe(Effect.withTracer(tracer));
-        const messageIdx = statements.findIndex((s) =>
-          s.includes("FROM orchestration_v2_projection_messages AS message"),
-        );
-        const answerIdx = statements.findIndex((s) =>
-          s.includes("FROM orchestration_v2_projection_turn_items AS item"),
-        );
-        assert.isAtLeast(messageIdx, 0);
-        assert.isAtLeast(answerIdx, 0);
-        assert.isNotNull(queryTransactions[messageIdx]);
-        assert.strictEqual(queryTransactions[messageIdx], queryTransactions[answerIdx]);
-
-        // Even if a sibling child query fails, a missing thread still reports ThreadNotFoundError.
-        const missingErr = yield* store
-          .getCheckpointCaptureContext(ThreadId.make("thread:does-not-exist"), {
-            runId: RunId.make("run:missing"),
-            scopeId: CheckpointScopeId.make("scope:missing"),
-          })
-          .pipe(
-            Effect.provideService(Statement.CurrentTransformer, (statement) => {
-              const [query] = statement.compile();
-              if (query.includes("FROM orchestration_v2_projection_runs")) {
-                return Effect.succeed(sql`SELECT * FROM nonexistent_table_for_precedence_test`);
-              }
-              return Effect.succeed(statement);
-            }),
-            Effect.flip,
-          );
-        assert.strictEqual(missingErr._tag, "ProjectionStoreThreadNotFoundError");
       }),
   );
 });
