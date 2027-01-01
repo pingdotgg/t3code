@@ -1,5 +1,5 @@
 import { failedChecksClipboardText } from "@t3tools/client-runtime/pull-request-checks";
-import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
+import { tryCopyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 import { parsePullRequestAnchor } from "@t3tools/shared/pullRequestAnchor";
 import { usePullRequestConnected } from "./usePullRequestConnected";
 import { useAtomValue } from "@effect/atom-react";
@@ -15,6 +15,7 @@ import { Pressable, View } from "react-native";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
+import * as Dialog from "../../components/ui/Dialog";
 import { Menu } from "../../components/ui/Menu";
 import { PullRequestAvatar } from "./PullRequestPresentation";
 import { PullRequestCardRow } from "./PullRequestControls";
@@ -133,7 +134,11 @@ function CopyFailedChecksRow({ pr }: { readonly pr: PullRequestDetail }) {
     <PullRequestCardRow
       title={gt`Copy failed checks`}
       icon="doc.on.doc"
-      onPress={() => copyTextWithHaptic(failures, { target: "failed checks" })}
+      onPress={async () => {
+        if (!(await tryCopyTextWithHaptic(failures, { target: "failed checks" }))) {
+          Dialog.alert(gt`Could not copy`, gt`Try again.`);
+        }
+      }}
     />
   );
 }
