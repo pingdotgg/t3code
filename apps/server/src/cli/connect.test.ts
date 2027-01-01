@@ -18,6 +18,11 @@ import * as TestConsole from "effect/testing/TestConsole";
 import { runCliWith } from "../binCli.ts";
 import { CLOUD_CLI_DESIRED_LINK_SECRET } from "../cloud/CliState.ts";
 import {
+  CLOUD_LINK_REVOKED,
+  CLOUD_LINKED_USER_ID,
+  RELAY_ENVIRONMENT_CREDENTIAL_SECRET,
+} from "../cloud/config.ts";
+import {
   makePersistedServerRuntimeState,
   persistServerRuntimeState,
 } from "../serverRuntimeState.ts";
@@ -152,6 +157,40 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
 
         assert.deepEqual(requests, ["POST /api/connect/reachability"]);
       }),
+    );
+
+    it.effect.each([
+      { mode: "publish_only", does: "drops" },
+      // It would come back without remote access.
+      { mode: "managed", does: "keeps" },
+    ])("publish $does a removed $mode link", ({ mode, does }) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-connect-publish-test-" });
+        const secret = (name: string) => `${baseDir}/userdata/secrets/${name}.bin`;
+        yield* fs.makeDirectory(`${baseDir}/userdata/secrets`, { recursive: true });
+        yield* fs.writeFileString(secret(CLOUD_CLI_DESIRED_LINK_SECRET), mode);
+        yield* fs.writeFileString(secret(CLOUD_LINKED_USER_ID), "user-123");
+        yield* fs.writeFileString(secret(RELAY_ENVIRONMENT_CREDENTIAL_SECRET), "removed");
+        yield* fs.writeFileString(secret(CLOUD_LINK_REVOKED), "true");
+
+        yield* runCliWith(["connect", "publish", "--base-dir", baseDir], { cloudEnabled: true });
+
+        // With this on disk, the next start only renews the removed link.
+        assert.equal(
+          yield* fs.exists(secret(RELAY_ENVIRONMENT_CREDENTIAL_SECRET)),
+          does === "keeps",
+        );
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          Layer.mergeAll(
+            ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} })),
+            Layer.fresh(TestConsole.layer),
+            FetchHttpClient.layer,
+          ),
+        ),
+      ),
     );
 
     it.effect("asks a running server to stop its tunnel", () =>

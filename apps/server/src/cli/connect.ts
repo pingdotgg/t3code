@@ -877,6 +877,11 @@ const connectPublishCommand = Command.make("publish", {
         }
 
         yield* Console.log("Publishing agent activity enabled.");
+        // Drop a removed link so the next start makes a new one. Not a managed one: it would come
+        // back as publish-only, without remote access.
+        const dropped =
+          (yield* CliState.readCliDesiredLinkMode) === "publish_only" &&
+          (yield* CliState.dropRevokedCloudLink);
         const linked = Option.isSome(yield* secrets.get(CLOUD_LINKED_USER_ID));
         if (linked) {
           return;
@@ -890,7 +895,7 @@ const connectPublishCommand = Command.make("publish", {
           return;
         }
         // A desired managed link already covers publishing and must not be downgraded.
-        if (yield* CliState.readCliDesiredCloudLink) {
+        if (!dropped && (yield* CliState.readCliDesiredCloudLink)) {
           yield* Console.log(
             "A T3 Connect link is already pending. Start T3 to finish provisioning it; publishing starts once it links.",
           );
