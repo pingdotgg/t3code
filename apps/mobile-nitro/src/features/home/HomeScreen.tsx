@@ -488,12 +488,26 @@ function useThreadListSearchMatches(input: {
   const { threads, projectRefs, projectTitleByKey, environmentLabelById } = input;
   const [now] = useState(() => Date.now());
   const [shownOrder, setShownOrder] = useState<ShownOrder | null>(null);
-  const scope = useMemo(
+  const environmentLabels = useMemo(
     () =>
-      projectRefs === null
+      environmentLabelById === undefined
+        ? undefined
+        : Object.fromEntries(
+            input.environmentIds.flatMap((environmentId) => {
+              const label = environmentLabelById.get(environmentId);
+              return label === undefined ? [] : [[environmentId, label]];
+            }),
+          ),
+    [environmentLabelById, input.environmentIds],
+  );
+  const scope = useMemo(
+    () => ({
+      ...(projectRefs === null
         ? {}
-        : { projectIdsByEnvironment: groupProjectIdsByEnvironment(projectRefs) },
-    [projectRefs],
+        : { projectIdsByEnvironment: groupProjectIdsByEnvironment(projectRefs) }),
+      ...(environmentLabels === undefined ? {} : { environmentLabels }),
+    }),
+    [environmentLabels, projectRefs],
   );
   const search = useThreadSearch(input.environmentIds, input.query, scope);
   const hasMatches = search.matches.length > 0;
