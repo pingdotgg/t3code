@@ -7615,7 +7615,13 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     ).pipe(Effect.map((stdout) => stdout.trim()));
     const hostEnv = yield* HostProcess.Environment;
     const mergeOptionsKey = `branch.${refName}.mergeOptions`;
-    const mergeOptions = yield* readConfigValue(cwd, mergeOptionsKey);
+    // `git config` alone reads only the file `GIT_CONFIG` names, and a pull reads all of them.
+    const mergeOptions = yield* executeGit(
+      "GitVcsDriver.pullCurrentBranch.mergeOptions",
+      cwd,
+      ["config", "--get", mergeOptionsKey],
+      { allowNonZeroExit: true, env: { GIT_CONFIG: undefined } },
+    ).pipe(Effect.map(({ stdout }) => trimAsciiWhitespace(stdout)));
     // After a successful pull, HEAD before and after decides the result, so its output is not
     // needed. A large fast-forward's diffstat can exceed the output cap, which must not fail a
     // pull Git applied.
@@ -7629,7 +7635,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       env: gitConfigEnv(
         hostEnv,
         mergeOptionsKey,
-        `${mergeOptions ?? ""} --no-overwrite-ignore`.trim(),
+        `${mergeOptions} --no-overwrite-ignore`.trim(),
         hostPlatform,
       ),
     };
