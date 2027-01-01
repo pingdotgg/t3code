@@ -1039,12 +1039,16 @@ function startAnnotation(
     inputLayer.style.cssText = `position:fixed;inset:0;z-index:${Z_INDEX_OVERLAY - 1};cursor:crosshair;outline:none`;
   }
   let tool: AnnotationTool = isPdf ? "marquee" : "select";
-  let dragStart: PreviewAnnotationPoint | null = null;
-  let activeStroke: {
+  type ActiveStroke = {
     target: PreviewAnnotationStrokeTarget;
     geometry: StrokeGeometry;
     group: SVGGElement;
     path: SVGPathElement;
+  };
+  let drag: {
+    pointerId: number;
+    start: PreviewAnnotationPoint;
+    stroke?: ActiveStroke;
   } | null = null;
   let pendingCapture = false;
   let editorExpanded = false;
@@ -1084,7 +1088,18 @@ function startAnnotation(
     }
   };
 
-  const refreshToolButtons = (): void => {
+  const cancelDrag = (): void => {
+    if (!drag) return;
+    const { pointerId, stroke } = drag;
+    drag = null;
+    stroke?.group.remove();
+    marqueeBox.style.display = "none";
+    if (host.hasPointerCapture(pointerId)) host.releasePointerCapture(pointerId);
+  };
+
+  const setTool = (next: AnnotationTool): void => {
+    if (tool !== next) cancelDrag();
+    tool = next;
     for (const [candidate, button] of toolButtons) {
       const active = candidate === tool;
       button.classList.toggle("bg-primary/10", active);
@@ -1092,7 +1107,6 @@ function startAnnotation(
       button.classList.toggle("text-foreground", !active);
     }
     if (tool !== "select") clearHoverOutline();
-    if (tool !== "marquee") marqueeBox.style.display = "none";
     document.documentElement.setAttribute("data-t3code-annotation-tool", tool);
   };
 
@@ -1438,10 +1452,7 @@ function startAnnotation(
   for (const [candidate, label, title] of tools) {
     const button = createButton(label, title);
     button.className += " h-8 px-2.5 text-sm";
-    button.addEventListener("click", () => {
-      tool = candidate;
-      refreshToolButtons();
-    });
+    button.addEventListener("click", () => setTool(candidate));
     toolButtons.set(candidate, button);
     toolbar.appendChild(button);
   }
@@ -1678,25 +1689,35 @@ function startAnnotation(
     return candidates.length;
   };
 
+  // A captured pointer can move beyond the guest without firing pointerout.
+  const outsidePreview = (event: PointerEvent): boolean =>
+    event.clientX < 0 ||
+    event.clientY < 0 ||
+    event.clientX >= window.innerWidth ||
+    event.clientY >= window.innerHeight;
+
   const onPointerMove = (event: PointerEvent): void => {
-    if (isAnnotationNode(event.target as Element)) {
+    if (drag) {
+      if (event.pointerId !== drag.pointerId) return;
+      if ((event.buttons & 1) === 0 || outsidePreview(event)) return cancelDrag();
+    } else if (isAnnotationNode(event.target as Element)) {
       clearHoverOutline();
       return;
     }
-    if (tool === "select" && dragStart === null) {
+    if (tool === "select") {
       hoverPoint = { x: event.clientX, y: event.clientY };
       paintHoverOutline();
       return;
     }
     clearHoverOutline();
-    if (tool === "marquee" && dragStart) {
+    if (!drag) return;
+    const { start: dragStart, stroke: activeStroke } = drag;
+    if (!activeStroke) {
       positionBox(
         marqueeBox,
         normalizeRect(dragStart.x, dragStart.y, event.clientX, event.clientY),
       );
-      return;
-    }
-    if (tool === "draw" && activeStroke) {
+    } else {
       const closedPath = addStrokePoint(activeStroke.geometry, {
         x: event.clientX,
         y: event.clientY,
@@ -1713,7 +1734,9 @@ function startAnnotation(
   };
 
   const onPointerDown = (event: PointerEvent): void => {
-    if (event.button !== 0 || isAnnotationNode(event.target as Element)) return;
+    if (event.button !== 0) return;
+    if (drag?.pointerId === event.pointerId) cancelDrag();
+    if (drag || isAnnotationNode(event.target as Element)) return;
     event.preventDefault();
     event.stopPropagation();
     if (tool === "select") {
@@ -1725,7 +1748,9 @@ function startAnnotation(
       removeTargetAtPoint(event.clientX, event.clientY);
       return;
     }
-    dragStart = { x: event.clientX, y: event.clientY };
+    const dragStart = { x: event.clientX, y: event.clientY };
+    if (event.isTrusted) host.setPointerCapture(event.pointerId);
+    drag = { pointerId: event.pointerId, start: dragStart };
     if (tool === "draw") {
       const geometry = startStroke(dragStart);
       const stroke: PreviewAnnotationStrokeTarget = {
@@ -1747,15 +1772,18 @@ function startAnnotation(
         document.createElementNS("http://www.w3.org/2000/svg", "path"),
       );
       svg.appendChild(group);
-      activeStroke = { target: stroke, geometry, group, path };
+      drag.stroke = { target: stroke, geometry, group, path };
     }
   };
 
   const onPointerUp = (event: PointerEvent): void => {
-    if (!dragStart) return;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    if (outsidePreview(event)) return cancelDrag();
+    const { start: dragStart, stroke } = drag;
+    drag = null;
     event.preventDefault();
     event.stopPropagation();
-    if (tool === "marquee") {
+    if (!stroke) {
       const rect = normalizeRect(dragStart.x, dragStart.y, event.clientX, event.clientY);
       marqueeBox.style.display = "none";
       if (isUsableRect(rect)) {
@@ -1772,12 +1800,8 @@ function startAnnotation(
           root.appendChild(regionBox);
         }
       }
-    } else if (tool === "draw" && activeStroke) {
-      if (activeStroke.target.points.length > 1) strokes.push(activeStroke.target);
-      else activeStroke.group.remove();
-      activeStroke = null;
-    }
-    dragStart = null;
+    } else if (stroke.target.points.length > 1) strokes.push(stroke.target);
+    else stroke.group.remove();
     updateStatus();
   };
 
@@ -1826,14 +1850,20 @@ function startAnnotation(
     if (!host.isConnected || !host.matches(":popover-open")) raiseOverlay();
   });
 
+  const onPointerCancel = (event: PointerEvent): void => {
+    if (drag?.pointerId === event.pointerId) cancelDrag();
+  };
   const onPointerOut = (event: PointerEvent): void => {
-    if (event.relatedTarget === null) clearHoverOutline();
+    if (event.relatedTarget !== null) return;
+    onPointerCancel(event);
+    clearHoverOutline();
   };
 
   const onWindowFocus = (): void => {
     if (editor.style.display !== "none") sendVoice("focus");
   };
   const onWindowBlur = (): void => {
+    cancelDrag();
     sendVoice("blur");
     clearHoverOutline();
   };
@@ -1847,11 +1877,14 @@ function startAnnotation(
   const teardown = (notifyMain: boolean): void => {
     if (finished) return;
     finished = true;
+    cancelDrag();
     rootResizeObserver.disconnect();
     restoreStyles();
     window.removeEventListener("pointermove", onPointerMove, true);
     window.removeEventListener("pointerdown", onPointerDown, true);
     window.removeEventListener("pointerup", onPointerUp, true);
+    window.removeEventListener("pointercancel", onPointerCancel, true);
+    window.removeEventListener("lostpointercapture", onPointerCancel, true);
     window.removeEventListener("pointerout", onPointerOut, true);
     window.removeEventListener("click", onClick, true);
     window.removeEventListener("blur", onWindowBlur);
@@ -1939,12 +1972,10 @@ function startAnnotation(
     if (isComposing || hasModifier) return;
     // Only a letter falls back to its physical key; Dvorak's "." on KeyE is not E.
     const keys = /^\p{L}$/u.test(event.key) ? resolveEventKeys(event) : new Set<string>();
-    if (keys.has("v")) tool = "select";
-    else if (keys.has("r")) tool = "marquee";
-    else if (keys.has("d")) tool = "draw";
-    else if (keys.has("e")) tool = "erase";
-    else return;
-    refreshToolButtons();
+    if (keys.has("v")) setTool("select");
+    else if (keys.has("r")) setTool("marquee");
+    else if (keys.has("d")) setTool("draw");
+    else if (keys.has("e")) setTool("erase");
   };
 
   const submitAnnotation = (submission: PreviewAnnotationSubmission): void => {
@@ -2040,6 +2071,8 @@ function startAnnotation(
   window.addEventListener("pointermove", onPointerMove, { capture: true, passive: false });
   window.addEventListener("pointerdown", onPointerDown, { capture: true, passive: false });
   window.addEventListener("pointerup", onPointerUp, { capture: true, passive: false });
+  window.addEventListener("pointercancel", onPointerCancel, true);
+  window.addEventListener("lostpointercapture", onPointerCancel, true);
   window.addEventListener("pointerout", onPointerOut, { capture: true, passive: true });
   window.addEventListener("click", onClick, { capture: true, passive: false });
   window.addEventListener("blur", onWindowBlur);
@@ -2063,7 +2096,7 @@ function startAnnotation(
   window.addEventListener("toggle", onPageToggle, true);
   detachObserver.observe(document.documentElement, { childList: true, subtree: true });
   rootResizeObserver.observe(document.documentElement);
-  refreshToolButtons();
+  setTool(tool);
   updateStatus();
   sendVoice(document.hasFocus() ? "focus" : "sync");
   activeSession = {
