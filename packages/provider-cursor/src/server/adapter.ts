@@ -10,6 +10,7 @@ import type {
 } from "@cursor/sdk";
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
+import { viewedImagePreviewPath } from "@t3tools/shared/mediaPreview";
 import { formatReadToolLabel, formatSearchToolLabel } from "@t3tools/shared/toolActivity";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { mcpServerVariableRecord } from "@t3tools/contracts/agentTools";
@@ -73,6 +74,7 @@ import {
   hasCursorSkillMention,
   rewriteCursorSkillMentions,
 } from "./skills.ts";
+import { CursorGeneratedImages, cursorGeneratedImagePath } from "./generatedImages.ts";
 import {
   cursorWebSearchItem,
   cursorWebToolCall,
@@ -479,8 +481,6 @@ function cursorToolFileName(toolCall: ToolCall): string {
       const filePath: unknown = toolCall.args.path;
       return typeof filePath === "string" && filePath.trim().length > 0 ? filePath : toolCall.type;
     }
-    case "generateImage":
-      return toolCall.args.filePath?.trim() || "generated-image";
     default:
       return cursorToolName(toolCall);
   }
@@ -946,6 +946,7 @@ interface CursorProjectionTarget {
   readonly parentNodeId: OrchestrationV2ExecutionNode["id"];
   readonly providerThreadId: OrchestrationV2ProviderThread["id"] | null;
   readonly providerTurnId: OrchestrationV2ProviderTurn["id"] | null;
+  readonly images: CursorGeneratedImages<ActiveCursorTextSegment>;
 }
 
 // Cursor results can omit output; retain more streamed fallback than the persisted tail.
@@ -988,6 +989,7 @@ interface ActiveCursorSubagent {
   readonly tools: Map<string, ActiveCursorToolCall>;
   readonly assistant: ActiveCursorTextStream;
   readonly reasoning: ActiveCursorTextStream;
+  readonly images: CursorGeneratedImages<ActiveCursorTextSegment>;
 }
 
 interface ActiveCursorTextSegment {
@@ -1020,6 +1022,7 @@ interface ActiveCursorTurn {
   readonly tools: Map<string, ActiveCursorToolCall>;
   readonly subagents: Map<string, ActiveCursorSubagent>;
   readonly assistant: ActiveCursorTextStream;
+  readonly images: CursorGeneratedImages<ActiveCursorTextSegment>;
   assistantReply: CursorTransportFailure;
   readonly reasoning: ActiveCursorTextStream;
   /** The user text this run sent, without T3's instructions; absent for /compress and resume. */
@@ -1464,6 +1467,7 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
           parentNodeId: context.input.rootNodeId,
           providerThreadId: context.input.providerThread.id,
           providerTurnId: context.providerTurnId,
+          images: context.images,
         });
 
         const childProjectionTarget = (subagent: ActiveCursorSubagent): CursorProjectionTarget => ({
@@ -1473,6 +1477,7 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
           parentNodeId: subagent.childRootNodeId,
           providerThreadId: null,
           providerTurnId: null,
+          images: subagent.images,
         });
 
         const emitAssistant = Effect.fnUntraced(function* (
@@ -1699,9 +1704,19 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
               const segment = stream.current;
               if (segment === null) return Effect.void;
               stream.current = null;
+              if (kind === "assistant") target.images.replied(segment);
               return writeTextSegment(target, kind, segment, true);
             }),
           );
+
+        /** Adds generated images to the last reply. Returns them when they need a reply of their own. */
+        const showGeneratedImages = Effect.fnUntraced(function* (target: CursorProjectionTarget) {
+          const shown = target.images.take();
+          if (shown?.reply === undefined) return shown?.text;
+          shown.reply.text = shown.text;
+          yield* emitAssistant(target, shown.reply, true);
+          return undefined;
+        });
 
         const appendTextSegment = Effect.fnUntraced(function* (input: {
           readonly context: ActiveCursorTurn;
@@ -1822,7 +1837,6 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
             case "write":
             case "delete":
             case "edit":
-            case "generateImage":
               turnItem = {
                 ...base,
                 type: "file_change",
@@ -1850,18 +1864,38 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
                 ...(toolCall.type === "write" ? { newStr: toolCall.args.fileText } : {}),
               };
               break;
-            case "read":
+            case "generateImage": {
+              if (status === "completed") active.target.images.record(toolCall);
+              // Steps saved for a subagent also carry the image bytes, so keep only the path.
+              const output = failed ? outputText : cursorGeneratedImagePath(toolCall);
+              turnItem = {
+                ...base,
+                title: "Generate image",
+                type: "dynamic_tool",
+                toolName: toolCall.type,
+                input: toolCall.args,
+                ...(output ? { output } : {}),
+              };
+              break;
+            }
+            case "read": {
+              const viewedImagePath =
+                status === "completed" && toolCall.result?.status === "success"
+                  ? viewedImagePreviewPath(toolCall.args.path)
+                  : undefined;
               turnItem = {
                 ...base,
                 title: formatReadToolLabel(toolCall.args.path ?? ""),
                 type: "dynamic_tool",
                 toolName: "Read",
+                ...(viewedImagePath === undefined ? {} : { viewedImagePath }),
                 input: toolCall.args,
                 ...(cursorToolOutput(toolCall) === undefined
                   ? {}
                   : { output: cursorToolOutput(toolCall) }),
               };
               break;
+            }
             case "glob":
             case "grep":
             case "ls":
@@ -2224,6 +2258,7 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
             tools: existing?.tools ?? new Map(),
             assistant: existing?.assistant ?? { current: null, nextSegment: 0 },
             reasoning: existing?.reasoning ?? { current: null, nextSegment: 0 },
+            images: existing?.images ?? new CursorGeneratedImages(),
           };
           input.context.subagents.set(input.callId, subagent);
 
@@ -2409,9 +2444,13 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
               };
               yield* emitToolArtifacts({ active, completed: true });
             }
-            const unstreamedResult = resultParts
+            const savedResult = resultParts
               .filter((part) => !subagent.streamedAssistantText.includes(part.trim()))
               .join("\n");
+            const unstreamedResult =
+              savedResult.length > 0
+                ? subagent.images.embedIn(savedResult)
+                : ((yield* showGeneratedImages(childProjectionTarget(subagent))) ?? "");
             if (unstreamedResult.length > 0) {
               const resultNativeId = `${nativeItemId}:result`;
               const resultArtifacts = makeSubagentConversationArtifacts({
@@ -3009,6 +3048,16 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
           }
           yield* completeReasoning(input.context);
           yield* completeAssistant(input.context);
+          const images = yield* showGeneratedImages(parentTarget(input.context));
+          if (images !== undefined) {
+            yield* appendTextSegment({
+              context: input.context,
+              stream: input.context.assistant,
+              kind: "assistant",
+              text: images,
+            });
+            yield* completeAssistant(input.context);
+          }
           const { compaction, reconnect } = input.context;
           if (compaction?.status === "running") {
             yield* emitCompaction(
@@ -3647,6 +3696,7 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
                 current: null,
                 nextSegment: 0,
               },
+              images: new CursorGeneratedImages(),
               assistantReply: new CursorTransportFailure(),
               reasoning: {
                 current: null,
