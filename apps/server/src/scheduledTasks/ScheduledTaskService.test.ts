@@ -323,6 +323,79 @@ it.effect(
     }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
+it.effect("retries a refused startup write without holding up other interrupted tasks", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const now = "2026-09-09T12:00:00.000Z";
+    yield* TestClock.setTime(Date.parse(now));
+    const ids = ["task-1", "task-2", "task-3", "task-4"];
+    for (const id of ids) {
+      yield* insertRow(sql, { id, next: now, enabled: 1, status: "running", prompt: id }, now);
+    }
+    yield* sql`UPDATE scheduled_tasks SET last_run_at = created_at`;
+    yield* sql`CREATE TRIGGER refuse_recovery BEFORE UPDATE OF last_run_status ON scheduled_tasks
+      WHEN OLD.task_id = 'task-2'
+      BEGIN SELECT RAISE(ABORT, 'write refused'); END`;
+
+    const poll = yield* Deferred.make<Effect.Effect<void>>();
+    const launches: string[] = [];
+    const layer = makeScheduledTaskServiceLayer({
+      sql,
+      scheduler: {
+        register: (name, work) =>
+          name === "scheduled-tasks"
+            ? Effect.context<Effect.Services<typeof work>>().pipe(
+                Effect.flatMap((context) =>
+                  Deferred.succeed(poll, work.pipe(Effect.provideContext(context), Effect.orDie)),
+                ),
+                Effect.asVoid,
+              )
+            : Effect.void,
+      },
+      decorateLaunch: (real) => ({
+        ...real,
+        launch: (input) =>
+          Effect.sync(() => {
+            const id = input.initialMessage?.text ?? "";
+            launches.push(id);
+            return makeStubLaunchResult(ThreadId.make(`thread:${id}`), input);
+          }),
+      }),
+    });
+    yield* Effect.gen(function* () {
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      const tick = yield* Deferred.await(poll);
+      const completed = (count: number) =>
+        service.subscribeList().pipe(
+          Stream.filter(
+            ({ tasks }) =>
+              tasks.filter((task) => task.lastRunStatus === "succeeded").length === count,
+          ),
+          Stream.runHead,
+        );
+
+      assert.deepEqual(
+        (yield* service.list()).tasks.map((task) => task.lastRunStatus),
+        ["failed", "running", "failed", "failed"],
+      );
+      yield* tick;
+      yield* completed(3);
+      yield* tick;
+      assert.deepEqual(launches.toSorted(), ["task-1", "task-3", "task-4"]);
+
+      yield* sql`DROP TRIGGER refuse_recovery`;
+      yield* tick;
+      yield* completed(4);
+      yield* tick;
+      assert.deepEqual(launches.toSorted(), ids);
+      assert.deepEqual(
+        (yield* service.list()).tasks.map((task) => task.runCount),
+        [1, 1, 1, 1],
+      );
+    }).pipe(Effect.provide(layer));
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
 const restartAfterInterruptedRun = (
   accepted: boolean,
   schedule: "once" | "interval" = "once",
