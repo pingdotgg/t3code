@@ -2441,7 +2441,7 @@ describe("CursorAdapter", () => {
   );
 
   it.effect(
-    "rewrites skills on live steers and returns a decline without waiting for completion",
+    "rewrites skills on live steers, confirms only those Cursor took and returns a decline at once",
     () =>
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
@@ -2500,11 +2500,15 @@ describe("CursorAdapter", () => {
         }
 
         const turn = yield* thread.startTurn("Review the code.");
-        yield* turn.steer("$review $acme-deploy $private Look at the tests instead.");
+        const messageId = MessageId.make("cursor-taken-steer");
+        yield* turn.steer("$review $acme-deploy $private Look at the tests instead.", {
+          messageId,
+        });
         assert.deepEqual(steered, ["/review /acme-deploy $private Look at the tests instead."]);
         assert.equal(cancelled, 0);
 
-        yield* turn.steer("$grill-me My plan.");
+        const skillMessageId = MessageId.make("cursor-taken-skill-steer");
+        yield* turn.steer("$grill-me My plan.", { messageId: skillMessageId });
         // Cursor hides `disable-model-invocation` skills from the model, so the SDK prompt carries them.
         assert.include(steered.at(-1), "Ask one question at a time.");
 
@@ -2520,6 +2524,16 @@ describe("CursorAdapter", () => {
 
         yield* turn.interrupt();
         assert.equal(cancelled, 1);
+        yield* turn.awaitTerminal();
+        // A declined steer stays unread, so the server still owes it to the agent.
+        assert.isTrue(harness.session.reportsSteerAcceptance);
+        assert.deepEqual(
+          harness.eventsOf("steer.updated").map((event) => [event.messageId, event.status]),
+          [
+            [messageId, "completed"],
+            [skillMessageId, "completed"],
+          ],
+        );
       }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
   );
 

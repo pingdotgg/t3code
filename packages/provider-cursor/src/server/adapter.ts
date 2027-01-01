@@ -3792,6 +3792,8 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
                 (shell) => shell.providerThreadId === providerThread.id,
               ),
             ),
+          // Cursor takes a steer at its next step, which a long tool or subagent holds back for minutes.
+          reportsSteerAcceptance: true,
           ensureThread: Effect.fn("CursorAdapter.ensureThread")(
             function* (threadInput: ProviderAdapter.ProviderAdapterEnsureThreadInput) {
               const opened = yield* openAgent({
@@ -3945,6 +3947,14 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
                   ? "revert_to_followup"
                   : yield* context.run.steer(text);
               if (outcome === "complete_delivered") {
+                yield* emitProviderEvent({
+                  type: "steer.updated",
+                  driver: CursorAgentSdk.CURSOR_PROVIDER,
+                  threadId: turnInput.threadId,
+                  runId: turnInput.runId,
+                  messageId: turnInput.message.messageId,
+                  status: "completed",
+                });
                 return;
               }
               if (context.interrupted) {
