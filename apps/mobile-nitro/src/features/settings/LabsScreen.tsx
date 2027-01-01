@@ -220,7 +220,7 @@ function MachineBetaRow(props: {
           { environmentId, input: { patch } },
           { reportFailure: false },
         );
-        void reportBetaSave({ label, previous: config.settings, patch }, result, m);
+        reportBetaSave({ label, previous: config.settings, patch }, result, m);
       }}
     />
   );

@@ -11,11 +11,8 @@ import {
   writeToEnvironments,
 } from "./environmentMatrix.ts";
 import { replanScopedWrite } from "./scopedSettings.ts";
-import {
-  atomCommandFailureMessage,
-  type AtomCommandResult,
-  isAtomCommandInterrupted,
-} from "./state/runtime.ts";
+import { atomCommandFailureMessage, isAtomCommandInterrupted } from "./state/runtime.ts";
+import type { AtomCommandResult } from "./state/runtime.ts";
 
 const OWN_ECHO_LIMIT = 8;
 
@@ -159,11 +156,7 @@ const UNSUPPORTED_SETTING = msg(
 export function createSettingsSaveReporter(show: (message: string, m: M) => Promise<unknown>) {
   let pending: Promise<unknown> = Promise.resolve();
   return (
-    write: {
-      readonly label: string;
-      readonly previous: ServerSettings;
-      readonly patch: ServerSettingsPatch;
-    },
+    write: Readonly<{ label: string; previous: ServerSettings; patch: ServerSettingsPatch }>,
     result: AtomCommandResult<ServerSettings, unknown>,
     m: M,
   ) => {
@@ -174,7 +167,6 @@ export function createSettingsSaveReporter(show: (message: string, m: M) => Prom
     const message = m(msg`${{ environment: write.label }}: ${{ error }}`);
     const present = () => show(message, m);
     pending = pending.then(present, present);
-    return pending;
   };
 }
 
