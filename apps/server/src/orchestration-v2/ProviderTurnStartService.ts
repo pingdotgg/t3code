@@ -3063,18 +3063,21 @@ export const layer: Layer.Layer<
       let recoveryTurnItem: OrchestrationV2TurnItem | undefined;
       // A session with no prompts, or only rewound ones, has nothing to recover; its stopped
       // messages still go along.
-      const hadConversation = Effect.map(fullTurnRecords, (records) => {
-        const rewoundRunIds = new Set(
-          records.runs.filter((source) => source.status === "rolled_back").map(({ id }) => id),
+      const hadConversation = Effect.fnUntraced(function* (through = Infinity) {
+        const records = yield* fullTurnRecords;
+        const excludedRunIds = new Set(
+          records.runs
+            .filter((source) => source.status === "rolled_back" || source.ordinal > through)
+            .map(({ id }) => id),
         );
-        const rewoundAttemptIds = new Set<RunAttemptId | null>(
-          records.attempts.filter(({ runId }) => rewoundRunIds.has(runId)).map(({ id }) => id),
+        const excludedAttemptIds = new Set<RunAttemptId | null>(
+          records.attempts.filter(({ runId }) => excludedRunIds.has(runId)).map(({ id }) => id),
         );
         return (
           providerThread.forkedFrom !== null ||
           projection.thread.historyOrigin === "v1_import" ||
           records.providerTurns.some(
-            (turn) => deliveredHere(turn) && !rewoundAttemptIds.has(turn.runAttemptId),
+            (turn) => deliveredHere(turn) && !excludedAttemptIds.has(turn.runAttemptId),
           )
         );
       });
@@ -3175,7 +3178,7 @@ export const layer: Layer.Layer<
         ];
         return {
           handoff,
-          turnItem: (yield* hadConversation) ? handoffTurnItem : undefined,
+          turnItem: (yield* hadConversation()) ? handoffTurnItem : undefined,
           events,
         };
       });
@@ -4012,7 +4015,9 @@ export const layer: Layer.Layer<
         });
         const saved =
           prior?.type === "handoff" && prior.contextHandoffId === handoff.id ? prior : undefined;
-        if (isSwitch ? saved !== undefined : yield* hadConversation) {
+        if (
+          isSwitch ? saved !== undefined : yield* hadConversation(handoff.coveredRunOrdinals.to)
+        ) {
           const prompt = projection.turnItems.find(
             (item) => item.type === "user_message" && item.messageId === message.id,
           );
