@@ -5,6 +5,7 @@ import {
   initialRaiseSelection,
   OFF_CONFIRMATION,
   planTelemetryChange,
+  telemetryChangeStep,
   TIER_DESCRIPTIONS,
   TIER_LABELS,
   TIERS,
@@ -212,6 +213,17 @@ export function TelemetrySettings() {
   const setting = useSearchableSetting();
   const failedNames = useFailedNames();
   const loaded = useLocalTelemetryTier();
+  // Read as state: a save that ends can change these without changing the level shown.
+  const unsaved = useSyncExternalStore(
+    telemetryFleet.subscribeLocalTier,
+    telemetryFleet.hasUnsavedReduction,
+    () => false,
+  );
+  const settling = useSyncExternalStore(
+    telemetryFleet.subscribeLocalTier,
+    telemetryFleet.settlingHosts,
+    telemetryFleet.settlingHosts,
+  );
   // Settings that cannot be read send nothing. The control shows Off and stays usable, so the
   // user can still lower their hosts.
   const unreadable = useClientSettingsHydrationStatus() === "failed";
@@ -236,8 +248,13 @@ export function TelemetrySettings() {
         .then((result) => setFailed(failedNames(result)));
     }
   };
+  // A computer a choice is still bringing to this level reports its old one until the write lands.
+  const settled =
+    settling.size === 0
+      ? hosts
+      : hosts.filter((host) => settling.get(host.environmentId)?.tier !== tier);
   // Only the computers that are not at this device's level need a line.
-  const differing = hosts.filter(
+  const differing = settled.filter(
     (host) =>
       host.status !== undefined &&
       // A paused computer sends nothing yet, so it is listed also at this level.
@@ -246,7 +263,9 @@ export function TelemetrySettings() {
   // The menu cannot pick the level it shows, so this applies it again: to a computer that still
   // differs, or to this device after a save that failed.
   const canApplyAgain =
-    lock === null && tier !== null && telemetryFleet.changeStep(tier) !== "none";
+    lock === null &&
+    tier !== null &&
+    telemetryChangeStep(tier, loaded, settled, unsaved) !== "none";
 
   return (
     <SettingsRow

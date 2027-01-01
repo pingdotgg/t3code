@@ -398,6 +398,66 @@ describe("createTelemetryFleet", () => {
     expect(reversed.writes.map(([, input]) => input.tier)).toEqual(["full"]);
   });
 
+  it("holds back a host it is writing until the host reports or the write fails", async () => {
+    const a = host("a", "minimal");
+    const b = host("b", "minimal");
+    const paused = host("paused", "full", { status: { paused: true } });
+    const ids = (fleet: { settlingHosts: () => ReadonlyMap<string, unknown> }) =>
+      [...fleet.settlingHosts().keys()].toSorted();
+    const { fleet, state, setHosts } = fleetOf({
+      local: { tier: "minimal" },
+      hosts: [a, b, paused],
+    });
+    const stop = fleet.start();
+    let told = 0;
+    const unsubscribe = fleet.subscribeLocalTier(() => (told += 1));
+    const full = fleet.apply("full", {
+      selectedRaises: new Set([a.environmentId, b.environmentId]),
+    });
+    // Held back from the click on, so the row never lists them at the old level.
+    expect(ids(fleet)).toEqual(["a", "b"]);
+    expect(told).toBeGreaterThan(0);
+    await full;
+    // The answer alone does not release a host: its status push can come later.
+    expect(ids(fleet)).toEqual(["a", "b"]);
+    setHosts([host("a", "full"), b, paused]);
+    expect(ids(fleet)).toEqual(["b"]);
+
+    // Back to Minimal while B has not reported Full. A's reduction fails.
+    state.saved = (input) => (input.tier === "minimal" ? undefined : input.tier);
+    const minimal = await fleet.apply("minimal");
+    expect(names(minimal.failed.map((failed) => ({ host: failed })))).toContain("a");
+    // A is listed again at once, whatever the older Full choice still waits for.
+    expect(fleet.settlingHosts().has(a.environmentId)).toBe(false);
+    expect(fleet.settlingHosts().get(b.environmentId)?.tier).toBe("full");
+
+    // A host that was listed before the choice, here a paused one, is never held back.
+    state.saved = (input) => input.tier;
+    await fleet.apply("off");
+    expect(fleet.settlingHosts().has(paused.environmentId)).toBe(false);
+    // A host that disconnects is released.
+    setHosts([{ ...offline, environmentId: b.environmentId }]);
+    expect(ids(fleet)).toEqual([]);
+    unsubscribe();
+    stop();
+  });
+
+  it("does not call a reduction unsaved while its save runs, and tells the view when it fails", async () => {
+    const { fleet, state } = fleetOf({ local: { tier: "full" }, hosts: [] });
+    const seen: boolean[] = [];
+    const unsubscribe = fleet.subscribeLocalTier(() => seen.push(fleet.hasUnsavedReduction()));
+    state.localSaves = false;
+    const failing = fleet.apply("minimal");
+    expect([fleet.localTier(), fleet.hasUnsavedReduction()]).toEqual(["minimal", false]);
+    await failing;
+    // The level shown did not change when the save failed, so the view is told.
+    expect(seen.at(-1)).toBe(true);
+    state.localSaves = true;
+    await fleet.apply("minimal");
+    expect(seen.at(-1)).toBe(false);
+    unsubscribe();
+  });
+
   it("keeps a failed local reduction in force and reports it", async () => {
     const { fleet, state } = fleetOf({ local: { tier: "full" }, hosts: [] });
     state.localSaves = false;

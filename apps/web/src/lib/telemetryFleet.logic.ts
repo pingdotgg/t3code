@@ -314,6 +314,12 @@ export interface TelemetryChangeResult {
   readonly failed: ReadonlyArray<TelemetryHost>;
 }
 
+/** A host an explicit choice is writing: the level it is going to and the one it had saved. */
+export interface SettlingTelemetryHost {
+  readonly tier: TelemetryTier;
+  readonly from: TelemetryTier;
+}
+
 /** What a client supplies to keep its telemetry choice in step with its hosts. */
 export interface TelemetryFleetPlatform {
   readonly registry: AtomRegistry.AtomRegistry;
@@ -347,12 +353,32 @@ export function createTelemetryFleet(platform: TelemetryFleetPlatform) {
   let ceiling: TelemetryTier | undefined;
   const capped = (tier: TelemetryTier) =>
     ceiling === undefined ? tier : lowerTelemetryTier(tier, ceiling);
-  // Told when the ceiling changes, so a view shows the level this device sends at now.
-  const ceilingListeners = new Set<() => void>();
+  // Told when what a view reads here can have changed: the level this device sends at now,
+  // whether a reduction is unsaved, and the hosts still settling.
+  const viewListeners = new Set<() => void>();
+  const notifyView = () => {
+    for (const listener of viewListeners) listener();
+  };
   const setCeiling = (next: TelemetryTier | undefined) => {
     if (ceiling === next) return;
     ceiling = next;
-    for (const listener of ceilingListeners) listener();
+    notifyView();
+  };
+
+  // The hosts an explicit choice is writing that were at this device's level when it began. This
+  // device shows the new level before they report it, so a view leaves them out until they do.
+  // An entry goes when its write fails or when the host reports another saved level than `from`.
+  let settling: ReadonlyMap<EnvironmentId, SettlingTelemetryHost & { readonly choice: number }> =
+    new Map();
+  const setSettling = (next: typeof settling) => {
+    settling = next;
+    notifyView();
+  };
+  const stopSettling = (environmentId: EnvironmentId, choice: number) => {
+    if (settling.get(environmentId)?.choice !== choice) return;
+    const next = new Map(settling);
+    next.delete(environmentId);
+    setSettling(next);
   };
 
   const writeHost = (host: TelemetryHost, input: ServerSetTelemetryTierInput) =>
@@ -362,6 +388,8 @@ export function createTelemetryFleet(platform: TelemetryFleetPlatform) {
     );
 
   let applying = 0;
+  // Explicit choices whose save on this device has not answered yet.
+  let localSaves = 0;
   // Counts explicit choices, so a save that an explicit choice made since replaced is known.
   let applied = 0;
   // The last background write tried on each connected host. One try per connection: a host that
@@ -373,6 +401,7 @@ export function createTelemetryFleet(platform: TelemetryFleetPlatform) {
   let queued: TimedTelemetryChoice | undefined;
   const saveSynced = (choice: TimedTelemetryChoice): void => {
     saving = choice;
+    notifyView();
     void platform
       .saveLocal(choice)
       .then(
@@ -381,6 +410,7 @@ export function createTelemetryFleet(platform: TelemetryFleetPlatform) {
       )
       .then((saved) => {
         saving = undefined;
+        notifyView();
         // The cap goes, and sync plans again, only once the store shows the saved choice. A
         // failed save waits for a change.
         const local = platform.readLocal();
@@ -404,6 +434,13 @@ export function createTelemetryFleet(platform: TelemetryFleetPlatform) {
     // Also during an explicit change, so a host that reconnects then is asked again after it.
     for (const environmentId of attempts.keys()) {
       if (!connected.has(environmentId)) attempts.delete(environmentId);
+    }
+    if (settling.size > 0) {
+      const reported = new Map(hosts.map((host) => [host.environmentId, host.status]));
+      const kept = [...settling].filter(
+        ([environmentId, { from }]) => reported.get(environmentId)?.configuredTier === from,
+      );
+      if (kept.length < settling.size) setSettling(new Map(kept));
     }
     // An explicit change decides everything itself.
     if (applying > 0) return;
@@ -441,8 +478,10 @@ export function createTelemetryFleet(platform: TelemetryFleetPlatform) {
     return local === null ? null : capped(local.tier);
   };
   const hasUnsavedReduction = (): boolean => {
+    // A save that is still running has not failed.
+    if (ceiling === undefined || localSaves > 0 || saving !== undefined) return false;
     const local = platform.readLocal();
-    return ceiling !== undefined && (local === null || isTelemetryTierBelow(ceiling, local.tier));
+    return local === null || isTelemetryTierBelow(ceiling, local.tier);
   };
 
   return {
@@ -482,6 +521,16 @@ export function createTelemetryFleet(platform: TelemetryFleetPlatform) {
             : options.selectedRaises;
         const plan = planTelemetryChange(tier, hosts, selected);
         const local = platform.readLocal();
+        const shown = local === null ? null : capped(local.tier);
+        const joining = plan.writes.flatMap(({ host: { environmentId, status } }) =>
+          status !== undefined &&
+          status.effectiveTier === shown &&
+          status.paused !== true &&
+          status.configuredTier !== tier
+            ? [[environmentId, { tier, from: status.configuredTier, choice }] as const]
+            : [],
+        );
+        if (joining.length > 0) setSettling(new Map([...settling, ...joining]));
         // A choice made before this device's level is known counts as a raise, so it sends
         // nothing until it is saved.
         const raisesLocal =
@@ -492,7 +541,9 @@ export function createTelemetryFleet(platform: TelemetryFleetPlatform) {
           platform.applyLocalEffects(lowered);
         }
         const updatedAt = DateTime.formatIso(DateTime.nowUnsafe());
+        localSaves += 1;
         const localSaved = await platform.saveLocal({ tier, updatedAt }).catch(() => false);
+        localSaves -= 1;
         if (!localSaved) {
           if (waiting !== undefined && queued === undefined) {
             if (saving === undefined) saveSynced(waiting);
@@ -504,6 +555,7 @@ export function createTelemetryFleet(platform: TelemetryFleetPlatform) {
           // The saved level takes effect here, not after the hosts answer.
           platform.applyLocalEffects(tier);
         }
+        notifyView();
 
         // Reductions go out even when this device could not save. No host is raised then, and
         // each one is reported as not changed.
@@ -521,15 +573,18 @@ export function createTelemetryFleet(platform: TelemetryFleetPlatform) {
           );
         };
         const written = await Promise.all(
-          plan.writes.map(({ host, raise }) =>
-            replaced || (raise && (!localSaved || noLongerRaised(host)))
-              ? false
-              : writeHost(host, {
-                  tier,
-                  updatedAt,
-                  ...(raise ? { raise } : {}),
-                }),
-          ),
+          plan.writes.map(async ({ host, raise }) => {
+            const saved =
+              replaced || (raise && (!localSaved || noLongerRaised(host)))
+                ? false
+                : await writeHost(host, {
+                    tier,
+                    updatedAt,
+                    ...(raise ? { raise } : {}),
+                  });
+            if (!saved) stopSettling(host.environmentId, choice);
+            return saved;
+          }),
         );
         return {
           plan,
@@ -543,17 +598,22 @@ export function createTelemetryFleet(platform: TelemetryFleetPlatform) {
     },
     /** The level this device sends at now: its saved choice, capped by an unsaved lower one. */
     localTier,
-    /** Calls `listener` when `localTier` can have changed. */
+    /** Calls `listener` when `localTier`, `hasUnsavedReduction` or `settlingHosts` can have changed. */
     subscribeLocalTier(listener: () => void): () => void {
-      ceilingListeners.add(listener);
+      viewListeners.add(listener);
       const stop = platform.subscribeLocal(listener);
       return () => {
-        ceilingListeners.delete(listener);
+        viewListeners.delete(listener);
         stop();
       };
     },
     /** True while this device runs below its saved choice because a reduction did not save. */
     hasUnsavedReduction,
+    /**
+     * The hosts an explicit choice is still bringing to this device's level. Each reports its old
+     * level until its write lands, so it is not yet a host that differs. The same map until it changes.
+     */
+    settlingHosts: (): ReadonlyMap<EnvironmentId, SettlingTelemetryHost> => settling,
     /**
      * What choosing `tier` needs now: see `telemetryChangeStep`. A reduction that did not save
      * can be chosen again, so the user can retry it.
