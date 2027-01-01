@@ -921,7 +921,10 @@ function UsageShareBar(props: {
       </View>
       <View layout={{ flexDirection: "row", flexWrap: "wrap", columnGap: 16, rowGap: 6 }}>
         {visible.map((segment) => (
-          <View key={segment.label} layout={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+          <View
+            key={segment.label}
+            layout={{ flexDirection: "row", alignItems: "center", gap: 6, maxWidth: "100%" }}
+          >
             <ColorKey color={segment.color} />
             <Text
               fontSize={14}

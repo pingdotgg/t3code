@@ -980,7 +980,7 @@ function ShareBar(props: {
       </View>
       <View className="flex-row flex-wrap gap-x-4 gap-y-1.5">
         {visible.map((segment) => (
-          <View key={segment.label} className="flex-row items-center gap-1.5">
+          <View key={segment.label} className="max-w-full flex-row items-center gap-1.5">
             <View className="size-2 rounded-sm" style={{ backgroundColor: segment.color }} />
             <Text className="shrink text-sm text-foreground-muted">{segment.label}</Text>
             <Text className="text-sm tabular-nums text-foreground">

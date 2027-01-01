@@ -1889,7 +1889,8 @@ export function createServerEnvironmentAtoms<R, E>(
     // locally and keep results warm across window switches and revisits. Automatic reads
     // allow the server to reuse a recent superset scan; explicit Refresh forces a fresh scan.
     usageSummary: createEnvironmentQueryAtomFamily(runtime, {
-      label: "environment-data:server:usage-summary",
+      // Older clients saved the revision but dropped cacheReadUsesInputRate from the buckets.
+      label: "environment-data:server:usage-summary-v2",
       persistence: usageSummaryPersistence,
       staleTimeMs: USAGE_STALE_TIME_MS,
       idleTtlMs: USAGE_IDLE_TTL_MS,
