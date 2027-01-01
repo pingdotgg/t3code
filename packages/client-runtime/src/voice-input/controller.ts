@@ -348,6 +348,47 @@ export function resolveTranscriptCommit(
   };
 }
 
+/** Anchors count spoken words. Count only the ones the final transcript kept. */
+function skipRemovedWords(
+  anchors: readonly TranscriptAnchor[],
+  spoken: string | undefined,
+  transcript: string,
+): readonly TranscriptAnchor[] {
+  if (!spoken || anchors.length < 2) return anchors;
+  const wordsOf = (text: string) =>
+    Array.from(
+      text.matchAll(TRANSCRIPT_WORD_PATTERN),
+      ([, word]) => word!.toLowerCase().replace(/[^\p{L}\p{M}\p{N}]/gu, "") || word!,
+    );
+  const said = wordsOf(spoken);
+  const kept = wordsOf(transcript);
+  // Match from both ends, because either copy of a repeated word can be the one that was kept.
+  let left = kept.length;
+  const late = new Array<number>(said.length + 1).fill(left);
+  for (let i = said.length - 1; i >= 0; i--) {
+    if (said[i] === kept[left - 1]) left--;
+    late[i] = left;
+  }
+  // The final transcript changed more than removed words, so the counts cannot be compared.
+  if (left > 0) return anchors;
+  const early: Array<number | undefined> = [];
+  let matched = 0;
+  said.forEach((word, i) => {
+    if (word === kept[matched]) early[i + 1] = ++matched;
+  });
+  // Selected text is replaced by the first kept word, even if only removed words came before a split.
+  const first = anchors[0]!;
+  const selected = resolveTranscriptRange(first, first.text);
+  const minimum = !first.edited && selected.start < selected.end ? 1 : 0;
+  let previous = 0;
+  return anchors.map((anchor) => {
+    const known = Math.min(anchor.firstWord, said.length);
+    // The word right before the split stays there if it can: "the link | link to the person".
+    previous = Math.max(previous, early[known] ?? late[known]!, Math.min(known, minimum));
+    return { ...anchor, firstWord: previous };
+  });
+}
+
 function commitTranscriptParts(
   anchors: readonly TranscriptAnchor[],
   current: VoiceDraftSnapshot | null,
@@ -819,6 +860,7 @@ export class VoiceInputController {
       const signal = this.transcriptionAbortController.signal;
       const capturedDraft = this.capturedDraft;
       let transcript: string;
+      let spoken: string | undefined;
       // A live start that resolved without text leaves the recorded file as the only source.
       let fromFile = false;
       try {
@@ -829,7 +871,10 @@ export class VoiceInputController {
           live?.text ??
           (await runTranscriptionOperation(() =>
             transcription.streaming
-              ? transcription.streaming.finish({ signal })
+              ? transcription.streaming.finish({ signal }).then((final) => {
+                  spoken = final.spoken;
+                  return final.text;
+                })
               : transcription.transcribe(recordingUri!, { signal }),
           ));
       } catch (error) {
@@ -891,7 +936,7 @@ export class VoiceInputController {
         await pendingInput;
         if (!this.isCurrent(operationToken)) return;
       }
-      const anchors = this.transcriptAnchors;
+      const anchors = skipRemovedWords(this.transcriptAnchors, spoken, rawTranscript);
       // A rewrite that adds or removes words invalidates the live split
       // points. Prefer the original speech over moving words between lines
       // or putting deleted words back into an edited range.

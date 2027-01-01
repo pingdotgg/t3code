@@ -203,7 +203,7 @@ it("retains all PCM until stop, retries batch audio, and captures preferences be
 it("streams the opening audio in order when the destination becomes ready during capture", async () => {
   using microphone = capture();
   const feed = vi.fn();
-  const finish = vi.fn(async () => "hello");
+  const finish = vi.fn(async () => ({ text: "hello" }));
   const ready = Promise.withResolvers<void>();
   const platform = createBrowserPcmCapture(
     {
@@ -236,7 +236,9 @@ it("streams the opening audio in order when the destination becomes ready during
   await platform.recorder.stop();
   expect(feed.mock.calls).toEqual([[opening], [continuing]]);
   expect(platform.recorder.uri).toBeNull();
-  await expect(transcription.streaming?.finish({ signal: abort.signal })).resolves.toBe("hello");
+  await expect(transcription.streaming?.finish({ signal: abort.signal })).resolves.toEqual({
+    text: "hello",
+  });
 });
 
 it.each([

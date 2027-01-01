@@ -110,7 +110,7 @@ it.live("acknowledges binary audio and returns the finalized transcript over a r
       }),
     finish: Effect.sync(() => {
       expect(received).toEqual([0.25, 0.5]);
-      return "hello world";
+      return { text: "hello world", spoken: "uh hello world" };
     }),
   };
   return withServer(
@@ -127,7 +127,11 @@ it.live("acknowledges binary audio and returns the finalized transcript over a r
           });
         }
         connection.socket.send(JSON.stringify({ type: "finish" }));
-        expect(await connection.next()).toEqual({ type: "finished", text: "hello world" });
+        expect(await connection.next()).toEqual({
+          type: "finished",
+          text: "hello world",
+          spoken: "uh hello world",
+        });
         await closed.promise;
       } finally {
         connection.socket.close();
@@ -141,7 +145,7 @@ it.live("releases in-flight inference after disconnect", () => {
   const closed = Promise.withResolvers<void>();
   const stream: SpeechStream = {
     feed: () => Effect.sync(() => feeding.resolve()).pipe(Effect.andThen(Effect.never)),
-    finish: Effect.succeed("unexpected"),
+    finish: Effect.succeed({ text: "unexpected" }),
   };
   return withServer(
     () => Effect.acquireRelease(Effect.succeed(stream), () => Effect.sync(() => closed.resolve())),
@@ -180,7 +184,7 @@ it.live("processes pipelined audio before the finish command", () => {
       }),
     finish: Effect.sync(() => {
       expect(received).toEqual([0.25, 0.5]);
-      return "done";
+      return { text: "done" };
     }),
   };
   return withServer(

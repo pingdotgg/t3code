@@ -161,7 +161,7 @@ export type SpeechStream = {
   readonly feed: (
     pcm: Uint8Array,
   ) => Effect.Effect<Awaited<ReturnType<LoadedModel["feed"]>>, SpeechError>;
-  readonly finish: Effect.Effect<string, SpeechError>;
+  readonly finish: Effect.Effect<{ readonly text: string; readonly spoken?: string }, SpeechError>;
 };
 
 export type SpeechStreamWire = {
@@ -1080,13 +1080,17 @@ const make = Effect.gen(function* () {
         finished = true;
         return correct(text);
       }).pipe(
-        Effect.flatMap((text) =>
+        Effect.flatMap((spoken) =>
           finalizeTranscript(
-            text,
+            spoken,
             options,
             translateToEnglish ? "en" : language === "auto" ? undefined : language,
             definition.id,
             customWords,
+          ).pipe(
+            Effect.map((text) =>
+              wire.partialText && spoken.trim() !== text ? { text, spoken } : { text },
+            ),
           ),
         ),
       ),

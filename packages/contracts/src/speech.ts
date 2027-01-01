@@ -440,7 +440,12 @@ export const SpeechStreamEvent = Schema.Union([
     revision: Schema.Int,
     text: Schema.NullOr(SpeechStreamText),
   }),
-  Schema.Struct({ type: Schema.Literal("finished"), text: Schema.String }),
+  Schema.Struct({
+    type: Schema.Literal("finished"),
+    text: Schema.String,
+    /** The transcript before cleanup, when it differs and the client shows live words. */
+    spoken: Schema.optionalKey(Schema.String),
+  }),
   Schema.Struct({ type: Schema.Literal("error"), message: Schema.String }),
 ]);
 export type SpeechStreamEvent = typeof SpeechStreamEvent.Type;

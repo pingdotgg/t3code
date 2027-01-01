@@ -75,8 +75,8 @@ it("drains ordered PCM before finishing and replaces tentative hypotheses", asyn
     { committed: "hello ", tentative: "were" },
     { committed: "hello ", tentative: "world" },
   ]);
-  socket.receive({ type: "finished", text: "hello world" });
-  await expect(final).resolves.toBe("hello world");
+  socket.receive({ type: "finished", text: "hello world", spoken: "uh hello world" });
+  await expect(final).resolves.toMatchObject({ text: "hello world", spoken: "uh hello world" });
   expect(socket.closed).toBe(true);
 });
 
@@ -144,6 +144,6 @@ it("sends negotiated PCM16 in merged frames and accepts acknowledgements without
   const final = stream.finish();
   expect(socket.sent.at(-1)).toBe('{"type":"finish"}');
   socket.receive({ type: "finished", text: "hello" });
-  await expect(final).resolves.toBe("hello");
+  await expect(final).resolves.toMatchObject({ text: "hello" });
   expect(onText).not.toHaveBeenCalled();
 });
