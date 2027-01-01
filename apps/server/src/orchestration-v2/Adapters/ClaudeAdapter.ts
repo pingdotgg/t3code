@@ -1003,12 +1003,37 @@ class ClaudeMcpRegistrationTimeoutError extends Schema.TaggedError<ClaudeMcpRegi
   }
 }
 
+const CLAUDE_QUERY_REPLACEMENT_REASONS = {
+  model: "the changed model or model options",
+  permissionMode: "the changed access or Plan mode",
+  mcpServers: "the changed MCP servers",
+  skills: "the changed skill switches",
+  t3Connection: "the changed connection to T3 Code's tools",
+  githubLogin: "the changed GitHub login",
+  lostMcpServer: "the lost connection to an MCP server",
+  conversation: "the switch to another Claude conversation",
+  resume: "resuming the interrupted turn",
+} as const;
+type ClaudeQueryReplacementReason = keyof typeof CLAUDE_QUERY_REPLACEMENT_REASONS;
+
 export class ClaudeBackgroundWorkBlocksQueryReplacementError extends Schema.TaggedError<ClaudeBackgroundWorkBlocksQueryReplacementError>()(
   "ClaudeBackgroundWorkBlocksQueryReplacementError",
-  {},
+  {
+    reasons: Schema.Array(
+      Schema.Literals(
+        Object.keys(CLAUDE_QUERY_REPLACEMENT_REASONS) as Array<ClaudeQueryReplacementReason>,
+      ),
+    ),
+  },
 ) {
   override get message(): string {
-    return "Claude has background or scheduled work that this model or setting change would cancel. Wait for it to finish, or press Stop, then send the message again.";
+    const reasons =
+      this.reasons.length === 0
+        ? "restarting Claude"
+        : new Intl.ListFormat("en").format(
+            this.reasons.map((reason) => CLAUDE_QUERY_REPLACEMENT_REASONS[reason]),
+          );
+    return `Claude has background or scheduled work that ${reasons} would cancel. Wait for it to finish, or press Stop, then send the message again.`;
   }
 }
 
@@ -4848,6 +4873,27 @@ export function claudeEffectiveQueryPolicyKey(
   });
 }
 
+/** What differs between two processes' MCP setups, by the setting a user would look for. */
+function changedClaudeMcpOverrides(
+  live: ReturnType<typeof claudeMcpQueryOverrides>,
+  next: ReturnType<typeof claudeMcpQueryOverrides>,
+): ReadonlyArray<ClaudeQueryReplacementReason> {
+  const differs = (read: (overrides: typeof live) => unknown) =>
+    JSON.stringify(read(live)) !== JSON.stringify(read(next));
+  return [
+    ...(differs(({ mcpServers, sdkSettings }) => [
+      { ...mcpServers, [CLAUDE_T3_MCP_SERVER]: undefined },
+      sdkSettings?.deniedMcpServers,
+    ])
+      ? (["mcpServers"] as const)
+      : []),
+    ...(differs(({ sdkSettings }) => sdkSettings?.skillOverrides) ? (["skills"] as const) : []),
+    ...(differs(({ mcpServers }) => mcpServers?.[CLAUDE_T3_MCP_SERVER])
+      ? (["t3Connection"] as const)
+      : []),
+  ];
+}
+
 type ClaudeToolItemType = Extract<
   OrchestrationV2TurnItem["type"],
   "command_execution" | "file_change" | "dynamic_tool" | "web_search"
@@ -6739,6 +6785,7 @@ interface ClaudeLiveQueryContext {
   readonly queryPolicyKey: string;
   /** Leaves out what may change without ending background work: folders and renewed tokens. */
   readonly backgroundWorkPolicyKey: string;
+  readonly mcpOverrides: ReturnType<typeof claudeMcpQueryOverrides>;
   readonly mcpToolsFingerprint: string | undefined;
   selection: CompiledClaudeModelSelection;
   // A model change made during a turn; applied when the turn settles, before a wake can start.
@@ -17622,7 +17669,50 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 existing.mcpToolsFingerprint !== mcpSession?.tools?.fingerprint) &&
                 (yield* holdsScheduledWork(existing.nativeThreadId))))
           ) {
-            return yield* new ClaudeBackgroundWorkBlocksQueryReplacementError();
+            const reasons: Array<ClaudeQueryReplacementReason> = [];
+            if (turnInput.resume) reasons.push("resume");
+            if (existing.nativeThreadId !== nativeThreadId) reasons.push("conversation");
+            const lostRoute = existing.query.lostStdioRoute?.() === true;
+            // A selection the process could still take live is not what stands in the way.
+            if (
+              existing.selection.queryIdentity !== compiledSelection.queryIdentity &&
+              ((canReuse && !lostRoute) ||
+                !canApplyClaudeSelectionLive(existing.selection, compiledSelection) ||
+                (existing.selection.apiModelId !== compiledSelection.apiModelId &&
+                  existing.openedPermissionMode !== existing.queryPolicy.permissionMode))
+            ) {
+              reasons.push("model");
+            }
+            if (
+              claudeRuntimeQueryPolicyKey(existing.queryPolicy) !==
+              claudeRuntimeQueryPolicyKey(queryPolicy)
+            ) {
+              reasons.push("permissionMode");
+            }
+            reasons.push(...changedClaudeMcpOverrides(existing.mcpOverrides, mcpOverrides));
+            if (
+              ProviderAdapter.runtimePolicyEnvironmentAccountKey(existing.runtimePolicy) !==
+              ProviderAdapter.runtimePolicyEnvironmentAccountKey(turnInput.runtimePolicy)
+            ) {
+              reasons.push("githubLogin");
+            }
+            if (!reasons.includes("mcpServers")) {
+              // Changing a command server closes its route too; the change is the cause to name.
+              if (lostRoute) reasons.push("lostMcpServer");
+              // How a server starts is only in the fingerprint.
+              else if (
+                existing.mcpToolsFingerprint !== mcpSession?.tools?.fingerprint &&
+                !reasons.includes("skills")
+              ) {
+                reasons.push("mcpServers");
+              }
+            }
+            yield* Effect.logWarning("orchestration-v2.claude-turn-refused-for-background-work", {
+              threadId: turnInput.threadId,
+              nativeThreadId: existing.nativeThreadId,
+              reasons,
+            });
+            return yield* new ClaudeBackgroundWorkBlocksQueryReplacementError({ reasons });
           }
 
           if (reuseLaunchSettings) {
@@ -17879,6 +17969,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             query: querySession,
             queryPolicyKey: openedQueryPolicyKey,
             backgroundWorkPolicyKey,
+            mcpOverrides,
             mcpToolsFingerprint: mcpSession?.tools?.fingerprint,
             selection: compiledSelection,
             pendingSelection: undefined,

@@ -11202,6 +11202,9 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
           refused.cause,
           ClaudeAdapter.ClaudeBackgroundWorkBlocksQueryReplacementError,
         );
+        assert.deepEqual(refused.cause.reasons, [
+          change === "shutdown" ? "lostMcpServer" : "mcpServers",
+        ]);
         assert.equal(h.claude.closeCount(), 0);
 
         // Reverting the refused message, which Claude never got, leaves the wakeup scheduled.
@@ -14258,7 +14261,8 @@ describe("ClaudeAdapter subagents, workflows & native goals", () => {
         const failure = makeProviderFailure({ cause: refused, class: "provider_error" });
         assert.equal(
           failure.message,
-          new ClaudeAdapter.ClaudeBackgroundWorkBlocksQueryReplacementError().message,
+          new ClaudeAdapter.ClaudeBackgroundWorkBlocksQueryReplacementError({ reasons: ["model"] })
+            .message,
         );
         // Mobile opens its hidden background line, which holds Stop, for this code.
         assert.equal(failure.code, "background_work_running");

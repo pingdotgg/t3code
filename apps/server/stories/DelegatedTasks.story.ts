@@ -1399,7 +1399,9 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
         Story.call(Provider.startTurn, { threadId: parent, text: /CHECKS_PASSED/ }),
         Story.fail(
           Provider.startTurn,
-          Provider.startError(new ClaudeBackgroundWorkBlocksQueryReplacementError()),
+          Provider.startError(
+            new ClaudeBackgroundWorkBlocksQueryReplacementError({ reasons: ["model"] }),
+          ),
         ),
       ] as const;
       return refusedStory(
@@ -1447,7 +1449,9 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
         Story.call(Provider.startTurn, { threadId: parent, text: /CHECKS_PASSED/ }),
         Story.fail(
           Provider.startTurn,
-          Provider.startError(new ClaudeBackgroundWorkBlocksQueryReplacementError()),
+          Provider.startError(
+            new ClaudeBackgroundWorkBlocksQueryReplacementError({ reasons: ["model"] }),
+          ),
         ),
       ] as const;
       const heldAfterRetries = [
