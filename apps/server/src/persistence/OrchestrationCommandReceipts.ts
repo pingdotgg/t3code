@@ -29,6 +29,7 @@ export const OrchestrationCommandReceipt = Schema.Struct({
   resultSequence: NonNegativeInt,
   status: Schema.Literals(["accepted", "rejected"]),
   error: Schema.NullOr(Schema.String),
+  archiveSourceCommandId: Schema.optional(Schema.NullOr(CommandId)),
 });
 export type OrchestrationCommandReceipt = typeof OrchestrationCommandReceipt.Type;
 
@@ -36,6 +37,17 @@ export const GetByCommandIdInput = Schema.Struct({
   commandId: CommandId,
 });
 export type GetByCommandIdInput = typeof GetByCommandIdInput.Type;
+
+const LifecycleCommandType = Schema.Literals([
+  "thread.archive",
+  "thread.unarchive",
+  "thread.delete",
+]);
+export type LifecycleCommandType = typeof LifecycleCommandType.Type;
+const GetLatestLifecycleInput = Schema.Struct({
+  threadId: ThreadId,
+  commandTypes: Schema.optional(Schema.Array(LifecycleCommandType)),
+});
 
 export class OrchestrationCommandReceiptRepository extends Context.Service<
   OrchestrationCommandReceiptRepository,
@@ -59,6 +71,13 @@ export class OrchestrationCommandReceiptRepository extends Context.Service<
       readonly settle: Statement.Statement<unknown>;
     };
 
+    readonly getLatestLifecycle: (
+      input: typeof GetLatestLifecycleInput.Type,
+    ) => Effect.Effect<
+      Option.Option<OrchestrationCommandReceipt>,
+      OrchestrationCommandReceiptRepositoryError
+    >;
+
     readonly getByCommandId: (
       input: GetByCommandIdInput,
     ) => Effect.Effect<
@@ -80,7 +99,8 @@ const makeOrchestrationCommandReceiptRepository = Effect.gen(function* () {
       accepted_at,
       result_sequence,
       status,
-      error
+      error,
+      archive_source_command_id
     )
     VALUES (
       ${receipt.commandId},
@@ -90,7 +110,8 @@ const makeOrchestrationCommandReceiptRepository = Effect.gen(function* () {
       ${receipt.acceptedAt},
       ${receipt.resultSequence},
       ${receipt.status},
-      ${receipt.error}
+      ${receipt.error},
+      ${receipt.archiveSourceCommandId ?? null}
     )
   `;
   const prepareUpsert = (receipt: typeof OrchestrationCommandReceipt.Encoded) => sql`
@@ -103,7 +124,8 @@ const makeOrchestrationCommandReceiptRepository = Effect.gen(function* () {
       accepted_at = excluded.accepted_at,
       result_sequence = excluded.result_sequence,
       status = excluded.status,
-      error = excluded.error
+      error = excluded.error,
+      archive_source_command_id = excluded.archive_source_command_id
   `;
   const upsertReceiptRow = SqlSchema.void({
     Request: OrchestrationCommandReceipt,
@@ -123,10 +145,27 @@ const makeOrchestrationCommandReceiptRepository = Effect.gen(function* () {
           accepted_at AS "acceptedAt",
           result_sequence AS "resultSequence",
           status,
-          error
+          error,
+          archive_source_command_id AS "archiveSourceCommandId"
         FROM orchestration_command_receipts
         WHERE command_id = ${commandId}
       `,
+  });
+
+  const findLatestLifecycle = SqlSchema.findOneOption({
+    Request: GetLatestLifecycleInput,
+    Result: OrchestrationCommandReceipt,
+    execute: ({ threadId, commandTypes }) => sql`
+      SELECT command_id AS "commandId", aggregate_kind AS "aggregateKind",
+        aggregate_id AS "aggregateId", command_type AS "commandType",
+        accepted_at AS "acceptedAt", result_sequence AS "resultSequence", status, error,
+        archive_source_command_id AS "archiveSourceCommandId"
+      FROM orchestration_command_receipts
+      WHERE aggregate_kind = 'thread' AND aggregate_id = ${threadId}
+        AND status = 'accepted' AND command_type IN ('thread.archive', 'thread.unarchive', 'thread.delete')
+        ${commandTypes === undefined ? sql`` : sql`AND command_type IN ${sql.in(commandTypes)}`}
+      ORDER BY result_sequence DESC LIMIT 1
+    `,
   });
 
   const upsert: OrchestrationCommandReceiptRepository["Service"]["upsert"] = (receipt) =>
@@ -170,6 +209,12 @@ const makeOrchestrationCommandReceiptRepository = Effect.gen(function* () {
   });
 
   return {
+    getLatestLifecycle: (input) =>
+      findLatestLifecycle(input).pipe(
+        Effect.mapError(
+          toPersistenceSqlError("OrchestrationCommandReceiptRepository.getLatestLifecycle:query"),
+        ),
+      ),
     insertIfAbsent,
     upsert,
     prepareUpsert,

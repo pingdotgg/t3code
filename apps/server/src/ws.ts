@@ -3320,18 +3320,29 @@ export const layerOrchestrationDispatchWsRpc = (options: {
                   Effect.tap((result) =>
                     result.replayed ? Effect.void : recordClientCommandAnalytics(command),
                   ),
+                  Effect.tapError((cause) =>
+                    cause._tag === "OrchestratorCascadePendingError" && !cause.replayed
+                      ? recordClientCommandAnalytics(command)
+                      : Effect.void,
+                  ),
                   Effect.map((result) => ({ sequence: result.sequence })),
                   Effect.mapError((cause) => {
                     if (cause._tag === "EnvironmentAuthorizationError") return cause;
-                    const detail = userFacingDispatchErrorMessage(cause);
+                    const pending = cause._tag === "OrchestratorCascadePendingError";
+                    const detail = pending
+                      ? [cause.message, userFacingDatabaseErrorMessage(cause.cause)]
+                          .filter(Boolean)
+                          .join(" ")
+                      : userFacingDispatchErrorMessage(cause);
                     const code = dispatchErrorCode(detail);
                     return new OrchestrationV2DispatchCommandError({
+                      ...(pending ? { pendingCascade: { sequence: cause.sequence } } : {}),
                       commandId: command.commandId,
                       commandType: command.type,
                       message: detail ?? "Failed to dispatch orchestration V2 command",
                       ...(detail === undefined ? {} : { detail }),
                       ...(code === undefined ? {} : { code }),
-                      cause,
+                      ...(pending ? {} : { cause }),
                     });
                   }),
                 ),

@@ -43,6 +43,7 @@ const state = vi.hoisted(() => ({
   archivedProjects: [] as { environmentId: EnvironmentId; id: ProjectId; workspaceRoot: string }[],
   familyThreads: [] as {
     id: ThreadId;
+    projectId?: ProjectId;
     lineage: {
       parentThreadId: ThreadId | null;
       relationshipToParent?: "fork" | "subagent" | null;
@@ -543,16 +544,38 @@ describe("thread action permissions", () => {
     state.familyThreads = [
       {
         id: subagentId,
+        projectId: ProjectId.make("project"),
         lineage: { parentThreadId: target.threadId, relationshipToParent: "subagent" },
       },
       {
         id: nestedId,
+        projectId: ProjectId.make("project"),
         lineage: { parentThreadId: subagentId, relationshipToParent: "subagent" },
       },
     ];
     await expectWorktreeDelete("removed");
 
     state.familyLookupFails = true;
+    await expectWorktreeDelete("kept");
+  });
+
+  it("keeps the worktree for children that stay in the project the thread moved out of", async () => {
+    const childId = ThreadId.make("child");
+    const nestedId = ThreadId.make("nested-subagent");
+    seedWorktreeThread([
+      { id: childId, relationship: "subagent" },
+      { id: nestedId, parentId: childId, relationship: "subagent" },
+    ]);
+    const [moved, child, nested] = state.threads;
+    moved!.projectId = ProjectId.make("destination");
+    nested!.worktreePath = null;
+    await expectWorktreeDelete("kept");
+
+    // The server deletes a side chat with its parent in any project, but not the side chat's subagents.
+    child!.lineage = { ...child!.lineage, relationshipToParent: "fork", sideChat: true };
+    await expectWorktreeDelete("removed");
+    child!.worktreePath = null;
+    nested!.worktreePath = "/worktrees/thread";
     await expectWorktreeDelete("kept");
   });
 

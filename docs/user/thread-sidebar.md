@@ -33,6 +33,12 @@ Use the thread menu. On web and desktop, `mod+z` undoes a change while the notic
 - **Settle** keeps the thread searchable. Reopen from **Settled** or send a message. Idle terminals close and [settle actions](./t3-json.md) can run. Check [worktree cleanup](./project-settings.md#storage-cleanup) before leaving uncommitted work.
 - **Archive** removes it from search and blocks messages, including scheduled tasks. Restore in **Settings → Archive**.
 
+Archiving or deleting a thread also affects its subagents, including nested ones and those in side chats that follow the parent. Forks stay independent. The action skips subagents in another project, such as those left behind when you moved their parent. It also skips all subagents under a subagent or side chat in another project. Restoring the parent brings back only the subagents archived with it. Subagents you archived separately stay archived.
+
+In the apps, you can't archive a thread while its own turn is starting or running, so stop the turn first. Archiving also stops any turn that is starting or running in the subagents and side chats archived with the thread. When an agent archives another thread, that thread's own turn stops too.
+
+When an agent makes the change, it skips any subagent or side chat above its permission limit. An agent in Plan mode also skips subagents and side chats outside Plan mode. Everything under a skipped subagent or side chat stays as it is.
+
 On web and desktop, drag from **Settle**, **Un-settle** or **Wake** across several rows. Press `Esc` to cancel.
 
 ![Dragging down from one thread's Settle button selects the threads below it; releasing settles all of them and the Settled count goes up](./images/drag-to-settle.webp)
@@ -52,7 +58,9 @@ Choose **Resume** in an empty composer after reset. If the provider gives a rese
 
 ## Side chats
 
-On web or desktop send `/side <question>` or `/btw <question>`, or select reply text and choose **Ask in side chat**. The side chat shares the parent's folder, permissions and starting context. Find it under **Side chats** in thread details or above the mobile composer. Choose **Add to chat** to bring back results. Deleting or archiving the parent also affects its side chats.
+On web or desktop send `/side <question>` or `/btw <question>`, or select reply text and choose **Ask in side chat**. The side chat shares the parent's folder, permissions and starting context. Find it under **Side chats** in thread details or above the mobile composer. Choose **Add to chat** to bring back results. Closing an unused side chat deletes it. Deleting the parent deletes its side chats.
+
+Archiving the parent skips side chats that are already archived or waiting on delegated tasks with a child thread in this environment. Finish or stop those tasks first. Otherwise, the side chat stays active and its subagents keep their current state even after the tasks finish. Tasks running only in a linked environment do not keep a side chat open. A side chat in another project still follows its parent, but its subagents stay as they are.
 
 ![The right panel, highlighted, open beside a thread. Its + button opens a new tab: Browser, Terminal, Files, Diff, Pull request, Linked items, Device, or Side chat](./images/right-panel.webp)
 

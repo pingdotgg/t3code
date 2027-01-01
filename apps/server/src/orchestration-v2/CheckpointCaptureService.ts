@@ -291,7 +291,7 @@ export const layer: Layer.Layer<
           // Omit delegatedCompletion to preserve cohort writes made after capture loaded the run.
           const { delegatedCompletion: _delegatedCompletion, ...runWithoutDelegatedCompletion } =
             currentRun;
-          yield* eventSink.commitCommand({
+          const result = yield* eventSink.commitCommand({
             commandId,
             threadId: input.threadId,
             commandType: "checkpoint.capture",
@@ -452,6 +452,15 @@ export const layer: Layer.Layer<
                   ]),
             ],
           });
+          if (
+            !result.committed &&
+            !EventSink.matchesThreadReceipt(result.receipt, input.threadId, "checkpoint.capture")
+          ) {
+            return yield* new CheckpointCaptureExecutionError({
+              ...input,
+              cause: "Conflicting checkpoint capture command receipt.",
+            });
+          }
         }),
       );
     });
