@@ -1060,6 +1060,7 @@ it.effect("a launch that omits its workspace follows the new-threads-in-a-worktr
         ["init", "-b", branch],
         ["-c", "user.email=t@t", "-c", "user.name=t", "commit", "--allow-empty", "-m", "init"],
         ["branch", "main"],
+        ["tag", branch],
         ["remote", "add", "origin", repo],
         ["update-ref", "refs/remotes/origin/main", "main"],
         ["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main"],
