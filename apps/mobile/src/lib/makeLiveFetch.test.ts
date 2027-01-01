@@ -50,6 +50,19 @@ it("keeps them while the saved address of a LAN that the phone has left stays si
   expect(dropIdle).toHaveBeenCalledTimes(1);
 });
 
+it("sends no cookies unless the caller asks for them", async () => {
+  await liveFetch(RELAY);
+  await liveFetch(RELAY, { method: "POST", cache: "no-store" });
+  await liveFetch(LAN, { credentials: "include" });
+  await liveFetch(new Request(LAN, { credentials: "include" }));
+  expect(send.mock.calls.map(([, init]) => init)).toEqual([
+    { credentials: "omit" },
+    { method: "POST", cache: "no-store", credentials: "omit" },
+    { credentials: "include" },
+    { credentials: "include" },
+  ]);
+});
+
 it("uses a new connection after a pause", async () => {
   await liveFetch(RELAY);
   vi.advanceTimersByTime(21_000);

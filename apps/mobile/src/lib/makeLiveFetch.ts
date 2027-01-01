@@ -27,7 +27,11 @@ export function makeLiveFetch(dropIdle: () => void, send: typeof fetch): typeof 
       answeredAt.clear();
     }
     try {
-      const response = await send(input, init);
+      // Cookies make Android load its WebView engine, about 100 ms at the first request. Every host
+      // called through here takes its credential from a header or the address.
+      const credentials =
+        init?.credentials ?? (input instanceof Request ? input.credentials : "omit");
+      const response = await send(input, { ...init, credentials });
       answeredAt.set(origin, Date.now());
       return response;
     } catch (error) {
