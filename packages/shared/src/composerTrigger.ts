@@ -160,6 +160,7 @@ export function composerTokenStart(word: string): number {
   const hash = [...word.matchAll(/(?<=\p{Ps})#/gu)].at(-1)?.index ?? 0;
   if (hash <= start) return start;
   const token = word.slice(start, hash);
+  if (token.startsWith("/")) return start;
   if (COMMAND_OR_SKILL_PATTERN.test(token.split(MENTION_SEPARATOR_PATTERN).at(-1) ?? "")) {
     return start;
   }

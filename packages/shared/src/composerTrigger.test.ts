@@ -250,8 +250,13 @@ describe("detectComposerTrigger", () => {
         rangeEnd: text.length,
       });
     }
-    // A finished mention does not reopen the one before it.
-    for (const text of ["@src，#123。", "@src，$review。", "请看，/tmp/(#123"]) {
+    // A finished mention does not reopen the one before it, and a bracketed hash stays in a path.
+    for (const text of [
+      "@src，#123。",
+      "@src，$review。",
+      "请看，/tmp/(#123",
+      "/tmp/说明，草稿/file(#123",
+    ]) {
       expect(detectComposerTrigger(text, text.length)).toBeNull();
     }
   });
