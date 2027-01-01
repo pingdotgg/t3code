@@ -3,12 +3,17 @@
 const MARKUP =
   /```[\s\S]*?```|`[^`\n]*`|(<!--[\s\S]*?-->)|(<details\b(?:[^<>"']|(?:"[^"\n]*"|'[^'\n]*')(?=[\s/>]))*>|<details\b[^>]*>)|(<\/details\s*>)/gi;
 
+// Skip quoted values as a whole so text like alt="Passed" in a title cannot supply the status.
+// The three captures cover double-quoted, single-quoted and unquoted alt values.
+const IMAGE_ALT =
+  /<img(?=\s)(?:[^<>"']|"[^"]*"|'[^']*')*?\salt\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))(?:[^<>"']|"[^"]*"|'[^']*')*>/gi;
+
 const summaryOf = (details: string) =>
   /<summary\b[^>]*>([\s\S]*?)<\/summary\s*>/i
     .exec(details)?.[1]
     ?.replace(/<!--[\s\S]*?-->/g, " ")
     // An icon's alt text can be the only thing that says "failed".
-    .replace(/<img\b[^>]*\balt="([^"]*)"[^>]*>/gi, " $1 ")
+    .replace(IMAGE_ALT, " $1$2$3 ")
     .replace(/<[^>]*>|&nbsp;/g, " ")
     .replace(/\s+/g, " ")
     .trim() || "Details";
