@@ -313,6 +313,7 @@ interface OpenBlock {
   readonly kind: "text" | "reasoning";
   readonly startedAt: DateTime.Utc;
   text: string;
+  replay?: { gap: string; pending: string; matched: number };
   /** Who the block's node was last published for. A new call to a running child can move it. */
   publishedFor?: ThreadState["subagent"];
 }
@@ -1631,7 +1632,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         readonly text?: string;
       },
       kind: "text" | "reasoning",
-      update: (current: string) => string,
+      update: (current: string, entry: OpenBlock) => string,
       completed = "text" in data,
       phase?: "final_answer",
     ) {
@@ -1649,7 +1650,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         !completed &&
         entry.text.length > 0 &&
         entry.publishedFor === state.subagent;
-      entry.text = update(entry.text);
+      entry.text = update(entry.text, entry);
       if (completed) turn.texts.delete(nativeId);
       else turn.texts.set(nativeId, entry);
       if (entry.text.length === 0) return;
@@ -4038,9 +4039,25 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           const data = event.data;
           if (turn.recoveredStreams.has(data.assistantMessageID)) return;
           const kind = event.type.startsWith("session.text.") ? "text" : "reasoning";
-          return yield* emitText(state, turn, data, kind, (text) =>
-            "delta" in data ? text + data.delta : "text" in data ? data.text : text,
-          );
+          return yield* emitText(state, turn, data, kind, (text, entry) => {
+            if (!("delta" in data)) return "text" in data ? data.text : text;
+            const replay = entry.replay;
+            if (!replay) return text + data.delta;
+            // A reconnect subscribes before reading history. Its first deltas can start
+            // anywhere in the recovered suffix and cross its end mid-delta.
+            const previous = replay.pending.length;
+            replay.pending += data.delta;
+            for (
+              let size = previous + 1;
+              size <= Math.min(replay.gap.length, replay.pending.length);
+              size++
+            ) {
+              if (replay.gap.endsWith(replay.pending.slice(0, size))) replay.matched = size;
+            }
+            if (replay.gap.includes(replay.pending)) return text;
+            delete entry.replay;
+            return text + replay.pending.slice(replay.matched);
+          });
         }
         case "session.tool.input.started":
           if (!turn.recoveredStreams.has(event.data.assistantMessageID)) {
@@ -5325,7 +5342,14 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                   turn,
                   block,
                   part.type,
-                  (text) => (open && !part.text.startsWith(text) ? text : part.text),
+                  (text, entry) => {
+                    delete entry.replay;
+                    if (!open) return part.text;
+                    if (!part.text.startsWith(text)) return text;
+                    const gap = part.text.slice(text.length);
+                    if (gap) entry.replay = { gap, pending: "", matched: 0 };
+                    return part.text;
+                  },
                   !open,
                 );
                 continue;

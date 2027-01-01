@@ -5200,7 +5200,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
-  it.effect.each(["completed-gap", "streaming-delta"] as const)(
+  it.effect.each(["completed-gap", "streaming-delta", "overlapping-delta"] as const)(
     "resumes %s text across reconnect",
     (mode) =>
       Effect.gen(function* () {
@@ -5224,11 +5224,15 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
                 ...promptSeq("<any>", PROMPT_ID),
                 delta("Before"),
                 ...reconnected({ [SESSION]: { type: "running" } }, undefined, {
-                  content: [{ type: "text", text: "" }],
+                  content: [
+                    { type: "text", text: mode === "overlapping-delta" ? "Before gap and" : "" },
+                  ],
                   finish: undefined,
                 }),
                 ...openRequests(),
-                delta(" and after."),
+                ...(mode === "overlapping-delta"
+                  ? [delta(" an"), delta("d after.")]
+                  : [delta(" and after.")]),
                 execOk(),
               ],
         );
@@ -5246,7 +5250,15 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
             harness
               .eventsOf("turn_item.updated")
               .flatMap((e) => (e.turnItem.type === "assistant_message" ? [e.turnItem.text] : [])),
-            ["Before", "Before", "Before and after.", "Before and after."],
+            mode === "overlapping-delta"
+              ? [
+                  "Before",
+                  "Before gap and",
+                  "Before gap and",
+                  "Before gap and after.",
+                  "Before gap and after.",
+                ]
+              : ["Before", "Before", "Before and after.", "Before and after."],
           );
         }
       }),
