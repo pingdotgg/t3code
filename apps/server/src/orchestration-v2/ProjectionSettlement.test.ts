@@ -375,6 +375,58 @@ it.effect(
     }).pipe(Effect.provide(layerSql)),
 );
 
+// regression: #70849
+it.effect("sql: a held queued user message keeps its thread out of the settlement sweep", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const queueBehindStoppedRun = Effect.fn(function* (name: string, createdBy: "user" | "agent") {
+      const threadId = yield* createThread(name);
+      yield* createRun(threadId, "interrupted", 1, { completedAt: old });
+      const runId = yield* createRun(threadId, "queued", 2, { queueHeld: true });
+      yield* store.apply({
+        id: EventId.make(`event:message:${runId}`),
+        type: "message.updated",
+        threadId,
+        occurredAt: old,
+        payload: {
+          createdBy,
+          creationSource: createdBy === "user" ? "web" : "server",
+          id: MessageId.make(`message:${runId}`),
+          threadId,
+          runId,
+          nodeId: null,
+          role: "user",
+          text: "Follow up",
+          attachments: [],
+          streaming: false,
+          createdAt: old,
+          updatedAt: old,
+        },
+      });
+      return threadId;
+    });
+    yield* queueBehindStoppedRun("held-user-message", "user");
+    // Settling cancels automatic messages instead of refusing, so they must not hold the thread.
+    const automatic = yield* queueBehindStoppedRun("held-automatic-message", "agent");
+
+    const nowMs = DateTime.toEpochMillis(now);
+    const settling = (yield* store.getSettlementCandidates()).filter(
+      (thread) =>
+        ThreadSettlementService.resolveAutoSettlementAt({
+          thread,
+          pullRequest: null,
+          nowMs,
+          autoSettleAfterDays: 7,
+          autoSettleOnMerge: false,
+        }) !== null,
+    );
+    assert.deepEqual(
+      settling.map((thread) => thread.id),
+      [automatic],
+    );
+  }).pipe(Effect.provide(layerSql)),
+);
+
 // regression: #18386
 it.effect("sql: blocked tool calls hold settlement until the user opens the thread", () =>
   Effect.gen(function* () {
