@@ -995,19 +995,24 @@ function ThreadRenameInput(props: {
   onCancel: () => void;
   className?: string | undefined;
 }) {
-  // Enter and Escape blur the input as it unmounts; that blur must not commit again.
+  // Enter and Escape blur the input before it unmounts; that blur must not commit again.
   const settledRef = useRef(false);
   const gt = useGT();
+  // In the narrow sidebar sheet, removing a focused input moves focus to the sheet, not the row.
+  const closeRename = (input: HTMLInputElement) => {
+    settledRef.current = true;
+    input.closest<HTMLElement>("[data-sidebar-row]")?.focus({ preventScroll: true });
+  };
   const handleKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
     event.stopPropagation();
     if (event.nativeEvent.isComposing || event.keyCode === 229) return;
     if (event.key === "Enter") {
       event.preventDefault();
-      settledRef.current = true;
+      closeRename(event.currentTarget);
       props.onCommit();
     } else if (event.key === "Escape") {
       event.preventDefault();
-      settledRef.current = true;
+      closeRename(event.currentTarget);
       props.onCancel();
     }
   };
