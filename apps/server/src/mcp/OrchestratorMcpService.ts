@@ -107,7 +107,7 @@ import { foldSearchText } from "@t3tools/shared/path";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import { latestRootProviderFailure, runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
-import { replaceHiddenModel } from "@t3tools/shared/listedModels";
+import { firstListedModel, replaceHiddenModel } from "@t3tools/shared/listedModels";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { resolveModelFavoriteSlug } from "@t3tools/shared/serverSettings";
 import { bareThreadLinkHref, formatThreadLink } from "@t3tools/shared/threadLinks";
@@ -447,7 +447,7 @@ function listCapabilityModels(input: {
     ...providerText.split(/[^\p{L}\p{N}\p{M}]+/u),
   ]);
   const modelText = (model: ServerProviderModel) =>
-    foldSearchText(`${model.slug} ${model.name} ${model.subProvider ?? ""}`);
+    foldSearchText([model.slug, model.name, model.subProvider, ...(model.aliases ?? [])].join(" "));
   // Part of a provider word ("agent" in "claudeAgent") names the provider unless a model matches it.
   const modelTerms = input.searchTerms.filter(
     (term) =>
@@ -1957,11 +1957,13 @@ const make = Effect.gen(function* () {
     const settings = yield* serverSettings.getSettings.pipe(
       Effect.mapError(() => failure("orchestration_error", "Unable to read server settings.")),
     );
-    const selection = replaceHiddenModel(
-      { settings, providers: yield* providerRegistry.getProviders },
-      project.id,
-      resolveProjectSettings(settings, project.id, project).settings.defaultModelSelection,
-    );
+    const models = { settings, providers: yield* providerRegistry.getProviders };
+    const selection =
+      replaceHiddenModel(
+        models,
+        project.id,
+        resolveProjectSettings(settings, project.id, project).settings.defaultModelSelection,
+      ) ?? firstListedModel(models, project.id, null);
     if (selection === null)
       return yield* failure(
         "invalid_request",
@@ -3058,6 +3060,15 @@ const make = Effect.gen(function* () {
     // Local-only repositories, or a remote with neither a usable HEAD nor a conventional branch.
     for (const branch of conventional) {
       if (yield* refExists(cwd, `refs/heads/${branch}`)) return branch;
+    }
+    // Saving a missing "main" would make each run follow whichever branch is checked out then.
+    if (remoteName === null) {
+      const listed = yield* gitDriver
+        .listLocalBranchNames(cwd)
+        .pipe(Effect.orElseSucceed(() => []));
+      // Git also lists a detached HEAD, as `(HEAD detached at …)`. Branch names hold no spaces.
+      const local = listed.filter((name) => !name.includes(" "));
+      if (local.length === 1) return local[0]!;
     }
     return "main";
   });

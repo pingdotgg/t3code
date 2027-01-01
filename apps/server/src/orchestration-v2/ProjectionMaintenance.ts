@@ -13,6 +13,7 @@ import {
   EVENT_LOG_PRUNE_MARK,
   EVENT_LOG_PRUNED_THROUGH,
 } from "../persistence/OrchestrationEventStore.ts";
+import { isMissingIndexEntry } from "../persistence/Sqlite.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import { expiredOutputMark, makeStepRetention, shownThreads } from "./StepRetention.ts";
 
@@ -161,6 +162,55 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
       return referenced;
     });
 
+    // One row missing from an index fails the whole page, so delete such a page row by row and keep
+    // that row. Repairing the index here would hold the writer for minutes on a large database.
+    // Pass sequences newest first: a kept row adds the older anchor it borrows from to `referenced`.
+    const deleteEvents = Effect.fnUntraced(function* (
+      sequences: ReadonlyArray<number>,
+      referenced: Set<number>,
+    ) {
+      const obsolete = sequences.filter((sequence) => !referenced.has(sequence));
+      if (obsolete.length === 0) return 0;
+      // The failed statement may already have changed other indexes, so each attempt rolls back.
+      const remove = (batch: ReadonlyArray<number>) =>
+        sql
+          .withTransaction(sql`DELETE FROM orchestration_events WHERE sequence IN ${sql.in(batch)}`)
+          .pipe(Effect.as(batch.length));
+      const removeEach = Effect.gen(function* () {
+        let deleted = 0;
+        for (const sequence of obsolete) {
+          if (referenced.has(sequence)) continue;
+          deleted += yield* remove([sequence]).pipe(
+            Effect.catchIf(isMissingIndexEntry, () =>
+              sql<{ readonly prompt_sequence: number | null }>`
+                SELECT ${promptSequence} AS prompt_sequence
+                FROM orchestration_events WHERE sequence = ${sequence}
+              `.pipe(
+                Effect.map(([row]) => {
+                  if (row && row.prompt_sequence !== null) referenced.add(row.prompt_sequence);
+                  return 0;
+                }),
+              ),
+            ),
+          );
+        }
+        yield* Effect.logWarning(
+          "Kept history events that a damaged database index cannot delete.",
+          { keptEventCount: obsolete.length - deleted },
+        );
+        return deleted;
+      });
+      return yield* remove(obsolete).pipe(Effect.catchIf(isMissingIndexEntry, () => removeEach));
+    });
+
+    // Each offline phase is one transaction, so retrying only the failed one keeps earlier counts.
+    const repairIndexesOnce = <A, E, R>(phase: Effect.Effect<A, E, R>) =>
+      phase.pipe(
+        Effect.catchIf(isMissingIndexEntry, () =>
+          sql`REINDEX orchestration_events`.pipe(Effect.andThen(phase)),
+        ),
+      );
+
     const pruneEvents = Effect.fnUntraced(function* (
       throughSequence: number,
       head: number,
@@ -280,10 +330,7 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
                 if (row.prompt_sequence !== null) referenced.add(row.prompt_sequence);
                 referencesThrough = Math.max(referencesThrough, row.sequence);
               }
-              const obsolete = candidates.filter((sequence) => !referenced.has(sequence));
-              if (obsolete.length === 0) return 0;
-              yield* sql`DELETE FROM orchestration_events WHERE sequence IN ${sql.in(obsolete)}`;
-              return obsolete.length;
+              return yield* deleteEvents(candidates, referenced);
             }),
           );
           yield* Effect.yieldNow;
@@ -394,8 +441,7 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
         const obsolete = rows.filter((row) => row.imported === 1).map((row) => row.sequence);
         yield* Effect.yieldNow;
         if (obsolete.length > 0) {
-          yield* sql`DELETE FROM orchestration_events WHERE sequence IN ${sql.in(obsolete)}`;
-          deletedEventCount += obsolete.length;
+          deletedEventCount += yield* deleteEvents(obsolete, new Set());
           yield* Effect.yieldNow;
         }
         yield* betweenPages;
@@ -663,31 +709,41 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
           `);
         }
         // Keep only what the pruner keeps for any stream: replay still delivers the deletion.
-        yield* drain(sql`
-          DELETE FROM orchestration_events
-          WHERE sequence IN (
-            SELECT sequence FROM orchestration_events
-              INDEXED BY idx_orchestration_events_agent_stream_sequence
-            WHERE application_event_version = 2
-              AND aggregate_kind = 'thread'
-              AND stream_id = ${threadId}
-              AND event_type NOT IN ('thread.created', 'thread.deleted')
-              AND NOT (
-                event_type = 'run.updated' AND ${isRunning}
-              )
-              AND sequence < (
-                SELECT MAX(sequence) FROM orchestration_events
+        const referenced = new Set<number>();
+        for (let cursor = Number.MAX_SAFE_INTEGER; ;) {
+          const page = yield* sql.withTransaction(
+            Effect.gen(function* () {
+              const rows = yield* sql<{ readonly sequence: number }>`
+                SELECT sequence FROM orchestration_events
+                  INDEXED BY idx_orchestration_events_agent_stream_sequence
                 WHERE application_event_version = 2
                   AND aggregate_kind = 'thread'
                   AND stream_id = ${threadId}
-              )
-            -- Newest first: a row borrowing its prompt goes before the anchor it borrows from.
-            ORDER BY sequence DESC
-            LIMIT ${PURGE_BATCH_SIZE}
-          )
-            AND ${stillDeleted}
-          RETURNING 1 AS purged
-        `);
+                  AND event_type NOT IN ('thread.created', 'thread.deleted')
+                  AND NOT (
+                    event_type = 'run.updated' AND ${isRunning}
+                  )
+                  AND sequence < ${cursor}
+                  AND sequence < (
+                    SELECT MAX(sequence) FROM orchestration_events
+                    WHERE application_event_version = 2
+                      AND aggregate_kind = 'thread'
+                      AND stream_id = ${threadId}
+                  )
+                  AND ${stillDeleted}
+                ORDER BY sequence DESC
+                LIMIT ${PURGE_BATCH_SIZE}
+              `;
+              const sequences = rows.map((row) => row.sequence);
+              return { sequences, deleted: yield* deleteEvents(sequences, referenced) };
+            }),
+          );
+          purged += page.deleted;
+          yield* Effect.yieldNow;
+          yield* betweenPages;
+          if (page.sequences.length < PURGE_BATCH_SIZE) break;
+          cursor = page.sequences.at(-1) ?? 0;
+        }
         // Settled requests can hold answers, feedback, and titles. A failed one stays as the
         // marker that keeps a deleted thread's worktree, so only its text goes.
         yield* sql`
@@ -877,7 +933,7 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
             yield* writeMetadata(EVENT_LOG_PRUNED_THROUGH, throughSequence, now);
           }
           deletedEventCount += offline
-            ? yield* pruneEventsOffline(throughSequence, head)
+            ? yield* repairIndexesOnce(pruneEventsOffline(throughSequence, head))
             : yield* pruneEvents(throughSequence, head, betweenPages);
         }
         if (mark === undefined || markIsDue) yield* writeMetadata(EVENT_LOG_PRUNE_MARK, head, now);
@@ -885,14 +941,14 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
         // Catches threads deleted before purging existed, and any purge a crash interrupted.
         // It runs first so the legacy prune below takes the v1 events of threads it marks.
         const purgedRowCount = offline
-          ? yield* purgeThreadsOffline()
+          ? yield* repairIndexesOnce(purgeThreadsOffline())
           : yield* purgeThreads(undefined, betweenPages);
 
         const receiptRowId = bounds[0]?.receipt_row_id ?? 0;
         const legacyReceiptsThrough = read(LEGACY_RECEIPTS_THROUGH)?.last_sequence;
         const throughReceiptRowId = Math.min(receiptRowId, legacyReceiptsThrough ?? receiptRowId);
         const legacy = offline
-          ? yield* pruneImportedLegacyHistoryOffline(head, throughReceiptRowId)
+          ? yield* repairIndexesOnce(pruneImportedLegacyHistoryOffline(head, throughReceiptRowId))
           : yield* pruneImportedLegacyHistory(head, throughReceiptRowId, betweenPages);
         deletedEventCount += legacy.deletedEventCount;
         if (legacy.legacyReceiptsThrough !== legacyReceiptsThrough) {
