@@ -1571,7 +1571,7 @@ export const layer = Layer.effect(
         worktreePath !== null &&
         Option.contains(yield* findRemovedWorktree(thread), worktreePath)
           ? root
-          : worktreePath ?? root;
+          : (worktreePath ?? root);
       if (cwd === undefined) return "Could not find the project folder for the gate script.";
       const shell = (yield* HostProcess.isWindows) ? "cmd.exe" : "/bin/sh";
       const runIn = (folder: string) =>
