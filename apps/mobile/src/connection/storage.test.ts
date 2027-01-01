@@ -130,6 +130,7 @@ describe("mobile connection catalog storage", () => {
     return {
       catalog,
       saves,
+      listeners,
       close: Scope.close(scope, Exit.void),
       moveApp: (state: string) => {
         current = state;
@@ -255,6 +256,7 @@ describe("mobile connection catalog storage", () => {
       yield* TestClock.adjust(0);
       expect(store.saves).toHaveLength(1);
       expect(store.saves[0]).toContain("renewed-environment-a");
+      expect(store.listeners.size).toBe(0);
 
       // Without a move of the app, or another change, a timer saves it.
       locked = true;

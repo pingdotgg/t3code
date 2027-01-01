@@ -192,7 +192,10 @@ export const make = Effect.fn("mobile.connectionStorage.makeCatalogStore")(funct
       Effect.withSpan("mobile.connectionStorage.flushCatalog"),
     );
   const appMoves = Effect.callback<void>((resume) => {
-    const stop = appState?.onChange(() => resume(Effect.void));
+    const stop = appState?.onChange(() => {
+      stop?.();
+      resume(Effect.void);
+    });
     return Effect.sync(() => stop?.());
   });
   // A Keychain that was locked opens when the user comes back.
