@@ -8,7 +8,12 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as HostProcess from "./HostProcess.ts";
-import { isCommandAvailable, resolveCommandPath, resolveCommandPaths } from "./shell.ts";
+import {
+  isCommandAvailable,
+  resolveCommandPath,
+  resolveCommandPaths,
+  resolveSpawnCommand,
+} from "./shell.ts";
 
 type Editor = (typeof EDITORS)[number];
 
@@ -69,12 +74,15 @@ const isVersionedBundle = (entry: string, name: string) => {
 // that fails without an IDE behind it; both reject `--version` instead of starting. The caller
 // reads Zed's channel out of the version line, so keep enough of it to hold the trailing path.
 const probeEditorCommand = Effect.fn("editor.probeEditorCommand")(
-  function* (command: string, isZed: boolean) {
+  function* (command: string, isZed: boolean, env: NodeJS.ProcessEnv) {
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+    // Spawn through the same dispatch launch uses: Windows rejects direct .cmd/.bat spawns.
+    const spawnCommand = yield* resolveSpawnCommand(command, ["--version"], { env });
     const handle = yield* spawner.spawn(
-      ChildProcess.make(command, ["--version"], {
+      ChildProcess.make(spawnCommand.command, spawnCommand.args, {
         stdin: "ignore",
         stderr: "ignore",
+        shell: spawnCommand.shell,
         forceKillAfter: "1 second",
       }),
     );
@@ -159,7 +167,7 @@ export const resolveEditorCommand = Effect.fn("editor.resolveEditorCommand")(fun
         // `--version` line instead of being assumed stable.
         let channel = zedChannelOfPath(resolved);
         if (channel === undefined) {
-          const probe = yield* probeEditorCommand(resolved, true);
+          const probe = yield* probeEditorCommand(resolved, true, env);
           channel = probe.ok ? zedChannelOfVersion(probe.line) : undefined;
         }
         if (channel === editor.id) {
@@ -348,7 +356,7 @@ export const resolveEditorCommand = Effect.fn("editor.resolveEditorCommand")(fun
       let accepted = !probed;
       if (!accepted && probeCursor && isWsl) accepted = yield* isIdeLauncher(resolved);
       if (!accepted && probed) {
-        const probe = yield* probeEditorCommand(resolved, probeZed);
+        const probe = yield* probeEditorCommand(resolved, probeZed, env);
         // A shared PATH binary belongs to exactly one channel; claim it only for that entry.
         accepted = probe.ok && (!probeZed || zedChannelOfVersion(probe.line) === editor.id);
       }

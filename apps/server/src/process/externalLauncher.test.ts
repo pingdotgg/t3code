@@ -1368,6 +1368,44 @@ it.effect.skipIf(windowsHost)(
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
+it.effect.skipIf(windowsHost)("probes a Windows .cmd Zed shim through shell dispatch", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-win-probe-" });
+    const binDir = path.join(home, "bin");
+    yield* fs.makeDirectory(binDir, { recursive: true });
+    yield* fs.writeFileString(path.join(binDir, "zed.cmd"), "@echo off\r\n");
+    let spawned: ChildProcess.StandardCommand | undefined;
+    const resolve = (id: string) =>
+      resolveEditorCommand(
+        EDITORS.find((editor) => editor.id === id)!,
+        {
+          PATH: binDir,
+          PATHEXT: ".COM;.EXE;.BAT;.CMD",
+        },
+      ).pipe(
+        Effect.provideService(HostProcess.Platform, "win32"),
+        Effect.provideService(
+          ChildProcessSpawner.ChildProcessSpawner,
+          ChildProcessSpawner.make((command) =>
+            Effect.sync(() => {
+              if (ChildProcess.isStandardCommand(command)) spawned = command;
+              return makeMockDetachedHandle({
+                stdout: "Zed preview 0.170.0 – C:\\tools\\bin\\zed.cmd\n",
+              });
+            }),
+          ),
+        ),
+      );
+
+    assert.deepEqual(yield* resolve("zed"), Option.none());
+    assert.deepEqual(yield* resolve("zed-preview"), Option.some({ command: "zed", baseArgs: [] }));
+    assert.equal(spawned?.options.shell, true);
+    assert.include(spawned?.command, "zed.cmd");
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
 it.effect.skipIf(windowsHost)("resolves each Zed channel's own macOS bundle", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
