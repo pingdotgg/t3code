@@ -29,10 +29,7 @@ vi.mock("react-native", () => {
   };
 });
 vi.mock("@react-navigation/native", () => ({ useNavigation: () => ({ navigate }) }));
-vi.mock("../../state/entities", () => ({ useEnvironmentPreviewTunnelOff: () => false }));
-vi.mock("../threads/thread-inspector-navigation", () => ({
-  useOpenThreadInspector: () => vi.fn(),
-}));
+vi.mock("../../state/entities", () => ({ readEnvironmentPreviewTunnelOff: () => false }));
 vi.mock("expo-file-system", () => ({ File: vi.fn() }));
 vi.mock("react-native-webview", () => ({
   WebView: (props: LoadHandlers & { readonly onShouldStartLoadWithRequest: ShouldStartLoad }) => {

@@ -192,6 +192,11 @@ export function useEnvironmentPreviewTunnelOff(environmentId: EnvironmentId | nu
   return config !== null && !allowsPreviewTunnel(config);
 }
 
+export function readEnvironmentPreviewTunnelOff(environmentId: EnvironmentId): boolean {
+  const config = appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId));
+  return config !== null && !allowsPreviewTunnel(config);
+}
+
 export function useServerConfigs(): ReadonlyMap<EnvironmentId, ServerConfig> {
   return useAtomValue(environmentServerConfigsAtom);
 }

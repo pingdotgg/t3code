@@ -1,3 +1,4 @@
+import { localPreviewUrlForDevice } from "@t3tools/client-runtime/preview/loopback-url";
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { normalizePreviewUrl } from "@t3tools/shared/preview";
@@ -19,7 +20,6 @@ import {
 } from "../../ui/TunnelWebView.tsx";
 import { alert } from "../../ui/uikit.ts";
 import { BrowserChrome, browserInk, RoundButton } from "./BrowserChrome.tsx";
-import { localPreviewUrlForDevice } from "./browserTabs.ts";
 
 export interface LocalPreviewInspectorProps {
   readonly environmentId: EnvironmentId;

@@ -40,7 +40,7 @@ import { mobileHtmlRenderTheme } from "../../lib/htmlRenderTheme";
 import { useCutWebViewLoad } from "../../lib/useCutWebViewLoad";
 import { useOpenPullRequest } from "../../native/useOpenPullRequest";
 import { refreshAssetUrl, useAssetUrlState, useNewSession } from "../../state/assets";
-import { useOpenLoopbackLink } from "../browser/useOpenLocalPreview";
+import { useOpenLoopbackLink } from "../browser/useOpenLoopbackLink";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { webViewDecelerationRate } from "../../lib/webViewDecelerationRate";
 
@@ -116,7 +116,8 @@ const withoutFragment = (url: string) => url.split("#", 1)[0];
 
 export function HtmlRenderWebView(props: {
   readonly environmentId: EnvironmentId | null;
-  readonly threadId?: ThreadId;
+  /** Opens a localhost link; without it the page opens over the current screen. */
+  readonly onLinkPress?: (url: string) => void;
   readonly uri: string;
   readonly title: string;
   readonly onCite?: ((text: string) => boolean) | undefined;
@@ -133,7 +134,7 @@ export function HtmlRenderWebView(props: {
   const container = useRef<ViewInstance>(null);
   const theme = useHtmlRenderTheme();
   const openLink = useOpenPullRequest();
-  const openLoopbackLink = useOpenLoopbackLink(props.environmentId, props.threadId);
+  const openLoopbackLink = useOpenLoopbackLink(props.environmentId, props.onLinkPress);
   const [initialTheme] = useState(theme);
   const [generation, setGeneration] = useState(0);
   const [loaded, setLoaded] = useState(false);
@@ -295,6 +296,7 @@ export function ThreadHtmlRender(props: {
   readonly citeItemId: string | undefined;
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
+  readonly onLinkPress: (url: string) => void;
   readonly render: HtmlRenderReference;
   readonly frameWidth: number;
   readonly iconColor: ColorValue;
@@ -374,7 +376,7 @@ export function ThreadHtmlRender(props: {
           <HtmlRenderWebView
             key={`${uri}:${attempt}`}
             environmentId={props.environmentId}
-            threadId={props.threadId}
+            onLinkPress={props.onLinkPress}
             uri={uri}
             title={title}
             onCite={props.onCite}

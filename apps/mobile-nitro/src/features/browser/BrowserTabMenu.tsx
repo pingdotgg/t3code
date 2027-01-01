@@ -1,3 +1,4 @@
+import { loopbackUrlForDevice } from "@t3tools/client-runtime/preview/loopback-url";
 import { useAtomValue } from "@effect/atom-react";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -18,7 +19,7 @@ import { appAtomRegistry } from "../../state/registry.ts";
 import { MenuOverlay, type MenuItem } from "../../ui/MenuButton.tsx";
 import { alert } from "../../ui/uikit.ts";
 import { RoundButton } from "./BrowserChrome.tsx";
-import { browserTabUrl, loopbackUrlForDevice } from "./browserTabs.ts";
+import { browserTabUrl } from "./browserTabs.ts";
 
 const APPEARANCES = [
   {
@@ -83,7 +84,7 @@ export function BrowserTabMenu(props: {
         ? `preset:${tab.viewport.presetId}`
         : "custom";
 
-  const deviceUrl = tunnelOff ? null : loopbackUrlForDevice(browserTabUrl(tab));
+  const deviceUrl = loopbackUrlForDevice(browserTabUrl(tab), tunnelOff);
   const item = (
     group: string,
     id: string,

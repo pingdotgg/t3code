@@ -1,3 +1,4 @@
+import { loopbackUrlForDevice } from "@t3tools/client-runtime/preview/loopback-url";
 import * as Dialog from "../../components/ui/Dialog";
 import { useAtomValue } from "@effect/atom-react";
 import type { MenuAction } from "@react-native-menu/menu";
@@ -19,7 +20,7 @@ import { Menu } from "../../components/ui/Menu";
 import { useEnvironmentPreviewTunnelOff } from "../../state/entities";
 import { previewEnvironment } from "../../state/preview";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { browserTabUrl, loopbackUrlForDevice } from "./browserTabs";
+import { browserTabUrl } from "./browserTabs";
 import { useOpenLocalPreview } from "./useOpenLocalPreview";
 
 const APPEARANCES = [
@@ -94,7 +95,7 @@ export function BrowserTabMenu({
     image: "xmark",
     attributes: { destructive: true, disabled: !canClose },
   };
-  const deviceUrl = tunnelOff ? null : loopbackUrlForDevice(browserTabUrl(tab));
+  const deviceUrl = loopbackUrlForDevice(browserTabUrl(tab), tunnelOff);
   // The device preview has its own webview and tunnel, so it doesn't wait for the stream.
   const openOnDevice: MenuAction[] = deviceUrl
     ? [{ id: "open-on-device", title: gt`Open on this device`, image: "iphone" }]
