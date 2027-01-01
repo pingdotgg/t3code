@@ -1428,6 +1428,25 @@ export const Composer = memo(function Composer(props: {
         setError(uploaded.message);
         return;
       }
+      // The text replies to the request shown at send, never to another one or as a new message.
+      const answering = approvals[0];
+      const pending = appAtomRegistry.get(
+        environmentThreadDetails.pendingRequestsAtom(props.threadRef),
+      )?.approvals;
+      if (
+        answering?.supportsFeedback &&
+        pending &&
+        !pending.some((approval) => approval.requestId === answering.requestId)
+      ) {
+        setError(
+          m(
+            msg(
+              "This request is no longer open, so your message wasn't sent. Send it again if you still want to.",
+            ),
+          ),
+        );
+        return;
+      }
       references = uploaded.references;
     }
     const releaseAttachments = takeDraftAttachments(draftKey, environmentId, sending);

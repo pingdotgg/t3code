@@ -112,7 +112,11 @@ import {
 } from "../../lib/composerContextRecords";
 import { environmentServerConfigsAtom, serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { startComposerTurn, threadEnvironment } from "../../state/threads";
+import {
+  environmentThreadDetails,
+  startComposerTurn,
+  threadEnvironment,
+} from "../../state/threads";
 import { vcsEnvironment } from "../../state/vcs";
 import { runMobileComposerTransition } from "./draftHeroTransition";
 import { useClientSettingsHydrated } from "../../hooks/useSettings";
@@ -644,6 +648,11 @@ export function useComposerSend(input: ComposerSendInput) {
       );
       return;
     }
+    // Read before the wait, so a request that closes during it still stops this message.
+    const approvalFeedbackTarget = pendingApprovalsRef.current.find(
+      (approval) =>
+        approval.supportsFeedback && approval.requestId === sendCtx?.shownPendingApprovalIds[0],
+    );
     const heldForImages = directAnnotation ? null : holdComposerSend(composerDraftTarget);
     if (heldForImages) {
       if ((await heldForImages).status === "cancelled") return;
@@ -860,10 +869,6 @@ export function useComposerSend(input: ComposerSendInput) {
       return;
     }
     const multipleModelSelections = sendCtx.multipleModelSelections;
-    const approvalFeedbackTarget = pendingApprovalsRef.current.find(
-      (approval) =>
-        approval.supportsFeedback && approval.requestId === sendCtx.shownPendingApprovalIds[0],
-    );
     const multipleModelBlock =
       multipleModelSelections === null
         ? null
@@ -1443,9 +1448,24 @@ export function useComposerSend(input: ComposerSendInput) {
       );
       if (approvalFeedbackTarget !== undefined) {
         if (composerAttachmentsSnapshot.length > 0 || outgoingMessageContext !== undefined) {
+          // After leaving the thread this can be null or an older copy, which still lists the request.
+          const pending = appAtomRegistry.get(
+            environmentThreadDetails.pendingRequestsAtom(
+              scopeThreadRef(environmentId, threadIdForSend),
+            ),
+          )?.approvals;
+          const requestClosed =
+            pending !== undefined &&
+            !pending.some((approval) => approval.requestId === approvalFeedbackTarget.requestId);
           setThreadError(
             threadIdForSend,
-            m(msg("Send approval feedback without attachments or added context.")),
+            requestClosed
+              ? m(
+                  msg(
+                    "This request is no longer open, so your message wasn't sent. Send it again if you still want to.",
+                  ),
+                )
+              : m(msg("Send approval feedback without attachments or added context.")),
           );
           sendInFlightRef.current = false;
           return;

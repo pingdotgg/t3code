@@ -1613,15 +1613,17 @@ function ThreadDetailBody(
       : [];
   })();
 
+  // Undefined while the thread's details are missing: its requests are then unknown, not closed.
   const currentPendingApprovals = () =>
     props.selectedThreadDetailRef === null
-      ? []
-      : (appAtomRegistry.get(
+      ? undefined
+      : appAtomRegistry.get(
           environmentThreadDetails.pendingRequestsAtom(props.selectedThreadDetailRef),
-        )?.approvals ?? []);
+        )?.approvals;
   const handleSendMessage = async (
     followUp?: ActiveTurnComposerAction,
     stillSendable?: () => boolean,
+    answering?: RuntimeRequestId,
   ) => {
     const scope = threadScope.current.signal;
     const targetThreadKey = selectedThreadKey;
@@ -1641,10 +1643,25 @@ function ThreadDetailBody(
     // empty submit, a queued-message edit, or `/feedback` leaves approvals alone.
     const approvalsToDecline = props.activePendingApprovals;
     const declineBeforeDispatch =
-      approvalsToDecline.length > 0 && props.activePendingUserInput === null
+      answering !== undefined ||
+      (approvalsToDecline.length > 0 && props.activePendingUserInput === null)
         ? async (text: string, hasAttachmentsOrContext: boolean) => {
             if (scope.aborted || stillSendable?.() === false || props.respondingApprovalId !== null)
               return false;
+            const pending = currentPendingApprovals();
+            // The request can close while a pasted image holds the send back.
+            if (
+              answering !== undefined &&
+              !pending?.some((approval) => approval.requestId === answering)
+            ) {
+              Dialog.alert(
+                gt`Approval feedback`,
+                pending
+                  ? gt`This request is no longer open, so your message wasn't sent. Send it again if you still want to.`
+                  : gt`Send approval feedback without attachments or added context.`,
+              );
+              return false;
+            }
             const feedbackTarget = approvalsToDecline[0];
             if (feedbackTarget?.supportsFeedback) {
               if (hasAttachmentsOrContext) {
@@ -1666,7 +1683,7 @@ function ThreadDetailBody(
               stillSendable?.() !== false &&
               // An approval that arrived during the decline would block the redirect; the draft
               // stays so the next send declines it too.
-              !currentPendingApprovals().some(
+              !currentPendingApprovals()?.some(
                 (approval) =>
                   !approvalsToDecline.some((declined) => declined.requestId === approval.requestId),
               )
@@ -2387,6 +2404,12 @@ function ThreadDetailBody(
                         redirectsApproval={
                           props.activePendingApprovals.length > 0 &&
                           props.activePendingUserInput === null
+                        }
+                        feedbackRequestId={
+                          props.activePendingUserInput === null &&
+                          props.activePendingApprovals[0]?.supportsFeedback
+                            ? props.activePendingApprovals[0].requestId
+                            : undefined
                         }
                         canStopThread={props.canStopThread}
                         environmentId={props.environmentId}
