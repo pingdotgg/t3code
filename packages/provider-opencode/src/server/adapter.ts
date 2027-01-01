@@ -80,6 +80,7 @@ import { t3OrchestrationSystemPrompt } from "@t3tools/provider-core/server/orche
 import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
 import * as OpenCodeRuntime from "./OpenCodeRuntime.ts";
 import { readableProviderErrorMessage } from "./providerErrorMessage.ts";
+import { isServerFault } from "./requestFailure.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import {
@@ -3822,15 +3823,20 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
               );
               const error = event.properties.error;
               const message = openCodeErrorMessage(event);
+              const overloaded =
+                error?.name === "APIError" &&
+                error.data.statusCode === 429 &&
+                isServerFault(error.data.responseBody);
               const usageLimit =
                 error?.name === "APIError"
-                  ? error.data.statusCode === 429 ||
-                    (error.data.statusCode !== 402 && isUsageLimitMessage(message))
+                  ? !overloaded &&
+                    (error.data.statusCode === 429 ||
+                      (error.data.statusCode !== 402 && isUsageLimitMessage(message)))
                   : error?.name === "UnknownError" && isUsageLimitMessage(message);
               const failure = makeProviderFailure({
                 message,
                 resetAt: usageLimit ? explicitResetAt(message) : null,
-                code: error?.name ?? null,
+                code: overloaded ? "overloaded" : (error?.name ?? null),
                 class: usageLimit ? "usage_limit" : "provider_error",
               });
               if (state === undefined) return;

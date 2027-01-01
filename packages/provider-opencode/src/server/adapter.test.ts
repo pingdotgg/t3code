@@ -822,6 +822,16 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
       undefined,
     ],
     [
+      {
+        message: "The inference service is overloaded. Please try again later.",
+        statusCode: 429,
+        isRetryable: true,
+        responseBody: JSON.stringify({ error: { type: "server_error" } }),
+      },
+      "The inference service is overloaded. Please try again later.",
+      "provider_error",
+    ],
+    [
       { message: "Provider rejected request", statusCode: 429, isRetryable: true },
       "Provider rejected request",
       "usage_limit",
@@ -841,6 +851,7 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
         );
         assert.strictEqual(terminal.failure?.message, expected);
         if (failureClass !== undefined) assert.equal(terminal.failure?.class, failureClass);
+        if (failureClass === "provider_error") assert.equal(terminal.failure?.code, "overloaded");
       }),
   );
 
