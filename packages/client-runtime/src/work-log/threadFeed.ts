@@ -306,7 +306,10 @@ type ThreadFeedEntryContent =
       readonly live: boolean;
       readonly shimmer: boolean;
       readonly thought?: string;
+      /** The activity `thought` previews. */
+      readonly thoughtRowId?: string;
       readonly streamingThoughtItemId?: TurnItemId;
+      readonly streamingThoughtRowId?: string;
     }
   | {
       /** Images the agent opened in the tool group above, kept visible while the group is collapsed. */
@@ -3382,6 +3385,24 @@ function appendActivityGroupRows(
   flushGroupableRun(true);
 }
 
+export function workGroupDetailsId(groupId: string): string {
+  return `work-details:${groupId}`;
+}
+
+/** The thought a live group's header previews, and the row that holds its full text. */
+export function liveGroupThought(
+  group: Extract<ThreadFeedEntry, { readonly type: "work-toggle" }>,
+  streamingText: string | null,
+): { readonly text: string; readonly rowId: string } | null {
+  const streamed = streamingText === null ? "" : formatLiveThoughtPreview(streamingText);
+  if (streamed && group.streamingThoughtRowId !== undefined) {
+    return { text: streamed, rowId: group.streamingThoughtRowId };
+  }
+  return group.thought && group.thoughtRowId !== undefined
+    ? { text: group.thought, rowId: group.thoughtRowId }
+    : null;
+}
+
 function appendToolGroupRows(
   result: ThreadFeedEntry[],
   sourceGroup: Extract<ThreadFeedEntry, { readonly type: "activity-group" }>,
@@ -3415,7 +3436,9 @@ function appendToolGroupRows(
     locale,
   );
   let thought = "";
+  let thoughtRowId: string | undefined;
   let streamingThoughtItemId: TurnItemId | undefined;
+  let streamingThoughtRowId: string | undefined;
   if (live && !expanded) {
     for (let index = activities.length - 1; index >= 0; index -= 1) {
       const activity = activities[index]!;
@@ -3425,13 +3448,14 @@ function appendToolGroupRows(
         activity.lifecycleStatus === "inProgress" && item.type === "reasoning" && item.streaming
           ? item.id
           : undefined;
-      const preview = formatLiveThoughtPreview(activity.workEntry.detail ?? "");
-      if (preview === "") {
-        streamingThoughtItemId ??= ownStreamingItemId;
-        continue;
+      if (streamingThoughtItemId === undefined && ownStreamingItemId !== undefined) {
+        streamingThoughtItemId = ownStreamingItemId;
+        streamingThoughtRowId = activity.id;
       }
+      const preview = formatLiveThoughtPreview(activity.workEntry.detail ?? "");
+      if (preview === "") continue;
       thought = preview;
-      streamingThoughtItemId ??= ownStreamingItemId;
+      thoughtRowId = activity.id;
       break;
     }
   }
@@ -3504,8 +3528,10 @@ function appendToolGroupRows(
     ...(groupToolIcon ? { toolIcon: groupToolIcon } : {}),
     ...(primarySourceKey ? { toolSourceKey: primarySourceKey } : {}),
     ...(summaryToolIcon ? { summaryToolIcon } : {}),
-    ...(thought ? { thought } : {}),
-    ...(streamingThoughtItemId !== undefined ? { streamingThoughtItemId } : {}),
+    ...(thoughtRowId !== undefined ? { thought, thoughtRowId } : {}),
+    ...(streamingThoughtItemId !== undefined && streamingThoughtRowId !== undefined
+      ? { streamingThoughtItemId, streamingThoughtRowId }
+      : {}),
     hasFailure: (() => {
       const lastToolLike = activities.findLast((activity) => activity.toolLike);
       return (
@@ -3518,7 +3544,7 @@ function appendToolGroupRows(
   if (!expanded) return;
   result.push({
     type: "activity-group",
-    id: `work-details:${groupId}`,
+    id: workGroupDetailsId(groupId),
     createdAt: activities[0]!.createdAt,
     runId: activities[0]!.runId,
     activities: activities.map((activity) =>

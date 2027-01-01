@@ -62,6 +62,7 @@ import {
   type ThreadFeedLatestRun,
   type WorkRowCopyCoordinator,
   threadFeedRunIsUnsettled,
+  workGroupDetailsId,
 } from "@t3tools/client-runtime/work-log/thread-feed";
 import { resolveUserMessageGrouping } from "@t3tools/client-runtime/user-message";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
@@ -258,6 +259,12 @@ interface JumpAnchor {
   readonly alignment: number;
   readonly sourceId: MessageId;
   readonly lastUserMessageKey: string | undefined;
+}
+
+/** The live group whose thought was opened. Released, it still keeps older anchors from moving the list. */
+interface ThoughtAnchor {
+  readonly groupId: string;
+  readonly released: boolean;
 }
 
 function entryCellType(entry: TimelineRow["entry"]): EntryCellType {
@@ -1649,6 +1656,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     jumpId === null ? NOT_CATCHING_UP_ATOM : environmentThreadDetails.catchingUpAtom(threadRef),
   );
   const [jumpAnchor, setJumpAnchor] = useState<JumpAnchor | null>(null);
+  const [thoughtAnchor, setThoughtAnchor] = useState<ThoughtAnchor | null>(null);
   const revealedMessageId = jumpId ?? jumpAnchor?.sourceId ?? null;
   const [expandedGroups, setExpandedGroups] = useState<ReadonlySet<string>>(new Set());
   const [expandedRows, setExpandedRows] = useState<ReadonlySet<string>>(new Set());
@@ -1940,6 +1948,18 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     ) {
       // A message sent after opening takes the anchor, so its turn comes into view.
       setOpenAnchorKey(lastUserMessage.key);
+      setThoughtAnchor(null);
+    }
+    if (
+      thoughtAnchor !== null &&
+      !thoughtAnchor.released &&
+      !presented.findLast(
+        (entry) =>
+          entry.type === "work-toggle" && entry.live && entry.groupId === thoughtAnchor.groupId,
+      )
+    ) {
+      // The reply that follows the group is new content a list resting at its end should follow.
+      setThoughtAnchor({ ...thoughtAnchor, released: true });
     }
     if (jumpId !== null) {
       const step = threadMessageJumpStep({
@@ -1952,6 +1972,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
       if (step._tag === "show") {
         const { id: key } = step.entry;
         setOpenAnchorKey(null);
+        setThoughtAnchor(null);
         setJumpAnchor((previous) => ({
           type: entryCellType(step.entry),
           key,
@@ -1982,6 +2003,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     } else if (jumpAnchor !== null && lastUserMessage?.key !== jumpAnchor.lastUserMessageKey) {
       // A sent message takes the view back from the jump.
       setJumpAnchor(null);
+      setThoughtAnchor(null);
       if (openAtLastUserMessage && lastUserMessage) setOpenAnchorKey(lastUserMessage.key);
     }
     // Retaining row versions alone still queues a UIKit snapshot.
@@ -2136,6 +2158,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     setupTurnStarted,
     syncingMessages,
     theme,
+    thoughtAnchor,
     threadId,
     threadKey,
     threadRef,
@@ -2208,7 +2231,17 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
         // A lone call stands in for its group: they open and close together.
         if (groupId !== undefined) setExpandedGroups((current) => toggled(current, groupId));
       },
-      toggleGroup: (groupId) => setExpandedGroups((current) => toggled(current, groupId)),
+      toggleGroup: (groupId, thoughtRowId) => {
+        setExpandedGroups((current) => toggled(current, groupId));
+        if (thoughtRowId === undefined) {
+          setThoughtAnchor((current) =>
+            current?.groupId === groupId ? { groupId, released: true } : current,
+          );
+          return;
+        }
+        setExpandedRows((current) => new Set(current).add(thoughtRowId));
+        setThoughtAnchor({ groupId, released: false });
+      },
       openAgents,
       toggleFold: (runId, deferredWorkItemIds) => foldExpansion.toggle(runId, deferredWorkItemIds),
       loadEarlier: () =>
@@ -2236,11 +2269,22 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
         dataSource={rows}
         renderers={renderers}
         estimatedItemSize={140}
-        {...(jumpAnchor
-          ? { anchorItem: jumpAnchor }
-          : openAnchorKey
-            ? { anchorItem: { type: "user-message" as const, key: openAnchorKey } }
-            : {})}
+        {...(thoughtAnchor
+          ? thoughtAnchor.released
+            ? {}
+            : {
+                // The group is one cell, and its live thought is at or near the end of it.
+                anchorItem: {
+                  type: "activity-group" as const,
+                  key: workGroupDetailsId(thoughtAnchor.groupId),
+                  alignment: 1,
+                },
+              }
+          : jumpAnchor
+            ? { anchorItem: jumpAnchor }
+            : openAnchorKey
+              ? { anchorItem: { type: "user-message" as const, key: openAnchorKey } }
+              : {})}
         // UIKit insets top/bottom safe area; KeyboardInset covers the composer up to its top edge.
         contentPadding={{
           left: contentSidesLeft,
@@ -2251,7 +2295,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
         layout={{ flex: 1 }}
       />
     ),
-    [rows, jumpAnchor, openAnchorKey, contentSidesLeft, contentSidesRight],
+    [rows, thoughtAnchor, jumpAnchor, openAnchorKey, contentSidesLeft, contentSidesRight],
   );
 
   const showEmptyPlaceholder =
