@@ -8016,6 +8016,62 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
+  it.effect("[#70919] answers a message still on its way when a background report's run ends", () =>
+    Effect.gen(function* () {
+      const reportEnded = yield* Deferred.make<void>();
+      const gate = makeProviderReplayGate(["message-run"]);
+      const [sent, accepted] = promptSeq();
+      let prompts = 0;
+      const { harness, thread } = yield* openResumed(
+        [
+          ...promptSeq(),
+          execStart(),
+          execOk(),
+          sent!,
+          ev("session.inbox.enqueued", {
+            inboxID: "msg_report",
+            sessionID: SESSION,
+            item: {
+              type: "synthetic",
+              payload: {
+                text: '<shell id="sh_1" state="completed">\npassed\n</shell>',
+                metadata: { source: "shell", shellID: "sh_1", state: "completed" },
+              },
+              delivery: "steer",
+            },
+          }),
+          execStart(),
+          delivered("msg_report"),
+          textEnded("msg_report_reply", "They passed."),
+          execOk(),
+          modelSel(SESSION, "after"),
+          accepted!,
+          ev("session.execution.started", { sessionID: SESSION }, "message-run"),
+          textEnded("msg_reply", "Hello"),
+          execOk(),
+        ],
+        {
+          replayGate: gate,
+          beforeResponse: (path) =>
+            path.endsWith("/prompt") && ++prompts === 2 ? Deferred.await(reportEnded) : Effect.void,
+        },
+      );
+      yield* thread.turn("hi");
+      const starting = yield* thread.startTurn("next").pipe(Effect.forkScoped);
+      // Comes after the end of the report's run.
+      yield* harness.awaitEventOf(
+        "provider_thread.updated",
+        (e) => e.providerThread.nativeMetadata?.modelSelection?.model === "opencode/after",
+      );
+      yield* Deferred.succeed(reportEnded, undefined);
+      const turn = yield* Fiber.join(starting);
+      gate.release("message-run");
+      const terminal = yield* turn.awaitTerminal();
+      assert.equal(terminal.status, "completed");
+      assert.deepEqual(asstTexts(harness, terminal.providerTurnId), ["They passed.", "Hello"]);
+    }),
+  );
+
   it.effect("forks before a steer that reached OpenCode ahead of the next turn's prompt", () =>
     Effect.gen(function* () {
       const FORK = "ses_f1484db83ffeLGtrRCFimo1H0e";
