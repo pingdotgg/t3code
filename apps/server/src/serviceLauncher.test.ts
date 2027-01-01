@@ -9,6 +9,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, expect, it } from "@effect/vitest";
 import {
   DESKTOP_UPDATE_IN_PROGRESS_MARKER_FILE,
+  DESKTOP_UPDATE_IN_PROGRESS_TTL_MS,
   SERVER_EXIT_CODE_STATE_DIR_OWNED,
 } from "@t3tools/contracts/desktopBootstrap";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -811,9 +812,14 @@ process.exit(0);
         }),
       );
       yield* Effect.promise(() => refused.promise);
+      const startedAt = 1_700_000_000_000;
+      vi.setSystemTime(startedAt);
       yield* fs.writeFileString(
         markerPath,
-        JSON.stringify({ startedAt: 0, expiresAt: Number.MAX_SAFE_INTEGER }),
+        JSON.stringify({ startedAt, expiresAt: startedAt + DESKTOP_UPDATE_IN_PROGRESS_TTL_MS }),
+      );
+      yield* Effect.promise(() =>
+        NodeFSP.utimes(markerPath, startedAt / 1000 - 1, startedAt / 1000 - 1),
       );
       otherOwner.close();
       yield* Effect.promise(() => vi.advanceTimersByTimeAsync(20));

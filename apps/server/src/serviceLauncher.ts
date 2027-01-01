@@ -13,7 +13,6 @@ import { RESTORE_OOMD_WATCH_SCRIPT } from "./cloud/userManagerOom.ts";
 import { windowsPowerShellPath, windowsSystem32Path } from "@t3tools/shared/windowsSystem";
 import { fileSystemBlockSize } from "./fileSystemBlockSize.ts";
 import { isNoCopyOnWrite, markNoCopyOnWrite, onBtrfs, setNoCopyOnWrite } from "./noCopyOnWrite.ts";
-import { DESKTOP_UPDATE_IN_PROGRESS_MARKER_FILE } from "@t3tools/contracts/desktopBootstrap";
 
 import type {
   PendingServiceUpdate,
@@ -75,6 +74,8 @@ const LOCK_ATTEMPTS = 240;
 // Match contracts' SERVER_EXIT_CODE_STATE_DIR_OWNED without depending on Effect.
 const STATE_DIR_OWNED_EXIT_CODE = 78;
 const STATE_DIR_OWNER_POLL_MS = 30_000;
+const DESKTOP_UPDATE_IN_PROGRESS_MARKER_FILE = "desktop-update-in-progress";
+const DESKTOP_UPDATE_IN_PROGRESS_TTL_MS = 60_000;
 
 type TerminalStatus = "committed" | "rolled-back" | "failed";
 type ChildRole = "active" | "trial";
@@ -1504,16 +1505,15 @@ const desktopUpdateMarkerPath = (baseDir: string) =>
 
 async function desktopUpdateInProgress(baseDir: string): Promise<boolean> {
   let marker: unknown;
-  let modifiedAt: number;
   try {
     const markerPath = desktopUpdateMarkerPath(baseDir);
     marker = JSON.parse(await NodeFSP.readFile(markerPath, "utf8"));
     const stats = await NodeFSP.stat(markerPath);
     if (!stats.isFile()) return false;
-    modifiedAt = stats.mtimeMs;
   } catch {
     return false;
   }
+  const now = performance.timeOrigin + performance.now();
   if (typeof marker !== "object" || marker === null) return false;
   const startedAt =
     "startedAt" in marker && typeof marker.startedAt === "number" ? marker.startedAt : NaN;
@@ -1522,8 +1522,9 @@ async function desktopUpdateInProgress(baseDir: string): Promise<boolean> {
   return (
     Number.isFinite(startedAt) &&
     Number.isFinite(expiresAt) &&
-    startedAt <= modifiedAt &&
-    expiresAt > modifiedAt &&
+    startedAt <= now &&
+    expiresAt > now &&
+    expiresAt - startedAt <= DESKTOP_UPDATE_IN_PROGRESS_TTL_MS &&
     expiresAt > startedAt
   );
 }
@@ -2328,11 +2329,16 @@ export class Launcher {
       this.#stateDirFreeProbes = 0;
       return;
     }
+    if (this.#timer === undefined || this.#stopRequested) return;
     // A relaunching desktop app frees the home for a few seconds; leave it that gap.
     this.#stateDirFreeProbes = owned ? 0 : this.#stateDirFreeProbes + 1;
     if (this.#stateDirFreeProbes < 2) return;
     this.#clearTimer();
     await this.#claimServing();
+    if (this.#stopRequested) {
+      this.#releaseServing();
+      return;
+    }
     this.#log("[service-launcher] The T3 home is free again. Starting the server.\n");
     const update = this.#state.update;
     if (update?.status === "pending") await this.#startTrial(update);
