@@ -2870,6 +2870,46 @@ describe("MessagesTimeline reopened thread", () => {
       expect(positions.size).toBeLessThanOrEqual(3);
     },
   );
+
+  it("follows live growth smoothly after a sync that brought nothing new", async () => {
+    setup();
+    const routeThreadKey = `environment-local:thread-resync-${Math.random().toString(36).slice(2)}`;
+    const entries = [
+      message("Do the task", {}, "resync-prompt"),
+      message(
+        "A long paragraph of the answer.\n\n".repeat(60),
+        { role: "assistant" },
+        "resync-reply",
+      ),
+    ];
+    const timeline = (syncing: boolean) => (
+      <ReopenTimeline
+        entries={entries}
+        routeThreadKey={routeThreadKey}
+        isWorking
+        syncing={syncing}
+      />
+    );
+    await using screen = await renderElement(timeline(true));
+    const viewport = screen.container.querySelector<HTMLElement>(".messages-timeline-scroll")!;
+    const distanceFromEnd = () =>
+      viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop;
+    await vi.waitFor(() => {
+      expect(viewport.scrollHeight - viewport.clientHeight).toBeGreaterThan(1000);
+      expect(distanceFromEnd()).toBeLessThan(2);
+    });
+    await screen.rerender(timeline(false));
+    using scrollTo = vi.spyOn(viewport, "scrollTo");
+
+    // Streamed text grows its row in place; the timeline keeps the same rows.
+    const rows = viewport.querySelectorAll<HTMLElement>("[data-timeline-row-id]");
+    rows[rows.length - 1]!.style.paddingBottom = "180px";
+
+    await vi.waitFor(() => {
+      expect(scrollTo).toHaveBeenLastCalledWith(expect.objectContaining({ behavior: "smooth" }));
+      expect(distanceFromEnd()).toBeLessThan(2);
+    });
+  });
 });
 
 describe("compact reasoning math", () => {

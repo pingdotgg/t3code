@@ -115,6 +115,7 @@ import { worktreeSetupAgentStarted } from "@t3tools/client-runtime/worktree-setu
 import { resolveCitationPhase, type CitedHistory } from "./citationProcedure";
 import {
   resolveTimelineIsAtEnd,
+  timelineEndBandCoversScrollRange,
   resolveTimelineMinimapHasPersistentGutter,
   resolveTimelineMinimapCurrentIndex,
   isTimelineMinimapTurnVisible,
@@ -829,6 +830,21 @@ const ConversationTimeline = memo(function ConversationTimeline({
     });
   }
   const insetSettling = insetShrink.rows === rows;
+  // Rows that replace a syncing copy as the sync ends are its catch-up, not live growth: the
+  // end follows them instantly, as it does while syncing, until the list has laid them out.
+  const [syncingRows, setSyncingRows] = useState(syncing ? rows : null);
+  const [catchingUp, setCatchingUp] = useState(false);
+  if (syncing ? syncingRows !== rows : syncingRows !== null) {
+    setSyncingRows(syncing ? rows : null);
+    const caughtUp = !syncing && !identityChanged && syncingRows !== rows;
+    if (caughtUp !== catchingUp) setCatchingUp(caughtUp);
+  }
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- LegendList lays the catch-up rows out in its layout effects and reports nothing when their total size is unchanged; the next frame sees them laid out
+  useLayoutEffect(() => {
+    if (!catchingUp) return;
+    const frame = ownerWindow.requestAnimationFrame(() => setCatchingUp(false));
+    return () => ownerWindow.cancelAnimationFrame(frame);
+  }, [catchingUp, ownerWindow]);
   const readAloudSettings = useClientSettings((settings) => settings.readAloud);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Lends the read-aloud player a way back to a reply that virtualization unmounted.
   useEffect(
@@ -1309,10 +1325,15 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const dispatchHistoryAutoLoadStable = useStableCallback(dispatchHistoryAutoLoad);
 
   const handleScroll = () => {
-    if (restoringThreadPosition || listRef.current?.getState?.().data !== rows) return;
-    const isAtEnd = rememberPosition(liveFollowEnabled && !anchoredEndSpace);
-    if (isAtEnd !== undefined && !citationPositioning) {
-      onIsAtEndChange(isAtEnd);
+    const state = listRef.current?.getState?.();
+    if (restoringThreadPosition || state?.data !== rows) return;
+    // A thread left scrolled up can reopen on an old copy too short to scroll. Its end is not
+    // one the reader reached, so it must not re-arm follow or replace the remembered position.
+    if (!(syncing && !liveFollowEnabled && timelineEndBandCoversScrollRange(state))) {
+      const isAtEnd = rememberPosition(liveFollowEnabled && !anchoredEndSpace);
+      if (isAtEnd !== undefined && !citationPositioning) {
+        onIsAtEndChange(isAtEnd);
+      }
     }
     scheduleMinimapRefresh();
     if (historyControls !== undefined || historyAutoLoadRef.current.phase !== "idle") {
@@ -1448,7 +1469,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
           !syncing &&
           !prefersReducedMotion &&
           settlingListIdentity === null &&
-          !insetSettling
+          !insetSettling &&
+          !catchingUp
         ? TIMELINE_MAINTAIN_SCROLL_AT_END_SMOOTH
         : TIMELINE_MAINTAIN_SCROLL_AT_END;
   // Legend animates every end pin of an animated list and queues resize pins behind a running
