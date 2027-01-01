@@ -1,7 +1,11 @@
 import {
   ORCHESTRATION_CACHE_SCHEMA_VERSION,
   Persistence,
+  rememberServerConfigDigest,
+  StoredServerConfig,
+  storedServerConfig,
   decodeOrDiscardOrchestrationCache,
+  decodeStoredServerConfig,
   decodeStoredThreadSnapshot,
   makeServerConfigReuse,
   makeStoredShellSnapshotEncoder,
@@ -12,8 +16,8 @@ import {
 } from "@t3tools/client-runtime/platform";
 import { EnvironmentQueryStore } from "@t3tools/client-runtime/state/query-persistence";
 import { decodeStoredShellSnapshot } from "@t3tools/client-runtime/state/shell";
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { ServerConfig, ServerProviders } from "@t3tools/contracts/server";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { type ServerConfig, ServerProviders } from "@t3tools/contracts/server";
 import { ServerSettingsFullWire } from "@t3tools/contracts/settings";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
@@ -55,14 +59,6 @@ const persistenceError = (operation: Operation) => (cause: unknown) =>
     message: `Could not ${operation.replaceAll("-", " ")}: ${String(cause)}`,
   });
 
-const StoredServerConfig = Schema.Struct({
-  schemaVersion: Schema.Literal(1),
-  environmentId: EnvironmentId,
-  config: ServerConfig,
-});
-const decodeStoredServerConfig = Schema.decodeUnknownEffect(
-  Schema.fromJsonString(StoredServerConfig),
-);
 const decodeServerSettings = Schema.decodeUnknownSync(ServerSettingsFullWire);
 
 type CachedShellSnapshot = Persistence.CachedShellSnapshot;
@@ -86,6 +82,7 @@ const THREAD_OPTIONAL_DATE_KEYS = [
   "pinnedAt",
   "autoSettleDisabledAt",
   "activeOrderAt",
+  "lastResultAt",
   "lastVisitedAt",
   "deletedAt",
 ] as const;
@@ -226,7 +223,9 @@ function tryFastDecodeStoredServerConfig(
       return null;
     }
     config.settings = decodeServerSettings(config.settings);
-    return Option.some(config as unknown as ServerConfig);
+    const decoded = config as unknown as ServerConfig;
+    if (typeof parsed.digest === "string") rememberServerConfigDigest(decoded, parsed.digest);
+    return Option.some(decoded);
   } catch {
     return null;
   }
@@ -447,7 +446,7 @@ export const layer = Layer.sync(Persistence.EnvironmentCacheStore, () => {
         if (Option.isNone(encoded)) return false;
         const stored = yield* readThread(environmentId, threadId, "save-thread");
         // This app is the store's only writer, and `wanted` rules out its own readers.
-        if (!wanted() || !storedThreadIsOlderThan(stored, snapshot.snapshotSequence)) return false;
+        if (!wanted() || !storedThreadIsOlderThan(stored, snapshot)) return false;
         return yield* writeThread(environmentId, threadId, encoded.value, wanted);
       },
     ),
@@ -463,13 +462,7 @@ export const layer = Layer.sync(Persistence.EnvironmentCacheStore, () => {
             serverConfigReuse.load(environmentId, raw, (text) => {
               const fast = tryFastDecodeStoredServerConfig(text, environmentId);
               if (fast !== null) return Effect.succeed(fast);
-              return decodeStoredServerConfig(text).pipe(
-                Effect.map((stored) =>
-                  stored.environmentId === environmentId
-                    ? Option.some(stored.config)
-                    : Option.none(),
-                ),
-              );
+              return decodeStoredServerConfig(text, environmentId);
             }),
             remove(paths.serverConfig(environmentId), "load-server-config"),
           );
@@ -479,11 +472,9 @@ export const layer = Layer.sync(Persistence.EnvironmentCacheStore, () => {
     saveServerConfig: Effect.fn("NitroCache.saveServerConfig")(function* (environmentId, config) {
       yield* waitForLaunchSettled;
       yield* waitUntilScrollIdle;
-      const encoded = yield* encodeStoredServerConfig({
-        schemaVersion: 1,
-        environmentId,
-        config,
-      }).pipe(Effect.mapError(persistenceError("save-server-config")));
+      const encoded = yield* encodeStoredServerConfig(
+        storedServerConfig(environmentId, config),
+      ).pipe(Effect.mapError(persistenceError("save-server-config")));
       yield* write(paths.serverConfig(environmentId), encoded, "save-server-config");
       serverConfigReuse.forget(environmentId);
     }),

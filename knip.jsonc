@@ -35,6 +35,7 @@
       "entry": [
         // These fixture scripts are injected into a browser page by path.
         "fixtures/*/*.js",
+        "generate-mobile-wrapped.ts",
         "knip-schemas.ts",
         "linux-after-pack.ts",
         "macos-after-pack.ts",
@@ -112,7 +113,13 @@
     "apps/web": {
       // Worktree setup (scripts/setup-worktree.ts) runs this directly, and evidence
       // fixtures run under node.
-      "entry": ["src/epubPreviewMain.tsx!", "scripts/warm-dep-cache.ts", "test/fixtures/**/*.mjs"],
+      "entry": [
+        "src/epubPreviewMain.tsx!",
+        "src/components/wrapped/mobileWrappedEntry.tsx!",
+        "src/components/wrapped/mobileWrappedUtilsShim.ts!",
+        "scripts/warm-dep-cache.ts",
+        "test/fixtures/**/*.mjs",
+      ],
       // UI component modules are copied and adapted as cohesive sets. Keep their
       // named subcomponents even before they have callers; the file audit still
       // reports an entire component module when nothing imports it.
@@ -128,14 +135,17 @@
       "ignoreDependencies": ["@astrojs/check", "@t3tools/docs"],
     },
     "apps/mobile-nitro": {
-      // Nitro UI loads the bundler plugin by its path in app.json.
-      "ignore": ["bundler/stripImportMetaEnv.ts"],
+      // Nitro UI loads the bundler plugins by their paths in app.json.
+      "ignore": ["bundler/*.ts"],
     },
     "apps/mobile": {
+      // Read the resolver and transformer without bundling WebViews or generating licenses.
+      "metro": { "config": ["metro.base.js", "package.json"] },
       // Expo loads plugins and the fingerprint config by string; Metro embeds the browser entry in the native WebView.
       "entry": [
         "index.ts!",
         "fingerprint.config.js",
+        "metro.config.js!",
         "plugins/*.cjs",
         "scripts/generate-device-stream.mts",
         "src/features/devices/device-stream.browser.ts!",
@@ -172,6 +182,10 @@
     "infra/state-key": {
       "entry": ["alchemy.run.ts!"],
     },
+    "infra/status": {
+      // Alchemy bundles each Worker from the module that defines it.
+      "entry": ["alchemy.run.ts!", "src/adminWorker.ts!", "src/publicWorker.ts!"],
+    },
     "infra/relay": {
       // Alchemy loads src/worker.ts as the Worker entry and reads its default export.
       "entry": ["alchemy.run.ts!", "src/persistence/schema.ts!", "src/worker.ts!"],
@@ -184,7 +198,9 @@
     "packages/shared": {
       "includeEntryExports": true,
       // The HTML render generator bundles these entries by path.
-      "entry": ["src/htmlRender/{bootstrap,escape,filePreviewScroll,nativeOpenImage}.js!"],
+      "entry": [
+        "src/htmlRender/{bootstrap,escape,filePreviewScroll,nativeOpenImage,selection}.js!",
+      ],
     },
     "packages/effect-acp": {
       "includeEntryExports": true,

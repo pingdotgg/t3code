@@ -5,7 +5,7 @@ import {
   type FaviconColorScheme,
   resolveSvgColorScheme,
 } from "@t3tools/shared/projectFaviconColorScheme";
-import { projectMonogram } from "@t3tools/shared/projectMonogram";
+import { countProjectMonogramGraphemes, projectMonogram } from "@t3tools/shared/projectMonogram";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -169,16 +169,6 @@ function leafOpacityStyle(opacity?: number) {
   return style;
 }
 
-function scaleHexAlpha(color: string, opacity?: number): string {
-  if (opacity === undefined || opacity === 1 || color.length !== 9 || !color.startsWith("#")) {
-    return color;
-  }
-  const baseAlpha = Number.parseInt(color.slice(7, 9), 16);
-  if (Number.isNaN(baseAlpha)) return color;
-  const scaled = Math.max(0, Math.min(255, Math.round(baseAlpha * opacity)));
-  return `${color.slice(0, 7)}${scaled.toString(16).padStart(2, "0")}`;
-}
-
 export type ProjectFaviconSource = Pick<
   EnvironmentProject,
   "environmentId" | "workspaceRoot" | "faviconPath" | "projectIcon"
@@ -266,12 +256,11 @@ const monogramStyleCache = new Map<
   { readonly background: string; readonly cornerRadius: number }
 >();
 
-function monogramStyle(background: string, size: number, opacity?: number) {
-  const effectiveBackground = scaleHexAlpha(background, opacity);
-  const key = `${effectiveBackground}:${size}`;
+function monogramStyle(background: string, size: number) {
+  const key = `${background}:${size}`;
   let style = monogramStyleCache.get(key);
   if (style === undefined) {
-    style = { background: effectiveBackground, cornerRadius: size * 0.25 };
+    style = { background, cornerRadius: size * 0.25 };
     monogramStyleCache.set(key, style);
   }
   return style;
@@ -285,6 +274,12 @@ export function ThreadGroupGlyph({
   size: number;
 }) {
   return <ProjectGlyph title="" icon={icon} size={size} layout={sizeMetrics(size).glyphLayout} />;
+}
+
+function monogramFontSize(text: string, size: number) {
+  if ([...text].length === 1) return size * 0.6;
+  // Keep lone clusters such as श्री at their original size. Only pairs need room for two wide letters.
+  return size * (countProjectMonogramGraphemes(text) === 1 ? 0.515625 : 0.45);
 }
 
 function ProjectGlyph(props: {
@@ -304,6 +299,7 @@ function ProjectGlyph(props: {
   const colors = projectChipColors(
     props.title,
     icon !== null && "color" in icon ? icon.color : undefined,
+    opacity,
   );
   const symbol = icon?.kind === "lucide" ? SYMBOL_BY_LUCIDE_NAME.get(icon.name) : undefined;
   if (symbol !== undefined) {
@@ -330,9 +326,9 @@ function ProjectGlyph(props: {
   }
   const text = icon?.kind === "monogram" ? icon.text : projectMonogram(props.title);
   return (
-    <View layout={layout} style={monogramStyle(colors.background, size, opacity)}>
+    <View layout={layout} style={monogramStyle(colors.background, size)}>
       <Text
-        fontSize={size * ([...text].length === 1 ? 0.6 : 0.515625)}
+        fontSize={monogramFontSize(text, size)}
         fontWeight="bold"
         color={colors.foreground}
         numberOfLines={1}
