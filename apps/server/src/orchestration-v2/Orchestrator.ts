@@ -19092,6 +19092,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     return nodes.some((node) => node.runId === resultRun.id);
   });
 
+  const heldByOwedWakeProviderThreads = new Set<string>();
   const childOwesBackgroundWake = Effect.fn("Orchestrator.childOwesBackgroundWake")(function* (
     child: Pick<DelegatedChildControls, "thread"> & {
       readonly providerThreads?: ReadonlyArray<OrchestrationV2ProviderThread>;
@@ -19122,7 +19123,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         .get(owner.providerSessionId, { touchActivity: false })
         .pipe(Effect.orElseSucceed(() => Option.none())),
     );
-    return live?.owesBackgroundWake === undefined ? false : yield* live.owesBackgroundWake(owner);
+    const owes =
+      live?.owesBackgroundWake === undefined ? false : yield* live.owesBackgroundWake(owner);
+    if (owes) heldByOwedWakeProviderThreads.add(owner.id);
+    else heldByOwedWakeProviderThreads.delete(owner.id);
+    return owes;
   });
 
   const childAwaitsFollowUp = (
@@ -22557,6 +22562,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             (event.payload.decision === "cancel" || event.payload.decision === "decline")))
       );
     if (event.type !== "provider-thread.updated") return false;
+    const releasedOwedWakeHold = heldByOwedWakeProviderThreads.delete(event.payload.id);
     const holding = new Set(
       (event.payload.pendingBackgroundTasks ?? [])
         .filter((task) => backgroundWorkHoldsCompletion([task]))
@@ -22565,7 +22571,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const previous = holdingTaskIdsByProviderThread.get(event.payload.id);
     if (holding.size > 0) holdingTaskIdsByProviderThread.set(event.payload.id, holding);
     else holdingTaskIdsByProviderThread.delete(event.payload.id);
-    return previous !== undefined && [...previous].some((taskId) => !holding.has(taskId));
+    return (
+      releasedOwedWakeHold ||
+      (previous !== undefined && [...previous].some((taskId) => !holding.has(taskId)))
+    );
   };
   yield* Stream.merge(
     eventSink.stream({

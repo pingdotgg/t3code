@@ -12,7 +12,6 @@ import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import * as TestClock from "effect/testing/TestClock";
 import { layerWithRegistry } from "../../testkit/ProviderReplayHarness.ts";
 import { makeClaudeAdapter } from "./Adapters/ClaudeAdapter.ts";
 import { ClaudeSdkFrames as F, makeFakeClaudeQueryRunner } from "./Adapters/ClaudeQueryFake.ts";
@@ -28,6 +27,7 @@ it.effect("keeps a delegated Claude session until the fourth native Agent gets i
     const path = yield* Path.Path;
     const root = yield* fileSystem.makeTempDirectoryScoped();
     const wakes = yield* Queue.unbounded<Continuations.ProviderContinuationRequest>();
+    const wakeChecked = yield* Queue.unbounded<boolean>();
     const common = {
       fileSystem,
       path,
@@ -59,20 +59,40 @@ it.effect("keeps a delegated Claude session until the fourth native Agent gets i
       model: "claude-sonnet-4-6",
     };
     const reviewer = { ...modelSelection, instanceId: ProviderInstanceId.make("reviewer") };
+    const rawReviewerAdapter = yield* makeClaudeAdapter({
+      ...common,
+      instanceId: reviewer.instanceId,
+      queryRunner: child.runner,
+      continuationRequests: {
+        offer: (request) => Queue.offer(wakes, request).pipe(Effect.asVoid),
+      },
+    });
+    const reviewerAdapter = {
+      ...rawReviewerAdapter,
+      openSession: (input: Parameters<typeof rawReviewerAdapter.openSession>[0]) =>
+        rawReviewerAdapter.openSession(input).pipe(
+          Effect.map((session) => ({
+            ...session,
+            ...(session.owesBackgroundWake === undefined
+              ? {}
+              : {
+                  owesBackgroundWake: (
+                    providerThread: Parameters<NonNullable<typeof session.owesBackgroundWake>>[0],
+                  ) =>
+                    session.owesBackgroundWake!(providerThread).pipe(
+                      Effect.tap((owes) => Queue.offer(wakeChecked, owes)),
+                    ),
+                }),
+          })),
+        ),
+    };
     const adapters = [
       yield* makeClaudeAdapter({
         ...common,
         instanceId: modelSelection.instanceId,
         queryRunner: parent.runner,
       }),
-      yield* makeClaudeAdapter({
-        ...common,
-        instanceId: reviewer.instanceId,
-        queryRunner: child.runner,
-        continuationRequests: {
-          offer: (request) => Queue.offer(wakes, request).pipe(Effect.asVoid),
-        },
-      }),
+      reviewerAdapter,
     ];
     const runtime = layerWithRegistry({ name: "four-agents" }, layerFromAdapters(adapters), {
       settings: {
@@ -86,15 +106,17 @@ it.effect("keeps a delegated Claude session until the fourth native Agent gets i
       const requests = yield* Continuations.ProviderContinuationRequests;
       const tid = ThreadId.make("parent");
       const read = (id: ThreadId) => server.getThreadProjection(id);
+      // Establish the event subscription before dispatching so no transition can slip past a cursor.
+      const domainTicks = yield* Queue.unbounded<void>();
+      yield* server.streamDomainEvents.pipe(
+        Stream.runForEach(() => Queue.offer(domainTicks, undefined).pipe(Effect.asVoid)),
+        Effect.forkScoped,
+      );
       const awaitEvent = <E>(ready: Effect.Effect<boolean, E>) =>
         Effect.gen(function* () {
-          if (yield* ready) return;
-          yield* server.streamDomainEvents.pipe(
-            Stream.mapEffect(() => ready),
-            Stream.filter(Boolean),
-            Stream.take(1),
-            Stream.runDrain,
-          );
+          while (!(yield* ready)) {
+            yield* Queue.take(domainTicks);
+          }
         });
       yield* server.dispatch({
         type: "thread.create",
@@ -182,8 +204,11 @@ it.effect("keeps a delegated Claude session until the fourth native Agent gets i
             Effect.map((p) => p.subagents.filter((s) => s.status === "completed").length === i + 1),
           ),
         );
-        // Let the subagent completion reaction run before the continuation worker dispatches the wake.
-        yield* TestClock.adjust("150 millis");
+        // Once the fourth subagent completes, confirm the completion reaction checked the owed wake
+        // and held the delegated task open before the continuation worker dispatches the wake.
+        if (i === 3) {
+          assert.isTrue(yield* Queue.take(wakeChecked));
+        }
         yield* requests.offer(wake);
         yield* awaitEvent(
           read(childId).pipe(
@@ -214,7 +239,9 @@ it.effect("keeps a delegated Claude session until the fourth native Agent gets i
         p.subagents.map((s) => s.result),
         [final],
       );
-      assert.include(p.messages.find((m) => m.delegatedCompletion !== undefined)!.text, final);
+      const completions = p.messages.filter((m) => m.delegatedCompletion !== undefined);
+      assert.equal(completions.length, 1);
+      assert.include(completions[0]!.text, final);
       assert.equal(sdk.processCount(), 1);
     }).pipe(Effect.provide(runtime));
   }).pipe(Effect.provide(AdapterHarness.testLayer()), Effect.scoped),
