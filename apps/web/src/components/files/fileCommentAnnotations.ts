@@ -210,10 +210,9 @@ export function remapFileCommentAnnotations(
       if (savedKey !== null) saved.delete(savedKey);
       const shouldRestoreSaved =
         savedRecord !== undefined &&
+        savedRecord.entry !== entry &&
         (isUndo === true ||
-          (isUndo === undefined &&
-            savedRecord.entry !== entry &&
-            savedRecord.lineNumber === savedRecord.entry.endLine));
+          (isUndo === undefined && savedRecord.lineNumber === savedRecord.entry.endLine));
       if (shouldRestoreSaved) {
         const savedEntry = savedRecord.entry;
         const { startLine, endLine } = savedEntry;

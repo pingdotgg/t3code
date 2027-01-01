@@ -697,6 +697,57 @@ describe("file comment annotations", () => {
     ]);
   });
 
+  it("maps through edits on metadata-less undo when editorAnnotations shifts the same current entry", () => {
+    const original = "const one = 1;\nconst two = 2;\nconst three = 3;\n";
+    const insertedTop = `\n${original}`;
+    const removeTopChange = [
+      {
+        range: { start: { line: 0, character: 0 }, end: { line: 1, character: 0 } },
+        start: 0,
+        end: 1,
+        text: "",
+      },
+    ];
+    const insertTopChange = [
+      {
+        range: { start: { line: 0, character: 0 }, end: { line: 0, character: 0 } },
+        start: 0,
+        end: 0,
+        text: "\n",
+      },
+    ];
+
+    // Comment was added after inserting a top blank line, so @pierre/diffs had no pre-edit snapshot
+    // and passes the exact same entry object with a shifted lineNumber on undo.
+    const addedAtL3 = commentEntry("added-after-edit", "main", 3, 3, "Track line two");
+    const current = [group(3, addedAtL3)];
+    const editorShiftedOnUndo = [group(2, addedAtL3)];
+
+    const afterUndo = remapFileCommentAnnotations(
+      editorShiftedOnUndo,
+      current,
+      removeTopChange,
+      editedDoc(original),
+      undefined,
+      { isUndo: true },
+    );
+    expect(afterUndo).toEqual([
+      group(2, commentEntry("added-after-edit", "main", 2, 2, "Track line two")),
+    ]);
+
+    const afterRedo = remapFileCommentAnnotations(
+      [group(3, afterUndo[0]!.metadata.entries[0]!)],
+      afterUndo,
+      insertTopChange,
+      editedDoc(insertedTop),
+      undefined,
+      { isUndo: false },
+    );
+    expect(afterRedo).toEqual([
+      group(3, commentEntry("added-after-edit", "main", 3, 3, "Track line two")),
+    ]);
+  });
+
   it("rejects pre-cancel queued-edit undo snapshots after cancel and reopen via session tokens", () => {
     const original = "one\ntwo\nthree\n";
     const comment = buildFileReviewComment({

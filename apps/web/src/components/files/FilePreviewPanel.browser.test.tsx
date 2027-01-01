@@ -2456,6 +2456,72 @@ describe("source file highlight quoting", () => {
     await expectSubmittedState(2);
   });
 
+  it("remaps a comment added after an edit in an uncommented file across undo and redo", async () => {
+    using _settings = setup();
+    await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["typescript"] });
+    const undo = "{ControlOrMeta>}z{/ControlOrMeta}";
+    const redo = "{ControlOrMeta>}{Shift>}z{/Shift}{/ControlOrMeta}";
+    const thread = { environmentId, threadId: ThreadId.make("comment-after-edit-undo-redo") };
+    const original = "const one = 1;\nconst two = 2;\nconst three = 3;\n";
+    state.file = {
+      relativePath: "src/comment-after-edit.ts",
+      contents: original,
+      byteLength: original.length,
+      truncated: false,
+    };
+
+    await using screen = await render(
+      <div style={{ height: 500, width: 800, display: "flex", flexDirection: "column" }}>
+        {filePreview("src/comment-after-edit.ts", null, null, thread, thread)}
+      </div>,
+    );
+
+    // Edit the uncommented file first so the history entry has no pre-edit annotation snapshot.
+    const editor = await waitForEditableContent(screen.container, "const one = 1;");
+    await userEvent.click(editor.querySelector<HTMLElement>('[data-line="1"]')!);
+    await userEvent.keyboard("{Home}{Enter}");
+    await vi.waitFor(() => expect(state.optimistic?.contents).toBe(`\n${original}`));
+
+    // Add a comment on L3 (`const two = 2;`) after the edit.
+    await clickGutterLine(screen.container, 3);
+    await screen.getByRole("textbox", { name: "Comment on lines L3" }).fill("Check line two");
+    await userEvent.click(screen.getByRole("button", { name: "Comment", exact: true }));
+
+    const expectCommentAt = async (line: number) => {
+      await vi.waitFor(() =>
+        expect(
+          screen.container.querySelector(
+            `[slot="annotation-${line}"] [data-diff-comment-annotation]`,
+          )?.textContent ?? "",
+        ).toContain("Check line two"),
+      );
+      expect(screen.container.querySelectorAll("[data-diff-comment-annotation]")).toHaveLength(1);
+      await vi.waitFor(() =>
+        expect(
+          useComposerDraftStore.getState().getComposerDraft(thread)?.reviewComments[0],
+        ).toMatchObject({
+          startIndex: line - 1,
+          endIndex: line - 1,
+          rangeLabel: `L${line}`,
+          diff: "const two = 2;",
+        }),
+      );
+    };
+
+    await expectCommentAt(3);
+
+    // Undo the L1 insertion: the comment must move to L2 and keep quoting `const two = 2;`.
+    await userEvent.click(editor.querySelector<HTMLElement>('[data-line="1"]')!);
+    await userEvent.keyboard(undo);
+    await vi.waitFor(() => expect(state.optimistic?.contents).toBe(original));
+    await expectCommentAt(2);
+
+    // Redo the L1 insertion: the comment must move back to L3 and keep quoting `const two = 2;`.
+    await userEvent.keyboard(redo);
+    await vi.waitFor(() => expect(state.optimistic?.contents).toBe(`\n${original}`));
+    await expectCommentAt(3);
+  });
+
   it("does not reopen a ghost empty comment form on undo after cancelling a queued edit", async () => {
     using _settings = setup();
     await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["typescript"] });
