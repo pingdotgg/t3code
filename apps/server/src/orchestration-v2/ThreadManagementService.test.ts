@@ -1957,16 +1957,18 @@ it.effect("stopDelegatedTasks stops a finished child that running work wakes mea
   Effect.gen(function* () {
     const threads = yield* ThreadManagementService.ThreadManagementService;
     const orchestrator = yield* Orchestrator.OrchestratorV2;
-    const receipts = yield* CommandReceiptStore.CommandReceiptStoreV2;
     const sink = yield* EventSink.EventSinkV2;
     const now = yield* DateTime.now;
     const childId = ThreadId.make(`${stopHistoryId}:finished`);
+    const siblingId = ThreadId.make(`${stopHistoryId}:sibling`);
     yield* sink.write({
       events: [
         threadCreatedEvent("parent", makeThread(stopHistoryId, now)),
         threadCreatedEvent("finished", makeThread(childId, now)),
+        threadCreatedEvent("sibling", makeThread(siblingId, now)),
         runEvent("finished-run", "run.created", makeRun(childId, RunId.make("finished-run"), now)),
         delegatedTaskEvent("finished", now, { childThreadId: childId }),
+        delegatedTaskEvent("sibling", now, { childThreadId: siblingId }),
         delegatedTaskEvent("running", now, {
           remoteChild: { ...finishedRemoteChild, stoppedThere: undefined },
           status: "running",
@@ -1976,31 +1978,27 @@ it.effect("stopDelegatedTasks stops a finished child that running work wakes mea
         }),
       ],
     });
-    const woken = makeRun(childId, RunId.make("woken-run"), now, {
-      ordinal: 2,
-      status: "running",
-      completedAt: null,
-    });
     yield* threads.stopDelegatedTasks({
       threadId: stopHistoryId,
       commandId: CommandId.make("stop"),
       remoteDispatch: (command) =>
-        sink
-          .write({
-            events: [
-              runEvent("woken-run", "run.created", woken),
-              delegatedTaskEvent("woken", now, {
-                childThreadId: childId,
-                status: "running",
-                result: null,
-                completedAt: null,
-              }),
-            ],
+        orchestrator
+          .dispatch({
+            type: "message.dispatch",
+            createdBy: "agent",
+            creationSource: "mcp",
+            senderThreadId: siblingId,
+            commandId: CommandId.make("wake"),
+            threadId: childId,
+            messageId: MessageId.make("wake"),
+            text: "Continue",
+            attachments: [],
+            dispatchMode: { type: "start_immediately" },
           })
-          .pipe(Effect.orDie, Effect.andThen(orchestrator.dispatch(command))),
+          .pipe(Effect.andThen(orchestrator.dispatch(command))),
     });
-    const stopped = yield* receipts.getByCommandId(CommandId.make("stop:stop:woken"));
-    expect(Option.isSome(stopped)).toBe(true);
+    const { runs } = yield* threads.getThreadRecords(childId, ["runs"]);
+    expect(runs.map((run) => run.status)).toEqual(["completed", "interrupted"]);
   }).pipe(Effect.provide(makeLayer())),
 );
 

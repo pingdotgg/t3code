@@ -2777,6 +2777,7 @@ const make = Effect.gen(function* () {
     "ThreadManagementService.stopRunningDelegatedTasks",
   )(function* (input, walk) {
     const { failures } = walk;
+    const startedAt = yield* DateTime.now;
     const { subagents } = yield* orchestrator.getThreadRecords(input.threadId, ["subagents"]);
     const activeChildThreadIds = new Set(
       subagents.flatMap((task) =>
@@ -2896,34 +2897,37 @@ const make = Effect.gen(function* () {
         ),
       );
     }
-    // Until its own stop, a child can message a sibling passed above, which adds a task here.
-    const seenTaskIds = new Set(subagents.map((task) => task.id));
+    // Until its own stop, a child can message a sibling passed above and start it again.
+    const stoppedMessageIds = new Set<MessageId>();
     for (let pass = 0; mayHaveWokenSibling && pass < 10; pass += 1) {
       mayHaveWokenSibling = false;
-      const { subagents: unsettled } = yield* orchestrator.getThreadRecords(
-        input.threadId,
-        ["subagents"],
-        { omitSettledSubagents: true },
-      );
-      for (const task of unsettled) {
-        const threadId = task.childThreadId;
-        if (
-          seenTaskIds.has(task.id) ||
-          threadId === null ||
-          !stoppedChildThreadIds.has(threadId) ||
-          // The user or the parent asked for this work after the Stop.
-          task.completionWake !== undefined ||
-          !isOrchestrationV2WorkActive(task.status)
-        )
-          continue;
-        seenTaskIds.add(task.id);
-        mayHaveWokenSibling = true;
-        yield* dispatch({
-          type: "thread.stop",
-          commandId: CommandId.make(`${input.commandId}:stop:${task.id}`),
-          threadId,
-          ...(input.reason === undefined ? {} : { reason: input.reason }),
-          ...(input.stoppedBy === undefined ? {} : { stoppedBy: input.stoppedBy }),
+      const idleNow = new Set(yield* orchestrator.listIdleAppOwnedChildThreadIds(input.threadId));
+      for (const threadId of stoppedChildThreadIds) {
+        if (idleNow.has(threadId)) continue;
+        yield* Effect.gen(function* () {
+          const { messages } = yield* orchestrator.getThreadRecords(threadId, ["messages"], {
+            messageRoles: ["user"],
+          });
+          const newer = messages.filter((message) =>
+            DateTime.isGreaterThanOrEqualTo(message.createdAt, startedAt),
+          );
+          const latest = newer.at(-1);
+          if (latest === undefined || stoppedMessageIds.has(latest.id)) return;
+          // Anyone else who wrote here after the Stop wants this child to keep working.
+          const onlyFromSiblings = newer.every(
+            ({ senderThreadId }) =>
+              senderThreadId !== undefined && stoppedChildThreadIds.has(senderThreadId),
+          );
+          if (!onlyFromSiblings) return;
+          stoppedMessageIds.add(latest.id);
+          mayHaveWokenSibling = true;
+          yield* dispatch({
+            type: "thread.stop",
+            commandId: CommandId.make(`${input.commandId}:stop:${latest.id}`),
+            threadId,
+            ...(input.reason === undefined ? {} : { reason: input.reason }),
+            ...(input.stoppedBy === undefined ? {} : { stoppedBy: input.stoppedBy }),
+          });
         }).pipe(
           Effect.catch((error) =>
             Effect.logWarning("Unable to stop a delegated task", {
