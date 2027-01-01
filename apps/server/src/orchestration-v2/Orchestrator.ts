@@ -19123,11 +19123,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         .get(owner.providerSessionId, { touchActivity: false })
         .pipe(Effect.orElseSucceed(() => Option.none())),
     );
-    const owes =
-      live?.owesBackgroundWake === undefined ? false : yield* live.owesBackgroundWake(owner);
-    if (owes) heldByOwedWakeProviderThreads.add(owner.id);
-    else heldByOwedWakeProviderThreads.delete(owner.id);
-    return owes;
+    if (live?.owesBackgroundWake === undefined) return false;
+    // Record the hold before reading: the wake can retire while this reads. Only the roster event
+    // that follows clears it, since a wait can check before settlement sees that event.
+    heldByOwedWakeProviderThreads.add(owner.id);
+    return yield* live.owesBackgroundWake(owner);
   });
 
   const childAwaitsFollowUp = (

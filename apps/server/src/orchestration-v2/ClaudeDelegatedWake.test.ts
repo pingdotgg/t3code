@@ -6,6 +6,7 @@ import { ClaudeSettings } from "@t3tools/contracts/settings";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as Continuations from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -21,13 +22,21 @@ import { layerFromAdapters } from "./ProviderAdapterRegistry.ts";
 const decodeClaudeSettings = Schema.decodeSync(ClaudeSettings);
 
 // regression: #70897 delegated Claude child keeps its live session until the final background Agent wake replies
-it.effect("keeps a delegated Claude session until the fourth native Agent gets its answer", () =>
+it.effect.each([
+  { name: "keeps a delegated Claude session until the fourth native Agent gets its answer" },
+  {
+    name: "reports a delegated Claude result when a wait check sees the dropped wake first",
+    dropWake: true,
+  },
+])("$name", ({ dropWake }) =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const root = yield* fileSystem.makeTempDirectoryScoped();
     const wakes = yield* Queue.unbounded<Continuations.ProviderContinuationRequest>();
     const wakeChecked = yield* Queue.unbounded<boolean>();
+    let wakeDropped = false;
+    let beforeWakeRead: Effect.Effect<void> = Effect.void;
     const common = {
       fileSystem,
       path,
@@ -79,7 +88,9 @@ it.effect("keeps a delegated Claude session until the fourth native Agent gets i
                   owesBackgroundWake: (
                     providerThread: Parameters<NonNullable<typeof session.owesBackgroundWake>>[0],
                   ) =>
-                    session.owesBackgroundWake!(providerThread).pipe(
+                    Effect.suspend(() => beforeWakeRead).pipe(
+                      Effect.andThen(session.owesBackgroundWake!(providerThread)),
+                      Effect.map((owes) => owes && !wakeDropped),
                       Effect.tap((owes) => Queue.offer(wakeChecked, owes)),
                     ),
                 }),
@@ -163,6 +174,55 @@ it.effect("keeps a delegated Claude session until the fourth native Agent gets i
       yield* parent.controller.emitResult({ result: "Waiting for the delegate." });
       yield* awaitEvent(Effect.sync(() => sdk.offers().length > 0));
       const childId = (yield* read(tid)).subagents[0]!.childThreadId!;
+      if (dropWake) {
+        // An unawaited command does not hold completion, so only its owed wake holds the task.
+        const command = { taskId: "command", toolUseId: "tool-command" };
+        const dropped = yield* Deferred.make<Continuations.ProviderContinuationRequest>();
+        // The command ends after the turn, just before its completion checks for an owed wake.
+        beforeWakeRead = Effect.suspend(() => {
+          beforeWakeRead = Effect.void;
+          return sdk
+            .emitAll(
+              [
+                F.taskNotification({ ...command, summary: "command finished" }),
+                F.bgTasksChanged([]),
+                F.init(),
+                F.status("requesting"),
+              ],
+              0,
+            )
+            .pipe(
+              Effect.andThen(Queue.take(wakes)),
+              Effect.flatMap((wake) => Deferred.succeed(dropped, wake)),
+              Effect.asVoid,
+            );
+        });
+        yield* sdk.emitInit();
+        yield* sdk.emitAll([
+          F.taskStarted({ ...command, taskType: "local_bash", isBackgrounded: true }),
+          F.bgTasksChanged([{ task_id: command.taskId, task_type: "local_bash" }]),
+          F.assistantText("Reviewed."),
+          F.result({ result: "Reviewed." }),
+        ]);
+        assert.isTrue(yield* Queue.take(wakeChecked));
+        const wake = yield* Deferred.await(dropped);
+        yield* awaitEvent(
+          read(childId).pipe(
+            Effect.map(
+              (p) => p.runs[0]?.checkpointId !== null && p.runs[0]?.status === "completed",
+            ),
+          ),
+        );
+        // Let settlement finish with earlier roster events, which would recheck the hold.
+        yield* Effect.yieldNow.pipe(Effect.repeat({ times: 500 }));
+        // The adapter clears the wake before its roster event; a wait can check in between.
+        wakeDropped = true;
+        assert.isFalse(yield* server.delegatedTaskResultPending(childId));
+        yield* wake.clearIfCurrent!();
+        yield* awaitEvent(read(tid).pipe(Effect.map((p) => p.subagents[0]!.result !== null)));
+        assert.equal((yield* read(tid)).subagents[0]!.result, "Reviewed.");
+        return;
+      }
       const agents = [1, 2, 3, 4].map((i) => ({ taskId: "agent-" + i, toolUseId: "tool-" + i }));
       yield* sdk.emitInit();
       yield* sdk.emitAll(
