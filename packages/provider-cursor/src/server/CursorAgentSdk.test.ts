@@ -67,6 +67,7 @@ const cursorSdkMock = vi.hoisted(() => {
     send,
     close: agentClose,
   }));
+  const createAgentPlatform = vi.fn(async (_options?: unknown) => ({ createAgent: create }));
   const resumeTurn = vi.fn<NonNullable<SDKAgent["resumeTurn"]>>();
   const resume = vi.fn(async () => ({
     agentId: "agent-cursor-agent-sdk-test",
@@ -98,6 +99,7 @@ const cursorSdkMock = vi.hoisted(() => {
     cancelRun,
     closeExecutionOrder,
     create,
+    createAgentPlatform,
     listRuns,
     resume,
     resumeTurn,
@@ -127,7 +129,7 @@ vi.mock("./sdk.ts", () => ({
         list: vi.fn(async () => []),
       },
     },
-    createAgentPlatform: vi.fn(),
+    createAgentPlatform: cursorSdkMock.createAgentPlatform,
   }),
   loadCursorSqlite: () => ({ SqliteLocalAgentStore: { open: cursorSdkMock.sqliteOpen } }),
 }));
@@ -577,7 +579,7 @@ describe("CursorAgentSdkRunner", () => {
   );
 
   it.effect(
-    "ref-counts one disposable SqliteLocalAgentStore with run-event persistence disabled per workspace",
+    "shares one disposable store and SDK platform per workspace until the last session closes",
     () =>
       Effect.gen(function* () {
         const dispose = vi.fn(async () => {});
@@ -593,23 +595,25 @@ describe("CursorAgentSdkRunner", () => {
         cursorSdkMock.sqliteOpen.mockClear();
         cursorSdkMock.sqliteOpen.mockResolvedValueOnce(fakeStore);
         cursorSdkMock.create.mockClear();
+        cursorSdkMock.createAgentPlatform.mockClear();
 
         const runner = yield* CursorAgentSdk.CursorAgentSdkRunner;
-        const session = yield* runner.open({
-          operation: "create",
-          options: { local: { cwd: "/workspace/cursor-store-test" } },
-          threadId: ThreadId.make("thread-cursor-agent-sdk-store"),
-          providerSessionId: ProviderSessionId.make("provider-session-cursor-agent-sdk-store"),
-        });
-        const peer = yield* runner.open({
-          operation: "create",
-          options: { local: { cwd: "/workspace/cursor-store-test" } },
-          threadId: ThreadId.make("thread-cursor-agent-sdk-store-peer"),
-          providerSessionId: ProviderSessionId.make("provider-session-cursor-agent-sdk-store-peer"),
+        const open = (id: string) =>
+          runner.open({
+            operation: "create",
+            options: { local: { cwd: "/workspace/cursor-store-test" } },
+            threadId: ThreadId.make(id),
+            providerSessionId: ProviderSessionId.make(id),
+          });
+        const [session, peer] = yield* Effect.all([open("session"), open("peer")], {
+          concurrency: "unbounded",
         });
 
         assert.deepStrictEqual(cursorSdkMock.sqliteOpen.mock.calls, [
           [{ workspaceRef: "/workspace/cursor-store-test" }],
+        ]);
+        assert.deepStrictEqual(cursorSdkMock.createAgentPlatform.mock.calls, [
+          [{ workspaceRef: "/workspace/cursor-store-test", localStore: fakeStore }],
         ]);
         const passedOptions = cursorSdkMock.create.mock.calls[0]?.[0] as
           | { readonly local?: { readonly store?: { readonly persistRunEvents?: boolean } } }
@@ -645,6 +649,14 @@ describe("CursorAgentSdkRunner", () => {
           .pipe(Effect.exit);
         assert(Exit.isFailure(failed));
         assert.equal(failingDispose.mock.calls.length, 1);
+
+        // A reopened workspace must not reuse the platform bound to the disposed store.
+        cursorSdkMock.createAgentPlatform.mockClear();
+        cursorSdkMock.sqliteOpen.mockResolvedValueOnce(fakeStore);
+        const reopened = yield* open("reopened");
+        assert.equal(cursorSdkMock.createAgentPlatform.mock.calls.length, 1);
+        yield* reopened.close;
+        assert.equal(dispose.mock.calls.length, 2);
       }).pipe(Effect.provide(layerTest)),
   );
 });

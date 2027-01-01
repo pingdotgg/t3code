@@ -11045,6 +11045,50 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         `;
       }
 
+      // Later source output is not part of this fork. A failed decode proves the
+      // full read still loads it, even if visibility filtering discards it later.
+      const laterItemId = TurnItemId.make("turn-item:projection-fork-source-rollback:post-fork:0");
+      const [laterItem] = yield* sql<{ readonly payload_json: string }>`
+        SELECT payload_json FROM orchestration_v2_projection_turn_items
+        WHERE turn_item_id = ${laterItemId}
+      `;
+      yield* sql`UPDATE orchestration_v2_projection_turn_items SET payload_json = '{}'
+        WHERE turn_item_id = ${laterItemId}`;
+      const fullTrace = traceSqlStatements();
+      const fullFork = yield* projectionStore
+        .getThreadSnapshot(targetThreadId)
+        .pipe(Effect.withTracer(fullTrace.tracer));
+      assert.deepEqual(fullFork.projection, targetAfterRollback);
+      assert.lengthOf(
+        fullTrace.statements.filter((statement) =>
+          statement.includes("FROM orchestration_v2_projection_nodes AS node"),
+        ),
+        1,
+      );
+      yield* sql`UPDATE orchestration_v2_projection_turn_items
+        SET payload_json = ${laterItem!.payload_json} WHERE turn_item_id = ${laterItemId}`;
+
+      // Stored fork markers belong to the inherited prefix even outside its run membership.
+      const storedMarker = {
+        ...fullFork.projection.visibleTurnItems.find((row) => row.item.type === "fork")!.item,
+        id: TurnItemId.make("turn-item:projection-fork-source-rollback:stored-marker"),
+        threadId: sourceThreadId,
+        runId: sourceRun3Id,
+        ordinal: 1000,
+      };
+      yield* projectionStore.apply(
+        turnItemUpdatedEvent("event:projection-fork-source-rollback:stored-marker", storedMarker),
+      );
+      const withStoredMarker = yield* projectionStore.getThreadSnapshot(targetThreadId);
+      assert.deepEqual(withStoredMarker.projection.visibleTurnItems[0]?.item, storedMarker);
+      assert.deepEqual(
+        withStoredMarker.projection.visibleTurnItems,
+        (yield* projectionStore.getTimelinePage(targetThreadId, { view: "activity", limit: 10 }))
+          .items,
+      );
+      yield* sql`DELETE FROM orchestration_v2_projection_turn_items
+        WHERE turn_item_id = ${storedMarker.id}`;
+
       const { statements, tracer } = traceSqlStatements();
       const boundedFork = yield* projectionStore
         .getThreadSnapshotWindow(targetThreadId, { rowLimit: 2 })
