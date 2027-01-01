@@ -554,6 +554,7 @@ export const sendPageCommand = async (
     );
   }
   if (sessionId !== undefined) {
+    beforeDispatch?.();
     return dispatchKey(() => debuggee.sendCommand(method, params, sessionId));
   }
   // Electron's debugger routes Page.reload on a webview to its embedder window.
@@ -567,6 +568,7 @@ export const sendPageCommand = async (
     return {};
   }
   if (!FOCUS_ROUTED_INPUT.has(method) || webContents.focusedFrame) {
+    beforeDispatch?.();
     return dispatchKey(() => debuggee.sendCommand(method, params));
   }
   // Direct input reaches only the page's process; insertText crashes when a cross-site frame has focus.

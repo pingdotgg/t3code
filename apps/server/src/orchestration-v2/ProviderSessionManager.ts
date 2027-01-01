@@ -2560,11 +2560,12 @@ export const layerWithOptions = (
         readonly providerSessionId: ProviderSessionId;
         readonly threadId: ThreadId;
         readonly providerThreadKey: string;
+        readonly runtime: ProviderAdapter.ProviderAdapterSessionRuntime;
       }) =>
         Ref.update(sessions, (current) => {
           const key = sessionKey(input.providerSessionId);
           const entry = current.get(key);
-          if (entry === undefined) {
+          if (entry?.runtime !== input.runtime || !entry.attachedThreadIds.has(input.threadId)) {
             return current;
           }
           const loadedProviderThreadKeyByThread = new Map(entry.loadedProviderThreadKeyByThread);
@@ -2929,10 +2930,11 @@ export const layerWithOptions = (
               ) {
                 return;
               }
+              // An archived native thread is already unloaded; checking its delivery would only
+              // repeat projection reads on every parent detach.
+              if (entry.runtime.isThreadArchived?.(providerThread) === true) return;
               // An unattached child has no idle unload of its own, so archive a delivered one here.
               const archive = (yield* delegatedChildArchive(ownerThreadId)) === "ready";
-              // Every parent detach walks every child it ever had; an archived one is done.
-              if (archive && entry.runtime.isThreadArchived?.(providerThread) === true) return;
               const unload = (archiveThread: boolean) =>
                 unloadThread({ providerThread, archive: archiveThread }).pipe(
                   Effect.timeout(UNLOAD_THREAD_TIMEOUT_MS),
@@ -3329,6 +3331,7 @@ export const layerWithOptions = (
                 markProviderThreadLoaded({
                   providerSessionId,
                   threadId: input.threadId,
+                  runtime,
                   providerThreadKey: providerThreadLoadKey({
                     runtime,
                     providerThread,
@@ -3389,6 +3392,7 @@ export const layerWithOptions = (
                 markProviderThreadLoaded({
                   providerSessionId,
                   threadId,
+                  runtime,
                   providerThreadKey: providerThreadLoadKey({
                     runtime,
                     providerThread,
@@ -3417,6 +3421,7 @@ export const layerWithOptions = (
                 markProviderThreadLoaded({
                   providerSessionId,
                   threadId: input.targetThreadId,
+                  runtime,
                   providerThreadKey: providerThreadLoadKey({
                     runtime,
                     providerThread,

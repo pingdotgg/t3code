@@ -724,10 +724,8 @@ export const make = Effect.gen(function* () {
           tab.relayingInput = false;
         }
       };
-      // Pointer input can wait its turn, and a person's press until then is still theirs.
-      if (method === "Input.dispatchMouseEvent" || method === "Input.dispatchTouchEvent")
-        checkInput();
-      else beforeDispatch();
+      // Input can wait its turn or be refused, and a person's press until then is still theirs.
+      checkInput();
       if (sessionId === undefined) {
         const blocked = tab.leave?.state === "blocked" ? tab.leave : null;
         if (blocked && method === "Page.handleJavaScriptDialog") {
