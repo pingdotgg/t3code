@@ -2572,6 +2572,7 @@ it.effect("ending a wait on or stopping a subagent does not read old records", (
       (run) => run.userMessageId === "message:ended-wait-follow-up",
     )!;
     yield* addOldRun(parentThreadId);
+    yield* addOldRun(childThreadId);
     assert.deepEqual(yield* stop("stop-follow-up", followUp.delegatedTaskId!), []);
     const { delegatedTaskId, ...unboundRun } = followUp;
     const event = { threadId: parentThreadId, runId: parentRun.id, occurredAt: now };
@@ -4934,6 +4935,23 @@ it.effect.each<{
         "checkout free",
         { startedText: "What changed?", nativeThreadId: "native:forked" },
       ]);
+
+      // A source turn without a native ref, such as a `/goal` control, reaches back to one with it.
+      yield* sql`UPDATE orchestration_v2_projection_provider_turns
+      SET ordinal = 5, payload_json = json_set(payload_json, '$.ordinal', 5, '$.nativeTurnRef', NULL)
+      WHERE provider_turn_id = 'provider-turn:fork-source'`;
+      yield* sql`INSERT INTO orchestration_v2_projection_provider_turns
+      (provider_turn_id, thread_id, provider_thread_id, node_id, ordinal, status, payload_json)
+      SELECT 'control-source', thread_id, provider_thread_id, node_id, 4, status,
+        json_set(payload_json, '$.id', 'control-source', '$.ordinal', 4, '$.nativeTurnRef', NULL)
+      FROM orchestration_v2_projection_provider_turns WHERE provider_turn_id = 'before-source'`;
+      const { providerTurns } = yield* projections.getThreadRecords(threadId, ["providerTurns"], {
+        forkSource: { point: { type: "run", runId: run.id }, withLaterWork: true },
+      });
+      assert.deepEqual(
+        providerTurns.map((turn) => turn.id),
+        ["before-source", "control-source", "provider-turn:fork-source"],
+      );
     }).pipe(Effect.provide(layer));
   },
 );
