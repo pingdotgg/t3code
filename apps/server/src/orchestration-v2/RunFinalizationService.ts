@@ -224,7 +224,8 @@ export const layerObserver = Layer.effect(
           yield* Effect.gen(function* () {
             yield* Effect.sleep(PULL_REQUEST_LOOKUP_DELAY);
             const current = yield* projections.getThreadShell(threadId);
-            if (current && shouldLookUp(current)) yield* vcsStatus.refreshPullRequestStatus(cwd);
+            if (!current || !shouldLookUp(current)) return;
+            yield* vcsStatus.refreshPullRequestStatus(cwd, local.refName);
           }).pipe(
             Effect.catch((error) =>
               Effect.logWarning("failed to refresh pull request status after run completion", {
