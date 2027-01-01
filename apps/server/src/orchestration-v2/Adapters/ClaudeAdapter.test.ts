@@ -5431,14 +5431,15 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
-  it.effect("only retries a rejected thinking interrupt for a new steer", () =>
+  it.effect("only a new steer retries a thinking interrupt after rejection or timeout", () =>
     Effect.gen(function* () {
       const h = yield* makeClaudeHarness({
         query: {
-          onInterrupt: (cli) =>
-            cli.interrupts() === 1
-              ? Effect.fail(claudeRunnerError("interrupt", "rejected"))
-              : Effect.void,
+          onInterrupt: (cli) => {
+            if (cli.interrupts() === 1)
+              return Effect.fail(claudeRunnerError("interrupt", "rejected"));
+            return cli.interrupts() === 2 ? Effect.never : Effect.void;
+          },
         },
       });
       const turn = yield* h.startTurn("Plan the migration.");
@@ -5471,6 +5472,13 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
       yield* h.claude.emitAndWait(F.commandLifecycle(h.claude.promptUuid(2), "queued"));
       yield* progress();
       assert.equal(h.claude.interrupts(), 2);
+      yield* TestClock.adjust("10 seconds");
+      yield* progress();
+      assert.equal(h.claude.interrupts(), 2);
+      yield* h.steerTurn(turn, "Focus on the unique indexes.");
+      yield* h.claude.emitAndWait(F.commandLifecycle(h.claude.promptUuid(3), "queued"));
+      yield* progress();
+      assert.equal(h.claude.interrupts(), 3);
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 

@@ -12564,7 +12564,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           yield* Effect.sleep(CLAUDE_REASONING_FLUSH_MS);
           const steer = context.pendingSteers.get(uuid);
           if (!steer || context.reasoning.steer?.uuid !== uuid) return;
-          // A skipped or rejected interrupt leaves the next steer free to try.
+          // A skipped, rejected or timed-out interrupt leaves the next steer free to try.
           // More thinking deltas alone must not retry the same request.
           const release = () => {
             if (context.reasoning.steer?.uuid === uuid) context.reasoning.steer = undefined;
@@ -12588,7 +12588,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               return release();
             // Claude reads its input in order, so it handles this before a hook answer sent later.
             yield* live.query.interrupt("steer").pipe(
-              Effect.timeoutOption("10 seconds"),
+              Effect.timeout("10 seconds"),
               Effect.tapError(() => Effect.sync(release)),
             );
           }).pipe(
