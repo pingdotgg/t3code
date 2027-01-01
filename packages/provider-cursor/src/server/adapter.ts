@@ -72,6 +72,12 @@ import {
   rewriteCursorSkillMentions,
 } from "./skills.ts";
 import {
+  cursorWebSearchItem,
+  cursorWebToolCall,
+  type CursorToolCall,
+  isCursorWebTool,
+} from "./webTools.ts";
+import {
   canReuseWorkspaceEnvironment,
   isCursorBackgroundWorkBlocksRestartError,
   withWorkspaceEnvironment,
@@ -375,7 +381,7 @@ function nestedString(value: unknown, keys: ReadonlyArray<string>): string | und
   return typeof current === "string" ? current : undefined;
 }
 
-function cursorToolFailed(toolCall: ToolCall): boolean {
+function cursorToolFailed(toolCall: CursorToolCall): boolean {
   if (toolCall.result?.status === "error") {
     return true;
   }
@@ -388,7 +394,7 @@ function cursorToolFailed(toolCall: ToolCall): boolean {
     : false;
 }
 
-function cursorToolOutput(toolCall: ToolCall): unknown {
+function cursorToolOutput(toolCall: CursorToolCall): unknown {
   const result = toolCall.result;
   if (result === undefined) {
     return undefined;
@@ -423,7 +429,7 @@ function cursorErrorReason(error: unknown): string | undefined {
     : undefined;
 }
 
-function cursorToolOutputText(toolCall: ToolCall): string {
+function cursorToolOutputText(toolCall: CursorToolCall): string {
   if (toolCall.type === "shell" && toolCall.result?.status === "success") {
     return [toolCall.result.value.stdout, toolCall.result.value.stderr]
       .filter((part) => part.length > 0)
@@ -702,7 +708,7 @@ function nestedLsDirectory(rawNode: unknown): CursorLsDirectoryNode {
 
 function nestedToolCallFromEnvelope(
   envelope: Record<string, unknown>,
-): { readonly callId: string | undefined; readonly toolCall: ToolCall } | undefined {
+): { readonly callId: string | undefined; readonly toolCall: CursorToolCall } | undefined {
   const callId = typeof envelope.toolCallId === "string" ? envelope.toolCallId : undefined;
   const wrapperEntry = Object.entries(envelope).find(([key]) => key.endsWith("ToolCall"));
   if (wrapperEntry === undefined) {
@@ -864,6 +870,9 @@ function nestedToolCallFromEnvelope(
         } as unknown as ToolCall,
       };
     default: {
+      if (isCursorWebTool(wrapperName)) {
+        return { callId, toolCall: cursorWebToolCall(wrapperName, call) };
+      }
       const type = wrapperName.slice(0, -"ToolCall".length);
       return {
         callId,
@@ -879,7 +888,7 @@ function nestedToolCallFromEnvelope(
 
 function toolCallsFromConversationSteps(
   steps: ReadonlyArray<unknown>,
-): ReadonlyArray<{ readonly callId: string | undefined; readonly toolCall: ToolCall }> {
+): ReadonlyArray<{ readonly callId: string | undefined; readonly toolCall: CursorToolCall }> {
   return steps.flatMap((step) => {
     const record = unknownRecord(step);
     if (record?.type === "toolCall") {
@@ -950,7 +959,7 @@ const CURSOR_POST_TURN_RETRY_ERRORS = new Set([
 
 interface ActiveCursorToolCall {
   readonly callId: string;
-  toolCall: ToolCall;
+  toolCall: CursorToolCall;
   readonly target: CursorProjectionTarget;
   readonly ordinal: number;
   readonly startedAt: DateTime.Utc;
@@ -1058,7 +1067,7 @@ function startsRepeatedCursorAnswer(
     case "step-completed":
       if (context.stepAnswered || context.answerPasses > 0) context.answerPasses += 1;
       return false;
-    // The only sign of web searches and fetches that Cursor runs on its own servers.
+    // The only sign of tool calls the SDK leaves out, such as tool lookups and waits.
     case "tool-requests-listed":
       if (update.callCount > 0) {
         context.stepAnswered = false;
@@ -1871,6 +1880,10 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
               };
               break;
             }
+            case "webSearch":
+            case "webFetch":
+              turnItem = { ...base, ...cursorWebSearchItem(toolCall) };
+              break;
             default:
               turnItem = {
                 ...base,
@@ -1903,7 +1916,7 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
         const ensureToolStarted = Effect.fnUntraced(function* (
           context: ActiveCursorTurn,
           callId: string,
-          toolCall: ToolCall,
+          toolCall: CursorToolCall,
         ) {
           const existing = context.tools.get(callId);
           if (existing !== undefined) {
@@ -2454,7 +2467,10 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
 
         const handleTaskUpdate = Effect.fnUntraced(function* (
           context: ActiveCursorTurn,
-          update: Extract<InteractionUpdate, { readonly type: "tool-call-delta" }>,
+          update: Extract<
+            CursorAgentSdk.CursorAgentSdkUpdate,
+            { readonly type: "tool-call-delta" }
+          >,
         ) {
           const subagent = context.subagents.get(update.callId);
           if (subagent === undefined || !isOrchestrationV2WorkActive(subagent.task.status)) {
@@ -2536,7 +2552,7 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
         const handleToolUpdate = Effect.fnUntraced(function* (
           context: ActiveCursorTurn,
           update: Extract<
-            InteractionUpdate,
+            CursorAgentSdk.CursorAgentSdkUpdate,
             {
               readonly type: "tool-call-started" | "partial-tool-call" | "tool-call-completed";
             }
