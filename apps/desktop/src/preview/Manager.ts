@@ -1744,8 +1744,6 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
           leaveBusyPage(wc).pipe(
             Effect.andThen(
               attempt({ operation: "shortcut.refresh", tabId, webContentsId: wc.id }, () => {
-                const attached = Ref.getUnsafe(attachedRef).get(wc.id);
-                if (wc.isDestroyed() || attached?.attachmentId !== attachmentId) return;
                 leavingGuests.add(wc.id);
                 wc.reload();
               }),
