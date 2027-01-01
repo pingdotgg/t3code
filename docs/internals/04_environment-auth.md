@@ -14,9 +14,12 @@ login nor a socket handshake authorizes an RPC. Check each method in
 - Device keys group listings across environments but prove nothing about another host.
   Revoke only on confirmed hosts, covering all sessions bound to that key there.
 - Invalid DPoP proofs never fall back to bearer. Keep RPC tickets proof-bound. Never put
-  long-lived credentials in URLs. Only send upgrade headers on verified direct routes when
-  pending connections can be cancelled on network change. Start ticket fallback concurrently
+  long-lived credentials in URLs. Only send upgrade headers when pending connections can be
+  cancelled on network change, and only on verified direct routes or, with a saved DPoP token,
+  to the managed HTTPS tunnel saved with it. On direct routes start ticket fallback concurrently
   until [headers have worked at that address](../../packages/client-runtime/src/connection/headerAddressStore.ts).
+  Tunnels read the descriptor beside the upgrade: hand that connection to no one until live
+  identity and protocol pass, and let the ticket path diagnose every failure.
   A later ticket request must check a plain HTTP address again first. Only the connect that made
   a check may rely on it, [before the check expires](../../packages/client-runtime/src/connection/driver.ts)
   (`ATTEMPT_CHECK_TTL_MS`) and on the same network.

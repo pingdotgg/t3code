@@ -1030,6 +1030,8 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       );
       return yield* Effect.annotateCurrentSpan({
         "connection.outcome": "connected",
+        "connection.socket_auth":
+          exit.value.prepared.socketHeaders === undefined ? "ticket" : "headers",
         "connection.route": connectionRouteKind(
           route ?? { target: leaseTarget, profile: Option.none() },
         ),

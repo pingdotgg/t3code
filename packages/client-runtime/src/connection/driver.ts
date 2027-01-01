@@ -719,13 +719,20 @@ export const make = Effect.gen(function* () {
   const openWithHeadersOrTicket = Effect.fnUntraced(function* (
     reportProgress: ReportProgress,
     headerRoute: HeaderRoute,
-    { withHeaders, withTicket }: RemoteEnvironmentAuthorization.HeadersOrTicket<PreparedConnection>,
+    {
+      withHeaders,
+      withTicket,
+      tunnel,
+    }: RemoteEnvironmentAuthorization.HeadersOrTicket<PreparedConnection>,
   ) {
     const { target, address, network } = headerRoute;
     const scope = yield* Scope.Scope;
     const headerScope = yield* Scope.fork(scope);
     const ticketScope = yield* Scope.fork(scope);
-    const headersWork = (yield* headerAddresses).has(address);
+    // Every T3 Connect tunnel passes headers on.
+    const headersWork = tunnel !== undefined || (yield* headerAddresses).has(address);
+    const rememberHeaders = (opens: boolean) =>
+      tunnel === undefined ? recordHeaderAddress(target, address, opens) : Effect.void;
     let first: RouteConnection | undefined;
     let ticketOpens = false;
     // "synchronizing" gives the attempt more time, once per route. It is reported when the ticket
@@ -747,16 +754,45 @@ export const make = Effect.gen(function* () {
       ? undefined
       : yield* requestTicket.pipe(Effect.forkIn(ticketScope, { startImmediately: true }));
     const socketScope = yield* Scope.fork(headerScope);
+    const expose = Effect.fnUntraced(function* (
+      prepared: PreparedConnection,
+      session: RpcSession.RpcSession,
+    ) {
+      first = { prepared, session };
+      yield* reportProgress({ stage: "opening", prepared, session });
+      if (ticket === undefined) yield* reportSynchronizing(prepared);
+    });
+    const reading =
+      tunnel === undefined
+        ? undefined
+        : yield* Effect.forkIn(tunnel.descriptor, headerScope, { startImmediately: true });
+    let headerToken: string | undefined;
     const headerSocket = yield* Effect.gen(function* () {
       const prepared = yield* withHeaders;
       // Signing took longer than this socket may be late.
       if (ticketOpens) return Option.none();
+      headerToken = dpopToken(prepared);
       const session = yield* sessions.connect(prepared).pipe(Scope.provide(socketScope));
-      first = { prepared, session };
-      yield* reportProgress({ stage: "opening", prepared, session });
-      if (ticket === undefined) yield* reportSynchronizing(prepared);
-      yield* session.socketOpened;
-      return Option.some(first);
+      if (reading === undefined) {
+        yield* expose(prepared, session);
+        yield* session.socketOpened;
+        return Option.some({ prepared, session } satisfies RouteConnection);
+      }
+      // Shown as soon as the descriptor is here, so that the thread list is asked for beside the
+      // config. After a failed read the ticket path takes over and says what went wrong.
+      const checked = yield* Fiber.join(reading).pipe(
+        Effect.flatMap((descriptor) => expose({ ...prepared, descriptor }, session)),
+        Effect.tapError(() => Scope.close(socketScope, Exit.void)),
+        Effect.forkIn(headerScope, { startImmediately: true }),
+      );
+      yield* session.socketOpened.pipe(
+        Effect.raceFirst(Fiber.join(checked).pipe(Effect.andThen(Effect.never))),
+      );
+      const ready = Effect.all([Fiber.join(checked), session.ready], {
+        concurrency: "unbounded",
+        discard: true,
+      });
+      return Option.some<RouteConnection>({ prepared, session: { ...session, ready } });
     }).pipe(
       // The address may be another machine's now, so a token that has not arrived stays here. The
       // ticket path sends none after its request.
@@ -791,7 +827,7 @@ export const make = Effect.gen(function* () {
         // Leaving the network says nothing about the headers.
         if (Deferred.isDoneUnsafe(network)) return Effect.void;
         ticketAddresses.set(address, now);
-        return recordHeaderAddress(target, address, false);
+        return rememberHeaders(false);
       }),
       // A closed Android app has no timers, so there the socket with the ticket does not wait.
       Effect.raceFirst(appClosed),
@@ -821,7 +857,7 @@ export const make = Effect.gen(function* () {
               concurrency: "unbounded",
             }))[0];
       // A token that had to be replaced was the reason, not the headers.
-      if (first !== undefined && dpopToken(prepared) !== dpopToken(first.prepared)) {
+      if (headerToken !== undefined && dpopToken(prepared) !== headerToken) {
         ticketAddresses.delete(address);
       }
       ticketOpens = true;
@@ -838,14 +874,15 @@ export const make = Effect.gen(function* () {
       ),
       Fiber.join(headerSocket).pipe(
         Effect.tap(({ session }) => session.ready),
-        Effect.map((opened) => ({ opened, loser: ticketScope })),
+        // `first` is the connection as it was shown, with its descriptor.
+        Effect.map((opened) => ({ opened: first ?? opened, loser: ticketScope })),
         Effect.catch(() => Effect.never),
       ),
     );
     yield* Scope.close(loser, Exit.void);
     if (loser === ticketScope) {
       ticketAddresses.delete(address);
-      yield* recordHeaderAddress(target, address, true);
+      yield* rememberHeaders(true);
     }
     yield* opened.session.ready;
     return opened;
@@ -879,10 +916,16 @@ export const make = Effect.gen(function* () {
         const socket = yield* prepareChecked(entry, route, checks).pipe(
           Effect.tapError(() => reportProgress({ stage: "preparing" })),
         );
-        const address = routeHttpBaseUrl(route);
+        const tunnel = "withHeaders" in socket ? socket.tunnel : undefined;
+        const address = tunnel?.httpBaseUrl ?? routeHttpBaseUrl(route);
         const headerRoute =
           "withHeaders" in socket && address !== null
-            ? { target, address, keepsItsHost: routeKeepsItsHost(route), network }
+            ? {
+                target,
+                address,
+                keepsItsHost: tunnel !== undefined || routeKeepsItsHost(route),
+                network,
+              }
             : undefined;
         if (headerRoute !== undefined && Deferred.isDoneUnsafe(network)) {
           yield* checkAgain(headerRoute);
