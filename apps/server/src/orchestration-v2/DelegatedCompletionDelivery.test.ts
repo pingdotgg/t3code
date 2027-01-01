@@ -5776,7 +5776,7 @@ it.layer(layerTest)("delegated tasks across a server restart", (it) => {
     }),
   );
 
-  it.effect.each(["answered", "stopped"] as const)(
+  it.effect.each(["answered", "stopped", "stopped behind a later run"] as const)(
     "holds a restart-cancelled child until its recovered question is %s",
     (outcome) =>
       Effect.gen(function* () {
@@ -5934,6 +5934,20 @@ it.layer(layerTest)("delegated tasks across a server restart", (it) => {
           assert.isNull(continued?.result);
           return;
         }
+        if (outcome === "stopped behind a later run") {
+          yield* eventSink.write({
+            commandId: CommandId.make(`command:${key}-later`),
+            events: [
+              runEvent({
+                threadId: child.childThreadId,
+                runId: RunId.make(`run:${key}-later`),
+                ordinal: 2,
+                status: "completed",
+                now: DateTime.add(now, { minutes: 1 }),
+              }),
+            ],
+          });
+        }
         const interrupted = yield* orchestrator
           .awaitRunInterrupt(child.childThreadId, child.childRunId)
           .pipe(Effect.forkScoped({ startImmediately: true }));
@@ -5947,7 +5961,7 @@ it.layer(layerTest)("delegated tasks across a server restart", (it) => {
           yield* orchestrator.recoveredQuestionPending(child.childThreadId, yield* readChildRun),
         );
         const ended = yield* readTask;
-        assert.equal(ended?.status, "cancelled");
+        assert.equal(ended?.status, outcome === "stopped" ? "cancelled" : "completed");
         assert.isNotNull(ended?.result);
       }),
   );

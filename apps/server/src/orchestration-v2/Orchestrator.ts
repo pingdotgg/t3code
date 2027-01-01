@@ -12,7 +12,6 @@ import {
   orchestrationV2WorktreePending,
   runRanAfter,
   usageLimitBlockedRun,
-  usageLimitContinuationChain,
   usageLimitRecoveryResetAt,
 } from "@t3tools/shared/orchestrationV2ThreadError";
 import { threadIssueKeysEqual } from "@t3tools/contracts";
@@ -266,7 +265,7 @@ import {
 import { planThreadDeletion } from "./ThreadDeletion.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ServerSettings from "../serverSettings.ts";
-import { limitRecoveryCommand } from "./usageLimitRecovery.ts";
+import { limitRecoveryCommand, readUsageLimitContinuationChain } from "./usageLimitRecovery.ts";
 
 const isMessageQuestionAnswer = Schema.is(
   Schema.Union([TrimmedNonEmptyString, Schema.NonEmptyArray(TrimmedNonEmptyString)]),
@@ -15126,16 +15125,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     let recovery = thread.limitRecovery;
     const latest = latestExecutedRun(runs);
     if (latest?.status === "failed") {
-      // A refused continuation's retry reads the failures of the runs it continued.
+      // A refused continuation's retry reads the failures of the runs it continued, which Stop's
+      // bounded run read leaves out.
+      const chain = yield* readUsageLimitContinuationChain(latest, runs, (runId) =>
+        projectionStore.getRun(thread.id, runId),
+      ).pipe(mapDispatchError(input.command));
       const { turnItems } = yield* projectionStore
         .getThreadRecords(thread.id, ["turnItems"], {
           turnItemTypes: ["error"],
-          turnItemRunIds: usageLimitContinuationChain(latest, runs).map((run) => run.id),
+          turnItemRunIds: chain.map((run) => run.id),
         })
         .pipe(mapDispatchError(input.command));
       const failure = latestRootProviderFailure(latest, turnItems);
       const resetAt =
-        usageLimitRecoveryResetAt(latest, runs, turnItems) ??
+        usageLimitRecoveryResetAt(latest, chain, turnItems) ??
         (failure?.class === "usage_limit" ? failure.resetAt : null);
       if (
         resetAt != null &&

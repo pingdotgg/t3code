@@ -5302,7 +5302,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         WHERE thread_id = ${threadId}
           AND status IN ('pending', 'running')
           AND effect_type = 'provider-runtime.continue'
-          AND effect_id GLOB 'effect:restart-continuation:*'`
+          AND effect_id GLOB 'effect:restart-continuation:*'
+        UNION
+        SELECT asking.run_id
+        FROM orchestration_v2_projection_runtime_requests AS request
+        JOIN orchestration_v2_projection_nodes AS asking ON asking.node_id = request.node_id
+        WHERE request.thread_id = ${threadId} AND request.status = 'pending'
+          AND asking.run_id IS NOT NULL`
             : sql``
         }
       `;

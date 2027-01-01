@@ -1,8 +1,33 @@
-import { CommandId, MessageId, type OrchestrationV2Command } from "@t3tools/contracts";
+import {
+  CommandId,
+  MessageId,
+  type OrchestrationV2Command,
+  type OrchestrationV2Run,
+  type RunId,
+} from "@t3tools/contracts";
+import { usageLimitContinuationChain } from "@t3tools/shared/orchestrationV2ThreadError";
 import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
 import type * as ProjectionStore from "./ProjectionStore.ts";
 
 export const MAX_OVERDUE_ARM_MS = 24 * 60 * 60 * 1000;
+
+/** `run`'s continuation chain, reading the runs that `known` lacks. */
+export const readUsageLimitContinuationChain = Effect.fnUntraced(function* <E, R>(
+  run: OrchestrationV2Run,
+  known: ReadonlyArray<OrchestrationV2Run>,
+  getRun: (runId: RunId) => Effect.Effect<OrchestrationV2Run | undefined, E, R>,
+) {
+  const runs = [...known];
+  while (true) {
+    const chain = usageLimitContinuationChain(run, runs);
+    const sourceId = chain.at(-1)?.usageLimitContinuationOfRunId;
+    if (sourceId === undefined || runs.some((candidate) => candidate.id === sourceId)) return chain;
+    const source = yield* getRun(sourceId);
+    if (source === undefined) return chain;
+    runs.push(source);
+  }
+});
 
 export function limitRecoveryCommand(
   thread: ProjectionStore.ProjectionLimitRecoveryCandidate,

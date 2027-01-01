@@ -16,6 +16,7 @@ import {
   ProviderSessionId,
   ProviderThreadId,
   ProviderTurnId,
+  RunId,
   RuntimeRequestId,
   ScheduledTaskId,
   ThreadId,
@@ -1550,6 +1551,83 @@ it.effect("thread.stop marks a turn it cannot interrupt so a late agent watch is
     });
     assert.isTrue(Exit.isFailure(yield* Effect.exit(watch(threadId, 12))));
     assert.deepEqual(yield* threadState(threadId), { runs: ["running"], watched: [] });
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("Stop keeps the retry time of a continuation the usage limit refused twice", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const threadId = ThreadId.make("thread:stop-refused-twice");
+    yield* createWatchingThread(threadId, 21);
+    yield* send(threadId, "work", "start_immediately");
+    const limited = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!;
+    const start = yield* DateTime.now;
+    let source: RunId | undefined;
+    for (const ordinal of [1, 2, 3]) {
+      const endedAt = DateTime.add(start, { minutes: ordinal });
+      const id = ordinal === 1 ? limited.id : RunId.make(`run:refused:${ordinal}`);
+      yield* projections.apply({
+        id: EventId.make(`event:refused:${ordinal}`),
+        type: "run.updated",
+        threadId,
+        runId: id,
+        occurredAt: endedAt,
+        payload: {
+          ...limited,
+          id,
+          ordinal,
+          status: "failed",
+          startedAt: endedAt,
+          completedAt: endedAt,
+          ...(source === undefined ? {} : { usageLimitContinuationOfRunId: source }),
+        },
+      });
+      yield* projections.apply({
+        id: EventId.make(`event:refused-error:${ordinal}`),
+        type: "turn-item.updated",
+        threadId,
+        runId: id,
+        occurredAt: endedAt,
+        payload: {
+          id: TurnItemId.make(`item:refused-error:${ordinal}`),
+          type: "error",
+          threadId,
+          runId: id,
+          nodeId: limited.rootNodeId,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal,
+          status: "failed",
+          title: "Usage limit reached",
+          startedAt: endedAt,
+          completedAt: endedAt,
+          updatedAt: endedAt,
+          failure: {
+            class: "usage_limit",
+            message: "Plan limit reached.",
+            code: "usageLimitExceeded",
+            retryable: null,
+            resetAt: null,
+          },
+        },
+      });
+      source = id;
+    }
+
+    yield* orchestrator.dispatch({
+      type: "thread.stop",
+      commandId: CommandId.make("stop-refused-twice"),
+      threadId,
+    });
+    const { thread } = yield* orchestrator.getThreadProjection(threadId);
+    assert.deepInclude(thread.limitRecovery, {
+      runId: RunId.make("run:refused:3"),
+      resetAt: DateTime.formatIso(DateTime.add(start, { minutes: 3 + 5 })),
+      autoResume: false,
+    });
   }).pipe(Effect.provide(layerTest)),
 );
 
