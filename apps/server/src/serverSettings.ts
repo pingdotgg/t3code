@@ -432,7 +432,7 @@ export class ServerSettingsService extends Context.Service<
       patch?: ProjectSettingsOverrides,
     ) => Effect.Effect<ServerSettings, ServerSettingsError>;
 
-    /** `requireDecoded` fails where reads give defaults or leave out an instance with a bad key. */
+    /** `requireDecoded` fails where reads give defaults or leave out an invalid provider entry. */
     readonly withSettingsSnapshot: <A, E, R>(
       use: (settings: ServerSettings) => Effect.Effect<A, E, R>,
       options?: { readonly requireDecoded?: boolean },
@@ -743,6 +743,13 @@ const EMPTY_SKIPPED_PROVIDER_INSTANCES: SkippedProviderInstances = {
 const isPlainRecord = (value: unknown): value is Record<string, unknown> =>
   Predicate.isObject(value) && !Array.isArray(value);
 
+const skippedInstanceIds = (topLevel: SkippedProviderInstances["topLevel"]): ReadonlySet<string> =>
+  new Set(
+    topLevel.flatMap(([key, entries]) =>
+      key === "providerInstances" ? entries.map(([id]) => id) : [],
+    ),
+  );
+
 function filterValidProviderInstanceEntries(
   record: unknown,
   decodeMapExit: (map: unknown) => Exit.Exit<unknown, unknown>,
@@ -802,18 +809,14 @@ function skipInvalidProviderInstances(file: unknown): {
     if (projectProviderInstances.length > 0) nextFile.projectSettingsOverrides = nextProjects;
   }
   if (skippedIds.size === 0) return { file, skipped: EMPTY_SKIPPED_PROVIDER_INSTANCES };
+  const heldInstanceIds = skippedInstanceIds(topLevel);
   return {
     file: nextFile,
     skipped: {
       ids: [...skippedIds],
       topLevel,
       legacyProviders: isPlainRecord(file.providers)
-        ? Object.entries(file.providers).filter(([id]) =>
-            topLevel.some(
-              ([key, entries]) =>
-                key === "providerInstances" && entries.some(([skippedId]) => skippedId === id),
-            ),
-          )
+        ? Object.entries(file.providers).filter(([id]) => heldInstanceIds.has(id))
         : [],
       projectProviderInstances,
     },
@@ -935,14 +938,20 @@ function decodeSettingsFile(
   managed: ManagedPolicy.ManagedPolicy["Service"]["settings"],
 ) {
   const parsed = decodeSettingsFileJsonExit(raw);
-  const sanitized = Exit.isFailure(parsed)
-    ? parsed
-    : Exit.succeed(skipInvalidProviderInstances(parsed.value));
-  const decoded = Exit.isFailure(sanitized)
-    ? sanitized
-    : decodePersistedServerSettingsExit(
-        managed.withDefaults(readInstanceBinaryPaths(readMcpServerSnippets(sanitized.value.file))),
-      );
+  const decodeFile = (file: unknown) =>
+    decodePersistedServerSettingsExit(
+      managed.withDefaults(readInstanceBinaryPaths(readMcpServerSnippets(file))),
+    );
+  let decoded = Exit.isFailure(parsed) ? parsed : decodeFile(parsed.value);
+  let skippedProviderInstances = EMPTY_SKIPPED_PROVIDER_INSTANCES;
+  // Entries are checked one by one only for a file that fails as a whole.
+  if (Exit.isSuccess(parsed) && Exit.isFailure(decoded)) {
+    const sanitized = skipInvalidProviderInstances(parsed.value);
+    if (sanitized.skipped.ids.length > 0) {
+      decoded = decodeFile(sanitized.file);
+      skippedProviderInstances = sanitized.skipped;
+    }
+  }
   const legacy = decodeLegacyProviderSettingsJsonExit(raw);
   const failure = Exit.isFailure(decoded)
     ? decoded.cause
@@ -956,9 +965,7 @@ function decodeSettingsFile(
     legacy: Exit.isSuccess(legacy) ? legacy.value : undefined,
     failure,
     skippedProviderInstances:
-      failure === undefined && Exit.isSuccess(sanitized)
-        ? sanitized.value.skipped
-        : EMPTY_SKIPPED_PROVIDER_INSTANCES,
+      failure === undefined ? skippedProviderInstances : EMPTY_SKIPPED_PROVIDER_INSTANCES,
   };
 }
 
@@ -1015,7 +1022,7 @@ function migrateLegacyProviderSettings(
     readonly providerName: string;
     readonly providerInstanceId: string | null;
   }>,
-  skippedInstanceIds: ReadonlySet<string>,
+  heldInstanceIds: ReadonlySet<string>,
 ): ServerSettings {
   const usedProviders = new Set<string>(providerHistory.map(({ providerName }) => providerName));
   const usedProviderInstances = new Set<string>(
@@ -1045,7 +1052,7 @@ function migrateLegacyProviderSettings(
     if (Array.isArray(blob)) continue;
     const driver = kind;
     const instanceId = defaultInstanceIdForDriver(driver);
-    if (skippedInstanceIds.has(instanceId)) continue;
+    if (heldInstanceIds.has(instanceId)) continue;
     const { enabled: rawEnabled, ...config } = blob as Record<string, unknown>;
     const existing = providerInstances[instanceId];
     if (existing !== undefined) {
@@ -1485,11 +1492,7 @@ const make = Effect.gen(function* () {
               settings,
               legacyProviders,
               yield* readProviderHistory,
-              new Set(
-                skippedProviderInstances.topLevel.flatMap(([key, entries]) =>
-                  key === "providerInstances" ? entries.map(([id]) => id) : [],
-                ),
-              ),
+              skippedInstanceIds(skippedProviderInstances.topLevel),
             ),
       ),
     );
@@ -1960,7 +1963,7 @@ const make = Effect.gen(function* () {
                 new ServerSettingsError({
                   settingsPath,
                   operation: "read-file",
-                  cause: "Invalid provider instance keys",
+                  cause: "Invalid provider entries",
                 }),
             ),
           )

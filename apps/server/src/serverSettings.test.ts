@@ -2884,6 +2884,7 @@ it.effect(
       }
 
       delete afterSave.providerInstances?.[longId];
+      afterSave.providerInstances![badValueId] = { driver: "codex", enabled: true };
       delete afterSave.providerModelPreferences?.[badPrefId];
       delete afterSave.textGenerators?.[badGenId];
       delete afterSave.projectSettingsOverrides?.[projectId]?.providerInstances?.[longId];
@@ -2894,6 +2895,12 @@ it.effect(
         yield* fs.readFileString(config.settingsPath),
       ) as RawSettingsJson;
       assert.isUndefined(afterManualRepair.providerInstances?.[longId]);
+      assert.deepEqual(afterManualRepair.providerInstances?.[badValueId], {
+        driver: "codex",
+        enabled: true,
+        config: legacyCodex,
+      });
+      assert.isUndefined(afterManualRepair.providers);
       assert.isUndefined(afterManualRepair.providerModelPreferences?.[badPrefId]);
       assert.isUndefined(afterManualRepair.textGenerators?.[badGenId]);
       assert.isUndefined(
