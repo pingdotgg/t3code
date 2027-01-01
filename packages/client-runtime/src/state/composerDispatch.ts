@@ -65,6 +65,30 @@ export function alternateComposerDispatchAction(
   }) as ActiveTurnComposerAction;
 }
 
+const SEND_REPEAT_STOP_GUARD_MS = 500;
+// Wider than the jitter of a double click or double tap, narrower than the button Stop appears in.
+const SEND_REPEAT_STOP_GUARD_DISTANCE = 10;
+
+export interface ComposerPress {
+  readonly at: number;
+  readonly x: number;
+  readonly y: number;
+  /** The input that pressed, such as mouse, pen or touch. */
+  readonly source: string | null;
+}
+
+/**
+ * Stop takes Send's place once the draft is sent. A press on it repeats the send when the same
+ * input lands in the same spot this soon after; any other press was aimed at Stop.
+ */
+export function stopPressRepeatsSend(send: ComposerPress, stop: ComposerPress): boolean {
+  return (
+    stop.at - send.at < SEND_REPEAT_STOP_GUARD_MS &&
+    stop.source === send.source &&
+    Math.hypot(stop.x - send.x, stop.y - send.y) <= SEND_REPEAT_STOP_GUARD_DISTANCE
+  );
+}
+
 /** The composer runs these drafts itself, so they never queue for or steer a running turn. */
 export function composerRunsDraftLocally(input: {
   readonly text: string;

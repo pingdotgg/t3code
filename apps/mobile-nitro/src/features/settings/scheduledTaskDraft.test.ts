@@ -140,6 +140,25 @@ describe("scheduledTaskDraft", () => {
     });
   });
 
+  it("keeps a value put back to what the form opened with once it was changed elsewhere", () => {
+    const opened = editorSession(task);
+    const elsewhere = {
+      ...task,
+      title: "Morning report",
+      runtimeMode: "approval-required",
+    } satisfies ScheduledTask;
+    const edited = rebaseScheduledTaskEditorSession(
+      { ...opened, draft: { ...opened.draft, title: "Team summary" } },
+      elsewhere,
+    );
+    const restored = { ...edited, draft: { ...edited.draft, title: opened.draft.title } };
+    // Any task's run sends the list again.
+    expect(rebaseScheduledTaskEditorSession(restored, { ...elsewhere }).draft).toMatchObject({
+      title: opened.draft.title,
+      runtimeMode: "approval-required",
+    });
+  });
+
   it("keeps a checkout saved elsewhere out of a project chosen here", () => {
     const rooted = {
       ...task,

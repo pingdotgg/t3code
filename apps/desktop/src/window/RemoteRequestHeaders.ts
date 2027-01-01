@@ -8,6 +8,7 @@ const REMOTE_REQUEST_URL_PATTERNS = ["http://*/*", "https://*/*", "ws://*/*", "w
 export interface MainWindowRequestHeaderPolicy {
   readonly desktopOrigin: string;
   readonly mainWebContentsId: number;
+  readonly appVersion: string;
   readonly clerkFrontendApiHostname?: string | undefined;
   readonly devServerOrigin?: string | undefined;
   readonly isDevelopment: boolean;
@@ -69,37 +70,60 @@ function hasExactDesktopOriginHeader(
   return matched;
 }
 
-function shouldPreserveOriginHeader(policy: MainWindowRequestHeaderPolicy, url: URL): boolean {
-  const hostname = normalizeHostname(url.hostname);
-  if (
+function isClerkFrontendApiHostname(policy: MainWindowRequestHeaderPolicy, url: URL): boolean {
+  return (
     policy.clerkFrontendApiHostname !== undefined &&
-    hostname === normalizeHostname(policy.clerkFrontendApiHostname)
-  ) {
-    return true;
-  }
+    normalizeHostname(url.hostname) === normalizeHostname(policy.clerkFrontendApiHostname)
+  );
+}
+
+// Clerk names a session after this header. Same format as @clerk/electron's `userAgent` option, which
+// would also change the app-wide fallback that preview sessions derive their Chrome User-Agent from.
+function withClerkUserAgent(
+  requestHeaders: Record<string, string>,
+  appVersion: string,
+): Record<string, string> {
+  return Object.fromEntries(
+    Object.entries(requestHeaders).map(([name, value]) => [
+      name,
+      name.toLowerCase() === "user-agent"
+        ? value.replace(/^(Mozilla\/5\.0 \([^)]*\)) .*$/, `$1 Gecko/20100101 T3Code/${appVersion}`)
+        : value,
+    ]),
+  );
+}
+
+function shouldPreserveOriginHeader(policy: MainWindowRequestHeaderPolicy, url: URL): boolean {
   if (!policy.isDevelopment) return false;
   if (policy.devServerOrigin !== undefined && toHttpOrigin(url) === policy.devServerOrigin) {
     return true;
   }
-  return isLoopbackHostname(hostname);
+  return isLoopbackHostname(normalizeHostname(url.hostname));
 }
 
 /**
  * Strips Electron's synthetic `Origin` (`t3code://app`) and `Sec-Fetch-*` headers on outbound
  * main-window requests so origin-checking reverse proxies treat Desktop like native T3 clients.
+ * Requests to Clerk keep both and name T3 Code in `User-Agent`.
  */
-export function stripDesktopOriginHeaders(
+export function rewriteMainWindowRequestHeaders(
   policy: MainWindowRequestHeaderPolicy,
   details: MainWindowRequestHeaderDetails,
 ): Record<string, string> | undefined {
   if (details.webContentsId !== policy.mainWebContentsId) return undefined;
   if (isSubframe(details)) return undefined;
+
+  const parsedUrl = URL.parse(details.url);
+  if (parsedUrl === null) return undefined;
+
+  if (isClerkFrontendApiHostname(policy, parsedUrl)) {
+    return withClerkUserAgent(details.requestHeaders, policy.appVersion);
+  }
+
   if (!hasExactDesktopOriginHeader(details.requestHeaders, policy.desktopOrigin)) {
     return undefined;
   }
-
-  const parsedUrl = URL.parse(details.url);
-  if (parsedUrl === null || shouldPreserveOriginHeader(policy, parsedUrl)) {
+  if (shouldPreserveOriginHeader(policy, parsedUrl)) {
     return undefined;
   }
 
@@ -119,7 +143,7 @@ export function installMainWindowRemoteRequestHeaderPolicy(
   session.webRequest.onBeforeSendHeaders(
     { urls: REMOTE_REQUEST_URL_PATTERNS },
     (details, callback) => {
-      const requestHeaders = stripDesktopOriginHeaders(policy, details);
+      const requestHeaders = rewriteMainWindowRequestHeaders(policy, details);
       callback(requestHeaders === undefined ? {} : { requestHeaders });
     },
   );
