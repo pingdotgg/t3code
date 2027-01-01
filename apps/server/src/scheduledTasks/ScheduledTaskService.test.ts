@@ -1820,54 +1820,84 @@ it.effect("a fresh-session task launches one thread, then starts each later run 
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
+const withContinueTask = <E>(
+  options: {
+    readonly afterLaunch?: (
+      service: ScheduledTaskService.ScheduledTaskService["Service"],
+      sql: SqlClient.SqlClient,
+    ) => Effect.Effect<void, E>;
+  },
+  body: (context: {
+    readonly service: ScheduledTaskService.ScheduledTaskService["Service"];
+    readonly sql: SqlClient.SqlClient;
+    readonly launched: Effect.Effect<ReadonlyArray<ThreadId>>;
+  }) => Effect.Effect<void, E>,
+) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const launches = yield* Ref.make<ReadonlyArray<ThreadId>>([]);
+    const afterLaunch = yield* Ref.make<Effect.Effect<void>>(Effect.void);
+    const layer = makeScheduledTaskServiceLayer({
+      sql,
+      decorateLaunch: (real) => ({
+        ...real,
+        launch: (input) =>
+          Effect.tap(real.launch(input), ({ threadId }) =>
+            Ref.update(launches, (all) => [...all, threadId]).pipe(
+              Effect.andThen(Ref.getAndSet(afterLaunch, Effect.void)),
+              Effect.flatten,
+            ),
+          ),
+      }),
+    });
+    yield* Effect.gen(function* () {
+      yield* (yield* ProjectService.ProjectService).create({
+        commandId: CommandId.make("create-project"),
+        projectId: continueTask.projectId,
+        title: "Test",
+        workspaceRoot: process.cwd(),
+      });
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      yield* service.upsert(continueTask);
+      if (options.afterLaunch !== undefined) {
+        yield* Ref.set(afterLaunch, options.afterLaunch(service, sql).pipe(Effect.orDie));
+      }
+      yield* body({ service, sql, launched: Ref.get(launches) });
+    }).pipe(Effect.provide(layer));
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory));
+
+const continueTask = {
+  id: ScheduledTaskId.make("task:first-binding-fails"),
+  title: "Triage",
+  prompt: "Triage new issues",
+  enabled: true,
+  schedule: { type: "interval", everyMs: 60_000 },
+  projectId: ProjectId.make("project:test"),
+  threadMode: "continue",
+  workspaceStrategy: { type: "root" },
+  modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+  runtimeMode: "full-access",
+  interactionMode: "default",
+} as const;
+
+// RAISE(FAIL) keeps the DELETE, so only the first write of the thread fails.
+const failFirstThreadWrite = (sql: SqlClient.SqlClient) =>
+  sql`CREATE TABLE failing_writes AS SELECT 1 AS pending`.pipe(
+    Effect.andThen(sql`CREATE TRIGGER fail_once BEFORE UPDATE OF thread_id ON scheduled_tasks
+      WHEN EXISTS (SELECT 1 FROM failing_writes)
+      BEGIN DELETE FROM failing_writes; SELECT RAISE(FAIL, 'database or disk is full'); END`),
+  );
+
 it.effect.each(["scheduled", "manual"] as const)(
   "a continue task keeps the thread of its first %s run after storing it failed once",
   (trigger) =>
-    Effect.gen(function* () {
-      const sql = yield* SqlClient.SqlClient;
-      const projectId = ProjectId.make("project:test");
-      const launches = yield* Ref.make<ReadonlyArray<ThreadId>>([]);
-      const layer = makeScheduledTaskServiceLayer({
-        sql,
-        decorateLaunch: (real) => ({
-          ...real,
-          launch: (input) =>
-            Effect.tap(real.launch(input), ({ threadId }) =>
-              Ref.update(launches, (all) => [...all, threadId]),
-            ),
-        }),
-      });
-      yield* Effect.gen(function* () {
-        yield* (yield* ProjectService.ProjectService).create({
-          commandId: CommandId.make("create-project"),
-          projectId,
-          title: "Test",
-          workspaceRoot: process.cwd(),
-        });
-        const service = yield* ScheduledTaskService.ScheduledTaskService;
-        const { task } = yield* service.upsert({
-          id: ScheduledTaskId.make("task:first-binding-fails"),
-          title: "Triage",
-          prompt: "Triage new issues",
-          enabled: true,
-          schedule: { type: "interval", everyMs: 60_000 },
-          projectId,
-          threadMode: "continue",
-          workspaceStrategy: { type: "root" },
-          modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
-          runtimeMode: "full-access",
-          interactionMode: "default",
-        });
-        // RAISE(FAIL) keeps the DELETE, so only the first write of the thread fails.
-        yield* sql`CREATE TABLE failing_writes AS SELECT 1 AS pending`;
-        yield* sql`CREATE TRIGGER fail_once BEFORE UPDATE OF thread_id ON scheduled_tasks
-          WHEN EXISTS (SELECT 1 FROM failing_writes)
-          BEGIN DELETE FROM failing_writes; SELECT RAISE(FAIL, 'database or disk is full'); END`;
-
+    withContinueTask({}, ({ service, sql, launched }) =>
+      Effect.gen(function* () {
+        yield* failFirstThreadWrite(sql);
         let storedThreadId: string | null | undefined;
         if (trigger === "manual") {
-          yield* service.runNow({ id: task.id });
-          storedThreadId = (yield* service.runNow({ id: task.id })).task.threadId;
+          yield* service.runNow({ id: continueTask.id });
+          storedThreadId = (yield* service.runNow({ id: continueTask.id })).task.threadId;
         } else {
           yield* TestClock.adjust("66 seconds");
           const succeeded = yield* service.subscribeList().pipe(
@@ -1877,12 +1907,50 @@ it.effect.each(["scheduled", "manual"] as const)(
           storedThreadId = Option.getOrThrow(succeeded).tasks[0]?.threadId;
         }
         assert.lengthOf(yield* sql`SELECT 1 FROM failing_writes`, 0);
+        const threads = yield* launched;
+        assert.lengthOf(threads, 1);
+        assert.equal(storedThreadId, threads[0]);
+      }),
+    ),
+);
 
-        const launched = yield* Ref.get(launches);
-        assert.lengthOf(launched, 1);
-        assert.equal(storedThreadId, launched[0]);
-      }).pipe(Effect.provide(layer));
-    }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+it.effect("a continue task keeps running in its first thread while storing it keeps failing", () =>
+  withContinueTask({}, ({ service, sql, launched }) =>
+    Effect.gen(function* () {
+      yield* sql`CREATE TRIGGER disk_full BEFORE UPDATE OF thread_id ON scheduled_tasks
+        BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END`;
+      const first = yield* service.runNow({ id: continueTask.id });
+      assert.equal(first.task.lastRunStatus, "succeeded");
+      const second = yield* service.runNow({ id: continueTask.id });
+      assert.equal(second.threadId, first.threadId);
+      yield* sql`DROP TRIGGER disk_full`;
+
+      const third = yield* service.runNow({ id: continueTask.id });
+      assert.lengthOf(yield* launched, 1);
+      assert.equal(third.task.threadId, first.threadId);
+    }),
+  ),
+);
+
+it.effect("a destination cleared during the first launch stays cleared when storing fails", () =>
+  withContinueTask(
+    {
+      // Saving writes the thread too, so the failure is set up after it.
+      afterLaunch: (service, sql) =>
+        service
+          .upsert({ ...continueTask, threadId: null, unbindThread: true })
+          .pipe(Effect.andThen(failFirstThreadWrite(sql)), Effect.asVoid),
+    },
+    ({ service, sql, launched }) =>
+      Effect.gen(function* () {
+        const first = yield* service.runNow({ id: continueTask.id });
+        assert.equal(first.task.lastRunStatus, "succeeded");
+        assert.equal(first.task.threadId, null);
+        assert.lengthOf(yield* sql`SELECT 1 FROM failing_writes`, 0);
+        yield* service.runNow({ id: continueTask.id });
+        assert.lengthOf(yield* launched, 2);
+      }),
+  ),
 );
 
 it.effect("a launch that fails because the project is gone records that reason", () =>

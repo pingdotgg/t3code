@@ -644,6 +644,21 @@ export const layer = Layer.effect(
       ReadonlyMap<ScheduledTaskId, ReadonlyArray<number>>
     >(new Map());
     const activeRuns = yield* Ref.make<ReadonlySet<ScheduledTaskId>>(new Set());
+    // First threads the database refused to store, kept so the next run continues in them.
+    // An entry without a thread is a launch in flight. Saving another destination removes it.
+    const unstoredFirstThreads = yield* Ref.make<
+      ReadonlyMap<
+        ScheduledTaskId,
+        Pick<ScheduledTask, "createdAt" | "projectId"> & { readonly threadId: ThreadId | null }
+      >
+    >(new Map());
+    const forgetFirstThread = (id: ScheduledTaskId) =>
+      Ref.update(unstoredFirstThreads, (threads) => {
+        if (!threads.has(id)) return threads;
+        const next = new Map(threads);
+        next.delete(id);
+        return next;
+      });
     // Notifications re-emit the full list; slow subscribers need only the newest dirty signal.
     const changesPubSub = yield* PubSub.sliding<void>(1);
     const dueTasks = DueHint.make();
@@ -1138,20 +1153,18 @@ export const layer = Layer.effect(
             : null;
     });
 
-    const storeFirstThread = (task: ScheduledTask, threadId: ThreadId) => sql`
-      UPDATE scheduled_tasks SET thread_id = ${threadId}
-      WHERE task_id = ${task.id} AND created_at = ${task.createdAt}
-        AND project_id = ${task.projectId}
-        AND thread_id IS NULL AND thread_mode != 'new_thread'
-    `;
-
     // The run already started the thread, so a failed write does not fail it: this returns
-    // false and the run's completion stores the thread instead.
+    // false and the caller decides whether to store the thread later.
     // A thread deleted before the binding landed already ran its task cleanup, so apply that
     // cleanup here; a later deletion finds the binding. An unconfirmed lookup keeps the binding.
     const bindThread = Effect.fn("ScheduledTaskService.bindThread")(
       function* (task: ScheduledTask, threadId: ThreadId) {
-        yield* storeFirstThread(task, threadId);
+        yield* sql`
+          UPDATE scheduled_tasks SET thread_id = ${threadId}
+          WHERE task_id = ${task.id} AND created_at = ${task.createdAt}
+            AND project_id = ${task.projectId}
+            AND thread_id IS NULL AND thread_mode != 'new_thread'
+        `;
         yield* threadManagement.getThreadShell(threadId).pipe(
           Effect.flatMap((shell) =>
             shell === null || shell.deletedAt != null ? deleteForThread(threadId) : Effect.void,
@@ -1167,6 +1180,33 @@ export const layer = Layer.effect(
           Effect.as(false),
         ),
       ),
+    );
+
+    const withUnstoredFirstThread = Effect.fn("ScheduledTaskService.withUnstoredFirstThread")(
+      function* (task: ScheduledTask) {
+        const first = (yield* Ref.get(unstoredFirstThreads)).get(task.id);
+        if (
+          first === undefined ||
+          first.threadId === null ||
+          task.threadId !== null ||
+          first.createdAt !== task.createdAt ||
+          first.projectId !== task.projectId
+        ) {
+          return task;
+        }
+        const shell = yield* threadManagement
+          .getThreadShell(first.threadId)
+          .pipe(Effect.orElseSucceed(() => undefined));
+        if (shell === null || shell?.deletedAt != null) {
+          yield* forgetFirstThread(task.id);
+          return task;
+        }
+        if (yield* bindThread(task, first.threadId)) {
+          yield* forgetFirstThread(task.id);
+          yield* notifyChanged;
+        }
+        return { ...task, threadId: first.threadId };
+      },
     );
 
     // A dispatch is recorded once accepted; the turn can still fail, so follow it (from the
@@ -1623,7 +1663,8 @@ export const layer = Layer.effect(
           }
           return { task, threadId: null, dispatchFailed: false };
         }
-        const { task: active, pendingMessageId } = found;
+        const { pendingMessageId } = found;
+        const active = yield* withUnstoredFirstThread(found.task);
         if (
           webhook !== undefined &&
           (yield* sql`SELECT 1 FROM scheduled_task_webhook_pending WHERE delivery_id = ${webhook.deliveryId} AND state = 'completed'`.pipe(
@@ -1898,6 +1939,16 @@ export const layer = Layer.effect(
               }),
             );
 
+        // Webhook runs recover a missing first thread from their receipt when they complete.
+        const keepsFirstThread =
+          webhook === undefined && boundThreadId === null && threadMode !== "new_thread";
+        if (keepsFirstThread) {
+          const { createdAt, projectId } = active;
+          yield* Ref.update(unstoredFirstThreads, (threads) =>
+            new Map(threads).set(active.id, { createdAt, projectId, threadId: null }),
+          );
+        }
+
         // Capture defects and interrupts too so dispatch failures still reach markCompleted.
         const dispatch =
           boundThreadId === null
@@ -1958,6 +2009,19 @@ export const layer = Layer.effect(
             : Exit.succeed({ threadId: receipt.aggregate_id, queued: false, bound: true });
         const runSucceeded = result._tag === "Success";
         if (webhook !== undefined && runSucceeded) yield* Ref.set(webhook.dispatched, true);
+        if (keepsFirstThread) {
+          const unstored = runSucceeded && !result.value.bound ? result.value.threadId : null;
+          const kept =
+            unstored !== null &&
+            (yield* Ref.modify(unstoredFirstThreads, (threads) => {
+              const launch = threads.get(active.id);
+              return launch === undefined
+                ? [false, threads]
+                : [true, new Map(threads).set(active.id, { ...launch, threadId: unstored })];
+            }));
+          // Kept out of the completion transaction: failing again must not undo the run's record.
+          if (!kept || (yield* bindThread(active, unstored))) yield* forgetFirstThread(active.id);
+        }
         const completedAt = yield* localNow;
         const lastRunStatus = runSucceeded ? ("succeeded" as const) : ("failed" as const);
         const lastRunError = runSucceeded ? null : dispatchErrorMessage(result.cause);
@@ -1979,13 +2043,6 @@ export const layer = Layer.effect(
             yield* sql`UPDATE scheduled_tasks SET thread_id = ${recoveredWebhookThread}
               WHERE task_id = ${task.id} AND thread_id IS NULL
                 AND last_run_webhook_delivery_id = ${webhook.deliveryId}`;
-          }
-          // Only after a failed bind: an edit may have unbound a thread that was stored. A thread
-          // deleted since then already ran its task cleanup, so it must not be stored.
-          if (runSucceeded && !result.value.bound) {
-            yield* sql`${storeFirstThread(active, result.value.threadId)} AND EXISTS (
-              SELECT 1 FROM orchestration_v2_projection_threads
-              WHERE thread_id = ${result.value.threadId} AND deleted_at IS NULL)`;
           }
           const [row] = yield* getRows(task.id);
           const current = row === undefined ? null : yield* decodeRow(row, origin);
@@ -2540,6 +2597,14 @@ export const layer = Layer.effect(
               : taskError("Could not save schedule task.", { taskId: id, cause }),
           ),
         );
+      if (
+        saved.threadId !== null ||
+        input.unbindThread === true ||
+        saved.threadMode === "new_thread" ||
+        saved.projectId !== initial?.projectId
+      ) {
+        yield* forgetFirstThread(id);
+      }
       yield* notifyChanged;
       return { task: saved };
     });
@@ -2770,9 +2835,10 @@ export const layer = Layer.effect(
       return { task: result.task };
     });
 
-    const forgetWebhookTask = (id: ScheduledTaskId) =>
+    const forgetDeletedTask = (id: ScheduledTaskId) =>
       Effect.all(
         [
+          forgetFirstThread(id),
           Ref.update(webhookRateWindows, (windows) => {
             const next = new Map(windows);
             next.delete(id);
@@ -2804,7 +2870,7 @@ export const layer = Layer.effect(
 
     const deleteTask: ScheduledTaskService["Service"]["delete"] = (input) =>
       deleteRow(input.id).pipe(
-        Effect.andThen(forgetWebhookTask(input.id)),
+        Effect.andThen(forgetDeletedTask(input.id)),
         Effect.andThen(notifyChanged),
         Effect.as({ id: input.id }),
       );
@@ -2844,7 +2910,7 @@ export const layer = Layer.effect(
             taskError("Could not delete thread's schedule tasks.", { cause }),
           ),
         );
-      yield* Effect.forEach(removed, ({ task_id }) => forgetWebhookTask(task_id), {
+      yield* Effect.forEach(removed, ({ task_id }) => forgetDeletedTask(task_id), {
         discard: true,
       });
       if (removed.length > 0 || cancelled.length > 0) yield* notifyChanged;
