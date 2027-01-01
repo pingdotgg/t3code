@@ -734,6 +734,19 @@ describe("inline code entry", () => {
     return editor;
   }
 
+  it.each([
+    ["foo`bar", "``foo`bar``"],
+    ["`users`", "`` `users` ``"],
+    ["const s = ``hi``", "``` const s = ``hi`` ```"],
+  ])("preserves literal backticks when toggling code on %s", (text, expected) => {
+    const editor = editorFor();
+    editor.chain().insertContent({ type: "text", text }).selectAll().toggleCode().run();
+    const { doc, selection } = editor.state;
+    expect(serializeEditorDoc(doc).value).toBe(expected);
+    expect(serializeSelection(doc, selection.from, selection.to)).toBe(expected);
+    expect(roundTrip(expected).value).toBe(expected);
+  });
+
   function type(editor: Editor, text: string) {
     for (const ch of text) {
       const { from, to } = editor.state.selection;

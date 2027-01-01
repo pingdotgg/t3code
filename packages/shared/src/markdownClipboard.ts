@@ -1,3 +1,4 @@
+import { inlineCodeDelimiters } from "./composerCodeFence.ts";
 import { scriptNumber } from "./scriptNumber.ts";
 import { UNFINISHED_DRIVE_PATH } from "./markdownLinks.ts";
 import { markdownMathRanges } from "./markdownMath.ts";
@@ -87,15 +88,8 @@ function isBlockCodeElement(element: Element, content: string): boolean {
 }
 
 function wrapInlineCode(code: string): string {
-  const longestRun = [...(code.match(/`+/g) ?? [])].reduce(
-    (max, run) => Math.max(max, run.length),
-    0,
-  );
-  const fence = "`".repeat(Math.max(1, longestRun + (longestRun > 0 ? 1 : 0)));
-  // CommonMark strips one edge space from content that has both and isn't all spaces.
-  const spaceEdges = code.startsWith(" ") && code.endsWith(" ") && /[^ ]/.test(code);
-  const pad = spaceEdges || code.startsWith("`") || code.endsWith("`") ? " " : "";
-  return `${fence}${pad}${code}${pad}${fence}`;
+  const { open, close } = inlineCodeDelimiters(code);
+  return open + code + close;
 }
 
 function codeFenceFor(code: string): string {
