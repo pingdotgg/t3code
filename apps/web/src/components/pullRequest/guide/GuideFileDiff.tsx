@@ -7,7 +7,6 @@ import {
   type SelectedLineRange,
 } from "@pierre/diffs";
 import { FileDiff } from "@pierre/diffs/react";
-import { useState } from "react";
 
 import { useRenderedAppearance } from "~/hooks/useTheme";
 import { useDiffThemeName } from "~/lib/diffRendering";
@@ -24,8 +23,8 @@ import type { PendingReviewComment } from "../pullRequestReviewStore";
 import {
   commentDraftFor,
   GuideCommentDraft,
-  type CommentDraft,
   type ExcerptCommenting,
+  useGuideCommentDraft,
 } from "./GuideExcerpt";
 
 interface FileAnnotation {
@@ -47,7 +46,8 @@ export function GuideFileDiff({
   const m = useMessages();
   const resolvedTheme = useRenderedAppearance();
   const diffThemeName = useDiffThemeName(resolvedTheme);
-  const [draft, setDraft] = useState<CommentDraft | null>(null);
+  const commentDraft = useGuideCommentDraft(JSON.stringify([commenting?.draftKey, path]), file);
+  const { draft } = commentDraft;
   // Loading the unchanged lines rewrites the diff it is given; the excerpts read the same file
   // as a patch, so this view expands a copy of its own.
   const expandable = cloneFileDiffMetadata(file);
@@ -84,7 +84,7 @@ export function GuideFileDiff({
 
   const beginComment = (range: SelectedLineRange | null, explainInvalidSelection = false) => {
     const next = commentDraftFor(file, range, commenting);
-    if (next !== null) setDraft(next);
+    if (next !== null) commentDraft.open(next);
     else if (explainInvalidSelection && range !== null) explainUnanchoredReviewSelection(m);
   };
   const interactive = commenting !== null && draft === null;
@@ -125,8 +125,8 @@ export function GuideFileDiff({
                 path={path}
                 file={file}
                 draft={draft}
+                commentDraft={commentDraft}
                 commenting={commenting}
-                onClose={() => setDraft(null)}
               />
             ) : null}
           </div>

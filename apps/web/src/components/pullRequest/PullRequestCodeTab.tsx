@@ -62,7 +62,6 @@ import {
   useEffectEvent,
   useRef,
   useState,
-  type ComponentProps,
   type ReactNode,
 } from "react";
 import { mSource, msg, T, useGT, useMessages, Var, plural, part, select } from "gt-react";
@@ -119,12 +118,12 @@ import { useAtomCommand } from "~/state/use-atom-command";
 import { ChatMarkdownAssetImage } from "../chat/ChatMarkdownMedia";
 import { DiffPanelLoadingState } from "../DiffPanelShell";
 import { useDiffWorkerPool, useDiffWorkerPoolReady } from "../DiffWorkerPoolProvider";
-import { DiffCommentAnnotation } from "../diffs/DiffCommentAnnotation";
 import { DiffFileTree } from "../diffs/DiffFileTree";
 import { getDiffHeaderFileKey } from "../diffs/diffHeaderClick";
 import { FileExplorerPane } from "../files/FileExplorerPane";
 import { useCodeViewFileReveal } from "../diffs/useCodeViewFileReveal";
 import { useCodeViewScrollRestore } from "../diffs/useCodeViewScrollRestore";
+import { LineCommentDraft, type UnsentLineComments } from "../diffs/LineCommentDraft";
 import { useHideTestFiles } from "../diffs/useHideTestFiles";
 import { diffFileTreeEntries } from "../diffs/diffFileTree.logic";
 import { StyledDiffCodeView } from "../diffs/StyledDiffCodeView";
@@ -441,27 +440,7 @@ interface DraftAnchor {
   readonly range: SelectedLineRange;
 }
 
-// The viewer remounts a file's annotations when a refresh re-keys it, so draft text lives outside.
-const draftCommentTexts = new WeakMap<DraftAnchor, string>();
-
-function PullRequestDraftCommentAnnotation({
-  draft,
-  ...props
-}: Omit<ComponentProps<typeof DiffCommentAnnotation>, "text" | "onTextChange"> & {
-  readonly draft: DraftAnchor;
-}) {
-  const [text, setText] = useState(() => draftCommentTexts.get(draft) ?? "");
-  return (
-    <DiffCommentAnnotation
-      {...props}
-      text={text}
-      onTextChange={(next) => {
-        setText(next);
-        draftCommentTexts.set(draft, next);
-      }}
-    />
-  );
-}
+const unsentReviewComments: UnsentLineComments<DraftAnchor> = new Map();
 
 export interface PullRequestAgentSelectionInput {
   readonly comment: ReviewCommentContext;
@@ -559,7 +538,6 @@ function PullRequestCodeTab({
     id: string;
     range: SelectedLineRange;
   } | null>(null);
-  const [draft, setDraft] = useState<DraftAnchor | null>(null);
   const [threadPending, setThreadPending] = useState(false);
   const [orphansOpen, setOrphansOpen] = useState(false);
   // Scope slices before reset to prevent using a previous pull request's data or cursor.
@@ -578,6 +556,8 @@ function PullRequestCodeTab({
   // The panel keeps this mounted across pull requests, so an open composer would otherwise
   // survive the switch and attach its comment to whichever one is on screen when it is sent.
   const [stateScopeKey, setStateScopeKey] = useState(scopeKey);
+  const [restored, setRestored] = useState(() => unsentReviewComments.get(scopeKey));
+  const [draft, setDraft] = useState<DraftAnchor | null>(restored?.anchor ?? null);
   const [folds, setFoldsState] = useState(
     () => foldsByScopeKey.get(scopeKey) ?? EMPTY_PULL_REQUEST_DIFF_FOLDS,
   );
@@ -600,7 +580,9 @@ function PullRequestCodeTab({
   if (stateScopeKey !== scopeKey) {
     setStateScopeKey(scopeKey);
     setLastViewedFoldKey(null);
-    setDraft(null);
+    const unsent = unsentReviewComments.get(scopeKey);
+    setRestored(unsent);
+    setDraft(unsent?.anchor ?? null);
     setSelectedLines(null);
     setFoldsState(foldsByScopeKey.get(scopeKey) ?? EMPTY_PULL_REQUEST_DIFF_FOLDS);
     setVisibleCommitCount(COMMIT_PAGE_SIZE);
@@ -897,13 +879,16 @@ function PullRequestCodeTab({
     draftFile !== undefined && sourceContentVersion(draftFile) === draft?.fileVersion
       ? buildFileDiffRenderKey(draftFile)
       : null;
-  if (draft !== null && draftFileKey === null) {
-    // Never attach the draft to lines of a changed file; one missing mid-refresh may come back.
-    if (draftFile !== undefined || (loadedSlices.length > 0 && nextCursor === null)) {
-      setDraft(null);
-      setSelectedLines(null);
-    }
-  }
+  // Never show the draft on lines of a changed file. Another comment would erase it, so that waits
+  // while the draft's file may still load.
+  const isDraftOpen =
+    draft !== null &&
+    (draftFileKey !== null ||
+      (draftFile === undefined && (loadedSlices.length === 0 || nextCursor !== null)));
+  const markedLines =
+    draft !== null && draftFileKey !== null
+      ? { id: draftFileKey, range: draft.range }
+      : selectedLines;
   const filePaths = files.map((file) => resolveFileDiffPath(file));
   const omittedFileStats = new Map(
     loadedSlices.flatMap((slice) =>
@@ -1238,6 +1223,7 @@ function PullRequestCodeTab({
       if (explainInvalidSelection) explainUnanchoredReviewSelection(messages);
       return;
     }
+    unsentReviewComments.delete(scopeKey);
     setDraft({
       identityKey: buildFileDiffIdentityKey(file),
       fileVersion: sourceContentVersion(file),
@@ -1331,8 +1317,8 @@ function PullRequestCodeTab({
           )
         : loadDiffFiles(fileDiff),
     ),
-    enableGutterUtility: canSelectLines && draft === null && !withheldRefetching,
-    enableLineSelection: canSelectLines && draft === null && !withheldRefetching,
+    enableGutterUtility: canSelectLines && !isDraftOpen && !withheldRefetching,
+    enableLineSelection: canSelectLines && !isDraftOpen && !withheldRefetching,
     onGutterUtilityClick: useStableCallback(beginComment),
     // A gutter click also ends a selection, so only the selection explains a missing anchor.
     onLineSelectionEnd: useStableCallback(
@@ -1490,12 +1476,15 @@ function PullRequestCodeTab({
           />
         ))}
         {draft && canSelectLines ? (
-          <PullRequestDraftCommentAnnotation
-            draft={draft}
+          <LineCommentDraft
+            key={scopeKey}
+            unsent={unsentReviewComments}
+            viewKey={scopeKey}
+            restored={restored}
+            anchor={draft}
             environmentId={environmentId}
             projectId={reference.projectId}
             ownerKey={JSON.stringify([environmentId, reviewKey, draft])}
-            kind="draft"
             rangeLabel={`${draft.path}:${getReviewPositionAnchor(draft.position).line}`}
             completionScope={canCommentOnLines ? completionScope : null}
             submitLabel={canCommentOnLines ? gt`Add to review` : gt`Add to agent`}
@@ -2219,7 +2208,7 @@ function PullRequestCodeTab({
             viewerRef={attachCodeView}
             onScroll={codeViewScroll.onScroll}
             items={items}
-            selectedLines={selectedLines}
+            selectedLines={markedLines}
             onSelectedLinesChange={setSelectedLines}
             options={diffViewOptions}
             renderCodeViewFooter={renderCodeViewFooter}
