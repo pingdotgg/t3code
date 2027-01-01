@@ -18,12 +18,7 @@ import {
 import type { ProviderMaintenanceManagedAction } from "@t3tools/provider-core/server/maintenance";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import {
-  NodeRuntimeUnavailableError,
-  nodeRuntimeUnavailableMessage,
-  resolveNodeExecutable,
-  resolveSelfInvocation,
-} from "@t3tools/shared/nodeRuntime";
+import { resolveSelfInvocation } from "@t3tools/shared/nodeRuntime";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
 import * as Digest from "effect/crypto/Digest";
 import type * as SecureRandom from "effect/crypto/SecureRandom";
@@ -66,16 +61,16 @@ import { isLauncherExecutable } from "../localBinaryProbe.ts";
 import { brokenRuntimeError } from "../providerCompatibility.ts";
 import * as AntigravityUsage from "./AntigravityUsage.ts";
 import {
-  ANTIGRAVITY_HELPER_RESOURCE_MESSAGE,
-  AntigravityHelperResourceError,
   antigravityAuthConfigIssue,
   antigravityAuthLabel,
   antigravityAuthUsesBrowser,
   buildAntigravityAcpSpawnInput,
   isAntigravitySignInRequiredError,
   prepareAntigravityProfile,
+  readAntigravityRuntimeIdentity,
   resolveAntigravityInstanceDirectories,
   splitSessionEnvironment,
+  verifyAntigravityBrowserSuppression,
   type AntigravityAuthConfig,
 } from "../antigravityAuthSupport.ts";
 import type { AntigravityAcpRuntimeInput } from "../acp/AntigravityAcpSupport.ts";
@@ -117,8 +112,6 @@ import { discoverAntigravitySkills, resolveAntigravityUserHome } from "./Antigra
 
 const DRIVER = ProviderDriverKind.make("antigravity");
 const decodeSettings = Schema.decodeSync(AntigravitySettings);
-const isNodeRuntimeUnavailableError = Schema.is(NodeRuntimeUnavailableError);
-const isAntigravityHelperResourceError = Schema.is(AntigravityHelperResourceError);
 const isAcpRequestError = Schema.is(AcpErrors.AcpRequestError);
 const isProviderSetupError = Schema.is(ProviderSetupError);
 const isAcpErrorDetails = Schema.is(Schema.Struct({ details: Schema.String }));
@@ -440,6 +433,12 @@ export const AntigravityDriver: ProviderDriver<
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
     const host = yield* ProviderHost.ProviderHost;
     const selfInvocation = yield* resolveSelfInvocation();
+    const initialRuntimeIdentity = yield* readAntigravityRuntimeIdentity(
+      selfInvocation.command,
+    ).pipe(
+      Effect.provideService(FileSystem.FileSystem, fileSystem),
+      Effect.provideService(Path.Path, path),
+    );
     const driverScope = yield* Effect.scope;
     const installation = yield* AntigravityInstallation.AntigravityInstallation;
     const loggers = yield* ProviderEventLoggers.ProviderEventLoggers;
@@ -655,6 +654,14 @@ export const AntigravityDriver: ProviderDriver<
         }),
     });
 
+    const toProfileSetupError = (cause: AcpErrors.AcpTransportError) =>
+      new ProviderSetupError({
+        instanceId,
+        operation: "start",
+        detail: cause.detail ?? "Antigravity browser suppression could not be verified.",
+        cause,
+      });
+
     const prepareSpawn = Effect.fn("AntigravityDriver.prepareSpawn")(function* (
       cwd: string,
       baseEnv: NodeJS.ProcessEnv,
@@ -690,29 +697,15 @@ export const AntigravityDriver: ProviderDriver<
       const profile = yield* prepareAntigravityProfile({
         profileDirectory,
         baseEnv: processEnvironment,
+        platform: hostPlatform,
         auth,
         userHome,
+        initialRuntimeIdentity,
       }).pipe(
         Effect.provideService(FileSystem.FileSystem, fileSystem),
         Effect.provideService(Path.Path, path),
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-        Effect.mapError((cause) =>
-          isNodeRuntimeUnavailableError(cause.cause)
-            ? new ProviderSetupError({
-                instanceId,
-                operation: "start",
-                detail: nodeRuntimeUnavailableMessage("Antigravity sign-in"),
-                cause,
-              })
-            : isAntigravityHelperResourceError(cause.cause)
-              ? new ProviderSetupError({
-                  instanceId,
-                  operation: "start",
-                  detail: ANTIGRAVITY_HELPER_RESOURCE_MESSAGE,
-                  cause,
-                })
-              : cause,
-        ),
+        Effect.mapError(toProfileSetupError),
       );
       // Read after the profile is prepared: on Windows that copies the user's current mcp_config.json.
       const { readAntigravityProfileMcpNames } = yield* loadAcpSupport;
@@ -1200,19 +1193,16 @@ export const AntigravityDriver: ProviderDriver<
         pathCompatible: executable.source === "path" && executable.version !== null,
         pathMaintenance,
       };
-      // Every session's profile needs Node.js for its browser helper; see prepareAntigravityProfile.
-      yield* resolveNodeExecutable("Antigravity sign-in", processEnvironment).pipe(
+      // Every session's profile preflights the browser-suppression helper; verify it on health checks too.
+      yield* verifyAntigravityBrowserSuppression({
+        baseEnv: processEnvironment,
+        platform: hostPlatform,
+        initialRuntimeIdentity,
+      }).pipe(
         Effect.provideService(FileSystem.FileSystem, fileSystem),
         Effect.provideService(Path.Path, path),
-        Effect.mapError(
-          (cause) =>
-            new ProviderSetupError({
-              instanceId,
-              operation: "start",
-              detail: nodeRuntimeUnavailableMessage("Antigravity sign-in"),
-              cause,
-            }),
-        ),
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        Effect.mapError(toProfileSetupError),
       );
       return {
         protocolVersion: 1,

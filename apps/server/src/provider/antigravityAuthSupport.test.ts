@@ -8,6 +8,7 @@ import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
+import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as AcpErrors from "effect-acp/errors";
@@ -27,6 +28,7 @@ import {
   parseAntigravityAuthorizationUrl,
   prepareAntigravityProfile,
   splitSessionEnvironment,
+  verifyAntigravityBrowserSuppression,
 } from "./antigravityAuthSupport.ts";
 
 const authorizationUrl =
@@ -449,6 +451,62 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
       // The trace renders failures this way.
       expect(Cause.pretty(Cause.fail(error))).toContain("EAGAIN");
     }),
+  );
+
+  it.effect(
+    "suggests restarting T3 Code when a macOS app bundle helper dies silently with SIGKILL",
+    () =>
+      Effect.gen(function* () {
+        const appExecutable =
+          "/Applications/T3 Code (Nightly).app/Contents/MacOS/T3 Code (Nightly)";
+        const makeSignaledSpawner = (stderrText: string) =>
+          ChildProcessSpawner.make(() =>
+            Effect.succeed(
+              ChildProcessSpawner.makeHandle({
+                pid: ChildProcessSpawner.ProcessId(999),
+                stdin: Sink.drain,
+                stdout: Stream.empty,
+                stderr: stderrText ? Stream.fromIterable([encode(stderrText)]) : Stream.empty,
+                all: Stream.empty,
+                exitCode: Effect.fail(
+                  PlatformError.systemError({
+                    _tag: "Unknown",
+                    module: "ChildProcess",
+                    method: "exitCode",
+                    cause: new Error("SIGKILL"),
+                  }),
+                ),
+                exitStatus: Effect.succeed({ _tag: "Signaled", signal: "SIGKILL" }),
+                isRunning: Effect.succeed(false),
+                kill: () => Effect.void,
+                unref: Effect.succeed(Effect.void),
+                getInputFd: () => Sink.drain,
+                getOutputFd: () => Stream.empty,
+              }),
+            ),
+          );
+
+        const silentKill = yield* verifyAntigravityBrowserSuppression({ platform: "darwin" }).pipe(
+          Effect.provideService(HostProcess.IsExecutable, false),
+          Effect.provideService(HostProcess.ExecutablePath, appExecutable),
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, makeSignaledSpawner("")),
+          Effect.flip,
+        );
+        expect(silentKill.detail).toBe(
+          "Antigravity browser suppression could not be verified because the T3 Code app changed on disk. Restart T3 Code and retry.",
+        );
+
+        const noisyKill = yield* verifyAntigravityBrowserSuppression({ platform: "darwin" }).pipe(
+          Effect.provideService(HostProcess.IsExecutable, false),
+          Effect.provideService(HostProcess.ExecutablePath, appExecutable),
+          Effect.provideService(
+            ChildProcessSpawner.ChildProcessSpawner,
+            makeSignaledSpawner("killed by user\n"),
+          ),
+          Effect.flip,
+        );
+        expect(noisyKill.detail).toBe("Antigravity browser suppression could not be verified.");
+      }),
   );
 
   it.effect("preflights the no-browser helper and creates private directories only", () =>

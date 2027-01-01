@@ -1,11 +1,14 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
+import { ProviderSessionId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
+import { knownProviderFailureMessage } from "@t3tools/provider-core/server/failure";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
@@ -107,10 +110,12 @@ const makeHarness = Effect.fn("AntigravityRuntimeHealthTest.makeHarness")(functi
   if (!instance.refreshModels) return yield* Effect.die("Antigravity model refresh is missing");
   return {
     fs,
+    root,
     executable,
     target,
     versionFile,
     writeRuntime,
+    instance,
     refresh: instance.refreshModels,
     check: instance.snapshot.refresh,
   };
@@ -176,4 +181,103 @@ it.layer(layerTest)("external Antigravity runtime health", (it) => {
         expect(yield* h.check).toMatchObject({ status: "ready", version: "1.5.12" });
       }),
   );
+
+  for (const scenario of ["app replaced on disk", "helper failure"] as const) {
+    it.effect.skipIf(windowsHost)(
+      `marks Antigravity unavailable on refresh while preserving sign-in and models after ${scenario}`,
+      () =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const realNode = yield* HostProcess.ExecutablePath;
+          const appRoot = yield* fs.makeTempDirectoryScoped({ prefix: "t3-antigravity-app-" });
+          const appExecutable = path.join(appRoot, "T3 Code.app", "Contents", "MacOS", "T3 Code");
+          const flagFile = path.join(appRoot, "break-helper");
+          yield* fs.makeDirectory(path.dirname(appExecutable), { recursive: true });
+          yield* fs.writeFileString(
+            path.join(appRoot, "T3 Code.app", "Contents", "Info.plist"),
+            "<plist>v1</plist>",
+          );
+          const writeAppExecutable = (body: string) =>
+            fs
+              .writeFileString(appExecutable, body)
+              .pipe(Effect.andThen(fs.chmod(appExecutable, 0o755)));
+          yield* writeAppExecutable(
+            [
+              "#!/bin/sh",
+              `if [ -f ${shellQuote(flagFile)} ]; then exit 1; fi`,
+              `exec ${shellQuote(realNode)} "$@"`,
+              "",
+            ].join("\n"),
+          );
+
+          yield* Effect.gen(function* () {
+            const h = yield* makeHarness("path", false);
+            yield* h.refresh();
+            const before = yield* h.check;
+            expect(before).toMatchObject({
+              status: "ready",
+              installed: true,
+              auth: { status: "authenticated" },
+            });
+            expect(before.models.length).toBeGreaterThan(0);
+
+            if (scenario === "app replaced on disk") {
+              yield* fs.remove(appExecutable);
+              yield* writeAppExecutable("#!/bin/sh\nexit 1\n");
+            } else {
+              yield* fs.writeFileString(flagFile, "1");
+            }
+
+            const expectedMessage =
+              scenario === "app replaced on disk"
+                ? "Antigravity browser suppression could not be verified because the T3 Code app changed on disk. Restart T3 Code and retry."
+                : "Antigravity browser suppression could not be verified.";
+
+            const probed = yield* h.check;
+            expect(probed).toMatchObject({
+              status: "error",
+              installed: true,
+              auth: { status: "authenticated" },
+              models: before.models,
+              message: expectedMessage,
+            });
+
+            const refreshFailure = yield* h.refresh().pipe(Effect.flip);
+            expect(refreshFailure.detail).toBe(expectedMessage);
+
+            const after = yield* h.check;
+            expect(after).toMatchObject({
+              status: "error",
+              installed: true,
+              auth: { status: "authenticated" },
+              models: before.models,
+              message: expectedMessage,
+            });
+
+            const openFailure = yield* h.instance.orchestrationAdapter
+              .openSession({
+                threadId: ThreadId.make("thread-antigravity-helper-broken"),
+                providerSessionId: ProviderSessionId.make(
+                  "provider-session-antigravity-helper-broken",
+                ),
+                modelSelection: {
+                  instanceId: h.instance.instanceId,
+                  model: before.models[0]!.slug,
+                },
+                runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy.make({
+                  runtimeMode: "full-access",
+                  interactionMode: "default",
+                  cwd: h.root,
+                }),
+              })
+              .pipe(Effect.scoped, Effect.flip);
+            expect(knownProviderFailureMessage(openFailure)).toBe(expectedMessage);
+          }).pipe(
+            Effect.provideService(HostProcess.ExecutablePath, appExecutable),
+            Effect.provideService(HostProcess.IsExecutable, false),
+          );
+        }),
+    );
+  }
 });
