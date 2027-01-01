@@ -261,24 +261,24 @@ export const autoPullProjects = Effect.fn("autoPullProjects")(function* (
 ) {
   const git = yield* GitVcsDriver.GitVcsDriver;
   const workflow = yield* GitWorkflowService.GitWorkflowService;
-  const workspaceRoots = [
-    ...new Set(
-      projects
-        .filter(
-          (project) =>
-            !project.archivedAt &&
-            resolveProjectSettings(settings, project.id).settings.defaultAutoPull,
-        )
-        .map((project) => project.workspaceRoot),
-    ),
-  ];
-  // A project turned back on is checked on the next pass, not after its old wait.
+  const workspaceRoots = new Set(
+    projects
+      .filter(
+        (project) =>
+          !project.archivedAt &&
+          resolveProjectSettings(settings, project.id).settings.defaultAutoPull,
+      )
+      .map((project) => project.workspaceRoot),
+  );
+  // A root that sat out a pass (turned off or archived) is checked at once when it returns.
   for (const root of pacing?.roots.keys() ?? []) {
-    if (!workspaceRoots.includes(root)) pacing?.roots.delete(root);
+    if (!workspaceRoots.has(root)) pacing?.roots.delete(root);
   }
   const passStartedAtMs = yield* Clock.currentTimeMillis;
   const dueRoots = pacing
-    ? workspaceRoots.filter((cwd) => (pacing.roots.get(cwd)?.retryAtMs ?? 0) <= passStartedAtMs)
+    ? [...workspaceRoots].filter(
+        (cwd) => (pacing.roots.get(cwd)?.retryAtMs ?? 0) <= passStartedAtMs,
+      )
     : workspaceRoots;
 
   yield* Effect.forEach(
