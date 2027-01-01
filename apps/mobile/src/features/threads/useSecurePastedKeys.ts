@@ -1,3 +1,4 @@
+import { leadingBoundary } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import {
   pastedSecretReference,
   pastedSecretReferenceFiles,
@@ -61,10 +62,13 @@ export function useSecurePastedKeys(input: {
     // discarding the draft aborts the operation so a late result stays out of it.
     const operation = startComposerDraftOperation(draftKey);
     setComposerContextImporting(draftKey, true);
+    // The draft can move to another machine while the dialog is up.
+    const environmentId =
+      getComposerDraftSnapshot(draftKey).project?.environmentId ?? input.environmentId;
     const storeAll = async () => {
       for (const secret of paste.secrets) {
         const result = await storeKey({
-          environmentId: input.environmentId,
+          environmentId,
           input: { threadId: input.threadId, value: secret.value },
         });
         if (result._tag !== "Success") {
@@ -75,22 +79,20 @@ export function useSecurePastedKeys(input: {
         taken.add(name);
         references.push(pastedSecretReference(name, result.value.file));
       }
-    };
-    await storeAll().finally(() => {
-      setComposerContextImporting(draftKey, false);
-      operation.finish();
-    });
-    if (operation.signal.aborted) return;
-    if (references.length > 0) {
-      const before = removed[caret - 1];
-      const prefix = before !== undefined && !/\s/u.test(before) ? " " : "";
+      // Before the hold ends, so the draft cannot change machine in between.
+      if (references.length === 0 || operation.signal.aborted) return;
+      const prefix = leadingBoundary(removed, caret);
       insertComposerDraftText(draftKey, `${prefix}${references.join(" ")} `, {
         text: removed,
         start: caret,
         end: caret,
       });
-    }
-    if (failed) {
+    };
+    await storeAll().finally(() => {
+      setComposerContextImporting(draftKey, false);
+      operation.finish();
+    });
+    if (failed && !operation.signal.aborted) {
       Dialog.alert(
         gt`Could not save the secret. Try again.`,
         gt`The key was taken out of your draft. Paste it again to retry.`,

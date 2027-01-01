@@ -838,15 +838,21 @@ export function sortPullRequestGroups<Entry extends PullRequestListEntry>(
   );
 }
 
-export function withDiffStat<
-  Entry extends PullRequestListEntry & { readonly environmentId: string },
->(
-  entry: Entry,
-  statsByRow: ReadonlyMap<string, { readonly additions: number; readonly deletions: number }>,
-): Entry {
+const diffStatRows = new WeakMap<EnvironmentPullRequestEntry, EnvironmentPullRequestEntry>();
+
+/** The same row while its counts match, so list updates do not re-render every measured row. */
+export function withDiffStat(
+  entry: EnvironmentPullRequestEntry,
+  statsByRow: PullRequestDiffStats,
+): EnvironmentPullRequestEntry {
   if (entry.additions !== 0 || entry.deletions !== 0) return entry;
   const stat = readPullRequestDiffStat(statsByRow, entry);
-  return stat === undefined ? entry : { ...entry, ...stat };
+  if (stat === undefined) return entry;
+  const held = diffStatRows.get(entry);
+  if (held?.additions === stat.additions && held.deletions === stat.deletions) return held;
+  const row = { ...entry, ...stat };
+  diffStatRows.set(entry, row);
+  return row;
 }
 
 export interface PullRequestListOverride {
@@ -1057,7 +1063,7 @@ export function findProjectForRepository<
   return scoped ?? candidates[0];
 }
 
-export const UNDATED_PULL_REQUEST_UPDATED_AT = "1970-01-01T00:00:00.000Z";
+import { UNDATED_PULL_REQUEST_UPDATED_AT } from "./pullRequestSnapshotStorage";
 
 // The live summary wins; null in it is an explicit clear, absent falls back to the saved snapshot.
 export function linkedPullRequestRowDetails(

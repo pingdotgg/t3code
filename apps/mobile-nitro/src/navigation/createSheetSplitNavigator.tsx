@@ -75,6 +75,8 @@ export interface SheetSplitNavigationOptions extends SplitNavigationOptions {
   readonly presentation?: Presentation;
   /** A sheet's heights as fractions of the largest, smallest first; 1 is full height. */
   readonly sheetDetents?: readonly number[];
+  /** On Android, the sheet is only as tall as its page when that is shorter. */
+  readonly sheetFitsContent?: boolean;
   readonly sharedElementId?: string;
 }
 
@@ -471,6 +473,16 @@ function SheetSplitNavigator({
     setMountedInspector(nextMountedInspector);
   }
 
+  // Android's empty detail has no button for a hidden sidebar, and the tab bar hides with it.
+  const sidebarStranded =
+    Platform.OS === "android" &&
+    rootDetailKey === null &&
+    !splitLayout.isCollapsed &&
+    splitLayout.displayMode === "detailOnly";
+  useLayoutEffect(() => {
+    if (sidebarStranded) split.showSidebar();
+  }, [split, sidebarStranded]);
+
   const showSidebar = useCallback(() => split.showSidebar(), [split]);
   const hideSidebar = useCallback(() => split.hideSidebar(), [split]);
   const showInspector = useCallback(() => {
@@ -756,13 +768,13 @@ function SheetSplitNavigator({
               detents={Platform.OS === "ios" ? [0.6, 1] : [0.6, 0.95]}
               onDismiss={hideInspector}
             >
-              <InspectorSheetStack
+              <SingleScreenStack
                 title={inspectorTitle}
                 headerShown={inspectorHeaderShown}
                 headerTintColor={focusedDescriptor.options.headerTintColor}
               >
                 {inspectorSheetContent}
-              </InspectorSheetStack>
+              </SingleScreenStack>
             </PresentedGroup>
           ) : null}
           {presented.map((routes) => {
@@ -774,6 +786,7 @@ function SheetSplitNavigator({
                 key={root.key}
                 presentation={options.presentation ?? "formSheet"}
                 detents={options.sheetDetents ?? []}
+                fitsContent={options.sheetFitsContent === true}
                 onDismiss={() => dismissGroup(root.key)}
               >
                 {sheetStackOf(routes)}
@@ -786,8 +799,8 @@ function SheetSplitNavigator({
   );
 }
 
-/** Single-screen native navigation stack inside a presented inspector bottom sheet. */
-function InspectorSheetStack(props: {
+/** Single-screen native navigation stack inside a `PresentedGroup`, for its title bar. */
+export function SingleScreenStack(props: {
   readonly title: string;
   readonly headerShown: boolean;
   readonly headerTintColor?: SheetSplitNavigationOptions["headerTintColor"];
@@ -804,7 +817,7 @@ function InspectorSheetStack(props: {
   return (
     <NativeStackHost stack={stack} layout={{ flex: 1 }}>
       <StackScreen
-        key="inspector-sheet-root"
+        key="root"
         title={props.title}
         headerShown={props.headerShown}
         headerTintColor={props.headerTintColor}

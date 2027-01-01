@@ -41,6 +41,7 @@ vi.mock("react-native", () => ({
     },
   },
 }));
+vi.mock("../lib/launchSettled", () => ({ whenLaunchFresh: () => Promise.resolve() }));
 vi.mock("../connection/runtime", async () => {
   const { Atom } = await import("effect/reactivity");
   const Layer = await import("effect/Layer");
