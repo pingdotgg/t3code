@@ -303,7 +303,7 @@ const SIDE_CHAT_CONTEXT_MAX_CHARS = 8_000;
 
 const SIDE_CHAT_DIGEST_PAGE_SIZE = 32;
 
-/** The item types `summarizeDeltaItem` renders. */
+/** The item types `summarizeDeltaItem` renders, and the wakes `readAgentReports` does. */
 const SIDE_CHAT_DIGEST_TYPES = [
   "user_message",
   "assistant_message",
@@ -311,6 +311,7 @@ const SIDE_CHAT_DIGEST_TYPES = [
   "file_change",
   "checkpoint",
   "handoff",
+  "notification",
 ] as const satisfies ReadonlyArray<OrchestrationV2TurnItem["type"]>;
 
 export interface SideChatDigestLine {
@@ -319,42 +320,92 @@ export interface SideChatDigestLine {
 }
 
 /**
+ * Lines for the saved reports of the agents a wake is about that `reported` lacks, newest first.
+ * Delegated tasks go by task id: one in a linked environment has no child thread here.
+ */
+const readAgentReports = Effect.fn("orchestrationV2.contextHandoff.readAgentReports")(function* (
+  projectionStore: Pick<ProjectionStoreV2Shape, "getThreadRecords">,
+  threadId: ThreadId,
+  wake: Extract<OrchestrationV2TurnItem, { readonly type: "notification" }>,
+  reported: Set<string | null>,
+) {
+  const { source, threads = [] } = wake;
+  // An update is a question or progress, not a report.
+  if (wake.outcome === "updated" || source.kind === "system") return [];
+  const delegated = source.kind === "delegated_task";
+  const child = "childThreadId" in source && source.childThreadId ? [source.childThreadId] : [];
+  const { subagents } = yield* projectionStore.getThreadRecords(
+    threadId,
+    ["subagents"],
+    delegated
+      ? { subagentIds: source.taskIds }
+      : { subagentChildThreadIds: [...child, ...threads.map((thread) => thread.threadId)] },
+  );
+  const lines: Array<string> = [];
+  for (const agent of subagents.toReversed()) {
+    const key = delegated ? agent.id : agent.childThreadId;
+    // A workflow saves only that it completed.
+    if (agent.workflow !== undefined || !agent.result?.trim() || reported.has(key)) continue;
+    reported.add(key);
+    const thread = agent.remoteChild
+      ? `${agent.remoteChild.threadId} (environmentId ${agent.remoteChild.environmentId})`
+      : agent.childThreadId;
+    lines.push(
+      `- Background agent "${compactText(agent.title ?? agent.prompt, 80)}" [${agent.status}] in child thread ${thread}: ${compactText(agent.result)}`,
+    );
+  }
+  return lines;
+});
+
+/**
  * Digest lines for the visible parent items of `runIds`, oldest first. Reads newest first and
  * stops once the lines fill the context cap, so parent history past the cap is never loaded.
+ * `summarizedForkRunId` is a fork point whose history reaches the side chat without its wake.
  */
 export const readSideChatDigest = Effect.fn("orchestrationV2.contextHandoff.readSideChatDigest")(
   function* (
-    projectionStore: Pick<ProjectionStoreV2Shape, "getTurnItemTail">,
+    projectionStore: Pick<ProjectionStoreV2Shape, "getTurnItemTail" | "getThreadRecords">,
     source: ForkHistorySource,
     runIds: ReadonlyArray<RunId | null>,
+    summarizedForkRunId?: RunId,
   ) {
     const lines: Array<SideChatDigestLine> = [];
+    const reported = new Set<string | null>();
     let size = 0;
-    let before: Pick<OrchestrationV2TurnItem, "ordinal" | "id"> | undefined;
-    while (true) {
-      const page = yield* projectionStore.getTurnItemTail(source.thread.id, {
-        runIds,
-        types: SIDE_CHAT_DIGEST_TYPES,
-        limit: SIDE_CHAT_DIGEST_PAGE_SIZE,
-        before,
-      });
-      for (const item of visibleConversationItems(source, page)) {
-        const line = summarizeDeltaItem(item);
-        if (line === null) continue;
-        // A truncated line is a V8 slice that keeps the item's whole text alive. The copy lets the
-        // page go, so large messages do not pile up across pages.
-        lines.push({
-          runId: item.runId,
-          line: Buffer.from(line, "utf16le").toString("utf16le"),
+    const forkWake = summarizedForkRunId === undefined ? [] : [summarizedForkRunId];
+    for (const selection of [
+      { runIds, types: SIDE_CHAT_DIGEST_TYPES },
+      { runIds: forkWake, types: ["notification"] as const },
+    ]) {
+      let before: Pick<OrchestrationV2TurnItem, "ordinal" | "id"> | undefined;
+      while (true) {
+        const page = yield* projectionStore.getTurnItemTail(source.thread.id, {
+          ...selection,
+          limit: SIDE_CHAT_DIGEST_PAGE_SIZE,
+          before,
         });
-        size += line.length + 1;
-        // The line that crosses the cap stays in, so the formatter still reports the truncation.
-        if (size >= SIDE_CHAT_CONTEXT_MAX_CHARS) return lines.reverse();
+        for (const item of visibleConversationItems(source, page)) {
+          for (const line of item.type === "notification"
+            ? yield* readAgentReports(projectionStore, source.thread.id, item, reported)
+            : [summarizeDeltaItem(item)]) {
+            if (line === null) continue;
+            // A truncated line is a V8 slice that keeps the item's whole text alive. The copy lets
+            // the page go, so large messages do not pile up across pages.
+            lines.push({
+              runId: item.runId,
+              line: Buffer.from(line, "utf16le").toString("utf16le"),
+            });
+            size += line.length + 1;
+            // The line that crosses the cap stays in, so the formatter still reports the truncation.
+            if (size >= SIDE_CHAT_CONTEXT_MAX_CHARS) return lines.reverse();
+          }
+        }
+        const oldest = page.at(-1);
+        if (oldest === undefined || page.length < SIDE_CHAT_DIGEST_PAGE_SIZE) break;
+        before = { ordinal: oldest.ordinal, id: oldest.id };
       }
-      const oldest = page.at(-1);
-      if (oldest === undefined || page.length < SIDE_CHAT_DIGEST_PAGE_SIZE) return lines.reverse();
-      before = { ordinal: oldest.ordinal, id: oldest.id };
     }
+    return lines.reverse();
   },
 );
 
