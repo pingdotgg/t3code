@@ -284,6 +284,7 @@ import * as StorageCleanup from "./storageCleanup.ts";
 import * as TerminalManager from "./terminal/Manager.ts";
 import { makePrepareTerminalLaunch } from "./workspace/restoreMissingWorktree.ts";
 import { terminalOutputStream, withOutputWindow } from "./terminal/OutputProtocol.ts";
+import { batchRpcFrames } from "./rpcFrameSocket.ts";
 import { withSocketHeartbeat } from "./socketHeartbeat.ts";
 import * as ServerBrowser from "./preview/ServerBrowser.ts";
 import * as DeviceService from "./device/DeviceService.ts";
@@ -5262,9 +5263,11 @@ export const makeWsRoute = <E, R>(
           // wrapped through the request it reads.
           Object.create(request, {
             upgrade: {
-              value: Effect.map(request.upgrade, (socket) =>
-                withSocketHeartbeat(splitFrames ? splitLargeSocketFrames(socket) : socket),
-              ),
+              value: Effect.map(request.upgrade, (socket) => {
+                // Not before: a refused upgrade leaves the connection to requests for other routes.
+                batchRpcFrames(NodeHttpServerRequest.toIncomingMessage(request).socket);
+                return withSocketHeartbeat(splitFrames ? splitLargeSocketFrames(socket) : socket);
+              }),
             },
           }),
         ),

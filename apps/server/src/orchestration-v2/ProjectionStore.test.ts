@@ -2311,6 +2311,47 @@ it.effect(
       yield* assertCount(1);
       yield* emitSubagentItem("b", "completed", ThreadId.make("thread:running-subagent-count:b"));
       yield* assertCount(undefined);
+
+      const workflowThreadId = ThreadId.make("thread:running-subagent-count:workflow");
+      yield* emitSubagentItem("workflow", "running", workflowThreadId);
+      for (const [states, expected] of [
+        [["completed", "running", "queued", "running"], 3],
+        [["completed", "completed"], 1],
+      ] as const) {
+        yield* store.apply({
+          id: EventId.make(`event:running-subagent-count:workflow:${expected}`),
+          type: "subagent.updated",
+          threadId,
+          runId: activeRun.id,
+          occurredAt: at,
+          payload: {
+            id: NodeId.make("node:running-subagent-count:workflow"),
+            threadId,
+            runId: activeRun.id,
+            parentNodeId: NodeId.make("node:running-subagent-count:root"),
+            origin: "provider_native",
+            createdBy: "agent",
+            driver,
+            providerInstanceId,
+            providerThreadId: null,
+            childThreadId: workflowThreadId,
+            nativeTaskRef: null,
+            prompt: "Workflow",
+            title: "Workflow",
+            model: null,
+            workflow: {
+              phases: [],
+              agents: states.map((state, index) => ({ index, label: `agent ${index}`, state })),
+            },
+            status: "running",
+            result: null,
+            startedAt: at,
+            completedAt: null,
+            updatedAt: at,
+          },
+        });
+        yield* assertCount(expected);
+      }
     }).pipe(Effect.provide(layerTest)),
 );
 
@@ -2481,6 +2522,32 @@ const threadWorktreePathsIncludeArchivedOnRequest = Effect.gen(function* () {
       [ThreadId.make("thread:archived")]: "Title for thread:archived",
     },
   );
+
+  // A settle script may delete what a thread with an unknown worktree still uses.
+  const project = ProjectId.make("project:worktree-paths");
+  const elsewhere = ProjectId.make("project:elsewhere");
+  const damaged = [ThreadId.make("thread:active"), ThreadId.make("thread:local")];
+  const unknownIn = (projectId: ProjectId) =>
+    store
+      .getWorktreeUse(projectId, "/worktrees/none", () => false)
+      .pipe(Effect.map(({ unknownThreadIds }) => [...unknownThreadIds].sort()));
+  assert.deepEqual(yield* unknownIn(project), []);
+  yield* sql`UPDATE orchestration_v2_projection_threads SET payload_json = '{}'
+    WHERE project_id = ${project}`;
+  // Without a stored project, the threads count for every project.
+  assert.deepEqual(yield* unknownIn(elsewhere), damaged);
+  yield* sql`INSERT INTO projection_projects
+    (project_id, title, workspace_root, scripts_json, created_at, updated_at)
+    VALUES (${project}, 'Worktree paths', '/worktree-paths', '[]', '', '')`;
+  for (const payload of ['{"worktreePath":', '{"worktreePath":" \\t"}']) {
+    yield* sql`UPDATE orchestration_v2_projection_threads SET payload_json = ${payload}
+      WHERE project_id = ${project}`;
+    assert.deepEqual(yield* unknownIn(project), damaged);
+  }
+  assert.deepEqual(yield* unknownIn(elsewhere), []);
+  // Later tests share this database.
+  yield* sql`DELETE FROM orchestration_v2_projection_threads WHERE project_id = ${project}`;
+  yield* sql`DELETE FROM projection_projects WHERE project_id = ${project}`;
 });
 
 const commandReadsSkipSettledLeafNodes = Effect.gen(function* () {
