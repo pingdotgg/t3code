@@ -5,6 +5,7 @@ import { graphemeCutIndex } from "@t3tools/shared/String";
 import {
   makeThreadPullRequests,
   pullRequestListLines,
+  type BranchPullRequest,
   type PullRequestListLine,
   type ThreadPullRequestBadge,
 } from "@t3tools/source-control-core/shared/threadPullRequests";
@@ -23,6 +24,9 @@ export {
   type ThreadPullRequestChain,
 } from "@t3tools/source-control-core/shared/threadPullRequests";
 
+const threadPullRequests = makeThreadPullRequests(sourceControlClients);
+const { branchPullRequestKeys, isBranchPullRequestLink } = threadPullRequests;
+
 export const {
   normalizeThreadPullRequestKey,
   legacyThreadPullRequestKey,
@@ -35,7 +39,7 @@ export const {
   threadPullRequestsOf,
   isThreadPullRequestDismissed,
   applyThreadPullRequestLinkUpdate,
-} = makeThreadPullRequests(sourceControlClients);
+} = threadPullRequests;
 
 export function threadPullRequestCountLabel(
   badge: ThreadPullRequestBadge,
@@ -49,7 +53,6 @@ export function threadPullRequestCountLabel(
 type ProjectThread = Parameters<typeof threadPullRequestsOf>[0] & { readonly projectId: string };
 
 const linkedKeysByThreads = new WeakMap<object, ReadonlySet<string>>();
-const branchPullRequestKeys = new WeakMap<object, string | null>();
 
 /** Lets an array whose rows carry the same links reuse an index built for another. */
 export function shareBranchPullRequestLinks(
@@ -67,7 +70,7 @@ export function shareBranchPullRequestLinks(
 export function isBranchPullRequestLinkedElsewhere(
   threads: ReadonlyArray<ProjectThread>,
   thread: ProjectThread & { readonly worktreePath: string | null },
-  pr: { readonly url: string; readonly number: number },
+  pr: BranchPullRequest,
 ): boolean {
   let linked = linkedKeysByThreads.get(threads);
   if (linked === undefined) {
@@ -83,15 +86,11 @@ export function isBranchPullRequestLinkedElsewhere(
   }
   // The number alone rules out most branch pull requests without parsing their URLs.
   if (thread.worktreePath !== null || !linked.has(`${thread.projectId}#${pr.number}`)) return false;
-  let key = branchPullRequestKeys.get(pr);
-  if (key === undefined) {
-    const parsed = sourceControlClients.parseChangeRequestUrl(pr.url)?.link;
-    branchPullRequestKeys.set(pr, (key = parsed ? threadPullRequestKeyOf(parsed) : null));
-  }
+  // Cached per pull request, so rows re-derived on each render do not parse its URL again.
+  const keys = branchPullRequestKeys(pr);
   return (
-    key !== null &&
-    linked.has(`${thread.projectId} ${key}`) &&
-    !threadPullRequestsOf(thread).some((link) => threadPullRequestKeyOf(link) === key)
+    keys.some((key) => linked.has(`${thread.projectId} ${threadPullRequestKeyOf(key)}`)) &&
+    !threadPullRequestsOf(thread).some((link) => isBranchPullRequestLink(link, pr))
   );
 }
 

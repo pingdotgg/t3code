@@ -3241,6 +3241,75 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
     }),
   );
 
+  it.effect("links a moved repository's branch PR once under either owner's URL", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const projectId = ProjectId.make("moved-pr-project");
+      yield* seedProject({
+        projectId,
+        title: "Moved project",
+        workspaceRoot: "/workspace/project",
+        defaultModelSelection: null,
+        createdAt: "2026-09-07T00:00:00.000Z",
+      });
+      // The checkout's remote still names the owner from before the transfer.
+      const branchPullRequest = {
+        projectId,
+        repository: "old/repo",
+        number: 42,
+        url: "https://github.com/new/repo/pull/42",
+      };
+      for (const owner of ["old", "new"]) {
+        const threadId = ThreadId.make(`moved-pr-${owner}`);
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make(`moved-pr-create-${owner}`),
+          threadId,
+          projectId,
+          title: "Moved PR",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: "feature",
+          worktreePath: null,
+        });
+        const { snapshotSequence } = yield* orchestrator.getShellSnapshot();
+        yield* orchestrator.dispatch({
+          type: "thread.pull-request.sync",
+          commandId: CommandId.make(`moved-pr-sync-${owner}`),
+          threadId,
+          projectId,
+          snapshotSequence,
+          expected: {
+            workspaceRoot: "/workspace/project",
+            branch: "feature",
+            worktreePath: null,
+            linkedPullRequest: null,
+            branchPullRequest: null,
+          },
+          branchPullRequest,
+        });
+        yield* orchestrator.dispatch({
+          type: "thread.pull-request.link",
+          commandId: CommandId.make(`moved-pr-link-${owner}`),
+          threadId,
+          host: "github.com",
+          repository: `${owner}/repo`,
+          number: 42,
+          url: `https://github.com/${owner}/repo/pull/42`,
+          source: "manual",
+        });
+        const { thread } = yield* orchestrator.getThreadProjection(threadId);
+        assert.deepEqual(
+          thread.pullRequests?.map((link) => link.repository),
+          [`${owner}/repo`],
+        );
+      }
+    }),
+  );
+
   it.effect("applies lifecycle commands idempotently and emits archive/removal shell deltas", () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;

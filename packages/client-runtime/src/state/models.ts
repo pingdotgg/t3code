@@ -412,7 +412,7 @@ export function presentThreadShell(
     pullRequests,
     linkedPullRequest: thread.linkedPullRequest ?? null,
     branchPullRequest:
-      branchPullRequest && !isThreadPullRequestDismissed(pullRequests, branchPullRequest.url)
+      branchPullRequest && !isThreadPullRequestDismissed(pullRequests, branchPullRequest)
         ? branchPullRequest
         : null,
     issues: thread.issues ?? [],

@@ -118,6 +118,8 @@ import {
   visibleThreadPullRequests,
   threadPullRequestKeysEqual,
   legacyThreadPullRequestKey,
+  branchPullRequestKeys,
+  isBranchPullRequestLink,
 } from "../sourceControl/threadPullRequests.ts";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { Quiescence } from "@t3tools/shared/Quiescence";
@@ -7031,22 +7033,26 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                   stack: null,
                 };
             const branch = thread.branchPullRequest;
-            const branchKey = branch ? legacyThreadPullRequestKey(branch) : null;
+            // Each name the branch's repository has: the checkout's can trail the host's.
+            const branchKeys = branch ? branchPullRequestKeys(branch) : [];
+            const branchKey = branchKeys[0];
             // A link hides the branch pull request, so the first one keeps it: always when the
             // user links, and for one opened here when it is in another repository, such as a
             // tracked one.
             const keepsBranchPullRequest =
               command.source === "manual" ||
               (command.source === "created" &&
-                branchKey !== null &&
-                (branchKey.host !== key.host || branchKey.repository !== key.repository));
+                branchKey !== undefined &&
+                branchKeys.every(
+                  (known) => known.host !== key.host || known.repository !== key.repository,
+                ));
             pullRequests = [
               ...(keepsBranchPullRequest &&
               branch &&
               branchKey &&
               visibleThreadPullRequests(links).length === 0 &&
-              !threadPullRequestKeysEqual(branchKey, key) &&
-              !links.some((entry) => threadPullRequestKeysEqual(entry, branchKey))
+              !isBranchPullRequestLink(key, branch) &&
+              !links.some((entry) => isBranchPullRequestLink(entry, branch))
                 ? [
                     {
                       ...branchKey,

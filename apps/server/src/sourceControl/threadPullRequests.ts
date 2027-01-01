@@ -11,5 +11,7 @@ export const {
   threadPullRequestKeyOf,
   resolveThreadPullRequestChains,
   threadPullRequestsOf,
+  branchPullRequestKeys,
+  isBranchPullRequestLink,
   applyThreadPullRequestLinkUpdate,
 } = makeThreadPullRequests(sourceControlDefinitions);

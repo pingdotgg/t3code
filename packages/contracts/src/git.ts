@@ -228,6 +228,9 @@ const VcsStatusChangeRequest = Schema.Struct({
   state: VcsStatusChangeRequestState,
   isDraft: Schema.optional(Schema.Boolean),
   updatedAt: Schema.optional(Schema.NullOr(Schema.String)),
+  // The checkout's name for the repository, set only when its remote URL predates a transfer or
+  // rename and so differs from the name in `url`. Links saved under either name are this one.
+  repository: Schema.optional(TrimmedNonEmptyString),
 });
 
 const VcsStatusLocalShape = {

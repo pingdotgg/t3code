@@ -14,6 +14,14 @@ type ThreadPullRequestKeySource = ThreadPullRequestKey & {
   readonly url?: string;
 };
 
+/** The pull request a checkout's branch has: a thread's saved one, or git status's. */
+export interface BranchPullRequest {
+  readonly url: string;
+  readonly number: number;
+  /** The checkout's name for the repository; a live status names it only when `url` differs. */
+  readonly repository?: string | undefined;
+}
+
 function isOpen(link: ThreadPullRequestLink): boolean {
   return link.snapshot === null || link.snapshot.state === "open";
 }
@@ -421,19 +429,48 @@ export function makeThreadPullRequests(
         ];
   }
 
+  const branchKeys = new WeakMap<BranchPullRequest, ReadonlyArray<ThreadPullRequestKey>>();
+
+  /**
+   * Every key a branch's pull request is known by. A checkout whose remote URL predates a
+   * transfer or rename names the repository differently from the host's URL, and links saved
+   * under either name are the same pull request.
+   */
+  function branchPullRequestKeys(pr: BranchPullRequest): ReadonlyArray<ThreadPullRequestKey> {
+    const cached = branchKeys.get(pr);
+    if (cached !== undefined) return cached;
+    const parsed = parse(pr.url);
+    const candidates: Array<ThreadPullRequestKeySource> = [];
+    if (pr.repository !== undefined) {
+      candidates.push(legacyThreadPullRequestKey({ ...pr, repository: pr.repository }));
+    }
+    if (parsed !== null && parsed.number === pr.number) {
+      candidates.push(parsed);
+      if (pr.repository !== undefined) candidates.push({ ...parsed, repository: pr.repository });
+    }
+    const keys: Array<ThreadPullRequestKey> = [];
+    for (const candidate of candidates) {
+      const key = normalizedKeyOf(candidate);
+      if (!keys.some((known) => threadPullRequestKeysEqual(known, key))) keys.push(key);
+    }
+    branchKeys.set(pr, keys);
+    return keys;
+  }
+
+  function isBranchPullRequestLink(link: ThreadPullRequestKeySource, pr: BranchPullRequest) {
+    return branchPullRequestKeys(pr).some((key) => threadPullRequestKeysEqual(link, key));
+  }
+
   /** Unlinking the branch's own pull request leaves a tombstone, so it no longer stands in. */
   function isThreadPullRequestDismissed(
     links: ReadonlyArray<ThreadPullRequestLink>,
-    url: string,
+    pr: BranchPullRequest,
   ): boolean {
     const tombstones = links.filter((link) => link.source === "stack-dismissed");
     if (tombstones.length === 0) return false;
-    const parsed = parse(url);
-    const target = url.toLowerCase();
+    const target = pr.url.toLowerCase();
     return tombstones.some(
-      (link) =>
-        link.url.toLowerCase() === target ||
-        (parsed !== null && threadPullRequestKeysEqual(link, parsed)),
+      (link) => link.url.toLowerCase() === target || isBranchPullRequestLink(link, pr),
     );
   }
 
@@ -465,6 +502,8 @@ export function makeThreadPullRequests(
     resolveThreadPullRequestChains,
     resolveThreadPullRequestBadge,
     threadPullRequestsOf,
+    branchPullRequestKeys,
+    isBranchPullRequestLink,
     isThreadPullRequestDismissed,
     applyThreadPullRequestLinkUpdate,
   };

@@ -9,6 +9,7 @@ import { threadSearchPullRequests } from "@t3tools/shared/threadPullRequests";
 import {
   applyThreadPullRequestLinkUpdate,
   isBranchPullRequestLinkedElsewhere,
+  isThreadPullRequestDismissed,
   legacyThreadPullRequestKey,
   linkedPullRequestMenuIcon,
   linkedPullRequestMenuTitle,
@@ -330,6 +331,56 @@ describe("isBranchPullRequestLinkedElsewhere", () => {
     expect(elsewhere(bystander, { ...owner, projectId: "other" })).toBe(false);
     expect(elsewhere(bystander, thread([link(42, { source: "stack" })]))).toBe(false);
     expect(elsewhere(bystander, thread([link(42, { source: "stack-dismissed" })]))).toBe(false);
+  });
+
+  it("recognizes a link saved before the repository changed owner", () => {
+    // The checkout's remote still names the old owner; the host's URL names the new one.
+    const saved = {
+      url: "https://github.com/new/repo/pull/42",
+      number: 42,
+      repository: "old/repo",
+    };
+    const underOldName = thread([
+      link(42, { repository: "old/repo", url: "https://github.com/old/repo/pull/42" }),
+    ]);
+    const underNewName = thread([
+      link(42, { repository: "new/repo", url: "https://github.com/new/repo/pull/42" }),
+    ]);
+    const bystander = thread([]);
+    for (const owner of [underOldName, underNewName]) {
+      const threads = [bystander, owner];
+      expect(isBranchPullRequestLinkedElsewhere(threads, bystander, saved)).toBe(true);
+      expect(isBranchPullRequestLinkedElsewhere(threads, owner, saved)).toBe(false);
+    }
+    const unrelated = thread([link(42, { repository: "other/repo" })]);
+    expect(isBranchPullRequestLinkedElsewhere([bystander, unrelated], bystander, saved)).toBe(
+      false,
+    );
+  });
+});
+
+describe("isThreadPullRequestDismissed", () => {
+  const tombstone = link(42, {
+    source: "stack-dismissed",
+    repository: "old/repo",
+    url: "https://github.com/old/repo/pull/42",
+  });
+  const moved = "https://github.com/new/repo/pull/42";
+
+  it("keeps a pull request unlinked after its repository changes owner", () => {
+    expect(
+      isThreadPullRequestDismissed([tombstone], { url: moved, number: 42, repository: "old/repo" }),
+    ).toBe(true);
+    expect(isThreadPullRequestDismissed([tombstone], { url: tombstone.url, number: 42 })).toBe(
+      true,
+    );
+  });
+
+  it("does not hide another repository's pull request with the same number", () => {
+    expect(isThreadPullRequestDismissed([tombstone], { url: moved, number: 42 })).toBe(false);
+    expect(
+      isThreadPullRequestDismissed([tombstone], { url: moved, number: 42, repository: "new/repo" }),
+    ).toBe(false);
   });
 });
 

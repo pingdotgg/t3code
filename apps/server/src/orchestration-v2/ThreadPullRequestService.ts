@@ -32,8 +32,8 @@ import { forkParked } from "../serverActivation.ts";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
 import { makeNoPullRequestRechecks } from "./noPullRequestRechecks.ts";
 import {
+  isBranchPullRequestLink,
   threadPullRequestKeyOf,
-  threadPullRequestKeysEqual,
   threadPullRequestsOf,
 } from "../sourceControl/threadPullRequests.ts";
 import * as Orchestrator from "./Orchestrator.ts";
@@ -77,10 +77,8 @@ function pullRequestMatchesProject(
   project: OrchestrationProjectShell,
 ): boolean {
   return (
-    pullRequest.repositoryKey !== null &&
     project.repositoryIdentity != null &&
-    sourceControlDefinitions.canonicalRepositoryKey(pullRequest.repositoryKey) ===
-      sourceControlDefinitions.canonicalRepositoryKey(project.repositoryIdentity.canonicalKey)
+    GitManager.branchPullRequestIsIn(pullRequest, project.repositoryIdentity.canonicalKey)
   );
 }
 
@@ -208,7 +206,7 @@ export const make = Effect.gen(function* () {
           // A link the user removed stays as a tombstone and is not added back.
           if (
             key === undefined ||
-            threadPullRequestsOf(thread).some((link) => threadPullRequestKeysEqual(link, key))
+            threadPullRequestsOf(thread).some((link) => isBranchPullRequestLink(link, detected))
           ) {
             return;
           }

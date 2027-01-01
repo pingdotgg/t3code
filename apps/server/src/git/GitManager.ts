@@ -584,6 +584,45 @@ function resolvePullRequestHeadIdentity(pr: PullRequestInfo): PullRequestHeadIde
   };
 }
 
+function isCheckoutsOwnPullRequest(
+  pr: Pick<PullRequestInfo, "isCrossRepository">,
+  headContext: Pick<BranchHeadContext, "isCrossRepository">,
+): boolean {
+  return !headContext.isCrossRepository && pr.isCrossRepository === false;
+}
+
+/**
+ * The checkout's name for its own pull request's repository, when its remote URL predates a
+ * transfer or rename and the host's URL names the repository differently.
+ */
+function checkoutRepositoryName(
+  pr: Pick<PullRequestInfo, "isCrossRepository" | "url">,
+  headContext: Pick<BranchHeadContext, "isCrossRepository" | "headRepositoryNameWithOwner">,
+): string | null {
+  const checkout = normalizeOptionalString(headContext.headRepositoryNameWithOwner);
+  const hosted = sourceControlDefinitions.parseChangeRequestUrl(pr.url)?.link.repository;
+  return checkout !== null &&
+    hosted !== undefined &&
+    isCheckoutsOwnPullRequest(pr, headContext) &&
+    checkout.toLowerCase() !== hosted.toLowerCase()
+    ? checkout
+    : null;
+}
+
+/** Whether the pull request is in the repository `canonicalKey` names, by the host's name or the checkout's. */
+export function branchPullRequestIsIn(
+  pullRequest: Pick<GitBranchPullRequest, "repositoryKey" | "repository">,
+  canonicalKey: string,
+): boolean {
+  const { repositoryKey, repository } = pullRequest;
+  if (repositoryKey === null) return false;
+  const expected = sourceControlDefinitions.canonicalRepositoryKey(canonicalKey);
+  const host = repositoryKey.slice(0, repositoryKey.indexOf("/"));
+  return [repositoryKey, ...(repository === undefined ? [] : [`${host}/${repository}`])].some(
+    (key) => sourceControlDefinitions.canonicalRepositoryKey(key) === expected,
+  );
+}
+
 export function matchesBranchHeadContext(
   pr: PullRequestInfo,
   headContext: Pick<
@@ -595,14 +634,17 @@ export function matchesBranchHeadContext(
     return false;
   }
 
+  // A same-repo PR's head is the repository the host listed it from; the remote URL may
+  // still carry that repository's owner or name from before a transfer or rename.
+  if (isCheckoutsOwnPullRequest(pr, headContext)) {
+    return true;
+  }
+
   const expectedHead = resolveExpectedHeadIdentity(headContext);
   const pullRequestHead = resolvePullRequestHeadIdentity(pr);
-  // A same-repo PR's head is the repository the host listed it from; the remote URL may
-  // still carry that repository's name from before a rename.
-  const isSameRepository = !headContext.isCrossRepository && pr.isCrossRepository === false;
 
   if (expectedHead.repositoryNameWithOwner) {
-    if (pullRequestHead.repositoryNameWithOwner && !isSameRepository) {
+    if (pullRequestHead.repositoryNameWithOwner) {
       if (expectedHead.repositoryNameWithOwner !== pullRequestHead.repositoryNameWithOwner) {
         return false;
       }
@@ -849,7 +891,10 @@ function appendUnique(values: string[], next: string | null | undefined): void {
   values.push(trimmed);
 }
 
-function toStatusPr(pr: PullRequestInfo): {
+function toStatusPr(
+  pr: PullRequestInfo,
+  headContext?: Pick<BranchHeadContext, "isCrossRepository" | "headRepositoryNameWithOwner">,
+): {
   number: number;
   title: string;
   url: string;
@@ -858,8 +903,11 @@ function toStatusPr(pr: PullRequestInfo): {
   state: "open" | "closed" | "merged";
   isDraft?: boolean;
   updatedAt: string | null;
+  repository?: string;
 } {
+  const repository = headContext === undefined ? null : checkoutRepositoryName(pr, headContext);
   return {
+    ...(repository === null ? {} : { repository }),
     number: pr.number,
     title: pr.title,
     url: pr.url,
@@ -1944,7 +1992,11 @@ export const make = Effect.gen(function* () {
         if (details.isDefaultBranch && latest.state !== "open") {
           return { pr: null, headSha: null, headContext };
         }
-        return { pr: toStatusPr(latest), headSha: latest.headSha ?? null, headContext };
+        return {
+          pr: toStatusPr(latest, headContext),
+          headSha: latest.headSha ?? null,
+          headContext,
+        };
       }),
       Effect.tap(({ pr, headSha, headContext }) =>
         Effect.sync(() =>
@@ -4226,7 +4278,7 @@ export const make = Effect.gen(function* () {
       return null;
     }
     return {
-      ...toStatusPr(latest),
+      ...toStatusPr(latest, cached.headContext),
       closedAt: latest.closedAt ?? null,
       mergedAt: latest.mergedAt ?? null,
       headSha: latest.headSha ?? null,

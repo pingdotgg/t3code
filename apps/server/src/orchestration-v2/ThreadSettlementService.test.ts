@@ -404,6 +404,17 @@ describe("resolveAutoSettlementAt", () => {
     expect(
       ThreadSettlementService.resolveAutoSettlementAt({ ...input, autoSettleOnMerge: false }),
     ).toBeNull();
+    // The choice was saved under the owner the checkout's remote still names after a transfer.
+    expect(
+      ThreadSettlementService.resolveAutoSettlementAt({
+        ...input,
+        thread: { ...thread, settleOnMerge: { "github.com/old/repo#42": false } },
+        pullRequest: {
+          ...input.pullRequest,
+          keys: ["github.com/new/repo#42", "github.com/old/repo#42"],
+        },
+      }),
+    ).toBeNull();
     expect(
       ThreadSettlementService.resolveAutoSettlementAt({
         ...input,

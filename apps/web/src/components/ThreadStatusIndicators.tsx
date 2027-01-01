@@ -1069,7 +1069,7 @@ export function resolveDisplayedThreadPr(input: {
     gitStatus !== null &&
     gitStatus.refName === threadBranch &&
     gitStatus.pr?.state === "open" &&
-    !isThreadPullRequestDismissed(input.pullRequests ?? [], gitStatus.pr.url)
+    !isThreadPullRequestDismissed(input.pullRequests ?? [], gitStatus.pr)
   ) {
     return gitStatus.pr;
   }

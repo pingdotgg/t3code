@@ -154,7 +154,7 @@ export function useEnvironmentThread(
 export function useBranchPullRequestLinkedElsewhere(
   environmentId: EnvironmentId,
   thread: Pick<EnvironmentThreadShell, "projectId" | "worktreePath" | "pullRequests"> | null,
-  pr: { readonly url: string; readonly number: number } | null | undefined,
+  pr: Parameters<typeof isBranchPullRequestLinkedElsewhere>[2] | null | undefined,
 ): boolean {
   return useAtomValue(
     threadEnvironment.snapshotAtom(environmentId),

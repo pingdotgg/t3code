@@ -52,16 +52,18 @@ export function threadSearchPullRequests(thread: {
       .sort((left, right) => right.updatedAt - left.updatedAt || left.index - right.index);
     // The synced link carries the title, so the same PR from the branch would only shadow it.
     // Match by identity, since a link can be a comment or files-tab URL; only the URL names the
-    // host, and another forge can share the repository path and number.
+    // host, and another forge can share the repository path and number. The branch's reference
+    // names the repository as its checkout does, which after a transfer only the URL shares.
     const branchPullRequest = thread.branchPullRequest;
     const branchHost = branchPullRequest && parseUrl(branchPullRequest.url)?.host;
     const branchLink =
       branchPullRequest && branchHost
         ? thread.pullRequests.find(
             (link) =>
-              link.number === branchPullRequest.number &&
-              link.repository.toLowerCase() === branchPullRequest.repository.toLowerCase() &&
-              parseUrl(link.url)?.host === branchHost,
+              link.url === branchPullRequest.url ||
+              (link.number === branchPullRequest.number &&
+                link.repository.toLowerCase() === branchPullRequest.repository.toLowerCase() &&
+                parseUrl(link.url)?.host === branchHost),
           )
         : undefined;
     return (branchLink ? [] : branch).concat(

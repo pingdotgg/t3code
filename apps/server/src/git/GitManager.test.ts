@@ -3327,6 +3327,63 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
     }),
   );
 
+  it.effect("accepts the checkout's own PR after its repository changed owner", () =>
+    Effect.sync(() => {
+      // origin still names the owner from before the transfer.
+      const headContext = {
+        headBranch: "feature",
+        headRepositoryNameWithOwner: "zeit/ms",
+        headRepositoryOwnerLogin: "zeit",
+        isCrossRepository: false,
+      };
+      const pullRequest = {
+        number: 272,
+        title: "Moved repository PR",
+        url: "https://github.com/vercel/ms/pull/272",
+        baseRefName: "main",
+        headRefName: "feature",
+        state: "open" as const,
+        updatedAt: Option.none(),
+        headRepositoryNameWithOwner: "vercel/ms",
+        headRepositoryOwnerLogin: "vercel",
+      };
+
+      expect(
+        GitManager.matchesBranchHeadContext(
+          { ...pullRequest, isCrossRepository: false },
+          headContext,
+        ),
+      ).toBe(true);
+      // A fork's PR from a branch of the same name is not the checkout's own.
+      expect(
+        GitManager.matchesBranchHeadContext(
+          {
+            ...pullRequest,
+            isCrossRepository: true,
+            headRepositoryNameWithOwner: "someone/ms",
+            headRepositoryOwnerLogin: "someone",
+          },
+          headContext,
+        ),
+      ).toBe(false);
+    }),
+  );
+
+  it.effect("places a moved repository's PR in the project its checkout names", () =>
+    Effect.sync(() => {
+      const moved = { repositoryKey: "github.com/vercel/ms", repository: "zeit/ms" };
+      expect(GitManager.branchPullRequestIsIn(moved, "github.com/zeit/ms")).toBe(true);
+      expect(GitManager.branchPullRequestIsIn(moved, "github.com/vercel/ms")).toBe(true);
+      expect(GitManager.branchPullRequestIsIn(moved, "github.com/someone/ms")).toBe(false);
+      expect(
+        GitManager.branchPullRequestIsIn(
+          { repositoryKey: "github.com/vercel/ms" },
+          "github.com/zeit/ms",
+        ),
+      ).toBe(false);
+    }),
+  );
+
   it.effect("create_pr sends bounded checks to the model and omits rolled-back runs", () =>
     Effect.gen(function* () {
       const repoDir = yield* makeTempDir("t3code-git-manager-");
