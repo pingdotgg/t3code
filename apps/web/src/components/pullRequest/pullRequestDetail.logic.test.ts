@@ -170,11 +170,20 @@ describe("review verdicts", () => {
           review("r1", "bilal", "CHANGES_REQUESTED", "2026-07-01T00:00:00Z"),
           review("r2", "octocat", "CHANGES_REQUESTED", "2026-07-02T00:00:00Z"),
           review("r4", "octocat", "COMMENTED", "2026-07-04T00:00:00Z"),
+          review("r5", "alice", "DISMISSED", "2026-07-02T00:00:00Z"),
+          review("r6", "alice", "COMMENTED", "2026-07-03T00:00:00Z"),
+          review("r7", "jo", "COMMENTED", "2026-07-01T00:00:00Z"),
+          {
+            ...review("r8", "jo", "APPROVED", "2026-07-02T00:00:00Z"),
+            approvalConfirmed: false,
+          },
         ],
       }).map((entry) => [entry.actor?.login, entry.outcome]),
     ).toEqual([
       ["bilal", "approved"],
       ["octocat", "changes-requested"],
+      ["alice", null],
+      ["jo", null],
     ]);
   });
 });

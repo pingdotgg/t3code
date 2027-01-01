@@ -425,26 +425,19 @@ function instant(iso: string): number {
 interface PullRequestReviewOutcomeEntry {
   readonly key: string;
   readonly actor: PullRequestActor | null;
-  readonly outcome: PullRequestReviewOutcome;
+  readonly outcome: PullRequestReviewOutcome | null;
   readonly stale: boolean;
 }
 
 export function latestPullRequestReviewOutcomes(
   activity: Pick<PullRequestActivity, "comments" | "commits" | "currentApprovers">,
 ): ReadonlyArray<PullRequestReviewOutcomeEntry> {
-  return pullRequestReviewerEntries(activity).flatMap((review) => {
-    const outcome = pullRequestReviewOutcome(review.reviewState);
-    return outcome === null
-      ? []
-      : [
-          {
-            key: review.author?.login ?? `ghost:${review.id}`,
-            actor: review.author,
-            outcome,
-            stale: review.outdated,
-          },
-        ];
-  });
+  return pullRequestReviewerEntries(activity).map((review) => ({
+    key: review.author?.login ?? `ghost:${review.id}`,
+    actor: review.author,
+    outcome: pullRequestReviewOutcome(review.reviewState),
+    stale: review.outdated,
+  }));
 }
 
 export function resolvePullRequestViewerReview(input: {

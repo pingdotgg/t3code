@@ -70,7 +70,7 @@ export function pullRequestReviewerEntries(
     });
   }
   for (const [key, review] of comments) {
-    if (!latest.has(key) && !entries.has(key))
+    if (!entries.has(key))
       entries.set(key, {
         id: review.id,
         author: review.author,
