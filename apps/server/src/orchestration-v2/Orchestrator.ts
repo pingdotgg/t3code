@@ -236,10 +236,12 @@ import {
 } from "./RestartBackgroundNote.ts";
 import {
   isBufferedProviderNotification,
+  isCommandResult,
   isDelegatedResultItem,
   isLaunchCompletion,
   isUnreadSteer,
   isUndeliveredMailboxSteer,
+  withCommandResult,
 } from "./NotificationMailbox.ts";
 import { EventSinkV2, type ReactorEventStream } from "./EventSink.ts";
 import {
@@ -10559,27 +10561,50 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           cause: `Thread ${command.threadId} has a pending merge-back transfer; queued merge-back consumption is not implemented yet.`,
         });
       }
-      if (notification?.source.kind === "monitor") {
-        const combined = combineQueuedCheckNotice(projection, { text: dispatchText, notification });
+      const incoming = notification && { text: dispatchText, notification };
+      let combined: OrchestrationV2ConversationMessage | undefined;
+      if (incoming?.notification.source.kind === "monitor") {
+        combined = combineQueuedCheckNotice(projection, incoming);
+      } else if (
+        incoming !== undefined &&
+        isCommandResult({ ...command, notification }) &&
+        followsThreadSelection &&
+        // A declined steer already has its own message, so it keeps its own run.
+        command.steerFollowUpOfRunId === undefined
+      ) {
+        // A result joins only the one it would directly follow: with nothing queued between them,
+        // both reach the same model and context whatever changes ahead of them.
+        const last = queuedRunsInDeliveryOrder(projection).at(-1);
+        const waiting = projection.messages.find((message) => message.id === last?.userMessageId);
         if (
-          combined &&
-          expandAssistantCitationsForProvider(combined.text).length <=
-            PROVIDER_SEND_TURN_MAX_INPUT_CHARS
+          waiting !== undefined &&
+          isCommandResult(waiting) &&
+          waiting.followsThreadSelection === true &&
+          (yield* taskOfNextWake(command, projection.thread)) === last?.delegatedTaskId
         ) {
-          const now = yield* DateTime.now;
-          yield* emit(
-            events,
-            command,
-          )({
-            type: "message.updated",
-            threadId: command.threadId,
-            ...(combined.runId !== null && { runId: combined.runId }),
-            ...(combined.nodeId !== null && { nodeId: combined.nodeId }),
-            occurredAt: now,
-            payload: { ...combined, updatedAt: now },
-          });
-          return;
+          combined = withCommandResult(waiting, incoming);
         }
+      }
+      if (
+        combined &&
+        expandAssistantCitationsForProvider(combined.text).length <=
+          PROVIDER_SEND_TURN_MAX_INPUT_CHARS &&
+        // The detail holds whole commands, and every join sends it again.
+        (combined.notification?.detail?.length ?? 0) <= PROVIDER_SEND_TURN_MAX_INPUT_CHARS
+      ) {
+        const now = yield* DateTime.now;
+        yield* emit(
+          events,
+          command,
+        )({
+          type: "message.updated",
+          threadId: command.threadId,
+          ...(combined.runId !== null && { runId: combined.runId }),
+          ...(combined.nodeId !== null && { nodeId: combined.nodeId }),
+          occurredAt: now,
+          payload: { ...combined, updatedAt: now },
+        });
+        return;
       }
       const queueProviderThread =
         activeProviderThread ??
@@ -12856,6 +12881,72 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     },
   );
 
+  const isOpenFollowup = (task: OrchestrationV2Subagent, child: OrchestrationV2AppThread) =>
+    task.origin === "app_owned" &&
+    task.childThreadId === child.id &&
+    task.cancelledRunId === undefined &&
+    task.result === null;
+
+  /**
+   * A wake continues the follow-up whose run started the held work, else the latest, while it
+   * is open, as it continues the original task.
+   */
+  const followupOfNextWake = Effect.fnUntraced(function* (
+    command: Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>,
+    child: OrchestrationV2AppThread,
+    parentThreadId: ThreadId,
+  ) {
+    // A follow-up that a child run names always ends with a result, so one still missing its
+    // result has an open status and this filter skips nothing a wake can join.
+    const { subagents } = yield* projectionStore
+      .getThreadRecords(parentThreadId, ["subagents"], {
+        subagentChildThreadIds: [child.id],
+        subagentStatuses: ["idle", "pending", "running", "waiting"],
+      })
+      .pipe(mapDispatchError(command));
+    const openFollowups = subagents.filter((task) => isOpenFollowup(task, child));
+    if (openFollowups.length === 0) return undefined;
+    const records = yield* projectionStore
+      .getThreadRecords(child.id, ["runs", "providerThreads"])
+      .pipe(mapDispatchError(command));
+    const workRunIds = new Set(
+      records.providerThreads.flatMap((thread) =>
+        (thread.pendingBackgroundTasks ?? []).flatMap((task) =>
+          task.runId !== undefined && backgroundWorkHoldsCompletion([task]) ? [task.runId] : [],
+        ),
+      ),
+    );
+    const followups = records.runs
+      .filter((row) => row.delegatedTaskId !== undefined)
+      .toSorted((a, b) => b.ordinal - a.ordinal);
+    const followupId = (followups.find((row) => workRunIds.has(row.id)) ?? followups[0])
+      ?.delegatedTaskId;
+    return openFollowups.find((task) => task.id === followupId);
+  });
+
+  /**
+   * The task a wake sent now would name on its run: undefined outside a delegated thread or while
+   * the original task is open, and null when it would open a new one.
+   */
+  const taskOfNextWake = Effect.fnUntraced(function* (
+    command: Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>,
+    child: OrchestrationV2AppThread,
+  ) {
+    const { parentThreadId, relationshipToParent } = child.lineage;
+    if (relationshipToParent !== "subagent" || parentThreadId === null) return undefined;
+    if (child.forkedFrom?.type !== "node") return undefined;
+    const originalId = child.forkedFrom.nodeId;
+    const { subagents } = yield* projectionStore
+      .getThreadRecords(parentThreadId, ["subagents"], { subagentIds: [originalId] })
+      .pipe(mapDispatchError(command));
+    const original = subagents.find(
+      (task) =>
+        task.id === originalId && task.origin === "app_owned" && task.childThreadId === child.id,
+    );
+    if (original === undefined || original.result === null) return undefined;
+    return (yield* followupOfNextWake(command, child, parentThreadId))?.id ?? null;
+  });
+
   const recordSubagentFollowup = Effect.fnUntraced(function* (
     command: Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
@@ -12930,45 +13021,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         task.id === (child.forkedFrom?.type === "node" ? child.forkedFrom.nodeId : undefined),
     );
     if (original === undefined || original.result === null) return;
-    // A follow-up that a child run names always ends with a result, so one still missing its
-    // result has an open status and this filter skips nothing a wake can join.
-    const { subagents: followupTasks } =
-      command.notification === undefined || answeredRunId !== undefined
-        ? parent
-        : yield* projectionStore
-            .getThreadRecords(parentThreadId, ["subagents"], {
-              subagentChildThreadIds: [child.id],
-              subagentStatuses: ["idle", "pending", "running", "waiting"],
-            })
-            .pipe(mapDispatchError(command));
-    const openFollowups = followupTasks.filter(
-      (task) =>
-        task.origin === "app_owned" &&
-        task.childThreadId === child.id &&
-        task.cancelledRunId === undefined &&
-        task.result === null,
-    );
-    // A wake continues the follow-up whose run started the held work, else the latest, while it
-    // is open, as it continues the original task.
-    let latestFollowupId = answeredTaskId;
-    if (answeredRunId === undefined && openFollowups.length > 0) {
-      const records = yield* projectionStore
-        .getThreadRecords(command.threadId, ["runs", "providerThreads"])
-        .pipe(mapDispatchError(command));
-      const workRunIds = new Set(
-        records.providerThreads.flatMap((thread) =>
-          (thread.pendingBackgroundTasks ?? []).flatMap((task) =>
-            task.runId !== undefined && backgroundWorkHoldsCompletion([task]) ? [task.runId] : [],
-          ),
-        ),
-      );
-      const followups = records.runs
-        .filter((row) => row.id !== run.id && row.delegatedTaskId !== undefined)
-        .toSorted((a, b) => b.ordinal - a.ordinal);
-      latestFollowupId = (followups.find((row) => workRunIds.has(row.id)) ?? followups[0])
-        ?.delegatedTaskId;
-    }
-    const openFollowup = openFollowups.find((task) => task.id === latestFollowupId);
+    const openFollowup =
+      answeredRunId !== undefined
+        ? parent.subagents.find((task) => task.id === answeredTaskId && isOpenFollowup(task, child))
+        : command.notification === undefined
+          ? undefined
+          : yield* followupOfNextWake(command, child, parentThreadId);
     if (openFollowup !== undefined) {
       yield* emit(
         events,

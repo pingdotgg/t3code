@@ -1,6 +1,8 @@
 import { assert, describe, it } from "@effect/vitest";
 import { ScheduledTaskId } from "@t3tools/contracts/baseSchemas";
+import { PROVIDER_SEND_TURN_MAX_INPUT_CHARS } from "@t3tools/contracts/chatAttachment";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { backgroundWorkNotification } from "@t3tools/provider-core/server/notification";
 
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
 
@@ -352,6 +354,111 @@ describe("Spec: Queue and Holds", () => {
       );
     },
   );
+
+  const commandResult = (
+    thread: ReturnType<typeof Thread.ref>,
+    command: string,
+    exitCode: number,
+    output = "",
+  ) =>
+    Thread.queue(thread, `Background command completed (exit ${exitCode}): ${command}${output}`, {
+      createdBy: "agent",
+      creationSource: "server",
+      notification: {
+        ...backgroundWorkNotification([
+          {
+            kind: "command",
+            label: command,
+            outcome: exitCode === 0 ? "completed" : "failed",
+            exitCode,
+          },
+        ]),
+        detail: command,
+      },
+    });
+
+  it.effect.each(["the turn ends", "Stop and a new message"] as const)(
+    "starts one turn for the command results that queued before %s",
+    (ending) => {
+      const story = Story.make({ name: `queue-command-results-${ending}` });
+      const t1 = Thread.ref(`command-results-${ending}`);
+      const build = `build ${"--define KEY=value ".repeat(6)}--release`;
+      return story(
+        Story.runningTurn(t1, "active"),
+        Story.when(
+          commandResult(t1, "lint", 0),
+          commandResult(t1, "test", 1),
+          commandResult(t1, build, 0),
+          Thread.queue(t1, "user-follow-up"),
+        ),
+        Story.runs(t1, ["running", "queued", "queued"]),
+        ...(ending === "the turn ends"
+          ? []
+          : [
+              Story.when(Thread.stop(t1)),
+              Story.turnInterrupts(t1),
+              Story.runs(t1, ["interrupted", "queued:held", "queued:held"]),
+              Story.when(Thread.send(t1, "new question")),
+              Story.turnStarts(t1, "new question"),
+            ]),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.turnStarts(
+          t1,
+          /\(exit 0\): lint\n\n.*\(exit 1\): test\n\n.*\(exit 0\): build .*--release$/,
+        ),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.turnStarts(t1, "user-follow-up"),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.projection(t1, (p) => {
+          assert.isFalse(p.runs.some((run) => run.status === "queued"));
+          const notices = p.turnItems.filter((item) => item.type === "notification");
+          assert.lengthOf(notices, 1);
+          assert.deepInclude(notices[0], {
+            source: { kind: "command", commandCount: 3 },
+            outcome: "failed",
+            summary: "3 commands finished, including failures",
+            detail: [
+              'Command "lint" finished (exit 0)',
+              'Command "test" failed (exit 1)',
+              // A summary shortens a long command, so its full line follows.
+              backgroundWorkNotification([
+                { kind: "command", label: build, outcome: "completed", exitCode: 0 },
+              ]).summary,
+              build,
+            ].join("\n"),
+          });
+        }),
+      );
+    },
+  );
+
+  it.effect("joins a command result only to one it would directly follow", () => {
+    const story = Story.make({
+      name: "queue-command-results-apart",
+      defaultModel: codexModel,
+      providers: { codex: { driver: "codex" }, codex_alt: { driver: "codex" } },
+    });
+    const long = Thread.ref("command-results-long");
+    const switched = Thread.ref("command-results-switched");
+    const output = "x".repeat(PROVIDER_SEND_TURN_MAX_INPUT_CHARS / 2);
+    return story(
+      // Together these are longer than one provider message may be.
+      Story.runningTurn(long, "active"),
+      Story.when(commandResult(long, "first", 0, output), commandResult(long, "second", 0, output)),
+      Story.runs(long, ["running", "queued", "queued"]),
+
+      // The message between them moves the thread to an instance with no conversation yet.
+      Story.when(Thread.create(switched)),
+      Story.when(Thread.send(switched, "clean slate", { freshContext: true })),
+      Story.turnStarts(switched, "clean slate"),
+      Story.when(commandResult(switched, "first", 0)),
+      Story.advance("1 second"),
+      Story.when(Thread.queue(switched, "switch", { modelSelection: altModel })),
+      Story.advance("1 second"),
+      Story.when(commandResult(switched, "second", 0), commandResult(switched, "third", 0)),
+      Story.runs(switched, ["running", "queued", "queued", "queued"]),
+    );
+  });
 
   it.effect("edits, re-targets provider/model, and removes queued runs", () => {
     const story = Story.make({
