@@ -4687,34 +4687,6 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
-  // regression: #24131 Claude Code arms artifact auto-replies and `ultracode` only for human-origin turns
-  it.effect("marks a prompt human only when the user typed all of it", () =>
-    Effect.gen(function* () {
-      const h = yield* makeClaudeHarness();
-      const typedByUser = true as const;
-      const appContext = [{ key: "app", text: "Written by an app." }];
-      const turn = yield* h.startTurn("typed", { typedByUser });
-      yield* h.steerTurn(turn, "typed while running", { typedByUser });
-      yield* h.steerTurn(turn, "typed, with an app's note", { typedByUser, appContext });
-      yield* h.steerTurn(turn, "not typed");
-      yield* h.finishTurn();
-      yield* h.startTurn("not typed");
-      yield* h.finishTurn();
-      const typed = "typed after a restart";
-      const text = withInlineContext("Note: the T3 server restarted.", typed);
-      yield* h.startTurn(text, {
-        typedByUser,
-        inlineContextLength: text.length - typed.length,
-      });
-
-      const human = { kind: "human" };
-      assert.deepEqual(
-        h.claude.offers().map((message) => message.origin),
-        [human, human, undefined, undefined, undefined, undefined],
-      );
-    }).pipe(Effect.provide(layerAdapterTest)),
-  );
-
   // regression: #23948 steers stay pending until command_lifecycle: started and keep the turn open
   it.effect("keeps a steer pending until Claude starts it", () =>
     Effect.gen(function* () {
@@ -4869,6 +4841,34 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
         yield* h.startTurn("Five", { modelSelection: sel("claude-haiku-6") });
         assert.deepEqual(pins(), [undefined, undefined]);
       }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  // regression: #24131 Claude Code arms artifact auto-replies and `ultracode` only for human-origin turns
+  it.effect("marks a prompt human only when the user typed all of it", () =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness();
+      const typedByUser = true as const;
+      const appContext = [{ key: "app", text: "Written by an app." }];
+      const turn = yield* h.startTurn("typed", { typedByUser });
+      yield* h.steerTurn(turn, "typed while running", { typedByUser });
+      yield* h.steerTurn(turn, "typed, with an app's note", { typedByUser, appContext });
+      yield* h.steerTurn(turn, "not typed");
+      yield* h.finishTurn();
+      yield* h.startTurn("not typed");
+      yield* h.finishTurn();
+      const typed = "typed after a restart";
+      const text = withInlineContext("Note: the T3 server restarted.", typed);
+      yield* h.startTurn(text, {
+        typedByUser,
+        inlineContextLength: text.length - typed.length,
+      });
+
+      const human = { kind: "human" };
+      assert.deepEqual(
+        h.claude.offers().map((message) => message.origin),
+        [human, human, undefined, undefined, undefined, undefined],
+      );
+    }).pipe(Effect.provide(layerAdapterTest)),
   );
 
   it.effect("keeps a running turn's catalog for a steer after a catalog refresh", () =>
