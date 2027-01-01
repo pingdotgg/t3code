@@ -32,6 +32,7 @@ import { attachmentStoragePaths, resolveAttachmentRelativePath } from "../attach
 import { base64UrlDecodeUtf8, base64UrlEncode } from "../auth/utils.ts";
 import * as AssetSigner from "./AssetSigner.ts";
 import * as ServerConfig from "../config.ts";
+import { fileSystemBlockSize } from "../fileSystemBlockSize.ts";
 import { inferImageExtension } from "../imageMime.ts";
 import * as DocumentText from "../provider/DocumentText.ts";
 
@@ -153,7 +154,7 @@ export const FreeDiskBytes = Context.Reference<(directory: string) => Effect.Eff
     defaultValue: () => (directory) =>
       Effect.promise(() =>
         NodeFSP.statfs(directory).then(
-          (disk) => disk.bavail * disk.bsize,
+          (disk) => disk.bavail * fileSystemBlockSize(disk),
           // A file system that does not report free space must not block uploads.
           () => Number.POSITIVE_INFINITY,
         ),

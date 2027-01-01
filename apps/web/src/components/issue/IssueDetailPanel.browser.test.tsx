@@ -1,7 +1,9 @@
+import { RegistryContext } from "@effect/atom-react";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { IssueDetail } from "@t3tools/contracts/issue";
 import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -79,6 +81,7 @@ vi.mock(import("~/state/use-atom-command"), async (original) => {
 vi.mock(import("~/state/session"), async (original) => ({
   ...(await original()),
   useEnvironmentScope: () => true,
+  readEnvironmentScope: () => true,
 }));
 vi.mock(import("~/state/issues"), async (original) => {
   const { Atom } = await import("effect/reactivity");
@@ -140,6 +143,8 @@ vi.mock(import("~/state/issues"), async (original) => {
     },
   };
 });
+import { issueEnvironment } from "~/state/issues";
+import { RightPanelSheet } from "../RightPanelSheet";
 import { IssueDetailPanel } from "./IssueDetailPanel";
 
 const reference = {
@@ -155,6 +160,36 @@ function setComments(comments: IssueDetail["comments"]) {
 }
 
 describe("IssueDetailPanel", () => {
+  it("keeps the title draft when Escape dismisses IME candidates", async () => {
+    setComments([]);
+    const onCloseSheet = vi.fn();
+    await using _screen = await render(
+      <RightPanelSheet open animationDurationMs={0} onClose={onCloseSheet}>
+        <IssueDetailPanel environmentId={"env-1" as never} reference={reference} />
+      </RightPanelSheet>,
+    );
+    const editTitleButton = page.getByRole("button", { name: "Edit title" });
+    await act(() => (editTitleButton.element() as HTMLElement).click());
+    const input = page.getByRole("textbox", { name: "Issue title" });
+    await input.fill("Draft title");
+
+    for (const composing of [{ isComposing: true }, { keyCode: 229 }]) {
+      const escape = new KeyboardEvent("keydown", {
+        key: "Escape",
+        bubbles: true,
+        cancelable: true,
+        ...composing,
+      });
+      await act(() => input.element().dispatchEvent(escape));
+      expect(onCloseSheet).not.toHaveBeenCalled();
+      await expect.element(input).toHaveValue("Draft title");
+      expect(escape.defaultPrevented).toBe(false);
+    }
+    await userEvent.keyboard("{Escape}");
+    await expect.element(input).not.toBeInTheDocument();
+    expect(onCloseSheet).not.toHaveBeenCalled();
+  });
+
   it("returns focus to Edit title after submitting the title", async () => {
     setComments([]);
     state.update.mockClear();
@@ -202,17 +237,67 @@ describe("IssueDetailPanel", () => {
     await expect.element(input).not.toBeInTheDocument();
     await expect.element(editDescriptionButton).toHaveFocus();
 
-    // An editor opened after the save was sent stays open, even for the same field.
+    // An editor opened after the save was sent stays open and keeps focus.
     const savedAgain = Promise.withResolvers<AsyncResult.AsyncResult<void, string>>();
     state.update.mockImplementationOnce(() => savedAgain.promise);
     await userEvent.click(page.getByRole("button", { name: "Edit title" }));
     await userEvent.type(input, " again{Enter}");
     await userEvent.click(editDescriptionButton);
-    await userEvent.click(page.getByRole("button", { name: "Edit title" }));
+    const description = page.getByRole("textbox", { name: "Description" });
+    await userEvent.type(description, "Steps");
     await expect.element(input).toBeDisabled();
     await act(async () => savedAgain.resolve(AsyncResult.success(undefined)));
-    await expect.element(input).toBeEnabled();
-    await expect.element(input).toHaveValue("Something is broken again");
+    await expect.element(input).not.toBeInTheDocument();
+    await expect.element(description).toHaveFocus();
+    await expect.element(description).toHaveValue("Steps");
+  });
+
+  it("keeps a typed description while the title is edited and saved", async () => {
+    setComments([]);
+    const registry = AtomRegistry.make();
+    // Linear puts the title in the issue's URL, so the refresh after a save changes both.
+    state.update.mockClear().mockImplementationOnce(async () => {
+      const refreshed = {
+        ...detail,
+        title: "Something is broken again",
+        url: `${detail.url}/again`,
+      };
+      const detailAtom = issueEnvironment.detail({
+        environmentId: EnvironmentId.make("env-1"),
+        input: reference,
+      });
+      registry.set(detailAtom as never, AsyncResult.success(refreshed) as never);
+      return AsyncResult.success(undefined);
+    });
+    await using _screen = await render(
+      <RegistryContext value={registry}>
+        <IssueDetailPanel environmentId={"env-1" as never} reference={reference} />
+      </RegistryContext>,
+    );
+    const title = page.getByRole("textbox", { name: "Issue title" });
+    const description = page.getByRole("textbox", { name: "Description" });
+    await userEvent.click(page.getByRole("button", { name: "Edit description" }));
+    await userEvent.type(description, "Steps to reproduce");
+
+    await userEvent.click(page.getByRole("button", { name: "Edit title" }));
+    await expect.element(description).toHaveValue("Steps to reproduce");
+
+    await userEvent.type(title, " again{Enter}");
+    await expect.element(title).not.toBeInTheDocument();
+    await expect
+      .element(page.getByRole("heading", { name: "Something is broken again" }))
+      .toBeVisible();
+    await expect.element(description).toHaveValue("Steps to reproduce");
+
+    await userEvent.click(page.getByRole("button", { name: "Edit title" }));
+    await userEvent.type(title, " today");
+    await userEvent.click(page.getByRole("button", { name: "Save" }).last());
+    await expect.element(description).not.toBeInTheDocument();
+    await expect.element(title).toHaveValue("Something is broken again today");
+    expect(state.update.mock.calls).toEqual([
+      [expect.objectContaining({ input: { ...reference, title: "Something is broken again" } })],
+      [expect.objectContaining({ input: { ...reference, body: "Steps to reproduce" } })],
+    ]);
   });
 
   it("keeps an unsent draft and its audience across issues until it posts", async () => {
