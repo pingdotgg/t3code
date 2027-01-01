@@ -51,6 +51,13 @@ describe("planClaudeSkillDispatch", () => {
       commandText: "/review why",
     });
 
+    // An open code fence hides no skill named in a later comment.
+    for (const before of [quote("~~~"), "~~~\n"]) {
+      const fenced = expandAssistantCitationsForProvider(before + quote("$review why"));
+      expect(hasClaudeSkillMention(fenced)).toBe(true);
+      expect(planClaudeSkillDispatch(fenced, SKILLS)?.commandText).toBe("/review why");
+    }
+
     // Later comments and appended text are not arguments, and an earlier user-only skill keeps its note.
     const skills = new Map([
       ...SKILLS,
@@ -62,6 +69,12 @@ describe("planClaudeSkillDispatch", () => {
     const dispatch = planClaudeSkillDispatch(`${several}\n\nnotes.txt`, skills);
     expect(dispatch?.commandText).toBe("/review why");
     expect(dispatch?.leadingText).toContain(`instructions at: ${skillPath("audit")}`);
+
+    // Nor does an open code fence turn code in a later comment into a skill.
+    const code = expandAssistantCitationsForProvider(
+      quote("~~~") + quote("~~~\n$audit $review\n~~~") + quote("$review why"),
+    );
+    expect(planClaudeSkillDispatch(code, skills)?.leadingText).not.toContain("instructions at:");
   });
 
   // regression: #9128 skills picked from the composer did not run
