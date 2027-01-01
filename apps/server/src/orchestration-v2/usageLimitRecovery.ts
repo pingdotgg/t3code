@@ -1,5 +1,6 @@
 import { CommandId, MessageId } from "@t3tools/contracts/baseSchemas";
 import type {
+  OrchestrationV2AppThread,
   OrchestrationV2Command,
   OrchestrationV2LimitRecovery,
   OrchestrationV2Run,
@@ -19,6 +20,17 @@ import type * as ProjectionStore from "./ProjectionStore.ts";
 export const MAX_OVERDUE_ARM_MS = 24 * 60 * 60 * 1000;
 
 const resumeIdentity = (threadId: string, runId: string) => `${threadId}:${runId}:`;
+
+/** Unsnoozing leaves `limitRecovery.snooze` set, so the thread's own snooze decides. */
+export function limitSnoozeActive(
+  thread: Pick<OrchestrationV2AppThread, "limitRecovery" | "snoozedUntil">,
+): boolean {
+  return (
+    thread.limitRecovery?.snooze === true &&
+    thread.snoozedUntil != null &&
+    DateTime.toEpochMillis(thread.snoozedUntil) === Date.parse(thread.limitRecovery.resetAt)
+  );
+}
 
 /** Whether the user chose the resume `recovery` holds. */
 export function explicitLimitResume(
@@ -83,7 +95,7 @@ export function limitRecoveryCommand(
       ? chosen.autoResume
       : (autoResume && !thread.lineage.workflowStep) ||
         (recovery?.autoResume === true && recovery.runId === thread.refusedContinuationOfRunId);
-    const snoozes = (chosen ? chosen.snooze === true : snooze) && resetMs > nowMs;
+    const snoozes = (chosen ? limitSnoozeActive(thread) : snooze) && resetMs > nowMs;
     if (!resumes && !snoozes) return null;
     return {
       type: "thread.metadata.update",

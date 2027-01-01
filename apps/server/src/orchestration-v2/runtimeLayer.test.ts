@@ -7749,7 +7749,13 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
           type: "thread.metadata.update",
           commandId: CommandId.make(`limited-wake:choice:${key}`),
           threadId,
-          limitRecovery: { runId: limited.id, resetAt, autoResume: !autoResume },
+          limitRecovery: { runId: limited.id, resetAt, autoResume: !autoResume, snooze: true },
+        });
+        yield* orchestrator.dispatch({
+          type: "thread.unsnooze",
+          commandId: CommandId.make(`limited-wake:unsnooze:${key}`),
+          threadId,
+          reason: "user",
         });
         const failNextRun = (name: string, wake: boolean, ordinal: number) =>
           Effect.gen(function* () {
@@ -7824,8 +7830,10 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
             wakeAfterRunId: thread?.wakeAfterRunId,
           });
         }
-        const recovery = (yield* orchestrator.getThreadProjection(threadId)).thread.limitRecovery;
+        const armed = (yield* orchestrator.getThreadProjection(threadId)).thread;
+        const recovery = armed.limitRecovery;
         assert.equal(recovery?.runId === wakeRunId && recovery.autoResume, resumes);
+        assert.isNull(armed.snoozedUntil, "the wake brought back a snooze the user ended");
         if (key === "chosen") assert.isTrue(recovery?.explicitResume);
       }),
   );

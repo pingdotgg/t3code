@@ -336,6 +336,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import {
   explicitLimitResume,
   limitRecoveryCommand,
+  limitSnoozeActive,
   MAX_OVERDUE_ARM_MS,
 } from "./usageLimitRecovery.ts";
 
@@ -22875,8 +22876,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             return;
           // An automatic arm never shortens a snooze the user chose.
           const keepsSnooze =
-            thread.snoozedUntil != null &&
-            DateTime.toEpochMillis(thread.snoozedUntil) > Date.parse(input.limitRecovery.resetAt);
+            (carries && !limitSnoozeActive(thread)) ||
+            (thread.snoozedUntil != null &&
+              DateTime.toEpochMillis(thread.snoozedUntil) >
+                Date.parse(input.limitRecovery.resetAt));
           let command = {
             type: "thread.metadata.update",
             commandId: input.commandId,
