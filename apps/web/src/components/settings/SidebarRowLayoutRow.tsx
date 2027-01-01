@@ -58,6 +58,7 @@ import {
   seededPreviewRandom,
 } from "@t3tools/client-runtime/thread-row-preview-threads";
 
+import { isPressMove } from "~/lib/pressPointer";
 import { cn } from "~/lib/utils";
 import { localSidebarRowLayoutSetAt } from "../../hooks/useDefaultTheme";
 import { updateClientSettings, useClientSettings } from "../../hooks/useSettings";
@@ -655,7 +656,12 @@ function PreviewWidthHandle(props: {
   onReset: () => void;
 }) {
   const gt = useGT();
-  const dragRef = useRef<{ x: number; width: number } | null>(null);
+  const dragRef = useRef<{
+    pointerId: number;
+    pointerType: string;
+    x: number;
+    width: number;
+  } | null>(null);
   // The column cannot outgrow the preview box, so neither can the width it is given.
   const fit = (handle: HTMLElement, width: number) => {
     const box = handle.parentElement?.parentElement;
@@ -673,17 +679,20 @@ function PreviewWidthHandle(props: {
       onPointerDown={(event) => {
         if (event.button !== 0) return;
         event.currentTarget.setPointerCapture(event.pointerId);
-        dragRef.current = { x: event.clientX, width: props.width };
+        dragRef.current = {
+          pointerId: event.pointerId,
+          pointerType: event.pointerType,
+          x: event.clientX,
+          width: props.width,
+        };
       }}
       onPointerMove={(event) => {
         const drag = dragRef.current;
-        if (drag) fit(event.currentTarget, drag.width + (event.clientX - drag.x) * 2);
+        if (drag && isPressMove(drag, event))
+          fit(event.currentTarget, drag.width + (event.clientX - drag.x) * 2);
       }}
-      onPointerUp={() => {
-        dragRef.current = null;
-      }}
-      onPointerCancel={() => {
-        dragRef.current = null;
+      onLostPointerCapture={(event) => {
+        if (dragRef.current?.pointerId === event.pointerId) dragRef.current = null;
       }}
       onDoubleClick={props.onReset}
       onKeyDown={(event) => {
