@@ -215,18 +215,37 @@ describe("thread focus restoration", () => {
     },
   );
 
-  it("keeps a pop-out's waiting terminal request when the main window switches threads", () => {
-    using popout = openPopout();
-    using thread = mountThread("pop-out-waiting");
-    popout.document.body.append(thread.root);
-    using _leave = { [Symbol.dispose]: thread.enter() };
+  it.each(["composer", "mounted terminal", "unmounted terminal"] as const)(
+    "keeps a pop-out's waiting terminal request when the main window switches to a thread that restores its %s",
+    (remembered) => {
+      using popout = openPopout();
+      using thread = mountThread(`pop-out-waiting-${remembered}`);
+      popout.document.body.append(thread.root);
+      using _leave = { [Symbol.dispose]: thread.enter() };
+      using destination = mountThread(`main-window-switch-${remembered}`);
+      using drawer = destination.mountTerminal("drawer");
+      const leaveDestination = destination.enter();
+      (remembered === "composer" ? destination.composer : drawer.input).focus();
+      leaveDestination();
+      if (remembered === "unmounted terminal") drawer[Symbol.dispose]();
+      enterOtherThread(`main-window-away-${remembered}`);
 
-    focusTerminal(thread.ref, "late");
-    enterOtherThread("main-window-switch");
-    using late = thread.mountTerminal("late");
+      focusTerminal(thread.ref, "late");
+      using _leaveDestination = { [Symbol.dispose]: destination.enter() };
+      using late = thread.mountTerminal("late");
 
-    expect(popout.document.activeElement).toBe(late.input);
-  });
+      expect(popout.document.activeElement).toBe(late.input);
+      if (remembered === "unmounted terminal") {
+        // Each window keeps its own waiting request.
+        using remounted = destination.mountTerminal("drawer");
+        expect(document.activeElement).toBe(remounted.input);
+      } else {
+        expect(document.activeElement).toBe(
+          remembered === "composer" ? destination.composer : drawer.input,
+        );
+      }
+    },
+  );
 
   it("focuses a terminal revealed before its pop-out's chat enters", () => {
     using popout = openPopout();
