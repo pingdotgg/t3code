@@ -906,15 +906,16 @@ export function pullRequestWatchMessage(input: {
   readonly headSha: string | null;
   readonly report: PullRequestWatchReport;
 }): { readonly text: string; readonly notification: OrchestrationV2Notification } {
-  const { changes: reported, exhausted } = input.report;
+  const { currentFailures, exhausted } = input.report;
   const context = {
     baseBranch: input.baseBranch,
     commit: input.headSha === null ? "" : ` on ${input.headSha.slice(0, 7)}`,
   };
-  const only = reported.length === 1 ? reported[0] : undefined;
-  // A queued notice replaces the previous one, so report all outstanding jobs together.
-  const changes =
-    only?.kind === "checks-failed" ? [{ ...only, failed: input.report.currentFailures }] : reported;
+  // The change lists only new jobs. A cancellation must not hide an earlier failure.
+  const changes = input.report.changes.map((change) =>
+    change.kind === "checks-failed" ? { ...change, failed: currentFailures } : change,
+  );
+  const only = changes.length === 1 ? changes[0] : undefined;
   const approvals =
     only?.kind === "checks-awaiting-approval" ? approvalBatch(only.checks) : undefined;
   const failureBatch =
@@ -938,11 +939,8 @@ export function pullRequestWatchMessage(input: {
         return "updated";
     }
   });
-  // When the last job is cancelled, the final tally can still include earlier failures.
-  const finished = changes.find((change) => change.kind === "checks-finished");
   const summary = changes.map((change) => {
-    const label =
-      change.kind === "checks-failed" && cancellationLabel(finished?.failing ?? change.failed);
+    const label = change.kind === "checks-failed" && cancellationLabel(change.failed);
     return label ? `checks ${label}` : SUMMARY[change.kind];
   });
   if (exhausted) summary.push("stopped watching");

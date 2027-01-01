@@ -796,17 +796,27 @@ describe("evaluatePullRequestWatch", () => {
     },
   );
 
-  it("keeps an earlier failure in the summary when the last check is cancelled", () => {
+  it("keeps an earlier failure visible when a cancellation arrives with a comment or final results", () => {
     const lint = check("lint", "failure");
-    const build = check("build", "success");
+    const build = check("build", "pending");
     const running = detail({ checks: [lint, build, check("test", "pending")] });
     const first = evaluatePullRequestWatch(watch(), running, noRemarks);
-    const done = detail({ checks: [lint, build, check("test", "cancelled")] });
-    const wake = checkNotice(evaluatePullRequestWatch(first.next, done, noRemarks));
-    assert.equal(wake.notification.outcome, "failed");
-    assert.include(wake.notification.summary, "failed");
-    assert.include(wake.notification.summary, "cancelled");
-    assert.include(wake.text, "1 passed, 1 still failing, 1 cancelled");
+    const cancelled = check("test", "cancelled");
+    const pending = detail({ checks: [lint, build, cancelled] });
+    const comment = remark("reviewer", "2026-10-02T12:06:00Z");
+    const combined = checkNotice(evaluatePullRequestWatch(first.next, pending, [comment]));
+    assert.include(combined.notification.summary, "new comments");
+
+    const done = detail({ checks: [lint, check("build", "success"), cancelled] });
+    const finished = checkNotice(evaluatePullRequestWatch(first.next, done, noRemarks));
+    assert.include(finished.text, "1 passed, 1 still failing, 1 cancelled");
+    for (const wake of [combined, finished]) {
+      assert.equal(wake.notification.outcome, "failed");
+      assert.include(wake.notification.summary, "failed");
+      assert.include(wake.notification.summary, "cancelled");
+      assert.include(wake.text, "lint");
+      assert.include(wake.text, "test (cancelled)");
+    }
   });
 
   it("wakes when a rerun finishes while another failure still blocks the checks", () => {
