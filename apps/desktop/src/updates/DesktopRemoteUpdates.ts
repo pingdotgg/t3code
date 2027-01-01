@@ -20,6 +20,7 @@ import * as DesktopBackendPool from "../backend/DesktopBackendPool.ts";
 import * as DesktopTelemetryPublisher from "../telemetry/DesktopTelemetryPublisher.ts";
 import * as DesktopUpdates from "./DesktopUpdates.ts";
 import {
+  MAX_REMOTE_UPDATE_CHECKS,
   nextRemoteDesktopUpdateStep,
   offersNotAppliedVersion,
   normalizeRemoteUpdateReason,
@@ -299,8 +300,9 @@ export const listen: Effect.Effect<
             return false;
           }
           if (stale) {
+            // A failed check also leaves the old offer in place, so one repeat proves nothing.
             next =
-              attempts.checks === 0
+              attempts.checks < MAX_REMOTE_UPDATE_CHECKS
                 ? { action: "check" }
                 : {
                     action: "done",
