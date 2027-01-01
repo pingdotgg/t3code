@@ -194,6 +194,7 @@ import { fillPendingSecretRequest } from "./AgentRequestCards.tsx";
 import {
   pastedSecretReferenceFiles,
   pastedSecretsInEdit,
+  removePastedSecrets,
   secretRequestPrivacyNote,
 } from "@t3tools/client-runtime/secret-request";
 import {
@@ -1055,6 +1056,19 @@ export const Composer = memo(function Composer(props: {
     const paste = pastedSecretsInEdit(previous, next);
     if (paste === null) return;
     const key = draftKey;
+    const takePasteOut = () => {
+      // A transcript can land while the alert is up, or another draft can open.
+      const taken =
+        latestDraftKey.current === key ? removePastedSecrets(draftRef.current, next, paste) : null;
+      if (taken !== null) latestReplaceDraft.current(taken.text, taken.caret);
+      else {
+        void showAlert(
+          m(msg("Could not save the secret. Try again.")),
+          m(msg("Your edit is still in the composer.")),
+        );
+      }
+      return taken;
+    };
     const [only] = paste.secrets;
     // A lone key answers the agent's pending request, as on web, and leaves the draft as it was.
     if (
@@ -1062,11 +1076,12 @@ export const Composer = memo(function Composer(props: {
       only !== undefined &&
       paste.secrets.length === 1 &&
       paste.text === "" &&
-      fillPendingSecretRequest(environmentId, props.threadRef.threadId, only.value, () => {
-        // Taken only once the request is confirmed; a cancelled one leaves the paste as typed.
-        if (latestDraftKey.current !== key || draftRef.current !== next) return;
-        latestReplaceDraft.current(next.slice(0, paste.start) + next.slice(paste.end), paste.start);
-      })
+      fillPendingSecretRequest(
+        environmentId,
+        props.threadRef.threadId,
+        only.value,
+        () => takePasteOut() !== null,
+      )
     ) {
       return;
     }
@@ -1074,11 +1089,9 @@ export const Composer = memo(function Composer(props: {
     securingPaste.current = true;
     void confirmSecurePaste(paste)
       .then(async (confirmed) => {
-        // An edit made while the alert was up leaves the paste as typed.
-        if (!confirmed || latestDraftKey.current !== key || draftRef.current !== next) return;
-        const removed = next.slice(0, paste.start) + paste.text + next.slice(paste.end);
-        const caret = paste.start + paste.text.length;
-        latestReplaceDraft.current(removed, caret);
+        const taken = confirmed ? takePasteOut() : null;
+        if (taken === null) return;
+        const { text: removed, caret } = taken;
         setSavingPaste(true);
         const references = await storePastedKeys({
           environmentId,
