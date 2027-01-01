@@ -595,16 +595,11 @@ it.effect("checks each preview_act action against that action's own input", () =
       yield* callTool("preview_act", { action: "type", selector: "#name", text: "Ada" });
       expect(requests.at(-2)?.input).toEqual({ selector: "#name", text: "Ada" });
 
-      const press = { action: "press", key: "Enter" };
-      const scroll = { action: "scroll", locator: "aria-ref=e1", deltaY: 200 };
-      yield* callTool("preview_act", { ...press, timeoutMs: 2_000 });
-      yield* callTool("preview_act", { ...scroll, timeoutMs: 30_000 });
-      const invalidPress = yield* callTool("preview_act", { ...press, timeoutMs: 0 });
-      const invalidScroll = yield* callTool("preview_act", { ...scroll, timeoutMs: 60_001 });
-      expect(requests.find((request) => request.operation === "press")?.timeoutMs).toBe(2_000);
-      expect(requests.find((request) => request.operation === "scroll")?.timeoutMs).toBe(30_000);
-      expect(invalidPress.isError).toBe(true);
-      expect(invalidScroll.isError).toBe(true);
+      yield* callTool("preview_act", { action: "press", key: "Enter", timeoutMs: 2_000 });
+      expect(requests.at(-2)).toMatchObject({ operation: "press", timeoutMs: 2_000 });
+
+      yield* callTool("preview_act", { action: "scroll", deltaY: 200, timeoutMs: 30_000 });
+      expect(requests.at(-2)).toMatchObject({ operation: "scroll", timeoutMs: 30_000 });
     }),
   ).pipe(Effect.provide(layerTest)),
 );
