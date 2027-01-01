@@ -34,6 +34,7 @@ import { useSafeArea } from "../../ui/safeArea.ts";
 import { useTheme } from "../../ui/theme.ts";
 import { alert } from "../../ui/uikit.ts";
 import { type PostToPage, WebView } from "../../ui/WebView.tsx";
+import { useOpenHtmlLink } from "../browser/useOpenHtmlLink.ts";
 import { useTimelineEmbedWidth } from "./embedWidth.ts";
 import { useHtmlRenderTheme } from "./htmlRenderTheme.ts";
 
@@ -85,10 +86,11 @@ function htmlRenderResource(attachmentId: string, title: string) {
 }
 
 /**
- * An agent's HTML render: only its own document may load in the top frame, and links it opens go
- * to Safari. Theme changes reach the loaded page as host-context messages.
+ * An agent's HTML render: only its own document may load in the top frame, and links it opens leave
+ * the page. Theme changes reach the loaded page as host-context messages.
  */
 function HtmlRenderFrame(props: {
+  readonly environmentId: EnvironmentId;
   readonly uri: string;
   readonly onCite?: ((text: string) => boolean) | undefined;
   readonly nested: boolean;
@@ -97,6 +99,7 @@ function HtmlRenderFrame(props: {
 }) {
   const m = useMessages();
   const colors = useTheme();
+  const openLink = useOpenHtmlLink(props.environmentId);
   const [selected, setSelected] = useState("");
   const { top } = useSafeArea("top");
   const bottomInset = useUnadjustedBottomInset();
@@ -148,6 +151,7 @@ function HtmlRenderFrame(props: {
         source={{ url: props.uri + htmlRenderThemeFragment(initialTheme) }}
         layout={{ flex: 1 }}
         opensLinksExternally
+        onOpenLink={openLink}
         nested={props.nested}
         scrollEnabled={!props.nested || overflow.x || overflow.y}
         injectedScript={(props.nested ? OVERFLOW_SCRIPT : "") + HTML_RENDER_NATIVE_SELECTION_SCRIPT}
@@ -364,6 +368,7 @@ export function TimelineHtmlRender(props: {
         {page.uri !== null ? (
           <HtmlRenderFrame
             key={page.key}
+            environmentId={props.environmentId}
             uri={page.uri}
             onCite={
               props.citeItemId && props.canQuote
@@ -411,6 +416,7 @@ export function HtmlRenderScreen() {
       {page.uri !== null ? (
         <HtmlRenderFrame
           key={page.key}
+          environmentId={params.environmentId}
           uri={page.uri}
           onCite={
             params.citeItemId && !locked

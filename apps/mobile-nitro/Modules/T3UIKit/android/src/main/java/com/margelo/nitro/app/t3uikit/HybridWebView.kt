@@ -28,6 +28,7 @@ private constructor(
 ) : HybridWebViewSpec(), NativeView, ViewOperations by nativeState {
   private val mainHandler = Handler(Looper.getMainLooper())
   private var dirtySource = false
+  private var onOpenLinkListener: Callback<(url: String) -> Unit>? = null
   private var onMessageListener: Callback<(data: String) -> Unit>? = null
   private var onLoadEndListener: Callback<(url: String) -> Unit>? = null
   private var onLoadErrorListener: Callback<(status: Double, description: String) -> Unit>? = null
@@ -106,6 +107,10 @@ private constructor(
     }
   }
 
+  override fun setOnOpenLink(listener: Callback<(url: String) -> Unit>?) {
+    onOpenLinkListener = listener
+  }
+
   override fun setOnMessage(listener: Callback<(data: String) -> Unit>?) {
     onMessageListener = listener
   }
@@ -148,7 +153,11 @@ private constructor(
         if (target == "about:blank") return false
         val normalized = target.substringBefore('#').trimEnd('/')
         if (allowedURLs.isNotEmpty() && allowedURLs.none { it.substringBefore('#').trimEnd('/') == normalized }) {
-          if (opensLinksExternally) {
+          val onOpenLink = onOpenLinkListener
+          // Navigation the page starts by itself must not reach the app's own link handling.
+          if (opensLinksExternally && onOpenLink != null && request.hasGesture()) {
+            onOpenLink.callAndForget(target)
+          } else if (opensLinksExternally) {
             runCatching {
               val intent = Intent(Intent.ACTION_VIEW, Uri.parse(target)).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)

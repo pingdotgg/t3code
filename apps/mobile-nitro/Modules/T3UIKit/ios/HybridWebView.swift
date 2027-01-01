@@ -44,6 +44,10 @@ final class HybridWebView: HybridWebViewSpec {
     view.runScript(source)
   }
 
+  func setOnOpenLink(listener: (any Callback<(String), Void>)?) throws {
+    view.onOpenLink = listener
+  }
+
   func setOnMessage(listener: (any Callback<(String), Void>)?) throws {
     view.onMessage = listener
   }
@@ -80,6 +84,7 @@ final class WebHostView: UIView, WKNavigationDelegate, WKUIDelegate {
   var opensLinksExternally = false
   var nested = false { didSet { applyScrollStyle() } }
   var scrollEnabled = true { didSet { webView?.scrollView.isScrollEnabled = scrollEnabled } }
+  var onOpenLink: (any Callback<(String), Void>)?
   var onMessage: (any Callback<(String), Void>)?
   var onLoadEnd: (any Callback<(String), Void>)?
   var onLoadError: (any Callback<(Double, String), Void>)?
@@ -189,7 +194,11 @@ final class WebHostView: UIView, WKNavigationDelegate, WKUIDelegate {
     guard opensLinksExternally, let url,
       let scheme = url.scheme?.lowercased(), ["http", "https", "mailto"].contains(scheme)
     else { return }
-    UIApplication.shared.open(url)
+    if let onOpenLink {
+      onOpenLink.callAndForget(url.absoluteString)
+    } else {
+      UIApplication.shared.open(url)
+    }
   }
 
   func received(_ message: WKScriptMessage) {

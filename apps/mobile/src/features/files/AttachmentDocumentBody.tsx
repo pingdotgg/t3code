@@ -114,6 +114,7 @@ export function AttachmentDocumentBody(props: {
   if (document.kind === "html") {
     return props.htmlRender ? (
       <HtmlRenderWebView
+        environmentId={props.environmentId}
         onCite={props.onCite}
         key={document.uri}
         uri={document.uri}
@@ -122,7 +123,11 @@ export function AttachmentDocumentBody(props: {
         {...document.loadEvents}
       />
     ) : (
-      <WorkspaceFileWebPreview uri={document.uri} {...document.loadEvents} />
+      <WorkspaceFileWebPreview
+        environmentId={props.environmentId}
+        uri={document.uri}
+        {...document.loadEvents}
+      />
     );
   }
   return (

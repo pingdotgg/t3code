@@ -67,6 +67,8 @@ export interface WebViewProps extends Pick<SharedViewProps, "layout" | "style"> 
   readonly allowedURLs?: ReadonlyArray<string>;
   /** Links the user taps away from allowed pages, and new windows, open in Safari. */
   readonly opensLinksExternally?: boolean;
+  /** Takes tapped links instead of Safari, with `opensLinksExternally`. Set it from the first render. */
+  readonly onOpenLink?: (url: string) => void;
   readonly javaScriptEnabled?: boolean;
   readonly ephemeral?: boolean;
   /** Inside a scrolling list: no bounce, scroll indicators or safe-area inset. */
@@ -98,6 +100,9 @@ export function WebView(props: WebViewProps) {
   // Stable, so React attaches each native view once; handlers read the latest props.
   const [attach] = useState(() => (view: NativeWebView | null) => {
     if (view === null) return;
+    if (handlers.current.onOpenLink) {
+      view.setOnOpenLink((url) => handlers.current.onOpenLink?.(url));
+    }
     view.setOnMessage((data) => handlers.current.onMessage?.(data));
     view.setOnLoadEnd((url) => handlers.current.onLoadEnd?.(url));
     view.setOnLoadError((status, description) =>
@@ -110,6 +115,7 @@ export function WebView(props: WebViewProps) {
     );
     return () => {
       detach?.();
+      view.setOnOpenLink(undefined);
       view.setOnMessage(undefined);
       view.setOnLoadEnd(undefined);
       view.setOnLoadError(undefined);

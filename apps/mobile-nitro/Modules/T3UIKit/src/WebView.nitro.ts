@@ -12,7 +12,7 @@ export interface WebViewSource {
 
 /**
  * A WKWebView whose top frame shows only `allowedURLs` (no fragment or trailing slash); other tapped
- * links and new windows go to Safari with `opensLinksExternally`, else nowhere. The top frame talks
+ * links and new windows go to Safari (or `setOnOpenLink`) with `opensLinksExternally`, else nowhere. The top frame talks
  * back via `window.ReactNativeWebView.postMessage`. `javaScriptEnabled`, `ephemeral`,
  * `injectedScript` and `mediaPlaybackRequiresUserAction` are read on the first load.
  */
@@ -42,6 +42,8 @@ export declare class WebView extends View {
    * need the tap that triggered it. Only for documents the app wrote; never pass page input.
    */
   runScript(source: string): void;
+  /** Takes the links a tap would send to Safari. */
+  setOnOpenLink(listener: ((url: string) => void) | undefined): void;
   setOnMessage(listener: ((data: string) => void) | undefined): void;
   /** The top frame finished loading `url`. */
   setOnLoadEnd(listener: ((url: string) => void) | undefined): void;
