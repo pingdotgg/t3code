@@ -103,7 +103,11 @@ import {
 } from "@t3tools/contracts/settings";
 import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
 import { userTextOfExpandedCitations } from "@t3tools/shared/assistantCitations";
-import { matchSkillMentions, SKILL_MENTION_PATTERN } from "@t3tools/shared/composerInlineTokens";
+import {
+  matchSkillMentions,
+  quotedFileMentionRanges,
+  SKILL_MENTION_PATTERN,
+} from "@t3tools/shared/composerInlineTokens";
 import { trackAgentProcess, AgentScope } from "@t3tools/shared/AgentScope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
@@ -560,10 +564,16 @@ function codexItemStatus(status: "inProgress" | "completed" | "failed" | "declin
 
 /**
  * The composers let a skill be typed with any currency sigil (`€review`), but
- * Codex only parses `$name` as a skill mention.
+ * Codex only parses `$name` as a skill mention. It does so inside quotes too, so a quoted file
+ * name spells its `$` as an escape, which still names the exact file.
  */
 function codexSkillMentionText(text: string): string {
-  return text.replace(SKILL_MENTION_PATTERN, "$1$$$2");
+  const quoted = text.search(SKILL_MENTION_PATTERN) === -1 ? [] : quotedFileMentionRanges(text);
+  return text.replace(SKILL_MENTION_PATTERN, (match, prefix: string, name: string, at: number) => {
+    const sigil = at + prefix.length;
+    if (!quoted.some(({ start, end }) => start < sigil && sigil < end)) return `${prefix}$${name}`;
+    return text[sigil] === "$" ? `${prefix}\\u0024${name}` : match;
+  });
 }
 
 function mentionsCodexSkill(text: string, skillNames: ReadonlySet<string>): boolean {

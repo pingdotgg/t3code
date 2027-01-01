@@ -673,10 +673,14 @@ function parseFilePathLink(path: string, hash: string, isFileUrl = false): FileP
 
 const BACKTICK_RUN_PATTERN = /`+/g;
 
-/** `open` and `close` are where the span's two backtick runs start. */
+/**
+ * `open` and `close` are where the span's two backtick runs start. `isLiteral` keeps a run from
+ * opening a span; `textStart` is where the last span ended.
+ */
 function visitLineCodeSpans(
   line: string,
   visit: (open: number, close: number, ticks: number) => void,
+  isLiteral?: (run: number, textStart: number) => boolean,
 ) {
   const runs = line.includes("`") ? [...line.matchAll(BACKTICK_RUN_PATTERN)] : [];
   if (runs.length < 2) return;
@@ -690,6 +694,7 @@ function visitLineCodeSpans(
   let textStart = 0;
   for (let i = 0; i < runs.length; i += 1) {
     const run = runs[i]!;
+    if (isLiteral?.(run.index, textStart)) continue;
     let backslashes = 0;
     while (run.index - backslashes > textStart && line[run.index - backslashes - 1] === "\\") {
       backslashes += 1;
@@ -853,19 +858,52 @@ export function extractInlineCodeSpans(text: string): string[] {
   return spans;
 }
 
-/** Fenced and indented code lines, and inline code that closes on its own line, in text order. */
-export function markdownCodeRanges(text: string) {
+/**
+ * Fenced and indented code lines, and inline code that closes on its own line, in text order.
+ * Backticks and fence lines in an `opaque` range, such as a file mention, are its own text unless
+ * the range starts in code. `opaque` must be sorted by start.
+ */
+export function markdownCodeRanges(
+  text: string,
+  opaque: ReadonlyArray<{ readonly start: number; readonly end: number }> = [],
+) {
   const ranges: Array<{ start: number; end: number }> = [];
   if (!/`|~~~| {4}|\t/.test(text)) return ranges;
-  visitMarkdownLines(normalizeLoneCarriageReturns(text), (line, start, code) => {
-    if (code) {
-      ranges.push({ start, end: start + line.length });
-      return;
+  const hidden = { through: 0 };
+  let next = 0;
+  // The first opaque range that ends after `position` and starts outside code, at or after `from`.
+  const opaqueAfter = (position: number, from: number) => {
+    while (
+      next < opaque.length &&
+      (opaque[next]!.end <= position || opaque[next]!.start < Math.max(from, hidden.through))
+    ) {
+      next += 1;
     }
-    visitLineCodeSpans(line, (open, close, ticks) => {
-      ranges.push({ start: start + open, end: start + close + ticks });
-    });
-  });
+    return opaque[next];
+  };
+  visitMarkdownLines(
+    normalizeLoneCarriageReturns(text),
+    (line, start, code) => {
+      const end = start + line.length;
+      if (code) {
+        ranges.push({ start, end });
+        return;
+      }
+      let textStart = start;
+      visitLineCodeSpans(
+        line,
+        (open, close, ticks) => {
+          textStart = start + close + ticks;
+          ranges.push({ start: start + open, end: textStart });
+        },
+        (run, from) => (opaqueAfter(start + run, start + from)?.start ?? Infinity) <= start + run,
+      );
+      const last = opaqueAfter(end, textStart);
+      if (last && last.start < end) hidden.through = last.end;
+    },
+    false,
+    hidden,
+  );
   return ranges;
 }
 
@@ -885,6 +923,7 @@ export function visitMarkdownLines(
     containerLine?: number,
   ) => void,
   blankHtmlComments = false,
+  hidden?: { readonly through: number },
 ): boolean {
   // Open containers, outermost first: blockquotes, indented content, and recovered list code.
   const containers: number[] = [];
@@ -921,11 +960,16 @@ export function visitMarkdownLines(
     paragraph = false;
   };
   const lines = text.split("\n");
-  for (const [index, line] of lines.entries()) {
+  for (const [index, rawLine] of lines.entries()) {
     const previousTable = table;
     table = undefined;
     const start = lineStart;
-    lineStart += line.length + 1;
+    lineStart += rawLine.length + 1;
+    // `visit` may raise `hidden.through`: text up to there reads as plain words, not Markdown.
+    const line =
+      hidden && hidden.through > start
+        ? rawLine.slice(hidden.through - start).padStart(rawLine.length, "x")
+        : rawLine;
     const source = expandMarkdownLine(line);
     const containerCount = containers.length;
     const prefix = matchMarkdownContainers(source, containers, emptyItemDepth - 1);

@@ -75,32 +75,23 @@ function collectQuotedMentionRanges(text: string) {
   }));
 }
 
-/** Where tokens ending by `through` are literal: code for every token, quoted paths too for skills. */
-function literalRanges(text: string, through: number) {
-  if (through === 0) return { code: [], skills: [] };
+/**
+ * Where tokens ending by `through` are literal: code for every token, quoted paths too for skills.
+ * `mentions` are the text's file tokens; backticks and fence lines in one outside code are its own.
+ */
+function literalRanges(
+  text: string,
+  through: number,
+  mentions: ReadonlyArray<{ readonly start: number; readonly end: number }>,
+) {
+  if (through === 0) return { code: [], quoted: [] };
   const quoted = collectQuotedMentionRanges(text);
-  const last = quoted.findLast((range) => range.start < through);
-  const lineEnd = text.indexOf("\n", Math.max(through, last?.end ?? 0));
-  const source = lineEnd === -1 ? text : text.slice(0, lineEnd);
-  let code = markdownCodeRanges(source);
-  // Backticks and fence lines in a path that opens outside code are not Markdown. One that opens
-  // inside code stays unmasked, so its quote cannot hide the closing fence. Masking them together
-  // keeps this to two scans however many paths there are.
-  let masked = "";
-  let maskedThrough = 0;
-  let next = 0;
-  for (const { start, end } of quoted) {
-    while (next < code.length && code[next]!.end <= start) next += 1;
-    const range = code[next];
-    if (!range) break;
-    if (range.start <= start || range.start >= end) continue;
-    // Line breaks stay: inline code does not pair across them.
-    masked +=
-      source.slice(maskedThrough, start) + source.slice(start, end).replace(/[^\r\n]/g, "x");
-    maskedThrough = end;
-  }
-  if (maskedThrough > 0) code = markdownCodeRanges(masked + source.slice(maskedThrough));
-  return { code, skills: [...code, ...excludeOverlappingRanges(quoted, code)] };
+  const lineEnd = text.indexOf("\n", through);
+  const code = markdownCodeRanges(
+    lineEnd === -1 ? text : text.slice(0, lineEnd),
+    [...mentions, ...quoted].sort((a, b) => a.start - b.start),
+  );
+  return { code, quoted: excludeCodeMentions(quoted, code) };
 }
 
 /**
@@ -125,8 +116,8 @@ function possibleCodeMentionEnd(text: string, mentions: ReadonlyArray<ComposerIn
 }
 
 /** Drops mentions that open in code. Backticks in a file name do not make its chip code. */
-function excludeCodeMentions(
-  mentions: ReadonlyArray<ComposerInlineToken>,
+function excludeCodeMentions<T extends { readonly start: number }>(
+  mentions: ReadonlyArray<T>,
   code: ReadonlyArray<{ readonly start: number; readonly end: number }>,
 ) {
   return excludeOverlappingRanges(
@@ -136,8 +127,15 @@ function excludeCodeMentions(
 }
 
 /** Ranges where `$name` is literal, in text order: Markdown code and quoted file mentions. */
-export function skillMentionExcludedRanges(text: string) {
-  return literalRanges(text, text.length).skills.sort((a, b) => a.start - b.start);
+export function skillMentionExcludedRanges(text: string, through = text.length) {
+  const { code, quoted } = literalRanges(text, through, collectMentionTokens(`${text} `));
+  return [...code, ...quoted].sort((a, b) => a.start - b.start);
+}
+
+/** Quoted file mentions outside Markdown code, in text order. */
+export function quotedFileMentionRanges(text: string) {
+  if (!text.includes('@"')) return [];
+  return literalRanges(text, text.length, collectMentionTokens(`${text} `)).quoted;
 }
 
 /** Skills named in Markdown source. In code or quoted file mentions, `$name` is literal. */
@@ -148,7 +146,7 @@ export function matchSkillMentions(text: string) {
     end: match.index + match[0].length,
   }));
   const last = items.at(-1);
-  return last ? excludeOverlappingRanges(items, literalRanges(text, last.end).skills) : [];
+  return last ? excludeOverlappingRanges(items, skillMentionExcludedRanges(text, last.end)) : [];
 }
 
 /** Rewrites the skills `matchSkillMentions` finds; `undefined` keeps one as written. */
@@ -510,10 +508,11 @@ export function collectComposerInlineTokens(
       (through, { end }) => Math.max(through, end),
       possibleCodeMentionEnd(text, mentions),
     ),
+    mentions,
   );
   const matches = [
     ...excludeCodeMentions(mentions, literal.code),
-    ...excludeOverlappingRanges(skills, literal.skills),
+    ...excludeOverlappingRanges(skills, [...literal.code, ...literal.quoted]),
   ];
 
   // TeX can contain literal skill and file tokens, especially inside \text{}.
@@ -587,8 +586,9 @@ export function composerFileLinksToPlainText(text: string): string {
   let result = "";
   let cursor = 0;
   // The composer reads a link as a mention only before whitespace, so one may end the text.
-  const links = collectMentionTokens(`${text} `).filter(({ source }) => source.startsWith("["));
-  const { code } = literalRanges(text, possibleCodeMentionEnd(text, links));
+  const mentions = collectMentionTokens(`${text} `);
+  const links = mentions.filter(({ source }) => source.startsWith("["));
+  const { code } = literalRanges(text, possibleCodeMentionEnd(text, links), mentions);
   for (const token of excludeCodeMentions(links, code)) {
     result += text.slice(cursor, token.start) + fileBasename(token.value);
     cursor = token.end;

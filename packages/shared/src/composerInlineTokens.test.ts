@@ -22,6 +22,11 @@ describe("collectComposerInlineTokens", () => {
     ["fenced code", "Use @a.md\n\n```\n@b.md [b.md](b.md)\n```\n@c.md ", ["a.md", "c.md"]],
     ["backticks in file names", '@"a `b` c" [d`e`.md](d`e`.md) ok', ["a `b` c", "d`e`.md"]],
     [
+      "unpaired backticks in file names",
+      '@"a`b" [c`d.md](c%60d.md) @e.md then ` here',
+      ["a`b", "c`d.md", "e.md"],
+    ],
+    [
       "a fence line in a quoted path",
       '@"dir\n```\na.md" @b.md\n```\n@c.md\n```\n@d.md ',
       ["dir\n```\na.md", "b.md", "d.md"],
@@ -38,6 +43,7 @@ describe("collectComposerInlineTokens", () => {
   it.each([
     ['Review @"my $deploy file.md"', []],
     ['@"a`b" $review `real $deploy` ', ["review"]],
+    ['@"a`b" @"c`d" $review then ` here', ["review"]],
     ['`foo @"bar` $review " ok', ["review"]],
     ['Type ` then $review @"dir\n\n``x``file" then ` again', ["review"]],
   ])("sends the skills it chips, none from a quoted path: %s", (text, skills) => {

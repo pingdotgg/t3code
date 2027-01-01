@@ -1622,6 +1622,19 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("a skill name in a quoted file path does not reach Codex as a skill mention", () =>
+    Effect.gen(function* () {
+      const { thread, controller } = yield* openCodexHarness({ scenario: "quoted-skill-name" });
+      yield* thread.turn('€review @"my $deploy file.md" and @"my €deploy file.md"');
+      const turnStart = controller.requests().find((request) => request.method === "turn/start")
+        ?.params as { readonly input: ReadonlyArray<{ readonly text?: string }> };
+      assert.equal(
+        turnStart.input[0]?.text,
+        String.raw`$review @"my \u0024deploy file.md" and @"my €deploy file.md"`,
+      );
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   it.effect("a skill mentioned in a steer is not sent to Codex as plain text", () =>
     Effect.gen(function* () {
       const release = yield* Deferred.make<void>();
