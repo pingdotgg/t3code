@@ -139,6 +139,18 @@ it("reopens and clears recent searches", async () => {
   await expect.element(recent).not.toBeInTheDocument();
 });
 
+it("tabs from Clear search history to the first thread", async () => {
+  const { app, search, recent, clearHistory } = await openSearchApp(["search-"]);
+  await using _app = app;
+  await search.click();
+  await expect.element(recent).toBeVisible();
+  // Keyboard focus, as Tab gives it: a pointer press on this button is cancelled.
+  (clearHistory.element() as HTMLElement).focus();
+  await userEvent.tab();
+  await expect.element(recent).not.toBeInTheDocument();
+  await expect.element(page.getByTestId("sidebar-row-card").first()).toHaveFocus();
+});
+
 it("shares recent searches across tabs and keeps them for the session when storage is full", async () => {
   const { app, router, search, results, recent, clearHistory } = await openSearchApp();
   await using _app = app;

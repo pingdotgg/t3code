@@ -1163,6 +1163,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const clearSearchHistoryRef = useRef<HTMLButtonElement>(null);
   const projectScopeTriggerRef = useRef<HTMLButtonElement>(null);
   const [searchFocused, setSearchFocused] = useState(false);
+  const [tabbingOutOfRecentSearches, setTabbingOutOfRecentSearches] = useState(false);
   const [threadSearchQuery, setThreadSearchQuery] = useState("");
   const recentSearches = useSearchQueryHistoryStore((state) => state.queries);
   const [searchHighlight] = useState(createSearchHighlight);
@@ -1258,7 +1259,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const chosenProjectScope = resolveProjectScope(persistedProjectScopeKeys);
   const isSearchingThreads = threadSearchQuery.trim().length > 0;
   const showRecentSearches = searchFocused && !isSearchingThreads && recentSearches.length > 0;
-  const showThreadList = !isSearchingThreads && !showRecentSearches;
+  const showThreadList = !isSearchingThreads && (!showRecentSearches || tabbingOutOfRecentSearches);
   const allThreads = useQuietThreadShells(isSearchingThreads);
   const threads =
     excludedEnvironmentIds.size === 0
@@ -3926,7 +3927,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               searchInputRef={threadSearchInputRef}
               searchQuery={threadSearchQuery}
               onSearchQueryChange={changeThreadSearch}
-              onSearchFocus={() => setSearchFocused(true)}
+              onSearchFocus={() => {
+                setTabbingOutOfRecentSearches(false);
+                setSearchFocused(true);
+              }}
               onSearchKeyDown={handleThreadSearchKeyDown}
               isSearching={isSearchingThreads}
               searchResultKeys={searchResultKeys}
@@ -3982,7 +3986,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   size="xs-multiline"
                   variant="ghost-muted"
                   onPointerDown={(event) => event.preventDefault()}
+                  onKeyDown={(event) => {
+                    // The browser picks the next Tab stop right after this, so the threads
+                    // must already be mounted or focus skips past all of them.
+                    if (event.key === "Tab" && !event.shiftKey) {
+                      flushSync(() => setTabbingOutOfRecentSearches(true));
+                    }
+                  }}
                   onBlur={() => {
+                    setTabbingOutOfRecentSearches(false);
                     setSearchFocused(false);
                     clearSearchHighlight();
                   }}
