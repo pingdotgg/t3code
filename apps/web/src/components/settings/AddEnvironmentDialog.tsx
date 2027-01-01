@@ -8,6 +8,7 @@ import type { DesktopDiscoveredSshHost, DesktopSshEnvironmentTarget } from "@t3t
 import {
   RelayConnectionRegistration,
   RelayConnectionTarget,
+  unsavedSshHosts,
 } from "@t3tools/client-runtime/connection";
 import {
   isAtomCommandInterrupted,
@@ -46,11 +47,7 @@ import {
   connectSshEnvironment as connectSshEnvironmentAtom,
 } from "~/connection/onboarding";
 import { useEnvironmentQuery } from "~/state/query";
-import {
-  desktopSshHostsStateAtom,
-  filterDiscoveredSshHosts,
-  unsavedSshHosts,
-} from "~/state/desktopSshHosts";
+import { desktopSshHostsStateAtom, filterDiscoveredSshHosts } from "~/state/desktopSshHosts";
 import { type EnvironmentPresentation, useRelayEnvironmentDiscovery } from "~/state/environments";
 import type { AddEnvironmentPrefill } from "~/state/linkedThreadView";
 import { useAtomCommand } from "../../state/use-atom-command";

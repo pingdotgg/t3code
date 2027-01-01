@@ -1,3 +1,4 @@
+import type { DesktopDiscoveredSshHost, DesktopSshEnvironmentTarget } from "@t3tools/contracts/ipc";
 import type { ServerConfig } from "@t3tools/contracts/server";
 import { isLocalLoopbackHost } from "@t3tools/shared/hostClassification";
 import * as Option from "effect/Option";
@@ -248,4 +249,40 @@ export function connectionCatalogDisplayUrl(entry: ConnectionCatalogEntry): stri
         ? `${entry.profile.value.target.username}@${entry.profile.value.target.hostname}`
         : null;
   }
+}
+
+export function unsavedSshHosts(
+  hosts: ReadonlyArray<DesktopDiscoveredSshHost>,
+  saved: ReadonlyArray<DesktopSshEnvironmentTarget>,
+) {
+  if (saved.length === 0 || hosts.length === 0) return hosts;
+  const configuredPorts = new Map<string, number | null>();
+  for (const host of hosts) {
+    if (host.configuredPort !== undefined)
+      configuredPorts.set(host.alias.toLowerCase(), host.configuredPort);
+  }
+  const effectivePort = ({ alias, port }: DesktopSshEnvironmentTarget) => {
+    const configured = configuredPorts.get(alias.toLowerCase());
+    return port ?? (configured === undefined ? 22 : configured);
+  };
+  const aliases = new Set<string>();
+  const addresses = new Set<string>();
+  const key = (name: string, port: number | null, username: string | null) =>
+    JSON.stringify([name.toLowerCase(), port, username]);
+  for (const target of saved) {
+    const port = effectivePort(target);
+    // Discovery usually omits the user. Keep explicit users distinct when present.
+    for (const user of [target.username, null]) {
+      aliases.add(key(target.alias, port, user));
+      addresses.add(key(target.hostname, port, user));
+    }
+  }
+  return hosts.filter((host) => {
+    const port = effectivePort(host);
+    // Different config aliases may share an address but have different SSH options.
+    return (
+      !aliases.has(key(host.alias, port, host.username)) &&
+      (host.source === "ssh-config" || !addresses.has(key(host.hostname, port, host.username)))
+    );
+  });
 }
