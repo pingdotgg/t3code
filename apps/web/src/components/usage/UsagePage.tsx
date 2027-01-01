@@ -429,7 +429,7 @@ export function UsagePage() {
         </WorkspaceBreadcrumbItem>
       </WorkspaceBreadcrumb>
       {!showingLimits ? (
-        <span className="hidden min-w-0 truncate text-xs text-muted-foreground @6xl/usage-header:block">
+        <span className="hidden shrink-0 text-xs text-muted-foreground @6xl/usage-header:block">
           {windowLabel}
         </span>
       ) : null}
