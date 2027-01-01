@@ -109,6 +109,21 @@ export function rebaseScheduledTaskFields<T extends { readonly projectId: unknow
   );
 }
 
+function belongsToScheduleType(key: PropertyKey, type: unknown) {
+  switch (key) {
+    case "timeOfDay":
+    case "weekdays":
+      return type === "fixed" || type === "fixed_time";
+    case "runAt":
+    case "savedRunAt":
+      return type === "once";
+    case "intervalMinutes":
+      return type === "interval";
+    default:
+      return type === "webhook";
+  }
+}
+
 /** `rebaseScheduledTaskFields` for the schedule, whose fields only combine within one type. */
 export function rebaseScheduledTaskSchedule<
   T extends {
@@ -132,15 +147,13 @@ export function rebaseScheduledTaskSchedule<
     key === "filters" || key === "savedFilters"
       ? filtersChanged
       : !sameValue(base[key], remote[key]);
-  // A local switch hides the previous fields. Keep merging updates for a switch back,
-  // but leave the new type's own defaults (like the suggested Once time and offset) alone.
+  // A local switch hides the saved schedule's fields. Keep them current for a switch back,
+  // but never copy the server draft's placeholder values into the newly selected type.
   if (base[mode] === remote[mode]) {
     const fields =
       draft[mode] === base[mode]
         ? groups
-        : groups.filter((keys) =>
-            keys.some((key) => session.kept?.has(key) || movedElsewhere(key)),
-          );
+        : groups.filter((keys) => keys.some((key) => belongsToScheduleType(key, base[mode])));
     return rebaseFields(fields, session, remote, movedElsewhere);
   }
   // Fields of different schedule types do not combine, so a type change moves the schedule whole.
