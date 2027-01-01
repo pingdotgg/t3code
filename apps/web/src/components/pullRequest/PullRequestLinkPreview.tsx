@@ -1,4 +1,5 @@
 import type { PreviewCard as PreviewCardPrimitive } from "@base-ui/react/preview-card";
+import { withNewerPullRequestDraft } from "@t3tools/client-runtime/state/pull-requests";
 import { isAtomCommandInterrupted } from "@t3tools/client-runtime/state/runtime";
 import { T, useMessages, Var } from "gt-react";
 import { parsePullRequestAnchor, pullRequestLinkCommit } from "@t3tools/shared/pullRequestAnchor";
@@ -117,7 +118,7 @@ export function PullRequestLinkPreview({
         })
       : link;
   const preview = previewQuery.data;
-  const card = preview ?? summary;
+  const card = preview === null ? summary : withNewerPullRequestDraft(preview, summary);
   const showCard = card !== null || (previewQuery.error !== null && fallback !== undefined);
   const showUrlTooltip = open && previewQuery.error !== null && !showCard;
   const state =

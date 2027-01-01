@@ -16,6 +16,8 @@ const known = vi.hoisted(
       headBranch: "feature",
       baseBranch: "main",
       updatedAt: "2026-09-01T00:00:00Z",
+      observedAt: 200,
+      isDraft: false,
     }) as PullRequestSummary,
 );
 const state = vi.hoisted(() => ({ restoredPreview: null as unknown, activity: null as unknown }));
@@ -68,6 +70,23 @@ function renderPreview() {
     />,
   );
 }
+
+it("shows a published pull request as open over an older draft preview", async () => {
+  setup({
+    restoredPreview: {
+      ...known,
+      author: { login: "octocat" },
+      isDraft: true,
+      createdAt: "2026-08-01T00:00:00Z",
+      observedAt: 100,
+    },
+  });
+  await using screen = await renderPreview();
+
+  await userEvent.hover(screen.getByRole("link"));
+
+  await expect.element(page.getByText("Open", { exact: true })).toBeVisible();
+});
 
 it("keeps a refreshing preview's state and title over an older known summary", async () => {
   setup({

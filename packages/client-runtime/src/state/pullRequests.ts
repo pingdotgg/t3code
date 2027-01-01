@@ -70,6 +70,7 @@ import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import { canPerformPullRequestAction } from "../pullRequestActions.ts";
 import { isStalePullRequestReply } from "../pullRequestReply.ts";
 import { sourceControlClients } from "../sourceControlClients.ts";
+import { threadPullRequestKeyOf, visibleThreadPullRequests } from "../threadPullRequests.ts";
 import { reuseUnchanged } from "./serverConfigProjection.ts";
 import { sameData } from "./sameData.ts";
 import { createEnvironmentSessionAtoms } from "./session.ts";
@@ -514,8 +515,91 @@ export function newestPullRequestSummary(
 
 export type ObservedPullRequestStatus = Pick<
   PullRequestSummary,
-  "state" | "isDraft" | "title" | "updatedAt"
+  "state" | "isDraft" | "title" | "updatedAt" | "observedAt"
 >;
+
+function savedPullRequestStatus(
+  snapshot: NonNullable<ThreadPullRequestLink["snapshot"]>,
+): ObservedPullRequestStatus {
+  return {
+    state: snapshot.state,
+    isDraft: snapshot.isDraft,
+    title: snapshot.title,
+    // Undated snapshots still count, so a saved merged state is never replaced by an open one.
+    updatedAt: snapshot.updatedAt ?? "1970-01-01T00:00:00.000Z",
+    // Azure DevOps never moves an open pull request's date, so only the read time orders those.
+    observedAt: Date.parse(snapshot.syncedAt),
+  };
+}
+
+export interface ThreadPullRequestStatuses {
+  readonly sources: ReadonlyArray<ReadonlyArray<ThreadPullRequestLink>>;
+  /** By `threadPullRequestKeyOf`. */
+  readonly statuses: ReadonlyMap<string, ObservedPullRequestStatus>;
+}
+
+/** The newest status any thread saved per pull request; `previous` itself while no link changed. */
+export function indexThreadPullRequestStatuses(
+  threads: ReadonlyArray<{
+    readonly pullRequests?: ReadonlyArray<ThreadPullRequestLink> | undefined;
+  }>,
+  previous: ThreadPullRequestStatuses | null,
+): ThreadPullRequestStatuses {
+  const sources = threads.flatMap(({ pullRequests }) =>
+    pullRequests?.length ? [pullRequests] : [],
+  );
+  if (
+    previous?.sources.length === sources.length &&
+    sources.every((links, index) => links === previous.sources[index])
+  )
+    return previous;
+  const statuses = new Map<string, ObservedPullRequestStatus>();
+  for (const links of sources) {
+    for (const link of visibleThreadPullRequests(links)) {
+      if (link.snapshot === null) continue;
+      const key = threadPullRequestKeyOf(link);
+      const saved = savedPullRequestStatus(link.snapshot);
+      const newest = statuses.get(key);
+      if (newest === undefined || comparePullRequestSummaries(newest, saved) > 0)
+        statuses.set(key, saved);
+    }
+  }
+  return { sources, statuses };
+}
+
+type PullRequestDraftStatus = Pick<
+  PullRequestSummary,
+  "state" | "isDraft" | "updatedAt" | "observedAt"
+>;
+
+const redraftedReadings = new WeakMap<object, { readonly isDraft?: boolean | undefined }>();
+
+/**
+ * A reading held by a list, a hover card or storage can predate what is known by now. The same
+ * reading gives the same object, so list rows can be compared by identity.
+ */
+export function withNewerPullRequestDraft<
+  T extends Omit<PullRequestDraftStatus, "updatedAt"> & { readonly updatedAt?: string | undefined },
+>(shown: T, newest: PullRequestDraftStatus | null | undefined): T {
+  if (
+    newest?.isDraft === undefined ||
+    newest.isDraft === shown.isDraft ||
+    shown.state !== "open" ||
+    newest.state !== "open"
+  )
+    return shown;
+  // GitHub previews carry no host date, so read time orders them.
+  const { state, updatedAt = newest.updatedAt, observedAt } = shown;
+  // Older servers send no read time, which leaves a same-dated reading unordered.
+  if (observedAt === undefined && Date.parse(updatedAt) === Date.parse(newest.updatedAt))
+    return shown;
+  if (!(comparePullRequestSummaries({ state, updatedAt, observedAt }, newest) > 0)) return shown;
+  const held = redraftedReadings.get(shown);
+  if (held?.isDraft === newest.isDraft) return held as T;
+  const redrafted = { ...shown, isDraft: newest.isDraft };
+  redraftedReadings.set(shown, redrafted);
+  return redrafted;
+}
 
 /**
  * Overlays each saved link snapshot with a host answer at least as new, so a pull request that
@@ -530,12 +614,7 @@ export function reconcileThreadPullRequestSnapshots(
     const snapshot = link.snapshot;
     const answer = observed(link);
     if (snapshot === null || answer === undefined) return link;
-    // Undated snapshots still count, so a saved merged state is never replaced by an open one.
-    const saved = {
-      state: snapshot.state,
-      updatedAt: snapshot.updatedAt ?? "1970-01-01T00:00:00.000Z",
-    };
-    if (comparePullRequestSummaries(saved, answer) < 0) return link;
+    if (comparePullRequestSummaries(savedPullRequestStatus(snapshot), answer) < 0) return link;
     const isDraft = answer.isDraft ?? snapshot.isDraft;
     if (
       answer.state === snapshot.state &&

@@ -404,7 +404,14 @@ describe("PullRequestSyncReactor", () => {
     Effect.gen(function* () {
       const fixture = yield* makeHarness({
         threads: [makeSyncThread("one", { pullRequests: [makeLink(42)] })],
-        summary: (input) => Effect.succeed(makeSummary(input, { title: "Ship it", isDraft: true })),
+        summary: (input) =>
+          Effect.succeed(
+            makeSummary(input, {
+              title: "Ship it",
+              isDraft: true,
+              observedAt: Date.parse("2026-08-28T12:00:20.000Z"),
+            }),
+          ),
       });
 
       yield* Effect.gen(function* () {
@@ -434,7 +441,7 @@ describe("PullRequestSyncReactor", () => {
                 baseBranch: "main",
                 isDraft: true,
                 updatedAt: "2026-08-27T00:00:00.000Z",
-                syncedAt: NOW,
+                syncedAt: "2026-08-28T12:00:20.000Z",
                 closedAt: null,
                 mergedAt: null,
               },

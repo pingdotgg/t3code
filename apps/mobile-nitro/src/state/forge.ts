@@ -1,3 +1,4 @@
+import { pullRequestReferenceHostTarget } from "@t3tools/client-runtime/change-request-links";
 import { errorDisplayMessage, gitCommandErrorDetail } from "@t3tools/client-runtime/errors";
 import {
   createIssueEnvironmentAtoms,
@@ -45,7 +46,8 @@ import {
 } from "../features/pull-requests/pullRequestList.ts";
 import { type MessageResolver, m as mNow } from "../i18n/messages.ts";
 import { environmentPresentations, environmentShell } from "./environments.ts";
-import { observePullRequestSummary } from "./pullRequestObservations.ts";
+import { observeAcceptedDraft, observePullRequestSummary } from "./pullRequestObservations.ts";
+import { projectAtomOrNone } from "./threads.ts";
 
 export const pullRequestListPagesKey = (target: {
   readonly environmentId: EnvironmentId;
@@ -94,6 +96,8 @@ export const filesViewedReadsKey = (target: {
 export const pullRequests = createPullRequestEnvironmentAtoms(connectionAtomRuntime, {
   actionReply: (target, reply, registry) =>
     Effect.sync(() => {
+      // The patched detail keeps its old read time, which a newer saved link would outrank.
+      observePullRequestSummary(registry, target.environmentId, reply);
       for (const atom of registry.getNodes().keys()) {
         const listing =
           typeof atom === "string" ? undefined : pullRequestListPagesTargets.get(atom);
@@ -113,6 +117,11 @@ export const pullRequests = createPullRequestEnvironmentAtoms(connectionAtomRunt
     }),
   acceptedEdit: (target, edit, registry) =>
     Effect.sync(() => {
+      const project = registry.get(projectAtomOrNone(target.environmentId, target.input.projectId));
+      const { url } = pullRequestReferenceHostTarget(target.input, project?.repositoryIdentity);
+      if (url !== null && edit.isDraft !== undefined) {
+        observeAcceptedDraft(registry, target.environmentId, url, edit.isDraft);
+      }
       for (const atom of registry.getNodes().keys()) {
         const listing =
           typeof atom === "string" ? undefined : pullRequestListPagesTargets.get(atom);
@@ -253,6 +262,7 @@ export function findCachedPullRequestSummary(
           headBranch: snap.headBranch,
           baseBranch: snap.baseBranch,
           updatedAt: snap.updatedAt ?? snap.syncedAt,
+          observedAt: Date.parse(snap.syncedAt),
           ...(snap.closedAt !== undefined ? { closedAt: snap.closedAt } : {}),
           ...(snap.mergedAt !== undefined ? { mergedAt: snap.mergedAt } : {}),
           ...(snap.author !== undefined ? { author: snap.author } : {}),

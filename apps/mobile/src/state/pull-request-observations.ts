@@ -1,61 +1,60 @@
 import { useAtomValue } from "@effect/atom-react";
-import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import { createPullRequestObservations } from "@t3tools/client-runtime/state/pull-request-observations";
 import {
-  comparePullRequestSummaries,
-  reconcileThreadPullRequestSnapshots,
-  type ObservedPullRequestStatus,
+  pullRequestPendingEditsFor,
+  withNewerPullRequestDraft,
 } from "@t3tools/client-runtime/state/pull-requests";
-import { threadPullRequestKeyOf } from "@t3tools/client-runtime/thread-pull-requests";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { PullRequestSummary } from "@t3tools/contracts/pullRequest";
+import type {
+  PullRequestDetail,
+  PullRequestListEntry,
+  PullRequestRef,
+  PullRequestSummary,
+} from "@t3tools/contracts/pullRequest";
 import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
-import * as Atom from "effect/reactivity/Atom";
-import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
+import { useMemo } from "react";
 
-import { rememberBounded } from "./thread-pr-presentation";
+import { environmentShell } from "./shell";
 
-const MAX_OBSERVATIONS = 500;
-
-// Keyed by the host's own URL, so checkout selectors and linked references meet on one entry.
-const pullRequestObservationsAtom = Atom.make<ReadonlyMap<string, ObservedPullRequestStatus>>(
-  new Map(),
-).pipe(Atom.keepAlive, Atom.withLabel("mobile:pull-request-observations"));
-
-const observationKey = (
-  environmentId: EnvironmentId,
-  link: Pick<ThreadPullRequestLink, "host" | "repository" | "number">,
-) => JSON.stringify([environmentId, threadPullRequestKeyOf(link)]);
-
-/** Records a host answer so linked rows, counts and badges show it over an older saved link. */
-export function observePullRequestSummary(
-  registry: AtomRegistry.AtomRegistry,
-  environmentId: EnvironmentId,
-  summary: PullRequestSummary,
-): void {
-  const link = sourceControlClients.parseChangeRequestUrl(summary.url)?.link;
-  if (link === undefined) return;
-  const key = observationKey(environmentId, link);
-  const { state, isDraft, title, updatedAt } = summary;
-  registry.update(pullRequestObservationsAtom, (current) => {
-    const previous = current.get(key);
-    // A late answer read before a merge must not reopen it.
-    return previous !== undefined && comparePullRequestSummaries(previous, summary) < 0
-      ? current
-      : rememberBounded(current, key, { state, isDraft, title, updatedAt }, MAX_OBSERVATIONS);
-  });
-}
+const observations = createPullRequestObservations(environmentShell.stateValueAtom);
+const { newestPullRequestDraftAtom, pullRequestObservationsAtom, reconcileObservedPullRequests } =
+  observations;
+export const { observeAcceptedDraft, observePullRequestSummary, withKnownPullRequestDrafts } =
+  observations;
 
 /** The thread's links with each saved snapshot overlaid by any newer host answer. */
 export function useReconciledThreadPullRequests(
   environmentId: EnvironmentId | null,
   links: ReadonlyArray<ThreadPullRequestLink>,
 ): ReadonlyArray<ThreadPullRequestLink> {
-  // Returns `links` itself when nothing applies, so unrelated answers do not re-render rows.
-  return useAtomValue(pullRequestObservationsAtom, (observations) =>
-    environmentId === null || observations.size === 0
-      ? links
-      : reconcileThreadPullRequestSnapshots(links, (link) =>
-          observations.get(observationKey(environmentId, link)),
-        ),
+  return useAtomValue(
+    pullRequestObservationsAtom,
+    reconcileObservedPullRequests(environmentId, links),
   );
+}
+
+/**
+ * What a pull request screen shows, the `seed` it opened with and then its `detail`, with the
+ * draft flag of a newer saved link or host answer, except while the user is changing that flag.
+ */
+export function useNewerPullRequestDraft<
+  Seed extends PullRequestListEntry | PullRequestSummary | null | undefined,
+>(
+  environmentId: EnvironmentId,
+  reference: PullRequestRef,
+  seed: Seed,
+  detail: PullRequestDetail | null,
+) {
+  const url = (detail ?? seed)?.url;
+  const pendingEdits = pullRequestPendingEditsFor(environmentId, reference);
+  const newest = useAtomValue(
+    useMemo(
+      () => newestPullRequestDraftAtom(environmentId, url, pendingEdits),
+      [environmentId, url, pendingEdits],
+    ),
+  );
+  return {
+    seed: useMemo(() => seed && withNewerPullRequestDraft(seed, newest), [seed, newest]),
+    detail: useMemo(() => detail && withNewerPullRequestDraft(detail, newest), [detail, newest]),
+  };
 }
