@@ -2319,6 +2319,68 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
+  it.effect("records before and after token counts on compaction items", () =>
+    Effect.gen(function* () {
+      const { harness, thread } = yield* openResumed([
+        ...promptSeq(),
+        execStart(),
+        stepEnded({ input: 180_000, output: 20, reasoning: 0, cache: { read: 0, write: 0 } }),
+        ev("session.compaction.started", { sessionID: SESSION, reason: "auto" }),
+        ev("session.compaction.ended", {
+          sessionID: SESSION,
+          reason: "auto",
+          text: "Compacted summary.",
+          recent: "",
+        }),
+        stepEnded({ input: 22_000, output: 10, reasoning: 0, cache: { read: 0, write: 0 } }),
+        execOk(),
+        ...promptSeq(),
+        execStart(),
+        stepEnded({ input: 140_000, output: 10, reasoning: 0, cache: { read: 0, write: 0 } }),
+        ev("session.compaction.started", { sessionID: SESSION, reason: "auto" }),
+        ev("session.compaction.failed", {
+          sessionID: SESSION,
+          reason: "auto",
+          error: { type: "unknown", message: "boom" },
+        }),
+        stepEnded({ input: 145_000, output: 5, reasoning: 0, cache: { read: 0, write: 0 } }),
+        execOk(),
+        ...promptSeq(),
+        execStart(),
+        ev("session.compaction.started", { sessionID: SESSION, reason: "auto" }),
+        ev("session.compaction.ended", {
+          sessionID: SESSION,
+          reason: "auto",
+          text: "Cross-turn summary.",
+          recent: "",
+        }),
+        stepEnded({ input: 18_990, output: 10, reasoning: 0, cache: { read: 0, write: 0 } }),
+        execOk(),
+      ]);
+
+      const turn1 = yield* thread.turn("first");
+      const c1 = harness.turnItems(turn1.turn).findLast((item) => item.type === "compaction");
+      assert.deepEqual(
+        c1?.type === "compaction" ? [c1.status, c1.beforeTokenCount, c1.afterTokenCount] : null,
+        ["completed", 180_020, 22_010],
+      );
+
+      const turn2 = yield* thread.turn("second");
+      const c2 = harness.turnItems(turn2.turn).findLast((item) => item.type === "compaction");
+      assert.deepEqual(
+        c2?.type === "compaction" ? [c2.status, c2.beforeTokenCount, c2.afterTokenCount] : null,
+        ["failed", 140_010, undefined],
+      );
+
+      const turn3 = yield* thread.turn("third");
+      const c3 = harness.turnItems(turn3.turn).findLast((item) => item.type === "compaction");
+      assert.deepEqual(
+        c3?.type === "compaction" ? [c3.status, c3.beforeTokenCount, c3.afterTokenCount] : null,
+        ["completed", 145_005, 19_000],
+      );
+    }),
+  );
+
   it.effect("sends a prompt under a new ID when a restored database repeats its attempt", () =>
     Effect.gen(function* () {
       const prompts: Array<{ readonly id?: unknown }> = [];

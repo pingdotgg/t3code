@@ -1384,6 +1384,42 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
       }),
   );
 
+  it.effect("records before and after token counts on compaction items", () =>
+    Effect.gen(function* () {
+      const { harness, thread, push, promptIds } = yield* openHarness({
+        suffix: "compaction-tokens",
+      });
+      const turn = yield* thread.startTurn("hello");
+      yield* push(
+        ev.user(promptIds[0]!),
+        ev.asst("assistant", "root", promptIds[0]!),
+        ev.step("before", "assistant", {
+          input: 180_000,
+          output: 20,
+          reasoning: 0,
+          cache: { read: 0, write: 0 },
+        }),
+        ev.compacted(),
+        ev.asst("post-asst", "root", promptIds[0]!, 3, 2),
+        ev.step("after", "post-asst", {
+          input: 22_000,
+          output: 10,
+          reasoning: 0,
+          cache: { read: 0, write: 0 },
+        }),
+        ev.status("idle"),
+      );
+      yield* turn.awaitTerminal();
+      const compaction = harness.turnItems().findLast((item) => item.type === "compaction");
+      assert.deepEqual(
+        compaction?.type === "compaction"
+          ? [compaction.status, compaction.beforeTokenCount, compaction.afterTokenCount]
+          : null,
+        ["completed", 180_020, 22_010],
+      );
+    }),
+  );
+
   it.effect.each(["completed", "failed", "unavailable"] as const)(
     "normalizes OpenCode step usage for %s turns",
     (ending) =>
