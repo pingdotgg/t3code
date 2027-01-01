@@ -64,6 +64,7 @@ function layerEnvironment(
   baseDir: string,
   options?: {
     readonly appPath?: string;
+    readonly t3Home?: string;
     readonly dirname?: string;
     readonly isPackaged?: boolean;
     readonly devServerUrl?: string;
@@ -92,7 +93,7 @@ function layerEnvironment(
         NodeServices.layer,
         NodeCrypto.layer,
         DesktopConfig.layerTest({
-          T3CODE_HOME: baseDir,
+          T3CODE_HOME: options?.t3Home ?? baseDir,
           T3CODE_PORT: "9999",
           T3CODE_MODE: "desktop",
           T3CODE_DESKTOP_LAN_HOST: "192.168.1.50",
@@ -115,7 +116,7 @@ const withHarness = <A, E, R>(
     | FileSystem.FileSystem
     | DesktopBackendConfiguration.DesktopBackendConfiguration
   >,
-  prepared = true,
+  options?: Parameters<typeof layerEnvironment>[1],
 ) =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
@@ -125,12 +126,12 @@ const withHarness = <A, E, R>(
 
     return yield* effect.pipe(
       Effect.provide(
-        layerBackendConfiguration(prepared).pipe(
+        layerBackendConfiguration().pipe(
           Layer.provideMerge(layerServerExposure),
           Layer.provideMerge(DesktopAppSettings.layerTest()),
           Layer.provideMerge(DesktopWslEnvironment.layerTest()),
           Layer.provideMerge(DesktopWslServerTree.layerTest()),
-          Layer.provideMerge(layerEnvironment(baseDir)),
+          Layer.provideMerge(layerEnvironment(baseDir, options)),
         ),
       ),
     );
@@ -278,6 +279,30 @@ describe("DesktopBackendConfiguration", () => {
         );
       }),
     ),
+  );
+
+  it.effect("uses the launcher's absolute home when the server starts in another directory", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const profile = yield* fs.makeTempDirectoryScoped({ directory: path.resolve(".") });
+      const t3Home = path.basename(profile);
+      const config = yield* withHarness(
+        Effect.gen(function* () {
+          const configuration = yield* DesktopBackendConfiguration.DesktopBackendConfiguration;
+          return yield* configuration.resolvePrimary;
+        }),
+        { t3Home, platform: "linux" },
+      );
+
+      const env: NodeJS.ProcessEnv = {
+        ...(config.extendEnv ? { T3CODE_HOME: t3Home } : {}),
+        ...config.env,
+      };
+      assert.equal(env.T3CODE_CLI_PATH, path.join(profile, "bin", "t3"));
+      assert.equal(env.T3CODE_HOME, profile);
+      assert.equal(config.bootstrap.t3Home, profile);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
   it.effect("resolvePrimary keeps the app's Windows health detector out of the backend", () =>

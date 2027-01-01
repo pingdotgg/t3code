@@ -243,22 +243,22 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
     }),
   );
 
-  it.effect("resolves a relative link from its directory and a relative T3 home from cwd", () =>
+  it.effect("resolves a relative link from its directory and keeps the launcher home fixed", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const home = yield* fs.makeTempDirectoryScoped();
       const bin = path.join(home, "bin");
       const link = path.join(bin, "t3");
-      const root = yield* fs.makeTempDirectoryScoped({ directory: path.resolve(".") });
-      const baseDir = path.basename(root);
+      const baseDir = "profile";
+      const root = path.join(home, baseDir);
       const target = path.join(baseDir, "bin", "t3");
       const owner = yield* commandIn({ home, baseDir: path.join(bin, baseDir) });
       yield* fs.makeDirectory(path.join(bin, baseDir, "bin"));
       yield* fs.writeFileString(path.join(bin, target), DesktopCliShim.MARKER);
       yield* fs.symlink(target, link);
 
-      const other = yield* commandIn({ home, baseDir });
+      const other = yield* commandIn({ home, baseDir: root });
       expect((yield* other.state).installedPath).toBeNull();
       yield* other.uninstall;
       expect((yield* owner.state).installedPath).toBe(link);

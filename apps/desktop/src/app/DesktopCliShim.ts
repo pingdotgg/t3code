@@ -160,19 +160,12 @@ export const renderCliShim = (input: {
   ].join("\n");
 };
 
-const launcherPaths = ({
-  path,
-  baseDir,
-  platform,
-}: DesktopEnvironment.DesktopEnvironment["Service"]) => {
-  // The terminal running the launcher can have a different working directory.
-  const windows = platform === "win32";
-  const t3Home = windows ? baseDir : path.resolve(baseDir);
-  return { t3Home, shimPath: path.join(t3Home, "bin", windows ? "t3.cmd" : "t3") };
-};
-
 export const launcherPath = (environment: DesktopEnvironment.DesktopEnvironment["Service"]) =>
-  launcherPaths(environment).shimPath;
+  environment.path.join(
+    environment.baseDir,
+    "bin",
+    environment.platform === "win32" ? "t3.cmd" : "t3",
+  );
 
 // Lock the containing directory so replacing the command cannot replace its lock.
 // The Node filesystem closes the descriptor when the scope ends.
@@ -205,7 +198,7 @@ export const install = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const path = environment.path;
   const windows = environment.platform === "win32";
-  const { shimPath, t3Home } = launcherPaths(environment);
+  const shimPath = launcherPath(environment);
   const entry = path.join(environment.serverRoot, SERVER_ENTRY);
   const target: CliShimTarget = windows
     ? { kind: "windows", executable: process.execPath, entry }
@@ -217,7 +210,7 @@ export const install = Effect.gen(function* () {
         }),
         onNone: () => ({ kind: "direct" as const, executable: process.execPath, entry }),
       });
-  const content = renderCliShim({ target, shimPath, t3Home });
+  const content = renderCliShim({ target, shimPath, t3Home: environment.baseDir });
 
   return yield* Effect.gen(function* () {
     const existing = yield* fs.readFileString(shimPath).pipe(Effect.option);
