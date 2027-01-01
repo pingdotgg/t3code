@@ -1,12 +1,14 @@
+import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import { ProjectId } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
+import { DEFAULT_SERVER_SETTINGS, type ServerSettings } from "@t3tools/contracts/settings";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import type { ReactNode } from "react";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
+import type { SettingsTarget } from "./settings-environment-filter";
 import type { WorktreeTexts } from "./useWorktreeTexts";
 
 const { Children, mocks } = vi.hoisted(() => ({
@@ -19,6 +21,7 @@ const { Children, mocks } = vi.hoisted(() => ({
     targets: [] as ReturnType<typeof environment>[],
     readOnly: new Set<string>(),
     projectSelected: false,
+    latest: null as ServerSettings | null,
   },
 }));
 
@@ -42,7 +45,12 @@ vi.mock("react-native", () => ({
   ),
 }));
 vi.mock("@effect/atom-react", () => ({
-  useAtomValue: () => AsyncResult.success({}),
+  useAtomValue: (atom: unknown) =>
+    atom === "providers"
+      ? []
+      : AsyncResult.success(
+          atom === "session" ? { authenticated: true, scopes: [AuthSettingsWriteScope] } : {},
+        ),
   useAtomSet: () => () => {},
 }));
 vi.mock("../../state/preferences", () => ({
@@ -59,6 +67,7 @@ vi.mock("./components/SourceControlProviderList", () => ({
 vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ bottom: 0 }) }));
 vi.mock("@react-navigation/native", () => ({ useNavigation: () => ({}) }));
 vi.mock("../../state/session", () => ({
+  environmentSession: { sessionStateAtom: () => "session" },
   readEnvironmentScope: () => true,
   useEnvironmentsWithScope: () =>
     new Set(
@@ -68,9 +77,13 @@ vi.mock("../../state/session", () => ({
     ),
 }));
 vi.mock("../../state/server", () => ({
-  serverEnvironment: { updateSettings: {}, settingsValueAtom: () => null },
+  serverEnvironment: {
+    updateSettings: {},
+    settingsValueAtom: () => null,
+    providersValueAtom: () => "providers",
+  },
 }));
-vi.mock("../../state/atom-registry", () => ({ appAtomRegistry: { get: () => null } }));
+vi.mock("../../state/atom-registry", () => ({ appAtomRegistry: { get: () => mocks.latest } }));
 vi.mock("../../state/environments", () => ({ useEnvironments: () => ({ environments: [] }) }));
 vi.mock("../../state/use-atom-command", () => ({
   useAtomCommand: () => mocks.updateSettings,
@@ -184,6 +197,7 @@ import {
   SettingsThreadsRouteScreen,
   SettingsWorktreesRouteScreen,
 } from "./SettingsServerControlsRouteScreen";
+import { useProviderInstanceEditor } from "./useProviderInstanceEditor";
 
 function environment(environmentId: string, label: string) {
   return {
@@ -212,6 +226,7 @@ beforeEach(() => {
   root = createRoot(container);
   mocks.targets = [environment("local", "Local")];
   mocks.projectSelected = false;
+  mocks.latest = null;
   mocks.readOnly = new Set();
   mocks.alert.mockReset();
   mocks.updateSettings.mockReset();
@@ -334,6 +349,44 @@ describe("SettingsServerControlsRouteScreen", () => {
     expect(mocks.updateSettings).toHaveBeenCalledWith({
       environmentId: "remote",
       input: { patch: { revokeCodexMcpToolApprovals: [schedule] } },
+    });
+  });
+
+  // regression: #70674 turning a provider off undoes a project setting saved just before
+  it("keeps project settings saved since the last render when a provider is turned off", async () => {
+    const projectId = ProjectId.make("project");
+    const codex = ProviderInstanceId.make("codex");
+    const local = environment("local", "Local");
+    const { settings } = local.serverConfig;
+    settings.projectSettingsOverrides = { [projectId]: { defaultAutoPull: false } };
+    mocks.latest = {
+      ...settings,
+      projectSettingsOverrides: {
+        [projectId]: { defaultAutoPull: true, branchNamePrefix: "feat/" },
+      },
+    };
+    let editor: ReturnType<typeof useProviderInstanceEditor>;
+    function ProviderPage() {
+      editor = useProviderInstanceEditor(local as unknown as SettingsTarget, codex, [projectId]);
+      return null;
+    }
+    act(() => root.render(<ProviderPage />));
+
+    await act(async () => editor.setProjectEnabled(false));
+
+    expect(mocks.updateSettings).toHaveBeenCalledExactlyOnceWith({
+      environmentId: "local",
+      input: {
+        patch: {
+          projectSettingsOverrides: {
+            [projectId]: {
+              defaultAutoPull: true,
+              branchNamePrefix: "feat/",
+              providerInstances: { codex: { enabled: false } },
+            },
+          },
+        },
+      },
     });
   });
 });
