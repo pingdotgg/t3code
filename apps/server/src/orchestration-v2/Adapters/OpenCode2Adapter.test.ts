@@ -5368,6 +5368,69 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       }),
   );
 
+  // The new stream opens before history is read, so its first deltas can already be in that text.
+  it.effect.each([
+    {
+      name: "drops deltas history already holds",
+      before: "Before",
+      recovered: "Before the gap and the end",
+      queued: [" the", " end", " came."],
+      shown: ["Before the gap and the end", "Before the gap and the end came."],
+    },
+    {
+      name: "keeps a new delta that starts like the recovered end",
+      before: "Set timeout to ",
+      recovered: "Set timeout to 10",
+      queued: ["0 ms", " before retrying."],
+      shown: [
+        "Set timeout to 10",
+        "Set timeout to 100 ms",
+        "Set timeout to 100 ms before retrying.",
+      ],
+    },
+    {
+      name: "keeps a short new delta equal to the recovered end",
+      before: "Set timeout to ",
+      recovered: "Set timeout to 10",
+      queued: ["0"],
+      shown: ["Set timeout to 10", "Set timeout to 100"],
+    },
+    {
+      name: "keeps new deltas that repeat earlier recovered text",
+      before: "Before",
+      recovered: "Before the gap and more",
+      queued: [" the", " gap", " again."],
+      shown: ["Before the gap and more", "Before the gap and more the gap again."],
+    },
+  ])("[#70079] $name after a reconnect", ({ before, recovered, queued, shown }) =>
+    Effect.gen(function* () {
+      const delta = (d: string) =>
+        ev("session.text.delta", {
+          sessionID: SESSION,
+          assistantMessageID: "msg_assistant_gap",
+          ordinal: 0,
+          delta: d,
+        });
+      const { harness, thread } = yield* openResumed([
+        ...promptSeq("<any>", PROMPT_ID),
+        delta(before),
+        ...reconnected({ [SESSION]: { type: "running" } }, undefined, {
+          content: [{ type: "text", text: recovered }],
+          finish: undefined,
+        }),
+        ...openRequests(),
+        ...queued.map(delta),
+        execOk(),
+      ]);
+      assert.equal((yield* thread.turn("hi")).terminal.status, "completed");
+      const texts = harness
+        .eventsOf("turn_item.updated")
+        .flatMap(({ turnItem }) => (turnItem.type === "assistant_message" ? [turnItem.text] : []));
+      // The turn's end closes the block with the text it last had.
+      assert.deepEqual([...new Set(texts)], [before, ...shown]);
+    }),
+  );
+
   it.effect("keeps blocks completed by history closed when the new stream catches up", () =>
     Effect.gen(function* () {
       const id = "msg_assistant_gap";
