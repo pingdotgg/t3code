@@ -1,10 +1,15 @@
 import { describe, expect, it, vi } from "@effect/vitest";
 import {
   CheckpointId,
+  CheckpointRef,
   CheckpointScopeId,
   EnvironmentId,
   MessageId,
   NodeId,
+  ProviderThreadId,
+  ProviderTurnId,
+  RunAttemptId,
+  RunId,
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
@@ -13,6 +18,7 @@ import type {
   OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import { omitLocalVisibleTurnItems } from "@t3tools/shared/orchestrationV2BoundedSnapshot";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -26,6 +32,7 @@ import {
   StoredOrchestrationThreadSnapshot,
 } from "./orchestrationCache.ts";
 import {
+  COMPACT_THREAD_CACHE_SCHEMA_VERSION,
   decodeStoredThreadSnapshot,
   makeStoredThreadSnapshotEncoder,
   makeThreadCacheWriteOrder,
@@ -121,6 +128,78 @@ const everydayMessages = (count: number): OrchestrationV2ThreadProjection["messa
     createdAt: v2Now,
     updatedAt: v2Now,
   }));
+
+// The rows each turn adds beside its items and messages.
+const turnTables = (turns: number) => {
+  const rows = Array.from({ length: turns }, (_, index) => {
+    const runId = RunId.make(`run-${index}`);
+    const nodeId = NodeId.make(`node-${index}`);
+    const attemptId = RunAttemptId.make(`attempt-${index}`);
+    const providerThreadId = ProviderThreadId.make("provider-thread");
+    const providerTurnId = ProviderTurnId.make(`provider-turn-${index}`);
+    const ordinal = index + 1;
+    const times = { startedAt: DateTime.add(v2Now, { seconds: index }), completedAt: v2Now };
+    const attempt: OrchestrationV2ThreadProjection["attempts"][number] = {
+      ...times,
+      id: attemptId,
+      runId,
+      attemptOrdinal: 1,
+      rootNodeId: nodeId,
+      providerInstanceId: v2Projection.thread.providerInstanceId,
+      providerThreadId,
+      providerTurnId,
+      reason: "initial",
+      status: "completed",
+    };
+    const node: OrchestrationV2ThreadProjection["nodes"][number] = {
+      ...times,
+      id: nodeId,
+      threadId: v2ThreadId,
+      runId,
+      parentNodeId: null,
+      rootNodeId: nodeId,
+      kind: "root_turn",
+      status: "completed",
+      countsForRun: true,
+      providerThreadId,
+      providerTurnId,
+      nativeItemRef: null,
+      runtimeRequestId: null,
+      checkpointScopeId: null,
+    };
+    const providerTurn: OrchestrationV2ThreadProjection["providerTurns"][number] = {
+      ...times,
+      id: providerTurnId,
+      providerThreadId,
+      nodeId,
+      runAttemptId: attemptId,
+      nativeTurnRef: null,
+      ordinal,
+      status: "completed",
+    };
+    const checkpoint: OrchestrationV2ThreadProjection["checkpoints"][number] = {
+      id: CheckpointId.make(`checkpoint-${index}`),
+      threadId: v2ThreadId,
+      scopeId: CheckpointScopeId.make("scope"),
+      runId,
+      nodeId,
+      parentCheckpointId: null,
+      ordinalWithinScope: index,
+      appRunOrdinal: ordinal,
+      ref: CheckpointRef.make(`refs/${index}`),
+      status: "ready",
+      files: [{ path: " a.ts", kind: "modified", additions: 1, deletions: 0 }],
+      capturedAt: v2Now,
+    };
+    return { attempt, node, providerTurn, checkpoint };
+  });
+  return {
+    attempts: rows.map((row) => row.attempt),
+    nodes: rows.map((row) => row.node),
+    providerTurns: rows.map((row) => row.providerTurn),
+    checkpoints: rows.map((row) => row.checkpoint),
+  };
+};
 
 // Inherited rows come first, as in a fork, then local rows whose items alias turnItems.
 function projectionWith(
@@ -239,15 +318,36 @@ describe("cooperative thread cache encoding", () => {
 
   it.effect("matches the plain encoding across chunks, cold and after rows change", () =>
     Effect.gen(function* () {
-      const encode = makeStoredThreadSnapshotEncoder({ format: "full" });
-      const original = (projection: OrchestrationV2ThreadProjection) =>
-        encodeOriginal({
-          ...stored(projection),
+      const original = Effect.fnUntraced(function* (
+        projection: OrchestrationV2ThreadProjection,
+        format: "full" | "compact",
+      ) {
+        const compact = format === "compact" ? omitLocalVisibleTurnItems(projection) : null;
+        const raw = yield* encodeOriginal({
+          ...stored(compact ?? projection),
           schemaVersion: ORCHESTRATION_THREAD_CACHE_SCHEMA_VERSION,
         });
-      const cold = projectionWith(70);
-      expect(yield* encode(stored(cold))).toEqual(Option.some(yield* original(cold)));
-
+        if (format === "full") return raw;
+        const record = JSON.parse(raw);
+        return JSON.stringify({
+          ...record,
+          schemaVersion: COMPACT_THREAD_CACHE_SCHEMA_VERSION,
+          snapshot: {
+            ...record.snapshot,
+            turnItemsOmitLocalVisible: compact !== null,
+            turnItemCount: projection.turnItems.length,
+            visibleTurnItemCount: projection.visibleTurnItems.length,
+          },
+        });
+      });
+      const { attempts, nodes, providerTurns, checkpoints } = turnTables(71);
+      const cold = {
+        ...projectionWith(70),
+        attempts: attempts.slice(0, -1),
+        nodes: nodes.slice(0, -1),
+        providerTurns: providerTurns.slice(0, -1),
+        checkpoints: checkpoints.slice(0, -1),
+      };
       const [first, ...rest] = cold.turnItems;
       const replaced = { ...first!, message: "Edited" };
       const added = notice(70);
@@ -266,8 +366,40 @@ describe("cooperative thread cache encoding", () => {
             item: added,
           },
         ],
+        attempts: [{ ...attempts[0]!, status: "failed" }, ...attempts.slice(1)],
+        nodes: [{ ...nodes[0]!, completedAt: null }, ...nodes.slice(1)],
+        providerTurns: [{ ...providerTurns[0]!, model: "edited" }, ...providerTurns.slice(1)],
+        checkpoints: [{ ...checkpoints[0]!, files: [] }, ...checkpoints.slice(1)],
       };
-      expect(yield* encode(stored(warm))).toEqual(Option.some(yield* original(warm)));
+      for (const format of ["full", "compact"] as const) {
+        const encode = makeStoredThreadSnapshotEncoder({ format });
+        for (const projection of [cold, warm]) {
+          const raw = Option.getOrThrow(yield* encode(stored(projection)));
+          expect(raw).toBe(yield* original(projection, format));
+          expect((yield* decodeStoredThreadSnapshot(raw)).snapshot.projection).toEqual(projection);
+        }
+      }
+    }),
+  );
+
+  it.effect("encodes a turn's rows once while they are unchanged", () =>
+    Effect.gen(function* () {
+      for (const format of ["full", "compact"] as const) {
+        // The codec formats every timestamp it encodes; the rest of the record is the same in both.
+        const timestamps: number[] = [];
+        for (const turns of [1, 41]) {
+          const encode = makeStoredThreadSnapshotEncoder({ format });
+          const thread = stored({ ...projectionWith(4), ...turnTables(turns) });
+          yield* encode(thread);
+          using toISOString = vi.spyOn(Date.prototype, "toISOString");
+          yield* encode(thread);
+          timestamps.push(toISOString.mock.calls.length);
+        }
+        expect(
+          timestamps[1]! - timestamps[0]!,
+          "timestamps encoded again for 40 unchanged turns",
+        ).toBe(0);
+      }
     }),
   );
 
@@ -439,16 +571,18 @@ describe("cooperative thread cache encoding", () => {
 
   it.effect("encodes nothing once the rows exceed the budget, warm or cold", () =>
     Effect.gen(function* () {
-      const small = stored(projectionWith(4));
-      const large = stored(projectionWith(200));
+      const small = stored({ ...projectionWith(4), ...turnTables(4) });
+      const manyItems = stored(projectionWith(200));
+      const manyTurns = stored({ ...projectionWith(4), ...turnTables(200) });
       const limit = Option.getOrThrow(
         yield* makeStoredThreadSnapshotEncoder({ format: "full" })(small),
       ).length;
       for (const format of ["full", "compact"] as const) {
         const encode = makeStoredThreadSnapshotEncoder({ format, maxJsonLength: limit });
         expect(Option.isSome(yield* encode(small))).toBe(true);
-        expect(Option.isNone(yield* encode(large))).toBe(true);
-        expect(Option.isNone(yield* encode(large))).toBe(true);
+        for (const large of [manyItems, manyItems, manyTurns, manyTurns]) {
+          expect(Option.isNone(yield* encode(large))).toBe(true);
+        }
       }
     }),
   );
