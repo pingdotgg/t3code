@@ -2514,23 +2514,21 @@ it.layer(layer)("handing a thread's git work to another checkout", (it) => {
         const home = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-handoff-opt-" });
         const checkoutWorktree = path.join(root, "wt-opt-checkout");
         const ran = path.join(root, "opt-hook-ran");
-        const wtHooks = path.join(home, "wt-hooks");
-        yield* fileSystem.makeDirectory(wtHooks, { recursive: true });
-        const hookFile = path.join(wtHooks, "post-checkout");
-        yield* fileSystem.writeFileString(
-          hookFile,
-          `#!/bin/sh\ntouch "${ran.replaceAll("\\", "/")}"\n`,
-        );
-        yield* fileSystem.chmod(hookFile, 0o755);
         const wtConfig = path.join(home, "wt-include.gitconfig");
         yield* fileSystem.writeFileString(
           wtConfig,
-          `[core]\n\thooksPath = ${wtHooks.replaceAll("\\", "/")}\n`,
+          `[hook "t3opt"]\n\tevent = post-checkout\n\tcommand = touch "${ran.replaceAll("\\", "/")}"\n`,
         );
+        const boxGitDir = yield* sh(box, [
+          "rev-parse",
+          "--path-format=absolute",
+          "--git-common-dir",
+        ]);
+        const worktreeGitDir = path.join(boxGitDir, "worktrees", "wt-opt-checkout");
         const globalConfig = path.join(home, "gitconfig");
         yield* fileSystem.writeFileString(
           globalConfig,
-          `[includeIf "gitdir/i:${checkoutWorktree.replaceAll("\\", "/")}/"]\n\tpath = ${wtConfig.replaceAll("\\", "/")}\n`,
+          `[includeIf "gitdir/i:${worktreeGitDir.replaceAll("\\", "/")}"]\n\tpath = ${wtConfig.replaceAll("\\", "/")}\n`,
         );
         const env = process.env;
         const previousGlobal = env.GIT_CONFIG_GLOBAL;

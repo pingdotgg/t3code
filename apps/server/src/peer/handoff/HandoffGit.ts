@@ -2111,7 +2111,7 @@ const make = Effect.gen(function* () {
         if (!(yield* ok(repoRoot, ["check-ref-format", `refs/heads/${input.branch}`]))) {
           return yield* new HandoffGitStepError({
             step: "worktree",
-            detail: `Invalid branch name: ${input.branch}.`,
+            detail: "Invalid branch name.",
           });
         }
       }
