@@ -109,6 +109,8 @@ const BETTER_ROUTE_CHECK_INTERVAL_MS = 60_000;
 // that keeps failing is checked half as often each time, until the network
 // changes and it may answer again.
 const SILENT_ROUTE_BACKOFF_MAX_MS = 1_800_000;
+// A better route that is ready waits this long for one saved above it, which spares a second move.
+const BETTER_ROUTE_HEAD_START = "500 millis";
 // A better route that answered the check but then failed to connect is not
 // tried again for this long.
 const BETTER_ROUTE_COOLDOWN_MS = 300_000;
@@ -735,10 +737,17 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       Effect.map((live) => Option.isSome(live) && live.value === lease.session),
     );
 
+  // The last session, until its credential is withdrawn. A better route takes over from it, also
+  // once it has ended and the attempt that follows still connects.
+  let upgradable: ConnectedLease | undefined;
+  const awaitsUpgrade = (lease: ConnectedLease, current: SupervisorConnectionState) =>
+    upgradable?.session === lease.session &&
+    (current.phase === "connected" || current.phase === "connecting");
+
   const recordRefusedRoutes = Effect.fnUntraced(function* (
     lease: ConnectedLease,
     candidates: ReadonlyArray<ConnectionRoute>,
-    results: ReadonlyArray<ConnectionDriver.RoutePreflight>,
+    results: ReadonlyArray<ConnectionDriver.RoutePreflight | undefined>,
   ) {
     const refused = candidates
       .filter((_route, position) => results[position] === "refused")
@@ -769,22 +778,40 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         const id = connectionRouteId(route.target);
         return (cooldowns.get(id) ?? 0n) <= now && (silent.routes.get(id)?.until ?? 0n) <= now;
       });
-    const results = yield* Effect.forEach(
-      better,
-      (route: ConnectionRoute) => driver.preflight(latest, route),
-      { concurrency: "unbounded" },
+    if (better.length === 0) return;
+    const checks = yield* Effect.forEach(better, (route) =>
+      Effect.forkChild(driver.preflight(latest, route)),
     );
+    // A dead address can take seconds to show it, and the live session may not last that long.
+    yield* Effect.raceAll(
+      checks.map((check, position) =>
+        Fiber.join(check).pipe(
+          Effect.filterOrFail((result) => result === "ready"),
+          Effect.andThen(
+            Effect.forEach(checks.slice(0, position), Fiber.await, { discard: true }).pipe(
+              Effect.timeoutOption(BETTER_ROUTE_HEAD_START),
+            ),
+          ),
+        ),
+      ),
+    ).pipe(Effect.ignore);
+    const results = checks.map((check) => {
+      const exit = check.pollUnsafe();
+      return exit !== undefined && Exit.isSuccess(exit) ? exit.value : undefined;
+    });
+    yield* Fiber.interruptAll(checks);
     yield* Ref.update(silentRoutes, (previous) => {
       if (previous.generation !== silent.generation) return previous;
       const routes = new Map(previous.routes);
       for (const [position, route] of better.entries()) {
         const id = connectionRouteId(route.target);
+        if (results[position] === undefined) continue;
         if (results[position] === "ready") routes.delete(id);
         else routes.set(id, backOffSilentRoute(previous.routes.get(id), now));
       }
       return { generation: previous.generation, routes };
     });
-    if (!(yield* isLiveLease(lease))) return;
+    if (!awaitsUpgrade(lease, yield* SubscriptionRef.get(state))) return;
     yield* recordRefusedRoutes(lease, better, results);
     const index = results.indexOf("ready");
     if (index === -1) return;
@@ -1197,22 +1224,23 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
           Effect.interruptible,
           Effect.forkIn(supervisorScope),
         );
-        const leaseEnded = SubscriptionRef.changes(session).pipe(
-          Stream.filter((live) => Option.isNone(live) || live.value !== lease.session),
+        const superseded = SubscriptionRef.changes(state).pipe(
+          Stream.filter((current) => !awaitsUpgrade(lease, current)),
           Stream.runHead,
         );
         yield* restore(
-          Effect.raceFirst(Fiber.await(dial), leaseEnded).pipe(
+          Effect.raceFirst(Fiber.await(dial), superseded).pipe(
             Effect.timeoutOption(Duration.sum(establishmentTimeout, synchronizationTimeout)),
           ),
         ).pipe(Effect.onInterrupt(() => closeReplacement(dial)));
+        const reports = yield* makeReplacementReports;
         const live = yield* isLiveLease(lease);
+        const wanted = awaitsUpgrade(lease, yield* SubscriptionRef.get(state));
         const exit = dial.pollUnsafe();
         const connected = exit !== undefined && Exit.isSuccess(exit);
-        const reports = yield* makeReplacementReports;
         // A replacement that is still dialing gives way, since this route has connected.
         const pending = replacement;
-        if (live && connected && pending?.fiber.pollUnsafe() === undefined) {
+        if (wanted && connected && pending?.fiber.pollUnsafe() === undefined) {
           replacement = { fiber: dial, ...reports };
           if (pending !== undefined) {
             yield* closeReplacement(pending.fiber).pipe(
@@ -1229,6 +1257,17 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     const exit = replacement?.fiber.pollUnsafe();
     return exit !== undefined && Exit.isSuccess(exit) && exit.value.upgraded === true;
   };
+  const upgradeTakesOver = Effect.fnUntraced(function* (routeId: string) {
+    if (!upgradeConnected()) return false;
+    if (yield* isUsableRoute(routeId)) return true;
+    yield* dropReplacement;
+    return false;
+  });
+  // A replacement and a better route that is still connecting carry the session's credential.
+  const withdrawReplacement = Effect.suspend(() => {
+    upgradable = undefined;
+    return dropReplacement;
+  });
 
   let wokeDuringSetup = false;
   const waitForEstablishmentInterrupt = Effect.fnUntraced(function* (ignoreOffline: boolean) {
@@ -1237,6 +1276,9 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     let deviceOffline = (yield* connectivity.status) === "offline";
     for (;;) {
       const next = yield* Queue.take(signals);
+      if (upgradable !== undefined && mayOpenBetterRoute(next)) {
+        yield* restartBetterRouteCheck(upgradable);
+      }
       switch (next._tag) {
         case "DisconnectRequested":
           return false;
@@ -1246,6 +1288,9 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
           if (yield* Ref.get(resetRetryState)) {
             return false;
           }
+          break;
+        case "BetterRouteAvailable":
+          if (yield* upgradeTakesOver(next.routeId)) return true;
           break;
         case "NetworkChanged":
           if (target._tag !== "PrimaryConnectionTarget") {
@@ -1259,7 +1304,6 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
           }
           break;
         case "ConnectRequested":
-        case "BetterRouteAvailable":
           break;
         case "Wakeup":
           // An attempt that ran into a long suspension is likely stuck.
@@ -1272,6 +1316,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
           }
           if (next.reason === "credentials-changed" && usesRelay) {
             yield* logManagedRelayAccountChange;
+            yield* withdrawReplacement;
             return false;
           }
           // Otherwise it would wait out a silent address before it tried that route again.
@@ -1288,17 +1333,12 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     next: ConnectedLeaseSignal,
     lease: ConnectionDriver.EnvironmentConnectionLease,
   ) {
-    // A lease that ends on request drops its replacement, which would carry its credential.
     if (next._tag === "DisconnectRequested") {
-      yield* dropReplacement;
+      yield* withdrawReplacement;
       return "end" as const;
     }
     if (next._tag === "BetterRouteAvailable") {
-      if (!upgradeConnected()) return undefined;
-      if (!(yield* isUsableRoute(next.routeId))) {
-        yield* dropReplacement;
-        return undefined;
-      }
+      if (!(yield* upgradeTakesOver(next.routeId))) return undefined;
       replacementReady = true;
       return "reset" as const;
     }
@@ -1315,7 +1355,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         ))
     ) {
       yield* logManagedRelayAccountChange;
-      yield* dropReplacement;
+      yield* withdrawReplacement;
       return "end" as const;
     }
     return undefined;
@@ -1867,6 +1907,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     );
     const connectedAt = yield* Clock.currentTimeMillis;
     generation = nextGeneration;
+    upgradable = connectedLease;
     yield* Ref.set(activeLease, Option.some(connectedLease));
     yield* setLease(prepared, Option.some(connectedLease.prepared));
     yield* setLease(session, Option.some(connectedLease.session));
@@ -2029,6 +2070,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         replacing = false;
         if (currentIntent.network === "offline") continue;
         resetRetryLadder();
+        upgradable = undefined;
         yield* clearLease;
         yield* setState(connectingState(currentIntent, generation, 1, latestFailure));
         yield* waitForSignal;
