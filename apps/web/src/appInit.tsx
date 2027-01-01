@@ -75,6 +75,7 @@ import { appAtomRegistry } from "./rpc/atomRegistry";
 import { environmentProjects } from "./state/projects";
 import { primaryRelayTracingAllowedAtom, primaryServerConfigAtom } from "./state/server";
 import { environmentShell } from "./state/shell";
+import { startVoiceRecordingRecovery } from "./lib/voiceRecordingStore";
 import { startWorkspaceFocus } from "./lib/workspaceFocus";
 import { startI18n, whenLocaleReady } from "./i18n/runtime";
 import { guardDomAgainstPageTranslation } from "./lib/pageTranslationGuard";
@@ -382,6 +383,7 @@ export function startAppServices(): AppRouter {
     threadRefsAtom: environmentThreadShells.threadRefsAtom,
     catalogValueAtom: environmentCatalog.catalogValueAtom,
   });
+  startVoiceRecordingRecovery();
   installIdleThreadPages();
   startMainAppLocationTracking(router);
   startWorkspaceFocus(router);

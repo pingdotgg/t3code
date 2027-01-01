@@ -1,4 +1,11 @@
-import { readStoredComposerDrafts, useComposerDraftStore } from "../composerDraftStore";
+import {
+  type ComposerFileAttachment,
+  DraftId,
+  type DraftThreadState,
+  readStoredComposerDrafts,
+  restoreFailedDraftThread,
+  useComposerDraftStore,
+} from "../composerDraftStore";
 import { usePromptStashStore } from "../promptStashStore";
 
 // The server deletes pending uploads after a day, and an in-app recording has no original file
@@ -9,9 +16,18 @@ const STORE_NAME = "recordings";
 // Another tab may have saved a recording its draft has not persisted yet.
 const PRUNE_MIN_AGE_MS = 60 * 60 * 1000;
 
+interface RecordingDraft {
+  readonly key: string;
+  /** A new chat exists only as a draft, so it has to come back with its recording. */
+  readonly session: DraftThreadState | undefined;
+  readonly attachment: Omit<ComposerFileAttachment, "file">;
+}
+
 interface StoredRecording {
   readonly file: File;
   readonly savedAt: number;
+  /** Absent once no draft holds the recording, and on recordings older versions saved. */
+  readonly draft?: RecordingDraft | undefined;
 }
 
 let database: Promise<IDBDatabase> | undefined;
@@ -43,7 +59,10 @@ async function withStore<A>(
   mode: IDBTransactionMode,
   use: (store: IDBObjectStore) => IDBRequest<A> | void,
 ): Promise<A | undefined> {
-  const transaction = (await openDatabase()).transaction(STORE_NAME, mode);
+  // Strict waits for the disk, so a recording also survives the computer losing power.
+  const transaction = (await openDatabase()).transaction(STORE_NAME, mode, {
+    durability: mode === "readwrite" ? "strict" : "default",
+  });
   const request = use(transaction.objectStore(STORE_NAME));
   await new Promise<void>((resolve, reject) => {
     transaction.addEventListener("complete", () => resolve());
@@ -84,11 +103,22 @@ async function pruneRecordings(now: number): Promise<void> {
   });
 }
 
+function findRecordingDraft(name: string): RecordingDraft | undefined {
+  const { draftsByThreadKey, draftThreadsByThreadKey } = useComposerDraftStore.getState();
+  for (const [key, draft] of Object.entries(draftsByThreadKey)) {
+    const held = draft.files.find((file) => file.name === name);
+    if (!held) continue;
+    const { file: _bytes, ...attachment } = held;
+    return { key, session: draftThreadsByThreadKey[key], attachment };
+  }
+  return undefined;
+}
+
 /** Recording names are unique (`recording-<ms>.wav`), so the name keys the bytes. */
 export function saveVoiceRecording(file: File): void {
   if (typeof indexedDB === "undefined") return;
   const now = Date.now();
-  const entry: StoredRecording = { file, savedAt: now };
+  const entry: StoredRecording = { file, savedAt: now, draft: findRecordingDraft(file.name) };
   void withStore("readwrite", (store) => store.put(entry, file.name))
     .then(() => pruneRecordings(now))
     .catch(() => undefined);
@@ -112,4 +142,55 @@ export async function readVoiceRecording(file: {
 export function forgetVoiceRecording(name: string): void {
   if (typeof indexedDB === "undefined") return;
   void withStore("readwrite", (store) => store.delete(name)).catch(() => undefined);
+}
+
+function updateRecordingDraft(name: string): void {
+  const draft = findRecordingDraft(name);
+  void withStore("readwrite", (store) => {
+    const request = store.get(name);
+    request.addEventListener("success", () => {
+      const entry = request.result as StoredRecording | undefined;
+      if (entry) store.put({ ...entry, draft }, name);
+    });
+  }).catch(() => undefined);
+}
+
+async function recoverRecordings(): Promise<void> {
+  const entries = (await withStore("readonly", (store) => store.getAll())) as
+    | ReadonlyArray<StoredRecording>
+    | undefined;
+  const referenced = referencedRecordingNames();
+  for (const { file, draft } of entries ?? []) {
+    if (!draft || referenced.has(file.name)) continue;
+    const target = DraftId.make(draft.key);
+    const { draftThreadsByThreadKey, addFiles } = useComposerDraftStore.getState();
+    if (draft.session && !draftThreadsByThreadKey[draft.key]) {
+      restoreFailedDraftThread(target, draft.session, draft.session.threadId);
+    }
+    addFiles(target, [{ ...draft.attachment, file }], { appendReference: true });
+  }
+}
+
+/**
+ * Browsers write localStorage to disk late, so a crash can lose the draft that names a recording
+ * whose bytes are safe here. Each recording therefore also keeps its draft, until it leaves it.
+ */
+export function startVoiceRecordingRecovery(): void {
+  if (typeof indexedDB === "undefined") return;
+  useComposerDraftStore.subscribe(
+    ({ draftsByThreadKey: drafts }, { draftsByThreadKey: before }) => {
+      if (drafts === before) return;
+      const changed = new Set<string>();
+      for (const key of new Set([...Object.keys(before), ...Object.keys(drafts)])) {
+        const files = drafts[key]?.files;
+        const filesBefore = before[key]?.files;
+        if (files === filesBefore) continue;
+        for (const { name } of [...(filesBefore ?? []), ...(files ?? [])]) {
+          if (name.startsWith("recording-")) changed.add(name);
+        }
+      }
+      changed.forEach(updateRecordingDraft);
+    },
+  );
+  void recoverRecordings().catch(() => undefined);
 }
