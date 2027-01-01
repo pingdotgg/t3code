@@ -607,10 +607,12 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
           number: 12,
           watching: on,
           checksPending: false,
+          wakeOnBehind: true,
           link: { url: "https://github.com/pingdotgg/t3code/pull/12", source: "agent" },
         });
       yield* watch(true, "start");
 
+      let baseComparison: "up-to-date" | "behind" = "up-to-date";
       let headSha = "ad70160aaa";
       const host = Layer.mergeAll(
         NodeServices.layer,
@@ -624,6 +626,7 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
                 at: "2026-10-02T12:00:00.000Z",
               }),
               headSha,
+              baseComparison,
               checks: ["lint", "test"].map((name) => ({
                 name,
                 status: "success" as const,
@@ -671,17 +674,25 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
       yield* worker.drain();
       assert.deepEqual(yield* summaries, ["#12: checks passed"]);
 
+      baseComparison = "behind";
+      yield* TestClock.adjust("10 minutes");
+      yield* restarted.sweep;
+      yield* worker.drain();
+      const reported = ["#12: checks passed", "#12: behind base branch"];
+      assert.deepEqual(yield* summaries, reported);
+
       yield* watch(false, "stop");
       yield* watch(true, "again");
       yield* restarted.sweep;
       yield* worker.drain();
-      assert.deepEqual(yield* summaries, ["#12: checks passed"]);
+      assert.deepEqual(yield* summaries, reported);
 
+      baseComparison = "up-to-date";
       headSha = "cccccccccc";
       yield* TestClock.adjust("10 minutes");
       yield* restarted.sweep;
       yield* worker.drain();
-      assert.deepEqual(yield* summaries, ["#12: checks passed", "#12: checks passed"]);
+      assert.deepEqual(yield* summaries, [...reported, "#12: checks passed"]);
       yield* watch(false, "end");
     }),
   );

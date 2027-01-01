@@ -507,13 +507,13 @@ const WatchPullRequestInput = Schema.Struct({
   wakeOnBehind: Schema.optional(
     Schema.Boolean.annotate({
       description:
-        "Wake when the branch falls behind its base, even without conflicts. Off by default. Omit to keep the current setting.",
+        "Wake when the branch falls behind its base. Off by default. Omit to keep the current setting.",
     }),
   ),
   until: Schema.optional(
     PullRequestWatchUntil.annotate({
       description:
-        'How long this thread stays working. Omit to keep the current value; a new watch starts at "checks". "checks": until checks finish, for a PR you hand to the user. "merged": until it merges, closes or is unwatched, when you act on it yourself, such as merging after approval.',
+        '"checks" (default) for handoff after checks finish. "merged" to act until merge, close, or unwatch. Omit to keep the current value.',
     }),
   ),
 });
