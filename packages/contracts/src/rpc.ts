@@ -2611,7 +2611,8 @@ export const WsSubscribeServerConfigRpc = Rpc.make(WS_METHODS.subscribeServerCon
     /** Send checkedAt-only provider and usage-limit polls as `checkStampsUpdated`; older clients reject the event type. */
     checkStampDeltas: Schema.optional(Schema.Boolean),
     /**
-     * Digest from `serverConfigSnapshotDigest` of the `ServerConfig` this client already holds.
+     * Digest from `serverConfigSnapshotDigest` of the `ServerConfig` this client already holds,
+     * or the `configDigest` that came with it.
      * When it matches, the server replies with `snapshotUnchanged` instead of resending the
      * snapshot; older servers ignore it and send the full snapshot.
      */

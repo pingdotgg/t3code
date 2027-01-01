@@ -1,18 +1,24 @@
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { canonicalJsonDigest } from "@t3tools/contracts/canonicalDigest";
 import {
+  CompactServerConfig,
   ServerConfig,
   ServerProvider,
   ServerProviderSkill,
   ServerProviderSlashCommand,
 } from "@t3tools/contracts/server";
+import { SERVER_SETTINGS_DEFAULTS_DIGEST } from "@t3tools/contracts/settings";
+import { KEYBINDINGS_DEFAULTS_DIGEST } from "@t3tools/shared/keybindings";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import type * as SchemaAST from "effect/SchemaAST";
 
 import { makeJsonRowReader, memoizeRead, oncePerValue } from "./jsonRowReader.ts";
 import {
   carryServerConfigDigest,
   isServerConfigDigest,
+  ownServerConfigDigest,
   rememberServerConfigDigest,
   serverConfigDigest,
 } from "./serverConfigDigest.ts";
@@ -21,9 +27,82 @@ export const StoredServerConfig = Schema.Struct({
   schemaVersion: Schema.Literal(1),
   environmentId: EnvironmentId,
   config: ServerConfig,
-  /** `serverConfigDigest` of `config`, so a launch does not compute it. Older rows lack it. */
+  /** `serverConfigSnapshotDigest` of `config`, so a launch does not compute it. Older rows lack it. */
   digest: Schema.optionalKey(Schema.String),
+  /**
+   * What a host of another version calls `config`. It also stands for what `decoder` dropped, so
+   * only that decoder may send it. Apart from `digest`, which older app versions trust.
+   */
+  hostDigest: Schema.optionalKey(Schema.Struct({ digest: Schema.String, decoder: Schema.String })),
 });
+
+const checkShape = (check: SchemaAST.Check<unknown>): string =>
+  check._tag === "FilterGroup"
+    ? check.checks.map(checkShape).join("&")
+    : `!${check.annotations?.expected ?? ""}`;
+
+/** Every field, literal, and check that `root` reads, on both sides of its transformations. */
+function schemaShape(root: SchemaAST.AST) {
+  const parts: Array<string> = [];
+  const seen = new Map<SchemaAST.AST, number>();
+  const walk = (ast: SchemaAST.AST): void => {
+    const index = seen.get(ast);
+    if (index !== undefined) {
+      parts.push(`@${index}`);
+      return;
+    }
+    seen.set(ast, seen.size);
+    parts.push(ast.context?.isOptional === true ? `${ast._tag}?` : ast._tag);
+    for (const check of ast.checks ?? []) parts.push(checkShape(check));
+    switch (ast._tag) {
+      case "Literal":
+        parts.push(String(ast.literal));
+        break;
+      case "Enum":
+        parts.push(ast.enums.join());
+        break;
+      case "Objects":
+        for (const { name, type } of ast.propertySignatures) {
+          parts.push(String(name));
+          walk(type);
+        }
+        for (const { parameter, type } of ast.indexSignatures) {
+          walk(parameter);
+          walk(type);
+        }
+        break;
+      case "Arrays":
+        ast.elements.forEach(walk);
+        ast.rest.forEach(walk);
+        break;
+      case "Union":
+        ast.types.forEach(walk);
+        break;
+      case "TemplateLiteral":
+        ast.parts.forEach(walk);
+        break;
+      case "Declaration":
+        ast.typeParameters.forEach(walk);
+        break;
+      case "Suspend":
+        walk(ast.thunk());
+        break;
+    }
+    for (const link of ast.encoding ?? []) walk(link.to);
+    parts.push(";");
+  };
+  walk(root);
+  return parts.join(",");
+}
+
+let decoderDigest: string | undefined;
+/** Changes when an app update or rollback changes what this app reads from a host's config. */
+const serverConfigDecoderDigest = () =>
+  (decoderDigest ??= canonicalJsonDigest([
+    SERVER_SETTINGS_DEFAULTS_DIGEST,
+    KEYBINDINGS_DEFAULTS_DIGEST,
+    schemaShape(CompactServerConfig.ast),
+  ]));
 
 /** `previous` is a config of this environment whose digest `config` can still have. */
 export const storedServerConfig = (
@@ -33,8 +112,17 @@ export const storedServerConfig = (
 ): typeof StoredServerConfig.Type => {
   if (previous !== undefined) carryServerConfigDigest(previous, config);
   const digest = serverConfigDigest(config);
-  rememberServerConfigDigest(config, digest);
-  return { schemaVersion: 1, environmentId, config, digest };
+  const own = ownServerConfigDigest(config);
+  rememberServerConfigDigest(config, digest, own);
+  return own === digest
+    ? { schemaVersion: 1, environmentId, config, digest }
+    : {
+        schemaVersion: 1,
+        environmentId,
+        config,
+        digest: own,
+        hostDigest: { digest, decoder: serverConfigDecoderDigest() },
+      };
 };
 
 const decodeJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
@@ -183,6 +271,12 @@ export const decodeStoredServerConfig = Effect.fnUntraced(function* (
   const config: ServerConfig = { ...envelope, providers };
   // Another app version can store what this one cannot read. The digest stands for all of it, so
   // with it the server would never send the missing part again.
-  if (stored.digest !== undefined && complete) rememberServerConfigDigest(config, stored.digest);
+  if (stored.digest !== undefined && complete) {
+    const host = stored.hostDigest;
+    if (host === undefined) rememberServerConfigDigest(config, stored.digest);
+    else if (isServerConfigDigest(host.digest) && host.decoder === serverConfigDecoderDigest()) {
+      rememberServerConfigDigest(config, host.digest, stored.digest);
+    }
+  }
   return Option.some(config);
 });
