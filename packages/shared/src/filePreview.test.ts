@@ -128,6 +128,14 @@ describe("workspace file previews", () => {
     expect(filePreviewKind({ name, mimeType: "application/zip" })).toBe("archive");
   });
 
+  it.each([
+    ["report.docx", "text/plain"],
+    ["budget.xlsm", "text/plain; charset=utf-8"],
+    ["book.epub", "text/plain"],
+  ])("tries text preview for Office assets labeled as text", (name, mimeType) => {
+    expect(filePreviewKind({ name, mimeType }, { richDocuments: false })).toBe("text");
+  });
+
   it.each(["photo.heic", "photo.jfif", "spinner.apng"])(
     "recognizes image preview path %s",
     (path) => {

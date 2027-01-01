@@ -4,6 +4,8 @@ import type { Directory, File as ExpoFile } from "expo-file-system";
 import type { SharingOptions } from "expo-sharing";
 import { type M, getMessages, msg } from "gt-react-native";
 import { Platform } from "react-native";
+import { GENERIC_MIME_TYPES } from "@t3tools/shared/image";
+import { hostPreviewMimeTypeFromExtension } from "@t3tools/shared/filePreview";
 
 import { beginForegroundHandoff } from "./foreground-handoff";
 import { uuidv4 } from "./uuid";
@@ -76,6 +78,16 @@ function removeDownloadDirectory(directory: Directory): void {
 }
 
 type AttachmentFileMetadata = Pick<ChatFileAttachment, "name" | "mimeType">;
+
+export function attachmentViewerMimeType(attachment: AttachmentFileMetadata): string {
+  const mimeType = attachment.mimeType.split(";", 1)[0]?.trim().toLowerCase() ?? "";
+  if (mimeType && mimeType !== "text/plain" && !GENERIC_MIME_TYPES.has(mimeType)) return mimeType;
+  const dot = attachment.name.lastIndexOf(".");
+  return (
+    (dot > 0 ? hostPreviewMimeTypeFromExtension(attachment.name.slice(dot)) : null) ??
+    (mimeType || "application/octet-stream")
+  );
+}
 
 export interface AttachmentPreviewFile {
   readonly uri: string;
@@ -264,10 +276,7 @@ export async function openAttachmentInViewer(input: {
     try {
       await requireNativeModule<{ openFile(uri: string, mimeType: string): Promise<void> }>(
         "T3NativeControls",
-      ).openFile(
-        cached.file.uri,
-        input.attachment.mimeType.split(";", 1)[0]?.trim() || "application/octet-stream",
-      );
+      ).openFile(cached.file.uri, attachmentViewerMimeType(input.attachment));
       cached.retainAfterHandoff();
     } finally {
       endHandoff();
