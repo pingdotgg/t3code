@@ -11,6 +11,7 @@ import { resumeThread } from "@t3tools/client-runtime/state/resume-thread";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/shell";
 import {
+  canContinueInterruptedThread,
   canResumeThread,
   deriveResumableRunId,
   deriveThreadRuntime,
@@ -95,12 +96,13 @@ type ThreadRef = { readonly environmentId: EnvironmentId; readonly threadId: Thr
 
 const threadKey = (ref: ThreadRef) => `${ref.environmentId}:${ref.threadId}`;
 
-/** What the composer offers while a thread works or waits: Stop, Steer, Resume and the queue. */
+/** What the timeline and composer offer while a thread works or waits. */
 export interface ThreadRunControls {
   readonly busy: boolean;
   readonly interruptibleRunId: RunId | null;
   readonly canSteer: boolean;
   readonly canResume: boolean;
+  readonly canContinue: boolean;
   readonly queuedCount: number;
 }
 
@@ -109,6 +111,7 @@ const IDLE: ThreadRunControls = {
   interruptibleRunId: null,
   canSteer: false,
   canResume: false,
+  canContinue: false,
   queuedCount: 0,
 };
 
@@ -124,17 +127,17 @@ export function useThreadRunControls(ref: ThreadRef): ThreadRunControls {
       const runtime = deriveThreadStructureRuntime(projection);
       const busy = threadRuntimeIsActive(runtime);
       const activeRunId = busy ? (runtime?.activeRunId ?? null) : null;
+      const resumableRunId = deriveResumableRunId(projection, runtime);
       return {
         busy,
         interruptibleRunId: threadRuntimeHasInterruptibleRun(runtime)
           ? (runtime?.activeRunId ?? null)
           : null,
         canSteer: canSteerRun(projection, { canPromoteToSteer }, activeRunId),
-        canResume: canResumeThread(
-          projection,
-          deriveResumableRunId(projection, runtime),
-          queueHeld,
-        ),
+        canResume:
+          !canContinueInterruptedThread(projection, resumableRunId) &&
+          canResumeThread(projection, resumableRunId, queueHeld),
+        canContinue: canContinueInterruptedThread(projection, resumableRunId),
       };
     },
     [canPromoteToSteer, queueHeld],
@@ -197,6 +200,9 @@ export async function resumeThreadRun(ref: ThreadRef, modelSelection: ModelSelec
     <W, A, E>(atom: Parameters<typeof runAtomCommand<W, A, E>>[1]) =>
     (request: W) =>
       runAtomCommand(appAtomRegistry, atom, request);
+  const resumableRunId = deriveResumableRunId(projection, runtime);
+  const queueHeld = workflow?.isHeld === true;
+  const continueInterrupted = canContinueInterruptedThread(projection, resumableRunId);
   const result = await resumeThread({
     thread: {
       environmentId: ref.environmentId,
@@ -204,8 +210,9 @@ export async function resumeThreadRun(ref: ThreadRef, modelSelection: ModelSelec
       runtimeMode: projection.thread.runtimeMode,
       interactionMode: projection.thread.interactionMode,
     },
-    resumableRunId: deriveResumableRunId(projection, runtime),
-    queueHeld: workflow?.isHeld === true,
+    resumableRunId,
+    continueInterrupted,
+    queueHeld,
     runtimeMode: projection.thread.runtimeMode,
     interactionMode: projection.thread.interactionMode,
     modelSelection,

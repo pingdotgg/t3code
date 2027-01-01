@@ -1150,13 +1150,16 @@ function ThreadRouteContent(
 
   const handleResumeQueue = async () => {
     if (!selectedThread || missingWorkspace) return;
+    const isContinue = !composer.canResume && composer.canContinue;
     const result = await resumeThread({
       thread: selectedThread,
       resumableRunId: composer.resumableRunId,
+      continueInterrupted: isContinue,
       queueHeld: composer.queueHeld,
       runtimeMode: composer.runtimeMode ?? selectedThread.runtimeMode,
       interactionMode: composer.interactionMode ?? selectedThread.interactionMode,
-      modelSelection: composer.modelSelection,
+      // While a queued message is edited, the composer's model is that message's, not the run's.
+      modelSelection: composer.queuedRunEdit === null ? composer.modelSelection : null,
       messageId: MessageId.make(uuidv4()),
       createdAt: new Date().toISOString(),
       setRuntimeMode: setThreadRuntimeMode,
@@ -1170,7 +1173,10 @@ function ThreadRouteContent(
         if (isBackgroundWorkRefusal(error)) {
           setActivity({ thread: routeThreadIdentity, kind: "background" });
         }
-        Dialog.alert(gt`Could not resume thread`, errorDisplayMessage(error, m) ?? gt`Try again.`);
+        Dialog.alert(
+          isContinue ? gt`Could not continue thread` : gt`Could not resume thread`,
+          errorDisplayMessage(error, m) ?? gt`Try again.`,
+        );
       }
       return;
     }
@@ -1770,7 +1776,13 @@ function ThreadRouteContent(
         serverConfig={serverConfig}
         onStopThread={handleRequestStopThread}
         missingWorkspace={missingWorkspace}
-        onResumeQueue={composer.canResume && missingWorkspace === null ? handleResumeQueue : null}
+        canResumeThread={composer.canResume && missingWorkspace === null}
+        canContinueThread={!composer.canResume && composer.canContinue && missingWorkspace === null}
+        onResumeQueue={
+          (composer.canResume || composer.canContinue) && missingWorkspace === null
+            ? handleResumeQueue
+            : null
+        }
         onSendMessage={composer.onSendMessage}
         offersSideChat={composer.sideChatUnavailableReason === null}
         onSendCommand={composer.onSendCommand}

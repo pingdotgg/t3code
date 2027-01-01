@@ -3308,6 +3308,122 @@ it("keeps concurrent approvals actionable outside collapsed work and restores se
   await expect.element(screen.getByText("Open the current tab", { exact: true })).toBeVisible();
 });
 
+it("renders the Stop button inline on the right for thinking rows and drops below tool logs on the right", async () => {
+  const onInterrupt = vi.fn();
+  const runId = RunId.make("run-live");
+  const base = baseProps();
+  const thinkingEntries = [message("Inspect the timeline", {}, "user-1")];
+  await using screen = await renderElement(
+    <MessagesTimeline
+      {...base}
+      timelineEntries={thinkingEntries}
+      isWorking
+      runningRunId={runId}
+      activeTurnStartedAt={CREATED_AT}
+      canOperateThread
+      canInterrupt
+      onInterrupt={onInterrupt}
+    />,
+  );
+
+  const stopButton = screen.getByRole("button", { name: "Stop generation" });
+  await expect.element(stopButton).toBeVisible();
+  await expect.element(stopButton).toHaveTextContent("Stop");
+  expect(stopButton.element().querySelector("svg rect")).not.toBeNull();
+
+  const thinkingRow = screen.container.querySelector<HTMLElement>(
+    '[data-timeline-row-kind="thinking"]',
+  )!;
+  expect(thinkingRow.contains(stopButton.element())).toBe(true);
+  const thinkingLabelRect = screen.getByText("Thinking").first().element().getBoundingClientRect();
+  const inlineStopRect = stopButton.element().getBoundingClientRect();
+  expect(inlineStopRect.left).toBeGreaterThan(thinkingLabelRect.right);
+
+  const toolEntries = [
+    ...thinkingEntries,
+    work("work-read", {
+      runId,
+      label: "Read src/components/chat/MessagesTimeline.tsx",
+      tone: "tool",
+      itemType: "file_read",
+      status: "inProgress",
+    }),
+  ];
+  await screen.rerender(
+    <MessagesTimeline
+      {...base}
+      timelineEntries={toolEntries}
+      isWorking
+      runningRunId={runId}
+      activeTurnStartedAt={CREATED_AT}
+      canOperateThread
+      canInterrupt
+      onInterrupt={onInterrupt}
+    />,
+  );
+
+  const liveWorkRow = screen.getByText("Read src/components/chat/MessagesTimeline.tsx").element();
+  const workLiveContainer = screen.container.querySelector<HTMLElement>(
+    '[data-timeline-row-kind="work-live"]',
+  )!;
+  expect(workLiveContainer.contains(stopButton.element())).toBe(false);
+  expect(
+    liveWorkRow.compareDocumentPosition(stopButton.element()) & Node.DOCUMENT_POSITION_FOLLOWING,
+  ).not.toBe(0);
+  const belowStopRect = stopButton.element().getBoundingClientRect();
+  const workRowRect = workLiveContainer.getBoundingClientRect();
+  // The footer lane overlaps the row's bottom padding on purpose; it must clear the log text itself.
+  expect(belowStopRect.top).toBeGreaterThanOrEqual(liveWorkRow.getBoundingClientRect().bottom - 2);
+  expect(belowStopRect.right).toBeGreaterThan(workRowRect.left + workRowRect.width / 2);
+
+  using _timers = fakeTimers();
+  await act(() => (stopButton.element() as HTMLButtonElement).click());
+  expect(onInterrupt).toHaveBeenCalledOnce();
+  await expect
+    .element(screen.getByRole("button", { name: "Stopping", exact: true }))
+    .toBeDisabled();
+
+  const onResume = vi.fn();
+  const completedToolEntries = [
+    ...thinkingEntries,
+    work("work-read", {
+      runId,
+      label: "Read src/components/chat/MessagesTimeline.tsx",
+      tone: "tool",
+      itemType: "file_read",
+      status: "completed",
+    }),
+  ];
+  await screen.rerender(
+    <MessagesTimeline
+      {...base}
+      timelineEntries={completedToolEntries}
+      isWorking={false}
+      canOperateThread
+      canInterrupt={false}
+      onInterrupt={onInterrupt}
+      canResume
+      onResume={onResume}
+    />,
+  );
+  await expect.element(stopButton).not.toBeInTheDocument();
+
+  const resumeButton = screen.getByRole("button", { name: "Resume thread" });
+  await expect.element(resumeButton).toBeVisible();
+  await expect.element(resumeButton).toHaveTextContent("Resume");
+  expect(resumeButton.element().className).toContain("bg-info");
+  const resumeRect = resumeButton.element().getBoundingClientRect();
+  const containerRect = screen.container.getBoundingClientRect();
+  expect(resumeRect.right).toBeGreaterThan(containerRect.left + containerRect.width / 2);
+
+  // Repeat Stop clicks land on Resume's spot right after the swap and must not resume.
+  expect(resumeButton.element()).toBeDisabled();
+  await act(() => vi.advanceTimersByTime(500));
+  await expect.element(resumeButton).toBeEnabled();
+  await act(() => (resumeButton.element() as HTMLButtonElement).click());
+  expect(onResume).toHaveBeenCalledOnce();
+});
+
 it("renders lone in-progress tools on settled failed turns in WorkGroupSection", async () => {
   setup();
   const threadId = ThreadId.make("failed-lone-running-thread");

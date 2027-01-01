@@ -24,6 +24,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { v2Projection } from "./orchestrationV2TestFixtures.ts";
 import {
+  canContinueInterruptedThread,
   canResumeThread,
   deriveLatestThreadRun,
   deriveResumableRunId,
@@ -193,7 +194,9 @@ describe("thread execution presentation", () => {
         { id: sessionId, capabilities: { turns: { supportsNativeResume: nativeResume } } },
       ],
     } as unknown as typeof v2Projection;
-    expect(deriveResumableRunId(projection, null)).toBe(resumes ? stopped.id : null);
+    const resumableRunId = deriveResumableRunId(projection, null);
+    expect(resumableRunId).toBe(resumes ? stopped.id : null);
+    expect(canContinueInterruptedThread(projection, resumableRunId)).toBe(!resumes);
   });
 
   it("keeps a subscription limit visible while later messages stay queued", () => {

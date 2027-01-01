@@ -142,6 +142,7 @@ import {
 import { environmentPresentations } from "../../state/environments.ts";
 import { vcsEnvironment } from "../../state/vcs.ts";
 import { notifyClipboardWriteStart, subscribeClipboardWriteStart } from "../../platform/native.ts";
+import { Button } from "../../ui/Button.tsx";
 import { useIOSChromePosture } from "../../ui/chromePosture.ts";
 import { appearanceTypographyAtom } from "../../ui/fonts.ts";
 import { KeyboardInset } from "../../ui/KeyboardInset.tsx";
@@ -287,6 +288,13 @@ type Rows = { [Type in EntryCellType]: TimelineRow } & {
   pendingGuest: { readonly guestName: string; readonly message: ThreadGuestMessage };
   mergeBack: null;
   lifecycle: { readonly threadRef: ScopedThreadRef; readonly lifecycle: ThreadLifecycle };
+  runAction: {
+    readonly kind: "stop" | "resume" | "continue";
+    readonly disabled: boolean;
+    /** Stop was sent and the run has not ended yet. */
+    readonly pending: boolean;
+    readonly onPress: () => void;
+  };
 };
 
 const renderEntry = ({ item }: { readonly item: { readonly data: TimelineRow } }) => (
@@ -349,7 +357,42 @@ const renderers = {
   lifecycle: ({ item }: { readonly item: { readonly data: Rows["lifecycle"] } }) => (
     <ThreadLifecycleRow {...item.data} />
   ),
+  runAction: ({ item }: { readonly item: { readonly data: Rows["runAction"] } }) => (
+    <TimelineRunActionRow {...item.data} />
+  ),
 } satisfies ListRenderers<Rows>;
+
+function TimelineRunActionRow(props: Rows["runAction"]) {
+  const m = useMessages();
+  const isStop = props.kind === "stop";
+  const label = isStop
+    ? props.pending
+      ? m(msg("Stopping…"))
+      : m(msg("Stop"))
+    : props.kind === "resume"
+      ? m(msg("Resume"))
+      : m(msg("Continue"));
+  return (
+    <View
+      layout={{
+        flexDirection: "row",
+        justifyContent: "center",
+        paddingTop: 8,
+        paddingBottom: 4,
+      }}
+    >
+      <Button
+        compact
+        tone={isStop ? "danger" : "primary"}
+        icon={isStop ? "stop.fill" : "play"}
+        label={label}
+        disabled={props.disabled || props.pending}
+        loading={props.pending}
+        onPress={props.onPress}
+      />
+    </View>
+  );
+}
 
 const MAX_RETAINED_FEED_CACHES = 8;
 const threadFeedCaches = new Map<string, ThreadFeedCache>();
@@ -519,6 +562,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
 
   // This screen shows one thread of one environment for its lifetime, so the run names the target.
   const confirmedStopRunIds = useRef(new Set<RunId>());
+  const [stoppingRunId, setStoppingRunId] = useState<RunId | null>(null);
   const stop = async () => {
     const runId = runControls.interruptibleRunId;
     if (runId === null) return;
@@ -536,17 +580,28 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       if (!threadRuntimeHasInterruptibleRun(runtime) || runtime?.activeRunId !== runId) return;
       confirmedStopRunIds.current.add(runId);
     }
-    void stopThread(threadRef, runId);
+    setStoppingRunId(runId);
+    // An agent that never answers must not leave Stop disabled for good.
+    setTimeout(() => setStoppingRunId((current) => (current === runId ? null : current)), 10_000);
+    const result = await stopThread(threadRef, runId);
+    if (result._tag === "Failure")
+      setStoppingRunId((current) => (current === runId ? null : current));
   };
   const missingWorkspace = useMissingWorkspace(shell);
+  const [resuming, setResuming] = useState(false);
   const resume = async () => {
-    if (missingWorkspace !== null) return;
-    const result = await resumeThreadRun(
-      threadRef,
-      appAtomRegistry.get(composerSettingsAtom(threadRef)).modelSelection ?? null,
-    );
-    if (result?._tag === "Failure" && isBackgroundWorkRefusal(squashAtomCommandFailure(result))) {
-      showBackgroundWork();
+    if (resuming || missingWorkspace !== null) return;
+    setResuming(true);
+    try {
+      const result = await resumeThreadRun(
+        threadRef,
+        appAtomRegistry.get(composerSettingsAtom(threadRef)).modelSelection ?? null,
+      );
+      if (result?._tag === "Failure" && isBackgroundWorkRefusal(squashAtomCommandFailure(result))) {
+        showBackgroundWork();
+      }
+    } finally {
+      setResuming(false);
     }
   };
 
@@ -1287,7 +1342,6 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       approvals: composerApprovals,
       promptSuggestion: approval === null && userInput === null ? promptSuggestion : null,
       onStop: stableStop,
-      onResume: stableResume,
       onBackgroundWorkRefusal: showBackgroundWork,
     }),
     [
@@ -1296,11 +1350,41 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       promptSuggestion,
       runControls,
       showBackgroundWork,
-      stableResume,
       stableStop,
       userInput,
     ],
   );
+  const timelineRunAction = useMemo<Rows["runAction"] | null>(() => {
+    if (!hasComposer) return null;
+    if (runControls.interruptibleRunId !== null) {
+      return {
+        kind: "stop",
+        disabled: !canOperate,
+        pending: stoppingRunId === runControls.interruptibleRunId,
+        onPress: stableStop,
+      };
+    }
+    if (missingWorkspace === null && (runControls.canResume || runControls.canContinue)) {
+      return {
+        kind: runControls.canResume ? "resume" : "continue",
+        disabled: !canOperate || resuming,
+        pending: false,
+        onPress: () => void stableResume(),
+      };
+    }
+    return null;
+  }, [
+    canOperate,
+    hasComposer,
+    missingWorkspace,
+    resuming,
+    runControls.canContinue,
+    runControls.canResume,
+    runControls.interruptibleRunId,
+    stableResume,
+    stableStop,
+    stoppingRunId,
+  ]);
   const composerAccessory = useMemo(
     () => (
       <>
@@ -1443,6 +1527,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
           cwd={cwd}
           canQuoteBase={hasComposer && canOperate}
           openAgents={openAgents}
+          runAction={timelineRunAction}
           contentSidesLeft={contentSides.left}
           contentSidesRight={contentSides.right}
         />
@@ -1539,6 +1624,7 @@ interface ThreadTimelinePaneProps {
   readonly cwd: string | null;
   readonly canQuoteBase: boolean;
   readonly openAgents: () => void;
+  readonly runAction: Rows["runAction"] | null;
   readonly contentSidesLeft: number;
   readonly contentSidesRight: number;
 }
@@ -1565,6 +1651,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     cwd,
     canQuoteBase,
     openAgents,
+    runAction,
     contentSidesLeft,
     contentSidesRight,
   } = props;
@@ -1669,6 +1756,10 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
           pendingGuest: samePendingGuestRow,
           mergeBack: () => true,
           lifecycle: (left, right) => left.data.lifecycle === right.data.lifecycle,
+          runAction: (left, right) =>
+            left.data.kind === right.data.kind &&
+            left.data.disabled === right.data.disabled &&
+            left.data.pending === right.data.pending,
         },
       }),
   );
@@ -1924,6 +2015,13 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
         data: { threadRef, lifecycle },
       });
     }
+    if (runAction !== null && projection !== null) {
+      listed.push({
+        type: "runAction",
+        key: `run-action:${threadId}`,
+        data: runAction,
+      });
+    }
 
     const lastUserMessage = listed.findLast((item) => item.type === "user-message");
     // Setup and pending rows can arrive before the feed; only its own rows decide the anchor.
@@ -2074,6 +2172,14 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
             previous.data.lifecycle !== item.data.lifecycle
           );
         }
+        if (previous.type === "runAction" || item.type === "runAction") {
+          return (
+            previous.type !== "runAction" ||
+            item.type !== "runAction" ||
+            previous.data.kind !== item.data.kind ||
+            previous.data.disabled !== item.data.disabled
+          );
+        }
         return !sameEntryRow(previous, item);
       })
     ) {
@@ -2132,6 +2238,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     projection,
     revealedMessageId,
     rows,
+    runAction,
     runlessWorkStartedAt,
     setupTurnStarted,
     syncingMessages,
