@@ -69,6 +69,20 @@ describe("NativeWebSocket", () => {
     ]);
   });
 
+  it("takes over a socket native code opened, without opening another", () => {
+    const { native, emit, sockets } = setup();
+    native.connect.mockClear();
+    const socket = new NativeWebSocket.Connection(sockets, "wss://host/ws", [], undefined, 40);
+    const received: Array<unknown> = [];
+    socket.addEventListener("message", (event) => received.push({ ...event }));
+    emit("open", { id: 40 });
+    emit("message", { id: 40, text: "held" });
+    socket.send("out");
+    expect(native.connect).not.toHaveBeenCalled();
+    expect(received).toEqual([{ type: "message", data: "held" }]);
+    expect(native.sendText).toHaveBeenCalledWith(40, "out");
+  });
+
   it("closes open sockets and stops listening when disposed", () => {
     const { native, emit, socket, sockets, events, id } = setup();
     emit("open", { id });

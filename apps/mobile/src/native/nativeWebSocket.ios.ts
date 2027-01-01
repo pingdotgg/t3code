@@ -3,6 +3,8 @@ import * as Layer from "effect/Layer";
 import * as Socket from "effect/socket/Socket";
 import { requireOptionalNativeModule } from "expo";
 
+import { rememberEarlySocket } from "./nativeBootstrap";
+
 type EventType = "open" | "message" | "error" | "close";
 
 interface NativeEvents {
@@ -24,6 +26,7 @@ export interface NativeModule {
     protocols: ReadonlyArray<string>,
     headers: Readonly<Record<string, string>>,
   ): number;
+  rememberEarlySocket?(url: string): void;
   sendText(id: number, text: string): void;
   sendBinary(id: number, bytes: Uint8Array): void;
   close(id: number, code: number, reason: string): void;
@@ -57,12 +60,16 @@ export class Connection implements Socket.WebSocketLike {
     url: string,
     protocols?: string | ReadonlyArray<string>,
     headers?: Readonly<Record<string, string>>,
+    /** A socket that is already connecting or open, whose events native code still holds. */
+    adoptedId?: number,
   ) {
     this.url = url;
     this.#sockets = sockets;
     const protocolList =
       protocols === undefined ? [] : typeof protocols === "string" ? [protocols] : protocols;
-    if (headers !== undefined && Object.keys(headers).length > 0) {
+    if (adoptedId !== undefined) {
+      this.#id = adoptedId;
+    } else if (headers !== undefined && Object.keys(headers).length > 0) {
       if (typeof sockets.native.connectWithHeaders !== "function") {
         throw new TypeError("WebSocket headers are not supported by this native build");
       }
@@ -196,7 +203,9 @@ function layerFromModule(native: NativeModule): Layer.Layer<Socket.WebSocketCons
         if (options === undefined || typeof options === "string" || Array.isArray(options)) {
           return new Connection(sockets, url, options);
         }
-        return new Connection(sockets, url, options.protocols, options.headers);
+        const socket = new Connection(sockets, url, options.protocols, options.headers);
+        rememberEarlySocket(native, socket, url, options.headers);
+        return socket;
       },
     ),
   );

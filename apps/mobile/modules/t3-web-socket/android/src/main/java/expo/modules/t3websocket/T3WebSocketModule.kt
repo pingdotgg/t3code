@@ -7,6 +7,7 @@ import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import okhttp3.Dispatcher
+import okio.ByteString.Companion.toByteString
 
 /** Past the 15 s JS waits for a socket to open, for when Android has stopped the timers of JS. */
 private const val HANDSHAKE_TIMEOUT_SECONDS = 20L
@@ -19,9 +20,11 @@ class T3WebSocketModule : Module() {
   // For sockets only, because React Native also numbers its `fetch` requests in this tag.
   private val dispatcher = Dispatcher()
   private val cancelled = ConcurrentHashMap.newKeySet<Any>()
+  private val adopted = ConcurrentHashMap<Int, EarlySocket>()
 
   override fun definition() = ModuleDefinition {
     Name("T3WebSocket")
+    Events("open", "message", "error", "close")
 
     OnCreate {
       WebSocketModule.setCustomClientBuilder { builder ->
@@ -37,7 +40,39 @@ class T3WebSocketModule : Module() {
       }
     }
 
-    OnDestroy { dispatcher.cancelAll() }
+    OnDestroy {
+      dispatcher.cancelAll()
+      for (socket in adopted.values) socket.socket.cancel()
+      adopted.clear()
+    }
+
+    Function("rememberEarlySocket") { url: String ->
+      appContext.reactContext?.let { EarlySockets.remember(it, url) }
+    }
+
+    // The functions below are only for a socket from before JavaScript, by the id this returns.
+    Function("adoptEarlySocket") { url: String, authorization: String ->
+      val sockets = EarlySockets.launched
+      val socket = sockets?.adopt(url, authorization) ?: return@Function null
+      adopted[socket.id] = socket
+      sockets.deliver(socket) { name, body ->
+        if (name == "close") adopted.remove(socket.id)
+        sendEvent(name, body)
+      }
+      socket.id
+    }
+
+    Function("sendText") { id: Int, text: String ->
+      adopted[id]?.socket?.send(text)
+    }
+
+    Function("sendBinary") { id: Int, bytes: ByteArray ->
+      adopted[id]?.socket?.send(bytes.toByteString())
+    }
+
+    Function("close") { id: Int, code: Int, reason: String ->
+      adopted[id]?.close(code, reason)
+    }
 
     // React Native starts sockets on another thread, so the one to cancel may be yet to come.
     Function("cancelConnecting") { socketId: Int ->

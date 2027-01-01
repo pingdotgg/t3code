@@ -2,11 +2,17 @@ import * as Layer from "effect/Layer";
 import * as Socket from "effect/socket/Socket";
 import { requireOptionalNativeModule } from "expo";
 
+import { rememberEarlySocket } from "./nativeBootstrap";
+import { Connection, type NativeModule, Sockets } from "./nativeWebSocket.ios";
+
 // Android uses React Native's own WebSocket, which ignores a close before the socket opens and still
 // opens it. Only this module can cancel one, so an app built without it sends no headers.
-const native = requireOptionalNativeModule<{ cancelConnecting(socketId: number): void }>(
-  "T3WebSocket",
-);
+const native = requireOptionalNativeModule<
+  NativeModule & {
+    cancelConnecting(socketId: number): void;
+    adoptEarlySocket?(url: string, authorization: string): number | null;
+  }
+>("T3WebSocket");
 
 export const supportsHeaders = native !== null;
 
@@ -18,18 +24,28 @@ type ReactNativeWebSocketCtor = new (
 ) => ReactNativeWebSocket;
 
 function layerFromModule(module: NonNullable<typeof native>) {
+  let adopted: Sockets | undefined;
   return Layer.succeed(Socket.WebSocketConstructor, (url, options) => {
     const Ctor = globalThis.WebSocket as unknown as ReactNativeWebSocketCtor;
     const { protocols, headers } =
       options === undefined || typeof options === "string" || Array.isArray(options)
         ? { protocols: options, headers: undefined }
         : options;
+    const authorization = headers?.authorization;
+    if (authorization !== undefined && protocols === undefined) {
+      const id = module.adoptEarlySocket?.(url, authorization) ?? undefined;
+      if (id !== undefined) {
+        adopted ??= new Sockets(module);
+        return new Connection(adopted, url, undefined, undefined, id);
+      }
+    }
     const socket = new Ctor(url, protocols, headers === undefined ? undefined : { headers });
     const close = socket.close.bind(socket);
     socket.close = (code, reason) => {
       if (socket.readyState === 0) module.cancelConnecting(socket._socketId);
       close(code, reason);
     };
+    rememberEarlySocket(module, socket, url, headers);
     return socket;
   });
 }
