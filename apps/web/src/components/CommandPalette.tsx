@@ -279,6 +279,7 @@ import {
   sourceControlHostIcon,
 } from "./CommandPaletteAddProject";
 import { useCommandPaletteThreadActions } from "./CommandPaletteThreadActions";
+import { THREAD_ACTION_SHORTCUTS } from "./threadActionMenu.logic";
 import {
   CommandPaletteThreadQueryContext,
   useCommandPaletteThreadItems,
@@ -324,6 +325,7 @@ import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 const EMPTY_BROWSE_ENTRIES: FilesystemBrowseResult["entries"] = [];
 const ADD_PROJECT_ENTRY_GROUP = "add-project";
 const NEW_THREAD_IN_GROUP = "projects";
+const THREAD_ACTION_COMMANDS = new Set(Object.values(THREAD_ACTION_SHORTCUTS));
 const latestProjectOpen = new Map<DraftId | null, symbol>();
 
 /** The submenu an open intent starts in; its groups resolve while rendering. */
@@ -3356,20 +3358,21 @@ function OpenCommandPaletteDialog(props: {
       if (highlightedItem?.kind === "action" && highlightedItem.pin) {
         event.preventDefault();
         event.stopPropagation();
-        highlightedItem.pin.toggle();
+        if (!event.repeat) highlightedItem.pin.toggle();
         return;
       }
     }
-    // Global new-thread handlers ignore shortcuts while the palette is open.
+    // Global new-thread and thread action handlers ignore shortcuts while the palette is open.
     const isJump = threadJumpIndexFromCommand(command ?? "") !== null;
-    const isNewThread =
+    const runsListedItem =
       !event.nativeEvent.isComposing &&
       event.keyCode !== 229 &&
       (command === "chat.new" ||
         command === "chat.newLocal" ||
-        command === "chat.newWithoutProject");
+        command === "chat.newWithoutProject" ||
+        (command !== null && THREAD_ACTION_COMMANDS.has(command)));
     if (isJump && deferredQuery !== query) flushSync(() => setEnteredSearch(searchState));
-    const matchingItem = isJump || isNewThread ? findShortcutItem(command) : undefined;
+    const matchingItem = isJump || runsListedItem ? findShortcutItem(command) : undefined;
     if (isJump || matchingItem) {
       (event as typeof event & { preventBaseUIHandler?: () => void }).preventBaseUIHandler?.();
       event.preventDefault();

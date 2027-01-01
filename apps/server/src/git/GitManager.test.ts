@@ -5810,6 +5810,16 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
           expect((yield* runGit(unmountedPath, ["branch", "--show-current"])).stdout.trim()).toBe(
             "unmounted",
           );
+
+          const checkout = result.worktreePath as string;
+          const moved = `${checkout}-moved`;
+          NodeFS.writeFileSync(NodePath.join(checkout, "existing.txt"), "staged");
+          yield* runGit(checkout, ["add", "existing.txt"]);
+          NodeFS.writeFileSync(NodePath.join(checkout, "existing.txt"), "later edit");
+          NodeFS.renameSync(checkout, moved);
+          const retry = yield* Effect.result(prepare);
+          expect((yield* runGit(moved, ["show", ":existing.txt"])).stdout).toBe("staged");
+          expect(Result.isFailure(retry)).toBe(true);
         }
       }),
   );
