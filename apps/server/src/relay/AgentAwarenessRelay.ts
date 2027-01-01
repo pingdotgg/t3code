@@ -20,7 +20,11 @@ import {
   subagentUserWait,
   turnItemCanChangeUserWait,
 } from "@t3tools/shared/agentAwareness";
-import { turnItemUpdateCanEndBackgroundWork } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
+import {
+  backgroundWorkHoldsCompletion,
+  monitorHoldsWakeCompletion,
+  turnItemUpdateCanEndBackgroundWork,
+} from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { makeDrainableWorker } from "@t3tools/shared/DrainableWorker";
 import { withRelayClientTracing } from "@t3tools/shared/relayTracing";
 import { normalizeRelayIssuer, RELAY_ACTIVITY_PUBLISH_TYP } from "@t3tools/shared/relayJwt";
@@ -225,8 +229,6 @@ function waitIdentity(state: RelayAgentActivityState, waitRequestId: string | nu
 
 /** How long a finished turn waits to be read before phones alert, while someone is at a computer. */
 export const PHONE_ALERT_HOLD_MS = 2 * 60 * 1000;
-// Background work can outlast its run. Past this, the result landed when the thread last changed.
-const RESULT_LAG_MS = 5_000;
 // A result left unsent by a restart still alerts when it is at most this old.
 const RESTARTED_ALERT_MAX_AGE_MS = 5 * 60 * 1000;
 
@@ -237,6 +239,8 @@ interface HeldCompletion {
   readonly state: RelayAgentActivityState;
   /** A visit from this time on has seen the result. */
   readonly resultAtMs: number;
+  /** Left unsent by the process before this one, so it has waited already. */
+  readonly restarted: boolean;
   /** When an earlier unread result of this thread was due, so back-to-back turns still alert. */
   readonly dueMs: number | null;
   /** Set while the alert waits to be read. */
@@ -451,6 +455,15 @@ function terminalWorkSinceStart(thread: AgentAwarenessThread, startedAt: number)
   );
 }
 
+/** The run has ended, but its result is still to come from background work. */
+function backgroundOwesResult(thread: AgentAwarenessThread): boolean {
+  return (
+    (thread.activityRunStatus ?? thread.status) === "completed" &&
+    (backgroundWorkHoldsCompletion(thread.pendingBackgroundTasks ?? []) ||
+      monitorHoldsWakeCompletion(thread))
+  );
+}
+
 function resultReadSince(thread: AgentAwarenessThread, resultAtMs: number): boolean {
   return thread.lastVisitedAt != null && DateTime.toEpochMillis(thread.lastVisitedAt) >= resultAtMs;
 }
@@ -598,6 +611,8 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
   // Runs read before they alerted. Later updates to the thread must not alert for them. Kept across
   // links, like the read itself.
   const readRuns = new Map<ThreadId, AgentAwarenessThread["latestRunId"]>();
+  // Runs seen ended with background work still going. Their result lands when that work ends.
+  const backgroundRuns = new Map<ThreadId, AgentAwarenessThread["latestRunId"]>();
   let lastUserMessage: { readonly atMs: number; readonly fromPhone: boolean } | null = null;
   const atComputer = Effect.map(clientLeases, (leases) =>
     BackgroundPolicy.isComputerInUse(
@@ -787,6 +802,9 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
     // Read only this thread; full shell reads would make each activity event scale with all threads.
     const threadShell = yield* readAwarenessThread(threadId);
     yield* trackSubagentRequest(threadId, threadShell);
+    if (threadShell !== null && backgroundOwesResult(threadShell)) {
+      backgroundRuns.set(threadId, threadShell.latestRunId);
+    }
     const publishedStateByThread = yield* Ref.get(publishedStateByThreadRef);
     const relayMayHoldRow =
       hasLivePublishedState(publishedStateByThread, threadId) || pendingRemovals.has(threadId);
@@ -889,14 +907,7 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
         Option.isSome(thread) &&
         held?.runId !== latestRunId
       ) {
-        held = holdCompletion(
-          thread.value,
-          snapshot.projectId,
-          snapshot.state,
-          held,
-          nowMs,
-          hasLivePublishedState(publishedStateByThread, threadId),
-        );
+        held = holdCompletion(thread.value, snapshot.projectId, snapshot.state, held, nowMs);
         heldCompletions.set(threadId, held);
       }
       // What to alert, which the thread can hide: it was settled, or its next run said nothing.
@@ -1064,21 +1075,22 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
     state: RelayAgentActivityState,
     previous: HeldCompletion | undefined,
     nowMs: number,
-    /** This process saw the thread working, so the result is new even if its run ended before. */
-    sawWorking: boolean,
   ): HeldCompletion => {
     const completedAtMs =
       thread.latestRunCompletedAt == null
         ? nowMs
         : DateTime.toEpochMillis(thread.latestRunCompletedAt);
+    const fromBackground = backgroundRuns.get(thread.id) === thread.latestRunId;
+    const restarted = !fromBackground && completedAtMs <= startedAt;
     return {
       runId: thread.latestRunId,
       projectId,
       state,
+      // Other updates can follow a turn, and clients hold back the visit for those. After a restart
+      // the result may have come from background work, so a repeat alert beats a lost one.
       resultAtMs:
-        nowMs - completedAtMs < RESULT_LAG_MS || (completedAtMs <= startedAt && !sawWorking)
-          ? completedAtMs
-          : DateTime.toEpochMillis(thread.updatedAt),
+        fromBackground || restarted ? DateTime.toEpochMillis(thread.updatedAt) : completedAtMs,
+      restarted,
       dueMs:
         previous?.holdUntilMs === undefined || resultReadSince(thread, previous.resultAtMs)
           ? null
@@ -1094,8 +1106,7 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
   ) {
     const resultAgeMs = nowMs - held.resultAtMs;
     if (held.holdUntilMs === undefined) {
-      // Left unsent by the process before this one, so it has waited already.
-      const restarted = held.resultAtMs <= startedAt && resultAgeMs < RESTARTED_ALERT_MAX_AGE_MS;
+      const restarted = held.restarted && resultAgeMs < RESTARTED_ALERT_MAX_AGE_MS;
       // The relay stays silent for an older result, such as one replayed to a new link.
       if (!restarted && resultAgeMs >= PHONE_ALERT_HOLD_MS) return "alert";
       if (!(yield* holdPhoneAlerts)) return "alert";
