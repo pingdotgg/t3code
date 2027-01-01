@@ -266,11 +266,12 @@ class T3ComposerEditorView(context: Context, appContext: AppContext) : ExpoView(
     val requestedSelection = document.optJSONObject("selection")
     val previousSelectionStart = editor.selectionStart.coerceAtLeast(0)
     val previousSelectionEnd = editor.selectionEnd.coerceAtLeast(0)
-    val valueChanged = editor.text.toString() != value
+    // setText also ends the keyboard session, so Android drops late dictation from the old draft.
+    val replacesText = isReset || editor.text.toString() != value
 
     applyingNativeValue = true
     try {
-      if (valueChanged) {
+      if (replacesText) {
         editor.setText(value)
       }
       tokensJson = nextTokensJson
@@ -281,7 +282,7 @@ class T3ComposerEditorView(context: Context, appContext: AppContext) : ExpoView(
           requestedSelection.optInt("start", previousSelectionStart),
           requestedSelection.optInt("end", previousSelectionEnd),
         )
-      } else if (valueChanged) {
+      } else if (replacesText) {
         applySelection(previousSelectionStart, previousSelectionEnd)
       }
     } finally {
