@@ -2,6 +2,7 @@ import type { WorkflowAgentCounts } from "@t3tools/shared/orchestrationV2Pending
 import type { ThreadPendingApproval, ThreadPendingUserInput } from "../state/threadRequests.ts";
 import { getProjectionArrayReplacementIndex } from "../state/orchestrationV2Projection.ts";
 import type { CutOffRun, ThreadHistoryRow } from "../state/threadHistoryMerge.ts";
+import type { OrchestrationV2Run } from "@t3tools/contracts/orchestrationV2";
 import { linkRequestTargetName } from "../linkRequest.ts";
 import {
   selectRetainedTurnFoldAssistantIds,
@@ -1856,6 +1857,7 @@ function deriveThreadFeedRunFolds(
   foldTargets: ReadonlyMap<RunId, RunId>,
   foldAgents: boolean,
   cutOffRun: CutOffRun | undefined,
+  cancelledRuns: ReadonlySet<OrchestrationV2Run> | undefined,
   foldBackgroundUpdates: boolean,
 ): ReadonlyMap<string, ThreadFeedRunFold> {
   const { groupsByRunId, runlessKey, wakeEntryIds } = groupFeedEntriesByRun(
@@ -1865,6 +1867,7 @@ function deriveThreadFeedRunFolds(
     foldTargets,
   );
   const activeRunId = unsettledRunId(latestRun);
+  const cancelledRunById = new Map([...(cancelledRuns ?? [])].map((run) => [run.id, run]));
   const foldsByAnchorId = new Map<string, ThreadFeedRunFold>();
   for (const [runId, group] of groupsByRunId) {
     const hasItem = (matches: (item: OrchestrationV2TurnItem) => boolean) =>
@@ -1951,18 +1954,22 @@ function deriveThreadFeedRunFolds(
     ];
     const elapsedMs = runSpans.reduce<number | null>((total, span, index) => {
       const nextStartIndex = runSpans[index + 1]?.startIndex;
+      const cancelledRun = cancelledRunById.get(span.runId);
       const spanMs =
-        latestRun?.runId === span.runId && latestRun.startedAt && latestRun.completedAt
-          ? computeElapsedMs(latestRun.startedAt, latestRun.completedAt)
-          : computeElapsedMs(
-              span.start,
-              nextStartIndex === undefined
-                ? runEnd
-                : (group.entries
-                    .slice(span.startIndex, nextStartIndex)
-                    .map(feedEntryEnd)
-                    .reduce<string | null>(maxIsoTimestamp, null) ?? span.start),
-            );
+        cancelledRun?.startedAt && cancelledRun.completedAt
+          ? DateTime.toEpochMillis(cancelledRun.completedAt) -
+            DateTime.toEpochMillis(cancelledRun.startedAt)
+          : latestRun?.runId === span.runId && latestRun.startedAt && latestRun.completedAt
+            ? computeElapsedMs(latestRun.startedAt, latestRun.completedAt)
+            : computeElapsedMs(
+                span.start,
+                nextStartIndex === undefined
+                  ? runEnd
+                  : (group.entries
+                      .slice(span.startIndex, nextStartIndex)
+                      .map(feedEntryEnd)
+                      .reduce<string | null>(maxIsoTimestamp, null) ?? span.start),
+              );
       return total === null || spanMs === null ? null : total + spanMs;
     }, 0);
     const duration = elapsedMs === null ? null : formatWholeSecondsDuration(elapsedMs, resolve);
@@ -1974,6 +1981,9 @@ function deriveThreadFeedRunFolds(
       : duration
         ? resolve(msg`Worked for ${{ duration }}`)
         : resolve(msg("Worked"));
+    // A wake folded into this run ends it.
+    const lastRunId = group.wakeSegments.at(-1)?.runId ?? runId;
+    const cancelledAt = cancelledRunById.get(lastRunId)?.completedAt;
     // The top row keeps the whole turn's time. Work after a steer folds under
     // its own row below that steer, keyed apart so each segment opens alone.
     const segments = [
@@ -1986,7 +1996,14 @@ function deriveThreadFeedRunFolds(
         const entries = group.entries.slice(startIndex, group.steerSegments[index + 1]?.startIndex);
         const segmentMs = computeElapsedMs(
           steer.createdAt,
-          entries.map(feedEntryEnd).reduce<string | null>(maxIsoTimestamp, null) ?? steer.createdAt,
+          entries
+            .map(feedEntryEnd)
+            .reduce<string | null>(
+              maxIsoTimestamp,
+              index === group.steerSegments.length - 1 && cancelledAt
+                ? DateTime.formatIso(cancelledAt)
+                : null,
+            ) ?? steer.createdAt,
         );
         return {
           runId: steerFoldRunId(runId, steer.id),
@@ -2178,6 +2195,7 @@ function presentationRestart(
     previous.display.revealedMessageId !== display.revealedMessageId ||
     previous.display.windowsHost !== display.windowsHost ||
     previous.display.cutOffRun !== display.cutOffRun ||
+    !setsEqual(previous.display.cancelledRuns ?? new Set(), display.cancelledRuns ?? new Set()) ||
     previous.display.hasSubagents !== display.hasSubagents ||
     previous.display.environmentId !== display.environmentId ||
     previous.display.childThreadInputs !== display.childThreadInputs ||
@@ -2466,6 +2484,7 @@ export interface ThreadFeedDisplay {
   /** Bare commands run in cmd or PowerShell, where `\` separates paths. */
   readonly windowsHost?: boolean;
   readonly cutOffRun?: CutOffRun | undefined;
+  readonly cancelledRuns?: ReadonlySet<OrchestrationV2Run> | undefined;
 }
 
 /** What decides which fold a message lands in. */
@@ -2720,6 +2739,7 @@ export function deriveThreadFeedPresentation(
         feedWakeFoldTargets(groupsByRunId, foldRetainedAssistantIds),
         display.hasSubagents === true,
         display.cutOffRun,
+        display.cancelledRuns,
         foldBackgroundUpdates,
       );
   const collapsedEntryIds = new Set<string>();

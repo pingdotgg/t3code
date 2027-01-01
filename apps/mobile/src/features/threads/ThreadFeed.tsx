@@ -501,6 +501,7 @@ export interface ThreadFeedProps {
   readonly foldBackgroundUpdates?: boolean;
   readonly windowsHost?: boolean;
   readonly cutOffRun?: ThreadFeedDisplay["cutOffRun"];
+  readonly cancelledRuns?: ThreadFeedDisplay["cancelledRuns"];
   readonly worktreeSetup?: WorktreeSetupCardProps | null;
   readonly preparingWorktree?: boolean;
   readonly queuedMessages: ReadonlyArray<QueuedThreadMessage>;
@@ -3577,6 +3578,7 @@ function useThreadFeedPresentation(
         revealedMessageId,
         windowsHost: props.windowsHost ?? false,
         cutOffRun: props.cutOffRun,
+        cancelledRuns: props.cancelledRuns,
       },
       messages,
       locale,
