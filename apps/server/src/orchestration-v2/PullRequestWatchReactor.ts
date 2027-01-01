@@ -1272,10 +1272,12 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
         ),
         Stream.debounce("1 second"),
         Stream.runForEach(() =>
-          pass("ended").pipe(
-            Effect.catchCause(logFailure("pull request watch ended pass failed", {})),
-            Effect.withSpan("PullRequestWatchReactor.ended"),
-          ),
+          pullRequests
+            .withSharedProjectReads(pass("ended"))
+            .pipe(
+              Effect.catchCause(logFailure("pull request watch ended pass failed", {})),
+              Effect.withSpan("PullRequestWatchReactor.ended"),
+            ),
         ),
         Effect.catchCause(logFailure("pull request watch ended stream failed", {})),
       ),
