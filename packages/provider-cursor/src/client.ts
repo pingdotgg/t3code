@@ -9,6 +9,7 @@ export const cursorClient = defineProviderClient({
   modelFamilies: ["Grok "],
   acpRegistryAgentIds: ["cursor", "grok-build"],
   settingsSchema: CursorSettings,
+  nativeCommandsShadowSkills: true,
   signInKey: {
     name: "CURSOR_API_KEY",
     label: "API key",
