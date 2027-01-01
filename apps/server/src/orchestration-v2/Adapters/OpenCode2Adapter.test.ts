@@ -4514,6 +4514,89 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
+  it.effect(
+    "[#70343] keeps a recovered answer out of a prompt sent while the stream repeats it",
+    () =>
+      Effect.gen(function* () {
+        const id = "sh_gap";
+        const command = "sleep 1; echo done";
+        const gate = makeProviderReplayGate(["stream-down"]);
+        const offered = yield* Deferred.make<void>();
+        const { harness, thread } = yield* openResumed(
+          [
+            ...promptSeq("<any>", PROMPT_ID),
+            execStart(),
+            ...toolOk(
+              "call-shell",
+              "shell",
+              { command, background: true },
+              [{ type: "text", text: "Launched" }],
+              { shellID: id },
+            ),
+            ...shellOut("", 0),
+            execOk(),
+            ev("session.execution.succeeded", { sessionID: "ses_unrelated" }, "stream-down"),
+            { type: "runtime_exit", status: "success" },
+            out("event.subscribe"),
+            ...emptyShells,
+            ...req(
+              "shell.get",
+              { id },
+              dirResp(shellInfo(id, { command, status: "exited", exit: 0 })),
+            ),
+            ...shellOut("done\n", 5),
+            ...activeSeq(),
+            ...req("message.list", "<any>", {
+              data: [
+                idleMsg("msg_wake", "succeeded", 6),
+                {
+                  id: "msg_assistant_wake",
+                  time: { created: 5, completed: 5 },
+                  type: "assistant",
+                  agent: "build",
+                  model: defaultModel,
+                  content: [{ type: "text", text: "It is done." }],
+                  finish: "stop",
+                },
+                {
+                  id: "msg_report",
+                  time: { created: 4 },
+                  type: "synthetic",
+                  sessionID: SESSION,
+                  text: "done",
+                  description: command,
+                  metadata: {
+                    source: "shell",
+                    shellID: id,
+                    jobID: id,
+                    state: "completed",
+                    exit: 0,
+                  },
+                },
+                userMsg(PROMPT_ID, "hi"),
+              ],
+              cursor: {},
+            }),
+            ...reqData("session.get", { sessionID: SESSION }, sessionInfo()),
+            ...promptSeq("<any>", "<any>"),
+            execStart(),
+            textEnded("msg_assistant_wake", "It is done."),
+            execEnd("evt_wake"),
+            execStart(),
+            textEnded("msg_assistant_next", "Next answer."),
+            execEnd("evt_next"),
+          ],
+          { version: "2.2.1", replayGate: gate, processExit: Effect.never },
+        ).pipe(offerLayer(() => Deferred.succeed(offered, undefined).pipe(Effect.asVoid)));
+        assert.equal((yield* thread.turn("hi")).terminal.status, "completed");
+        gate.release("stream-down");
+        yield* Deferred.await(offered);
+        const next = yield* thread.startTurn("next");
+        assert.equal((yield* next.awaitTerminal()).status, "completed");
+        assert.deepEqual(asstTexts(harness), ["Next answer."]);
+      }),
+  );
+
   it.effect("reports no lost subagent when only the event stream dropped", () =>
     Effect.gen(function* () {
       const { harness, thread } = yield* openResumed(

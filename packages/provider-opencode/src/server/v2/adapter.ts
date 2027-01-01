@@ -3992,6 +3992,18 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       return stringField(event.data, "assistantMessageID");
     };
 
+    const repeatsHistory = (event: OpenCode2Client.OpenCode2StreamEvent) => {
+      const messageId = messageOfEvent(event);
+      return (
+        messageId !== undefined &&
+        threads.get(sessionOfEvent(event) ?? "")?.recovered?.has(messageId) === true
+      );
+    };
+
+    // A delivery shows nothing by itself, and a report still pending needs it to clear.
+    const showsAgain = (event: OpenCode2Client.OpenCode2StreamEvent) =>
+      event.type !== "session.inbox.delivered" && repeatsHistory(event);
+
     const startCall = Effect.fnUntraced(function* (
       state: ThreadState,
       turn: ActiveTurn,
@@ -4922,10 +4934,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       const held = holder?.wakes.at(-1);
       const ends = event.type === "unreadable.execution.ended" || executionEnd(event.type);
       const messageId = messageOfEvent(event);
-      const repeats =
-        messageId !== undefined && threads.get(sessionId ?? "")?.recovered?.has(messageId) === true;
-      // The turn or wake in progress is already past this end.
-      if (ends && repeats && held?.unconfirmed !== true) return;
+      const repeats = repeatsHistory(event);
+      // The turn or wake in progress is past this end, and another run already shows this message.
+      if (showsAgain(event) && held?.unconfirmed !== true) return;
       // A recovered run already shows this prompt or names this command.
       if (
         event.type === "session.inbox.enqueued" &&
@@ -6919,7 +6930,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       replaying = wake;
       yield* Effect.gen(function* () {
         if (wake.missed !== undefined) yield* replayMissed(state, wake.missed);
-        for (const event of wake.events) yield* route(event, sessionOfEvent(event), true);
+        for (const event of wake.events) {
+          // A prompt can take over a held run before its end shows that it repeats history.
+          if (!showsAgain(event)) yield* route(event, sessionOfEvent(event), true);
+        }
       }).pipe(Effect.ensuring(Effect.sync(() => (replaying = undefined))));
     });
 
