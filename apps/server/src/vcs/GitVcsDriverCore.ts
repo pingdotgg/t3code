@@ -2585,13 +2585,24 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     const result = yield* executeGit(
       "GitVcsDriver.resolveCurrentUpstream",
       cwd,
-      ["rev-parse", "--symbolic-full-name", spec, "refs/remotes/origin/HEAD"],
+      [
+        "rev-parse",
+        "--revs-only",
+        ...(branch === undefined ? [] : [`refs/heads/${branch}`, spec]),
+        "--symbolic-full-name",
+        spec,
+        "refs/remotes/origin/HEAD",
+        "--",
+      ],
       { allowNonZeroExit: true },
     );
-    const [upstreamLine = "", originHeadLine = ""] = result.stdout.split("\n", 2);
+    const lines = result.stdout.split("\n");
+    const [headCommit, upstreamCommit] = branch === undefined ? [] : lines.splice(0, 2);
+    const [upstreamLine = "", originHeadLine = ""] = lines;
     const upstreamRef = parseCurrentUpstreamRef(upstreamLine, spec);
     return {
       upstreamRef,
+      atUpstream: headCommit !== undefined && headCommit === upstreamCommit,
       originDefault:
         upstreamRef === null
           ? undefined
@@ -2854,7 +2865,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       allowNonZeroExit: true,
       // Only `git config` honors this selector. Fetch reads the normal config stack.
       env: override("GIT_CONFIG", undefined),
-    });
+      // `git config` starts no hooks, so listing them to turn them off would only add a process.
+    }).pipe(Effect.provideService(GitVcsDriver.RepositoryHooks, { _tag: "all" }));
     const unreadable = new GitCommandError({
       ...gitCommandContext({ operation, cwd, args }),
       detail: "Could not read SSH settings for background Git fetch.",
@@ -4266,11 +4278,10 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     readonly expectedOidLength: 40 | 64 | null;
     readonly isReftable: boolean;
     readonly hasSymlinkEntries: boolean;
-    readonly caseInsensitiveRefs: boolean;
     readonly packedRefs: ReadonlySet<string>;
     readonly packedValidOidRefs: ReadonlySet<string>;
     readonly looseRefs: ReadonlySet<string>;
-    readonly knownRefsLower: ReadonlySet<string> | null;
+    readonly looseRefsLower: ReadonlySet<string>;
     readonly remoteHeadTargets: ReadonlyMap<string, string | null>;
     readonly refDirPaths: ReadonlyArray<string>;
     readonly refStateStamp: string;
@@ -4444,7 +4455,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     if (snapshot.packedRefs.has(fullRef)) {
       return "fallback";
     }
-    if (snapshot.caseInsensitiveRefs && snapshot.knownRefsLower?.has(fullRef.toLowerCase())) {
+    // A case-insensitive filesystem finds a loose ref under another case, so let Git decide.
+    if (snapshot.looseRefsLower.has(fullRef.toLowerCase())) {
       return "fallback";
     }
     return "missing";
@@ -4530,10 +4542,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       if (targetState === "missing") return null;
       return yield* resolveDefaultBranchName(cwd, remoteName);
     }
-    if (
-      snapshot.packedRefs.has(headRef) ||
-      (snapshot.caseInsensitiveRefs && snapshot.knownRefsLower?.has(headRef.toLowerCase()))
-    ) {
+    if (snapshot.packedRefs.has(headRef) || snapshot.looseRefsLower.has(headRef.toLowerCase())) {
       return yield* resolveDefaultBranchName(cwd, remoteName);
     }
     return null;
@@ -5035,16 +5044,6 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     const isReftable =
       reftableToken !== "-" ||
       (configuredRefStorage.length > 0 && configuredRefStorage !== "files");
-    const caseInsensitiveRefs =
-      hostPlatform !== "linux" || /^true$/i.test(configValues.get("core.ignorecase") ?? "");
-    let knownRefsLower: ReadonlySet<string> | null = null;
-    if (caseInsensitiveRefs) {
-      const lower = new Set<string>();
-      for (const name of packedValidOidRefs) lower.add(name.toLowerCase());
-      for (const name of packed.names) lower.add(name.toLowerCase());
-      for (const name of looseRefs) lower.add(name.toLowerCase());
-      knownRefsLower = lower;
-    }
     const refStateStamp = [
       packedPreciseBefore,
       reftablePreciseBefore,
@@ -5061,11 +5060,10 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       expectedOidLength,
       isReftable,
       hasSymlinkEntries,
-      caseInsensitiveRefs,
       packedRefs: packed.names,
       packedValidOidRefs,
       looseRefs,
-      knownRefsLower,
+      looseRefsLower: new Set(Array.from(looseRefs, (name) => name.toLowerCase())),
       remoteHeadTargets,
       refDirPaths: directories,
       refStateStamp,
@@ -5437,12 +5435,15 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     // branch's upstream or divergence. `<branch>@{upstream}` rejects a full ref.
     const statusBranch = headRef.startsWith("refs/heads/") && branch ? branch : undefined;
     // `%(upstream:remotename)` is empty exactly when `@{upstream}` does not resolve.
-    const { upstreamRef: currentUpstreamRef, originDefault } =
-      preloadedUpstream !== undefined
-        ? preloadedUpstream
-        : upstreamRemoteName === ""
-          ? { upstreamRef: null, originDefault: undefined }
-          : yield* readCurrentUpstreamRefAndOriginDefault(cwd, statusBranch);
+    const {
+      upstreamRef: currentUpstreamRef,
+      originDefault,
+      atUpstream,
+    } = preloadedUpstream !== undefined
+      ? { ...preloadedUpstream, atUpstream: false }
+      : upstreamRemoteName === ""
+        ? { upstreamRef: null, originDefault: undefined, atUpstream: false }
+        : yield* readCurrentUpstreamRefAndOriginDefault(cwd, statusBranch);
     let upstreamRef = currentUpstreamRef;
     // Trimming a remote that starts with Unicode whitespace can leave a leading slash.
     if (currentUpstreamRef?.startsWith("/")) {
@@ -5488,17 +5489,19 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         !(originDefault !== undefined && originDefault !== null && branch === originDefault);
       const [divergence, metaAndAheadExit] = yield* Effect.all(
         [
-          executeGit(
-            "GitVcsDriver.statusDetailsRemote.divergence",
-            cwd,
-            [
-              "rev-list",
-              "--left-right",
-              "--count",
-              statusBranch ? `${headRef}...${statusBranch}@{upstream}` : "HEAD...@{upstream}",
-            ],
-            { allowNonZeroExit: true },
-          ),
+          requireDivergence || !atUpstream
+            ? executeGit(
+                "GitVcsDriver.statusDetailsRemote.divergence",
+                cwd,
+                [
+                  "rev-list",
+                  "--left-right",
+                  "--count",
+                  statusBranch ? `${headRef}...${statusBranch}@{upstream}` : "HEAD...@{upstream}",
+                ],
+                { allowNonZeroExit: true },
+              )
+            : Effect.succeed(null),
           Effect.gen(function* () {
             const snapshot = mightNeedAheadOfDefault ? yield* readSharedBaseSnapshot() : null;
             const meta = yield* readRemoteBranchMeta(snapshot);
@@ -5513,11 +5516,11 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         ],
         { concurrency: "unbounded" },
       );
-      const counts = /^(\d+)\s+(\d+)$/.exec(divergence.stdout.trim());
-      if (divergence.exitCode === 0 && counts) {
+      const counts = /^(\d+)\s+(\d+)$/.exec(divergence?.stdout.trim() ?? "");
+      if (divergence?.exitCode === 0 && counts) {
         aheadCount = Number(counts[1]);
         behindCount = Number(counts[2]);
-      } else if (requireDivergence) {
+      } else if (requireDivergence && divergence !== null) {
         return yield* new GitCommandError({
           ...gitCommandContext({
             operation: "GitVcsDriver.statusDetailsRemote.divergence",

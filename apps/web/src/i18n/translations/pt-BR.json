@@ -10581,7 +10581,7 @@
   "d368f8bcfca38fdd": "Instruções personalizadas de commits e pull requests",
   "dbfe853f1c951250": "Adiciona uma aba Guia aos pull requests. Um agente explica as alterações e aponta as decisões que precisam de revisão.",
   "1376d0133ea47960": "Guias de revisão",
-  "d5369c73812d6bce": "Precisa ser um agente de código: ele lê o pull request em várias etapas. Desativado usa o modelo de escrita, ou o Codex ou o Claude se esse modelo for um gerador de texto.",
+  "3340b7dfee1a3a28": "Precisa ser um agente de código: ele lê o pull request em várias etapas. Desativado usa o modelo de escrita, ou o Codex, o Claude ou o Grok Build se esse modelo for um gerador de texto.",
   "dec43e2a35a7a286": "Modelo do guia de revisão",
   "6250776b73dd2d26": "Modelo do guia de revisão não salvo",
   "74892f6cb1b355a4": "Usar um modelo separado para o guia de revisão",

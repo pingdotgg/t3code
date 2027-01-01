@@ -9,6 +9,7 @@ import * as Fiber from "effect/Fiber";
 import type * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import type * as Path from "effect/Path";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Queue from "effect/Queue";
 import * as Sink from "effect/Sink";
 import * as Stdio from "effect/Stdio";
@@ -18,6 +19,7 @@ import * as CursorAgentSdk from "./CursorAgentSdk.ts";
 import {
   type CursorWorkerMessage,
   type CursorWorkerRequest,
+  type CursorWorkerResponsePayload,
   type SerializedRunnerFailure,
   decodeWorkerFrame,
   encodeWorkerFrame,
@@ -58,6 +60,7 @@ const runCursorSdkWorkerWithStdio = Effect.fn("CursorAgentSdkWorker.run")(functi
 }) {
   const stdio = yield* Stdio.Stdio;
   const cursorSdk = yield* CursorSdk.CursorSdk;
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const workerScope = yield* Effect.scope;
   const shutdownSignal = options?.shutdownSignal ?? (yield* Deferred.make<void>());
   const outgoing = yield* Queue.unbounded<string, Cause.Done>();
@@ -88,6 +91,7 @@ const runCursorSdkWorkerWithStdio = Effect.fn("CursorAgentSdkWorker.run")(functi
     { readonly sessionId: number; readonly run: CursorAgentSdk.CursorAgentSdkRun }
   >();
   const backgroundShellStops = new Map<string, () => void>();
+  const goalAnswers = new Map<number, Deferred.Deferred<boolean>>();
   const startingSends = new Map<
     number,
     {
@@ -322,6 +326,17 @@ const runCursorSdkWorkerWithStdio = Effect.fn("CursorAgentSdkWorker.run")(functi
                   ).pipe(Effect.andThen(Deferred.await(promptConfirmed))),
                 }
               : {}),
+            ...(req.controlGoal === true
+              ? {
+                  onGoal: (goal, continuing) =>
+                    Effect.suspend(() => {
+                      const answer = Deferred.makeUnsafe<boolean>();
+                      if (continuing) goalAnswers.set(req.id, answer);
+                      writeMessage({ type: "goal", sendId: req.id, goal, continuing });
+                      return continuing ? Deferred.await(answer) : Effect.succeed(false);
+                    }),
+                }
+              : {}),
             ...(req.listenBackgroundShells === true
               ? {
                   onBackgroundShell: (event: CursorAgentSdk.CursorBackgroundShellEvent) =>
@@ -387,6 +402,7 @@ const runCursorSdkWorkerWithStdio = Effect.fn("CursorAgentSdkWorker.run")(functi
           Effect.tap((waitExit) =>
             Effect.sync(() => {
               activeRuns.delete(req.id);
+              goalAnswers.delete(req.id);
               if (Exit.isFailure(waitExit)) {
                 writeMessage({
                   type: "runDone",
@@ -421,6 +437,29 @@ const runCursorSdkWorkerWithStdio = Effect.fn("CursorAgentSdkWorker.run")(functi
         const answer = pendingApprovals.get(`${req.sendId}:${req.approvalId}`);
         if (answer !== undefined) yield* Deferred.succeed(answer, req.decision);
         writeMessage({ type: "response", id: req.id, ok: true, result: null });
+        return;
+      }
+
+      case "answerGoal": {
+        const answer = goalAnswers.get(req.sendId);
+        goalAnswers.delete(req.sendId);
+        if (answer !== undefined) yield* Deferred.succeed(answer, req.proceed);
+        writeMessage({ type: "response", id: req.id, ok: true, result: null });
+        return;
+      }
+
+      case "readGoal":
+      case "clearGoal": {
+        const read: Effect.Effect<
+          CursorWorkerResponsePayload,
+          CursorAgentSdk.CursorAgentSdkRunnerError
+        > = sessions.get(req.sessionId)?.[req.type] ?? Effect.succeed(null);
+        const exit = yield* Effect.exit(read);
+        writeMessage(
+          Exit.isFailure(exit)
+            ? { type: "response", id: req.id, ok: false, error: exitFailure("agent.goal", exit) }
+            : { type: "response", id: req.id, ok: true, result: exit.value },
+        );
         return;
       }
 
@@ -571,6 +610,7 @@ const runCursorSdkWorkerWithStdio = Effect.fn("CursorAgentSdkWorker.run")(functi
         const fiber = yield* Effect.forkIn(
           runCursorTextGenerationInProcess(req).pipe(
             Effect.provideService(CursorSdk.CursorSdk, cursorSdk),
+            Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
           ),
           workerScope,
         );
@@ -692,7 +732,9 @@ function scrubCursorWorkerEnvironment(env: NodeJS.ProcessEnv): void {
 }
 
 export async function runCursorSdkWorker(
-  platformLayer: Layer.Layer<FileSystem.FileSystem | Path.Path | Stdio.Stdio>,
+  platformLayer: Layer.Layer<
+    FileSystem.FileSystem | Path.Path | Stdio.Stdio | ChildProcessSpawner.ChildProcessSpawner
+  >,
 ): Promise<void> {
   scrubCursorWorkerEnvironment(process.env);
   const storeHome = process.env[CURSOR_STORE_HOME_ENV];

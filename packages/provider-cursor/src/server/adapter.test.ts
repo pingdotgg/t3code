@@ -1,7 +1,7 @@
 // oxlint-disable effecttsgo/node-builtin-import -- A loopback fake of Cursor's backend drives the real SDK.
 import * as NodeHttp from "node:http";
 
-import { Agent, type InteractionUpdate, type ToolApprovalRequest } from "@cursor/sdk";
+import { type InteractionUpdate, type ToolApprovalRequest } from "@cursor/sdk";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import {
@@ -54,6 +54,7 @@ import {
   openCursorHarness,
   reopenCursorHarness,
 } from "./fakeCursorRunner.ts";
+import type { CursorNativeGoal } from "./nativeGoal.ts";
 import { loadCursorSdk, loadCursorSqlite } from "./sdk.ts";
 import { cursorWebToolCall, type CursorWebToolUpdate } from "./webTools.ts";
 import { cursorWorkspaceMcpServers } from "./workspaceMcpServers.ts";
@@ -142,6 +143,7 @@ const seedMcpSession = Effect.fn("CursorTest.seedMcpSession")(function* (
   options: {
     readonly browserToolsAvailable?: boolean;
     readonly capabilities?: ReadonlyArray<string>;
+    readonly disabledSkills?: ReadonlyArray<string>;
   } = {},
 ) {
   const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
@@ -156,6 +158,9 @@ const seedMcpSession = Effect.fn("CursorTest.seedMcpSession")(function* (
     ...(options.capabilities === undefined
       ? {}
       : { capabilities: new Set(options.capabilities as ReadonlyArray<"device" | "preview">) }),
+    ...(options.disabledSkills === undefined
+      ? {}
+      : { tools: { servers: [], disabledSkills: options.disabledSkills, fingerprint: "test" } }),
   });
   return mcpSessions;
 });
@@ -2420,13 +2425,15 @@ describe("CursorAdapter", () => {
       });
       const sourceId = thread.currentProviderThread().nativeThreadRef!.nativeId!;
       const first = yield* thread.turn("one");
+      yield* thread.turn("/goal");
+      const control = yield* thread.turn("/goal");
       yield* thread.turn("two");
       const sourceState = yield* saved(source, sourceId);
 
-      // The source is still working on a later turn.
+      // The source is still working on a later turn. A `/goal` control forks from the run before it.
       const busyRun = yield* Effect.promise(() => saveRun(source, sourceId, "three"));
       const forked = yield* thread.fork({
-        providerTurnId: first.terminal.providerTurnId,
+        providerTurnId: control.terminal.providerTurnId,
         runtimePolicy: { cwd: forkCwd },
       });
       yield* Effect.promise(() => finishRun(source, sourceId, busyRun));
@@ -2435,7 +2442,7 @@ describe("CursorAdapter", () => {
       assert.equal(forked.nativeMetadata?.cursorStoreCwd, forkCwd);
       assert.deepEqual(forked.forkedFrom, {
         providerThreadId: thread.currentProviderThread().id,
-        providerTurnId: first.terminal.providerTurnId,
+        providerTurnId: control.terminal.providerTurnId,
       });
       assert.isString(sourceState.key);
       assert.deepEqual(yield* saved(target, forkId), {
@@ -2444,10 +2451,22 @@ describe("CursorAdapter", () => {
         key: sourceState.key,
       });
 
-      yield* thread.turn("four", { providerThread: forked, runtimePolicy: { cwd: forkCwd } });
+      const inFork = { providerThread: forked, runtimePolicy: { cwd: forkCwd } };
+      assert.isNull(forked.goal ?? null);
+      const forkControl = yield* thread.turn("/goal", inFork);
+      yield* thread.turn("four", inFork);
       assert.equal((yield* saved(target, forkId)).label, "four");
+      // Before its first run, a fork holds only what it inherited.
+      const nested = yield* harness.session.forkThread({
+        sourceProviderThread: forked,
+        sourceProviderTurns: harness.providerTurns(),
+        providerTurnId: forkControl.terminal.providerTurnId,
+        targetThreadId: ThreadId.make("cursor-nested-fork"),
+        runtimePolicy: { ...harness.defaultRuntimePolicy, cwd: forkCwd },
+      });
+      assert.equal((yield* saved(target, nested.nativeThreadRef!.nativeId!)).label, "one");
       const rewound = yield* harness.session.rollbackThread({
-        providerThread: forked,
+        providerThread: { ...forked, goal: { objective: "Ship it", status: "paused" } },
         target: {
           type: "thread_start",
           checkpointId: CheckpointId.make("fork-start"),
@@ -2455,6 +2474,7 @@ describe("CursorAdapter", () => {
         },
         providerThreadTurns: [],
       });
+      assert.isNull(rewound.providerThread.goal);
       assert.equal(rewound.providerThread.nativeThreadRef?.nativeId, forkId);
       assert.equal((yield* saved(target, forkId)).label, "one");
       const untouched = yield* saved(source, sourceId);
@@ -2469,49 +2489,70 @@ describe("CursorAdapter", () => {
     }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
   );
 
-  it.live("loads ancestor Cursor rules and excludes symlinks to unrelated files", () =>
-    Effect.gen(function* () {
-      const { fileSystem, path, home, backend } = yield* liveCursorEnv("cursor-ancestor-rules-");
-      const workspace = path.join(home, "repo");
-      const rules = path.join(home, ".cursor", "rules");
-      yield* fileSystem.makeDirectory(workspace);
-      yield* fileSystem.makeDirectory(rules, { recursive: true });
-      yield* fileSystem.writeFileString(path.join(home, "AGENTS.md"), "Ancestor markdown fixture.");
-      yield* fileSystem.writeFileString(
-        path.join(rules, "always.mdc"),
-        "---\nalwaysApply: true\n---\nAncestor Cursor fixture.",
-      );
-      if (symlinksSupported) {
-        const outside = path.join(home, "unrelated.mdc");
+  it.live.each(["full-access", "auto"] as const)(
+    "loads Cursor rules in %s mode and excludes symlinks to unrelated files",
+    (runtimeMode) =>
+      Effect.gen(function* () {
+        const { fileSystem, path, home, backend } = yield* liveCursorEnv("cursor-ancestor-rules-");
+        const workspace = path.join(home, "repo");
+        const rules = path.join(home, ".cursor", "rules");
+        yield* fileSystem.makeDirectory(path.join(workspace, ".cursor"), { recursive: true });
+        yield* fileSystem.makeDirectory(rules, { recursive: true });
         yield* fileSystem.writeFileString(
-          outside,
-          "---\nalwaysApply: true\n---\nUnrelated fixture.",
+          path.join(home, "AGENTS.md"),
+          "Ancestor markdown fixture.",
         );
-        yield* fileSystem.symlink(outside, path.join(rules, "external.mdc"));
-      }
-      const store = yield* Effect.acquireRelease(
-        Effect.promise(() =>
-          loadCursorSqlite().SqliteLocalAgentStore.open({ workspaceRef: workspace }),
-        ),
-        (store) => Effect.promise(() => store.dispose()),
-      );
-      const options = liveAgentOptions(
-        "composer-2",
-        workspace,
-        "cursor-ancestor-rules-thread",
-        "full-access",
-      );
-      const agent = yield* Effect.acquireRelease(
-        Effect.promise(() => Agent.create({ ...options, local: { ...options.local, store } })),
-        (agent) => Effect.sync(() => agent.close()),
-      );
-      yield* Effect.promise(() => agent.send("What is 17 + 25?"));
+        yield* fileSystem.writeFileString(path.join(workspace, "AGENTS.md"), "Project fixture.");
+        yield* fileSystem.writeFileString(
+          path.join(rules, "always.mdc"),
+          "---\nalwaysApply: true\n---\nAncestor Cursor fixture.",
+        );
+        yield* fileSystem.writeFileString(
+          path.join(rules, "hidden.mdc"),
+          "---\nalwaysApply: true\n---\nIgnored fixture.",
+        );
+        yield* fileSystem.writeFileString(path.join(home, ".cursorignore"), "hidden.mdc\n");
+        yield* fileSystem.writeFileString(
+          path.join(workspace, ".cursor", "hooks.json"),
+          JSON.stringify({ version: 1, hooks: { beforeSubmitPrompt: [{ command: "exit 0" }] } }),
+        );
+        if (symlinksSupported) {
+          const outside = path.join(home, "unrelated.mdc");
+          yield* fileSystem.writeFileString(
+            outside,
+            "---\nalwaysApply: true\n---\nUnrelated fixture.",
+          );
+          yield* fileSystem.symlink(outside, path.join(rules, "external.mdc"));
+        }
+        const runner = yield* CursorAgentSdk.makeCursorAgentSdkRunner(() => undefined).pipe(
+          Effect.provide(CursorSdk.layer),
+        );
+        const { thread } = yield* openCursorHarness({
+          model: "composer-2",
+          cwd: workspace,
+          environment: { CURSOR_API_KEY: "synthetic-cursor-api-key" },
+          runtimePolicy: { runtimeMode },
+          open: (openInput) => {
+            // No sandbox choice: skips the prewarm store and needs no sandbox support.
+            const { sandboxOptions: _, ...local } = openInput.options.local ?? {};
+            return runner.open({ ...openInput, options: { ...openInput.options, local } });
+          },
+        });
+        yield* thread.startTurn("What is 17 + 25?");
 
-      const context = yield* Deferred.await(backend.requestContext);
-      assert.isTrue(context.includes("Ancestor markdown fixture."));
-      assert.isTrue(context.includes("Ancestor Cursor fixture."));
-      assert.isFalse(context.includes("Unrelated fixture."));
-    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+        const context = yield* Deferred.await(backend.requestContext);
+        assert.isTrue(context.includes("Project fixture."));
+        assert.isTrue(context.includes("Ancestor markdown fixture."));
+        assert.isTrue(context.includes("Ancestor Cursor fixture."));
+        assert.isFalse(context.includes("Unrelated fixture."));
+        // The SDK's own discovery skips the .cursorignore check for regular .mdc files.
+        if (runtimeMode === "auto") assert.isFalse(context.includes("Ignored fixture."));
+        // hooksConfig (28) names the project's configured hook steps.
+        assert.equal(
+          protoGet(context, 28)?.includes("beforeSubmitPrompt") === true,
+          runtimeMode === "full-access",
+        );
+      }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
   );
 
   it.live("keeps T3 instructions in the request context and out of the user message", () =>
@@ -2560,6 +2601,67 @@ describe("CursorAdapter", () => {
       );
       assert.include(sent[0], "What is 17 + 25?");
       assert.notInclude(sent[0], "## T3 Code orchestration");
+    }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
+  );
+
+  it.live("hides the skills the user switched off from the request context and the prompt", () =>
+    Effect.gen(function* () {
+      const { fileSystem, path, home, backend } = yield* liveCursorEnv("cursor-disabled-skills-");
+      const skills = path.join(home, ".cursor", "skills");
+      const pluginSkills = path.join(home, ".cursor", "plugins", "local", "acme", "skills");
+      for (const [dir, name, extra] of [
+        [path.join(skills, "review"), "review", ""],
+        [path.join(skills, "deploy"), "deploy", "disable-model-invocation: true\n"],
+        [path.join(skills, "house-style"), "house-style", "alwaysApply: true\n"],
+        [path.join(pluginSkills, "guide"), "Acme Guide", ""],
+      ] as const) {
+        yield* fileSystem.makeDirectory(dir, { recursive: true });
+        yield* fileSystem.writeFileString(
+          path.join(dir, "SKILL.md"),
+          `---\nname: ${name}\ndescription: About ${name}.\n${extra}---\nBody of ${name}.`,
+        );
+      }
+      const runner = yield* CursorAgentSdk.makeCursorAgentSdkRunner(() => undefined).pipe(
+        Effect.provide(CursorSdk.layer),
+      );
+      const threadId = ThreadId.make("cursor-disabled-skills-thread");
+      yield* seedMcpSession(threadId, { disabledSkills: ["Deploy", "house-style", "acme-guide"] });
+      const sent: Array<string> = [];
+      const { thread } = yield* openCursorHarness({
+        threadId,
+        model: "composer-2",
+        cwd: home,
+        environment: { CURSOR_API_KEY: "synthetic-cursor-api-key" },
+        open: (openInput) =>
+          runner
+            .open({
+              ...openInput,
+              options: {
+                ...openInput.options,
+                local: { cwd: home, settingSources: ["user", "plugins"] },
+              },
+            })
+            .pipe(
+              Effect.map((session) => ({
+                ...session,
+                send: (input) => {
+                  sent.push(typeof input.message === "string" ? input.message : input.message.text);
+                  const { options: _options, ...withoutMcp } = input;
+                  return session.send(withoutMcp);
+                },
+              })),
+            ),
+      });
+      yield* thread.startTurn("$review $deploy Ship it.");
+
+      const context = (yield* Deferred.await(backend.requestContext)).toString();
+      // The SDK sends a skill twice: as a rule and as an agent skill.
+      assert.equal(context.split("Body of review.").length - 1, 2);
+      assert.notInclude(context, "Body of deploy.");
+      assert.notInclude(context, "Body of house-style.");
+      assert.notInclude(context, "Body of Acme Guide.");
+      assert.include(sent[0], "/review $deploy Ship it.");
+      assert.notInclude(sent[0], "Body of deploy.");
     }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
   );
 
@@ -2783,6 +2885,99 @@ describe("CursorAdapter", () => {
           result: { status: "success", value: { results: [{ url, snippet: "Example Domain" }] } },
         },
       ]);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.live("reports the goal the SDK saves and continues it only when allowed", () =>
+    Effect.gen(function* () {
+      const { home, backend } = yield* liveCursorEnv("cursor-goal-hook-");
+      const runner = yield* CursorAgentSdk.makeCursorAgentSdkRunner(() => undefined).pipe(
+        Effect.provide(CursorSdk.layer),
+      );
+      const session = yield* Effect.acquireRelease(
+        runner.open({
+          operation: "create",
+          options: liveAgentOptions("composer-2", home, "cursor-goal-hook", "auto-accept-edits"),
+          threadId: ThreadId.make("cursor-goal-hook"),
+          providerSessionId: ProviderSessionId.make("cursor-goal-hook"),
+        }),
+        (session) => Effect.ignore(session.close),
+      );
+      const goal: CursorNativeGoal = {
+        id: "11111111-2222-4333-8444-555555555555",
+        objective: "Ship it",
+        status: "active",
+      };
+      let requests = 0;
+      // Answers with ConversationStateStructure.goal_state, then InteractionUpdate.turn_ended.
+      const answer = (continuations: number) => [
+        protoField(
+          3,
+          protoField(
+            32,
+            Buffer.concat([
+              protoField(1, Buffer.from(session.agentId)),
+              protoField(2, Buffer.from(goal.id)),
+              protoField(3, Buffer.from(goal.objective)),
+              Buffer.from([4 << 3, 1, 8 << 3, continuations]),
+            ]),
+          ),
+        ),
+        protoField(1, protoField(14)),
+      ];
+      backend.reply = () => answer(++requests);
+
+      const reports: Array<string> = [];
+      const run = yield* session.send({
+        message: "Start.",
+        onGoal: (reported, continuing) =>
+          Effect.sync(() => {
+            reports.push(`${continuing ? "continue?" : "saved"} ${reported?.objective ?? "none"}`);
+            return requests < 2;
+          }),
+      });
+      assert.equal((yield* run.wait).status, "finished");
+      assert.equal(requests, 2);
+      assert.deepEqual(reports, [
+        "saved none",
+        "saved Ship it",
+        "continue? Ship it",
+        "continue? Ship it",
+      ]);
+
+      assert.deepEqual(yield* session.readGoal!, goal);
+
+      // A steer sent while T3 decides runs first. The goal continues after it.
+      requests = 0;
+      backend.reply = () => answer(++requests < 3 ? 10 : 11);
+      const asked = yield* Deferred.make<void>();
+      const answered = yield* Deferred.make<boolean>();
+      const steered = yield* session.send({
+        message: "Go on.",
+        onGoal: (_, continuing) =>
+          !continuing || requests > 2
+            ? Effect.succeed(false)
+            : requests === 2
+              ? Effect.succeed(true)
+              : Deferred.succeed(asked, undefined).pipe(Effect.andThen(Deferred.await(answered))),
+      });
+      yield* Deferred.await(asked);
+      assert.equal(yield* steered.steer!("Also this."), "complete_delivered");
+      yield* Deferred.succeed(answered, true);
+      assert.equal((yield* steered.wait).status, "finished");
+      assert.equal(requests, 3);
+
+      const cleared = (yield* session.clearGoal!)!;
+      assert.deepEqual(cleared.goal, goal);
+      assert.isNull(yield* session.readGoal!);
+      assert.isNull(yield* session.clearGoal!);
+      // The removal is a run of its own: a rewind can keep it or undo it.
+      backend.reply = () => [protoField(1, protoField(14))];
+      yield* (yield* session.send({ message: "Next." })).wait;
+      yield* session.rewindAfterRun!(cleared.runId);
+      assert.isNull(yield* session.readGoal!);
+      yield* session.rewindAfterRun!(run.runId);
+      assert.deepEqual(yield* session.readGoal!, goal);
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
@@ -3355,6 +3550,186 @@ describe("CursorAdapter", () => {
     }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
   );
 
+  it.effect("pursues a goal until Stop, a control or pending work ends the run", () =>
+    Effect.gen(function* () {
+      const threadId = ThreadId.make("cursor-goal-thread");
+      const mcpSessions = yield* seedMcpSession(threadId);
+      let wakePending = false;
+      yield* mcpSessions.set({
+        ...(yield* mcpSessions.read(threadId))!,
+        hasPendingWake: Effect.sync(() => wakePending),
+      });
+      const active: CursorNativeGoal = { id: "goal-1", objective: "Ship it", status: "active" };
+      let native: CursorNativeGoal | null = null;
+      // What the agent does to the goal in the next run, and whether that run stays open.
+      let next: { creates?: CursorNativeGoal; open?: boolean; compacts?: boolean } = {};
+      const sent: Array<string> = [];
+      const continued: Array<boolean> = [];
+      const rewound: Array<string | null> = [];
+
+      const { harness, thread } = yield* openCursorHarness({
+        threadId,
+        agentId: "native-cursor-goal",
+        readGoal: Effect.sync(() => native),
+        clearGoal: Effect.sync(() => {
+          const goal = native;
+          native = null;
+          return goal === null ? null : { goal, runId: "native-clear-run" };
+        }),
+        rewindAfterRun: (runId) =>
+          Effect.sync(() => {
+            rewound.push(runId);
+            native = active;
+            return true;
+          }),
+        onSend: Effect.fn("CursorGoal.onSend")(function* ({ input, emitDelta, agentId, runId }) {
+          sent.push(typeof input.message === "string" ? input.message : input.message.text);
+          const { creates, open, compacts } = next;
+          next = {};
+          const ended = yield* Deferred.make<"finished" | "cancelled">();
+          yield* input.onGoal!(native, false);
+          if (creates !== undefined) {
+            native = creates;
+            yield* input.onGoal!(native, false);
+          }
+          if (compacts) yield* emitDelta({ type: "summary-completed" });
+          if (native?.status === "active") continued.push(yield* input.onGoal!(native, true));
+          if (!open) yield* Deferred.succeed(ended, "finished");
+          return {
+            agentId,
+            runId,
+            wait: Deferred.await(ended).pipe(Effect.map((status) => cursorRunResult(status))),
+            cancel: Deferred.succeed(ended, "cancelled"),
+          };
+        }),
+      });
+      const shown = () => {
+        const goal = thread.currentProviderThread().goal;
+        return goal == null ? null : `${goal.status}${goal.resumeOnWake ? " until wake" : ""}`;
+      };
+      const reply = (text: string) =>
+        thread.turn(text).pipe(Effect.map(({ turn }) => harness.assistantText(turn)));
+      const openTurn = Effect.fnUntraced(function* (text: string, runId: RunId) {
+        next = { ...next, open: true };
+        const seen = new Set(harness.eventsOf("provider_thread.updated"));
+        const turn = yield* thread.startTurn(text, { runId });
+        yield* harness.awaitEventOf(
+          "provider_thread.updated",
+          (event) => !seen.has(event) && event.providerThread.goal?.status === "active",
+        );
+        return turn;
+      });
+
+      assert.equal(yield* reply("/goal"), "No goal is set.");
+      assert.equal(yield* reply("/goal clear"), "No goal is set.");
+      assert.lengthOf(sent, 0);
+
+      // Cursor saved none of these stopped runs. A steer of the same run carries the goal
+      // request on; a later message does not, but resends what was lost with it.
+      const stopEarly = Effect.fnUntraced(function* (text: string, runId?: RunId, steer = false) {
+        next = { open: true };
+        const turn = yield* thread.startTurn(text, runId === undefined ? {} : { runId });
+        yield* turn.interrupt(steer ? {} : { requestRuntimeRestart: true });
+        yield* turn.awaitTerminal();
+      });
+      const earlyRunId = RunId.make("cursor-goal-early-run");
+      yield* stopEarly("/goal Drop this", earlyRunId, true);
+      yield* stopEarly("Quickly.", earlyRunId);
+      assert.include(sent[1], "Drop this");
+      yield* thread.turn("Hello.");
+      assert.notInclude(sent[2], "Drop this");
+      assert.include(sent[2], "t3_background_wait");
+      yield* stopEarly("Keep this.");
+      yield* stopEarly("/goal Drop that");
+      yield* thread.turn("Again.");
+      assert.include(sent[5], "Keep this.");
+      assert.notInclude(sent[5], "Drop that");
+
+      next = { creates: active, compacts: true };
+      const runId = RunId.make("cursor-goal-run");
+      const first = yield* openTurn("/goal Ship it", runId);
+      assert.include(sent[6], "CreateGoal");
+      // A steer that restarts the run keeps the goal going.
+      yield* first.interrupt();
+      yield* first.awaitTerminal();
+      // The compaction's snapshot kept the goal this run created.
+      assert.deepEqual(
+        harness
+          .eventsOf("provider_thread.updated")
+          .slice(-3)
+          .map((event) => event.providerThread.goal?.status),
+        ["active", "active", "paused"],
+      );
+      const restarted = yield* openTurn("Use the v2 API.", runId);
+      yield* restarted.interrupt({ requestRuntimeRestart: true });
+      yield* restarted.awaitTerminal();
+      assert.equal(shown(), "paused");
+
+      yield* thread.turn("What is 2 + 2?");
+      assert.equal(shown(), "paused");
+      assert.equal(yield* reply("/goal status"), "Goal paused: Ship it");
+      const statusTurn = harness.providerTurns().at(-1)!;
+      const beforeStatus = `native-cursor-run-${sent.length}`;
+
+      wakePending = true;
+      yield* thread.turn("/goal resume");
+      assert.include(sent.at(-1), "Ship it");
+      assert.equal(shown(), "paused until wake");
+      wakePending = false;
+      next = { creates: { ...active, status: "complete" } };
+      yield* thread.turn("The delegated task finished.");
+      assert.equal(shown(), "complete");
+      assert.deepEqual(continued, [true, true, false, false]);
+
+      // A new goal with the same objective starts its own clock.
+      const startedAt = () => thread.currentProviderThread().goal?.startedAt;
+      const firstStart = startedAt();
+      yield* TestClock.adjust("1 minute");
+      next = { creates: { ...active, id: "goal-2" } };
+      yield* thread.turn("/goal Ship it");
+      assert.notEqual(startedAt(), firstStart);
+
+      // The load names the run that continues one a server restart cut off.
+      const recovery = RunId.make("cursor-goal-recovery");
+      const cut = thread.currentProviderThread();
+      yield* harness.session.resumeThread({
+        providerThread: { ...cut, goal: { ...cut.goal!, status: "active" } },
+        restartContinuationRunId: recovery,
+      });
+      yield* thread.turn("Continue.", { runId: recovery });
+      assert.isTrue(continued.at(-1));
+
+      // A control turn that left no Cursor run rewinds onto the run before it.
+      yield* thread.turn("/goal clear");
+      assert.isNull(shown());
+      assert.isNull(native);
+      yield* thread.turn("/goal");
+      const turns = harness.providerTurns();
+      const rewindOnto = (turn: (typeof turns)[number]) =>
+        thread.rollback({
+          type: "provider_turn",
+          checkpointId: CheckpointId.make("cursor-goal-checkpoint"),
+          appRunOrdinal: turn.ordinal,
+          providerTurn: turn,
+        });
+      assert.isNull(turns.at(-1)!.nativeTurnRef);
+      yield* rewindOnto(turns.at(-1)!);
+      yield* rewindOnto(statusTurn);
+      assert.deepEqual(rewound, ["native-clear-run", beforeStatus]);
+      assert.equal(shown(), "paused");
+
+      wakePending = true;
+      const { turn: held } = yield* thread.turn("/goal resume");
+      assert.equal(shown(), "paused until wake");
+      yield* held.interrupt({ requestRuntimeRestart: true });
+      yield* harness.awaitEventOf(
+        "provider_thread.updated",
+        (event) => event.sessionScoped === true,
+      );
+      assert.equal(shown(), "paused");
+    }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
+  );
+
   it.effect("reopens a fresh session when a cached worker session is no longer alive", () =>
     Effect.gen(function* () {
       let firstAlive = true;
@@ -3598,6 +3973,8 @@ const fakeCursorBackend = Effect.gen(function* () {
     requestContext,
     models,
     updates,
+    // When set, each agent request is answered with these server messages and ends.
+    reply: undefined as (() => ReadonlyArray<Buffer>) | undefined,
     teamPolicy: undefined as
       | { readonly blockAllMcp?: boolean; readonly allowOnly?: string }
       | undefined,
@@ -3648,6 +4025,13 @@ const fakeCursorBackend = Effect.gen(function* () {
           return;
         case "/agent.v1.AgentService/RunSSE":
           response.writeHead(200, { "content-type": "application/connect+proto" });
+          if (backend.reply !== undefined) {
+            for (const message of backend.reply()) response.write(frame(message));
+            const end = frame(Buffer.from("{}"));
+            end.writeUInt8(2, 0);
+            response.end(end);
+            return;
+          }
           response.write(frame(requestContextExec));
           for (const update of updates) response.write(frame(protoField(1, update)));
           return;

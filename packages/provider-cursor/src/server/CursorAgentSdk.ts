@@ -29,6 +29,7 @@ import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
+import type { CheckoutInvestigationRequest } from "./checkoutInvestigation.ts";
 import * as CursorSdk from "./CursorSdk.ts";
 import { type CursorForkSource, prepareCursorFork } from "./cursorFork.ts";
 import { makeMcpLeaseCache } from "./mcpLeaseCache.ts";
@@ -38,6 +39,14 @@ import {
   forwardCursorWebTools,
 } from "./webTools.ts";
 import { bindCursorRequestContext, type CursorRequestContextEdits } from "./requestContext.ts";
+import {
+  clearStoredGoal,
+  controlRunGoal,
+  type CursorClearedGoal,
+  type CursorGoalHandler,
+  type CursorNativeGoal,
+  readStoredGoal,
+} from "./nativeGoal.ts";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import { type CursorWorkerEnvironment, cursorStoreRoot } from "./workerEnvironment.ts";
 
@@ -174,6 +183,8 @@ export interface CursorAgentSdkSendInput<Error> {
   readonly onStartupPhase?: (phase: string) => Effect.Effect<void>;
   /** Runs once the run is prepared. The prompt goes out only after this succeeds. */
   readonly onPromptReady?: ProviderAdapterTurnInput["onPromptOffer"];
+  /** Follows and controls the conversation's goal, in order with `onDelta`. */
+  readonly onGoal?: CursorGoalHandler;
 }
 
 interface CursorBackgroundShellRef {
@@ -241,6 +252,10 @@ export interface CursorAgentSdkSession {
   ) => Effect.Effect<boolean, CursorAgentSdkRunnerError>;
   /** Whether `send` applies `requestContext`. Absent on test doubles and unpatched SDKs. */
   readonly editsRequestContext?: boolean;
+  /** The goal on the latest checkpoint. */
+  readonly readGoal?: Effect.Effect<CursorNativeGoal | null, CursorAgentSdkRunnerError>;
+  /** Removes the goal in a run of its own, which `rewindAfterRun` can undo or keep. */
+  readonly clearGoal?: Effect.Effect<CursorClearedGoal | null, CursorAgentSdkRunnerError>;
   /** False once an out-of-process worker has terminated or started closing; absent on in-process sessions. */
   readonly isAlive?: () => boolean;
   /** Completes once `isAlive` turns false; absent on in-process sessions. */
@@ -252,11 +267,14 @@ export interface CursorAgentSdkSession {
 
 export interface CursorAgentSdkTextGenerateInput {
   readonly prompt: string;
+  readonly images?: SDKUserMessage["images"];
   readonly apiKey: string;
   readonly model: NonNullable<AgentOptions["model"]>;
   readonly cwd: string;
   readonly stateRoot: string;
   readonly env?: CursorWorkerEnvironment;
+  /** Lets the run read a checkout. `cwd` remains the empty folder the SDK works in. */
+  readonly investigation?: CheckoutInvestigationRequest;
 }
 
 export class CursorAgentSdkRunner extends Context.Service<
@@ -993,6 +1011,22 @@ export const makeCursorAgentSdkRunner = Effect.fn("makeCursorAgentSdkRunner")(fu
                   return Exit.isSuccess(exit) ? exit.value : CURSOR_TOOL_APPROVAL_UNAVAILABLE;
                 };
 
+          const { onGoal } = sendInput;
+          const releaseGoal =
+            onGoal === undefined || sendInput.summarize === true
+              ? undefined
+              : controlRunGoal(agent.agentId, (goal, continuing) => {
+                  const answer = callbackChain
+                    .then(() =>
+                      callbackFailure === undefined
+                        ? Effect.runPromiseWith(context)(onGoal(goal, continuing))
+                        : false,
+                    )
+                    .catch(() => false);
+                  callbackChain = answer.then(() => undefined);
+                  return answer;
+                });
+
           const startSignalFor = (signal: AbortSignal) =>
             sendInput.startSignal ? AbortSignal.any([signal, sendInput.startSignal]) : signal;
           const startSdkRun = (signal: AbortSignal) => {
@@ -1091,6 +1125,8 @@ export const makeCursorAgentSdkRunner = Effect.fn("makeCursorAgentSdkRunner")(fu
                   return yield* startRun();
                 }),
             ),
+            // The SDK takes the goal controls while it starts the run.
+            Effect.ensuring(Effect.sync(() => releaseGoal?.())),
           );
           abandonedRunRecoveryAvailable = false;
           runId = run.id;
@@ -1237,6 +1273,14 @@ export const makeCursorAgentSdkRunner = Effect.fn("makeCursorAgentSdkRunner")(fu
             return usage === undefined || usage.maxTokens === 0 ? undefined : usage;
           }),
         ),
+        readGoal: Effect.tryPromise({
+          try: async () => readStoredGoal((await storeView()).checkpointStore, agent.agentId),
+          catch: (cause) => runnerError(cause, "agent.goal"),
+        }),
+        clearGoal: Effect.tryPromise({
+          try: async () => clearStoredGoal(await storeView(), agent.agentId),
+          catch: (cause) => runnerError(cause, "agent.goal"),
+        }),
         runCheckpointed: (runId) =>
           Effect.tryPromise({
             try: async () => {

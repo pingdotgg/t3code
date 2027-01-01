@@ -83,6 +83,11 @@ rl.on("line", (line) => {
       send({ type: "toolApproval", sendId: req.id, approvalId: 1, request: { kind: "delete", path: req.toolApproval ? "/a" : "/unexpected" } });
       return;
     }
+    if (req.controlGoal) {
+      send({ type: "delta", sendId: req.id, update: { type: "text-delta", text: "late" } });
+      send({ type: "goal", sendId: req.id, goal: { id: "g", objective: "Ship it", status: "active" }, continuing: true });
+      return;
+    }
     send({ type: "delta", sendId: req.id, update: { type: "text-delta", text: "late" } });
     send({
       type: "runDone",
@@ -110,6 +115,11 @@ rl.on("line", (line) => {
     send({ type: "response", id: req.id, ok: true, result: null });
     send({ type: "delta", sendId: req.sendId, update: { type: "text-delta", text: req.decision.kind } });
     send({ type: "toolApproval", sendId: req.sendId, approvalId: 2, request: { kind: "delete", path: "/b" } });
+    return;
+  }
+  if (req.type === "answerGoal") {
+    send({ type: "response", id: req.id, ok: true, result: null });
+    send({ type: "runDone", sendId: req.sendId, ok: true, result: { id: "run-worker-1", status: "finished", result: req.proceed ? "continued" : "early-late" } });
     return;
   }
   if (req.type === "confirmPrompt") {
@@ -180,6 +190,7 @@ rl.on("line", (line) => {
         ok: true,
         result: {
           id: "run-tg-1",
+          result: JSON.stringify(req.images ?? null),
           requestId: "req-tg-1",
           status: "error",
           model: { id: "default" },
@@ -350,6 +361,11 @@ describe("CursorAgentSdkProcessRunner", () => {
                 }
                 receivedDeltas.push(text);
               }),
+            onGoal: (goal, continuing) =>
+              Effect.sync(() => {
+                receivedDeltas.push(`goal:${goal?.objective}`);
+                return !continuing;
+              }),
           });
           assert.equal(run.runId, "run-worker-1");
           assert.deepEqual(startupPhases, ["prompt ready", "plugins"]);
@@ -361,7 +377,7 @@ describe("CursorAgentSdkProcessRunner", () => {
           const result = yield* run.wait;
           assert.equal(result.status, "finished");
           assert.equal(result.result, "early-late");
-          assert.deepEqual(receivedDeltas, ["early-", "late"]);
+          assert.deepEqual(receivedDeltas, ["early-", "late", "goal:Ship it"]);
 
           const [messagesA, messagesB] = yield* Effect.all(
             [session.listMessages, session.listMessages],
@@ -539,14 +555,17 @@ describe("CursorAgentSdkProcessRunner", () => {
           }),
           protocolLoggerFor: () => undefined,
         });
+        const images = [{ data: "aGk=", mimeType: "image/png" }];
         const textResult = yield* textGenRunner.textGenerate!({
           prompt: "title",
+          images,
           apiKey: "key",
           model: { id: "default" },
           cwd: "/tmp",
           stateRoot: "/tmp",
         });
         assert.equal(textResult.status, "error");
+        assert.equal(textResult.result, JSON.stringify(images));
         assert.equal(cursorLimitKind(textResult.error), "usage");
         assert.isTrue(textGenUnregistered);
       }),
