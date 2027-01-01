@@ -239,6 +239,7 @@ import {
   stickyComposerModelSelectionAtom,
   undoComposerDraftMergeState,
   updateComposerDraftSettings,
+  upgradeLegacyPastedImageDigests,
 } from "./use-composer-drafts";
 
 const DRAFT: ComposerDraft = {
@@ -1034,6 +1035,19 @@ describe("mobile composer drafts", () => {
       appAtomRegistry.get(composerDraftsAtom)[storedKey]?.attachments.map(({ id }) => id),
     ).toEqual(["red", "green", "legacy"]);
     await repeatCleanup.promise;
+
+    // Upgrading a legacy digest in place lets a repeat paste with the new format deduplicate.
+    const legacyRepeatCleanup = Promise.withResolvers<void>();
+    composerAttachmentCleanupMocks.remove.mockImplementation(async (uri) => {
+      if (uri === makeStoredPaste("legacy-repeat").fileUri) legacyRepeatCleanup.resolve();
+      return undefined;
+    });
+    upgradeLegacyPastedImageDigests(storedKey, new Map([["legacy", "bytes:abc123"]]));
+    appendComposerDraftAttachments(storedKey, [makeStoredPaste("legacy-repeat", "bytes:abc123")]);
+    expect(
+      appAtomRegistry.get(composerDraftsAtom)[storedKey]?.attachments.map(({ id }) => id),
+    ).toEqual(["red", "green", "legacy"]);
+    await legacyRepeatCleanup.promise;
   });
 
   it("keeps shared attachment files until every draft releases them", async () => {

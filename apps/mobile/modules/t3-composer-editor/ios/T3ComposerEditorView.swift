@@ -131,6 +131,10 @@ private final class ComposerBackGestureBlocker: UIPanGestureRecognizer, UIGestur
 private final class ComposerTextView: UITextView {
   private static let pastedImageDirectoryName = "t3-composer-paste"
   private static let stalePastedImageAge: TimeInterval = 60 * 60
+  private static let pasteStagingQueue = DispatchQueue(
+    label: "t3.composer.paste-staging",
+    qos: .userInitiated
+  )
   private static let readOnlyActions = Set([
     "cut:",
     "delete:",
@@ -310,11 +314,8 @@ private final class ComposerTextView: UITextView {
 
     let images = pasteboard.images ?? []
     if !images.isEmpty {
-      let urls = images.compactMap(Self.writeTemporaryImage)
-      if !urls.isEmpty {
-        onPasteImages?(urls)
-        return
-      }
+      stageImages(images)
+      return
     }
     // pasteboard.string is only the first item; super.paste inserts every text item.
     if !bypassTextPasteInterception,
@@ -373,26 +374,57 @@ private final class ComposerTextView: UITextView {
     replace(textRange, withText: "")
   }
 
+  private static func removeTemporaryFilesAsync(_ urls: [String]) {
+    guard !urls.isEmpty else { return }
+    pasteStagingQueue.async {
+      urls.compactMap(URL.init(string:)).forEach { try? FileManager.default.removeItem(at: $0) }
+    }
+  }
+
+  private func stageImages(_ images: [UIImage]) {
+    guard !images.isEmpty else { return }
+    let generation = imagePasteGeneration
+    onPasteImagesPending?(images.count)
+    Self.pasteStagingQueue.async { [weak self] in
+      let urls = images.compactMap(Self.writeTemporaryImage)
+      DispatchQueue.main.async { [weak self] in
+        guard let self, self.imagePasteGeneration == generation else {
+          Self.removeTemporaryFilesAsync(urls)
+          return
+        }
+        defer { self.onPasteImagesPending?(-images.count) }
+        guard !self.isReadOnly else {
+          Self.removeTemporaryFilesAsync(urls)
+          return
+        }
+        if !urls.isEmpty {
+          self.onPasteImages?(urls)
+        }
+      }
+    }
+  }
+
   func loadAttachments(from providers: [NSItemProvider]) {
     guard !providers.isEmpty else { return }
     let generation = imagePasteGeneration
     onPasteImagesPending?(providers.count)
     let group = DispatchGroup()
     let lock = NSLock()
-    var images = [(data: Data, fileExtension: String)?](repeating: nil, count: providers.count)
-    var files = [String?](repeating: nil, count: providers.count)
+    var stagedUrls = [String?](repeating: nil, count: providers.count)
 
     for (index, provider) in providers.enumerated() {
       group.enter()
+      let store = { (url: String?) in
+        lock.lock()
+        stagedUrls[index] = url
+        lock.unlock()
+        group.leave()
+      }
       if !provider.canLoadObject(ofClass: UIImage.self), let type = Self.pastedFileType(of: provider) {
         let load = { (suggestedName: String?) in
           _ = provider.loadFileRepresentation(forTypeIdentifier: type.identifier) { url, _ in
             // The provider deletes its file when this handler returns.
-            let file = Self.copyTemporaryFile(url, suggestedName: suggestedName, type: type)
-            lock.lock()
-            files[index] = file
-            lock.unlock()
-            group.leave()
+            store(Self.copyTemporaryFile(url, suggestedName: suggestedName, type: type))
           }
         }
         // Without a suggested name the loaded copy has a generic one, such as "PDF document.pdf".
@@ -403,22 +435,25 @@ private final class ComposerTextView: UITextView {
         }
         continue
       }
-      let store = { (image: (data: Data, fileExtension: String)?) in
-        lock.lock()
-        images[index] = image
-        lock.unlock()
-        group.leave()
-      }
       let loadPNG = {
         _ = provider.loadObject(ofClass: UIImage.self) { object, _ in
-          store((object as? UIImage)?.pngData().map { ($0, "png") })
+          let image = object as? UIImage
+          Self.pasteStagingQueue.async {
+            store(image.flatMap(Self.writeTemporaryImage))
+          }
         }
       }
       // Re-encoding a photo as PNG inflates it several times and keeps only a GIF's first frame,
       // so pass the provider's own encoding through when it is one the attachment path reads.
       if let original = Self.passthroughImageType(of: provider) {
         _ = provider.loadDataRepresentation(forTypeIdentifier: original.type.identifier) { data, _ in
-          if let data { store((data, original.fileExtension)) } else { loadPNG() }
+          if let data {
+            Self.pasteStagingQueue.async {
+              store(Self.writeTemporaryImage(data, fileExtension: original.fileExtension))
+            }
+          } else {
+            loadPNG()
+          }
         }
       } else {
         loadPNG()
@@ -426,20 +461,15 @@ private final class ComposerTextView: UITextView {
     }
 
     group.notify(queue: .main) { [weak self] in
-      let discardFiles = {
-        files.compactMap { $0.flatMap(URL.init(string:)) }.forEach { try? FileManager.default.removeItem(at: $0) }
-      }
+      let urls = stagedUrls.compactMap { $0 }
       guard let self, self.imagePasteGeneration == generation else {
-        discardFiles()
+        Self.removeTemporaryFilesAsync(urls)
         return
       }
       defer { self.onPasteImagesPending?(-providers.count) }
       guard !self.isReadOnly else {
-        discardFiles()
+        Self.removeTemporaryFilesAsync(urls)
         return
-      }
-      let urls = zip(images, files).compactMap { image, file in
-        file ?? image.flatMap { Self.writeTemporaryImage($0.data, fileExtension: $0.fileExtension) }
       }
       if !urls.isEmpty {
         self.onPasteImages?(urls)

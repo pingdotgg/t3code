@@ -17,7 +17,9 @@ import {
   convertPastedImagesToAttachments,
   createComposerFileAttachment,
   createPastedTextComposerAttachment,
+  hashComposerAttachmentFile,
   isPastedFileUri,
+  isRawBytesContentDigest,
   pickComposerFiles,
   pickComposerMedia,
   type ComposerMediaSource,
@@ -30,6 +32,7 @@ import {
   countComposerDraftAttachmentsAfterSelection,
   getComposerDraftAfterSelection,
   getComposerDraftSnapshot,
+  upgradeLegacyPastedImageDigests,
   type ComposerDraftInsertion,
 } from "./use-composer-drafts";
 import { selectDraftServerAttachments } from "./composerAttachmentLimits";
@@ -79,6 +82,41 @@ export function useComposerAttachmentActions(props: {
     const moved = target !== key;
     const edit = moved ? null : readEdit();
     const { text } = getComposerDraftSnapshot(target);
+    const incomingRawDigestImages = attachments.filter(
+      (attachment) =>
+        attachment.type === "image" &&
+        attachment.contentDigest !== undefined &&
+        isRawBytesContentDigest(attachment.contentDigest),
+    );
+    if (incomingRawDigestImages.length > 0) {
+      const legacyCandidates = getComposerDraftSnapshot(target).attachments.filter(
+        (existing) =>
+          existing.type === "image" &&
+          existing.contentDigest !== undefined &&
+          !isRawBytesContentDigest(existing.contentDigest) &&
+          existing.fileUri !== undefined &&
+          incomingRawDigestImages.some(
+            (incoming) =>
+              incoming.name === existing.name &&
+              incoming.mimeType === existing.mimeType &&
+              incoming.sizeBytes === existing.sizeBytes,
+          ),
+      );
+      if (legacyCandidates.length > 0) {
+        const upgraded = new Map<string, string>();
+        await Promise.all(
+          legacyCandidates.map(async (existing) => {
+            if (!existing.fileUri) return;
+            try {
+              upgraded.set(existing.id, await hashComposerAttachmentFile(existing.fileUri));
+            } catch {
+              // Keep the existing digest if the legacy draft file can no longer be read.
+            }
+          }),
+        );
+        upgradeLegacyPastedImageDigests(target, upgraded);
+      }
+    }
     const rejected = appendComposerDraftAttachments(target, attachments, {
       appendReference: true,
       skipImageReferencesWithoutText: true,

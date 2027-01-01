@@ -302,8 +302,54 @@ private final class ImmediateImageProvider: NSItemProvider {
 private let pasteEditor = ComposerTextView()
 private let pasteProvider = ImmediateImageProvider(image: image)
 private var pastedImages: [[String]] = []
+private var pasteCallbackOnMain = false
 pasteEditor.text = "Keep this draft"
-pasteEditor.onPasteImages = { pastedImages.append($0) }
+pasteEditor.onPasteImages = { urls in
+  pasteCallbackOnMain = Thread.isMainThread
+  pastedImages.append(urls)
+  check(pasteCallbackOnMain, "Image paste callback must run on the main thread")
+  check(pastedImages.count == 1, "An accepted provider-based paste must emit exactly one attachment batch")
+  check(pastedImages[0].count == 1, "One pasted image must produce one attachment")
+  guard let url = URL(string: pastedImages[0][0]),
+        let data = try? Data(contentsOf: url),
+        let decoded = UIImage(data: data) else {
+    check(false, "Provider-based paste must create a readable image file")
+    return
+  }
+  try? FileManager.default.removeItem(at: url)
+  check(decoded.cgImage?.width == image.cgImage?.width &&
+        decoded.cgImage?.height == image.cgImage?.height && data == image.pngData(),
+        "The attachment must contain the pasted image's pixels")
+  check(pasteEditor.text == "Keep this draft", "Image paste must preserve the draft text")
+  print("Composer provider-paste checks passed")
+  deferredEditor.onPasteImages = { urls in
+    urls.compactMap(URL.init(string:)).forEach { try? FileManager.default.removeItem(at: $0) }
+    DispatchQueue.main.async {
+      check(pendingDeltas == [1, -1], "A finished paste must settle its preparation: \(pendingDeltas)")
+      print("Composer paste-preparation checks passed")
+      let savedItems = UIPasteboard.general.items
+      var fallbackDeltas: [Int] = []
+      let fallbackEditor = ComposerTextView()
+      fallbackEditor.onPasteImagesPending = { fallbackDeltas.append($0) }
+      fallbackEditor.onPasteImages = { fallbackURLs in
+        check(Thread.isMainThread, "Pasteboard image fallback callback must run on the main thread")
+        fallbackURLs.compactMap(URL.init(string:)).forEach { try? FileManager.default.removeItem(at: $0) }
+        UIPasteboard.general.items = savedItems
+        DispatchQueue.main.async {
+          check(fallbackDeltas == [1, -1], "Pasteboard image fallback must settle its preparation: \(fallbackDeltas)")
+          print("Composer pasteboard-image fallback checks passed")
+          check(gifProvider.canLoadObject(ofClass: UIImage.self), "A GIF provider must take the image paste path")
+          gifEditor.paste(itemProviders: [gifProvider, ImmediateImageProvider(image: image)])
+        }
+      }
+      UIPasteboard.general.images = [image]
+      fallbackEditor.paste(nil)
+      check(fallbackDeltas == [1], "Pasteboard image fallback must report preparation before staging finishes: \(fallbackDeltas)")
+    }
+  }
+  deferredEditor.paste(itemProviders: [deferredProvider])
+  check(pendingDeltas == [1], "Preparation must be reported before the provider finishes: \(pendingDeltas)")
+}
 pasteEditor.paste(itemProviders: [pasteProvider])
 
 for readOnly in [true, false] {
@@ -360,32 +406,4 @@ private var pendingDeltas: [Int] = []
 private let deferredEditor = ComposerTextView()
 deferredEditor.onPasteImagesPending = { pendingDeltas.append($0) }
 
-// Inline provider completion places the attachment callback before this main-queue check.
-DispatchQueue.main.async {
-  check(pastedImages.count == 1, "An accepted provider-based paste must emit exactly one attachment batch")
-  check(pastedImages[0].count == 1, "One pasted image must produce one attachment")
-  guard let url = URL(string: pastedImages[0][0]),
-        let data = try? Data(contentsOf: url),
-        let decoded = UIImage(data: data) else {
-    check(false, "Provider-based paste must create a readable image file")
-    return
-  }
-  try? FileManager.default.removeItem(at: url)
-  check(decoded.cgImage?.width == image.cgImage?.width &&
-        decoded.cgImage?.height == image.cgImage?.height && data == image.pngData(),
-        "The attachment must contain the pasted image's pixels")
-  check(pasteEditor.text == "Keep this draft", "Image paste must preserve the draft text")
-  print("Composer provider-paste checks passed")
-  deferredEditor.onPasteImages = { urls in
-    urls.compactMap(URL.init(string:)).forEach { try? FileManager.default.removeItem(at: $0) }
-    DispatchQueue.main.async {
-      check(pendingDeltas == [1, -1], "A finished paste must settle its preparation: \(pendingDeltas)")
-      print("Composer paste-preparation checks passed")
-      check(gifProvider.canLoadObject(ofClass: UIImage.self), "A GIF provider must take the image paste path")
-      gifEditor.paste(itemProviders: [gifProvider, ImmediateImageProvider(image: image)])
-    }
-  }
-  deferredEditor.paste(itemProviders: [deferredProvider])
-  check(pendingDeltas == [1], "Preparation must be reported before the provider finishes: \(pendingDeltas)")
-}
 dispatchMain()

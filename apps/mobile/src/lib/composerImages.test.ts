@@ -12,6 +12,7 @@ const fileSystemMocks = vi.hoisted(() => ({
   base64: vi.fn(),
   open: vi.fn(),
   bytes: vi.fn(),
+  size: vi.fn(),
 }));
 
 const manipulator = vi.hoisted(() => {
@@ -77,6 +78,7 @@ vi.mock("expo-file-system", () => ({
     }
 
     get size(): number | null {
+      fileSystemMocks.size(this.uri);
       const entry = files.get(this.uri);
       if (!entry || entry.deleted) return null;
       return entry.sizeBytes ?? Math.floor((entry.base64.replace(/=+$/, "").length * 3) / 4);
@@ -164,7 +166,8 @@ vi.mock("expo", () => ({
     copyContentWithinLimit: async (uri: string, target: string) => {
       const entry = files.get(uri);
       if (!entry) throw new Error("missing file");
-      files.set(target, { ...entry });
+      const { sizeBytes: _providerSize, ...copied } = entry;
+      files.set(target, copied);
       return true;
     },
   }),
@@ -205,6 +208,7 @@ describe("native pasted image cleanup", () => {
     fileSystemMocks.base64.mockClear();
     fileSystemMocks.open.mockClear();
     fileSystemMocks.bytes.mockClear();
+    fileSystemMocks.size.mockClear();
     manipulator.manipulate.mockClear();
     manipulator.state.renderedBase64 = "cmVuZGVyZWQ=";
     manipulator.state.renderedSizeBytesByFormat = {};
@@ -226,7 +230,7 @@ describe("native pasted image cleanup", () => {
         mimeType: "image/jpeg",
         fileUri: `${STORED}-pasted-image.jpeg`,
         previewUri: `${STORED}-pasted-image.jpeg`,
-        contentDigest: sha256Hex(Buffer.from("aGVsbG8=", "base64")),
+        contentDigest: `bytes:${sha256Hex(Buffer.from("aGVsbG8=", "base64"))}`,
       }),
     ]);
     expect(attachments[0]).not.toHaveProperty("dataUrl");
@@ -346,14 +350,14 @@ describe("native pasted image cleanup", () => {
       expect.objectContaining({ format: "png", base64: false }),
     ]);
     expect(resized.attachments[0]?.contentDigest).toBe(
-      sha256Hex(Buffer.from("cmVuZGVyZWQ=", "base64")),
+      `bytes:${sha256Hex(Buffer.from("cmVuZGVyZWQ=", "base64"))}`,
     );
 
     files.set(uriA, { base64: Buffer.from(bytesA).toString("base64"), deleted: false });
     files.set(uriB, { base64: Buffer.from(bytesA).toString("base64"), deleted: false });
     const same = await convertPastedImagesToAttachments({ uris: [uriA, uriB], existingCount: 0 });
     expect(same.attachments[0]?.contentDigest).toBe(same.attachments[1]?.contentDigest);
-    expect(same.attachments[0]?.contentDigest).toBe(sha256Hex(bytesA));
+    expect(same.attachments[0]?.contentDigest).toBe(`bytes:${sha256Hex(bytesA)}`);
 
     files.set(uriA, { base64: Buffer.from(bytesB).toString("base64"), deleted: false });
     const different = await convertPastedImagesToAttachments({ uris: [uriA], existingCount: 0 });
@@ -375,7 +379,7 @@ describe("native pasted image cleanup", () => {
       expect.objectContaining({
         name: "preview.png",
         mimeType: "image/png",
-        contentDigest: sha256Hex(pngBytes),
+        contentDigest: `bytes:${sha256Hex(pngBytes)}`,
       }),
     ]);
     expect(fileSystemMocks.open).toHaveBeenCalledWith(uri, "r");
@@ -438,6 +442,33 @@ describe("native pasted image cleanup", () => {
     expect(attachments).toHaveLength(1);
     expect(fileSystemMocks.base64).not.toHaveBeenCalled();
     expect(manipulator.manipulate).not.toHaveBeenCalled();
+  });
+
+  it("attaches Android content URIs reporting size 0 without reading synchronous size", async () => {
+    const uri = "content://com.android.providers.media.documents/document/image%3A99";
+    const pngBytes = makePngBytes(640, 480);
+    files.set(uri, {
+      base64: Buffer.from(pngBytes).toString("base64"),
+      deleted: false,
+      mimeType: "image/png",
+      sizeBytes: 0,
+    });
+
+    const { attachments, error } = await convertPastedImagesToAttachments({
+      uris: [uri],
+      existingCount: 0,
+    });
+
+    expect(error).toBeNull();
+    expect(attachments).toEqual([
+      expect.objectContaining({
+        name: "pasted-image.png",
+        mimeType: "image/png",
+        sizeBytes: pngBytes.byteLength,
+        contentDigest: `bytes:${sha256Hex(pngBytes)}`,
+      }),
+    ]);
+    expect(fileSystemMocks.size).not.toHaveBeenCalledWith(uri);
   });
 });
 

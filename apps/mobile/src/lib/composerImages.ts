@@ -809,14 +809,21 @@ function pastedImageAttachmentName(
     : `${originalName.replace(/\.[^.]+$/, "")}.${extension}`;
 }
 
-async function hashComposerAttachmentFile(fileUri: string): Promise<string> {
+const RAW_BYTES_DIGEST_PREFIX = "bytes:";
+
+export function isRawBytesContentDigest(digest: string): boolean {
+  return digest.startsWith(RAW_BYTES_DIGEST_PREFIX);
+}
+
+export async function hashComposerAttachmentFile(fileUri: string): Promise<string> {
   const [{ File }, { CryptoDigestAlgorithm, digest }] = await Promise.all([
     import("expo-file-system"),
     import("expo-crypto"),
   ]);
   const bytes = await new File(fileUri).bytes();
   const hash = new Uint8Array(await digest(CryptoDigestAlgorithm.SHA256, bytes));
-  return Array.from(hash, (byte) => byte.toString(16).padStart(2, "0")).join("");
+  const hex = Array.from(hash, (byte) => byte.toString(16).padStart(2, "0")).join("");
+  return `${RAW_BYTES_DIGEST_PREFIX}${hex}`;
 }
 
 /** Leave out existingCount when the draft store caps after its duplicate check. */
@@ -859,10 +866,12 @@ export async function convertPastedImagesToAttachments(input: {
         ? sourceMimeType
         : "image/jpeg";
       let sourceBytes: number | null = null;
-      try {
-        sourceBytes = file.size;
-      } catch {
-        sourceBytes = null;
+      if (!uri.startsWith("content:")) {
+        try {
+          sourceBytes = file.size;
+        } catch {
+          sourceBytes = null;
+        }
       }
       const rendered =
         mimeType === sourceMimeType

@@ -1816,6 +1816,30 @@ export function appendComposerDraftAttachments(
   return rejected.length;
 }
 
+export function upgradeLegacyPastedImageDigests(
+  draftKey: string,
+  digestsByAttachmentId: ReadonlyMap<string, string>,
+): void {
+  if (digestsByAttachmentId.size === 0) return;
+  updateComposerDrafts((current) => {
+    const existing = current[draftKey];
+    if (!existing) return current;
+    let changed = false;
+    const attachments = existing.attachments.map((attachment) => {
+      if (attachment.type !== "image") return attachment;
+      const nextDigest = digestsByAttachmentId.get(attachment.id);
+      if (nextDigest === undefined || attachment.contentDigest === nextDigest) return attachment;
+      changed = true;
+      return { ...attachment, contentDigest: nextDigest };
+    });
+    if (!changed) return current;
+    return {
+      ...current,
+      [draftKey]: { ...existing, attachments },
+    };
+  });
+}
+
 export function replaceComposerDraftAttachments(
   draftKey: string,
   attachments: ReadonlyArray<DraftComposerAttachment>,
