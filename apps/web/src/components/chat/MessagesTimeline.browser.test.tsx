@@ -2756,11 +2756,13 @@ describe("MessagesTimeline reopened thread", () => {
     routeThreadKey,
     isWorking,
     syncing,
+    awaitingSync = false,
   }: {
     entries: Entry[];
     routeThreadKey: string;
     isWorking: boolean;
     syncing: boolean;
+    awaitingSync?: boolean;
   }) {
     const [staticProps] = useState(baseProps);
     const listRef = useRef<LegendListRef | null>(null);
@@ -2790,6 +2792,7 @@ describe("MessagesTimeline reopened thread", () => {
           timelineEntries={entries}
           isWorking={isWorking}
           syncing={syncing}
+          awaitingSync={awaitingSync}
           liveFollowEnabled={follow.timelineLiveFollowEnabled}
           onIsAtEndChange={follow.onIsAtEndChangeStable}
           onViewportAttach={follow.attachTimelineViewport}
@@ -2806,12 +2809,14 @@ describe("MessagesTimeline reopened thread", () => {
   }
 
   it.each([
-    { left: "at its end", atEnd: true, isWorking: true },
-    { left: "scrolled up", atEnd: false, isWorking: true },
-    { left: "scrolled up", atEnd: false, isWorking: false },
+    { left: "at its end", atEnd: true, isWorking: true, copy: "syncing" },
+    // Reopened from memory: the copy reads as live until its sync answers.
+    { left: "at its end", atEnd: true, isWorking: true, copy: "unconfirmed" },
+    { left: "scrolled up", atEnd: false, isWorking: true, copy: "syncing" },
+    { left: "scrolled up", atEnd: false, isWorking: false, copy: "syncing" },
   ])(
-    "opens a thread left $left where it stays when a short old copy catches up (working: $isWorking)",
-    async ({ atEnd, isWorking }) => {
+    "opens a thread left $left where it stays when a short $copy copy catches up (working: $isWorking)",
+    async ({ atEnd, isWorking, copy }) => {
       setup();
       using _timers = fakeTimers();
       const routeThreadKey = `environment-local:thread-reopen-${Math.random().toString(36).slice(2)}`;
@@ -2821,12 +2826,13 @@ describe("MessagesTimeline reopened thread", () => {
         { rowId: prompt.id, offsetWithinRow: 0, scrollOffset: 0, atEnd },
         atEnd,
       );
-      const timeline = (entries: Entry[], working: boolean, syncing: boolean) => (
+      const timeline = (entries: Entry[], working: boolean, stale: boolean) => (
         <ReopenTimeline
           entries={entries}
           routeThreadKey={routeThreadKey}
           isWorking={working}
-          syncing={syncing}
+          syncing={stale && copy === "syncing"}
+          awaitingSync={stale && copy === "unconfirmed"}
         />
       );
       await using screen = await renderElement(
