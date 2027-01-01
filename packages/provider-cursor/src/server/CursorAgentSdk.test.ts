@@ -1,4 +1,4 @@
-import type { ListRunsOptions, SDKAgent, SendOptions } from "@cursor/sdk";
+import type { AgentOptions, ListRunsOptions, SDKAgent } from "@cursor/sdk";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import { ProviderSessionId, ThreadId } from "@t3tools/contracts/baseSchemas";
@@ -447,7 +447,8 @@ describe("CursorAgentSdkRunner", () => {
         threadId: ThreadId.make("thread-cursor-agent-sdk-summary"),
         providerSessionId: ProviderSessionId.make("provider-session-cursor-agent-sdk-summary"),
       });
-      cursorSdkMock.send.mockImplementationOnce(async (_message, options: SendOptions) => {
+      const options = cursorSdkMock.create.mock.lastCall?.[0] as AgentOptions;
+      cursorSdkMock.send.mockImplementationOnce(async () => {
         options.local?.onConnectionStateChange?.({ state: "reconnecting", attempt: 1 });
         options.local?.onConnectionStateChange?.({ state: "connected" });
         const ended = Promise.withResolvers<void>();

@@ -3609,12 +3609,11 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
               session: agent.session,
               usage: new CursorRunUsage(),
               contextTokens: turnInput.providerThread.contextUsage?.usedTokens,
-              contextWindow:
-                turnInput.providerThread.contextUsage?.maxTokens ??
-                cursorContextWindowTokens(
-                  turnInput.modelSelection,
-                  adapterOptions.getModels?.() ?? [],
-                ),
+              // The thread's last window may belong to the model it used before.
+              contextWindow: cursorContextWindowTokens(
+                turnInput.modelSelection,
+                adapterOptions.getModels?.() ?? [],
+              ),
               compaction: undefined,
               reconnect: undefined,
             };

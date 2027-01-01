@@ -742,16 +742,16 @@ export const makeCursorAgentSdkRunner = Effect.fn("makeCursorAgentSdkRunner")(fu
             });
       const effectiveStore =
         ownedStoreLease === undefined ? input.options.local?.store : ownedStoreLease.store;
-      const effectiveOptions: AgentOptions =
-        effectiveStore === undefined || effectiveStore === input.options.local?.store
-          ? input.options
-          : {
-              ...input.options,
-              local: {
-                ...input.options.local,
-                store: effectiveStore,
-              },
-            };
+      // Set on the agent because `agent.summarize()` takes no options. An agent runs one turn at a time.
+      let connectionListener: ((state: SDKConnectionState) => void) | undefined;
+      const effectiveOptions: AgentOptions = {
+        ...input.options,
+        local: {
+          ...input.options.local,
+          ...(effectiveStore === undefined ? {} : { store: effectiveStore }),
+          onConnectionStateChange: (state) => connectionListener?.(state),
+        },
+      };
 
       const { storePlatform, agent } = yield* Effect.gen(function* () {
         const resolvedStorePlatform =
@@ -866,6 +866,10 @@ export const makeCursorAgentSdkRunner = Effect.fn("makeCursorAgentSdkRunner")(fu
             await dispatchUpdate(update);
           };
 
+          connectionListener = (state) => {
+            void receiveUpdate({ type: "connection-state", ...state });
+          };
+
           const startSignalFor = (signal: AbortSignal) =>
             sendInput.startSignal ? AbortSignal.any([signal, sendInput.startSignal]) : signal;
           const startSdkRun = (signal: AbortSignal) => {
@@ -874,12 +878,6 @@ export const makeCursorAgentSdkRunner = Effect.fn("makeCursorAgentSdkRunner")(fu
               ...sendInput.options,
               signal: startSignalFor(signal),
               onDelta: ({ update }) => receiveUpdate(update),
-              local: {
-                ...sendInput.options?.local,
-                onConnectionStateChange: (state) => {
-                  void receiveUpdate({ type: "connection-state", ...state });
-                },
-              },
             };
             if (sendInput.resume !== true) return agent.send(sendInput.message, options);
             if (agent.resumeTurn === undefined) {
