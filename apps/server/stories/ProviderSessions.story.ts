@@ -1,6 +1,9 @@
 import { assert, describe, it } from "@effect/vitest";
+import { TurnItemId } from "@t3tools/contracts/baseSchemas";
 import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
 
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
 
@@ -106,6 +109,61 @@ describe("Spec: Provider Sessions", () => {
         assert.equal(errorItem.failure.retryable, false);
         assert.deepEqual(errorItem.retry, retry);
       }),
+    );
+  });
+
+  it.effect("[#70639] a refused session-scoped write leaves another thread's turn running", () => {
+    const story = Story.make({
+      name: "session-refused-write",
+      providers: {
+        codex: {
+          driver: "codex",
+          capabilities: { sessions: { supportsMultipleProviderThreadsPerSession: true } },
+        },
+      },
+    });
+    const a = Thread.ref("refused-write-a");
+    const b = Thread.ref("refused-write-b");
+    return story(
+      Story.runningTurn(a, "work in A"),
+      Story.runningTurn(b, "work in B"),
+      Story.failWrites("refused"),
+      Story.emit({
+        _tag: "ProviderEventBuilder",
+        label: "a command found running after a reconnect",
+        threadId: a,
+        build: (turn) =>
+          Effect.map(DateTime.now, (now) => ({
+            events: [
+              {
+                type: "turn_item.updated" as const,
+                driver: turn.driver,
+                sessionScoped: true as const,
+                turnItem: {
+                  id: TurnItemId.make("shell"),
+                  threadId: turn.threadId,
+                  runId: null,
+                  nodeId: null,
+                  providerThreadId: turn.providerThreadId,
+                  providerTurnId: null,
+                  nativeItemRef: null,
+                  parentItemId: null,
+                  ordinal: 0,
+                  status: "running" as const,
+                  title: null,
+                  startedAt: now,
+                  completedAt: null,
+                  updatedAt: now,
+                  type: "command_execution" as const,
+                  input: "npm run dev",
+                },
+              },
+            ],
+          })),
+      }),
+      Story.failWrites(false),
+      Story.advance("1 minute"),
+      Story.runs(b, ["running"]),
     );
   });
 });
