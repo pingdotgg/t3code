@@ -4798,6 +4798,102 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
     }).pipe(Effect.provide(Layer.fresh(layerTest))),
   );
 
+  it.effect("removing a waiting message after a failed worktree setup starts no other one", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const threadId = ThreadId.make("failed-setup-queue");
+      const projectId = ProjectId.make("failed-setup-queue-project");
+      yield* seedProject({
+        projectId,
+        title: "Project",
+        workspaceRoot: process.cwd(),
+        defaultModelSelection: modelSelection,
+        createdAt: DateTime.formatIso(yield* DateTime.now),
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("first"),
+        threadId,
+        projectId,
+        title: "Work",
+        createdBy: "user",
+        creationSource: "web",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        initialMessage: {
+          messageId: MessageId.make("first"),
+          text: "First",
+          attachments: [],
+          workspaceStrategy: { type: "worktree", baseRef: "main" },
+        },
+      });
+      for (const key of ["second", "third"]) {
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make(key),
+          threadId,
+          messageId: MessageId.make(key),
+          text: key,
+          attachments: [],
+          createdBy: "user",
+          creationSource: "web",
+          dispatchMode: { type: "queue_after_active" },
+          deliveryIntent: "auto",
+        });
+      }
+      const { runs } = yield* orchestrator.getThreadProjection(threadId);
+      const readFailed = yield* Deferred.make<void>();
+      const readAgain = yield* Deferred.make<void>();
+      const canStartQueuedRun = projections.canStartQueuedRun;
+      vi.spyOn(projections, "canStartQueuedRun")
+        .mockImplementationOnce(() =>
+          Deferred.succeed(readFailed, undefined).pipe(
+            Effect.andThen(Effect.die(new Error("database is locked"))),
+          ),
+        )
+        .mockImplementationOnce((id) =>
+          Deferred.succeed(readAgain, undefined).pipe(Effect.andThen(canStartQueuedRun(id))),
+        );
+      yield* orchestrator.dispatch({
+        type: "prepared-run.fail",
+        commandId: CommandId.make("setup-failed"),
+        threadId,
+        runId: runs[0]!.id,
+        failure: {
+          class: "provider_error",
+          message: "git worktree add failed",
+          code: null,
+          retryable: null,
+        },
+      });
+      yield* Deferred.await(readFailed);
+      yield* orchestrator.dispatch({
+        type: "queued-run.cancel",
+        commandId: CommandId.make("remove-second"),
+        threadId,
+        runId: runs[1]!.id,
+      });
+      yield* Deferred.await(readAgain);
+      // Waits for the thread lock that the queue reaction holds.
+      yield* orchestrator.dispatch({
+        type: "thread.metadata.update",
+        commandId: CommandId.make("after-reaction"),
+        threadId,
+        title: "Renamed",
+      });
+      const after = yield* orchestrator.getThreadProjection(threadId);
+      assert.isNull(after.thread.worktreePath);
+      assert.deepEqual(
+        after.runs.map(({ status }) => status),
+        ["failed", "cancelled", "queued"],
+      );
+    }).pipe(Effect.provide(Layer.fresh(layerTest))),
+  );
+
   it.effect.each([
     { workspace: "root", trigger: "startup", createdBy: "user" },
     { workspace: "root", trigger: "shutdown", createdBy: "user" },
