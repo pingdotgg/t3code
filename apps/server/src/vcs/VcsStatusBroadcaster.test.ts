@@ -539,10 +539,13 @@ describe("VcsStatusBroadcaster", () => {
       // Turn completion skips a cwd it has no snapshot for.
       const turnEndRemote = { ...remoteStatusWithPr, aheadCount: 1 };
       state.currentRemoteStatus = turnEndRemote;
-      assert.deepStrictEqual(yield* broadcaster.refreshPullRequestStatus("/active-repo"), {
-        ...turnEndRemote,
-        refsRevision: 1,
-      });
+      assert.deepStrictEqual(
+        yield* broadcaster.refreshPullRequestStatus("/active-repo", baseLocalStatus.refName),
+        {
+          ...turnEndRemote,
+          refsRevision: 1,
+        },
+      );
 
       yield* Scope.close(subscription, Exit.void);
       for (let index = 1_000; index < 2_000; index += 1) {
@@ -1048,7 +1051,7 @@ describe("VcsStatusBroadcaster", () => {
     return Effect.gen(function* () {
       const broadcaster = yield* VcsStatusBroadcaster.VcsStatusBroadcaster;
 
-      assert.isNull(yield* broadcaster.refreshPullRequestStatus("/repo"));
+      assert.isNull(yield* broadcaster.refreshPullRequestStatus("/repo", baseLocalStatus.refName));
       assert.equal(state.remoteStatusCalls, 0);
 
       yield* broadcaster.getStatus({ cwd: "/repo" });
@@ -1057,7 +1060,10 @@ describe("VcsStatusBroadcaster", () => {
       state.backgroundWorkEnabled = false;
       state.currentRemoteStatus = { ...remoteStatusWithPr, aheadCount: 7 };
       yield* broadcaster.refreshBranchStatus({ cwd: "/repo" });
-      const refreshed = yield* broadcaster.refreshPullRequestStatus("/repo");
+      const refreshed = yield* broadcaster.refreshPullRequestStatus(
+        "/repo",
+        baseLocalStatus.refName,
+      );
       assert.deepStrictEqual(refreshed, state.currentRemoteStatus);
       const merged = yield* broadcaster.getStatus({ cwd: "/repo" });
       assert.equal(merged.aheadCount, 7);
@@ -1068,8 +1074,13 @@ describe("VcsStatusBroadcaster", () => {
 
       state.currentLocalStatus = { ...baseLocalStatus, refName: "feature/next" };
       state.currentRemoteStatus = baseRemoteStatus;
+      // The turn's branch is no longer checked out, which a sidebar row alone also notices.
+      yield* broadcaster.refreshBranchStatus({ cwd: "/repo" });
+      assert.isNull(yield* broadcaster.refreshPullRequestStatus("/repo", baseLocalStatus.refName));
       yield* broadcaster.refreshLocalStatus("/repo");
-      const refreshedBranch = yield* broadcaster.refreshPullRequestStatus("/repo");
+      assert.isNull(yield* broadcaster.refreshPullRequestStatus("/repo", baseLocalStatus.refName));
+      assert.equal(state.remoteStatusCalls, 2);
+      const refreshedBranch = yield* broadcaster.refreshPullRequestStatus("/repo", "feature/next");
       assert.deepStrictEqual(refreshedBranch, baseRemoteStatus);
       assert.equal(state.remoteStatusCalls, 3);
       const refreshedStatus = yield* broadcaster.getStatus({ cwd: "/repo" });
@@ -1539,7 +1550,10 @@ describe("VcsStatusBroadcaster", () => {
         pr: { ...remoteStatusWithPr.pr!, number: 2979, headRef: "feature/next-status" },
       };
       state.backgroundWorkEnabled = false;
-      const recovered = yield* broadcaster.refreshPullRequestStatus("/repo");
+      const recovered = yield* broadcaster.refreshPullRequestStatus(
+        "/repo",
+        state.currentLocalStatus.refName,
+      );
       assert.deepStrictEqual(recovered, state.currentRemoteStatus);
       const cached = yield* broadcaster.getStatus({ cwd: "/repo" });
       assert.equal(cached.refName, state.currentLocalStatus.refName);
