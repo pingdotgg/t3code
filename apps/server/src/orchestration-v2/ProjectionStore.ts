@@ -7860,7 +7860,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
 
     // A completed run is limited only through a subagent, and keeps that reset itself.
     const limitResetAt = sql`CASE WHEN r.status = 'completed'
-      THEN json_extract(r.payload_json, '$.subagentLimitResetAt')
+      THEN json_extract(r.payload_json, '$.limitedSubagents.resetAt')
       ELSE json_extract(item.payload_json, '$.failure.resetAt') END`;
     // The latest run's usage-limit reset is after the run ended.
     const laterReset = sql`COALESCE(julianday(${limitResetAt}) > julianday(COALESCE(r.completed_at, r.requested_at)), 0)`;
@@ -7970,7 +7970,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             OR (
               ${booleanInt(options.activeLimitsOnly !== true)}
               AND r.status = 'completed'
-              AND json_extract(r.payload_json, '$.subagentLimitResetAt') IS NOT NULL
+              AND json_extract(r.payload_json, '$.limitedSubagents.resetAt') IS NOT NULL
               -- A delegated thread has already handed its result to its parent.
               AND json_extract(t.payload_json, '$.lineage.relationshipToParent') IS NOT 'subagent'
             )
@@ -8000,13 +8000,17 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 AND CASE WHEN json_valid(failure.payload_json) THEN
                   json_extract(failure.payload_json, '$.failure.class') = 'usage_limit'
                   ELSE 0 END
-              UNION ALL
-              SELECT limited.thread_id FROM orchestration_v2_projection_runs limited
-              -- Spelled as in 193_SubagentLimitRunIndex so the partial index serves it.
-              WHERE limited.status = 'completed'
-                AND CASE WHEN json_valid(limited.payload_json) THEN
-                  json_extract(limited.payload_json, '$.subagentLimitResetAt') END IS NOT NULL
-                AND ${options.threadId === undefined ? sql`1` : sql`limited.thread_id = ${options.threadId}`}
+              ${
+                options.activeLimitsOnly
+                  ? sql``
+                  : options.threadId !== undefined
+                    ? sql`UNION ALL SELECT ${options.threadId}`
+                    : // A completed run is armed by thread as it ends; the sweep finds it armed.
+                      sql`UNION ALL SELECT armed.thread_id FROM orchestration_v2_projection_threads armed
+                        INDEXED BY orchestration_v2_projection_threads_limit_recovery_wake_idx
+                        WHERE armed.deleted_at IS NULL
+                          AND CASE WHEN json_valid(armed.payload_json) THEN json_extract(armed.payload_json, '$.limitRecovery.autoResume') END = 1`
+              }
             )
             AND (r.status = 'completed' OR (
               json_valid(item.payload_json)

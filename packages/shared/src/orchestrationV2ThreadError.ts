@@ -156,7 +156,7 @@ export function usageLimitRecoveryResetAt(
 /** When the limit that stopped a completed run's subagent resets. Commands read the run as waiting until its checkpoint lands. */
 export function subagentLimitResetAt(run: OrchestrationV2Run | null): string | null {
   return run?.status === "completed" || run?.status === "waiting"
-    ? (run.subagentLimitResetAt ?? null)
+    ? (run.limitedSubagents?.resetAt ?? null)
     : null;
 }
 

@@ -2118,7 +2118,7 @@ describe("ClaudeAdapter approvals, permissions, settings restrictions & plan mod
       const resetOf = Effect.fnUntraced(function* (h: ClaudeHarness, terminals: number) {
         const terminal = yield* h.awaitTerminal(terminals);
         assert(terminal.status === "completed");
-        return terminal.subagentLimitResetAt;
+        return terminal.limitedSubagents?.resetAt;
       });
       const reset = "1970-01-01T02:00:00.000Z";
       for (const [frames, expected] of [
@@ -2142,6 +2142,17 @@ describe("ClaudeAdapter approvals, permissions, settings restrictions & plan mod
           }),
         );
       }
+
+      // A background agent can be blocked between turns, before the wake that reports it.
+      const h = yield* makeClaudeHarness();
+      yield* h.startTurn("Count in the background.");
+      yield* h.claude.emitAll([...launch, F.result()]);
+      assert.isUndefined(yield* resetOf(h, 1));
+      yield* h.claude.emitAndWait(limited);
+      yield* h.claude.emitAndWait(failed);
+      yield* h.startWakeTurn("Background task completed.");
+      yield* h.claude.emitAll([F.init(), F.assistantText("It hit a limit."), F.result()]);
+      assert.equal(yield* resetOf(h, 2), reset);
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 

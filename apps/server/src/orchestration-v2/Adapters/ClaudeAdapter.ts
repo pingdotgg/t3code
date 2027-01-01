@@ -6267,28 +6267,21 @@ function claudeAssistantRateLimit(
       };
 }
 
-/** When the limit that ended a failed subagent resets; null for another failure or an unknown reset. */
-function claudeSubagentLimitResetAt(
+/** The limit that ended a failed subagent, with a null reset when unknown; undefined for another outcome. */
+function claudeSubagentLimit(
   context: ActiveClaudeTurnContext,
   message: Extract<SDKMessage, { readonly subtype: "task_notification" }>,
-): string | null {
-  if (message.status !== "failed") return null;
-  const reported =
-    message.tool_use_id === undefined
-      ? undefined
-      : context.subagentRateLimits.get(message.tool_use_id);
-  if (reported?.resetAt != null) return reported.resetAt;
+  reported: { readonly resetAt: string | null } | undefined,
+): { readonly resetAt: string | null } | undefined {
+  if (message.status !== "failed") return undefined;
+  if (reported?.resetAt != null) return reported;
   const limited =
-    reported != null ||
+    reported !== undefined ||
     (message.summary.startsWith("Agent terminated early due to an API error:") &&
       message.summary.includes("(error type rate_limit"));
+  if (!limited) return undefined;
   const resets = [...context.rateLimitResetTimes.values()];
-  return !limited || resets.includes(null)
-    ? null
-    : resets.reduce<string | null>(
-        (latest, time) => (latest === null || (time !== null && time > latest) ? time : latest),
-        null,
-      );
+  return { resetAt: resets.includes(null) ? null : (resets.sort().at(-1) ?? null) };
 }
 
 function gatewayCooldownResetAt(
@@ -6707,10 +6700,11 @@ interface ActiveClaudeTurnContext {
     readonly type: string | null;
     readonly resetAt: string | null;
   } | null;
-  /** Each subagent's latest response, by its launching tool call: the limit that blocked it, or null. */
-  readonly subagentRateLimits: Map<string, { readonly resetAt: string | null } | null>;
-  /** Resets of the limits that stopped this turn's subagents, by task. */
-  readonly limitedSubagentResets: Map<string, string>;
+  /** The subagents a usage limit stopped, by task. */
+  readonly limitedSubagents: Map<
+    string,
+    { readonly id: OrchestrationV2Subagent["id"]; readonly resetAt: string | null }
+  >;
   // Set while this turn's latest compaction status reports a failure, with
   // Claude's error text when it sent one.
   compactionFailure: { readonly message: string | undefined } | null;
@@ -8193,6 +8187,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         const subagentAutoCompactWindows = new Map<ThreadId, string>();
         const pendingSubagentLaunchesByToolUseId = new Map<string, PendingClaudeSubagentLaunch>();
         const settledTurnByNativeThread = new Map<string, ActiveClaudeTurnContext>();
+        // By launching tool call, for subagents whose latest response was blocked. A background one
+        // can be blocked between turns, before the wake that reports its failure.
+        const subagentRateLimits = new Map<string, { readonly resetAt: string | null }>();
         // Runs T3 stopped reading at their turn's end, though Claude can keep working on their agents.
         const runsClosedToAgents = new Set<RunId>();
         const subagentStopOutcomes = new Map<
@@ -12999,10 +12996,18 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             }
           }
 
-          const subagentLimitResetAt =
-            input.status === "completed"
-              ? [...input.context.limitedSubagentResets.values()].sort().at(-1)
-              : undefined;
+          const limited = [...input.context.limitedSubagents.values()];
+          const limitedSubagents =
+            limited.length === 0
+              ? undefined
+              : {
+                  ids: limited.map(({ id }) => id),
+                  resetAt:
+                    limited
+                      .flatMap(({ resetAt }) => resetAt ?? [])
+                      .sort()
+                      .at(-1) ?? null,
+                };
           const threadDisposition = input.threadDisposition ?? "reusable";
           const promptDropped = input.status !== "completed" && input.promptDropped === true;
           const terminalEvent: ProviderAdapter.ProviderAdapterEvent =
@@ -13020,6 +13025,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                   status: input.status,
                   failure: input.failure ?? makeProviderFailure({ class: "provider_error" }),
                   ...(input.modelCooldown && { modelCooldown: input.modelCooldown }),
+                  ...(limitedSubagents && { limitedSubagents }),
                   ...(providerRetry === undefined
                     ? {}
                     : {
@@ -13041,7 +13047,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                   status: input.status,
                   failure: null,
                   ...(permissionDenied ? { permissionDenied: true as const } : {}),
-                  ...(subagentLimitResetAt === undefined ? {} : { subagentLimitResetAt }),
+                  ...(limitedSubagents && { limitedSubagents }),
                   threadDisposition,
                   ...(promptDropped ? { promptDropped: true as const } : {}),
                 };
@@ -15038,10 +15044,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           }
 
           if (message.type === "assistant" && message.parent_tool_use_id !== null) {
-            context.subagentRateLimits.set(
-              message.parent_tool_use_id,
-              claudeAssistantRateLimit(message),
-            );
+            const limit = claudeAssistantRateLimit(message);
+            if (limit === null) subagentRateLimits.delete(message.parent_tool_use_id);
+            else subagentRateLimits.set(message.parent_tool_use_id, limit);
           }
           if (message.type === "assistant" && input.replayed !== true) {
             if (message.parent_tool_use_id === null) {
@@ -15715,11 +15720,29 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             }
           }
 
+          if (message.type === "system" && message.subtype === "task_started") {
+            context.limitedSubagents.delete(message.task_id);
+          }
           if (message.type === "system" && message.subtype === "task_notification") {
-            const limitResetAt = claudeSubagentLimitResetAt(context, message);
-            if (limitResetAt === null) context.limitedSubagentResets.delete(message.task_id);
-            else context.limitedSubagentResets.set(message.task_id, limitResetAt);
-            const isRegistered = (yield* Ref.get(sessionSubagentsByTaskId)).has(message.task_id);
+            const registeredTask = (yield* Ref.get(sessionSubagentsByTaskId)).get(
+              message.task_id,
+            )?.task;
+            const isRegistered = registeredTask !== undefined;
+            const limit = claudeSubagentLimit(
+              context,
+              message,
+              message.tool_use_id === undefined
+                ? undefined
+                : subagentRateLimits.get(message.tool_use_id),
+            );
+            if (registeredTask === undefined || limit === undefined) {
+              context.limitedSubagents.delete(message.task_id);
+            } else {
+              context.limitedSubagents.set(message.task_id, {
+                id: registeredTask.id,
+                resetAt: limit.resetAt,
+              });
+            }
             // A task whose start is still held for the next wake drain has no
             // node to finish yet; hold its outcome behind that start, or the
             // drain replays the start alone and the task stays running.
@@ -18557,12 +18580,10 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               rejectedRateLimitTypes: new Set(),
               rateLimitResetTimes: new Map(),
               latestAssistantRateLimit: null,
-              subagentRateLimits: new Map(),
               // A wake for other background work must not lose a limit the turn before it met.
-              limitedSubagentResets: new Map(
+              limitedSubagents: new Map(
                 isClaudeProviderContinuationTurn(turnInput)
-                  ? settledTurnByNativeThread.get(querySession.nativeThreadId)
-                      ?.limitedSubagentResets
+                  ? settledTurnByNativeThread.get(querySession.nativeThreadId)?.limitedSubagents
                   : undefined,
               ),
               compactionFailure: null,

@@ -1237,10 +1237,9 @@ export const layer: Layer.Layer<
           ...(input.terminal.status === "completed" && input.terminal.permissionDenied === true
             ? { permissionDenied: true as const }
             : {}),
-          ...(input.terminal.status === "completed" &&
-          input.terminal.subagentLimitResetAt !== undefined
-            ? { subagentLimitResetAt: input.terminal.subagentLimitResetAt }
-            : {}),
+          ...(input.terminal.limitedSubagents === undefined
+            ? {}
+            : { limitedSubagents: input.terminal.limitedSubagents }),
         };
         const finalizedRootNode: OrchestrationV2ExecutionNode = {
           ...input.rootNode,

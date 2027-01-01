@@ -19,6 +19,7 @@ import { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
   type OrchestrationV2HistoricalMessage,
+  OrchestrationV2LimitedSubagents,
   OrchestrationV2AppThread,
   OrchestrationV2ConversationMessage,
   OrchestrationV2ExecutionNode,
@@ -298,8 +299,7 @@ export const ProviderAdapterEvent = Schema.Union([
     childTurnsContinue: Schema.optional(Schema.Literal(true)),
     /** The turn ended on tool calls the provider blocked without asking the user. */
     permissionDenied: Schema.optional(Schema.Literal(true)),
-    /** When the usage limit that stopped one of this completed turn's native subagents resets. */
-    subagentLimitResetAt: Schema.optional(Schema.String),
+    limitedSubagents: Schema.optional(OrchestrationV2LimitedSubagents),
     threadDisposition: Schema.Literals(["reusable", "broken"]),
     /** The provider dropped this turn's request before persisting it to native history. */
     promptDropped: Schema.optional(Schema.Literal(true)),
@@ -317,6 +317,7 @@ export const ProviderAdapterEvent = Schema.Union([
     status: Schema.Literal("failed"),
     failure: OrchestrationV2ProviderFailure,
     rateLimited: Schema.optional(Schema.Boolean),
+    limitedSubagents: Schema.optional(OrchestrationV2LimitedSubagents),
     modelCooldown: Schema.optional(
       Schema.Struct({
         resetAt: Schema.NullOr(Schema.String),
