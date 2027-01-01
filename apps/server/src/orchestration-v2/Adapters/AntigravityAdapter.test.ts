@@ -4576,6 +4576,58 @@ describe("AntigravityAdapter mid-turn restart recovery", () => {
     }).pipe(Effect.provide(layerSession)),
   );
 
+  it.effect("keeps a detached scheduled wake when a dropped stream fails a later turn", () =>
+    Effect.gen(function* () {
+      const profile = yield* makeAgyProfile("t3-agy-error-schedule-");
+      const wake = { toolCallId: "call_wake", kind: "other", title: "Run schedule" } as const;
+      const agy = yield* openRunningCommand(
+        {},
+        {
+          profileDirectory: profile.dir,
+          agentVersion: "1.5.13",
+          initialToolCalls: [{ sessionUpdate: "tool_call", ...wake, status: "in_progress" }],
+          onFollowUpPrompt: ({ attempt, send }) =>
+            Effect.gen(function* () {
+              yield* profile.appendStep(14, 3, "continue");
+              if (attempt === 1) {
+                yield* profile.appendStep(15, 7, "aborted planner");
+                yield* profile.appendStep(17, 7, "stream reading error: unexpected EOF");
+              } else {
+                yield* profile.appendStep(15, 3, "Recovered reply.");
+                yield* send(u.msg("Recovered reply."));
+                yield* send(AGY_USAGE);
+              }
+              return END_TURN;
+            }),
+        },
+      );
+      const turn1 = yield* agy.thread.startTurn("turn 1");
+      yield* agy.awaitPromptSettled();
+      yield* agy.harness.session.awaitBackgroundTasks!({
+        providerThread: agy.thread.currentProviderThread(),
+        taskIds: [wake.toolCallId],
+        awaited: false,
+      });
+      yield* TestClock.adjust("11 seconds");
+      assert.equal((yield* turn1.awaitTerminal()).status, "completed");
+      const spawned = agy.spawnCount();
+
+      const turn2 = yield* agy.thread.startTurn("turn 2");
+      const dropped = yield* turn2.awaitTerminal();
+      assert.equal(dropped.failure?.code, "NETWORK_ERROR");
+      assert.equal(dropped.threadDisposition, "reusable");
+
+      const turn3 = yield* agy.thread.startTurn("turn 3");
+      yield* TestClock.adjust("11 seconds");
+      assert.equal((yield* turn3.awaitTerminal()).status, "completed");
+      assert.equal(agy.spawnCount(), spawned, "a restart would end the wake");
+
+      yield* agy.send(u.tcu(wake.toolCallId, "completed"));
+      yield* agy.send(u.msg("The timer fired."));
+      yield* Queue.take(agy.offered);
+    }).pipe(Effect.provide(layerSession)),
+  );
+
   // regression: #60043 a command started by a wake must survive a follow-up after the wake's hold expires
   it.effect(
     "keeps agy running for a wake's command after its hold expires and a follow-up ends",

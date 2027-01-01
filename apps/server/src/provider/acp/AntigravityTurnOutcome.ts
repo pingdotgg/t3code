@@ -134,7 +134,9 @@ interface LastStep {
   readonly status: number | null;
   readonly payload: Uint8Array | null;
   readonly reachedModel: boolean;
-  /** The prompt before this one also lost its stream, with no completed answer since. */
+  /** The error step, when the stream dropped before any answer. */
+  readonly lostStreamAt: number | undefined;
+  /** The previous prompt ended that way too, in a session that has answered before. */
   readonly repeatedStreamEof: boolean;
   readonly promptFinished: boolean;
   readonly blankReply: boolean;
@@ -183,30 +185,27 @@ const isStreamEofStep = (type: unknown, payload: unknown) => {
   );
 };
 
-/** False for a session the model never answered: a fresh one would start no better. */
-const previousPromptLostStream = (database: NodeSqlite.DatabaseSync, turnStartIndex: number) => {
-  const previous = database
+/**
+ * A fresh session helps only if this one ever answered. A checkpoint shortened the history, so
+ * this drop is not the same failure again.
+ */
+const freshSessionCanHelp = (database: NodeSqlite.DatabaseSync, turnStartIndex: number) =>
+  database
     .prepare(
-      `SELECT step_type AS type, substr(step_payload, 1, ?) AS payload
-       FROM steps WHERE idx <= ? ORDER BY idx DESC LIMIT 1`,
+      `SELECT 1 WHERE EXISTS (SELECT 1 FROM steps WHERE step_type = ? AND status = ?)
+         AND NOT EXISTS (SELECT 1 FROM steps WHERE idx > ? AND step_type = ? AND status = ?)`,
     )
-    .get(MAX_ERROR_PAYLOAD_BYTES, turnStartIndex);
-  if (!isStreamEofStep(previous?.type, previous?.payload)) return false;
-  const input = database
-    .prepare("SELECT idx FROM steps WHERE idx <= ? AND step_type = ? ORDER BY idx DESC LIMIT 1")
-    .get(turnStartIndex, USER_INPUT_STEP_TYPE)?.idx;
-  // A checkpoint shortens the history, so the next failure is not the same one again.
-  const progress = database
-    .prepare(
-      "SELECT idx FROM steps WHERE step_type IN (?, ?) AND status = ? ORDER BY idx DESC LIMIT 1",
-    )
-    .get(PLANNER_RESPONSE_STEP_TYPE, CHECKPOINT_STEP_TYPE, DONE_STEP_STATUS)?.idx;
-  return typeof input === "number" && typeof progress === "number" && progress < input;
-};
+    .get(
+      PLANNER_RESPONSE_STEP_TYPE,
+      DONE_STEP_STATUS,
+      turnStartIndex,
+      CHECKPOINT_STEP_TYPE,
+      DONE_STEP_STATUS,
+    ) !== undefined;
 
 // The final step is the current prompt's own; whether the model answered spans the whole turn.
 const lastStepAfter =
-  (index: number, turnStartIndex: number, steered: boolean) =>
+  (index: number, turnStartIndex: number, steered: boolean, previousLostStream: boolean) =>
   (database: NodeSqlite.DatabaseSync): LastStep | undefined => {
     const columns = new Set(
       database
@@ -281,16 +280,23 @@ const lastStepAfter =
         )
         .get(turnStartIndex, PLANNER_RESPONSE_STEP_TYPE) !== undefined;
     const payload = row.payload instanceof Uint8Array ? row.payload : null;
+    const lostStreamAt =
+      hasStatus &&
+      !reachedModel &&
+      typeof row.idx === "number" &&
+      isStreamEofStep(row.type, payload)
+        ? row.idx
+        : undefined;
     return {
       type: row.type,
       status,
       payload,
       reachedModel,
+      lostStreamAt,
       repeatedStreamEof:
-        hasStatus &&
-        !reachedModel &&
-        isStreamEofStep(row.type, payload) &&
-        previousPromptLostStream(database, turnStartIndex),
+        lostStreamAt !== undefined &&
+        previousLostStream &&
+        freshSessionCanHelp(database, turnStartIndex),
       promptFinished: plannerFinal || compacted,
       blankReply,
     };
@@ -543,6 +549,11 @@ interface PromptBaseline {
 // A usage read adds the token for where it ended.
 const promptBaselines = new WeakMap<object, PromptBaseline>();
 
+// The error step of each session log whose latest prompt lost its stream before an answer, so
+// the next prompt knows without reading the log. Losing an entry costs one more failed prompt.
+const lostStreams = new Map<string, number>();
+const MAX_LOST_STREAMS = 256;
+
 /** The same file as before the prompt, or one this prompt created, still unlinked. */
 const sameSessionLog = Effect.fnUntraced(function* ({
   root,
@@ -741,6 +752,9 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
         turnBaseline.identity.ino === before.identity.ino))
       ? turnBaseline.startIndex
       : startIndex;
+  const logPath = NodePath.join(before.root, ...segments);
+  const previousLostStream = lostStreams.get(logPath) === turnStartIndex;
+  if (!previousLostStream) lostStreams.delete(logPath);
   const check: PromptOutcomeCheck = Effect.fn("AntigravityTurnOutcome.check")(function* (
     result: EffectAcpSchema.PromptResponse,
     options?: Parameters<PromptOutcomeCheck>[1],
@@ -750,7 +764,7 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
       file !== undefined
         ? yield* readSteps(
             file,
-            lastStepAfter(startIndex, turnStartIndex, turnStart !== undefined),
+            lastStepAfter(startIndex, turnStartIndex, turnStart !== undefined, previousLostStream),
           ).pipe(
             Effect.tapError(() =>
               Effect.logWarning("Could not read the Antigravity session log after the prompt."),
@@ -761,6 +775,11 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
     // A retired prompt's check runs long after the error, so a relative delay has no anchor.
     const retired = options?.retired === true;
     const now = retired ? undefined : yield* DateTime.now;
+    if (step?.lostStreamAt !== undefined) {
+      const oldest = lostStreams.keys().next().value;
+      if (oldest !== undefined && lostStreams.size >= MAX_LOST_STREAMS) lostStreams.delete(oldest);
+      lostStreams.set(logPath, step.lostStreamAt);
+    }
     // A fresh session ends the work this one still runs, so it waits for a later failure.
     const sessionStuck =
       step?.repeatedStreamEof === true &&
