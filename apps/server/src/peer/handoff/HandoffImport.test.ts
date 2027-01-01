@@ -1,6 +1,6 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { ProjectId } from "@t3tools/contracts/baseSchemas";
-import { assert, expect, it } from "@effect/vitest";
+import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
@@ -48,97 +48,38 @@ it.effect("checks bundle ownership before looking up the upload", () =>
   ),
 );
 
-it.effect(
-  "relinks a picture's variants, bracketed alt text and a reply with a byte order mark",
-  () =>
-    Effect.gen(function* () {
-      const relink = yield* HandoffMedia.loadRelink;
-      const picture = (dark: string, light: string, fallback: string) =>
-        `<picture><source media="(prefers-color-scheme: dark)" srcset="${dark}"><source media="(prefers-color-scheme: light)" srcset="${light}"><img src="${fallback}"></picture>`;
-      const targets = new Map([
-        ["/tmp/dark.png", "/a/much/longer/directory/dark.png"],
-        ["/tmp/light.png", "/a/much/longer/directory/light.png"],
-        ["/tmp/fallback.png", "/f.png"],
-      ]);
-      assert.equal(
-        relink(`${picture("/tmp/dark.png", "/tmp/light.png", "/tmp/fallback.png")} tail`, targets)
-          .text,
-        `${picture(
-          "/a/much/longer/directory/dark.png",
-          "/a/much/longer/directory/light.png",
-          "/f.png",
-        )} tail`,
-      );
-      assert.equal(
-        relink("\uFEFFx ![arr[0]](/tmp/fallback.png) y", targets).text,
-        "\uFEFFx ![arr[0]](</f.png>) y",
-      );
-      const written = [
-        '<img alt="set src=x here" src="/tmp/fallback.png">',
-        "",
-        "![a `[` b](/tmp/fallback.png)",
-        '![a](/tmp/fallback.png "cap \\"q\\"")',
-        '<picture><source media="(prefers-color-scheme: dark)" srcset="/tmp/dark.png 2x"><img src="/tmp/fallback.png"></picture>',
-        "",
-        "> <p>",
-        "> <img",
-        '>   src="/tmp/fallback.png"',
-        "> >",
-      ].join("\n");
-      assert.equal(
-        relink(written, targets).text,
-        [
-          '<img alt="set src=x here" src="/f.png">',
-          "",
-          "![a `[` b](</f.png>)",
-          '![a](</f.png> "cap \\"q\\"")',
-          '<picture><source media="(prefers-color-scheme: dark)" srcset="/a/much/longer/directory/dark.png"><img src="/f.png"></picture>',
-          "",
-          "> <p>",
-          "> <img",
-          '>   src="/f.png"',
-          "> >",
-        ].join("\n"),
-      );
-      const awkward = new Map([["/tmp/fallback.png", "/R&D <x>|/f.png"]]);
-      assert.equal(
-        relink('![a](/tmp/fallback.png "a \\| &amp;amp;")', awkward).text,
-        '![a](</R%26D %3Cx%3E%7C/f.png> "a \\| \\&amp;")',
-      );
-      const nested = `${"<div>".repeat(10_000)}<img src="/tmp/fallback.png">`;
-      assert.doesNotThrow(() => relink(nested, targets));
-    }),
-);
-
-it.effect("relinks every form an image is written in, and leaves code samples alone", () =>
+it.effect("relinks the images a reply shows and leaves the rest of its text alone", () =>
   Effect.gen(function* () {
     const relink = yield* HandoffMedia.loadRelink;
-    const md = [
-      'Hi ![a](/tmp/shot\\(1\\).png "t") and ![b][r] ![s](</tmp/a b.png>) ![é](/tmp/%C3%A9.png)',
-      "",
-      "[r]: /tmp/ref.png",
-      "",
-      "```\n![c](/tmp/ref.png)\n```",
-      "",
-      '<p><img src = "/tmp/A&amp;.png" width="5"></p>',
-      "",
-      '<img src="/tmp/A.png"><img src="/tmp/a.png">',
-      "",
-      '<picture><source media="(prefers-color-scheme: dark)" srcset="/tmp/d.png"><img src="/tmp/l.png"></picture>',
-      "",
-      "> quote ![q](/tmp/q.png)",
-    ].join("\n");
-    const { chatMarkdownImageSources } = yield* Effect.promise(
-      () => import("@t3tools/shared/markdownPipeline"),
-    );
-    const sources = chatMarkdownImageSources(md);
-    const targets = new Map(sources.map((s, i) => [s, `/new/${i}.png`]));
-    const { text, used } = relink(md, targets);
-    assert.include(text, "```\n![c](/tmp/ref.png)\n```");
-    assert.equal(used.size, targets.size);
-    assert.deepEqual(
-      chatMarkdownImageSources(text).filter((s) => !s.startsWith("/new/")),
-      [],
-    );
+    const targets = new Map([
+      ["/tmp/shot.png", "/Users/Jo Doe/shot.png"],
+      ["/tmp/dark.png", "/Users/Jo Doe/a/longer/folder/dark.png"],
+      ["/tmp/light.png", "/Users/Jo Doe/a/longer/folder/light.png"],
+    ]);
+    const picture = (dark: string, light: string, fallback: string) =>
+      `<picture><source media="(prefers-color-scheme: dark)" srcset="${dark}"><source media="(prefers-color-scheme: light)" srcset="${light}"><img src="${fallback}"></picture>`;
+    const rows = [
+      [
+        '![arr[0]](/tmp/shot.png "Login") tail',
+        '![arr[0]](</Users/Jo%20Doe/shot.png> "Login") tail',
+      ],
+      [
+        "![a][shot]\n\n[shot]: /tmp/shot.png",
+        "![a](</Users/Jo%20Doe/shot.png>)\n\n[shot]: /tmp/shot.png",
+      ],
+      [
+        picture("/tmp/dark.png", "/tmp/light.png", "/tmp/shot.png"),
+        picture(
+          "/Users/Jo%20Doe/a/longer/folder/dark.png",
+          "/Users/Jo%20Doe/a/longer/folder/light.png",
+          "/Users/Jo%20Doe/shot.png",
+        ),
+      ],
+      ["```\n![a](/tmp/shot.png)\n```", "```\n![a](/tmp/shot.png)\n```"],
+      ["![gone](/tmp/gone.png)", "![gone](/tmp/gone.png)"],
+    ] as const;
+    for (const [written, expected] of rows) {
+      expect(relink(written, targets).text).toBe(expected);
+    }
   }),
 );

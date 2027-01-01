@@ -122,9 +122,9 @@ export const loadRelink = Effect.promise(() => import("@t3tools/shared/markdownP
       .toSorted((left, right) => right.start - left.start);
     let linked = text;
     for (const { source, title, file, start, end } of images) {
-      // The folder here may hold what would end a destination, an attribute or a table cell.
+      // The folder here may hold what would end a destination, a srcset URL or a table cell.
       const target = viewedImageMarkdownSource(file.replaceAll("\\", "/")).replace(
-        /[<>"&|]/g,
+        /[\s<>"&|]/g,
         encodeURIComponent,
       );
       const next = linked.startsWith("![", start)

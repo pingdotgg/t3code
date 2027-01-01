@@ -1024,7 +1024,8 @@ const make = Effect.gen(function* () {
         if (sent.complete) recovery.replyMedia = sent.replyMedia;
         return sent.replyMedia;
       });
-      const replyMedia = recovery.replyMedia ?? (yield* sendReplyMedia);
+      // Confirming creates no thread, so it has no use for the files.
+      const replyMedia = confirmOnly ? [] : (recovery.replyMedia ?? (yield* sendReplyMedia));
       const importArgs = {
         source: {
           environmentId: hereId,
