@@ -36,6 +36,7 @@ import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as TestClock from "effect/testing/TestClock";
@@ -44,7 +45,12 @@ import { vi } from "vite-plus/test";
 import { cursorMcpServers, cursorRuntimeAgentPolicy, makeCursorAgentOptions } from "./adapter.ts";
 import * as CursorAgentSdk from "./CursorAgentSdk.ts";
 import * as CursorSdk from "./CursorSdk.ts";
-import { CURSOR_TEST_LAYER, cursorRunResult, openCursorHarness } from "./fakeCursorRunner.ts";
+import {
+  CURSOR_TEST_LAYER,
+  cursorRunResult,
+  makeCursorRunner,
+  openCursorHarness,
+} from "./fakeCursorRunner.ts";
 import { loadCursorSqlite } from "./sdk.ts";
 import { cursorWorkspaceMcpServers } from "./workspaceMcpServers.ts";
 
@@ -2337,13 +2343,8 @@ describe("CursorAdapter", () => {
           }),
         );
         const projectDir = workspace.replace(/[^a-zA-Z0-9]+/g, "-").replace(/^-|-$/g, "");
-        const disabledPath = path.join(
-          home,
-          ".cursor",
-          "projects",
-          projectDir,
-          "mcp-disabled.json",
-        );
+        const cursorData = path.join(scratch, "cursor-data");
+        const disabledPath = path.join(cursorData, "projects", projectDir, "mcp-disabled.json");
         yield* fileSystem.makeDirectory(path.dirname(disabledPath), { recursive: true });
         yield* fileSystem.writeFileString(disabledPath, JSON.stringify(["off"]));
 
@@ -2352,10 +2353,13 @@ describe("CursorAdapter", () => {
         const t3Servers = cursorMcpServers(yield* mcpSessions.read(threadId));
         let openedWith: CursorAgentSdk.CursorAgentSdkOpenInput["options"] | undefined;
         const sentWith: Array<Record<string, unknown> | undefined> = [];
+        // The worker runs with the instance's environment, whatever the host's says.
         const withHomeEnv = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
           effect.pipe(
-            Effect.provideService(HostProcess.HomeDirectory, home),
-            Effect.provideService(HostProcess.Environment, {}),
+            Effect.provideService(HostProcess.HomeDirectory, path.join(scratch, "host")),
+            Effect.provideService(HostProcess.Environment, {
+              CURSOR_DATA_DIR: path.join(scratch, "host"),
+            }),
           );
 
         const { thread } = yield* withHomeEnv(
@@ -2363,8 +2367,8 @@ describe("CursorAdapter", () => {
             threadId,
             cwd,
             environment: {
-              HOME: path.join(scratch, "override"),
-              CURSOR_DATA_DIR: path.join(scratch, "override"),
+              HOME: home,
+              CURSOR_DATA_DIR: cursorData,
               DOCS_TOKEN: "docs-token",
               MCP_TYPE: "stdio",
             },
@@ -2632,6 +2636,85 @@ describe("CursorAdapter", () => {
         (e) => !seenSessions.has(e) && e.providerSession.startupPhase === "launch",
       );
       assert.equal(gone.providerSession.startupPhase, "launch");
+    }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
+  );
+
+  it.effect("moves to changed workspace variables without ending background shells", () =>
+    Effect.gen(function* () {
+      const login = (token: string, account: string) => ({
+        environment: { GH_TOKEN: Redacted.make(token, { label: `github.com/${account}` }) },
+      });
+      const opened: Array<string | undefined> = [];
+      const wakes: Array<ProviderContinuationRequests.ProviderContinuationRequest> = [];
+      let closed = 0;
+      let startShell = false;
+      let report: (event: CursorAgentSdk.CursorBackgroundShellEvent) => Effect.Effect<void> = () =>
+        Effect.void;
+      const shell = { id: "1", pid: 10, command: "sleep 60" };
+      const runner = makeCursorRunner({
+        agentId: "native-cursor-env",
+        onSend: Effect.fn("CursorEnv.onSend")(function* ({ input, agentId, runId }) {
+          report = input.onBackgroundShell!;
+          if (startShell) {
+            yield* report({ ...shell, type: "started", stop: () => {} });
+            yield* report({ ...shell, id: "2", type: "started", stop: () => {} });
+          }
+          startShell = false;
+          return {
+            agentId,
+            runId,
+            wait: Effect.succeed(cursorRunResult("finished", { id: runId })),
+            cancel: Effect.void,
+          };
+        }),
+      });
+      const { harness, thread } = yield* openCursorHarness({
+        runtimePolicy: login("token-1", "work"),
+        continuationRequests: {
+          offer: (request) => Effect.sync(() => wakes.push(request)),
+          take: Effect.never,
+        },
+        open: (input) =>
+          runner.open(input).pipe(
+            Effect.map((session) => {
+              opened.push(
+                ProviderAdapter.runtimePolicyEnvironment({ environment: input.env ?? {} }).GH_TOKEN,
+              );
+              return { ...session, close: Effect.sync(() => void (closed += 1)) };
+            }),
+          ),
+      });
+
+      yield* thread.turn("same token");
+      assert.deepEqual(opened, ["token-1"]);
+      yield* thread.turn("renewed", { runtimePolicy: login("token-2", "work") });
+      // Reads outside a turn carry the session's opening policy and keep the live agent.
+      yield* harness.session.resumeThread({ providerThread: thread.currentProviderThread() });
+      assert.deepEqual(opened, ["token-1", "token-2"]);
+      assert.equal(closed, 1);
+
+      startShell = true;
+      yield* thread.turn("start a shell", { runtimePolicy: login("token-2", "work") });
+      yield* thread.turn("renewed again", { runtimePolicy: login("token-3", "work") });
+      const endShell = (id: string, stopped: boolean) =>
+        report({ ...shell, id, type: "ended", stopped, exitCode: 0, outputPath: undefined });
+      const notification = {
+        runtimePolicy: login("token-4", "home"),
+        createdBy: "agent",
+        creationSource: "server",
+      } as const;
+      // Nobody resends the wake for a finished shell, so it runs on the open agent.
+      yield* endShell("2", false);
+      yield* thread.turn(wakes[0]!.detail!, { ...notification, messageId: wakes[0]!.messageId! });
+      // Other notifications, such as delegated results, wait for the new account.
+      const refused = yield* Effect.flip(thread.startTurn("other account", notification));
+      assert.equal(makeProviderFailure({ cause: refused }).code, "background_work_running");
+      assert.deepEqual(opened, ["token-1", "token-2"]);
+      assert.equal(closed, 1);
+
+      yield* endShell("1", true);
+      yield* thread.turn("other account", { runtimePolicy: login("token-4", "home") });
+      assert.deepEqual(opened, ["token-1", "token-2", "token-4"]);
     }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
   );
 });
