@@ -3966,7 +3966,7 @@ const resolveClaudeForkUpToMessageId = Effect.fn("ClaudeAdapter.resolveForkUpToM
       if (reads > 0 && !stopped) break;
       const cursor = claudeTurnCursor(previous);
       if (cursor !== null) return cursor;
-      if (!stopped || reads === 4 || input.readEarlierTurn === undefined) break;
+      if (!stopped || reads === 19 || input.readEarlierTurn === undefined) break;
       const earlier = yield* input.readEarlierTurn(previous);
       turn = previous;
       message = earlier.messages.find(({ role }) => role === "user");

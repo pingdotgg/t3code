@@ -5790,15 +5790,18 @@ it.layer(layerSharedApplicationDataPlaneTest)("workflow agent steps", (it) => {
       ),
   );
 
-  it.effect("starts a step without a model on a visible one when the default is hidden", () =>
+  it.effect.each([
+    { name: "hidden", savedDefault: "hidden" },
+    { name: "missing", savedDefault: undefined },
+  ])("starts a step without a model on a visible one when the default is $name", (scenario) =>
     Effect.gen(function* () {
       const projects = yield* ProjectService.ProjectService;
       const orchestrator = yield* Orchestrator.OrchestratorV2;
-      const projectId = ProjectId.make("workflow-hidden-default");
+      const projectId = ProjectId.make(`workflow-${scenario.name}-default`);
       yield* projects.create({
         commandId: CommandId.make(`${projectId}:project`),
         projectId,
-        title: "Workflow hidden default",
+        title: `Workflow ${scenario.name} default`,
         workspaceRoot: `/tmp/${projectId}`,
       });
       const { instanceId } = modelSelection;
@@ -5823,8 +5826,8 @@ it.layer(layerSharedApplicationDataPlaneTest)("workflow agent steps", (it) => {
       const turn = yield* Effect.gen(function* () {
         const agents = yield* WorkflowAgents;
         return yield* agents.start({
-          key: "workflow-hidden-default/step/0",
-          origin: { runId: "workflow-hidden-default", workflow: "hidden", step: "step" },
+          key: `workflow-${scenario.name}-default/step/0`,
+          origin: { runId: `workflow-${scenario.name}-default`, workflow: "hidden", step: "step" },
           title: "Step",
           prompt: "Do the step.",
           outputSchema: undefined,
@@ -5848,7 +5851,9 @@ it.layer(layerSharedApplicationDataPlaneTest)("workflow agent steps", (it) => {
                   })),
                 ).pipe(Layer.provide(ProviderRegistry.layerEmpty)),
                 ServerSettings.layerTest({
-                  defaultModelSelection: { instanceId, model: "hidden" },
+                  ...(scenario.savedDefault === undefined
+                    ? {}
+                    : { defaultModelSelection: { instanceId, model: scenario.savedDefault } }),
                   providerModelPreferences: {
                     [instanceId]: { hiddenModels: ["hidden"], modelOrder: [] },
                   },
