@@ -53,6 +53,7 @@ describe("createThreadRowPermissionsAtom", () => {
     const moveB = Atom.make(false);
 
     const permissionsAtom = createThreadRowPermissionsAtom({
+      launchFreshAtom: Atom.make(true),
       environmentIdsAtom: environmentIds,
       configsAtom: configs,
       sessionStateAtom: (id) => (id === ENV_A ? sessionA : sessionB),
@@ -97,5 +98,46 @@ describe("createThreadRowPermissionsAtom", () => {
       canGroupThreads: false,
     });
     expect(deniedB.get(ENV_A)).toBe(granted.get(ENV_A));
+  });
+
+  it("asks for no session until the launch is fresh, then follows each of them", () => {
+    const registry = AtomRegistry.make();
+    const launchFreshAtom = Atom.make(false);
+    const reads = new Set<string>();
+    const reading = <A>(name: string, value: A) =>
+      Atom.family((id: EnvironmentId) =>
+        Atom.make(() => {
+          reads.add(`${name}:${id}`);
+          return value;
+        }),
+      );
+    const permissionsAtom = createThreadRowPermissionsAtom({
+      launchFreshAtom,
+      environmentIdsAtom: Atom.make([ENV_A, ENV_B]),
+      configsAtom: Atom.make(new Map([[ENV_A, serverConfig({ guestSharingEnabled: true })]])),
+      sessionStateAtom: reading(
+        "session",
+        AsyncResult.success(sessionState([AuthOrchestrationOperateScope])),
+      ),
+      guestSharePermissionAtom: reading("share", true),
+      moveThreadPermissionAtom: reading("move", true),
+    });
+    const unmount = registry.mount(permissionsAtom);
+
+    expect([...registry.get(permissionsAtom).values()]).toEqual([
+      DEFAULT_THREAD_ROW_PERMISSIONS,
+      DEFAULT_THREAD_ROW_PERMISSIONS,
+    ]);
+    expect(reads.size).toBe(0);
+
+    registry.set(launchFreshAtom, true);
+    expect(registry.get(permissionsAtom).get(ENV_A)).toMatchObject({
+      canOperateThread: true,
+      triageOnly: false,
+      canShareWithGuest: true,
+      canMoveThreads: true,
+    });
+    expect(reads.size).toBe(6);
+    unmount();
   });
 });

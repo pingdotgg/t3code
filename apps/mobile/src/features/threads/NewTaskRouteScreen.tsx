@@ -51,6 +51,7 @@ import { useWorkspaceState } from "../../state/workspace";
 
 import { useIncomingShare } from "../sharing/IncomingShareProvider";
 import { useNewTaskFlow } from "./new-task-flow-provider";
+import { useNewTaskProjectScopes } from "./use-new-task-project-scopes";
 import {
   filterProjectScopes,
   getProjectScopeSelectionTarget,
@@ -198,7 +199,8 @@ function NewTaskChooserScreen({ route }: StaticScreenProps<NewTaskRouteParams | 
   const projects = useProjects();
   const threads = useThreadShells();
   const [searchText, setSearchText] = useState("");
-  const { projectScopes, selectedEnvironmentId, setProject } = useNewTaskFlow();
+  const { selectedEnvironmentId, setProject } = useNewTaskFlow();
+  const projectScopes = useNewTaskProjectScopes();
   const environmentId = route.params?.environmentId ?? null;
   const { sidebarProjectGroupingMode } = useMobileProjectGroupingSettings();
   const { environments, state: workspaceState } = useWorkspaceState();
