@@ -29,6 +29,27 @@ export interface ClientCacheSummaryRow {
   readonly payloadBytes: number;
 }
 
+export interface ClientCacheRow {
+  readonly kind: ClientCacheKind;
+  readonly cacheKey: string;
+  readonly schemaVersion: number;
+  readonly payload: string;
+}
+
+export interface StoredCacheRow {
+  readonly payload: string;
+  /** When it was written, which tells one write of the row from another. */
+  readonly updatedAt: number;
+}
+
+/** What the thread list draws before an environment's full shell and config are read. */
+export interface HomeRow {
+  readonly environmentId: EnvironmentId;
+  readonly payload: string;
+  /** JSON of `[hideTaggedThreads, hiddenThreadTags, threadGroupsEnabled]`, null where not set. */
+  readonly listSettings: string;
+}
+
 export interface StoredPreferencesJson {
   readonly payload: string;
   readonly updatedAt: number;
@@ -84,6 +105,24 @@ export class MobileDatabase extends Context.Service<
       kind: ClientCacheKind,
       cacheKey: string,
     ) => Effect.Effect<Option.Option<string>, MobileDatabaseError>;
+    readonly loadCacheRow: (
+      environmentId: EnvironmentId,
+      kind: ClientCacheKind,
+      cacheKey: string,
+    ) => Effect.Effect<Option.Option<StoredCacheRow>, MobileDatabaseError>;
+    /**
+     * Reads a row with the next group of startup rows. The first `loadCache` of it takes the
+     * result, unless the environment's rows of that kind changed since.
+     */
+    readonly readAhead: (
+      environmentId: EnvironmentId,
+      kind: ClientCacheKind,
+      cacheKey: string,
+    ) => void;
+    /** Goes up by one when a write or clear of these rows is asked for, and again when it ends. */
+    readonly cacheRevision: (environmentId: EnvironmentId, kind: ClientCacheKind) => number;
+    /** Goes up by one when a clear of all the environment's rows is asked for. */
+    readonly clearCount: (environmentId: EnvironmentId) => number;
     readonly listCache: (
       kind: ClientCacheKind,
     ) => Effect.Effect<ReadonlyArray<string>, MobileDatabaseError>;
@@ -93,6 +132,23 @@ export class MobileDatabase extends Context.Service<
       cacheKey: string,
       schemaVersion: number,
       payload: string | Uint8Array,
+    ) => Effect.Effect<void, MobileDatabaseError>;
+    /**
+     * Writes the rows of one environment together, with one `updatedAt`, and returns true. Writes
+     * none and returns false when its `clearCount` is no longer `clearsBefore`: a caller that waits
+     * or encodes first takes the count before that, so that it cannot bring back what was cleared.
+     */
+    readonly saveCaches: (
+      environmentId: EnvironmentId,
+      rows: ReadonlyArray<ClientCacheRow>,
+      clearsBefore: number,
+    ) => Effect.Effect<boolean, MobileDatabaseError>;
+    /** Writes the home row of the shell written at `shellUpdatedAt`, if that one is still stored. */
+    readonly addHomeRow: (
+      environmentId: EnvironmentId,
+      schemaVersion: number,
+      payload: string,
+      shellUpdatedAt: number,
     ) => Effect.Effect<void, MobileDatabaseError>;
     readonly removeCache: (
       environmentId: EnvironmentId,
@@ -133,18 +189,133 @@ function openSqliteDatabase(): Promise<SQLiteDatabase> {
   }
 }
 
+// Metro only: Node has no `require` here, and the caller then goes without the rows.
+const openSqliteDatabaseSync = () =>
+  (require("expo-sqlite") as typeof import("expo-sqlite")).openDatabaseSync(DATABASE_NAME);
+
+let databaseReady: Promise<unknown> | undefined;
+
+// The kind is `shell`, since an older app version cannot list a kind it does not know.
+const SHELL_KEY = "snapshot";
+export const HOME_KEY = "home";
+
+/**
+ * Blocks the JS thread to read one small row per environment before the first screen draws.
+ * Shares the connection `MobileDatabase` opens. Empty when the rows cannot be read. Leaves out a
+ * row whose shell was written or deleted without it, as an older app version does.
+ */
+export function readHomeRowsSync(
+  environmentIds: ReadonlyArray<EnvironmentId>,
+  schemaVersion: number,
+  open: () => Pick<SQLiteDatabase, "getAllSync" | "closeAsync"> = openSqliteDatabaseSync,
+): ReadonlyArray<HomeRow> {
+  if (environmentIds.length === 0) return [];
+  try {
+    const database = open();
+    try {
+      // `updated_at` comes after the payload, so without the index SQLite reads each whole shell.
+      // Without a readable config nothing says which threads to hide, and `json_extract` would fail
+      // the query for every environment.
+      return database.getAllSync<HomeRow>(
+        `SELECT home.environment_id AS environmentId, home.payload,
+           json_extract(
+             config.payload,
+             '$.config.settings.hideTaggedThreads',
+             '$.config.settings.hiddenThreadTags',
+             '$.config.settings.threadGroupsEnabled'
+           ) AS listSettings
+         FROM client_cache AS home
+         CROSS JOIN client_cache AS shell INDEXED BY client_cache_environment_updated
+           ON shell.environment_id = home.environment_id AND shell.updated_at = home.updated_at
+           AND shell.kind = 'shell' AND shell.cache_key = '${SHELL_KEY}'
+         CROSS JOIN client_cache AS config
+           ON config.environment_id = home.environment_id
+           AND config.kind = 'server-config' AND config.cache_key = 'config'
+           AND json_valid(config.payload)
+         WHERE home.environment_id IN (${environmentIds.map(() => "?").join(", ")})
+           AND home.kind = 'shell' AND home.cache_key = '${HOME_KEY}' AND home.schema_version = ?`,
+        ...environmentIds,
+        schemaVersion,
+      );
+    } finally {
+      // Closing before the shared connection has its other owner would really close it.
+      const close = () => database.closeAsync().catch(() => undefined);
+      void (databaseReady ?? Promise.resolve()).then(close, close);
+    }
+  } catch {
+    return [];
+  }
+}
+
+/** At launch every environment reads these at the same time. */
+const GROUPED_KINDS: ReadonlySet<ClientCacheKind> = new Set(["shell", "server-config"]);
+
+interface GroupedRead {
+  readonly params: readonly [EnvironmentId, ClientCacheKind, string];
+  readonly resolve: (row: StoredCacheRow | undefined) => void;
+  readonly reject: (cause: unknown) => void;
+}
+
+/**
+ * Answers reads that arrive together with one query. Reads that arrive while it runs share the
+ * next one. Each query crosses to the native thread four times, and a busy JS thread delays each.
+ */
+function makeGroupedReads(
+  ready: Promise<unknown>,
+  query: (sql: string, params: ReadonlyArray<string>) => Promise<ReadonlyArray<unknown>>,
+) {
+  let waiting: Array<GroupedRead> = [];
+  let running = false;
+  const run = async () => {
+    running = true;
+    // Reads that arrive while the database opens, or later in this turn, join the group.
+    await ready;
+    while (waiting.length > 0) {
+      const group = waiting;
+      waiting = [];
+      try {
+        const rows = (await query(
+          // CROSS JOIN looks up each wanted row by primary key and never scans the table.
+          `WITH wanted(position, environment_id, kind, cache_key) AS (
+             VALUES ${group.map((_, position) => `(${position}, ?, ?, ?)`).join(", ")}
+           )
+           SELECT wanted.position, cache.payload, cache.updated_at AS updatedAt
+           FROM wanted CROSS JOIN client_cache AS cache
+             ON cache.environment_id = wanted.environment_id
+             AND cache.kind = wanted.kind AND cache.cache_key = wanted.cache_key`,
+          group.flatMap(({ params }) => params),
+        )) as ReadonlyArray<StoredCacheRow & { readonly position: number }>;
+        const byPosition = new Map(rows.map((row) => [row.position, row]));
+        group.forEach((read, position) => read.resolve(byPosition.get(position)));
+      } catch (cause) {
+        for (const read of group) read.reject(cause);
+      }
+    }
+    running = false;
+  };
+  return (...params: GroupedRead["params"]) => {
+    const row = new Promise<StoredCacheRow | undefined>((resolve, reject) => {
+      waiting.push({ params, resolve, reject });
+      if (!running) void run();
+    });
+    // Whoever waits for it still sees the failure.
+    row.catch(() => undefined);
+    return row;
+  };
+}
+
 type DatabaseReady =
   | { readonly _tag: "Success"; readonly database: SQLiteDatabase }
   | { readonly _tag: "Failure"; readonly error: MobileDatabaseError };
 
-const makeLazy = Effect.gen(function* () {
+const makeLazy = Effect.fnUntraced(function* (open: () => Promise<SQLiteDatabase>) {
   let closed = false;
   let openedDatabase: SQLiteDatabase | null = null;
 
   const readyPromise: Promise<DatabaseReady> = (async (): Promise<DatabaseReady> => {
     let database: SQLiteDatabase;
     try {
-      database = await openSqliteDatabase();
+      database = await open();
     } catch (cause) {
       return { _tag: "Failure", error: databaseError("open")(cause) };
     }
@@ -189,6 +360,8 @@ const makeLazy = Effect.gen(function* () {
     }
   })();
 
+  databaseReady = readyPromise;
+
   yield* Effect.addFinalizer(() =>
     Effect.promise(async () => {
       closed = true;
@@ -215,26 +388,121 @@ const makeLazy = Effect.gen(function* () {
       ),
     );
 
+  const counter = () => {
+    const counts = new Map<string, number>();
+    return {
+      add: (scope: string) => counts.set(scope, (counts.get(scope) ?? 0) + 1),
+      total: (...scopes: ReadonlyArray<string>) =>
+        scopes.reduce((total, scope) => total + (counts.get(scope) ?? 0), 0),
+    };
+  };
+  const ALL = "";
+  const changes = counter();
+  const clears = counter();
+  const cacheRevision = (environmentId: EnvironmentId, kind: ClientCacheKind) =>
+    changes.total(ALL, environmentId, `${environmentId}:${kind}`);
+  const clearCount = (environmentId: EnvironmentId) => clears.total(ALL, environmentId);
+
+  let lastWrite: Promise<unknown> = readyPromise;
+  /**
+   * Runs one write at a time, in the order they were asked for. Each crosses to the native threads
+   * several times, so two at once could end in the other order, and a save land behind a clear.
+   * Returns false when `run` does, without having written.
+   */
+  const write = (
+    operation: typeof MobileDatabaseOperation.Type,
+    scopes: ReadonlyArray<string>,
+    run: (database: SQLiteDatabase) => Promise<unknown>,
+  ): Effect.Effect<boolean, MobileDatabaseError> =>
+    Effect.suspend(() => {
+      scopes.forEach(changes.add);
+      const written = lastWrite.then(async () => {
+        try {
+          const ready = await readyPromise;
+          // `withDatabase` reports why it did not open.
+          return ready._tag === "Success" && (await run(ready.database)) !== false;
+        } finally {
+          // A failed write can still have reached the disk, so that counts too.
+          scopes.forEach(changes.add);
+        }
+      });
+      lastWrite = written.catch(() => undefined);
+      return withDatabase(operation, () => written);
+    });
+  const clear = (scope: string, run: (database: SQLiteDatabase) => Promise<unknown>) =>
+    Effect.suspend(() => {
+      clears.add(scope);
+      return write(scope === ALL ? "clear-all-caches" : "clear-environment-cache", [scope], run);
+    }).pipe(Effect.asVoid);
+
+  const readGrouped = makeGroupedReads(readyPromise, async (sql, params) => {
+    const ready = await readyPromise;
+    // `withDatabase` reports why it did not open.
+    if (ready._tag === "Failure") return [];
+    return ready.database.getAllAsync(sql, ...params);
+  });
+  const ahead = new Map<
+    string,
+    { readonly revision: number; readonly row: Promise<StoredCacheRow | undefined> }
+  >();
+
+  const loadCacheRow = Effect.fn("MobileDatabase.loadCacheRow")(function* (
+    environmentId: EnvironmentId,
+    kind: ClientCacheKind,
+    cacheKey: string,
+  ) {
+    if (GROUPED_KINDS.has(kind)) {
+      const key = `${environmentId}:${kind}:${cacheKey}`;
+      const early = ahead.get(key);
+      ahead.delete(key);
+      const row =
+        early?.revision === cacheRevision(environmentId, kind)
+          ? early.row
+          : readGrouped(environmentId, kind, cacheKey);
+      return Option.fromNullishOr(yield* withDatabase("load-cache", () => row));
+    }
+    const now = yield* Clock.currentTimeMillis;
+    const row = yield* withDatabase("load-cache", async (database) => {
+      const stored = await database.getFirstAsync<{
+        readonly payload: string | Uint8Array;
+        readonly updatedAt: number;
+      }>(
+        `SELECT payload, updated_at AS updatedAt
+               FROM client_cache
+               WHERE environment_id = ? AND kind = ? AND cache_key = ?
+                 AND (kind != 'pull-request' OR updated_at >= ?)`,
+        environmentId,
+        kind,
+        cacheKey,
+        now - 30 * 24 * 60 * 60_000,
+      );
+      if (!stored) return null;
+      const payload =
+        stored.payload instanceof Uint8Array
+          ? await decompressText(stored.payload)
+          : stored.payload;
+      return payload === null ? null : { payload, updatedAt: stored.updatedAt };
+    });
+    return Option.fromNullOr(row);
+  });
+
   return {
     readyPromise,
     service: MobileDatabase.of({
-      loadCache: Effect.fn("MobileDatabase.loadCache")(function* (environmentId, kind, cacheKey) {
-        const now = yield* Clock.currentTimeMillis;
-        const payload = yield* withDatabase("load-cache", async (database) => {
-          const row = await database.getFirstAsync<{ readonly payload: string | Uint8Array }>(
-            `SELECT payload
-                   FROM client_cache
-                   WHERE environment_id = ? AND kind = ? AND cache_key = ?
-                     AND (kind != 'pull-request' OR updated_at >= ?)`,
-            environmentId,
-            kind,
-            cacheKey,
-            now - 30 * 24 * 60 * 60_000,
-          );
-          return row?.payload instanceof Uint8Array ? decompressText(row.payload) : row?.payload;
-        });
-        return Option.fromNullishOr(payload);
-      }),
+      cacheRevision,
+      clearCount,
+      readAhead: (environmentId, kind, cacheKey) => {
+        const key = `${environmentId}:${kind}:${cacheKey}`;
+        if (ahead.has(key)) return;
+        const row = readGrouped(environmentId, kind, cacheKey);
+        ahead.set(key, { revision: cacheRevision(environmentId, kind), row });
+      },
+      loadCacheRow,
+      loadCache: Effect.fn("MobileDatabase.loadCache")((environmentId, kind, cacheKey) =>
+        loadCacheRow(environmentId, kind, cacheKey).pipe(
+          Effect.map(Option.map(({ payload }) => payload)),
+        ),
+      ),
       listCache: Effect.fn("MobileDatabase.listCache")((kind) =>
         withDatabase("list-cache", (database) =>
           database.getAllAsync<{ readonly payload: string }>(
@@ -245,7 +513,7 @@ const makeLazy = Effect.gen(function* () {
       ),
       saveCache: Effect.fn("MobileDatabase.saveCache")(
         (environmentId, kind, cacheKey, schemaVersion, payload) =>
-          withDatabase("save-cache", async (database) => {
+          write("save-cache", [`${environmentId}:${kind}`], async (database) => {
             // Bound offline PR caches to 32 MiB and 256 responses per environment; reject huge diffs that would evict everything.
             if (
               kind === "pull-request" &&
@@ -292,8 +560,57 @@ const makeLazy = Effect.gen(function* () {
             await save(database);
           }).pipe(Effect.asVoid),
       ),
+      saveCaches: Effect.fn("MobileDatabase.saveCaches")((environmentId, rows, clearsBefore) =>
+        write(
+          "save-cache",
+          rows.map(({ kind }) => `${environmentId}:${kind}`),
+          async (database) => {
+            if (clearCount(environmentId) !== clearsBefore) return false;
+            const now = Date.now();
+            return database.runAsync(
+              `INSERT INTO client_cache
+                 (environment_id, kind, cache_key, schema_version, payload, updated_at)
+               VALUES ${rows.map(() => "(?, ?, ?, ?, ?, ?)").join(", ")}
+               ON CONFLICT (environment_id, kind, cache_key) DO UPDATE SET
+                 schema_version = excluded.schema_version,
+                 payload = excluded.payload,
+                 updated_at = excluded.updated_at`,
+              ...rows.flatMap((row) => [
+                environmentId,
+                row.kind,
+                row.cacheKey,
+                row.schemaVersion,
+                row.payload,
+                now,
+              ]),
+            );
+          },
+        ),
+      ),
+      addHomeRow: Effect.fn("MobileDatabase.addHomeRow")(
+        (environmentId, schemaVersion, payload, shellUpdatedAt) =>
+          write("save-cache", [`${environmentId}:shell`], (database) =>
+            database.runAsync(
+              // SQLite checks the shell in the statement that writes, so nothing can come between.
+              `INSERT INTO client_cache
+                 (environment_id, kind, cache_key, schema_version, payload, updated_at)
+               SELECT environment_id, kind, '${HOME_KEY}', ?, ?, updated_at
+               FROM client_cache INDEXED BY client_cache_environment_updated
+               WHERE environment_id = ? AND updated_at = ?
+                 AND kind = 'shell' AND cache_key = '${SHELL_KEY}'
+               ON CONFLICT (environment_id, kind, cache_key) DO UPDATE SET
+                 schema_version = excluded.schema_version,
+                 payload = excluded.payload,
+                 updated_at = excluded.updated_at`,
+              schemaVersion,
+              payload,
+              environmentId,
+              shellUpdatedAt,
+            ),
+          ).pipe(Effect.asVoid),
+      ),
       removeCache: Effect.fn("MobileDatabase.removeCache")((environmentId, kind, cacheKey) =>
-        withDatabase("remove-cache", (database) =>
+        write("remove-cache", [`${environmentId}:${kind}`], (database) =>
           database.runAsync(
             `DELETE FROM client_cache
                    WHERE environment_id = ? AND kind = ? AND cache_key = ?`,
@@ -304,7 +621,7 @@ const makeLazy = Effect.gen(function* () {
         ).pipe(Effect.asVoid),
       ),
       clearCacheKind: Effect.fn("MobileDatabase.clearCacheKind")((environmentId, kind) =>
-        withDatabase("clear-cache-kind", (database) =>
+        write("clear-cache-kind", [`${environmentId}:${kind}`], (database) =>
           database.runAsync(
             "DELETE FROM client_cache WHERE environment_id = ? AND kind = ?",
             environmentId,
@@ -313,13 +630,11 @@ const makeLazy = Effect.gen(function* () {
         ).pipe(Effect.asVoid),
       ),
       clearEnvironmentCache: Effect.fn("MobileDatabase.clearEnvironmentCache")((environmentId) =>
-        withDatabase("clear-environment-cache", (database) =>
+        clear(environmentId, (database) =>
           database.runAsync("DELETE FROM client_cache WHERE environment_id = ?", environmentId),
-        ).pipe(Effect.asVoid),
+        ),
       ),
-      clearAllCaches: withDatabase("clear-all-caches", (database) =>
-        database.runAsync("DELETE FROM client_cache"),
-      ).pipe(Effect.asVoid),
+      clearAllCaches: clear(ALL, (database) => database.runAsync("DELETE FROM client_cache")),
       inspectCaches: withDatabase("inspect-caches", (database) =>
         database.getAllAsync<unknown>(`
               SELECT
@@ -368,13 +683,15 @@ const makeLazy = Effect.gen(function* () {
   };
 });
 
-export const make = makeLazy.pipe(
-  Effect.flatMap(({ readyPromise, service }) =>
-    Effect.promise(() => readyPromise).pipe(Effect.as(service)),
-  ),
-);
+/** Waits until the database is open, which `layer` does not. */
+export const make = (open: () => Promise<SQLiteDatabase>) =>
+  makeLazy(open).pipe(
+    Effect.flatMap(({ readyPromise, service }) =>
+      Effect.promise(() => readyPromise).pipe(Effect.as(service)),
+    ),
+  );
 
 export const layer = Layer.effect(
   MobileDatabase,
-  makeLazy.pipe(Effect.map(({ service }) => service)),
+  makeLazy(openSqliteDatabase).pipe(Effect.map(({ service }) => service)),
 );

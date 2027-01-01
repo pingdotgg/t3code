@@ -131,11 +131,36 @@ function createEnvironmentShellProgressAtoms(
   };
 }
 
+/**
+ * Shows `placeholders`' state until the environment's own shell is read, then never again: a later
+ * empty state is a removed environment. The map gives up each entry once it has been replaced.
+ */
+const withPlaceholder = <E>(
+  live: Atom.Atom<AsyncResult.AsyncResult<EnvironmentShellState, E>>,
+  placeholders: Atom.Atom<Map<EnvironmentId, EnvironmentShellState>>,
+  environmentId: EnvironmentId,
+) =>
+  Atom.readable(
+    (get): AsyncResult.AsyncResult<EnvironmentShellState, E> => {
+      const result = get(live);
+      const states = get(placeholders);
+      const unread =
+        !AsyncResult.isFailure(result) &&
+        AsyncResult.getOrElse(result, () => EMPTY_SHELL_STATE) === EMPTY_SHELL_STATE;
+      if (!unread) states.delete(environmentId);
+      const placeholder = states.get(environmentId);
+      return placeholder === undefined ? result : AsyncResult.success(placeholder);
+    },
+    (refresh) => refresh(live),
+  );
+
+/** `placeholders` holds states to show before the environments' own shells are read. */
 export function createEnvironmentShellAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentShells.EnvironmentShells | R, E>,
+  placeholders?: Atom.Atom<Map<EnvironmentId, EnvironmentShellState>>,
 ) {
-  const stateAtom = Atom.family((environmentId: EnvironmentId) =>
-    groupUpdates(
+  const stateAtom = Atom.family((environmentId: EnvironmentId) => {
+    const live = groupUpdates(
       runtime.atom(
         Stream.unwrap(
           Effect.map(EnvironmentShells.EnvironmentShells, (shells) =>
@@ -146,8 +171,9 @@ export function createEnvironmentShellAtoms<R, E>(
           initialValue: EMPTY_SHELL_STATE,
         },
       ),
-    ),
-  );
+    );
+    return placeholders === undefined ? live : withPlaceholder(live, placeholders, environmentId);
+  });
 
   const stateValueAtom = Atom.family((environmentId: EnvironmentId) =>
     Atom.make((get) =>

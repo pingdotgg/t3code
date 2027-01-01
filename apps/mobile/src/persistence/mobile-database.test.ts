@@ -1,49 +1,229 @@
+import type { SQLiteDatabase } from "expo-sqlite";
 import { describe, expect, it } from "@effect/vitest";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import { vi } from "vite-plus/test";
 
-const openDatabaseAsync = vi.hoisted(() => vi.fn());
-
-vi.mock("expo-sqlite", () => ({ openDatabaseAsync }));
-
 import * as MobileDatabase from "./mobile-database";
+import { makeSqliteTestDatabase } from "./mobile-database.testkit";
+
+const openTestDatabase = Effect.fn("openTestDatabase")(function* (
+  options?: Parameters<typeof makeSqliteTestDatabase>[0],
+) {
+  const { database: native, ...made } = yield* Effect.promise(() =>
+    makeSqliteTestDatabase(options),
+  );
+  return { ...made, database: yield* MobileDatabase.make(async () => native) };
+});
+
+describe("startup cache rows", () => {
+  const machines = Array.from({ length: 20 }, (_, index) => EnvironmentId.make(`machine-${index}`));
+  const [first, second, third] = machines as [EnvironmentId, EnvironmentId, EnvironmentId];
+  const row = (kind: "shell" | "server-config", cacheKey: string, payload: string) => ({
+    kind,
+    cacheKey,
+    schemaVersion: 1,
+    payload,
+  });
+  const shellRows = (payload: string) => [
+    row("shell", "snapshot", payload),
+    row("shell", "home", `home of ${payload}`),
+  ];
+  const configRow = (settings: object) =>
+    row("server-config", "config", JSON.stringify({ config: { settings } }));
+
+  it.effect("reads the shells and configs of every machine with one lookup query", () =>
+    Effect.gen(function* () {
+      const queries: Array<string> = [];
+      const { sqlite, database } = yield* openTestDatabase({ queries });
+      for (const id of machines.slice(1)) {
+        yield* database.saveCaches(id, [row("shell", "snapshot", `shell ${id}`)], 0);
+        yield* database.saveCache(id, "server-config", "config", 1, `config ${id}`);
+      }
+      queries.length = 0;
+
+      const load = (kind: "shell" | "server-config", cacheKey: string) =>
+        Effect.forEach(machines, (id) => database.loadCache(id, kind, cacheKey), {
+          concurrency: "unbounded",
+        });
+      for (const id of machines) database.readAhead(id, "server-config", "config");
+      const shells = yield* load("shell", "snapshot");
+      const configs = yield* load("server-config", "config");
+      expect(shells.map(Option.getOrNull)).toEqual(
+        machines.map((id, index) => (index === 0 ? null : `shell ${id}`)),
+      );
+      expect(configs.map(Option.getOrNull)).toEqual(
+        machines.map((id, index) => (index === 0 ? null : `config ${id}`)),
+      );
+      expect(queries).toHaveLength(1);
+      const plan = sqlite
+        .prepare(`EXPLAIN QUERY PLAN ${queries[0]}`)
+        .all(...machines.flatMap(() => ["", "", "", "", "", ""]))
+        .map((step) => String(step.detail));
+      expect(plan).toContainEqual(expect.stringMatching(/^SEARCH cache USING PRIMARY KEY/));
+      expect(plan).not.toContainEqual(expect.stringMatching(/^SCAN cache/));
+    }),
+  );
+
+  it.effect("does not give out a row that was read before a write or a clear", () =>
+    Effect.gen(function* () {
+      const { database } = yield* openTestDatabase();
+      const load = (id: EnvironmentId) => database.loadCache(id, "server-config", "config");
+      for (const id of [first, second]) {
+        yield* database.saveCache(id, "server-config", "config", 1, "old");
+        database.readAhead(id, "server-config", "config");
+      }
+      // Let the early reads finish.
+      yield* database.loadCache(first, "shell", "snapshot");
+      yield* database.saveCache(first, "server-config", "config", 1, "new");
+      expect(yield* load(first)).toEqual(Option.some("new"));
+
+      const revision = database.cacheRevision(second, "server-config");
+      yield* database.saveCaches(second, shellRows("{}"), 0);
+      expect(database.cacheRevision(second, "server-config")).toBe(revision);
+      yield* database.clearAllCaches;
+      expect(database.cacheRevision(second, "server-config")).toBe(revision + 2);
+      expect(yield* load(second)).toEqual(Option.none());
+    }),
+  );
+
+  it.effect("writes in the order asked, and nothing that was encoded before a clear", () =>
+    Effect.gen(function* () {
+      const started = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
+      const { sqlite, database } = yield* openTestDatabase({
+        // The first write is on its way to SQLite when the others are asked for.
+        hold: (sql) => {
+          if (!sql.includes("INSERT")) return undefined;
+          started.resolve();
+          return release.promise;
+        },
+      });
+      const clears = database.clearCount(first);
+      const fork = Effect.forkChild({ startImmediately: true });
+      const saved = yield* database.saveCaches(first, shellRows("before"), clears).pipe(fork);
+      yield* Effect.promise(() => started.promise);
+      const cleared = yield* database.clearEnvironmentCache(first).pipe(fork);
+      const late = yield* database.saveCaches(first, shellRows("late"), clears).pipe(fork);
+      const other = yield* database.saveCaches(second, shellRows("other"), 0).pipe(fork);
+      // Time for a clear that does not wait its turn.
+      yield* database.loadCache(first, "shell", "snapshot");
+      release.resolve();
+      yield* Fiber.join(saved);
+      yield* Fiber.join(cleared);
+      expect(yield* Fiber.join(late)).toBe(false);
+      expect(yield* Fiber.join(other)).toBe(true);
+      const stored = () =>
+        sqlite.prepare("SELECT DISTINCT environment_id AS id FROM client_cache").all();
+      expect(stored().map(({ id }) => id)).toEqual([second]);
+
+      const count = database.clearCount(second);
+      yield* database.clearAllCaches;
+      expect(yield* database.saveCaches(second, shellRows("late"), count)).toBe(false);
+      expect(stored()).toEqual([]);
+    }),
+  );
+
+  it.effect("reads list rows only with the shell they were saved with and a stored config", () =>
+    Effect.gen(function* () {
+      const { sqlite, openSync, database } = yield* openTestDatabase();
+      const settings = { hideTaggedThreads: true, hiddenThreadTags: ["private"] };
+      for (const id of [first, second, third]) {
+        yield* database.saveCaches(id, shellRows(id), 0);
+        yield* database.saveCaches(id, [configRow(settings)], 0);
+      }
+      const read = (ids: ReadonlyArray<EnvironmentId> = [first, second, third]) =>
+        MobileDatabase.readHomeRowsSync(ids, 1, openSync).map(({ environmentId }) => environmentId);
+      expect(MobileDatabase.readHomeRowsSync([first], 1, openSync)).toEqual([
+        {
+          environmentId: first,
+          payload: `home of ${first}`,
+          listSettings: '[true,["private"],null]',
+        },
+      ]);
+      expect(read([first, third]).sort()).toEqual([first, third]);
+      // One damaged config costs only its own environment the early rows.
+      yield* database.saveCache(second, "server-config", "config", 1, "{broken");
+      expect(read().sort()).toEqual([first, third]);
+      yield* database.saveCaches(second, [configRow(settings)], 0);
+      expect(read()).toHaveLength(3);
+      expect(MobileDatabase.readHomeRowsSync([first], 2, openSync)).toEqual([]);
+
+      // An older app version after a rollback: it writes or removes only the shell it knows.
+      sqlite
+        .prepare(
+          `UPDATE client_cache SET payload = 'newer', updated_at = updated_at + 1
+           WHERE environment_id = ? AND cache_key = 'snapshot'`,
+        )
+        .run(first);
+      yield* database.removeCache(second, "shell", "snapshot");
+      yield* database.removeCache(third, "server-config", "config");
+      expect(read()).toEqual([]);
+
+      const closeAsync = vi.fn(async () => {});
+      expect(
+        MobileDatabase.readHomeRowsSync([first], 1, () => ({
+          getAllSync: () => {
+            throw new Error("no such table: client_cache");
+          },
+          closeAsync,
+        })),
+      ).toEqual([]);
+      yield* Effect.promise(() => vi.waitFor(() => expect(closeAsync).toHaveBeenCalledOnce()));
+    }),
+  );
+
+  it.effect("never reads a whole shell to find out when it was written", () =>
+    Effect.gen(function* () {
+      const { sqlite } = yield* openTestDatabase();
+      let plan: ReadonlyArray<string> = [];
+      MobileDatabase.readHomeRowsSync([first], 1, () => ({
+        getAllSync: ((sql: string, ...args: Array<string>) => {
+          plan = sqlite
+            .prepare(`EXPLAIN QUERY PLAN ${sql}`)
+            .all(...args)
+            .map((step) => String(step.detail));
+          return [];
+        }) as never,
+        closeAsync: async () => {},
+      }));
+      expect(plan).toContainEqual(
+        expect.stringMatching(
+          /^SEARCH shell USING COVERING INDEX client_cache_environment_updated/,
+        ),
+      );
+    }),
+  );
+
+  it.effect("can still be listed by the app version before list rows, after a rollback", () =>
+    Effect.gen(function* () {
+      const { sqlite, database } = yield* openTestDatabase();
+      yield* database.saveCaches(first, shellRows("{}"), 0);
+      // That version fails to list any cache, and so to clear it, when it meets another kind.
+      const known = [
+        "shell",
+        "thread",
+        "server-config",
+        "vcs-refs",
+        "project-favicon",
+        "pull-request",
+      ];
+      const kinds = sqlite.prepare("SELECT DISTINCT kind FROM client_cache").all();
+      expect(known).toEqual(expect.arrayContaining(kinds.map(({ kind }) => kind)));
+      expect(yield* database.inspectCaches).toMatchObject([{ kind: "shell", recordCount: 2 }]);
+    }),
+  );
+});
 
 describe("offline pull request cache", () => {
-  const environmentId =
-    "cached-environment" as import("@t3tools/contracts/baseSchemas").EnvironmentId;
-  const otherEnvironment =
-    "other-environment" as import("@t3tools/contracts/baseSchemas").EnvironmentId;
-
-  async function sqliteDatabase() {
-    const { DatabaseSync } = await import("node:sqlite");
-    const sqlite = new DatabaseSync(":memory:");
-    sqlite.exec("PRAGMA user_version = 1");
-    const database = {
-      execAsync: async (sql: string) => {
-        sqlite.exec(sql);
-      },
-      runAsync: async (sql: string, ...args: Array<string | number>) =>
-        sqlite.prepare(sql).run(...args),
-      getFirstAsync: async (sql: string, ...args: Array<string | number>) =>
-        sqlite.prepare(sql).get(...args),
-      getAllAsync: async (sql: string, ...args: Array<string | number>) =>
-        sqlite.prepare(sql).all(...args),
-      withExclusiveTransactionAsync: async (run: (transaction: unknown) => Promise<void>) => {
-        await run(database);
-      },
-      closeAsync: async () => {
-        sqlite.close();
-      },
-    };
-    openDatabaseAsync.mockResolvedValueOnce(database);
-    return sqlite;
-  }
+  const environmentId = EnvironmentId.make("cached-environment");
+  const otherEnvironment = EnvironmentId.make("other-environment");
 
   it.effect("restores saved records and clears them with the environment", () =>
     Effect.gen(function* () {
-      yield* Effect.promise(sqliteDatabase);
-      const database = yield* MobileDatabase.make;
+      const { database } = yield* openTestDatabase();
       yield* database.saveCache(environmentId, "pull-request", "v1:list", 1, '{"entries":[]}');
       yield* database.saveCache(otherEnvironment, "pull-request", "v1:list", 1, "other");
       expect(yield* database.loadCache(environmentId, "pull-request", "v1:list")).toEqual(
@@ -63,8 +243,7 @@ describe("offline pull request cache", () => {
     "trims pull-request caches by expiry, count, and UTF-8 bytes without touching other scopes",
     () =>
       Effect.gen(function* () {
-        const sqlite = yield* Effect.promise(sqliteDatabase);
-        const database = yield* MobileDatabase.make;
+        const { sqlite, database } = yield* openTestDatabase();
         const now = 1_700_000_000_000;
         using _now = vi.spyOn(Date, "now").mockReturnValue(now);
 
@@ -172,13 +351,13 @@ describe("offline pull request cache", () => {
         withExclusiveTransactionAsync,
         closeAsync: async () => undefined,
       };
-      openDatabaseAsync.mockResolvedValueOnce(database).mockResolvedValueOnce(database);
+      const open = async () => database as unknown as SQLiteDatabase;
 
-      const first = yield* MobileDatabase.make;
+      const first = yield* MobileDatabase.make(open);
       yield* first.saveCache(environmentId, "shell", "snapshot", 1, '{"ok":true}');
       expect(withExclusiveTransactionAsync).toHaveBeenCalledTimes(1);
 
-      const reopened = yield* MobileDatabase.make;
+      const reopened = yield* MobileDatabase.make(open);
       expect(withExclusiveTransactionAsync).toHaveBeenCalledTimes(1);
       expect(yield* reopened.loadCache(environmentId, "shell", "snapshot")).toEqual(
         Option.some('{"ok":true}'),
