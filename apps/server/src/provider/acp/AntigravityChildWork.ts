@@ -1504,11 +1504,11 @@ interface ParentInboxSummary {
   stoppedAt: number | undefined;
 }
 
-const longParentInboxes = new Map<string, ParentInboxSummary>();
+const parentInboxes = new Map<string, ParentInboxSummary>();
 
 /**
- * Polls reread the parent's inbox, so past `MAX_MESSAGE_FILES` only files not summarized yet are
- * opened. agy writes a message file once and never edits it; a removed one starts the summary over.
+ * Polls reread the parent's inbox, so only files not summarized yet are opened. agy writes a
+ * message file once and never edits it; a removed one starts the summary over.
  */
 function parentInboxSummary(inboxPath: string, names: ReadonlyArray<string>): ParentInboxSummary {
   const fresh = (): ParentInboxSummary => ({
@@ -1516,15 +1516,18 @@ function parentInboxSummary(inboxPath: string, names: ReadonlyArray<string>): Pa
     reported: new Map(),
     stoppedAt: undefined,
   });
-  if (names.length <= MAX_MESSAGE_FILES) return fresh();
-  const known = longParentInboxes.get(inboxPath);
+  if (names.length === 0) {
+    parentInboxes.delete(inboxPath);
+    return fresh();
+  }
+  const known = parentInboxes.get(inboxPath);
   const present = known === undefined ? 0 : names.filter((name) => known.names.has(name)).length;
   const summary = known !== undefined && present === known.names.size ? known : fresh();
-  longParentInboxes.delete(inboxPath);
-  longParentInboxes.set(inboxPath, summary);
-  if (longParentInboxes.size > MAX_REMEMBERED_INBOXES) {
-    const [oldest] = longParentInboxes.keys();
-    if (oldest !== undefined) longParentInboxes.delete(oldest);
+  parentInboxes.delete(inboxPath);
+  parentInboxes.set(inboxPath, summary);
+  if (parentInboxes.size > MAX_REMEMBERED_INBOXES) {
+    const [oldest] = parentInboxes.keys();
+    if (oldest !== undefined) parentInboxes.delete(oldest);
   }
   return summary;
 }

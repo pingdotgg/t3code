@@ -1551,22 +1551,68 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
     "does not wait on a stopped swarm worker still marked working, whatever its last step",
     () =>
       Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const openSpy = yield* Effect.acquireRelease(
+          Effect.sync(() => {
+            const spy = vi.spyOn(NodeFS.promises, "open");
+            NodeModule.syncBuiltinESMExports();
+            return spy;
+          }),
+          (spy) =>
+            Effect.sync(() => {
+              spy.mockRestore();
+              NodeModule.syncBuiltinESMExports();
+            }),
+        );
+        const rootOpens = (dir: string) =>
+          openSpy.mock.calls.filter(
+            ([target]) =>
+              path.basename(path.dirname(String(target))) === "messages" &&
+              String(target).includes(ROOT) &&
+              String(target).includes(path.basename(dir)),
+          );
         for (const stoppedCase of STOPPED_CASES) {
           const active = {
             swarm: true,
             lastStep: stoppedCase.lastStep,
             childMessages: stoppedCase.childMessages ?? [],
             unread: stoppedCase.unread ?? [],
+            parentMessages: [
+              {
+                id: "prior-msg",
+                sender: `${ROOT}/task-1`,
+                priority: "MESSAGE_PRIORITY_LOW",
+                timestamp: BEFORE_STOP,
+              },
+            ],
           };
           const unconfirmed = yield* detachedChildProfile(active);
           expect(yield* childAtWork(unconfirmed), stoppedCase.name).toEqual(AT_WORK);
 
-          const stopped = { ...active, parentMessages: [stopNotice(stoppedCase.reason)] };
-          const stale = yield* detachedChildProfile(stopped);
-          expect(yield* childAtWork(stale), stoppedCase.name).toEqual(STOPPED);
+          openSpy.mockClear();
+          expect(yield* childAtWork(unconfirmed), stoppedCase.name).toEqual(AT_WORK);
+          expect(rootOpens(unconfirmed), stoppedCase.name).toHaveLength(0);
+
+          yield* fs.writeFileString(
+            path.join(
+              unconfirmed,
+              "antigravity-acp",
+              "brain",
+              ROOT,
+              ".system_generated",
+              "messages",
+              "stop-notice.json",
+            ),
+            JSON.stringify(stopNotice(stoppedCase.reason)),
+          );
+          openSpy.mockClear();
+          expect(yield* childAtWork(unconfirmed), stoppedCase.name).toEqual(STOPPED);
+          expect(rootOpens(unconfirmed), stoppedCase.name).toHaveLength(1);
 
           const woken = yield* detachedChildProfile({
-            ...stopped,
+            ...active,
+            parentMessages: [...active.parentMessages, stopNotice(stoppedCase.reason)],
             childMessages: [
               ...(stoppedCase.childMessages ?? []),
               { ...taskWake, id: "later-wake", timestamp: "2026-12-06T23:15:02Z" },
