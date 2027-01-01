@@ -98,7 +98,7 @@ import {
   secretRequestFailureMessage,
   type PastedSecretSource,
 } from "@t3tools/client-runtime/secret-request";
-import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { isTriggerAtPromptStart, serializeComposerFileLink } from "@t3tools/shared/composerTrigger";
 import {
   canFallbackLocalFileToPath,
@@ -340,7 +340,7 @@ import { toastManager } from "../ui/toast";
 import { ArrowRightIcon, BuildingIcon, PlayIcon, ReplyIcon } from "lucide-react";
 import { useNavigate } from "@tanstack/react-router";
 import { assistantCitationLabel } from "@t3tools/shared/assistantCitations";
-import { openAssistantCitation, sideChatParentId } from "../../lib/assistantCitationNavigation";
+import { openAssistantCitation } from "../../lib/assistantCitationNavigation";
 import { Button } from "../ui/button";
 import { closeOpenPopups } from "../ui/open-popups";
 import { Spinner } from "../ui/spinner";
@@ -1087,6 +1087,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   };
   const composerContextActionsBase = {
     environmentId,
+    threadRef: routeThreadRef,
     cwd: gitCwd ?? undefined,
     projectId: activeProjectId ?? undefined,
     openFile: (fileId: string) => {
@@ -3667,13 +3668,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             <button
               type="button"
               className="cursor-pointer hover:text-foreground"
-              onClick={() => {
-                const { citation } = replyTo;
-                const source = readThreadShell(
-                  scopeThreadRef(citation.environmentId, citation.threadId),
-                );
-                openAssistantCitation(navigate, citation, sideChatParentId(source));
-              }}
+              onClick={() => openAssistantCitation(navigate, replyTo.citation, routeThreadRef)}
             >
               {assistantCitationLabel(replyTo.citation)}
             </button>

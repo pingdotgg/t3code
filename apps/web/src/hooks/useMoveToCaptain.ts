@@ -20,11 +20,15 @@ import { showThreadUndoNotice } from "./showThreadUndoNotice";
 
 type Move = { readonly to: ThreadId } | { readonly from: ThreadId };
 
+/** The captains that take threads now, the newest first. */
+export const readCaptains = () =>
+  appAtomRegistry
+    .get(environmentThreadShells.listedCaptainsAtom)
+    .filter(({ environmentId }) => readEnvironmentCaptainsEnabled(environmentId));
+
 /** The captains these threads can move to now, the newest first. */
 export const readCaptainsFor = (threads: ReadonlyArray<EnvironmentThreadShell>) =>
-  captainsFor(threads, appAtomRegistry.get(environmentThreadShells.listedCaptainsAtom)).filter(
-    ({ environmentId }) => readEnvironmentCaptainsEnabled(environmentId),
-  );
+  captainsFor(threads, readCaptains());
 
 /** Moves threads to a captain, or takes them back from the one that runs them. Both can be undone. */
 export function useMoveToCaptain() {

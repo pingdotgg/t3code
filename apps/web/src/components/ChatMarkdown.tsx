@@ -328,6 +328,7 @@ interface ChatMarkdownProps {
   sourceControlContent?: boolean | undefined;
   /** The change request's repository, when it can differ from the checkout at `cwd`. */
   sourceControlMediaRepository?: string | undefined;
+  sourceControlMediaHost?: string | undefined;
   headingLevelOffset?: number | undefined;
 }
 
@@ -785,6 +786,7 @@ function useChatMarkdownState(
     headingLevelOffset = 0,
     sourceControlContent = false,
     sourceControlMediaRepository,
+    sourceControlMediaHost,
   }: ChatMarkdownProps,
   streamingBlocks: MarkdownStreamBlocks | null | undefined,
 ) {
@@ -854,6 +856,7 @@ function useChatMarkdownState(
       environmentId: environmentId ?? undefined,
       sourceControlMedia: sourceControlContent,
       sourceControlMediaRepository,
+      sourceControlMediaHost,
       httpBaseUrl:
         environmentId === null ? undefined : readPreparedConnection(environmentId)?.httpBaseUrl,
       createAssetUrl,
@@ -897,6 +900,7 @@ function useChatMarkdownState(
         environmentId: environmentId ?? undefined,
         sourceControlMedia: sourceControlContent,
         sourceControlMediaRepository,
+        sourceControlMediaHost,
         // Read the connection on click; reconnect replaces it, and subscriptions would refresh every markdown
         // context.
         httpBaseUrl:
@@ -1431,6 +1435,7 @@ function useChatMarkdownState(
     fileLinkChip,
     sourceControlContent,
     sourceControlMediaRepository,
+    sourceControlMediaHost,
     renderContextReference,
     headingLevelOffset,
     homeDirectory,
@@ -1720,7 +1725,12 @@ const CHAT_MARKDOWN_COMPONENTS = {
     const endsBlock = () => after !== undefined && CITATION_ENDS_BLOCK.test(text.slice(after));
     if (citation) {
       return (
-        <AssistantCitationEmbed citation={citation} leading={leadsBlock()} trailing={endsBlock()} />
+        <AssistantCitationEmbed
+          citation={citation}
+          threadRef={threadRef ?? null}
+          leading={leadsBlock()}
+          trailing={endsBlock()}
+        />
       );
     }
     const threadLink = href ? parseChatThreadLinkHref(href, environmentId) : null;
@@ -1845,6 +1855,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
       const canOpenInPreview =
         canOperatePreview && Boolean(threadRef && isPreviewAvailableFor(threadRef.environmentId));
       const linkChildren = <MarkdownLinkContext value>{children}</MarkdownLinkContext>;
+      if (!href) return <span id={props.id}>{linkChildren}</span>;
       const link = (
         <a
           {...props}
@@ -2100,6 +2111,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
       environmentId,
       sourceControlContent,
       sourceControlMediaRepository,
+      sourceControlMediaHost,
       homeDirectory,
       imageBaseDir,
       mediaSizes,
@@ -2213,7 +2225,12 @@ const CHAT_MARKDOWN_COMPONENTS = {
     const mediaResource =
       directUri === null || cwd === undefined
         ? null
-        : pullRequestMediaResource(directUri, cwd, sourceControlMediaRepository);
+        : pullRequestMediaResource(
+            directUri,
+            cwd,
+            sourceControlMediaRepository,
+            sourceControlMediaHost,
+          );
     if (
       sourceControlContent &&
       cwd !== undefined &&
