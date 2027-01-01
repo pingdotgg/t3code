@@ -579,6 +579,17 @@ export function priceUsageWithCacheSavings(
   }
 
   const effectiveRates = ratesAt(rate, record.speed, record);
+  // Go can report zero for paid usage while the public rate omits cache reads.
+  if (
+    record.rateModel?.startsWith("opencode_go/") &&
+    record.totals.cachedInputTokens > 0 &&
+    effectiveRates.cacheReadCostPerToken === null &&
+    effectiveRates.inputCostPerToken > 0
+  ) {
+    return reported === null
+      ? unsplit(0, "unpriced", null)
+      : unsplit(reported, "providerReported", null);
+  }
   const savings = recordCacheSavingsUsd(record, effectiveRates);
   const listCost = costByCategory(record, effectiveRates);
   const listCostUsd = sumCategories(listCost);
