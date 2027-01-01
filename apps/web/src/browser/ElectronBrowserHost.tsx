@@ -11,7 +11,6 @@ import { primaryEnvironmentIdAtom } from "~/state/primaryEnvironment";
 
 import { isElectron } from "~/env";
 import { useClientSettingsHydrated } from "~/hooks/useSettings";
-import { readLocalApi } from "~/localApi";
 import { useDesktopHostedPreviewSessions } from "~/components/preview/usePreviewSession";
 import {
   readActivePreviewSessions,
@@ -27,11 +26,11 @@ import { readPreviewAnnotationTheme } from "./annotationTheme";
 import { useBrowserDefaults } from "./browserDefaults";
 import { isWebUrl, resolveBrowserLinkTargetPreference } from "./browserLinkTarget";
 import { useBrowserPointerStore } from "./browserPointerStore";
-import { resolveExternalServerUrl } from "./browserTargetResolver";
 import { HostedBrowserWebview } from "./HostedBrowserWebview";
 import { openUrlInPreview } from "./openFileInPreview";
 import { rendersServerTabNatively } from "./previewRuntime";
 import { previewRuntimeTabId } from "./previewRuntimeTabId";
+import { openInSystemBrowser } from "./useOpenInSystemBrowser";
 
 /** Every session this window renders as a hosted webview, in a fixed (non-display) order. */
 function hostedBrowserSessions(
@@ -134,12 +133,11 @@ async function openLinkInPreview({
   ) {
     const preference = await resolveBrowserLinkTargetPreference().catch(() => null);
     if (preference === "system") {
-      const localApi = readLocalApi();
-      if (localApi) {
-        const externalUrl = resolveExternalServerUrl(source.threadRef.environmentId, url);
-        await localApi.shell.openExternal(externalUrl).catch(() => undefined);
-        return;
-      }
+      const openedExternally = await openInSystemBrowser(source.threadRef.environmentId, url).then(
+        () => true,
+        () => false,
+      );
+      if (openedExternally) return;
     }
   }
   await openUrlInPreview({
