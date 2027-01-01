@@ -966,6 +966,7 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
         }
       }
       if (!built) {
+        if (yield* backingOff) return yield* discard(staging);
         yield* fileSystem.makeDirectory(stagingFiles);
         if ((yield* withIndex(["read-tree", "--reset", "-u", target.tree])) === null) {
           return yield* new WorktreeCheckoutCacheError({ detail: "git read-tree failed" });
