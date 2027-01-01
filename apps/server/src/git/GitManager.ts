@@ -1025,12 +1025,13 @@ export const make = Effect.gen(function* () {
         budget: PR_THREAD_CONTEXT_BYTES,
       });
       // A thread can switch models mid-way, and a fork inherits its ancestors' history; credit
-      // every model behind a turn still visible here. Ancestor runs are best-effort.
+      // every model behind a turn still visible here. Ancestor runs are best-effort,
+      // and one that can't be decoded fails its whole read, so read only the visible ones.
       const visibleRunIds = new Set(visibleItems.flatMap((item) => item.runId ?? []));
       const ancestorRuns = yield* Effect.forEach(
         new Set(visibleItems.flatMap((item) => (item.threadId === threadId ? [] : item.threadId))),
         (ancestorId) =>
-          threads.getThreadRecords(ancestorId, ["runs"]).pipe(
+          threads.getThreadRecords(ancestorId, ["runs"], { runIds: [...visibleRunIds] }).pipe(
             Effect.map((records) => records.runs),
             Effect.orElseSucceed(() => []),
           ),
@@ -1654,13 +1655,13 @@ export const make = Effect.gen(function* () {
       .pipe(
         Effect.catchIf(isNotGitRepositoryError, () => Effect.succeed(nonRepositoryStatusDetails)),
       );
-    const hostingProvider = details.hasOriginRemote
-      ? yield* resolveHostingProviderForLocalStatus(cwd, details.branch)
-      : null;
+    const hosting = details.hasOriginRemote
+      ? yield* resolveHostingForLocalStatus(cwd, details.branch)
+      : {};
 
     return {
       isRepo: details.isRepo,
-      ...(hostingProvider ? { sourceControlProvider: hostingProvider } : {}),
+      ...hosting,
       hasPrimaryRemote: details.hasOriginRemote,
       isDefaultRef: details.isDefaultBranch,
       refName: details.branch,
@@ -2176,7 +2177,7 @@ export const make = Effect.gen(function* () {
       .pipe(Effect.orElseSucceed(() => null));
     return handle?.context?.provider ?? provider;
   });
-  const resolveHostingProviderForLocalStatus = (cwd: string, branch: string | null) =>
+  const resolveHostingForLocalStatus = (cwd: string, branch: string | null) =>
     Effect.suspend(() => {
       const reads: SharedPrLookupGitReads = {
         open: true,
@@ -2195,7 +2196,7 @@ export const make = Effect.gen(function* () {
           .execute({
             operation: "GitManager.readHostingConfig",
             cwd,
-            args: ["config", "-z", "--get-regexp", "^(branch\\..*\\.remote|remote\\..*\\.url)$"],
+            args: ["config", "-z", "--get-regexp", "^(branch\\..*\\.remote|remote\\..+\\..+)$"],
             allowNonZeroExit: true,
           })
           .pipe(Effect.orElseSucceed(() => null));
@@ -2212,8 +2213,21 @@ export const make = Effect.gen(function* () {
           const urls = entries.filter(([key]) => key === urlKey).map(([, value]) => value ?? "");
           reads.remoteUrls.set(name, { readAtMs, value: yield* fetchUrlFrom(cwd, urls) });
         }
+        const remotes = new Set<string>();
+        for (const [key] of entries) {
+          if (key?.startsWith("remote."))
+            remotes.add(key.slice("remote.".length, key.lastIndexOf(".")));
+        }
+        return remotes.size === 1 && remotes.has("origin");
       });
-      return Effect.andThen(preload, resolveHostingProvider(cwd, branch)).pipe(
+      return Effect.gen(function* () {
+        const hasOnlyOriginRemote = yield* preload;
+        const provider = yield* resolveHostingProvider(cwd, branch);
+        return {
+          ...(provider ? { sourceControlProvider: provider } : {}),
+          ...(hasOnlyOriginRemote ? { hasOnlyOriginRemote } : {}),
+        };
+      }).pipe(
         Effect.provideService(prLookupGitReads, reads),
         Effect.ensuring(
           Effect.sync(() => {
@@ -2598,14 +2612,15 @@ export const make = Effect.gen(function* () {
         .pipe(Effect.map((result) => result.stdout.trim().length > 0));
 
     return yield* Effect.gen(function* () {
-      const [configuredRemote, configuredMerge] = yield* Effect.all(
-        [
-          readLookupConfigValue(cwd, `branch.${headContext.localBranch}.remote`),
-          gitCore.readConfigValue(cwd, `branch.${headContext.localBranch}.merge`),
-        ],
-        { concurrency: "unbounded" },
+      const configuredRemote = yield* readLookupConfigValue(
+        cwd,
+        `branch.${headContext.localBranch}.remote`,
       );
-      if (configuredRemote !== null && configuredRemote !== "." && configuredMerge !== null) {
+      if (
+        configuredRemote !== null &&
+        configuredRemote !== "." &&
+        (yield* gitCore.readConfigValue(cwd, `branch.${headContext.localBranch}.merge`)) !== null
+      ) {
         return false;
       }
 
@@ -4796,12 +4811,7 @@ export const make = Effect.gen(function* () {
         ) {
           return false;
         }
-        yield* gitCore.execute({
-          operation: "GitManager.preparePullRequestThread.releaseWorktree",
-          cwd: input.cwd,
-          args: ["worktree", "remove", "--", reservedPath],
-          timeoutMs: 15_000,
-        });
+        yield* gitCore.pruneWorktrees({ cwd: input.cwd, path: reservedPath });
         return true;
       });
 

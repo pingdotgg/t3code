@@ -1,3 +1,4 @@
+import type { WorkflowAgentCounts } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as DateTime from "effect/DateTime";
 import { type M, mSource, msg, plural, part } from "gt-react";
 import {
@@ -11,9 +12,13 @@ import {
   worktreeSetupAgentStarted,
   worktreeSetupSettledTurn,
 } from "@t3tools/client-runtime/worktree-setup";
-import { resolveUserMessagePresentation } from "@t3tools/client-runtime/user-message";
+import {
+  continuesSteerLabel,
+  resolveUserMessagePresentation,
+} from "@t3tools/client-runtime/user-message";
 import {
   isLiveSubagentTurnItem,
+  changedWorkflowAgents,
   countLiveSubagentTurnItems,
   createSubagentWakeMatcher,
   isMonitorWake,
@@ -396,6 +401,16 @@ export function resolveTimelineIsAtEnd(state: TimelineEndState | undefined): boo
   return contentLength - scroll - scrollLength <= TIMELINE_FOLLOW_REARM_THRESHOLD_PX;
 }
 
+/** Every offset of a list this short is inside the end band: at the end wherever it is read. */
+export function timelineEndBandCoversScrollRange(state: TimelineEndState): boolean {
+  const { contentLength, scrollLength } = state;
+  return (
+    contentLength !== undefined &&
+    scrollLength !== undefined &&
+    contentLength - scrollLength <= TIMELINE_FOLLOW_REARM_THRESHOLD_PX
+  );
+}
+
 export function resolveTimelineMinimapHeightStyle(itemCount: number): string {
   const naturalHeight = Math.max(1, (itemCount - 1) * TIMELINE_MINIMAP_ITEM_SPACING);
   return `min(${naturalHeight}px, ${TIMELINE_MINIMAP_MAX_HEIGHT_CSS})`;
@@ -725,7 +740,7 @@ type MessagesTimelineRowContent =
       groupedWithNext?: boolean;
       /** Another of your messages sits directly above, so the joined corners tighten. */
       groupedWithPrevious?: boolean;
-      /** Set when the message above is a steer too, so the label shows once. */
+      /** Set when the steer above already shows this message's label. */
       continuesSteer?: boolean;
     }
   | {
@@ -785,6 +800,19 @@ type MessagesTimelineRowContent =
 export interface StableMessagesTimelineRowsState {
   byId: ReadonlyMap<string, number>;
   result: MessagesTimelineRow[];
+}
+
+// Rows between the selected ones are covered too, even if not mounted right now.
+export function timelineRowSpanIndices(
+  rows: ReadonlyArray<{ readonly id: string }>,
+  rowIds: ReadonlyArray<string>,
+): number[] {
+  if (rowIds.length === 0) return [];
+  const selected = new Set(rowIds);
+  const first = rows.findIndex((row) => selected.has(row.id));
+  const last = rows.findLastIndex((row) => selected.has(row.id));
+  if (first < 0) return [];
+  return Array.from({ length: last - first + 1 }, (_, i) => first + i);
 }
 
 function workGroupId(timelineEntryId: string): string {
@@ -1344,10 +1372,15 @@ function groupTimelineEntriesByTurn(
     const runId = foldTargets?.get(resolvedRunId) ?? previousKey;
     let group = groupsByRunId.get(runId);
     if (!group) {
+      // After a history gap, the last loaded prompt can belong to an earlier run.
+      // A prompt without a run ID can't be told apart, so it still counts.
       group = {
         entries: [],
         runless: runId === runlessKey,
-        startBoundary: pendingBoundary?.createdAt ?? null,
+        startBoundary:
+          runlessKey !== null || responseKey === runId
+            ? (pendingBoundary?.createdAt ?? null)
+            : null,
         anchorEntryId: pendingBoundary?.anchorEntryId ?? entry.id,
         steerSegments: [],
         wakeSegments: [],
@@ -1902,7 +1935,11 @@ export function liveAnswerPreview(entries: ReadonlyArray<TimelineEntry>): string
 }
 
 /** Reads entries before tool visibility filters them, so hidden newer parent work still counts. */
-function runningSubagentsAtRunTail(entries: ReadonlyArray<TimelineEntry>, runId: RunId): number {
+function runningSubagentsAtRunTail(
+  entries: ReadonlyArray<TimelineEntry>,
+  runId: RunId,
+  workflowAgents: WorkflowAgentCounts | undefined,
+): number {
   const items: Array<OrchestrationV2ProjectedTurnItem["item"]> = [];
   for (let index = entries.length - 1; index >= 0; index -= 1) {
     const entry = entries[index]!;
@@ -1920,7 +1957,7 @@ function runningSubagentsAtRunTail(entries: ReadonlyArray<TimelineEntry>, runId:
     if (item.type !== "subagent" || item.runId !== runId) break;
     items.push(item);
   }
-  return countLiveSubagentTurnItems(items);
+  return countLiveSubagentTurnItems(items, workflowAgents);
 }
 
 function timelineRowEntries(
@@ -2025,9 +2062,12 @@ export function deriveMessagesTimelineRows(
     runningRunId?: RunId | null;
     expandedRunIds?: ReadonlySet<RunId>;
     subagentRequests?: ReadonlyMap<ThreadId, "approval" | "user_input"> | undefined;
+    workflowAgents?: WorkflowAgentCounts | undefined;
     expandedAttemptIds?: ReadonlySet<RunAttemptId>;
     expandedWorkGroupIds?: ReadonlySet<string>;
     isWorking: boolean;
+    /** The last read failed: saved running work stays listed without counting as live. */
+    stale?: boolean;
     /** Native subagent work has no app run; runless entries form the live response. */
     runlessWorkActive?: boolean;
     activeTurnStartedAt?: string | null;
@@ -2188,10 +2228,11 @@ export function deriveMessagesTimelineRows(
   }
   const runIdIsActiveResponse = (runId: RunId | null | undefined) =>
     runId == null ? runlessWorkActive : activeVisualResponseRunIds.has(runId);
-  const workEntryIsInActiveRun = (entry: WorkLogEntry) =>
-    input.isWorking &&
+  const workEntryIsUnfinished = (entry: WorkLogEntry) =>
     entry.toolLifecycleStatus === "inProgress" &&
     (entry.runId == null ? runlessWorkActive : entry.runId === unsettledRunId);
+  const workEntryIsInActiveRun = (entry: WorkLogEntry) =>
+    input.isWorking && workEntryIsUnfinished(entry);
 
   const activeTurnHeaderIndex = input.isWorking
     ? lastResponseBoundaryIndex(timelineEntries) + 1
@@ -2230,7 +2271,7 @@ export function deriveMessagesTimelineRows(
     if (agentIds.length === 0) continue;
     const groupId = `collapsed-work:${runId}`;
     const collapsed = active && input.expandedWorkGroupIds?.has(groupId);
-    const agents = { running: countLiveSubagentTurnItems(items) };
+    const agents = { running: countLiveSubagentTurnItems(items, input.workflowAgents) };
     if (active) workingAgents = { ...agents, groupId, expanded: !collapsed };
     else agentsByRun.set(runId, agents);
     const count = running.length + settled.length - INLINE_AGENT_LIMIT;
@@ -2697,7 +2738,7 @@ export function deriveMessagesTimelineRows(
       const visibleGroupedEntries = groupedEntries.filter((entry) =>
         workEntryIsVisibleInGroup(
           entry,
-          workEntryIsInActiveRun(entry) ||
+          ((input.isWorking || input.stale === true) && workEntryIsUnfinished(entry)) ||
             (entry.toolLifecycleStatus === "inProgress" &&
               entry.runId != null &&
               entry.runId !== unsettledRunId &&
@@ -3063,6 +3104,7 @@ export function deriveMessagesTimelineRows(
           : runningSubagentsAtRunTail(
               withoutSubagentDelegationRows(input.timelineEntries),
               unsettledRunId,
+              input.workflowAgents,
             );
       nextRows.push({
         kind: "thinking",
@@ -3095,7 +3137,11 @@ export function deriveMessagesTimelineRows(
     const groupedWithNext = timelineRowIsOwnUserMessage(result[index + 1]);
     const groupedWithPrevious = timelineRowIsOwnUserMessage(previous);
     const continuesSteer =
-      groupedWithPrevious && messageIsSteer(row.message) && messageIsSteer(previous.message);
+      groupedWithPrevious &&
+      continuesSteerLabel(
+        { inputIntent: row.message.inputIntent, projectedItem: row.projectedItem },
+        { inputIntent: previous.message.inputIntent, projectedItem: previous.projectedItem },
+      );
     if (!groupedWithNext && !groupedWithPrevious) return row;
     return { ...row, groupedWithNext, groupedWithPrevious, continuesSteer };
   });
@@ -3109,10 +3155,6 @@ function timelineRowIsOwnUserMessage(
     row.message.role === "user" &&
     resolveUserMessagePresentation(row.message).attribution === null
   );
-}
-
-function messageIsSteer(message: ChatMessage): boolean {
-  return message.inputIntent === "steer" || message.inputIntent === "promoted_queued_to_steer";
 }
 
 function timelineRowIsWorkLog(row: MessagesTimelineRow | undefined): boolean {
@@ -3226,9 +3268,10 @@ function sameCheckpointSummaries(
   return true;
 }
 
-function replaceStreamingMessageRows(
+function updateTimelineRows(
   input: MessagesTimelineRowsInput,
   previous: MessagesTimelineRowsProjection,
+  resolve: MessageResolver,
 ): MessagesTimelineRow[] | null {
   const {
     timelineEntries: previousEntries,
@@ -3239,6 +3282,7 @@ function replaceStreamingMessageRows(
     expandedWorkGroupIds: previousExpandedGroups,
     pendingApprovalRequestIds: previousPendingApprovalRequestIds,
     availableRevertTurnCounts: previousAvailableRevertTurnCounts,
+    workflowAgents: previousWorkflowAgents,
     ...previousContext
   } = previous.input;
   const {
@@ -3250,11 +3294,11 @@ function replaceStreamingMessageRows(
     expandedWorkGroupIds,
     pendingApprovalRequestIds,
     availableRevertTurnCounts,
+    workflowAgents,
     ...context
   } = input;
   // Shell/checkpoint selectors rebuild summaries per event; compare contents.
   if (
-    timelineEntries.length !== previousEntries.length ||
     !shallow(previousContext, context) ||
     !shallow(previousRun, latestRun) ||
     !shallow(previousExpandedRuns, expandedRunIds) ||
@@ -3266,6 +3310,70 @@ function replaceStreamingMessageRows(
   ) {
     return null;
   }
+  const recounted = changedWorkflowAgents(previousWorkflowAgents, workflowAgents);
+  if (recounted.size === 0 && timelineEntries.length === previousEntries.length) {
+    const patched = replaceStreamingMessageRows(timelineEntries, previous);
+    if (patched !== null) return patched;
+  }
+
+  // Only split at a prompt whose entire run is on one side of the boundary, both
+  // before and after the update. Late replies and wakes can change earlier folds.
+  const runId = deriveUnsettledRunId(latestRun ?? null, input.runningRunId);
+  if (!input.isWorking || !runId || input.worktreeSetup || input.runlessWorkActive) return null;
+  const start = timelineEntries.findLastIndex(timelineEntryStartsResponse);
+  const prompt = timelineEntries[start];
+  if (
+    start <= 0 ||
+    prompt?.kind !== "message" ||
+    prompt !== previousEntries[start] ||
+    prompt.message.runId !== runId ||
+    prompt.optimistic ||
+    isCompactionCommandMessage(prompt.message)
+  ) {
+    return null;
+  }
+  for (let index = 0; index < start; index += 1) {
+    const entry = timelineEntries[index]!;
+    if (entry !== previousEntries[index] || timelineEntryOwnRunId(entry) === runId) return null;
+    // Pending secrets and optimistic steers are displayed after the live response.
+    if (entry.kind === "message" && entry.optimistic) return null;
+    if (entry.kind === "event") {
+      const { item } = entry.projectedItem;
+      if (item.type === "secret_request" && item.secretStatus === "pending") return null;
+      if (item.type === "subagent" && recounted.has(item.subagentId)) return null;
+    }
+  }
+  for (const entries of [previousEntries, timelineEntries]) {
+    for (let index = start + 1; index < entries.length; index += 1) {
+      const entry = entries[index]!;
+      if (timelineEntryOwnRunId(entry) !== runId || timelineEntryStartsResponse(entry)) return null;
+    }
+  }
+  const rowStart = previous.rows.findLastIndex(
+    (row) => row.kind === "message" && row.message === prompt.message,
+  );
+  if (rowStart <= 0 || timelineRowIsOwnUserMessage(previous.rows[rowStart - 1])) return null;
+  return previous.rows
+    .slice(0, rowStart)
+    .concat(
+      deriveMessagesTimelineRows(
+        { ...input, timelineEntries: timelineEntries.slice(start) },
+        resolve,
+      ),
+    );
+}
+
+function timelineEntryOwnRunId(entry: TimelineEntry): RunId | null {
+  if (entry.kind === "message") return entry.message.runId ?? null;
+  if (entry.kind === "event") return entry.projectedItem.item.runId;
+  return timelineEntryRunId(entry);
+}
+
+function replaceStreamingMessageRows(
+  timelineEntries: ReadonlyArray<TimelineEntry>,
+  previous: MessagesTimelineRowsProjection,
+): MessagesTimelineRow[] | null {
+  const previousEntries = previous.input.timelineEntries;
   const replacements = new Map<ChatMessage, Extract<TimelineEntry, { kind: "message" }>>();
   const thoughts = new Map<string, WorkLogEntry>();
   const plans = new Map<string, ProposedPlan>();
@@ -3411,7 +3519,7 @@ export function deriveMessagesTimelineRowsWithState(
   return {
     input,
     rows:
-      (previous === null ? null : replaceStreamingMessageRows(input, previous)) ??
+      (previous === null ? null : updateTimelineRows(input, previous, resolve)) ??
       deriveMessagesTimelineRows(input, resolve),
   };
 }

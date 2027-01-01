@@ -190,11 +190,25 @@ export const pendingTasksAtom = Atom.family((activeDraftKey: string | undefined)
 
 export type PendingTask = Atom.Type<ReturnType<typeof pendingTasksAtom>>[number];
 
+let threadFilesRestored = false;
+
+// An existing thread's unsent files, once: a later pass would bring back files a send has taken.
+function restoreThreadDraftFiles() {
+  if (threadFilesRestored) return;
+  threadFilesRestored = true;
+  for (const [key, { files, newChat }] of Object.entries(appAtomRegistry.get(composerDraftsAtom))) {
+    if (files && !newChat && readDraftAttachments(key).length === 0) {
+      restoreDraftAttachments(key, files.environmentId, files.attachments);
+    }
+  }
+}
+
 /** Gives each unsent new chat back the model, permissions and files it was saved with. */
 export async function restoreUnsentNewChats(): Promise<void> {
   const [outboxReady] = await Promise.all([
     startThreadOutbox(),
-    waitForComposerDraftsLoaded(),
+    // With the drafts' text, so a thread's draft is never shown without its files.
+    waitForComposerDraftsLoaded().then(restoreThreadDraftFiles),
     waitForReviewCommentsLoaded(),
   ]);
   if (!outboxReady || appAtomRegistry.get(unsentNewChatsReadyAtom)) return;
@@ -433,8 +447,8 @@ export function defaultNewThreadRuntimeMode(
 }
 
 /** Where a project's new thread runs unless the draft picks: its first may stay in a new folder. */
-export const defaultWorkspaceModeAtom = Atom.family((environmentId: EnvironmentId) =>
-  Atom.family((projectId: ProjectId) =>
+export const defaultWorkspaceModeAtom = Atom.family(
+  ({ environmentId, projectId }: ScopedProjectRef) =>
     Atom.make((get) => {
       const config = get(serverEnvironment.configValueAtom(environmentId));
       const project = get(environmentProjects.projectAtom({ environmentId, projectId }));
@@ -454,11 +468,10 @@ export const defaultWorkspaceModeAtom = Atom.family((environmentId: EnvironmentI
       const first = modeWhen(false);
       const later = modeWhen(true);
       // Grouping every thread by project is only worth it when the answer depends on it.
-      return first !== later && get(projectHasThreadsAtom(environmentId)(projectId))
+      return first !== later && get(projectHasThreadsAtom({ environmentId, projectId }))
         ? later
         : first;
     }).pipe(Atom.withLabel(`nitro:default-workspace-mode:${environmentId}:${projectId}`)),
-  ),
 );
 
 /**
@@ -508,7 +521,7 @@ export async function startNewChat(input: {
   const canWorktree = input.isGitRepo !== false || input.tracksGitRepositories;
   const workspaceMode = canWorktree
     ? (draft.workspaceMode ??
-      appAtomRegistry.get(defaultWorkspaceModeAtom(environmentId)(project.id)))
+      appAtomRegistry.get(defaultWorkspaceModeAtom({ environmentId, projectId: project.id })))
     : "local";
   const branch =
     workspaceMode === "worktree" ? (draft.baseBranch ?? input.currentBranch) : input.currentBranch;
