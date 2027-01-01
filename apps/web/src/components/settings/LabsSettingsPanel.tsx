@@ -136,7 +136,23 @@ function CaptainsRow() {
       serverScoped
       {...searchableSetting("captains")}
       settingKeys={["captainsEnabled"]}
-      description={gt`Let one thread run your other threads for you.`}
+      description={
+        <>
+          {gt`Let one thread run your other threads for you.`}{" "}
+          <T>
+            Inspired by{" "}
+            <a
+              className="underline underline-offset-2 hover:text-foreground"
+              href="https://docs.capy.ai/captains"
+              target="_blank"
+              rel="noreferrer noopener"
+            >
+              Captains in Capy
+            </a>
+            .
+          </T>
+        </>
+      }
       control={
         <ScopedSwitch
           settingKeys={["captainsEnabled"]}
