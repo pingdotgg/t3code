@@ -3515,13 +3515,11 @@ const make = Effect.gen(function* () {
             }
           }).pipe(
             // A steer dismisses an open card. One the agent had not read yet came before the card.
+            // Closing leaves an answered card as it is, so the loop above still reads the answer.
             Effect.raceFirst(
               threadManagement
                 .awaitUserSteer(threadId)
-                .pipe(
-                  Effect.andThen(record("cancelled")),
-                  Effect.as({ kind: "cancelled" as const }),
-                ),
+                .pipe(Effect.andThen(closeCard), Effect.andThen(Effect.never)),
             ),
             Effect.timeoutOption(
               Duration.millis(
