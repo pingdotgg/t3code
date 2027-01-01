@@ -483,7 +483,11 @@ interface AcpPromptOutcomeFailure {
 
 type AcpPromptOutcomeCheck = (
   result: EffectAcpSchema.PromptResponse,
-  options?: { readonly retired?: boolean },
+  options?: {
+    readonly retired?: boolean;
+    /** Work that replacing the native session would end. */
+    readonly hasBackgroundWork?: Effect.Effect<boolean>;
+  },
 ) => Effect.Effect<AcpPromptOutcomeFailure | "completed" | undefined>;
 
 export interface AcpApprovalPresentation {
@@ -12717,6 +12721,20 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   }
                   if (context.finalized || followsAgentWorkState || superseded()) return;
                   yield* cancelUnsettledReplyVerification(context);
+                  const hasRunningCommands = Effect.gen(function* () {
+                    return (
+                      context.tools.values().some(isDetachableOpenPromptCommand) ||
+                      (yield* hasRunningDetachedOutlivingCommands(context.nativeThreadId, {
+                        commandsOnly: true,
+                      }))
+                    );
+                  });
+                  const hasLiveWork = Effect.gen(function* () {
+                    return (
+                      (yield* hasRunningCommands) ||
+                      (yield* pendingBackgroundWork({ forNewSession: true }))
+                    );
+                  });
                   // ACP v2 reports a failed prompt through its idle stop reason, not an RPC error.
                   const outcome =
                     settle.checkPromptOutcome === undefined ||
@@ -12724,7 +12742,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     result.stopReason === "error" ||
                     result.stopReason === "cancelled"
                       ? undefined
-                      : yield* settle.checkPromptOutcome(result);
+                      : yield* settle.checkPromptOutcome(result, {
+                          hasBackgroundWork: hasLiveWork,
+                        });
                   const hiddenFailure =
                     outcome === "completed" ||
                     (outcome?.blankReply === true && (yield* allowsBlankReply(context)))
@@ -12772,16 +12792,13 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   }
                   // The agent still takes prompts after these errors, and a restart ends its commands.
                   const keepsRunningCommands =
-                    hiddenFailure?.threadDisposition === "reusable" &&
-                    (context.tools.values().some(isDetachableOpenPromptCommand) ||
-                      (yield* hasRunningDetachedOutlivingCommands(context.nativeThreadId, {
-                        commandsOnly: true,
-                      })));
-                  // A blank reply left the session intact, and a restart ends its dev servers.
+                    hiddenFailure?.threadDisposition === "reusable" && (yield* hasRunningCommands);
+                  // A blank reply left the session intact, and a restart ends its dev servers. Other
+                  // live work, such as a scheduled wake, also ends with the process.
                   if (
                     hiddenFailure !== undefined &&
                     hiddenFailure.blankReply !== true &&
-                    !keepsRunningCommands
+                    !(hiddenFailure.threadDisposition === "reusable" && (yield* hasLiveWork))
                   ) {
                     yield* requireRuntimeRestart;
                   }
