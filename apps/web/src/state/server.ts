@@ -147,6 +147,19 @@ export const primaryServerSettingsAtom = Atom.make(
   (get): ServerSettings => get(primaryServerConfigAtom)?.settings ?? DEFAULT_SERVER_SETTINGS,
 ).pipe(Atom.withLabel("web-primary-server-settings"));
 
+const NO_HIDDEN_PROJECT_KEYS: readonly string[] = [];
+
+/** Keeps its identity across unrelated settings changes, so project lists do not rebuild. */
+export const hiddenProjectKeysAtom = Atom.make(
+  (get): readonly string[] =>
+    get(primaryServerConfigAtom)?.settings.hiddenProjectKeys ?? NO_HIDDEN_PROJECT_KEYS,
+).pipe(
+  Atom.withEquality<readonly string[]>(
+    (left, right) => left.length === right.length && left.every((key, i) => key === right[i]),
+  ),
+  Atom.withLabel("web-hidden-project-keys"),
+);
+
 export const primaryServerProvidersAtom = Atom.make(
   (get): ReadonlyArray<ServerProvider> =>
     get(primaryServerConfigAtom)?.providers ?? EMPTY_SERVER_PROVIDERS,

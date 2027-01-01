@@ -325,6 +325,8 @@ export function pullRequestProjectQueries(
   environmentIds: ReadonlyArray<EnvironmentId>,
   hostAvailability?: PullRequestHostAvailability,
   unreachableEnvironmentIds?: ReadonlySet<EnvironmentId>,
+  /** Environments with projects left out of `projects`, so their queries must name the rest. */
+  narrowedEnvironmentIds?: ReadonlySet<EnvironmentId>,
 ): ReadonlyArray<{
   readonly environmentId: EnvironmentId;
   readonly projectIds?: ReadonlyArray<ProjectId>;
@@ -342,7 +344,11 @@ export function pullRequestProjectQueries(
   return environmentIds.flatMap((environmentId) => {
     const projectIds = assignment.get(environmentId);
     if (projectIds === undefined) return [];
-    if (projectIds.length === totals.get(environmentId)) return [{ environmentId }];
+    if (
+      projectIds.length === totals.get(environmentId) &&
+      !narrowedEnvironmentIds?.has(environmentId)
+    )
+      return [{ environmentId }];
     const queries: Array<{ environmentId: EnvironmentId; projectIds: ReadonlyArray<ProjectId> }> =
       [];
     for (let offset = 0; offset < projectIds.length; offset += PULL_REQUEST_LIST_PROJECT_LIMIT) {

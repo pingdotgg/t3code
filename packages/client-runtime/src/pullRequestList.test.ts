@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
-import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { PullRequestListEntry } from "@t3tools/contracts/pullRequest";
 import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 
@@ -8,6 +8,7 @@ import {
   filterPullRequestList,
   type PullRequestListControls,
 } from "./pullRequestList.ts";
+import { pullRequestProjectQueries } from "./pullRequestListMerge.ts";
 
 function entry(
   number: number,
@@ -84,5 +85,23 @@ describe("filterPullRequestList", () => {
     expect(filtered("review:approved")).toEqual([2]);
     expect(filtered("review:changes-requested")).toEqual([]);
     expect(filtered("review:none")).toEqual([1]);
+  });
+});
+
+describe("pullRequestProjectQueries", () => {
+  it("names the projects when others in the environment were left out", () => {
+    const environmentId = EnvironmentId.make("laptop");
+    const id = ProjectId.make("visible");
+    const query = (narrowed?: ReadonlySet<EnvironmentId>) =>
+      pullRequestProjectQueries(
+        [{ id, environmentId }],
+        [environmentId],
+        undefined,
+        undefined,
+        narrowed,
+      );
+
+    expect(query()).toEqual([{ environmentId }]);
+    expect(query(new Set([environmentId]))).toEqual([{ environmentId, projectIds: [id] }]);
   });
 });

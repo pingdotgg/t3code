@@ -14,6 +14,7 @@ import { hasPendingKeys } from "./components/chat/pendingKeys";
 import { countPreparingComposerImages } from "./components/chat/preparingComposerImages";
 import { sortScopedProjectsForSidebar } from "./components/Sidebar.logic";
 import { composerDraftHasUserContent, useComposerDraftStore } from "./composerDraftStore";
+import { readHiddenProjectRefs, withoutHiddenProjects } from "./hooks/useHiddenProjects";
 import { getClientSettings } from "./hooks/useSettings";
 import { readNewThreadProject } from "./lib/newThreadProject";
 import { appAtomRegistry } from "./rpc/atomRegistry";
@@ -55,7 +56,7 @@ export function isHomeDraftOpen(router: AnyRouter): boolean {
   if (target?.kind !== "draft") return false;
   const primaryId = readPrimaryEnvironmentId();
   const homeProject = pickHomeProject({
-    projects: readProjects(),
+    projects: withoutHiddenProjects(readProjects(), readHiddenProjectRefs()),
     threads: readVisibleThreadShells(),
     connectedEnvironmentIds: appAtomRegistry.get(environmentSummaries.connectedEnvironmentIdsAtom),
     primary: primaryId === null ? null : readEnvironment(primaryId),

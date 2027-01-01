@@ -460,6 +460,7 @@ export function applyServerSettingsPatch(
     revokeCodexMcpToolApprovals,
     setAgentMcpServerOff,
     setMcpServerEager,
+    setProjectHidden,
     // Entry replacement: deepMerge would keep keys the client meant to clear.
     projectSettingsOverrides: projectSettingsOverridesPatch,
     projectAgentBrowserAccessOverrides: _legacyBrowserAccess,
@@ -580,6 +581,11 @@ export function applyServerSettingsPatch(
     eagerMcpServers: setMcpServerEager
       ? setMembership(next.eagerMcpServers, setMcpServerEager.name, setMcpServerEager.eager)
       : next.eagerMcpServers,
+    hiddenProjectKeys:
+      setProjectHidden?.keys.reduce<readonly string[]>(
+        (keys, key) => setMembership(keys, key, setProjectHidden.hidden),
+        next.hiddenProjectKeys,
+      ) ?? next.hiddenProjectKeys,
     favorites,
     providerModelPreferences: nextModelPreferences,
     ...(worktreeCleanupPatch === undefined

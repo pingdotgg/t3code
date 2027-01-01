@@ -52,6 +52,8 @@ export interface SidebarProjectSnapshot extends Project {
   remoteEnvironmentLabels: readonly string[];
   pinned: boolean;
   archived: boolean;
+  /** Hidden in the primary environment. */
+  hidden?: boolean;
 }
 
 export function projectGroupsSpanEnvironments(
@@ -154,7 +156,7 @@ export function resolveSidebarProjectScope(input: SidebarProjectScopeInput) {
   const selected = resolveProjectScopeKeySet(input);
   if (selected.size > 0) {
     for (const group of input.groups) {
-      if (group.archived) selected.delete(group.projectKey);
+      if (group.archived || group.hidden) selected.delete(group.projectKey);
     }
   }
   const projectScopeKeys = [...selected];
@@ -162,11 +164,16 @@ export function resolveSidebarProjectScope(input: SidebarProjectScopeInput) {
     selected.size === 0
       ? []
       : pickableProjectGroups(input.groups.filter((group) => selected.has(group.projectKey)));
+  // Without a chosen project, hidden projects still narrow every list and count.
+  const listedGroups =
+    projectGroups.length === 0 && input.groups.some((group) => group.hidden)
+      ? input.groups.filter((group) => !group.hidden)
+      : projectGroups;
   const scopedProjectKeys =
-    projectGroups.length === 0
+    listedGroups.length === 0 && listedGroups === projectGroups
       ? null
       : new Set(
-          projectGroups.flatMap((group) =>
+          listedGroups.flatMap((group) =>
             group.memberProjectRefs.map((ref) => `${ref.environmentId}:${ref.projectId}`),
           ),
         );
@@ -217,11 +224,49 @@ export function buildPhysicalToLogicalProjectKeyMap(input: {
   return mapping;
 }
 
+const NO_HIDDEN_PROJECTS: ReadonlySet<string> = new Set();
+
+/**
+ * The `environmentId:projectId` of every project the primary environment hides. Hiding covers
+ * the whole group, so it holds when checkouts are added or removed later.
+ */
+export function resolveHiddenProjectRefs(input: {
+  readonly projects: ReadonlyArray<Project>;
+  readonly settings: ProjectGroupingSettings;
+  readonly hiddenProjectKeys: readonly string[];
+}): ReadonlySet<string> {
+  if (input.hiddenProjectKeys.length === 0) return NO_HIDDEN_PROJECTS;
+  const groupKeyByProjectKey = buildPhysicalToLogicalProjectKeyMap({
+    projects: input.projects,
+    settings: input.settings,
+    primaryEnvironmentId: null,
+  });
+  // A key is a group's own or one of its checkouts', which still matches after a grouping change.
+  const hiddenGroupKeys = new Set(
+    input.hiddenProjectKeys.map((key) => groupKeyByProjectKey.get(key) ?? key),
+  );
+  return new Set(
+    input.projects
+      .filter((project) =>
+        hiddenGroupKeys.has(groupKeyByProjectKey.get(derivePhysicalProjectKey(project)) ?? ""),
+      )
+      .map((project) => `${project.environmentId}:${project.id}`),
+  );
+}
+
+export function projectVisibilityKeys(
+  projectKey: string,
+  members: ReadonlyArray<Pick<SidebarProjectGroupMember, "physicalProjectKey">>,
+): string[] {
+  return [...new Set([projectKey, ...members.map((member) => member.physicalProjectKey)])];
+}
+
 export function buildSidebarProjectSnapshots(
   input: {
     projects: ReadonlyArray<Project>;
     settings: ProjectGroupingSettings;
     excludedEnvironmentIds?: ReadonlySet<EnvironmentId> | undefined;
+    hiddenProjectRefs?: ReadonlySet<string> | undefined;
     groupScratchProjects?: boolean;
     primaryEnvironmentId: EnvironmentId | null;
     resolveEnvironmentLabel: (environmentId: EnvironmentId) => string | null;
@@ -292,6 +337,11 @@ export function buildSidebarProjectSnapshots(
       remoteEnvironmentLabels,
       pinned: group.pinned,
       archived: group.archived,
+      hidden:
+        input.hiddenProjectRefs !== undefined &&
+        group.memberProjectRefs.every((ref) =>
+          input.hiddenProjectRefs!.has(`${ref.environmentId}:${ref.projectId}`),
+        ),
     };
   });
 }

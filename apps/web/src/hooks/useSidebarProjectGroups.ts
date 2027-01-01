@@ -21,6 +21,7 @@ import { useProjects } from "../state/entities";
 import { environmentProjects } from "../state/projects";
 import { environmentThreadShells } from "../state/threads";
 import { legacyProjectCwdPreferenceKey, useUiStateStore } from "../uiStateStore";
+import { useHiddenProjectRefs } from "./useHiddenProjects";
 import { useClientSettings } from "./useSettings";
 
 interface ProjectSortRankEntry {
@@ -174,6 +175,7 @@ export function useSidebarProjectGroups(excludedEnvironmentIds?: ReadonlySet<Env
   const groupingSettings = useClientSettings(selectProjectGroupingSettings);
   const environments = useEnvironmentIdentities();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
+  const hiddenProjectRefs = useHiddenProjectRefs();
   const resolve = useMessages();
   const orderedProjects = orderItemsByPreferredIds({
     items: projects,
@@ -191,6 +193,7 @@ export function useSidebarProjectGroups(excludedEnvironmentIds?: ReadonlySet<Env
     {
       projects: sortOrder === "manual" ? orderedProjects : projects,
       excludedEnvironmentIds,
+      hiddenProjectRefs,
       groupScratchProjects: true,
       settings: groupingSettings,
       primaryEnvironmentId,

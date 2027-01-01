@@ -101,6 +101,7 @@ export function SettingsScopeNotice({
             label: group.displayName,
             secondary: [
               ...(group.archived ? [gt({ context: "project state" })`Archived`] : []),
+              ...(group.hidden ? [gt({ context: "project state" })`Hidden`] : []),
               ...((projectNameCounts?.get(group.displayName) ?? 0) > 1
                 ? settingsScopeProjectMachines(group, environments)
                 : []),

@@ -43,6 +43,7 @@ import {
 import { ProjectActionsSettings } from "./ProjectActionsSettings";
 import { ProjectDefaultsSettings } from "./ProjectDefaultsSettings";
 import { ProjectRepositoriesSettings } from "./ProjectRepositoriesSettings";
+import { ProjectVisibilitySettings } from "./ProjectVisibilitySettings";
 import { ProjectWorktreeLayoutSettings } from "./ProjectWorktreeLayoutSettings";
 import {
   defaultProjectIcon,
@@ -621,6 +622,9 @@ function ProjectDetail({
             </>
           ) : null}
         </SettingsSection>
+        {group.isScratch ? null : (
+          <ProjectVisibilitySettings projectKey={group.projectKey} members={allMembers} />
+        )}
         <ProjectDefaultsSettings category="project" />
         <ProjectActionsSettings />
         <ProjectRepositoriesSettings members={group.memberProjects} />

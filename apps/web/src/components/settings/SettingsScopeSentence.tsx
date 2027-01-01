@@ -678,9 +678,13 @@ function ProjectScopeMenu({ value, groups, environments, onChange }: SettingsSco
           return {
             value: group.projectKey,
             label: group.displayName,
-            secondary: group.archived
-              ? [gt({ context: "project state" })`Archived`, location].filter(Boolean).join(" · ")
-              : location,
+            secondary: [
+              group.archived ? gt({ context: "project state" })`Archived` : "",
+              group.hidden ? gt({ context: "project state" })`Hidden` : "",
+              location,
+            ]
+              .filter(Boolean)
+              .join(" · "),
             icon: (
               <ProjectFavicon
                 project={group}

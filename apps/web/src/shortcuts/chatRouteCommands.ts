@@ -43,6 +43,7 @@ import { readEnvironmentScope } from "../state/session";
 import { selectThreadTerminalUiState, useTerminalUiStateStore } from "../terminalUiStateStore";
 import { useThreadSelectionStore } from "../threadSelectionStore";
 import { resolveThreadRouteTarget } from "../threadRoutes";
+import { readHiddenProjectRefs, withoutHiddenProjects } from "../hooks/useHiddenProjects";
 import { useUiStateStore } from "../uiStateStore";
 import { type CommandHandler, type CommandHandlers, registerCommands } from "./dispatcher";
 
@@ -99,7 +100,7 @@ export function installChatRouteCommands(router: AnyRouter, m: M = mSource): () 
       activeDraftThread,
       activeThread: activeThread ?? undefined,
       defaultProjectRef: resolveDefaultProjectRef(
-        readProjects(),
+        withoutHiddenProjects(readProjects(), readHiddenProjectRefs()),
         useUiStateStore.getState().projectOrder,
         lastUsedProjectKey,
         appAtomRegistry.get(defaultProjectFallbackReadyAtom(lastUsedProjectKey)),
@@ -114,6 +115,7 @@ export function installChatRouteCommands(router: AnyRouter, m: M = mSource): () 
       {
         projects: readProjects(),
         excludedEnvironmentIds,
+        hiddenProjectRefs: readHiddenProjectRefs(),
         groupScratchProjects: true,
         settings: selectProjectGroupingSettings(getClientSettings()),
         primaryEnvironmentId: appAtomRegistry.get(primaryEnvironmentIdAtom),
@@ -181,7 +183,9 @@ export function installChatRouteCommands(router: AnyRouter, m: M = mSource): () 
         );
         const { activeThread, activeDraftThread } = readThreadContext();
         const visibleGroups = pickableProjectGroups(groups);
-        const hasEnvironmentFilter = excludedEnvironmentIds.size > 0;
+        // Hidden projects narrow the automatic target like the environment filter does.
+        const hasEnvironmentFilter =
+          excludedEnvironmentIds.size > 0 || groups.some((group) => group.hidden);
         const scopedProjectRef = resolveScopedNewThreadProjectRef({
           shiftKey: false,
           scopedProjectGroups:
