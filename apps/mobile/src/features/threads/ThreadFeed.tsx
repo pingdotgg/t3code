@@ -109,6 +109,7 @@ import {
   resolveUserMessageFileCards,
   resolveUserMessagePresentation,
   splitUserMessageFileQuotes,
+  withDrawnEmptyListItems,
   withLiteralBareMarkers,
   withoutVoiceReferences,
 } from "@t3tools/client-runtime/user-message";
@@ -3463,7 +3464,7 @@ function UserMessageMarkdownContent(props: UserMessageContentProps) {
   if (!hasReviewComment) {
     return (
       <SelectableMarkdownText
-        markdown={withLiteralBareMarkers(text)}
+        markdown={withDrawnEmptyListItems(withLiteralBareMarkers(text))}
         userMessage
         contextClipboardFragment={contextClipboardFragment}
         skills={props.skills}
@@ -3497,7 +3498,7 @@ function UserMessageMarkdownContent(props: UserMessageContentProps) {
         return (
           <SelectableMarkdownText
             key={segment.id}
-            markdown={withLiteralBareMarkers(text)}
+            markdown={withDrawnEmptyListItems(withLiteralBareMarkers(text))}
             userMessage
             contextClipboardFragment={contextClipboardFragment}
             skills={props.skills}

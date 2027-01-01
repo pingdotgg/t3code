@@ -8,6 +8,7 @@ import {
   resolveUserMessageFileCards,
   resolveUserMessageGrouping,
   resolveUserMessagePresentation,
+  withDrawnEmptyListItems,
   withLiteralBareMarkers,
 } from "./userMessage.ts";
 
@@ -137,4 +138,22 @@ describe("withLiteralBareMarkers", () => {
   it.each(["1. a\n2.", "# Title", "---"])("leaves %j as Markdown", (text) => {
     expect(withLiteralBareMarkers(text)).toBe(text);
   });
+});
+
+describe("withDrawnEmptyListItems", () => {
+  it.each([
+    ["1. a\n2.", "1. a\n2. _"],
+    ["1. a\n2. \n3. c", "1. a\n2. _\n3. c"],
+    ["- a\n  - b\n  -", "- a\n  - b\n  - _"],
+    ["> 1. a\n> 2.", "> 1. a\n> 2. _"],
+  ])("gives the empty item in %j a line", (text, drawn) => {
+    expect(withDrawnEmptyListItems(text)).toBe(drawn.replaceAll("_", "\u00a0"));
+  });
+
+  it.each(["1. a\n2. b", "-\n  a", "a\n-", "a\n2.", "- - -", "```\n1.\n```", "a 2."])(
+    "leaves %j alone",
+    (text) => {
+      expect(withDrawnEmptyListItems(text)).toBe(text);
+    },
+  );
 });
