@@ -511,12 +511,22 @@ it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
         yield* fs.writeFileString(executable, "#!/bin/sh\n");
         yield* fs.chmod(executable, 0o755);
       }
+      // The resolver also scans /Applications; redirect it into the fixture so an
+      // editor installed on the host cannot satisfy (or break) this lookup.
+      const systemBin = path.join(home, "system-bin");
+      yield* fs.makeDirectory(systemBin, { recursive: true });
+      const isolatedPath: Path.Path = {
+        ...path,
+        join: (...parts) =>
+          path.join(...parts.map((part) => (part === "/Applications" ? systemBin : part))),
+      };
       const editors = yield* probeRemoteEditors.handler(undefined).pipe(
         Effect.provideService(HostProcess.Environment, {
           HOME: home,
           PATH: path.join(home, "empty"),
         }),
         Effect.provideService(HostProcess.Platform, "darwin"),
+        Effect.provideService(Path.Path, isolatedPath),
       );
       assert.include(editors, "cursor");
       assert.include(editors, "vscode");

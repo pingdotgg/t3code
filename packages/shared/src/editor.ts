@@ -16,11 +16,13 @@ type Editor = (typeof EDITORS)[number];
 // The nearest Zed folder identifies the channel, even below a user named zedpreview.
 type ZedChannel = "zed" | "zed-preview" | "zed-nightly" | "zed-dev";
 const zedChannelOfPath = (filePath: string): ZedChannel | undefined => {
-  const install = filePath
-    .split(/[\\/]/)
-    .slice(0, -1)
-    .findLast((folder) => folder.toLowerCase().includes("zed"))
-    ?.toLowerCase();
+  const parts = filePath.split(/[\\/]/);
+  // Drop the executable name, but keep a trailing `.app` bundle: in a macOS `--version`
+  // line the bundle folder is the only component that carries the channel.
+  const folders = parts.filter(
+    (folder, index) => index < parts.length - 1 || folder.endsWith(".app"),
+  );
+  const install = folders.findLast((folder) => folder.toLowerCase().includes("zed"))?.toLowerCase();
   if (install === undefined) return undefined;
   if (install.includes("nightly")) return "zed-nightly";
   if (install.includes("preview")) return "zed-preview";
@@ -151,15 +153,18 @@ export const resolveEditorCommand = Effect.fn("editor.resolveEditorCommand")(fun
     // Every channel installs the same `zed`/`zeditor` names; only this channel's PATH hit
     // counts, and a hit behind another channel's install launches by absolute path.
     for (const command of editor.commands) {
-      // A PATH hit outside any recognizable install folder counts as stable, as before.
-      const channelOf = (resolved: string) => zedChannelOfPath(resolved) ?? "zed";
-      const matches = yield* resolveCommandPaths(command, {
-        env,
-        until: (resolved) => channelOf(resolved) === editor.id,
-      });
-      const match = matches.find((resolved) => channelOf(resolved) === editor.id);
-      if (match !== undefined) {
-        return Option.some({ command: match === matches[0] ? command : match, baseArgs });
+      const matches = yield* resolveCommandPaths(command, { env, until: () => false });
+      for (const resolved of matches) {
+        // A PATH hit outside any recognizable install folder is classified by its
+        // `--version` line instead of being assumed stable.
+        let channel = zedChannelOfPath(resolved);
+        if (channel === undefined) {
+          const probe = yield* probeEditorCommand(resolved, true);
+          channel = probe.ok ? zedChannelOfVersion(probe.line) : undefined;
+        }
+        if (channel === editor.id) {
+          return Option.some({ command: resolved === matches[0] ? command : resolved, baseArgs });
+        }
       }
     }
   } else if (!preferBundle && !preferZeditor && !probeCursor) {

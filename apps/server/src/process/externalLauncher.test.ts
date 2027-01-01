@@ -1358,6 +1358,13 @@ it.effect.skipIf(windowsHost)(
         yield* resolveWithVersionOutput("zed-preview", ["Zed 0.170.0\n"]),
         Option.none(),
       );
+      // macOS prints no channel word; the bundle path in the line carries it.
+      const macPreviewLine = ["Zed 0.170.0 – /Applications/Zed Preview.app\n"];
+      assert.deepEqual(yield* resolveWithVersionOutput("zed", macPreviewLine), Option.none());
+      assert.deepEqual(
+        yield* resolveWithVersionOutput("zed-preview", macPreviewLine),
+        Option.some({ command: "zed", baseArgs: [] }),
+      );
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
