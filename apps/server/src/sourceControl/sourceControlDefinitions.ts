@@ -8,11 +8,11 @@ export const isChangeRequestCloseCommand = (command: string) =>
   );
 
 /**
- * Whether a merge command may only arm auto-merge. gh and glab still merge at once when nothing
- * holds the change request back, so this alone does not say that the merge comes later.
+ * Whether a merge command may only arm auto-merge, which glab does without a flag. The CLIs still
+ * merge at once when nothing holds the change request back, so the host has to say which it was.
  */
 export const mayArmAutoMerge = (command: string) =>
-  /\s--(?:auto|auto-merge|when-pipeline-succeeds)\b/u.test(command);
+  /\s--auto\b|\bglab\s+mr\s+(?:merge|accept)\b/u.test(command);
 
 // A quoted or bare shell word. An unclosed quote, as `cd x && /bin/zsh -lc "gh pr merge 19"`
 // leaves after the match, runs to the end. A closed one right after `=` stays in that word and is

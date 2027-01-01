@@ -2684,7 +2684,7 @@ it.effect("a pull request watch started by the current run counts as a pending w
       // The agent merged it itself: the read under way ends the watch without a wake.
       const { byThread } = yield* AgentPullRequestEnds.AgentPullRequestEnds;
       const merged = (number: number) =>
-        new Map([["merge", { named: new Set([number]), succeeded: true }]]);
+        new Map([["merge", { named: new Set([number]), succeeded: true, mayArmAutoMerge: false }]]);
       byThread.set(threadId, merged(1));
       assert.isFalse(yield* hasPendingWakeWith(untilMerged));
       byThread.set(threadId, merged(2));

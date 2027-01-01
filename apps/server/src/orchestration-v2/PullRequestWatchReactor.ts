@@ -29,7 +29,6 @@ import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
-import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FiberMap from "effect/FiberMap";
@@ -649,16 +648,15 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
   const finished = (
     groupKey: string,
     target: WatchTarget,
-    detail: Pick<PullRequestDetail, "state" | "baseBranch" | "mergeCommitSha" | "mergedBy"> & {
-      readonly mergedAt?: PullRequestDetail["mergedAt"] | undefined;
-    },
+    detail: Pick<PullRequestDetail, "state" | "baseBranch" | "mergeCommitSha" | "mergedBy"> &
+      Partial<Pick<PullRequestDetail, "autoMergeEnabled">>,
   ) => {
     const reason = detail.state === "merged" ? "merged" : "closed";
     const agentCommands = agentEndsOf(target);
     // The agent needs no wake for a merge or close it made itself. Anything ending later, as a
-    // `--auto` merge does, is news.
-    const endedByAgent = agentCommands.some((end) =>
-      AgentPullRequestEnds.madeByAgent(end, detail.mergedAt),
+    // `--auto` merge does, is news. Hosts keep auto-merge on a pull request it merged.
+    const endedByAgent = agentCommands.some(
+      (end) => end.succeeded && !(end.mayArmAutoMerge && detail.autoMergeEnabled === true),
     );
     // A running command can still fail because someone else ended it first. Its end reads again.
     if (!endedByAgent && agentCommands.some(({ succeeded }) => !succeeded)) return Effect.void;
@@ -1207,11 +1205,7 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
         commands.set(item.id, {
           named: closes,
           succeeded,
-          ...(item.type === "command_execution" &&
-          item.completedAt !== null &&
-          mayArmAutoMerge(item.input)
-            ? { autoMergeArmedAt: DateTime.toEpochMillis(item.completedAt) }
-            : {}),
+          mayArmAutoMerge: item.type === "command_execution" && mayArmAutoMerge(item.input),
         });
         if (isOrchestrationV2WorkActive(item.status)) return Effect.void;
         finished.add(item.id);

@@ -2102,10 +2102,12 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
   );
 
   it.effect.each([
-    { name: "agent-merge", flags: "--squash", mergedAfterMs: 0, wakes: false },
-    { name: "agent-auto-at-once", flags: "--auto --squash", mergedAfterMs: -1_000, wakes: false },
-    { name: "agent-auto-armed", flags: "--auto --squash", mergedAfterMs: 1_000, wakes: true },
-  ])("wakes only for a merge the host made after the command: $name", (merge) =>
+    // Merging by hand leaves an auto-merge armed earlier on the pull request.
+    { name: "agent-merge", command: "gh pr merge 7 --squash", autoMerge: true, wakes: false },
+    { name: "agent-auto-now", command: "gh pr merge 7 --auto", autoMerge: false, wakes: false },
+    { name: "agent-auto-later", command: "gh pr merge 7 --auto", autoMerge: true, wakes: true },
+    { name: "agent-glab-later", command: "glab mr merge 7", autoMerge: true, wakes: true },
+  ])("wakes only for a merge the host's auto-merge made: $name", (merge) =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const eventSink = yield* EventSink.EventSinkV2;
@@ -2114,8 +2116,6 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
       const baselineRead = yield* Deferred.make<void>();
       const mergeRead = yield* Deferred.make<void>();
       const hostAnswers = yield* Deferred.make<void>();
-      const now = yield* DateTime.now;
-      const mergedAt = DateTime.formatIso(DateTime.add(now, { milliseconds: merge.mergedAfterMs }));
       let merged = false;
       const reactor = yield* PullRequestWatchReactor.makeFromSource.pipe(
         Effect.provide(
@@ -2133,7 +2133,11 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
                   if (!merged) return detail;
                   yield* Deferred.succeed(mergeRead, undefined);
                   yield* Deferred.await(hostAnswers);
-                  return { ...detail, state: "merged" as const, mergedAt };
+                  return {
+                    ...detail,
+                    state: "merged" as const,
+                    autoMergeEnabled: merge.autoMerge,
+                  };
                 }),
               changes: () =>
                 Deferred.succeed(baselineRead, undefined).pipe(Effect.as(Stream.never)),
@@ -2144,6 +2148,7 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
       yield* reactor.start();
       yield* Deferred.await(baselineRead);
       merged = true;
+      const now = yield* DateTime.now;
       yield* eventSink.write({
         events: [
           {
@@ -2168,7 +2173,7 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
               completedAt: now,
               updatedAt: now,
               type: "command_execution",
-              input: `gh pr merge ${key.number} ${merge.flags}`,
+              input: merge.command,
               output: "",
               exitCode: 0,
             },
