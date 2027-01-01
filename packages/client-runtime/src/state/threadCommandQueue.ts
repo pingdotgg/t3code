@@ -20,6 +20,7 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 
 import * as EnvironmentRegistry from "../connection/registry.ts";
+import { EnvironmentSupervisor } from "../connection/supervisor.ts";
 import { settleThread, snoozeThread, withCommandDispatch } from "../operations/commands.ts";
 import type {
   PendingThreadTriage,
@@ -121,7 +122,11 @@ export class ThreadCommandQueue extends Context.Service<
       thread: ScopedThreadRef,
       action: PendingThreadTriage["action"],
       send: Effect.Effect<A, E, R>,
-    ) => Effect.Effect<A | { readonly sequence: number }, E | ThreadTriageOutboxStorageError, R>;
+    ) => Effect.Effect<
+      A | { readonly sequence: number },
+      E | EnvironmentRegistry.EnvironmentNotRegisteredError | ThreadTriageOutboxStorageError,
+      R
+    >;
     /** Undoes a settle or snooze; one still on the device is dropped without asking the server. */
     readonly cancelQueued: <A extends { readonly sequence: number }, E, R>(
       thread: ScopedThreadRef,
@@ -265,6 +270,11 @@ const make = Effect.gen(function* () {
 
   const outbox = yield* makeThreadTriageOutbox({
     shells,
+    session: (environmentId) =>
+      registry.run(
+        environmentId,
+        EnvironmentSupervisor.pipe(Effect.map((supervisor) => supervisor.session)),
+      ),
     runInLane: serial,
     send: ({ environmentId, threadId, commandId, action }) => {
       const thread = { environmentId, threadId };

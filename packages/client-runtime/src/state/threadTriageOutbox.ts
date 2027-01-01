@@ -23,11 +23,8 @@ import {
   ThreadTriageOutboxStore,
 } from "../platform/threadTriageOutboxStore.ts";
 import { EnvironmentRpcUnavailableError, isRpcClientError } from "../rpc/client.ts";
-import {
-  EMPTY_SHELL_STATE,
-  type EnvironmentShells,
-  type EnvironmentShellState,
-} from "./environmentShells.ts";
+import type { RpcSession } from "../rpc/session.ts";
+import { EMPTY_SHELL_STATE, type EnvironmentShells } from "./environmentShells.ts";
 import * as ThreadShellUpdates from "./threadShellUpdates.ts";
 
 const isUnavailable = Schema.is(EnvironmentRpcUnavailableError);
@@ -115,8 +112,13 @@ export const CANCELLED_ON_DEVICE = { sequence: 0, cancelledOnDevice: true } as c
 export const makeThreadTriageOutbox = Effect.fn("ThreadTriageOutbox.make")(function* <
   SendError,
   ReadError,
+  SessionError,
 >(input: {
   readonly shells: EnvironmentShells["Service"];
+  /** The environment's transport session, empty while it has none. */
+  readonly session: (
+    environmentId: EnvironmentId,
+  ) => Effect.Effect<SubscriptionRef.SubscriptionRef<Option.Option<RpcSession>>, SessionError>;
   /** Runs the stored-entry recheck and send inside the thread's command lane so undo cannot race. */
   readonly runInLane: <A, E, R>(
     thread: ScopedThreadRef,
@@ -311,20 +313,17 @@ export const makeThreadTriageOutbox = Effect.fn("ThreadTriageOutbox.make")(funct
   const undoKey = (thread: ScopedThreadRef, type: PendingThreadTriage["action"]["type"]) =>
     JSON.stringify([thread.environmentId, thread.threadId, type]);
 
-  /** Whether a command sent under `before` failed because its connection was lost. */
+  /** Whether a command sent in `before` failed because that session was lost. */
   const isLost = (
-    environmentId: EnvironmentId,
-    before: EnvironmentShellState,
+    session: SubscriptionRef.SubscriptionRef<Option.Option<RpcSession>>,
+    before: RpcSession | null,
     cause: Cause.Cause<unknown>,
   ) =>
     Cause.hasInterruptsOnly(cause)
-      ? // Closing a session interrupts its requests just before the shell shows that it ended.
-        input.shells.changes(environmentId).pipe(
-          Stream.filter(
-            ({ status, commandHistory }) =>
-              status !== "live" ||
-              commandHistory?.synchronizedSession !== before.commandHistory?.synchronizedSession,
-          ),
+      ? // The shell stays live while a dropped session reconnects, so only the session tells. A
+        // replacement that is already connected takes its place just after the interrupt.
+        SubscriptionRef.changes(session).pipe(
+          Stream.filter((current) => Option.getOrNull(current) !== before),
           Stream.runHead,
           Effect.timeoutOption("1 second"),
           Effect.map((ended) => Option.isSome(Option.flatten(ended))),
@@ -394,10 +393,11 @@ export const makeThreadTriageOutbox = Effect.fn("ThreadTriageOutbox.make")(funct
     const undosBefore = undos.get(key);
     const queuedAt = yield* DateTime.now;
     // Read before sending: the change is judged against what the user saw when acting.
-    const before = yield* shellState(thread.environmentId);
-    const snapshot = Option.getOrNull(before.snapshot);
+    const snapshot = Option.getOrNull((yield* shellState(thread.environmentId)).snapshot);
     const row = snapshot?.threads.find((candidate) => candidate.id === thread.threadId);
     const priorCommandId = (yield* pendingFor(thread))?.commandId;
+    const session = yield* input.session(thread.environmentId);
+    const before = Option.getOrNull(yield* SubscriptionRef.get(session));
     return yield* send.pipe(
       // The server now has a newer decision than the action queued before this send.
       Effect.tap(() => forget(priorCommandId)),
@@ -405,13 +405,13 @@ export const makeThreadTriageOutbox = Effect.fn("ThreadTriageOutbox.make")(funct
         (cause) => isTransient(cause),
         (cause) =>
           Effect.gen(function* () {
-            const lost = yield* isLost(thread.environmentId, before, cause);
+            const lost = yield* isLost(session, before, cause);
             const unsent = Option.exists(Cause.findErrorOption(cause), isUnavailable);
             if (
               !(lost || unsent) ||
               snapshot === null ||
               row === undefined ||
-              applyQueuedTriage(row, action, queuedAt) === row
+              applyQueuedTriage(row, action, yield* DateTime.now) === row
             ) {
               return yield* Effect.failCause(cause);
             }
