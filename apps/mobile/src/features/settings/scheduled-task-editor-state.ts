@@ -24,6 +24,8 @@ type ScheduledTaskEditorSession = {
   /** What the form opened with; fields the user has not changed follow live task updates. */
   readonly initial: ScheduledTaskEditor | null;
   readonly current: ScheduledTaskEditor | null;
+  /** Fields of `current` that stay the user's even where they equal `initial` again. */
+  readonly kept?: ReadonlySet<PropertyKey> | undefined;
   readonly saving: boolean;
 };
 
@@ -68,6 +70,7 @@ export function updateScheduledTaskEditor(
     id: session?.id ?? 0,
     initial: session ? session.initial : previous,
     current: typeof update === "function" ? update(previous) : update,
+    kept: session?.kept,
     saving: session?.saving ?? false,
   });
 }
@@ -79,14 +82,15 @@ export function rebaseScheduledTaskEditor(environmentId: EnvironmentId, task: Sc
   const { initial, current } = session;
   const edited = current.draft.task;
   if (current.environmentId !== environmentId || edited?.id !== task.id || edited === task) return;
-  const { base, draft } = rebaseMobileScheduledTaskDraft(
-    { base: initial.draft, draft: current.draft },
+  const { base, draft, kept } = rebaseMobileScheduledTaskDraft(
+    { base: initial.draft, draft: current.draft, kept: session.kept },
     editDraft(task),
   );
   appAtomRegistry.set(scheduledTaskEditorSessionAtom, {
     ...session,
     initial: { ...initial, draft: base },
     current: { ...current, draft },
+    kept,
   });
 }
 
@@ -112,7 +116,11 @@ export function markScheduledTaskEditorSaved(): void {
   newTaskLinkAwaitsDiscard = false;
   const session = appAtomRegistry.get(scheduledTaskEditorSessionAtom);
   if (session) {
-    appAtomRegistry.set(scheduledTaskEditorSessionAtom, { ...session, initial: session.current });
+    appAtomRegistry.set(scheduledTaskEditorSessionAtom, {
+      ...session,
+      initial: session.current,
+      kept: undefined,
+    });
   }
 }
 
