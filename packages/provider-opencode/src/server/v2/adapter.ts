@@ -5967,7 +5967,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                 yield* emitShellOutputDelta(id, delta, fromStart);
               }),
             );
-          }).pipe(Effect.ignore({ log: true })),
+          }).pipe(Effect.ignoreCause({ log: true })),
         { concurrency: 4, discard: true },
       );
     }).pipe(Effect.repeat(Schedule.spaced("2 seconds")), Effect.forkScoped);
