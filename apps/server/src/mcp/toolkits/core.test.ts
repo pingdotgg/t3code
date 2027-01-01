@@ -436,6 +436,27 @@ it.effect("reports the route and shape of failed thread reads without the suppli
         expect(JSON.stringify(event)).not.toMatch(/private|mcp-core-environment/);
       }
       expect(yield* read({ threadId })).toMatchObject({ outcome: "ok", delivery: "local" });
+      for (const [name, linked, callerOrigin] of [
+        ["t3-thread-cli", false, "cli"],
+        ["private-client", false, "mcp_client"],
+        ["private-client", true, "linked"],
+      ] as const) {
+        const event = yield* server
+          .callTool({ name: "t3_thread_read", arguments: { threadId: "private-unknown" } })
+          .pipe(
+            Effect.provideService(McpInvocationContext.McpInvocationContext, {
+              ...clientScope("full-access"),
+              client: { sessionId: "session-1", label: name, access: "full-access", linked },
+            }),
+            Effect.provideService(McpSchema.McpServerClient, {
+              ...client,
+              clientInfo: { name, version: "1" },
+            }),
+            Effect.andThen(Queue.take(events)),
+          );
+        expect(event).toMatchObject({ callerProvider: "unknown", callerOrigin });
+        expect(JSON.stringify(event)).not.toMatch(/private/);
+      }
       for (const [id, mode] of [
         ["remote", "environment_id"],
         ["t3-thread://v2/remote/private", "thread_link"],
