@@ -127,6 +127,23 @@ export function isPreparingComposerImage(targetKey: string, imageId: string): bo
   );
 }
 
+/** Resolves null once the image is removed, whatever draft holds it: its read may never finish. */
+export function untilPreparingImageRemoved<T>(
+  imageId: string,
+  work: Promise<T>,
+): Promise<T | null> {
+  let stopWatching = () => {};
+  const removed = new Promise<null>((resolve) => {
+    stopWatching = usePreparingComposerImageStore.subscribe(({ byTargetKey }) => {
+      const held = Object.values(byTargetKey).some((images) =>
+        images.some((image) => image.id === imageId),
+      );
+      if (!held) resolve(null);
+    });
+  });
+  return Promise.race([work, removed]).finally(stopWatching);
+}
+
 /** Returns the ids that were still preparing; any other id was cancelled from the strip. */
 export function removePreparingComposerImages(
   targetKey: string,

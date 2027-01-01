@@ -11,7 +11,7 @@ import {
 
 import type { SnapShotSource } from "@t3tools/contracts/chatAttachment";
 import { hydrateImagesFromPersisted } from "../composerDraftStore";
-import { readImageColorSpace } from "./imageCanvas";
+import { MAX_IMAGE_METADATA_BYTES, readImageColorSpace } from "./imageCanvas";
 import { resizeSnapShotSource } from "./snapShotSource";
 
 const mocks = vi.hoisted(() => ({
@@ -546,4 +546,63 @@ describe("readImageColorSpace", () => {
   ] as const)("resolves PNG %s as %s", async (_, expected, chunks) => {
     await expect(readImageColorSpace(pngFrom(...chunks))).resolves.toBe(expected);
   });
+});
+
+it("converts a HEIC while an earlier one is still downloading, and that one once it arrives", async () => {
+  stubCanvasPipeline(() => 4);
+  const downloaded = Promise.withResolvers<void>();
+  const bytes = await makeHeicFile().arrayBuffer();
+  const evicted = Object.assign(makeHeicFile({ name: "evicted.heic" }), {
+    slice: (start: number, end?: number) => ({
+      arrayBuffer: () => downloaded.promise.then(() => bytes.slice(start, end)),
+    }),
+  });
+
+  const late = prepareImageForAttachment(evicted, 1024);
+  await expect(
+    prepareImageForAttachment(makeHeicFile({ name: "local.heic" }), 1024),
+  ).resolves.toMatchObject({ ok: true, file: { name: "local.jpg" } });
+  downloaded.resolve();
+  await expect(late).resolves.toMatchObject({ ok: true, file: { name: "evicted.jpg" } });
+});
+
+it("converts a local HEIC before an earlier HEIC with only its metadata available", async () => {
+  const { close } = stubCanvasPipeline(() => 4);
+  const partialWaiting = Promise.withResolvers<void>();
+  const downloaded = Promise.withResolvers<void>();
+  const slowDecodeStarted = Promise.withResolvers<"partial">();
+  const available = new Blob([makeHeicFile(), new Uint8Array(MAX_IMAGE_METADATA_BYTES)]);
+  const remainder = Uint8Array.of(1);
+  const partial = new File([available, remainder], "partial.heic", { type: "image/heic" });
+  using _stream = vi.spyOn(partial, "stream").mockImplementation(
+    () =>
+      new ReadableStream({
+        async start(controller) {
+          controller.enqueue(new Uint8Array(await available.arrayBuffer()));
+          partialWaiting.resolve();
+          await downloaded.promise;
+          controller.enqueue(remainder);
+          controller.close();
+        },
+      }),
+  );
+  vi.stubGlobal("createImageBitmap", async (file: Blob) => {
+    if (file === partial) {
+      slowDecodeStarted.resolve("partial");
+      partialWaiting.resolve();
+      await downloaded.promise;
+    }
+    return { width: 4000, height: 3000, close };
+  });
+
+  const slow = prepareImageForAttachment(partial, 1024);
+  // Wait until the partial file blocks either the stream or the decoder.
+  await partialWaiting.promise;
+  const local = prepareImageForAttachment(makeHeicFile({ name: "local.heic" }), 1024);
+  const first = await Promise.race([local.then(() => "local"), slowDecodeStarted.promise]);
+  downloaded.resolve();
+  const [localResult, slowResult] = await Promise.all([local, slow]);
+  expect(first).toBe("local");
+  expect(localResult).toMatchObject({ ok: true, file: { name: "local.jpg" } });
+  expect(slowResult).toMatchObject({ ok: true, file: { name: "partial.jpg" } });
 });

@@ -29,6 +29,7 @@ import {
   composerRunsDraftLocally,
   FORK_UNAVAILABLE,
 } from "@t3tools/client-runtime/state/composer-dispatch";
+import { watchSlowAttachment } from "@t3tools/client-runtime/state/attachments";
 import type {
   ThreadPendingApproval,
   ThreadPendingUserInput,
@@ -113,6 +114,7 @@ import { ProviderInstanceIcon } from "../modelPicker/ProviderIcon.tsx";
 import type { DetailRoutes } from "../../routes.ts";
 import {
   addPastedImages,
+  askToStopWaitingForAttachment,
   addPastedTextAttachment,
   addVoiceRecording,
   attachmentSendBlockReason,
@@ -995,6 +997,16 @@ export const Composer = memo(function Composer(props: {
   const attachments = useDraftAttachments(draftKey);
   const [loadingPaste, setLoadingPaste] = useState(false);
   const importsPending = useDraftImportsPending(draftKey) || loadingPaste;
+  useEffect(
+    () =>
+      loadingPaste
+        ? watchSlowAttachment(askToStopWaitingForAttachment, () => {
+            loadingPasteRef.current = false;
+            setLoadingPaste(false);
+          })
+        : undefined,
+    [loadingPaste],
+  );
   // A keyboard submit can arrive before React sees an import start or the new attachments.
   const attachmentsCurrent = () =>
     !loadingPasteRef.current &&

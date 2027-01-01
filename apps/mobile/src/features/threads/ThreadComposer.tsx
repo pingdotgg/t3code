@@ -118,6 +118,7 @@ import {
   type DraftComposerFileAttachment,
   type ComposerMediaSource,
 } from "../../lib/composerImages";
+import { askToStopWaitingForAttachment } from "../../lib/slowAttachment";
 import { composerAttachmentUploadKey } from "../../lib/composerAttachmentUploadQueue";
 import {
   buildModelOptions,
@@ -701,6 +702,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     readResetGeneration,
     blocked: voiceInput.blocksSubmission,
     onPasteImages: props.onNativePasteImages,
+    askToStopWaiting: askToStopWaitingForAttachment,
     onSubmit: (followUp) => {
       if (canSend) void handleSend(followUp);
     },

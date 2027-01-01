@@ -111,6 +111,7 @@ type HeicMetadataResult =
   | { ok: false; reason: ImageCompressionFailureReason };
 
 async function readHeicMetadata(file: File): Promise<HeicMetadataResult> {
+  if (file.size > MAX_COMPRESSIBLE_SOURCE_BYTES) return { ok: false, reason: "too-large" };
   const unreadable = { ok: false, reason: "unreadable" } as const;
   // Top-level boxes such as `free` or `mdat` can precede `meta`, so skip their payloads unread.
   let metaOffset = 0;
@@ -592,13 +593,23 @@ function prepareHeicImage(file: File, resize = true) {
   const thumbnail = new Promise<string | null>((resolve) => {
     resolveThumbnail = resolve;
   });
-  const image = heicPreparationQueue
-    .then(() => convertHeicImage(file, resolveThumbnail, resize))
+  const image = readHeicMetadata(file)
+    .then(async (metadata): Promise<CompressImageFileResult> => {
+      if (!metadata.ok) return metadata;
+      // Metadata can arrive before the rest of the file. Drain the bytes without buffering a
+      // second copy before taking a slot in the decoder queue.
+      await file.stream().pipeTo(new WritableStream());
+      const converted = heicPreparationQueue.then(() =>
+        convertHeicImage(file, metadata.displayP3, resolveThumbnail, resize),
+      );
+      heicPreparationQueue = converted.then(
+        () => undefined,
+        () => undefined,
+      );
+      return converted;
+    })
+    .catch((): CompressImageFileResult => ({ ok: false, reason: "unreadable" }))
     .finally(() => resolveThumbnail(null));
-  heicPreparationQueue = image.then(
-    () => undefined,
-    () => undefined,
-  );
   const preparation = { resize, image, thumbnail };
   heicPreparations.set(file, preparation);
   return preparation;
@@ -617,17 +628,12 @@ async function readPixelsAsDisplayP3(
 
 async function convertHeicImage(
   file: File,
+  displayP3: boolean,
   onThumbnail: (src: string | null) => void,
   resize = true,
 ): Promise<CompressImageFileResult> {
-  if (file.size > MAX_COMPRESSIBLE_SOURCE_BYTES) {
-    return { ok: false, reason: "too-large" };
-  }
-
   let bitmap: ImageBitmap | undefined;
   try {
-    const metadata = await readHeicMetadata(file);
-    if (!metadata.ok) return metadata;
     bitmap =
       typeof createImageBitmap === "function"
         ? await createImageBitmap(file).catch(() => undefined)
@@ -642,13 +648,13 @@ async function convertHeicImage(
       height: bitmap.height,
     };
     // heic-to ignores the color profile and hands back the raw Display P3 values as sRGB.
-    if (!decodedNatively && metadata.displayP3) {
+    if (!decodedNatively && displayP3) {
       const source = bitmap;
       bitmap = await readPixelsAsDisplayP3(source, imageSize);
       source.close();
       if (!bitmap) return { ok: false, reason: "unreadable" };
     }
-    const colorSpace = metadata.displayP3 ? "display-p3" : "srgb";
+    const colorSpace = displayP3 ? "display-p3" : "srgb";
     const surface = createCanvas(imageSize.width, imageSize.height, colorSpace);
     if (!surface) return { ok: false, reason: "unreadable" };
     surface.context.drawImage(bitmap, 0, 0, imageSize.width, imageSize.height);

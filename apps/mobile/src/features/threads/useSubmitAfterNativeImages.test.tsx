@@ -17,6 +17,7 @@ function setup() {
       readResetGeneration: () => generation,
       blocked,
       onPasteImages,
+      askToStopWaiting: async () => true,
       onSubmit: (action) => {
         if (!blocked) onSubmit(action);
       },
@@ -126,5 +127,27 @@ it("sends once when dictation and pastes finish on the original draft", async ()
   expect(state.onSubmit).toHaveBeenCalledExactlyOnceWith("steer");
   state.setBlocked(true);
   state.setBlocked(false);
+  expect(state.onSubmit).toHaveBeenCalledOnce();
+});
+
+it("lets the draft send once the user stops waiting for a slow paste", async () => {
+  vi.useFakeTimers();
+  using state = setup();
+  act(() => state.queue.imagesPending(1));
+  const slowImport = state.queue.pasteImages(["stalled"]);
+  expect(state.queue.deferSend()).toBe(true);
+  await act(() => vi.advanceTimersByTimeAsync(30_000));
+  vi.useRealTimers();
+  expect(state.queue.isPending()).toBe(false);
+  expect(state.onSubmit).not.toHaveBeenCalled();
+
+  // Both arrive after all, while a newer paste is what the send waits for.
+  const next = state.queue.pasteImages(["next"]);
+  act(() => state.queue.imagesPending(-1));
+  await state.finish(true);
+  await slowImport;
+  expect(state.queue.deferSend()).toBe(true);
+  await state.finish(true);
+  await next;
   expect(state.onSubmit).toHaveBeenCalledOnce();
 });
