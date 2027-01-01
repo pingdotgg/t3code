@@ -602,6 +602,22 @@ describe("Spec: Agent Activity, Mobile Devices, APNs, FCM, and Pruning", () => {
         expect(ctx.http.apnsRequests).toHaveLength(1);
         expect(ctx.http.apnsRequests[0]!.bodyText).toContain("delayed-result");
       }),
+
+      Story.advance("3 minutes"),
+      Story.Host.publishActivity(box, "working"),
+      Story.drainApns(),
+      Story.External.clearRecorded("apns"),
+      Story.User.registerLiveActivity(alice, phone, "la-same-title"),
+      Story.ok(),
+      Story.Host.publishActivity(box, "another-side-chat", {
+        phase: "completed",
+        threadTitle: "Side question",
+      }),
+      Story.ok(),
+      Story.drainApns(),
+      expectAlerts("an older result with the same title cannot hide the new one", [
+        "Side question",
+      ]),
     );
   });
 

@@ -25,6 +25,7 @@ import * as Stream from "effect/Stream";
 
 import {
   isExpiredAgentActivityState,
+  isTerminalPhase,
   notificationForActivity,
   sanitizeAgentActivityAggregateState,
   sanitizeApnsNotificationPayload,
@@ -74,6 +75,7 @@ type LiveActivityDeliveryKind = Extract<
 type ChosenLiveActivityDelivery =
   | {
       readonly kind: "live_activity_update";
+      readonly publishedResultIndex: number;
       readonly token: string;
       readonly aggregate: RelayAgentActivityAggregateState;
       readonly alert: ApnsLiveActivityAlert | null;
@@ -262,6 +264,16 @@ function chooseLiveActivityDelivery(input: {
       ? null
       : parseDeliveryHistory(input.target.last_aggregate_json);
   const { state } = input;
+  const publishedResultIndex =
+    state && isTerminalPhase(state)
+      ? nextAggregate.activities.findIndex(
+          (row) =>
+            row.environmentId === state.environmentId &&
+            row.threadId === state.threadId &&
+            row.updatedAt === state.updatedAt &&
+            row.phase === state.phase,
+        )
+      : -1;
   return shouldUpdateLiveActivity({
     previousAggregate,
     nextAggregate,
@@ -270,6 +282,7 @@ function chooseLiveActivityDelivery(input: {
   })
     ? {
         kind: "live_activity_update",
+        publishedResultIndex,
         token: input.target.activity_push_token,
         aggregate: nextAggregate,
         alert: input.replay
@@ -286,13 +299,12 @@ function chooseLiveActivityDelivery(input: {
               nowMs: input.nowMs,
               includeUnobserved: true,
             }) ??
-            (previousAggregate === null && state
+            (previousAggregate === null && publishedResultIndex >= 0
               ? alertForFirstResult({
                   nextAggregate,
                   preferences,
                   nowMs: input.nowMs,
-                  isPublished: (row) =>
-                    row.environmentId === state.environmentId && row.threadId === state.threadId,
+                  isPublished: (row) => row === nextAggregate.activities[publishedResultIndex],
                 })
               : null)),
       }
@@ -678,10 +690,11 @@ const make = Effect.gen(function* () {
           alertForNewlyTerminal({ ...transition, includeUnobserved: true })
         );
       }
+      const index = ApnsDeliveryQueue.publishedResultIndex(input.sourceJobId);
       return alertForFirstResult({
         ...transition,
-        // The job names no thread, so its alert text identifies the published row.
         isPublished: (row) => {
+          if (index !== undefined && row !== aggregate.activities[index]) return false;
           const rowAlert = alertForActivityRows([row]);
           return rowAlert?.title === queuedAlert.title && rowAlert.body === queuedAlert.body;
         },
@@ -1203,6 +1216,8 @@ const make = Effect.gen(function* () {
         apsEnvironment: input.target.aps_environment,
         aggregate: delivery.aggregate,
         alert,
+        publishedResultIndex:
+          delivery.kind === "live_activity_update" ? delivery.publishedResultIndex : -1,
         snapshotAtMs: input.nowMs,
         replay: input.replay === true,
       });
