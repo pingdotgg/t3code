@@ -7,22 +7,16 @@ import {
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { Keyboard } from "react-native";
 
-import { useEnvironments } from "../../state/environments";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { openSettings } from "./settings-navigation";
 
 export function useHiddenSettingsState(): HiddenSettingsState {
   const preferences = useAtomValue(mobilePreferencesAtom);
-  const { environments } = useEnvironments();
   const saved = AsyncResult.isSuccess(preferences) ? preferences.value : {};
   return {
     hiddenSettingsUnlocked: saved.hiddenSettingsUnlocked === true,
     foldBackgroundUpdates: saved.foldBackgroundUpdates === true,
-    captainsEnabled: environments.some(
-      ({ connection, serverConfig }) =>
-        connection.phase === "connected" && serverConfig?.settings.captainsEnabled === true,
-    ),
   };
 }
 

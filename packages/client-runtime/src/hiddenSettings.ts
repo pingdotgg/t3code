@@ -13,13 +13,13 @@ export function isHiddenSettingsPhrase(query: string): boolean {
 export interface HiddenSettingsState {
   readonly hiddenSettingsUnlocked: boolean;
   readonly foldBackgroundUpdates: boolean;
-  /** On for any connected environment. Each decides for itself. */
-  readonly captainsEnabled: boolean;
+  /** On for any connected environment. The phone apps leave it out: they only follow each one. */
+  readonly captainsEnabled?: boolean;
 }
 
 /** True while a hidden setting is on. The section then stays, so there is a way to turn it off. */
 export function hiddenSettingInUse(settings: HiddenSettingsState): boolean {
-  return settings.foldBackgroundUpdates || settings.captainsEnabled;
+  return settings.foldBackgroundUpdates || settings.captainsEnabled === true;
 }
 
 export function hiddenSettingsVisible(settings: HiddenSettingsState): boolean {
