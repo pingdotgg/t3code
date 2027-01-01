@@ -7945,7 +7945,32 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
-  it.effect("keeps the turn when OpenCode confirms an approval but the HTTP reply is lost", () =>
+  it.effect.each([
+    {
+      name: "an approval",
+      asked: ev("permission.asked", shellAsk),
+      method: "permission.reply",
+      body: { sessionID: SESSION, requestID: shellAsk.id, decision: "once" },
+      response: { decision: "accept" as const },
+      confirmed: ev("permission.replied", {
+        sessionID: SESSION,
+        requestID: shellAsk.id,
+        reply: "once",
+      }),
+    },
+    {
+      name: "a form answer",
+      asked: ev("form.created", { form: colorForm }),
+      method: "session.form.reply",
+      body: { sessionID: SESSION, formID: colorForm.id, answer: { q0: "Red" } },
+      response: { answers: { q0: "Red" } },
+      confirmed: ev("form.replied", {
+        sessionID: SESSION,
+        id: colorForm.id,
+        answer: { q0: "Red" },
+      }),
+    },
+  ] as const)("keeps the turn when OpenCode confirms $name but the HTTP reply is lost", (s) =>
     Effect.gen(function* () {
       const gate = makeProviderReplayGate(["after-timeout"]);
       const call = toolOf(SESSION, "call_1");
@@ -7960,13 +7985,9 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
             input: { command: "echo FIRST" },
             executed: false,
           }),
-          ev("permission.asked", shellAsk),
-          ...req(
-            "permission.reply",
-            { sessionID: SESSION, requestID: shellAsk.id, decision: "once" },
-            "<hang>",
-          ),
-          ev("permission.replied", { sessionID: SESSION, requestID: shellAsk.id, reply: "once" }),
+          s.asked,
+          ...req(s.method, s.body, "<hang>"),
+          s.confirmed,
           ev(
             "session.tool.success",
             { ...call, content: [{ type: "text", text: "FIRST" }], metadata: {}, executed: true },
@@ -7980,12 +8001,13 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       );
       const turn = yield* thread.startTurn("hi", { runtimePolicy: policy("approval-required") });
       const request = yield* turn.awaitRequest();
-      yield* turn
-        .respond({ requestId: request.id, decision: "accept" })
-        .pipe(Effect.ignore, Effect.forkScoped);
+      const response = yield* turn
+        .respond({ requestId: request.id, ...s.response })
+        .pipe(Effect.result, Effect.forkScoped);
       yield* TestClock.adjust("11 seconds");
       gate.release("after-timeout");
       assert.equal((yield* turn.awaitTerminal()).status, "completed");
+      assert.equal((yield* Fiber.join(response))._tag, "Success");
     }),
   );
 });

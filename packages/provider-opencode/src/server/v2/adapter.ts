@@ -455,6 +455,8 @@ interface PendingRequest {
   readonly turn: ActiveTurn;
   readonly sessionId: string;
   answering: boolean;
+  /** Set once OpenCode reports the request closed; the HTTP reply to an answer can be lost. */
+  closedAs?: "resolved" | "cancelled";
   readonly native:
     | {
         readonly type: "permission";
@@ -4934,11 +4936,12 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       ) {
         const nativeId = event.type === "permission.replied" ? event.data.requestID : event.data.id;
         const entry = [...pending.values()].find((candidate) => candidate.native.id === nativeId);
-        if (entry === undefined || entry.answering) return;
+        if (entry === undefined) return;
         const answered =
           event.type === "form.replied" ||
           (event.type === "permission.replied" && event.data.reply !== "reject");
-        return yield* settleRequest(entry, answered ? "resolved" : "cancelled");
+        entry.closedAs = answered ? "resolved" : "cancelled";
+        return yield* settleRequest(entry, entry.closedAs);
       }
       if (sessionId === undefined) return;
       const state = threads.get(sessionId);
@@ -5642,6 +5645,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         Effect.gen(function* () {
           for (const entry of Array.from(pending.values())) {
             if (listed.get(entry.sessionId)?.has(entry.native.id) !== true) {
+              entry.closedAs = "cancelled";
               yield* settleRequest(entry, "cancelled");
             }
           }
@@ -7999,8 +8003,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               );
           yield* forgetRequest(entry);
           if (!delivered) {
-            yield* abandonRequest(asker, "answer not delivered");
-            if (native.type === "form" && hasFormAnswer) {
+            if (entry.closedAs === undefined) yield* abandonRequest(asker, "answer not delivered");
+            if (native.type === "form" && hasFormAnswer && entry.closedAs !== "resolved") {
               return yield* new ProviderAdapter.ProviderAdapterRuntimeRequestResponseError({
                 driver,
                 requestId: requestInput.requestId,
