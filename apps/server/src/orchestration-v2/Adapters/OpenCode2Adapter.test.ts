@@ -1074,6 +1074,16 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     ],
     [
       "usage_limit",
+      {
+        type: "provider.rate-limit",
+        message:
+          "You have used today's 200,000,000 tokens. The allowance resets at 2027-01-01T00:00:00.000Z (00:00 UTC).",
+        status: 429,
+      },
+      "2027-01-01T00:00:00.000Z",
+    ],
+    [
+      "usage_limit",
       { type: "provider.rate-limit", message: "Rate limit exceeded.", status: 429 },
       undefined,
     ],
@@ -1103,6 +1113,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       });
       assert.equal(terminal.failure?.resetAt, resetAt);
       assert.equal(errorItems(harness)[0]?.failure?.class, failureClass);
+      assert.equal(errorItems(harness)[0]?.failure?.resetAt, resetAt);
     }),
   );
 

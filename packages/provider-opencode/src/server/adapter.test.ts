@@ -1114,6 +1114,36 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
       }),
   );
 
+  it.effect.each([
+    ["Retry-After seconds", { responseHeaders: { "Retry-After": "30512" } }],
+    ["Retry-After date", { responseHeaders: { "retry-after": "Thu, 01 Jan 1970 08:28:32 GMT" } }],
+    ["x-quota-reset", { responseHeaders: { "x-quota-reset": "1970-01-01T08:28:32.000Z" } }],
+    ["top-level body field", { responseBody: '{"reset_at":"1970-01-01T08:28:32Z"}' }],
+    [
+      "earliest future time, past unusable values",
+      {
+        message: "Rate limited. Resets at 1969-12-31T00:00:00Z.",
+        responseHeaders: { "x-ratelimit-reset": "1e20", "retry-after": "40000" },
+        responseBody: '{"error":{"reset_at":"soon","retry_after_s":30512}}',
+      },
+    ],
+  ] as const)("reads a 429's reset time from %s", ([, data]) =>
+    Effect.gen(function* () {
+      const { thread, push, promptIds } = yield* openHarness({ suffix: "reset-time" });
+      const turn = yield* thread.startTurn("hello");
+      yield* push(
+        ev.user(promptIds[0]!),
+        ev.status("busy"),
+        ev.error("APIError", { message: "Too many requests", statusCode: 429, ...data }),
+      );
+      const terminal = yield* turn.awaitTerminal();
+      assert.equal(
+        terminal.status === "failed" ? terminal.failure.resetAt?.slice(0, 19) : undefined,
+        "1970-01-01T08:28:32",
+      );
+    }),
+  );
+
   it.effect(
     "keeps first-line indentation, applies policy changes, and moves session on worktree handoff",
     () =>

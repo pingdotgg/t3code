@@ -79,6 +79,7 @@ import * as PromptImages from "./promptImages.ts";
 import * as OpenCodeRuntime from "../OpenCodeRuntime.ts";
 import { readableProviderErrorMessage } from "../providerErrorMessage.ts";
 import { isServerFault } from "../requestFailure.ts";
+import { usageLimitResetAt } from "../usageLimitReset.ts";
 import * as McpProviderSession from "@t3tools/provider-core/server/mcpSession";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
@@ -781,10 +782,7 @@ const isGoalShowTurn = (turn: OrchestrationV2ProviderTurn) =>
   turn.nativeTurnRef?.nativeId?.startsWith(GOAL_SHOW) === true;
 
 // OpenCode's claude-agent reports a spent Claude plan as provider.unknown with Claude's own text.
-const claudeUsageLimit = (message: string | undefined) =>
-  message !== undefined && /^You've hit your [^\n·]*\blimit\b/.test(message)
-    ? { resetAt: /\bResets at (\d{4}-\d\d-\d\dT[\d:.]+Z)\.?\s*$/.exec(message)?.[1] ?? null }
-    : undefined;
+const isClaudeUsageLimit = (message: string) => /^You've hit your [^\n·]*\blimit\b/.test(message);
 
 // OpenCode types an empty balance as provider.quota too, but it answers
 // that with HTTP 402 and it never resets. Usage windows and budgets are 429.
@@ -796,25 +794,19 @@ const isUsageLimit = (error: {
 }) =>
   (error.type === "provider.quota" && error.status !== 402) ||
   (error.type === "provider.rate-limit" && !isServerFault(error.response?.body)) ||
-  claudeUsageLimit(error.message) !== undefined;
+  isClaudeUsageLimit(error.message);
 
-// ChatGPT-backed OpenAI models put the usage-limit reset in the 429 body as Unix seconds.
-const decodeUsageLimitBody = Schema.decodeUnknownOption(
-  Schema.fromJsonString(Schema.Struct({ error: Schema.Struct({ resets_at: Schema.Finite }) })),
-);
-const usageLimitResetAt = (body: string | undefined) =>
-  decodeUsageLimitBody(body).pipe(
-    Option.flatMap(({ error }) => DateTime.make(error.resets_at * 1000)),
-    Option.map(DateTime.formatIso),
-    Option.getOrNull,
-  );
-
-const executionFailure = (error: EventOf<"session.execution.failed">["data"]["error"]) =>
+const executionFailure = (
+  error: EventOf<"session.execution.failed">["data"]["error"],
+  failedAtMs: number,
+  retryable: boolean | null = null,
+) =>
   makeProviderFailure({
     message: readableProviderErrorMessage(error.message, error.status, error.response?.body),
     code: error.type,
     class: isUsageLimit(error) ? "usage_limit" : "provider_error",
-    resetAt: claudeUsageLimit(error.message)?.resetAt ?? usageLimitResetAt(error.response?.body),
+    retryable,
+    resetAt: usageLimitResetAt({ message: error.message, body: error.response?.body }, failedAtMs),
   });
 
 const INTERRUPT_TIMEOUT = 10_000;
@@ -2123,12 +2115,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           maxAttempts: null,
           retryDelayMs,
         },
-        failure: makeProviderFailure({
-          message: readableProviderErrorMessage(error.message, error.status, error.response?.body),
-          code: error.type,
-          class: isUsageLimit(error) ? "usage_limit" : "provider_error",
-          retryable: true,
-        }),
+        failure: executionFailure(error, nowMs, true),
         startedAt,
         // A wait the provider announced that alone outlasts the budget, such as a usage limit's
         // reset, is not a failing provider: the attempt after it gets the budget instead. Host
@@ -4210,7 +4197,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         case "session.execution.failed":
           return yield* endExecution(state, turn, {
             status: "failed",
-            failure: executionFailure(event.data.error),
+            failure: executionFailure(event.data.error, event.created),
           });
         default:
           return;
@@ -5380,6 +5367,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                 outcome: idle.outcome,
                 idleID: idle.id,
                 error: idle.error,
+                endedAt: idle.time.created,
                 // A message newer than the idle entry belongs to a later run the server's exit cut off.
                 cutOff:
                   turn.serverExits !== serverExits &&
@@ -5559,7 +5547,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                                 "OpenCode ended the turn with an error while T3 Code was reconnecting.",
                               class: "provider_error",
                             })
-                          : executionFailure(ended.error),
+                          : executionFailure(ended.error, DateTime.toEpochMillis(ended.endedAt)),
                     }
                   : { status: "interrupted" };
             if (
