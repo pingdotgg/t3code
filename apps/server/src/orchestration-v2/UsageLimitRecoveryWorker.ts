@@ -53,13 +53,12 @@ const stoppedSubagentsNote = Effect.fn("UsageLimitRecoveryWorker.stoppedSubagent
     turnItemStatuses: ["failed"],
   });
   // A background subagent keeps the run that launched it, so match on when it failed instead.
-  const previousRunEndedAt = Math.max(
+  const previousRunEndedAt = runs.reduce(
+    (latest, run) =>
+      run.id === limitedRunId || run.startedAt === null || run.completedAt === null
+        ? latest
+        : Math.max(latest, DateTime.toEpochMillis(run.completedAt)),
     0,
-    ...runs.flatMap((run) =>
-      run.id === limitedRunId || run.completedAt === null
-        ? []
-        : [DateTime.toEpochMillis(run.completedAt)],
-    ),
   );
   const work = turnItems.flatMap((item) =>
     item.type === "subagent" &&

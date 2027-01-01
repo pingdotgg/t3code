@@ -557,6 +557,18 @@ it.effect("a resume names only the Claude subagents that failed with the limited
             }),
             at(30),
           ),
+          // A queued message the user cancels while waiting never ran, so it ends no turn.
+          runEvent(
+            "event:cancelled-queued-run",
+            "run.created",
+            makeRun(threadId, RunId.make("run:cancelled-queued"), at(40), {
+              ordinal: 3,
+              status: "cancelled",
+              startedAt: null,
+              completedAt: at(40),
+            }),
+            at(40),
+          ),
           turnItemUpdatedEvent("event:error", {
             ...item,
             id: TurnItemId.make("item:error"),
