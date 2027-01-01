@@ -79,6 +79,7 @@ const appLoad = import("./platform/intlPolyfills.ts")
       import("./state/relaySessionRestore.ts"),
       import("./state/threadList.ts"),
       import("./state/threads.ts"),
+      import("./state/composerDrafts.ts"),
     ]),
   )
   .then(
@@ -89,7 +90,9 @@ const appLoad = import("./platform/intlPolyfills.ts")
       { restoreRelaySession },
       { shownEnvironmentOperateScopesAtom, threadListEnvironmentsAtom, workspaceStateAtom },
       { environmentProjects, steadyNavigationThreadShellsAtom },
+      { waitForComposerDraftsLoaded },
     ]): Promise<AppLoad> => {
+      const draftsLoaded = waitForComposerDraftsLoaded();
       const prewarmStops: Array<() => void> = [];
       const prewarmedShells = new Set<string>();
       let cloudStarted = false;
@@ -186,6 +189,8 @@ const appLoad = import("./platform/intlPolyfills.ts")
         }
         // Before the first render, so Chats lays out its shelves and filters once.
         await (await import("./state/preferences.ts")).loadPreferences();
+        // So nobody edits a draft before the saved one is there.
+        await draftsLoaded;
         const { App } = await import("./App.tsx");
         markStartupPhase("App module evaluated");
         return { App, stopPrewarming };

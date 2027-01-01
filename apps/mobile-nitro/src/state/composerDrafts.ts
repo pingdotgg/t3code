@@ -148,6 +148,7 @@ const unsentMessages = new Set<{
 // Drafts no composer can show. They are written back as they were read.
 let unreadableDrafts: ReadonlyArray<UnreadableSavedDraft> = [];
 let loading: Promise<void> | undefined;
+let readFailed = false;
 let writes: Promise<void> = Promise.resolve();
 let timer: ReturnType<typeof setTimeout> | undefined;
 let retryNeeded = false;
@@ -183,7 +184,7 @@ function unreadableFiles(draft: UnreadableSavedDraft["draft"]) {
 
 function load() {
   loading ??= readDocumentFileMovedFromCache(t3Platform(), DRAFTS_FILE)
-    .catch(() => undefined)
+    .catch(() => void (readFailed = true))
     .then((raw) => {
       const document = raw === undefined ? undefined : decodeDocument(raw);
       const saved: Record<string, ComposerDraft> = {};
@@ -215,17 +216,9 @@ function load() {
           };
         }
       }
-      // Edits made before the file was read win over what it holds, field by field.
+      // Edits made before the file was read win over what it holds.
       const current = appAtomRegistry.get(state).drafts;
       const drafts = { ...saved, ...current };
-      for (const [key, draft] of Object.entries(current)) {
-        const read = saved[key];
-        if (!read) continue;
-        drafts[key] = {
-          ...read,
-          ...(draft.text === "" ? putAhead(draft, read.text, read.records) : draft),
-        };
-      }
       // An edit of a queued message ends with the app, so the draft it left goes back to its
       // thread's composer when that is empty and is dropped otherwise.
       for (const [key, draft] of Object.entries(saved)) {
@@ -259,6 +252,8 @@ function save() {
   writes = writes
     .then(load)
     .then(() => {
+      // The file can still hold drafts, so it stays as it is for the next launch.
+      if (readFailed) throw new Error("Saved drafts could not be read");
       const current = { ...appAtomRegistry.get(state).drafts };
       // Newest first, because each goes on top of the one before.
       for (const { key, text, records } of [...unsentMessages].reverse()) {

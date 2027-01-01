@@ -333,7 +333,7 @@ export function restoreComposerModelPick(ref: ThreadRef, pick: ModelSelection) {
   const settings = appAtomRegistry.get(atom);
   if (settings.modelSelection) return;
   appAtomRegistry.set(atom, { ...settings, modelSelection: pick });
-  reconcileAnswerModel(ref, pick, 0);
+  reconcileAnswerModel(ref, pick);
 }
 
 /** Stores a composer pick without applying it to the live thread. */
@@ -372,9 +372,10 @@ export function releaseSavedModelPick(ref: ThreadRef, saved: ModelSelection) {
   );
 }
 
-// A successful answer may have steered a running turn instead of consuming the pick, so the pick
-// stays until the live shell has it, from this client or another, even if the user left the thread.
-export function reconcileAnswerModel(ref: ThreadRef, pick: ModelSelection, sequence: number) {
+// A successful answer may have steered a running turn instead of consuming the pick.
+// Wait for its commit in the live shell, even if the user has left the thread. A restored pick,
+// without a sequence, follows the thread until that has it or is gone.
+export function reconcileAnswerModel(ref: ThreadRef, pick: ModelSelection, sequence?: number) {
   const outcome = Atom.make((get) => {
     if (get(composerSettingsAtom(ref)).modelSelection !== pick) return "superseded";
     const shell = get(environmentShell.stateValueAtom(ref.environmentId));
@@ -382,12 +383,18 @@ export function reconcileAnswerModel(ref: ThreadRef, pick: ModelSelection, seque
     if (
       shell.status !== "live" ||
       !snapshot ||
-      snapshot.snapshotSequence < sequence ||
+      snapshot.snapshotSequence < (sequence ?? 0) ||
       get(threadEnvironment.pendingThreadIdsAtom(ref.environmentId)).has(ref.threadId)
     )
       return "pending";
-    const saved = snapshot.threads.find((thread) => thread.id === ref.threadId)?.modelSelection;
-    return saved && draftModelPickMatchesThread(pick, saved) ? "saved" : "pending";
+    const isThread = (thread: { readonly id: ThreadId }) => thread.id === ref.threadId;
+    // The shell leaves out older settled threads; the list that shows one reads its row.
+    const thread =
+      snapshot.threads.find(isThread) ??
+      get(threadFamilies.snapshotAtom(ref.environmentId))?.threads.find(isThread);
+    if (thread && draftModelPickMatchesThread(pick, thread.modelSelection)) return "saved";
+    const gone = !thread && shell.removedAt.has(ref.threadId);
+    return sequence !== undefined || gone ? "unused" : "pending";
   });
   const reconcile = () => {
     const state = appAtomRegistry.get(outcome);
