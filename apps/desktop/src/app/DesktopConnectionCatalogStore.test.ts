@@ -342,7 +342,11 @@ describe("DesktopConnectionCatalogStore", () => {
         ];
         for (const bytes of damaged) {
           yield* fileSystem.writeFile(catalogPath, bytes);
-          assert.deepStrictEqual(yield* store.get, Option.none());
+          const reads = yield* Effect.all(
+            Array.from({ length: 6 }, () => store.get),
+            { concurrency: "unbounded" },
+          );
+          assert.isTrue(reads.every(Option.isNone));
           assert.deepStrictEqual(yield* fileSystem.readFile(catalogPath), bytes);
         }
         const backups = (yield* fileSystem.readDirectory(environment.stateDir)).filter((name) =>

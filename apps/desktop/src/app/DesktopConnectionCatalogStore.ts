@@ -25,6 +25,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 
 import * as ElectronSafeStorage from "../electron/ElectronSafeStorage.ts";
 import * as DesktopSavedEnvironments from "../settings/DesktopSavedEnvironments.ts";
@@ -239,6 +240,9 @@ const readCatalogFile = Effect.fn("desktop.connectionCatalogStore.readCatalogFil
         ),
       ),
 );
+
+const bytesEqual = (left: Uint8Array, right: Uint8Array) =>
+  left.length === right.length && left.every((byte, index) => byte === right[index]);
 
 const writeDocument = Effect.fn("desktop.connectionCatalogStore.writeDocument")(function* (input: {
   readonly fileSystem: FileSystem.FileSystem;
@@ -605,10 +609,14 @@ export const make = Effect.gen(function* () {
     return catalog;
   });
 
+  // Windows rejects overlapping renames onto one backup name.
+  const corruptBackupPermit = yield* Semaphore.make(1);
   const preserveCorruptCatalog = Effect.fn("desktop.connectionCatalogStore.preserveCorruptCatalog")(
     function* (bytes: Uint8Array) {
       const digest = NodeCrypto.createHash("sha256").update(bytes).digest("hex");
       const backupPath = `${catalogPath}.corrupt.${digest}`;
+      const saved = yield* fileSystem.readFile(backupPath).pipe(Effect.option);
+      if (Option.isSome(saved) && bytesEqual(saved.value, bytes)) return;
       // Back up the failed snapshot without moving a concurrent replacement.
       yield* writeDocument({
         fileSystem,
@@ -623,6 +631,7 @@ export const make = Effect.gen(function* () {
         { catalogPath, backupPath },
       );
     },
+    corruptBackupPermit.withPermits(1),
   );
 
   return DesktopConnectionCatalogStore.of({
@@ -636,10 +645,7 @@ export const make = Effect.gen(function* () {
       if (json._tag === "Failure") {
         yield* preserveCorruptCatalog(bytes);
         const current = yield* readCatalogFile(fileSystem, catalogPath);
-        if (
-          current === null ||
-          (current.length === bytes.length && current.every((byte, index) => byte === bytes[index]))
-        ) {
+        if (current === null || bytesEqual(current, bytes)) {
           // Recover readable legacy credentials without writing over a concurrent catalog save.
           return yield* loadLegacyCatalog;
         }
