@@ -8,8 +8,8 @@ import {
 } from "./threadFindHighlights";
 
 const FIND_MATCH_VIEW_MARGIN = 96;
-const FIND_SCROLL_VIEWPORT_SELECTOR =
-  'pre, .chat-markdown-table-container [data-slot="scroll-area-viewport"]';
+const PLAN_TITLE_SELECTOR = '[data-thread-find-text="plan-title"]';
+const FIND_SCROLL_VIEWPORT_SELECTOR = `pre, .chat-markdown-table-container [data-slot="scroll-area-viewport"], ${PLAN_TITLE_SELECTOR}`;
 
 type FindEntries = readonly { readonly id: string }[];
 
@@ -70,6 +70,16 @@ function revealThreadFindMatch(
     contentInsetEndAdjustment,
     container,
   } = inputs;
+  const previous = state.activeRange?.startContainer.parentElement;
+  const current = range?.startContainer.parentElement;
+  if (previous !== current) {
+    if (previous?.matches(PLAN_TITLE_SELECTOR)) {
+      previous.scrollLeft = 0;
+      previous.style.textOverflow = "";
+    }
+    // An ellipsis can still hide text even after its range scrolls into view.
+    if (current?.matches(PLAN_TITLE_SELECTOR)) current.style.textOverflow = "clip";
+  }
   state.activeRange = range;
   if (!matchKey) {
     state.positioning = null;

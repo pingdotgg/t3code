@@ -189,7 +189,7 @@ export const ProposedPlanCard = memo(function ProposedPlanCard({
           <Badge variant="secondary">{gt({ context: "badge, noun" })`Plan`}</Badge>
           {}
           <h3
-            data-thread-find-text="true"
+            data-thread-find-text="plan-title"
             className="truncate text-sm font-medium text-foreground"
             dir={textDirection(title)}
           >
