@@ -76,14 +76,22 @@ function collectQuotedMentionRanges(text: string): Array<{ start: number; end: n
   return ranges;
 }
 
-/** Ranges where `$skill` tokens are literal: Markdown code and accepted quoted file mentions. */
-export function skillMentionExcludedRanges(text: string): Array<{ start: number; end: number }> {
+function mentionExclusions(text: string) {
   const quoted = text.includes('@"') ? collectQuotedMentionRanges(text) : [];
   const code = markdownCodeRanges(text, quoted);
-  if (quoted.length === 0) return code;
   const acceptedQuoted = excludeOverlappingRanges(quoted, code);
-  if (acceptedQuoted.length === 0) return code;
-  return [...code, ...acceptedQuoted].sort((a, b) => a.start - b.start);
+  return {
+    code,
+    skills:
+      acceptedQuoted.length === 0
+        ? code
+        : [...code, ...acceptedQuoted].sort((a, b) => a.start - b.start),
+  };
+}
+
+/** Ranges where `$skill` tokens are literal: Markdown code and accepted quoted file mentions. */
+export function skillMentionExcludedRanges(text: string): Array<{ start: number; end: number }> {
+  return mentionExclusions(text).skills;
 }
 
 /** Skills named in Markdown source. In code or quoted file mentions, `$name` is literal. */
@@ -414,7 +422,8 @@ export function collectComposerInlineTokens(
   text: string,
   options: CollectComposerInlineTokensOptions = {},
 ): ReadonlyArray<ComposerInlineToken> {
-  const found = collectMentionTokens(text);
+  const mentions = collectMentionTokens(text);
+  const skills: ComposerInlineToken[] = [];
 
   if (/\p{Sc}/u.test(text)) {
     for (const match of text.matchAll(SKILL_TOKEN_REGEX)) {
@@ -426,7 +435,7 @@ export function collectComposerInlineTokens(
       }
       const start = (match.index ?? 0) + prefix.length;
       const end = start + fullMatch.length - prefix.length;
-      found.push({
+      skills.push({
         type: "skill",
         value,
         source: text.slice(start, end),
@@ -437,29 +446,23 @@ export function collectComposerInlineTokens(
   }
 
   for (const token of options.preserveTrailingFrom ?? []) {
+    const found = token.type === "skill" ? skills : mentions;
     if (
       token.end === text.length &&
       text.slice(token.start, token.end) === token.source &&
-      !found.some(
-        (match) =>
-          match.type === token.type && match.start === token.start && match.end === token.end,
-      )
+      !found.some((match) => match.start === token.start && match.end === token.end)
     ) {
       found.push(token);
     }
   }
 
-  // Before the formula scan, which a text whose only tokens are variables in code then skips.
-  const quotedMentions =
-    found.length > 0 && text.includes('@"')
-      ? found
-          .filter((token) => token.type === "mention" && token.source.startsWith('@"'))
-          .sort((left, right) => left.start - right.start || right.end - left.end)
-      : [];
-  const matches =
-    found.length === 0
-      ? []
-      : excludeOverlappingRanges(found, markdownCodeRanges(text, quotedMentions));
+  if (mentions.length === 0 && skills.length === 0) return [];
+  // A closing quote protects the path from skill matching even before a space confirms the chip.
+  const excluded = mentionExclusions(text);
+  const matches = [
+    ...excludeOverlappingRanges(mentions, excluded.code),
+    ...excludeOverlappingRanges(skills, excluded.skills),
+  ];
 
   // TeX can contain literal skill and file tokens, especially inside \text{}.
   // They remain formula source rather than becoming composer context chips.

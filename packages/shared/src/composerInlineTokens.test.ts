@@ -100,12 +100,11 @@ describe("collectComposerInlineTokens", () => {
 
     for (const eofQuotedSkill of ['Review @"my $deploy file.md"', '@"d\n```\nf" @"my $review f"']) {
       const confirmed = collectComposerInlineTokens(`${eofQuotedSkill} `);
-      expect(confirmed.filter((token) => token.type === "skill")).toEqual([]);
+      expect(confirmed.at(-1)).toMatchObject({ type: "mention", end: eofQuotedSkill.length });
+      expect(collectComposerInlineTokens(eofQuotedSkill)).toEqual(confirmed.slice(0, -1));
       expect(
-        collectComposerInlineTokens(eofQuotedSkill, { preserveTrailingFrom: confirmed }).filter(
-          (token) => token.type === "skill",
-        ),
-      ).toEqual([]);
+        collectComposerInlineTokens(eofQuotedSkill, { preserveTrailingFrom: confirmed }),
+      ).toEqual(confirmed);
       expect(matchSkillMentions(eofQuotedSkill)).toEqual([]);
     }
 
