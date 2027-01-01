@@ -46,7 +46,7 @@ export function GuideFileDiff({
   const m = useMessages();
   const resolvedTheme = useRenderedAppearance();
   const diffThemeName = useDiffThemeName(resolvedTheme);
-  const commentDraft = useGuideCommentDraft(JSON.stringify([commenting?.draftKey, path]), file);
+  const commentDraft = useGuideCommentDraft(commenting, [path], file);
   const { draft, isOpen } = commentDraft;
   // Loading the unchanged lines rewrites the diff it is given; the excerpts read the same file
   // as a patch, so this view expands a copy of its own.

@@ -227,8 +227,8 @@ export function restoreFileCommentAnnotations(
   }));
 }
 
-// A diff costs lines times edits. Past this, the box keeps the line numbers the file still has.
-const MAX_LINE_EDITS = 1000;
+// A diff runs while the file is drawn, and costs lines times edits. Past this, the box keeps the line numbers the file still has.
+const MAX_LINE_EDITS = 400;
 
 /**
  * The open comment box after its file changed outside the editor, moved as if that change had been

@@ -1,20 +1,12 @@
+import type {
+  UnsentLineComment,
+  UnsentLineCommentSlot,
+} from "@t3tools/client-runtime/unsent-line-comments";
 import { useGT } from "gt-react";
 import { QuoteIcon } from "lucide-react";
 import { useEffect, useRef, useState, type ComponentProps } from "react";
 
 import { DiffCommentAnnotation } from "./DiffCommentAnnotation";
-
-interface UnsentLineComment<Anchor> {
-  readonly anchor: Anchor;
-  readonly text: string;
-}
-
-/**
- * The comment being written in each file or diff view, kept for the session. The view unmounts
- * when another file, tab or thread is shown. Never read it in render, except for initial state:
- * nothing re-renders when it changes.
- */
-export type UnsentLineComments<Anchor> = Map<string, UnsentLineComment<Anchor>>;
 
 interface LineCommentDraftProps<Anchor> extends Pick<
   ComponentProps<typeof DiffCommentAnnotation>,
@@ -30,8 +22,8 @@ interface LineCommentDraftProps<Anchor> extends Pick<
   | "onCancel"
   | "onComment"
 > {
-  readonly unsent: UnsentLineComments<Anchor>;
-  readonly viewKey: string;
+  /** Never read it in render, except for initial state: nothing re-renders when it changes. */
+  readonly unsent: UnsentLineCommentSlot<Anchor>;
   /** What `unsent` held when the view opened. */
   readonly restored: UnsentLineComment<Anchor> | undefined;
   /** Where the box is now. */
@@ -43,7 +35,6 @@ interface LineCommentDraftProps<Anchor> extends Pick<
 /** The box of a comment being written. The text stays in here so typing re-renders no code. */
 export function LineCommentDraft<Anchor>({
   unsent,
-  viewKey,
   restored,
   anchor,
   onCancel,
@@ -53,18 +44,14 @@ export function LineCommentDraft<Anchor>({
   ...props
 }: LineCommentDraftProps<Anchor>) {
   const gt = useGT();
-  const [opened] = useState(() => unsent.get(viewKey));
+  const [opened] = useState(() => unsent.read());
   const [text, setText] = useState(opened?.text ?? "");
   // Comment waits for dictation in the handler of an older render, so it cannot compare `text`.
   const latestText = useRef(text);
-  // A second view of the same file or diff may have saved another comment since. Leave that alone.
-  const isSaved = () => unsent.get(viewKey)?.text === latestText.current;
-  const forget = () => {
-    if (isSaved()) unsent.delete(viewKey);
-  };
+  const forget = () => unsent.forget(latestText.current);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- `unsent` lives outside React and has to follow the box when its lines move
   useEffect(() => {
-    if (isSaved()) unsent.set(viewKey, { anchor, text });
+    unsent.move({ anchor, text });
   });
   const action = onQuote
     ? {
@@ -86,8 +73,7 @@ export function LineCommentDraft<Anchor>({
       onTextChange={(next) => {
         setText(next);
         latestText.current = next;
-        if (next) unsent.set(viewKey, { anchor, text: next });
-        else unsent.delete(viewKey);
+        unsent.save({ anchor, text: next });
       }}
       onCancel={() => {
         forget();

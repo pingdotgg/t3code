@@ -7,6 +7,7 @@ import type {
   SelectedLineRange,
 } from "@pierre/diffs";
 import type { CodeViewHandle, CodeViewProps } from "@pierre/diffs/react";
+import { createUnsentLineComments } from "@t3tools/client-runtime/unsent-line-comments";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { useEffect, useState, type ReactNode, type Ref } from "react";
@@ -27,7 +28,7 @@ import {
 import { nextFileCommentId } from "../files/fileCommentAnnotations";
 import { isLineInFileDiff } from "../pullRequest/pullRequestDiff.logic";
 import { DiffCommentAnnotation } from "./DiffCommentAnnotation";
-import { LineCommentDraft, type UnsentLineComments } from "./LineCommentDraft";
+import { LineCommentDraft } from "./LineCommentDraft";
 import { StyledDiffCodeView, type StyledDiffCodeViewOptions } from "./StyledDiffCodeView";
 
 interface DiffCommentAnnotationEntry {
@@ -56,7 +57,7 @@ interface DiffCommentDraft {
   readonly comment: ReviewCommentContext;
 }
 
-const unsentDiffComments: UnsentLineComments<DiffCommentDraft> = new Map();
+const unsentDiffComments = createUnsentLineComments<DiffCommentDraft>();
 
 function annotationSide(range: SelectedLineRange): AnnotationSide {
   return (range.endSide ?? range.side) === "deletions" ? "deletions" : "additions";
@@ -161,8 +162,8 @@ export function AnnotatableCodeView({
     (store) => store.getComposerDraft(composerDraftTarget)?.reviewComments ?? EMPTY_REVIEW_COMMENTS,
   );
   // A new `codeViewKey` rebuilds the viewer below, not this view or its open comment.
-  const [viewKey] = useState(codeViewKey);
-  const [restored] = useState(() => unsentDiffComments.get(viewKey));
+  const [unsent] = useState(() => unsentDiffComments.slot(environmentId, codeViewKey));
+  const [restored] = useState(() => unsent.read());
   const [draft, setDraft] = useState<DiffCommentDraft | null>(restored?.anchor ?? null);
   const [wasDraftSeen, setWasDraftSeen] = useState(false);
   const [selectedLines, setSelectedLines] = useState<{
@@ -359,7 +360,7 @@ export function AnnotatableCodeView({
       text: "",
     });
     if (!comment) return;
-    unsentDiffComments.delete(viewKey);
+    unsent.discard();
     setWasDraftSeen(true);
     setDraft({
       fileKey: item.id,
@@ -424,8 +425,7 @@ export function AnnotatableCodeView({
                 return (
                   <LineCommentDraft
                     key={entry.id}
-                    unsent={unsentDiffComments}
-                    viewKey={viewKey}
+                    unsent={unsent}
                     restored={restored}
                     anchor={draft}
                     environmentId={environmentId}

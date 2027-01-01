@@ -5,6 +5,8 @@ import type {
   SelectedLineRange,
 } from "@pierre/diffs";
 import { FileDiff } from "@pierre/diffs/react";
+import { createUnsentLineComments } from "@t3tools/client-runtime/unsent-line-comments";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { PullRequestReviewPosition } from "@t3tools/contracts/pullRequest";
 import type { PullRequestReviewGuideExcerpt } from "@t3tools/contracts/pullRequestReviewGuide";
 import { ArrowUpRightIcon } from "lucide-react";
@@ -27,7 +29,7 @@ import {
   type ReviewCommentContext,
 } from "~/reviewCommentContext";
 
-import { LineCommentDraft, type UnsentLineComments } from "../../diffs/LineCommentDraft";
+import { LineCommentDraft } from "../../diffs/LineCommentDraft";
 import { DIFF_VIEW_UNSAFE_CSS } from "../../diffs/StyledDiffCodeView";
 import { Button } from "../../ui/button";
 import {
@@ -54,6 +56,7 @@ export interface ExcerptNoteMarker {
 export interface ExcerptCommenting {
   /** The pull request, to find its unfinished comments again. */
   readonly draftKey: string;
+  readonly environmentId: EnvironmentId;
   readonly canComment: boolean;
   /** The host anchors a comment to a range of lines rather than to its last one. */
   readonly rangeComments: boolean;
@@ -82,14 +85,24 @@ export interface CommentDraft {
   readonly startPosition?: PullRequestReviewPosition;
 }
 
-const unsentGuideComments: UnsentLineComments<{
+const unsentGuideComments = createUnsentLineComments<{
   readonly draft: CommentDraft;
   readonly fileVersion: number;
-}> = new Map();
+}>();
 
 /** The comment being written on one diff of the guide, as it was left when that diff reopens. */
-export function useGuideCommentDraft(viewKey: string, file: FileDiffMetadata | null) {
-  const [restored] = useState(() => unsentGuideComments.get(viewKey));
+export function useGuideCommentDraft(
+  commenting: ExcerptCommenting | null,
+  diffKey: ReadonlyArray<string | number>,
+  file: FileDiffMetadata | null,
+) {
+  const [unsent] = useState(() =>
+    unsentGuideComments.slot(
+      commenting?.environmentId,
+      JSON.stringify([commenting?.draftKey, ...diffKey]),
+    ),
+  );
+  const [restored] = useState(() => unsent.read());
   const [isRestoring, setIsRestoring] = useState(restored !== undefined);
   const [draft, setDraft] = useState<CommentDraft | null>(null);
   if (isRestoring && restored && file) {
@@ -101,7 +114,7 @@ export function useGuideCommentDraft(viewKey: string, file: FileDiffMetadata | n
   }
   const [wasSeen, setWasSeen] = useState(false);
   return {
-    viewKey,
+    unsent,
     restored,
     draft,
     // A restored one can be on a line that folded again. Its box shows once that is unfolded, and
@@ -115,7 +128,7 @@ export function useGuideCommentDraft(viewKey: string, file: FileDiffMetadata | n
       });
     },
     open: (next: CommentDraft) => {
-      unsentGuideComments.delete(viewKey);
+      unsent.discard();
       setDraft(next);
     },
     close: () => setDraft(null),
@@ -166,7 +179,8 @@ export function GuideExcerpt({
   const slice = excerptSlice(file, excerpt, m);
   // Keep selections outside ExcerptDiff to survive head reloads.
   const commentDraft = useGuideCommentDraft(
-    JSON.stringify([commenting?.draftKey, excerpt.path, excerpt.side, excerpt.start, excerpt.end]),
+    commenting,
+    [excerpt.path, excerpt.side, excerpt.start, excerpt.end],
     file,
   );
 
@@ -430,8 +444,7 @@ export function GuideCommentDraft({
       <LineCommentDraft
         // A new comment can replace a hidden one in the same place, and must not take its text.
         key={JSON.stringify(draft)}
-        unsent={unsentGuideComments}
-        viewKey={commentDraft.viewKey}
+        unsent={commentDraft.unsent}
         restored={commentDraft.restored}
         anchor={{ draft, fileVersion: buildFileDiffContentVersion(file) }}
         rangeLabel={`${path}:${getReviewPositionAnchor(draft.position).line}`}

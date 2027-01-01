@@ -13,6 +13,7 @@ import {
   pullRequestLinkCommit,
   resolvePullRequestAnchorRange,
 } from "@t3tools/shared/pullRequestAnchor";
+import { createUnsentLineComments } from "@t3tools/client-runtime/unsent-line-comments";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { textDirection } from "~/textDirection";
 import type {
@@ -123,7 +124,7 @@ import { getDiffHeaderFileKey } from "../diffs/diffHeaderClick";
 import { FileExplorerPane } from "../files/FileExplorerPane";
 import { useCodeViewFileReveal } from "../diffs/useCodeViewFileReveal";
 import { useCodeViewScrollRestore } from "../diffs/useCodeViewScrollRestore";
-import { LineCommentDraft, type UnsentLineComments } from "../diffs/LineCommentDraft";
+import { LineCommentDraft } from "../diffs/LineCommentDraft";
 import { useHideTestFiles } from "../diffs/useHideTestFiles";
 import { diffFileTreeEntries } from "../diffs/diffFileTree.logic";
 import { StyledDiffCodeView } from "../diffs/StyledDiffCodeView";
@@ -440,7 +441,7 @@ interface DraftAnchor {
   readonly range: SelectedLineRange;
 }
 
-const unsentReviewComments: UnsentLineComments<DraftAnchor> = new Map();
+const unsentReviewComments = createUnsentLineComments<DraftAnchor>();
 
 export interface PullRequestAgentSelectionInput {
   readonly comment: ReviewCommentContext;
@@ -556,7 +557,8 @@ function PullRequestCodeTab({
   // The panel keeps this mounted across pull requests, so an open composer would otherwise
   // survive the switch and attach its comment to whichever one is on screen when it is sent.
   const [stateScopeKey, setStateScopeKey] = useState(scopeKey);
-  const [restored, setRestored] = useState(() => unsentReviewComments.get(scopeKey));
+  const unsent = unsentReviewComments.slot(environmentId, scopeKey);
+  const [restored, setRestored] = useState(() => unsent.read());
   const [draft, setDraft] = useState<DraftAnchor | null>(restored?.anchor ?? null);
   const [folds, setFoldsState] = useState(
     () => foldsByScopeKey.get(scopeKey) ?? EMPTY_PULL_REQUEST_DIFF_FOLDS,
@@ -580,9 +582,9 @@ function PullRequestCodeTab({
   if (stateScopeKey !== scopeKey) {
     setStateScopeKey(scopeKey);
     setLastViewedFoldKey(null);
-    const unsent = unsentReviewComments.get(scopeKey);
-    setRestored(unsent);
-    setDraft(unsent?.anchor ?? null);
+    const left = unsent.read();
+    setRestored(left);
+    setDraft(left?.anchor ?? null);
     setSelectedLines(null);
     setFoldsState(foldsByScopeKey.get(scopeKey) ?? EMPTY_PULL_REQUEST_DIFF_FOLDS);
     setVisibleCommitCount(COMMIT_PAGE_SIZE);
@@ -1229,7 +1231,7 @@ function PullRequestCodeTab({
       if (explainInvalidSelection) explainUnanchoredReviewSelection(messages);
       return;
     }
-    unsentReviewComments.delete(scopeKey);
+    unsent.discard();
     setDraft({
       identityKey: buildFileDiffIdentityKey(file),
       fileVersion: sourceContentVersion(file),
@@ -1484,8 +1486,7 @@ function PullRequestCodeTab({
         {draft && canSelectLines ? (
           <LineCommentDraft
             key={JSON.stringify([scopeKey, draft])}
-            unsent={unsentReviewComments}
-            viewKey={scopeKey}
+            unsent={unsent}
             restored={restored}
             anchor={draft}
             environmentId={environmentId}

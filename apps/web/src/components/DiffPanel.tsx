@@ -2161,7 +2161,7 @@ export default function DiffPanel({
                 >
                   <AnnotatableCodeView
                     key={codeViewMountKey}
-                    environmentId={activeThread?.environmentId}
+                    environmentId={panelThreadRef?.environmentId}
                     projectId={activeThread?.projectId}
                     viewerRef={attachCodeView}
                     onScroll={codeViewScroll.onScroll}

@@ -1796,6 +1796,10 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
         }),
         Connection.expectRemoveRejected(box, "PlatformEnvironmentRemovalError"),
 
+        // Turning a machine off keeps its drafts.
+        Story.Client.setEnabled(removable, false),
+        Connection.expectStorage(removable, { disabled: true, ownedDataCleared: false }),
+
         // Explicit removal of non-platform entry clears targets, cache, and owned data.
         Connection.seedServerConfigCache(removable),
         Story.Client.remove(removable),
@@ -1804,6 +1808,7 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
           hasServerConfigCache: false,
           ownedDataCleared: true,
         }),
+        Connection.expectStorage(box, { ownedDataCleared: false }),
       );
     },
   );

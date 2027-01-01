@@ -1,4 +1,5 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { createUnsentLineComments } from "@t3tools/client-runtime/unsent-line-comments";
 import { type FileTabMode, useRightPanelStore } from "~/rightPanelStore";
 import { DownloadIcon, CopyIcon, CheckIcon, Code2Icon, EyeIcon, Table2Icon } from "lucide-react";
 import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
@@ -155,7 +156,7 @@ import { countLineBreaks } from "./fullFileText";
 import { FULL_TEXT_MAX_BYTES } from "./largeTextProtocol";
 import { resolveCenteredFileLineScrollTop } from "./fileLineReveal";
 import { DiffCommentAnnotation } from "../diffs/DiffCommentAnnotation";
-import { LineCommentDraft, type UnsentLineComments } from "../diffs/LineCommentDraft";
+import { LineCommentDraft } from "../diffs/LineCommentDraft";
 import { useLongLineNotes } from "../diffs/StyledDiffCodeView";
 import { projectFileCacheKey } from "./fileContentRevision";
 import {
@@ -1205,11 +1206,11 @@ function WorkspaceSourcePreview({
   return <SourceFilePreview {...props} name={name} text={text} cacheKey={cacheKey} />;
 }
 
-const unsentFileComments: UnsentLineComments<{
+const unsentFileComments = createUnsentLineComments<{
   readonly draft: FileCommentAnnotationEntry;
   /** The file it was written on, to find its lines in a newer one. */
   readonly contents: string;
-}> = new Map();
+}>();
 
 interface EditableFileSurfaceProps {
   viewKey: string;
@@ -1256,7 +1257,8 @@ function EditableFileSurface({
     (store) => store.getComposerDraft(composerDraftTarget)?.reviewComments ?? EMPTY_REVIEW_COMMENTS,
   );
   const promptCommentIds = new Set(reviewComments.map((comment) => comment.id));
-  const [restored] = useState(() => unsentFileComments.get(viewKey));
+  const [unsent] = useState(() => unsentFileComments.slot(environmentId, viewKey));
+  const [restored] = useState(() => unsent.read());
   const [lineAnnotations, setLineAnnotations] = useState<FileCommentLineAnnotation[]>(() => {
     // The same file can be open in the panel and the dialog. Cancel in one must not remove the
     // comment submitted in the other, so each has its own id.
@@ -1498,7 +1500,7 @@ function EditableFileSurface({
       endLine,
       text: "",
     };
-    unsentFileComments.delete(viewKey);
+    unsent.discard();
     setLineAnnotations((current) => {
       const withoutDraft = current.flatMap((annotation) => {
         const entries = annotation.metadata.entries.filter((entry) => entry.kind !== "draft");
@@ -1673,8 +1675,7 @@ function EditableFileSurface({
                       <LineCommentDraft
                         key={entry.id}
                         {...boxProps}
-                        unsent={unsentFileComments}
-                        viewKey={viewKey}
+                        unsent={unsent}
                         restored={restored}
                         anchor={{
                           draft: entry,
@@ -2677,7 +2678,7 @@ function FilePreviewPanelContent({
               <DiffWorkerPoolProvider>
                 <EditableFileSurface
                   key={`${threadRef.threadId}:${relativePath}`}
-                  viewKey={JSON.stringify([environmentId, threadRef.threadId, relativePath])}
+                  viewKey={JSON.stringify([threadRef.threadId, relativePath])}
                   environmentId={environmentId}
                   projectId={projectId}
                   cwd={cwd}
