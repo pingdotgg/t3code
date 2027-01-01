@@ -17,12 +17,21 @@ on:
   push:
     branches: [main]
     paths:
+      # Mirror @expo/fingerprint (mobile-fingerprint-check.yml) and Nitro's
+      # native-fingerprint.ts inputs so JS-only pushes skip heavy runner boots.
       - apps/mobile/**
+      - "!apps/mobile/src/**"
+      - "!apps/mobile/**/*.test.ts"
+      - "!apps/mobile/**/*.test.tsx"
+      - "!apps/mobile/*.md"
       - apps/mobile-nitro/**
+      - "!apps/mobile-nitro/src/**"
+      - apps/mobile-nitro/src/**/*.svg
+      - "!apps/mobile-nitro/*.md"
       - native/libghostty-vt/**
-      - packages/client-runtime/**
-      - packages/contracts/**
-      - packages/shared/**
+      - native/apple-speech/AppleSpeechEngine.swift
+      - scripts/lib/brand-assets.ts
+      - scripts/lib/public-config.ts
       - assets/**
       - patches/**
       - scripts/mobile-native-client.ts
