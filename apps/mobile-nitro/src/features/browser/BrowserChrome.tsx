@@ -114,7 +114,15 @@ function BrowserBar(
               if (result.submit !== null) props.onSubmit(result.submit);
               return result.nextText;
             }}
-            layout={{ flex: 1, height: FIELD_HEIGHT, paddingTop: 12, paddingBottom: 10 }}
+            layout={{
+              flex: 1,
+              // Android centers a single line in a taller field; its own height keeps it at the top.
+              height: Platform.OS === "android" ? undefined : FIELD_HEIGHT,
+              maxHeight: FIELD_HEIGHT,
+              alignSelf: "flex-start",
+              paddingTop: 12,
+              paddingBottom: 10,
+            }}
           />
         ) : (
           <Text

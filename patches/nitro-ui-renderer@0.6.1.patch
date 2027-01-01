@@ -3901,7 +3901,7 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..83cf7446f48468b39a7da4e5aad0b500
        val shell = ListViewShell(AndroidHost.context)
        val state = ViewState(shell)
 diff --git a/android/src/main/java/com/margelo/nitro/renderer/HybridTextInput.kt b/android/src/main/java/com/margelo/nitro/renderer/HybridTextInput.kt
-index c9b2da4d758a340dc79f65dce072599e1d92e8fa..1a23ae47f2b84242ac1040b2faea984bfe5e39b7 100644
+index c9b2da4d758a340dc79f65dce072599e1d92e8fa..e3315ad47af65affe6a92414522b76bb05ac7370 100644
 --- a/android/src/main/java/com/margelo/nitro/renderer/HybridTextInput.kt
 +++ b/android/src/main/java/com/margelo/nitro/renderer/HybridTextInput.kt
 @@ -1,8 +1,9 @@
@@ -4031,6 +4031,15 @@ index c9b2da4d758a340dc79f65dce072599e1d92e8fa..1a23ae47f2b84242ac1040b2faea984b
        editor.textSize = 17f
        editor.includeFontPadding = false
        editor.minWidth = 0
+@@ -171,6 +242,8 @@ private constructor(
+         if (multiline) InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+         else InputType.TYPE_CLASS_TEXT
+       editor.setSingleLine(multiline == false)
++      // A single line would cut its text at 5,000 characters.
++      editor.filters = emptyArray()
+       editor.gravity =
+         if (multiline) Gravity.TOP or Gravity.START else Gravity.CENTER_VERTICAL or Gravity.START
+       val measure = textMeasure(editor)
 diff --git a/android/src/main/java/com/margelo/nitro/renderer/HybridViewController.kt b/android/src/main/java/com/margelo/nitro/renderer/HybridViewController.kt
 index 0b230f0fe6b88ff2fae3830f334e3affc6bf7723..07c9100e590bc06f677b1c1b80ed9672d8026039 100644
 --- a/android/src/main/java/com/margelo/nitro/renderer/HybridViewController.kt
