@@ -110,6 +110,22 @@ it.effect.each([false, true])("shows a refusal after a crash (started: %s)", (st
       const html = yield* Queue.take(loaded);
       expect(html).toContain("Conflicting migration");
       expect(html).not.toContain("tries again");
+      if (!started) {
+        for (const [kind, reason] of [
+          ["database", "Disk full"],
+          ["generic", "Server crashed"],
+          ["database", "Database damaged"],
+        ] as const) {
+          yield* SubscriptionRef.set(state.primaryBackendStartup, {
+            _tag: "Failing",
+            reason,
+            kind,
+            output: "",
+          });
+        }
+        expect(yield* Queue.take(loaded)).toContain("Disk full");
+        expect(yield* Queue.take(loaded)).toContain("Database damaged");
+      }
       yield* SubscriptionRef.set(state.primaryBackendStartup, { _tag: "Ready" });
       yield* Deferred.await(closed);
     }),

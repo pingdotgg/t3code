@@ -3,17 +3,28 @@ import * as NodeWorkerThreads from "node:worker_threads";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import * as Runtime from "effect/Runtime";
 import * as Schema from "effect/Schema";
+import { databaseDiskFullMessage } from "@t3tools/shared/databaseMigrationLog";
 
+import { SERVICE_DISK_FULL_EXIT_CODE } from "../cloud/serviceProtocol.ts";
 import { missingDatabaseError } from "./databaseMigrationHead.ts";
+import { isDiskFullError } from "./diskFull.ts";
 import { checkDatabaseFile } from "./Migrations.ts";
 import { rawAsset } from "../rawAsset.ts";
 
 export class V2DatabaseImportError extends Schema.TaggedError<V2DatabaseImportError>()(
   "V2DatabaseImportError",
-  { sourcePath: Schema.String, destinationPath: Schema.String, cause: Schema.Defect() },
+  {
+    sourcePath: Schema.String,
+    destinationPath: Schema.String,
+    diskFull: Schema.Boolean,
+    cause: Schema.Defect(),
+  },
 ) {
+  override readonly [Runtime.errorExitCode] = this.diskFull ? SERVICE_DISK_FULL_EXIT_CODE : 1;
   override get message() {
+    if (this.diskFull) return databaseDiskFullMessage(this.destinationPath);
     return `Could not copy the V1 database at ${this.sourcePath} to ${this.destinationPath}. The V1 database has not been migrated.`;
   }
 }
@@ -60,6 +71,13 @@ export const initializeV2Database = Effect.fn("initializeV2Database")(function* 
   const path = yield* Path.Path;
   const directory = path.dirname(destinationPath);
   const sourcePath = path.join(directory, "state.sqlite");
+  const importError = (cause: unknown) =>
+    new V2DatabaseImportError({
+      sourcePath,
+      destinationPath,
+      diskFull: isDiskFullError(cause, directory),
+      cause,
+    });
   yield* removeAbandonedCopies(directory).pipe(Effect.ignore({ log: true }));
   yield* Effect.gen(function* () {
     if (yield* fs.exists(destinationPath)) return;
@@ -72,8 +90,7 @@ export const initializeV2Database = Effect.fn("initializeV2Database")(function* 
     });
     const snapshotPath = path.join(temporaryDirectory, "snapshot.sqlite");
     yield* Effect.callback<void, V2DatabaseImportError>((resume) => {
-      const fail = (cause: unknown) =>
-        resume(Effect.fail(new V2DatabaseImportError({ sourcePath, destinationPath, cause })));
+      const fail = (cause: unknown) => resume(Effect.fail(importError(cause)));
       const worker = new NodeWorkerThreads.Worker(snapshotWorkerSource, {
         eval: true,
         workerData: { sourcePath, snapshotPath },
@@ -98,7 +115,7 @@ export const initializeV2Database = Effect.fn("initializeV2Database")(function* 
     Effect.mapError((cause) =>
       isV2DatabaseImportError(cause) || cause._tag === "MigrationError"
         ? cause
-        : new V2DatabaseImportError({ sourcePath, destinationPath, cause }),
+        : importError(cause),
     ),
   );
 });
