@@ -251,7 +251,7 @@ it.layer(layer)("handing a thread's git work to another checkout", (it) => {
     ),
   );
 
-  it.effect("reproduces split-index corruption during pack", () =>
+  it.effect("keeps the source checkout's split index readable after packing", () =>
     Effect.scoped(
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
@@ -267,18 +267,7 @@ it.layer(layer)("handing a thread's git work to another checkout", (it) => {
           "export const version = 2;\n",
         );
         yield* handoff.pack({ cwd: laptop, handoffId: "split-index", outDir });
-        const result = yield* VcsProcess.VcsProcess.pipe(
-          Effect.flatMap((processes) =>
-            processes.run({
-              operation: "HandoffGit.test",
-              command: "git",
-              cwd: laptop,
-              args: ["status", "--porcelain"],
-              allowNonZeroExit: true,
-            }),
-          ),
-        );
-        assert.equal(result.exitCode, 0);
+        assert.deepEqual(yield* status(laptop), [" M app.ts"]);
       }),
     ),
   );

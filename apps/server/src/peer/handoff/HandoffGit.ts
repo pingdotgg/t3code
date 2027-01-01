@@ -1167,6 +1167,7 @@ const make = Effect.gen(function* () {
     const { topLevel, tip, indexPath } = input;
     const forceAddedPathsFile = `${indexPath}-force-added`;
     return yield* Effect.gen(function* () {
+      // Split-index writes to the private index can expire the shared index the real one still needs.
       const env = withGitConfigs(
         { ...input.env, GIT_INDEX_FILE: indexPath, ...IDENTITY },
         [
