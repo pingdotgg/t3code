@@ -53,6 +53,10 @@ describe("normalizeGitRemoteUrl", () => {
     expect(normalizeGitRemoteUrl("git@code.example.test:/team/spec%232026.git")).toBe(
       "code.example.test/team/spec%25232026",
     );
+    const question = normalizeGitRemoteUrl("ssh://git@code.example.test/team/spec?2026.git");
+    expect(question).toBe("code.example.test/team/spec%3f2026");
+    expect(normalizeGitRemoteUrl("git://code.example.test/team/spec?2026.git")).toBe(question);
+    expect(normalizeGitRemoteUrl("git@code.example.test:/team/spec?2026.git")).toBe(question);
   });
 
   it("preserves nested group paths for providers like GitLab", () => {

@@ -52,29 +52,6 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
     }).pipe(Effect.provide(RepositoryIdentityResolver.layer)),
   );
 
-  it.effect.each([
-    ["ssh://git@forge.example/Team/Spec?2026.git", "team/spec%3f2026", "Team/Spec?2026"],
-    ["ssh://git@forge.example/Team/Spec%3F2026.git", "team/spec%3f2026", "Team/Spec%3F2026"],
-    ["git@forge.example:/Team/Spec?2026.git", "team/spec%3f2026", "Team/Spec?2026"],
-    ["git://forge.example/Team/Spec?2026.git", "team/spec%3f2026", "Team/Spec?2026"],
-    ["git://forge.example/Team/Spec.git", "team/spec", "Team/Spec"],
-    ["https://forge.example/Team/Spec.git?view=refs", "team/spec", "Team/Spec"],
-  ] as const)("resolves %s using the protocol's repository path", ([remote, key, name]) =>
-    Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const cwd = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "t3-repository-identity-native-git-",
-      });
-      yield* git(cwd, ["init"]);
-      yield* git(cwd, ["remote", "add", "origin", remote]);
-
-      const resolver = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
-      const identity = yield* resolver.resolve(cwd);
-      expect(identity?.canonicalKey).toBe(`forge.example/${key}`);
-      expect(identity?.displayName).toBe(name);
-    }).pipe(Effect.provide(RepositoryIdentityResolver.layer)),
-  );
-
   it.effect("keys a remote behind an SSH host alias by the host ssh config resolves it to", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
