@@ -1038,7 +1038,7 @@ export const layer = Layer.effect(
         startedAtIso: string,
         message: string,
         keepCadence: boolean,
-        pendingDeliveryId?: string,
+        persistedWebhook: boolean,
       ) {
         const now = yield* localNow;
         const runCommandIds = directRunCommandIds(task.id, DateTime.makeUnsafe(startedAtIso));
@@ -1058,17 +1058,14 @@ export const layer = Layer.effect(
                   thread_id = ${recoveredThread(runCommandIds)},
                   next_run_at = ${nextRunAfterRun({ ...source, lastRunAt: startedAtIso }, now, keepCadence ? source.nextRunAt : null)},
                   updated_at = ${iso(now)},
-                  run_count = run_count + CASE WHEN EXISTS (
-                    SELECT 1 FROM scheduled_task_webhook_pending
-                    WHERE delivery_id = ${pendingDeliveryId ?? null} AND state = 'running'
-                  ) THEN 0 ELSE 1 END
+                  run_count = run_count + ${persistedWebhook ? 0 : 1}
               WHERE task_id = ${task.id} AND last_run_status = 'running' AND last_run_at = ${startedAtIso}
             `;
           }),
         );
         yield* notifyChanged;
       },
-      (effect, task, _startedAtIso, _message, _keepCadence, _pendingDeliveryId) =>
+      (effect, task, _startedAtIso, _message, _keepCadence, _persistedWebhook) =>
         effect.pipe(
           Effect.catch((cause) => {
             pendingRecoveries.add(Effect.isSuccess(effect));
@@ -2058,7 +2055,7 @@ export const layer = Layer.effect(
                 startedAtIso,
                 errorMessage(cause),
                 trigger === "scheduled",
-                webhook?.deliveryId,
+                persistedWebhook,
               ),
         ),
       );
