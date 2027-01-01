@@ -197,7 +197,7 @@ export function buildComposerSlashCommandItems(
     });
   }
 
-  // Only the model picker and /secret work inside a message.
+  // The commands below work only at the start of a message (see `isInlineComposerCommand`).
   if (!input.atMessageStart) return items;
   if (input.offersSideChat) {
     for (const [command, description] of [
