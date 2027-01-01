@@ -146,7 +146,7 @@ const nativeMonitor = Effect.fn("release.nativeMonitor")(function* (
       "--target-dir",
       dir,
       "--jobs",
-      "2",
+      "30",
     ],
     {
       cwd: input.root,
@@ -309,8 +309,8 @@ export const release = Effect.fn("release.personal")(function* (config: {
       yield* buildDesktopBundlesUnlocked(root, version, false, {
         VITE_AKCODE_SERVER_VERSION: serverVersion,
         T3CODE_WEB_SOURCEMAP: "0",
-        RAYON_NUM_THREADS: "2",
-        GOMAXPROCS: "2",
+        RAYON_NUM_THREADS: "30",
+        GOMAXPROCS: "30",
       });
       sharedLane.update({
         state: "normal",

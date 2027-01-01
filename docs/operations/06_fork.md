@@ -86,7 +86,7 @@ scripts/fork/progress-service akcode-release scripts/fork/release --build-versio
 
 The launcher hands the reporting context to this unit through a private systemd credential. It does not copy your shell environment. Configure any signing inputs in your existing build wrapper and pass its path as the command. Keep secrets out of command arguments. Use `journalctl --user -fu akcode-release` for the service log.
 
-The command runs up to four jobs at once. Nitro Android uses two C++ compiler jobs by default. Set `T3_FORK_NITRO_JOBS` to a value from 1 to 8 to tune its CPU and memory use independently of `--jobs`. Desktop and CLI builds share one versioned web and server build and one set of native helpers per architecture. Android builds use a snapshot of the same commit. The command never installs the apps, restarts a service or publishes a GitHub release.
+The command runs up to four jobs at once by default (`--jobs`). Nitro Android uses 16 C++ compiler jobs by default. Set `T3_FORK_NITRO_JOBS` to a value from 1 to 32 to tune its CPU and memory use independently of `--jobs`. Desktop and CLI builds share one versioned web and server build and one set of native helpers per architecture. Android builds use a snapshot of the same commit. The command never installs the apps, restarts a service or publishes a GitHub release.
 
 Use `--dry-run` to see the plan. Repeat `--target` to build a subset. For example, on a busy machine you can limit the release to two parallel jobs.
 

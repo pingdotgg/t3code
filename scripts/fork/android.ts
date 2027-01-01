@@ -209,7 +209,7 @@ export const buildAndroid = Effect.fn("release.buildAndroid")(function* (
     gradleFile,
     `
 android.buildTypes.release.signingConfig = null
-extensions.getByType(com.facebook.react.ReactExtension).extraPackagerArgs.addAll(["--max-workers", "2"])
+extensions.getByType(com.facebook.react.ReactExtension).extraPackagerArgs.addAll(["--max-workers", "30"])
 `,
     { flag: "a" },
   );
@@ -217,7 +217,7 @@ extensions.getByType(com.facebook.react.ReactExtension).extraPackagerArgs.addAll
     path.join(android, "gradlew"),
     [
       "--no-daemon",
-      "--max-workers=2",
+      "--max-workers=30",
       "--build-cache",
       "--console=plain",
       "-Pkotlin.compiler.execution.strategy=in-process",

@@ -228,7 +228,7 @@ const compile = Effect.fn("release.compileAppleHelpers")(function* (
       "--release",
       "--locked",
       "--jobs",
-      "2",
+      "30",
       "--target",
       rust,
       "--manifest-path",

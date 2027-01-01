@@ -47,9 +47,11 @@ export const buildNitro = Effect.fn("release.buildNitro")(function* (input: {
   const app = path.join(source, "apps/mobile-nitro");
   const android = path.join(app, "android");
   const ccache = yield* resolveCommandPath("ccache");
-  const compileJobs = host.T3_FORK_NITRO_JOBS ?? "2";
-  if (!/^[1-8]$/.test(compileJobs)) {
-    return yield* new ReleaseError({ message: "T3_FORK_NITRO_JOBS must be a number from 1 to 8." });
+  const compileJobs = host.T3_FORK_NITRO_JOBS ?? "16";
+  if (!/^(?:[1-9]|[12]\d|3[0-2])$/.test(compileJobs)) {
+    return yield* new ReleaseError({
+      message: "T3_FORK_NITRO_JOBS must be a number from 1 to 32.",
+    });
   }
   const build = {
     ...options,
@@ -59,8 +61,8 @@ export const buildNitro = Effect.fn("release.buildNitro")(function* (input: {
       ANDROID_HOME: androidHome,
       ANDROID_SDK_ROOT: androidHome,
       CMAKE_BUILD_PARALLEL_LEVEL: compileJobs,
-      RAYON_NUM_THREADS: "2",
-      GOMAXPROCS: "2",
+      RAYON_NUM_THREADS: "30",
+      GOMAXPROCS: "30",
       ...(ccache
         ? {
             CCACHE_DIR: path.join(cache, "android-nitro/ccache"),
@@ -115,7 +117,7 @@ ${yield* fs.readFileString(cmake)}`,
     path.join(android, "gradlew"),
     [
       "--no-daemon",
-      "--max-workers=2",
+      "--max-workers=30",
       "--build-cache",
       "--console=plain",
       "-Pkotlin.compiler.execution.strategy=in-process",
