@@ -330,3 +330,85 @@ it.effect("signing out ends a direct session that signed in through T3 Connect",
     expect(dials).toBe(2);
   }),
 );
+
+it.effect("checks the old host before a replacement only while the network is the same", () =>
+  Effect.gen(function* () {
+    const wakeups = yield* Queue.unbounded<ConnectionWakeups.ConnectionWakeup>();
+    const dialed = yield* Queue.unbounded<number>();
+    const probed = yield* Queue.unbounded<void>();
+    let dials = 0;
+    let hostChecks = 0;
+    const dependencies = Layer.mergeAll(
+      Layer.succeed(
+        Connectivity.Connectivity,
+        Connectivity.Connectivity.of({ status: Effect.succeed("online"), changes: Stream.never }),
+      ),
+      Layer.succeed(
+        ConnectionWakeups.ConnectionWakeups,
+        ConnectionWakeups.ConnectionWakeups.of({ changes: Stream.fromQueue(wakeups) }),
+      ),
+      Layer.succeed(
+        ConnectionDriver.ConnectionDriver,
+        ConnectionDriver.ConnectionDriver.of({
+          connect: () =>
+            Queue.offer(dialed, ++dials).pipe(
+              Effect.as({
+                prepared: {
+                  environmentId,
+                  label: "Host",
+                  httpBaseUrl: "https://host.example.test",
+                  socketUrl: "wss://host.example.test/ws",
+                  httpAuthorization: null,
+                  target: RELAY,
+                },
+                session: {
+                  client: {} as WsRpcProtocolClient,
+                  // Keeps the silent socket check, which also asks the host, out of this test.
+                  initialConfig: Effect.never,
+                  subscribeServerConfig: () => Stream.never,
+                  ready: Effect.void,
+                  probe: Queue.offer(probed, undefined).pipe(Effect.andThen(Effect.never)),
+                  socketOpened: Effect.void,
+                  inboundFrames: Effect.succeed(0),
+                  awaitingReply: Effect.succeed(false),
+                  closed: Effect.never,
+                },
+                refusedRouteIds: [],
+              }),
+            ),
+          preflight: () => Effect.succeed("silent"),
+          checkHost: () =>
+            Effect.suspend(() => {
+              hostChecks += 1;
+              return Effect.never;
+            }),
+        }),
+      ),
+    );
+    const supervisor = yield* EnvironmentSupervisor.make(RELAY_ENTRY, {
+      initiallyDesired: true,
+    }).pipe(Effect.provide(dependencies));
+    const connected = (generation: number) =>
+      SubscriptionRef.changes(supervisor.state).pipe(
+        Stream.filter((state) => state.phase === "connected" && state.generation === generation),
+        Stream.runHead,
+      );
+    yield* connected(1);
+    expect(yield* Queue.take(dialed)).toBe(1);
+
+    // The clock stands still: the replacement needs neither a timer nor the old host.
+    yield* Queue.offer(wakeups, "network-changed");
+    expect(yield* Queue.take(dialed)).toBe(2);
+    expect(hostChecks).toBe(0);
+    yield* connected(2);
+
+    yield* Queue.clear(probed);
+    yield* Queue.offer(wakeups, "application-active-probe");
+    yield* Queue.take(probed);
+    // The live socket gets 150 ms to answer, and its host then a second.
+    yield* TestClock.adjust("150 millis");
+    yield* TestClock.adjust("1 second");
+    expect(yield* Queue.take(dialed)).toBe(3);
+    expect(hostChecks).toBe(3);
+  }),
+);
