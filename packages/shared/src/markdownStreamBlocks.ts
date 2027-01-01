@@ -8,12 +8,12 @@ export function githubHeadingSlug(text: string): string {
 }
 
 // Footnotes, container directives and display math can tie blocks together.
-const DOCUMENT_WIDE_SYNTAX = /^ {0,3}(?::::|\$\$|\\\[)|\[\^/m;
+const DOCUMENT_WIDE_SYNTAX = /^ {0,3}(?::::|\$\$|\\\[)|\[\^/gm;
 // So can a raw HTML block, which is only code when a fence holds it.
 const HTML_BLOCK_PATTERN = /^ {0,3}<[A-Za-z!?/]/m;
 // Link definitions apply document-wide, even inside quotes or list items and with multiline labels.
 const REFERENCE_DEFINITION_PATTERN =
-  /^[ \t]*(?:(?:>|[-*+](?=[ \t])|\d{1,9}[.)](?=[ \t]))[ \t]*)*\[(?:\\[\s\S]|[^[\]\\])+\]:/m;
+  /^[ \t]*(?:(?:>|[-*+](?=[ \t])|\d{1,9}[.)](?=[ \t]))[ \t]*)*\[(?:\\[\s\S]|[^[\]\\])+\]:/gm;
 // A backtick fence's info string cannot contain a backtick, so "```a``` is inline" is a code span.
 // A fence inside a list can also open on the marker line or past column three.
 const FENCE_PATTERN = /^([ \t]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)*)(`{3,}(?![^`\n]*`)|~{3,})/;
@@ -152,31 +152,55 @@ const LONE_FENCE_OPENER = /(?<![^\n])(`{3,})(?![^`\n]*`)/g;
 const LONE_FENCE_CLOSER = /[\r\n] {0,3}(`{3,})[ \t]*(?=[\r\n]|$)/g;
 
 /**
- * `source` without the backtick fences that start a line, and where the one that reaches its end
- * starts, or -1. Any other fence marker stays in `prose`: what it holds is then not proven.
+ * The backtick fence that holds the character at `at`, searched from `from`, which is outside any.
+ * Its `end` is -1 when only blank text follows it. Null when that character is in prose, or behind
+ * a fence marker that leaves it open.
  */
-function outsideFences(source: string): { readonly prose: string; readonly tailStart: number } {
-  let prose = "";
-  let from = 0;
-  for (;;) {
-    LONE_FENCE_OPENER.lastIndex = from;
-    const opener = LONE_FENCE_OPENER.exec(source);
-    if (opener === null) return { prose: prose + source.slice(from), tailStart: -1 };
-    prose += source.slice(from, opener.index);
+function fenceAround(source: string, from: number, at: number) {
+  const lineEnd = source.indexOf("\n", at);
+  const before = lineEnd === -1 ? source : source.slice(0, lineEnd);
+  for (let proseStart = from; ;) {
+    LONE_FENCE_OPENER.lastIndex = proseStart;
+    const opener = LONE_FENCE_OPENER.exec(before);
+    if (opener === null || opener.index > at) return null;
+    if (/```|~~~/.test(before.slice(proseStart, opener.index))) return null;
     LONE_FENCE_CLOSER.lastIndex = LONE_FENCE_OPENER.lastIndex;
     let closer = LONE_FENCE_CLOSER.exec(source);
     while (closer !== null && closer[1]!.length < opener[1]!.length)
       closer = LONE_FENCE_CLOSER.exec(source);
-    if (closer === null) return { prose, tailStart: opener.index };
-    from = closer.index + closer[0].length;
-    if (!/\S/.test(source.slice(from))) return { prose, tailStart: opener.index };
+    if (closer === null) return { start: opener.index, end: -1 };
+    const end = closer.index + closer[0].length;
+    if (end > at) return { start: opener.index, end: /\S/.test(source.slice(end)) ? end : -1 };
+    proseStart = end;
   }
 }
 
-const spansBlocks = (source: string) =>
-  source.includes("\r") ||
-  DOCUMENT_WIDE_SYNTAX.test(source) ||
-  REFERENCE_DEFINITION_PATTERN.test(source);
+const CARRIAGE_RETURN = /\r/g;
+const CROSS_BLOCK_SYNTAX = [CARRIAGE_RETURN, DOCUMENT_WIDE_SYNTAX, REFERENCE_DEFINITION_PATTERN];
+
+/**
+ * The text to cut `source` by, or null when syntax in its prose spans blocks. In code that syntax
+ * is text, like the `[^` of a regex: a last fence that holds some is cut as its opener would be.
+ */
+function cuttableSource(source: string): string | null {
+  let cuttable = source;
+  for (const syntax of CROSS_BLOCK_SYNTAX) {
+    let outside = 0;
+    syntax.lastIndex = 0;
+    for (let hit = syntax.exec(cuttable); hit !== null; hit = syntax.exec(cuttable)) {
+      const fence = fenceAround(cuttable, outside, hit.index);
+      if (fence === null) return null;
+      if (fence.end === -1) {
+        cuttable = `${cuttable.slice(0, fence.start)}\`\`\``;
+        break;
+      }
+      // The scan ends lines at "\n" only, so it would miss this fence's closer.
+      if (syntax === CARRIAGE_RETURN) return null;
+      outside = syntax.lastIndex = fence.end;
+    }
+  }
+  return cuttable;
+}
 
 interface ScanResult {
   readonly blocks: MarkdownStreamBlocks;
@@ -186,18 +210,10 @@ interface ScanResult {
 function scanMarkdownBlocks(text: string, base: StreamBlockCheckpoint | null): ScanResult | null {
   const startOffset = base?.prefix.length ?? 0;
   const unscanned = startOffset === 0 ? text : text.slice(startOffset);
-  let source = unscanned;
   // remark-parse strips a leading BOM before recognizing the first heading.
-  if (startOffset === 0 && source.startsWith("\ufeff")) return null;
-  if (spansBlocks(source)) {
-    // In code it is text, like the `[^` of a regex.
-    if (!source.includes("```")) return null;
-    const { prose, tailStart } = outsideFences(source);
-    if (/```|~~~/.test(prose) || spansBlocks(prose)) return null;
-    // The fence still being written is cut as its opener alone would be.
-    if (tailStart !== -1) source = `${source.slice(0, tailStart)}\`\`\``;
-    if (source.includes("\r")) return null;
-  }
+  if (startOffset === 0 && unscanned.startsWith("\ufeff")) return null;
+  const source = cuttableSource(unscanned);
+  if (source === null) return null;
 
   let finishedBlocks: Array<string> | null = null;
   let blockStart = 0;

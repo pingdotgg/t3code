@@ -265,7 +265,10 @@ function prepareProseFileLinks(text: string, windowsDrivePaths?: boolean): strin
 /** Destinations and inline code spans the renderer links, as it will see their URLs. */
 function linkTargets(prepared: string) {
   // Bare file paths in prose become links, so their destinations are found the way they are made.
-  const linked = prepared === unchangedProse ? prepared : markdownWithProseFileLinks(prepared);
+  const linked =
+    prepared === unchangedProse || isMarkdownCodeFence(prepared)
+      ? prepared
+      : markdownWithProseFileLinks(prepared);
   return {
     hrefs: linked.includes("](") ? extractMarkdownLinkHrefs(linked) : [],
     codeSpans: prepared.includes("`")
