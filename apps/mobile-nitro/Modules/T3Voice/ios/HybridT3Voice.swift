@@ -178,16 +178,6 @@ final class HybridT3Voice: HybridT3VoiceSpec {
     Locale.current.identifier
   }
 
-  func hourCycleOverride() throws -> HourCycle? {
-    func is24Hour(_ locale: Locale) -> Bool {
-      DateFormatter.dateFormat(fromTemplate: "j", options: 0, locale: locale)?.contains("a") == false
-    }
-    // Only the current locale carries the clock setting; one rebuilt from its identifier has the region's.
-    let chosen = is24Hour(.current)
-    guard chosen != is24Hour(Locale(identifier: Locale.current.identifier)) else { return nil }
-    return chosen ? .h23 : .h12
-  }
-
   func prepareAppleSpeech(locale: String) throws -> any Promise<String?> {
     return .async {
       guard #available(iOS 26, *) else { throw RuntimeError("On-device transcription needs iOS 26") }

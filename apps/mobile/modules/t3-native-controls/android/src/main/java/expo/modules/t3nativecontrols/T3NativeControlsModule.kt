@@ -67,9 +67,9 @@ class T3NativeControlsModule : Module() {
       DateFormat.is24HourFormat(context)
     }
 
-    Function("regionalLocale") { Locale.getDefault().toLanguageTag() }
-
-    Function("hourCycleOverride", ::hourCycleOverride)
+    Function("regionalLocale") {
+      mapOf("identifier" to Locale.getDefault().toLanguageTag(), "hourCycle" to hourCycleOverride())
+    }
 
     // Best effort: a failure here must not fail the request that follows.
     Function("dropIdleFetchConnections") {

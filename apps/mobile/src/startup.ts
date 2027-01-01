@@ -17,7 +17,7 @@ import { environmentCatalog } from "./connection/catalog";
 import { expectHomeShells, readHomeShells } from "./connection/environment-cache-store";
 import { prewarmDpopProofKeyPair } from "./features/cloud/dpop";
 import { relaySessionRestore } from "./features/cloud/relaySessionRestore";
-import { savedLanguageLocales } from "./i18n/savedLanguage";
+import { savedCatalogLocale } from "./i18n/savedLanguage";
 import {
   disposeOnFoundationReplace,
   type FoundationHotModule,
@@ -113,7 +113,7 @@ function startSavedLanguage(): () => void {
     stop();
     const language = AsyncResult.isSuccess(preferences) ? preferences.value.language : undefined;
     // I18nProvider tries again, and falls back to English.
-    void setLocale(savedLanguageLocales(language).catalogLocale).catch(() => {});
+    void setLocale(savedCatalogLocale(language)).catch(() => {});
   };
   unsubscribe = appAtomRegistry.subscribe(mobilePreferencesAtom, onPreferences);
   onPreferences();

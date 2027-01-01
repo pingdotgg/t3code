@@ -3,7 +3,7 @@ import { T3Voice } from "app-t3voice";
 import * as Atom from "effect/reactivity/Atom";
 import { Appearance } from "nitro-ui-renderer";
 
-import { applyLanguage } from "../i18n/messages.ts";
+import { applyLanguage, SUPPORTED_LOCALES } from "../i18n/messages.ts";
 import { t3Platform } from "../platform/native.ts";
 import { applyLoadedConnectionTraces, setConnectionTracesEnabled } from "./connectionTraces.ts";
 import {
@@ -42,13 +42,22 @@ function systemLocales(): ReadonlyArray<string> {
 function regionalLocale(): string | undefined {
   // Hermes reports it too, but drops the region override iOS keeps in `en_US@rg=czzzzz`.
   try {
-    const voice = new T3Voice();
-    return toSystemLocaleTag(voice.regionalLocale(), voice.hourCycleOverride());
+    return toSystemLocaleTag(new T3Voice().regionalLocale());
   } catch {}
   try {
     return Intl.DateTimeFormat().resolvedOptions().locale;
   } catch {}
   return undefined;
+}
+
+function applySavedLanguage(language: string): void {
+  // Launch waits for these native reads, so it makes only the one this setting needs.
+  const chosen = SUPPORTED_LOCALES.includes(language);
+  void applyLanguage(
+    language,
+    chosen ? [] : systemLocales(),
+    chosen ? regionalLocale() : undefined,
+  );
 }
 
 let loading: Promise<void> | undefined;
@@ -68,7 +77,7 @@ function applyPreferences(raw: string | undefined): void {
   if (preferences !== DEFAULT_PREFERENCES) appAtomRegistry.set(preferencesAtom, preferences);
   Appearance.setColorScheme(preferences.theme);
   applyLoadedConnectionTraces(preferences.connectionTracesEnabled);
-  void applyLanguage(preferences.language, systemLocales(), regionalLocale());
+  applySavedLanguage(preferences.language);
   appAtomRegistry.set(preferencesLoadedAtom, true);
 }
 
@@ -81,9 +90,7 @@ export function savePreferences(patch: Partial<Preferences>): Promise<void> {
   const next = { ...readPreferences(), ...patch };
   appAtomRegistry.set(preferencesAtom, next);
   if (patch.theme !== undefined) Appearance.setColorScheme(patch.theme);
-  if (patch.language !== undefined) {
-    void applyLanguage(patch.language, systemLocales(), regionalLocale());
-  }
+  if (patch.language !== undefined) applySavedLanguage(patch.language);
   if (patch.connectionTracesEnabled !== undefined) {
     setConnectionTracesEnabled(patch.connectionTracesEnabled);
   }
