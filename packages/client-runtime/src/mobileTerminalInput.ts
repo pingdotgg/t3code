@@ -30,7 +30,7 @@ function applyCtrlModifier(input: string): string {
   if (firstCharacter === "\\") return "\u001c";
   if (firstCharacter === "]") return "\u001d";
   if (firstCharacter === "^") return "\u001e";
-  if (firstCharacter === "_" || input === "/") return "\u001f";
+  if (firstCharacter === "_" || input === "/" || input === "-") return "\u001f";
   if (firstCharacter === "?") return "\u007f";
   // Terminals send these controls for digits too, such as Ctrl+6 to switch files in Vim.
   if (/^[2-8]$/.test(input)) {

@@ -16,6 +16,8 @@ describe("resolveModifiedTerminalInput", () => {
     [" ", "\u0000"],
     ["@", "\u0000"],
     ["/", "\u001f"],
+    ["-", "\u001f"],
+    ["--help", "--help"],
     ["6", "\u001e"],
     ["25\r", "25\r"],
   ])("sends ctrl+%j as %j", (data, expected) => {
