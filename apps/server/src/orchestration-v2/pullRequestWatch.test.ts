@@ -905,6 +905,12 @@ describe("evaluatePullRequestWatch", () => {
     assert.deepEqual(report.changes, [{ kind: "remarks", remarks: [comments[1]!] }]);
     assert.equal(report.next.remarksThrough, "2026-10-02T12:06:00Z");
     assert.deepEqual(evaluatePullRequestWatch(report.next, detail(), comments).changes, []);
+
+    const ghost = { ...remark("deleted", "2026-10-02T12:07:00Z"), author: null };
+    const noOwnLogin = detail({ viewer: undefined, author: null });
+    assert.deepEqual(evaluatePullRequestWatch(report.next, noOwnLogin, [ghost]).changes, [
+      { kind: "remarks", remarks: [ghost] },
+    ]);
   });
 
   it("skips routine Vercel deployments but reports actionable edits to the same table", () => {
