@@ -4979,6 +4979,76 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       }),
   );
 
+  it.effect(
+    "[#70865] completes a turn that joins a run started while preparing after a reconnect Stop",
+    () =>
+      Effect.gen(function* () {
+        const offered = yield* Deferred.make<void>();
+        const [readingReconnect, resumeReconnect] = [
+          yield* Deferred.make<void>(),
+          yield* Deferred.make<void>(),
+        ];
+        const [checkingActive, resumeActive] = [
+          yield* Deferred.make<void>(),
+          yield* Deferred.make<void>(),
+        ];
+        const gate = makeProviderReplayGate(["after-stop-check"]);
+        let subscriptions = 0;
+        let activeCalls = 0;
+        const { harness, thread } = yield* openResumed(
+          [
+            ...promptSeq(),
+            { type: "runtime_exit", status: "success" },
+            out("event.subscribe"),
+            ...activeSeq({ [SESSION]: { type: "running" } }),
+            ...interruptSeq(),
+            ...openRequests(),
+            ...activeSeq(),
+            ev("session.execution.interrupted", { sessionID: SESSION }, "after-stop-check"),
+            execStart(),
+            ...reqData("session.get", { sessionID: SESSION }, sessionInfo()),
+            ...promptSeq(),
+            textEnded("msg_after_wake", "To this one."),
+            execOk(),
+          ],
+          {
+            processExit: Effect.never,
+            replayGate: gate,
+            beforeResponse: (path) => {
+              if (path.endsWith("/event")) subscriptions += 1;
+              if (subscriptions === 2 && path.endsWith("/session/active")) {
+                activeCalls += 1;
+                if (activeCalls === 1) {
+                  return Deferred.succeed(readingReconnect, undefined).pipe(
+                    Effect.andThen(Deferred.await(resumeReconnect)),
+                  );
+                }
+                if (activeCalls === 2) {
+                  return Deferred.succeed(checkingActive, undefined).pipe(
+                    Effect.andThen(Deferred.await(resumeActive)),
+                  );
+                }
+              }
+              return Effect.void;
+            },
+          },
+        ).pipe(offerLayer(() => Deferred.succeed(offered, undefined).pipe(Effect.asVoid)));
+        const turn = yield* thread.startTurn("hi");
+        yield* Deferred.await(readingReconnect);
+        yield* turn.interrupt();
+        assert.equal((yield* turn.awaitTerminal()).status, "interrupted");
+        const next = yield* thread.turn("follow-up").pipe(Effect.forkScoped);
+        yield* Deferred.succeed(resumeReconnect, undefined);
+        yield* Deferred.await(checkingActive);
+        gate.release("after-stop-check");
+        yield* Deferred.await(offered);
+        yield* Deferred.succeed(resumeActive, undefined);
+        const result = yield* Fiber.join(next);
+        assert.equal(result.terminal.status, "completed");
+        assert.include(asstTexts(harness), "To this one.");
+      }),
+  );
+
   it.effect("[#70641] completes a turn whose prompt is still being sent during a reconnect", () =>
     Effect.gen(function* () {
       const offers: Array<ProviderContinuationRequests.ProviderContinuationRequest> = [];
