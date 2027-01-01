@@ -13,6 +13,7 @@ import {
   acpMcpToolApprovalElicitationDisposition,
   acpPermissionDisposition,
   makeAcpClientPolicyGrants,
+  resolveAcpPermissionPath,
   type AcpRuntimePolicy,
 } from "./clientPolicy.ts";
 
@@ -212,6 +213,7 @@ describe("acpPermissionDisposition", () => {
     for (const path of [
       "D:\\repo\\a.ts",
       "D:/repo/a.ts",
+      "/D:/repo/a.ts",
       "\\\\server\\share\\a.ts",
       "//server/share/a.ts",
       "\\/server/share/a.ts",
@@ -219,7 +221,7 @@ describe("acpPermissionDisposition", () => {
     ]) {
       assert.equal(acpCheckablePath(path, NodePath.win32), path);
     }
-    assert.equal(acpCheckablePath("/D:/repo/a.ts", NodePath.win32), "D:/repo/a.ts");
+    assert.equal(resolveAcpPermissionPath("/D:/repo/a.ts", null, NodePath.win32), "D:/repo/a.ts");
     for (const path of [
       "\\D:\\repo\\a.ts",
       "\\foo",

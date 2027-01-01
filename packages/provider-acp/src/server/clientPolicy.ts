@@ -21,12 +21,18 @@ export function unknownRecord(value: unknown): Record<string, unknown> | undefin
     : undefined;
 }
 
-// The path is joined and resolved exactly as written; only the operating system may read it differently.
-function resolveAcpPermissionPath(path: string, cwd: string | null): string | undefined {
+// The path is joined and resolved as written, except that Windows cannot open `/D:/a`, which names `D:/a`.
+export function resolveAcpPermissionPath(
+  path: string,
+  cwd: string | null,
+  pathApi: NodePath.PlatformPath = NodePath,
+): string | undefined {
   if (path.trim().length === 0) return undefined;
-  if (NodePath.isAbsolute(path)) return path;
+  if (pathApi.isAbsolute(path)) {
+    return pathApi.sep === "\\" ? stripSlashPrefixedWindowsDrive(path) : path;
+  }
   if (cwd === null || cwd.trim().length === 0) return undefined;
-  return `${cwd}${cwd.endsWith(NodePath.sep) ? "" : NodePath.sep}${path}`;
+  return `${cwd}${cwd.endsWith(pathApi.sep) ? "" : pathApi.sep}${path}`;
 }
 
 function acpPathIsWithinRoot(path: string, root: string): boolean {
@@ -71,7 +77,7 @@ function acpCanonicalPathForContainment(path: string): string | undefined {
 }
 
 /**
- * Every path a file change touches, as `acpCheckablePath` reads it, or "unknown" when any
+ * Every path a file change touches, each exactly as the agent sent it, or "unknown" when any
  * part of the change could not be read. An unknown change is never approved by a folder check.
  */
 export type AcpChangedPaths = ReadonlyArray<string> | "unknown";
@@ -89,7 +95,7 @@ const WINDOWS_ABSOLUTE_PATH = /^(?:[A-Za-z]:[\\/]|[\\/]{2}(?![.?][\\/])[^\\/:]+[
  * The path as given when policy can resolve it the way the agent will. Blank strings, non-strings
  * and NUL bytes name no file. A relative path that starts with `~`, has a URL scheme or drive
  * prefix, or uses backslashes on a POSIX host may mean another file to the agent than it does
- * when joined to the working directory. On Windows `/D:/a` is read as `D:/a`, the file it names.
+ * when joined to the working directory.
  */
 export function acpCheckablePath(
   value: unknown,
@@ -101,8 +107,7 @@ export function acpCheckablePath(
   const isWindows = pathApi.sep === "\\";
   if (pathApi.isAbsolute(value)) {
     if (!isWindows) return value;
-    const path = stripSlashPrefixedWindowsDrive(value);
-    return WINDOWS_ABSOLUTE_PATH.test(path) ? path : undefined;
+    return WINDOWS_ABSOLUTE_PATH.test(stripSlashPrefixedWindowsDrive(value)) ? value : undefined;
   }
   if (value.startsWith("~") || /^[A-Za-z][A-Za-z0-9+.-]*:/.test(value)) return undefined;
   if (value.includes(isWindows ? ":" : "\\")) return undefined;
