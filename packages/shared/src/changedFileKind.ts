@@ -13,12 +13,55 @@ export function summarizeChangedFiles(
     generated: empty(),
     docs: empty(),
   };
+  let bases: Array<(typeof files)[number]> | undefined;
   for (const file of files) {
-    const bucket = breakdown[classifyChangedFile(file.path)];
+    const kind = classifyChangedFile(file.path);
+    if (kind === "code" && isFlutterLocalizationBase(file.path)) (bases ??= []).push(file);
+    const bucket = breakdown[kind];
     bucket.additions += file.additions;
     bucket.deletions += file.deletions;
   }
+  if (bases) {
+    const generated = generatedFlutterLocalizationBases(
+      bases.map((file) => file.path),
+      files.map((file) => file.path),
+    );
+    for (const file of bases) {
+      if (!generated.has(file.path)) continue;
+      breakdown.code.additions -= file.additions;
+      breakdown.code.deletions -= file.deletions;
+      breakdown.generated.additions += file.additions;
+      breakdown.generated.deletions += file.deletions;
+    }
+  }
   return breakdown;
+}
+
+const FLUTTER_BASE_NAME = "app_localizations.dart";
+
+/** Whether the file has the name Flutter's gen-l10n gives the file it writes beside its language files. */
+export function isFlutterLocalizationBase(path: string): boolean {
+  return path === FLUTTER_BASE_NAME || path.endsWith(`/${FLUTTER_BASE_NAME}`);
+}
+
+/**
+ * Of `bases`, the ones gen-l10n wrote: those with a language file among `paths` in the same folder.
+ * People also write `app_localizations.dart` by hand, so its name alone cannot tell. Call it only
+ * for a change that has such a file, so every other change is spared the walk over `paths`.
+ */
+export function generatedFlutterLocalizationBases(
+  bases: ReadonlyArray<string>,
+  paths: ReadonlyArray<string>,
+): ReadonlySet<string> {
+  const candidates = new Set(bases);
+  const generated = new Set<string>();
+  for (const path of paths) {
+    const nameStart = path.lastIndexOf("/") + 1;
+    if (!FLUTTER_LANGUAGE_NAME.test(path.slice(nameStart))) continue;
+    const base = path.slice(0, nameStart) + FLUTTER_BASE_NAME;
+    if (candidates.has(base)) generated.add(base);
+  }
+  return generated;
 }
 
 const GENERATED_FILES = new Set([
@@ -96,9 +139,9 @@ const PYLOCK_NAME = /^pylock(?:\.[^.]+)?\.toml$/;
 // With gitBranchLockfile, pnpm writes e.g. pnpm-lock.fix!search.v2.yaml for fix/search.v2.
 const PNPM_BRANCH_LOCKFILE = /^pnpm-lock\..+\.yaml$/;
 // Flutter's gen-l10n writes one file per language. Only language codes match, because people write
-// `app_localizations_ext.dart` and `app_localizations_api.dart` by hand. They also write
-// `app_localizations.dart` by hand, and its name alone cannot tell, so it stays code.
-const FLUTTER_LANGUAGE_NAME = /^app_localizations_(?:[a-z]{2}|fil|gsw)\.dart$/;
+// `app_localizations_ext.dart` and `app_localizations_api.dart` by hand, and `_io` is Dart's usual
+// suffix for a hand-written `dart.library.io` implementation.
+const FLUTTER_LANGUAGE_NAME = /^app_localizations_(?:(?!io)[a-z]{2}|fil|gsw)\.dart$/;
 const GENERATED_NAME =
   /(^zz_generated\.|^models_gen\.go$|\.generated\.|\.gen\.|\.(g|gr|freezed)\.dart$|\.designer\.(cs|vb)$|\.g(\.i)?\.cs$|\.pb\.((gw|validate)\.)?go$|\.connect\.go$|_easyjson\.go$|\.sql\.go$|_templ\.go$|\.twirp\.go$|_generated\.(go|h|rs|swift|dart)$|\.(pb|grpc)\.swift$|\.pb(grpc|enum|json|server)?\.dart$|_pb2(_grpc)?\.pyi?$|_pb\.(js|ts|d\.ts|rb)$|\.pb-c\.[ch]$|\.pb\.(cc|h)$|\.tsbuildinfo$|\.min\.([cm]?js|css)$|\.([cm]?js|jsx|d\.[cm]?ts|css)\.map$)/i;
 const GENERATED_DIRS = new Set(["__generated__", "_generated", "generated"]);

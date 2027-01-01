@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { classifyChangedFile } from "./changedFileKind.ts";
+import { classifyChangedFile, summarizeChangedFiles } from "./changedFileKind.ts";
 
 describe("classifyChangedFile", () => {
   it.each([
@@ -30,6 +30,7 @@ describe("classifyChangedFile", () => {
     ["src/types.pyi", "code"],
     ["lib/l10n/app_localizations.dart", "code"],
     ["lib/l10n/app_localizations_api.dart", "code"],
+    ["lib/l10n/app_localizations_io.dart", "code"],
     ["src/contest.py", "code"],
     ["polls/Tests.py", "tests"],
     ["polls/contests.py", "code"],
@@ -74,5 +75,21 @@ describe("classifyChangedFile", () => {
     ["bin/readme-tool", "code"],
   ] as const)("%s is %s", (path, kind) => {
     expect(classifyChangedFile(path)).toBe(kind);
+  });
+});
+
+describe("summarizeChangedFiles", () => {
+  it("counts app_localizations.dart as generated only beside a changed language file", () => {
+    const breakdown = summarizeChangedFiles(
+      [
+        "lib/l10n/app_localizations.dart",
+        "lib/l10n/app_localizations_en.dart",
+        "lib/l10n/z.dart",
+        "lib/i18n/app_localizations.dart",
+        "lib/i18n/app_localizations_api.dart",
+      ].map((path) => ({ path, additions: 1, deletions: 0 })),
+    );
+    expect(breakdown.generated.additions).toBe(2);
+    expect(breakdown.code.additions).toBe(3);
   });
 });
