@@ -5027,74 +5027,78 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
-  it.effect("[#70636] keeps a failed background subagent's output until it can be read", () =>
-    Effect.gen(function* () {
-      const list = (sid: string, res: unknown) =>
-        req("message.list", { sessionID: sid, order: "desc", limit: "50" }, res);
-      const broken = { status: 500, body: { message: "Broken" } };
-      const gate = makeProviderReplayGate(["parent-end"]);
-      const probed = yield* Deferred.make<void>();
-      let reads = 0;
-      const { harness, thread } = yield* openResumed(
-        [
-          ...promptSeq("<any>", PROMPT_ID),
-          execStart(),
-          ...subagentStart(SESSION, "call-background", CHILD, "Sleep"),
-          ev("session.inbox.enqueued", {
-            inboxID: "msg_child_prompt",
-            sessionID: CHILD,
-            item: { type: "user", payload: { text: "work" }, delivery: "steer" },
-          }),
-          execStart(CHILD),
-          returnedRunning(),
-          ev("session.execution.succeeded", { sessionID: SESSION }, "parent-end"),
-          { type: "runtime_exit", status: "success" },
-          out("event.subscribe"),
-          ...activeSeq({ [CHILD]: { type: "running" } }),
-          ...list(CHILD, broken),
-          ...openRequests([], [], CHILD),
-          ...list(CHILD, broken),
-          subagentReport("msg_report", "Subagent failed", { state: "error" }),
-          ...list(CHILD, { data: [], cursor: {} }),
-          out("event.subscribe"),
-          ...activeSeq(),
-          ...list(CHILD, {
-            data: [
-              idleMsg("msg_child_idle", "failed", 4),
-              {
-                id: "msg_child",
-                time: { created: 2, streamed: 3 },
-                type: "assistant",
-                agent: "build",
-                model: defaultModel,
-                content: [{ type: "text", text: "Child text." }],
-                finish: "stop",
-              },
-              userMsg("msg_child_prompt", "work"),
-            ],
-            cursor: {},
-          }),
-        ],
-        {
-          replayGate: gate,
-          beforeResponse: (path) =>
-            path.endsWith(`${CHILD}/message`) && ++reads === 2
-              ? Deferred.succeed(probed, undefined).pipe(Effect.asVoid)
-              : Effect.void,
-        },
-      );
-      const turn = yield* thread.startTurn("hi");
-      yield* Effect.promise(() => gate.waitForReached("parent-end"));
-      gate.release("parent-end");
-      assert.equal((yield* turn.awaitTerminal()).status, "completed");
-      const settled = yield* harness
-        .awaitEventOf("subagent.updated", (e) => e.subagent.status === "failed")
-        .pipe(Effect.forkScoped);
-      yield* Deferred.await(probed);
-      yield* TestClock.adjust("25 seconds");
-      yield* Fiber.join(settled);
-      assert.include(asstTexts(harness), "Child text.");
-    }),
+  it.effect.each([{ ended: "after" }, { ended: "before" }])(
+    "[#70636] keeps the output of a background subagent that failed $ended the reconnect",
+    ({ ended }) =>
+      Effect.gen(function* () {
+        const list = (sid: string, res: unknown) =>
+          req("message.list", { sessionID: sid, order: "desc", limit: "50" }, res);
+        const broken = { status: 500, body: { message: "Broken" } };
+        const gate = makeProviderReplayGate(["parent-end"]);
+        const probed = yield* Deferred.make<void>();
+        let reads = 0;
+        const { harness, thread } = yield* openResumed(
+          [
+            ...promptSeq("<any>", PROMPT_ID),
+            execStart(),
+            ...subagentStart(SESSION, "call-background", CHILD, "Sleep"),
+            ev("session.inbox.enqueued", {
+              inboxID: "msg_child_prompt",
+              sessionID: CHILD,
+              item: { type: "user", payload: { text: "work" }, delivery: "steer" },
+            }),
+            execStart(CHILD),
+            returnedRunning(),
+            ev("session.execution.succeeded", { sessionID: SESSION }, "parent-end"),
+            { type: "runtime_exit", status: "success" },
+            out("event.subscribe"),
+            ...activeSeq(ended === "after" ? { [CHILD]: { type: "running" } } : {}),
+            ...list(CHILD, broken),
+            ...(ended === "after" ? openRequests([], [], CHILD) : []),
+            ...list(CHILD, broken),
+            ...(ended === "after"
+              ? [subagentReport("msg_report", "Subagent failed", { state: "error" })]
+              : []),
+            ...list(CHILD, { data: [], cursor: {} }),
+            out("event.subscribe"),
+            ...activeSeq(),
+            ...list(CHILD, {
+              data: [
+                idleMsg("msg_child_idle", "failed", 4),
+                {
+                  id: "msg_child",
+                  time: { created: 2, streamed: 3 },
+                  type: "assistant",
+                  agent: "build",
+                  model: defaultModel,
+                  content: [{ type: "text", text: "Child text." }],
+                  finish: "stop",
+                },
+                userMsg("msg_child_prompt", "work"),
+              ],
+              cursor: {},
+            }),
+          ],
+          {
+            replayGate: gate,
+            beforeResponse: (path) =>
+              path.endsWith(`${CHILD}/message`) && ++reads === 2
+                ? Deferred.succeed(probed, undefined).pipe(Effect.asVoid)
+                : Effect.void,
+          },
+        );
+        const turn = yield* thread.startTurn("hi");
+        yield* Effect.promise(() => gate.waitForReached("parent-end"));
+        gate.release("parent-end");
+        assert.equal((yield* turn.awaitTerminal()).status, "completed");
+        const settled = yield* harness
+          .awaitEventOf("subagent.updated", (e) => e.subagent.status === "failed")
+          .pipe(Effect.forkScoped);
+        yield* Deferred.await(probed);
+        yield* TestClock.adjust("25 seconds");
+        yield* Fiber.join(settled);
+        assert.include(asstTexts(harness), "Child text.");
+      }),
   );
 
   it.effect("[#70636] keeps a turn open until its subagent's history can be read", () =>
