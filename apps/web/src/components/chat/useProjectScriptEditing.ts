@@ -33,6 +33,7 @@ import {
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { serverEnvironment } from "../../state/server";
 import { readEnvironmentScope } from "../../state/session";
+import { queueSettingsSave } from "../../state/settingsSaves";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useProjects } from "../../state/entities";
 import { type NewProjectScriptInput } from "../ProjectScriptsControl";
@@ -116,26 +117,25 @@ export function useProjectScriptEditing(input: {
           command: input.keybindingCommand,
         })
       : null;
-    const settingsResult = await updateProjectScriptSettings({
+    const settingsResult = await queueSettingsSave(
       environmentId,
-      input: {
-        patch:
-          serverConfig?.environment.capabilities.projectSettingsOverrides === true
-            ? {
-                projectSettingsOverrides: {
-                  [input.projectId]: {
-                    ...settings.projectSettingsOverrides[input.projectId],
-                    defaultProjectScripts: input.nextScripts,
-                  },
-                },
-              }
-            : {
-                projectScriptOverrides: {
-                  [input.projectId]: input.nextScripts,
+      (latest) =>
+        serverConfig?.environment.capabilities.projectSettingsOverrides === true
+          ? {
+              projectSettingsOverrides: {
+                [input.projectId]: {
+                  ...(latest ?? settings).projectSettingsOverrides[input.projectId],
+                  defaultProjectScripts: input.nextScripts,
                 },
               },
-      },
-    });
+            }
+          : {
+              projectScriptOverrides: {
+                [input.projectId]: input.nextScripts,
+              },
+            },
+      (patch) => updateProjectScriptSettings({ environmentId, input: { patch } }),
+    );
     if (settingsResult._tag === "Success") {
       acknowledged.current = {
         environmentId,

@@ -1,5 +1,6 @@
 import { backgroundActivityOverrideSettings } from "@t3tools/client-runtime/provider-advanced";
 import { isProviderUpdateActive } from "@t3tools/client-runtime/provider-update";
+import { useUpdateProviderInstanceOverride } from "./useScopedSettings";
 import { SettingsGroup } from "./SettingsGroup";
 import { RefreshIcon } from "~/components/ui/refresh-icon";
 import type { AcpRegistryUrlAuthAction } from "@t3tools/contracts/acpRegistry";
@@ -40,7 +41,6 @@ import { useEnvironmentScope, readEnvironmentScope } from "../../state/session";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage, thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import {
-  buildProviderInstanceOverridePatch,
   canManageProviderAccount,
   canWriteProviderOverride,
   classifyProviderEnvironmentAccess,
@@ -609,16 +609,7 @@ export function EnvironmentProviderSettings({
   });
 
   const writeProjectOverride = useStableCallback(
-    (instanceId: ProviderInstanceId, next: boolean | undefined) => {
-      updateSettings({
-        projectSettingsOverrides: buildProviderInstanceOverridePatch(
-          settings,
-          projectIds,
-          instanceId,
-          next,
-        ),
-      });
-    },
+    useUpdateProviderInstanceOverride(environmentId, projectIds),
   );
 
   const openAddDialog = () => {

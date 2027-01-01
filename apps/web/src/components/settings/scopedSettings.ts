@@ -11,11 +11,13 @@ import {
   type ProjectSettingsOverrides,
   type ServerSettingsPatch,
 } from "@t3tools/contracts/settings";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { T3ProjectFile } from "@t3tools/contracts/t3ProjectFile";
 import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
+import { buildProviderInstanceOverridePatch } from "@t3tools/client-runtime/provider-instance-settings";
 import { patchProjectOverrides } from "@t3tools/client-runtime/scoped-settings";
 import {
-  createSettingsSaveQueue,
+  type createSettingsSaveQueue,
   droppedSettingKeys,
 } from "@t3tools/client-runtime/settings-save-queue";
 import { isSettingsConfigPending } from "@t3tools/client-runtime/state/shared-settings";
@@ -257,13 +259,13 @@ interface ScopedServerWrite {
 }
 
 function projectOverrideWrites(
-  scope: Extract<ResolvedSettingsScope, { kind: "project" | "checkout" }>,
+  members: readonly { readonly environmentId: EnvironmentId; readonly id: ProjectId }[],
   environments: readonly ScopedSettingsEnvironment[],
   update: (settings: ServerSettings, projectId: ProjectId) => ProjectSettingsOverrides | null,
 ): ScopedServerWrite[] {
   const byId = new Map(environments.map((environment) => [environment.environmentId, environment]));
   const writes = new Map<EnvironmentId, ScopedServerWrite>();
-  for (const member of scope.members) {
+  for (const member of members) {
     const environment = byId.get(member.environmentId);
     if (!environment?.serverConfig || environment.connection.phase !== "connected") {
       continue;
@@ -327,7 +329,7 @@ export function planScopedSettingsPatch(
       : isProjectScope
         ? unscopableKeys.length > 0
           ? []
-          : projectOverrideWrites(scope, environments, (settings, projectId) =>
+          : projectOverrideWrites(scope.members, environments, (settings, projectId) =>
               patchProjectOverrides(settings, projectId, serverPatch),
             )
         : scope.kind === "all" || scope.kind === "environment"
@@ -424,7 +426,7 @@ export function planScopedSettingsClear(
 ) {
   const serverWrites =
     scope.kind === "project" || scope.kind === "checkout"
-      ? projectOverrideWrites(scope, environments, (settings, projectId) =>
+      ? projectOverrideWrites(scope.members, environments, (settings, projectId) =>
           clearProjectOverrideField(settings, projectId, keys, field),
         )
       : [];
@@ -516,6 +518,36 @@ export function planProjectOverridesClear(
   };
 }
 
+/** An undefined `enabled` drops the project's choice, so it follows the device again. */
+export function planProviderInstanceOverride(
+  environments: readonly ScopedSettingsEnvironment[],
+  members: readonly { readonly environmentId: EnvironmentId; readonly id: ProjectId }[],
+  instanceId: ProviderInstanceId,
+  enabled: boolean | undefined,
+  m: M = mSource,
+): ScopedSettingsPlan {
+  const serverWrites = projectOverrideWrites(
+    members,
+    environments,
+    (settings, projectId) =>
+      buildProviderInstanceOverridePatch(settings, [projectId], instanceId, enabled)[projectId] ??
+      null,
+  );
+  return {
+    clientPatch: {},
+    hasClientWrite: false,
+    serverWrites,
+    unavailableReason:
+      serverWrites.length > 0
+        ? null
+        : m(
+            msg(
+              "Connect the selected checkouts, or update their environments, to save a project override.",
+            ),
+          ),
+  };
+}
+
 type ScopedSettingsPlan = ReturnType<typeof planScopedSettingsPatch>;
 
 type ScopedSettingsPersistServer = (input: {
@@ -546,10 +578,7 @@ export async function persistScopedSettingsPatch(
 }
 
 /** Saves to one environment run in order, each planned from the newest settings held for it. */
-export function createScopedSettingsWriter(
-  readSettings: (environmentId: EnvironmentId) => ServerSettings | null,
-) {
-  const queueSave = createSettingsSaveQueue(readSettings);
+export function createScopedSettingsWriter(queueSave: ReturnType<typeof createSettingsSaveQueue>) {
   return (
     environments: readonly ScopedSettingsEnvironment[],
     plan: (environments: readonly ScopedSettingsEnvironment[]) => ScopedSettingsPlan,

@@ -1,4 +1,5 @@
 import { scopedSettingsAreMixed } from "@t3tools/client-runtime/scoped-settings";
+import { createSettingsSaveQueue } from "@t3tools/client-runtime/settings-save-queue";
 import { EnvironmentAuthorizationError } from "@t3tools/contracts/auth";
 import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
@@ -23,6 +24,7 @@ import {
   pendingScopedWritesAtom,
   persistScopedSettingsPatch,
   planScopedSettingsClear,
+  planProviderInstanceOverride,
   planScopedSettingsPatch,
   resolveScopedSettingsTargets,
   scopedSettingsSource,
@@ -668,13 +670,14 @@ describe("scoped settings writes", () => {
 
     // regression: #18426 rapid project saves rebuilt overrides from a copy that trailed them
     it("keeps every edit and reset while the client's copy trails its saves", async () => {
+      const instanceId = ProviderInstanceId.make("codex");
       let copy: ServerSettings = {
         ...DEFAULT_SERVER_SETTINGS,
         projectSettingsOverrides: { [projectId]: { enableAgentBrowserAccess: false } },
       };
       const host = saving(copy);
       // No config push arrives, so the client's copy stays as it was before the first save.
-      const write = createScopedSettingsWriter(() => copy);
+      const write = createScopedSettingsWriter(createSettingsSaveQueue(() => copy));
       const save = (plan: Parameters<typeof write>[1]) =>
         write([environment("Server", { settings: copy })], plan, host.persistServer, vi.fn());
       await Promise.all([
@@ -683,10 +686,15 @@ describe("scoped settings writes", () => {
         save((current) =>
           planScopedSettingsPatch(checkout, current, { removeAgentCreditsOnMerge: true }),
         ),
+        save((current) =>
+          planProviderInstanceOverride(current, checkout.members, instanceId, false),
+        ),
       ]);
+      const providerInstances = { [instanceId]: { enabled: false } };
       expect(host.stored().projectSettingsOverrides[projectId]).toEqual({
         defaultAutoPull: true,
         removeAgentCreditsOnMerge: true,
+        providerInstances,
       });
       // The first save's push arrives late, after the newer saves have finished.
       copy = (await host.persistServer.mock.results[0]!.value).value;
@@ -697,13 +705,14 @@ describe("scoped settings writes", () => {
         defaultAutoPull: true,
         removeAgentCreditsOnMerge: true,
         defaultThreadEnvMode: "worktree",
+        providerInstances,
       });
     });
 
     it("keeps a state another client restores once its own saves have come back", async () => {
       let copy: ServerSettings = DEFAULT_SERVER_SETTINGS;
       const host = saving(copy);
-      const write = createScopedSettingsWriter(() => copy);
+      const write = createScopedSettingsWriter(createSettingsSaveQueue(() => copy));
       const edit = async (patch: ServerSettingsPatch) => {
         await write(
           [environment("Server", { settings: copy })],
@@ -731,7 +740,7 @@ describe("scoped settings writes", () => {
     it("keeps later saves when a repeated response's first echo arrives", async () => {
       let copy: ServerSettings = DEFAULT_SERVER_SETTINGS;
       const host = saving(copy);
-      const write = createScopedSettingsWriter(() => copy);
+      const write = createScopedSettingsWriter(createSettingsSaveQueue(() => copy));
       const edit = (patch: ServerSettingsPatch) =>
         write(
           [environment("Server", { settings: copy })],
@@ -764,7 +773,7 @@ describe("scoped settings writes", () => {
     it("plans from a copy that changed after the last save, and saves again after a failure", async () => {
       let copy: ServerSettings = DEFAULT_SERVER_SETTINGS;
       const host = saving(copy);
-      const write = createScopedSettingsWriter(() => copy);
+      const write = createScopedSettingsWriter(createSettingsSaveQueue(() => copy));
       const edit = (patch: ServerSettingsPatch) =>
         write(
           [environment("Server", { settings: copy })],
