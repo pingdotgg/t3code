@@ -977,7 +977,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       expect(remote?.pr ?? null).toBeNull();
       const hostingConfigReads = (commands: ReadonlyArray<string>) =>
         commands.filter((args) => args.startsWith("config -z --get-regexp ")).length;
-      expect(hostingConfigReads(gitCommands)).toBe(1);
+      expect(hostingConfigReads(gitCommands)).toBe(0);
       expect(count("config --get branch.feature/turn-end.remote")).toBe(0);
       expect(count("config -z --get-all remote.origin.url")).toBe(0);
 
@@ -985,6 +985,10 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       const backfillCommands: string[] = [];
       const backfill = yield* makeManager({ gitCommands: backfillCommands });
       yield* backfill.manager.localStatus({ cwd: repoDir });
+      expect(
+        backfillCommands.filter((args) => args === "config --list --show-scope --show-origin -z")
+          .length,
+      ).toBe(1);
       yield* backfill.manager.branchPullRequest(
         { cwd: repoDir, branch: "feature/turn-end" },
         { confirmTerminal: false },
@@ -993,7 +997,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         { cwd: repoDir },
         { refreshUpstream: false, refreshMissingPullRequest: true },
       );
-      expect(hostingConfigReads(backfillCommands)).toBe(1);
+      expect(hostingConfigReads(backfillCommands)).toBe(0);
       expect(
         backfillCommands.filter((args) => args === "config --get branch.feature/turn-end.remote")
           .length,
@@ -1011,6 +1015,49 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       );
       expect(count("config -z --get-all remote.origin.url")).toBe(1);
     }),
+  );
+
+  it.effect(
+    "preloads hosting config in parallel with local status and re-reads if remotes invalidate mid-flight",
+    () =>
+      Effect.gen(function* () {
+        const repoDir = yield* makeTempDir("t3code-git-manager-parallel-hosting-");
+        yield* initRepo(repoDir);
+        const remoteDir = yield* createBareRemote();
+        yield* runGit(repoDir, ["remote", "add", "origin", remoteDir]);
+        yield* runGit(repoDir, ["checkout", "-b", "feature/parallel-hosting"]);
+        yield* runGit(repoDir, ["push", "-u", "origin", "feature/parallel-hosting"]);
+
+        const gitCommands: string[] = [];
+        const reached = yield* Deferred.make<void>();
+        const release = yield* Deferred.make<void>();
+        const { manager } = yield* makeManager({
+          gitCommands,
+          gitSpawnGate: {
+            matches: (args) => args.includes("status") && args.includes("--porcelain=2"),
+            reached,
+            release,
+          },
+        });
+
+        const fiber = yield* manager.localStatus({ cwd: repoDir }).pipe(Effect.forkChild);
+        yield* Deferred.await(reached);
+
+        // Unified status config ran ahead of git status without spawning a separate hosting read.
+        expect(gitCommands.includes("config --list --show-scope --show-origin -z")).toBe(true);
+        expect(gitCommands.some((cmd) => cmd.startsWith("config -z --get-regexp "))).toBe(false);
+
+        // Mutating remotes and invalidating via invalidateLocalStatus mid-flight discards the preloaded config.
+        yield* runGit(repoDir, ["remote", "add", "upstream", remoteDir]);
+        yield* manager.invalidateLocalStatus(repoDir);
+        yield* Deferred.succeed(release, undefined);
+
+        const local = yield* Fiber.join(fiber);
+        expect(local.hasOnlyOriginRemote).not.toBe(true);
+        expect(gitCommands.filter((cmd) => cmd.startsWith("config -z --get-regexp ")).length).toBe(
+          1,
+        );
+      }),
   );
 
   it.effect("a git read in flight during a T3 git action does not outlive it", () =>
