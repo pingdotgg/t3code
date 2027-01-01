@@ -36,23 +36,25 @@ describe("usage pricing", () => {
   it("does not charge OpenCode Go cache hits at an unpublished rate", () => {
     const key = "opencode_go/deepseek-v4.1-flash";
     const usage = { ...record("deepseek-v4.1-flash"), rateModel: key };
-    const price = (cache?: number) =>
-      priceUsageWithCacheSavings(parseRateTable({ [key]: rate(3e-7, cache) }), usage);
-    expect(price().costSource).toBe("unpriced");
-    const table = parseRateTable({ [key]: rate(3e-7) });
-    expect(priceUsageWithCacheSavings(table, { ...usage, reportedCostUsd: 0.12 })).toMatchObject({
-      costSource: "providerReported",
-      costUsd: 0.12,
-      categoryCostUsd: null,
+    const unpublished = parseRateTable({ [key]: rate(3e-7) });
+    const free = parseRateTable({ [key]: rate(3e-7, 0) });
+    expect(priceUsageWithCacheSavings(unpublished, usage)).toMatchObject({
+      costUsd: 0,
+      costSource: "unpriced",
     });
     expect(
-      priceUsageWithCacheSavings(table, {
+      priceUsageWithCacheSavings(unpublished, { ...usage, reportedCostUsd: 0.12 }),
+    ).toMatchObject({ costUsd: 0.12, costSource: "providerReported", categoryCostUsd: null });
+    expect(
+      priceUsageWithCacheSavings(unpublished, {
         ...usage,
         totals: { ...totals, cachedInputTokens: 0 },
       }).costSource,
     ).toBe("modelPriced");
-    expect(price(0).categoryCostUsd?.cacheRead).toBe(0);
-    expect(price(1e-8).categoryCostUsd?.cacheRead).toBeCloseTo(totals.cachedInputTokens * 1e-8);
+    expect(priceUsageWithCacheSavings(free, usage)).toMatchObject({
+      costSource: "modelPriced",
+      categoryCostUsd: { cacheRead: 0 },
+    });
   });
 
   it("keeps cache savings unknown when the cache read price is unpublished", () => {

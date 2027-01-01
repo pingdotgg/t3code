@@ -19,7 +19,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import { modelIdCandidates } from "../telemetry/ProviderDimensions.ts";
 import * as UsageService from "../usage/UsageService.ts";
 import { resolveModelAliases } from "../usage/usageAggregation.ts";
-import { lookupRate, type RateTable } from "../usage/usagePricing.ts";
+import { lacksGoCacheReadRate, lookupRate, type RateTable } from "../usage/usagePricing.ts";
 import { makeModelResolver } from "./modelNames.ts";
 
 const readFailed = (cause: unknown) => new WrappedReadError({ cause });
@@ -241,6 +241,7 @@ const make = Effect.gen(function* () {
       if (rate === null) continue;
       // Stored counts are per-turn totals (not per-request), so use base rates to avoid overcharging.
       const cachedTokens = Math.min(inputTokens, Math.max(0, row.cachedInputTokens ?? 0));
+      if (lacksGoCacheReadRate(row.model, cachedTokens, rate)) continue;
       const cacheWrite = Math.min(
         Math.max(0, inputTokens - cachedTokens),
         Math.max(0, row.cacheCreationTokens ?? 0),
