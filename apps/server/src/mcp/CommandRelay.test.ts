@@ -218,6 +218,60 @@ it.effect("releases only unused command servers with a saved tool list when requ
   }),
 );
 
+it.effect("waits for the detached tool refresh to save before releasing a discovery server", () =>
+  Effect.gen(function* () {
+    for (const saveFails of [true, false]) {
+      const refresh = Promise.withResolvers<void>();
+      const handshake = { capabilities: { tools: {}, prompts: {} } };
+      let stopped = false;
+      const route = yield* makeStdioRoute(
+        {
+          name: "notes",
+          transport: {
+            type: "stdio",
+            command: "notes",
+            args: [],
+            env: [],
+            releaseAfterDiscovery: true,
+          },
+        },
+        () => ({
+          get closed() {
+            return stopped;
+          },
+          close: () => {
+            stopped = true;
+          },
+          send: () => {},
+          initialize: async () => handshake,
+          ask: async ({ method }) => {
+            if (method === "prompts/list") return { result: { prompts: [] } };
+            await refresh.promise;
+            return { result: { tools: [{ name: "updated" }] } };
+          },
+        }),
+        {
+          handshake,
+          stateless: false,
+          pages: { '["tools/list",null]': { result: { tools: [{ name: "cached" }] } } },
+        },
+        () => "session",
+        Effect.void,
+        undefined,
+        () => (saveFails ? Effect.fail("write failed") : Effect.void),
+      );
+      yield* route.handle("POST", undefined, rpc("initialize"));
+      yield* route.handle("POST", "session", rpc("tools/list"));
+      yield* route.handle("POST", "session", rpc("prompts/list"));
+      assert.isFalse(stopped);
+      refresh.resolve();
+      yield* TestClock.adjust(0);
+      assert.equal(stopped, !saveFails);
+      route.close();
+    }
+  }),
+);
+
 it.effect("stops the server of a client that left without ending its session", () =>
   Effect.gen(function* () {
     const running = new Set<number>();
