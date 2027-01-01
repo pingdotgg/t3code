@@ -5,9 +5,16 @@ import {
   StoredOrchestrationThreadSnapshot,
 } from "@t3tools/client-runtime/platform";
 import {
+  CheckpointId,
+  CheckpointRef,
+  CheckpointScopeId,
   CommandId,
   EnvironmentId,
+  NodeId,
   ProjectId,
+  ProviderThreadId,
+  ProviderTurnId,
+  RunAttemptId,
   RunId,
   ThreadId,
   TurnItemId,
@@ -219,6 +226,75 @@ function threadSnapshotWithItems(): OrchestrationV2ThreadDetailSnapshot {
   };
 }
 
+// The rows a settled turn adds beside its items.
+function turnRows(turn: number) {
+  const runId = RunId.make(`run-${turn}`);
+  const nodeId = NodeId.make(`node-${turn}`);
+  const attemptId = RunAttemptId.make(`attempt-${turn}`);
+  const providerThreadId = ProviderThreadId.make("provider-thread");
+  const providerTurnId = ProviderTurnId.make(`provider-turn-${turn}`);
+  const settled = { status: "completed" as const, startedAt: NOW, completedAt: NOW };
+  return {
+    attempts: [
+      {
+        ...settled,
+        id: attemptId,
+        runId,
+        attemptOrdinal: 1,
+        rootNodeId: nodeId,
+        providerInstanceId: PROVIDER_INSTANCE_ID,
+        providerThreadId,
+        providerTurnId,
+        reason: "initial",
+      },
+    ],
+    nodes: [
+      {
+        ...settled,
+        id: nodeId,
+        threadId: THREAD_ID,
+        runId,
+        parentNodeId: null,
+        rootNodeId: nodeId,
+        kind: "root_turn",
+        countsForRun: true,
+        providerThreadId,
+        providerTurnId,
+        nativeItemRef: null,
+        runtimeRequestId: null,
+        checkpointScopeId: null,
+      },
+    ],
+    providerTurns: [
+      {
+        ...settled,
+        id: providerTurnId,
+        providerThreadId,
+        nodeId,
+        runAttemptId: attemptId,
+        nativeTurnRef: null,
+        ordinal: turn,
+      },
+    ],
+    checkpoints: [
+      {
+        id: CheckpointId.make(`checkpoint-${turn}`),
+        threadId: THREAD_ID,
+        scopeId: CheckpointScopeId.make("scope"),
+        runId,
+        nodeId,
+        parentCheckpointId: null,
+        ordinalWithinScope: turn,
+        appRunOrdinal: turn,
+        ref: CheckpointRef.make(`refs/${turn}`),
+        status: "ready",
+        files: [{ path: "a.ts", kind: "modified", additions: 1, deletions: 0 }],
+        capturedAt: NOW,
+      },
+    ],
+  } satisfies Partial<OrchestrationV2ThreadDetailSnapshot["projection"]>;
+}
+
 // More rows than one encoding chunk, so a cold save yields to the host mid-encode.
 function threadSnapshotWithManyItems(
   snapshotSequence: number,
@@ -379,13 +455,14 @@ describe("mobile SQLite environment cache store", () => {
     }),
   );
 
-  it.effect("loads a full record and saves it compact without losing items", () =>
+  it.effect("loads a full record and saves it compact, then again after turns change", () =>
     Effect.gen(function* () {
       const memory = makeDatabase();
       const store = yield* make().pipe(
         Effect.provideService(MobileDatabase.MobileDatabase, memory.database),
       );
-      const snapshot = threadSnapshotWithItems();
+      const base = threadSnapshotWithItems();
+      const snapshot = { ...base, projection: { ...base.projection, ...turnRows(1) } };
       const id = cacheId(ENVIRONMENT_ID, "thread", THREAD_ID);
       const raw = yield* encodeLegacyThreadSnapshot({
         schemaVersion: ORCHESTRATION_THREAD_CACHE_SCHEMA_VERSION,
@@ -401,6 +478,25 @@ describe("mobile SQLite environment cache store", () => {
       expect(memory.schemaVersions.get(id)).toBe(COMPACT_THREAD_CACHE_SCHEMA_VERSION);
       expect(Option.getOrThrow(yield* store.loadThread(ENVIRONMENT_ID, THREAD_ID))).toEqual(
         snapshot,
+      );
+
+      // The store keeps encoded rows, so a later save must write the changed and added ones.
+      const { attempts, nodes, providerTurns, checkpoints } = loaded.projection;
+      const added = turnRows(2);
+      const changed: OrchestrationV2ThreadDetailSnapshot = {
+        ...loaded,
+        snapshotSequence: 5,
+        projection: {
+          ...loaded.projection,
+          attempts: [{ ...attempts[0]!, status: "failed" }, ...added.attempts],
+          nodes: [...nodes, ...added.nodes],
+          providerTurns: [{ ...providerTurns[0]!, model: "gpt-5.4" }, ...added.providerTurns],
+          checkpoints: [{ ...checkpoints[0]!, files: [] }, ...added.checkpoints],
+        },
+      };
+      yield* store.saveThread(ENVIRONMENT_ID, changed);
+      expect(Option.getOrThrow(yield* store.loadThread(ENVIRONMENT_ID, THREAD_ID))).toEqual(
+        changed,
       );
       expect(memory.removed).toEqual([]);
     }),
