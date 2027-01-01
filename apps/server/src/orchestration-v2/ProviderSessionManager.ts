@@ -1136,7 +1136,7 @@ export const layerWithOptions = (
         Effect.Effect<void>
       >();
 
-      // Queued events can persist tool calls after the release-time scan, so sweep once the last subscriber drains.
+      // Queued events can persist requests and tool calls after the release-time scan, so sweep once the last subscriber drains.
       const shareAfterDrain = (afterDrain: Effect.Effect<void>, subscriberCount: number) => {
         let remaining = subscriberCount;
         return Effect.suspend(() => (--remaining === 0 ? afterDrain : Effect.void));
@@ -1486,7 +1486,7 @@ export const layerWithOptions = (
 
       // Read the session's provider threads as soon as it leaves the live map, before a
       // replacement reports its own tasks. Keep OpenCode's background work: its background
-      // subagents share a server and can outlive the session.
+      // subagents share a server and can outlive the session, unless Force stop retires that server.
       const readReleasedProviderThreads = Effect.fn(
         "ProviderSessionManager.readReleasedProviderThreads",
       )(
@@ -1494,10 +1494,12 @@ export const layerWithOptions = (
           readonly entry: LiveSessionEntry;
           readonly reason: ProviderSessionReleaseReason;
           readonly detachedThreadId?: ThreadId;
+          readonly retireProcess?: boolean;
         }) {
           if (
             input.reason === "server_shutdown" ||
-            input.entry.runtime.backgroundTasksEndWithProcess !== true
+            (input.entry.runtime.backgroundTasksEndWithProcess !== true &&
+              input.retireProcess !== true)
           ) {
             return [];
           }
@@ -2157,11 +2159,23 @@ export const layerWithOptions = (
                     entry,
                     reason: input.reason,
                     ...detachedThread,
+                    ...(input.retireProcess === undefined
+                      ? {}
+                      : { retireProcess: input.retireProcess }),
                   });
                   if (input.cancelIdleFiber !== false) {
                     yield* cancelIdleFiber(entry.idleFiber);
                   }
-                  const afterDrain = Effect.forEach(
+                  const settleQueuedRequests = writeReleasedRuntimeRequestEvents({
+                    entry,
+                    reason: input.reason,
+                    releasedAt,
+                    ...detachedThread,
+                  }).pipe(
+                    entry.requestEventPermit.withPermits(1),
+                    logReleaseFailure(input.providerSessionId),
+                  );
+                  const settleQueuedWork = Effect.forEach(
                     releasedProviderThreads,
                     (thread) =>
                       writeReleasedToolCallEvents(thread, releasedAt).pipe(
@@ -2169,6 +2183,7 @@ export const layerWithOptions = (
                       ),
                     { discard: true },
                   ).pipe(logReleaseFailure(input.providerSessionId));
+                  const afterDrain = Effect.andThen(settleQueuedRequests, settleQueuedWork);
                   if (input.gracefulSubscribers === true) {
                     yield* endSubscribers(entry, afterDrain);
                   } else if (input.reason === "server_shutdown") {
