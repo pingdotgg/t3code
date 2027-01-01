@@ -1507,6 +1507,65 @@ describe("source file highlight quoting", () => {
     );
   });
 
+  it("keeps an unfinished comment on its line while another file is shown", async () => {
+    using _settings = setup();
+    await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["typescript"] });
+    const thread = { environmentId, threadId: ThreadId.make("unfinished-comment-thread") };
+    const show = (relativePath: string, contents: string, shownIn = thread) => {
+      state.file = { relativePath, contents, byteLength: contents.length, truncated: false };
+      return filePreview(relativePath, null, null, shownIn);
+    };
+    const original = "const two = 2;\nconst two = 2;\nconst one = 1;\n";
+    const other = "const other = 1;\n";
+    const box = (line: number) =>
+      screen.getByRole("textbox", { name: `Comment on lines L${line}`, exact: true });
+    const anyBox = () => screen.container.querySelector("textarea");
+    const shows = (text: string) =>
+      vi.waitFor(() =>
+        expect(
+          screen.container.querySelector("diffs-container")?.shadowRoot?.textContent,
+        ).toContain(text),
+      );
+
+    await using screen = await render(show("a.ts", original));
+    const lineTwo = await vi.waitFor(() => {
+      const cell = screen.container
+        .querySelector("diffs-container")
+        ?.shadowRoot?.querySelector<HTMLElement>('[data-column-number="2"]');
+      expect(cell).toBeTruthy();
+      return cell!;
+    });
+    await userEvent.click(lineTwo);
+    await box(2).fill("Rename this");
+
+    await screen.rerender(show("b.ts", other));
+    await shows("other");
+    expect(anyBox()).toBeNull();
+    const otherThread = { environmentId, threadId: ThreadId.make("another-thread") };
+    await screen.rerender(show("a.ts", original, otherThread));
+    await shows("two");
+    expect(anyBox()).toBeNull();
+
+    // The last read shows first. The edit an agent made meanwhile arrives with the next one.
+    await screen.rerender(show("a.ts", original));
+    await expect.element(box(2)).toHaveValue("Rename this");
+    const element = anyBox();
+    await screen.rerender(show("a.ts", `// new\n${original}`));
+    await expect.element(box(3)).toHaveValue("Rename this");
+    // A new element would take the caret from someone typing.
+    expect(anyBox()).toBe(element);
+    await userEvent.click(screen.getByRole("button", { name: "Comment", exact: true }));
+    expect(useComposerDraftStore.getState().getComposerDraft(thread)?.reviewComments).toEqual([
+      expect.objectContaining({ text: "Rename this", diff: "const two = 2;", startIndex: 2 }),
+    ]);
+
+    await screen.rerender(show("b.ts", other));
+    await shows("other");
+    await screen.rerender(show("a.ts", `// new\n${original}`));
+    await shows("two");
+    expect(anyBox()).toBeNull();
+  });
+
   it("keeps a file comment's full range through an edit inside it, undo and redo", async () => {
     using _settings = setup();
     await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["typescript"] });
