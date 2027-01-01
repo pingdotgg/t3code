@@ -22,6 +22,7 @@ import { environmentPresentations, mcpFailuresByEnvironmentAtom } from "../../st
 import { serverEnvironment } from "../../state/server";
 import { environmentSession } from "../../state/session";
 import { useSettingsEnvironmentFilter } from "./settings-environment-filter";
+import { queueSettingsSave } from "./useSettingsWriter";
 
 const toolsEnvironmentsAtom = createToolsEnvironmentsAtom({
   presentationsAtom: environmentPresentations.presentationsAtom,
@@ -91,11 +92,16 @@ export const toolCommands = (environmentId: EnvironmentId): McpServerCommands =>
       quiet,
     ),
   save: (patch) =>
-    runAtomCommand(
-      appAtomRegistry,
-      serverEnvironment.updateSettings,
-      { environmentId, input: { patch } },
-      quiet,
+    queueSettingsSave(
+      environmentId,
+      () => patch,
+      (next) =>
+        runAtomCommand(
+          appAtomRegistry,
+          serverEnvironment.updateSettings,
+          { environmentId, input: { patch: next } },
+          quiet,
+        ),
     ),
 });
 

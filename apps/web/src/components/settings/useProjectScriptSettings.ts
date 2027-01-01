@@ -33,6 +33,7 @@ import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import type { NewProjectScriptInput } from "../projectScriptEditor";
 import { toastManager } from "../ui/toast";
+import { queueSettingsSave } from "./settingsSaveQueue";
 
 function reportScriptFailure(result: AtomCommandResult<unknown, unknown>, m: M) {
   if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
@@ -119,34 +120,41 @@ export function useProjectScriptSettings(
   ): Promise<AtomCommandResult<void, unknown>> {
     const savedSettings = new Map<EnvironmentId, ServerSettings>();
     for (const { environmentId, keybindings, project, settings: snapshot } of targets) {
-      let settings = savedSettings.get(environmentId) ?? snapshot;
-      const current = project
-        ? resolveProjectScripts(settings, project)
-        : settings.defaultProjectScripts;
-      const nextScripts = transform(current);
-      const effectiveScripts = nextScripts ?? settings.defaultProjectScripts;
-      const result = await updateSettings({
-        environmentId,
-        input: {
+      const planFrom = (base: ServerSettings) => {
+        const current = project ? resolveProjectScripts(base, project) : base.defaultProjectScripts;
+        const nextScripts = transform(current);
+        return {
+          current,
+          nextScripts,
+          effectiveScripts: nextScripts ?? base.defaultProjectScripts,
           patch: project
             ? {
                 projectSettingsOverrides: {
                   [project.id]:
                     nextScripts === null
-                      ? clearProjectSettingsOverrides(settings, project.id, [
-                          "defaultProjectScripts",
-                        ])
+                      ? clearProjectSettingsOverrides(base, project.id, ["defaultProjectScripts"])
                       : {
-                          ...settings.projectSettingsOverrides[project.id],
+                          ...base.projectSettingsOverrides[project.id],
                           defaultProjectScripts: nextScripts,
                         },
                 },
               }
             : { defaultProjectScripts: nextScripts ?? [] },
+        };
+      };
+      const known = savedSettings.get(environmentId) ?? snapshot;
+      let sent = planFrom(known);
+      const result = await queueSettingsSave(
+        environmentId,
+        (newest) => {
+          sent = planFrom(newest ?? known);
+          return sent.patch;
         },
-      });
+        (patch) => updateSettings({ environmentId, input: { patch } }),
+      );
       if (result._tag === "Failure") return reportScriptFailure(result, m);
-      settings = result.value;
+      const { current, nextScripts, effectiveScripts } = sent;
+      const settings = result.value;
       savedSettings.set(environmentId, settings);
       onSettingsSaved?.();
       const changedIds = scriptId

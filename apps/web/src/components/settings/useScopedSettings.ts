@@ -38,11 +38,10 @@ import {
   type ScopedSettingsTarget,
   type SettingField,
 } from "./scopedSettings";
+import { queueSettingsSave, readSavedSettings } from "./settingsSaveQueue";
 import { targetsLackingModel } from "./useScopedModelAvailability";
 
-const readSettings = (environmentId: EnvironmentId) =>
-  readEnvironment(environmentId)?.serverConfig?.settings ?? null;
-const writeScopedSettings = createScopedSettingsWriter(readSettings);
+const writeScopedSettings = createScopedSettingsWriter(queueSettingsSave);
 
 export function useScopedSettings<T = UnifiedSettings>(
   selector?: (settings: UnifiedSettings) => T,
@@ -85,7 +84,7 @@ function useRunScopedPlan() {
         settlePendingScopedWrites(
           writes,
           { save, environmentId },
-          (id) => readSettings(id) ?? undefined,
+          (id) => readSavedSettings(id) ?? undefined,
           saved,
         ),
       );

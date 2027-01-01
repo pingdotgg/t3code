@@ -17,7 +17,7 @@ import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connect
 import { buildProviderInstanceOverridePatch } from "@t3tools/client-runtime/provider-instance-settings";
 import { patchProjectOverrides } from "@t3tools/client-runtime/scoped-settings";
 import {
-  createSettingsSaveQueue,
+  type createSettingsSaveQueue,
   droppedSettingKeys,
 } from "@t3tools/client-runtime/settings-save-queue";
 import { isSettingsConfigPending } from "@t3tools/client-runtime/state/shared-settings";
@@ -580,10 +580,7 @@ export async function persistScopedSettingsPatch(
 }
 
 /** Saves to one environment run in order, each planned from the newest settings held for it. */
-export function createScopedSettingsWriter(
-  readSettings: (environmentId: EnvironmentId) => ServerSettings | null,
-) {
-  const queueSave = createSettingsSaveQueue(readSettings);
+export function createScopedSettingsWriter(queueSave: ReturnType<typeof createSettingsSaveQueue>) {
   return (
     environments: readonly ScopedSettingsEnvironment[],
     plan: (environments: readonly ScopedSettingsEnvironment[]) => ScopedSettingsPlan,

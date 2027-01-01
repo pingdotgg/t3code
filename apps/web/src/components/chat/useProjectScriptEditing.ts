@@ -36,6 +36,7 @@ import { readEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useProjects } from "../../state/entities";
 import { type NewProjectScriptInput } from "../ProjectScriptsControl";
+import { queueSettingsSave, readQueuedSettings } from "../settings/settingsSaveQueue";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 
 /** Write script settings before reconciling shortcuts in environment keybindings. */
@@ -48,26 +49,13 @@ export function useProjectScriptEditing(input: {
   const { environmentId, project } = input;
   const allProjects = useProjects();
   const queue = useRef<Promise<unknown>>(Promise.resolve());
-  const acknowledged = useRef<{
-    environmentId: EnvironmentId;
-    streamed: ServerSettings | null;
-    settings: ServerSettings;
-  } | null>(null);
   // Each change starts from the last one's saved list, so quick imports do not overwrite each other.
   const enqueue = <A>(run: () => Promise<A>): Promise<A> => {
     const next = queue.current.then(run);
     queue.current = next.catch(() => undefined);
     return next;
   };
-  const latestSettings = () => {
-    const streamed = appAtomRegistry.get(serverEnvironment.settingsValueAtom(environmentId));
-    const saved = acknowledged.current;
-    // Keep the acknowledged write until the config stream catches up with the RPC reply.
-    if (saved?.environmentId === environmentId && saved.streamed === streamed) {
-      return saved.settings;
-    }
-    return streamed ?? input.settings;
-  };
+  const latestSettings = async () => (await readQueuedSettings(environmentId)) ?? input.settings;
   const updateProjectScriptSettings = useAtomCommand(serverEnvironment.updateSettings, {
     reportFailure: false,
   });
@@ -116,33 +104,25 @@ export function useProjectScriptEditing(input: {
           command: input.keybindingCommand,
         })
       : null;
-    const settingsResult = await updateProjectScriptSettings({
+    const settingsResult = await queueSettingsSave(
       environmentId,
-      input: {
-        patch:
-          serverConfig?.environment.capabilities.projectSettingsOverrides === true
-            ? {
-                projectSettingsOverrides: {
-                  [input.projectId]: {
-                    ...settings.projectSettingsOverrides[input.projectId],
-                    defaultProjectScripts: input.nextScripts,
-                  },
-                },
-              }
-            : {
-                projectScriptOverrides: {
-                  [input.projectId]: input.nextScripts,
+      (newest) =>
+        serverConfig?.environment.capabilities.projectSettingsOverrides === true
+          ? {
+              projectSettingsOverrides: {
+                [input.projectId]: {
+                  ...(newest ?? settings).projectSettingsOverrides[input.projectId],
+                  defaultProjectScripts: input.nextScripts,
                 },
               },
-      },
-    });
-    if (settingsResult._tag === "Success") {
-      acknowledged.current = {
-        environmentId,
-        streamed: appAtomRegistry.get(serverEnvironment.settingsValueAtom(environmentId)),
-        settings: settingsResult.value,
-      };
-    }
+            }
+          : {
+              projectScriptOverrides: {
+                [input.projectId]: input.nextScripts,
+              },
+            },
+      (patch) => updateProjectScriptSettings({ environmentId, input: { patch } }),
+    );
     const updateResult = mapAtomCommandResult(settingsResult, () => undefined);
     if (updateResult._tag === "Failure") {
       return updateResult;
@@ -226,7 +206,7 @@ export function useProjectScriptEditing(input: {
     if (!project) {
       return AsyncResult.success(undefined);
     }
-    const settings = latestSettings();
+    const settings = await latestSettings();
     const scripts = resolveProjectScripts(settings, project);
     const nextId = nextProjectScriptId(input.name, [
       ...scripts.map((script) => script.id),
@@ -261,7 +241,7 @@ export function useProjectScriptEditing(input: {
     if (!project) {
       return AsyncResult.success(undefined);
     }
-    const settings = latestSettings();
+    const settings = await latestSettings();
     const scripts = resolveProjectScripts(settings, project);
     const hasScript = scripts.some((script) => script.id === scriptId);
     if (!hasScript && !retryingCreation) {
@@ -291,7 +271,7 @@ export function useProjectScriptEditing(input: {
     if (!project) {
       return AsyncResult.success(undefined);
     }
-    const settings = latestSettings();
+    const settings = await latestSettings();
     const scripts = resolveProjectScripts(settings, project);
     const nextScripts = scripts.filter((script) => script.id !== scriptId);
 

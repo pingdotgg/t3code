@@ -8,6 +8,7 @@ import {
   type ServerSettingsPatch,
 } from "@t3tools/contracts/settings";
 import { describe, expect, it, vi } from "vite-plus/test";
+import { createSettingsSaveQueue } from "@t3tools/client-runtime/settings-save-queue";
 import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
 import * as Cause from "effect/Cause";
 import { resolveWorktreeCleanup } from "@t3tools/shared/projectSettings";
@@ -676,7 +677,7 @@ describe("scoped settings writes", () => {
       const host = saving(copy);
       const codex = ProviderInstanceId.make("codex");
       // No config push arrives, so the client's copy stays as it was before the first save.
-      const write = createScopedSettingsWriter(() => copy);
+      const write = createScopedSettingsWriter(createSettingsSaveQueue(() => copy));
       const save = (plan: Parameters<typeof write>[1]) =>
         write([environment("Server", { settings: copy })], plan, host.persistServer, vi.fn());
       await Promise.all([
@@ -716,7 +717,7 @@ describe("scoped settings writes", () => {
     it("keeps a state another client restores once its own saves have come back", async () => {
       let copy: ServerSettings = DEFAULT_SERVER_SETTINGS;
       const host = saving(copy);
-      const write = createScopedSettingsWriter(() => copy);
+      const write = createScopedSettingsWriter(createSettingsSaveQueue(() => copy));
       const edit = async (patch: ServerSettingsPatch) => {
         await write(
           [environment("Server", { settings: copy })],
@@ -744,7 +745,7 @@ describe("scoped settings writes", () => {
     it("keeps later saves when a repeated response's first echo arrives", async () => {
       let copy: ServerSettings = DEFAULT_SERVER_SETTINGS;
       const host = saving(copy);
-      const write = createScopedSettingsWriter(() => copy);
+      const write = createScopedSettingsWriter(createSettingsSaveQueue(() => copy));
       const edit = (patch: ServerSettingsPatch) =>
         write(
           [environment("Server", { settings: copy })],
@@ -777,7 +778,7 @@ describe("scoped settings writes", () => {
     it("plans from a copy that changed after the last save, and saves again after a failure", async () => {
       let copy: ServerSettings = DEFAULT_SERVER_SETTINGS;
       const host = saving(copy);
-      const write = createScopedSettingsWriter(() => copy);
+      const write = createScopedSettingsWriter(createSettingsSaveQueue(() => copy));
       const edit = (patch: ServerSettingsPatch) =>
         write(
           [environment("Server", { settings: copy })],

@@ -53,6 +53,7 @@ import { toastManager } from "../ui/toast";
 import { useMcpServerDialog } from "./McpServerDialog";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
 import { useSettingsScope } from "./SettingsScopeContext";
+import { queueSettingsSave } from "./settingsSaveQueue";
 import {
   agentMcpServerList,
   ALL_AGENTS,
@@ -594,7 +595,12 @@ function RemoveMcpServer({
     setRemoving("busy");
     const result = await removeMcpServer(name, source, {
       signOut: (input) => signOut({ environmentId, input }),
-      save: (patch) => save({ environmentId, input: { patch } }),
+      save: (patch) =>
+        queueSettingsSave(
+          environmentId,
+          () => patch,
+          (next) => save({ environmentId, input: { patch: next } }),
+        ),
     });
     setRemoving(null);
     toastManager.add(
@@ -797,12 +803,11 @@ function McpGatewayServerRow({
               disabled={!canEdit}
               aria-label={gt`Turn ${{ server: server.name }} back on for agents in T3 Code`}
               onClick={() =>
-                void save({
+                void queueSettingsSave(
                   environmentId,
-                  input: {
-                    patch: saveMcpServerPatch(server.name, { ...config, enabled: true }, projectId),
-                  },
-                })
+                  () => saveMcpServerPatch(server.name, { ...config, enabled: true }, projectId),
+                  (patch) => save({ environmentId, input: { patch } }),
+                )
               }
             >
               <T context="lets agents load an MCP server again">Turn on</T>

@@ -46,6 +46,7 @@ import { Switch } from "../ui/switch";
 import { ToggleGroup, ToggleGroupItem } from "../ui/toggle-group";
 import { toastManager } from "../ui/toast";
 import { ArgumentRows } from "./ArgumentRows";
+import { queueSettingsSave } from "./settingsSaveQueue";
 
 /** Adding, editing and importing an environment's MCP servers, which every agent there gets. */
 export function useMcpServerDialog(options: {
@@ -136,7 +137,12 @@ function McpServerForm({
     setFailure(null);
     const { name, config, result } = await saveServerDraft(mode, draft, {
       signOut: (input) => signOut({ environmentId, input }),
-      save: (patch) => save({ environmentId, input: { patch } }),
+      save: (patch) =>
+        queueSettingsSave(
+          environmentId,
+          () => patch,
+          (next) => save({ environmentId, input: { patch: next } }),
+        ),
       hasServer: (server) =>
         Object.hasOwn(
           siblingServers(

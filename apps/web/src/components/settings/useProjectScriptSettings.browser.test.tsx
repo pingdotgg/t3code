@@ -1,5 +1,6 @@
 import { act, render } from "../../../test/render";
 import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
 import type { ProjectScript } from "@t3tools/contracts/project";
 import {
@@ -24,11 +25,17 @@ const mocked = vi.hoisted(() => ({
     id: ProjectId;
     scripts: readonly ProjectScript[];
   }[],
+  settings: null as ServerSettings | null,
 }));
 
 vi.mock(import("../../state/session"), async (original) => ({
   ...(await original()),
   readEnvironmentScope: () => true,
+}));
+vi.mock(import("../../state/environments"), async (original) => ({
+  ...(await original()),
+  readEnvironment: (() =>
+    mocked.settings && { serverConfig: { settings: mocked.settings } }) as never,
 }));
 vi.mock(import("../../state/entities"), async (original) => ({
   ...(await original()),
@@ -51,6 +58,9 @@ vi.mock(import("../../state/use-atom-command"), async (original) => ({
   useAtomCommand: ((command: keyof typeof commands) => commands[command]) as never,
 }));
 
+import { useProjectScriptEditing } from "../chat/useProjectScriptEditing";
+import { createScopedSettingsWriter, planProjectProviderEnabled } from "./scopedSettings";
+import { queueSettingsSave } from "./settingsSaveQueue";
 import { useProjectScriptSettings } from "./useProjectScriptSettings";
 
 const environmentId = EnvironmentId.make("remote");
@@ -92,6 +102,22 @@ function Probe(props: {
   onResult: (settings: ProjectScriptSettings) => void;
 }) {
   props.onResult(useProjectScriptSettings(props.targets));
+  return null;
+}
+
+function ChatProbe(props: {
+  settings: ServerSettings;
+  projectId: ProjectId;
+  onResult: (editing: ReturnType<typeof useProjectScriptEditing>) => void;
+}) {
+  const project = { environmentId, id: props.projectId, workspaceRoot: "/repo", scripts: [] };
+  props.onResult(
+    useProjectScriptEditing({
+      environmentId,
+      project: project as never,
+      settings: props.settings as never,
+    }),
+  );
   return null;
 }
 
@@ -138,11 +164,68 @@ async function submitInAct(
 function setup() {
   vi.clearAllMocks();
   mocked.projects = [];
+  mocked.settings = null;
   for (const command of Object.values(commands))
     command.mockResolvedValue(AsyncResult.success(undefined));
 }
 
 describe("useProjectScriptSettings", () => {
+  // regression: #70674 a provider switch dropped an action saved before the config push arrived
+  it.each(["settings", "chat"] as const)(
+    "keeps an action just saved from %s when a provider is switched",
+    async (editor) => {
+      setup();
+      const projectId = ProjectId.make(`switched-${editor}`);
+      const codex = ProviderInstanceId.make("codex");
+      // No config push arrives, so this client's copy never changes.
+      const settings = (mocked.settings = { ...DEFAULT_SERVER_SETTINGS });
+      let saved: ServerSettings = settings;
+      const persist = async ({ input }: { input: { patch: ServerSettingsPatch } }) =>
+        AsyncResult.success((saved = applyServerSettingsPatch(saved, input.patch)));
+      commands.updateSettings.mockImplementation(persist);
+      let save: (() => Promise<unknown>) | undefined;
+      await using _screen = await render(
+        editor === "settings" ? (
+          <Probe
+            targets={[
+              { environmentId, settings, keybindings: [], project: { id: projectId, scripts: [] } },
+            ]}
+            onResult={(hook) => (save = () => hook.submit(null, input))}
+          />
+        ) : (
+          <ChatProbe
+            settings={settings}
+            projectId={projectId}
+            onResult={(hook) => (save = () => hook.saveProjectScript(input))}
+          />
+        ),
+      );
+
+      await act(async () => {
+        await save!();
+      });
+      await createScopedSettingsWriter(queueSettingsSave)(
+        [
+          {
+            environmentId,
+            label: "Remote",
+            connection: { phase: "connected" },
+            serverConfig: { settings },
+          },
+        ],
+        (current) =>
+          planProjectProviderEnabled([{ environmentId, projectId }], current, codex, false),
+        persist,
+        vi.fn(),
+      );
+
+      expect(saved.projectSettingsOverrides[projectId]).toEqual({
+        defaultProjectScripts: [expect.objectContaining({ name: lint.name })],
+        providerInstances: { [codex]: { enabled: false } },
+      });
+    },
+  );
+
   it.each(["project", "environment"] as const)(
     "preserves the shortcut for %s action name and command edits",
     async (scope) => {
