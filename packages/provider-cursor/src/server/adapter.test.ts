@@ -503,6 +503,106 @@ describe("CursorAdapter", () => {
     }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
   );
 
+  it.effect(
+    "counts usage across reconnects and stops, and follows context size and compaction",
+    () =>
+      Effect.gen(function* () {
+        const usage = (inputTokens: number) => ({
+          inputTokens,
+          outputTokens: 10,
+          cacheReadTokens: 0,
+          cacheWriteTokens: 0,
+        });
+        const call = (inputTokens: number): InteractionUpdate => ({
+          type: "model-call-completed",
+          modelCallId: "native-model-call",
+          usage: usage(inputTokens),
+        });
+        const compaction: ReadonlyArray<InteractionUpdate> = [
+          { type: "summary-started" },
+          { type: "summary-completed" },
+        ];
+        const runs: ReadonlyArray<ReadonlyArray<CursorAgentSdk.CursorAgentSdkUpdate>> = [
+          [
+            call(100_000),
+            { type: "connection-state", state: "reconnecting", attempt: 1 },
+            { type: "connection-state", state: "connected" },
+            call(150_000),
+            ...compaction,
+            call(20_000),
+            // The total leaves out the call before the reconnect and adds the compaction's own.
+            { type: "turn-ended", usage: usage(320_000) },
+            call(30_000),
+          ],
+          compaction,
+          compaction,
+        ];
+        let checkpoint = { usedTokens: 30_010, maxTokens: 200_000 };
+        const { harness, thread } = yield* openCursorHarness({
+          readContextUsage: Effect.sync(() => checkpoint),
+          onSend: ({ emitDelta, agentId, runId, sendIndex }) =>
+            Effect.succeed({
+              agentId,
+              runId,
+              wait: Effect.forEach(runs[sendIndex - 1]!, emitDelta).pipe(
+                Effect.as(cursorRunResult(sendIndex === 1 ? "cancelled" : "finished")),
+              ),
+              cancel: Effect.void,
+            }),
+        });
+        const ended = (attemptId: RunAttemptId) =>
+          harness.providerTurns().find((turn) => turn.runAttemptId === attemptId);
+        const sizes = (turn: { readonly runId: RunId; readonly threadId: ThreadId }) =>
+          harness
+            .turnItems(turn)
+            .flatMap((item) =>
+              item.type === "compaction"
+                ? [[item.status, item.beforeTokenCount, item.afterTokenCount]]
+                : [],
+            );
+
+        const { turn } = yield* thread.turn("hi");
+        assert.deepInclude(
+          harness.turnItems(turn).find((item) => item.type === "error"),
+          { status: "completed", title: "Provider recovered" },
+        );
+        assert.deepEqual(sizes(turn), [["completed", 150_010, 20_010]]);
+        assert.deepEqual(
+          harness
+            .eventsOf("provider_turn.updated")
+            .flatMap(({ providerTurn }) =>
+              providerTurn.status === "running" && providerTurn.tokenUsage !== undefined
+                ? [[providerTurn.tokenUsage.usedTokens, providerTurn.tokenUsage.maxTokens]]
+                : [],
+            ),
+          [100_010, 150_010, 20_010, 30_010].map((used) => [used, 200_000]),
+        );
+        assert.deepInclude(ended(turn.attemptId)?.turnTokenUsage, {
+          usageStatus: "partial",
+          inputTokens: 100_000 + 320_000 + 30_000,
+          outputTokens: 30,
+        });
+
+        // /compact makes no later model call, so the checkpoint gives the new size unless stale.
+        const compact = Effect.fnUntraced(function* () {
+          const providerThread = {
+            ...thread.currentProviderThread(),
+            contextUsage: { usedTokens: 30_010, maxTokens: 200_000 },
+          };
+          const compacted = yield* thread.compact(undefined, { providerThread });
+          yield* compacted.awaitTerminal();
+          return compacted;
+        });
+        const stale = yield* compact();
+        assert.deepEqual(sizes(stale), [["completed", 30_010, undefined]]);
+        assert.isUndefined(ended(stale.attemptId)?.tokenUsage);
+        checkpoint = { usedTokens: 12_000, maxTokens: 200_000 };
+        const fresh = yield* compact();
+        assert.deepEqual(sizes(fresh), [["completed", 30_010, 12_000]]);
+        assert.equal(ended(fresh.attemptId)?.tokenUsage?.usedTokens, 12_000);
+      }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
+  );
+
   it.effect("fails standalone SDK transport diagnostics and compacts with SDK summarize", () =>
     Effect.gen(function* () {
       const summarizeRequests: Array<boolean> = [];

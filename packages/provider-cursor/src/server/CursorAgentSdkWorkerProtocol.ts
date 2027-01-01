@@ -1,10 +1,4 @@
-import type {
-  AgentMessage,
-  InteractionUpdate,
-  RunResult,
-  SDKUserMessage,
-  SteerAckOutcome,
-} from "@cursor/sdk";
+import type { AgentMessage, RunResult, SDKUserMessage, SteerAckOutcome } from "@cursor/sdk";
 import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationV2ProviderSession } from "@t3tools/contracts/orchestrationV2";
 
@@ -13,6 +7,7 @@ import type {
   CursorAgentSdkSendInput,
   CursorAgentSdkProtocolLogEvent,
   CursorAgentSdkTextGenerateInput,
+  CursorAgentSdkUpdate,
   CursorContextUsage,
 } from "./CursorAgentSdk.ts";
 import { type CursorSdkErrorKind, getCursorSdkErrorKind, tagCursorSdkError } from "./sdk.ts";
@@ -178,7 +173,7 @@ export type CursorWorkerMessage =
   | {
       readonly type: "delta";
       readonly sendId: number;
-      readonly update: InteractionUpdate;
+      readonly update: CursorAgentSdkUpdate;
     }
   | {
       readonly type: "promptReady";
