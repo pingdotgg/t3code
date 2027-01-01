@@ -4231,7 +4231,10 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
         assert.equal(h.claude.offers()[2]?.message.content, "/compact");
         // Applying waits for the turn boundary.
         yield* h.startTurn("Finish the steps");
-        assert.isNull(yield* h.runtime.applyPreparedCompaction!(applyInput));
+        assert.equal(
+          yield* h.runtime.applyPreparedCompaction!(applyInput),
+          applyInput.providerThread,
+        );
 
         yield* fileSystem.writeFileString(
           sourcePath,
@@ -4306,7 +4309,10 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
         serverListening = true;
         const closesBefore = h.claude.closeCount();
         assert.isTrue(yield* h.runtime.preparedCompactionBlocked!(h.providerThread));
-        assert.isNull(yield* h.runtime.applyPreparedCompaction!(applyInput));
+        assert.equal(
+          yield* h.runtime.applyPreparedCompaction!(applyInput),
+          applyInput.providerThread,
+        );
         assert.equal(h.claude.closeCount(), closesBefore);
         serverListening = false;
         // It starts no wake, so it stays buffered and must not hold the copy back.
@@ -9939,6 +9945,47 @@ describe("ClaudeAdapter rollback", () => {
         }
         yield* side.runtime.forkThread({ ...fork, message });
         assert.equal(side.claude.forkCalls()[0]?.options.upToMessageId, cursor);
+
+        const notice = (outcome: "cancelled" | "completed") => ({
+          ...message,
+          notification: {
+            source: { kind: "subagent" as const, childThreadId: ThreadId.make("thread-workflow") },
+            outcome,
+            summary: "Workflow ended",
+          },
+        });
+        const turnTokenUsage = { ...boundary.turnTokenUsage!, hasSubagents: true };
+        const earlier = { ...boundary, id: ProviderTurnId.make("earlier-wake"), turnTokenUsage };
+        const forkAfterTwoWakes = (outcome: "cancelled" | "completed") =>
+          side.runtime.forkThread({
+            ...fork,
+            message: notice("cancelled"),
+            sourceProviderTurns: [
+              earlier,
+              { ...boundary, ordinal: 4, turnTokenUsage },
+              { ...active, ordinal: 5 },
+            ],
+            readEarlierTurn: () =>
+              Effect.succeed({
+                messages: [
+                  {
+                    ...notice(outcome),
+                    id: wake.message.messageId,
+                    threadId: wake.threadId,
+                    runId: wake.runId,
+                    nodeId: null,
+                    streaming: false,
+                    createdAt: boundary.startedAt!,
+                    updatedAt: boundary.startedAt!,
+                  },
+                ],
+                previous,
+              }),
+          });
+        yield* forkAfterTwoWakes("cancelled");
+        assert.equal(side.claude.forkCalls()[1]?.options.upToMessageId, cursor);
+        const finishedError = yield* forkAfterTwoWakes("completed").pipe(Effect.flip);
+        assert.instanceOf(finishedError, ProviderAdapter.ProviderAdapterForkThreadError);
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 
@@ -10334,6 +10381,28 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
           );
         }
       }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("resumes in the running process while background work is pending", () =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness();
+      const { message, ...turn } = yield* h.startTurn("Start the build in the background.");
+      yield* h.claude.emitAndWait(wakeTaskStarted);
+      yield* h.finishTurn();
+
+      yield* h.runtime.resumeTurn!({
+        ...turn,
+        providerTurnOrdinal: 2,
+        messageId: message.messageId,
+      });
+      yield* h.finishTurn("Carrying on.");
+      assert.equal(h.claude.processCount(), 1);
+      assert.deepStrictEqual(h.claude.offers().at(-1)?.message.content, [
+        { type: "text", text: "Continue from where you left off." },
+      ]);
+      assert.lengthOf(h.claude.offers(), 2);
+      assert.isTrue(yield* h.hasPendingBackgroundWork);
+    }).pipe(Effect.provide(layerAdapterTest)),
   );
 
   it.effect("resumes the session a /clear selected after the Claude process is replaced", () =>
