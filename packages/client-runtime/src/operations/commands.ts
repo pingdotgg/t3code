@@ -359,10 +359,11 @@ export function withCommandDispatch<A, E, R, D>(
   effect: Effect.Effect<A, E, R>,
   onDispatch: (session: RpcSession) => D,
 ) {
-  return Effect.suspend(() => {
+  return Effect.flatMap(CommandDispatchObserver, (outer) => {
     let dispatched: D | undefined;
     return effect.pipe(
       Effect.provideService(CommandDispatchObserver, (session) => {
+        outer?.(session);
         dispatched = onDispatch(session);
       }),
       Effect.map((value) => ({ value, dispatched })),

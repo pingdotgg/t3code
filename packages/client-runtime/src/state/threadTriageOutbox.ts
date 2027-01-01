@@ -22,6 +22,7 @@ import {
   type PendingThreadTriages,
   ThreadTriageOutboxStore,
 } from "../platform/threadTriageOutboxStore.ts";
+import { withCommandDispatch } from "../operations/commands.ts";
 import { EnvironmentRpcUnavailableError, isRpcClientError } from "../rpc/client.ts";
 import type { RpcSession } from "../rpc/session.ts";
 import { EMPTY_SHELL_STATE, type EnvironmentShells } from "./environmentShells.ts";
@@ -251,6 +252,21 @@ export const makeThreadTriageOutbox = Effect.fn("ThreadTriageOutbox.make")(funct
         ),
       ),
     );
+  // Whether the shell was synchronized by the session commands are sent on now. A replacement
+  // session takes over while the shell is still live with the previous session's rows.
+  const isShellCurrent = (environmentId: EnvironmentId) =>
+    Stream.unwrap(
+      Effect.map(input.session(environmentId), (session) =>
+        input.shells.changes(environmentId).pipe(
+          Stream.zipLatest(SubscriptionRef.changes(session)),
+          Stream.map(([{ commandHistory }, current]) => {
+            const synchronized = commandHistory?.synchronizedSession;
+            return synchronized === undefined || synchronized === Option.getOrUndefined(current);
+          }),
+          Stream.changes,
+        ),
+      ),
+    ).pipe(Stream.catch(() => Stream.empty));
   // Bumped to restart an environment's live replay.
   const replayRestarts = new Map<EnvironmentId, SubscriptionRef.SubscriptionRef<number>>();
   // Restarted on each shell status, which stops a replay when the shell is no longer synchronized
@@ -271,7 +287,10 @@ export const makeThreadTriageOutbox = Effect.fn("ThreadTriageOutbox.make")(funct
         Stream.switchMap((status) =>
           status === "live"
             ? SubscriptionRef.changes(restarts).pipe(
-                Stream.switchMap(() => logFailure(replay(environmentId))),
+                Stream.zipLatest(isShellCurrent(environmentId)),
+                Stream.switchMap(([, current]) =>
+                  current ? logFailure(replay(environmentId)) : Stream.empty,
+                ),
               )
             : logFailure(
                 Effect.suspend(() => {
@@ -313,17 +332,17 @@ export const makeThreadTriageOutbox = Effect.fn("ThreadTriageOutbox.make")(funct
   const undoKey = (thread: ScopedThreadRef, type: PendingThreadTriage["action"]["type"]) =>
     JSON.stringify([thread.environmentId, thread.threadId, type]);
 
-  /** Whether a command sent in `before` failed because that session was lost. */
+  /** Whether a command failed because `sentOn`, the session it was sent on, was lost. */
   const isLost = (
     session: SubscriptionRef.SubscriptionRef<Option.Option<RpcSession>>,
-    before: RpcSession | null,
+    sentOn: RpcSession | undefined,
     cause: Cause.Cause<unknown>,
   ) =>
-    Cause.hasInterruptsOnly(cause)
+    sentOn !== undefined && Cause.hasInterruptsOnly(cause)
       ? // The shell stays live while a dropped session reconnects, so only the session tells. A
         // replacement that is already connected takes its place just after the interrupt.
         SubscriptionRef.changes(session).pipe(
-          Stream.filter((current) => Option.getOrNull(current) !== before),
+          Stream.filter((current) => Option.getOrUndefined(current) !== sentOn),
           Stream.runHead,
           Effect.timeoutOption("1 second"),
           Effect.map((ended) => Option.isSome(Option.flatten(ended))),
@@ -397,15 +416,18 @@ export const makeThreadTriageOutbox = Effect.fn("ThreadTriageOutbox.make")(funct
     const row = snapshot?.threads.find((candidate) => candidate.id === thread.threadId);
     const priorCommandId = (yield* pendingFor(thread))?.commandId;
     const session = yield* input.session(thread.environmentId);
-    const before = Option.getOrNull(yield* SubscriptionRef.get(session));
-    return yield* send.pipe(
+    let sentOn: RpcSession | undefined;
+    return yield* withCommandDispatch(send, (current) => {
+      sentOn = current;
+    }).pipe(
+      Effect.map(({ value }) => value),
       // The server now has a newer decision than the action queued before this send.
       Effect.tap(() => forget(priorCommandId)),
       Effect.catchCauseIf(
         (cause) => isTransient(cause),
         (cause) =>
           Effect.gen(function* () {
-            const lost = yield* isLost(session, before, cause);
+            const lost = yield* isLost(session, sentOn, cause);
             const unsent = Option.exists(Cause.findErrorOption(cause), isUnavailable);
             if (
               !(lost || unsent) ||
