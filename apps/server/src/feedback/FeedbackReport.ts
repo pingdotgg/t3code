@@ -66,7 +66,7 @@ export const FEEDBACK_AWAITING_APPROVAL_NOTE =
 
 export const feedbackAwaitingApprovalNote = (telemetryOff: boolean) =>
   telemetryOff
-    ? "Telemetry is currently Off, so this report will stay on this machine and will not be sent. The user sees it in a card and can choose whether to send it if telemetry is turned on. Do not wait for their choice or send it another way."
+    ? "Sending feedback is currently unavailable. If it is still unavailable when the user chooses Send in the card, the report stays on this machine. Do not wait for their choice or send it another way."
     : FEEDBACK_AWAITING_APPROVAL_NOTE;
 
 /** What `t3_feedback` answers for a requested report: shown to the user, not yet sent. */

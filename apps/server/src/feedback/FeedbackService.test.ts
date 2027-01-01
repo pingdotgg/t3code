@@ -49,11 +49,7 @@ import * as Analytics from "../telemetry/AnalyticsService.ts";
 import { makeTestAnalytics } from "../../testkit/AnalyticsFixtures.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import { listFeedbackReports } from "./FeedbackList.ts";
-import {
-  FEEDBACK_AWAITING_APPROVAL_NOTE,
-  feedbackAwaitingApprovalNote,
-  FeedbackInput,
-} from "./FeedbackReport.ts";
+import { FEEDBACK_AWAITING_APPROVAL_NOTE, FeedbackInput } from "./FeedbackReport.ts";
 import * as Feedback from "./FeedbackService.ts";
 import * as Store from "./FeedbackStore.ts";
 
@@ -542,12 +538,6 @@ const withHarness = <A, E>(
 
 const awaiting = { status: "awaiting_approval", note: FEEDBACK_AWAITING_APPROVAL_NOTE };
 
-it("explains that a telemetry-off report stays local", () => {
-  expect(feedbackAwaitingApprovalNote(true)).toContain(
-    "Telemetry is currently Off, so this report will stay on this machine and will not be sent.",
-  );
-});
-
 /** Shows a requested report's card, which the call returns from at once. */
 const show = (cards: Queue.Queue<CardRecord>, report: FeedbackInput, expected = awaiting) =>
   Effect.gen(function* () {
@@ -633,7 +623,10 @@ it.effect("scrubs the caller's private values and sends only the event contract"
           turns: 1,
         },
         true,
-        { status: "awaiting_approval", note: feedbackAwaitingApprovalNote(true) },
+        {
+          status: "awaiting_approval",
+          note: "Sending feedback is currently unavailable. If it is still unavailable when the user chooses Send in the card, the report stays on this machine. Do not wait for their choice or send it another way.",
+        },
       );
       expect(local).toMatchObject({
         kind: "other",
