@@ -4519,6 +4519,31 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
+  it.effect("waits between reconnects when each new event stream ends at once", () =>
+    Effect.gen(function* () {
+      const { thread } = yield* openResumed([
+        ...promptSeq(),
+        ...Array.from({ length: 4 }, () => [
+          ...reconnected({ [SESSION]: { type: "running" } }),
+          ...openRequests(),
+        ]).flat(),
+        execOk(),
+      ]);
+      const turn = yield* thread.startTurn("hi");
+      const ended = yield* turn.awaitTerminal().pipe(Effect.forkScoped);
+      const settled = Fiber.join(ended).pipe(
+        Effect.timeoutOption("500 millis"),
+        TestClock.withLive,
+      );
+      // The test clock stands still, so the turn ends only if no reconnect waits.
+      assert.isTrue(Option.isNone(yield* settled), "four streams reopened with no time passing");
+      for (let i = 0; i < 4 && Option.isNone(yield* settled); i += 1) {
+        yield* TestClock.adjust("30 seconds");
+      }
+      assert.equal((yield* Fiber.join(ended)).status, "completed");
+    }),
+  );
+
   it.effect.each([
     { name: "external 503s", external: true, status: 503, tries: 5 },
     { name: "owned 401", external: false, status: 401, tries: 1 },
