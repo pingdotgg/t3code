@@ -103,8 +103,8 @@ export const projectFaviconDatabaseCache = createSharedProjectFaviconCache({
 });
 
 /**
- * Clears one environment's cached rows, or all of them. The delete is issued at once: waiting for
- * the icons first would let it also remove what was saved meanwhile.
+ * Clears one environment's cached rows, or all of them. The delete does not wait for
+ * the icons: it would then also remove what was saved meanwhile.
  */
 export const clearDatabaseCaches = (
   database: MobileDatabase.MobileDatabase["Service"],

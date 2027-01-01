@@ -2,6 +2,7 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import { createClearBarrier } from "./clearBarrier.ts";
 import type { EnvironmentQueryStore } from "./queryPersistence.ts";
 
 const MAX_MEMORY_QUERY_ENTRIES = 400;
@@ -45,10 +46,7 @@ export function createEnvironmentQueryStore(backend: QueryStoreBackend) {
   const memory = new Map<string, string>();
   // Kept apart from `memory` so that evicting an entry does not cancel its write.
   const pendingSaves = new Map<string, { readonly payload: string }>();
-  // In flight only. Neither kind of promise rejects.
-  const writes = new Map<string, Promise<void>>();
-  const activeClears = new Map<EnvironmentId, Promise<void>>();
-  const clearCounts = new Map<EnvironmentId, number>();
+  const barriers = new Map<EnvironmentId, ReturnType<typeof createClearBarrier>>();
 
   const cacheKey = (environmentId: EnvironmentId, key: string) => `${environmentId}\0${key}`;
   const remember = (fullKey: string, payload: string) => {
@@ -65,6 +63,15 @@ export function createEnvironmentQueryStore(backend: QueryStoreBackend) {
     return Option.fromUndefinedOr(payload);
   };
 
+  const barrierOf = (environmentId: EnvironmentId) => {
+    let barrier = barriers.get(environmentId);
+    if (barrier === undefined) {
+      barrier = createClearBarrier();
+      barriers.set(environmentId, barrier);
+    }
+    return barrier;
+  };
+
   /**
    * Forgets the environment's queries, then runs `removeFiles` once its writes in flight are done.
    * Saves made meanwhile are written after it.
@@ -79,19 +86,7 @@ export function createEnvironmentQueryStore(backend: QueryStoreBackend) {
         if (key.startsWith(prefix)) entries.delete(key);
       }
     }
-    clearCounts.set(environmentId, (clearCounts.get(environmentId) ?? 0) + 1);
-    const before = [activeClears.get(environmentId)];
-    for (const [key, write] of writes) {
-      if (key.startsWith(prefix)) before.push(write);
-    }
-    const clear = Promise.all(before)
-      .then(removeFiles)
-      .finally(() => {
-        if (activeClears.get(environmentId) === settled) activeClears.delete(environmentId);
-      });
-    const settled = clear.catch(() => undefined);
-    activeClears.set(environmentId, settled);
-    return clear;
+    return barrierOf(environmentId).clear(removeFiles);
   };
 
   const store: NonNullable<typeof EnvironmentQueryStore.Service> = {
@@ -99,8 +94,9 @@ export function createEnvironmentQueryStore(backend: QueryStoreBackend) {
       const fullKey = cacheKey(environmentId, key);
       const cached = recall(fullKey);
       if (Option.isSome(cached)) return cached;
-      if (activeClears.has(environmentId)) return Option.none<string>();
-      const clears = clearCounts.get(environmentId);
+      const barrier = barrierOf(environmentId);
+      if (barrier.isClearing()) return Option.none<string>();
+      const clears = barrier.clearCount();
       const raw = yield* Effect.tryPromise({
         try: () => backend.readFile(queryCachePath(environmentId, key)),
         catch: () => undefined,
@@ -108,8 +104,7 @@ export function createEnvironmentQueryStore(backend: QueryStoreBackend) {
       // A save or a clear that happened during the read is newer than what it found.
       const saved = recall(fullKey);
       if (Option.isSome(saved)) return saved;
-      if (raw === undefined || clearCounts.get(environmentId) !== clears)
-        return Option.none<string>();
+      if (raw === undefined || barrier.clearCount() !== clears) return Option.none<string>();
       const decoded = decodeStoredQueryEntry(raw);
       if (Option.isNone(decoded) || decoded.value.key !== key) return Option.none<string>();
       remember(fullKey, decoded.value.payload);
@@ -126,18 +121,13 @@ export function createEnvironmentQueryStore(backend: QueryStoreBackend) {
         };
         const persist = async () => {
           await backend.waitUntilIdle?.().catch(() => undefined);
-          // Other keys do not wait for each other: some callers wait for their save.
-          const blocker = () => activeClears.get(environmentId) ?? writes.get(fullKey);
-          for (let wait = blocker(); wait !== undefined && isCurrent(); wait = blocker()) {
-            await wait;
-          }
-          if (!isCurrent()) return;
-          const write = backend
-            .writeFile(queryCachePath(environmentId, key), encodeStoredQueryEntry({ key, payload }))
-            .catch(() => undefined)
-            .finally(() => writes.delete(fullKey));
-          writes.set(fullKey, write);
-          await write;
+          await barrierOf(environmentId).write(async () => {
+            if (!isCurrent()) return;
+            await backend.writeFile(
+              queryCachePath(environmentId, key),
+              encodeStoredQueryEntry({ key, payload }),
+            );
+          });
         };
         remember(fullKey, payload);
         pendingSaves.set(fullKey, save);

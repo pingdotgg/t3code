@@ -1,5 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import { vi } from "vite-plus/test";
 
@@ -15,7 +16,7 @@ describe("offline pull request cache", () => {
   const otherEnvironment =
     "other-environment" as import("@t3tools/contracts/baseSchemas").EnvironmentId;
 
-  async function sqliteDatabase() {
+  async function sqliteDatabase(beforeRun: (sql: string) => Promise<void> = async () => {}) {
     const { DatabaseSync } = await import("node:sqlite");
     const sqlite = new DatabaseSync(":memory:");
     sqlite.exec("PRAGMA user_version = 1");
@@ -23,8 +24,10 @@ describe("offline pull request cache", () => {
       execAsync: async (sql: string) => {
         sqlite.exec(sql);
       },
-      runAsync: async (sql: string, ...args: Array<string | number>) =>
-        sqlite.prepare(sql).run(...args),
+      runAsync: async (sql: string, ...args: Array<string | number>) => {
+        await beforeRun(sql);
+        return sqlite.prepare(sql).run(...args);
+      },
       getFirstAsync: async (sql: string, ...args: Array<string | number>) =>
         sqlite.prepare(sql).get(...args),
       getAllAsync: async (sql: string, ...args: Array<string | number>) =>
@@ -42,7 +45,7 @@ describe("offline pull request cache", () => {
 
   it.effect("restores saved records and clears them with the environment", () =>
     Effect.gen(function* () {
-      yield* Effect.promise(sqliteDatabase);
+      yield* Effect.promise(() => sqliteDatabase());
       const database = yield* MobileDatabase.make;
       yield* database.saveCache(environmentId, "pull-request", "v1:list", 1, '{"entries":[]}');
       yield* database.saveCache(otherEnvironment, "pull-request", "v1:list", 1, "other");
@@ -59,11 +62,62 @@ describe("offline pull request cache", () => {
     }),
   );
 
+  it.effect.each(["environment", "all"] as const)(
+    "clears (%s) saves in flight and keeps later ones, unless interrupted",
+    (scope) =>
+      Effect.gen(function* () {
+        const insert = Promise.withResolvers<void>();
+        const clear = Promise.withResolvers<void>();
+        const clearStarted = Promise.withResolvers<void>();
+        const started: Array<string> = [];
+        const sqlite = yield* Effect.promise(() =>
+          sqliteDatabase(async (sql) => {
+            const verb = sql.trim().split(" ")[0]!;
+            started.push(verb);
+            if (started.length === 1) await insert.promise;
+            if (verb === "DELETE" && started.length === 2) {
+              clearStarted.resolve();
+              await clear.promise;
+            }
+          }),
+        );
+        const database = yield* MobileDatabase.make;
+        const start = <A, E>(effect: Effect.Effect<A, E>) =>
+          Effect.forkChild(effect, { startImmediately: true });
+        const save = (key: string) => database.saveCache(environmentId, "shell", key, 1, key);
+
+        const inFlight = yield* start(save("in-flight"));
+        yield* Effect.promise(() => Promise.resolve());
+        const clearing = yield* start(
+          scope === "all" ? database.clearAllCaches : database.clearEnvironmentCache(environmentId),
+        );
+        // A read runs to its end, and the delete still waits for the insert.
+        yield* database.loadCache(environmentId, "shell", "none");
+        expect(started).toEqual(["INSERT"]);
+
+        insert.resolve();
+        yield* Effect.promise(() => clearStarted.promise);
+        const later = yield* start(save("later"));
+        const interrupted = yield* start(save("interrupted"));
+        yield* database.loadCache(environmentId, "shell", "none");
+        expect(started).toEqual(["INSERT", "DELETE"]);
+        yield* Fiber.interrupt(interrupted);
+        clear.resolve();
+        yield* Fiber.join(inFlight);
+        yield* Fiber.join(clearing);
+        yield* Fiber.join(later);
+
+        expect(sqlite.prepare("SELECT cache_key FROM client_cache").all()).toEqual([
+          { cache_key: "later" },
+        ]);
+      }),
+  );
+
   it.effect(
     "trims pull-request caches by expiry, count, and UTF-8 bytes without touching other scopes",
     () =>
       Effect.gen(function* () {
-        const sqlite = yield* Effect.promise(sqliteDatabase);
+        const sqlite = yield* Effect.promise(() => sqliteDatabase());
         const database = yield* MobileDatabase.make;
         const now = 1_700_000_000_000;
         using _now = vi.spyOn(Date, "now").mockReturnValue(now);
