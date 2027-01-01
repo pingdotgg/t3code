@@ -449,10 +449,25 @@ export function evaluatePullRequestWatch(
   }
 
   const own = (detail.viewer ?? detail.author?.login)?.toLowerCase();
+  // Dismissal can leave both the review ID and submission time unchanged.
+  const previousReviews = new Set(watch.activeReviewIds);
+  const activeReviewIds =
+    remarks === null
+      ? watch.activeReviewIds
+      : remarks
+          .filter((remark) => remark.kind === "review" && remark.reviewState !== "DISMISSED")
+          .map((remark) => remark.id)
+          .sort();
   const through = Date.parse(watch.remarksThrough);
   const activeAt = (remark: PullRequestComment) => remark.editedAt ?? remark.createdAt;
   // Hosts can stamp remarks to the second, so remarks at the boundary time are told apart by ID.
   const fresh = (remarks ?? []).filter((remark) => {
+    if (
+      remark.kind === "review" &&
+      remark.reviewState === "DISMISSED" &&
+      previousReviews.has(remark.id)
+    )
+      return true;
     const at = Date.parse(activeAt(remark));
     return (
       (at > through || (at === through && !watch.remarkIds.includes(remark.id))) &&
@@ -526,7 +541,8 @@ export function evaluatePullRequestWatch(
       owedChecks,
       awaitingApproval,
       remarksThrough,
-      remarkIds,
+      remarkIds: [...new Set(remarkIds)],
+      ...(activeReviewIds?.length && { activeReviewIds }),
       ...(reportedPreMergeFailures !== undefined && { reportedPreMergeFailures }),
       conflicting,
       rebaseRequired,
@@ -704,11 +720,13 @@ function changeLines(
           const body = snippet(remark.body);
           const verdict = remark.reviewState ?? "reviewed";
           const said =
-            body.length > 0
-              ? `"${body}"`
-              : remark.approvalConfirmed === false
-                ? `${verdict} (not confirmed as current)`
-                : verdict;
+            verdict === "DISMISSED"
+              ? "review dismissed"
+              : body.length > 0
+                ? `"${body}"`
+                : remark.approvalConfirmed === false
+                  ? `${verdict} (not confirmed as current)`
+                  : verdict;
           return `  - ${remark.author?.login ?? "someone"}${where}: ${said}${remark.url ? ` ${remark.url}` : ""}`;
         }),
       ];

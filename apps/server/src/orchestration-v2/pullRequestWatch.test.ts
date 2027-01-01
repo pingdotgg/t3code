@@ -286,6 +286,23 @@ describe("evaluatePullRequestWatch", () => {
     );
   });
 
+  it("reports a dismissed review once even when its submission predates the watch", () => {
+    const review = {
+      ...remark("reviewer", "2026-10-02T11:00:00Z"),
+      kind: "review" as const,
+      reviewState: "CHANGES_REQUESTED",
+    };
+    const dismissed = { ...review, reviewState: "DISMISSED" };
+    const baseline = evaluatePullRequestWatch(watch({ awaitingBaseline: "all" }), detail({}), [
+      review,
+    ]);
+    const skipped = evaluatePullRequestWatch(baseline.next, detail({}), null);
+    const report = evaluatePullRequestWatch(skipped.next, detail({}), [dismissed]);
+    assert.deepEqual(report.changes, [{ kind: "remarks", remarks: [dismissed] }]);
+    assert.deepEqual(evaluatePullRequestWatch(report.next, detail({}), [dismissed]).changes, []);
+    assert.deepEqual(evaluatePullRequestWatch(watch({}), detail({}), [dismissed]).changes, []);
+  });
+
   it("reports a conflict and new remarks on the first read while baselining checks", () => {
     const green = detail({
       checks: [check("test", "success")],
