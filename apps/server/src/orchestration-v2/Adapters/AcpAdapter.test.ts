@@ -1380,7 +1380,10 @@ describe("AcpAdapter", () => {
       }).pipe(Effect.provide(layerTest)),
   );
 
-  it.effect("sends a bare /compact prompt and clears context usage", () =>
+  it.effect.each([
+    { reported: [1234], after: undefined },
+    { reported: [1234, 200], after: 200 },
+  ])("sends a bare /compact prompt and settles context usage at $after", ({ reported, after }) =>
     Effect.gen(function* () {
       const commandsReady = yield* Deferred.make<void>();
       const acp = yield* openAcpHarness({
@@ -1397,7 +1400,14 @@ describe("AcpAdapter", () => {
             return acpStartResult();
           }),
           onPrompt: Effect.fn("bareCompact.onPrompt")(function* (_p, _o, ctrl) {
-            yield* emit(ctrl, { sessionUpdate: "usage_update", used: 200, size: 320_000 });
+            yield* emit(
+              ctrl,
+              ...reported.map((used) => ({
+                sessionUpdate: "usage_update" as const,
+                used,
+                size: 320_000,
+              })),
+            );
             return END_TURN;
           }),
         },
@@ -1412,15 +1422,17 @@ describe("AcpAdapter", () => {
       assert.deepEqual(promptTextBlocks(acp.controller().prompts().at(-1)), [
         { type: "text", text: "/compact" },
       ]);
-      assert.isTrue(
-        acp.eventsOf("provider_thread.updated").some((e) => e.providerThread.contextUsage === null),
-      );
+      assert.equal(acp.thread.currentProviderThread().contextUsage?.usedTokens, after);
       const compactions = acp.harness
         .turnItems()
         .filter((i) => i.type === "compaction" && i.status === "completed");
       assert.lengthOf(compactions, 1);
       assert.equal(compactions[0]?.title, "Context compacted");
       assert.propertyVal(compactions[0]!, "beforeTokenCount", 1234);
+      assert.equal(
+        compactions[0]?.type === "compaction" ? compactions[0].afterTokenCount : null,
+        after,
+      );
     }).pipe(Effect.provide(layerTest)),
   );
 

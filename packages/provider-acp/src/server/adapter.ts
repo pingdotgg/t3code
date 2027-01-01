@@ -1150,6 +1150,15 @@ function positiveTokenCount(usage: ThreadTokenUsageSnapshot | null): number | un
   return usage !== null && usage.usedTokens > 0 ? usage.usedTokens : undefined;
 }
 
+/** Usage that did not drop still describes the context before compaction. */
+function compactedTokenCount(
+  before: number | undefined,
+  usage: ThreadTokenUsageSnapshot | null,
+): number | undefined {
+  const after = positiveTokenCount(usage);
+  return before !== undefined && after !== undefined && after < before ? after : undefined;
+}
+
 function isCompactionMessage(message: ProviderAdapter.ProviderAdapterTurnMessage): boolean {
   return message.text.trim() === "/compact" && message.attachments.length === 0;
 }
@@ -7263,9 +7272,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             const summary =
               (status === "failed" ? textFromUnknown(toolCall.data.compactionError) : undefined) ||
               textFromUnknown(rawOutput);
-            const usedTokens = positiveTokenCount(context.contextUsage);
             const counts = context.compactionCounts.get(toolCall.toolCallId) ?? {
-              before: usedTokens,
+              before: positiveTokenCount(context.contextUsage),
               after: undefined,
               completed: false,
             };
@@ -7274,14 +7282,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             const firstCompletion = status === "completed" && !counts.completed;
             if (firstCompletion) {
               counts.completed = true;
-              // Usage that did not drop still describes the context before compaction.
-              if (
-                counts.before !== undefined &&
-                usedTokens !== undefined &&
-                usedTokens < counts.before
-              ) {
-                counts.after = usedTokens;
-              }
+              counts.after = compactedTokenCount(counts.before, context.contextUsage);
             }
             const compactionItem: Extract<OrchestrationV2TurnItem, { type: "compaction" }> = {
               ...base,
@@ -11547,12 +11548,18 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 ?.has("compact") === true) &&
             !context.tools.keys().some((id) => id.startsWith("acp-compaction:"))
           ) {
-            context.contextUsage = null;
-            yield* Ref.update(contextUsageBySessionId, (current) => {
-              const updated = new Map(current);
-              updated.delete(context.nativeThreadId);
-              return updated;
-            });
+            const afterTokenCount = compactedTokenCount(
+              context.startTokenCount,
+              context.contextUsage,
+            );
+            if (afterTokenCount === undefined) {
+              context.contextUsage = null;
+              yield* Ref.update(contextUsageBySessionId, (current) => {
+                const updated = new Map(current);
+                updated.delete(context.nativeThreadId);
+                return updated;
+              });
+            }
             const nativeItemId = `${context.nativeTurnId}:compaction`;
             yield* emitProviderEvent({
               type: "turn_item.updated",
@@ -11574,6 +11581,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 ...(context.startTokenCount === undefined
                   ? {}
                   : { beforeTokenCount: context.startTokenCount }),
+                ...(afterTokenCount === undefined ? {} : { afterTokenCount }),
                 startedAt: context.startedAt,
                 completedAt: now,
                 updatedAt: now,
