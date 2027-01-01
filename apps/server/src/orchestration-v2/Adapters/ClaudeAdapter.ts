@@ -3887,6 +3887,39 @@ const claudeCursorBeforeCompaction = (
   return earlierTurn === undefined ? null : claudeTurnCursor(earlierTurn);
 };
 
+// Only a notice about one subagent or workflow names its thread. A combined one can hide a finished one.
+const isClaudeStopNotice = (
+  message: ProviderAdapter.ProviderAdapterForkThreadInput["message"],
+): boolean => {
+  const notice = message?.notification;
+  return (
+    notice?.outcome === "cancelled" &&
+    notice.source.kind === "subagent" &&
+    notice.source.childThreadId !== undefined
+  );
+};
+
+// Only buffered wakes use source "provider". Deliveries that send a prompt use "server".
+// If a restart prompt absorbs the wake, it settles without its own result or token counts.
+const isEmptyClaudeWake = (
+  turn: OrchestrationV2ProviderTurn,
+  message: ProviderAdapter.ProviderAdapterForkThreadInput["message"],
+): boolean => {
+  const usage = turn.turnTokenUsage;
+  return (
+    turn.nativeTurnRef?.nativeId != null &&
+    turn.status === "completed" &&
+    message?.createdBy === "agent" &&
+    message.creationSource === "provider" &&
+    usage !== undefined &&
+    (!usage.hasSubagents || isClaudeStopNotice(message)) &&
+    usage.models === undefined &&
+    !usage.localCommand &&
+    (usage.usageStatus === "unavailable" ||
+      (usage.usageStatus === "complete" && usage.inputTokens === 0 && usage.outputTokens === 0))
+  );
+};
+
 const resolveClaudeForkUpToMessageId = Effect.fn("ClaudeAdapter.resolveForkUpToMessageId")(
   function* (input: ProviderAdapter.ProviderAdapterForkThreadInput) {
     if (input.providerTurnId === undefined || input.sourceProviderTurns === undefined) {
@@ -3921,32 +3954,24 @@ const resolveClaudeForkUpToMessageId = Effect.fn("ClaudeAdapter.resolveForkUpToM
       return yield* getNativeConversationHeadId(input.sourceProviderThread);
     }
 
-    // Only buffered wakes use source "provider". Deliveries that send a prompt use "server".
-    // If a restart prompt absorbs the wake, it settles without its own result or token counts.
-    const usage = boundary.turnTokenUsage;
-    const previous = sourceTurns[boundaryIndex - 1];
-    if (
-      previous !== undefined &&
-      boundaryNativeId != null &&
-      boundary.status === "completed" &&
-      input.message?.createdBy === "agent" &&
-      input.message.creationSource === "provider" &&
-      usage !== undefined &&
-      !usage.hasSubagents &&
-      usage.models === undefined &&
-      !usage.localCommand &&
-      (usage.usageStatus === "unavailable" ||
-        (usage.usageStatus === "complete" && usage.inputTokens === 0 && usage.outputTokens === 0))
-    ) {
-      const cursor = claudeTurnCursor(previous);
+    let turn = boundary;
+    let message = input.message;
+    let previous = sourceTurns[boundaryIndex - 1];
+    let hasReply = input.sourceRunHasAssistantMessage ?? Effect.succeed(true);
+    // Work stopped one by one can leave several empty wakes in a row. Only stops are skipped together.
+    for (let reads = 0; previous !== undefined; reads += 1) {
       // A result-only reply can have zero usage and no assistant snapshot.
-      if (
-        cursor !== null &&
-        input.sourceRunHasAssistantMessage !== undefined &&
-        !(yield* input.sourceRunHasAssistantMessage)
-      ) {
-        return cursor;
-      }
+      if (!isEmptyClaudeWake(turn, message) || (yield* hasReply)) break;
+      const stopped = isClaudeStopNotice(message);
+      if (reads > 0 && !stopped) break;
+      const cursor = claudeTurnCursor(previous);
+      if (cursor !== null) return cursor;
+      if (!stopped || reads === 19 || input.readEarlierTurn === undefined) break;
+      const earlier = yield* input.readEarlierTurn(previous);
+      turn = previous;
+      message = earlier.messages.find(({ role }) => role === "user");
+      hasReply = Effect.succeed(earlier.messages.some(({ role }) => role === "assistant"));
+      previous = earlier.previous;
     }
 
     const compactionCursor = claudeCursorBeforeCompaction(sourceTurns, boundary, input.message);
@@ -18767,10 +18792,19 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 const wakeStart = drained.findLast((entry) => isClaudeRootTurnFrame(entry));
                 const wakeSource =
                   wakeStart === undefined ? undefined : bufferedWakeSources.get(wakeStart);
+                // Claude starts no turn for a workflow the user stopped, unlike for a stopped agent.
+                const onlyStoppedWorkflows = drained.every(
+                  (entry) =>
+                    entry.type === "system" &&
+                    entry.subtype === "task_notification" &&
+                    entry.status === "stopped" &&
+                    workflowStops.has(entry.task_id),
+                );
                 if (
                   wakeAbsorbed ||
                   (!context.nativeWakeStarted &&
-                    (hasOpaqueTaskNotification || (querySession.streamEnded && !turnInput.resume)))
+                    (hasOpaqueTaskNotification ||
+                      ((onlyStoppedWorkflows || querySession.streamEnded) && !turnInput.resume)))
                 ) {
                   const completedAt = yield* DateTime.now;
                   yield* finalizeActiveTurn({ context, status: "completed", completedAt });
