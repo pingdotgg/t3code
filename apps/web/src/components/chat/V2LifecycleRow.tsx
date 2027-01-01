@@ -439,13 +439,17 @@ export function SubagentNotificationLink(props: {
     environmentThreadDetails.threadOutlineAtom(props.parentRef),
     (thread) =>
       // A resumed provider subagent has one record per run; the latest one started before this notice is meant.
+      // The next run can start before a finish is announced, so a run that ended after the notice is not meant.
       (props.taskIds === undefined
         ? selectLatestSubagentsByChildThread(
             thread?.projection.subagents.filter(
               (agent) =>
                 agent.origin === "provider_native" &&
                 agent.childThreadId === props.childThreadId &&
-                !subagentResumedSince(agent, props.createdAt),
+                !subagentResumedSince(agent, props.createdAt) &&
+                (NOTIFICATION_OUTCOME_STATUS[props.outcome] === null ||
+                  agent.completedAt === null ||
+                  DateTime.toEpochMillis(agent.completedAt) <= Date.parse(props.createdAt)),
             ) ?? [],
           ).get(props.childThreadId)
         : undefined) ??
