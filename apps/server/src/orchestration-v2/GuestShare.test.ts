@@ -15,7 +15,6 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Layer from "effect/Layer";
-import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -258,14 +257,9 @@ it.effect("keeps telling of guest requests after the first read of the events fa
       });
     }
     yield* TestClock.adjust("1 minute");
-    const told = yield* requests.pipe(
-      Stream.take(ids.length),
-      Stream.runCollect,
-      Effect.timeoutOption("10 seconds"),
-      TestClock.withLive,
-    );
+    const told = yield* requests.pipe(Stream.take(ids.length), Stream.runCollect);
     assert.deepEqual(
-      Option.getOrElse(told, () => []).map((event) => event.id),
+      told.map((event) => event.id),
       ids.map((id) => `thread.guest_request:${id}`),
     );
   }).pipe(Effect.scoped, Effect.provide(layerTest)),

@@ -2127,7 +2127,7 @@ it.effect("a delegated result found during startup recovery leaves the parent a 
       const outbox = yield* EffectOutbox.EffectOutboxV2;
       yield* orchestrator.streamDomainEventsFrom(0).pipe(
         Stream.filter(
-          (event) =>
+          ({ event }) =>
             event.type === "message.updated" &&
             event.threadId === parentThreadId &&
             event.payload.delegatedCompletion !== undefined,
@@ -2240,7 +2240,7 @@ it.effect("a parent resumes its cut turn before it gets a delegated result after
     yield* (yield* EffectWorker.OrchestrationEffectWorkerV2).runOnce();
     yield* orchestrator.streamDomainEventsFrom(0).pipe(
       Stream.filter(
-        (event) =>
+        ({ event }) =>
           event.type === "message.updated" &&
           event.threadId === parentThreadId &&
           event.payload.delegatedCompletion !== undefined,

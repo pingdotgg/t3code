@@ -260,16 +260,19 @@ const make = Effect.gen(function* () {
           ),
         ),
       );
-    // A retry replays from the snapshot, so it needs the requests that were waiting then. The hub
-    // drops the milestones it has already told.
-    const events = snapshot
-      ? Stream.suspend(() => {
-          guestPending = new Map(snapshot.pending);
-          return engine.streamDomainEventsFrom(snapshot.snapshotSequence);
-        })
-      : engine.streamDomainEvents;
+    if (snapshot) guestPending = snapshot.pending;
+    let afterSequence = snapshot?.snapshotSequence;
+    const follow = Effect.suspend(() =>
+      afterSequence === undefined
+        ? Stream.runForEach(engine.streamDomainEvents, handle)
+        : Stream.runForEach(engine.streamDomainEventsFrom(afterSequence), (stored) => {
+            // `handle` cannot fail, so a retry resumes after the last event it was given.
+            afterSequence = stored.sequence;
+            return handle(stored.event);
+          }),
+    );
     yield* forkParked(
-      Stream.runForEach(events, handle).pipe(
+      follow.pipe(
         Effect.tapError((cause) =>
           Effect.logWarning("orchestration milestone stream failed, subscribing again", { cause }),
         ),

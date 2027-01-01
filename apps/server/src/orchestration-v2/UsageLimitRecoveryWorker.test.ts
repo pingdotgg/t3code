@@ -278,20 +278,16 @@ describe("limitRecoveryCommand arming", () => {
           // Read the cursor before forking: `streamDomainEvents` reads it only once the fiber
           // runs, so an event committed in between would be missed and the join would hang.
           const watch = (predicate: (event: OrchestrationV2DomainEvent) => boolean) =>
-            eventSink
-              .latestSequence()
-              .pipe(
-                Effect.flatMap((afterSequence) =>
-                  orchestrator
-                    .streamDomainEventsFrom(afterSequence)
-                    .pipe(
-                      Stream.filter(predicate),
-                      Stream.take(1),
-                      Stream.runDrain,
-                      Effect.forkScoped,
-                    ),
+            eventSink.latestSequence().pipe(
+              Effect.flatMap((afterSequence) =>
+                orchestrator.streamDomainEventsFrom(afterSequence).pipe(
+                  Stream.filter(({ event }) => predicate(event)),
+                  Stream.take(1),
+                  Stream.runDrain,
+                  Effect.forkScoped,
                 ),
-              );
+              ),
+            );
           const turnRunning = () =>
             watch(
               (event) =>

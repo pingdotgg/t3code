@@ -884,10 +884,13 @@ export interface OrchestratorV2Shape {
     readonly eventType?: OrchestrationV2DomainEvent["type"];
   }) => Stream.Stream<OrchestrationV2StoredEvent, OrchestratorV2Error>;
   readonly streamDomainEvents: Stream.Stream<OrchestrationV2DomainEvent, OrchestratorV2Error>;
-  /** Unbounded like `streamDomainEvents`, replaying from `afterSequence` first. */
+  /**
+   * Unbounded like `streamDomainEvents`, replaying from `afterSequence` first. Each event keeps its
+   * sequence, so a reader can resume after the last one it handled.
+   */
   readonly streamDomainEventsFrom: (
     afterSequence: number,
-  ) => Stream.Stream<OrchestrationV2DomainEvent, OrchestratorV2Error>;
+  ) => Stream.Stream<OrchestrationV2StoredEvent, OrchestratorV2Error>;
   /** `streamDomainEvents` for background reactors, without the streaming progress they skip. */
   readonly streamReactorEvents: (
     reactor: ReactorEventStream,
@@ -22517,7 +22520,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       Stream.mapError((cause) => new OrchestratorDomainEventStreamError({ cause })),
     );
   const streamDomainEventsFrom: OrchestratorV2Shape["streamDomainEventsFrom"] = (afterSequence) =>
-    domainEventsFrom(afterSequence);
+    eventSink
+      .stream({ afterSequence })
+      .pipe(Stream.mapError((cause) => new OrchestratorDomainEventStreamError({ cause })));
   // Start at the latest sequence; reactors need no historical replay.
   const domainEventsFromLatest = (reactor?: ReactorEventStream) =>
     Stream.unwrap(
