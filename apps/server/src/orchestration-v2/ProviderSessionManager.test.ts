@@ -1455,10 +1455,6 @@ it.effect("a late resume from a released runtime does not mark its replacement l
     ) =>
       Effect.gen(function* () {
         const call = yield* Ref.updateAndGet(resumeCalls, (count) => count + 1);
-        yield* Ref.update(state, (current) => ({
-          ...current,
-          resumeCount: current.resumeCount + 1,
-        }));
         if (call === 1) {
           yield* Deferred.succeed(resumeStarted, undefined);
           yield* Deferred.await(resumeRelease);
