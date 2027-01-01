@@ -1,6 +1,8 @@
+import { recentSearchesDismissed } from "@t3tools/client-runtime/search-query-history";
 import { msg } from "gt-i18n";
 import { Platform } from "nitro-ui-core";
 import { ScrollView, ScrollViewContent, Text, View } from "nitro-ui-renderer";
+import { useState } from "react";
 
 import { useMessages } from "../../i18n/messages.ts";
 import { Icon } from "../../ui/Icon.tsx";
@@ -8,14 +10,41 @@ import { Pressable } from "../../ui/Pressable.tsx";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { useTheme } from "../../ui/theme.ts";
 
-/** What an open, empty search shows instead of the thread list: recent searches, newest first. */
-export function ThreadSearchRecents(props: {
+type ThreadSearchRecentsProps = {
   readonly searches: ReadonlyArray<string>;
   /** In the sidebar it takes the drawer's gutter and muted colour, like the rows it replaces. */
   readonly sidebarPane: boolean;
   readonly onSelect: (query: string) => void;
   readonly onClear: () => void;
-}) {
+};
+
+/**
+ * What an open search shows instead of the thread list until the first query: recent searches,
+ * newest first. Mounted only while search is open, so closing search offers them again.
+ */
+export function ThreadSearchRecents(
+  props: ThreadSearchRecentsProps & { readonly hasQuery: boolean },
+) {
+  const theme = useTheme();
+  // Kept here so a change renders this alone, not the thread list behind it.
+  const [wasDismissed, setDismissed] = useState(false);
+  const dismissed = recentSearchesDismissed(wasDismissed, {
+    active: true,
+    hasQuery: props.hasQuery,
+  });
+  if (dismissed !== wasDismissed) setDismissed(dismissed);
+  if (dismissed) return null;
+  return (
+    <View
+      layout={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0 }}
+      style={{ background: props.sidebarPane ? theme.drawer : theme.screen }}
+    >
+      <RecentSearches {...props} />
+    </View>
+  );
+}
+
+function RecentSearches(props: ThreadSearchRecentsProps) {
   const theme = useTheme();
   const m = useMessages();
   // UIKit insets a scroll view under the bar only once its content overflows, and a few recent

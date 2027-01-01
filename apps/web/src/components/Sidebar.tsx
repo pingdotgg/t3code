@@ -2,6 +2,7 @@ import { isEditableFocused } from "../lib/editableFocus";
 import { isScopedSelectAllEvent } from "../lib/selectAll";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { type M, msg, T, useGT, useMessages, plural, part } from "gt-react";
+import { recentSearchesDismissed } from "@t3tools/client-runtime/search-query-history";
 import { useSearchQueryHistoryStore } from "../searchQueryHistoryStore";
 import { attachSidebarTree } from "../lib/sidebarTree";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
@@ -1164,6 +1165,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const projectScopeTriggerRef = useRef<HTMLButtonElement>(null);
   const [searchFocused, setSearchFocused] = useState(false);
   const [tabbingOutOfRecentSearches, setTabbingOutOfRecentSearches] = useState(false);
+  const [recentSearchesWereDismissed, setRecentSearchesDismissed] = useState(false);
   const [threadSearchQuery, setThreadSearchQuery] = useState("");
   const recentSearches = useSearchQueryHistoryStore((state) => state.queries);
   const [searchHighlight] = useState(createSearchHighlight);
@@ -1258,7 +1260,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     });
   const chosenProjectScope = resolveProjectScope(persistedProjectScopeKeys);
   const isSearchingThreads = threadSearchQuery.trim().length > 0;
-  const showRecentSearches = searchFocused && !isSearchingThreads && recentSearches.length > 0;
+  const showRecentSearches =
+    searchFocused &&
+    recentSearches.length > 0 &&
+    !recentSearchesDismissed(recentSearchesWereDismissed, {
+      active: true,
+      hasQuery: isSearchingThreads,
+    });
   const showThreadList = !isSearchingThreads && (!showRecentSearches || tabbingOutOfRecentSearches);
   const allThreads = useQuietThreadShells(isSearchingThreads);
   const threads =
@@ -1806,6 +1814,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
 
   const changeThreadSearch = (query: string) => {
     setThreadSearchQuery(query);
+    if (query.trim().length > 0) setRecentSearchesDismissed(true);
     searchHighlight.setState({ key: null, isKeyboard: false, scrollIntoView: true });
   };
   const clearThreadSearch = () => {
@@ -3895,6 +3904,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 return;
               }
               setSearchFocused(false);
+              setRecentSearchesDismissed(false);
               if (showRecentSearches) clearSearchHighlight();
             }}
           >
@@ -3996,6 +4006,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   onBlur={() => {
                     setTabbingOutOfRecentSearches(false);
                     setSearchFocused(false);
+                    setRecentSearchesDismissed(false);
                     clearSearchHighlight();
                   }}
                   onClick={() => {
