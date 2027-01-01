@@ -71,7 +71,10 @@ export function Facts(props: {
   return (
     <View className="flex-row flex-wrap gap-1.5">
       {props.facts.map((fact) => (
-        <View key={fact.label} className="max-w-full flex-row gap-1 rounded-md bg-subtle px-2 py-1">
+        <View
+          key={fact.label}
+          className="max-w-full flex-row flex-wrap gap-1 rounded-md bg-subtle px-2 py-1"
+        >
           <Text className="text-xs text-foreground-muted">{fact.label}</Text>
           <Text className="shrink font-t3-medium text-xs text-foreground">{fact.value}</Text>
         </View>

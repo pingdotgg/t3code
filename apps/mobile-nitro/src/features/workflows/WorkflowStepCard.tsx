@@ -136,6 +136,7 @@ export function Facts(props: {
           key={fact.label}
           layout={{
             flexDirection: "row",
+            flexWrap: "wrap",
             gap: 4,
             flexShrink: 1,
             paddingLeft: 8,
