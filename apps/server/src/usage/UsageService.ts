@@ -56,10 +56,12 @@ import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import type {
   ProviderUsageInstance,
+  ProviderUsageScan,
   TranscriptUsageFormat,
   UsageRecord,
 } from "@t3tools/provider-core/server/usage";
 import { grokUsageFormat } from "./grokTranscriptUsage.ts";
+import { fillAccountGaps } from "./recordedTurnUsage.ts";
 import {
   canonicalModelFilter,
   makeUsageDayFormatter,
@@ -1652,6 +1654,9 @@ export const make = Effect.gen(function* () {
     /** Every transcript path the walk listed, in walk order, whatever its mtime. */
     readonly walked?: readonly string[];
     readonly refreshing?: true;
+    readonly accountHistory?: ProviderUsageScan["accountHistory"];
+    readonly accountEvents?: UsageSource["accountEvents"];
+    readonly accountFill?: UsageSource["accountFill"];
   }
 
   const scanTranscriptDir = Effect.fn("UsageService.scanTranscriptDir")(function* (
@@ -2133,10 +2138,51 @@ export const make = Effect.gen(function* () {
         skipsPricing,
       };
     });
-    const [{ scannedDirs, effectiveScannedAtMs, fromMemory, skipsPricing }] = yield* Effect.all(
-      [collect, provisional ? Effect.void : ensureRates(false)],
-      { concurrency: 2 },
-    );
+    const [{ scannedDirs: collectedDirs, effectiveScannedAtMs, fromMemory, skipsPricing }] =
+      yield* Effect.all([collect, provisional ? Effect.void : ensureRates(false)], {
+        concurrency: 2,
+      });
+
+    const scannedDirs: ScannedDir[] = [];
+    for (const collected of collectedDirs) {
+      const { accountHistory, provider, dir } = collected;
+      const owner = scanReaders.find(({ reader }) => reader.provider === provider);
+      if (accountHistory === undefined || owner === undefined) {
+        scannedDirs.push(collected);
+        continue;
+      }
+      const { accountEvents, accountFill, records } = yield* fillAccountGaps({
+        driver: owner.driver.driverKind,
+        provider,
+        rateModel: owner.reader.rateModel,
+        account: dir,
+        history: accountHistory,
+        events: collected.files?.flatMap((file) => file.records) ?? [],
+        otherEvents: collectedDirs.flatMap((other) =>
+          other !== collected && other.provider === provider && other.accountHistory !== undefined
+            ? (other.files?.flatMap((file) => file.records) ?? [])
+            : [],
+        ),
+        sinceMs: Math.max(windowStartMs, retentionCutoffMs),
+        window: { ...input, ...hourlyWindow },
+      }).pipe(Effect.provideService(SqlClient.SqlClient, sql));
+      scannedDirs.push({ ...collected, accountEvents });
+      if (records?.length === 0) continue;
+      const fillDir = path.join(config.stateDir, "recorded-turns", collected.volumeId || dir);
+      scannedDirs.push({
+        provider,
+        dir: fillDir,
+        volumeId: yield* Effect.promise(() => readDirectoryVolumeId(config.stateDir)),
+        accountFill,
+        ...(records === null
+          ? {
+              files: [],
+              status: "failed",
+              message: "Turns recorded on this machine could not be read.",
+            }
+          : { files: [{ path: fillDir, records, malformedRecords: [] }] }),
+      });
+    }
 
     const priceOverrides = createOverrideRateTable(settings.usagePriceOverrides);
     const modelAliases = resolveModelAliases(settings.usageModelAliases);
@@ -2463,6 +2509,7 @@ export const make = Effect.gen(function* () {
       return rollup;
     };
 
+    const accountSessions = new Map<string, ReadonlySet<string>>();
     for (const [
       index,
       {
@@ -2475,6 +2522,8 @@ export const make = Effect.gen(function* () {
         message,
         refreshing,
         hostId: sourceHostId,
+        accountEvents,
+        accountFill,
       },
     ] of scannedDirs.entries()) {
       let scannedFiles = 0;
@@ -2580,6 +2629,15 @@ export const make = Effect.gen(function* () {
         if (provider === "claude") previousClaude = records;
       }
 
+      // Clients add up sources' sessions; a session the account history has is counted there.
+      if (accountEvents !== undefined) accountSessions.set(dir, sessionIds);
+      const reported = accountFill && accountSessions.get(accountFill.account);
+      if (reported !== undefined) {
+        for (const sessionId of sessionIds) {
+          if (reported.has(sessionId)) sessionIds.delete(sessionId);
+        }
+      }
+
       const sourceMessage =
         message ?? (files === null ? "No transcript directory on this environment." : null);
       sources.push({
@@ -2613,6 +2671,8 @@ export const make = Effect.gen(function* () {
         ...(refreshing || (fromMemory && counted && transcriptFormats.has(provider))
           ? { refreshing: true }
           : {}),
+        ...(accountEvents === undefined ? {} : { accountEvents }),
+        ...(accountFill === undefined ? {} : { accountFill }),
       });
     }
 
