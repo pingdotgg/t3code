@@ -3308,6 +3308,32 @@ describe("AcpAdapter", () => {
       }).pipe(Effect.provide(layerTest)),
   );
 
+  // Result shape recorded from Kilo 7.8.32, which completes the call even when the command fails.
+  it.effect.each([0, 2])("records exit code %s that Kilo reports in result metadata", (exit) =>
+    Effect.gen(function* () {
+      const output = exit === 0 ? "hello\n" : "ls: cannot access 'does-not-exist'\n";
+      const acp = yield* openAcpHarness({
+        runtime: {
+          onPrompt: (_p, _o, ctrl) =>
+            emit(
+              ctrl,
+              u.done("kilo-shell", {
+                title: "Run command",
+                kind: "execute",
+                rawInput: { command: "run" },
+                rawOutput: { output, metadata: { output, exit, truncated: false } },
+                content: [{ type: "content", content: { type: "text", text: output } }],
+              }),
+            ).pipe(Effect.as(END_TURN)),
+        },
+      });
+      yield* acp.thread.turn("run");
+      const row = acp.items().findLast((item) => item.type === "command_execution");
+      assert.equal(row?.output, output);
+      assert.equal(row?.exitCode, exit);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect.each(["terminal", "content"] as const)(
     "streams every ACP %s chunk and stores only the final command tail",
     (source) =>
