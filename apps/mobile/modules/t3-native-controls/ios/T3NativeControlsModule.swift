@@ -66,6 +66,9 @@ public final class T3NativeControlsModule: Module {
       ViewName("TitleMenuTapArea")
     }
 
+    // The region setting, which the preferred languages do not carry.
+    Function("regionalLocale") { Locale.current.identifier }
+
     // The clock the user chose in system settings, or nil when it is the region's own.
     Function("hourCycleOverride") { () -> String? in
       func is24Hour(_ locale: Locale) -> Bool {
