@@ -9,7 +9,7 @@ Choose **Settings → Providers → Add provider → Claude**, name the account,
 - To use a folder you already signed in to, enter it in **Config folder** (under **Advanced** on web and desktop). For a terminal login, use `CLAUDE_CONFIG_DIR=~/.claude_personal claude auth login`. Leave `HOME` unchanged so Claude can reach the system keychain.
 - Clear **Config folder** only if you want to share the default login. Signing in or out can then change the account in your terminal and in other instances using that folder.
 - Existing instances keep their folders. If two already share a login, give one a separate folder and sign in to it. Check each account in [Usage → Limits](./usage.md#subscription-limits).
-- Existing threads can only switch between Claude instances sharing the same config directory.
+- Existing threads can switch between Claude instances. The Claude session resumes when both instances use the same config directory or link to the same `projects` folder. Otherwise a new session starts with the thread's history handed over.
 - Put API keys and endpoint overrides in **Environment variables** (not **Launch arguments**).
 - Paths in `--settings` and `--append-system-prompt-file` expand `~` to the server's home directory; other relative paths resolve from the thread's workspace.
 

@@ -46,6 +46,7 @@ import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
+import * as TestClock from "effect/testing/TestClock";
 import * as Tracer from "effect/Tracer";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -76,6 +77,7 @@ import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import * as ProviderRegistryMock from "../provider/testUtils/providerRegistryMock.ts";
+import { ServerActivation } from "../serverActivation.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as PeerForwarding from "./PeerForwarding.ts";
 import * as PeerLinks from "./PeerLinks.ts";
@@ -256,6 +258,8 @@ const boxProjects: ReadonlyArray<Project> = [
 interface BoxOptions {
   readonly defaultThreadEnvMode?: "local" | "worktree";
   readonly workspaceRoot?: string;
+  /** Receives the box's own orchestration, which holds the claims it lists. */
+  readonly core?: Ref.Ref<Orchestrator.OrchestratorV2["Service"] | null>;
 }
 
 const serveBox = (thread: BoxThread, options?: BoxOptions) =>
@@ -628,14 +632,15 @@ const boxToolkitLayer = (thread: BoxThread, options?: BoxOptions) => {
           )
         : Effect.die(`The box does not expect ${command.type}`),
     stopDelegatedTasks: (input) => recordStop(input.commandId, "delegated-tasks"),
-    sendToThread: (input) =>
-      Ref.update(thread.sent, (seen) => [...seen, input.text]).pipe(
+    sendToThread: (input) => {
+      const queued = input.mode === "queue" || input.mode === "restart";
+      return Ref.update(thread.sent, (seen) => [...seen, input.text]).pipe(
         Effect.as({
           dispatch: { sequence: 0, storedEvents: [] },
           message: {
             id: input.messageId,
             threadId: input.threadId,
-            runId: input.mode === "queue" ? boxQueuedRunId : boxLaterRunId,
+            runId: queued ? boxQueuedRunId : boxLaterRunId,
             nodeId: null,
             createdBy: "agent" as const,
             creationSource: "mcp" as const,
@@ -647,14 +652,22 @@ const boxToolkitLayer = (thread: BoxThread, options?: BoxOptions) => {
             createdAt: DateTime.makeUnsafe(0),
             updatedAt: DateTime.makeUnsafe(0),
           },
-          run:
-            input.mode === "queue"
-              ? runOf("queued", boxQueuedRunId, 2, input.messageId)
-              : runOf("running", boxLaterRunId, 2, input.messageId),
+          run: queued
+            ? runOf(
+                input.mode === "queue" ? "queued" : "starting",
+                boxQueuedRunId,
+                2,
+                input.messageId,
+              )
+            : runOf("running", boxLaterRunId, 2, input.messageId),
           turnItem: null,
-          delivery: input.mode === "queue" ? ("queued" as const) : ("started" as const),
+          // As an agent that cannot restart its turn does: the message runs as the next one, which
+          // may have started by the time the send is read back.
+          delivery:
+            input.mode === "restart" ? "restarted" : queued ? "queued" : ("started" as const),
         }),
-      ),
+      );
+    },
   } satisfies Partial<Threads>;
   const layerBoxCore = (() => {
     const layerDatabase = SqlitePersistence.layerMemory.pipe(Layer.provide(NodeServices.layer));
@@ -802,10 +815,16 @@ const boxToolkitLayer = (thread: BoxThread, options?: BoxOptions) => {
     Layer.provide(layerBoxEnv),
     Layer.provide(FetchHttpClient.layer),
   );
+  const core = options?.core;
   return Layer.mergeAll(
     McpHttpServer.layerOrchestratorToolkit,
     McpHttpServer.layerThreadToolkit,
     McpHttpServer.layerProjectRegistration,
+    core === undefined
+      ? Layer.empty
+      : Layer.effectDiscard(
+          Orchestrator.OrchestratorV2.pipe(Effect.flatMap((real) => Ref.set(core, real))),
+        ),
   ).pipe(
     Layer.provide(DocumentText.layer),
     Layer.provide(layerBoxThreads),
@@ -2187,15 +2206,22 @@ it.effect("stopping the parent stops follow-up work on a task there that has its
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
-it.effect("a follow-up sent after the parent's own run ended is still a task", () =>
+it.effect.each([
+  { first: "finished", status: "running" },
+  { first: "still runs", mode: "queue", status: "pending" },
+  { first: "is stopped for it", mode: "restart", status: "running" },
+] as const)("a parent whose own run ended hears a follow-up to a task that $first", (row) =>
   Effect.scoped(
     Effect.gen(function* () {
       const { thread, offers, a } = yield* setupDelegation({ startRemote: true });
       const delegated = yield* delegateToBox(a);
-      yield* Ref.set(thread.reply, "All green.");
-      yield* Ref.set(thread.status, "completed");
-      yield* Deferred.succeed(thread.finished, undefined);
-      yield* taskResult(a, delegated.taskId);
+      const finishFirst = Effect.gen(function* () {
+        yield* Ref.set(thread.reply, "All green.");
+        yield* Ref.set(thread.status, "completed");
+        yield* Deferred.succeed(thread.finished, undefined);
+        expect(yield* taskResult(a, delegated.taskId)).toMatchObject({ result: "All green." });
+      });
+      if (row.first === "finished") yield* finishFirst;
 
       // The parent's turn ends, while a background agent of its own still holds its credential.
       const now = yield* DateTime.now;
@@ -2230,19 +2256,30 @@ it.effect("a follow-up sent after the parent's own run ended is still a task", (
         ],
       });
 
-      const sent = yield* a.call("t3_thread_send", {
+      const send = a.call("t3_thread_send", {
         environmentId: box.environmentId,
         threadId: delegated.remoteChild.threadId,
         message: "Now run the slow suite too.",
+        ...("mode" in row ? { mode: row.mode } : {}),
       });
+      const sent = yield* send;
       expect(sent.isError, JSON.stringify(sent.content)).toBe(false);
       const followUp = sent.structuredContent as { taskId?: NodeId };
       expect(followUp.taskId, JSON.stringify(followUp)).toBeDefined();
+      // A restart that joins a run which already has its task makes no second one.
+      if (row.first === "is stopped for it") {
+        expect((yield* send).structuredContent).toMatchObject({ taskId: followUp.taskId });
+      }
       const tasks = (yield* a.orchestrator.getThreadProjection(parentThreadId)).subagents;
       expect(tasks.find((task) => task.id === followUp.taskId)).toMatchObject({
         runId: parentRunId,
-        status: "running",
+        status: row.status,
       });
+      if (row.first !== "finished") {
+        yield* finishFirst;
+        // The box's fake ends a queued run only as part of a later turn.
+        yield* Deferred.succeed(thread.queuedStarted, "promoted");
+      }
 
       // Its run there ends with its own reply, and the parent wakes for it.
       const wakes = (
@@ -2260,6 +2297,11 @@ it.effect("a follow-up sent after the parent's own run ended is still a task", (
         Stream.runHead,
       );
       expect(Option.isSome(offered)).toBe(true);
+      const { runs } = yield* a.orchestrator.getThreadProjection(parentThreadId);
+      expect(runs.flatMap((run) => run.delegatedCompletion?.delivery?.taskIds ?? [])).toEqual([
+        delegated.taskId,
+        followUp.taskId,
+      ]);
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
@@ -3051,4 +3093,134 @@ it.effect("delegations stay in the peer project root unless worktree isolation i
       });
     }),
   ).pipe(Effect.provide(Layer.merge(NodeHttpServer.layerTest, NodeServices.layer))),
+);
+
+it.effect("releases only the claims on the box that a readable parent here has no task for", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const thread = yield* makeBoxThread;
+      const core = yield* Ref.make<Orchestrator.OrchestratorV2["Service"] | null>(null);
+      const b = yield* serveBox(thread, { core });
+      yield* Ref.set(
+        b.descriptor,
+        descriptorOf(box.environmentId, box.label, { delegationClaims: true }),
+      );
+      const offers = yield* SubscriptionRef.make<
+        ReadonlyArray<ProviderContinuationRequests.ProviderContinuationRequest>
+      >([]);
+      const database = yield* SqlitePersistence.layerMemory.pipe(Layer.build);
+      const sql = Context.get(database, SqlClient.SqlClient);
+      const retries = yield* steppedRetries;
+      const a = yield* makeLaptop(database, offers).pipe(
+        Effect.provideService(RemoteDelegation.ClaimRecoveryRetrySchedule, retries.schedule),
+      );
+      const link = yield* linkTo(a.links, b, "full-access");
+      yield* seedParent(a);
+
+      const create = (
+        orchestrator: Orchestrator.OrchestratorV2["Service"],
+        threadId: ThreadId,
+        parent?: ThreadId,
+      ) =>
+        orchestrator.dispatch({
+          type: "thread.create",
+          commandId: CommandId.make(`command:create:${threadId}`),
+          createdBy: "agent",
+          creationSource: "mcp",
+          threadId,
+          projectId: boxProject,
+          title: threadId,
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+          ...(parent === undefined
+            ? {}
+            : {
+                linkOrigin: { sessionId: "link", label: "Laptop" },
+                delegatedFrom: {
+                  environmentId: laptop.environmentId,
+                  threadId: parent,
+                  title: "Parent",
+                },
+              }),
+        });
+      const there = (yield* Ref.get(core))!;
+      const claimed = ThreadId.make("thread:claimed");
+      const linkExpiry = b.linkedSessions.pipe(
+        Effect.map((sessions) => sessions[0]?.expiresAt.epochMilliseconds),
+      );
+      // Recovery opens the idle link's session and leaves its expiry alone. Delegating over
+      // that session renews it.
+      yield* TestClock.adjust("20 days");
+      yield* create(there, claimed, parentThreadId);
+      yield* a.remote.start().pipe(Effect.provideService(ServerActivation, undefined));
+      yield* Queue.take(retries.failed);
+      expect(yield* linkExpiry).toBe(link.expiresAt.epochMilliseconds);
+      const delegated = yield* delegateToBox(a);
+      yield* Ref.set(thread.status, "completed");
+      yield* Deferred.succeed(thread.finished, undefined);
+      const task = (yield* taskResult(a, delegated.taskId))!;
+      expect(yield* linkExpiry).toBe(DateTime.add(link.expiresAt, { days: 20 }).epochMilliseconds);
+
+      const deletedParent = ThreadId.make("thread:deleted-parent");
+      const damagedParent = ThreadId.make("thread:damaged-parent");
+      yield* create(a.orchestrator, deletedParent);
+      yield* a.orchestrator.dispatch({
+        type: "thread.delete",
+        commandId: CommandId.make("command:delete:deleted-parent"),
+        threadId: deletedParent,
+      });
+      yield* create(a.orchestrator, damagedParent);
+      const damagedTask = NodeId.make("node:damaged-task");
+      yield* a.sink.write({
+        events: [
+          {
+            id: EventId.make("event:damaged-task"),
+            type: "subagent.updated",
+            threadId: damagedParent,
+            occurredAt: yield* DateTime.now,
+            payload: { ...task, id: damagedTask, threadId: damagedParent },
+          },
+        ],
+      });
+      yield* sql`UPDATE orchestration_v2_projection_subagents SET payload_json = '{}'
+        WHERE subagent_id = ${damagedTask}`;
+
+      const genuine = delegated.remoteChild.threadId;
+      const orphaned = ThreadId.make("thread:orphaned");
+      const unknown = ThreadId.make("thread:unknown");
+      const recent = ThreadId.make("thread:recent");
+      yield* create(there, genuine, parentThreadId);
+      yield* create(there, orphaned, deletedParent);
+      yield* create(there, unknown, damagedParent);
+      yield* TestClock.adjust("2 hours");
+      yield* create(there, recent, parentThreadId);
+      const stillClaimed = Effect.filter([genuine, claimed, orphaned, unknown, recent], (id) =>
+        there.getThreadShell(id).pipe(Effect.map((shell) => shell?.delegatedFrom !== undefined)),
+      );
+
+      yield* Queue.offer(retries.retry, undefined);
+      yield* Queue.take(retries.failed);
+      expect(yield* stillClaimed).toEqual([genuine, orphaned, unknown, recent]);
+      // The recent claim may still get its record, so the box is looked at again.
+      expect(yield* a.projections.hasRecoveredDelegationClaims(box.environmentId)).toBe(false);
+
+      yield* TestClock.adjust("2 hours");
+      yield* Queue.offer(retries.retry, undefined);
+      yield* there
+        .streamStoredEventsFrom({
+          threadId: recent,
+          afterSequence: 0,
+          eventType: "thread.tags-updated",
+        })
+        .pipe(Stream.runHead);
+      expect(yield* stillClaimed).toEqual([genuine, orphaned, unknown]);
+    }),
+  ).pipe(
+    Effect.provide(NodeHttpServer.layerTest),
+    // Other background work stays parked, so days pass without stepping its timers.
+    Effect.provideService(ServerActivation, Effect.never),
+  ),
 );
