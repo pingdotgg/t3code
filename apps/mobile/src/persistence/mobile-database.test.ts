@@ -135,21 +135,38 @@ describe("startup cache rows", () => {
         yield* database.saveCaches(id, [configRow(settings)], 0);
       }
       const read = (ids: ReadonlyArray<EnvironmentId> = [first, second, third]) =>
-        MobileDatabase.readHomeRowsSync(ids, 1, openSync).map(({ environmentId }) => environmentId);
-      expect(MobileDatabase.readHomeRowsSync([first], 1, openSync)).toEqual([
-        {
-          environmentId: first,
-          payload: `home of ${first}`,
-          listSettings: '[true,["private"],null]',
-        },
+        MobileDatabase.readHomeRowsSync(ids, 1, 1, openSync).rows.map(
+          ({ environmentId }) => environmentId,
+        );
+      const row = {
+        environmentId: first,
+        payload: `home of ${first}`,
+        listSettings: '[true,["private"],null]',
+        configDigest: null,
+      };
+      expect(MobileDatabase.readHomeRowsSync([first], 1, 1, openSync).rows).toEqual([row]);
+      // The digest stands for a config that only its own version can read.
+      const digested = {
+        ...configRow(settings),
+        payload: JSON.stringify({ config: { settings }, digest: "d1" }),
+      };
+      yield* database.saveCaches(first, [digested], 0);
+      expect(MobileDatabase.readHomeRowsSync([first], 1, 1, openSync).rows).toEqual([
+        { ...row, configDigest: "d1" },
       ]);
+      expect(MobileDatabase.readHomeRowsSync([first], 1, 2, openSync).rows).toEqual([row]);
       expect(read([first, third]).sort()).toEqual([first, third]);
       // One damaged config costs only its own environment the early rows.
       yield* database.saveCache(second, "server-config", "config", 1, "{broken");
       expect(read().sort()).toEqual([first, third]);
       yield* database.saveCaches(second, [configRow(settings)], 0);
       expect(read()).toHaveLength(3);
-      expect(MobileDatabase.readHomeRowsSync([first], 2, openSync)).toEqual([]);
+      // Another version's row is no row, but its shell is still there to load.
+      const unknown = EnvironmentId.make("never-connected");
+      expect(MobileDatabase.readHomeRowsSync([first, unknown], 2, 1, openSync)).toEqual({
+        rows: [],
+        withoutShell: [unknown],
+      });
 
       // An older app version after a rollback: it writes or removes only the shell it knows.
       sqlite
@@ -164,13 +181,13 @@ describe("startup cache rows", () => {
 
       const closeAsync = vi.fn(async () => {});
       expect(
-        MobileDatabase.readHomeRowsSync([first], 1, () => ({
+        MobileDatabase.readHomeRowsSync([first], 1, 1, () => ({
           getAllSync: () => {
             throw new Error("no such table: client_cache");
           },
           closeAsync,
         })),
-      ).toEqual([]);
+      ).toEqual({ rows: [], withoutShell: [] });
       yield* Effect.promise(() => vi.waitFor(() => expect(closeAsync).toHaveBeenCalledOnce()));
     }),
   );
@@ -178,18 +195,25 @@ describe("startup cache rows", () => {
   it.effect("never reads a whole shell to find out when it was written", () =>
     Effect.gen(function* () {
       const { sqlite } = yield* openTestDatabase();
-      let plan: ReadonlyArray<string> = [];
-      MobileDatabase.readHomeRowsSync([first], 1, () => ({
+      const plans: Array<ReadonlyArray<string>> = [];
+      MobileDatabase.readHomeRowsSync([first], 1, 1, () => ({
         getAllSync: ((sql: string, ...args: Array<string>) => {
-          plan = sqlite
-            .prepare(`EXPLAIN QUERY PLAN ${sql}`)
-            .all(...args)
-            .map((step) => String(step.detail));
+          plans.push(
+            sqlite
+              .prepare(`EXPLAIN QUERY PLAN ${sql}`)
+              .all(...args)
+              .map((step) => String(step.detail)),
+          );
           return [];
         }) as never,
         closeAsync: async () => {},
       }));
-      expect(plan).toContainEqual(
+      expect(plans[0]).toEqual([
+        expect.stringMatching(
+          /^SEARCH client_cache USING PRIMARY KEY \(environment_id=\? AND kind=\? AND cache_key=\?\)/,
+        ),
+      ]);
+      expect(plans[1]).toContainEqual(
         expect.stringMatching(
           /^SEARCH shell USING COVERING INDEX client_cache_environment_updated/,
         ),

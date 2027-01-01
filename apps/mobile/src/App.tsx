@@ -144,6 +144,7 @@ import { pruneNewTaskFlowStates } from "./features/threads/new-task-flow-state";
 import { pruneNewTaskBranchCheckouts } from "./features/threads/NewTaskDraftRouteScreen";
 import { installAppUpdateChecks } from "./features/updates/app-updates";
 import { installStoreUpdateChecks } from "./features/app-store/storeUpdate";
+import { openLaunchPaintGate } from "./lib/launchPaintGate";
 import { markLaunchSettled, whenLaunchSettled } from "./lib/launchSettled";
 import { perfProbe } from "./features/development/perf-probe-hooks";
 
@@ -242,7 +243,10 @@ function handleNavigationStateChange(state: NavigationState | undefined): void {
   resolvePendingThreadPromptLink(state);
   if (!state) return;
   // A launch that opens another route has no Home rows for the splash to wait for.
-  if (state.routes[state.index]?.name !== "Home") coverLaunchSplashHome();
+  if (state.routes[state.index]?.name !== "Home") {
+    coverLaunchSplashHome();
+    openLaunchPaintGate();
+  }
   setAgentNotificationPathname(workspaceLocationFromState(state).pathname);
   recordAppShortcutNavigationState(state);
   pruneNewTaskFlowStates(state);
@@ -345,6 +349,7 @@ function ConnectLaunch() {
       const routes = rootNavigationRef.getRootState()?.routes;
       if (routes?.length !== 1 || routes[0]?.name !== "Home") return;
       holdLaunchSplashForWelcome();
+      openLaunchPaintGate();
       // Welcome opens over the splash, so its first frame must already hold the decoded artwork.
       void Promise.race([
         preloadWelcomeArt(colorScheme).catch(() => {}),

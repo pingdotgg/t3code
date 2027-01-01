@@ -36,12 +36,14 @@ import { vi } from "vite-plus/test";
 
 import * as MobileDatabase from "../persistence/mobile-database";
 import { makeSqliteTestDatabase } from "../persistence/mobile-database.testkit";
+import { openLaunchPaintGate, shutLaunchPaintGate } from "../lib/launchPaintGate";
 import { setListScrolling } from "../lib/list-scroll-activity";
 import * as EnvironmentCacheStore from "./environment-cache-store";
-import { readHomeShells } from "./environment-cache-store";
+import { expectHomeShells, readHomeShells } from "./environment-cache-store";
 import { HOME_SHELL_VERSION, writeHomeShell } from "./home-shell-row";
 
-const make = () => EnvironmentCacheStore.make(async (text) => text);
+const make = (launchDrawn = () => Promise.resolve()) =>
+  EnvironmentCacheStore.make(launchDrawn, async (text) => text);
 
 const ENVIRONMENT_ID = EnvironmentId.make("environment-1");
 const PROJECT_ID = ProjectId.make("project-1");
@@ -300,8 +302,8 @@ const makeDatabase = Effect.fn("makeDatabase")(function* (
         }),
     }),
     readHome: (...ids: ReadonlyArray<EnvironmentId>) =>
-      readHomeShells(ids, (environmentIds, version) =>
-        MobileDatabase.readHomeRowsSync(environmentIds, version, openSync),
+      readHomeShells(ids, (environmentIds, version, configVersion) =>
+        MobileDatabase.readHomeRowsSync(environmentIds, version, configVersion, openSync),
       ),
     reads,
     removed,
@@ -552,9 +554,145 @@ describe("mobile SQLite environment cache store", () => {
       // A shell this app cannot read must not show its rows at one more launch.
       memory.values.set(cacheId(ENVIRONMENT_ID, "shell", "snapshot"), "{broken");
       expect(yield* store.loadShell(ENVIRONMENT_ID)).toEqual(Option.none());
-      expect(memory.readHome(ENVIRONMENT_ID).size).toBe(0);
+      expect([...memory.readHome(ENVIRONMENT_ID)]).toEqual([[ENVIRONMENT_ID, null]]);
     }),
   );
+
+  describe("at a launch that read the list rows", () => {
+    const origin = {
+      serverVersion: "1.0.0",
+      databaseMigration: 3,
+      omitIdleSubagents: true,
+      omitOlderSettled: true,
+      snapshotAt: 1_000,
+    };
+    const link: ThreadPullRequestLink = {
+      host: "github.com",
+      repository: "pingdotgg/t3code",
+      number: 42,
+      url: "https://github.com/pingdotgg/t3code/pull/42",
+      source: "agent",
+      linkedAt: "2026-07-29T12:00:00.000Z",
+      snapshot: null,
+      stack: null,
+    };
+    const thread = SHELL_SNAPSHOT.threads[0]!;
+    const shell: OrchestrationV2ShellSnapshot = {
+      ...SHELL_SNAPSHOT,
+      threads: [{ ...thread, pullRequests: [link], opens: { openedAt: 1, score: 1, picks: [] } }],
+      archivedThreads: [{ ...thread, id: ThreadId.make("archived"), archivedAt: NOW }],
+    };
+    /** The last launch saves in one store; this one starts with its own, which wrote nothing. */
+    const setup = Effect.fn("setup")(function* (name: string) {
+      const launch = Promise.withResolvers<void>();
+      const environmentId = EnvironmentId.make(name);
+      const memory = yield* makeDatabase();
+      const start = make().pipe(
+        Effect.provideService(MobileDatabase.MobileDatabase, memory.database),
+      );
+      const last = yield* start;
+      yield* last.saveShell(environmentId, shell, origin);
+      const config = JSON.parse(storedServerConfig("/repo", environmentId));
+      memory.values.set(
+        cacheId(environmentId, "server-config", "config"),
+        JSON.stringify({ ...config, digest: "stored-digest" }),
+      );
+      const shellReads = () =>
+        memory.reads.filter((id) => id === cacheId(environmentId, "shell", "snapshot")).length;
+      const before = {
+        shell: memory.database.cacheRevision(environmentId, "shell"),
+        config: memory.database.cacheRevision(environmentId, "server-config"),
+      };
+      const store = yield* make(() => launch.promise).pipe(
+        Effect.provideService(MobileDatabase.MobileDatabase, {
+          ...memory.database,
+          cacheRevision: (id, kind) =>
+            memory.database.cacheRevision(id, kind) -
+            (id === environmentId ? (kind === "shell" ? before.shell : before.config) : 0),
+        }),
+      );
+      return { environmentId, memory, store, shellReads, endLaunch: launch.resolve };
+    });
+
+    it.effect("gives them at once, and the rest when the launch is over", () =>
+      Effect.gen(function* () {
+        const { environmentId, memory, store, endLaunch } = yield* setup("seeded");
+        const unconnected = EnvironmentId.make("never-connected");
+        const provide = expectHomeShells();
+        const loads = yield* Effect.all([
+          store.loadShell(environmentId),
+          store.loadShell(unconnected),
+        ]).pipe(Effect.forkChild({ startImmediately: true }));
+        yield* Effect.yieldNow;
+        expect(loads.pollUnsafe()).toBeUndefined();
+        provide(memory.readHome(environmentId, unconnected));
+
+        const [seeded, none] = yield* Fiber.join(loads);
+        expect(none).toEqual(Option.none());
+        const { loadFull, ...rows } = Option.getOrThrow(seeded);
+        expect(rows).toMatchObject({ snapshotSequence: 3, origin, archivedThreads: [] });
+        expect(rows.threads[0]).not.toHaveProperty("pullRequests");
+        expect(rows.threads[0]).not.toHaveProperty("opens");
+
+        const rest = yield* TestClock.withLive(loadFull!).pipe(
+          Effect.forkChild({ startImmediately: true }),
+        );
+        // Time for a read that does not wait.
+        yield* memory.database.loadCache(environmentId, "vcs-refs", "/repo");
+        expect(memory.reads).toEqual([]);
+        endLaunch();
+        expect(Option.getOrThrow(yield* Fiber.join(rest))).toMatchObject(shell);
+      }),
+    );
+
+    it.effect("does not give rows that were saved or cleared since", () =>
+      Effect.gen(function* () {
+        for (const change of ["save", "clear"] as const) {
+          const { environmentId, memory, store, shellReads } = yield* setup(`seeded, ${change}`);
+          expectHomeShells()(memory.readHome(environmentId));
+          yield* change === "save"
+            ? store.saveShell(environmentId, { ...shell, snapshotSequence: 9 }, origin)
+            : store.clear(environmentId);
+          const loaded = yield* store.loadShell(environmentId);
+          expect(shellReads()).toBe(1);
+          expect(Option.getOrUndefined(loaded)?.snapshotSequence).toBe(
+            change === "save" ? 9 : undefined,
+          );
+          expect(Option.getOrUndefined(loaded)?.loadFull).toBeUndefined();
+        }
+      }),
+    );
+
+    it.effect("names the stored config by its digest and reads it after the first frame", () =>
+      Effect.gen(function* () {
+        const { environmentId, memory, store } = yield* setup("digest");
+        const configId = cacheId(environmentId, "server-config", "config");
+        expectHomeShells()(memory.readHome(environmentId));
+        shutLaunchPaintGate();
+        const known = yield* store.knownServerConfig!(environmentId);
+        expect(known?.digest).toBe("stored-digest");
+        const load = yield* known!.load.pipe(Effect.forkChild({ startImmediately: true }));
+        yield* Effect.yieldNow;
+        expect(memory.reads).not.toContain(configId);
+        openLaunchPaintGate();
+        const stored = Option.getOrThrow(yield* Fiber.join(load));
+        expect(stored.cwd).toBe("/repo");
+
+        // What the host sends replaces it at once. The save comes seconds later.
+        const keep = store.keepServerConfigs!(environmentId);
+        const sent = { ...stored, cwd: "/moved" };
+        keep(sent);
+        const live = yield* store.knownServerConfig!(environmentId);
+        expect(live?.digest).toBe(serverConfigSnapshotDigest(sent));
+        expect(yield* live!.load).toEqual(Option.some(sent));
+
+        // Signed out: neither comes back, not even from a session that is still closing.
+        yield* store.clear(environmentId);
+        keep(sent);
+        expect(yield* store.knownServerConfig!(environmentId)).toBeUndefined();
+      }),
+    );
+  });
 
   describe("list rows for a shell stored without them", () => {
     // Each test needs an environment whose rows this process has not looked for yet.
