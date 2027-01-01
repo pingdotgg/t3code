@@ -1256,6 +1256,85 @@ The guide gains a section called Failed checks.
       ["no-checks"],
     );
   });
+
+  it("reports dismissed reviews once without repeating pre-existing or newly reported ones", () => {
+    const review = (
+      id: string,
+      login: string,
+      createdAt: string,
+      reviewState: string,
+      body = "",
+    ): PullRequestComment => ({
+      id,
+      kind: "review",
+      author: { login, name: null, avatarUrl: null },
+      body,
+      createdAt,
+      url: `https://gitea.example/o/r/pulls/1#${id}`,
+      path: null,
+      reviewState,
+    });
+    const oldDismissed = review("review:100", "alice", "2026-10-02T10:00:00.000Z", "DISMISSED");
+    const blocking = review(
+      "review:3292",
+      "bob",
+      "2026-10-02T11:00:00.000Z",
+      "CHANGES_REQUESTED",
+      "Please fix the race.",
+    );
+    const green = detail({ checks: [check("lint", "success")] });
+
+    const baseline = evaluatePullRequestWatch(watch({ awaitingBaseline: "all" }), green, [
+      oldDismissed,
+      blocking,
+    ]);
+    assert.deepEqual(baseline.changes, []);
+    assert.deepEqual(baseline.next.dismissedReviewIds, ["review:100"]);
+
+    // Skipping activity preserves the dismissal baseline.
+    const detailOnly = evaluatePullRequestWatch(baseline.next, green, null);
+    assert.deepEqual(detailOnly.changes, []);
+    assert.deepEqual(detailOnly.next.dismissedReviewIds, ["review:100"]);
+
+    // Flipping an existing review to DISMISSED wakes once; a brand-new dismissed review is only in remarks.
+    const dismissed = { ...blocking, reviewState: "DISMISSED" };
+    const freshDismissed = review(
+      "review:3295",
+      "carol",
+      "2026-10-02T12:05:00.000Z",
+      "dismissed",
+      "Stale review.",
+    );
+    const woke = evaluatePullRequestWatch({ ...detailOnly.next, wakes: 3 }, green, [
+      oldDismissed,
+      dismissed,
+      freshDismissed,
+    ]);
+    assert.deepEqual(woke.changes, [
+      { kind: "remarks", remarks: [freshDismissed] },
+      { kind: "reviews-dismissed", reviews: [dismissed] },
+    ]);
+    assert.equal(woke.next.wakes, 0);
+    assert.deepEqual(woke.next.dismissedReviewIds, ["review:100", "review:3292", "review:3295"]);
+
+    const message = pullRequestWatchMessage({
+      number: 1,
+      url: "https://gitea.example/o/r/pulls/1",
+      baseBranch: "main",
+      headSha: woke.next.headSha,
+      report: woke,
+    });
+    assert.include(message.text, "- 1 review was dismissed:");
+    assert.include(message.text, 'bob: "Please fix the race."');
+    assert.equal(message.notification.summary, "#1: new comments, review dismissed");
+    assert.equal(message.notification.outcome, "updated");
+
+    // Repeating the same dismissed reviews stays quiet.
+    assert.deepEqual(
+      evaluatePullRequestWatch(woke.next, green, [oldDismissed, dismissed, freshDismissed]).changes,
+      [],
+    );
+  });
 });
 
 describe("pullRequestWatchMessage", () => {

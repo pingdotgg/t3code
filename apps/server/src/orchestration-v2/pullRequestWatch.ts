@@ -39,6 +39,7 @@ export type PullRequestWatchChange =
     }
   | { readonly kind: "checks-awaiting-approval"; readonly checks: ReadonlyArray<PullRequestCheck> }
   | { readonly kind: "remarks"; readonly remarks: ReadonlyArray<PullRequestComment> }
+  | { readonly kind: "reviews-dismissed"; readonly reviews: ReadonlyArray<PullRequestComment> }
   | { readonly kind: "no-checks"; readonly minutes: number }
   | { readonly kind: "conflicting" }
   | { readonly kind: "needs-rebase" }
@@ -231,6 +232,9 @@ function isRoutineBotUpdate(
 /** The host has shown checks running, not just none yet. */
 export const pullRequestWatchChecksRunning = (watch: ThreadPullRequestWatch) =>
   watch.checksPending === true && watch.checksAwaitedSince == null;
+
+export const isDismissedPullRequestReview = (remark: PullRequestComment) =>
+  remark.kind === "review" && remark.reviewState?.toUpperCase() === "DISMISSED";
 
 export function evaluatePullRequestWatch(
   watch: ThreadPullRequestWatch,
@@ -470,6 +474,23 @@ export function evaluatePullRequestWatch(
     else if (reportedPreMergeFailures?.remarkId === remark.id) reportedPreMergeFailures = undefined;
   }
   if (actionable.length > 0) changes.push({ kind: "remarks", remarks: actionable });
+  let dismissedReviewIds = watch.dismissedReviewIds;
+  if (remarks !== null) {
+    const dismissed = remarks.filter(isDismissedPullRequestReview);
+    const knownDismissed = new Set(watch.dismissedReviewIds ?? []);
+    const reportedIds = new Set(actionable.map((remark) => remark.id));
+    if (watch.dismissedReviewIds !== undefined) {
+      const newlyDismissed = dismissed.filter(
+        (review) => !knownDismissed.has(review.id) && !reportedIds.has(review.id),
+      );
+      if (newlyDismissed.length > 0) {
+        changes.push({ kind: "reviews-dismissed", reviews: newlyDismissed });
+      }
+    }
+    dismissedReviewIds = [
+      ...new Set([...knownDismissed, ...dismissed.map((review) => review.id)]),
+    ].toSorted();
+  }
   const latest = Math.max(through, ...fresh.map((remark) => Date.parse(activeAt(remark))));
   const atLatest = fresh.filter((remark) => Date.parse(activeAt(remark)) === latest);
   const remarksThrough = latest === through ? watch.remarksThrough : activeAt(atLatest[0]!);
@@ -527,6 +548,7 @@ export function evaluatePullRequestWatch(
       awaitingApproval,
       remarksThrough,
       remarkIds,
+      ...(dismissedReviewIds !== undefined && { dismissedReviewIds }),
       ...(reportedPreMergeFailures !== undefined && { reportedPreMergeFailures }),
       conflicting,
       rebaseRequired,
@@ -712,6 +734,15 @@ function changeLines(
           return `  - ${remark.author?.login ?? "someone"}${where}: ${said}${remark.url ? ` ${remark.url}` : ""}`;
         }),
       ];
+    case "reviews-dismissed":
+      return [
+        `- ${change.reviews.length} ${change.reviews.length === 1 ? "review was" : "reviews were"} dismissed:`,
+        ...listed(change.reviews, (review) => {
+          const body = snippet(review.body);
+          const detail = body.length > 0 ? `: "${body}"` : "";
+          return `  - ${review.author?.login ?? "someone"}${detail}${review.url ? ` ${review.url}` : ""}`;
+        }),
+      ];
     case "no-checks":
       return [
         `- No checks have reported${context.commit} after ${change.minutes} minutes. None may be configured to run on this change.`,
@@ -733,6 +764,7 @@ const SUMMARY: Record<PullRequestWatchChange["kind"], string> = {
   "checks-finished": "checks finished",
   "checks-awaiting-approval": "checks await approval",
   remarks: "new comments",
+  "reviews-dismissed": "review dismissed",
   "no-checks": "no checks reported",
   conflicting: "merge conflict",
   "needs-rebase": "rebase required",

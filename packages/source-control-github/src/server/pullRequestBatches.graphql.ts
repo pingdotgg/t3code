@@ -252,6 +252,13 @@ export const ReviewsPullRequestReviewConnection = Schema.Struct({
 })
 export interface ReviewsPullRequestReviewConnection extends Schema.Struct.Type<typeof ReviewsPullRequestReviewConnection.fields> {}
 
+/** The connection type for PullRequestReview. */
+export const DismissedReviewsPullRequestReviewConnection = Schema.Struct({
+  /** Identifies the total count of items in the connection. */
+  totalCount: Shared.Int
+})
+export interface DismissedReviewsPullRequestReviewConnection extends Schema.Struct.Type<typeof DismissedReviewsPullRequestReviewConnection.fields> {}
+
 /** Review comment threads for a pull request review. */
 export const PullRequestReviewThreadConnection = Schema.Struct({
   /** Identifies the total count of items in the connection. */
@@ -351,6 +358,8 @@ export const WatchFields = Schema.Struct({
   comments: IssueCommentConnection,
   /** A list of reviews associated with the pull request. */
   reviews: Schema.NullOr(ReviewsPullRequestReviewConnection),
+  /** A list of reviews associated with the pull request. */
+  dismissedReviews: Schema.NullOr(DismissedReviewsPullRequestReviewConnection),
   /** The list of all review threads for this pull request. */
   reviewThreads: PullRequestReviewThreadConnection,
   /** A list of commits present in this pull request's head branch not present in the base branch. */
@@ -757,7 +766,7 @@ export const PullRequestWatchFingerprint = GraphQL.query("PullRequestWatchFinger
       { name: "repository", body: ["(owner:$", "owner", " name:$", "name", "){pullRequest(number:$", "number", "){...", "WatchFields", " mergeQueueRemovals:timelineItems(itemTypes:[REMOVED_FROM_MERGE_QUEUE_EVENT])@include(if:$", "mergeQueue", "){filteredCount}}}"] }
     ],
     fragments: [
-      { name: "WatchFields", body: ["on PullRequest{state mergeable headRefOid comments(first:100 orderBy:{field:UPDATED_AT direction:DESC}){totalCount nodes{lastEditedAt}}reviews(last:100){totalCount nodes{lastEditedAt}}reviewThreads{totalCount}commits(last:1){nodes{commit{statusCheckRollup{contexts(first:100){nodes@include(if:$", "checkIds", "){__typename...on CheckRun{id}}pageInfo@include(if:$", "checkIds", "){hasNextPage}checkRunCountsByState{state count}statusContextCountsByState{state count}}}}}}}"] }
+      { name: "WatchFields", body: ["on PullRequest{state mergeable headRefOid comments(first:100 orderBy:{field:UPDATED_AT direction:DESC}){totalCount nodes{lastEditedAt}}reviews(last:100){totalCount nodes{lastEditedAt}}dismissedReviews:reviews(states:[DISMISSED]){totalCount}reviewThreads{totalCount}commits(last:1){nodes{commit{statusCheckRollup{contexts(first:100){nodes@include(if:$", "checkIds", "){__typename...on CheckRun{id}}pageInfo@include(if:$", "checkIds", "){hasNextPage}checkRunCountsByState{state count}statusContextCountsByState{state count}}}}}}}"] }
     ]
   },
   variables: {
@@ -797,7 +806,7 @@ export const PullRequestWatchFingerprintLegacy = GraphQL.query("PullRequestWatch
       { name: "repository", body: ["(owner:$", "owner", " name:$", "name", "){pullRequest(number:$", "number", "){...", "WatchFields", "}}"] }
     ],
     fragments: [
-      { name: "WatchFields", body: ["on PullRequest{state mergeable headRefOid comments(first:100 orderBy:{field:UPDATED_AT direction:DESC}){totalCount nodes{lastEditedAt}}reviews(last:100){totalCount nodes{lastEditedAt}}reviewThreads{totalCount}commits(last:1){nodes{commit{statusCheckRollup{contexts(first:100){nodes@include(if:$", "checkIds", "){__typename...on CheckRun{id}}pageInfo@include(if:$", "checkIds", "){hasNextPage}checkRunCountsByState{state count}statusContextCountsByState{state count}}}}}}}"] }
+      { name: "WatchFields", body: ["on PullRequest{state mergeable headRefOid comments(first:100 orderBy:{field:UPDATED_AT direction:DESC}){totalCount nodes{lastEditedAt}}reviews(last:100){totalCount nodes{lastEditedAt}}dismissedReviews:reviews(states:[DISMISSED]){totalCount}reviewThreads{totalCount}commits(last:1){nodes{commit{statusCheckRollup{contexts(first:100){nodes@include(if:$", "checkIds", "){__typename...on CheckRun{id}}pageInfo@include(if:$", "checkIds", "){hasNextPage}checkRunCountsByState{state count}statusContextCountsByState{state count}}}}}}}"] }
     ]
   },
   variables: {

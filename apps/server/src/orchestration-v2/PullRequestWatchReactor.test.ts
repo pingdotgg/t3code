@@ -2107,4 +2107,114 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
       assert.deepEqual(messages, []);
     }),
   );
+
+  it.effect("wakes when an existing review is dismissed across sweeps and paginated remarks", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const { threadId, watch: initialWatch } = yield* createWatchedThread("review-dismissed");
+      const detail = {
+        ...watchedPullRequestDetail({
+          projectId: ProjectId.make(`${threadId}-project`),
+          number: 7,
+          at: "2026-10-02T12:00:00.000Z",
+        }),
+        headSha: "abc1234def",
+        checks: [
+          {
+            name: "lint",
+            status: "success" as const,
+            description: null,
+            url: null,
+            required: true,
+          },
+        ],
+      };
+      const priorReviewAt = DateTime.formatIso(
+        DateTime.makeUnsafe(Date.parse(initialWatch.remarksThrough) - 60_000),
+      );
+      let dismissed = false;
+      const reactor = yield* PullRequestWatchReactor.makeFromSource.pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            NodeServices.layer,
+            NodeCrypto.layer,
+            layerWatchSource({
+              detail: () => Effect.succeed(detail),
+              watchFingerprint: () =>
+                Effect.succeed({
+                  status: "open-green",
+                  remarks: dismissed ? "0 1 1 0" : "0 1 0 0",
+                }),
+              activity: (_ref, read) => {
+                if (typeof read === "object") {
+                  return Effect.succeed({
+                    comments: [],
+                    commentCount: 0,
+                    commentsTruncated: false,
+                    reviewThreads: [],
+                    reviewThreadsTruncated: false,
+                    commits: [],
+                  });
+                }
+                return Effect.succeed({
+                  comments: [
+                    {
+                      id: "review:3292",
+                      kind: "review" as const,
+                      author: { login: "reviewer", name: null, avatarUrl: null },
+                      body: "Needs a test.",
+                      createdAt: priorReviewAt,
+                      url: "https://github.com/pingdotgg/t3code/pull/7#pullrequestreview-3292",
+                      path: null,
+                      reviewState: dismissed ? "DISMISSED" : "CHANGES_REQUESTED",
+                    },
+                  ],
+                  commentCount: 1,
+                  commentsTruncated: dismissed,
+                  reviewThreads: [],
+                  reviewThreadsTruncated: false,
+                  commits: [],
+                  ...(dismissed
+                    ? {
+                        remarksReadAt: Date.parse(initialWatch.remarksThrough),
+                        nextRemarks: { commentsAfter: null, reviewsAfter: "page-2" },
+                      }
+                    : {}),
+                });
+              },
+            }),
+          ),
+        ),
+      );
+
+      yield* reactor.sweep;
+      yield* worker.drain();
+      const baseline = (yield* orchestrator.getThreadShell(threadId))?.pullRequests?.[0]?.watch;
+      assert.deepEqual(baseline?.dismissedReviewIds, []);
+      assert.deepEqual((yield* orchestrator.getThreadRecords(threadId, ["messages"])).messages, []);
+
+      dismissed = true;
+      yield* reactor.sweep;
+      yield* reactor.sweep;
+      yield* worker.drain();
+      const afterDismiss = (yield* orchestrator.getThreadShell(threadId))?.pullRequests?.[0]?.watch;
+      assert.deepEqual(afterDismiss?.dismissedReviewIds, ["review:3292"]);
+      const { messages } = yield* orchestrator.getThreadRecords(threadId, ["messages"]);
+      assert.deepEqual(
+        messages.flatMap((message) => message.notification?.summary ?? []),
+        ["#7: review dismissed"],
+      );
+      assert.include(messages[0]?.text ?? "", "- 1 review was dismissed:");
+      assert.include(messages[0]?.text ?? "", 'reviewer: "Needs a test."');
+
+      // Repeating sweeps with the same dismissed review stay silent.
+      yield* reactor.sweep;
+      yield* worker.drain();
+      assert.equal(
+        (yield* orchestrator.getThreadRecords(threadId, ["messages"])).messages.length,
+        1,
+      );
+    }),
+  );
 });

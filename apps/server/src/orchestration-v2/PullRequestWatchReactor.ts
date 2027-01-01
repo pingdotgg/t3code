@@ -56,6 +56,7 @@ import { isTerminalRunStatus } from "./ThreadManagementService.ts";
 import {
   combinePullRequestWatchWakes,
   evaluatePullRequestWatch,
+  isDismissedPullRequestReview,
   PULL_REQUEST_WATCH_NO_CHECKS_MS,
   pullRequestWatchEndMessage,
   pullRequestWatchMessage,
@@ -281,6 +282,8 @@ function watchesEqual(left: ThreadPullRequestWatch, right: ThreadPullRequestWatc
     (left.awaitingApproval ?? []).join("\n") === (right.awaitingApproval ?? []).join("\n") &&
     left.remarksThrough === right.remarksThrough &&
     left.remarkIds.join("\n") === right.remarkIds.join("\n") &&
+    (left.dismissedReviewIds === undefined) === (right.dismissedReviewIds === undefined) &&
+    (left.dismissedReviewIds ?? []).join("\n") === (right.dismissedReviewIds ?? []).join("\n") &&
     left.reportedPreMergeFailures?.remarkId === right.reportedPreMergeFailures?.remarkId &&
     left.reportedPreMergeFailures?.digest === right.reportedPreMergeFailures?.digest &&
     left.conflicting === right.conflicting &&
@@ -846,7 +849,10 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
           ...group.targets.map(({ watch }) => Date.parse(watch.remarksThrough)),
         );
         for (const comment of page.comments) {
-          if (Date.parse(comment.editedAt ?? comment.createdAt) >= since) {
+          if (
+            Date.parse(comment.editedAt ?? comment.createdAt) >= since ||
+            isDismissedPullRequestReview(comment)
+          ) {
             pending.comments.set(comment.id, comment);
           }
         }
@@ -879,7 +885,8 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
             return false;
           });
           reread = snapshot.length !== remarks.length || pending.fingerprint !== stamp;
-          remarks = snapshot;
+          // Without a host date, every remark is deferred, so do not baseline dismissals on [].
+          remarks = startedAt === 0 && snapshot.length !== remarks.length ? null : snapshot;
           pending = undefined;
         }
       }
@@ -930,7 +937,9 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
             headSha: report.next.headSha,
             report,
           }),
-          includesRemarks: report.changes.some((change) => change.kind === "remarks"),
+          includesRemarks: report.changes.some(
+            (change) => change.kind === "remarks" || change.kind === "reviews-dismissed",
+          ),
         };
         // An ending watch keeps what this pass saw, so watching again starts from it.
         return hold(

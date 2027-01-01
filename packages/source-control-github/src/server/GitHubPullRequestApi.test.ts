@@ -4010,6 +4010,7 @@ layer("GitHubPullRequestApi.layer", (it) => {
         const repository = coreResponse({
           comments: { totalCount: 0, nodes: [] },
           reviews: { totalCount: 0, nodes: [] },
+          dismissedReviews: { totalCount: 0 },
           reviewThreads: { totalCount: 0 },
           mergeQueueRemovals: { filteredCount: 0 },
           commits: { nodes: [{ commit: { statusCheckRollup: { contexts } } }] },

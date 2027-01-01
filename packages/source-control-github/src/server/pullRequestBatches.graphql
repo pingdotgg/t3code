@@ -234,6 +234,9 @@ fragment WatchFields on PullRequest {
       lastEditedAt
     }
   }
+  dismissedReviews: reviews(states: [DISMISSED]) {
+    totalCount
+  }
   reviewThreads {
     totalCount
   }
