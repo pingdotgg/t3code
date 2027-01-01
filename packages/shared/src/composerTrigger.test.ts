@@ -216,11 +216,13 @@ describe("detectComposerTrigger", () => {
       ["@src，#123", "pull-request", "123"],
       ["/tmp/log，@src", "path", "src"],
       ["/tmp/log，#123", "pull-request", "123"],
-      ["/tmp/log，$review", "skill", "review"],
       // A bracketed hash stays in the name the mention is still spelling.
       ["@docs/10:30（会议）.md(#123", "path", "docs/10:30（会议）.md(#123"],
       ["@docs/10:30（会议）/notes(#123", "path", "docs/10:30（会议）/notes(#123"],
       ["@修复（#123", "path", "修复（#123"],
+      ["@docs/【需求】#12-登录.md", "path", "docs/【需求】#12-登录.md"],
+      // A price after a full-width mark stays in the name too.
+      ["@报价（￥100）.md", "path", "报价（￥100）.md"],
     ] as const) {
       expect(detectComposerTrigger(text, text.length)).toEqual({
         kind,
@@ -230,7 +232,7 @@ describe("detectComposerTrigger", () => {
       });
     }
     // A finished mention does not reopen the file search before it.
-    for (const text of ["@src，#123。", "@src，$review。", "/tmp/说明，草稿/file(#123"]) {
+    for (const text of ["@src，#123。", "/tmp/说明，草稿/file(#123"]) {
       expect(detectComposerTrigger(text, text.length)).toBeNull();
     }
     expect(detectComposerTrigger("/model，再看", "/model，再看".length)).toMatchObject({

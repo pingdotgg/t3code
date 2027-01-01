@@ -111,30 +111,30 @@ export function isLineReferenceQuery(query: string): boolean {
   return /[^:]:\d+(?:[-\u2013]\d+)?[^\w/\\]*$/u.test(query);
 }
 
-const PULL_REQUEST_QUERY = String.raw`#([\p{L}\p{N}][\p{L}\p{M}\p{N}_-]*)?$`;
+const PULL_REQUEST_QUERY = String.raw`([\p{L}\p{N}][\p{L}\p{M}\p{N}_-]*)?$`;
 
 // Pull request chips also start right after full-width punctuation, as in `请看，#123`.
 const PULL_REQUEST_TRIGGER_PATTERN = new RegExp(
-  String.raw`(?:^|\p{Ps}|${SCRIPT_PUNCTUATION.source})${PULL_REQUEST_QUERY}`,
+  String.raw`(?:^|\p{Ps}|${SCRIPT_PUNCTUATION.source})#${PULL_REQUEST_QUERY}`,
   "u",
 );
 
 // In a word that starts with a mention or path, a bracket before `#` may belong to the name still
-// being spelled (`@docs/a(#123`) and a full-width currency sign starts a skill, so only the other
-// full-width marks start a pull request there.
-const PULL_REQUEST_SEPARATOR = String.raw`(?![\p{Ps}\p{Sc}])${SCRIPT_PUNCTUATION.source}`;
+// being spelled (`@docs/a(#123`, `@【需求】#12.md`) and a full-width currency sign starts a skill, so
+// only the other full-width marks start a pull request there.
+const SEPARATED_PULL_REQUEST = String.raw`#(?<=(?![\p{Ps}\p{Pe}\p{Sc}])${SCRIPT_PUNCTUATION.source}#)`;
 const SEPARATED_PULL_REQUEST_TRIGGER_PATTERN = new RegExp(
-  `(?<=${PULL_REQUEST_SEPARATOR})${PULL_REQUEST_QUERY}`,
+  `${SEPARATED_PULL_REQUEST}${PULL_REQUEST_QUERY}`,
   "u",
 );
 
 /**
- * A mention that starts right after full-width punctuation inside a word. It ends the `@` mention
- * or path before it, which does not come back once the new one is finished (`@src，#123。`).
- * Each branch reads its own character before looking behind it, so long words are scanned quickly.
+ * An `@` or `#` mention that starts right after full-width punctuation inside a word. It ends the
+ * `@` mention or path before it, which does not come back once the new one is finished
+ * (`@src，#123。`). Each branch reads its own character first, so long words are scanned quickly.
  */
 export const SEPARATED_MENTION_PATTERN = new RegExp(
-  String.raw`(?:[@\p{Sc}]|:(?=[\p{L}\p{N}_-]))(?<=${SCRIPT_PUNCTUATION.source}.)|#(?<=${PULL_REQUEST_SEPARATOR}#)`,
+  String.raw`@(?<=${SCRIPT_PUNCTUATION.source}@)|${SEPARATED_PULL_REQUEST}`,
   "u",
 );
 
