@@ -40,6 +40,7 @@ export function SubagentTooltipContent(props: {
   providers?: ReadonlyArray<ServerProvider> | undefined;
   driver?: ProviderDriverKind | undefined;
   elapsed?: ReactNode;
+  hideActivity?: boolean;
   parentThread?: Pick<OrchestrationV2ThreadShell, "projectId" | "worktreePath"> | undefined;
   childThread?:
     | Pick<OrchestrationV2ThreadShell, "branch" | "worktreePath" | "modelSelection">
@@ -168,7 +169,7 @@ export function SubagentTooltipContent(props: {
           ) : null}
         </span>
       </div>
-      <div className="flex min-w-0 items-center justify-between gap-4">
+      <ActivityRow visible={!props.hideActivity}>
         <span
           className={cn(
             "inline-flex items-center gap-1 rounded-sm font-medium capitalize",
@@ -201,7 +202,7 @@ export function SubagentTooltipContent(props: {
                           : (props.status as string).replaceAll("_", " ")}
         </span>
         {props.elapsed}
-      </div>
+      </ActivityRow>
       {metadata.map(({ label, value }, index) => {
         const Icon =
           props.childThread?.branch && !(hasProjectRow && index === 0) ? GitBranchIcon : FolderIcon;
@@ -221,4 +222,10 @@ export function SubagentTooltipContent(props: {
       ) : null}
     </ThreadHoverCard>
   );
+}
+
+function ActivityRow({ visible, children }: { visible: boolean; children: ReactNode }) {
+  // Chrome includes hidden tooltip text in the trigger's aria-describedby.
+  if (!visible) return null;
+  return <div className="flex min-w-0 items-center justify-between gap-4">{children}</div>;
 }
