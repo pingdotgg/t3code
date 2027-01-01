@@ -9389,27 +9389,30 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         });
         assert.equal(yield* git(worktreePath, ["branch", "--show-current"]), "t3/collide");
 
-        // When only the hook fails, Git has already made the worktree. It goes too, unless it holds
-        // files that exist nowhere else or the caller named its folder.
+        // When only the hook fails Git keeps the worktree, and only a retry of that launch takes it.
         const fileSystem = yield* FileSystem.FileSystem;
-        const hook = ".git/hooks/post-checkout";
-        yield* writeTextFile(cwd, ".git/info/exclude", "*.local\n");
-        const named = path.join(yield* makeTmpDir("git-worktrees-"), "named");
-        for (const [name, script, folder, left] of [
-          ["clean", "exit 1", null, false],
-          ["work", "echo work > notes.local; exit 1", null, true],
-          ["named", "exit 1", named, true],
-        ] as const) {
-          yield* writeTextFile(cwd, hook, `#!/bin/sh\n${script}\n`);
-          yield* fileSystem.chmod(path.join(cwd, hook), 0o755);
-          const newRefName = `t3/${name}`;
-          yield* Effect.flip(
-            driver.createWorktree({ cwd, path: folder, refName: initialBranch, newRefName }),
+        const hook = path.join(cwd, ".git/hooks/post-checkout");
+        yield* writeTextFile(
+          cwd,
+          ".git/hooks/post-checkout",
+          "#!/bin/sh\necho x >> runs\nexit 1\n",
+        );
+        yield* fileSystem.chmod(hook, 0o755);
+        const launch = (launchId: string) =>
+          driver.createWorktree(
+            { cwd, path: null, refName: initialBranch, newRefName: "t3/hook" },
+            { launchId },
           );
-          const worktrees = yield* git(cwd, ["worktree", "list", "--porcelain"]);
-          assert.equal(worktrees.includes(`refs/heads/${newRefName}`), left, name);
-          assert.equal((yield* git(cwd, ["branch", "--list", newRefName])) !== "", left, name);
-        }
+        yield* Effect.flip(launch("one"));
+        yield* fileSystem.writeFileString(hook, "#!/bin/sh\necho x >> runs\n");
+        assert.equal((yield* Effect.flip(launch("two"))).reason, "branch_already_exists");
+        const { worktree } = yield* launch("one");
+        assert.equal(yield* fileSystem.readFileString(path.join(worktree.path, "runs")), "x\nx\n");
+
+        // A worktree that somebody else made at the same path is not the one the launch left.
+        yield* git(cwd, ["worktree", "remove", "--force", worktree.path]);
+        yield* git(cwd, ["worktree", "add", worktree.path, "t3/hook"]);
+        assert.equal((yield* Effect.flip(launch("one"))).reason, "branch_already_exists");
       }),
     );
 

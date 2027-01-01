@@ -1018,7 +1018,7 @@ const make = Effect.gen(function* () {
                     baseRefName,
                     path: null,
                   },
-                  { progress, preparedCheckout },
+                  { progress, preparedCheckout, launchId: runId ?? threadId },
                 )
                 .pipe(
                   Effect.catchIf(
@@ -1079,7 +1079,8 @@ const make = Effect.gen(function* () {
         yield* Scope.close(checkoutScope, Exit.void);
         worktreePath = worktree.path;
         branch = worktree.refName;
-        createdWorktreePath = worktreePath;
+        // A plain worktree is claimed when made. One that a retry took over is not, so it is kept.
+        if (taskPlan !== null) createdWorktreePath = worktreePath;
         createdBranch = branch;
         yield* setupTracker.update(threadId, (snapshot) => ({
           ...snapshot,

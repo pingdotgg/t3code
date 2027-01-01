@@ -221,6 +221,8 @@ export interface CreateWorktreeOptions {
    * of swapping it in later under index.lock.
    */
   readonly refreshIndexBeforeReturning?: boolean;
+  /** Repeat it on a retry: a checkout that this launch made and whose hook failed is used again. */
+  readonly launchId?: string;
 }
 
 export interface GitCommitProgress {
