@@ -211,7 +211,9 @@ export function oncePerValue<A>(decode: (value: unknown) => A): (value: unknown)
           ? "[]"
           : JSON.stringify(value)
         : value;
-    if (typeof key === "string" && key.includes("null") && hasInfinity(value)) return decode(value);
+    if (typeof key === "number" || (typeof key === "string" && key.includes("null"))) {
+      if (hasInfinity(value)) return decode(value);
+    }
     const held = kept.get(key);
     if (held !== undefined || kept.has(key)) return held as A;
     const decoded = decode(value);

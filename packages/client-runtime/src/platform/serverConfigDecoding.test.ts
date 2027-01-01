@@ -1,11 +1,12 @@
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { type ServerConfig, serverConfigSnapshotDigest } from "@t3tools/contracts/server";
 import { DEFAULT_SERVER_SETTINGS, ServerSettings } from "@t3tools/contracts/settings";
-import { expect, it } from "@effect/vitest";
+import { expect, it, vi } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
+import { oncePerValue } from "./jsonRowReader.ts";
 import {
   decodeStoredServerConfig,
   readStoredProvider,
@@ -197,6 +198,22 @@ it.effect(
       }
     }),
 );
+
+it("keeps what a value decodes to, except with a number too large for JavaScript", () => {
+  for (const [text, calls] of [
+    ["null", 1],
+    ["1", 1],
+    ['{"a":[null,1]}', 1],
+    ["1e400", 2],
+    ["-1e400", 2],
+    ['{"a":[null,1e400]}', 2],
+  ] as const) {
+    const decode = vi.fn((value: unknown) => value);
+    const read = oncePerValue(decode);
+    for (const value of [JSON.parse(text), JSON.parse(text)]) expect(read(value)).toEqual(value);
+    expect(decode, text).toHaveBeenCalledTimes(calls);
+  }
+});
 
 it.effect("keeps a stored digest only for a config that it read completely", () =>
   Effect.gen(function* () {
