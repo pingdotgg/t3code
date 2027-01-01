@@ -42,6 +42,20 @@ const makeStaticSnapshot = (snapshot: ServerProvider): ManagedServerProvider => 
   applyUsageLimits: () => Effect.void,
 });
 
+const makeRereadableSnapshot = (
+  saved: ServerProvider,
+  reread: ServerProvider,
+): ManagedServerProvider => {
+  let current = saved;
+  const refresh = Effect.sync(() => (current = reread));
+  return {
+    ...makeStaticSnapshot(saved),
+    getSnapshot: Effect.sync(() => current),
+    refresh,
+    refreshUsage: () => Effect.asVoid(refresh),
+  };
+};
+
 const makeTestOrchestrationAdapter = (instanceId: ProviderInstanceId, driver: ProviderDriverKind) =>
   StubAdapter.make({
     key: instanceId,
@@ -98,6 +112,7 @@ const PREFLIGHT_PRIMARY_STATES = [
   "ready",
   "pending",
   "exhausted",
+  "exhausted in an old reading, reset early",
   "not installed",
   "disabled",
   "disabled, thread default model cannot generate text",
@@ -120,6 +135,8 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
       options: [{ id: "thinking", value: false }],
     };
     const calls: ModelSelection[] = [];
+    const resetEarly = primaryState === "exhausted in an old reading, reset early";
+    if (resetEarly) yield* TestClock.adjust("18 hours");
     const instances: ProviderInstance[] = [primary, fallback].map((instanceId) => {
       const driver = ProviderDriverKind.make(instanceId === primary ? "codex" : "claudeAgent");
       const snapshot: ServerProvider = {
@@ -166,13 +183,28 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
             }
           : {}),
       };
+      const weekly = (checkedAt: string, usedPercent: number, resetsAt: string) => ({
+        ...snapshot,
+        usageLimits: {
+          checkedAt,
+          windows: [
+            { id: "secondary", kind: "weekly" as const, label: "Weekly", usedPercent, resetsAt },
+          ],
+        },
+      });
       return {
         instanceId,
         driverKind: driver,
         continuationIdentity: { driverKind: driver, continuationKey: instanceId },
         displayName: undefined,
         enabled: true,
-        snapshot: makeStaticSnapshot(snapshot),
+        snapshot:
+          resetEarly && instanceId === primary
+            ? makeRereadableSnapshot(
+                weekly("1970-01-01T00:00:00Z", 100, "1970-01-06T00:00:00Z"),
+                weekly("1970-01-01T18:00:00Z", 23, "1970-01-08T00:00:00Z"),
+              )
+            : makeStaticSnapshot(snapshot),
         orchestrationAdapter: makeTestOrchestrationAdapter(instanceId, driver),
         textGeneration: makeRecordingTextGeneration(
           calls,
@@ -234,7 +266,7 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
     }
     expect(generated).toEqual(Exit.succeed({ title: "Generated title" }));
     expect(calls).toEqual([
-      primaryState === "ready" || primaryState === "pending"
+      primaryState === "ready" || primaryState === "pending" || resetEarly
         ? selection
         : primaryState === "disabled, thread default model cannot generate text"
           ? {
