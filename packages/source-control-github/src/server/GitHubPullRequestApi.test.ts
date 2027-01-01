@@ -79,6 +79,7 @@ const refusedReviewerResponse = () =>
 const coreResponse = (pullRequest: Readonly<Record<string, unknown>> = {}) => ({
   data: {
     repository: {
+      isPrivate: true,
       mergeCommitAllowed: true,
       squashMergeAllowed: false,
       rebaseMergeAllowed: true,
@@ -1115,8 +1116,8 @@ layer("GitHubPullRequestApi.layer", (it) => {
           output(
             encodeJson({
               data: {
-                _0_repository: { pullRequest: node(7) },
-                _1_repository: { pullRequest: node(8) },
+                _0_repository: { isPrivate: false, pullRequest: node(7) },
+                _1_repository: { isPrivate: false, pullRequest: node(8) },
               },
             }),
           ),
@@ -1196,7 +1197,7 @@ layer("GitHubPullRequestApi.layer", (it) => {
           statusCheckRollup: { state },
         }).data.repository.pullRequest;
         const refusal = {
-          data: { _0_repository: { pullRequest: null } },
+          data: { _0_repository: { isPrivate: false, pullRequest: null } },
           errors: [
             {
               type: "FORBIDDEN",
@@ -1205,7 +1206,7 @@ layer("GitHubPullRequestApi.layer", (it) => {
             },
           ],
         };
-        const aggregate = { data: { _0_repository: { pullRequest: pr } } };
+        const aggregate = { data: { _0_repository: { isPrivate: false, pullRequest: pr } } };
         mockedExecute
           .mockReturnValueOnce(Effect.succeed(output(encodeJson(refusal))))
           .mockReturnValueOnce(Effect.succeed(output(encodeJson(aggregate))));
@@ -1315,8 +1316,9 @@ layer("GitHubPullRequestApi.layer", (it) => {
             output(
               encodeJson({
                 data: {
-                  _0_repository: { pullRequest: null },
+                  _0_repository: { isPrivate: false, pullRequest: null },
                   _1_repository: {
+                    isPrivate: false,
                     pullRequest: {
                       number: 8,
                       title: "Still here",
@@ -3771,6 +3773,23 @@ layer("GitHubPullRequestApi.layer", (it) => {
       expect(detail.checks).toEqual([]);
       const refresh = yield* cli.getPullRequestChecks(pullRequestInput);
       expect(refresh?.checks).toEqual([]);
+
+      const linked = {
+        ...answer.data.repository.pullRequest,
+        latestReviews: { nodes: [] },
+        latestOpinionatedReviews: { nodes: [] },
+        stackEntry: null,
+        potentialMergeCommit: null,
+        statusCheckRollup: null,
+      };
+      mockedExecute.mockReturnValueOnce(
+        Effect.succeed(
+          output(encodeJson({ data: { _0_repository: { isPrivate: true, pullRequest: linked } } })),
+        ),
+      );
+      const summary = yield* cli.getPullRequestSummary(pullRequestInput).pipe(Effect.forkChild);
+      yield* TestClock.adjust("10 millis");
+      expect((yield* Fiber.join(summary)).checksState).toBeNull();
     }),
   );
 

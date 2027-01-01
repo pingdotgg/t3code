@@ -542,7 +542,9 @@ export interface PullRequestSummaryWithStacksRepositoryPullRequestPullRequest ex
 /** A repository contains the content for a project. */
 export const PullRequestSummaryWithStacksRepositoryRepository = Schema.Struct({
   /** Returns a single pull request from the current repository by number. */
-  pullRequest: Schema.NullOr(PullRequestSummaryWithStacksRepositoryPullRequestPullRequest)
+  pullRequest: Schema.NullOr(PullRequestSummaryWithStacksRepositoryPullRequestPullRequest),
+  /** Identifies if the repository is private or internal. */
+  isPrivate: Schema.Boolean
 })
 export interface PullRequestSummaryWithStacksRepositoryRepository extends Schema.Struct.Type<typeof PullRequestSummaryWithStacksRepositoryRepository.fields> {}
 
@@ -556,7 +558,7 @@ export const PullRequestSummaryWithStacks = GraphQL.query("PullRequestSummaryWit
       { name: "detailedChecks", body: "Boolean!" }
     ],
     selections: [
-      { name: "repository", body: ["(owner:$", "owner", " name:$", "name", "){pullRequest(number:$", "number", "){...PullRequestSummaryFields headRefOid baseRef{...PullRequestRefUpdateRule rules(first:100){...PullRequestMergeRules}}statusCheckRollup{...", "SummaryChecks", "}potentialMergeCommit{statusCheckRollup{...", "SummaryChecks", "}}stack{number size baseRefName}stackEntry{position}}}"] }
+      { name: "repository", body: ["(owner:$", "owner", " name:$", "name", "){pullRequest(number:$", "number", "){...PullRequestSummaryFields headRefOid baseRef{...PullRequestRefUpdateRule rules(first:100){...PullRequestMergeRules}}statusCheckRollup{...", "SummaryChecks", "}potentialMergeCommit{statusCheckRollup{...", "SummaryChecks", "}}stack{number size baseRefName}stackEntry{position}}isPrivate}"] }
     ],
     fragments: [
       { name: "PullRequestSummaryFields", body: ["on PullRequest{...PullRequestSummaryFieldsBase latestReviews(first:20){nodes{state isMinimized author{__typename login}}}latestOpinionatedReviews(first:20){nodes{state isMinimized}}}"] },

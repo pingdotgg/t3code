@@ -103,6 +103,7 @@ import {
   decodeUnfinishedWorkflowRunsJson,
   toHeadWorkflowRuns,
   toPullRequestChecksRead,
+  checksReadNeedsMergeState,
   type GitHubPullRequestChecksRead,
   toJobsAwaitingReview,
   type GitHubPullRequestCore,
@@ -2197,7 +2198,14 @@ export const make = Effect.gen(function* () {
       })
       .pipe(
         toleratingRefusedCheckSuites(decodePullRequestChecks),
-        Effect.map(toPullRequestChecksRead),
+        Effect.flatMap((result) => {
+          const read = toPullRequestChecksRead(result);
+          return read === null || !checksReadNeedsMergeState(result)
+            ? Effect.succeed(read)
+            : client
+                .PullRequestMergeState({ owner, name, number: input.number })
+                .pipe(Effect.map((mergeState) => toPullRequestChecksRead(result, mergeState)));
+        }),
         // The detail read knows what to show, and remembers the refusal.
         Effect.catchIf(isRefusedCheckContexts, () => Effect.succeed(null)),
         graphql({
@@ -2662,7 +2670,13 @@ export const make = Effect.gen(function* () {
           ...(result.repository == null ? {} : { repositoryVisible: true }),
         });
       }
-      return pullRequest;
+      return {
+        pullRequest,
+        isPrivate:
+          result.repository != null &&
+          "isPrivate" in result.repository &&
+          result.repository.isPrivate,
+      };
     },
   );
 
@@ -2670,8 +2684,8 @@ export const make = Effect.gen(function* () {
     "GitHubPullRequestApi.getPullRequestSummary",
   )(
     function* (input) {
-      const pullRequest = yield* readPullRequestSummary(input);
-      const summary = toPullRequestSummary(pullRequest);
+      const { pullRequest, isPrivate } = yield* readPullRequestSummary(input);
+      const summary = toPullRequestSummary(pullRequest, isPrivate);
       if (summary.checksState !== undefined || !("headRefOid" in pullRequest)) return summary;
       const detail = yield* getPullRequestDetail(input);
       if (
@@ -2681,7 +2695,8 @@ export const make = Effect.gen(function* () {
       ) {
         // A push or retarget invalidates the earlier summary. Retry once and leave
         // checks unknown if the new summary is also incomplete.
-        const fresh = toPullRequestSummary(yield* readPullRequestSummary(input));
+        const again = yield* readPullRequestSummary(input);
+        const fresh = toPullRequestSummary(again.pullRequest, again.isPrivate);
         return { ...fresh, checksState: fresh.checksState ?? null };
       }
       return { ...summary, checksState: detail.checksState };

@@ -458,6 +458,7 @@ query PullRequestChecks(
   $workflowRuns: Boolean!
 ) {
   repository(owner: $owner, name: $name) {
+    isPrivate
     pullRequest(number: $number) {
       ...HeadChecks
       baseRef {

@@ -1833,6 +1833,8 @@ export interface PullRequestChecksRepositoryPullRequestPullRequest extends Schem
 
 /** A repository contains the content for a project. */
 export const PullRequestChecksRepositoryRepository = Schema.Struct({
+  /** Identifies if the repository is private or internal. */
+  isPrivate: Schema.Boolean,
   /** Returns a single pull request from the current repository by number. */
   pullRequest: Schema.NullOr(PullRequestChecksRepositoryPullRequestPullRequest)
 })
@@ -1852,7 +1854,7 @@ export const PullRequestChecks = GraphQL.query("PullRequestChecks", {
       { name: "workflowRuns", body: "Boolean!" }
     ],
     selections: [
-      { name: "repository", body: ["(owner:$", "owner", " name:$", "name", "){pullRequest(number:$", "number", "){...", "HeadChecks", " baseRef{...PullRequestRefUpdateRule rules(first:100){...PullRequestMergeRules}}}}"] }
+      { name: "repository", body: ["(owner:$", "owner", " name:$", "name", "){isPrivate pullRequest(number:$", "number", "){...", "HeadChecks", " baseRef{...PullRequestRefUpdateRule rules(first:100){...PullRequestMergeRules}}}}"] }
     ],
     fragments: [
       { name: "HeadChecks", body: ["on PullRequest{potentialMergeCommit@include(if:$", "mergeChecks", "){oid statusCheckRollup{state contexts(first:100 after:$", "mergeAfter", "){...", "CheckContextPage", "}}}state baseRefName headRefOid headRefName headRepositoryOwner{__typename login}isCrossRepository commits(last:1){nodes{commit{checkSuites(first:100 filterBy:{appId:15368})@include(if:$", "workflowRuns", "){totalCount nodes{status conclusion workflowRun{id url workflow{name}}}}statusCheckRollup{state contexts(first:100 after:$", "after", "){...", "CheckContextPage", "}}}}}}"] },
