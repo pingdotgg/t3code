@@ -340,9 +340,6 @@ export class GitLabCli extends Context.Service<
       readonly maxOutputBytes?: number;
     }) => Effect.Effect<SourceControlHost.SourceControlProcessOutput, GitLabCliError>;
 
-    /** The name `glab` saved the login for `host:port` under, which may leave out the port. */
-    readonly loginHost: (host: string) => Effect.Effect<string>;
-
     readonly listMergeRequests: (input: {
       readonly cwd: string;
       readonly headSelector: string;
@@ -563,10 +560,27 @@ export const hostOf = (value: string) =>
     .replace(/^[a-z][a-z0-9+.-]*:\/\//, "")
     .replace(/\/.*$/, "");
 
+/** glab rejects ports and IPv6 in --hostname but accepts them in GITLAB_HOST. */
+export function moveHostToEnvironment(input: {
+  readonly args: ReadonlyArray<string>;
+  readonly host?: string | undefined;
+}) {
+  const flag = input.args.indexOf("--hostname");
+  const host = flag === -1 ? undefined : input.args[flag + 1];
+  return host?.includes(":")
+    ? { args: input.args.toSpliced(flag, 2), host }
+    : { args: input.args, host: input.host };
+}
+
 const SavedLogin = Schema.NullishOr(Schema.Record(Schema.String, Schema.Unknown));
 const decodeSavedLogin = Schema.decodeUnknownEffect(SavedLogin);
 const decodeSavedLogins = Schema.decodeUnknownEffect(
-  Schema.Struct({ hosts: Schema.Record(Schema.String, Schema.Unknown) }),
+  Schema.Struct({
+    host: Schema.optional(Schema.Unknown),
+    token: Schema.optional(Schema.Unknown),
+    job_token: Schema.optional(Schema.Unknown),
+    hosts: Schema.optional(Schema.NullishOr(Schema.Record(Schema.String, Schema.Unknown))),
+  }),
 );
 
 /** `glab auth logout` keeps the entry and its `api_host`, and drops these. */
@@ -606,40 +620,49 @@ export const make = Effect.gen(function* () {
   const isFullPath = (directory: string) =>
     platform === "win32" ? /^(?:[a-z]:[\\/]|\\\\)/i.test(directory) : directory.startsWith("/");
   const xdgConfigHome = environment.XDG_CONFIG_HOME ?? "";
-  const configDirectories = (
-    environment.GLAB_CONFIG_DIR
-      ? [environment.GLAB_CONFIG_DIR]
-      : [
-          `${home}/.config/glab-cli`,
-          `${isFullPath(xdgConfigHome) ? xdgConfigHome : platformConfigHome}/glab-cli`,
-          ...systemConfigHomes
-            .split(platform === "win32" ? ";" : ":")
-            .map((directory) => `${directory}/glab-cli`),
-        ]
-  ).filter(isFullPath);
+  const configDirectories = environment.GLAB_CONFIG_DIR
+    ? [environment.GLAB_CONFIG_DIR]
+    : [
+        `${home}/.config/glab-cli`,
+        `${isFullPath(xdgConfigHome) ? xdgConfigHome : platformConfigHome}/glab-cli`,
+        ...systemConfigHomes
+          .split(platform === "win32" ? ";" : ":")
+          .map((directory) => `${directory}/glab-cli`),
+      ].filter(isFullPath);
 
   // Reads the file because `glab config get` lets GITLAB_API_HOST answer and contacts gitlab.com.
-  // The file holds tokens, so its errors are dropped unread.
+  // The file holds tokens, so its errors are dropped unread. Undefined means glab has no login for
+  // the host and would send it the top-level token, which `glab` keeps for its default host.
   const loginHost = Effect.fnUntraced(
-    function* (host: string) {
+    function* (host: string, cwd: string) {
       const hostname = host.replace(/:\d+$/, "");
       const usesEnvironmentToken = host === defaultGitLabHost && hasEnvironmentToken(environment);
-      if (hostname === host || usesEnvironmentToken || configDirectories.length === 0) return host;
+      if (!host.includes(":") || usesEnvironmentToken || configDirectories.length === 0)
+        return host;
       const text = yield* Effect.firstSuccessOf(
-        configDirectories.map((directory) => fileSystem.readFileString(`${directory}/config.yml`)),
-      );
+        configDirectories.map((directory) =>
+          fileSystem.readFileString(
+            `${isFullPath(directory) ? directory : `${cwd}/${directory}`}/config.yml`,
+          ),
+        ),
+      ).pipe(Effect.orElseSucceed(() => ""));
       const { parse } = yield* Effect.promise(() => import("yaml"));
       const saved = yield* Effect.try({
-        try: (): unknown => parse(text, { logLevel: "error" }),
+        try: (): unknown => parse(text, { logLevel: "error" }) ?? {},
         catch: () => "unreadable config" as const,
       });
-      const { hosts } = yield* decodeSavedLogins(saved);
-      const exact = yield* decodeSavedLogin(hosts[host]);
-      const login = yield* decodeSavedLogin(hosts[hostname]);
+      const config = yield* decodeSavedLogins(saved);
+      const exact = yield* decodeSavedLogin(config.hosts?.[host]);
+      const login = yield* decodeSavedLogin(config.hosts?.[hostname]);
       const reachesHost = typeof login?.api_host === "string" && hostOf(login.api_host) === host;
-      return !isLoggedIn(exact) && isLoggedIn(login) && reachesHost ? hostname : host;
+      if (isLoggedIn(exact)) return host;
+      if (isLoggedIn(login) && reachesHost) return hostname;
+      const isDefault =
+        host === defaultGitLabHost ||
+        (typeof config.host === "string" && hostOf(config.host) === host);
+      return isDefault || !(config.token || config.job_token) ? host : undefined;
     },
-    (effect, host) => Effect.orElseSucceed(effect, () => host),
+    (effect) => Effect.orElseSucceed(effect, () => undefined),
   );
 
   // With no host named, glab picks one from the checkout's remotes.
@@ -667,10 +690,22 @@ export const make = Effect.gen(function* () {
     input: Parameters<GitLabCli["Service"]["execute"]>[0],
     mapError: (error: VcsError) => GitLabCliError,
   ) {
-    const namedHosts = [input.host, input.callerNamedHost].filter((host) => host !== undefined);
+    const { args, host } = moveHostToEnvironment(input);
+    const savedHost = host === undefined ? undefined : yield* loginHost(host, input.cwd);
+    if (host !== undefined && savedHost === undefined) {
+      return yield* new GitLabCliAuthenticationError({
+        operation: "execute",
+        command: "glab",
+        cwd: input.cwd,
+        cause: "No glab login for this host",
+      });
+    }
+    const namedHosts = [host, savedHost, input.callerNamedHost].filter(
+      (named) => named !== undefined,
+    );
     const withholdToken =
       namedHosts.length > 0
-        ? namedHosts.some((host) => hostOf(host) !== defaultGitLabHost)
+        ? namedHosts.some((named) => hostOf(named) !== defaultGitLabHost)
         : hasEnvironmentToken(environment) && (yield* checkoutHasOtherHost(input.cwd));
     // The process error drops stderr, so note here which limit refused the request.
     let endpointOnly = false;
@@ -678,11 +713,11 @@ export const make = Effect.gen(function* () {
       .run({
         operation: "GitLabCli.execute",
         command: "glab",
-        args: input.args,
+        args,
         cwd: input.cwd,
         env: {
           // glab may otherwise prefer a different checkout remote.
-          ...(input.host === undefined ? {} : { GITLAB_HOST: input.host }),
+          ...(savedHost === undefined ? {} : { GITLAB_HOST: savedHost }),
           ...(withholdToken ? WITHOUT_ENVIRONMENT_TOKEN : {}),
         },
         classifyFailure: (stderr) => {
@@ -771,7 +806,6 @@ export const make = Effect.gen(function* () {
 
   return GitLabCli.of({
     execute,
-    loginHost,
     listMergeRequests: Effect.fn("GitLabCli.listMergeRequests")(function* (input) {
       const limit = input.limit ?? 20;
       let pageSize = limit;
@@ -912,14 +946,10 @@ export const make = Effect.gen(function* () {
     }),
     createRepository: Effect.fn("GitLabCli.createRepository")(function (input) {
       const { namespacePath, projectPath } = parseRepositoryPath(input.repository);
-      // glab rejects ports and IPv6 in --hostname but accepts them in GITLAB_HOST.
-      const useEnvironment = input.expectedHost?.includes(":");
-      const api =
-        input.expectedHost && !useEnvironment ? ["api", "--hostname", input.expectedHost] : ["api"];
+      const api = input.expectedHost ? ["api", "--hostname", input.expectedHost] : ["api"];
       // Pinning the default must not relax the checkout's environment-token precautions.
       const target = {
         cwd: input.cwd,
-        host: useEnvironment ? input.expectedHost : undefined,
         callerNamedHost: input.expectedHost === defaultGitLabHost ? undefined : input.expectedHost,
       };
       const namespaceId: Effect.Effect<number | null, GitLabCliError> = namespacePath
