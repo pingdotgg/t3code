@@ -1030,6 +1030,7 @@ export const layer = Layer.effect(
     // Releases whose write failed, retried on each poll. Keyed by run, not task: a later run
     // that fails before it marks the row must not replace the release the row still needs.
     const failedReleases = new Map<string, Effect.Effect<boolean>>();
+    // Startup recoveries whose write failed, by task id. A new run that takes the row drops its entry.
     const startupRetries = new Map<string, Effect.Effect<boolean>>();
     const releaseKey = (taskId: ScheduledTaskId, startedAtIso: string) =>
       `${taskId}:${startedAtIso}`;
@@ -2279,6 +2280,7 @@ export const layer = Layer.effect(
       if (stuck.length === 0) return;
       yield* Effect.forEach(
         stuck,
+        // Runs per interrupted row while the layer builds, so a span each adds nothing.
         Effect.fnUntraced(function* (initial: ScheduledTaskRow) {
           const recover = Effect.fnUntraced(function* (row: ScheduledTaskRow) {
             const now = yield* localNow;
@@ -2387,7 +2389,10 @@ export const layer = Layer.effect(
           const result = yield* Effect.result(recover(initial));
           if (Result.isSuccess(result)) return;
           const { task_id: taskId, last_run_at: startedAt } = initial;
-          yield* Effect.logWarning("Task recovery failed", { taskId, cause: result.failure });
+          yield* Effect.logWarning("Could not recover interrupted schedule task run", {
+            taskId,
+            cause: result.failure,
+          });
           // A new run can claim the same timestamp while this retry waits for the writer.
           const retry = Effect.gen(function* () {
             const [row] = yield* sql<ScheduledTaskRow>`SELECT * FROM scheduled_tasks
