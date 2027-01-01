@@ -635,6 +635,31 @@ describe("pools", () => {
     },
   );
 
+  it("keeps an anonymous remote seat selected when the first environment's probe fails", () => {
+    const report = (usageLimits: NonNullable<ServerProvider["usageLimits"]>) => ({
+      ...laptop,
+      serverConfig: {
+        providers: [],
+        usageLimitSources: [
+          {
+            ...source,
+            endpoint: "http://hub:8317",
+            accounts: [{ id: "seat.json", driver: claude, usageLimits }],
+          },
+        ],
+      },
+    });
+    const first = EnvironmentId.make("env-a");
+    const healthy = report({ checkedAt, windows: [window] });
+    const input = new Map([
+      [first, healthy],
+      [EnvironmentId.make("env-b"), healthy],
+    ]);
+    const [selected] = collectLimitAccounts(input);
+    input.set(first, report({ checkedAt, windows: [], unavailable: { reason: "probeFailed" } }));
+    expect(collectLimitAccounts(input)).toMatchObject([{ key: selected?.key }]);
+  });
+
   it.each([
     ["an anonymous remote quota source once", "http://100.64.0.1:8320/quota", ["Gateway"]],
     [

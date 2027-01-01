@@ -357,19 +357,22 @@ const nativeRowKey = (
   provider: ServerProvider,
 ) => resolveKey(nativeReport(provider)) ?? `${environmentId}:${provider.instanceId}`;
 
-const hubRowKey = (
+function hubRowKeys(
   resolveKey: ReturnType<typeof accountKeyResolver>,
   environmentId: EnvironmentId,
   source: UsageLimitSourceSnapshot,
   account: UsageLimitSourceAccount,
-) =>
-  resolveKey(account) ??
-  JSON.stringify([
-    hubIdentity(environmentId, source),
-    account.driver,
-    account.id,
-    account.workspaceId,
-  ]);
+) {
+  const resolved = resolveKey(account);
+  const hub = resolved ? null : hubIdentity(environmentId, source);
+  const rowKey = resolved ?? JSON.stringify([hub, account.driver, account.id, account.workspaceId]);
+  // An anonymous remote seat can outlive the environment that first reported it.
+  const publicKey =
+    hub === source.endpoint
+      ? rowKey
+      : `${environmentId}:${source.id}:${account.id}${account.workspaceId ? `:${account.workspaceId}` : ""}`;
+  return { rowKey, publicKey };
+}
 
 // Source ids are environment-local, so only a remote endpoint names the same hub across environments.
 function hubIdentity(environmentId: EnvironmentId, source: UsageLimitSourceSnapshot): string {
@@ -449,7 +452,7 @@ export function collectLimitAccounts(
       route.sources.flatMap((source) =>
         source.accounts
           .filter(route.matches)
-          .map((account) => hubRowKey(resolveKey, route.environmentId, source, account)),
+          .map((account) => hubRowKeys(resolveKey, route.environmentId, source, account).rowKey),
       ),
     );
   const accounts = new Map<string, LimitAccount>();
@@ -554,8 +557,9 @@ export function collectLimitAccounts(
         : source.label;
       for (const account of source.accounts) {
         if (limitsNotice(account.usageLimits) !== null) continue;
-        merge(hubRowKey(resolveKey, environmentId, source, account), {
-          key: `${environmentId}:${source.id}:${account.id}${account.workspaceId ? `:${account.workspaceId}` : ""}`,
+        const { rowKey, publicKey } = hubRowKeys(resolveKey, environmentId, source, account);
+        merge(rowKey, {
+          key: publicKey,
           driver: account.driver,
           displayName: account.email ? null : hubAccountName(account),
           email: account.email,
@@ -650,7 +654,7 @@ export function unshownFailedHubAccounts(
     for (const source of presentation.serverConfig?.usageLimitSources ?? []) {
       for (const account of source.accounts) {
         if (limitsNotice(account.usageLimits) === null) {
-          shownRows.add(hubRowKey(resolveKey, environmentId, source, account));
+          shownRows.add(hubRowKeys(resolveKey, environmentId, source, account).rowKey);
         }
       }
     }
@@ -660,7 +664,7 @@ export function unshownFailedHubAccounts(
     for (const source of presentation.serverConfig?.usageLimitSources ?? []) {
       for (const account of source.accounts) {
         if (account.usageLimits.unavailable?.reason !== "probeFailed") continue;
-        const row = hubRowKey(resolveKey, environmentId, source, account);
+        const row = hubRowKeys(resolveKey, environmentId, source, account).rowKey;
         if (shownRows.has(row)) continue;
         shownRows.add(row);
         failed.set(account, account.email ?? hubAccountName(account));
