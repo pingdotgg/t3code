@@ -19,11 +19,14 @@ const runtimeVersionPolicy =
 const personalTeamBundleIdentifier = repoEnv.T3CODE_IOS_PERSONAL_TEAM_BUNDLE_ID?.trim();
 const IOS_BUNDLE_IDENTIFIER_PATTERN = /^[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+$/;
 
-// Compiled into the native project. Without a relay, Observe's native side could dispatch to
-// Expo's own ingest before observe.ts turns it off; `.invalid` never resolves (RFC 6761).
-const observeEndpointUrl = repoEnv.T3CODE_RELAY_URL?.trim()
-  ? new URL("/v1/mobile/observe", repoEnv.T3CODE_RELAY_URL.trim()).toString()
-  : "https://observe.invalid";
+const easProjectId = repoEnv.T3CODE_EAS_PROJECT_ID?.trim();
+// ObserveModule.OnCreate crashes on Android when extra.eas.projectId is missing, even with
+// dispatching disabled. Self-hosted builds pass an inert sentinel alongside `.invalid` (RFC 6761).
+const OBSERVE_DISABLED_PROJECT_ID = "00000000-0000-0000-0000-000000000000";
+const observeEndpointUrl =
+  easProjectId && repoEnv.T3CODE_RELAY_URL?.trim()
+    ? new URL("/v1/mobile/observe", repoEnv.T3CODE_RELAY_URL.trim()).toString()
+    : "https://observe.invalid";
 
 const fromRepoRoot = (relativePath: string) => `../../${relativePath}`;
 const androidAdaptiveForeground = "./assets/android-icon-foreground.png";
@@ -114,7 +117,6 @@ const hostedAppUrl = repoEnv.T3CODE_HOSTED_APP_URL?.trim();
 const hostedAppHost = hostedAppUrl ? new URL(hostedAppUrl).host : undefined;
 const appleTeamId = repoEnv.T3CODE_APPLE_TEAM_ID?.trim();
 // EAS builds and over-the-air updates belong to whoever publishes the app, so neither has a default.
-const easProjectId = repoEnv.T3CODE_EAS_PROJECT_ID?.trim();
 const easOwner = repoEnv.T3CODE_EAS_OWNER?.trim();
 const iosBundleIdentifier = isIosPersonalTeamBuild
   ? personalTeamBundleIdentifier!
@@ -505,7 +507,7 @@ const config: ExpoConfig = {
       tracesToken: repoEnv.EXPO_PUBLIC_OTLP_TRACES_TOKEN ?? null,
     },
     eas: {
-      ...(easProjectId ? { projectId: easProjectId } : {}),
+      projectId: easProjectId || OBSERVE_DISABLED_PROJECT_ID,
       observe: { endpointUrl: observeEndpointUrl },
     },
   },
