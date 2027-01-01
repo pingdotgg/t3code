@@ -2,7 +2,6 @@ import {
   defineSourceControlDriver,
   withOwnServices,
 } from "@t3tools/source-control-core/server/driver";
-import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import * as Effect from "effect/Effect";
@@ -16,65 +15,41 @@ import {
 import { definition, gitHost, remoteTarget } from "../shared/definition.ts";
 import * as CodeCommitCli from "./CodeCommitCli.ts";
 import * as Provider from "./AwsCodeCommitSourceControlProvider.ts";
+import * as RoleCredentials from "./roleCredentials.ts";
 import * as PullRequests from "./PullRequestProvider.ts";
 
 export const makeInstance = Effect.all({
   sourceControl: Provider.make,
   agentEnvironment: Effect.gen(function* () {
     const cli = yield* CodeCommitCli.CodeCommitCli;
-    const { git, process } = yield* SourceControlHost;
+    const { git } = yield* SourceControlHost;
+    const roleEnvironment = yield* RoleCredentials.make;
+    const clearedKeys = {
+      AWS_ACCESS_KEY_ID: Redacted.make(""),
+      AWS_SECRET_ACCESS_KEY: Redacted.make(""),
+      AWS_SESSION_TOKEN: Redacted.make(""),
+      AWS_SECURITY_TOKEN: Redacted.make(""),
+    };
     return Effect.fn("CodeCommit.agentEnvironment")(
       function* (cwd: string) {
         const { profile, region } = yield* cli.configuration;
         const remote = yield* git.resolvePrimaryRemoteName(cwd);
         const url = yield* git.readConfigValue(cwd, "remote." + remote + ".url");
         const target = url && remoteTarget(url);
-        if (!target) return {};
-        const inherited = yield* HostProcess.Environment;
-        const usesEnvironmentCredentials = profile
-          ? yield* process
-              .run({
-                operation: "CodeCommit.profileCredentialSource",
-                command: "aws",
-                cwd,
-                args: [
-                  "--no-cli-pager",
-                  "--no-cli-auto-prompt",
-                  "--profile",
-                  profile,
-                  "configure",
-                  "get",
-                  "credential_source",
-                ],
-                timeoutMs: 10000,
-                maxOutputBytes: 4096,
-                allowNonZeroExit: true,
-              })
-              .pipe(
-                Effect.map(
-                  (result) =>
-                    result.exitCode === 0 && result.stdout.trim().toLowerCase() === "environment",
-                ),
-                Effect.orElseSucceed(() => false),
-              )
-          : false;
-        const credential = (name: string) =>
-          usesEnvironmentCredentials ? (inherited[name] ?? "") : "";
+        if (!target) return profile ? clearedKeys : {};
         return {
           ...(profile
             ? {
                 AWS_PROFILE: Redacted.make(profile),
                 AWS_DEFAULT_PROFILE: Redacted.make(profile),
-                AWS_ACCESS_KEY_ID: Redacted.make(credential("AWS_ACCESS_KEY_ID")),
-                AWS_SECRET_ACCESS_KEY: Redacted.make(credential("AWS_SECRET_ACCESS_KEY")),
-                AWS_SESSION_TOKEN: Redacted.make(credential("AWS_SESSION_TOKEN")),
-                AWS_SECURITY_TOKEN: Redacted.make(credential("AWS_SECURITY_TOKEN")),
+                ...clearedKeys,
+                ...(yield* roleEnvironment(profile)),
               }
             : {}),
           AWS_REGION: Redacted.make(target.region || region),
         };
       },
-      Effect.orElseSucceed(() => ({})),
+      Effect.orElseSucceed(() => clearedKeys),
     );
   }),
   discovery: Effect.gen(function* () {

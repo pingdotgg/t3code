@@ -2,6 +2,8 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it, expect } from "@effect/vitest";
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import { SpawnExecutableResolution } from "@t3tools/shared/shell";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpClient from "effect/http/HttpClient";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Test from "@t3tools/source-control-testing/TestSourceControlHost";
 import * as Layer from "effect/Layer";
@@ -41,6 +43,12 @@ const pullRequest = {
 };
 function fixture(profile = "sandbox", stderr = "", region = "us-west-2") {
   const calls: (readonly string[])[] = [];
+  const sessions = [
+    { AccessKeyId: "assumed-1", Expiration: "2099-01-01T00:00:00Z" },
+    { AccessKeyId: "assumed-2", Expiration: "2099-01-01T00:00:00Z" },
+    { AccessKeyId: "parent", Expiration: "2099-01-01T00:00:00Z" },
+    { AccessKeyId: "expired", Expiration: "1970-01-01T00:00:00Z" },
+  ];
   const branches: string[] = [];
   const hostLayer = Test.layer({
     settings: {
@@ -58,10 +66,9 @@ function fixture(profile = "sandbox", stderr = "", region = "us-west-2") {
           return Effect.succeed(
             Test.processOutput(
               JSON.stringify({
-                AccessKeyId: "assumed",
+                ...sessions.shift(),
                 SecretAccessKey: "temporary",
                 SessionToken: "token",
-                Expiration: "2030-01-01T00:00:00Z",
               }),
             ),
           );
@@ -304,24 +311,42 @@ it.effect("distinguishes missing credentials from throttling and preserves safe 
   }),
 );
 
-it.effect(
-  "preserves environment credentials for refreshable role profiles and clears keys on failure",
-  () =>
-    Effect.gen(function* () {
-      for (const stderr of ["", "AssumeRole failed"]) {
-        const { instance, calls } = fixture("role", stderr);
-        const api = yield* instance;
-        const env: Readonly<Record<string, Redacted.Redacted<string>>> =
-          yield* api.agentEnvironment(cwd);
-        expect(Redacted.value(env.AWS_ACCESS_KEY_ID!)).toBe(stderr ? "" : "parent");
-        expect(Redacted.value(env.AWS_SECRET_ACCESS_KEY!)).toBe(stderr ? "" : "parent-secret");
-        expect(Redacted.value(env.AWS_SESSION_TOKEN!)).toBe("");
-        for (const args of calls) expect(args.join(" ")).toContain("--profile role");
-      }
-    }).pipe(
-      Effect.provideService(HostProcess.Environment, {
-        AWS_ACCESS_KEY_ID: "parent",
-        AWS_SECRET_ACCESS_KEY: "parent-secret",
-      }),
-    ),
+it.effect("keeps source keys out of agents and renews only the selected role", () =>
+  Effect.gen(function* () {
+    const { instance, calls } = fixture("role");
+    const api = yield* instance;
+    const env: Readonly<Record<string, Redacted.Redacted<string>>> =
+      yield* api.agentEnvironment(cwd);
+    expect(Redacted.value(env.AWS_ACCESS_KEY_ID!)).toBe("");
+    expect(Redacted.value(env.AWS_SECRET_ACCESS_KEY!)).toBe("");
+    expect(Redacted.value(env.AWS_SESSION_TOKEN!)).toBe("");
+    const url = Redacted.value(env.AWS_CONTAINER_CREDENTIALS_FULL_URI!);
+    const authorization = Redacted.value(env.AWS_CONTAINER_AUTHORIZATION_TOKEN!);
+    expect((yield* HttpClient.get(url)).status).toBe(403);
+    expect(calls.some((args) => args.includes("export-credentials"))).toBe(false);
+    for (const n of [1, 2]) {
+      const response = yield* HttpClient.get(url, { headers: { authorization } });
+      const session = yield* response.json;
+      expect(session).toEqual({
+        AccessKeyId: "assumed-" + n,
+        SecretAccessKey: "temporary",
+        Token: "token",
+        Expiration: "2099-01-01T00:00:00Z",
+      });
+      expect(calls.at(-1)?.join(" ")).toContain("--profile role");
+      expect(calls.at(-1)).toContain("export-credentials");
+    }
+    // Neither a source key nor an expired session can be served as a role.
+    for (const failure of ["source", "expired"]) {
+      const response = yield* HttpClient.get(url, { headers: { authorization } });
+      expect(response.status, failure).toBe(503);
+      expect(yield* response.text).toBe("");
+    }
+  }).pipe(
+    Effect.provide(FetchHttpClient.layer),
+    Effect.provideService(HostProcess.Environment, {
+      AWS_ACCESS_KEY_ID: "parent",
+      AWS_SECRET_ACCESS_KEY: "parent-secret",
+    }),
+  ),
 );

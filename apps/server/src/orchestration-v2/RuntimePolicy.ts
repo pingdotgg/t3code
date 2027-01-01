@@ -208,7 +208,13 @@ export const layerFromProjectStore: Layer.Layer<
           ),
           Effect.orElseSucceed(() => false),
           Effect.flatMap((instanceSetsToken) =>
-            instanceSetsToken ? Effect.succeed({}) : agentEnvironment.forCheckout(cwd),
+            agentEnvironment.forCheckout(cwd).pipe(
+              Effect.map((environment) => {
+                if (!instanceSetsToken) return environment;
+                const { GH_TOKEN: _, GITHUB_TOKEN: __, ...rest } = environment;
+                return rest;
+              }),
+            ),
           ),
         );
         const [workspace, environment] = yield* Effect.all([readWorkspace, readEnvironment], {

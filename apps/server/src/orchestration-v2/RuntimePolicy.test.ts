@@ -251,7 +251,7 @@ it.effect("leaves a provider instance's own GitHub token in charge of its agents
     const policy = yield* RuntimePolicy.RuntimePolicyV2;
     const thread = makeThread({ now: yield* DateTime.now, worktreePath: null });
     const turn = yield* policy.resolve({ thread, modelSelection });
-    assert.isUndefined(turn.environment);
+    assert.deepEqual(ProviderAdapter.runtimePolicyEnvironment(turn), { AWS_ACCESS_KEY_ID: "" });
   }).pipe(
     Effect.provide(
       layerWithPolicy(undefined, {
@@ -259,7 +259,10 @@ it.effect("leaves a provider instance's own GitHub token in charge of its agents
           AgentSourceControlEnvironment.AgentSourceControlEnvironment,
           AgentSourceControlEnvironment.AgentSourceControlEnvironment.of({
             forCheckout: Effect.fn("test.forCheckout")(function* () {
-              return yield* Effect.succeed({ GH_TOKEN: Redacted.make("work-token") });
+              return yield* Effect.succeed({
+                GH_TOKEN: Redacted.make("work-token"),
+                AWS_ACCESS_KEY_ID: Redacted.make(""),
+              });
             }),
           }),
         ),
