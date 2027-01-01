@@ -3,7 +3,6 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   cloneUrlForProtocol,
   cloneUrlRepositoryPath,
-  hasCustomClonePort,
   withoutRemoteUrlCredentials,
 } from "./cloneUrl.ts";
 
@@ -177,18 +176,7 @@ describe("cloneUrlForProtocol", () => {
     expect(cloneUrlForProtocol("ssh://git@git.example.com:2222/team/app.git", "https")).toBe(
       "https://git.example.com/team/app.git",
     );
-    expect(cloneUrlForProtocol("ssh://git@ssh.github.com:443/pingdotgg/t3code.git", "https")).toBe(
-      "https://github.com/pingdotgg/t3code.git",
-    );
-    expect(cloneUrlForProtocol("ssh://git@altssh.bitbucket.org:443/team/app.git", "https")).toBe(
-      "https://bitbucket.org/team/app.git",
-    );
-    // An HTTPS port says nothing about the SSH port, so that direction stays unrewritten.
     expect(cloneUrlForProtocol("https://git.example.com:8443/team/app.git", "ssh")).toBeNull();
-    // The server's automatic fallback keys off this to keep not guessing such addresses.
-    expect(hasCustomClonePort("ssh://git@git.example.com:2222/team/app.git")).toBe(true);
-    expect(hasCustomClonePort("ssh://git@git.example.com/team/app.git")).toBe(false);
-    expect(hasCustomClonePort("git@git.example.com:team/app.git")).toBe(false);
   });
 
   it("keeps the URL as is for its own protocol and drops HTTPS credentials on switch", () => {

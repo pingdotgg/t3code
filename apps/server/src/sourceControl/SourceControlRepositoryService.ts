@@ -200,8 +200,7 @@ function fallbackClone(
   const protocol = cloneUrlProtocol(prepared.cloneUrl);
   if (protocol === "ssh") {
     if (input.protocol === "ssh") return null;
-    // An automatic retry must not guess the HTTPS address of a custom-port SSH remote;
-    // that rewrite is only offered as an explicit choice in the dialog.
+    // A custom SSH port leaves the HTTPS address a guess, so only the user may choose it.
     const url =
       prepared.repository?.sshUrl === prepared.cloneUrl
         ? prepared.repository.url

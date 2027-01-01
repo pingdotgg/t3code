@@ -343,6 +343,16 @@ it.effect("does not retry over HTTPS when the caller asked for SSH", () =>
   }),
 );
 
+it.effect("does not retry over a guessed HTTPS address when the SSH port is custom", () =>
+  Effect.gen(function* () {
+    const remoteUrl = "ssh://git@git.example.com:2222/team/app.git";
+    const urls: Array<string> = [];
+    yield* Effect.flip(cloneInTemporaryDirectory(rejectingSsh(urls), { remoteUrl }));
+
+    assert.deepStrictEqual(urls, [remoteUrl]);
+  }),
+);
+
 function rejectingHttps(
   calls: Array<{ readonly url: string; readonly env: NodeJS.ProcessEnv | undefined }>,
 ) {
