@@ -56,6 +56,7 @@ import * as WslImagePaste from "./WslImagePaste.ts";
 import { makeAltMenuTap } from "./AltMenuTap.ts";
 import { linuxTrayHostAvailable } from "./LinuxTrayHost.ts";
 import { watchMacKeyHold } from "./MacKeyHold.ts";
+import { makeStrayMacMouseMoveCheck } from "./StrayMacMouseMove.ts";
 import { makeQuitShortcutHandler } from "./QuitHold.ts";
 import { copyContextMenuImage } from "./ContextMenuImage.ts";
 import { installMainWindowRemoteRequestHeaderPolicy } from "./RemoteRequestHeaders.ts";
@@ -1180,6 +1181,14 @@ export const make = Effect.gen(function* () {
           event.preventDefault();
         }
       });
+      if (environment.platform === "darwin") {
+        const isStrayMove = makeStrayMacMouseMoveCheck(() =>
+          Electron.screen.getCursorScreenPoint(),
+        );
+        targetWindow.webContents.on("before-mouse-event", (event, input) => {
+          if (isStrayMove(input)) event.preventDefault();
+        });
+      }
       targetWindow.webContents.on("input-event", (_event, input) => {
         if (targetWindow.isDestroyed()) return;
         if (input.type === "mouseDown" || input.type === "mouseWheel") altMenuTap?.disarm();
@@ -1464,6 +1473,7 @@ export const make = Effect.gen(function* () {
       {
         desktopOrigin: getDesktopOrigin(environment.isDevelopment),
         mainWebContentsId: window.webContents.id,
+        appVersion: environment.appVersion,
         clerkFrontendApiHostname: DesktopClerk.desktopClerkFrontendApiHostname,
         devServerOrigin: Option.getOrUndefined(
           Option.map(environment.devServerUrl, (url) => url.origin),

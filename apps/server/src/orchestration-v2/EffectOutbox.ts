@@ -32,6 +32,7 @@ import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
+import type * as Statement from "effect/sql/Statement";
 
 import { forkParked } from "../serverActivation.ts";
 
@@ -299,6 +300,10 @@ export interface EffectOutboxV2Shape {
   readonly enqueue: (
     effects: ReadonlyArray<PendingOrchestrationEffectV2>,
   ) => Effect.Effect<void, EffectOutboxError>;
+  /** The statements of `enqueue`, for a caller that sends them with its own. */
+  readonly prepareEnqueue: (
+    effects: ReadonlyArray<PendingOrchestrationEffectV2>,
+  ) => Effect.Effect<ReadonlyArray<Statement.Statement<unknown>>, EffectOutboxError>;
   readonly get: (
     effectId: string,
   ) => Effect.Effect<Option.Option<OrchestrationEffectV2>, EffectOutboxError>;
@@ -459,6 +464,7 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
         SELECT DISTINCT effect_type FROM orchestration_v2_effect_outbox
         WHERE thread_id = ${settled.thread_id} AND status = 'pending'
       `.pipe(
+        NodeSqliteClient.readOnly,
         Effect.map((pending) => [
           ...new Set(
             [settled, ...pending].map(({ effect_type }): EffectLane =>
@@ -563,11 +569,18 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
               AND COALESCE(json_extract(candidate.payload_json, '$.restoreFiles'), 1) = 0
               AND active.effect_type = 'checkpoint.capture'
             )
-            -- A provider can hold a steer for minutes (Cursor while subagents run); Stop must
-            -- not wait for it. A steer the interrupt overtakes is requeued as unread.
+            -- A provider can hold a steer for minutes (Cursor while subagents run, or until the
+            -- user answers its question); Stop and that answer must not wait for it, nor for a
+            -- title queued behind it. A steer the interrupt overtakes is requeued as unread.
             AND NOT (
-              candidate.effect_type = 'provider-turn.interrupt'
-              AND active.effect_type = 'provider-turn.steer'
+              candidate.effect_type IN ('provider-turn.interrupt', 'runtime-request.respond')
+              AND (
+                active.effect_type = 'provider-turn.steer'
+                OR (
+                  active.effect_type = 'provider-session.apply-thread-title'
+                  AND active.status = 'pending'
+                )
+              )
             )
         )
       `;
@@ -604,61 +617,67 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
         WHERE status = 'pending' AND updated_at > ${nowIso}
       `;
 
+    const prepareEnqueue = Effect.fnUntraced(
+      function* (effects: ReadonlyArray<PendingOrchestrationEffectV2>) {
+        const now = yield* DateTime.now;
+        const nowIso = DateTime.formatIso(now);
+        const statements: Array<Statement.Statement<unknown>> = effects.map(
+          (effect) => sql`
+            INSERT INTO orchestration_v2_effect_outbox (
+              effect_id,
+              command_id,
+              thread_id,
+              effect_type,
+              payload_json,
+              status,
+              attempt_count,
+              available_at,
+              created_at,
+              updated_at
+            )
+            VALUES (
+              ${effect.id},
+              ${effect.commandId},
+              ${effect.threadId},
+              ${effect.request.type},
+              ${encodeRequest(effect.request)},
+              'pending',
+              0,
+              ${DateTime.formatIso(effect.availableAt ?? now)},
+              ${nowIso},
+              ${nowIso}
+            )
+            ON CONFLICT(effect_id) DO NOTHING
+          `,
+        );
+        // A purge runs only after the thread's earlier jobs, so the mark holds until they are done.
+        for (const purge of effects) {
+          if (purge.request.type !== "thread-content.purge") continue;
+          statements.push(sql`
+            UPDATE orchestration_v2_effect_outbox
+            SET deleted_thread_cleanup = 1
+            WHERE thread_id = ${purge.threadId}
+              AND status IN ('pending', 'running')
+              AND effect_type IN (
+                'scheduled-tasks.cleanup', 'terminal.cleanup', 'preview.cleanup',
+                'attachment.cleanup', 'thread-content.purge'
+              )
+          `);
+        }
+        return statements;
+      },
+      Effect.mapError((cause) => new EffectOutboxError({ operation: "enqueue", cause })),
+    );
+
     const service: EffectOutboxV2Shape = {
       enqueue: Effect.fn("EffectOutbox.enqueue")(
         function* (effects) {
-          const now = yield* DateTime.now;
-          const nowIso = DateTime.formatIso(now);
-          yield* Effect.forEach(
-            effects,
-            (effect) => sql`
-              INSERT INTO orchestration_v2_effect_outbox (
-                effect_id,
-                command_id,
-                thread_id,
-                effect_type,
-                payload_json,
-                status,
-                attempt_count,
-                available_at,
-                created_at,
-                updated_at
-              )
-              VALUES (
-                ${effect.id},
-                ${effect.commandId},
-                ${effect.threadId},
-                ${effect.request.type},
-                ${encodeRequest(effect.request)},
-                'pending',
-                0,
-                ${DateTime.formatIso(effect.availableAt ?? now)},
-                ${nowIso},
-                ${nowIso}
-              )
-              ON CONFLICT(effect_id) DO NOTHING
-            `,
-            { concurrency: 1, discard: true },
-          );
-          // A purge runs only after the thread's earlier jobs, so the mark holds until they are done.
-          yield* Effect.forEach(
-            effects.filter((effect) => effect.request.type === "thread-content.purge"),
-            (purge) => sql`
-              UPDATE orchestration_v2_effect_outbox
-              SET deleted_thread_cleanup = 1
-              WHERE thread_id = ${purge.threadId}
-                AND status IN ('pending', 'running')
-                AND effect_type IN (
-                  'scheduled-tasks.cleanup', 'terminal.cleanup', 'preview.cleanup',
-                  'attachment.cleanup', 'thread-content.purge'
-                )
-            `,
-            { concurrency: 1, discard: true },
-          );
+          yield* sql.batch(yield* prepareEnqueue(effects));
           // EventSink owns the corresponding post-commit notification.
         },
         Effect.mapError((cause) => new EffectOutboxError({ operation: "enqueue", cause })),
       ),
+      prepareEnqueue,
       get: (effectId) =>
         sql<EffectRow>`
           SELECT *

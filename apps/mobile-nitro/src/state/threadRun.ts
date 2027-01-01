@@ -52,6 +52,7 @@ import { randomUUID } from "../platform/native.ts";
 import {
   clearDraftAttachments,
   type DraftAttachment,
+  attachmentImportKeysAtom,
   draftAttachmentKeysAtom,
   draftImportsPending,
   draftPastePending,
@@ -436,7 +437,11 @@ function exitQueuedRunEdit(ref: ThreadRef, edit: QueuedRunEdit) {
 
 const unsentDraftKeysAtom = Atom.make((get) => {
   if (!get(composerDraftsReadyAtom) || !get(reviewCommentsReadyAtom)) return [];
-  const keys = new Set([...get(draftAttachmentKeysAtom), ...get(reviewCommentThreadKeysAtom)]);
+  const keys = new Set([
+    ...get(draftAttachmentKeysAtom),
+    ...get(attachmentImportKeysAtom),
+    ...get(reviewCommentThreadKeysAtom),
+  ]);
   for (const [key, draft] of Object.entries(get(composerDraftsAtom))) {
     if (!isEmptyComposerDraft(draft)) keys.add(key);
   }
@@ -484,12 +489,11 @@ export function installMovedThreadDrafts(): () => void {
 export function beginQueuedRunEdit(ref: ThreadRef, edit: QueuedRunEdit) {
   const key = threadKey(ref);
   if (isQueuedRunEditSaving(ref)) return;
-  const previous = queuedRunEdits.get(key);
-  // The queue's row for the open edit asks again; that edit keeps what was typed and attached.
-  if (previous?.runId === edit.runId) return;
+  // Only Save or Cancel ends an edit, so asking again, from its own row or another message's,
+  // keeps what was typed and attached.
+  if (queuedRunEdits.get(key) !== null) return;
   globalVoiceSession.cancel(key);
   clearQueuedEditExitNotice(ref);
-  if (previous !== null) discardEditDraft(ref, previous.runId);
   discardEditDraft(ref, edit.runId);
   const referenced = new Set(
     collectComposerContextReferences(edit.originalText).map((reference) => reference.contextId),
@@ -576,7 +580,7 @@ export async function saveQueuedRunEdit(
       msg`Remove attachments until there are at most ${{ max: PROVIDER_SEND_TURN_MAX_ATTACHMENTS }}.`,
     );
   }
-  // Switching edits would discard the draft and its files while the upload is in flight.
+  // Cancelling would discard the draft and its files while the upload is in flight.
   const finish = queuedRunEdits.startSave(key);
   if (finish === null) return null;
   const uploaded = await uploadAttachmentsForSend(ref.environmentId, added).catch(

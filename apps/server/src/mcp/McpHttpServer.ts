@@ -1,5 +1,6 @@
 import * as NodeHttpServerRequest from "@effect/platform-node/NodeHttpServerRequest";
 import { graphemePrefix } from "@t3tools/shared/graphemes";
+import { hasThreadLinks } from "@t3tools/shared/threadLinks";
 import * as Cache from "effect/Cache";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
@@ -73,7 +74,7 @@ import {
   MAX_REPORTED_DEPTH,
   toolOutcome,
 } from "../telemetry/ProviderDimensions.ts";
-import { advertisedJsonSchema } from "./advertisedJsonSchema.ts";
+import { advertisedJsonSchema, linkOnlyParameters } from "./advertisedJsonSchema.ts";
 import * as McpClientInput from "./McpClientInput.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as McpToolAccess from "./McpToolAccess.ts";
@@ -249,6 +250,10 @@ const trackToolReplies = (
 const normalizeMcpHttpResponse = (
   response: HttpServerResponse.HttpServerResponse,
 ): HttpServerResponse.HttpServerResponse => {
+  // Progress must reach the agent as it is sent; compression can hold an event stream back.
+  if (response.body._tag === "Stream") {
+    return HttpServerResponse.setHeader(response, "cache-control", "no-store, no-transform");
+  }
   const bodyIsEmpty =
     response.body._tag === "Empty" ||
     (response.body._tag === "Uint8Array" && response.body.contentLength === 0) ||
@@ -855,8 +860,9 @@ const decodeJsonText = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.U
  */
 const advertisedArgumentsOnly = (tool: Tool.Any) => {
   const { properties } = advertisedJsonSchema(tool);
-  const accepted = new Set(Predicate.isObject(properties) ? Object.keys(properties) : []);
-  const acceptedText = [...accepted].join(", ") || "none";
+  const advertised = Predicate.isObject(properties) ? Object.keys(properties) : [];
+  const accepted = new Set([...advertised, ...linkOnlyParameters(tool)]);
+  const acceptedText = advertised.join(", ") || "none";
   const targetSchema =
     tool.name === "delegate_task" && Predicate.isObject(properties) ? properties.target : undefined;
   const acceptedTarget =
@@ -1355,6 +1361,14 @@ const exitFailureCode = (cause: Cause.Cause<unknown>): string | undefined => {
   return undefined;
 };
 
+// A peer returns the error code but keeps its lookup hints. Only classify what the caller knows.
+const missingThreadMode = (args: unknown, localEnvironmentId: string | undefined) => {
+  if (!Predicate.isObject(args) || typeof args.threadId !== "string") return "unknown";
+  if (args.threadId === localEnvironmentId || args.threadId === args.environmentId)
+    return "environment_id";
+  return hasThreadLinks(args.threadId) ? "thread_link" : "unknown";
+};
+
 /** Tool analytics must never include IDs, prompts or free text. */
 const withToolAnalytics =
   /* Request instrumentation already owns the span; keep this helper in that context. */
@@ -1417,7 +1431,7 @@ const withToolAnalytics =
             isInputTargetHandoff(tool, args) ||
             hasAction(RESULT_TARGET_ACTIONS, tool, args);
           const outcome = toolOutcome(result, failure.code);
-          // Client credentials (no calling thread) report an unknown caller.
+          // Client credentials (no calling thread) report an unknown provider and how they connected.
           const scope = Option.getOrUndefined(
             yield* Effect.serviceOption(McpInvocationContext.McpInvocationContext),
           );
@@ -1439,9 +1453,10 @@ const withToolAnalytics =
             const route = failure.linked || scope?.client?.linked ? "linked" : "local";
             outcome.errorCode = `orchestration_error_${route}_${failure.stage}`;
           }
-          // Agents call status, read, and preview tools in tight loops, so an
-          // event per successful call floods analytics. Only failures count there.
-          if (!handoff && outcome.outcome === "ok") return;
+          // Count a forwarded read once, at the caller. Keep inbound failures for diagnosis.
+          const read = tool === "t3_thread_read";
+          const inbound = scope?.client?.linked === true;
+          if (!handoff && outcome.outcome === "ok" && (!read || inbound)) return;
           const providers = Option.isSome(registry) ? yield* registry.value.getProviders : [];
           // Only handoff tools pay for thread lookups; the rest report the
           // caller's provider from the credential.
@@ -1455,6 +1470,7 @@ const withToolAnalytics =
               )
             : [];
           const targets = yield* Effect.forEach(targetIds, shellOf);
+          const mcpClient = yield* Effect.serviceOption(McpSchema.McpServerClient);
           for (const properties of agentToolProperties({
             tool,
             providers,
@@ -1462,6 +1478,16 @@ const withToolAnalytics =
             ...(invocation === undefined
               ? {}
               : { callerProviderInstanceId: invocation.providerInstanceId }),
+            ...(scope?.client === undefined
+              ? {}
+              : {
+                  callerClient: inbound
+                    ? "linked"
+                    : Option.getOrUndefined(mcpClient)?.clientInfo.name ===
+                        McpInvocationContext.CLI_CLIENT_NAME
+                      ? "cli"
+                      : "mcp_client",
+                }),
             ...(caller === undefined || invocation === undefined
               ? {}
               : {
@@ -1473,9 +1499,17 @@ const withToolAnalytics =
                 }),
             targets: targets.filter((thread) => thread !== null),
             outcome,
-            ...(handoff
-              ? { settings: handoffSettings(tool, args, result?.structuredContent) }
-              : {}),
+            settings: read
+              ? {
+                  delivery: inbound ? "inbound" : failure.linked ? "linked" : "local",
+                  mode:
+                    outcome.errorCode === "thread_not_found"
+                      ? (failure.missingThread ?? missingThreadMode(args, scope?.environmentId))
+                      : undefined,
+                }
+              : handoff
+                ? handoffSettings(tool, args, result?.structuredContent)
+                : {},
             durationMs,
           })) {
             yield* analytics.value.record("mcp.tool.invoked", properties);
@@ -1890,6 +1924,31 @@ export const layerInProcessMcpServer = McpServer.middleware<{
   { global: true },
 ).pipe(Layer.provideMerge(McpServer.McpServer.layer));
 
+// Well under the 60 s idle timeout of the MCP TypeScript SDK and the 120 s of Grok Build's.
+const PROGRESS_INTERVAL = Duration.seconds(30);
+const isProgressToken = Schema.is(McpSchema.ProgressToken);
+
+/**
+ * Secret cards, clones and device boots can take many minutes, while some MCP clients drop a call
+ * that stays silent. A call whose client asked for progress reports it until the call ends.
+ */
+const layerProgressHeartbeat = McpServer.middleware(
+  Effect.map(McpServer.McpServer, (server) => (effect, { method, requestContext }) => {
+    const progressToken = requestContext.requestMetadata?.progressToken;
+    if (method !== "tools/call" || !isProgressToken(progressToken)) return effect;
+    let progress = 0;
+    const heartbeat = Effect.suspend(() =>
+      server.notifications["notifications/progress"]({ progressToken, progress: ++progress }),
+    ).pipe(Effect.delay(PROGRESS_INTERVAL), Effect.forever);
+    return Effect.acquireUseRelease(
+      Effect.forkChild(heartbeat, { startImmediately: true }),
+      () => effect,
+      Fiber.interrupt,
+    );
+  }),
+  { global: true },
+);
+
 export const layerMcpTransport = <RA, RE, RR>(registrations: Layer.Layer<RA, RE, RR>) =>
   McpServer.layerHttp({
     name: "T3 Code",
@@ -1897,7 +1956,7 @@ export const layerMcpTransport = <RA, RE, RR>(registrations: Layer.Layer<RA, RE,
     path: MCP_HTTP_PATH,
     protocols: mcpProtocols,
     allowSessionTermination: true,
-    registrations,
+    registrations: Layer.merge(registrations, layerProgressHeartbeat),
   }).pipe(Layer.provide(layerMcpAuthMiddleware));
 
 /** Every tool the T3 MCP server advertises. AgentContextBudget.test.ts measures this set. */
@@ -2077,7 +2136,11 @@ const registerToolCall = Effect.fn("McpHttpServer.registerToolCall")(function* (
             ),
           })
           .pipe(
-            Effect.provideService(McpSchema.McpServerClient, client),
+            // The outer call already reports progress for this request's token.
+            Effect.provideService(McpSchema.McpServerClient, {
+              ...client,
+              requestMetadata: undefined,
+            }),
             Effect.provideService(McpInvocationContext.McpInvocationContext, invocation),
             Effect.catch(
               (
