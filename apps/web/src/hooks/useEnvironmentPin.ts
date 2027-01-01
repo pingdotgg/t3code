@@ -42,7 +42,7 @@ export function handleHighlightedPinKeyDown<T>(
   if (!item) return;
   event.preventDefault();
   event.stopPropagation();
-  onToggle(item);
+  if (!event.repeat) onToggle(item);
 }
 
 export function useSetEnvironmentPinned() {
