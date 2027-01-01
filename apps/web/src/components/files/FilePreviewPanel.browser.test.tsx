@@ -1,4 +1,4 @@
-import { DEFAULT_THEMES, preloadHighlighter } from "@pierre/diffs";
+import { DEFAULT_THEMES, preloadHighlighter, VirtualizedFile } from "@pierre/diffs";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ProjectReadFileError, type ProjectReadFileResult } from "@t3tools/contracts/project";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -432,6 +432,52 @@ describe("source file focus", () => {
     await vi.waitFor(() => expect(content.matches(":focus")).toBe(true));
     await userEvent.keyboard("xy");
     await vi.waitFor(() => expect(content.textContent).toContain("const bravo = 2;xy"));
+
+    // A hidden main window gets no frames, and typing in the pop-out must still show.
+    const held: FrameRequestCallback[] = [];
+    const frames = vi
+      .spyOn(window, "requestAnimationFrame")
+      .mockImplementation((callback) => held.push(callback));
+    using _frames = {
+      [Symbol.dispose]: () => {
+        frames.mockRestore();
+        for (const callback of held) callback(0);
+      },
+    };
+    // A frame requested before the window was hidden can still draw the first key.
+    await userEvent.keyboard("z");
+    await vi.waitFor(() => expect(content.textContent).toContain("const bravo = 2;xyz"));
+    await userEvent.keyboard("w");
+    await vi.waitFor(() => expect(content.textContent).toContain("const bravo = 2;xyzw"));
+  });
+
+  it("types without setting up the file viewer again on every key", async () => {
+    using _settings = setup();
+    await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["typescript"] });
+    const contents = "const server = 1;\n";
+    state.file = {
+      relativePath: "server.ts",
+      contents,
+      byteLength: contents.length,
+      truncated: false,
+    };
+    await using screen = await render(filePreview("server.ts"));
+    const editor = await vi.waitFor(() => {
+      const content = screen.container
+        .querySelector("diffs-container")
+        ?.shadowRoot?.querySelector<HTMLElement>('[data-content][contenteditable="true"]');
+      expect(content).toBeTruthy();
+      return content!;
+    });
+    await userEvent.click(editor.querySelector<HTMLElement>('[data-line="1"]')!);
+    await userEvent.keyboard("{End}a");
+    await vi.waitFor(() => expect(editor.textContent).toContain("const server = 1;a"));
+
+    using setOptions = vi.spyOn(VirtualizedFile.prototype, "setOptions");
+    await userEvent.keyboard("bcd");
+    await vi.waitFor(() => expect(editor.textContent).toContain("const server = 1;abcd"));
+    expect(state.optimistic?.contents).toBe("const server = 1;abcd\n");
+    expect(setOptions, "typing set up the file viewer again").not.toHaveBeenCalled();
   });
 
   it("does not undo a reload from disk back over the reloaded file", async () => {
@@ -637,7 +683,7 @@ describe("source file scroll", () => {
     using _style = { [Symbol.dispose]: () => style.remove() };
     await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["typescript"] });
     const contents = Array.from({ length: 2000 }, (_, i) => `const line${i} = ${i};`).join("\n");
-    const linkedFile = () => {
+    const linkedFile = (reveal = { line: 200, requestId: 1 }) => {
       state.file = {
         relativePath: "linked.ts",
         contents,
@@ -646,7 +692,7 @@ describe("source file scroll", () => {
       };
       return (
         <div style={{ height: 400, display: "flex", flexDirection: "column" }}>
-          {filePreview("linked.ts", null, { line: 200, requestId: 1 })}
+          {filePreview("linked.ts", null, reveal)}
         </div>
       );
     };
@@ -665,6 +711,19 @@ describe("source file scroll", () => {
 
     await vi.waitFor(() => expect(scroller()?.scrollTop).toBeGreaterThan(0));
     expect(scroller()?.scrollTop).toBe(9000);
+
+    // Another link to the open file moves it, also after an edit.
+    const row = (line: number) =>
+      document
+        .querySelector("diffs-container")
+        ?.shadowRoot?.querySelector<HTMLElement>(`[data-content] [data-line="${line}"]`);
+    const shown = Math.ceil(9000 / row(500)!.getBoundingClientRect().height) + 5;
+    await userEvent.click(row(shown)!);
+    await userEvent.keyboard("{End}x");
+    await vi.waitFor(() => expect(row(shown)?.textContent).toMatch(/;x$/));
+    await screen.rerender(linkedFile({ line: 100, requestId: 2 }));
+    await vi.waitFor(() => expect(row(100)?.hasAttribute("data-file-link-reveal")).toBe(true));
+    await vi.waitFor(() => expect(scroller()?.scrollTop).toBeLessThan(3000));
   });
 
   it("centers a linked line in a scrolled read-only file, and again when the viewer is rebuilt", async () => {
