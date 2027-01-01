@@ -956,7 +956,7 @@ describe("Spec: RPC Session, Wire Protocol, and Server Config Stream", () => {
           (c) => c.settings.defaultAutoPull === true,
           (c) => expect(c.settings.defaultAutoPull).toBe(true),
         ),
-        Story.advance("1 second"),
+        Story.advance("4 seconds"),
 
         Story.Host.configure(host, "bump provider checkedAt and serverTime", () => {
           nextServerTime = T1;
