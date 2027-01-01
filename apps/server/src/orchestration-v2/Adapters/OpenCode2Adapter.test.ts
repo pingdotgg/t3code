@@ -370,6 +370,10 @@ const openRequests = (
 ];
 const dirResp = (data: unknown) => ({ location: { directory: WORK }, data });
 const emptyShells = req("shell.list", "<any>", dirResp([]));
+const shellUnreported = (sessionID = SESSION) => [
+  ...req("message.list", "<any>", { data: [], cursor: {} }),
+  ...reqData("session.inbox.list", { sessionID }, []),
+];
 const shellOut = (output: string, cursor: number, size = cursor, q: unknown = "<any>") =>
   req("shell.output", q, dirResp({ output, cursor, size, truncated: false }));
 const shellInfo = (id: string, ov: Record<string, unknown> = {}) => ({
@@ -4010,7 +4014,9 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
               { id },
               { status: 404, body: { _tag: "ShellNotFoundError", id, message: "Not found" } },
             ),
-            ...(server === "exited" ? [...activeSeq(), ...dirModels(WORK)] : []),
+            ...(server === "exited"
+              ? [...shellUnreported(), ...activeSeq(), ...dirModels(WORK)]
+              : []),
             ...reqData("session.get", { sessionID: SESSION }, sessionInfo()),
             ...promptSeq(),
             execOk(),
@@ -4063,6 +4069,180 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       }),
   );
 
+  it.effect.each(["answered", "cut off", "unread"] as const)(
+    "[#70342] completes a command whose report was stored before the server exited: %s",
+    (report) =>
+      Effect.gen(function* () {
+        const id = "sh_done";
+        const stored = {
+          type: "synthetic",
+          text: `<background-result kind="shell" id="${id}" state="completed" command="sleep 1; echo done">\ndone\n\n</background-result>`,
+          metadata: {
+            source: "shell",
+            shellID: id,
+            jobID: id,
+            state: "completed",
+            truncated: false,
+            exit: 0,
+            outputLength: 5,
+          },
+        };
+        const gate = makeProviderReplayGate(["server-gone"]);
+        const { harness, thread, session } = yield* openResumed(
+          [
+            ...promptSeq("<any>", PROMPT_ID),
+            execStart(),
+            ...toolOk(
+              "call-shell",
+              "shell",
+              { command: "sleep 1; echo done", background: true },
+              [{ type: "text", text: "Launched" }],
+              { shellID: id },
+            ),
+            ...shellOut("", 0),
+            execOk(),
+            ev("session.execution.succeeded", { sessionID: "ses_unrelated" }, "server-gone"),
+            { type: "runtime_exit", status: "success" },
+            out("event.subscribe"),
+            ...emptyShells,
+            ...req(
+              "shell.get",
+              { id },
+              { status: 404, body: { _tag: "ShellNotFoundError", id, message: "Not found" } },
+            ),
+            ...req("message.list", "<any>", {
+              data: [
+                ...(report === "answered" ? [idleMsg("msg_idle_answer", "succeeded", 5)] : []),
+                ...(report === "unread"
+                  ? []
+                  : [{ id: "msg_report", time: { created: 4 }, sessionID: SESSION, ...stored }]),
+                idleMsg("msg_idle_launch", "succeeded", 3),
+                userMsg(PROMPT_ID, "hi"),
+              ],
+              cursor: {},
+            }),
+            ...(report === "unread"
+              ? reqData("session.inbox.list", { sessionID: SESSION }, [
+                  {
+                    id: "msg_report",
+                    sessionID: SESSION,
+                    time: { created: 4 },
+                    type: "synthetic",
+                    payload: { text: stored.text, metadata: stored.metadata },
+                    delivery: "steer",
+                  },
+                ])
+              : []),
+            ...(report === "answered" ? [] : activeSeq()),
+            ...dirModels(WORK),
+            ...reqData("session.get", { sessionID: SESSION }, sessionInfo()),
+            ...promptSeq(),
+            execOk(),
+          ],
+          { version: "2.2.1", replayGate: gate },
+        );
+        assert.equal((yield* thread.turn("hi")).terminal.status, "completed");
+        yield* session.awaitBackgroundTasks!({
+          providerThread: thread.currentProviderThread(),
+          taskIds: [id],
+          awaited: true,
+        });
+        gate.release("server-gone");
+        const settled = yield* harness.awaitEventOf(
+          "turn_item.updated",
+          (e) => e.turnItem.type === "command_execution" && e.turnItem.status !== "running",
+        );
+        assert.equal(settled.turnItem.status, "completed");
+        assert.equal(
+          settled.turnItem.type === "command_execution" ? settled.turnItem.exitCode : undefined,
+          0,
+        );
+        assert.equal((yield* thread.turn("hi")).terminal.status, "completed");
+        // Nothing else wakes an agent whose answer to the report never finished.
+        assert.deepEqual(
+          harness
+            .eventsOf("background_work.lost")
+            .flatMap((e) => e.tasks.map((task) => [task.taskId, task.awaited])),
+          report === "answered" ? [] : [[id, true]],
+        );
+      }),
+  );
+
+  it.effect("reports a command lost when its history read crosses the recovery deadline", () =>
+    Effect.gen(function* () {
+      const id = "sh_lost";
+      const gate = makeProviderReplayGate(["server-gone"]);
+      const reached = yield* Queue.unbounded<string>();
+      const { harness, thread, session } = yield* openResumed(
+        [
+          ...promptSeq(),
+          execStart(),
+          ...toolOk(
+            "call-shell",
+            "shell",
+            { command: "sleep 600", background: true },
+            [{ type: "text", text: "Launched" }],
+            { shellID: id },
+          ),
+          ...shellOut("", 0),
+          execOk(),
+          ev("session.execution.succeeded", { sessionID: "ses_unrelated" }, "server-gone"),
+          { type: "runtime_exit", status: "success" },
+          out("event.subscribe"),
+          ...emptyShells,
+          ...req(
+            "shell.get",
+            { id },
+            { status: 404, body: { _tag: "ShellNotFoundError", id, message: "Not found" } },
+          ),
+          ...shellUnreported(),
+          ...activeSeq(),
+        ],
+        {
+          version: "2.2.1",
+          replayGate: gate,
+          beforeResponse: (path) => {
+            const held = path.endsWith(`/shell/${id}`)
+              ? "3.5 seconds"
+              : path.endsWith("/message")
+                ? "1.8 seconds"
+                : undefined;
+            return held === undefined
+              ? Effect.void
+              : Queue.offer(reached, path).pipe(Effect.andThen(Effect.sleep(held)));
+          },
+        },
+      );
+      assert.equal((yield* thread.turn("hi")).terminal.status, "completed");
+      yield* session.awaitBackgroundTasks!({
+        providerThread: thread.currentProviderThread(),
+        taskIds: [id],
+        awaited: true,
+      });
+      gate.release("server-gone");
+      yield* Queue.take(reached);
+      yield* TestClock.adjust("3.5 seconds");
+      yield* Queue.take(reached);
+      yield* TestClock.adjust("1.8 seconds");
+      const lost = yield* harness.awaitEventOf("background_work.lost", () => true);
+      assert.deepEqual(
+        lost.tasks.map((task) => [task.taskId, task.awaited]),
+        [[id, true]],
+      );
+      yield* harness.awaitEventOf(
+        "turn_item.updated",
+        (e) => e.turnItem.type === "command_execution" && e.turnItem.status === "interrupted",
+      );
+      yield* harness.awaitEventOf(
+        "provider_thread.updated",
+        (e) => e.providerThread.pendingBackgroundTasks?.length === 0,
+      );
+      assert.isFalse(
+        yield* session.hasPendingBackgroundWorkForThread!(thread.currentProviderThread()),
+      );
+    }),
+  );
+
   it.effect("keeps a thread loaded until its recovered command is reported lost", () =>
     Effect.gen(function* () {
       const id = "sh_lost";
@@ -4081,6 +4261,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
             { id },
             { status: 404, body: { _tag: "ShellNotFoundError", id, message: "Not found" } },
           ),
+          ...shellUnreported(),
           ...req("session.active", undefined, { status: 503, body: { message: "Recovering" } }),
           ...activeSeq(),
         ],
@@ -6930,7 +7111,14 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
             { content: [], finish: undefined },
             [],
             // One inventory for the thread, then one for its subagent.
-            [...emptyShells, ...shellGone("sh_root"), ...shellGone("sh_child"), ...emptyShells],
+            [
+              ...emptyShells,
+              ...shellGone("sh_root"),
+              ...shellGone("sh_child"),
+              ...shellUnreported(SESSION),
+              ...shellUnreported(CHILD),
+              ...emptyShells,
+            ],
           ),
           ...dirModels(WORK),
           ...reqData("session.get", { sessionID: SESSION }, sessionInfo()),
