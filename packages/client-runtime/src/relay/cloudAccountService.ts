@@ -94,7 +94,7 @@ export interface CloudAccountHandlers<S extends CloudAccountSource> {
   }) => void;
   readonly onSignOutTransition?: () => void;
   /** Runs at once for every signed-in account the source names, before any cleanup or restore. */
-  readonly onAccountObserved?: (accountId: string) => void;
+  readonly onAccountObserved?: (accountId: string, source: S) => void;
   /** Releases credentials when the service stops observing a Clerk instance. */
   readonly detach: () => void;
 }
@@ -181,7 +181,7 @@ export function createCloudAccountService<S extends CloudAccountSource>(
   };
 
   const observe = (source: S, next: string | null) => {
-    if (next !== null) handlers.onAccountObserved?.(next);
+    if (next !== null) handlers.onAccountObserved?.(next, source);
     const previousState = state;
     if (previousState._tag === "Failed" && previousState.accountId === next) {
       generation += 1;
