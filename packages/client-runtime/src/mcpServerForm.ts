@@ -378,8 +378,8 @@ export function draftConfig(
 /**
  * Saves a draft that `draftProblem` accepts. T3's sign-in belongs to the server's address: a new one
  * would strand the old grant, out of reach of Sign out and Remove, and moving back would revive it.
- * So it goes first. The result is null, with nothing saved, when the server is removed meanwhile:
- * saving would add it back.
+ * So it goes first, unless another configuration uses it. The result is null, with nothing saved,
+ * when the server is removed meanwhile: saving would add it back.
  */
 export async function saveServerDraft(
   mode: McpServerFormMode,
@@ -417,10 +417,7 @@ export async function saveServerDraft(
     previous?.type === "http" &&
     (config.transport.type !== "http" || config.transport.url !== previous.url)
   ) {
-    const result = await signOut({
-      server: name,
-      ...(projectId === undefined ? {} : { removingFrom: projectId }),
-    });
+    const result = await signOut({ server: name, removingFrom: projectId ?? null });
     if (result._tag === "Failure") return { name, config, result };
     if (!hasServer(name)) return { name, config, result: null };
   }
