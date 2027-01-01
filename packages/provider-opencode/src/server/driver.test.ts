@@ -308,6 +308,39 @@ it.layer(layer)("OpenCodeDriver runtime selection", (it) => {
     }),
   );
 
+  it.effect("keeps OpenCode's output out of the log when it cannot ask which steers it read", () =>
+    Effect.gen(function* () {
+      const logged: Array<unknown> = [];
+      const logger = Logger.make(({ message, fiber }) => {
+        logged.push({ message, annotations: fiber.getRef(References.CurrentLogAnnotations) });
+      });
+      const instance = yield* create({}, noHttp).pipe(
+        Effect.provideService(OpenCodeRuntime.OpenCodeRuntime, {
+          ...openCode2Runtime,
+          startOpenCodeServerProcess: () =>
+            Effect.fail(
+              new OpenCodeRuntime.OpenCodeRuntimeError({
+                operation: "startOpenCodeServerProcess",
+                detail: "stderr: database is locked",
+              }),
+            ),
+        }),
+      );
+
+      const read = yield* readCutSteers(instance, [MessageId.make("message:cut")]).pipe(
+        Effect.provide(Logger.layer([logger], { mergeWithExisting: false })),
+      );
+
+      assert.deepStrictEqual(read, []);
+      assert.deepStrictEqual(logged, [
+        {
+          message: ["Could not check which steers OpenCode read."],
+          annotations: { errorTag: "OpenCodeRuntimeError" },
+        },
+      ]);
+    }),
+  );
+
   it.effect.each([
     { version: "2.3.0", enabled: false, config: '{"compaction":{"auto":true}}' },
     { version: "2.3.1", enabled: true, config: '{"compaction":{"background":false}}' },

@@ -8159,8 +8159,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       },
       // Startup waits for this, and it can start a server.
       Effect.timeout(REQUEST_REPLY_TIMEOUT),
-      Effect.catch((cause) =>
-        Effect.logWarning("Could not check which steers OpenCode read.", cause).pipe(Effect.as([])),
+      Effect.catch((error) =>
+        Effect.logWarning("Could not check which steers OpenCode read.").pipe(
+          Effect.annotateLogs({ errorTag: error._tag }),
+          Effect.as([]),
+        ),
       ),
     ),
     // The session borrows the instance's server for as long as it is open, so a
