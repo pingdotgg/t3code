@@ -9,6 +9,7 @@ import {
 } from "@t3tools/client-runtime/thread-widgets/pins";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import { isProviderNativeSubagentThread } from "@t3tools/contracts/orchestrationV2";
 import { T, useMessages } from "gt-react-native";
 import { useEffect, useState } from "react";
 import { View } from "react-native";
@@ -18,6 +19,7 @@ import { AppBar } from "../../components/ui/AppBar";
 import { AppText as Text } from "../../components/ui/AppText";
 import { useContentTopInset } from "../../components/ui/useBarInset";
 import { useAppActive } from "../../lib/appState";
+import { readThreadShell } from "../../state/entities";
 import { appendComposerDraftText, getComposerDraftSnapshot } from "../../state/use-composer-drafts";
 import { useOpenLinkedThread } from "../threads/useOpenLinkedThread";
 import { setWidgetLive, threadWidgets, useThreadWidgetPin, useWidgetLive } from "./threadWidgets";
@@ -106,16 +108,21 @@ function OpenWidget(props: { readonly threadRef: ScopedThreadRef; readonly pin: 
             onScreen={focused}
             onClose={leave}
             onDraft={(text) => {
-              const draftKey = scopedThreadKey(threadRef);
-              const written = getComposerDraftSnapshot(draftKey).text;
-              appendComposerDraftText(draftKey, written.trim() === "" ? text : `\n\n${text}`);
+              // The opened thread says why: it has a notice where the message box would be.
+              const shell = readThreadShell(threadRef);
+              const takesText = shell === null || !isProviderNativeSubagentThread(shell.source);
+              if (takesText) {
+                const draftKey = scopedThreadKey(threadRef);
+                const written = getComposerDraftSnapshot(draftKey).text;
+                appendComposerDraftText(draftKey, written.trim() === "" ? text : `\n\n${text}`);
+              }
               if (navigation.isFocused()) {
                 openThread({
                   environmentId: String(threadRef.environmentId),
                   threadId: String(threadRef.threadId),
                 });
               }
-              return true;
+              return takesText;
             }}
           />
         ) : null}

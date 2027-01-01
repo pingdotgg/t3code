@@ -2315,7 +2315,15 @@ export default function ChatView(props: ChatViewProps) {
   const draftAppMessageStable = useStableCallback((text: string) => {
     const inserted =
       composerRef.current?.insertTextAtEnd(text, { ensureLeadingBoundary: true }) === true;
-    if (inserted) scheduleComposerFocusStable();
+    if (inserted) {
+      scheduleComposerFocusStable();
+    } else {
+      toastManager.add({
+        type: "error",
+        title: gt`Unable to add to chat`,
+        description: gt`The chat isn't ready to accept input right now.`,
+      });
+    }
     return inserted;
   });
   const queuedRunsControlRef = useRef<QueuedRunsControlHandle>(null);

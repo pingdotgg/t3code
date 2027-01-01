@@ -7,6 +7,7 @@ import {
   type WidgetPin,
 } from "@t3tools/client-runtime/thread-widgets/pins";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import { isProviderNativeSubagentThread } from "@t3tools/contracts/orchestrationV2";
 import { msg } from "gt-i18n";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import { Text, View, type ViewRef } from "nitro-ui-renderer";
@@ -17,6 +18,8 @@ import { useIsFocused } from "../../lib/screenState.ts";
 import { currentAppState, onAppStateChange } from "../../platform/deviceSignals.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { readComposerDraft } from "../../state/composerDrafts.ts";
+import { appAtomRegistry } from "../../state/registry.ts";
+import { environmentThreadShells } from "../../state/threads.ts";
 import { KeyboardInset } from "../../ui/KeyboardInset.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { useBottomInset } from "../../ui/bottomInsets.ts";
@@ -135,14 +138,19 @@ function OpenWidget(props: {
             onScreen={focused}
             onClose={leave}
             onDraft={(text) => {
-              const written = readComposerDraft(scopedThreadKey(threadRef)).text;
-              queueComposerDraft(
-                threadRef,
-                written.trim() === "" ? text : `${written}\n\n${text}`,
-                "append",
-              );
+              // The opened thread says why: it has a notice where the message box would be.
+              const shell = appAtomRegistry.get(environmentThreadShells.threadShellAtom(threadRef));
+              const takesText = shell === null || !isProviderNativeSubagentThread(shell.source);
+              if (takesText) {
+                const written = readComposerDraft(scopedThreadKey(threadRef)).text;
+                queueComposerDraft(
+                  threadRef,
+                  written.trim() === "" ? text : `${written}\n\n${text}`,
+                  "append",
+                );
+              }
               if (navigation.isFocused()) openThreadLink(navigation, threadRef, threadRef);
-              return true;
+              return takesText;
             }}
           />
         ) : null}
