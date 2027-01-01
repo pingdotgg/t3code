@@ -542,7 +542,7 @@ export interface ChatComposerProps {
   composerDraftTarget: ScopedThreadRef | DraftId;
   environmentId: EnvironmentId;
   canOperateThread: boolean;
-  supportsComputerUse?: boolean;
+  prepareComputerUse?: (() => boolean) | undefined;
   attachmentUploadsCapabilityKnown: boolean;
   supportsAttachmentUploads: boolean;
   supportsQuestionAttachments: boolean;
@@ -808,7 +808,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     environmentId,
     embedded,
     canOperateThread,
-    supportsComputerUse,
+    prepareComputerUse,
     attachmentUploadsCapabilityKnown,
     supportsAttachmentUploads,
     supportsQuestionAttachments,
@@ -4171,6 +4171,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     }) !== "remote";
   // This is an editable request, never a grant. Only the local macOS picker can share a window.
   const requestComputerUse = useStableCallback((control: boolean) => {
+    if (!prepareComputerUse?.()) return;
     insertComposerTextAtEndStable(
       control
         ? "Use computer_use to request control of the Mac window I choose. "
@@ -5155,10 +5156,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         onOpenPicker={() => composerAttachInputRef.current?.click()}
         onPickFolder={canPickLocalFolder ? pickComposerFolderStable : undefined}
         onComputerUse={
-          supportsComputerUse &&
-          canPickLocalFolder &&
-          acceptsComposerText &&
-          !activePendingUserInput
+          prepareComputerUse && canPickLocalFolder && acceptsComposerText && !activePendingUserInput
             ? requestComputerUse
             : undefined
         }

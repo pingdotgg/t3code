@@ -549,6 +549,7 @@ it.effect("binds Mac window access to one live provider turn and honors view-onl
     const actions: string[] = [];
     let closed = 0;
     let grantControl = false;
+    let waitingFor: ThreadManagementService.ThreadManagementWaitInput | undefined;
     const turnEnded = yield* Deferred.make<void>();
     const sessionClosed = yield* Deferred.make<void>();
     const spawner = ChildProcessSpawner.make(() =>
@@ -602,8 +603,12 @@ it.effect("binds Mac window access to one live provider turn and honors view-onl
       Layer.provide(
         Layer.succeed(ThreadManagementService.ThreadManagementService, {
           ...threads,
-          waitForThread: () =>
-            Deferred.await(turnEnded).pipe(Effect.as({ threadId, run: null, timedOut: false })),
+          waitForThread: (input) => {
+            waitingFor = input;
+            return Deferred.await(turnEnded).pipe(
+              Effect.as({ threadId, run: null, timedOut: false }),
+            );
+          },
         }),
       ),
     );
@@ -636,6 +641,11 @@ it.effect("binds Mac window access to one live provider turn and honors view-onl
       expect((yield* call({ action: "click", x: 1, y: 1 })).isError).toBe(false);
       yield* Deferred.succeed(turnEnded, undefined);
       yield* Deferred.await(sessionClosed);
+      expect(waitingFor).toMatchObject({
+        threadId,
+        runId: McpToolAccessTestkit.liveThreadShell(threadId).activeRunId,
+        untilRunEnds: true,
+      });
       expect((yield* call({ action: "screenshot" })).isError).toBe(true);
       expect(actions).toEqual(["start", "screenshot", "start", "click"]);
     }).pipe(Effect.provide(tools));

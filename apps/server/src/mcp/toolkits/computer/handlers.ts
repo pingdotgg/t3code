@@ -126,6 +126,7 @@ export const layer = (executable: string) =>
               projectId: caller.projectId,
               threadId: caller.id,
               runId,
+              untilRunEnds: true,
               timeoutMs: 15 * 60 * 1000,
             })
             .pipe(

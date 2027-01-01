@@ -51,6 +51,23 @@ login nor a socket handshake authorizes an RPC. Check each method in
   Where the app asks the person, require their recorded one-use answer for that exact request
   and state. Never accept an adapter's substitute. Without elicitation keep hooks off.
 
+### Mac window sharing
+
+- The [desktop MCP tool](../../apps/server/src/mcp/toolkits/computer/handlers.ts)
+  requires orchestration access and the active run of a local parent thread.
+  Reject outside clients, linked callers and subagents. Bind the share to the
+  thread, provider session and run. A restart continuation needs a new grant.
+- A composer request selects the Mac for the draft. Only local approval and the
+  [system picker](../../native/computer-use/ComputerUse.swift) authorize sending
+  screenshots of one selected window to the model provider. Plan mode is view-only.
+- [Input](../../native/computer-use/WindowInput.swift) requires a separate opt-in
+  and macOS Accessibility permission. Refuse input during secure input or when
+  the focused window ID cannot be verified. Recheck focus before each keyboard
+  event because macOS delivers it to the process.
+- Stop, the end of the run, helper or server disconnect, two minutes of
+  inactivity or the 15-minute session limit ends sharing. Close the helper
+  even if the picker is still open.
+
 ### Desktop frontend selection
 
 Only the [native picker](../../apps/desktop/src/window/DesktopFrontendPicker.ts) may grant bridge access

@@ -1,5 +1,7 @@
+import { mSource } from "gt-i18n";
 import { describe, expect, it } from "vite-plus/test";
 
+import { resolveT3McpToolPresentation as localizedPresentation } from "./t3McpToolPresentationCopy.ts";
 import {
   T3_MCP_TOOL_NAMES,
   resolveT3McpSummaryAction,
@@ -7,6 +9,16 @@ import {
 } from "./t3McpToolPresentation.ts";
 
 describe("resolveT3McpToolPresentation", () => {
+  it("passes the computer use activity label to the client locale resolver", () => {
+    const labels: unknown[] = [];
+    localizedPresentation("computer_use", {}, (message, options) => {
+      const source = mSource(message, options);
+      labels.push(source);
+      return source;
+    });
+    expect(labels).toEqual(["Computer use"]);
+  });
+
   it("recognizes every T3 tool across provider prefixes and completion suffixes", () => {
     for (const tool of T3_MCP_TOOL_NAMES) {
       const presentation = resolveT3McpToolPresentation(tool);
