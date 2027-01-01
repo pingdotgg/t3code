@@ -10,6 +10,7 @@ import * as NodeOS from "node:os";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Builds FIFO paths outside Effect services.
 import * as NodePath from "node:path";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+import type { ApplicationStoredEvent } from "@t3tools/contracts/applicationEvent";
 import {
   defaultProviderContinuationIdentity,
   type ProviderInstance,
@@ -3760,6 +3761,7 @@ it.effect.each([
         updatedAt: now,
       });
       const answered = yield* Deferred.make<void>();
+      const changes = yield* PubSub.unbounded<ProjectEnrichment.ProjectEnrichmentChange>();
       const subscription = Effect.gen(function* () {
         if (scope === "thread") {
           return yield* subscribeOrchestrationV2Thread({
@@ -3768,7 +3770,6 @@ it.effect.each([
           }).pipe(Effect.as([]));
         }
         const events = yield* OrchestrationEventStore.OrchestrationEventStore;
-        const live = yield* Deferred.make<void>();
         const stream = yield* subscribeOrchestrationV2Shell({
           afterSequence: last!.sequence,
           requestCompletionMarker: true,
@@ -3785,7 +3786,7 @@ it.effect.each([
             readApplicationEvents: () => Stream.die("A cursor at the head has no events to replay"),
             streamProjectedApplicationEvents: (input) => {
               assert.equal(input.afterSequence, last!.sequence);
-              return Stream.fromEffectDrain(Deferred.succeed(live, undefined));
+              return Stream.fromEffectDrain(PubSub.shutdown(changes));
             },
           }),
         );
@@ -3794,7 +3795,6 @@ it.effect.each([
             item.kind === "synchronized" ? Deferred.succeed(answered, undefined) : Effect.void,
           ),
           Stream.map((item) => item.kind),
-          Stream.interruptWhen(Deferred.await(live)),
           Stream.runCollect,
         );
       });
@@ -3810,22 +3810,15 @@ it.effect.each([
         provideServiceOverride(ProjectStore.ProjectStoreV2, {
           listShells: () => Deferred.await(answered).pipe(Effect.as([project])),
         }),
-        (effect) =>
-          PubSub.unbounded<ProjectEnrichment.ProjectEnrichmentChange>().pipe(
-            Effect.flatMap((changes) =>
-              effect.pipe(
-                provideServiceOverride(ProjectEnrichment.ProjectEnrichmentService, {
-                  subscribeChanges: PubSub.subscribe(changes),
-                  getAvailable: () =>
-                    Effect.succeed({
-                      repositoryIdentity: identity,
-                      faviconPath: null,
-                      repositoryIdentityResolved: true,
-                    }),
-                }),
-              ),
-            ),
-          ),
+        provideServiceOverride(ProjectEnrichment.ProjectEnrichmentService, {
+          subscribeChanges: PubSub.subscribe(changes),
+          getAvailable: () =>
+            Effect.succeed({
+              repositoryIdentity: identity,
+              faviconPath: null,
+              repositoryIdentityResolved: true,
+            }),
+        }),
         Effect.exit,
       );
       // A snapshot load dies with "snapshot", so success means the resume replayed nothing.
@@ -3935,16 +3928,41 @@ it.effect(
 );
 
 // A failure after the marker would reset the client's backoff each time it resubscribed.
-it.effect(
-  "a shell at the head stays up while its metadata cannot be read, and catches up after",
-  () =>
+it.effect.each(["project metadata", "active subagents"] as const)(
+  "a shell at the head stays up while its %s cannot be read, and recovers that alone",
+  (broken) =>
     Effect.gen(function* () {
       const store = yield* OrchestrationEventStore.OrchestrationEventStore;
       const head = yield* store.latestApplicationSequence;
       const changes = yield* PubSub.unbounded<ProjectEnrichment.ProjectEnrichmentChange>();
-      const liveAfter: Array<number | undefined> = [];
-      const attempts: Array<number> = [];
-      let broken = true;
+      const subagentId = ThreadId.make("thread:head-subagent");
+      const transcript: ApplicationStoredEvent = {
+        sequence: head + 1,
+        commandId: null,
+        event: messageUpdatedEvent(
+          "event:head-subagent",
+          makeMessage(
+            subagentId,
+            MessageId.make("message:head-subagent"),
+            DateTime.makeUnsafe("2026-12-31T00:00:00.000Z"),
+            { role: "user", creationSource: "web", text: "delta" },
+          ),
+        ),
+      };
+      const live = yield* Deferred.make<(event: ApplicationStoredEvent) => boolean>();
+      let failing = true;
+      const attempts = { "project metadata": [] as number[], "active subagents": [] as number[] };
+      const read = <A>(what: keyof typeof attempts, value: A) =>
+        Effect.gen(function* () {
+          attempts[what].push(yield* Clock.currentTimeMillis);
+          if (failing && what === broken) {
+            return yield* new ProjectStore.ProjectStoreV2Error({
+              operation: what,
+              cause: "disk I/O error",
+            });
+          }
+          return value;
+        });
       const items = yield* Queue.unbounded<OrchestrationV2ShellStreamItem["kind"]>();
       const subscription = yield* subscribeOrchestrationV2Shell({
         afterSequence: head,
@@ -3954,33 +3972,32 @@ it.effect(
         Effect.provideService(OrchestrationEventStore.OrchestrationEventStore, {
           ...store,
           streamProjectedApplicationEvents: (input) => {
-            liveAfter.push(input.afterSequence);
-            return Stream.never;
+            assert.equal(input.afterSequence, head);
+            return Stream.fromEffectDrain(Deferred.succeed(live, input.filter!)).pipe(
+              Stream.concat(Stream.never),
+            );
           },
         }),
         provideServiceOverride(ThreadManagement.ThreadManagementService, {
-          listActiveSubagentThreadIds: () => Effect.succeed([]),
+          listActiveSubagentThreadIds: () =>
+            read("active subagents", [subagentId]).pipe(
+              Effect.mapError(
+                (cause) =>
+                  new Orchestrator.OrchestratorProjectionError({ threadId: subagentId, cause }),
+              ),
+            ),
         }),
         provideServiceOverride(ProjectStore.ProjectStoreV2, {
           listShells: () =>
-            Effect.gen(function* () {
-              attempts.push(yield* Clock.currentTimeMillis);
-              if (broken) {
-                return yield* new ProjectStore.ProjectStoreV2Error({
-                  operation: "list",
-                  cause: "disk I/O error",
-                });
-              }
-              return [
-                makeTestProjectShell({
-                  id: ProjectId.make("project:metadata"),
-                  title: "Metadata",
-                  workspaceRoot: "/tmp/metadata",
-                  createdAt: "2026-12-31T00:00:00.000Z",
-                  updatedAt: "2026-12-31T00:00:00.000Z",
-                }),
-              ];
-            }),
+            read("project metadata", [
+              makeTestProjectShell({
+                id: ProjectId.make("project:head"),
+                title: "Head",
+                workspaceRoot: "/tmp/head",
+                createdAt: "2026-12-31T00:00:00.000Z",
+                updatedAt: "2026-12-31T00:00:00.000Z",
+              }),
+            ]),
         }),
         provideServiceOverride(ProjectEnrichment.ProjectEnrichmentService, {
           subscribeChanges: PubSub.subscribe(changes),
@@ -3994,16 +4011,24 @@ it.effect(
         Effect.forkChild,
       );
       assert.equal(yield* Queue.take(items), "synchronized");
+      // The read that works lands at once, and live rows start without the other.
+      const publishes = yield* Deferred.await(live);
+      assert.equal(publishes(transcript), broken === "active subagents");
+      if (broken === "active subagents") assert.equal(yield* Queue.take(items), "snapshot");
+
       yield* TestClock.adjust("4 seconds");
       assert.isUndefined(subscription.pollUnsafe());
-      assert.deepEqual(liveAfter, [head]);
-      assert.deepEqual(attempts, [0, 1_000, 2_000, 4_000]);
+      assert.deepEqual(attempts[broken], [0, 1_000, 3_000]);
+      assert.equal(yield* Queue.size(items), 0);
 
-      broken = false;
-      yield* TestClock.adjust("4 seconds");
-      assert.equal(yield* Queue.take(items), "snapshot");
+      failing = false;
       yield* TestClock.adjust("1 minute");
-      assert.lengthOf(attempts, 5);
+      if (broken === "project metadata") assert.equal(yield* Queue.take(items), "snapshot");
+      assert.isFalse(publishes(transcript));
+      assert.deepEqual(
+        [attempts["project metadata"].length, attempts["active subagents"].length],
+        broken === "project metadata" ? [4, 1] : [1, 4],
+      );
       assert.isUndefined(subscription.pollUnsafe());
     }).pipe(Effect.scoped, Effect.provide(ReplayTestLayer)),
 );

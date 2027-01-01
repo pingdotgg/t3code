@@ -152,6 +152,7 @@ import * as PeerThreadRelay from "./peer/PeerThreadRelay.ts";
 import * as ThreadHandoff from "./peer/handoff/ThreadHandoff.ts";
 
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Base64 from "effect/encoding/Base64";
 import * as Effect from "effect/Effect";
@@ -163,7 +164,6 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
-import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
@@ -1849,10 +1849,10 @@ const ShellHost = Context.Reference<Effect.Effect<ShellHostIdentity> | undefined
   },
 );
 
-const SHELL_REST_MAX_RETRY_DELAY = Duration.seconds(30);
-const shellRestBackoff = Schedule.exponential("1 second").pipe(
+const SHELL_RECOVERY_MAX_DELAY = Duration.seconds(30);
+const shellRecoveryBackoff = Schedule.exponential("1 second").pipe(
   Schedule.modifyDelay(({ duration }) =>
-    Effect.succeed(Duration.min(duration, SHELL_REST_MAX_RETRY_DELAY)),
+    Effect.succeed(Duration.min(duration, SHELL_RECOVERY_MAX_DELAY)),
   ),
 );
 
@@ -2124,48 +2124,46 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
       headSequence: number,
       bootstrap: ReadonlyArray<OrchestrationV2ShellBootstrap>,
     ) => {
-      const loadRest = Effect.gen(function* () {
-        const [activeSubagentIds, loaded] = yield* Effect.all(
-          [
-            threadManagement.listActiveSubagentThreadIds(),
-            loadProjectMetadataSnapshot(headSequence),
-          ],
-          { concurrency: "unbounded" },
+      // The marker told the client it is synchronized, which resets its backoff: failing after it
+      // would have the client resubscribe several times a second. Live rows need neither read, so
+      // each retries here, and lands, on its own.
+      const warnOfFailure = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+        Effect.tapError(effect, (cause) =>
+          Effect.logWarning("Could not complete a shell that is already synchronized", { cause }),
         );
-        // Live events may have added subagents created meanwhile.
-        for (const threadId of activeSubagentIds) subagentThreadIds.add(threadId);
-        return resumedIdentityItems(loaded);
-      }).pipe(
-        Effect.tapError((cause) =>
-          Effect.logWarning("Could not read what a current shell may lack", { cause }),
-        ),
+      const addActiveSubagents = threadManagement.listActiveSubagentThreadIds().pipe(
+        Effect.map((threadIds) => {
+          // Live events may have added subagents created meanwhile.
+          for (const threadId of threadIds) subagentThreadIds.add(threadId);
+        }),
+        warnOfFailure,
+      );
+      const identities = loadProjectMetadataSnapshot(headSequence).pipe(
+        Effect.map(resumedIdentityItems),
+        warnOfFailure,
+        // oxlint-disable-next-line t3code/no-unbounded-retry -- ends with the subscription, which cannot report the failure; the backoff is capped
+        Effect.retry(shellRecoveryBackoff),
       );
       return Stream.concat(
         rpcInitialItems([...bootstrap, ...completionItems()]),
-        Stream.unwrap(
-          Effect.gen(function* () {
-            const rest = yield* Effect.result(loadRest);
-            if (Result.isSuccess(rest)) {
-              return composeShellStreamWithEnrichment({
-                initial: rest.success,
-                tail: liveFrom(headSequence),
-                enrichment: enrichmentRefreshes,
-              });
-            }
-            // The marker told the client it is synchronized, which resets its backoff: failing now
-            // would have it resubscribe several times a second. Live rows need neither read.
-            const retried = loadRest.pipe(
-              // oxlint-disable-next-line t3code/no-unbounded-retry -- ends with the subscription, which cannot report the failure; the backoff is capped
-              Effect.retry(shellRestBackoff),
-              Effect.delay("1 second"),
-            );
-            return composeShellStreamWithEnrichment({
-              initial: Stream.empty,
-              tail: liveFrom(headSequence),
-              enrichment: Stream.concat(Stream.unwrap(retried), enrichmentRefreshes),
-            });
-          }),
-        ),
+        composeShellStreamWithEnrichment({
+          initial: Stream.empty,
+          tail: Stream.unwrap(
+            Effect.gen(function* () {
+              // Live rows wait for one try: without the ids, each transcript update rebuilds a row.
+              const tried = yield* Deferred.make<void>();
+              yield* addActiveSubagents.pipe(
+                Effect.ensuring(Deferred.succeed(tried, undefined)),
+                // oxlint-disable-next-line t3code/no-unbounded-retry -- ends with the subscription; the backoff is capped
+                Effect.retry(shellRecoveryBackoff),
+                Effect.forkScoped,
+              );
+              yield* Deferred.await(tried);
+              return liveFrom(headSequence);
+            }),
+          ),
+          enrichment: Stream.concat(Stream.unwrap(identities), enrichmentRefreshes),
+        }),
       );
     };
 

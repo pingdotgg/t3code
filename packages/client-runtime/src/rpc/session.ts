@@ -306,12 +306,16 @@ export interface RpcSessionBootstrap {
   readonly httpAuthorization: PreparedConnection["httpAuthorization"];
   /** Marks that a shell subscription is about to ask. */
   readonly request: Effect.Effect<void>;
-  /** Completes once one has asked. Without a shell subscription none does. */
-  readonly requested: Effect.Effect<void>;
+  /** Whether one asked. The first caller waits a moment for one that is about to. */
+  readonly requested: Effect.Effect<boolean>;
   readonly receive: (bootstrap: OrchestrationV2ShellBootstrap) => Effect.Effect<void>;
   /** Fails when another environment answered. Stays pending on a server that sends none. */
   readonly received: Effect.Effect<OrchestrationV2ShellBootstrap, ConnectionAttemptError>;
 }
+
+// The shell usually asks while the socket opens. On a socket that replaced a live one, or while it
+// still reads its cache, it asks just after the session is up.
+const BOOTSTRAP_REQUEST_GRACE = "250 millis";
 
 export const makeRpcSessionBootstrap = Effect.fnUntraced(function* ({
   environmentId,
@@ -323,13 +327,20 @@ export const makeRpcSessionBootstrap = Effect.fnUntraced(function* ({
   const received = yield* Deferred.make<OrchestrationV2ShellBootstrap, ConnectionAttemptError>();
   const requested = yield* Deferred.make<void>();
   let requestedAtMs: number | undefined;
+  let waited = false;
   return {
     httpAuthorization,
     request: Effect.gen(function* () {
       requestedAtMs = yield* Clock.currentTimeMillis;
       yield* Deferred.succeed(requested, undefined);
     }),
-    requested: Deferred.await(requested),
+    requested: Effect.gen(function* () {
+      if (requestedAtMs === undefined && !waited) {
+        yield* Deferred.await(requested).pipe(Effect.timeoutOption(BOOTSTRAP_REQUEST_GRACE));
+        waited = true;
+      }
+      return requestedAtMs !== undefined;
+    }),
     receive: Effect.fnUntraced(function* (bootstrap) {
       if (bootstrap.environmentId !== environmentId) {
         yield* Deferred.fail(

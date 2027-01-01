@@ -243,6 +243,50 @@ describe("Spec: Command Permissions and Scope Enforcement", () => {
     },
   );
 
+  it.effect("waits for a shell subscription only once per socket", () => {
+    const box = Shell.bootstrapBox("env-permissions-no-shell");
+    const granted = [AuthOrchestrationOperateScope];
+    return Story.make({ name: "permissions-without-shell", hosts: [box] })(
+      Commands.connect(box),
+      Commands.prepareSession(box, granted),
+      Commands.startSession(box),
+      Story.settle(),
+      Story.advance("250 millis"),
+      Commands.expectSession(box, { permissions: granted, requests: 1 }),
+      // The clock stands still here, so another wait would never end.
+      Commands.expectSession(box, { permissions: granted, requests: 2, refresh: true }),
+
+      // A shell that comes later still answers.
+      Shell.open(box),
+      Shell.acceptSub(box),
+      Shell.pushBootstrap(box, { permissions: granted }),
+      Story.settle(),
+      Commands.expectSession(box, { permissions: granted, requests: 2, refresh: true }),
+    );
+  });
+
+  it.effect("a command moves its permission check to the socket that replaced its own", () => {
+    const box = Shell.bootstrapBox("env-permissions-replaced");
+    const method = WS_METHODS.scheduledTasksDelete;
+    return Story.make({ name: "permissions-socket-replaced", hosts: [box] })(
+      Shell.open(box),
+      Shell.acceptSub(box),
+      Commands.prepareSession(box, []),
+      Commands.authorizeInService(box, method, "start"),
+      Story.settle(),
+      Shell.reconnect(box, { minGeneration: 2 }),
+      Shell.acceptSub(box),
+      Shell.pushBootstrap(box, { permissions: [AuthOrchestrationOperateScope] }),
+      Shell.push(box, Shell.snapshot(1), Shell.synced()),
+      Shell.expectLive(box, { sequence: 1 }),
+      Story.settle(),
+      // Long enough for a check still on the first socket to give up on it and ask over HTTP.
+      Story.advance("2 seconds"),
+      Commands.authorizeInService(box, method, "allowed"),
+      Commands.expectSessionRequests(box, 0),
+    );
+  });
+
   it.effect("suspends authorize while initial /api/auth/session is still in flight", () => {
     const target = Commands.host("target", { label: "Target Host" });
 

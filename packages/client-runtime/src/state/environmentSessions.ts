@@ -101,9 +101,6 @@ const sameHttpAuthorization = (
   return false;
 };
 
-// The shell usually asks while the socket opens. On a socket that replaced a live one, or while it
-// still reads its cache, it asks just after the session is up.
-const SESSION_BOOTSTRAP_REQUEST_GRACE = "250 millis";
 // The answer usually came while the socket opened. A host too busy to send it may yet answer HTTP.
 const SESSION_BOOTSTRAP_TIMEOUT = "1 second";
 
@@ -119,9 +116,7 @@ const bootstrapSessionState = Effect.fnUntraced(function* (
     bootstrap === undefined ||
     prepared.descriptor?.capabilities.shellBootstrap !== true ||
     !sameHttpAuthorization(bootstrap.httpAuthorization, prepared.httpAuthorization) ||
-    Option.isNone(
-      yield* bootstrap.requested.pipe(Effect.timeoutOption(SESSION_BOOTSTRAP_REQUEST_GRACE)),
-    )
+    !(yield* bootstrap.requested)
   ) {
     return Option.none<AuthSessionState>();
   }
@@ -421,27 +416,38 @@ const make = Effect.gen(function* () {
               ) {
                 return Option.some(cached.state);
               }
-              const state = yield* fetchSessionStateWith(prepared, session, services);
-              const afterPrepared = yield* SubscriptionRef.get(entry.prepared);
-              const afterSession = yield* SubscriptionRef.get(entry.session);
-              const stillMatches =
-                Option.getOrNull(afterSession) === session &&
-                Option.isSome(afterPrepared) &&
-                sameHttpAuthorization(
-                  afterPrepared.value.httpAuthorization,
-                  prepared.httpAuthorization,
+              const stillMatches = Effect.gen(function* () {
+                const latest = Option.getOrUndefined(yield* SubscriptionRef.get(entry.prepared));
+                return (
+                  Option.getOrNull(yield* SubscriptionRef.get(entry.session)) === session &&
+                  latest !== undefined &&
+                  sameHttpAuthorization(latest.httpAuthorization, prepared.httpAuthorization)
                 );
-              if (stillMatches) {
+              });
+              const replaced = Stream.merge(
+                SubscriptionRef.changes(entry.session),
+                SubscriptionRef.changes(entry.prepared),
+              ).pipe(
+                Stream.filterEffect(() => Effect.map(stillMatches, (matches) => !matches)),
+                Stream.runHead,
+              );
+              // A replaced socket says nothing about the grants of the one that took over, and a
+              // failed request on it would refuse a command the new one allows.
+              const fetched = yield* Effect.raceFirst(
+                fetchSessionStateWith(prepared, session, services).pipe(Effect.asSome),
+                Effect.as(replaced, Option.none<AuthSessionState>()),
+              );
+              if (Option.isSome(fetched) && (yield* stillMatches)) {
                 yield* Ref.set(
                   entry.sessionState,
                   Option.some({
                     session,
                     httpAuthorization: prepared.httpAuthorization,
                     at: yield* Clock.currentTimeMillis,
-                    state,
+                    state: fetched.value,
                   }),
                 );
-                return Option.some(state);
+                return fetched;
               }
               return Option.none<AuthSessionState>();
             }),

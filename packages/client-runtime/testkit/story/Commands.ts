@@ -18,10 +18,12 @@ import {
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 import { expect } from "@effect/vitest";
 import * as Cause from "effect/Cause";
+import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
@@ -36,6 +38,7 @@ import {
   type EnvironmentStreamCommandRpcTag,
   type EnvironmentUnaryRpcTag,
 } from "../../src/rpc/client.ts";
+import * as EnvironmentSessions from "../../src/state/environmentSessions.ts";
 import { createCommandPermissions } from "../../src/state/commandPermissions.ts";
 import type { EnvironmentProject } from "../../src/state/models.ts";
 import { createPeerLinkEnvironmentAtoms } from "../../src/state/peerLinks.ts";
@@ -279,6 +282,38 @@ export const Commands = {
   prepareSession: (hostRef: HostRef, scopes: ReadonlyArray<AuthEnvironmentScope>): StoryStep =>
     doStep(`set HTTP session grants on ${hostRef.environmentId}`, (state) => {
       state.host(hostRef).setSessionOverride(exactGrant(scopes));
+    }),
+
+  /** The check every command makes, through the `EnvironmentSessions` service. */
+  authorizeInService: (hostRef: HostRef, method: string, phase: "start" | "allowed"): StoryStep =>
+    step(`${phase} EnvironmentSessions.authorize(${method})`, (state, ctx) =>
+      Effect.gen(function* () {
+        if (phase === "start") {
+          const sessions = Context.get(
+            state.runtimeContext(),
+            EnvironmentSessions.EnvironmentSessions,
+          );
+          // Until the service has seen the connection, the check would start on a later socket.
+          const seen = <A>(changes: Stream.Stream<Option.Option<A>>) =>
+            changes.pipe(Stream.filter(Option.isSome), Stream.runHead);
+          yield* seen(sessions.transportSession(hostRef.environmentId));
+          yield* seen(sessions.preparedConnection(hostRef.environmentId));
+          const fiber = yield* sessions
+            .authorize(hostRef.environmentId, method)
+            .pipe(Effect.forkScoped({ startImmediately: true }));
+          ctx.pendingAuth.set(hostRef.environmentId, fiber);
+          return;
+        }
+        yield* Fiber.join(
+          requireEntry(ctx.pendingAuth, hostRef.environmentId, "No pending authorize"),
+        );
+        ctx.pendingAuth.delete(hostRef.environmentId);
+      }),
+    ),
+
+  expectSessionRequests: (hostRef: HostRef, count: number): StoryStep =>
+    expectStep(`${count} /api/auth/session requests on ${hostRef.environmentId}`, (state) => {
+      expect(sessionRequestCount(state.host(hostRef))).toBe(count);
     }),
 
   /** Starts reading the session without waiting for it. */
