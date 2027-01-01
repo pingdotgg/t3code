@@ -28,7 +28,7 @@ import * as Semaphore from "effect/Semaphore";
 
 import { compressText } from "../native/textCompression";
 import * as MobileDatabase from "../persistence/mobile-database";
-import { whenLaunchRowsCommitted } from "../lib/launchPaintGate";
+import { whenLaunchPainted } from "../lib/launchPaintGate";
 import { waitUntilScrollIdle } from "../lib/list-scroll-activity";
 import {
   attachProjectFaviconDatabase,
@@ -223,6 +223,8 @@ export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* (
 ) {
   const database = yield* MobileDatabase.MobileDatabase;
   attachProjectFaviconDatabase(database);
+  // A list asks for its icons itself once it is there. Reading them all before that held up the app.
+  void launchFresh().then(() => projectFaviconDatabaseCache.hydrate());
   const encodeStoredShellSnapshot = makeStoredShellSnapshotEncoder({
     yieldToHost: yieldToScrollIdle,
   });
@@ -257,7 +259,6 @@ export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* (
   });
   // One machine at a time, so that the list can be scrolled and tapped in between.
   const fullShellReads = yield* Semaphore.make(1);
-  const configTurns = yield* Semaphore.make(1);
   const loadFullShell = (environmentId: EnvironmentId) =>
     Effect.promise(launchFresh).pipe(
       Effect.andThen(
@@ -320,7 +321,6 @@ export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* (
       const rows = startupShells.get(environmentId);
       startupShells.delete(environmentId);
       if (rows !== undefined && database.cacheRevision(environmentId, "shell") === 0) {
-        void projectFaviconDatabaseCache.hydrate();
         return rows === null
           ? Option.none<Persistence.CachedShellSnapshot>()
           : Option.some<Persistence.CachedShellSnapshot>({
@@ -329,8 +329,6 @@ export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* (
             });
       }
       const loaded = yield* loadStoredShell(environmentId);
-      // Icons show as they load; the rows must not wait for them.
-      void projectFaviconDatabaseCache.hydrate();
       if (Option.isSome(loaded) && !storedHomeRows.has(environmentId)) {
         storedHomeRows.add(environmentId);
         yield* addHomeRow(environmentId, loaded.value.shell, loaded.value.updatedAt).pipe(
@@ -455,7 +453,13 @@ export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* (
     loadServerConfig: Effect.fn("MobileEnvironmentCache.loadServerConfig")(
       function* (environmentId) {
         yield* Effect.promise(() => startupRead);
-        const load = serverConfigs.load(
+        // The home row has the settings that the first frame needs, and the connection its digest.
+        // All of them then load at once: a turn for each waits behind the redraws of a busy launch,
+        // which took over a second on a slow phone.
+        if (startupConfigDigest(environmentId) !== undefined) {
+          yield* Effect.promise(whenLaunchPainted);
+        }
+        return yield* serverConfigs.load(
           environmentId,
           loadDecodedCache({
             database,
@@ -467,11 +471,6 @@ export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* (
             select: (config) => config,
           }),
         );
-        if (startupConfigDigest(environmentId) === undefined) return yield* load;
-        // The home row has the settings that the first frame needs, and the connection its digest.
-        // One config per turn, so that the native views can say in between that the rows are there.
-        yield* Effect.promise(whenLaunchRowsCommitted);
-        return yield* yieldToHostTimer.pipe(Effect.andThen(load), configTurns.withPermit);
       },
     ),
     knownServerConfig: Effect.fn("MobileEnvironmentCache.knownServerConfig")(
