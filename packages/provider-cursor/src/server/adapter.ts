@@ -61,6 +61,7 @@ import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderS
 import * as McpProviderSession from "@t3tools/provider-core/server/mcpSession";
 import { makeCursorApprovals, T3_MCP_SERVER } from "./approvals.ts";
 import type { CursorEnabledPlugin } from "./enabledPlugins.ts";
+import { isCursorQuestionCall } from "./questions.ts";
 import { CursorDeliveredInstructions, type ToolAccess } from "./deliveredInstructions.ts";
 import {
   applyGoalControl,
@@ -1786,6 +1787,7 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
         }) {
           const { active } = input;
           const toolCall = active.toolCall;
+          if (isCursorQuestionCall(toolCall)) return;
           const now = yield* DateTime.now;
           const failed = input.completed && cursorToolFailed(toolCall);
           const status = !input.completed
@@ -3431,38 +3433,9 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
             invoked.flat(),
           );
         });
-        const resolveUserMessage = Effect.fnUntraced(function* (
-          turnInput: ProviderAdapter.ProviderAdapterTurnInput,
-          mcpServers: Record<string, McpServerConfig> | undefined,
-          promptAccess: ToolAccess | undefined,
-          interrupted: string | undefined,
-        ) {
-          const rawText = turnInput.message.text;
-          if (rawText.trim() === "/compress" && turnInput.message.attachments.length === 0) {
-            return {
-              message: "/compress",
-              prompt: undefined,
-              instructions: undefined,
-              runtimeInstructions: undefined,
-            };
-          }
-          const newText = yield* providerMessageTextWithAttachmentPaths({
-            text: yield* resolveCursorSkillText(
-              rawText,
-              turnInput.runtimePolicy.cwd ?? undefined,
-              turnInput.inlineContextLength,
-            ),
-            attachments: turnInput.message.attachments,
-            resolveAttachmentPath: host.resolveAttachmentPath,
-            resolveExtractedTextPath: host.resolveExtractedTextPath,
-          });
-          const prompt =
-            interrupted === undefined
-              ? newText
-              : `Your previous turn was interrupted and is missing from your history. Some of its work may already be done. Its request was:\n\n${interrupted}\n\nThe new message, which may continue or change that request:\n\n${newText}`;
-          const { text: userText, added: instructions } = told.prepare(prompt, promptAccess);
-          const images = yield* Effect.forEach(
-            turnInput.message.attachments.filter(isProviderNativeImageAttachment),
+        const readImages = (attachments: ReadonlyArray<ChatAttachment>) =>
+          Effect.forEach(
+            attachments.filter(isProviderNativeImageAttachment),
             (attachment: ChatAttachment) =>
               Effect.gen(function* () {
                 const path = host.resolveAttachmentPath(attachment);
@@ -3490,6 +3463,38 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
               }),
             { concurrency: 1 },
           );
+        const resolveUserMessage = Effect.fnUntraced(function* (
+          turnInput: ProviderAdapter.ProviderAdapterTurnInput,
+          mcpServers: Record<string, McpServerConfig> | undefined,
+          promptAccess: ToolAccess | undefined,
+          captain: boolean,
+          interrupted: string | undefined,
+        ) {
+          const rawText = turnInput.message.text;
+          if (rawText.trim() === "/compress" && turnInput.message.attachments.length === 0) {
+            return {
+              message: "/compress",
+              prompt: undefined,
+              instructions: undefined,
+              runtimeInstructions: undefined,
+            };
+          }
+          const newText = yield* providerMessageTextWithAttachmentPaths({
+            text: yield* resolveCursorSkillText(
+              rawText,
+              turnInput.runtimePolicy.cwd ?? undefined,
+              turnInput.inlineContextLength,
+            ),
+            attachments: turnInput.message.attachments,
+            resolveAttachmentPath: host.resolveAttachmentPath,
+            resolveExtractedTextPath: host.resolveExtractedTextPath,
+          });
+          const prompt =
+            interrupted === undefined
+              ? newText
+              : `Your previous turn was interrupted and is missing from your history. Some of its work may already be done. Its request was:\n\n${interrupted}\n\nThe new message, which may continue or change that request:\n\n${newText}`;
+          const { text: userText, added: instructions } = told.prepare(prompt, promptAccess);
+          const images = yield* readImages(turnInput.message.attachments);
           if (userText.length === 0 && images.length === 0) {
             return yield* new ProviderAdapter.ProviderAdapterProtocolError({
               driver: CursorAgentSdk.CURSOR_PROVIDER,
@@ -3504,6 +3509,7 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
               cursorSdkModelSelection(turnInput.modelSelection, adapterOptions.getModels?.() ?? []),
             ),
             runtimePolicy: turnInput.runtimePolicy,
+            pullRequestLinking: !captain,
           });
           // Resend only on a new/compacted/rewound conversation or when the instructions change.
           // They name the turn's model, so they stay on the prompt: changing the durable rule
@@ -3675,8 +3681,10 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
               const mcpServers = blocked.has(T3_MCP_SERVER)
                 ? undefined
                 : cursorMcpServers(mcpSession);
+              // A captain gets its own instructions and only T3's tools.
+              const captain = McpProviderSession.isCaptainSession(mcpSession);
               const access =
-                mcpServers === undefined
+                mcpServers === undefined || captain
                   ? undefined
                   : {
                       device: mcpSession?.capabilities?.has("device") === true,
@@ -3714,13 +3722,16 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
                           : { ...turnInput, message: { ...turnInput.message, text: goalPrompt } },
                         mcpServers,
                         durable ? undefined : access,
+                        captain,
                         carried,
                       );
               const compacted = resume === undefined && prompt === undefined;
               // Every inline server goes only here, read again each turn: Cursor checks an agent's own
               // servers against team MCP policy on every run, even when a send replaces them.
               const turnMcpServers: Record<string, McpServerConfig> = {
-                ...(yield* resolveWorkspaceMcpServers(turnInput.runtimePolicy, environment)),
+                ...(captain
+                  ? {}
+                  : yield* resolveWorkspaceMcpServers(turnInput.runtimePolicy, environment)),
                 ...mcpServers,
               };
               for (const name of blocked) delete turnMcpServers[name];
@@ -3763,6 +3774,7 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
                     return handleInteractionUpdate(context, update);
                   },
                   ...(agent.policy.asksApproval ? { onToolApproval: turnApprovals.decide } : {}),
+                  onQuestion: turnApprovals.askQuestions,
                   onBackgroundShell: (shell) => onBackgroundShell(turnInput, shell),
                   onGoal,
                   onStartupPhase: (phase) => (starting ? emitStartupPhase(phase) : Effect.void),
@@ -4237,12 +4249,13 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
                   detail: "Grok Build steer requires non-empty text.",
                 });
               }
+              const images = yield* readImages(turnInput.message.attachments);
               // The agent answers a steer with new steps in the same run.
               context.answerPasses = 0;
               const outcome =
                 context.run.steer === undefined
                   ? "revert_to_followup"
-                  : yield* context.run.steer(text);
+                  : yield* context.run.steer(text, images);
               if (outcome === "complete_delivered") {
                 yield* emitProviderEvent({
                   type: "steer.updated",

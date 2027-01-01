@@ -6,7 +6,7 @@ Existing Cursor SDK settings and threads carry over. The provider ID remains `cu
 
 ## Capabilities and limits
 
-Text can steer a turn. Attachments or mode changes restart it.
+Text and attachments can steer a turn. Mode changes restart it.
 
 ## Permission modes
 

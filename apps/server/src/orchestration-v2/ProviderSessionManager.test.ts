@@ -37,12 +37,14 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
 import * as PlatformError from "effect/PlatformError";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as Stream from "effect/Stream";
+import * as Tracer from "effect/Tracer";
 import * as TestClock from "effect/testing/TestClock";
 import * as HttpServer from "effect/http/HttpServer";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -279,6 +281,23 @@ const layerGatedToolCallSweepProjectionStore = (sweeps: ToolCallSweepGate) =>
                 Effect.andThen(delegate.getThreadRecords(threadId, fields, filter)),
               )
             : delegate.getThreadRecords(threadId, fields, filter),
+      });
+    }),
+  ).pipe(Layer.provide(layerTestStores));
+
+const layerUnreadableThreadProjectionStore = (unreadable: Ref.Ref<boolean>) =>
+  Layer.effect(
+    ProjectionStore.ProjectionStoreV2,
+    Effect.gen(function* () {
+      const delegate = yield* ProjectionStore.ProjectionStoreV2;
+      return ProjectionStore.ProjectionStoreV2.of({
+        ...delegate,
+        getThread: (threadId) =>
+          Effect.flatMap(Ref.get(unreadable), (fails) =>
+            fails
+              ? Effect.fail(new ProjectionStore.ProjectionStoreReadError({ threadId }))
+              : delegate.getThread(threadId),
+          ),
       });
     }),
   ).pipe(Layer.provide(layerTestStores));
@@ -770,8 +789,10 @@ function layerTest(input: {
   readonly installationGateLayer?: Layer.Layer<ProviderInstallationGate.ProviderInstallationGate>;
   readonly portDiscoveryLayer?: Layer.Layer<PortScanner.PortDiscovery>;
   readonly commandOutputLayer?: Layer.Layer<CommandOutputHub.CommandOutputHub>;
+  readonly threadsUnreadable?: Ref.Ref<boolean>;
   readonly toolCallSweepGate?: ToolCallSweepGate;
   readonly projectionReadCount?: Ref.Ref<number>;
+  readonly projectionStoreLayer?: ReturnType<typeof layerCountingProjectionStore>;
   readonly fileSystemLayer?: Layer.Layer<FileSystem.FileSystem>;
 }) {
   const layerConfiguredEventSink =
@@ -914,9 +935,13 @@ function layerTest(input: {
           ...(input.toolCallSweepGate === undefined
             ? []
             : [layerGatedToolCallSweepProjectionStore(input.toolCallSweepGate)]),
+          ...(input.threadsUnreadable === undefined
+            ? []
+            : [layerUnreadableThreadProjectionStore(input.threadsUnreadable)]),
           ...(input.projectionReadCount === undefined
             ? []
             : [layerCountingProjectionStore(input.projectionReadCount)]),
+          ...(input.projectionStoreLayer === undefined ? [] : [input.projectionStoreLayer]),
           ...(input.fileSystemLayer === undefined ? [] : [input.fileSystemLayer]),
         ),
       ),
@@ -1862,6 +1887,47 @@ it.effect("ProviderSessionManagerV2 opens a duplicate session only once", () =>
         }),
       ),
     );
+  }),
+);
+
+it.effect("starts no agent whose role cannot be read", () =>
+  Effect.gen(function* () {
+    const state = yield* Ref.make(emptyState);
+    const threadsUnreadable = yield* Ref.make(false);
+    yield* Effect.gen(function* () {
+      const eventSink = yield* EventSink.EventSinkV2;
+      const idAllocator = yield* IdAllocator.IdAllocatorV2;
+      const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+      const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+      const create = Effect.fnUntraced(function* (name: string) {
+        const threadId = ThreadId.make(`thread-unreadable-role-${name}`);
+        const now = yield* DateTime.now;
+        yield* eventSink.write({
+          events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+        });
+        const providerSessionId = yield* idAllocator.allocate.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+          threadId,
+        });
+        return { threadId, providerSessionId, modelSelection, runtimePolicy };
+      });
+      const shared = yield* manager.open(yield* create("shared"));
+      const captain = yield* create("captain");
+
+      yield* Ref.set(threadsUnreadable, true);
+      const opened = yield* manager.open(captain).pipe(Effect.flip);
+      assert.equal(opened._tag, "ProviderSessionOpenError");
+      assert.equal((yield* Ref.get(state)).openCount, 1);
+      const attached = yield* shared
+        .ensureThread({ threadId: captain.threadId, modelSelection, runtimePolicy })
+        .pipe(Effect.flip);
+      assert.equal(attached._tag, "ProviderAdapterEnsureThreadError");
+      assert.isUndefined(yield* mcpSessions.read(captain.threadId));
+
+      yield* Ref.set(threadsUnreadable, false);
+      yield* manager.open(captain);
+      assert.equal((yield* Ref.get(state)).openCount, 2);
+    }).pipe(Effect.provide(layerTest({ state, idleTimeoutMs: 60_000, threadsUnreadable })));
   }),
 );
 
@@ -4542,6 +4608,177 @@ it.effect.each(["release", "idle unload", "detach"] as const)(
           Layer.merge(
             layerTest({ state, hasPendingBackgroundWork: Effect.succeed(true) }),
             layerTestDatabase,
+          ),
+        ),
+        Effect.scoped,
+      );
+    }),
+);
+
+it.effect(
+  "resuming a thread settles leftover subagents reading only their own provider threads",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const threadId = ThreadId.make("thread-leftover");
+      const childThreadId = ThreadId.make("thread-leftover-child");
+      const unlinkedChildThreadId = ThreadId.make("thread-leftover-unlinked-child");
+      const probedNativeIds: Array<string> = [];
+      const childReads: Array<unknown> = [];
+      const settleFailures: Array<unknown> = [];
+      // This span ends after every subagent's check, whether it settled, was skipped or failed.
+      const settled = yield* Deferred.make<void>();
+      const tracer = Tracer.make({
+        span: (options) => {
+          const span = new Tracer.NativeSpan(options);
+          if (options.name === "ProviderSessionManager.settleLeftoverSubagents") {
+            const end = span.end.bind(span);
+            span.end = (endTime, exit) => {
+              end(endTime, exit);
+              Deferred.doneUnsafe(settled, Effect.void);
+            };
+          }
+          return span;
+        },
+      });
+      const layerRecordingProjectionStore = Layer.effect(
+        ProjectionStore.ProjectionStoreV2,
+        Effect.gen(function* () {
+          const delegate = yield* ProjectionStore.ProjectionStoreV2;
+          return ProjectionStore.ProjectionStoreV2.of({
+            ...delegate,
+            getThreadRecords: (id, fields, filter) => {
+              if (id !== threadId && fields.some((field) => field === "providerThreads")) {
+                childReads.push({ threadId: id, providerThreadIds: filter?.providerThreadIds });
+              }
+              return delegate.getThreadRecords(id, fields, filter);
+            },
+          });
+        }),
+      ).pipe(Layer.provide(layerTestStores));
+      yield* Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const store = yield* ProjectionStore.ProjectionStoreV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const sql = yield* SqlClient.SqlClient;
+        const now = yield* DateTime.now;
+        const providerSessionId = ProviderSessionId.make("session-leftover");
+        const providerThread = (appThreadId: ThreadId, nativeThreadId: string) =>
+          makeProviderThread({
+            idAllocator,
+            threadId: appThreadId,
+            providerSessionId,
+            now,
+            nativeThreadId,
+          });
+        const parent = providerThread(threadId, "parent-native");
+        const childTarget = providerThread(childThreadId, "child-native-target");
+        const childObsolete = providerThread(childThreadId, "child-native-obsolete");
+        const unlinkedObsolete = providerThread(unlinkedChildThreadId, "unlinked-native-obsolete");
+        const targetSubagent = {
+          id: NodeId.make("task:target"),
+          childThreadId,
+          providerThreadId: childTarget.id,
+        };
+        const unlinkedSubagent = {
+          id: NodeId.make("task:unlinked"),
+          childThreadId: unlinkedChildThreadId,
+          providerThreadId: null,
+        };
+        yield* eventSink.write({
+          events: [
+            yield* makeThreadCreatedEvent({ idAllocator, threadId, now }),
+            yield* makeThreadCreatedEvent({ idAllocator, threadId: childThreadId, now }),
+            yield* makeThreadCreatedEvent({ idAllocator, threadId: unlinkedChildThreadId, now }),
+            ...[parent, childTarget, childObsolete, unlinkedObsolete].map((payload) => ({
+              id: EventId.make(`event:${payload.id}`),
+              type: "provider-thread.updated" as const,
+              threadId: payload.appThreadId!,
+              occurredAt: now,
+              payload,
+            })),
+            ...[targetSubagent, unlinkedSubagent].map((subagent) => ({
+              id: EventId.make(`event:${subagent.id}`),
+              type: "subagent.updated" as const,
+              threadId,
+              occurredAt: now,
+              payload: {
+                ...subagent,
+                threadId,
+                runId: null,
+                parentNodeId: NodeId.make("parent-node"),
+                origin: "provider_native" as const,
+                createdBy: "agent" as const,
+                driver: CODEX_DRIVER,
+                providerInstanceId: modelSelection.instanceId,
+                nativeTaskRef: null,
+                prompt: "Child work",
+                title: null,
+                model: null,
+                status: "running" as const,
+                result: null,
+                startedAt: now,
+                completedAt: null,
+                updatedAt: now,
+              },
+            })),
+          ],
+        });
+        // Reading either of these provider threads fails.
+        yield* sql`UPDATE orchestration_v2_projection_provider_threads
+        SET payload_json = '{"obsolete":true}'
+        WHERE provider_thread_id IN (${childObsolete.id}, ${unlinkedObsolete.id})`;
+
+        const runtime = yield* manager.open({
+          threadId,
+          providerSessionId,
+          modelSelection,
+          runtimePolicy,
+        });
+        yield* runtime.resumeThread({ providerThread: parent });
+        yield* Deferred.await(settled);
+
+        assert.deepEqual(settleFailures, []);
+        assert.deepEqual(childReads, [
+          { threadId: childThreadId, providerThreadIds: [childTarget.id] },
+        ]);
+        assert.deepEqual(probedNativeIds, ["child-native-target"]);
+        const { subagents } = yield* store.getThreadRecords(threadId, ["subagents"]);
+        assert.deepEqual(
+          subagents.map(({ id, status }) => ({ id, status })),
+          [
+            { id: targetSubagent.id, status: "completed" },
+            { id: unlinkedSubagent.id, status: "running" },
+          ],
+        );
+      }).pipe(
+        Effect.withTracer(tracer),
+        Effect.provide(
+          Layer.mergeAll(
+            layerTest({
+              state,
+              projectionStoreLayer: layerRecordingProjectionStore,
+              runtime: {
+                subagentOutcome: ({ nativeThreadId, startedAt }) =>
+                  Effect.sync(() => {
+                    probedNativeIds.push(nativeThreadId);
+                    return { status: "completed", completedAt: startedAt, result: "Done" };
+                  }),
+              },
+            }),
+            layerTestDatabase,
+            Logger.layer(
+              [
+                Logger.make(({ message }) => {
+                  const [name] = Array.isArray(message) ? message : [message];
+                  if (name === "orchestration-v2.leftover-subagent-settle-failed") {
+                    settleFailures.push(message);
+                  }
+                }),
+              ],
+              { mergeWithExisting: false },
+            ),
           ),
         ),
         Effect.scoped,
