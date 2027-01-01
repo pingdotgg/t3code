@@ -6,7 +6,9 @@ import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
@@ -16,6 +18,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 import { afterEach, vi } from "vite-plus/test";
 
+import * as ServerConfig from "../config.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import { ServerActivation } from "../serverActivation.ts";
@@ -366,9 +369,10 @@ it.effect.each([
   { worktreePath: "/worktree", expected: "/worktree" },
   { worktreePath: null, expected: "/project" },
   { worktreePath: "/cleaned-up", expected: "/project" },
+  { worktreePath: "leftovers", expected: "/project" },
 ])(
   "checks a bound thread's gate script in $expected when its worktree is $worktreePath",
-  ({ worktreePath, expected }) =>
+  ({ worktreePath: folder, expected }) =>
     Effect.gen(function* () {
       yield* TestClock.setTime(Date.parse("2026-11-01T08:00:00.000Z"));
       const gateCwds = yield* Queue.unbounded<string | undefined>();
@@ -404,6 +408,14 @@ it.effect.each([
           updated_at: "2026-11-01T08:00:00.000Z",
         })}`;
         const threadId = ThreadId.make("thread-gated");
+        let worktreePath = folder;
+        if (folder === "leftovers") {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const { worktreesDir } = yield* ServerConfig.ServerConfig;
+          worktreePath = path.join(worktreesDir, "repo", folder);
+          yield* fs.makeDirectory(path.join(worktreePath, "node_modules"), { recursive: true });
+        }
         yield* eventSink.write({
           events: [
             {
@@ -419,7 +431,7 @@ it.effect.each([
                 modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
                 runtimeMode: "full-access",
                 interactionMode: "default",
-                branch: null,
+                branch: folder === "leftovers" ? "feature" : null,
                 worktreePath,
                 activeProviderThreadId: null,
                 lineage: {

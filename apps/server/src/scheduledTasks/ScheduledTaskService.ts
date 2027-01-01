@@ -79,6 +79,7 @@ import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as DueHint from "../scheduling/DueHint.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
+import * as WorktreeRestore from "../workspace/restoreMissingWorktree.ts";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import {
   latestExecutedRun,
@@ -601,6 +602,7 @@ export const layer = Layer.effect(
     const readWebhookOrigin = yield* ScheduledTaskWebhookOrigin;
     const managedPolicy = yield* ManagedPolicy.ManagedPolicy;
     const processRunner = yield* Effect.serviceOption(ProcessRunner.ProcessRunner);
+    const findRemovedWorktree = yield* WorktreeRestore.makeFindRemovedWorktree();
     // Scratch, and a plain folder holding no repository, cannot hold a worktree; a plain
     // folder that holds repositories gets a task folder, as a hand-started thread does.
     // Checked at fire time too: rows saved before this fallback, or whose folder has
@@ -1561,7 +1563,15 @@ export const layer = Layer.effect(
           : task.workspaceStrategy.type === "existing_worktree"
             ? task.workspaceStrategy.worktreePath
             : null;
-      const cwd = worktreePath ?? root;
+      // A leftover folder can still start a shell. Only fall back for the gate's own
+      // checkout, not when a different repository in the task folder is missing.
+      const cwd =
+        thread !== null &&
+        root !== undefined &&
+        worktreePath !== null &&
+        Option.contains(yield* findRemovedWorktree(thread), worktreePath)
+          ? root
+          : worktreePath ?? root;
       if (cwd === undefined) return "Could not find the project folder for the gate script.";
       const shell = (yield* HostProcess.isWindows) ? "cmd.exe" : "/bin/sh";
       const runIn = (folder: string) =>
