@@ -42,40 +42,65 @@ enum AppleSpeechEngine {
     )
   }
 
+  private static func makeDictationTranscriber(for locale: Locale) -> DictationTranscriber {
+    DictationTranscriber(locale: locale, preset: .longDictation)
+  }
+
+  // Marks a locale `prepare` matched to DictationTranscriber. It travels in the tag because the Mac helper
+  // runs `prepare` and `transcribe` as separate processes.
+  private static let dictationSuffix = "-x-dictation"
+
   static func prepare(_ identifier: String) async throws -> String {
     try requireAvailable()
-    guard
-      let locale = await SpeechTranscriber.supportedLocale(
-        equivalentTo: Locale(identifier: identifier))
-    else {
-      throw Failure.unsupportedLocale(identifier)
+    let requested = Locale(identifier: identifier)
+    if let locale = await SpeechTranscriber.supportedLocale(equivalentTo: requested),
+      try await install(makeTranscriber(for: locale)) {
+      return locale.identifier(.bcp47)
     }
-    let transcriber = makeTranscriber(for: locale)
+    if let locale = await DictationTranscriber.supportedLocale(equivalentTo: requested),
+      try await install(makeDictationTranscriber(for: locale)) {
+      return locale.identifier(.bcp47) + dictationSuffix
+    }
+    throw Failure.unsupportedLocale(identifier)
+  }
+
+  /// Returns false when this device has no model for the transcriber's locale.
+  private static func install(_ transcriber: any SpeechModule) async throws -> Bool {
     switch await AssetInventory.status(forModules: [transcriber]) {
     case .installed:
-      break
+      return true
     case .supported, .downloading:
       if let request = try await AssetInventory.assetInstallationRequest(supporting: [transcriber]) {
         try await request.downloadAndInstall()
       }
+      return true
     case .unsupported:
-      throw Failure.unsupportedLocale(identifier)
+      return false
     @unknown default:
       throw Failure.unknownAssetStatus
     }
-    return locale.identifier(.bcp47)
   }
 
   static func transcribe(_ identifier: String, file: URL) async throws -> String {
     try requireAvailable()
     guard file.isFileURL else { throw CocoaError(.fileReadUnsupportedScheme) }
     let audioFile = try AVAudioFile(forReading: file)
-    let transcriber = makeTranscriber(for: Locale(identifier: identifier))
+    if identifier.hasSuffix(dictationSuffix) {
+      let locale = Locale(identifier: String(identifier.dropLast(dictationSuffix.count)))
+      return try await analyze(makeDictationTranscriber(for: locale), file: audioFile) { $0.text }
+    }
+    return try await analyze(makeTranscriber(for: Locale(identifier: identifier)), file: audioFile) { $0.text }
+  }
+
+  private static func analyze<M: SpeechModule>(
+    _ transcriber: M, file audioFile: AVAudioFile,
+    textOf: @escaping @Sendable (M.Result) -> AttributedString
+  ) async throws -> String where M.Results.Element == M.Result {
     let analyzer = SpeechAnalyzer(modules: [transcriber])
     let collector = Task { () throws -> [String] in
       var texts: [String] = []
       for try await result in transcriber.results where result.isFinal {
-        let text = String(result.text.characters).trimmingCharacters(in: .whitespacesAndNewlines)
+        let text = String(textOf(result).characters).trimmingCharacters(in: .whitespacesAndNewlines)
         if !text.isEmpty { texts.append(text) }
       }
       return texts

@@ -55,3 +55,15 @@ export function throwIfVoiceTranscriptionAborted(signal: AbortSignal): void {
     });
   }
 }
+
+/** The first language, in the user's order, that `prepare` has a model for; it answers null for the others. */
+export async function prepareFirstSupportedLocale<T>(
+  locales: Iterable<string>,
+  prepare: (locale: string) => Promise<T | null>,
+): Promise<T | null> {
+  for (const locale of locales) {
+    const prepared = await prepare(locale);
+    if (prepared !== null) return prepared;
+  }
+  return null;
+}

@@ -19,15 +19,6 @@ export function supportsAppleSpeechLocale(available: readonly string[], locale: 
   return available.some((candidate) => candidate.toLowerCase().split("-")[0] === language);
 }
 
-export function resolveAppleSpeechLocale(
-  available: readonly string[],
-  preference: string,
-  system: readonly string[],
-) {
-  if (supportsAppleSpeechLocale(available, preference)) return preference;
-  return system.find((locale) => supportsAppleSpeechLocale(available, locale)) ?? system[0];
-}
-
 function probeLocales() {
   if (!isMacHost() || locales.length > 0 || probe || !window.desktopBridge?.appleSpeech) return;
   probe = window.desktopBridge.appleSpeech

@@ -5,6 +5,7 @@ import { translatableMessage } from "@t3tools/client-runtime/errors";
 
 import {
   VoiceTranscriptionError,
+  prepareFirstSupportedLocale,
   throwIfVoiceTranscriptionAborted,
   type PreparedVoiceTranscription,
   type VoiceTranscriber,
@@ -95,23 +96,23 @@ async function prepareLocales(
   signal: AbortSignal,
 ): Promise<string> {
   throwIfVoiceTranscriptionAborted(signal);
-  let unsupported: VoiceTranscriptionError | undefined;
-  for (const locale of locales) {
-    try {
-      return await prepareLocale(native, locale, signal);
-    } catch (error) {
-      if (!isVoiceTranscriptionError(error) || error.code !== "unsupported-locale") throw error;
-      unsupported = error;
-    }
+  const supported = await prepareFirstSupportedLocale(locales, (locale) =>
+    prepareLocale(native, locale, signal),
+  );
+  if (supported === null) {
+    throw new VoiceTranscriptionError({
+      code: "unsupported-locale",
+      ...translatableMessage(msg("Voice transcription does not support any of your languages.")),
+    });
   }
-  throw unsupported!;
+  return supported;
 }
 
 async function prepareLocale(
   native: AppleSpeechModule,
   locale: string,
   signal: AbortSignal,
-): Promise<string> {
+): Promise<string | null> {
   let supportedLocale: string | null;
   try {
     supportedLocale = await native.prepareAppleSpeech(locale);
@@ -124,12 +125,6 @@ async function prepareLocale(
     );
   }
   throwIfVoiceTranscriptionAborted(signal);
-  if (supportedLocale === null) {
-    throw new VoiceTranscriptionError({
-      code: "unsupported-locale",
-      ...translatableMessage(msg("Voice transcription does not support any of your languages.")),
-    });
-  }
   return supportedLocale;
 }
 
