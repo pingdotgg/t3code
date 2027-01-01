@@ -3,7 +3,6 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
-import * as Result from "effect/Result";
 import type { PullRequestCheck, PullRequestCheckStatus } from "@t3tools/contracts/pullRequest";
 
 import * as AzureDevOpsCli from "./AzureDevOpsCli.ts";
@@ -328,139 +327,48 @@ describe("policy checks", () => {
       }),
   );
 
-  it.effect(
-    "reads PR and policy pages concurrently in getChangeRequestSummary when parallelization is allowed",
-    () =>
-      Effect.gen(function* () {
-        const prStarted = yield* Deferred.make<void>();
-        const policiesStarted = yield* Deferred.make<void>();
-        const release = yield* Deferred.make<void>();
-        let decodedDraft: boolean | undefined;
-
-        const provider = yield* make.pipe(
-          Effect.provide(
-            Layer.mock(AzureDevOpsPullRequestCli.AzureDevOpsPullRequestCli)({
-              batchesReads: true,
-              canParallelizePolicyRead: () => Effect.succeed(true),
-              getPullRequest: () =>
-                Deferred.succeed(prStarted, undefined).pipe(
-                  Effect.andThen(Deferred.await(release)),
-                  Effect.as({ ...PULL_REQUEST, isDraft: true }),
-                ),
-              readPolicyPages: () =>
-                Deferred.succeed(policiesStarted, undefined).pipe(
-                  Effect.andThen(Deferred.await(release)),
-                  Effect.as((isDraft: boolean) => {
-                    decodedDraft = isDraft;
-                    return Effect.succeed(policies([check("success")]));
-                  }),
-                ),
-            }),
-          ),
-        );
-
-        expect(provider.batchesReads).toBe(true);
-        const fiber = yield* Effect.forkChild(provider.getChangeRequestSummary!(REPOSITORY), {
-          startImmediately: true,
-        });
-        yield* Effect.all([Deferred.await(prStarted), Deferred.await(policiesStarted)], {
-          concurrency: "unbounded",
-        });
-        yield* Deferred.succeed(release, undefined);
-        const summary = yield* Fiber.join(fiber);
-        expect(summary.isDraft).toBe(true);
-        expect(summary.checksState).toBe("passing");
-        expect(decodedDraft).toBe(true);
-      }),
+  it.effect("reads the policies alongside the pull request that says whether it is a draft", () =>
+    Effect.gen(function* () {
+      const policiesRead = yield* Deferred.make<void>();
+      const provider = yield* make.pipe(
+        Effect.provide(
+          Layer.mock(AzureDevOpsPullRequestCli.AzureDevOpsPullRequestCli)({
+            getPullRequest: () =>
+              Deferred.await(policiesRead).pipe(Effect.as({ ...PULL_REQUEST, isDraft: true })),
+            readPolicies: ({ isDraft }) =>
+              Deferred.succeed(policiesRead, undefined).pipe(
+                Effect.andThen(isDraft),
+                Effect.map((draft) => policies([check(draft ? "success" : "failure")])),
+              ),
+          }),
+        ),
+      );
+      const summary = yield* provider.getChangeRequestSummary!(REPOSITORY);
+      expect(summary.checksState).toBe("passing");
+    }),
   );
 
-  it.effect(
-    "preserves getPullRequest not-found error precedence in parallel getChangeRequestChecks",
-    () =>
-      Effect.gen(function* () {
-        const releasePr = yield* Deferred.make<void>();
-        const provider = yield* make.pipe(
-          Effect.provide(
-            Layer.mock(AzureDevOpsPullRequestCli.AzureDevOpsPullRequestCli)({
-              canParallelizePolicyRead: () => Effect.succeed(true),
-              getPullRequest: () =>
-                Deferred.await(releasePr).pipe(
-                  Effect.andThen(
-                    Effect.fail(
-                      new AzureDevOpsCli.AzureDevOpsPullRequestNotFoundError({
-                        operation: "execute",
-                        command: "az",
-                        cwd: "/w",
-                        argumentCount: 3,
-                      }),
-                    ),
-                  ),
-                ),
-              readPolicyPages: () =>
-                Effect.fail(
-                  new AzureDevOpsPullRequestCli.AzureDevOpsPullRequestReadError({
-                    command: "az",
-                    cwd: "/w",
-                    operation: "readPolicies",
-                    cause: "policy boom",
-                  }),
-                ),
-            }),
-          ),
-        );
-
-        expect(provider.batchesReads).toBe(false);
-        const fiber = yield* Effect.forkChild(
-          Effect.result(provider.getChangeRequestChecks!(REPOSITORY)),
-          { startImmediately: true },
-        );
-        yield* Effect.yieldNow;
-        yield* Deferred.succeed(releasePr, undefined);
-        const result = yield* Fiber.join(fiber);
-        expect(Result.isFailure(result)).toBe(true);
-        if (Result.isFailure(result)) {
-          expect(result.failure.reason).toBe("not-found");
-        }
-
-        // Fast PR failure must return immediately and interrupt a stalled policy read.
-        const policiesStarted = yield* Deferred.make<void>();
-        let policyInterrupted = false;
-        const providerInterrupt = yield* make.pipe(
-          Effect.provide(
-            Layer.mock(AzureDevOpsPullRequestCli.AzureDevOpsPullRequestCli)({
-              canParallelizePolicyRead: () => Effect.succeed(true),
-              getPullRequest: () =>
-                Deferred.await(policiesStarted).pipe(
-                  Effect.andThen(
-                    Effect.fail(
-                      new AzureDevOpsCli.AzureDevOpsPullRequestNotFoundError({
-                        operation: "execute",
-                        command: "az",
-                        cwd: "/w",
-                        argumentCount: 3,
-                      }),
-                    ),
-                  ),
-                ),
-              readPolicyPages: () =>
-                Deferred.succeed(policiesStarted, undefined).pipe(
-                  Effect.andThen(Effect.never),
-                  Effect.onInterrupt(() =>
-                    Effect.sync(() => {
-                      policyInterrupted = true;
-                    }),
-                  ),
-                ),
-            }),
-          ),
-        );
-        const fastErr = yield* Effect.result(providerInterrupt.getChangeRequestChecks!(REPOSITORY));
-        expect(Result.isFailure(fastErr)).toBe(true);
-        if (Result.isFailure(fastErr)) {
-          expect(fastErr.failure.reason).toBe("not-found");
-        }
-        expect(policyInterrupted).toBe(true);
-      }),
+  it.effect("reports an unreadable pull request without waiting for its policies", () =>
+    Effect.gen(function* () {
+      const provider = yield* make.pipe(
+        Effect.provide(
+          Layer.mock(AzureDevOpsPullRequestCli.AzureDevOpsPullRequestCli)({
+            getPullRequest: () =>
+              Effect.fail(
+                new AzureDevOpsCli.AzureDevOpsPullRequestNotFoundError({
+                  operation: "execute",
+                  command: "az",
+                  cwd: "/w",
+                  argumentCount: 0,
+                }),
+              ),
+            readPolicies: () => Effect.never,
+          }),
+        ),
+      );
+      const failure = yield* Effect.flip(provider.getChangeRequestChecks!(REPOSITORY));
+      expect(failure.reason).toBe("not-found");
+    }),
   );
 });
 

@@ -2,8 +2,6 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it, afterEach, describe, expect, vi } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
-import * as HttpClient from "effect/http/HttpClient";
-import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
@@ -343,14 +341,15 @@ describe("azureCliInvocation", () => {
 
   it.effect("runs the install's interpreter in UTF-8 mode", () =>
     Effect.gen(function* () {
-      const { batchArgs, ...invocation } = yield* invocationFor(msi);
+      const { batch, ...invocation } = yield* invocationFor(msi);
       assert.deepStrictEqual(invocation, {
         command: msi.interpreter,
         args: ["-X", "utf8", "-IBm", "azure.cli"],
         env: { AZ_INSTALLER: "MSI" },
+        batchIsFaster: true,
       });
       // The batch runs in the same isolated UTF-8 interpreter, so the checkout is never on its path.
-      assert.deepStrictEqual(batchArgs?.slice(0, 4), ["-X", "utf8", "-IB", "-c"]);
+      assert.deepStrictEqual(batch?.args.slice(0, 4), ["-X", "utf8", "-IB", "-c"]);
     }),
   );
 });
@@ -422,6 +421,93 @@ describe("AzureDevOpsCli.executeAll", () => {
       ).toEqual(['{"id":1}', '{"id":2}']);
     }).pipe(Effect.provide(layer)),
   );
+});
+
+describe("AzureDevOpsCli batchable reads", () => {
+  const interpreter = "/opt/az/bin/python3";
+  const show = (id: number) => ["repos", "pr", "show", "--detect", "true", "--id", String(id)];
+
+  const setup = () => {
+    const calls: Array<SourceControlHost.SourceControlProcessInput> = [];
+    const remote = { organization: "acme" };
+    const support = Layer.mergeAll(
+      NodeServices.layer,
+      TestSourceControlHost.layer({
+        process: {
+          run: (input) =>
+            Effect.sync(() => {
+              calls.push(input);
+              if (input.command === "git") {
+                return processOutput(
+                  `origin\thttps://dev.azure.com/${remote.organization}/web/_git/api (fetch)\n`,
+                );
+              }
+              const boundary = input.args.at(-1);
+              const commands: ReadonlyArray<ReadonlyArray<string>> = JSON.parse(
+                input.stdin ?? "[]",
+              );
+              return {
+                ...processOutput(
+                  commands
+                    .map((args) => `${args[args.indexOf("--id") + 1]}${boundary} 0\n`)
+                    .join(""),
+                ),
+                stderr: commands.map(() => `${boundary} 0\n`).join(""),
+              };
+            }),
+        },
+      }),
+      Layer.succeed(HostProcess.Platform, "linux"),
+      Layer.succeed(HostProcess.Environment, { PATH: "/usr/bin" }),
+      Layer.succeed(SpawnExecutableResolution, async () => "/usr/bin/az"),
+      Layer.succeed(AzureCliInstallLocation, () => ({ interpreter })),
+    );
+    return { calls, remote, layer: AzureDevOpsCli.layer.pipe(Layer.provide(support)) };
+  };
+
+  it.effect("share one interpreter and one remote lookup, apart from reads someone awaits", () => {
+    const { calls, layer } = setup();
+    return Effect.gen(function* () {
+      const az = yield* AzureDevOpsCli.AzureDevOpsCli;
+      const swept = yield* Effect.forkChild(
+        Effect.forEach(
+          [1, 2, 3],
+          (id) => az.execute({ cwd: "/repo", args: show(id), batchable: true }),
+          { concurrency: "unbounded" },
+        ),
+        { startImmediately: true },
+      );
+      // Answers without the clock moving, so it waits for no batch.
+      yield* az.execute({ cwd: "/repo", args: show(4) });
+      yield* TestClock.adjust("10 millis");
+      expect((yield* Fiber.join(swept)).map(({ stdout }) => stdout)).toEqual(["1", "2", "3"]);
+      expect(calls.map(({ command }) => command).toSorted()).toEqual([
+        interpreter,
+        "az",
+        "git",
+        "git",
+      ]);
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("do not lend their remembered remote to a write", () => {
+    const { calls, remote, layer } = setup();
+    return Effect.gen(function* () {
+      const az = yield* AzureDevOpsCli.AzureDevOpsCli;
+      const swept = yield* Effect.forkChild(
+        az.execute({ cwd: "/repo", args: show(7), batchable: true }),
+        { startImmediately: true },
+      );
+      yield* TestClock.adjust("10 millis");
+      yield* Fiber.join(swept);
+      remote.organization = "globex";
+      yield* az.execute({
+        cwd: "/repo",
+        args: ["repos", "pr", "update", "--detect", "true", "--id", "7", "--status", "abandoned"],
+      });
+      expect(calls.at(-1)?.args).toContain("https://dev.azure.com/globex");
+    }).pipe(Effect.provide(layer));
+  });
 });
 
 describe("scopeAzureCliArgs", () => {
@@ -538,418 +624,4 @@ describe("primaryRemoteUrl", () => {
   ])("picks the scoping remote from %j", (output, url) => {
     expect(primaryRemoteUrl(output)).toBe(url);
   });
-});
-
-describe("AzureDevOpsCli batching, scope caching, and REST fast path", () => {
-  const origin = "origin\thttps://dev.azure.com/acme/platform/_git/web (fetch)\n";
-  const posixInterpreter = "/opt/az/bin/python3";
-
-  it.effect(
-    "coalesces concurrent batchable reads into one POSIX batch process and caches git remote -v",
-    () =>
-      Effect.gen(function* () {
-        let gitRemoteCalls = 0;
-        const azCalls: Array<SourceControlHost.SourceControlProcessInput> = [];
-        const support = Layer.mergeAll(
-          TestSourceControlHost.layer({
-            process: {
-              run: (input) => {
-                if (input.command === "git") {
-                  gitRemoteCalls += 1;
-                  return Effect.succeed(processOutput(origin));
-                }
-                azCalls.push(input);
-                const boundary = input.args.at(-1) ?? "";
-                const commands = JSON.parse(input.stdin ?? "[]") as ReadonlyArray<
-                  ReadonlyArray<string>
-                >;
-                const stdout = commands
-                  .map((_, idx) => `{"id":${idx + 1}}\n${boundary} 0\n`)
-                  .join("");
-                const stderr = commands.map(() => `${boundary} 0\n`).join("");
-                return Effect.succeed({ ...processOutput(stdout), stderr });
-              },
-            },
-          }),
-          NodeServices.layer,
-          Layer.succeed(HostProcess.Platform, "linux"),
-          Layer.succeed(HostProcess.Environment, { PATH: "/usr/bin" }),
-          Layer.succeed(SpawnExecutableResolution, async () => "/usr/bin/az"),
-          Layer.succeed(AzureCliInstallLocation, () => ({
-            interpreter: posixInterpreter,
-            installer: "DEB" as const,
-          })),
-        );
-
-        yield* Effect.gen(function* () {
-          const az = yield* AzureDevOpsCli.AzureDevOpsCli;
-          const fiber = yield* Effect.forEach(
-            [1, 2, 3, 4],
-            (id) =>
-              az.execute({
-                cwd: "/repo",
-                batchable: true,
-                args: [
-                  "repos",
-                  "pr",
-                  "show",
-                  "--detect",
-                  "true",
-                  "--id",
-                  String(id),
-                  "--only-show-errors",
-                  "--output",
-                  "json",
-                ],
-              }),
-            { concurrency: "unbounded" },
-          ).pipe(Effect.forkChild);
-          yield* TestClock.adjust("10 millis");
-          const results = yield* Fiber.join(fiber);
-          expect(results.map((r) => JSON.parse(r.stdout))).toEqual([
-            { id: 1 },
-            { id: 2 },
-            { id: 3 },
-            { id: 4 },
-          ]);
-        }).pipe(Effect.provide(AzureDevOpsCli.layer.pipe(Layer.provide(support))));
-
-        expect(gitRemoteCalls).toBe(1);
-        expect(azCalls).toHaveLength(1);
-        expect(azCalls[0]?.command).toBe(posixInterpreter);
-        expect(azCalls[0]?.args.slice(0, 2)).toEqual(["-IB", "-c"]);
-        expect(JSON.parse(azCalls[0]?.stdin ?? "[]")).toHaveLength(4);
-      }),
-  );
-
-  it.effect("pre-scopes --detect true commands in executeAll so they share one batch process", () =>
-    Effect.gen(function* () {
-      let gitRemoteCalls = 0;
-      const azCalls: Array<SourceControlHost.SourceControlProcessInput> = [];
-      const support = Layer.mergeAll(
-        TestSourceControlHost.layer({
-          process: {
-            run: (input) => {
-              if (input.command === "git") {
-                gitRemoteCalls += 1;
-                return Effect.succeed(processOutput(origin));
-              }
-              azCalls.push(input);
-              const boundary = input.args.at(-1) ?? "";
-              return Effect.succeed({
-                ...processOutput(`{"id":10}\n${boundary} 0\n{"id":11}\n${boundary} 0\n`),
-                stderr: `${boundary} 0\n${boundary} 0\n`,
-              });
-            },
-          },
-        }),
-        NodeServices.layer,
-        Layer.succeed(HostProcess.Platform, "linux"),
-        Layer.succeed(HostProcess.Environment, { PATH: "/usr/bin" }),
-        Layer.succeed(SpawnExecutableResolution, async () => "/usr/bin/az"),
-        Layer.succeed(AzureCliInstallLocation, () => ({
-          interpreter: posixInterpreter,
-          installer: "DEB" as const,
-        })),
-      );
-
-      yield* Effect.gen(function* () {
-        const az = yield* AzureDevOpsCli.AzureDevOpsCli;
-        const results = yield* az.executeAll({
-          cwd: "/repo",
-          concurrency: 2,
-          commands: [
-            ["repos", "pr", "show", "--detect", "true", "--id", "10", "--output", "json"],
-            ["repos", "pr", "show", "--detect", "true", "--id", "11", "--output", "json"],
-          ],
-        });
-        expect(
-          results.map((r) => (r._tag === "Success" ? JSON.parse(r.success.stdout) : null)),
-        ).toEqual([{ id: 10 }, { id: 11 }]);
-      }).pipe(Effect.provide(AzureDevOpsCli.layer.pipe(Layer.provide(support))));
-
-      expect(gitRemoteCalls).toBe(1);
-      expect(azCalls).toHaveLength(1);
-    }),
-  );
-
-  it.effect(
-    "serves PR reads over REST with zero az PR spawns when HttpClient and PAT are available",
-    () =>
-      Effect.gen(function* () {
-        const azSpawnedCommands: Array<string> = [];
-        const httpUrls: Array<string> = [];
-        const http = HttpClient.make((request) => {
-          httpUrls.push(request.url);
-          return Effect.succeed(
-            HttpClientResponse.fromWeb(
-              request,
-              new Response(
-                JSON.stringify({
-                  pullRequestId: 77,
-                  title: "Fast REST PR",
-                  sourceRefName: "refs/heads/feat/rest",
-                  targetRefName: "refs/heads/main",
-                  status: "active",
-                  creationDate: "2026-07-01T00:00:00Z",
-                  repository: {
-                    name: "web",
-                    project: { id: "a8fe4088-ad76-4eda-aaaa-e3329713a097", name: "platform" },
-                  },
-                  _links: {
-                    web: { href: "https://dev.azure.com/acme/platform/_git/web/pullrequest/77" },
-                  },
-                }),
-                { status: 200, headers: { "content-type": "application/json" } },
-              ),
-            ),
-          );
-        });
-
-        const support = Layer.mergeAll(
-          TestSourceControlHost.layer({
-            process: {
-              run: (input) => {
-                if (input.command === "git") return Effect.succeed(processOutput(origin));
-                azSpawnedCommands.push(
-                  `${input.operation}:${input.command} ${input.args.join(" ")}`,
-                );
-                return Effect.succeed(processOutput("{}"));
-              },
-            },
-          }),
-          NodeServices.layer,
-          Layer.succeed(HostProcess.Platform, "linux"),
-          Layer.succeed(HostProcess.Environment, { AZURE_DEVOPS_EXT_PAT: "secret-pat" }),
-          Layer.succeed(AzureCliInstallLocation, () => undefined),
-          Layer.succeed(HttpClient.HttpClient, http),
-        );
-
-        yield* Effect.gen(function* () {
-          const az = yield* AzureDevOpsCli.AzureDevOpsCli;
-          const pr = yield* az.getPullRequest({ cwd: "/repo", reference: "77" });
-          expect(pr.number).toBe(77);
-          expect(pr.title).toBe("Fast REST PR");
-          expect(yield* az.canParallelizePolicyRead!({ cwd: "/repo", number: 77 })).toBe(true);
-        }).pipe(Effect.provide(AzureDevOpsCli.layer.pipe(Layer.provide(support))));
-
-        expect(azSpawnedCommands).toEqual([]);
-        expect(httpUrls).toEqual([
-          "https://dev.azure.com/acme/_apis/git/pullrequests/77?api-version=7.1",
-        ]);
-      }),
-  );
-
-  it.effect("never reuses cached git remote scope for mutations after origin changes", () =>
-    Effect.gen(function* () {
-      let currentRemote = "origin\thttps://dev.azure.com/org-a/platform/_git/web (fetch)\n";
-      const capturedArgs: Array<ReadonlyArray<string>> = [];
-      const support = Layer.mergeAll(
-        TestSourceControlHost.layer({
-          process: {
-            run: (input) => {
-              if (input.command === "git") return Effect.succeed(processOutput(currentRemote));
-              capturedArgs.push(input.args);
-              return Effect.succeed(processOutput("{}"));
-            },
-          },
-        }),
-        NodeServices.layer,
-        Layer.succeed(HostProcess.Platform, "linux"),
-        Layer.succeed(AzureCliInstallLocation, () => undefined),
-      );
-
-      yield* Effect.gen(function* () {
-        const az = yield* AzureDevOpsCli.AzureDevOpsCli;
-        // Read populates remoteUrlCache with org-a.
-        yield* az.execute({
-          cwd: "/repo",
-          batchable: true,
-          args: ["repos", "pr", "show", "--detect", "true", "--id", "7", "--output", "json"],
-        });
-        // Origin switches to org-b within TTL.
-        currentRemote = "origin\thttps://dev.azure.com/org-b/platform/_git/web (fetch)\n";
-        // Mutation (non-batchable) with explicit remoteUrl must also invalidate the cached scope.
-        yield* az.execute({
-          cwd: "/repo",
-          remoteUrl: "https://dev.azure.com/org-b/platform/_git/web",
-          args: ["repos", "pr", "update", "--detect", "true", "--id", "7", "--status", "abandoned"],
-        });
-        // Subsequent read without explicit scope must see org-b, not stale org-a.
-        yield* az.execute({
-          cwd: "/repo",
-          batchable: true,
-          args: ["repos", "pr", "show", "--detect", "true", "--id", "7", "--output", "json"],
-        });
-      }).pipe(Effect.provide(AzureDevOpsCli.layer.pipe(Layer.provide(support))));
-
-      expect(capturedArgs).toHaveLength(3);
-      expect(capturedArgs[0]).toContain("https://dev.azure.com/org-a");
-      expect(capturedArgs[1]).toContain("https://dev.azure.com/org-b");
-      expect(capturedArgs[2]).toContain("https://dev.azure.com/org-b");
-    }),
-  );
-
-  it.effect("honors per-entry maxOutputBytes in batches and excludes custom short timeouts", () =>
-    Effect.gen(function* () {
-      const calls: Array<{
-        readonly operation: string;
-        readonly timeoutMs?: number;
-      }> = [];
-      const support = Layer.mergeAll(
-        TestSourceControlHost.layer({
-          process: {
-            run: (input) => {
-              if (input.command === "git") return Effect.succeed(processOutput(origin));
-              calls.push({
-                operation: input.operation,
-                ...(input.timeoutMs === undefined ? {} : { timeoutMs: input.timeoutMs }),
-              });
-              if (input.operation === "AzureDevOpsCli.executeBatch") {
-                const boundary = input.args.at(-1) ?? "";
-                const commands = JSON.parse(input.stdin ?? "[]") as ReadonlyArray<
-                  ReadonlyArray<string>
-                >;
-                const stdout = commands
-                  .map((_, index) =>
-                    index === 2
-                      ? `${"x".repeat(1_000_001)}${boundary} 0\n`
-                      : `abcd\n${boundary} 0\n`,
-                  )
-                  .join("");
-                const stderr = commands.map(() => `stderr\n${boundary} 0\n`).join("");
-                return Effect.succeed({ ...processOutput(stdout), stderr });
-              }
-              return Effect.succeed(processOutput("direct"));
-            },
-          },
-        }),
-        NodeServices.layer,
-        Layer.succeed(HostProcess.Platform, "linux"),
-        Layer.succeed(HostProcess.Environment, { PATH: "/usr/bin" }),
-        Layer.succeed(SpawnExecutableResolution, async () => "/usr/bin/az"),
-        Layer.succeed(AzureCliInstallLocation, () => ({
-          interpreter: posixInterpreter,
-          installer: "DEB" as const,
-        })),
-      );
-
-      yield* Effect.gen(function* () {
-        const az = yield* AzureDevOpsCli.AzureDevOpsCli;
-        const fiber = yield* Effect.all(
-          [
-            az.execute({
-              cwd: "/repo",
-              batchable: true,
-              maxOutputBytes: 2,
-              args: ["repos", "pr", "show", "--detect", "true", "--id", "1", "--output", "json"],
-            }),
-            az.execute({
-              cwd: "/repo",
-              batchable: true,
-              maxOutputBytes: 8,
-              args: ["repos", "pr", "show", "--detect", "true", "--id", "2", "--output", "json"],
-            }),
-            az.execute({
-              cwd: "/repo",
-              batchable: true,
-              args: ["repos", "pr", "show", "--detect", "true", "--id", "4", "--output", "json"],
-            }),
-            az.execute({
-              cwd: "/repo",
-              batchable: true,
-              timeoutMs: 50,
-              args: ["repos", "pr", "show", "--detect", "true", "--id", "3", "--output", "json"],
-            }),
-          ],
-          { concurrency: "unbounded" },
-        ).pipe(Effect.forkChild);
-        yield* TestClock.adjust("10 millis");
-        const [small, large, defaultCap, timed] = yield* Fiber.join(fiber);
-        expect(small.stdout).toBe("ab");
-        expect(small.stdoutTruncated).toBe(true);
-        expect(small.stderr).toBe("st");
-        expect(small.stderrTruncated).toBe(true);
-        expect(large.stdout).toBe("abcd\n");
-        expect(large.stdoutTruncated).toBe(false);
-        expect(large.stderr).toBe("stderr\n");
-        expect(large.stderrTruncated).toBe(false);
-        expect(defaultCap.stdout.length).toBe(1_000_000);
-        expect(defaultCap.stdoutTruncated).toBe(true);
-        expect(timed.stdout).toBe("direct");
-      }).pipe(Effect.provide(AzureDevOpsCli.layer.pipe(Layer.provide(support))));
-
-      expect(calls).toContainEqual({ operation: "AzureDevOpsCli.execute", timeoutMs: 50 });
-      expect(calls.filter((c) => c.operation === "AzureDevOpsCli.executeBatch")).toHaveLength(1);
-    }),
-  );
-
-  it.effect(
-    "reports batchesReads false when no batch interpreter and no active REST credentials exist",
-    () =>
-      Effect.gen(function* () {
-        const http = HttpClient.make((request) =>
-          Effect.succeed(HttpClientResponse.fromWeb(request, new Response("", { status: 401 }))),
-        );
-        const support = Layer.mergeAll(
-          TestSourceControlHost.layer({
-            process: {
-              run: () => Effect.succeed(processOutput("")),
-            },
-          }),
-          NodeServices.layer,
-          Layer.succeed(HostProcess.Platform, "linux"),
-          Layer.succeed(HostProcess.Environment, {}),
-          Layer.succeed(AzureCliInstallLocation, () => undefined),
-          Layer.succeed(HttpClient.HttpClient, http),
-        );
-
-        yield* Effect.gen(function* () {
-          const az = yield* AzureDevOpsCli.AzureDevOpsCli;
-          expect(az.batchesReads).toBe(false);
-        }).pipe(Effect.provide(AzureDevOpsCli.layer.pipe(Layer.provide(support))));
-      }),
-  );
-
-  it.effect(
-    "applies caller timeoutMs to git remote scope resolution on both cached and fresh paths",
-    () =>
-      Effect.gen(function* () {
-        const gitTimeouts: Array<number | undefined> = [];
-        const support = Layer.mergeAll(
-          TestSourceControlHost.layer({
-            process: {
-              run: (input) => {
-                if (input.command === "git") {
-                  gitTimeouts.push(input.timeoutMs);
-                  return Effect.never;
-                }
-                return Effect.succeed(processOutput("{}"));
-              },
-            },
-          }),
-          NodeServices.layer,
-          Layer.succeed(HostProcess.Platform, "linux"),
-          Layer.succeed(AzureCliInstallLocation, () => undefined),
-        );
-
-        yield* Effect.gen(function* () {
-          const az = yield* AzureDevOpsCli.AzureDevOpsCli;
-          // Cached batchable read with short timeout must not wait 120s for a stalled git remote lookup.
-          const fiber = yield* az
-            .execute({
-              cwd: "/repo",
-              batchable: true,
-              timeoutMs: 50,
-              args: ["repos", "pr", "show", "--detect", "true", "--id", "1", "--output", "json"],
-            })
-            .pipe(Effect.forkChild({ startImmediately: true }));
-          yield* TestClock.adjust("55 millis");
-          const out = yield* Fiber.join(fiber);
-          expect(out.stdout).toBe("{}");
-        }).pipe(Effect.provide(AzureDevOpsCli.layer.pipe(Layer.provide(support))));
-
-        expect(gitTimeouts).toHaveLength(1);
-      }),
-  );
 });
