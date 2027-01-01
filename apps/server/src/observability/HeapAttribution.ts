@@ -13,7 +13,19 @@ const SPIKE_COOLDOWN_SAMPLES = 60;
 const RECENT_SPANS = 32;
 const REPORTED_SPANS = 8;
 
-const readHeapUsed = () => NodeV8.getHeapStatistics().used_heap_size;
+// Spans start and end in bursts; a reading under a millisecond old is as good as a fresh one at
+// the growth this reports, and a clock read costs a fraction of the V8 call.
+let heapReadAt = -1;
+let heapUsedAt = 0;
+const readHeapUsed = () => {
+  // oxlint-disable-next-line effecttsgo/global-date -- runs inside the tracer, outside any fiber.
+  const now = Date.now();
+  if (now !== heapReadAt) {
+    heapReadAt = now;
+    heapUsedAt = NodeV8.getHeapStatistics().used_heap_size;
+  }
+  return heapUsedAt;
+};
 
 interface Growth {
   readonly name: string;

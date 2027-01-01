@@ -1168,6 +1168,9 @@ it.live("a thread whose subagents were stopped moves with their task and their w
       yield* git(own, ["commit", "--quiet", "-m", "Add LFS asset"]);
       yield* git(own, ["push", "--quiet", "--no-verify", "origin", "HEAD"]);
       yield* fileSystem.writeFileString(path.join(own, "bisect.md"), "# first bad commit\n");
+      const [stopped] = (yield* until(a.orchestrator, threadId, (projection) =>
+        ["cancelled", "interrupted"].includes(projection.subagents[0]?.status ?? ""),
+      )).subagents;
       yield* a.orchestrator.dispatch({
         type: "thread.metadata.update",
         commandId: CommandId.make("command:delegate:laptop-login:checkout"),
@@ -1175,9 +1178,6 @@ it.live("a thread whose subagents were stopped moves with their task and their w
         branch: "sub/bisect",
         worktreePath: own,
       });
-      const [stopped] = (yield* until(a.orchestrator, threadId, (projection) =>
-        ["cancelled", "interrupted"].includes(projection.subagents[0]?.status ?? ""),
-      )).subagents;
       const answer = "LAPTOP_ANSWER: retry race. " + "trace ".repeat(1000);
       const replied = (yield* a.orchestrator.getThreadProjection(threadId)).turnItems.find(
         (item) => item.type === "assistant_message",

@@ -8342,5 +8342,17 @@
   "090873a9148d7a14": "Använd högst 48 tecken.",
   "e16b34af251301d1": "Ett annat tema har redan det namnet.",
   "b1735c6043d3add0": ["Ange en färg, till exempel ", ["example"], "."],
-  "3bc863e1b606f92e": "Klistra in JSON"
+  "3bc863e1b606f92e": "Klistra in JSON",
+  "0a9147dafdb6ee71": [
+    ["status", "select", { "completed": "Listade delegerade uppgifter", "declined": "Avböjde att lista delegerade uppgifter", "failed": "Kunde inte lista delegerade uppgifter", "inProgress": "Listar delegerade uppgifter", "other": "Listar delegerade uppgifter", "stopped": "Slutade lista delegerade uppgifter" }]
+  ],
+  "d59f66f11c5e233a": [
+    [
+      "status",
+      "select",
+      { "completed": "Begärde avbrytande av delegerade uppgifter", "declined": "Avböjde att avbryta delegerade uppgifter", "failed": "Kunde inte avbryta delegerade uppgifter", "inProgress": "Avbryter delegerade uppgifter", "other": "Avbryter delegerade uppgifter", "stopped": "Slutade avbryta delegerade uppgifter" }
+    ]
+  ],
+  "753d3f38ab7130b4": "Lista delegerade uppgifter",
+  "9294f2a7b3d25ff9": "Avbryt delegerade uppgifter"
 }

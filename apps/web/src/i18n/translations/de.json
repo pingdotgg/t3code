@@ -13535,5 +13535,35 @@
   "b6a3887f9f88accc": ["Gemischt · verbunden auf ", ["count"], " von ", ["total"]],
   "48f84d1e9a268072": ["Gemischt · angemeldet auf ", ["count"], " von ", ["total"]],
   "e093287cf174e3bb": "Keine Berechtigung zum Ändern",
-  "2b2a670d42a82cb0": "Ausgeschaltet"
+  "2b2a670d42a82cb0": "Ausgeschaltet",
+  "0a9147dafdb6ee71": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Delegierte Aufgaben aufgelistet",
+        "declined": "Auflisten delegierter Aufgaben abgelehnt",
+        "failed": "Delegierte Aufgaben konnten nicht aufgelistet werden",
+        "inProgress": "Delegierte Aufgaben werden aufgelistet",
+        "other": "Delegierte Aufgaben werden aufgelistet",
+        "stopped": "Auflisten delegierter Aufgaben abgebrochen"
+      }
+    ]
+  ],
+  "d59f66f11c5e233a": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Abbruch delegierter Aufgaben angefordert",
+        "declined": "Abbrechen delegierter Aufgaben abgelehnt",
+        "failed": "Delegierte Aufgaben konnten nicht abgebrochen werden",
+        "inProgress": "Delegierte Aufgaben werden abgebrochen",
+        "other": "Delegierte Aufgaben werden abgebrochen",
+        "stopped": "Abbrechen delegierter Aufgaben abgebrochen"
+      }
+    ]
+  ],
+  "753d3f38ab7130b4": "Delegierte Aufgaben auflisten",
+  "9294f2a7b3d25ff9": "Delegierte Aufgaben abbrechen"
 }

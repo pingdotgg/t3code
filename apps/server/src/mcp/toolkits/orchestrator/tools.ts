@@ -28,7 +28,7 @@ import {
   OrchestratorMcpSaveScheduledTaskInput,
   OrchestratorMcpScheduleTaskResult,
   OrchestratorMcpTaskCancelInput,
-  OrchestratorMcpTaskCancelResult,
+  OrchestratorMcpTaskCancelToolResult,
   OrchestratorMcpTaskStatusInput,
   OrchestratorMcpThreadForceStopInput,
   OrchestratorMcpThreadInterruptInput,
@@ -128,9 +128,9 @@ const TaskStatusTool = Tool.make("task_status", {
 
 const TaskCancelTool = Tool.make("task_cancel", {
   description:
-    "Stop one delegated task by `taskId`. Stops its running and queued turns, its delegates, and its PR watches, including later runs in its child thread. A finished task keeps its result.",
+    "Stop one delegated task by `taskId`. Stops its running and queued turns, its delegates, and its PR watches, including later runs in its child thread. A finished task keeps its result. Many on this machine: `taskIds`, or `all:true` for every open one; returns counts and per-task failures. `list:true` stops nothing: lists your tasks with counts and progress.",
   parameters: OrchestratorMcpTaskCancelInput,
-  success: OrchestratorMcpTaskCancelResult,
+  success: OrchestratorMcpTaskCancelToolResult,
   failure: OrchestratorMcpFailure,
   failureMode: "return",
   dependencies,

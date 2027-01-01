@@ -18,7 +18,7 @@ import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import type * as Orchestrator from "./Orchestrator.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
-import { delegatedCompletionText, isUndeliveredMailboxSteer } from "./NotificationMailbox.ts";
+import { isUndeliveredMailboxSteer } from "./NotificationMailbox.ts";
 import { forkParked } from "../serverActivation.ts";
 
 const CONTINUATION_MESSAGE_TEXT = "Background task completed.";
@@ -214,7 +214,8 @@ export const layer = Layer.effectDiscard(
               commandId,
               threadId: request.threadId,
               messageId: delivery.messageId,
-              text: delegatedCompletionText(delivery.taskIds),
+              // Dispatch renders the current delivery under the thread lock.
+              text: CONTINUATION_MESSAGE_TEXT,
               attachments: [],
               dispatchMode: { type: "queue_after_active" },
               createdBy: "agent",

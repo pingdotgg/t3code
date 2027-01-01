@@ -637,6 +637,16 @@ export interface ThreadManagementServiceShape {
   readonly hasReceipt: (commandId: CommandId) => Effect.Effect<boolean>;
   /** Only accepted commands made a message and a run; dispatch replays a rejected one. */
   readonly hasAcceptedReceipt: (commandId: CommandId) => Effect.Effect<boolean>;
+  /**
+   * Records the ids a request chose under its command id, before it acts on them. A retry under
+   * the same id gets back the recorded ids among `candidates`, not `ids`.
+   */
+  readonly recordSelection: <Id extends string>(input: {
+    readonly commandId: CommandId;
+    readonly threadId: ThreadId;
+    readonly ids: ReadonlyArray<Id>;
+    readonly candidates: ReadonlyArray<Id>;
+  }) => Effect.Effect<ReadonlyArray<Id>, CommandReceiptStore.CommandReceiptStoreV2Error>;
   readonly waitForThread: (
     input: ThreadManagementWaitInput,
   ) => Effect.Effect<ThreadManagementWaitResult, ThreadManagementError>;
@@ -684,6 +694,8 @@ export interface ThreadManagementServiceShape {
     ThreadManagementBackgroundWaitError
   >;
   readonly stopDelegatedTasks: (input: {
+    /** A bulk stop covers this machine, and at the first level only these runs' tasks. */
+    readonly bulk?: { readonly runIds?: ReadonlySet<RunId | null> } | undefined;
     readonly remoteDispatch?: Orchestrator.OrchestratorV2["Service"]["dispatch"];
     readonly threadId: ThreadId;
     readonly commandId: CommandId;
@@ -696,6 +708,8 @@ export interface ThreadManagementServiceShape {
   readonly getThreadEventSequence: Orchestrator.OrchestratorV2["Service"]["getThreadEventSequence"];
   readonly recoverDelegatedTask: Orchestrator.OrchestratorV2["Service"]["recoverDelegatedTask"];
   readonly cancelDelegatedTask: Orchestrator.OrchestratorV2["Service"]["cancelDelegatedTask"];
+  readonly cancelDelegatedTasks: Orchestrator.OrchestratorV2["Service"]["cancelDelegatedTasks"];
+  readonly resumesAfterUsageLimit: Orchestrator.OrchestratorV2["Service"]["resumesAfterUsageLimit"];
   readonly delegatedTaskResultPending: Orchestrator.OrchestratorV2["Service"]["delegatedTaskResultPending"];
   readonly delegatedWaitState: Orchestrator.OrchestratorV2["Service"]["delegatedWaitState"];
   readonly recoveredQuestionPending: Orchestrator.OrchestratorV2["Service"]["recoveredQuestionPending"];
@@ -847,6 +861,40 @@ const make = Effect.gen(function* () {
       Effect.map((receipt) => Option.isSome(receipt) && receipt.value.status === "accepted"),
       Effect.orElseSucceed(() => false),
     );
+
+  const recordSelection: ThreadManagementServiceShape["recordSelection"] = Effect.fn(
+    "ThreadManagementService.recordSelection",
+  )(
+    function* <Id extends string>(input: {
+      readonly commandId: CommandId;
+      readonly threadId: ThreadId;
+      readonly ids: ReadonlyArray<Id>;
+      readonly candidates: ReadonlyArray<Id>;
+    }) {
+      const marker = (id: string) => CommandId.make(`${input.commandId}:${id}`);
+      // A failed read fails the request, so a retry restores the first selection, not a new one.
+      const recorded = (commandId: CommandId) =>
+        receipts.getByCommandId(commandId).pipe(Effect.map(Option.isSome));
+      if (yield* recorded(input.commandId)) {
+        return yield* Effect.filter(input.candidates, (id) => recorded(marker(id)));
+      }
+      const acceptedAt = yield* DateTime.now;
+      const receipt = (commandId: CommandId) =>
+        receipts.insertIfAbsent({
+          commandId,
+          threadId: input.threadId,
+          commandType: "selection",
+          acceptedAt,
+          resultSequence: 0,
+          status: "accepted",
+          error: null,
+        });
+      yield* Effect.forEach(input.ids, (id) => receipt(marker(id)), { discard: true });
+      yield* receipt(input.commandId);
+      return input.ids;
+    },
+    (work, input) => receipts.withTransaction(input.commandId, work),
+  );
 
   const ensureLegacyTranscript = Effect.fn(
     "orchestrationV2.threadManagement.ensureLegacyTranscript",
@@ -2766,6 +2814,13 @@ const make = Effect.gen(function* () {
     ReturnType<ThreadManagementServiceShape["stopDelegatedTasks"]>
   >;
 
+  const linkedWorkRefusal = ({ commandId }: StopDelegatedTasksInput) =>
+    new Orchestrator.OrchestratorDispatchError({
+      commandId,
+      commandType: "thread.stop",
+      cause: "It delegated work to a linked machine. Stop this task with its own `taskId`.",
+    });
+
   /** Stops the work still running below a thread, and lists the finished remote tasks it passes. */
   const stopRunningDelegatedTasks: (
     input: StopDelegatedTasksInput,
@@ -2777,7 +2832,9 @@ const make = Effect.gen(function* () {
     "ThreadManagementService.stopRunningDelegatedTasks",
   )(function* (input, walk) {
     const { failures } = walk;
-    const { subagents } = yield* orchestrator.getThreadRecords(input.threadId, ["subagents"]);
+    const { subagents } = yield* orchestrator.getThreadRecords(input.threadId, ["subagents"], {
+      omitSubagentPrompts: true,
+    });
     const activeChildThreadIds = new Set(
       subagents.flatMap((task) =>
         task.origin === "app_owned" &&
@@ -2800,11 +2857,16 @@ const make = Effect.gen(function* () {
     );
     const stoppedChildThreadIds = new Set<ThreadId>();
     for (const task of subagents) {
-      if (task.origin !== "app_owned") continue;
+      if (task.origin !== "app_owned" || input.bulk?.runIds?.has(task.runId) === false) continue;
       if (task.childThreadId === null) {
         // A task in a linked environment ends here; its follower then stops it there.
         // One with its result keeps it, but its thread there may run follow-up work.
         if (task.remoteChild === undefined) continue;
+        if (input.bulk !== undefined) {
+          // Delegated after the check in stopDelegatedTasks: still not this stop's to end.
+          if (task.result === null) failures.push(linkedWorkRefusal(input));
+          continue;
+        }
         if (task.result !== null) {
           walk.finishedRemoteTasks.push({ ...input, taskId: task.id });
           continue;
@@ -2879,6 +2941,7 @@ const make = Effect.gen(function* () {
               commandId: input.commandId,
               reason: input.reason,
               stoppedBy: input.stoppedBy,
+              bulk: input.bulk && {},
             },
             walk,
           );
@@ -2895,9 +2958,30 @@ const make = Effect.gen(function* () {
     }
   });
 
+  const hasOpenLinkedTask: (
+    threadId: ThreadId,
+    runIds?: ReadonlySet<RunId | null>,
+  ) => Effect.Effect<boolean, StopDelegatedTasksError> = Effect.fnUntraced(
+    function* (threadId, runIds) {
+      const { subagents } = yield* orchestrator.getThreadRecords(threadId, ["subagents"], {
+        omitSubagentPrompts: true,
+      });
+      const tasks = subagents.filter(
+        (task) => task.origin === "app_owned" && runIds?.has(task.runId) !== false,
+      );
+      if (tasks.some((task) => task.remoteChild !== undefined && task.result === null)) return true;
+      const children = new Set(tasks.flatMap((task) => task.childThreadId ?? []));
+      for (const child of children) if (yield* hasOpenLinkedTask(child)) return true;
+      return false;
+    },
+  );
+
   const stopDelegatedTasks: ThreadManagementServiceShape["stopDelegatedTasks"] = Effect.fn(
     "ThreadManagementService.stopDelegatedTasks",
   )(function* (input) {
+    if (input.bulk && (yield* hasOpenLinkedTask(input.threadId, input.bulk.runIds))) {
+      return yield* linkedWorkRefusal(input);
+    }
     const walk: Parameters<typeof stopRunningDelegatedTasks>[1] = {
       failures: [],
       finishedRemoteTasks: [],
@@ -3046,6 +3130,7 @@ const make = Effect.gen(function* () {
     isProviderInstanceEnabledForProject,
     hasReceipt,
     hasAcceptedReceipt,
+    recordSelection,
     waitForThread,
     closeAfterRun,
     closeThread,
@@ -3057,6 +3142,8 @@ const make = Effect.gen(function* () {
     getThreadEventSequence: orchestrator.getThreadEventSequence,
     recoverDelegatedTask: orchestrator.recoverDelegatedTask,
     cancelDelegatedTask: orchestrator.cancelDelegatedTask,
+    cancelDelegatedTasks: orchestrator.cancelDelegatedTasks,
+    resumesAfterUsageLimit: orchestrator.resumesAfterUsageLimit,
     delegatedTaskResultPending: orchestrator.delegatedTaskResultPending,
     delegatedWaitState: orchestrator.delegatedWaitState,
     recoveredQuestionPending: orchestrator.recoveredQuestionPending,

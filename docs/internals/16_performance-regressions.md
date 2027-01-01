@@ -9,6 +9,9 @@ Use each runner's `--help` for cases.
 - [Web](../../scripts/metrics/web) — install with `node scripts/node_modules/playwright-core/cli.js install --only-shell chromium`.
   For `vp run report:client`, inspect later long tasks in `--trace` for shortcut latency.
   Compare `--renders` runs separately. Use at least two independent runs per side.
+- [Orchestration](../../scripts/metrics/orchestration) — `vp run report:orchestration` delegates 10 to
+  1000 tasks to scripted agents. `task_status` on a finished task drops its completion wake, so read
+  only open tasks until the wakes a run counts have arrived.
 
 ## Wire and payload budgets
 

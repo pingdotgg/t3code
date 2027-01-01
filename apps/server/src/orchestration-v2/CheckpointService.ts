@@ -49,6 +49,7 @@ const ROOT_CHECKPOINT_SCOPE_NAME = "root";
 const BASELINE_CAPTURE_BUDGET = "5 seconds";
 // Git processes are already capped server-wide; this keeps one thread from taking every slot.
 const REPOSITORY_SCOPE_CONCURRENCY = 6;
+const MAX_DIRTY_PROBE_BACKOFF = 5;
 
 export class CheckpointRootScopePrepareError extends Schema.TaggedError<CheckpointRootScopePrepareError>()(
   "CheckpointRootScopePrepareError",
@@ -505,30 +506,46 @@ export const layer: Layer.Layer<
     const captureWorkspaceCheckpoint = Effect.fn("CheckpointService.captureWorkspaceCheckpoint")(
       function* (
         input: CheckpointStore.CaptureCheckpointInput,
-        /** For a turn's start: run when it is over the size limit, within the start's budget. */
-        onStartRefused?: Effect.Effect<void>,
+        /** Set for a turn's start. `onRefused` runs when it is over the size limit, within the start's budget. */
+        baseline?: {
+          readonly scope: OrchestrationV2CheckpointScope;
+          readonly onRefused: Effect.Effect<void>;
+        },
       ) {
-        const baseline = onStartRefused !== undefined;
         let prepare: Effect.Effect<void, CheckpointStoreError> | undefined;
-        const capture = checkpointStore.captureCheckpoint(
-          baseline
-            ? input
-            : {
+        const mayUseHead = baseline !== undefined && (yield* isPlainRepositoryRoot(baseline.scope));
+        // A baseline's clean-root probe can take as long as staging, so it shares the budget.
+        const capture =
+          baseline === undefined
+            ? checkpointStore.captureCheckpoint({
                 ...input,
                 onStagingTimeout: (job) => {
                   prepare = job;
                 },
-              },
-        );
+              })
+            : (mayUseHead ? resolveCleanRootHead(baseline.scope) : Effect.succeed(null)).pipe(
+                Effect.flatMap((head) =>
+                  head === null
+                    ? checkpointStore.captureCheckpoint(input)
+                    : checkpointStore
+                        .captureHeadCheckpoint({
+                          cwd: input.cwd,
+                          checkpointRef: input.checkpointRef,
+                          head,
+                        })
+                        .pipe(Effect.as(null)),
+                ),
+              );
         const bounded: Effect.Effect<
           CheckpointStore.CheckpointRange | null,
           CheckpointStoreError | Cause.TimeoutError
-        > = baseline
-          ? capture.pipe(
-              Effect.tapErrorTag("VcsCheckpointSizeLimitError", () => onStartRefused),
-              Effect.timeout(BASELINE_CAPTURE_BUDGET),
-            )
-          : capture;
+        > =
+          baseline === undefined
+            ? capture
+            : capture.pipe(
+                Effect.tapErrorTag("VcsCheckpointSizeLimitError", () => baseline.onRefused),
+                Effect.timeout(BASELINE_CAPTURE_BUDGET),
+              );
         return yield* bounded.pipe(
           Effect.tap(() =>
             Effect.gen(function* () {
@@ -542,7 +559,7 @@ export const layer: Layer.Layer<
               ? Effect.gen(function* () {
                   const previous = yield* Cache.get(captureTimeouts, input.cwd);
                   yield* Cache.set(captureTimeouts, input.cwd, previous + 1);
-                  yield* noteCapture(input.cwd, !baseline);
+                  yield* noteCapture(input.cwd, baseline === undefined);
                   if (prepare)
                     yield* prepareObjects(input.cwd, refScope(input.checkpointRef), prepare);
                 })
@@ -634,6 +651,42 @@ export const layer: Layer.Layer<
       return true;
     });
 
+    // A thread folder that is its repository's root with nothing uncommitted snapshots as HEAD's
+    // tree, which needs no staging.
+    const dirtyRootFolders = new Map<string, { readonly misses: number; readonly skip: number }>();
+    const isPlainRepositoryRoot = Effect.fnUntraced(function* (
+      scope: OrchestrationV2CheckpointScope,
+    ) {
+      if (scope.kind !== "root_run") return false;
+      // Submodules keep their checkpoints under the same ref, which only a full capture writes.
+      const [isRepositoryRoot, hasSubmodules] = yield* Effect.all([
+        fileSystem.exists(path.join(scope.cwd, ".git")),
+        fileSystem.exists(path.join(scope.cwd, ".gitmodules")),
+      ]).pipe(Effect.orElseSucceed(() => [false, true] as const));
+      return isRepositoryRoot && !hasSubmodules;
+    });
+    const resolveCleanRootHead = Effect.fnUntraced(function* (
+      scope: OrchestrationV2CheckpointScope,
+    ) {
+      // A folder with uncommitted work usually still has it, and the status asking costs about
+      // what staging does, so each one found dirty skips twice as many snapshots before asking.
+      const dirty = dirtyRootFolders.get(scope.cwd);
+      if (dirty !== undefined && dirty.skip > 0) {
+        dirtyRootFolders.set(scope.cwd, { ...dirty, skip: dirty.skip - 1 });
+        return null;
+      }
+      const cleanHead = yield* checkpointStore
+        .resolveCleanHead(scope.cwd)
+        .pipe(Effect.orElseSucceed(() => null));
+      if (cleanHead !== null) {
+        dirtyRootFolders.delete(scope.cwd);
+      } else {
+        const misses = Math.min((dirty?.misses ?? 0) + 1, MAX_DIRTY_PROBE_BACKOFF);
+        dirtyRootFolders.set(scope.cwd, { misses, skip: 2 ** misses - 1 });
+      }
+      return cleanHead;
+    });
+
     const captureScopeBaselineLocked = (input: {
       readonly scope: OrchestrationV2CheckpointScope;
       readonly ordinalWithinScope: number;
@@ -683,7 +736,7 @@ export const layer: Layer.Layer<
               checkpointRef,
               ...(input.excludePaths === undefined ? {} : { excludePaths: input.excludePaths }),
             },
-            markRefusedStart(input),
+            { scope: input.scope, onRefused: markRefusedStart(input) },
           ).pipe(
             Effect.catchTags({
               VcsUnsupportedOperationError: () => Effect.void,

@@ -2999,6 +2999,9 @@ it.effect("records a new thread and delegates work without reading the parent's 
     const copyPath = "file:/delegated-task-reads?vfs=memdb";
     using copy = new NodeSqlite.DatabaseSync(copyPath);
     yield* sql`VACUUM INTO ${copyPath}`;
+    // The task's wake may be queued by now. The history below repeats the parent's own run.
+    copy.exec(`DELETE FROM orchestration_v2_projection_runs
+      WHERE thread_id = '${parentThreadId}' AND run_id <> '${parentRun.id}'`);
     const reads = statements.filter(([query]) => /^\s*(SELECT|WITH)\b/.test(query));
     const readSteps = () =>
       reads.reduce((steps, [query, params]) => {

@@ -9218,5 +9218,35 @@
   "090873a9148d7a14": "Użyj najwyżej 48 znaków.",
   "e16b34af251301d1": "Inny motyw ma już tę nazwę.",
   "b1735c6043d3add0": ["Wpisz kolor, na przykład ", ["example"], "."],
-  "3bc863e1b606f92e": "Wklej JSON"
+  "3bc863e1b606f92e": "Wklej JSON",
+  "0a9147dafdb6ee71": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Wyświetlono listę zadań oddelegowanych",
+        "declined": "Odrzucono wyświetlanie listy zadań oddelegowanych",
+        "failed": "Nie udało się wyświetlić listy zadań oddelegowanych",
+        "inProgress": "Wyświetlanie listy zadań oddelegowanych",
+        "other": "Wyświetlanie listy zadań oddelegowanych",
+        "stopped": "Zatrzymano wyświetlanie listy zadań oddelegowanych"
+      }
+    ]
+  ],
+  "d59f66f11c5e233a": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Zażądano anulowania zadań oddelegowanych",
+        "declined": "Odrzucono żądanie anulowania zadań oddelegowanych",
+        "failed": "Nie udało się anulować zadań oddelegowanych",
+        "inProgress": "Anulowanie zadań oddelegowanych",
+        "other": "Anulowanie zadań oddelegowanych",
+        "stopped": "Zatrzymano anulowanie zadań oddelegowanych"
+      }
+    ]
+  ],
+  "753d3f38ab7130b4": "Wyświetl listę zadań oddelegowanych",
+  "9294f2a7b3d25ff9": "Anuluj zadania oddelegowane"
 }

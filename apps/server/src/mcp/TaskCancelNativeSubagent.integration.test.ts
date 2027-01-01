@@ -3,9 +3,12 @@ import { assert, it } from "@effect/vitest";
 import {
   CommandId,
   EnvironmentId,
+  EventId,
   MessageId,
   NodeId,
   ProjectId,
+  ProviderTurnId,
+  type RunId,
   RuntimeRequestId,
   ThreadId,
   TurnItemId,
@@ -23,6 +26,7 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
 import { ClaudeProviderCapabilities } from "../orchestration-v2/Adapters/ClaudeAdapter.ts";
@@ -523,4 +527,328 @@ it.effect("task_cancel stops a remote descendant without reacquiring its parent 
 
 it.effect("a native background subagent delegates after its parent's run completes", () =>
   cancelBackgroundOnlyTask("subagent", { cancelAt: "delegate" }),
+);
+
+const settle = Effect.gen(function* () {
+  const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+  for (let attempt = 0; attempt < 5; attempt++) {
+    yield* worker.drain();
+    yield* TestClock.adjust("1 second");
+  }
+});
+
+// A provider whose turns run until the test ends them, or until they are interrupted.
+const fanOutHarness = (name: string) =>
+  Effect.gen(function* () {
+    const cwd = yield* checkpointWorkspace(name);
+    const turns: Array<McpToolkitSupport.ScriptedStartedTurn> = [];
+    const ended = new Set<string>();
+    const terminal = (entry: (typeof turns)[number], status: "completed" | "interrupted") =>
+      Effect.gen(function* () {
+        if (ended.has(entry.turn.attemptId)) return;
+        ended.add(entry.turn.attemptId);
+        const now = yield* DateTime.now;
+        const providerTurnId = ProviderTurnId.make(`provider-turn:${entry.turn.attemptId}`);
+        yield* Queue.offer(entry.events, {
+          type: "provider_turn.updated",
+          driver,
+          providerTurn: {
+            id: providerTurnId,
+            providerThreadId: entry.turn.providerThread.id,
+            nodeId: entry.turn.rootNodeId,
+            runAttemptId: entry.turn.attemptId,
+            nativeTurnRef: null,
+            ordinal: entry.turn.providerTurnOrdinal,
+            status,
+            startedAt: now,
+            completedAt: now,
+          },
+        });
+        yield* Queue.offer(entry.events, {
+          type: "turn.terminal",
+          driver,
+          providerThreadId: entry.turn.providerThread.id,
+          providerTurnId,
+          runOrdinal: entry.turn.runOrdinal,
+          status,
+          failure: null,
+          threadDisposition: "reusable",
+        });
+      });
+    const adapter = McpToolkitSupport.makeScriptedProviderAdapter({
+      instanceId,
+      driver,
+      model: modelSelection.model,
+      cwd,
+      capabilities: ClaudeProviderCapabilities,
+      turns,
+      onInterrupt: ({ providerTurnId }) => {
+        const entry = turns.find(
+          ({ turn }) => ProviderTurnId.make(`provider-turn:${turn.attemptId}`) === providerTurnId,
+        );
+        return entry === undefined ? Effect.void : terminal(entry, "interrupted");
+      },
+    });
+    const layer = McpToolkitSupport.makeMcpTestBaseLayer({
+      name,
+      adapterRegistry: ProviderAdapterRegistry.layerSingle(adapter),
+      providerRegistry: ProviderRegistryMock.layer([provider]),
+    });
+    return { cwd, turns, terminal, layer };
+  });
+
+const startParent = (input: { readonly threadId: ThreadId; readonly cwd: string }) =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+    const parentRunning = yield* orchestrator.streamDomainEvents.pipe(
+      Stream.filter(
+        (event) => event.type === "provider-turn.updated" && event.payload.status === "running",
+      ),
+      Stream.take(1),
+      Stream.runDrain,
+      Effect.forkScoped,
+    );
+    yield* orchestrator.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make(`create:${input.threadId}`),
+      threadId: input.threadId,
+      projectId: ProjectId.make(`project:${input.threadId}`),
+      title: "Parent",
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: input.cwd,
+      createdBy: "user",
+      creationSource: "web",
+    });
+    yield* orchestrator.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make(`start:${input.threadId}`),
+      threadId: input.threadId,
+      messageId: MessageId.make(`message:start:${input.threadId}`),
+      text: "Delegate the work",
+      attachments: [],
+      dispatchMode: { type: "start_immediately" },
+      createdBy: "user",
+      creationSource: "web",
+    });
+    yield* worker.drain();
+    yield* Fiber.join(parentRunning);
+    return (yield* orchestrator.getThreadProjection(input.threadId)).runs[0]!;
+  });
+
+const delegate = (input: {
+  readonly parentThreadId: ThreadId;
+  readonly parentRun: { readonly id: RunId; readonly rootNodeId: NodeId | null };
+  readonly key: string;
+}) =>
+  Effect.flatMap(Orchestrator.OrchestratorV2, (orchestrator) =>
+    orchestrator.dispatch({
+      type: "delegated_task.request",
+      commandId: CommandId.make(`delegate:${input.key}`),
+      parentThreadId: input.parentThreadId,
+      parentRunId: input.parentRun.id,
+      parentNodeId: input.parentRun.rootNodeId!,
+      task: `Task ${input.key}`,
+      title: `Task ${input.key}`,
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      completionWake: "always",
+      createdBy: "agent",
+      creationSource: "mcp",
+    }),
+  );
+
+it.effect("concurrent delegations and a user message to one parent each land once, in order", () =>
+  Effect.gen(function* () {
+    const harness = yield* fanOutHarness("delegated-concurrent-fan-out");
+    const parentThreadId = ThreadId.make("thread:delegated-concurrent-parent");
+    return yield* Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const parentRun = yield* startParent({ threadId: parentThreadId, cwd: harness.cwd });
+      const keys = ["a", "b", "c", "d", "e", "f"];
+      // The user writes to the parent while its agent is still delegating.
+      const userMessage = orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("user-mid-fan-out"),
+        threadId: parentThreadId,
+        messageId: MessageId.make("message:user-mid-fan-out"),
+        text: "Are you there?",
+        attachments: [],
+        dispatchMode: { type: "queue_after_active" },
+        createdBy: "user",
+        creationSource: "web",
+      });
+      yield* Effect.all(
+        [
+          ...keys.slice(0, 3).map((key) => delegate({ parentThreadId, parentRun, key })),
+          userMessage,
+          ...keys.slice(3).map((key) => delegate({ parentThreadId, parentRun, key })),
+        ],
+        { concurrency: "unbounded" },
+      );
+
+      const parent = yield* orchestrator.getThreadProjection(parentThreadId);
+      const tasks = parent.subagents.filter((task) => task.origin === "app_owned");
+      assert.deepEqual(
+        tasks.map((task) => task.title).toSorted(),
+        keys.map((key) => `Task ${key}`),
+      );
+      assert.equal(new Set(tasks.map((task) => task.childThreadId)).size, keys.length);
+      const ordinals = parent.turnItems
+        .filter((item) => item.type === "subagent")
+        .map((item) => item.ordinal);
+      assert.equal(new Set(ordinals).size, keys.length, "each task has its own turn item ordinal");
+      for (const task of tasks) {
+        const child = yield* orchestrator.getThreadProjection(task.childThreadId!);
+        assert.equal(child.runs.length, 1, `${task.title} started one child run`);
+      }
+      const message = parent.messages.find((each) => each.id === "message:user-mid-fan-out");
+      assert.isDefined(message, "the user's message was accepted mid fan-out");
+      assert.equal(
+        parent.runs.find((run) => run.id === message?.runId)?.status,
+        "queued",
+        "it waits for the delegating turn, as any message to a busy thread does",
+      );
+    }).pipe(Effect.provide(harness.layer));
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("a cancel racing a child's completion settles the task once", () =>
+  Effect.gen(function* () {
+    const harness = yield* fanOutHarness("delegated-cancel-race");
+    const parentThreadId = ThreadId.make("thread:delegated-cancel-race-parent");
+    return yield* Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const parentRun = yield* startParent({ threadId: parentThreadId, cwd: harness.cwd });
+      yield* delegate({ parentThreadId, parentRun, key: "race" });
+      yield* settle;
+      const task = (yield* orchestrator.getThreadProjection(parentThreadId)).subagents[0]!;
+      const childThreadId = task.childThreadId!;
+      const child = harness.turns.find((entry) => entry.turn.threadId === childThreadId)!;
+
+      yield* Effect.all(
+        [
+          harness.terminal(child, "completed"),
+          orchestrator.cancelDelegatedTask({
+            parentThreadId,
+            taskId: task.id,
+            command: {
+              type: "thread.stop",
+              commandId: CommandId.make("cancel-race-stop"),
+              threadId: childThreadId,
+              stopDelegatedTasks: false,
+            },
+            stopDescendants: () => Effect.void,
+          }),
+        ],
+        { concurrency: "unbounded" },
+      );
+      yield* settle;
+
+      const settled = (yield* orchestrator.getThreadProjection(parentThreadId)).subagents.find(
+        (row) => row.id === task.id,
+      );
+      assert.include(["completed", "interrupted"], settled?.status);
+      assert.notEqual(settled?.completedAt, null);
+      const childAfter = yield* orchestrator.getThreadProjection(childThreadId);
+      assert.deepEqual(
+        childAfter.runs.map((run) => run.status).filter((status) => status === "running"),
+        [],
+      );
+      const results = childAfter.contextTransfers.filter(
+        (transfer) =>
+          transfer.type === "subagent_result" && transfer.targetThreadId === parentThreadId,
+      );
+      assert.equal(results.length, 1, "one result reached the parent");
+
+      // A late repeat of the child's terminal update finds the task settled and changes nothing.
+      const before = yield* orchestrator.getThreadProjection(parentThreadId);
+      const run = childAfter.runs[0]!;
+      yield* (yield* EventSink.EventSinkV2).write({
+        commandId: CommandId.make("command:test:repeat-terminal"),
+        events: [
+          {
+            id: EventId.make("event:repeat-terminal"),
+            type: "run.updated",
+            threadId: childThreadId,
+            runId: run.id,
+            occurredAt: yield* DateTime.now,
+            payload: run,
+          },
+        ],
+      });
+      yield* settle;
+      const after = yield* orchestrator.getThreadProjection(parentThreadId);
+      assert.deepEqual(after.subagents, before.subagents);
+      assert.deepEqual(after.messages, before.messages);
+    }).pipe(Effect.provide(harness.layer));
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("one bulk cancel stops running and not yet started children, starting none", () =>
+  Effect.gen(function* () {
+    const harness = yield* fanOutHarness("delegated-bulk-cancel");
+    const parentThreadId = ThreadId.make("thread:delegated-bulk-cancel-parent");
+    return yield* Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const parentRun = yield* startParent({ threadId: parentThreadId, cwd: harness.cwd });
+      yield* delegate({ parentThreadId, parentRun, key: "running" });
+      yield* settle;
+      // The effect worker has not run since, so these children have not reached their provider.
+      yield* delegate({ parentThreadId, parentRun, key: "waiting-1" });
+      yield* delegate({ parentThreadId, parentRun, key: "waiting-2" });
+      const tasks = (yield* orchestrator.getThreadProjection(parentThreadId)).subagents;
+      assert.lengthOf(tasks, 3);
+      const startedBefore = new Set(harness.turns.map((entry) => entry.turn.threadId));
+      assert.deepEqual(
+        tasks.map((task) => startedBefore.has(task.childThreadId!)),
+        [true, false, false],
+      );
+
+      const results = yield* orchestrator.cancelDelegatedTasks({
+        parentThreadId,
+        tasks: tasks.map((task) => ({
+          taskId: task.id,
+          command: {
+            type: "thread.stop" as const,
+            commandId: CommandId.make(`bulk-cancel:${task.id}`),
+            threadId: task.childThreadId!,
+            stopDelegatedTasks: false,
+          },
+          stopDescendants: () => Effect.void,
+          disposeCompletionDelivery: true,
+        })),
+      });
+      assert.deepEqual(
+        results.map(({ stop }) => stop._tag),
+        ["Success", "Success", "Success"],
+      );
+      yield* settle;
+
+      const startedAfter = new Set(harness.turns.map((entry) => entry.turn.threadId));
+      const parent = yield* orchestrator.getThreadProjection(parentThreadId);
+      for (const task of tasks) {
+        const settled = parent.subagents.find((row) => row.id === task.id)!;
+        assert.include(["interrupted", "cancelled"], settled.status, `${task.title} settled`);
+        assert.notEqual(settled.completedAt, null);
+        assert.equal(settled.completionDelivery?.state, "disposed", `${task.title} wakes no one`);
+        const child = yield* orchestrator.getThreadProjection(task.childThreadId!);
+        assert.deepEqual(
+          child.runs.filter((run) => run.status !== "interrupted" && run.status !== "cancelled"),
+          [],
+        );
+        if (!startedBefore.has(task.childThreadId!)) {
+          assert.isFalse(startedAfter.has(task.childThreadId!), `${task.title} never started`);
+        }
+      }
+      assert.isFalse(
+        parent.messages.some((message) => message.delegatedCompletion !== undefined),
+        "no wake for the cancelling parent",
+      );
+    }).pipe(Effect.provide(harness.layer));
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );

@@ -8090,5 +8090,11 @@
   "090873a9148d7a14": "Use 48 characters or fewer.",
   "e16b34af251301d1": "Another theme has this name.",
   "b1735c6043d3add0": ["Enter a color such as ", ["example"], "."],
-  "3bc863e1b606f92e": "Paste JSON"
+  "3bc863e1b606f92e": "Paste JSON",
+  "0a9147dafdb6ee71": [["status", "select", { "completed": "Listed delegated tasks", "declined": "Declined to list delegated tasks", "failed": "Failed to list delegated tasks", "inProgress": "Listing delegated tasks", "other": "Listing delegated tasks", "stopped": "Stopped listing delegated tasks" }]],
+  "d59f66f11c5e233a": [
+    ["status", "select", { "completed": "Requested cancellation of delegated tasks", "declined": "Declined to cancel delegated tasks", "failed": "Failed to cancel delegated tasks", "inProgress": "Canceling delegated tasks", "other": "Canceling delegated tasks", "stopped": "Stopped canceling delegated tasks" }]
+  ],
+  "753d3f38ab7130b4": "List delegated tasks",
+  "9294f2a7b3d25ff9": "Cancel delegated tasks"
 }

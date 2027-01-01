@@ -13027,5 +13027,17 @@
   "b6a3887f9f88accc": ["Blandat · ansluten på ", ["count"], " av ", ["total"]],
   "48f84d1e9a268072": ["Blandat · inloggad på ", ["count"], " av ", ["total"]],
   "e093287cf174e3bb": "Ingen behörighet att ändra",
-  "2b2a670d42a82cb0": "Avstängd"
+  "2b2a670d42a82cb0": "Avstängd",
+  "0a9147dafdb6ee71": [
+    ["status", "select", { "completed": "Listade delegerade uppgifter", "declined": "Avböjde att lista delegerade uppgifter", "failed": "Kunde inte lista delegerade uppgifter", "inProgress": "Listar delegerade uppgifter", "other": "Listar delegerade uppgifter", "stopped": "Slutade lista delegerade uppgifter" }]
+  ],
+  "d59f66f11c5e233a": [
+    [
+      "status",
+      "select",
+      { "completed": "Begärde avbrytande av delegerade uppgifter", "declined": "Avböjde att avbryta delegerade uppgifter", "failed": "Kunde inte avbryta delegerade uppgifter", "inProgress": "Avbryter delegerade uppgifter", "other": "Avbryter delegerade uppgifter", "stopped": "Slutade avbryta delegerade uppgifter" }
+    ]
+  ],
+  "753d3f38ab7130b4": "Lista delegerade uppgifter",
+  "9294f2a7b3d25ff9": "Avbryt delegerade uppgifter"
 }

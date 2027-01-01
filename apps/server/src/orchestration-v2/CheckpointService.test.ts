@@ -1,3 +1,6 @@
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Builds a real Git repository for the capture.
+import * as NodeChildProcess from "node:child_process";
+
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
@@ -21,11 +24,16 @@ import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
 import * as TestClock from "effect/testing/TestClock";
 
+import * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
+import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
+import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as CheckpointService from "./CheckpointService.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import {
@@ -400,7 +408,10 @@ it.effect(
         Layer.provide(
           Layer.mergeAll(
             IdAllocator.layer,
-            layerNoTrackedFolders,
+            Layer.merge(
+              layerNoTrackedFolders,
+              FileSystem.layerNoop({ exists: () => Effect.succeed(false) }),
+            ),
             checkpointStoreTestLayer({
               isGitRepository: () => Effect.succeed(true),
               hasCheckpointRef: ({ checkpointRef }) =>
@@ -857,4 +868,85 @@ it.effect("copies the baseline of a repository whose uncommitted work a turn lef
       ]);
     }).pipe(Effect.provide(layerTest));
   }),
+);
+
+it.effect("a clean repository root starts a turn from HEAD's tree without staging", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const cwd = yield* fileSystem.realPath(
+      yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-clean-root-" }),
+    );
+    const git = (...args: ReadonlyArray<string>) =>
+      Effect.sync(() =>
+        NodeChildProcess.execFileSync("git", args, { cwd, encoding: "utf8" }).trim(),
+      );
+    yield* git("init", "-q", "-b", "main");
+    yield* fileSystem.writeFileString(path.join(cwd, "a.txt"), "one\n");
+    yield* git("add", ".");
+    yield* git("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "init");
+
+    const scope = scopeFor("clean-root", cwd);
+    const staged = yield* Ref.make(0);
+    const layerNode = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer);
+    const layerStore = Layer.effect(
+      CheckpointStore.CheckpointStore,
+      Effect.gen(function* () {
+        const store = yield* CheckpointStore.CheckpointStore;
+        return {
+          ...store,
+          captureCheckpoint: (input) =>
+            Ref.update(staged, (count) => count + 1).pipe(
+              Effect.andThen(store.captureCheckpoint(input)),
+            ),
+        } satisfies CheckpointStore.CheckpointStore["Service"];
+      }),
+    ).pipe(
+      Layer.provide(
+        CheckpointStore.layer.pipe(
+          Layer.provide(
+            VcsDriverRegistry.layer.pipe(
+              Layer.provide(VcsProcess.layer.pipe(Layer.provide(layerNode))),
+            ),
+          ),
+          Layer.provide(layerNode),
+        ),
+      ),
+    );
+    const layerTest = CheckpointService.layer.pipe(
+      Layer.provide(Layer.mergeAll(IdAllocator.layer, layerNoTrackedFolders, layerStore)),
+      Layer.provideMerge(NodeCrypto.layer),
+    );
+
+    yield* Effect.gen(function* () {
+      const checkpoints = yield* CheckpointService.CheckpointServiceV2;
+      const treeOf = (ordinalWithinScope: number) =>
+        Effect.flatMap(
+          CheckpointService.checkpointRefForScopeOrdinal({ scopeId: scope.id, ordinalWithinScope }),
+          (ref) => git("rev-parse", `${ref}^{tree}`),
+        );
+      const turnFiles = (ordinalWithinScope: number) =>
+        checkpoints
+          .capture({
+            scope,
+            ordinalWithinScope,
+            runId: scope.runId!,
+            nodeId: scope.nodeId!,
+            appRunOrdinal: ordinalWithinScope,
+            capturedAt: scope.createdAt,
+          })
+          .pipe(Effect.map((checkpoint) => checkpoint.files.map((file) => file.path)));
+
+      yield* checkpoints.captureBaseline({ scope, ordinalWithinScope: 0 });
+      assert.strictEqual(yield* treeOf(0), yield* git("rev-parse", "HEAD^{tree}"));
+      assert.strictEqual(yield* Ref.get(staged), 0);
+      // The turn's own snapshot still stages, and its diff against HEAD's tree lists the edit.
+      yield* fileSystem.writeFileString(path.join(cwd, "a.txt"), "two\n");
+      assert.deepEqual(yield* turnFiles(1), ["a.txt"]);
+      assert.strictEqual(yield* Ref.get(staged), 1);
+      // A folder left with uncommitted work is staged at the next turn's start.
+      yield* checkpoints.captureBaseline({ scope, ordinalWithinScope: 2 });
+      assert.strictEqual(yield* Ref.get(staged), 2);
+    }).pipe(Effect.provide(layerTest));
+  }).pipe(Effect.provide(NodeServices.layer)),
 );
