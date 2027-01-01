@@ -17,6 +17,7 @@ import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest
 import {
   isPullRequestWatchTask,
   pullRequestWatchTaskId,
+  pendingBackgroundTaskStartedAt,
 } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as Haptics from "expo-haptics";
 import { T, Var, useGT, useMessages, plural, part } from "gt-react-native";
@@ -226,8 +227,12 @@ export function ThreadBackgroundWorkSheet({ route }: StaticScreenProps<Backgroun
                 const title =
                   command && (!pending?.description || command === item.label) ? null : item.label;
                 const showHeader = !!title || item.needsUserAction;
-                const elapsed = execution?.startedAt ? (
-                  <AgentElapsed environmentId={target.environmentId} subagent={execution} />
+                const startedAt = pendingBackgroundTaskStartedAt(pending, execution ?? undefined);
+                const elapsed = startedAt ? (
+                  <AgentElapsed
+                    environmentId={target.environmentId}
+                    subagent={{ status: "running", startedAt, completedAt: null }}
+                  />
                 ) : null;
                 const actionLabel =
                   title ?? gt({ context: "noun, a running shell command" })`Command`;

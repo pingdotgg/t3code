@@ -31,6 +31,7 @@ import {
   isPullRequestWatchTask,
   type PendingBackgroundWorkTask,
   pullRequestWatchTaskId,
+  pendingBackgroundTaskStartedAt,
 } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { formatDuration, formatLiveDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { terminalOutputPlainText } from "@t3tools/shared/terminalOutput";
@@ -334,8 +335,12 @@ function WorkRow(props: {
   const command = commandDisplayText(pending?.command ?? execution?.input ?? "");
   const title = command && (!pending?.description || command === item.label) ? null : item.label;
   const showHeader = title !== null || item.needsUserAction;
-  const elapsed = execution ? (
-    <Elapsed environmentId={props.environmentId} timing={execution} />
+  const startedAt = pendingBackgroundTaskStartedAt(pending, execution ?? undefined);
+  const elapsed = startedAt ? (
+    <LiveElapsed
+      environmentId={props.environmentId}
+      startedAtMs={DateTime.toEpochMillis(startedAt)}
+    />
   ) : null;
   const clipped =
     command.length > COMMAND_CHARS || command.split("\n", COMMAND_LINES + 1).length > COMMAND_LINES;

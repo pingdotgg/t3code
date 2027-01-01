@@ -10502,7 +10502,11 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
             (i) => i.type === "command_execution" && i.nativeItemRef?.nativeId === WAKE_TOOL_USE_ID,
           );
         assert.isDefined(command);
-        const details = { command: "python3 audit.py > audit.log 2>&1", itemId: command!.id };
+        const details = {
+          command: "python3 audit.py > audit.log 2>&1",
+          itemId: command!.id,
+          startedAt: DateTime.formatIso(command!.startedAt!),
+        };
         assert.deepInclude(tasks[0], details);
 
         yield* h.claude.emitAndWait(
@@ -15035,7 +15039,12 @@ describe("ClaudeAdapter subagents, workflows & native goals", () => {
       );
       assert.deepInclude(
         h.publishedRoster().find((t) => t.taskId === "member-build"),
-        { command, itemId: item!.id, sourceThreadId: threadId! },
+        {
+          command,
+          itemId: item!.id,
+          sourceThreadId: threadId!,
+          startedAt: DateTime.formatIso(item!.startedAt!),
+        },
       );
     }).pipe(Effect.provide(layerAdapterTest)),
   );
