@@ -39,6 +39,7 @@ describe("collectComposerInlineTokens", () => {
     ['Review @"my $deploy file.md"', []],
     ['@"a`b" $review `real $deploy` ', ["review"]],
     ['`foo @"bar` $review " ok', ["review"]],
+    ['Type ` then $review @"dir\n\n``x``file" then ` again', ["review"]],
   ])("sends the skills it chips, none from a quoted path: %s", (text, skills) => {
     const chips = collectComposerInlineTokens(text).filter(({ type }) => type === "skill");
     expect(chips.map(({ value }) => value)).toEqual(skills);

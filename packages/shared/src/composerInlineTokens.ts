@@ -77,24 +77,51 @@ function collectQuotedMentionRanges(text: string) {
 
 /** Where tokens ending by `through` are literal: code for every token, quoted paths too for skills. */
 function literalRanges(text: string, through: number) {
+  if (through === 0) return { code: [], skills: [] };
   const quoted = collectQuotedMentionRanges(text);
   const last = quoted.findLast((range) => range.start < through);
   const lineEnd = text.indexOf("\n", Math.max(through, last?.end ?? 0));
-  let source = lineEnd === -1 ? text : text.slice(0, lineEnd);
+  const source = lineEnd === -1 ? text : text.slice(0, lineEnd);
   let code = markdownCodeRanges(source);
+  // Backticks and fence lines in a path that opens outside code are not Markdown. One that opens
+  // inside code stays unmasked, so its quote cannot hide the closing fence. Masking them together
+  // keeps this to two scans however many paths there are.
+  let masked = "";
+  let maskedThrough = 0;
   let next = 0;
   for (const { start, end } of quoted) {
     while (next < code.length && code[next]!.end <= start) next += 1;
     const range = code[next];
     if (!range) break;
     if (range.start <= start || range.start >= end) continue;
-    // Backticks and fence lines in a path that opens outside code are not Markdown. One that opens
-    // inside code stays unmasked, so its quote cannot hide the closing fence.
-    source = source.slice(0, start) + "x".repeat(end - start) + source.slice(end);
-    code = markdownCodeRanges(source);
-    next = 0;
+    // Line breaks stay: inline code does not pair across them.
+    masked +=
+      source.slice(maskedThrough, start) + source.slice(start, end).replace(/[^\r\n]/g, "x");
+    maskedThrough = end;
   }
+  if (maskedThrough > 0) code = markdownCodeRanges(masked + source.slice(maskedThrough));
   return { code, skills: [...code, ...excludeOverlappingRanges(quoted, code)] };
+}
+
+/**
+ * The end of the last mention that could open in code, or 0. Most drafts that mix mentions with
+ * code have none, and skip the Markdown scan on every keystroke.
+ */
+function possibleCodeMentionEnd(text: string, mentions: ReadonlyArray<ComposerInlineToken>) {
+  let through = 0;
+  let from = 0;
+  let fenced = false;
+  let lineMayBeCode = false;
+  for (const { start, end } of [...mentions].sort((a, b) => a.start - b.start)) {
+    const before = text.slice(from, start);
+    const lineBreak = before.lastIndexOf("\n");
+    if (lineBreak !== -1) lineMayBeCode = false;
+    lineMayBeCode ||= /`|\t| {4}/.test(before.slice(lineBreak + 1));
+    fenced ||= /```|~~~/.test(before);
+    if (fenced || lineMayBeCode) through = Math.max(through, end);
+    from = start;
+  }
+  return through;
 }
 
 /** Drops mentions that open in code. Backticks in a file name do not make its chip code. */
@@ -479,7 +506,10 @@ export function collectComposerInlineTokens(
   // A closing quote protects the path from skill matching even before a space confirms the chip.
   const literal = literalRanges(
     text,
-    [...mentions, ...skills].reduce((through, { end }) => Math.max(through, end), 0),
+    skills.reduce(
+      (through, { end }) => Math.max(through, end),
+      possibleCodeMentionEnd(text, mentions),
+    ),
   );
   const matches = [
     ...excludeCodeMentions(mentions, literal.code),
@@ -558,9 +588,8 @@ export function composerFileLinksToPlainText(text: string): string {
   let cursor = 0;
   // The composer reads a link as a mention only before whitespace, so one may end the text.
   const links = collectMentionTokens(`${text} `).filter(({ source }) => source.startsWith("["));
-  const last = links.at(-1);
-  if (!last) return text;
-  for (const token of excludeCodeMentions(links, literalRanges(text, last.end).code)) {
+  const { code } = literalRanges(text, possibleCodeMentionEnd(text, links));
+  for (const token of excludeCodeMentions(links, code)) {
     result += text.slice(cursor, token.start) + fileBasename(token.value);
     cursor = token.end;
   }
