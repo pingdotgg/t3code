@@ -215,7 +215,8 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
       if (editBlockedReason !== null || isSavingEdit || isQueuedRunEditSaving(threadKey)) return;
       if (editing !== null || row.message === undefined || row.context?.guest !== undefined) return;
       const takeover = row.run.pendingSteer?.editing;
-      let revision = row.run.pendingSteer?.revision;
+      const originalRevision = row.run.pendingSteer?.revision;
+      let revision = originalRevision;
       if (revision !== undefined) {
         busyRef.current = true;
         setBusyRunId(runId);
@@ -244,12 +245,12 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
       const entry = appAtomRegistry
         .get(environmentThreadDetails.queueWorkflowAtom(target))
         ?.queuedRuns.find(({ run }) => run.id === runId);
+      const currentRevision = entry?.run.pendingSteer?.revision;
       const requests = appAtomRegistry.get(environmentThreadDetails.pendingRequestsAtom(target));
       if (
         entry?.message === undefined ||
         entry.context?.guest !== undefined ||
-        (entry.run.pendingSteer?.revision !== row.run.pendingSteer?.revision &&
-          entry.run.pendingSteer?.revision !== revision) ||
+        (currentRevision !== originalRevision && currentRevision !== revision) ||
         (requests?.userInputs.length ?? 0) > 0 ||
         !navigation.isFocused()
       ) {
