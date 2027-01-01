@@ -10427,7 +10427,7 @@
   "d368f8bcfca38fdd": "Özel commit ve pull request talimatları",
   "dbfe853f1c951250": "Pull request'lere bir Rehber sekmesi ekleyin. Bir ajan değişiklikleri açıklar ve gözden geçirilmesi gereken kararları belirtir.",
   "1376d0133ea47960": "İnceleme rehberleri",
-  "d5369c73812d6bce": "Bir kodlama ajanı olmalıdır: pull request'i birçok adımda okur. Kapalı durumunda yazma modelini veya bu model bir metin üreticisiyse Codex ya da Claude'u kullanır.",
+  "3340b7dfee1a3a28": "Bir kodlama ajanı olmalıdır: pull request'i birçok adımda okur. Kapalı durumunda yazma modelini veya bu model bir metin üreticisiyse Codex, Claude ya da Grok Build'i kullanır.",
   "dec43e2a35a7a286": "İnceleme rehberi modeli",
   "6250776b73dd2d26": "İnceleme rehberi modeli kaydedilmedi",
   "74892f6cb1b355a4": "Ayrı bir inceleme rehberi modeli kullan",
