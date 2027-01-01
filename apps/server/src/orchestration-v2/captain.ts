@@ -120,7 +120,6 @@ export const captainThreadNotice = (
 });
 
 const SAID_LENGTH = 500;
-const SAID_LISTED = 10;
 
 /** Records what the user wrote straight to a thread the captain runs. Its chat does not show it. */
 export const captainSaidNotice = (
@@ -228,7 +227,6 @@ export function withUntoldMoves(
             `"${title}" (threadId \`${threadId}\`): ${JSON.stringify(quoteStoredText(said) || "(attachments only)")}`,
           ],
     )
-    .slice(-SAID_LISTED)
     .join("; ");
   return [
     text,
