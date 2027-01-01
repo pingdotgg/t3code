@@ -1,3 +1,4 @@
+import { installIssueLinkDelivery } from "@t3tools/client-runtime/state/thread-outbox";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { trimMessageText } from "@t3tools/shared/model";
 import { changeRequestTermKind } from "../lib/changeRequestTerm";
@@ -59,6 +60,7 @@ import {
   pendingThreadCreationOutcomesAtom,
   recordPendingThreadCreationOutcome,
 } from "./pending-thread-creation";
+import { pendingIssueLinksManager } from "./pending-issue-links";
 import { orchestrationEnvironment } from "./orchestration";
 import { environmentProjects } from "./projects";
 import { environmentServerConfigsAtom, serverEnvironment } from "./server";
@@ -234,6 +236,7 @@ class ThreadOutboxStorageError extends Schema.TaggedError<ThreadOutboxStorageErr
       "flush-drafts",
       "remove-recovered",
       "remove-restored",
+      "persist-issue-link",
     ]),
     messageId: Schema.String,
     cause: Schema.Defect(),
@@ -575,6 +578,9 @@ export const restoreRejectedQueuedMessage = Effect.fn("ThreadOutbox.restoreRejec
                   ? { repositories: queuedMessage.creation.repositories }
                   : {}),
               },
+              ...(queuedMessage.creation.linkedIssue !== undefined
+                ? { linkedIssue: queuedMessage.creation.linkedIssue }
+                : {}),
             }
           : {}),
       });
@@ -778,6 +784,37 @@ function reportCommandFailure(
   };
 }
 
+const persistPendingCreationIssueLink = Effect.fn("ThreadOutbox.persistPendingIssueLink")(
+  function* (queuedMessage: QueuedThreadMessage) {
+    const linkedIssue = queuedMessage.creation?.linkedIssue;
+    if (!linkedIssue) return;
+    const { environmentId, threadId, messageId } = queuedMessage;
+    if (
+      !appAtomRegistry
+        .get(workspaceConnections.environmentsAtom)
+        .some((environment) => environment.environmentId === environmentId)
+    )
+      return;
+    yield* storage("persist-issue-link", messageId, () =>
+      pendingIssueLinksManager.enqueue({
+        environmentId,
+        threadId,
+        commandId: settingsCommandId(queuedMessage, "link-issue"),
+        linkedIssue,
+      }),
+    ).pipe(
+      Effect.catch((error) =>
+        Effect.logWarning("[thread-outbox] could not persist pending issue link", {
+          environmentId,
+          threadId,
+          messageId,
+          error: error.cause,
+        }).pipe(Effect.andThen(retryDelivery)),
+      ),
+    );
+  },
+);
+
 interface ThreadOutboxRetry {
   readonly attempt: number;
   readonly notBefore: number;
@@ -809,7 +846,7 @@ type ThreadDeliveryStep =
  * failure, and otherwise waits until an input changes (outbox, locks, shells, projects,
  * configs, connections, scopes).
  */
-export function createThreadOutboxDelivery(): {
+export function createThreadOutboxDelivery(options?: { readonly onDrain?: () => void }): {
   readonly drain: () => void;
   readonly dispose: () => void;
 } {
@@ -1322,6 +1359,7 @@ export function createThreadOutboxDelivery(): {
     }
     recordPendingThreadCreationOutcome({ kind: "delivered", message: persistedMessage });
     const finish = Effect.gen(function* () {
+      yield* persistPendingCreationIssueLink(persistedMessage);
       const outcome = yield* completeQueuedMessageDelivery(
         persistedMessage,
         deliveryRevision,
@@ -1442,8 +1480,7 @@ export function createThreadOutboxDelivery(): {
       }
     }
     const resendLaunch =
-      creation !== undefined &&
-      launchedCreations.get(messageId)?.revision === threadOutboxRevision(messageId);
+      creation !== undefined && launched?.revision === threadOutboxRevision(messageId);
     const deliveryAction = resolveThreadOutboxDeliveryAction({
       isCreation: creation !== undefined,
       // A resend goes through the same gates as the first launch.
@@ -1545,6 +1582,7 @@ export function createThreadOutboxDelivery(): {
       }
       if (deliveryAction === "remove") {
         if (creation !== undefined) {
+          yield* persistPendingCreationIssueLink(nextQueuedMessage);
           // Edited since launch, or launched before a restart that lost the revision: hand it back.
           return yield* recoverEditedCreationAfterDelivery(nextQueuedMessage);
         }
@@ -1723,6 +1761,25 @@ export function createThreadOutboxDelivery(): {
     wakeThreads();
   }
 
+  const stopIssueLinks = installIssueLinkDelivery({
+    registry: appAtomRegistry,
+    linksAtom: pendingIssueLinksManager.linksAtom,
+    threadsAtom: environmentThreadShells.threadShellsAtom,
+    readyAtom: Atom.family((id: EnvironmentId) =>
+      Atom.make((get) => {
+        const { connectedEnvironments, operableEnvironments } = get(deliveryInputsAtom);
+        return (
+          operableEnvironments.has(id) &&
+          connectedEnvironments.some(
+            (env) => env.environmentId === id && env.connectionState === "connected",
+          )
+        );
+      }),
+    ),
+    hasAccess: (id) => readEnvironmentScope(id, AuthOrchestrationOperateScope),
+    linkIssue: threadEnvironment.linkIssue,
+    remove: pendingIssueLinksManager.remove,
+  });
   const stopDelivering = appAtomRegistry.subscribe(deliveryInputsAtom, onInputs, {
     immediate: true,
   });
@@ -1735,7 +1792,10 @@ export function createThreadOutboxDelivery(): {
   );
 
   return {
-    drain: wakeThreads,
+    drain: () => {
+      options?.onDrain?.();
+      wakeThreads();
+    },
     dispose: () => {
       disposed = true;
       stopDelivering();
@@ -1746,6 +1806,7 @@ export function createThreadOutboxDelivery(): {
       }
       threadFibers.clear();
       retries.clear();
+      stopIssueLinks();
       appAtomRegistry.set(retryingQueuedMessageIdsAtom, {});
       for (const blocked of blockedRecoveries.values()) blocked.unsubscribe();
       blockedRecoveries.clear();
@@ -1772,7 +1833,9 @@ export async function discardSentNewTaskDrafts(): Promise<void> {
   await flushComposerDrafts();
 }
 
-function loadThreadOutbox(isActive: () => boolean): void {
+const PENDING_ISSUE_LINKS_LOAD_BACKOFF_ATTEMPTS = 3;
+
+function loadThreadOutbox(isActive: () => boolean, onRetry?: () => void): void {
   void threadOutboxManager.load().then(async (loaded) => {
     void discardSentNewTaskDrafts().catch((error) => {
       console.warn("[thread-outbox] could not discard sent drafts", error);
@@ -1789,19 +1852,57 @@ function loadThreadOutbox(isActive: () => boolean): void {
       ),
       [
         { text: m(msg("Dismiss")), style: "cancel" },
-        { text: m(msg("Retry")), onPress: () => loadThreadOutbox(isActive) },
+        {
+          text: m(msg("Retry")),
+          onPress: () => {
+            onRetry?.();
+            loadThreadOutbox(isActive, onRetry);
+          },
+        },
       ],
     );
   });
 }
 
+function installPendingIssueLinksLoad(isActive: () => boolean) {
+  let attempts = 0;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let loading = false;
+  let loaded = false;
+  const retry = () => {
+    if (!isActive() || loaded || loading) return;
+    clearTimeout(timer);
+    loading = true;
+    void pendingIssueLinksManager.load().then((success) => {
+      loading = false;
+      loaded = success;
+      if (!isActive()) return;
+      if (loaded) unsubscribe();
+      else if (++attempts <= PENDING_ISSUE_LINKS_LOAD_BACKOFF_ATTEMPTS) {
+        timer = setTimeout(retry, threadOutboxRetryDelayMs(attempts));
+      }
+    });
+  };
+  const unsubscribe = appAtomRegistry.subscribe(workspaceConnections.environmentsAtom, retry);
+  retry();
+  return {
+    retry,
+    dispose: () => {
+      clearTimeout(timer);
+      unsubscribe();
+    },
+  };
+}
+
 /** App-lifetime: loads the persisted outbox and delivers queued messages. */
 export function installThreadOutboxDelivery(): () => void {
   let active = true;
-  loadThreadOutbox(() => active);
-  const delivery = createThreadOutboxDelivery();
+  const pendingIssueLinksLoad = installPendingIssueLinksLoad(() => active);
+  loadThreadOutbox(() => active, pendingIssueLinksLoad.retry);
+  const delivery = createThreadOutboxDelivery({ onDrain: pendingIssueLinksLoad.retry });
   return () => {
     active = false;
+    pendingIssueLinksLoad.dispose();
     delivery.dispose();
   };
 }

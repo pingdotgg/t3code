@@ -28,6 +28,11 @@ import {
   presentThreadShellFromProjection,
 } from "./ChatView.logic";
 import { usePullRequestDraftThread } from "./chat/usePullRequestDraftThread";
+import {
+  type DraftLinkedIssue,
+  draftLinkedIssueLinkInput,
+} from "@t3tools/client-runtime/issue-agent-tasks";
+import { issueEnvironment } from "../state/issues";
 import { usePullRequestLinking } from "../hooks/usePullRequestLinking";
 import { environmentFileUploadLimit } from "./chat/composerAttachmentFiles";
 import { useComposerSelection } from "./chat/useComposerSelection";
@@ -257,7 +262,10 @@ import {
   selectThreadPreviewMiniPlayer,
   usePreviewMiniPlayerStore,
 } from "../previewMiniPlayerStore";
-import { threadPullRequestPanelTarget } from "./pullRequest/pullRequestDetail.logic";
+import {
+  readableFailure,
+  threadPullRequestPanelTarget,
+} from "./pullRequest/pullRequestDetail.logic";
 import { LinkPullRequestDialogHost } from "./pullRequest/LinkPullRequestDialog";
 import { GuestPendingMessages } from "./chat/GuestShareControls";
 import {
@@ -274,7 +282,7 @@ import { DEFAULT_RESOLVED_KEYBINDINGS, isMacPlatform } from "@t3tools/shared/key
 import { effectiveShortcutsForCommand, shortcutLabelForCommand } from "../keybindings";
 import { cn } from "~/lib/utils";
 import { COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS } from "~/workspaceTitlebar";
-import { toastManager } from "./ui/toast";
+import { stackedThreadToast, toastManager } from "./ui/toast";
 import { projectScriptIdFromCommand } from "~/projectScripts";
 import { newMessageId } from "~/lib/utils";
 import { isInSideChatPane, type SideChatParentPanel } from "~/lib/sideChatPane";
@@ -1525,10 +1533,57 @@ export default function ChatView(props: ChatViewProps) {
   });
 
   const pullRequestLinking = usePullRequestLinking(environmentId);
+  const linkThreadIssueCommand = useAtomCommand(threadEnvironment.linkIssue, {
+    reportFailure: false,
+  });
   // Best effort: the thread already exists, so a failed link is only logged.
   const linkCheckoutPullRequest = useStableCallback((threadRef: ScopedThreadRef, url: string) => {
     pullRequestLinking.changeLink(threadRef, url, true).catch((error: unknown) => {
       console.warn("Failed to link the checked-out pull request to its thread.", error);
+    });
+  });
+  const linkDraftIssue = useStableCallback(function link(
+    threadRef: ScopedThreadRef,
+    issue: DraftLinkedIssue,
+  ) {
+    void linkThreadIssueCommand({
+      environmentId: threadRef.environmentId,
+      input: draftLinkedIssueLinkInput(issue, threadRef.threadId),
+    }).then((result) => {
+      if (result._tag === "Failure") {
+        const toastId = toastManager.add(
+          stackedThreadToast({
+            type: "error",
+            title: gt`Could not link the issue`,
+            description: readableFailure(
+              squashAtomCommandFailure(result),
+              gt`The server refused it.`,
+            ),
+            // The sent draft is gone, so only this toast still knows the issue.
+            timeout: 0,
+            data: { threadRef },
+            actionProps: {
+              children: gt`Try again`,
+              onClick: () => {
+                toastManager.close(toastId);
+                link(threadRef, issue);
+              },
+            },
+          }),
+        );
+        return;
+      }
+      appAtomRegistry.refresh(
+        issueEnvironment.linkedThreads({
+          environmentId: threadRef.environmentId,
+          input: {
+            tracker: issue.tracker,
+            host: issue.host,
+            scope: issue.scope,
+            key: issue.key,
+          },
+        }),
+      );
     });
   });
   const { handlePreparedPullRequestThreadStable, openPullRequestDialogStable } =
@@ -3783,6 +3838,7 @@ export default function ChatView(props: ChatViewProps) {
     handleNewThreadInActiveProject,
     persistThreadSettingsForNextTurn,
     linkCheckoutPullRequest,
+    linkDraftIssue,
   });
 
   const onWorktreeSetupWorkLocally = () => {

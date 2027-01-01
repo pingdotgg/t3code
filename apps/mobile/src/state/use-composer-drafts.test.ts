@@ -27,6 +27,7 @@ import {
   ProjectId,
   ThreadId,
 } from "@t3tools/contracts/baseSchemas";
+import { IssueTrackerKind } from "@t3tools/contracts/issue";
 import { ComposerContextId } from "@t3tools/contracts/composerContext";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type {
@@ -1481,6 +1482,26 @@ describe("mobile composer drafts", () => {
     });
     retargetNewTaskDraft(key, to);
     expect(getComposerDraftSnapshot(key).workspaceSelection).toBeUndefined();
+
+    const linkedIssue = {
+      tracker: IssueTrackerKind.make("github"),
+      host: "github.com",
+      scope: "acme/repo",
+      key: "7",
+      projectId: to.projectId,
+      url: "https://github.com/acme/repo/issues/7",
+      displayKey: "#7",
+      title: "Fix issue",
+    };
+    updateComposerDraftSettings(key, { linkedIssue });
+    expect(getComposerDraftSnapshot(key).linkedIssue).toEqual(linkedIssue);
+    retargetNewTaskDraft(key, from, { keepPullRequestWorkspace: true });
+    expect(getComposerDraftSnapshot(key).linkedIssue).toEqual({
+      ...linkedIssue,
+      projectId: from.projectId,
+    });
+    retargetNewTaskDraft(key, to);
+    expect(getComposerDraftSnapshot(key).linkedIssue).toBeUndefined();
 
     // Only the machine that saved a secret has its file, also while the save is still running.
     setComposerContextImporting(key, true);

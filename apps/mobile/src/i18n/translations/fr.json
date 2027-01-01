@@ -7504,6 +7504,8 @@
   "0f31682a17c49180": [["used"], " % utilisé"],
   "c7f781342da64658": ["Rythme régulier : ", ["elapsed"], " % utilisés à ce stade"],
   "e38451cf750023a4": ["Rythme régulier : ", { "i": 1, "v": "v" }, " % utilisé à ce stade"],
+  "ab2a7b7700e6a0ea": "Travailler sur le ticket",
+  "53ed925b476e251c": ["Travailler sur ", ["issue"]],
   "675ace56292fd9f2": "Filtrer par projet",
   "291741e84bb0c0fd": "Redimensionner les images jointes",
   "602d54948e55dfc7": "Redimensionne les images jointes à 2000px maximum sur le côté le plus long. Désactivez pour conserver les dimensions d’origine jusqu’à 10 Mo ; certains fournisseurs refusent les images trop grandes dans les longs fils.",

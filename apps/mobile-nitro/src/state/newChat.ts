@@ -1,3 +1,4 @@
+import type { DraftLinkedIssue } from "@t3tools/client-runtime/issue-agent-tasks";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { managedRuntimeModeDenial } from "@t3tools/client-runtime/contract-labels";
 import { rememberModelOptions } from "@t3tools/client-runtime/model-option-memory";
@@ -94,6 +95,8 @@ export type NewChatDraft = {
   readonly pullRequestReference?: string;
   /** The group the thread joins; it stays when the draft moves to another project. */
   readonly group?: ThreadGroup;
+  /** An issue the thread starts from, linked after the first turn creates the thread. */
+  readonly linkedIssue?: DraftLinkedIssue;
 };
 
 const freshDraft = (previous?: NewChatDraft): NewChatDraft => ({
@@ -286,6 +289,9 @@ export async function moveUnsentNewChats(
         // Another machine may lack the branch.
         baseBranch: sameMachine ? newChat.baseBranch : null,
         repositories: null,
+        ...(newChat.linkedIssue
+          ? { linkedIssue: { ...newChat.linkedIssue, projectId: to.projectId } }
+          : {}),
       };
       if (sameMachine) {
         setNewChatTarget(moved, picks);
@@ -361,22 +367,39 @@ export function beginNewChatInGroup(projectRef: ScopedProjectRef, group: ThreadG
   });
 }
 
+/** Opens a draft on the issue's project, respecting the project's default workspace mode. */
+export function beginNewChatFromIssue(input: {
+  readonly environmentId: EnvironmentId;
+  readonly projectId: ProjectId;
+  readonly linkedIssue: DraftLinkedIssue;
+}): NewChatDraft {
+  const draft: NewChatDraft = {
+    ...freshDraft(),
+    environmentId: input.environmentId,
+    projectId: input.projectId,
+    linkedIssue: input.linkedIssue,
+  };
+  appAtomRegistry.set(newChatDraftAtom, draft);
+  return draft;
+}
+
 export function updateNewChat(patch: Partial<Omit<NewChatDraft, "threadId">>): void {
   const current = appAtomRegistry.get(newChatDraftAtom);
   if (current === null) return;
-  // A pull request belongs to the project it was opened on.
+  // A pull request or issue belongs to the project it was opened on.
   const sameProject =
     (patch.environmentId === undefined || patch.environmentId === current.environmentId) &&
     (patch.projectId === undefined || patch.projectId === current.projectId);
-  const { pullRequestReference, ...next } = {
+  const { pullRequestReference, linkedIssue, ...next } = {
     ...current,
-    ...(sameProject ? {} : { pullRequestReference: undefined }),
+    ...(sameProject ? {} : { pullRequestReference: undefined, linkedIssue: undefined }),
     ...patch,
   };
   // The saved draft's schema takes a missing key, not an undefined one.
   appAtomRegistry.set(newChatDraftAtom, {
     ...next,
     ...(pullRequestReference !== undefined ? { pullRequestReference } : {}),
+    ...(linkedIssue !== undefined ? { linkedIssue } : {}),
   });
 }
 
@@ -549,6 +572,8 @@ export async function startNewChat(input: {
       ? { pullRequestReference: draft.pullRequestReference }
       : {}),
     ...(draft.group ? { group: draft.group } : {}),
+    // A fallback project is not the one the issue was opened on.
+    ...(draft.linkedIssue?.projectId === project.id ? { linkedIssue: draft.linkedIssue } : {}),
     attachments: input.attachments,
     title,
     modelSelection,
