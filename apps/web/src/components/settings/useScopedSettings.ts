@@ -1,6 +1,7 @@
 import { scopedSettingsAreMixed } from "@t3tools/client-runtime/scoped-settings";
 import { AuthSettingsWriteScope, EnvironmentAuthorizationError } from "@t3tools/contracts/auth";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import {
   requiredScopesForServerSettingsPatch,
   DEFAULT_SERVER_SETTINGS,
@@ -27,6 +28,7 @@ import {
   narrowSettingsScope,
   pendingScopedWritesAtom,
   planProjectOverridesClear,
+  planProjectProviderEnabled,
   planScopedSettingsClear,
   planScopedSettingsPatch,
   scopedSettingsSource,
@@ -185,6 +187,23 @@ export function useUpdateScopedSettings() {
       environments,
       (current) => planScopedSettingsPatch(receivingScope, current, patch, { deviceOnly }, m),
       options?.onFailed,
+    );
+  };
+}
+
+/** Turns a provider on or off for projects of one environment. */
+export function useSetProjectProviderEnabled(environmentId: EnvironmentId) {
+  const m = useMessages();
+  const run = useRunScopedPlan();
+  return (
+    projectIds: readonly ProjectId[],
+    instanceId: ProviderInstanceId,
+    enabled: boolean | undefined,
+  ) => {
+    const environment = readEnvironment(environmentId);
+    const members = projectIds.map((projectId) => ({ environmentId, projectId }));
+    run(environment === null ? [] : [environment], (current) =>
+      planProjectProviderEnabled(members, current, instanceId, enabled, m),
     );
   };
 }

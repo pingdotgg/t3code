@@ -22,6 +22,7 @@ import {
   listProjectOverrides,
   pendingScopedWritesAtom,
   persistScopedSettingsPatch,
+  planProjectProviderEnabled,
   planScopedSettingsClear,
   planScopedSettingsPatch,
   resolveScopedSettingsTargets,
@@ -673,6 +674,7 @@ describe("scoped settings writes", () => {
         projectSettingsOverrides: { [projectId]: { enableAgentBrowserAccess: false } },
       };
       const host = saving(copy);
+      const codex = ProviderInstanceId.make("codex");
       // No config push arrives, so the client's copy stays as it was before the first save.
       const write = createScopedSettingsWriter(() => copy);
       const save = (plan: Parameters<typeof write>[1]) =>
@@ -683,10 +685,20 @@ describe("scoped settings writes", () => {
         save((current) =>
           planScopedSettingsPatch(checkout, current, { removeAgentCreditsOnMerge: true }),
         ),
+        // regression: #70674 a provider switch undid a project setting saved just before
+        save((current) =>
+          planProjectProviderEnabled(
+            [{ environmentId: server.environmentId, projectId }],
+            current,
+            codex,
+            false,
+          ),
+        ),
       ]);
       expect(host.stored().projectSettingsOverrides[projectId]).toEqual({
         defaultAutoPull: true,
         removeAgentCreditsOnMerge: true,
+        providerInstances: { [codex]: { enabled: false } },
       });
       // The first save's push arrives late, after the newer saves have finished.
       copy = (await host.persistServer.mock.results[0]!.value).value;
@@ -696,6 +708,7 @@ describe("scoped settings writes", () => {
       expect(host.stored().projectSettingsOverrides[projectId]).toEqual({
         defaultAutoPull: true,
         removeAgentCreditsOnMerge: true,
+        providerInstances: { [codex]: { enabled: false } },
         defaultThreadEnvMode: "worktree",
       });
     });

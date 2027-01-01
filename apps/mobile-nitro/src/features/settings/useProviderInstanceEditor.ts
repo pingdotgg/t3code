@@ -32,6 +32,7 @@ import { appAtomRegistry } from "../../state/registry.ts";
 import { environmentSession, readEnvironmentScope, serverEnvironment } from "../../state/server.ts";
 import { alert } from "../../ui/uikit.ts";
 import type { SettingsTarget } from "./EnvironmentPicker.tsx";
+import { queueSettingsSave } from "./settingsWrites.ts";
 
 const NO_PROVIDERS: readonly ServerProvider[] = [];
 const COMMAND_OPTIONS = { reportFailure: false, reportDefect: false };
@@ -180,23 +181,23 @@ export function useProviderInstanceEditor(
   function setProjectEnabled(enabled: boolean | undefined) {
     if (projectIds === null || !canSetProjectEnabled) return;
     void run(async () => {
-      const result = await runAtomCommand(
-        appAtomRegistry,
-        serverEnvironment.updateSettings,
-        {
-          environmentId,
-          input: {
-            patch: {
-              projectSettingsOverrides: buildProviderInstanceOverridePatch(
-                settings,
-                projectIds,
-                instanceId,
-                enabled,
-              ),
-            },
-          },
-        },
-        COMMAND_OPTIONS,
+      const result = await queueSettingsSave(
+        environmentId,
+        (latest) => ({
+          projectSettingsOverrides: buildProviderInstanceOverridePatch(
+            latest ?? settings,
+            projectIds,
+            instanceId,
+            enabled,
+          ),
+        }),
+        (patch) =>
+          runAtomCommand(
+            appAtomRegistry,
+            serverEnvironment.updateSettings,
+            { environmentId, input: { patch } },
+            COMMAND_OPTIONS,
+          ),
       );
       if (result._tag === "Success") return true;
       const error = providerInstanceFailureText(result, m);

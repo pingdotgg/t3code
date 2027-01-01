@@ -174,24 +174,18 @@ export function useProviderInstanceEditor(
   function setProjectEnabled(enabled: boolean | undefined) {
     if (projectIds === null || !canSetProjectEnabled) return;
     void run(async () => {
-      await writeSettings(
-        resolveMobileSettingsTargets(
-          [environment],
-          projectIds.map((id) => ({ environmentId, id })),
-        ),
-        () => [
-          {
-            environmentId,
-            patch: {
-              projectSettingsOverrides: buildProviderInstanceOverridePatch(
-                settings,
-                projectIds,
-                instanceId,
-                enabled,
-              ),
-            },
+      await writeSettings(resolveMobileSettingsTargets([environment], null), (targets) =>
+        targets.map((target) => ({
+          environmentId,
+          patch: {
+            projectSettingsOverrides: buildProviderInstanceOverridePatch(
+              target.environment.serverConfig.settings,
+              projectIds,
+              instanceId,
+              enabled,
+            ),
           },
-        ],
+        })),
       );
       return true;
     }, false);

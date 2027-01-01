@@ -11,8 +11,10 @@ import {
   type ProjectSettingsOverrides,
   type ServerSettingsPatch,
 } from "@t3tools/contracts/settings";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { T3ProjectFile } from "@t3tools/contracts/t3ProjectFile";
 import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
+import { buildProviderInstanceOverridePatch } from "@t3tools/client-runtime/provider-instance-settings";
 import { patchProjectOverrides } from "@t3tools/client-runtime/scoped-settings";
 import {
   createSettingsSaveQueue,
@@ -257,7 +259,9 @@ interface ScopedServerWrite {
 }
 
 function projectOverrideWrites(
-  scope: Extract<ResolvedSettingsScope, { kind: "project" | "checkout" }>,
+  scope: {
+    readonly members: readonly { readonly environmentId: EnvironmentId; readonly id: ProjectId }[];
+  },
   environments: readonly ScopedSettingsEnvironment[],
   update: (settings: ServerSettings, projectId: ProjectId) => ProjectSettingsOverrides | null,
 ): ScopedServerWrite[] {
@@ -438,6 +442,36 @@ export function planScopedSettingsClear(
         : m(
             msg(
               "Connect the selected checkouts, or update their environments, to reset this override.",
+            ),
+          ),
+  };
+}
+
+/** Undefined drops the projects' choice, so they follow the environment again. */
+export function planProjectProviderEnabled(
+  members: readonly ProjectOverrideEntry[],
+  environments: readonly ScopedSettingsEnvironment[],
+  instanceId: ProviderInstanceId,
+  enabled: boolean | undefined,
+  m: M = mSource,
+) {
+  const serverWrites = projectOverrideWrites(
+    { members: members.map(({ environmentId, projectId }) => ({ environmentId, id: projectId })) },
+    environments,
+    (settings, projectId) =>
+      buildProviderInstanceOverridePatch(settings, [projectId], instanceId, enabled)[projectId] ??
+      null,
+  );
+  return {
+    clientPatch: {} as ClientSettingsPatch,
+    hasClientWrite: false,
+    serverWrites,
+    unavailableReason:
+      serverWrites.length > 0
+        ? null
+        : m(
+            msg(
+              "Connect the selected checkouts, or update their environments, to save a project override.",
             ),
           ),
   };

@@ -40,7 +40,6 @@ import { useEnvironmentScope, readEnvironmentScope } from "../../state/session";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage, thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import {
-  buildProviderInstanceOverridePatch,
   canManageProviderAccount,
   canWriteProviderOverride,
   classifyProviderEnvironmentAccess,
@@ -129,6 +128,7 @@ import { CodexSetupSection, CodexManagedRuntimeFields } from "./CodexSetupSectio
 import { providerClients } from "./providerDriverMeta";
 import { useSearchableSetting, useSettingsSubsection } from "./settingsSearch";
 import { CompactIdleThreadsRow } from "./SettingsPanels";
+import { useSetProjectProviderEnabled } from "./useScopedSettings";
 import { durationToSeconds, PROVIDER_HEALTH_INTERVAL_STEP_SECONDS } from "./SettingsPanels.logic";
 import {
   PolicyTooltip,
@@ -368,6 +368,7 @@ export function EnvironmentProviderSettings({
   const canManageProviders = useEnvironmentScope(environmentId, AuthProvidersManageScope);
   const canRefreshProviders = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
   const updateSettings = useUpdateEnvironmentSettings(environmentId);
+  const setProjectProviderEnabled = useSetProjectProviderEnabled(environmentId);
   const saveModelPreferences = useUpdateEnvironmentModelPreferences(environmentId);
   const [storedModelWrites, setModelWrites] = useState<ReadonlyArray<ModelPreferenceWrite>>([]);
   const modelWrites = outstandingModelWrites(storedModelWrites, settings);
@@ -609,16 +610,8 @@ export function EnvironmentProviderSettings({
   });
 
   const writeProjectOverride = useStableCallback(
-    (instanceId: ProviderInstanceId, next: boolean | undefined) => {
-      updateSettings({
-        projectSettingsOverrides: buildProviderInstanceOverridePatch(
-          settings,
-          projectIds,
-          instanceId,
-          next,
-        ),
-      });
-    },
+    (instanceId: ProviderInstanceId, next: boolean | undefined) =>
+      setProjectProviderEnabled(projectIds, instanceId, next),
   );
 
   const openAddDialog = () => {
