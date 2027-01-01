@@ -1,8 +1,18 @@
 import { assert, describe, it } from "@effect/vitest";
+import { RuntimeRequestId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
+
+const queuedCommands = (threadId: ThreadId) =>
+  Array.from({ length: 5 }, (_, index) =>
+    Provider.commandItem(threadId, {
+      id: `command-${index}`,
+      command: "true",
+      status: "completed",
+    }),
+  );
 
 describe("Spec: Provider Sessions", () => {
   it.effect("resumes a thread natively again after its next turn start fails", () => {
@@ -105,6 +115,58 @@ describe("Spec: Provider Sessions", () => {
         assert.equal(errorItem.failure.code, "rate_limited");
         assert.equal(errorItem.failure.retryable, false);
         assert.deepEqual(errorItem.retry, retry);
+      }),
+    );
+  });
+
+  it.effect("[#70645] cancels an approval still queued when its session closes", () => {
+    const story = Story.make({ name: "session-close-queued-approval" });
+    const t1 = Thread.ref("close-queued-approval");
+    return story(
+      Story.runningTurn(t1, "build"),
+      Story.releaseBehindWrites(
+        "close",
+        Provider.turnRunning(t1),
+        ...queuedCommands(t1),
+        Provider.turnItem(t1, {
+          id: "approval-card",
+          type: "approval_request",
+          status: "waiting",
+          requestId: RuntimeRequestId.make("approval"),
+          requestKind: "command",
+          prompt: "rm -rf build",
+        }),
+        Provider.approvalRequest(t1, { id: "approval" }),
+      ),
+      Story.call(Provider.interruptTurn, { threadId: t1 }),
+      Story.succeed(Provider.interruptTurn),
+      Story.runs(t1, ["failed"]),
+      Story.projection(t1, (p) => {
+        assert.deepEqual(
+          p.runtimeRequests.map((request) => [request.status, request.responseCapability.type]),
+          [["cancelled", "not_resumable"]],
+        );
+        assert.equal(p.turnItems.find((item) => item.id === "approval-card")?.status, "cancelled");
+      }),
+    );
+  });
+
+  it.effect("[#70645] ends a command still queued when Force stop releases its session", () => {
+    const story = Story.make({ name: "session-force-stop-queued-command" });
+    const t1 = Thread.ref("force-stop-queued-command");
+    return story(
+      Story.runningTurn(t1, "build"),
+      Story.releaseBehindWrites(
+        "force stop",
+        Provider.turnRunning(t1),
+        ...queuedCommands(t1),
+        Provider.commandItem(t1, { id: "last-command", command: "sleep 600" }),
+      ),
+      Story.call(Provider.interruptTurn, { threadId: t1 }),
+      Story.succeed(Provider.interruptTurn),
+      Story.runs(t1, ["interrupted"]),
+      Story.projection(t1, (p) => {
+        assert.equal(p.turnItems.find((item) => item.id === "last-command")?.status, "interrupted");
       }),
     );
   });

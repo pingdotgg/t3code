@@ -72,6 +72,11 @@ export type Step =
     }
   | { readonly _tag: "ResumeQueuedRuns" }
   | { readonly _tag: "FailWrites"; readonly failing: boolean | "refused" }
+  | {
+      readonly _tag: "ReleaseBehindWrites";
+      readonly release: "close" | "force stop";
+      readonly events: readonly [ProviderEventBuilder, ...Array<ProviderEventBuilder>];
+    }
   | { readonly _tag: "Advance"; readonly by: Duration.Input }
   | {
       readonly _tag: "Reconcile";
@@ -177,6 +182,12 @@ export const resumeQueuedRuns = (): Step => ({ _tag: "ResumeQueuedRuns" });
 
 /** While `failing`, every event write fails with SQLITE_FULL, or with a constraint when "refused". */
 export const failWrites = (failing: boolean | "refused"): Step => ({ _tag: "FailWrites", failing });
+
+/** Queues `events` behind a held database, releases their session, then lets the database go. */
+export const releaseBehindWrites = (
+  release: "close" | "force stop",
+  ...events: readonly [ProviderEventBuilder, ...Array<ProviderEventBuilder>]
+): Step => ({ _tag: "ReleaseBehindWrites", release, events });
 
 export const advance = (by: Duration.Input): Step => ({ _tag: "Advance", by });
 

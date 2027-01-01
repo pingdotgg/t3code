@@ -12,6 +12,7 @@ import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as FiberSet from "effect/FiberSet";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -27,6 +28,8 @@ import * as EventSink from "../../src/orchestration-v2/EventSink.ts";
 import * as Orchestrator from "../../src/orchestration-v2/Orchestrator.ts";
 import * as ProviderAdapterRegistry from "../../src/orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ProviderRuntimeRecoveryService from "../../src/orchestration-v2/ProviderRuntimeRecoveryService.ts";
+import * as ProviderSessionManager from "../../src/orchestration-v2/ProviderSessionManager.ts";
+import * as ThreadManagementService from "../../src/orchestration-v2/ThreadManagementService.ts";
 import * as ProviderReplayHarness from "../ProviderReplayHarness.ts";
 import * as Calls from "./Calls.ts";
 import { isRecord } from "./Match.ts";
@@ -138,6 +141,8 @@ const run = Effect.fn("Story.run")(function* (
     runtime,
     ProviderRuntimeRecoveryService.ProviderRuntimeRecoveryService,
   );
+  const sessionManager = Context.get(runtime, ProviderSessionManager.ProviderSessionManagerV2);
+  const threadManagement = Context.get(runtime, ThreadManagementService.ThreadManagementService);
   const sql = Context.get(runtime, SqlClient.SqlClient);
   const previewActivity = Context.get(runtime, PreviewAgentActivity.PreviewAgentActivity);
 
@@ -451,6 +456,49 @@ const run = Effect.fn("Story.run")(function* (
           yield* sql`DROP TABLE IF EXISTS story_disk`.pipe(Effect.orDie);
         }
         return;
+      }
+      case "ReleaseBehindWrites": {
+        const threadId = resolve(step.events[0].threadId);
+        touched.add(threadId);
+        const turn = turns.get(threadId);
+        if (turn === undefined) {
+          return yield* new StepFailed({ message: `no turn has started on ${threadId}` });
+        }
+        const built = yield* Effect.forEach(step.events, (event) =>
+          event.build(turn, { orchestrator, nextMessageId: commandContext.nextMessageId }),
+        );
+        const held = yield* Deferred.make<void>();
+        const letGo = yield* Deferred.make<void>();
+        const holder = yield* sql
+          .withTransaction(
+            Deferred.succeed(held, undefined).pipe(Effect.andThen(Deferred.await(letGo))),
+          )
+          .pipe(Effect.orDie, Effect.forkScoped);
+        const yieldTurns = Effect.forEach(
+          Array.from({ length: QUIET_TURNS * 4 }),
+          () => Effect.yieldNow,
+          { discard: true },
+        );
+        yield* Deferred.await(held);
+        yield* Queue.offerAll(
+          turn.session,
+          built.flatMap(({ events }) => events),
+        );
+        yield* yieldTurns;
+        const failed = (cause: { readonly message: string }) =>
+          new StepFailed({ message: cause.message });
+        const releasing: Effect.Effect<void, StepFailed> =
+          step.release === "close"
+            ? sessionManager.close(turn.providerSessionId).pipe(Effect.mapError(failed))
+            : threadManagement
+                .forceStopThread({ threadId })
+                .pipe(Effect.asVoid, Effect.mapError(failed));
+        const release = yield* releasing.pipe(Effect.forkScoped);
+        yield* yieldTurns;
+        yield* Deferred.succeed(letGo, undefined);
+        yield* Fiber.join(holder);
+        yield* Fiber.join(release);
+        return yield* settle;
       }
       case "Advance": {
         yield* TestClock.adjust(step.by);
