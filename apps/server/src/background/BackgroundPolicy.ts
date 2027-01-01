@@ -40,6 +40,8 @@ export class BackgroundPolicy extends Context.Service<
   }
 >()("t3/background/BackgroundPolicy") {}
 
+// A report's `recentlyInteracted` covers this long before it was sent.
+const RECENT_INPUT_MS = 120_000;
 const DEFAULT_LEASE_TTL_MS = 45_000;
 const MAX_LEASE_TTL_MS = 120_000;
 const MAX_CLIENT_ACTIVITY_LEASES_PER_RPC_CLIENT = 16;
@@ -108,6 +110,24 @@ function upsertClientActivityLease(
 
   next.set(key, lease);
   return next;
+}
+
+/**
+ * Whether someone used a web or desktop client in the last few minutes. Focus is left out: a focused
+ * window can sit unattended all night. After a phone message at `awaySinceMs`, only a report that
+ * proves later input counts.
+ */
+export function isComputerInUse(
+  leases: ReadonlyArray<ClientActivityLease>,
+  awaySinceMs: number | null,
+): boolean {
+  return leases.some(
+    (lease) =>
+      (lease.clientKind === "web" || lease.clientKind === "desktop-renderer") &&
+      lease.recentlyInteracted &&
+      (awaySinceMs === null ||
+        DateTime.toEpochMillis(lease.updatedAt) - RECENT_INPUT_MS >= awaySinceMs),
+  );
 }
 
 function isForegroundLease(lease: ClientActivityLease, now: DateTime.Utc): boolean {

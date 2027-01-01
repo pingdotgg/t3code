@@ -306,8 +306,10 @@ export class VcsStatusBroadcaster extends Context.Service<
       cwd: string,
       options?: { readonly localOnly?: boolean },
     ) => Effect.Effect<VcsRefreshStatusResult, GitManagerServiceError>;
+    /** Skips a folder that has switched away from `refName`. */
     readonly refreshPullRequestStatus: (
       cwd: string,
+      refName: string | null,
     ) => Effect.Effect<VcsStatusRemoteResult | null, GitManagerServiceError>;
     readonly streamStatus: (
       input: VcsStatusSubscriptionInput,
@@ -1068,13 +1070,15 @@ export const make = Effect.gen(function* () {
   );
 
   const refreshPullRequestStatus: VcsStatusBroadcaster["Service"]["refreshPullRequestStatus"] =
-    Effect.fn("VcsStatusBroadcaster.refreshPullRequestStatus")(function* (rawCwd) {
+    Effect.fn("VcsStatusBroadcaster.refreshPullRequestStatus")(function* (rawCwd, refName) {
       const cwd = yield* withFileSystem(normalizeCwd(rawCwd));
       return yield* withRemoteWriteLock(
         cwd,
         Effect.gen(function* () {
           const cached = yield* getCachedStatus(cwd);
           if (!cached || cached.remote?.value === null) return null;
+          const branch = branches.get(cwd);
+          if (branch && branch.refName !== refName) return null;
           // Turn completion must update divergence even when background polling is paused.
           return yield* publishRemoteWithoutFetch(cwd, { refreshMissingPullRequest: true });
         }),

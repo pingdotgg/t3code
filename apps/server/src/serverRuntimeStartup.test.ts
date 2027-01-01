@@ -369,6 +369,16 @@ const layerStartupDependencies = (options: {
     }),
   );
 
+  const layerBackgroundPolicy = BackgroundPolicy.layer.pipe(
+    Layer.provide(
+      Layer.effect(
+        HostPowerMonitor.HostPowerMonitor,
+        options.monitor ? Effect.succeed(options.monitor) : HostPowerMonitor.make(),
+      ),
+    ),
+    Layer.provide(layerCoreBase),
+  );
+
   return Layer.mergeAll(
     layerCoreBase,
     layerProjectService,
@@ -389,15 +399,7 @@ const layerStartupDependencies = (options: {
     layerGit,
     layerWorkflow,
     Keybindings.layer.pipe(Layer.provide(layerCoreBase)),
-    BackgroundPolicy.layer.pipe(
-      Layer.provide(
-        Layer.effect(
-          HostPowerMonitor.HostPowerMonitor,
-          options.monitor ? Effect.succeed(options.monitor) : HostPowerMonitor.make(),
-        ),
-      ),
-      Layer.provide(layerCoreBase),
-    ),
+    layerBackgroundPolicy,
     Layer.effect(DeviceService.DeviceService, DeviceService.makeWithHosts(new Map())).pipe(
       Layer.provide(layerCoreBase),
     ),
@@ -414,6 +416,7 @@ const layerStartupDependencies = (options: {
       Layer.provide(layerProjectService),
       Layer.provide(layerServerEnvironment),
       Layer.provide(layerAuth),
+      Layer.provide(layerBackgroundPolicy),
       Layer.provide(layerCoreBase),
     ),
     Layer.succeed(
