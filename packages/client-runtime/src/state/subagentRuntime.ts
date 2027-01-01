@@ -10,11 +10,13 @@ import {
   isOrchestrationV2WorkActive,
   isProviderNativeSubagentThread,
 } from "@t3tools/contracts/orchestrationV2";
-import type { WorkflowAgentCounts } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
+import {
+  subagentChildKey,
+  type WorkflowAgentCounts,
+} from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { graphemeCutIndex } from "@t3tools/shared/String";
 import { mSource, msg, plural, part } from "gt-i18n";
 import type { M } from "gt-i18n";
-import { scopedThreadKey } from "../environment/scoped.ts";
 
 export type RuntimeSubagentStatus =
   | "pending"
@@ -139,8 +141,8 @@ export function countSubagentTurnItems(
   for (const item of items) {
     if (item.type !== "subagent") continue;
     if (scope === "live" && !isOrchestrationV2WorkActive(item.status)) continue;
-    const key = item.childThreadId ?? (item.remoteChild && scopedThreadKey(item.remoteChild));
-    if (key !== undefined) {
+    const key = subagentChildKey(item);
+    if (key !== null) {
       childThreads ??= new Set<string>();
       if (childThreads.has(key)) continue;
       childThreads.add(key);

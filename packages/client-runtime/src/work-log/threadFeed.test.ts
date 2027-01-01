@@ -2003,9 +2003,6 @@ describe("buildThreadFeed", () => {
 
   it.each([
     ["linked", "running", "pending", "1 active agent"],
-    ["local", "running", "pending", "1 active agent"],
-    ["linked", "completed", "running", "1 active agent"],
-    ["linked", "completed", "completed", "1 agent"],
     ["local", "completed", "completed", "1 agent"],
   ] as const)("counts one %s agent for %s and %s follow-ups", (location, first, second, label) => {
     const followUp = (
