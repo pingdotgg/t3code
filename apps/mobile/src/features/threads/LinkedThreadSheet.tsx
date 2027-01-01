@@ -420,7 +420,7 @@ export function LinkedThreadView(props: {
       }),
     [historyHasMore, historyLeadingItemId, historyLoading, linkedThreadKey, showHistoryError],
   );
-  const working = projection !== null && isLinkedThreadWorking(projection);
+  const working = isLinkedThreadWorking(projection, failure);
   const connection = useConnectLinkedEnvironment(target);
   const connectState = connection.state;
   const openThread = useOpenLinkedThread();
@@ -439,6 +439,7 @@ export function LinkedThreadView(props: {
   const connect = async () => {
     const outcome = await connection.connect();
     if (outcome.type === "unreachable" || !shown.current) return;
+    if (!inInspector && !navigation.isFocused()) return;
     // The read-only view gives way either way: the thread opens where the app is now connected,
     // or the add-environment screen takes its place. In the inspector the thread replaces it there.
     if (outcome.type === "connected") {

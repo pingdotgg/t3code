@@ -189,6 +189,14 @@ describe("React Compiler coverage", () => {
     ).toEqual([true]);
   });
 
+  // Home's rows render again when renderItem changes. One uncached input once made it new on every
+  // render, so each update of a launch went through every visible row.
+  it("caches Home's row renderer", () => {
+    expect(
+      compilerCachedCalls("src/features/home/HomeScreen.tsx", "renderThreadListProjectFolderRow"),
+    ).toEqual([true]);
+  });
+
   // The compiler once silently dropped these caches, so the new-task context
   // value changed on every provider render and re-rendered every consumer.
   it("caches the new-task model options and host environments", () => {
