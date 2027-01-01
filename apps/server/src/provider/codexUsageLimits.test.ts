@@ -1,6 +1,8 @@
 import * as DateTime from "effect/DateTime";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ServerProviderUsageLimits } from "@t3tools/contracts/providerUsageLimits";
 import { exhaustedUsageWindow } from "@t3tools/shared/usageLimits";
+import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -11,8 +13,36 @@ import {
 } from "./codexUsageLimits.ts";
 
 const checkedAt = "2026-07-18T10:00:00.000Z";
+const encodeLimits = Schema.encodeSync(ServerProviderUsageLimits);
 
 describe("codexRateLimitsToLimits", () => {
+  it("keeps the bars on the wire when a window's duration is not a whole number of minutes", () => {
+    const usageLimits = codexRateLimitsToLimits({
+      checkedAt,
+      snapshot: {
+        planType: "free",
+        primary: { usedPercent: 40, resetsAt: 1_784_000_000, windowDurationMins: 1.5 },
+        secondary: { usedPercent: 14, windowDurationMins: -5 },
+      },
+    });
+    expect(encodeLimits(usageLimits).windows).toEqual([
+      {
+        id: "primary",
+        kind: "session",
+        label: "Session",
+        usedPercent: 40,
+        resetsAt: "2026-07-14T03:33:20.000Z",
+      },
+      {
+        id: "secondary",
+        kind: "weekly",
+        label: "Weekly",
+        usedPercent: 14,
+        windowDurationMins: 10080,
+      },
+    ]);
+  });
+
   it("keeps a seat-based workspace with a zero credit cap usable while its plan windows have room", () => {
     const usageLimits = codexRateLimitsToLimits({
       checkedAt,

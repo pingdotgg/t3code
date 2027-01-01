@@ -258,12 +258,14 @@ interface HubProvider {
   }) => Effect.Effect<HubReading, UsageLimitSourceError | Schema.SchemaError>;
 }
 
-const listedIdentity = (account: AuthFile) => ({
-  ...(account.email ? { email: account.email } : {}),
-  ...(account.id_token?.chatgpt_account_id?.trim()
-    ? { workspaceId: account.id_token.chatgpt_account_id.trim() }
-    : {}),
-});
+const listedIdentity = (account: AuthFile) => {
+  const email = account.email?.trim();
+  const workspaceId = account.id_token?.chatgpt_account_id?.trim();
+  return {
+    ...(email ? { email } : {}),
+    ...(workspaceId ? { workspaceId } : {}),
+  };
+};
 
 const credits = Effect.fn("CliproxyApi.credits")(function* (call: HubCall) {
   const response = yield* decodeCreditList(yield* call(CREDIT_URL));

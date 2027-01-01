@@ -1,5 +1,7 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { describe, expect, it } from "@effect/vitest";
+import { UsageLimitSourceSnapshots } from "@t3tools/contracts/providerUsageLimits";
+import { UsageLimitSourceId } from "@t3tools/contracts/usageLimitSourceId";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Schema from "effect/Schema";
@@ -48,6 +50,7 @@ const RequestBody = Schema.Struct({
 type RequestBody = typeof RequestBody.Type;
 const decodeRequest = Schema.decodeUnknownSync(Schema.fromJsonString(RequestBody));
 const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
+const encodeSources = Schema.encodeEffect(UsageLimitSourceSnapshots);
 
 function fixture(
   options: {
@@ -156,6 +159,51 @@ describe("CLIProxyAPI hub failures", () => {
 });
 
 describe("CLIProxyAPI built-in management API", () => {
+  it.effect(
+    "keeps the hub on the wire when an email is blank or a window has partial minutes",
+    () =>
+      Effect.gen(function* () {
+        const test = fixture({
+          accounts: [
+            { ...accounts[0]!, email: "   " },
+            { ...accounts[1]!, email: " b@example.com " },
+          ],
+          upstream: (request) => ({
+            status: 200,
+            body: request.url?.endsWith("/usage")
+              ? {
+                  rate_limit: {
+                    primary_window: { used_percent: 40, limit_window_seconds: 90, reset_at: 60 },
+                  },
+                }
+              : { credits: [] },
+          }),
+        });
+        const { accounts: readings } = yield* (yield* test.api).readAccounts(config);
+        const [hub] = yield* encodeSources([
+          {
+            id: UsageLimitSourceId.make("hub"),
+            kind: "cliproxy",
+            label: "Hub",
+            checkedAt: readings[0]!.usageLimits.checkedAt,
+            accounts: readings,
+          },
+        ]);
+        expect(hub?.accounts.map((account) => account.email)).toEqual([undefined, "b@example.com"]);
+        const window = {
+          id: "primary",
+          kind: "session",
+          label: "Session",
+          usedPercent: 40,
+          resetsAt: "1970-01-01T00:01:00.000Z",
+        };
+        expect(hub?.accounts.map((account) => account.usageLimits.windows)).toEqual([
+          [window],
+          [window],
+        ]);
+      }),
+  );
+
   it.effect(
     "reads both accounts and their earliest unexpired credits without plugin endpoints",
     () =>

@@ -71,8 +71,11 @@ function codexRateLimitsToWindows(
   const windows: ServerProviderUsageWindow[] = [];
   for (const [id, window, fallbackMins] of positions) {
     if (!window || !Number.isFinite(window.usedPercent)) continue;
+    const reported = window.windowDurationMins;
     const windowDurationMins =
-      typeof window.windowDurationMins === "number" ? window.windowDurationMins : fallbackMins;
+      typeof reported === "number" && Number.isFinite(reported) && reported >= 0
+        ? reported
+        : fallbackMins;
     const kind = kindForDuration(windowDurationMins);
     const resetsAt = isoFromEpochSeconds(window.resetsAt);
     windows.push({
@@ -80,7 +83,8 @@ function codexRateLimitsToWindows(
       kind,
       label: labelForKind(kind),
       usedPercent: clampPercent(window.usedPercent),
-      windowDurationMins,
+      // The wire takes whole minutes. A hub's seconds can leave a fraction, and rounding it would fake a pace.
+      ...(Number.isSafeInteger(windowDurationMins) ? { windowDurationMins } : {}),
       ...(resetsAt ? { resetsAt } : {}),
     });
   }

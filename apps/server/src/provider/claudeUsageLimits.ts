@@ -210,12 +210,11 @@ export function claudeUsageResponseToLimits(input: {
   }
   // The CLI's overage allowlist currently has one model; events refer to its first entry.
   let overageIncluded: string | undefined;
-  for (const entry of readModelScoped(response.rate_limits)) {
-    if (typeof entry.utilization !== "number") continue;
-    windows.push(
-      scopedWindow(entry.display_name, entry.utilization, isoFromString(entry.resets_at)),
-    );
-    overageIncluded ??= entry.display_name;
+  for (const [index, entry] of readModelScoped(response.rate_limits).entries()) {
+    const name = entry.display_name.trim();
+    if (!name || typeof entry.utilization !== "number") continue;
+    windows.push(scopedWindow(name, entry.utilization, isoFromString(entry.resets_at)));
+    if (index === 0) overageIncluded = name;
   }
   const spendPercent = readSpendPercent(response.rate_limits);
   const extra = response.rate_limits.extra_usage;

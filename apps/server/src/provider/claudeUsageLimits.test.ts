@@ -1,10 +1,13 @@
+import { ServerProviderUsageLimits } from "@t3tools/contracts/providerUsageLimits";
 import { applyUsageLimitsUpdate } from "@t3tools/provider-core/server/usageLimits";
 import { paceOf, paceRemainingPercent } from "@t3tools/shared/usageLimits";
+import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 
 import { claudeRateLimitEventToUpdate, claudeUsageResponseToLimits } from "./claudeUsageLimits.ts";
 
 const checkedAt = "2026-07-18T10:00:00.000Z";
+const encodeLimits = Schema.encodeSync(ServerProviderUsageLimits);
 const noNames = { overageIncluded: undefined } as const;
 
 describe("claudeUsageResponseToLimits", () => {
@@ -65,6 +68,34 @@ describe("claudeUsageResponseToLimits", () => {
         ],
       },
     });
+  });
+
+  it("skips an unnamed model's limit and does not give its events to the next model", () => {
+    const { limits, names } = claudeUsageResponseToLimits({
+      checkedAt,
+      response: {
+        rate_limits_available: true,
+        rate_limits: {
+          five_hour: { utilization: 54, resets_at: null },
+          ...({
+            model_scoped: [
+              { display_name: "  ", utilization: 25, resets_at: null },
+              { display_name: "Fable", utilization: 73, resets_at: null },
+            ],
+          } as object),
+        },
+      },
+    });
+    expect(encodeLimits(limits).windows.map((window) => window.id)).toEqual([
+      "five_hour",
+      "seven_day_fable",
+    ]);
+    expect(
+      claudeRateLimitEventToUpdate(
+        { status: "allowed", rateLimitType: "seven_day_overage_included", utilization: 0.5 },
+        names,
+      ),
+    ).toBeUndefined();
   });
 
   it("gives an unstarted session the weekly reset while the weekly limit is spent", () => {
