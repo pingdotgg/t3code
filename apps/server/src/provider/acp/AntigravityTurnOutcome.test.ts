@@ -814,9 +814,17 @@ describe("readAntigravityTurnUsage", () => {
 
       insert.run(PLANNER_RESPONSE, bytesField(9, usage("third", { 2: 12, 3: 7 })));
       insert.run(PLANNER_RESPONSE, null);
+      insert.run(PLANNER_RESPONSE, bytesField(9, usage("fourth", { 2: 4, 3: 3 })));
       const continuation = yield* readAntigravityTurnUsage(turn!.end);
-      assert.equal(continuation?.usage.totalTokens, 19);
+      assert.equal(continuation?.usage.totalTokens, 26);
       assert.isTrue(continuation?.partial);
+
+      db.prepare("UPDATE steps SET metadata = ? WHERE step_type = ? AND metadata IS NULL").run(
+        bytesField(9, usage("late", { 2: 3, 3: 2 })),
+        PLANNER_RESPONSE,
+      );
+      const completed = yield* readAntigravityTurnUsage(continuation!.end);
+      assert.equal(completed?.usage.totalTokens, 5, "a step recorded late is counted once");
 
       insert.run(PLANNER_RESPONSE, Buffer.from([0x4a, 0xff]));
       assert.isUndefined(yield* readAntigravityTurnUsage(start));
