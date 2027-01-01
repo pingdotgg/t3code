@@ -7,9 +7,9 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { useEffect, useRef, useState } from "react";
 import {
-  ComposerPromptEditorTiptap as ComposerPromptEditor,
+  LazyComposerPromptEditor as ComposerPromptEditor,
   type ComposerPromptEditorHandle,
-} from "../ComposerPromptEditorTiptap";
+} from "../LazyComposerPromptEditor";
 import { EMPTY_COMPOSER_CONTEXT_RECORDS } from "../composerContextPresentation";
 import { terminalThemeFromApp, trackTerminalTheme } from "../ThreadTerminalDrawer";
 import { useRenderedAppearance } from "../../hooks/useTheme";

@@ -1,4 +1,4 @@
-import { Debouncer } from "@tanstack/react-pacer";
+import { Debouncer } from "./lib/debounce";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { PullRequestMergeMethod } from "@t3tools/contracts/pullRequest";
 import * as Schema from "effect/Schema";

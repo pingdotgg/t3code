@@ -20,7 +20,7 @@ import { peerLinkEnvironment } from "~/state/peerLinks";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { useClientSettings } from "../../hooks/useSettings";
 import { accessConfig } from "../auth/ConnectAgentSurface";
-import { retryClerkLoad } from "../clerk/clerkLoadFailure";
+import { retryClerkLoad } from "../clerk/retryClerkLoad";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { formatAccessTimestamp } from "./ConnectionsSettings.logic";

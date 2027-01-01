@@ -1,4 +1,4 @@
-import { Debouncer } from "@tanstack/react-pacer";
+import { Debouncer } from "~/lib/debounce";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { clampHtmlRenderFitHeight, HTML_RENDER_MAX_FIT_HEIGHT } from "@t3tools/shared/htmlRender";
 import * as Schema from "effect/Schema";

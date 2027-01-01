@@ -6,7 +6,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 
-import { useDebouncedValue } from "@tanstack/react-pacer";
+import { useDebouncedValue } from "~/state/queries";
 import { useId, useRef, useState } from "react";
 import { T, useGT, Var, select, part, useMessages } from "gt-react";
 import { changeRequestTermKind } from "./pullRequest/changeRequestTerm";
@@ -88,11 +88,7 @@ export function PullRequestThreadDialog({
   const [checkoutError, setCheckoutError] = useState<{ target: string; message: string } | null>(
     null,
   );
-  const [debouncedReference, referenceDebouncer] = useDebouncedValue(
-    reference,
-    { wait: 450 },
-    (debouncerState) => ({ isPending: debouncerState.isPending }),
-  );
+  const debouncedReference = useDebouncedValue(reference, 450);
   const { data: gitStatus } = useEnvironmentQuery(
     cwd === null
       ? null
@@ -142,7 +138,7 @@ export function PullRequestThreadDialog({
     open &&
     parsedReference !== null &&
     resolvedPullRequest === null &&
-    (referenceDebouncer.state.isPending ||
+    (reference !== debouncedReference ||
       parsedReference !== parsedDebouncedReference ||
       pullRequestResolution.isPending ||
       pullRequestResolution.isFetching);

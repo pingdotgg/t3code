@@ -1,4 +1,4 @@
-import { Debouncer } from "@tanstack/react-pacer";
+import { Debouncer } from "./debounce";
 import * as Equal from "effect/Equal";
 import type { PersistStorage, StorageValue } from "zustand/middleware";
 

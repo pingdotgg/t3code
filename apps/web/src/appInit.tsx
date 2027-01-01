@@ -12,7 +12,6 @@ import { getMessages, msg, onLocaleChange } from "gt-react";
 
 import { applyAppearanceContrast } from "./appearanceContrast";
 import { applyAppearanceFontVariables, TYPOGRAPHY_ADVANCED_STORAGE_KEY } from "./appearanceFonts";
-import { startElectronBrowserHost } from "./browser/ElectronBrowserHost";
 import { startBrowserProfileReporting } from "./browser/BrowserProfileReporter";
 import { startPreviewTitleRecording } from "./browserHistoryStore";
 import { setServerRelayTelemetry } from "./cloud/publicConfig";
@@ -37,6 +36,7 @@ import {
 import { APP_BASE_NAME, APP_DISPLAY_NAME, APP_STAGE_LABEL } from "./branding";
 import { resolveServerBackedAppDisplayName, resolveWindowTitle } from "./branding.logic";
 import { isElectron } from "./env";
+import { readPreviewTunnelUrl } from "./state/previewTunnel";
 import { navigateHistory, skipEmbeddedPages } from "./navigationHistory";
 import { registerMenuAction } from "./shortcuts/dispatcher";
 import {
@@ -358,7 +358,19 @@ export function startAppServices(): AppRouter {
     const mounted = readMountedThreadRef(router);
     return mounted === null || scopedThreadKey(mounted) !== scopedThreadKey(host);
   });
-  if (isElectron) startElectronBrowserHost();
+  if (isElectron) {
+    // Keep tunnel-access listener synchronous so existing port forwards during a desktop reload
+    // never miss their access request while the browser-host chunk loads.
+    const preview = window.desktopBridge?.preview;
+    preview?.onTunnelAccessRequest(({ requestId, environmentId }) => {
+      void readPreviewTunnelUrl(environmentId).then((url) =>
+        preview.resolveTunnelAccess(requestId, url),
+      );
+    });
+    void import("./browser/ElectronBrowserHost").then((module) =>
+      module.startElectronBrowserHost(),
+    );
+  }
   startPreviewTitleRecording();
   startBrowserProfileReporting();
   registerOpenFavoriteEditorCommand();

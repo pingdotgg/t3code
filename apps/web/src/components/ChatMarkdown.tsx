@@ -113,7 +113,9 @@ import {
   resolveMarkdownMediaPreview,
   type ExpandedImagePreview,
 } from "./chat/ExpandedImagePreview";
-import { ExpandedImageDialog } from "./chat/ExpandedImageDialog";
+const LazyExpandedImageDialog = React.lazy(() =>
+  import("./chat/ExpandedImageDialog").then((module) => ({ default: module.ExpandedImageDialog })),
+);
 import { markdownImageGallery } from "./chat/markdownImageGallery";
 import { type MediaActionSource } from "./media/MediaActions";
 import { useFileCopy } from "./files/useFileCopy";
@@ -2771,7 +2773,9 @@ function ChatMarkdown({
     >
       <ChatMarkdownRendererContext value={componentState}>{sources}</ChatMarkdownRendererContext>
       {localMediaPreview ? (
-        <ExpandedImageDialog preview={localMediaPreview} onClose={closeLocalMediaPreview} />
+        <Suspense fallback={null}>
+          <LazyExpandedImageDialog preview={localMediaPreview} onClose={closeLocalMediaPreview} />
+        </Suspense>
       ) : null}
     </Root>
   );
