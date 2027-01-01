@@ -1138,22 +1138,34 @@ export const layer = Layer.effect(
             : null;
     });
 
-    // The run already started the thread, so a failed write only costs the binding.
+    const storeFirstThread = (task: ScheduledTask, threadId: ThreadId) => sql`
+      UPDATE scheduled_tasks SET thread_id = ${threadId}
+      WHERE task_id = ${task.id} AND created_at = ${task.createdAt}
+        AND project_id = ${task.projectId}
+        AND thread_id IS NULL AND thread_mode != 'new_thread'
+    `;
+
+    // The run already started the thread, so a failed write does not fail it: this returns
+    // false and the run's completion stores the thread instead.
     // A thread deleted before the binding landed already ran its task cleanup, so apply that
     // cleanup here; a later deletion finds the binding. An unconfirmed lookup keeps the binding.
     const bindThread = Effect.fn("ScheduledTaskService.bindThread")(
       function* (task: ScheduledTask, threadId: ThreadId) {
-        yield* sql`
-          UPDATE scheduled_tasks SET thread_id = ${threadId}
-          WHERE task_id = ${task.id} AND created_at = ${task.createdAt}
-            AND project_id = ${task.projectId}
-            AND thread_id IS NULL AND thread_mode != 'new_thread'
-        `;
-        const shell = yield* threadManagement.getThreadShell(threadId);
-        if (shell === null || shell.deletedAt != null) yield* deleteForThread(threadId);
+        yield* storeFirstThread(task, threadId);
+        yield* threadManagement.getThreadShell(threadId).pipe(
+          Effect.flatMap((shell) =>
+            shell === null || shell.deletedAt != null ? deleteForThread(threadId) : Effect.void,
+          ),
+          Effect.catchCause((cause) =>
+            Effect.logWarning("Could not check a scheduled task's first thread.", cause),
+          ),
+        );
+        return true;
       },
       Effect.catchCause((cause) =>
-        Effect.logWarning("Could not bind a scheduled task to its first thread.", cause),
+        Effect.logWarning("Could not bind a scheduled task to its first thread.", cause).pipe(
+          Effect.as(false),
+        ),
       ),
     );
 
@@ -1911,11 +1923,12 @@ export const layer = Layer.effect(
                       creationSource: active.creationSource,
                     }),
                   ),
-                  Effect.map((launched) => launched.threadId),
-                  Effect.tap((threadId) =>
-                    threadMode === "new_thread" ? Effect.void : bindThread(active, threadId),
+                  Effect.flatMap(({ threadId }) =>
+                    (threadMode === "new_thread"
+                      ? Effect.succeed(true)
+                      : bindThread(active, threadId)
+                    ).pipe(Effect.map((bound) => ({ threadId, queued: false, bound }))),
                   ),
-                  Effect.map((threadId) => ({ threadId, queued: false })),
                 ),
               )
             : yield* Effect.exit(
@@ -1925,6 +1938,7 @@ export const layer = Layer.effect(
                   Effect.map((sent) => ({
                     threadId: boundThreadId,
                     queued: sent.delivery === "queued",
+                    bound: true,
                   })),
                 ),
               );
@@ -1941,7 +1955,7 @@ export const layer = Layer.effect(
         const result =
           receipt === undefined
             ? dispatch
-            : Exit.succeed({ threadId: receipt.aggregate_id, queued: false });
+            : Exit.succeed({ threadId: receipt.aggregate_id, queued: false, bound: true });
         const runSucceeded = result._tag === "Success";
         if (webhook !== undefined && runSucceeded) yield* Ref.set(webhook.dispatched, true);
         const completedAt = yield* localNow;
@@ -1965,6 +1979,13 @@ export const layer = Layer.effect(
             yield* sql`UPDATE scheduled_tasks SET thread_id = ${recoveredWebhookThread}
               WHERE task_id = ${task.id} AND thread_id IS NULL
                 AND last_run_webhook_delivery_id = ${webhook.deliveryId}`;
+          }
+          // Only after a failed bind: an edit may have unbound a thread that was stored. A thread
+          // deleted since then already ran its task cleanup, so it must not be stored.
+          if (runSucceeded && !result.value.bound) {
+            yield* sql`${storeFirstThread(active, result.value.threadId)} AND EXISTS (
+              SELECT 1 FROM orchestration_v2_projection_threads
+              WHERE thread_id = ${result.value.threadId} AND deleted_at IS NULL)`;
           }
           const [row] = yield* getRows(task.id);
           const current = row === undefined ? null : yield* decodeRow(row, origin);
