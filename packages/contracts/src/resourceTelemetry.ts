@@ -322,7 +322,16 @@ export const HostStorageReport = Schema.Struct({
 });
 export type HostStorageReport = typeof HostStorageReport.Type;
 
+export const HostStorageProgress = Schema.Struct({
+  mount: NonBlankString,
+  entries: NonNegativeInt,
+  bytes: NonNegativeInt,
+});
+export type HostStorageProgress = typeof HostStorageProgress.Type;
+
 export const HostStorageAnalysisState = Schema.Struct({
+  /** While counting entries the host sends only counters, keeping the previous report on disk. */
+  progress: Schema.optionalKey(HostStorageProgress),
   startedAt: Schema.NullOr(NonNegativeInt),
   report: Schema.NullOr(HostStorageReport),
   error: Schema.NullOr(Schema.String),

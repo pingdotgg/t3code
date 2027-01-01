@@ -11,6 +11,7 @@ import {
   storageTabs,
   storageExplorerLabels as labels,
   storageBreadcrumbs,
+  storageProgressText,
   type StorageTab,
   type StorageManager,
 } from "@t3tools/client-runtime/storageManager";
@@ -314,6 +315,11 @@ function StoragePanel({
                   : gt`Analyzing…`}
             </span>
           ) : null}
+          {state.progress && (
+            <span data-broadcast-private className="max-w-full truncate" dir="auto">
+              {storageProgressText(state.progress, m)}
+            </span>
+          )}
           {completedAt !== null && <span>{gt`Last scan · ${{ time: time(completedAt) }}`}</span>}
           {durationMs !== null && (
             <span>{gt`Scan time · ${{ seconds: (durationMs / 1000).toFixed(2) }} s`}</span>

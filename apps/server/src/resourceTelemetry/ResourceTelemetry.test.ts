@@ -242,6 +242,7 @@ describe("ResourceTelemetry", () => {
           Layer.mergeAll(
             Layer.succeed(ResourceMonitorBinary.ResourceMonitorBinary, {
               resolve: Effect.succeed("/fake/t3-resource-monitor"),
+              storageCandidates: Effect.succeed([]),
             }),
             ServerConfig.layerTest(process.cwd(), { prefix }),
             Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner),

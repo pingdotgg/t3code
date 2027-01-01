@@ -18,6 +18,7 @@ import {
   storageTotals,
   storageExplorerLabels as labels,
   storageBreadcrumbs,
+  storageProgressText,
   type StorageTab,
   type StorageManager,
 } from "@t3tools/client-runtime/storageManager";
@@ -204,6 +205,7 @@ export function StorageAnalysis({
             ? gt`Analyzing since ${{ time: time(startedAt) }}`
             : gt`Analyzing…`
         : null,
+    state.progress && storageProgressText(state.progress, m),
     completedAt === null ? null : gt`Last scan · ${{ time: time(completedAt) }}`,
     durationMs === null ? null : gt`Scan time · ${{ seconds: (durationMs / 1000).toFixed(2) }} s`,
     partial && completedAt !== null && !folder?.partial ? gt`Partial scan` : null,

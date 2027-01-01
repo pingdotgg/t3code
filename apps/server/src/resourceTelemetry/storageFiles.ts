@@ -24,6 +24,7 @@ export interface Volume {
   readonly privatePaths: readonly string[];
   readonly protectedRoots: readonly string[];
   readonly mounts: readonly string[];
+  readonly devices?: readonly { path: string; dev: string }[];
 }
 
 const MAX_ENTRIES = 4096;
@@ -109,71 +110,87 @@ export async function canChange(volume: Volume, file: string, info: NodeFS.BigIn
   return !info.isDirectory() || !(await metadata(NodePath.join(file, ".git")));
 }
 
-// The legacy fast-folder-size fallback cannot prune nested mounts or private directories.
-async function walk(volume: Volume, dir: string, signal: AbortSignal) {
-  const key = (file: string) => (volume.platform === "win32" ? file.toLowerCase() : file);
-  const excluded = new Set([...volume.mounts, ...volume.privatePaths].map(key));
-
-  const pending = [dir];
-  let bytes = 0;
-  let partial = false;
-  let remaining = 100_000;
-  while (pending.length) {
-    const current = pending.pop()!;
-    for await (const entry of await NodeFSP.opendir(current)) {
-      signal.throwIfAborted();
-      if (--remaining < 0) return { bytes, partial: true };
-      const file = NodePath.join(current, entry.name);
-      if (entry.isSymbolicLink() || excluded.has(key(file))) continue;
-      if (denied(volume, file)) {
-        partial = true;
-        continue;
-      }
-      if (entry.isDirectory()) pending.push(file);
-      else if (entry.isFile()) bytes += Number((await metadata(file))?.size ?? 0n);
-    }
+function fileBytes(info: NodeFS.BigIntStats, links: Set<string>) {
+  if (info.nlink > 1n && info.ino !== 0n) {
+    const key = info.dev + "-" + info.ino;
+    if (links.has(key)) return 0;
+    links.add(key);
   }
-  return { bytes, partial };
+  return Number(info.size);
 }
 
-export async function folderSize(
+// The portable fallback shares one traversal budget and hard-link table across
+// siblings. A denied subtree must not erase the bytes of its readable neighbors.
+async function walk(
   volume: Volume,
   dir: string,
   signal: AbortSignal,
-  skipNative = false,
+  budget = { remaining: 100_000, links: new Set<string>() },
 ) {
+  const key = (file: string) => (volume.platform === "linux" ? file : file.toLowerCase());
+  const excluded = new Set([...volume.mounts, ...volume.privatePaths].map(key));
+  const root = await NodeFSP.lstat(dir, { bigint: true });
+  if (!root.isDirectory() || root.isSymbolicLink())
+    refuse("Choose a real folder on the selected disk.");
+  const devices = new Set([String(root.dev), ...(volume.devices ?? []).map((item) => item.dev)]);
+  const pending = [dir];
+  let bytes = 0;
+  let partial = false;
+  const inspect = async (file: string) => {
+    const info = await metadata(file).catch(() => null);
+    if (!info) {
+      partial = true;
+      return;
+    }
+    if (info.isSymbolicLink() || !devices.has(String(info.dev))) return;
+    if (info.isDirectory()) pending.push(file);
+    else if (info.isFile()) bytes += fileBytes(info, budget.links);
+  };
+  while (pending.length) {
+    signal.throwIfAborted();
+    const current = pending.pop()!;
+    const batch: string[] = [];
+    try {
+      for await (const entry of await NodeFSP.opendir(current)) {
+        signal.throwIfAborted();
+        if (--budget.remaining < 0) {
+          partial = true;
+          break;
+        }
+        const file = NodePath.join(current, entry.name);
+        if (entry.isSymbolicLink() || excluded.has(key(file))) continue;
+        if (denied(volume, file)) {
+          partial = true;
+          continue;
+        }
+        batch.push(file);
+        if (batch.length === 32) await Promise.all(batch.splice(0).map(inspect));
+      }
+    } catch (error) {
+      signal.throwIfAborted();
+      if (current === dir) throw error;
+      partial = true;
+    }
+    await Promise.all(batch.map(inspect));
+    if (budget.remaining < 0) break;
+  }
+  signal.throwIfAborted();
+  return { bytes, partial };
+}
+
+export async function folderSize(volume: Volume, dir: string, signal: AbortSignal) {
   signal.throwIfAborted();
   if (denied(volume, dir)) return { bytes: 0, partial: true };
   const engine = volume.engine?.forVolume(volume);
   if (engine) {
-    if (!skipNative) {
-      const size = await engine.scan(dir, signal, false).catch(() => undefined);
-      if (size) return { bytes: size.bytes, partial: size.partial };
-    }
+    const size = await engine.scan(dir, signal, false).catch(() => undefined);
     signal.throwIfAborted();
+    if (size) return { bytes: size.bytes, partial: size.partial };
     const aggregate = await engine.aggregate(dir, signal);
     signal.throwIfAborted();
-    if (aggregate) return aggregate;
-    if (aggregate === null) return walk(volume, dir, signal);
+    if (aggregate) return { bytes: aggregate.bytes, partial: aggregate.partial };
   }
-  if (
-    volume.platform === "win32" ||
-    (volume.platform === "darwin" && volume.fullDiskAccess === false) ||
-    volume.mounts.some((mount) => within(dir, mount)) ||
-    volume.privatePaths.some((root) => within(dir, root))
-  ) {
-    return walk(volume, dir, signal);
-  }
-  // fast-folder-size ships CommonJS with an ESM default declaration.
-  const { default: library } = await import("fast-folder-size");
-  const measure = typeof library === "function" ? library : library.default;
-  return new Promise<{ bytes: number; partial: boolean }>((resolve) => {
-    measure(dir, { signal }, (error, size) => {
-      if (error || size === undefined || !Number.isSafeInteger(size) || size < 0) {
-        resolve({ bytes: 0, partial: true });
-      } else resolve({ bytes: size, partial: false });
-    });
-  });
+  return walk(volume, dir, signal);
 }
 
 export async function indexedDirectory(
@@ -317,11 +334,17 @@ export async function analyzeDirectory(
 ): Promise<HostStorageAnalysis> {
   const root = await directory(volume, value);
 
+  const devices = new Set([
+    String((await NodeFSP.lstat(root, { bigint: true })).dev),
+    ...(volume.devices ?? []).map((item) => item.dev),
+  ]);
   const entries: HostStorageEntry[] = [];
+  const infoByPath = new Map<string, NodeFS.BigIntStats>();
+  const budget = { remaining: 100_000, links: new Set<string>() };
+  let measuredTotal: number | undefined;
   let partial = false;
   let scanned = 0;
   const folders: { index: number; info: NodeFS.BigIntStats }[] = [];
-  let linked = false;
   const files: string[] = [];
   for await (const item of await NodeFSP.opendir(root)) {
     signal.throwIfAborted();
@@ -343,15 +366,15 @@ export async function analyzeDirectory(
       partial = true;
       return;
     }
-    if (info.isFile() && info.nlink > 1n) linked = true;
-    const change = await canChange(volume, file, info).catch(() => false);
+    if (!devices.has(String(info.dev))) return;
+    infoByPath.set(file, info);
     if (info.isDirectory()) folders.push({ index: entries.length, info });
     entries.push({
       name: NodePath.basename(file),
       path: file,
       directory: info.isDirectory(),
-      bytes: info.isFile() ? Number(info.size) : 0,
-      revision: change ? revision(info) : null,
+      bytes: info.isFile() ? fileBytes(info, budget.links) : 0,
+      revision: null,
     });
   };
   for (let i = 0; i < files.length; i += 32) {
@@ -360,8 +383,11 @@ export async function analyzeDirectory(
   }
   const deadline = AbortSignal.timeout(120_000);
   const engine = volume.engine?.forVolume(volume);
-  if (engine && (folders.length || linked)) {
-    const mount = !linked && !refresh ? await metadata(volume.mount) : null;
+  if (engine && (folders.length || budget.links.size || scanned > MAX_ENTRIES)) {
+    const mount =
+      !budget.links.size && !refresh && scanned <= MAX_ENTRIES
+        ? await metadata(volume.mount)
+        : null;
     const cached =
       mount && folders.map(({ index, info }) => engine.get(entries[index]!.path, info, mount));
     if (cached && cached.every((size) => size !== undefined)) {
@@ -377,15 +403,36 @@ export async function analyzeDirectory(
         .catch(() => undefined);
       if (measured) {
         partial ||= measured.partial;
+        measuredTotal = measured.bytes;
+        // The helper keeps the largest entries, which can be outside the prefix
+        // returned by opendir. Validate them against the live disk before display.
+        if (scanned > MAX_ENTRIES) {
+          const extra = [...measured.entries.keys()].filter(
+            (file) =>
+              !infoByPath.has(file) &&
+              NodePath.dirname(file) === root &&
+              !!NodePath.basename(file).trim() &&
+              insideVolume(volume, file) &&
+              !denied(volume, file),
+          );
+          for (let i = 0; i < extra.length; i += 32) {
+            signal.throwIfAborted();
+            await Promise.all(extra.slice(i, i + 32).map(inspect));
+          }
+        }
         for (const [i, entry] of entries.entries()) {
           const item = measured.entries.get(entry.path);
           if (item?.directory === entry.directory) entries[i] = { ...entry, bytes: item.bytes };
-          else partial = true;
+          else {
+            partial = true;
+            entries[i] = { ...entry, bytes: 0 };
+          }
         }
         folders.length = 0;
       } else if (!deadline.aborted && !signal.aborted) {
         const aggregate = await engine.aggregate(root, AbortSignal.any([signal, deadline]));
         if (aggregate && entries.every((entry) => aggregate.entries.has(entry.path))) {
+          measuredTotal = aggregate.bytes;
           for (const [i, entry] of entries.entries())
             entries[i] = { ...entry, bytes: aggregate.entries.get(entry.path)! };
           folders.length = 0;
@@ -395,15 +442,15 @@ export async function analyzeDirectory(
   }
   let next = 0;
   async function measureNext() {
-    while (next < folders.length && !deadline.aborted) {
+    while (next < folders.length && !deadline.aborted && budget.remaining >= 0) {
       signal.throwIfAborted();
       const { index } = folders[next++]!;
       const entry = entries[index]!;
-      const size = await folderSize(
+      const size = await walk(
         volume,
         entry.path,
         AbortSignal.any([signal, deadline, AbortSignal.timeout(45_000)]),
-        true,
+        budget,
       ).catch(() => null);
       if (!size || size.partial) partial = true;
       if (size) entries[index] = { ...entry, bytes: size.bytes };
@@ -416,9 +463,15 @@ export async function analyzeDirectory(
     mount: volume.mount,
     path: root,
     parent: root === volume.mount ? null : NodePath.dirname(root),
-    totalBytes: entries.reduce((sum, entry) => sum + entry.bytes, 0),
+    totalBytes: measuredTotal ?? entries.reduce((sum, entry) => sum + entry.bytes, 0),
     partial: partial || deadline.aborted || entries.length > MAX_RESULTS,
-    entries: entries.slice(0, MAX_RESULTS),
+    entries: await Promise.all(
+      entries.slice(0, MAX_RESULTS).map(async (entry) => {
+        const info = infoByPath.get(entry.path)!;
+        const change = await canChange(volume, entry.path, info).catch(() => false);
+        return change ? { ...entry, revision: revision(info) } : entry;
+      }),
+    ),
   };
 }
 

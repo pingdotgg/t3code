@@ -156,6 +156,16 @@ it("attaches to a running storage analysis without restarting or cancelling it o
     builds: { disk: true },
     trees: { worktrees: [] },
   });
+  const progress = { mount: "/mnt/builds", entries: 12456, bytes: 853662 };
+  registry.set(status, AsyncResult.success({ ...idle, startedAt: 40, progress }));
+  expect(next.getSnapshot()).toMatchObject({ running: true, progress, folder, completedAt: 30 });
+  registry.set(status, AsyncResult.success({ ...idle, error: "Cannot read disk" }));
+  expect(next.getSnapshot()).toMatchObject({
+    running: false,
+    progress: null,
+    error: "Cannot read disk",
+    folder: null,
+  });
   stop();
   registry.dispose();
 });

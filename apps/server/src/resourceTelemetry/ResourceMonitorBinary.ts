@@ -55,6 +55,7 @@ export class ResourceMonitorBinary extends Context.Service<
   ResourceMonitorBinary,
   {
     readonly resolve: Effect.Effect<string, ResourceMonitorBinaryError>;
+    readonly storageCandidates: Effect.Effect<readonly string[]>;
   }
 >()("t3/resourceTelemetry/ResourceMonitorBinary") {}
 
@@ -122,31 +123,36 @@ const make = Effect.fn("resourceTelemetry.resourceMonitorBinary.make")(function*
     environment.T3CODE_RESOURCE_MONITOR_PATH,
     config.resourceMonitorPath,
   ].filter((candidate): candidate is string => Boolean(candidate));
-  const cargoOutputDirectories =
-    rustTarget === undefined
-      ? []
-      : [
-          path.join("target", rustTarget, "release"),
-          path.join("target", "release"),
-          path.join("target", "debug"),
-        ];
-  const sourceCandidates = [
-    path.resolve(import.meta.dirname, "../../../../native/resource-monitor"),
-    path.resolve(import.meta.dirname, "../../../native/resource-monitor"),
-  ].flatMap((crateDirectory) =>
-    cargoOutputDirectories.map((directory) => path.join(crateDirectory, directory, executableName)),
-  );
-  const bundledCandidates =
-    platformKey === undefined || rustTarget === undefined
-      ? []
-      : [
-          path.resolve(import.meta.dirname, "resource-monitor", platformKey, executableName),
-          path.resolve(import.meta.dirname, "resource-monitor", executableName),
-          path.resolve(import.meta.dirname, "../resource-monitor", executableName),
-          ...sourceCandidates,
-        ];
+  const cargoOutputDirectories = [
+    ...(rustTarget ? [path.join("target", rustTarget, "release")] : []),
+    path.join("target", "release"),
+    path.join("target", "debug"),
+  ];
+  const standalone = yield* HostProcess.IsExecutable;
+  const directory = standalone
+    ? path.dirname(yield* HostProcess.ExecutablePath)
+    : import.meta.dirname;
+  const bundledCandidates: string[] = [];
+  if (platformKey !== undefined) {
+    bundledCandidates.push(
+      path.join(directory, "resource-monitor", platformKey, executableName),
+      path.join(directory, "resource-monitor", executableName),
+    );
+    if (!standalone) {
+      bundledCandidates.push(path.resolve(directory, "../resource-monitor", executableName));
+      for (const crate of [
+        "../../../../native/resource-monitor",
+        "../../../native/resource-monitor",
+      ]) {
+        for (const output of cargoOutputDirectories) {
+          bundledCandidates.push(path.resolve(directory, crate, output, executableName));
+        }
+      }
+    }
+  }
   if (overrideCandidates.length === 0 && bundledCandidates.length === 0) {
     return ResourceMonitorBinary.of({
+      storageCandidates: Effect.succeed([]),
       resolve: Effect.fail(
         new ResourceMonitorBinaryUnsupported({
           platform,
@@ -156,7 +162,7 @@ const make = Effect.fn("resourceTelemetry.resourceMonitorBinary.make")(function*
     });
   }
 
-  const candidates = [...overrideCandidates, ...bundledCandidates];
+  const candidates = Array.from(new Set([...overrideCandidates, ...bundledCandidates]));
 
   const resolve: ResourceMonitorBinary["Service"]["resolve"] = Effect.gen(function* () {
     for (const candidate of candidates) {
@@ -187,7 +193,20 @@ const make = Effect.fn("resourceTelemetry.resourceMonitorBinary.make")(function*
     });
   });
 
-  return ResourceMonitorBinary.of({ resolve });
+  // A telemetry-only release can sit beside a newer debug build. Disk commands
+  // negotiate their own support without changing the long-lived telemetry process.
+  const storageCandidates = Effect.filter(
+    candidates,
+    (candidate) =>
+      fileSystem.stat(candidate).pipe(
+        Effect.map(
+          (stat) => stat.type === "File" && (platform === "win32" || (stat.mode & 0o111) !== 0),
+        ),
+        Effect.orElseSucceed(() => false),
+      ),
+    { concurrency: 4 },
+  );
+  return ResourceMonitorBinary.of({ resolve, storageCandidates });
 });
 
 export const layer = Layer.effect(ResourceMonitorBinary, make());

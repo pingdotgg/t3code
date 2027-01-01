@@ -2,11 +2,12 @@
 pub(crate) mod index;
 use dua_core::{Entry, Options, Order};
 use serde::Serialize;
-#[cfg(unix)]
+#[cfg(all(unix, not(target_os = "macos")))]
 use std::os::unix::fs::MetadataExt;
 use std::{
     collections::{HashMap, HashSet},
     fs, io,
+    io::Write,
     path::{Path, PathBuf},
     time::Instant,
 };
@@ -59,20 +60,42 @@ struct Directory {
     parent: usize,
     bytes: u64,
     shared: bool,
+    unlisted: bool,
 }
 
-#[cfg(unix)]
-fn identity(meta: &dua_core::Metadata) -> Option<(u64, u64)> {
-    Some((meta.dev(), meta.ino()))
+fn identity(entry: &Entry) -> Option<(u64, u64)> {
+    let meta = entry.metadata.as_ref()?.as_ref().ok()?;
+    #[cfg(unix)]
+    return Some((meta.dev(), meta.ino()));
+    #[cfg(windows)]
+    meta.hard_link_id().or_else(|| {
+        // Some volumes return zero IDs during enumeration, including for the drive root.
+        // Recover the volume serial without following a junction or hydrating a cloud file.
+        use std::os::windows::{fs::OpenOptionsExt, io::AsRawHandle};
+        use windows::Win32::{
+            Foundation::HANDLE,
+            Storage::FileSystem::{
+                BY_HANDLE_FILE_INFORMATION, FILE_FLAG_BACKUP_SEMANTICS,
+                FILE_FLAG_OPEN_REPARSE_POINT, GetFileInformationByHandle,
+            },
+        };
+        let file = fs::File::options()
+            .access_mode(0)
+            .custom_flags((FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT).0)
+            .open(entry.path())
+            .ok()?;
+        let mut info = BY_HANDLE_FILE_INFORMATION::default();
+        // SAFETY: the file owns the handle and info remains writable during the call.
+        unsafe { GetFileInformationByHandle(HANDLE(file.as_raw_handle()), &raw mut info) }.ok()?;
+        Some((
+            u64::from(info.dwVolumeSerialNumber),
+            u64::from(info.nFileIndexHigh) << 32 | u64::from(info.nFileIndexLow),
+        ))
+    })
 }
 
-#[cfg(windows)]
-fn identity(meta: &dua_core::Metadata) -> Option<(u64, u64)> {
-    meta.hard_link_id()
-}
-
-fn same_filesystem(root_device: u64, entry: Option<(u64, u64)>) -> bool {
-    entry.is_some_and(|(device, _)| device == root_device)
+fn same_filesystem(root_device: u64, additional: &HashSet<u64>, device: u64) -> bool {
+    device == root_device || additional.contains(&device)
 }
 
 fn checked_path(path: PathBuf) -> io::Result<PathBuf> {
@@ -96,6 +119,7 @@ struct Scan {
     root: PathBuf,
     ignore: HashSet<PathBuf>,
     stay: bool,
+    additional: HashSet<u64>,
     apparent: bool,
     limit: usize,
     depth: usize,
@@ -116,13 +140,18 @@ pub fn run() -> io::Result<()> {
         let file = args
             .next()
             .ok_or_else(|| io::Error::other("missing index path"))?;
-        Some(index::Index::create(Path::new(&file))?)
+        Some(file)
     } else {
         None
     };
-    let report = measure_indexed(parse_args(args)?, index)?;
-    serde_json::to_writer(io::BufWriter::new(io::stdout().lock()), &report)?;
-    Ok(())
+    let scan = parse_args(args)?;
+    let index = index
+        .map(|file| index::Index::create(Path::new(&file)))
+        .transpose()?;
+    let report = measure_indexed(scan, index)?;
+    let mut writer = io::BufWriter::new(io::stdout().lock());
+    serde_json::to_writer(&mut writer, &report)?;
+    writer.flush()
 }
 
 fn parse_args(mut args: impl Iterator<Item = std::ffi::OsString>) -> io::Result<Scan> {
@@ -130,6 +159,7 @@ fn parse_args(mut args: impl Iterator<Item = std::ffi::OsString>) -> io::Result<
         root: PathBuf::new(),
         ignore: HashSet::new(),
         stay: false,
+        additional: HashSet::new(),
         apparent: false,
         limit: 4096,
         depth: 4,
@@ -143,6 +173,10 @@ fn parse_args(mut args: impl Iterator<Item = std::ffi::OsString>) -> io::Result<
                 scan.ignore.insert(key(&checked_path(value()?.into())?));
             }
             Some("--stay-on-filesystem") => scan.stay = true,
+            Some("--include-device") => {
+                scan.additional
+                    .insert(value()?.to_string_lossy().parse().map_err(|_| invalid())?);
+            }
             Some("--apparent-size") => scan.apparent = true,
             Some("--max-entries") => {
                 scan.limit = value()?.to_string_lossy().parse().map_err(|_| invalid())?
@@ -167,6 +201,7 @@ fn measure_indexed(scan: Scan, index: Option<index::Index>) -> io::Result<Report
         root,
         ignore,
         stay,
+        additional,
         apparent,
         limit,
         depth,
@@ -194,24 +229,28 @@ fn measure_indexed(scan: Scan, index: Option<index::Index>) -> io::Result<Report
             "expected a directory",
         ));
     }
-    let root_id = identity(&entry.metadata.unwrap()?)
-        .ok_or_else(|| io::Error::other("missing root filesystem identity"))?;
+    let root_id =
+        identity(&entry).ok_or_else(|| io::Error::other("missing root filesystem identity"))?;
     let mut links = HashMap::new();
     let parents: HashSet<_> = ignore
         .iter()
         .filter_map(|p| p.parent().map(Path::to_owned))
         .collect();
-    let allowed = move |entry: &Entry| {
-        let Some(Ok(meta)) = &entry.metadata else {
-            return false;
-        };
-        if entry.file_type.is_symlink() || (stay && !same_filesystem(root_id.0, identity(meta))) {
+    let allowed = move |entry: &Entry, device: u64| {
+        if stay && !same_filesystem(root_id.0, &additional, device) {
             return false;
         }
         parents.is_empty()
-            || !parents.contains(entry.parent_path.as_ref())
-                && !cfg!(any(windows, target_os = "macos"))
+            || !cfg!(any(windows, target_os = "macos"))
+                && !parents.contains(entry.parent_path.as_ref())
             || !ignore.contains(&key(&entry.path()))
+    };
+    let descend = {
+        let allowed = allowed.clone();
+        move |entry: &Entry| {
+            !entry.file_type.is_symlink()
+                && identity(entry).is_some_and(|(dev, _)| allowed(entry, dev))
+        }
     };
     let threads = std::thread::available_parallelism().map_or(1, usize::from);
     let threads = if cfg!(target_os = "macos") {
@@ -225,16 +264,28 @@ fn measure_indexed(scan: Scan, index: Option<index::Index>) -> io::Result<Report
     // its parent once, retaining paths only for the shallow cache and listing.
     let mut sizes = vec![Directory::default()];
     let mut paths = Vec::new();
+    let mut writer = index
+        .as_ref()
+        .map(index::Index::writer)
+        .transpose()
+        .map_err(io::Error::other)?;
+    let mut count = 0u64;
+    let mut total = 0u64;
+    let mut last = start;
     for result in dua_core::walk(
         &root,
         threads,
         Order::ParentFirst,
         Options::default(),
-        allowed.clone(),
+        descend,
     ) {
-        let Ok(entry) = result else {
-            partial = true;
-            continue;
+        let entry = match result {
+            Ok(entry) => entry,
+            Err(error) if error.path().is_none_or(|path| path == root) => return Err(error.into()),
+            Err(_) => {
+                partial = true;
+                continue;
+            }
         };
         if entry.depth == 0 || entry.file_type.is_symlink() {
             continue;
@@ -243,25 +294,39 @@ fn measure_indexed(scan: Scan, index: Option<index::Index>) -> io::Result<Report
             partial = true;
             continue;
         };
-        if !allowed(&entry) {
+        let Some((dev, ino)) = identity(&entry) else {
+            partial = true;
+            continue;
+        };
+        if !allowed(&entry, dev) {
             continue;
         }
+        count += 1;
+        if writer.is_some() && count.is_multiple_of(1024) && last.elapsed().as_secs() >= 1 {
+            eprintln!("scan {count} {total}");
+            last = Instant::now();
+        }
         let parent = entry.parent_directory_id.unwrap().index();
+        let unlisted = sizes[parent].unlisted;
         let mut record = |child, bytes| -> io::Result<()> {
-            if let Some(index) = &index {
-                let path = entry.path();
-                if path.to_str().is_none() {
-                    partial = true;
+            if let Some(writer) = &mut writer {
+                if unlisted {
                     return Ok(());
                 }
-                index
-                    .add(
-                        &path,
-                        parent,
-                        child,
-                        bytes,
-                        identity(meta).map_or(0, |(_, ino)| ino),
-                    )
+                let Some(name) = entry.file_name.to_str() else {
+                    partial = true;
+                    return Ok(());
+                };
+                if let Some(id) = child {
+                    let path = entry.path();
+                    let Some(path) = path.to_str() else {
+                        partial = true;
+                        return Ok(());
+                    };
+                    writer.directory(id, path).map_err(io::Error::other)?;
+                }
+                writer
+                    .entry(parent, name, child, bytes, ino)
                     .map_err(io::Error::other)?;
             }
             Ok(())
@@ -272,15 +337,16 @@ fn measure_indexed(scan: Scan, index: Option<index::Index>) -> io::Result<Report
                 sizes.resize(id + 1, Directory::default());
             }
             sizes[id].parent = parent;
+            sizes[id].unlisted = unlisted || entry.file_name.to_str().is_none();
             record(Some(id), 0)?;
             if entry.depth <= depth || (entry.depth == 1 && limit > 0) {
-                paths.push((entry.path(), id, entry.depth, identity(meta)));
+                paths.push((entry.path(), id, entry.depth, (dev, ino)));
             }
         } else if entry.file_type.is_file() {
             #[cfg(unix)]
-            let link = identity(meta).filter(|_| meta.nlink() > 1);
+            let link = (meta.nlink() > 1).then_some((dev, ino));
             #[cfg(windows)]
-            let link = identity(meta);
+            let link = (ino != 0).then_some((dev, ino));
             #[cfg(unix)]
             let allocated = meta.blocks().saturating_mul(512);
             #[cfg(windows)]
@@ -297,17 +363,23 @@ fn measure_indexed(scan: Scan, index: Option<index::Index>) -> io::Result<Report
                 allocated
             };
             record(None, bytes)?;
+            total = total.saturating_add(bytes);
             sizes[parent].bytes = sizes[parent].bytes.saturating_add(bytes);
             if entry.depth == 1 && limit > 0 {
                 add_item(&mut entries, entry.path(), false, bytes, &mut partial);
             }
         }
     }
+    drop(writer);
+    if index.is_some() {
+        eprintln!("scan {count} {total}");
+    }
     for i in (1..sizes.len()).rev() {
         let Directory {
             parent,
             bytes,
             shared,
+            ..
         } = sizes[i];
         sizes[parent].bytes = sizes[parent].bytes.saturating_add(bytes);
         sizes[parent].shared |= shared;
@@ -323,16 +395,12 @@ fn measure_indexed(scan: Scan, index: Option<index::Index>) -> io::Result<Report
         if level == 1 && limit > 0 {
             add_item(&mut entries, path.clone(), true, bytes, &mut partial);
         }
-        if !shared
-            && level <= depth
-            && path.to_str().is_some()
-            && let Some(id) = file_id
-        {
+        if !shared && level <= depth && path.to_str().is_some() && file_id.1 != 0 {
             cached.push((
                 path,
                 DirectorySize {
                     bytes,
-                    identity: id.into(),
+                    identity: file_id.into(),
                 },
             ));
         }
@@ -394,6 +462,7 @@ mod tests {
             root: root.clone(),
             ignore: HashSet::from([key(&ignored)]),
             stay: true,
+            additional: HashSet::new(),
             apparent: true,
             limit: 100,
             depth: 2,
@@ -410,9 +479,10 @@ mod tests {
 
     #[test]
     fn filesystem_boundary_uses_the_volume_even_for_matching_file_ids() {
-        assert!(same_filesystem(7, Some((7, 100))));
-        assert!(!same_filesystem(7, Some((8, 100))));
-        assert!(!same_filesystem(7, None));
+        let subvolumes = HashSet::from([8]);
+        assert!(same_filesystem(7, &subvolumes, 7));
+        assert!(same_filesystem(7, &subvolumes, 8));
+        assert!(!same_filesystem(7, &subvolumes, 9));
     }
 
     #[test]
@@ -451,6 +521,7 @@ mod tests {
                 root: path.to_owned(),
                 ignore: HashSet::new(),
                 stay: true,
+                additional: HashSet::new(),
                 apparent: true,
                 limit: 100,
                 depth: 2,
@@ -480,6 +551,7 @@ mod tests {
             root: root.clone(),
             ignore: HashSet::new(),
             stay: true,
+            additional: HashSet::new(),
             apparent: true,
             limit: 100,
             depth: 2,

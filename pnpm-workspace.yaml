@@ -19,8 +19,6 @@ allowBuilds:
   electron: false
   electron-winstaller: false
   esbuild: true
-  # The Windows postinstall downloads Sysinternals DU. Use the built-in directory walk there.
-  fast-folder-size: false
   # Ships prebuilds; its host-architecture probe triggers source builds during cross-packaging.
   koffi: false
   node-pty: true

@@ -317,7 +317,8 @@ In **Settings → System → Storage**, choose a disk and select **Analyze stora
 </p>
 
 - **All-drive AK Code / T3 footprint:** View `~/.t3` internal data (SQLite DB, attachments, logs, caches), all projects, and all Git worktrees across every mounted drive in one view with **All drives / This disk only** filtering, inline worktree sizes in **Settings → Worktrees**, and confirmed one-click **Clean safe worktrees** bulk reclaim.
-- The bundled resource monitor includes the scanner. Hosts without it can use `dua` on PATH or set `T3CODE_DUA_PATH` to the executable. Disk Explorer skips links, nested mounts and private app directories. Folder totals can be reused for up to one minute.
+- The bundled resource monitor builds the disk index used for search and largest files. It counts file content once per hard link group, skips symbolic links, other disks and private app directories, and can reuse folder totals for up to one minute.
+- If the host lacks a compatible indexer, you can still browse folders. Install `dua` on the host's PATH or set `T3CODE_DUA_PATH` to its executable. Its apparent sizes can include directory metadata. When neither tool can safely measure a folder, AK Code uses a limited scan and marks incomplete results as partial.
 - **In-app file actions:** Browse directories, rename or move items, and perform **Trash-backed recoverable deletion** with confirmation and clear error reporting on headless mounts.
 
 Under **Quick Clean**, expand **Build artifacts** to review Node.js and Flutter caches in registered projects. You can also include Rust, Android and Python, or scan the selected disk. Choose **Android ROM · AOSP** to find the top-level `out` folder in Android ROM and Linux kernel source trees. On the system disk, the cleaner stays inside your home folder. The age shortcut uses the project folder’s modification date. Review the paths before cleaning because older projects may still be in use.
