@@ -106,10 +106,8 @@ function isCurrencyAmountQuery(query: string): boolean {
   return CURRENCY_AMOUNT_QUERY.test(query);
 }
 
-const LINE_REFERENCE_QUERY_PATTERN = new RegExp(
-  String.raw`[^:]:\d+(?:[-\u2013]\d+)?[^\w/\\]*(?:$|${SCRIPT_PUNCTUATION.source})`,
-  "u",
-);
+const LINE_REFERENCE = String.raw`[^:]:\d+(?:[-\u2013]\d+)?[^\w/\\]*`;
+const LINE_REFERENCE_QUERY_PATTERN = new RegExp(`${LINE_REFERENCE}$`, "u");
 
 // Each opening bracket that can come right before an `@` mention, followed by its closing one.
 const BRACKET_PAIRS = "()（）［］｛｝「」『』【】〔〕《》〈〉〖〗〘〙〚〛｟｠｢｣";
@@ -141,13 +139,10 @@ export function isFinishedPathQuery(query: string, charBefore: string | undefine
 
 // A full-width currency sign starts a skill instead of ending a mention, even in `￥#123`.
 const MENTION_SEPARATOR = String.raw`${SCRIPT_PUNCTUATION.source}(?<!\p{Sc})`;
-const MENTION_SEPARATOR_PATTERN = new RegExp(MENTION_SEPARATOR, "u");
-const SKILL_START = String.raw`\p{Sc}|:(?=[\p{L}\p{N}_-]|$)`;
 const SEPARATED_MENTION_PATTERN = new RegExp(
-  String.raw`(?<=${MENTION_SEPARATOR})(?:\(?@|${SKILL_START})|(?<=${MENTION_SEPARATOR}\p{Ps}*)#`,
+  String.raw`(?<=${MENTION_SEPARATOR})(?:\(?@|\p{Sc}|:(?=[\p{L}\p{N}_-]|$))|(?<=${MENTION_SEPARATOR}\p{Ps}*)#`,
   "gu",
 );
-const COMMAND_OR_SKILL_PATTERN = new RegExp(`^(?:/|${SKILL_START})`, "u");
 
 /**
  * Where the latest mention in a word starts, or 0. Full-width punctuation alone may belong to a file
@@ -155,27 +150,34 @@ const COMMAND_OR_SKILL_PATTERN = new RegExp(`^(?:/|${SKILL_START})`, "u");
  * after the new one ends (`@src，#123。`).
  */
 export function composerTokenStart(word: string): number {
-  const start = [...word.matchAll(SEPARATED_MENTION_PATTERN)].at(-1)?.index ?? 0;
-  // `(#123` is a pull request in prose, but part of the name in `@docs/a(#123` or `/tmp/(#123`.
-  const hash = [...word.matchAll(/(?<=\p{Ps})#/gu)].at(-1)?.index ?? 0;
-  if (hash <= start) return start;
-  const token = word.slice(start, hash);
-  if (token.startsWith("/")) return start;
-  if (COMMAND_OR_SKILL_PATTERN.test(token.split(MENTION_SEPARATOR_PATTERN).at(-1) ?? "")) {
-    return start;
-  }
-  const at = /^\(?@/.exec(token)?.[0].length;
-  const isOpenPath =
-    at !== undefined && !isFinishedPathQuery(token.slice(at), word[start + at - 2]);
-  return isOpenPath ? start : hash;
+  let start = 0;
+  for (const match of word.matchAll(SEPARATED_MENTION_PATTERN)) start = match.index;
+  return start;
 }
 
-const PULL_REQUEST_TRIGGER_PATTERN = /^#([\p{L}\p{N}][\p{L}\p{M}\p{N}_-]*)?$/u;
+// Pull request chips also start after a bracket or full-width punctuation, as in `见(#123`.
+const PULL_REQUEST_TRIGGER_PATTERN = new RegExp(
+  String.raw`(?:^|\p{Ps}|${SCRIPT_PUNCTUATION.source})#([\p{L}\p{N}][\p{L}\p{M}\p{N}_-]*)?$`,
+  "u",
+);
+const FINISHED_LEADING_MENTION_PATTERN = new RegExp(
+  String.raw`^(?:@.*${LINE_REFERENCE}|\p{Sc}.*)${MENTION_SEPARATOR}|^@.*${LINE_REFERENCE}$`,
+  "u",
+);
 
-function detectComposerPullRequestTrigger(token: string, cursor: number) {
-  const match = PULL_REQUEST_TRIGGER_PATTERN.exec(token);
+function detectComposerPullRequestTrigger(word: string, mentionStart: number, cursor: number) {
+  const match = PULL_REQUEST_TRIGGER_PATTERN.exec(word);
   if (!match) return null;
   const query = match[1] ?? "";
+  const hash = word.length - query.length - 1;
+  // `(#123` belongs to the path or skill a word starts with, as in `@docs/a(#123`, until that ends.
+  if (
+    hash !== mentionStart &&
+    /^[/@\p{Sc}]/u.test(word) &&
+    !FINISHED_LEADING_MENTION_PATTERN.test(word.slice(0, hash))
+  ) {
+    return null;
+  }
   return {
     kind: "pull-request" as const,
     query,
@@ -245,7 +247,9 @@ export function detectComposerTrigger(
     tokenIdx -= 1;
   }
   const wordStart = tokenIdx + 1;
-  const tokenStart = wordStart + composerTokenStart(text.slice(wordStart, cursor));
+  const word = text.slice(wordStart, cursor);
+  const mentionStart = composerTokenStart(word);
+  const tokenStart = wordStart + mentionStart;
 
   const token = text.slice(tokenStart, cursor);
   if (token.startsWith("/")) {
@@ -257,7 +261,7 @@ export function detectComposerTrigger(
       rangeEnd: cursor,
     };
   }
-  const pullRequestTrigger = detectComposerPullRequestTrigger(token, cursor);
+  const pullRequestTrigger = detectComposerPullRequestTrigger(word, mentionStart, cursor);
   if (pullRequestTrigger) return pullRequestTrigger;
   const skillTrigger = detectComposerSkillTrigger(token, tokenStart, cursor);
   if (skillTrigger !== undefined) return skillTrigger;

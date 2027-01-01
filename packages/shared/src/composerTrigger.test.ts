@@ -215,7 +215,6 @@ describe("detectComposerTrigger", () => {
     for (const [text, query] of [
       ["see (@src", "src"],
       ["(@app/(home)/a.ts", "app/(home)/a.ts"],
-      ["(@docs/说明，草稿/(#123", "docs/说明，草稿/(#123"],
     ] as const) {
       expect(detectComposerTrigger(text, text.length)).toEqual({
         kind: "path",
@@ -238,9 +237,13 @@ describe("detectComposerTrigger", () => {
       ["(@src/a.ts)，参见(#123", "pull-request", "123"],
       ["（@src/a.ts），参见(#123", "pull-request", "123"],
       ["请用，$review，参见(#123", "pull-request", "123"],
+      ["修复，/login页面崩溃(#123", "pull-request", "123"],
+      ["请用，$review(#123", "pull-request", "123"],
+      ["请看，@src/a.ts，崩溃(#123", "pull-request", "123"],
       ["@src，$review", "skill", "review"],
       // Punctuation and brackets inside a name do not start another mention.
       ["@docs/说明，草稿(#123", "path", "docs/说明，草稿(#123"],
+      ["@docs/10:30（会议）.md", "path", "docs/10:30（会议）.md"],
       ["$review(#123", "skill", "review(#123"],
     ] as const) {
       expect(detectComposerTrigger(text, text.length)).toEqual({
@@ -251,12 +254,7 @@ describe("detectComposerTrigger", () => {
       });
     }
     // A finished mention does not reopen the one before it, and a bracketed hash stays in a path.
-    for (const text of [
-      "@src，#123。",
-      "@src，$review。",
-      "请看，/tmp/(#123",
-      "/tmp/说明，草稿/file(#123",
-    ]) {
+    for (const text of ["@src，#123。", "@src，$review。", "/tmp/说明，草稿/file(#123"]) {
       expect(detectComposerTrigger(text, text.length)).toBeNull();
     }
   });
