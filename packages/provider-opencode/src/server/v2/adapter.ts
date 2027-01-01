@@ -311,30 +311,45 @@ interface Wake {
 /** Bounds the overlap search. A longer replay shows twice until the block ends. */
 const REPLAY_WINDOW = 4096;
 
+/**
+ * The new stream opens before history is read, so its first deltas can repeat the end of the
+ * recovered text. Deltas carry no offset, so the longest repeat is hidden while the block streams.
+ */
+interface Replay {
+  readonly recovered: string;
+  /** The end of `recovered` that the new stream may repeat. */
+  readonly gap: string;
+  pending: string;
+  /** The text without the repeat, once the stream is past it. */
+  shown?: string;
+}
+
+const followReplay = (replay: Replay, delta: string) => {
+  if (replay.shown !== undefined) {
+    replay.shown += delta;
+    return;
+  }
+  replay.pending += delta;
+  const { gap, pending } = replay;
+  if (gap.includes(pending)) return;
+  let start = Math.max(0, gap.length - pending.length);
+  while (!pending.startsWith(gap.slice(start))) start++;
+  replay.shown = replay.recovered + pending.slice(gap.length - start);
+};
+
 interface OpenBlock {
   readonly block: { readonly assistantMessageID: string; readonly ordinal: number };
   readonly kind: "text" | "reasoning";
   readonly startedAt: DateTime.Utc;
+  /** All text received, so a block that closes without its final text loses nothing. */
   text: string;
-  /** The end of the recovered text, and the deltas held back because they may repeat it. */
-  replay?: { readonly gap: string; pending: string } | undefined;
+  replay?: Replay | undefined;
   /** Who the block's node was last published for. A new call to a running child can move it. */
   publishedFor?: ThreadState["subagent"];
 }
 
-/**
- * The new stream opens before history is read, so its first deltas can repeat the end of the
- * recovered text. Deltas carry no offset, so the longest repeat wins; `text.ended` corrects a reply
- * that really did repeat itself. Returns the block's text with what follows the repeat.
- */
-const settleReplay = (entry: OpenBlock) => {
-  if (entry.replay === undefined) return entry.text;
-  const { gap, pending } = entry.replay;
-  entry.replay = undefined;
-  let start = Math.max(0, gap.length - pending.length);
-  while (!pending.startsWith(gap.slice(start))) start++;
-  return entry.text + pending.slice(gap.length - start);
-};
+const shownText = ({ replay, text }: OpenBlock) =>
+  replay === undefined ? text : (replay.shown ?? replay.recovered);
 
 interface ThreadState {
   readonly sessionId: string;
@@ -1683,6 +1698,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         entry.replay = undefined;
         turn.texts.delete(nativeId);
       } else turn.texts.set(nativeId, entry);
+      const shown = shownText(entry);
       if (entry.text.length === 0) return;
       // Reports match the verbatim answer, even whitespace. Replaying earlier text as final must preserve it.
       if (completed && kind === "text" && phase === undefined) turn.answer = entry.text;
@@ -1701,7 +1717,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         yield* emit({
           type: "turn_item.updated",
           driver,
-          turnItem: { ...base, type: "reasoning", text: entry.text, streaming: !completed },
+          turnItem: { ...base, type: "reasoning", text: shown, streaming: !completed },
         });
         return;
       }
@@ -1717,7 +1733,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         runId: turn.input.runId,
         nodeId: base.nodeId,
         role: "assistant",
-        text: entry.text,
+        text: shown,
         attachments: [],
         streaming: !completed,
         createdAt: entry.startedAt,
@@ -1731,7 +1747,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           ...base,
           type: "assistant_message",
           messageId,
-          text: entry.text,
+          text: shown,
           streaming: !completed,
           ...(phase === undefined ? {} : { phase }),
         },
@@ -3453,7 +3469,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       }
       const completedAt = yield* DateTime.now;
       for (const open of turn.texts.values()) {
-        yield* emitText(state, turn, open.block, open.kind, () => settleReplay(open), true);
+        yield* emitText(state, turn, open.block, open.kind, (text) => text, true);
       }
       for (const id of turn.tools.keys()) {
         if ([...state.imageJobs.values()].some((job) => job.turn === turn && job.toolId === id))
@@ -4101,9 +4117,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           const kind = event.type.startsWith("session.text.") ? "text" : "reasoning";
           return yield* emitText(state, turn, data, kind, (text, entry) => {
             if (!("delta" in data)) return "text" in data ? data.text : text;
-            if (entry.replay === undefined) return text + data.delta;
-            entry.replay.pending += data.delta;
-            return entry.replay.gap.includes(entry.replay.pending) ? text : settleReplay(entry);
+            if (entry.replay !== undefined) followReplay(entry.replay, data.delta);
+            return text + data.delta;
           });
         }
         case "session.tool.input.started":
@@ -5420,11 +5435,16 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                   block,
                   part.type,
                   (text, entry) => {
-                    if (open && !part.text.startsWith(text)) return settleReplay(entry);
+                    const extended = part.text.startsWith(text);
+                    const shown = extended ? text : shownText(entry);
+                    // A restarted server can return the unfinished text without its latest words.
+                    const stale = !extended && text.startsWith(part.text);
+                    if (open && (stale || !part.text.startsWith(shown))) return text;
                     const gap = part.text.slice(
-                      Math.max(text.length, part.text.length - REPLAY_WINDOW),
+                      Math.max(shown.length, part.text.length - REPLAY_WINDOW),
                     );
-                    entry.replay = gap === "" ? undefined : { gap, pending: "" };
+                    entry.replay =
+                      gap === "" ? undefined : { recovered: part.text, gap, pending: "" };
                     return part.text;
                   },
                   !open,

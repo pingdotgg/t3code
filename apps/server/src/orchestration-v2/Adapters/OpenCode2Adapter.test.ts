@@ -5567,44 +5567,64 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
-  it.effect.each(["reconnecting fails", "the server restarts"] as const)(
-    "keeps a new word that looks replayed when %s",
-    (loss) =>
-      Effect.gen(function* () {
-        const delta = (text: string) =>
-          ev("session.text.delta", {
-            sessionID: SESSION,
-            assistantMessageID: "msg_assistant_gap",
-            ordinal: 0,
-            delta: text,
-          });
-        const open = (text: string) => ({ content: [{ type: "text", text }], finish: undefined });
-        const { harness, thread } = yield* openResumed([
-          ...promptSeq("<any>", PROMPT_ID),
-          delta("Count:"),
-          ...reconnected({ [SESSION]: { type: "running" } }, undefined, open("Count: one two")),
-          ...openRequests(),
-          delta(" one"),
-          ...(loss === "the server restarts"
-            ? reconnected({}, undefined, open(""))
-            : [
-                { type: "runtime_exit" as const, status: "success" as const },
-                out("event.subscribe"),
-                ...req("session.active", undefined, { status: 401, body: { message: "No" } }),
-              ]),
-        ]);
-        const turn = yield* thread.startTurn("hi");
-        yield* harness.awaitEventOf(
-          "provider_session.updated",
-          () => reconnectsOf(harness).length === 2,
-        );
-        yield* TestClock.adjust("2 seconds");
-        assert.equal(
-          (yield* turn.awaitTerminal()).status,
-          loss === "the server restarts" ? "interrupted" : "failed",
-        );
-        assert.deepEqual(asstTexts(harness), ["Count: one two one"]);
-      }),
+  it.effect.each([
+    {
+      loss: "reconnecting fails",
+      recovered: "Values: 10",
+      deltas: [" 10 20", " 30"],
+      restarted: undefined,
+      kept: "Values: 10 10 20 30",
+    },
+    {
+      loss: "a restarted server lost the block",
+      recovered: "Values: 10 20",
+      deltas: [" 10"],
+      restarted: "",
+      kept: "Values: 10 20 10",
+    },
+    {
+      loss: "a restarted server has the same unfinished text",
+      recovered: "Values: 10 20",
+      deltas: [" 10"],
+      restarted: "Values: 10 20",
+      kept: "Values: 10 20 10",
+    },
+  ])("keeps new text that looks replayed when $loss", ({ recovered, deltas, restarted, kept }) =>
+    Effect.gen(function* () {
+      const delta = (text: string) =>
+        ev("session.text.delta", {
+          sessionID: SESSION,
+          assistantMessageID: "msg_assistant_gap",
+          ordinal: 0,
+          delta: text,
+        });
+      const open = (text: string) => ({ content: [{ type: "text", text }], finish: undefined });
+      const { harness, thread } = yield* openResumed([
+        ...promptSeq("<any>", PROMPT_ID),
+        delta("Values:"),
+        ...reconnected({ [SESSION]: { type: "running" } }, undefined, open(recovered)),
+        ...openRequests(),
+        ...deltas.map(delta),
+        ...(restarted === undefined
+          ? [
+              { type: "runtime_exit" as const, status: "success" as const },
+              out("event.subscribe"),
+              ...req("session.active", undefined, { status: 401, body: { message: "No" } }),
+            ]
+          : reconnected({}, undefined, open(restarted))),
+      ]);
+      const turn = yield* thread.startTurn("hi");
+      yield* harness.awaitEventOf(
+        "provider_session.updated",
+        () => reconnectsOf(harness).length === 2,
+      );
+      yield* TestClock.adjust("2 seconds");
+      assert.equal(
+        (yield* turn.awaitTerminal()).status,
+        restarted === undefined ? "failed" : "interrupted",
+      );
+      assert.deepEqual(asstTexts(harness), [kept]);
+    }),
   );
 
   it.effect("publishes one running node per reasoning block and every text update", () =>
