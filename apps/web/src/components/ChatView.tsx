@@ -484,6 +484,7 @@ import { ChatRightPanel } from "./chat/ChatRightPanel";
 import type { RightPanelTabsHandle } from "./RightPanelTabs";
 import { pastedSecretReferenceFiles } from "@t3tools/client-runtime/secret-request";
 import { useDraftEnvironmentRouting } from "./chat/useDraftEnvironmentRouting";
+import { useBalancedProviders } from "./chat/useBalancedProviders";
 import { branchMismatchBannerItem, extensionStatusBannerItem } from "./chat/ThreadActivityBanners";
 import { ThreadNow, ThreadSyncStatus } from "./chat/ThreadNow";
 import { threadRuntimeIsActive, type ThreadStructure } from "@t3tools/client-runtime/state/shell";
@@ -1553,36 +1554,6 @@ export default function ChatView(props: ChatViewProps) {
         worktreePath: activeThread?.worktreePath ?? null,
       })
     : null;
-  const providerStatuses = resolveProvidersForCwd(
-    (providerEnvironmentId === undefined
-      ? undefined
-      : providersByEnvironment.get(providerEnvironmentId)) ?? EMPTY_PROVIDERS,
-    gitCwd,
-  );
-  const composerModelSelectionApplies = draftModelSelectionApplies(
-    { modelSelectionExplicit: composerModelSelectionExplicit },
-    threadHasStarted(activeThread),
-  );
-  const selectedProviderByThreadId = composerModelSelectionApplies ? composerActiveProvider : null;
-  // A handoff can start in the detail projection before the shell catches up.
-  const composerThreadModelSelection =
-    serverProjection &&
-    serverProjection.thread.modelSelection.instanceId !== activeThread?.modelSelection.instanceId &&
-    serverLatestRun?.requestedAt &&
-    serverLatestRun.requestedAt > (activeThread?.latestRun?.requestedAt ?? "")
-      ? serverProjection.thread.modelSelection
-      : activeThread?.modelSelection;
-  const threadProvider =
-    composerThreadModelSelection?.instanceId ??
-    activeProjectDefaultModelSelection?.instanceId ??
-    null;
-  const lockedProvider = deriveLockedProvider({
-    thread: activeThread,
-    selectedProvider: selectedProviderByThreadId,
-    threadProvider,
-    providers: providerStatuses,
-  });
-  const modelPickerLockedProvider = supportsProviderSwitchingViaHandoff ? null : lockedProvider;
   const pullRequestsCapabilityKnown = serverConfig !== null;
   const supportsPullRequests = serverConfig !== null;
   const attachmentEnvironmentConfig = environmentById.get(environmentId)?.serverConfig ?? null;
@@ -1635,6 +1606,47 @@ export default function ChatView(props: ChatViewProps) {
     (!draftThread?.branch || draftThread.environmentSelection === "auto") &&
     !draftThread?.worktreePath,
   );
+  // A draft holding attachments stays on its machine, so it offers that machine's models only.
+  const { providers: providerStatuses, runElsewhere: providersRunElsewhere } = useBalancedProviders(
+    {
+      local: resolveProvidersForCwd(
+        (providerEnvironmentId === undefined
+          ? undefined
+          : providersByEnvironment.get(providerEnvironmentId)) ?? EMPTY_PROVIDERS,
+        gitCwd,
+      ),
+      localEnvironmentId: providerEnvironmentId,
+      balanced: automaticEnvironment && !composerHasAttachments,
+      logicalProjectEnvironments,
+      environmentById,
+      providersByEnvironment,
+      loadBalancingWeights: loadBalancingSettings.loadBalancingWeights,
+    },
+  );
+  const composerModelSelectionApplies = draftModelSelectionApplies(
+    { modelSelectionExplicit: composerModelSelectionExplicit },
+    threadHasStarted(activeThread),
+  );
+  const selectedProviderByThreadId = composerModelSelectionApplies ? composerActiveProvider : null;
+  // A handoff can start in the detail projection before the shell catches up.
+  const composerThreadModelSelection =
+    serverProjection &&
+    serverProjection.thread.modelSelection.instanceId !== activeThread?.modelSelection.instanceId &&
+    serverLatestRun?.requestedAt &&
+    serverLatestRun.requestedAt > (activeThread?.latestRun?.requestedAt ?? "")
+      ? serverProjection.thread.modelSelection
+      : activeThread?.modelSelection;
+  const threadProvider =
+    composerThreadModelSelection?.instanceId ??
+    activeProjectDefaultModelSelection?.instanceId ??
+    null;
+  const lockedProvider = deriveLockedProvider({
+    thread: activeThread,
+    selectedProvider: selectedProviderByThreadId,
+    threadProvider,
+    providers: providerStatuses,
+  });
+  const modelPickerLockedProvider = supportsProviderSwitchingViaHandoff ? null : lockedProvider;
   const referencedThreadContexts = useComposerDraftStore(
     useShallow((store) => {
       if (!automaticEnvironment) return EMPTY_THREAD_CONTEXTS;
@@ -1665,6 +1677,7 @@ export default function ChatView(props: ChatViewProps) {
     providerStatuses,
     settings,
     activeProject?.id ?? null,
+    providersRunElsewhere,
   );
   const activeThreadModelInstanceId = activeThread?.modelSelection.instanceId;
   const { selectedProviderEntry, requestedDriverKind } = resolveComposerProviderSelection({
@@ -4679,6 +4692,7 @@ export default function ChatView(props: ChatViewProps) {
                                 defaultRuntimeMode={defaultRuntimeMode}
                                 lockedProvider={modelPickerLockedProvider}
                                 providerStatuses={providerStatuses as ServerProvider[]}
+                                providersRunElsewhere={providersRunElsewhere}
                                 providerCatalogKnown={serverConfig !== null}
                                 activeProjectDefaultModelSelection={
                                   activeProjectDefaultModelSelection

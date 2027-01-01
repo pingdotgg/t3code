@@ -145,11 +145,16 @@ const makeServerConfig = (
   keybindings: DEFAULT_RESOLVED_KEYBINDINGS,
 });
 let baseServerConfig = makeServerConfig([CODEX_PROVIDER]);
+let otherMachineProviders: ServerConfig["providers"] | null = null;
 // A server only leaves threads out of the shell when it serves their families.
-const serverConfig = (): ServerConfig =>
-  threads.some((thread) => thread.olderSettled)
+const serverConfig = (environmentId: EnvironmentId = ENVIRONMENT_ID): ServerConfig => {
+  const config = threads.some((thread) => thread.olderSettled)
     ? { ...baseServerConfig, shellThreadFamilies: true }
     : baseServerConfig;
+  return environmentId !== ENVIRONMENT_ID && otherMachineProviders
+    ? { ...config, providers: otherMachineProviders }
+    : config;
+};
 
 const project: OrchestrationProjectShell = {
   id: PROJECT_ID,
@@ -418,10 +423,10 @@ let pendingDispatches: Array<{
   readonly reply: Deferred.Deferred<never, OrchestrationV2DispatchCommandError>;
 }> = [];
 let sequence = 1;
-const configSnapshot = () => ({
+const configSnapshot = (environmentId?: EnvironmentId) => ({
   version: 1 as const,
   type: "snapshot" as const,
-  config: serverConfig(),
+  config: serverConfig(environmentId),
 });
 const shellSnapshot = (): OrchestrationV2ShellStreamItem => ({
   kind: "snapshot",
@@ -434,18 +439,21 @@ const shellSnapshot = (): OrchestrationV2ShellStreamItem => ({
   },
 });
 const publishSnapshots = () => {
-  for (const subscriber of configSubscribers) {
-    Effect.runSync(Queue.offer(subscriber, configSnapshot()));
+  for (const [subscriber, environmentId] of configSubscribers) {
+    Effect.runSync(Queue.offer(subscriber, configSnapshot(environmentId)));
   }
   if (shellSubscriber !== null) {
     sequence += 1;
     Effect.runSync(Queue.offerAll(shellSubscriber, [shellSnapshot(), { kind: "synchronized" }]));
   }
 };
-const configSubscribers = new Set<Queue.Queue<ReturnType<typeof configSnapshot>>>();
-const subscribeConfig = () =>
-  subscribe([configSnapshot()], (queue) => {
-    configSubscribers.add(queue);
+const configSubscribers = new Map<
+  Queue.Queue<ReturnType<typeof configSnapshot>>,
+  EnvironmentId | undefined
+>();
+const subscribeConfig = (environmentId?: EnvironmentId) =>
+  subscribe([configSnapshot(environmentId)], (queue) => {
+    configSubscribers.set(queue, environmentId);
     return () => {
       configSubscribers.delete(queue);
     };
@@ -549,7 +557,7 @@ const handlers: Record<string, RpcHandler> = {
         if (vcsStatusSubscriber === queue) vcsStatusSubscriber = null;
       };
     }),
-  [WS_METHODS.subscribeServerConfig]: subscribeConfig,
+  [WS_METHODS.subscribeServerConfig]: (_input, environmentId) => subscribeConfig(environmentId),
 };
 
 // Unanswered calls stay pending, like a server that has not replied yet.
@@ -565,7 +573,7 @@ const clientOf = (environmentId: EnvironmentId) =>
 
 const session: Omit<EnvironmentConnectionLease["session"], "client"> = {
   initialConfig: Effect.sync(serverConfig),
-  subscribeServerConfig: subscribeConfig,
+  subscribeServerConfig: () => subscribeConfig(),
   ready: Effect.void,
   probe: Effect.void,
   socketOpened: Effect.void,
@@ -594,7 +602,12 @@ export const fakeDriver = {
           httpAuthorization: null,
           target: entry.target,
         },
-        session: { ...session, client: clientOf(entry.target.environmentId) },
+        session: {
+          ...session,
+          initialConfig: Effect.sync(() => serverConfig(entry.target.environmentId)),
+          subscribeServerConfig: () => subscribeConfig(entry.target.environmentId),
+          client: clientOf(entry.target.environmentId),
+        },
         refusedRouteIds: [],
       }),
     ),
@@ -630,6 +643,8 @@ export function installFakeEnvironment(
     /** Commands left unanswered even when accepting, until `rejectPendingCommand`. */
     readonly holdCommand?: (command: OrchestrationV2Command) => boolean;
     readonly providers?: ReadonlyArray<unknown>;
+    /** What every other registered machine reports instead of `providers`. */
+    readonly otherMachineProviders?: ReadonlyArray<unknown>;
     readonly settings?: Record<string, unknown>;
     readonly scratchWorkspaceRoot?: string;
     /** Groups the project with its copy on another machine. */
@@ -646,6 +661,9 @@ export function installFakeEnvironment(
     ),
     keybindings: options?.keybindings ?? DEFAULT_RESOLVED_KEYBINDINGS,
   };
+  otherMachineProviders = options?.otherMachineProviders
+    ? makeServerConfig(options.otherMachineProviders).providers
+    : null;
   dispatched = [];
   acceptCommands = options?.acceptCommands === true;
   projects = [
@@ -681,6 +699,7 @@ export function installFakeEnvironment(
       globalThis.fetch = realFetch;
       threads = [];
       baseServerConfig = makeServerConfig([CODEX_PROVIDER]);
+      otherMachineProviders = null;
       dispatched = [];
       acceptCommands = false;
       projects = [project];

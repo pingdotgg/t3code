@@ -600,6 +600,8 @@ export interface ChatComposerProps {
 
   lockedProvider: ProviderDriverKind | null;
   providerStatuses: ServerProvider[];
+  /** Instances an Auto balance draft can run on another machine. */
+  providersRunElsewhere?: ReadonlySet<ProviderInstanceId> | undefined;
   providerCatalogKnown: boolean;
   activeProjectDefaultModelSelection: ModelSelection | null | undefined;
   activeThreadModelSelection: ModelSelection | null | undefined;
@@ -842,6 +844,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     runtimeMode,
     lockedProvider,
     providerStatuses,
+    providersRunElsewhere,
     providerCatalogKnown,
     activeProjectDefaultModelSelection,
     activeThreadModelSelection,
@@ -1355,6 +1358,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     composerProviderState,
   } = useComposerProviderModel({
     providerStatuses,
+    providersRunElsewhere,
     settings,
     activeProjectId,
     threadRef: composerDraftTarget,

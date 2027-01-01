@@ -10,7 +10,8 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ThreadContextRecord } from "@t3tools/contracts/composerContext";
 import type { ScopedProjectRef } from "@t3tools/contracts/environment";
 import { type ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import { resolveReportedProviderEnabled } from "@t3tools/contracts/settings";
+import { providerTakesBalancedThreads } from "@t3tools/client-runtime/load-balancing";
+import { resolveProvidersForCwd } from "@t3tools/client-runtime/providerSkills";
 import {
   scopedThreadKey,
   scopeProjectRef,
@@ -138,54 +139,76 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
   const readRefs = useAtomCommand(vcsEnvironment.readRefs, { reportFailure: false });
   const { openScratchProject } = useScratchProject();
   const balancedId = draftThread?.loadBalancedEnvironmentId;
-  const needsLoadBalancing =
-    automaticEnvironment &&
-    (!balancedId ||
-      (!composerHasAttachments &&
-        !draftThread?.promotedTo &&
-        environmentById.get(balancedId)?.connection.phase !== "connected"));
-  const eligibleEnvironmentIds = automaticEnvironment
-    ? logicalProjectEnvironments
-        .filter((candidate) => {
-          const environment = environmentById.get(candidate.environmentId);
-          return (
-            environment?.connection.phase === "connected" &&
-            (loadBalancingSettings.loadBalancingWeights[candidate.environmentId] ?? 50) > 0 &&
-            providersByEnvironment
-              .get(candidate.environmentId)
-              ?.some(
-                (provider) =>
-                  (activeProviderInstanceId === null ||
-                    provider.instanceId === activeProviderInstanceId) &&
-                  provider.driver === selectedProvider &&
-                  (environment.serverConfig?.settings
-                    ? resolveReportedProviderEnabled(
-                        environment.serverConfig.settings,
-                        candidate.projectId,
-                        provider,
-                      )
-                    : provider.enabled) &&
-                  provider.installed &&
-                  provider.status !== "error" &&
-                  provider.auth.status !== "unauthenticated" &&
-                  provider.availability !== "unavailable",
-              )
-          );
-        })
-        .toSorted((a, b) => {
-          if (a.isPrimary !== b.isPrimary) return a.isPrimary ? -1 : 1;
-          return a.label.localeCompare(b.label) || a.environmentId.localeCompare(b.environmentId);
-        })
-        .map((candidate) => candidate.environmentId)
-    : [];
+  const selectedModel = useComposerDraftStore((store) =>
+    automaticEnvironment && draftId && activeProviderInstanceId
+      ? (store.getComposerDraft(draftId)?.modelSelectionByProvider[activeProviderInstanceId]
+          ?.model ?? null)
+      : null,
+  );
+  // Each machine's instances of the selected provider that can take the draft.
+  const eligibleProviders = new Map(
+    (automaticEnvironment ? logicalProjectEnvironments : [])
+      .toSorted((a, b) => {
+        if (a.isPrimary !== b.isPrimary) return a.isPrimary ? -1 : 1;
+        return a.label.localeCompare(b.label) || a.environmentId.localeCompare(b.environmentId);
+      })
+      .flatMap((candidate) => {
+        const environment = environmentById.get(candidate.environmentId);
+        if (
+          environment?.connection.phase !== "connected" ||
+          (loadBalancingSettings.loadBalancingWeights[candidate.environmentId] ?? 50) <= 0
+        )
+          return [];
+        const providers = (providersByEnvironment.get(candidate.environmentId) ?? []).filter(
+          (provider) =>
+            (activeProviderInstanceId === null ||
+              provider.instanceId === activeProviderInstanceId) &&
+            provider.driver === selectedProvider &&
+            providerTakesBalancedThreads(
+              provider,
+              environment.serverConfig?.settings,
+              candidate.projectId,
+            ),
+        );
+        if (providers.length === 0) return [];
+        const cwd =
+          selectedModel === null
+            ? undefined
+            : allProjects.find(
+                (project) =>
+                  project.environmentId === candidate.environmentId &&
+                  project.id === candidate.projectId,
+              )?.workspaceRoot;
+        return [[candidate.environmentId, resolveProvidersForCwd(providers, cwd)] as const];
+      }),
+  );
+  const eligibleEnvironmentIds = [...eligibleProviders.keys()];
   const draftEnvironmentId = automaticEnvironment ? (draftThread?.environmentId ?? null) : null;
   const linkedEnvironments = useLinkedEnvironments(draftEnvironmentId);
-  const loadBalancingCandidates = environmentsReadingEveryThread({
+  const readers = environmentsReadingEveryThread({
     threadContexts: referencedThreadContexts,
     candidateEnvironmentIds: eligibleEnvironmentIds,
     draftEnvironmentId,
     linkedEnvironments,
   });
+  // A model no machine lists, such as one only a project file adds, must not empty the choice.
+  const offeringModel =
+    selectedModel === null
+      ? []
+      : readers.filter((environmentId) =>
+          eligibleProviders
+            .get(environmentId)
+            ?.some((provider) => provider.models.some((model) => model.slug === selectedModel)),
+        );
+  const loadBalancingCandidates = offeringModel.length > 0 ? offeringModel : readers;
+  const needsLoadBalancing =
+    automaticEnvironment &&
+    (!balancedId ||
+      (!composerHasAttachments &&
+        !draftThread?.promotedTo &&
+        (environmentById.get(balancedId)?.connection.phase !== "connected" ||
+          // The model was picked from another machine's list.
+          (offeringModel.length > 0 && !offeringModel.includes(balancedId)))));
   const loadBalancing = useLoadBalancedEnvironment(
     needsLoadBalancing ? loadBalancingCandidates : [],
     loadBalancingSettings.loadBalancingWeights,

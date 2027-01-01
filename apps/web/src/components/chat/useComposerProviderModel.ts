@@ -7,7 +7,7 @@ import { draftModelSelectionApplies } from "../../lib/chatThreadActions";
 import type { ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import { ProviderDriverKind, type ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import {
   NO_PROVIDER_MODEL_SELECTION,
@@ -28,6 +28,7 @@ const NO_PROVIDER_MODELS: ServerProvider["models"] = [];
 export function useComposerProviderModel(
   input: Omit<Parameters<typeof resolveComposerProviderSelection>[0], "entries"> & {
     readonly providerStatuses: ReadonlyArray<ServerProvider>;
+    readonly providersRunElsewhere?: ReadonlySet<ProviderInstanceId> | undefined;
     readonly settings: UnifiedSettings;
     readonly activeProjectId: ProjectId | null;
     readonly threadRef: ScopedThreadRef | DraftId;
@@ -39,6 +40,7 @@ export function useComposerProviderModel(
 ) {
   const {
     providerStatuses,
+    providersRunElsewhere,
     settings,
     activeProjectId,
     threadRef,
@@ -55,6 +57,7 @@ export function useComposerProviderModel(
     providerStatuses,
     settings,
     activeProjectId,
+    providersRunElsewhere,
   );
   const selection = resolveComposerProviderSelection({
     entries: providerInstanceEntries,

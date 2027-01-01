@@ -319,6 +319,86 @@ it("reports a first send that stopped because the user left, and keeps the draft
   await expect.element(page.getByText("Message not sent")).not.toBeInTheDocument();
 });
 
+it("an Auto balance draft finds a model only another machine has, and moves there", async () => {
+  const other = EnvironmentId.make("environment-render-other");
+  const openCode = {
+    ...CODEX_PROVIDER,
+    instanceId: "opencode",
+    driver: "opencode",
+    models: [{ slug: "anthropic/ajax", name: "Ajax", isCustom: false, capabilities: null }],
+  };
+  using _environment = installFakeEnvironment([], {
+    // OpenCode is installed here with no upstream connected, so it lists nothing.
+    providers: [
+      CODEX_PROVIDER,
+      { ...openCode, status: "warning", auth: { status: "unknown" }, models: [] },
+    ],
+    otherMachineProviders: [openCode],
+    settings: { providerInstances: { opencode: { driver: "opencode", enabled: true } } },
+    repositoryIdentity: {
+      canonicalKey: "github.com/render/render",
+      locator: {
+        source: "git-remote",
+        remoteName: "origin",
+        remoteUrl: "https://github.com/render/render",
+      },
+    },
+  });
+  using _resources = answerRpc(WS_METHODS.serverGetHostResources, () =>
+    Effect.succeed({
+      sampledAt: 0,
+      cpuUtilization: 0.1,
+      cpuCount: 8,
+      availableMemoryBytes: 8_000,
+      totalMemoryBytes: 16_000,
+    }),
+  );
+  const draftId = DraftId.make("draft-auto-model");
+  useComposerDraftStore
+    .getState()
+    .setProjectDraftThreadId(scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID), draftId, {
+      threadId: ThreadId.make("thread-auto-model"),
+      envMode: "local",
+      workspaceExplicit: true,
+      environmentSelection: "auto",
+      loadBalancedEnvironmentId: ENVIRONMENT_ID,
+    });
+  await using cleanup = new AsyncDisposableStack();
+  cleanup.defer(async () => {
+    await runAtomCommand(appAtomRegistry, environmentCatalog.remove, other);
+  });
+  await using _app = await openApp(`/draft/${draftId}`);
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+    loadBalancingEnabled: true,
+  });
+  const connectionId = "bearer:other";
+  await runAtomCommand(
+    appAtomRegistry,
+    environmentCatalog.register,
+    new BearerConnectionRegistration({
+      target: new BearerConnectionTarget({ environmentId: other, label: "Other", connectionId }),
+      profile: new BearerConnectionProfile({
+        connectionId,
+        environmentId: other,
+        label: "Other",
+        httpBaseUrl: "http://other.test",
+        wsBaseUrl: "ws://other.test",
+      }),
+      credential: new BearerConnectionCredential({ token: "token" }),
+    }),
+  );
+  const draft = () => useComposerDraftStore.getState().getDraftSession(draftId);
+  await page.getByRole("button", { name: "GPT-5.4", exact: true }).click();
+  const search = page.getByPlaceholder("Search models...");
+  await userEvent.type(search, "Ajax");
+  await page.getByRole("option", { name: "Ajax", exact: false }).click();
+  await vi.waitFor(() => expect(draft()?.environmentId).toBe(other));
+  expect(draft()?.environmentSelection).toBe("auto");
+  await expect.element(page.getByRole("button", { name: "Ajax", exact: true })).toBeVisible();
+});
+
 it("a waiting send follows Auto balance to another machine, but not a project switch", async () => {
   const other = EnvironmentId.make("environment-render-other");
   using _environment = installFakeEnvironment([], {
