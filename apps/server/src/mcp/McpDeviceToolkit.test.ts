@@ -1,18 +1,19 @@
 import { describe, expect, it } from "@effect/vitest";
 import {
-  DeviceHostUnavailableError,
-  DeviceId,
-  DeviceOperationError,
   EnvironmentId,
   EventId,
   MessageId,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   ProviderThreadId,
   RunId,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import {
+  DeviceHostUnavailableError,
+  DeviceId,
+  DeviceOperationError,
+} from "@t3tools/contracts/device";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NetService from "@t3tools/shared/Net";
 import * as DateTime from "effect/DateTime";
@@ -20,7 +21,8 @@ import * as Effect from "effect/Effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import { McpSchema, McpServer } from "effect/ai";
+import * as McpSchema from "effect/ai/McpSchema";
+import * as McpServer from "effect/ai/McpServer";
 
 import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
 import * as DeviceService from "../device/DeviceService.ts";
@@ -317,6 +319,9 @@ it.effect("registers the device tools and returns the screenshot as image conten
       expect(openedContent.quickStart).toContain(
         `${openedContent.agentDevice.command} snapshot -i`,
       );
+      // agent-device drops the path given to `record start`; without one on `record stop` the video
+      // lands in the agent's current folder.
+      expect(openedContent.quickStart).toMatch(/record stop \S+/);
       // The launcher selects the device by agent-device's id for it, not T3's.
       expect(openedContent.agentDevice.command).toBe(
         "/state/device/targets/thread-device/--platform_ios_--udid_SIM-UDID_--config_/host.json_--session_thread-device/agent-device",
@@ -551,21 +556,31 @@ describe("device targeting across hosts", () => {
     ),
   );
 
-  it.effect("opens a device id that exists only on another host", () =>
-    run([], ({ opened, call }) =>
-      Effect.gen(function* () {
-        const result = yield* call("device_open", { deviceId: "MAC-UDID" });
-        const byLabel = yield* call("device_open", { platform: "ios", hostId: "MAC MINI" });
-        expect(byLabel.isError).toBe(false);
-        expect(text(result)).not.toContain("No device");
-        expect(result.isError).toBe(false);
-        expect(opened).toEqual([
-          { hostId: "mac-mini", deviceId: "MAC-UDID" },
-          { hostId: "mac-mini", deviceId: "MAC-UDID" },
-        ]);
-      }),
-    ),
-  );
+  it.effect("opens a device on another host, listing only when it is not already known", () => {
+    let lists = 0;
+    return run(
+      [],
+      ({ opened, call }) =>
+        Effect.gen(function* () {
+          const known = yield* call("device_open", { deviceId: "MAC-UDID", hostId: "MAC MINI" });
+          expect(known.isError).toBe(false);
+          expect(lists).toBe(0);
+
+          const byId = yield* call("device_open", { deviceId: "MAC-UDID" });
+          expect(byId.isError).toBe(false);
+          const byLabel = yield* call("device_open", { platform: "ios", hostId: "MAC MINI" });
+          expect(byLabel.isError).toBe(false);
+          expect(lists).toBe(2);
+          expect(opened).toEqual([macOpen, macOpen, macOpen]);
+        }),
+      {
+        list: Effect.sync(() => {
+          lists += 1;
+          return multiHostState;
+        }),
+      },
+    );
+  });
 
   it.effect(
     "frees a device from a thread that stopped running and names one that is still running",
@@ -628,11 +643,12 @@ describe("device targeting across hosts", () => {
           const result = yield* call("device_open", { platform: "android", hostId: "local" });
           const { quickStart } = result.structuredContent as { quickStart: string };
           expect(quickStart).toContain(
-            "  & 'C:\\Users\\O''Neil\\T3 Code\\agent-device.cmd' snapshot -i  #",
+            "  & 'C:\\Users\\O''Neil\\T3 Code\\O’’Brien\\agent-device.cmd' snapshot -i  #",
           );
         }),
       {
-        agentLauncher: () => Effect.succeedSome("C:\\Users\\O'Neil\\T3 Code\\agent-device.cmd"),
+        agentLauncher: () =>
+          Effect.succeedSome("C:\\Users\\O'Neil\\T3 Code\\O’Brien\\agent-device.cmd"),
       },
     ).pipe(Effect.provideService(HostProcess.Platform, "win32")),
   );
@@ -718,6 +734,26 @@ describe("device targeting across hosts", () => {
         expect(byLabel.structuredContent).toMatchObject({ device: { hostId: "mac-mini" } });
       }),
     ),
+  );
+
+  it.effect.each(["request_failed", "hub_rejected"] as const)(
+    "points a %s screenshot at the bound agent-device command",
+    (reason) =>
+      run(
+        [session("mac-mini", "MAC-UDID", "ios")],
+        ({ call }) =>
+          Effect.gen(function* () {
+            const result = yield* call("device_screenshot", { deviceId: "MAC-UDID" });
+            expect(result.isError).toBe(true);
+            expect(text(result)).toMatch(/agent-device.*screenshot/);
+          }),
+        {
+          screenshot: () =>
+            Effect.fail(
+              new DeviceOperationError({ operation: "screenshot", reason, cause: "hub failure" }),
+            ),
+        },
+      ),
   );
 
   it.effect("closes an open device on its host and treats an unopened one as closed", () =>

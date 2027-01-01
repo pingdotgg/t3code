@@ -1,6 +1,6 @@
 import { msg } from "gt-i18n";
 import { MarkedText, messageFromError, translatableMessage } from "../errors/translatable.ts";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { RelayHostRequest } from "@t3tools/contracts/relay";
 import { hostKeyThumbprint, hostRequestCode } from "@t3tools/shared/hostRequest";
 import { decodeRelayJwt } from "@t3tools/shared/relayJwt";
@@ -10,8 +10,11 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
+import type { AccountSignIn } from "../platform/capabilities.ts";
 import { findErrorTraceId } from "../errors/errorTrace.ts";
 import * as ManagedRelay from "./managedRelay.ts";
 import { relayProtectedErrorText } from "./errorPresentation.ts";
@@ -19,8 +22,6 @@ import { relayProtectedErrorText } from "./errorPresentation.ts";
 const DEFAULT_STALE_TIME_MS = 15_000;
 const DEFAULT_IDLE_TTL_MS = 5 * 60_000;
 const HOST_REQUESTS_POLL_MS = 10_000;
-// Allow for the host's two-minute provisioning timeout without starting a second timer.
-const HOST_LINK_FOLLOW_UP_POLLS = 120_000 / HOST_REQUESTS_POLL_MS;
 const CLERK_TOKEN_EXPIRY_SKEW_MS = 5_000;
 // Clerk retries a failed token request itself, but waits 3 s before the first
 // retry and longer before each next one. A fresh request usually answers at
@@ -32,16 +33,22 @@ const isManagedRelayRequestFailedError = Schema.is(ManagedRelay.ManagedRelayRequ
 export interface ManagedRelaySession {
   readonly accountId: string;
   readonly readClerkToken: () => Effect.Effect<string | null, ManagedRelaySessionError>;
+  readonly signIn: Effect.Effect<Option.Option<AccountSignIn>>;
 }
 
 export interface ManagedRelaySessionInput {
   readonly accountId: string;
   readonly readClerkToken: () => Promise<string | null>;
+  /** `readToken` returns Clerk's plain session token, never one from the relay's JWT template. */
+  readonly readSignIn?: () => {
+    readonly id: string;
+    readonly readToken: () => Promise<string | null>;
+  } | null;
 }
 
 interface ManagedRelaySessionControl {
-  readonly updateReadClerkToken: (
-    readClerkToken: ManagedRelaySessionInput["readClerkToken"],
+  readonly updateReaders: (
+    readers: Pick<ManagedRelaySessionInput, "readClerkToken" | "readSignIn">,
   ) => void;
 }
 
@@ -87,6 +94,7 @@ export function createManagedRelaySession(input: ManagedRelaySessionInput): Mana
     readonly startedAtMillis: number;
   } | null = null;
   let readClerkToken = input.readClerkToken;
+  let readSignIn = input.readSignIn;
   let tokenProviderGeneration = 0;
 
   const readCachedClerkToken = async (nowMillis: number): Promise<string | null> => {
@@ -150,10 +158,30 @@ export function createManagedRelaySession(input: ManagedRelaySessionInput): Mana
         translatableMessage(msg("Timed out obtaining the T3 Connect session token.")),
       );
     }),
+    signIn: Effect.sync(() =>
+      Option.map(Option.fromNullishOr(readSignIn?.()), ({ id, readToken }) => ({
+        id,
+        proveLive: Effect.tryPromise({
+          try: readToken,
+          catch: (cause) =>
+            new ManagedRelaySessionError({
+              message: "Could not prove the account sign-in.",
+              cause,
+            }),
+        }).pipe(
+          Effect.timeout(CLERK_TOKEN_READ_TIMEOUT_MS),
+          Effect.map(Option.fromNullOr),
+          Effect.orElseSucceed(Option.none<string>),
+          Effect.withSpan("clientRuntime.managedRelaySession.proveSignIn"),
+        ),
+      })),
+    ),
   };
   managedRelaySessionControls.set(session, {
-    updateReadClerkToken: (nextReadClerkToken) => {
-      readClerkToken = nextReadClerkToken;
+    updateReaders: (readers) => {
+      readSignIn = readers.readSignIn;
+      if (readers.readClerkToken === readClerkToken) return;
+      readClerkToken = readers.readClerkToken;
       tokenProviderGeneration += 1;
       pendingToken = null;
     },
@@ -177,20 +205,44 @@ export function setManagedRelaySession(
     if (control) {
       // Clerk can replace its token reader during routine same-account refreshes.
       // Keep the session stable so those refreshes do not invalidate queries or reconnect leases.
-      control.updateReadClerkToken(input.readClerkToken);
+      control.updateReaders(input);
       return;
     }
   }
   registry.set(managedRelaySessionAtom, createManagedRelaySession(input));
 }
 
-export function managedRelayAccountChanges(
+const clerkHandoverAtom = Atom.make(0).pipe(
+  Atom.keepAlive,
+  Atom.withLabel("managed-relay-clerk-handover"),
+);
+
+/** Clerk loaded for an account a launch restored: whatever gave up on its token can go again. */
+export const announceClerkHandover = (registry: AtomRegistry.AtomRegistry): void =>
+  registry.update(clerkHandoverAtom, (count) => count + 1);
+
+/**
+ * Tells connections when the T3 Connect account loads at launch, changes or signs out. A restored
+ * account loads twice: once by name, and again when Clerk can give it tokens.
+ */
+export function managedRelayCredentialWakeups(
   registry: AtomRegistry.AtomRegistry,
-): Stream.Stream<string | null> {
+): Stream.Stream<"credentials-loaded" | "credentials-changed"> {
+  const handovers = AtomRegistry.toStream(registry, clerkHandoverAtom).pipe(
+    Stream.drop(1),
+    Stream.map(() => "credentials-loaded" as const),
+  );
   return AtomRegistry.toStream(registry, managedRelaySessionAtom).pipe(
     Stream.map((session) => session?.accountId ?? null),
     Stream.changes,
+    Stream.zipWithPrevious,
     Stream.drop(1),
+    Stream.map(([previous]) =>
+      Option.getOrNull(previous) === null
+        ? ("credentials-loaded" as const)
+        : ("credentials-changed" as const),
+    ),
+    Stream.merge(handovers),
   );
 }
 
@@ -227,15 +279,28 @@ function requireSessionClerkToken(
   return readSessionClerkToken(session);
 }
 
+/** Removes the link the user saw, never one the machine made since then. */
 export const deregisterManagedRelayEnvironment = Effect.fn(
   "clientRuntime.managedRelaySession.deregisterEnvironment",
 )(function* (
   registry: AtomRegistry.AtomRegistry,
-  input: { readonly accountId: string; readonly environmentId: EnvironmentId },
+  input: {
+    readonly accountId: string;
+    readonly environmentId: EnvironmentId;
+    readonly linkedAt: string;
+  },
 ) {
-  const clerkToken = yield* requireSessionClerkToken(registry, input.accountId, "deregister");
+  const { accountId, ...link } = input;
+  const clerkToken = yield* requireSessionClerkToken(registry, accountId, "deregister");
   const relay = yield* ManagedRelay.ManagedRelayClient;
-  yield* relay.unlinkEnvironment({ clerkToken, environmentId: input.environmentId });
+  const { ok } = yield* relay.unlinkEnvironment({ clerkToken, ...link });
+  if (!ok) {
+    return yield* new ManagedRelaySessionError(
+      translatableMessage(
+        msg("It was already removed or linked again. Check the updated list and try again."),
+      ),
+    );
+  }
 });
 
 /** Returns the T3 Chat page URL where the signed-in user confirms the link. */
@@ -437,10 +502,10 @@ export function createManagedRelayQueryManager(
       ),
   );
 
-  const rejectedRequests = new WeakSet<RelayHostRequest>();
-  const hostRequestsAtom = Atom.family((accountId: string) => {
+  const rejectedRequests = new Set<string>();
+  const hostRequestListAtom = Atom.family((accountId: string) => {
     let lastListed: ReadonlyArray<RelayHostRequest> = [];
-    const pollsLeft = new Map<EnvironmentId, number>();
+    const followUpUntil = new Map<EnvironmentId, number>();
 
     return runtime
       .atom((get) =>
@@ -455,23 +520,22 @@ export function createManagedRelayQueryManager(
             { ...base, stage: "relay-request" },
             relay.listHostRequests({ clerkToken }),
           );
+          const now = yield* Clock.currentTimeMillis;
           const ids = new Set(requests.map((request) => request.requestId));
           // A claim removes the request before provisioning finishes, sometimes between polls.
           // A cancellation on another device looks the same, so bound the extra reads.
           for (const request of lastListed) {
-            if (!ids.has(request.requestId) && !rejectedRequests.has(request)) {
-              pollsLeft.set(request.environmentId, HOST_LINK_FOLLOW_UP_POLLS + 1);
+            if (!ids.has(request.requestId) && !rejectedRequests.delete(request.requestId)) {
+              followUpUntil.set(request.environmentId, now + 120_000);
             }
           }
           lastListed = requests;
-          if (pollsLeft.size > 0) {
+          if (followUpUntil.size > 0) {
             const environments = environmentsAtom(accountId);
             const listed = AsyncResult.getOrElse(get.registry.get(environments), () => []);
-            for (const [id, remaining] of pollsLeft) {
-              if (remaining <= 1 || listed.some((env) => env.environmentId === id)) {
-                pollsLeft.delete(id);
-              } else {
-                pollsLeft.set(id, remaining - 1);
+            for (const [id, deadline] of followUpUntil) {
+              if (now >= deadline || listed.some((env) => env.environmentId === id)) {
+                followUpUntil.delete(id);
               }
             }
             get.registry.refresh(environments);
@@ -483,7 +547,6 @@ export function createManagedRelayQueryManager(
       .pipe(
         Atom.swr({ staleTime, revalidateOnMount: true }),
         Atom.setIdleTTL(idleTtl),
-        Atom.withRefresh(HOST_REQUESTS_POLL_MS),
         Atom.withLabel(`managed-relay:host-requests:${accountId}`),
       );
   });
@@ -510,12 +573,12 @@ export function createManagedRelayQueryManager(
         return;
       }
       yield* relay.rejectHostRequest({ clerkToken, requestId });
-      rejectedRequests.add(input.request);
+      rejectedRequests.add(requestId);
     },
     (effect, registry, input) =>
       Effect.ensuring(
         effect,
-        Effect.sync(() => registry.refresh(hostRequestsAtom(input.accountId))),
+        Effect.sync(() => registry.refresh(hostRequestListAtom(input.accountId))),
       ),
   );
 
@@ -523,10 +586,13 @@ export function createManagedRelayQueryManager(
     environmentsAtom,
     devicesAtom,
     t3ChatLinkAtom,
-    hostRequestsAtom,
+    hostRequestListAtom,
+    hostRequestsAtom: Atom.family((accountId: string) =>
+      hostRequestListAtom(accountId).pipe(Atom.withRefresh(HOST_REQUESTS_POLL_MS)),
+    ),
     decideHostRequest,
     refreshHostRequests(registry: AtomRegistry.AtomRegistry, accountId: string): void {
-      registry.refresh(hostRequestsAtom(accountId));
+      registry.refresh(hostRequestListAtom(accountId));
     },
     refreshEnvironments(registry: AtomRegistry.AtomRegistry, accountId: string): void {
       registry.refresh(environmentsAtom(accountId));

@@ -71,6 +71,15 @@ export function decodeDataImageUri(url: string): ArrayBuffer | null {
     const decoded = decodeBase64ToBytes(decodeURIComponent(payload.split("#", 1)[0]!));
     return decoded.buffer.slice(decoded.byteOffset, decoded.byteOffset + decoded.byteLength);
   }
+  if (!isInlineSvgDataUrl(url)) {
+    const binary = payload
+      .split("#", 1)[0]!
+      .replace(/[^\x00-\x7f]+/g, encodeURIComponent)
+      .replace(/%([\da-f]{2})/gi, (_, hex: string) =>
+        String.fromCharCode(Number.parseInt(hex, 16)),
+      );
+    return Uint8Array.from(binary, (character) => character.charCodeAt(0)).buffer;
+  }
   const bytes = new TextEncoder().encode(decodeDataUriComponent(withoutTrailingFragment(payload)));
   return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
 }

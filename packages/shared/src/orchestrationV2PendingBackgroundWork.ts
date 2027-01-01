@@ -1,13 +1,15 @@
-import type {
-  OrchestrationV2PendingBackgroundTask,
-  OrchestrationV2ProviderThread,
-  OrchestrationV2Run,
-  OrchestrationV2ThreadShell,
-  OrchestrationV2TurnItem,
-  ThreadId,
-  ThreadPullRequestLink,
-} from "@t3tools/contracts";
-import { isOrchestrationV2WorkActive } from "@t3tools/contracts";
+import { type ThreadId, RunId } from "@t3tools/contracts/baseSchemas";
+import {
+  type OrchestrationV2PendingBackgroundTask,
+  type OrchestrationV2ProviderThread,
+  type OrchestrationV2Run,
+  type OrchestrationV2Subagent,
+  type OrchestrationV2SubagentWorkflow,
+  type OrchestrationV2ThreadShell,
+  type OrchestrationV2TurnItem,
+  isOrchestrationV2WorkActive,
+} from "@t3tools/contracts/orchestrationV2";
+import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 import * as Predicate from "effect/Predicate";
 
 import { resolveT3McpToolId } from "./t3McpToolPresentation.ts";
@@ -27,24 +29,15 @@ const EXECUTION_TURN_ITEM_TYPES = new Set<OrchestrationV2TurnItem["type"]>([
   "compaction",
 ]);
 
-const TERMINAL_RUN_STATUSES = new Set<OrchestrationV2Run["status"]>([
-  "cancelled",
-  "completed",
-  "failed",
-  "interrupted",
-  "rolled_back",
-]);
-
-// waiting is completed work awaiting checkpoints; exclude rolled_back entirely because provider threads are not run-tied.
+// waiting is completed work awaiting checkpoints. rolled_back passes rollbackEndedBackgroundWork first.
 const SETTLED_FOR_BACKGROUND_WAIT_RUN_STATUSES = new Set<OrchestrationV2Run["status"]>([
   "cancelled",
   "completed",
   "failed",
   "interrupted",
+  "rolled_back",
   "waiting",
 ]);
-
-void TERMINAL_RUN_STATUSES;
 
 export type PendingBackgroundWorkTask = OrchestrationV2PendingBackgroundTask;
 
@@ -158,7 +151,7 @@ type PendingBackgroundWorkPullRequest = Pick<
 
 type PendingBackgroundWorkProviderThread = Pick<
   OrchestrationV2ProviderThread,
-  "id" | "pendingBackgroundTasks"
+  "id" | "pendingBackgroundTasks" | "rollbackKeptBackgroundWork"
 > & { readonly providerInstanceId?: OrchestrationV2ProviderThread["providerInstanceId"] };
 
 type PendingBackgroundWorkTurnItem = {
@@ -176,17 +169,16 @@ type PendingBackgroundWorkTurnItem = {
   readonly monitor?: boolean | undefined;
   readonly prompt?: string | undefined;
   readonly childThreadId?: ThreadId | null;
+  readonly remoteChild?: { readonly environmentId: string; readonly threadId: string } | undefined;
   readonly origin?: string;
   readonly subagentId?: string;
 };
 
-function isLatestRunSettledForBackgroundWait(
-  latestRun: PendingBackgroundWorkRun | null | undefined,
-): boolean {
-  if (latestRun === undefined || latestRun === null) {
-    return false;
-  }
-  return SETTLED_FOR_BACKGROUND_WAIT_RUN_STATUSES.has(latestRun.status);
+/** Follow-ups sent to one child thread, here or on a linked environment, are one agent. */
+function subagentChildKey(item: PendingBackgroundWorkTurnItem): string | null {
+  if (item.childThreadId != null) return item.childThreadId;
+  const remote = item.remoteChild;
+  return remote === undefined ? null : `${remote.environmentId}:${remote.threadId}`;
 }
 
 function isPersistentDynamicToolInput(input: unknown): boolean {
@@ -224,6 +216,7 @@ function pendingTaskFromTurnItem(
   const description = descriptionFromTurnItem(item);
   const named = {
     taskId,
+    ...(item.runId == null ? {} : { runId: RunId.make(item.runId) }),
     ...(description === undefined ? {} : { description }),
     // Clients find the turn item by this key when the task id is not the item's.
     ...(taskId === (item.nativeItemRef?.nativeId || String(item.id))
@@ -278,6 +271,19 @@ export function pendingBackgroundTurnItems<Item extends PendingBackgroundWorkTur
   );
 }
 
+/** Rosters are not run-tied, so after a rollback only the provider can say its work still runs. */
+function rollbackEndedBackgroundWork(input: {
+  readonly latestRun?: PendingBackgroundWorkRun | null | undefined;
+  readonly providerThreads: ReadonlyArray<PendingBackgroundWorkProviderThread>;
+  readonly activeProviderThreadId?: string | null;
+}): boolean {
+  return (
+    input.latestRun?.status === "rolled_back" &&
+    input.providerThreads.find((thread) => thread.id === input.activeProviderThreadId)
+      ?.rollbackKeptBackgroundWork !== true
+  );
+}
+
 export function derivePendingBackgroundWork(input: {
   readonly latestRun: PendingBackgroundWorkRun | null | undefined;
   readonly providerThreads: ReadonlyArray<PendingBackgroundWorkProviderThread>;
@@ -298,10 +304,10 @@ export function derivePendingBackgroundWork(input: {
     return [];
   }
   // A rewind leaves the thread's pull request watches in place.
-  if (input.latestRun == null || input.latestRun.status === "rolled_back") {
+  if (input.latestRun == null || rollbackEndedBackgroundWork(input)) {
     return pullRequestWatchTasks(input.pullRequests);
   }
-  if (!isLatestRunSettledForBackgroundWait(input.latestRun)) {
+  if (!SETTLED_FOR_BACKGROUND_WAIT_RUN_STATUSES.has(input.latestRun.status)) {
     return [];
   }
 
@@ -314,7 +320,19 @@ export function derivePendingBackgroundWork(input: {
 
   for (const providerThread of providerThreads) {
     for (const task of providerThread.pendingBackgroundTasks ?? []) {
-      if (task.taskId.length === 0 || byTaskId.has(task.taskId)) {
+      if (task.taskId.length === 0) {
+        continue;
+      }
+      const existing = byTaskId.get(task.taskId);
+      if (existing !== undefined) {
+        if (
+          existing.kind === "subagent" &&
+          task.kind === "subagent" &&
+          existing.childThreadId === undefined &&
+          task.childThreadId != null
+        ) {
+          byTaskId.set(task.taskId, { ...existing, childThreadId: task.childThreadId });
+        }
         continue;
       }
       const { description: rawDescription, ...named } = task;
@@ -329,25 +347,72 @@ export function derivePendingBackgroundWork(input: {
     }
   }
 
+  const remoteChildKeyByTaskId = new Map<string, string>();
   for (const item of pendingBackgroundTurnItems(input)) {
     const taskId = nativeTaskIdFromTurnItem(item);
-    if (byTaskId.has(taskId)) {
+    const existing = byTaskId.get(taskId);
+    if (existing !== undefined) {
+      if (
+        existing.kind === "subagent" &&
+        item.type === "subagent" &&
+        existing.childThreadId === undefined &&
+        !remoteChildKeyByTaskId.has(taskId)
+      ) {
+        if (item.childThreadId != null) {
+          byTaskId.set(taskId, { ...existing, childThreadId: item.childThreadId });
+        } else {
+          const childKey = subagentChildKey(item);
+          if (childKey !== null) {
+            remoteChildKeyByTaskId.set(taskId, childKey);
+          }
+        }
+      }
       continue;
     }
 
     byTaskId.set(taskId, pendingTaskFromTurnItem(taskId, item));
+    const childKey = item.type === "subagent" ? subagentChildKey(item) : null;
+    if (childKey !== null && item.childThreadId == null) {
+      remoteChildKeyByTaskId.set(taskId, childKey);
+    }
   }
 
   for (const task of pullRequestWatchTasks(input.pullRequests)) byTaskId.set(task.taskId, task);
 
   // Follow-up tasks can share a child thread; the pending list counts agents, not messages.
-  const childThreadIds = new Set<ThreadId>();
+  const childKeys = new Set<string>();
   return Array.from(byTaskId.values()).filter((task) => {
-    if (task.kind !== "subagent" || task.childThreadId == null) return true;
-    if (childThreadIds.has(task.childThreadId)) return false;
-    childThreadIds.add(task.childThreadId);
+    if (task.kind !== "subagent") return true;
+    const childKey = task.childThreadId ?? remoteChildKeyByTaskId.get(task.taskId);
+    if (childKey === undefined) return true;
+    if (childKeys.has(childKey)) return false;
+    childKeys.add(childKey);
     return true;
   });
+}
+
+/** The agents inside each workflow, by the workflow's subagent id. */
+export type WorkflowAgentCounts = ReadonlyMap<
+  string,
+  { readonly live: number; readonly total: number }
+>;
+
+/** `live` applies while the workflow runs; between phases the workflow itself is the one agent. */
+function countWorkflowAgents(workflow: Pick<OrchestrationV2SubagentWorkflow, "agents">) {
+  const unfinished = workflow.agents.filter(
+    (agent) => agent.state === "queued" || (agent.state === "running" && agent.stopped !== true),
+  );
+  return { live: Math.max(1, unfinished.length), total: Math.max(1, workflow.agents.length) };
+}
+
+export function deriveWorkflowAgentCounts(
+  subagents: ReadonlyArray<Pick<OrchestrationV2Subagent, "id" | "workflow">>,
+): WorkflowAgentCounts {
+  const counts = new Map<string, ReturnType<typeof countWorkflowAgents>>();
+  for (const { id, workflow } of subagents) {
+    if (workflow !== undefined) counts.set(id, countWorkflowAgents(workflow));
+  }
+  return counts;
 }
 
 /** Active subagents currently running on a thread, whether or not the parent run is still active. */
@@ -358,12 +423,15 @@ export function deriveRunningSubagentCount(input: {
   readonly activeProviderThreadId?: string | null;
   /** Excludes rolled-back runs; optional only when the caller already filtered them, as SQL shell reads do. */
   readonly runs?: ReadonlyArray<PendingBackgroundWorkRun>;
+  /** A running workflow counts as its unfinished agents. */
+  readonly workflowAgents?: ReadonlyMap<string, { readonly live: number }>;
 }): number {
-  if (input.latestRun?.status === "rolled_back") {
+  if (rollbackEndedBackgroundWork(input)) {
     return 0;
   }
 
-  const byTaskId = new Map<string, ThreadId | null>();
+  const byTaskId = new Map<string, string | null>();
+  const liveByTaskId = new Map<string, number>();
   const providerThreads =
     input.activeProviderThreadId === undefined || input.activeProviderThreadId === null
       ? input.providerThreads
@@ -389,22 +457,21 @@ export function deriveRunningSubagentCount(input: {
     }
     const taskId = nativeTaskIdFromTurnItem(item);
     const existing = byTaskId.get(taskId);
-    if (existing === undefined) {
-      byTaskId.set(taskId, item.childThreadId ?? null);
-    } else if (existing === null && item.childThreadId != null) {
-      byTaskId.set(taskId, item.childThreadId);
+    const childKey = subagentChildKey(item);
+    const live = item.subagentId && input.workflowAgents?.get(item.subagentId)?.live;
+    if (live) liveByTaskId.set(taskId, live);
+    if (existing === undefined || (existing === null && childKey !== null)) {
+      byTaskId.set(taskId, childKey);
     }
   }
 
-  const childThreadIds = new Set<ThreadId>();
-  let count = 0;
-  for (const childThreadId of byTaskId.values()) {
-    if (childThreadId !== null) {
-      if (childThreadIds.has(childThreadId)) continue;
-      childThreadIds.add(childThreadId);
-    }
-    count += 1;
+  const liveByAgent = new Map<string, number>();
+  for (const [taskId, childKey] of byTaskId) {
+    const agent = childKey === null ? `task:${taskId}` : `child:${childKey}`;
+    liveByAgent.set(agent, Math.max(liveByAgent.get(agent) ?? 1, liveByTaskId.get(taskId) ?? 1));
   }
+  let count = 0;
+  for (const live of liveByAgent.values()) count += live;
   return count;
 }
 

@@ -1,5 +1,6 @@
 import { enabledEnvironmentIds } from "@t3tools/client-runtime/state/connections";
-import { Atom } from "effect/reactivity";
+import { groupUpdates } from "@t3tools/client-runtime/state/grouped-updates";
+import * as Atom from "effect/reactivity/Atom";
 
 import { environmentCatalog } from "../connection/catalog";
 import { environmentServerConfigsAtom, serverEnvironment } from "./server";
@@ -11,10 +12,13 @@ const enabledEnvironmentIdsAtom = Atom.make((get) =>
   Array.from(enabledEnvironmentIds(get(environmentCatalog.catalogValueAtom))),
 ).pipe(Atom.withLabel("thread-row-permissions:environment-ids"));
 
-export const threadRowPermissionsAtom = createThreadRowPermissionsAtom({
-  environmentIdsAtom: enabledEnvironmentIdsAtom,
-  configsAtom: environmentServerConfigsAtom,
-  sessionStateAtom: environmentSession.sessionStateAtom,
-  guestSharePermissionAtom: serverEnvironment.createGuestShare.permissionAtom,
-  moveThreadPermissionAtom: threadHandoffEnvironment.start.permissionAtom,
-});
+// Every machine's session loads as it connects, and each one redrew the whole list.
+export const threadRowPermissionsAtom = groupUpdates(
+  createThreadRowPermissionsAtom({
+    environmentIdsAtom: enabledEnvironmentIdsAtom,
+    configsAtom: environmentServerConfigsAtom,
+    sessionStateAtom: environmentSession.sessionStateAtom,
+    guestSharePermissionAtom: serverEnvironment.createGuestShare.permissionAtom,
+    moveThreadPermissionAtom: threadHandoffEnvironment.start.permissionAtom,
+  }),
+);

@@ -1,12 +1,14 @@
 import {
   defaultInstanceIdForDriver,
   ProviderDriverKind,
-  ServerProviderUpdateError,
   type ProviderInstanceId,
+} from "@t3tools/contracts/providerInstance";
+import {
+  ServerProviderUpdateError,
   type ServerProvider,
   type ServerProviderUpdatedPayload,
   type ServerProviderUpdateState,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/server";
 import { stripAppImageRuntimeEnv } from "@t3tools/shared/appImageRuntimeEnv";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
@@ -22,8 +24,9 @@ import * as Ref from "effect/Ref";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { HttpClient } from "effect/http";
-import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import * as HttpClient from "effect/http/HttpClient";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as NodeUtil from "node:util";
 
 import * as ModelManifest from "./ModelManifest.ts";
@@ -50,6 +53,9 @@ const UPDATE_PROGRESS_INTERVAL = Duration.seconds(1);
 const UPDATE_PROGRESS_MAX_LENGTH = 200;
 // An installer may write for minutes without a line ending; only its tail matters.
 const UPDATE_PARTIAL_LINE_MAX_LENGTH = 4_096;
+const UPDATE_DRAIN_TIMEOUT = Duration.seconds(5);
+const UPDATE_BUSY_MESSAGE =
+  "Active turns or a running server are using this provider. Finish or stop them, then try updating again.";
 
 export interface ProviderMaintenanceCommandResult {
   readonly stdout: string;
@@ -74,6 +80,7 @@ export interface ProviderMaintenanceRunnerShape {
           readonly canStart?:
             | ((candidateVersion: string | null) => Effect.Effect<boolean>)
             | undefined;
+          readonly dropIfBusy?: boolean | undefined;
         },
   ) => Effect.Effect<ServerProviderUpdatedPayload, ServerProviderUpdateError>;
 }
@@ -317,13 +324,10 @@ const NPM_ERROR_DETAIL =
 // npm instead opens with `code E…` and its syscall/path details, then the error, then
 // hints and "npm error A complete log of this run can be found in …".
 function failureReason(result: ProviderMaintenanceCommandResult): string | null {
-  const streams = [result.stderr, result.stdout].map((output) =>
-    output
-      .split(/\r\n|\r|\n/)
-      .map(toProgressLine)
-      .filter((line) => line !== null),
-  );
-  const [stderr = []] = streams;
+  const stderrLines = result.stderr.split(/\r\n|\r|\n/).map(toProgressLine);
+  const stdoutLines = result.stdout.split(/\r\n|\r|\n/).map(toProgressLine);
+  const stderr = stderrLines.filter((line) => line !== null);
+  const streams = [stderr, stdoutLines.filter((line) => line !== null)];
   const npmCodeLine = stderr.findIndex((line) => /^npm (?:error|ERR!) code E/.test(line));
   const npmError =
     npmCodeLine === -1
@@ -331,15 +335,26 @@ function failureReason(result: ProviderMaintenanceCommandResult): string | null 
       : stderr.slice(npmCodeLine + 1).find((line) => !NPM_ERROR_DETAIL.test(line));
   const lastMatching = (matches: (line: string) => boolean) =>
     streams.map((lines) => lines.findLast(matches)).find(Boolean);
-  return (
+  const reason =
     npmError ??
     lastMatching((line) => /\bE(?!RROR\b)[A-Z]{2,}: /.test(line)) ??
     lastMatching(
       (line) => /error|fail/i.test(line) && !/A complete log of this run can be found/.test(line),
     ) ??
     streams.map((lines) => lines.at(-1)).find(Boolean) ??
-    null
-  );
+    null;
+  if (!reason?.endsWith(":")) {
+    return reason;
+  }
+  // Homebrew prints what the colon announces right below it, or on stdout for an error on stderr
+  // ("Not upgrading 1 pinned package:"). A blank line ends it; unrelated notes can follow.
+  const lines = stderrLines.includes(reason) ? stderrLines : stdoutLines;
+  const below = lines.slice(lines.lastIndexOf(reason) + 1);
+  const end = below.indexOf(null);
+  const details =
+    toProgressLine((end === -1 ? below : below.slice(0, end)).join(" ")) ??
+    (lines === stderrLines ? stdoutLines.findLast((line) => line !== null) : null);
+  return details ? `${reason} ${details}` : reason;
 }
 
 function failureMessage(result: ProviderMaintenanceCommandResult): string {
@@ -512,6 +527,7 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
         : (target.instanceId ?? defaultInstanceIdForDriver(provider));
     const targetVersion = typeof target === "string" ? undefined : target.targetVersion;
     const canStart = typeof target === "string" ? undefined : target.canStart;
+    const dropIfBusy = typeof target === "string" ? false : target.dropIfBusy === true;
     const capabilities = yield* providerRegistry.getProviderMaintenanceCapabilitiesForInstance(
       instanceId,
       provider,
@@ -775,6 +791,14 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
                         return yield* runMaintenanceCommand(command, setRunningMessage);
                       }),
                       ProviderInstallationGate.installingIdentity(fresh),
+                      {
+                        drainTimeout: UPDATE_DRAIN_TIMEOUT,
+                        onTimeout: Effect.sync(() => {
+                          if (dropIfBusy) drainedOut = true;
+                          else postDrainFailure = UPDATE_BUSY_MESSAGE;
+                          return MANAGED_UPDATE_SUCCEEDED;
+                        }),
+                      },
                     ),
                   ),
                 )

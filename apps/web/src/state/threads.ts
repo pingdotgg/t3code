@@ -1,5 +1,6 @@
 import { createChildThreadApprovalsAtom } from "@t3tools/client-runtime/state/thread-requests";
 import { useAtomValue } from "@effect/atom-react";
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
   type EnvironmentCatalogState,
   enabledEnvironmentIds,
@@ -9,17 +10,28 @@ import {
   createEnvironmentThreadDetailAtoms,
   createEnvironmentThreadShellAtoms,
   createEnvironmentThreadStateAtoms,
+  startIdleThreadPageSaver,
   EMPTY_ENVIRONMENT_THREAD_STATE,
   type EnvironmentThreadState,
   createOlderSettledThreadAtoms,
   createThreadEnvironmentAtoms,
   createThreadFamilyAtoms,
 } from "@t3tools/client-runtime/state/threads";
-import type { EnvironmentId, OrchestrationV2ThreadShell, ThreadId } from "@t3tools/contracts";
+import { isBranchPullRequestLinkedElsewhere } from "@t3tools/client-runtime/thread-pull-requests";
+import { type AtomCommand, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
+import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
+import * as Stream from "effect/Stream";
 
 import { environmentCatalog } from "../connection/catalog";
+import { appAtomRegistry } from "../rpc/atomRegistry";
 import { isDesktopLocalConnectionTarget } from "../connection/desktopLocal";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { serverEnvironment } from "./server";
@@ -34,23 +46,85 @@ export const olderSettledThreads = createOlderSettledThreadAtoms(
   connectionAtomRuntime,
   environmentShell.stateAtom,
 );
-export const threadEnvironment = createThreadEnvironmentAtoms(
+const threadCommands = createThreadEnvironmentAtoms(
   connectionAtomRuntime,
   threadFamilies.snapshotAtom,
-  environmentShell.statusAtom,
   environmentShell.commandHistoryAtom,
 );
+type Triage = "settle" | "unsettle" | "snooze" | "unsnooze" | "pin";
+/** The last one sent in each thread, until its reply. */
+const pendingTriages = new Map<string, { readonly action: Triage }>();
+/** False once another press came in between: settle, un-settle or pin, settle must all be sent. */
+export const isLatestPendingTriage = (thread: ScopedThreadRef, action: Triage) =>
+  pendingTriages.get(scopedThreadKey(thread))?.action === action;
+const triage = <Input extends { readonly threadId: ThreadId }, A, E>(
+  action: Triage,
+  command: AtomCommand<{ readonly environmentId: EnvironmentId; readonly input: Input }, A, E>,
+): typeof command => ({
+  ...command,
+  run: (registry, target) => {
+    const key = scopedThreadKey({ ...target, threadId: target.input.threadId });
+    const press = { action };
+    pendingTriages.set(key, press);
+    const clear = Effect.sync(() => {
+      if (pendingTriages.get(key) === press) pendingTriages.delete(key);
+    });
+    return command.run(registry, target).pipe(Effect.ensuring(clear));
+  },
+});
+export const threadEnvironment = {
+  ...threadCommands,
+  settle: triage("settle", threadCommands.settle),
+  unsettle: triage("unsettle", threadCommands.unsettle),
+  snooze: triage("snooze", threadCommands.snooze),
+  unsnooze: triage("unsnooze", threadCommands.unsnooze),
+  // Pinning un-settles and wakes the thread.
+  pin: triage("pin", threadCommands.pin),
+};
 const environmentThreads = createEnvironmentThreadStateAtoms(connectionAtomRuntime);
 export const environmentThreadStateAtom = environmentThreads.stateAtom;
 export const environmentThreadDetails = createEnvironmentThreadDetailAtoms(
   environmentThreads.stateAtom,
 );
+
+// The host can finish a message's run before its dispatch reply arrives. An ended run proves the
+// host took the message, so the send settles instead of holding the composer and the thread's queue.
+export const startComposerTurn: typeof threadEnvironment.startTurn = {
+  label: threadEnvironment.startTurn.label,
+  run: (registry, target) => {
+    const dispatch = threadEnvironment.startTurn.run(registry, target);
+    const { environmentId, input } = target;
+    if (input.bootstrap) return dispatch;
+    const runEnded = AtomRegistry.toStream(
+      registry,
+      environmentThreadDetails.stateAtom({ environmentId, threadId: input.threadId }),
+    ).pipe(
+      Stream.filter((state) =>
+        Option.exists(state.data, (thread) =>
+          thread.runs.some(
+            (run) => run.userMessageId === input.message.messageId && run.completedAt !== null,
+          ),
+        ),
+      ),
+      Stream.runHead,
+      Effect.flatMap(
+        Option.match({
+          onNone: () => Effect.never,
+          onSome: ({ sequence }) => Effect.succeed({ sequence }),
+        }),
+      ),
+    );
+    return Effect.raceFirst(dispatch, runEnded);
+  },
+};
+
 export const environmentThreadShells = createEnvironmentThreadShellAtoms({
   catalogValueAtom: environmentCatalog.catalogValueAtom,
   connectionPhaseAtom: environmentPresentations.connectionPhaseAtom,
   snapshotAtom: threadEnvironment.snapshotAtom,
   shellStateAtom: environmentShell.stateValueAtom,
   threadFamilyAtom: threadFamilies.familyAtom,
+  subagentsSourceAtom: environmentThreadDetails.subagentsSourceAtom,
   hiddenThreadTagsAtom: serverEnvironment.hiddenThreadTagsAtom,
   threadGroupsEnabledAtom: serverEnvironment.threadGroupsEnabledAtom,
 });
@@ -74,6 +148,22 @@ export function useEnvironmentThread(
   );
   const state = AsyncResult.getOrElse(result, () => EMPTY_ENVIRONMENT_THREAD_STATE);
   return state;
+}
+
+/** Whether another thread on this thread's shared checkout linked the branch pull request. */
+export function useBranchPullRequestLinkedElsewhere(
+  environmentId: EnvironmentId,
+  thread: Pick<EnvironmentThreadShell, "projectId" | "worktreePath" | "pullRequests"> | null,
+  pr: { readonly url: string; readonly number: number } | null | undefined,
+): boolean {
+  return useAtomValue(
+    threadEnvironment.snapshotAtom(environmentId),
+    (snapshot) =>
+      snapshot !== null &&
+      thread !== null &&
+      pr != null &&
+      isBranchPullRequestLinkedElsewhere(snapshot.threads, thread, pr),
+  );
 }
 
 const isRunning = (status: string) =>
@@ -175,3 +265,17 @@ export const runningThreadKeepAliveAtom = createRunningThreadKeepAliveAtom({
   threadsAtom: environmentThreadShells.environmentThreadsAtom,
   stateAtom: environmentThreads.stateAtom,
 });
+
+/** Saves each listed thread's latest page as it stops working, whatever screen shows. */
+export const installIdleThreadPages = () =>
+  startIdleThreadPageSaver({
+    registry: appAtomRegistry,
+    threadsAtom: environmentThreadShells.liveNavigationThreadShellsAtom,
+    save: ({ environmentId, threadId }) =>
+      void runAtomCommand(
+        appAtomRegistry,
+        threadEnvironment.saveLatestPage,
+        { environmentId, input: { threadId } },
+        { reportFailure: false },
+      ),
+  });

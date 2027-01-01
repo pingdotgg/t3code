@@ -8,8 +8,10 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Layer from "effect/Layer";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import * as PlatformError from "effect/PlatformError";
 import {
   agentDeviceCloseOutcome,
   bindAgentDeviceLauncher,
@@ -38,7 +40,7 @@ const listeningPort = Effect.acquireRelease(
 
 describe("host-bound agent commands", () => {
   it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
-    "runs both desktop hops as Node with a stripped environment, preserving arguments and exit code",
+    "runs the desktop app once as Node with a stripped environment, preserving arguments and exit code",
     () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
@@ -47,7 +49,7 @@ describe("host-bound agent commands", () => {
         const dir = path.join(temp, "quotes '\" $HOME `literal`");
         yield* fs.makeDirectory(dir);
         const desktopApp = path.join(dir, "T3 Code");
-        // Dropping Node mode after checking it forces each hop to set it independently.
+        // Dropping Node mode after checking it makes a second start of the desktop app fail.
         yield* fs.writeFileString(
           desktopApp,
           `#!/bin/sh
@@ -250,7 +252,7 @@ if (process.env.AGENT_DEVICE_DAEMON_BASE_URL) process.exit(2);`,
       );
       const ports = [yield* listeningPort, yield* listeningPort, yield* listeningPort];
       for (const [index, file] of files.entries())
-        yield* writeAgentDeviceConfig(file, {
+        yield* writeAgentDeviceConfig(dir, file, {
           baseUrl: `http://127.0.0.1:${ports[index]}`,
           token: `token-${index}`,
         });
@@ -276,7 +278,7 @@ if (process.env.AGENT_DEVICE_DAEMON_BASE_URL) process.exit(2);`,
         { daemonBaseUrl: `http://127.0.0.1:${ports[1]}`, daemonAuthToken: "token-1" },
       ]);
       const second = yield* fs.readFileString(files[1]!);
-      yield* writeAgentDeviceConfig(files[0]!, {
+      yield* writeAgentDeviceConfig(dir, files[0]!, {
         baseUrl: `http://127.0.0.1:${ports[2]}`,
         token: "new",
       });
@@ -308,5 +310,79 @@ if (process.env.AGENT_DEVICE_DAEMON_BASE_URL) process.exit(2);`,
       Effect.provideService(HostProcess.ExecutablePath, "/packaged/t3"),
       Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
     ),
+  );
+
+  it.effect("leaves no temporary directory behind after a write or a failed rename", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const stateDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-device-config-cleanup-" });
+      const file = yield* agentDeviceConfigPath(stateDir, "mini", path);
+      const entries = fs.readDirectory(path.dirname(file));
+      const endpoint = (port: number) => ({ baseUrl: `http://127.0.0.1:${port}`, token: "t" });
+      yield* writeAgentDeviceConfig(stateDir, file, endpoint(1001));
+      yield* writeAgentDeviceConfig(stateDir, file, endpoint(1002));
+      expect(yield* entries).toEqual([path.basename(file)]);
+      if (HostProcess.Platform.defaultValue() !== "win32")
+        expect((yield* fs.stat(file)).mode & 0o777).toBe(0o600);
+      const failed = yield* writeAgentDeviceConfig(stateDir, file, endpoint(1003)).pipe(
+        Effect.provideService(FileSystem.FileSystem, {
+          ...fs,
+          rename: () =>
+            Effect.fail(PlatformError.badArgument({ module: "FileSystem", method: "rename" })),
+        }),
+        Effect.exit,
+      );
+      expect(Exit.isFailure(failed)).toBe(true);
+      expect(yield* entries).toEqual([path.basename(file)]);
+    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+  );
+
+  it.live.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+    "runs agent-device in the launcher's process, so a signal to the launcher stops it",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const dir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-device-signals-" });
+        const entryPath = path.join(dir, "cli.mjs");
+        yield* fs.writeFileString(
+          entryPath,
+          "console.log(String(process.pid)); setInterval(() => {}, 10_000);",
+        );
+        const cmd = yield* bindAgentDeviceLauncher({
+          entryPath,
+          stateDir: dir,
+          session: "t3-signals",
+          targetArgs: ["--config", "/h.json", "--session", "t3-signals"],
+        });
+        const launcher = yield* Effect.acquireRelease(
+          Effect.sync(() =>
+            NodeChildProcess.spawn(
+              process.execPath,
+              [path.join(path.dirname(cmd), "agent-device-launcher.mjs"), "snapshot"],
+              { stdio: ["ignore", "pipe", "ignore"] },
+            ),
+          ),
+          (launcher) => Effect.sync(() => launcher.kill("SIGKILL")),
+        );
+        const exited = new Promise((resolve) =>
+          launcher.once("exit", (code, signal) => resolve({ code, signal })),
+        );
+        const agentDevicePid = yield* Effect.promise(
+          () =>
+            new Promise<number>((resolve) =>
+              launcher.stdout.once("data", (chunk: Buffer) => resolve(Number(chunk.toString()))),
+            ),
+        );
+        expect(agentDevicePid).toBe(launcher.pid);
+        launcher.kill("SIGTERM");
+        expect(yield* Effect.promise(() => exited)).toEqual({ code: null, signal: "SIGTERM" });
+      }).pipe(
+        Effect.scoped,
+        Effect.provideService(HostProcess.IsExecutable, false),
+        Effect.provideService(HostProcess.ExecutablePath, process.execPath),
+        Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+      ),
   );
 });

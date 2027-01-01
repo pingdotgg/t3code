@@ -1,3 +1,5 @@
+import * as ClientState from "@t3tools/client-runtime/state/client-state";
+import { pauseUpdateGroups } from "@t3tools/client-runtime/state/grouped-updates";
 import { Connection } from "@t3tools/client-runtime/connection";
 import { layerRemoteHttpClient } from "@t3tools/client-runtime/rpc";
 import { PullRequestDiffLoader } from "@t3tools/client-runtime/state/pull-requests";
@@ -7,11 +9,12 @@ import {
   ThreadHistoryController,
 } from "@t3tools/client-runtime/state/threads";
 import * as Layer from "effect/Layer";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { Platform } from "nitro-ui-core";
 
 import { RELAY_URL } from "../cloud/config.ts";
 import * as Crypto from "../platform/crypto.ts";
+import { currentAppState, onAppStateChange } from "../platform/deviceSignals.ts";
 import { platformFetch } from "../platform/globals.ts";
 import { t3Platform } from "../platform/native.ts";
 import { markStartupPhase, startupTraceIsActive } from "../platform/startupTrace.ts";
@@ -151,6 +154,7 @@ export const serverConfigOptions = {
   omitKeybindings: true,
   sparseSettings: true,
   usageLimitSources: true,
+  hostPressure: true,
   usageLimitsCommand: true,
   providerCatalogsOnDemand: true,
   providerCatalogDigests: true,
@@ -158,25 +162,38 @@ export const serverConfigOptions = {
   modelCapabilityProfiles: true,
 } as const;
 
+const layerClientState = ClientState.layer();
+
 // Background-work leases ride on the environment connections, like apps/mobile's.
-const layerConnection = Layer.mergeAll(
-  BackgroundActivity.layerReporter,
-  ShellSnapshotLoader.layer,
-  BoundedThreadSnapshotLoader.layer,
-  PullRequestDiffLoader.layer,
-  ThreadHistoryController.layer,
-).pipe(
+const layerConnection = layerClientState.pipe(
+  Layer.provideMerge(
+    Layer.mergeAll(
+      BackgroundActivity.layerReporter,
+      ShellSnapshotLoader.layer,
+      BoundedThreadSnapshotLoader.layer,
+      PullRequestDiffLoader.layer,
+      ThreadHistoryController.layer,
+    ),
+  ),
   Layer.provideMerge(
     Connection.layerWithOptions({
       routeOrder: Platform.OS === "android" ? "saved" : "responsive",
       ...serverConfigOptions,
       directWebSocketHeaders: true,
       pingInterval: "10 seconds",
+      // The default 15 s leaves a ping 5 s for its reply, too short on a weak mobile signal.
+      pingTimeout: "20 seconds",
       onInitialConfig: () => markStartupPhase("Initial server config decoded"),
     }),
   ),
   Layer.provideMerge(Layer.mergeAll(layerHostWithRelay, BackgroundActivity.layerObserver)),
 );
+
+if (Platform.OS === "android") {
+  // Android stops JS timers in the background, where a queued message still waits to be sent.
+  pauseUpdateGroups(currentAppState() === "background");
+  onAppStateChange((state) => pauseUpdateGroups(state === "background"));
+}
 
 export const connectionAtomRuntime = Atom.runtime(layerConnection);
 
