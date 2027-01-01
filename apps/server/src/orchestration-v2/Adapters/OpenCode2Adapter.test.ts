@@ -7957,6 +7957,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         requestID: shellAsk.id,
         reply: "once",
       }),
+      outcome: "Success",
     },
     {
       name: "a form answer",
@@ -7969,6 +7970,20 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         id: colorForm.id,
         answer: { q0: "Red" },
       }),
+      outcome: "Success",
+    },
+    {
+      name: "another client's form answer",
+      asked: ev("form.created", { form: colorForm }),
+      method: "session.form.reply",
+      body: { sessionID: SESSION, formID: colorForm.id, answer: { q0: "Red" } },
+      response: { answers: { q0: "Red" } },
+      confirmed: ev("form.replied", {
+        sessionID: SESSION,
+        id: colorForm.id,
+        answer: { q0: "Blue" },
+      }),
+      outcome: "Failure",
     },
   ] as const)("keeps the turn when OpenCode confirms $name but the HTTP reply is lost", (s) =>
     Effect.gen(function* () {
@@ -8007,7 +8022,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       yield* TestClock.adjust("11 seconds");
       gate.release("after-timeout");
       assert.equal((yield* turn.awaitTerminal()).status, "completed");
-      assert.equal((yield* Fiber.join(response))._tag, "Success");
+      assert.equal((yield* Fiber.join(response))._tag, s.outcome);
     }),
   );
 });
