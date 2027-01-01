@@ -381,7 +381,10 @@ export function WorkspaceBrowserPreview(props: {
   // Servers that report the file's revision let an unchanged page stay loaded; older ones only
   // offer the workspace mutation, which changes after every command.
   const fileRevision = assetUrl._tag === "Success" ? assetUrl.fileRevision : undefined;
-  const latestRevision = fileRevision ?? assetRevision;
+  const latestRevision = withRefreshRevision(
+    fileRevision ?? props.workspaceMutationId,
+    props.refreshRevision ?? 0,
+  );
   // The HTML frame keeps the URL it loaded, so it moves only once a re-minted URL has arrived.
   const [frame, setFrame] = useState<HtmlPreviewFrame | null>(null);
   const [endingGrant, setEndingGrant] = useState<string | null>(null);
@@ -514,6 +517,7 @@ function WorkspaceVideoPreview(props: {
   readonly workspaceRoot: string;
   readonly name: string;
   readonly workspaceMutationId: string | null;
+  readonly refreshRevision: number;
 }) {
   const resource = workspaceAssetResource({
     kind: "media-file",
@@ -525,14 +529,17 @@ function WorkspaceVideoPreview(props: {
   const { assetUrl } = useOpenAssetUrlState(
     props.environmentId,
     resource,
-    props.workspaceMutationId ?? undefined,
+    withRefreshRevision(props.workspaceMutationId, props.refreshRevision),
   );
   const refreshAssetUrl = useAssetUrlRefresh(props.environmentId, resource);
   // Servers that report the file's revision let an unchanged file stay loaded; older ones
   // only offer the workspace mutation, which changes after every command. The revision also
   // goes in the URL, since two mints in the same millisecond sign identical URLs.
   const fileRevision = assetUrl._tag === "Success" ? assetUrl.fileRevision : undefined;
-  const revision = fileRevision ?? props.workspaceMutationId;
+  const revision = withRefreshRevision(
+    fileRevision ?? props.workspaceMutationId,
+    props.refreshRevision,
+  );
   const revisionSuffix =
     revision === null
       ? ""
@@ -570,6 +577,7 @@ function WorkspaceAudioPreview(props: {
   readonly workspaceRoot: string;
   readonly name: string;
   readonly workspaceMutationId: string | null;
+  readonly refreshRevision: number;
 }) {
   const gt = useGT();
   const resource = workspaceAssetResource({
@@ -581,12 +589,15 @@ function WorkspaceAudioPreview(props: {
   const { assetUrl } = useOpenAssetUrlState(
     props.environmentId,
     resource,
-    props.workspaceMutationId ?? undefined,
+    withRefreshRevision(props.workspaceMutationId, props.refreshRevision),
   );
   const refreshAssetUrl = useAssetUrlRefresh(props.environmentId, resource);
   const [failedUrl, setFailedUrl] = useState<string | null>(null);
   const fileRevision = assetUrl._tag === "Success" ? assetUrl.fileRevision : undefined;
-  const revision = fileRevision ?? props.workspaceMutationId;
+  const revision = withRefreshRevision(
+    fileRevision ?? props.workspaceMutationId,
+    props.refreshRevision,
+  );
   const revisionSuffix =
     revision === null
       ? ""
@@ -793,6 +804,13 @@ interface FileRevealState {
   /** Where the view settled on the revealed line, while it is still there. */
   revealedScrollTop: number | null;
   savedBeforeClose: boolean;
+  /** The last resolved line, kept because every scroll that mounts rows asks for it again. */
+  resolved: {
+    readonly contents: string;
+    readonly line: number;
+    readonly complete: boolean | undefined;
+    readonly target: number | null;
+  } | null;
 }
 
 const codeScrollPositions = createPositionMemory<{
@@ -828,6 +846,7 @@ function useFileLineReveal(
       cancelRestore: null,
       revealedScrollTop: null,
       savedBeforeClose: false,
+      resolved: null,
     };
     if (!existingState) revealStatesByPath.set(stateKey, state);
 
@@ -844,6 +863,7 @@ function useFileLineReveal(
     const scrollContainer = fileContainer.closest<HTMLElement>(".file-preview-virtualizer");
 
     if (phase === "unmount") {
+      state.resolved = null;
       if (savePosition) savePosition.current = null;
       // A view torn down before its restore finished never showed the saved position, so keep it.
       const restorePending = state.cancelRestore !== null;
@@ -873,7 +893,21 @@ function useFileLineReveal(
     }
 
     const contents = instance.file?.contents;
-    const targetLine = resolveRevealLine(contents, revealLine, complete);
+    if (revealLine === null || contents === undefined) {
+      state.resolved = null;
+    } else if (
+      state.resolved?.line !== revealLine ||
+      state.resolved.complete !== complete ||
+      state.resolved.contents !== contents
+    ) {
+      state.resolved = {
+        contents,
+        line: revealLine,
+        complete,
+        target: resolveRevealLine(contents, revealLine, complete),
+      };
+    }
+    const targetLine = state.resolved?.target ?? null;
     updateFileLinkReveal(fileContainer, targetLine);
 
     if (!(instance instanceof VirtualizedFile)) return;
@@ -2443,7 +2477,8 @@ function FilePreviewPanelContent({
               absolutePath={absolutePath}
               workspaceRoot={cwd}
               name={relativePath}
-              workspaceMutationId={withRefreshRevision(workspaceMutationId, fileRefreshRevision)}
+              workspaceMutationId={workspaceMutationId}
+              refreshRevision={fileRefreshRevision}
             />
           ) : relativePath && isAudio && absolutePath ? (
             <WorkspaceAudioPreview
@@ -2454,7 +2489,8 @@ function FilePreviewPanelContent({
               absolutePath={absolutePath}
               workspaceRoot={cwd}
               name={relativePath}
-              workspaceMutationId={withRefreshRevision(workspaceMutationId, fileRefreshRevision)}
+              workspaceMutationId={workspaceMutationId}
+              refreshRevision={fileRefreshRevision}
             />
           ) : relativePath && isImage && absolutePath ? (
             <WorkspaceImagePreview

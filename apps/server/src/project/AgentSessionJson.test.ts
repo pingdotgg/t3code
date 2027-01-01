@@ -42,6 +42,26 @@ describe("transcript JSON projection", () => {
     expect(read('{"a":', 1)).toBeUndefined();
   });
 
+  it("validates discarded strings across writes and resumes at the next selected field", () => {
+    const project = (...chunks: string[]) => {
+      const reader = createTranscriptJsonReader(
+        () => {},
+        (path) => path[0] !== "drop",
+      );
+      reader.write('{"drop":"prefix');
+      for (const chunk of chunks) reader.write(chunk);
+      reader.write('","keep":42}');
+      return reader.finish();
+    };
+    const text = 'line\\n\\"🙂\\\\'.repeat(1024);
+    expect(project(text, text)).toEqual({ keep: 42 });
+    expect(project(text, '","keep":1,"drop":"' + text)).toEqual({ keep: 42 });
+    expect(project("\\u", "00", "41" + text)).toEqual({ keep: 42 });
+    expect(project(text + "\\u00", "41" + text)).toEqual({ keep: 42 });
+    expect(project(text + "\\", "q" + text)).toBeUndefined();
+    expect(project(text + "\n" + text)).toBeUndefined();
+  });
+
   it("retains the import allocation and depth limits", () => {
     const limited = createTranscriptJsonReader(
       () => {
