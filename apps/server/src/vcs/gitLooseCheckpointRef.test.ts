@@ -352,7 +352,7 @@ it.effect(
         );
         const blobOid = runGit(packedReplaceRepo, "rev-parse", "HEAD:file.txt");
         runGit(packedReplaceRepo, "update-ref", `refs/replace/${repOid}`, blobOid);
-        runGit(packedReplaceRepo, "pack-refs", "--all");
+        runGit(packedReplaceRepo, "--no-replace-objects", "pack-refs", "--all");
         NodeFS.rmSync(NodePath.join(packedReplaceRepo, ".git", "refs", "replace"), {
           recursive: true,
           force: true,
