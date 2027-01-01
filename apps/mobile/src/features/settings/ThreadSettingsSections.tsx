@@ -1,5 +1,5 @@
 import { backgroundCompactionDescription } from "@t3tools/client-runtime/contract-labels";
-import { T, useGT, useMessages } from "gt-react-native";
+import { msg, T, useGT, useMessages } from "gt-react-native";
 import { Button } from "../../components/ui/Button";
 import { Notice } from "../../components/ui/Notice";
 import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
@@ -15,10 +15,7 @@ import { View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { settingSwitch } from "@t3tools/client-runtime/scoped-switch";
-import {
-  atomCommandFailureMessage,
-  isAtomCommandInterrupted,
-} from "@t3tools/client-runtime/state/runtime";
+import { createSettingsSaveReporter } from "@t3tools/client-runtime/settings-save-queue";
 import { supportsSharedSettingsSync } from "@t3tools/client-runtime/state/shared-settings";
 import { AppText as Text } from "../../components/ui/AppText";
 import * as Dialog from "../../components/ui/Dialog";
@@ -32,7 +29,7 @@ import { SettingsSection } from "./components/SettingsSection";
 import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { planAutoSettleSettingsSync, type AutoSettleSettings } from "./autoSettleSettingsSync";
-import { useSettingsEnvironmentFilter } from "./settings-environment-filter";
+import { type SettingsTarget, useSettingsEnvironmentFilter } from "./settings-environment-filter";
 import { managedSettingReason, resolveMobileSettingsTargets } from "./settings-scoped-server";
 
 export function SettingsLabsRouteScreen() {
@@ -366,6 +363,14 @@ export function NewThreadSettingsSection() {
   );
 }
 
+const reportBetaSave = createSettingsSaveReporter(
+  (message, m) =>
+    new Promise<void>((resolve) => {
+      const buttons = [{ text: m(msg("OK")), onPress: resolve }];
+      Dialog.alert(m(msg("Could not save settings")), message, buttons, { onDismiss: resolve });
+    }),
+);
+
 type MachineBetaSetting =
   | "deleteOldToolCalls"
   | "threadGroupsEnabled"
@@ -389,7 +394,7 @@ function MachineBetaSection({
   const m = useMessages();
   const { environments } = useEnvironments();
   const supported = environments.filter(
-    (environment) =>
+    (environment): environment is SettingsTarget =>
       environment.connection.phase === "connected" &&
       environment.serverConfig != null &&
       (capability === undefined ||
@@ -405,7 +410,7 @@ function MachineBetaSection({
     <View className="gap-3">
       <SettingsSection title={gt`Beta: ${{ feature: title }}`}>
         {supported.map((environment) => {
-          const policy = environment.serverConfig?.managedPolicy;
+          const policy = environment.serverConfig.managedPolicy;
           const managed = isManagedSettingPath(policy, setting);
           return (
             <SettingsSwitchRow
@@ -417,23 +422,14 @@ function MachineBetaSection({
                     subtitle: gt`Managed by ${{ organization: policy?.organization }}.`,
                   }
                 : {})}
-              value={environment.serverConfig?.settings[setting] === true}
+              value={environment.serverConfig.settings[setting] === true}
               disabled={managed || !writable.has(environment.environmentId)}
               onValueChange={(value) => {
-                void updateSettings({
-                  environmentId: environment.environmentId,
-                  input: {
-                    patch: { [setting]: value },
-                  },
-                }).then((result) => {
-                  if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
-                    const error = atomCommandFailureMessage(result, m);
-                    Dialog.alert(
-                      gt`Could not save settings`,
-                      gt`${{ environment: environment.label }}: ${{ error }}`,
-                    );
-                  }
-                });
+                const { environmentId, label, serverConfig } = environment;
+                const patch = { [setting]: value };
+                void updateSettings({ environmentId, input: { patch } }).then((result) =>
+                  reportBetaSave({ label, previous: serverConfig.settings, patch }, result, m),
+                );
               }}
             />
           );

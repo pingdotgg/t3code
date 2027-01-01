@@ -1,11 +1,8 @@
 import { backgroundCompactionDescription } from "@t3tools/client-runtime/contract-labels";
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentServerConfig } from "@t3tools/client-runtime/connection";
-import {
-  atomCommandFailureMessage,
-  isAtomCommandInterrupted,
-  runAtomCommand,
-} from "@t3tools/client-runtime/state/runtime";
+import { createSettingsSaveReporter } from "@t3tools/client-runtime/settings-save-queue";
+import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
@@ -25,7 +22,7 @@ import { GroupedSection } from "../../ui/Grouped.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { alert } from "../../ui/uikit.ts";
+import { showAlert } from "../../ui/uikit.ts";
 import { Note, SettingsPage, ToggleRow } from "./controls.tsx";
 
 interface LabsEnvironment {
@@ -38,6 +35,10 @@ type MachineBetaSetting =
   | "deleteOldToolCalls"
   | "threadGroupsEnabled"
   | "backgroundCompactionEnabled";
+
+const reportBetaSave = createSettingsSaveReporter((message, m) =>
+  showAlert(m(msg("Could not save settings")), message),
+);
 
 function useConnectedEnvironments(): ReadonlyArray<LabsEnvironment> {
   const presentations = useAtomValue(environmentPresentations.presentationsAtom);
@@ -211,19 +212,15 @@ function MachineBetaRow(props: {
       value={environment.config.settings[setting] === true}
       disabled={managed || !writable}
       onChange={async (value) => {
+        const { environmentId, label, config } = environment;
+        const patch = { [setting]: value };
         const result = await runAtomCommand(
           appAtomRegistry,
           serverEnvironment.updateSettings,
-          { environmentId: environment.environmentId, input: { patch: { [setting]: value } } },
+          { environmentId, input: { patch } },
           { reportFailure: false },
         );
-        if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
-          const error = atomCommandFailureMessage(result, m);
-          alert(
-            m(msg("Could not save settings")),
-            m(msg`${{ environment: environment.label }}: ${{ error }}`),
-          );
-        }
+        void reportBetaSave({ label, previous: config.settings, patch }, result, m);
       }}
     />
   );
