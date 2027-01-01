@@ -21609,13 +21609,34 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ? liveNestedThreadIds(command.threadId)
         : liveSideChatIds(command.threadId)
     ).pipe(
-      Effect.flatMap((cascadeIds) =>
+      Effect.flatMap((cascadeIds) => {
+        const dispatch = dispatchWithReceiptEffect(command, cascadeIds);
+        // A nested thread can delegate while the move waits for its lock. Every parent is locked
+        // by now, so a family that still matches cannot gain a thread the move would leave behind.
+        const locked =
+          command.type === "thread.workspace.move" && cascadeIds.length > 0
+            ? liveNestedThreadIds(command.threadId).pipe(
+                Effect.flatMap((current) =>
+                  current.length === cascadeIds.length &&
+                  current.every((threadId) => cascadeIds.includes(threadId))
+                    ? dispatch
+                    : Effect.fail(
+                        new OrchestratorDispatchError({
+                          commandId: command.commandId,
+                          commandType: command.type,
+                          cause:
+                            "This thread's side chats or subagents changed during the move. Try again.",
+                        }),
+                      ),
+                ),
+              )
+            : dispatch;
         // reduceRight takes the first id's lock first, so ancestors lock before descendants.
-        cascadeIds.reduceRight(
-          (locked, cascadeId) => threadDispatch.withLock(cascadeId, locked),
-          dispatchWithReceiptEffect(command, cascadeIds),
-        ),
-      ),
+        return cascadeIds.reduceRight(
+          (held, cascadeId) => threadDispatch.withLock(cascadeId, held),
+          locked,
+        );
+      }),
     );
 
   const launcherToGroupWith = Effect.fnUntraced(function* ({
