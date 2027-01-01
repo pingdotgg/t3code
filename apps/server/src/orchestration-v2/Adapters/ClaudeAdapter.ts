@@ -3719,7 +3719,8 @@ function assistantTextFromSdkMessage(
   const text = textFromClaudeContent(message.message.content);
   return {
     nativeItemId: message.uuid,
-    text: message.context_usage === undefined ? text : claudeContextReply(text),
+    text:
+      message.context_usage === undefined ? text : claudeContextReply(text, message.context_usage),
   };
 }
 
