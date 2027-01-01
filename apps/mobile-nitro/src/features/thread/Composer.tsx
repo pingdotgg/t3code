@@ -1934,7 +1934,9 @@ export const Composer = memo(function Composer(props: {
               ? m(msg("Preparing voice input"))
               : phase === "recording"
                 ? m(msg("Stop voice input"))
-                : m(msg("Start dictation"))
+                : dictation.state.hasRetainedRetry
+                  ? m(msg("Retry dictation"))
+                  : m(msg("Start dictation"))
           }
           onPress={phase === "recording" ? dictation.stop : () => void startVoiceInput()}
           filled={false}
