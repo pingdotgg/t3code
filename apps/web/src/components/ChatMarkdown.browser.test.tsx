@@ -633,7 +633,7 @@ it("treats a thread link on the app's own origin as a thread, not a web page", a
       cwd={undefined}
       text={[
         "- [Hosted](https://app.t3.codes/threads/env-1/thread-1)",
-        `- [Short](${origin}/env-1/thread-1)`,
+        `- [Short](${origin}/0b9f6c1e-3d52-4c7a-9e18-5f2a7d40c6b3/thread-1)`,
         `- [Canonical](${origin}/threads/env-1/thread-1)`,
         `- [Elsewhere](${otherPort.origin}/threads/env-1/thread-1)`,
       ].join("\n")}
@@ -644,6 +644,31 @@ it("treats a thread link on the app's own origin as a thread, not a web page", a
     (anchor) => anchor.textContent,
   );
   expect(webLinks).toEqual(["Elsewhere"]);
+});
+
+it("keeps a same-origin file link a web link when its first segment names no environment", async () => {
+  setup();
+  const origin = window.location.origin;
+  await using screen = await render(
+    <ChatMarkdown
+      cwd={undefined}
+      environmentId={EnvironmentId.make("env-1")}
+      text={[
+        `- [Download APK](${origin}/build-shelf/Reader-a1b2.apk)`,
+        `- [Manual](${origin}/build-shelf/manual)`,
+        "- [Elsewhere](https://files.example.test/build-shelf/manual)",
+      ].join("\n")}
+    />,
+  );
+  await expect.element(screen.getByText("Elsewhere")).toBeVisible();
+  const webLinks = [...screen.container.querySelectorAll("a[target=_blank]")].map((anchor) =>
+    anchor.getAttribute("href"),
+  );
+  expect(webLinks).toEqual([
+    `${origin}/build-shelf/Reader-a1b2.apk`,
+    `${origin}/build-shelf/manual`,
+    "https://files.example.test/build-shelf/manual",
+  ]);
 });
 
 it("keeps a relative workflow run link in the app instead of opening a new window", async () => {
