@@ -15,12 +15,33 @@ import {
   remoteWebOrigin,
   type SourceControlAppSignIn,
 } from "@t3tools/source-control-core/shared/definition";
+import { tokenizeCliArgs } from "@t3tools/shared/cliArgs";
 
 import { gitHubMediaUrl, gitHubRawFileUrl } from "./gitHubMedia.ts";
 import { icon } from "./icon.ts";
 import { gitHubReferenceAutolinks } from "./referenceAutolinks.ts";
 
 const CHECKOUT_COMMAND = /^gh\s+(?:pr\s+(?:checkout|co)|co)\s+(.+)$/i;
+
+function checkoutCommandArgument(input: string) {
+  const args = tokenizeCliArgs(CHECKOUT_COMMAND.exec(input)?.[1]).values();
+  let reference: string | null = null;
+  for (const arg of args) {
+    if (arg === "-f" || arg === "--force" || arg === "--detach" || arg === "--recurse-submodules")
+      continue;
+    if (arg === "-b" || arg === "--branch" || arg === "--worktree") {
+      const value = args.next().value;
+      if (!value || value.startsWith("-")) return null;
+      continue;
+    }
+    if (arg.startsWith("--branch=") || arg.startsWith("--worktree=")) continue;
+    // Never drop a repository override and resolve its number against the current project.
+    if (arg.startsWith("-") || reference !== null) return null;
+    reference = arg;
+  }
+  return reference;
+}
+
 const CHANGE_REQUEST_REFERENCE =
   /^https?:\/\/[^/?#\s]+\/[^/\s]+\/[^/\s]+\/pull\/(\d+)(?:[/?#].*)?$/i;
 
@@ -156,7 +177,7 @@ export const definition = defineSourceControl({
   changeRequestListScope: "host",
   hardLineBreaks: true,
   reviewSummaryRequired: () => false,
-  checkoutCommandArgument: (input) => CHECKOUT_COMMAND.exec(input)?.[1]?.trim() ?? null,
+  checkoutCommandArgument,
   isChangeRequestReference: (url) => CHANGE_REQUEST_REFERENCE.test(url),
   checkoutChangeRequestHost: (identity) => projectChangeRequestHost(identity, KIND),
   changeRequestHeadRef: (number) => `refs/pull/${number}/head`,
