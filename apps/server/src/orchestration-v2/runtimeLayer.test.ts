@@ -7695,6 +7695,142 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
   );
 
   it.effect.each([
+    { key: "cancelled", autoResume: true, userRetry: false, resumes: false },
+    { key: "chosen", autoResume: false, userRetry: false, resumes: true },
+    // A message of the user's own is a new attempt, so the default applies again.
+    { key: "cancelled-then-retried", autoResume: true, userRetry: true, resumes: true },
+    { key: "chosen-then-retried", autoResume: false, userRetry: true, resumes: false },
+  ] as const)(
+    "a background wake of the same limit keeps what the user chose: $key",
+    ({ key, autoResume, userRetry, resumes }) =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const projections = yield* ProjectionStore.ProjectionStoreV2;
+        const events = yield* EventSink.EventSinkV2;
+        const threadId = ThreadId.make(`limited-wake:${key}`);
+        const projectId = ProjectId.make(`limited-wake:project:${key}`);
+        yield* seedProject({
+          projectId,
+          title: "Limited wake project",
+          workspaceRoot: process.cwd(),
+          defaultModelSelection: modelSelection,
+          createdAt: DateTime.formatIso(yield* DateTime.now),
+        });
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          commandId: CommandId.make(`limited-wake:create:${key}`),
+          threadId,
+          projectId,
+          title: "Limited thread",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+          createdBy: "user",
+          creationSource: "web",
+        });
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make(`limited-wake:message:${key}`),
+          threadId,
+          messageId: MessageId.make(`limited-wake:message:${key}`),
+          text: "Work on this.",
+          attachments: [],
+          dispatchMode: { type: "defer_start" },
+          createdBy: "user",
+          creationSource: "web",
+        });
+        const resetAt = DateTime.formatIso(DateTime.add(yield* DateTime.now, { hours: 1 }));
+        const { runs, messages } = yield* orchestrator.getThreadProjection(threadId);
+        const limited = runs[0]!;
+        yield* failRun(limited, resetAt);
+        yield* orchestrator.dispatch({
+          type: "thread.metadata.update",
+          commandId: CommandId.make(`limited-wake:choice:${key}`),
+          threadId,
+          limitRecovery: { runId: limited.id, resetAt, autoResume: !autoResume },
+        });
+        const failNextRun = (name: string, wake: boolean, ordinal: number) =>
+          Effect.gen(function* () {
+            yield* TestClock.adjust("1 second");
+            const now = yield* DateTime.now;
+            const runId = RunId.make(`limited-wake:${name}:${key}`);
+            const messageId = MessageId.make(`limited-wake:${name}:${key}`);
+            const run = {
+              ...limited,
+              id: runId,
+              ordinal,
+              userMessageId: messageId,
+              requestedAt: now,
+            };
+            yield* events.write({
+              events: [
+                {
+                  id: EventId.make(`limited-wake:${name}:message:${key}`),
+                  type: "message.updated",
+                  threadId,
+                  runId,
+                  occurredAt: now,
+                  payload: {
+                    ...messages[0]!,
+                    id: messageId,
+                    runId,
+                    ...(wake && {
+                      createdBy: "agent" as const,
+                      creationSource: "provider" as const,
+                      notification: {
+                        source: { kind: "background_task" as const },
+                        outcome: "completed" as const,
+                        summary: "Background task completed.",
+                      },
+                    }),
+                  },
+                },
+                {
+                  id: EventId.make(`limited-wake:${name}:run:${key}`),
+                  type: "run.created",
+                  threadId,
+                  runId,
+                  occurredAt: now,
+                  payload: run,
+                },
+              ],
+            });
+            yield* failRun(run, resetAt);
+            return runId;
+          });
+        if (userRetry) yield* failNextRun("retry", false, 2);
+        // The sweep can miss a wake, so the choice also reaches the one after it.
+        yield* failNextRun("first-wake", true, 3);
+        const wakeRunId = yield* failNextRun("second-wake", true, 4);
+
+        const now = yield* DateTime.now;
+        const [thread] = yield* projections.getLimitRecoveryCandidates({
+          threadId,
+          now,
+          autoResume,
+          snooze: false,
+        });
+        const arm =
+          thread === undefined
+            ? null
+            : limitRecoveryCommand(thread, autoResume, DateTime.toEpochMillis(now));
+        if (arm?.type === "thread.metadata.update" && arm.limitRecovery != null) {
+          yield* orchestrator.autoArmLimitRecovery({
+            commandId: arm.commandId,
+            threadId,
+            limitRecovery: arm.limitRecovery,
+            wakeAfterRunId: thread?.wakeAfterRunId,
+          });
+        }
+        const recovery = (yield* orchestrator.getThreadProjection(threadId)).thread.limitRecovery;
+        assert.equal(recovery?.runId === wakeRunId && recovery.autoResume, resumes);
+        if (key === "chosen") assert.isTrue(recovery?.explicitResume);
+      }),
+  );
+
+  it.effect.each([
     { name: "no-reset", key: "none", reset: "none", autoResume: true, manualSnooze: false },
     {
       name: "expired-reset",

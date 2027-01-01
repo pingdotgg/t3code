@@ -625,6 +625,8 @@ type DispatchCommand =
     >
   | (Extract<OrchestrationV2ServerCommand, { readonly type: "thread.metadata.update" }> & {
       readonly automaticLimitRecovery?: true;
+      /** The arm moves the thread's current recovery to a background wake of the same limit. */
+      readonly carriesLimitRecovery?: true;
     })
   | RunInterruptCommand
   | QueuedRunEditCommand;
@@ -717,6 +719,7 @@ export interface OrchestratorV2Shape {
     readonly commandId: CommandId;
     readonly threadId: ThreadId;
     readonly limitRecovery: OrchestrationV2LimitRecoveryUpdate;
+    readonly wakeAfterRunId?: RunId | undefined;
   }) => Effect.Effect<void, OrchestratorV2Error>;
   /** Recheck explicit unsettle and new PR watches under the thread lock before settling or archiving. */
   readonly closeThreadIfUnchanged: (input: {
@@ -6654,6 +6657,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       } else if (previous?.autoResume === true) {
         // A refused retry keeps the choice; a limit with a later reset is a new one.
         const carries =
+          command.carriesLimitRecovery === true ||
           (previous.runId === run.id && previous.resetAt === resetAt) ||
           (previous.runId === run.usageLimitContinuationOfRunId &&
             isRefusedContinuationRetry(run, resetAt));
@@ -22860,14 +22864,25 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             thread.limitRecovery.resetAt === input.limitRecovery.resetAt
           )
             return;
+          // The choice can change after the sweep too; the next sweep reads the new one.
+          const carries = input.wakeAfterRunId !== undefined;
+          if (
+            carries &&
+            (thread.limitRecovery?.runId !== input.wakeAfterRunId ||
+              thread.limitRecovery.resetAt !== input.limitRecovery.resetAt ||
+              thread.limitRecovery.autoResume !== input.limitRecovery.autoResume)
+          )
+            return;
           // An automatic arm never shortens a snooze the user chose.
           const keepsSnooze =
             thread.snoozedUntil != null &&
             DateTime.toEpochMillis(thread.snoozedUntil) > Date.parse(input.limitRecovery.resetAt);
           let command = {
             type: "thread.metadata.update",
-            ...input,
+            commandId: input.commandId,
+            threadId: input.threadId,
             automaticLimitRecovery: true,
+            ...(carries ? { carriesLimitRecovery: true as const } : {}),
             limitRecovery: keepsSnooze
               ? { ...input.limitRecovery, snooze: false }
               : input.limitRecovery,
