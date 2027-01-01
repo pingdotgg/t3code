@@ -55,21 +55,33 @@ export function parseIndex(bytes: Uint8Array): ParsedIndex | null {
   return scan === null || scan.flagged ? null : { bytes, entries: scan.entries };
 }
 
+export interface IndexedFile {
+  readonly path: string;
+  readonly modifiedAt: number;
+}
+
 /**
- * The inode of every file an index has stat data for, as Git stores it: the low 32 bits, and
- * zero where it read none. Null for an index this cannot read, or whose flagged entries let Git
- * keep stat data of a file that has since been replaced.
+ * The file an index holds for each inode it has stat data for. Git stores the low 32 bits, and
+ * zero where it read none, as on Windows. Null for an index this cannot read, or whose flagged
+ * entries let Git keep stat data of a file that has since been replaced.
  */
-export function indexInodes(bytes: Uint8Array): ReadonlySet<number> | null {
+export function indexInodePaths(bytes: Uint8Array): ReadonlyMap<number, IndexedFile> | null {
   const cursor = openIndex(bytes);
   if (cursor === null) return null;
-  const inodes = new Set<number>();
+  const paths = new Map<number, IndexedFile>();
   while (cursor.index < cursor.count) {
     if (!advanceIndexEntry(cursor, false)) return null;
     const inode = cursor.view.getUint32(cursor.entryOffset + 20);
-    if (inode !== 0) inodes.add(inode);
+    if (inode !== 0) {
+      paths.set(inode, {
+        path: decoder.decode(bytes.subarray(cursor.nameStart, cursor.nameEnd)),
+        modifiedAt:
+          cursor.view.getUint32(cursor.entryOffset + 8) * 1000 +
+          cursor.view.getUint32(cursor.entryOffset + 12) / 1_000_000,
+      });
+    }
   }
-  return cursor.flagged ? null : inodes;
+  return cursor.flagged ? null : paths;
 }
 
 export interface IndexMetadata {

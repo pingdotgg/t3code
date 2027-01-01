@@ -12,7 +12,7 @@ import {
   IN_PROCESS_INDEX_DIFF_MAX_BYTES,
   IN_PROCESS_INDEX_MAX_BYTES,
   indexHasAdditionalEntries,
-  indexInodes,
+  indexInodePaths,
 } from "./gitIndexStat.ts";
 import type * as VcsDriver from "./VcsDriver.ts";
 import * as VcsProcess from "./VcsProcess.ts";
@@ -46,8 +46,12 @@ const Meta = Schema.Struct({
   checksum: Schema.optionalKey(Schema.NullOr(Schema.String)),
   fingerprint: Schema.String,
   size: Schema.optionalKey(Schema.Number),
+  // When the capture began: its `git add` then checked every file against this index.
+  verifiedAt: Schema.optionalKey(Schema.Number),
   earlier: Schema.optionalKey(
-    Schema.Array(Schema.Struct({ tree: Schema.String, size: Schema.Number })),
+    Schema.Array(
+      Schema.Struct({ tree: Schema.String, size: Schema.Number, verifiedAt: Schema.Number }),
+    ),
   ),
 });
 const MetaJson = Schema.fromJsonString(Meta);
@@ -804,6 +808,7 @@ export const make = (
       readonly indexFile: string;
       readonly tree: string;
       readonly fingerprint: string;
+      readonly verifiedAt: number;
       readonly excludePaths: ReadonlyArray<string>;
     }) {
       const { directory } = input.location;
@@ -818,11 +823,14 @@ export const make = (
         { concurrency: "unbounded" },
       );
       const previous = yield* decodeMeta(previousMeta).pipe(Effect.option);
-      const earlier: Array<{ readonly tree: string; readonly size: number }> = [];
+      const earlier: Array<NonNullable<typeof Meta.Type.earlier>[number]> = [];
       if (Option.isSome(previous)) {
-        const { tree, size, earlier: older = [] } = previous.value;
+        const { tree, size, verifiedAt, earlier: older = [] } = previous.value;
         let bytes = 0;
-        for (const entry of [...(size === undefined ? [] : [{ tree, size }]), ...older]) {
+        for (const entry of [
+          ...(size === undefined || verifiedAt === undefined ? [] : [{ tree, size, verifiedAt }]),
+          ...older,
+        ]) {
           if (entry.tree === input.tree) continue;
           bytes += entry.size;
           if (
@@ -844,6 +852,7 @@ export const make = (
           checksum: index.checksum,
           fingerprint: input.fingerprint,
           ...(index.size === undefined ? {} : { size: index.size }),
+          verifiedAt: input.verifiedAt,
           earlier,
         }),
       );
@@ -906,20 +915,52 @@ export const make = (
       ),
   );
 
+  /** The path an index file holds for each inode. Undefined when it cannot say. */
+  const inodePaths = Effect.fn("GitVcsDriver.checkpoints.indexInodePaths")(
+    function* (indexFile: string) {
+      if ((yield* fileSystem.stat(indexFile)).size > BigInt(IN_PROCESS_INDEX_MAX_BYTES)) {
+        return undefined;
+      }
+      const paths = indexInodePaths(yield* fileSystem.readFile(indexFile));
+      return paths === null || paths.size === 0 ? undefined : paths;
+    },
+    Effect.orElseSucceed(() => undefined),
+  );
+
+  const unchangedFile = (location: Location) => path.join(location.directory, "unchanged");
   /**
-   * The inodes of the files the capture that wrote `tree` recorded and when it wrote them, while
-   * its index is kept. A file made after `writtenAt` can be one it recorded under another inode.
-   * Undefined when the index is gone, too large, or lacks inodes, as Git for Windows writes it.
+   * Notes that the folder still matched `tree` at `at`, when its checkpoint was copied instead of
+   * captured again: the copy keeps the time of the commit it points to.
+   */
+  const markUnchanged = (location: Location, tree: string, at: number) =>
+    fileSystem.writeFileString(unchangedFile(location), `${tree} ${at}`).pipe(Effect.ignore);
+  /** When the folder was last found to match `tree` without a capture, or 0. */
+  const unchangedAt = (location: Location, tree: string) =>
+    fileSystem.readFileString(unchangedFile(location)).pipe(
+      Effect.map((mark) => {
+        const [markedTree, at] = mark.split(" ");
+        return markedTree === tree ? Number(at) || 0 : 0;
+      }),
+      Effect.orElseSucceed(() => 0),
+    );
+
+  /**
+   * The files the capture that wrote `tree` recorded, by inode, while its index is kept. That
+   * capture staged every file it did not ignore, so one made before `verifiedAt` and absent here
+   * was in no checkpoint. Undefined when the index is gone, too large, or lacks inodes.
    */
   const recordedInodes = Effect.fn("GitVcsDriver.checkpoints.recordedInodes")(
     function* (location: Location, tree: string) {
-      const file = path.join(location.directory, `index.${tree}`);
-      const { size, mtime } = yield* fileSystem.stat(file);
-      if (size > BigInt(IN_PROCESS_INDEX_MAX_BYTES) || Option.isNone(mtime)) return undefined;
-      const inodes = indexInodes(yield* fileSystem.readFile(file));
-      return inodes === null || inodes.size === 0
-        ? undefined
-        : { inodes, writtenAt: mtime.value.getTime() };
+      const meta = yield* decodeMeta(
+        yield* fileSystem.readFileString(path.join(location.directory, "meta.json")),
+      );
+      const verifiedAt =
+        meta.tree === tree
+          ? meta.verifiedAt
+          : meta.earlier?.find((entry) => entry.tree === tree)?.verifiedAt;
+      if (verifiedAt === undefined) return undefined;
+      const inodes = yield* inodePaths(path.join(location.directory, `index.${tree}`));
+      return inodes === undefined ? undefined : { inodes, verifiedAt };
     },
     Effect.orElseSucceed(() => undefined),
   );
@@ -933,5 +974,8 @@ export const make = (
     attributesChanged,
     save,
     recordedInodes,
+    inodePaths,
+    markUnchanged,
+    unchangedAt,
   };
 };

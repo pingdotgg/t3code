@@ -873,6 +873,8 @@ const HEAD_MARK_TRAILER = "T3-Head-Moved-At";
 const HEAD_MARK_TRAILER_PATTERN = new RegExp(`^${HEAD_MARK_TRAILER}: (\\d+) (\\d+)$`, "m");
 // Epoch milliseconds. The commit's own date has only seconds, and links made just before and just
 // after a snapshot have to be told apart.
+// A moved file larger than this is kept without asking whether the checkpoint has its content.
+const MOVED_FILE_HASH_MAX_BYTES = 32 * 1024 * 1024;
 const CAPTURED_AT_TRAILER = "T3-Captured-At";
 const CAPTURED_AT_TRAILER_PATTERN = new RegExp(`^${CAPTURED_AT_TRAILER}: (\\d+)$`, "m");
 
@@ -2134,6 +2136,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
     readonly tree: string;
     readonly head: string;
     readonly checkedAt: number;
+    readonly gitCommonDir: string;
   }
 
   /**
@@ -2221,7 +2224,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           found.push(...nested);
         }
       }
-      found.push({ cwd: input.cwd, commit, tree, head, checkedAt });
+      found.push({ cwd: input.cwd, commit, tree, head, checkedAt, gitCommonDir });
       return found;
     },
   );
@@ -2525,6 +2528,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
                   prefix,
                   hostEnv,
                 }),
+                verifiedAt: yield* Clock.currentTimeMillis,
               };
         const claimed =
           captureIndex === undefined || input.rebuildIndex === true
@@ -4031,12 +4035,27 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
     )(function* (input) {
       const unchanged = yield* findUnchangedCheckpoints(input);
       if (unchanged === null) return false;
-      for (const { cwd, commit } of unchanged) {
-        yield* execute({
-          operation: VcsProcess.CHECKPOINT_CAPTURE_OPERATION,
-          cwd,
-          args: [...durableWrite, ...updateRef, input.toCheckpointRef, commit],
-        });
+      for (const { cwd, commit, tree, checkedAt, gitCommonDir } of unchanged) {
+        yield* Effect.all(
+          [
+            execute({
+              operation: VcsProcess.CHECKPOINT_CAPTURE_OPERATION,
+              cwd,
+              args: [...durableWrite, ...updateRef, input.toCheckpointRef, commit],
+            }),
+            // Beside the ref update, so the copy waits for nothing longer than it did.
+            captureIndexes.markUnchanged(
+              captureIndexes.locate({
+                gitCommonDir,
+                checkpointRef: input.toCheckpointRef,
+                cwd,
+              }),
+              tree,
+              checkedAt,
+            ),
+          ],
+          { concurrency: "unbounded", discard: true },
+        );
         forgetCapturedRefTree(cwd, input.toCheckpointRef);
       }
       return true;
@@ -4304,63 +4323,148 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       const checkpointIgnores = yield* Effect.cached(
         listIgnoredAtCheckpoint(operation, input.cwd, commitOid, input.excludePaths, prepared),
       );
-      const recordedAtCheckpoint = yield* Effect.cached(
-        Effect.gen(function* () {
-          if (prepared === undefined) return undefined;
-          return yield* captureIndexes.recordedInodes(
-            captureIndexes.locate({
-              gitCommonDir: yield* resolveGitCommonDir(input.cwd),
+      const gitCommonDir =
+        prepared === undefined
+          ? undefined
+          : yield* resolveGitCommonDir(input.cwd).pipe(Effect.orElseSucceed(() => undefined));
+      const captureLocation =
+        gitCommonDir === undefined
+          ? undefined
+          : captureIndexes.locate({
+              gitCommonDir,
               checkpointRef: input.checkpointRef,
               cwd: input.cwd,
-            }),
-            prepared.targetTreeOid,
-          );
-        }).pipe(Effect.orElseSucceed(() => undefined)),
+            });
+      const recordedAtCheckpoint = yield* Effect.cached(
+        prepared === undefined || captureLocation === undefined
+          ? Effect.undefined
+          : captureIndexes.recordedInodes(captureLocation, prepared.targetTreeOid),
       );
-      const since = prepared === undefined ? Option.none() : Exit.getSuccess(prepared.capturedAt);
-      // Linux alone sets a creation time nothing can change afterwards and gives Git an inode.
-      const tellsMoved = hostPlatform === "linux" && Option.exists(since, (at) => at > 0);
-      // A file made before the checkpoint's capture wrote its index and absent from it is in no
-      // checkpoint: the turn moved it out from under an ignore rule. Another link keeps a linked
-      // file. Entries are given from the repository root.
+      // Read now: the restore rewrites the index, and with it the inodes it holds.
+      const userIndex =
+        prepared === undefined
+          ? undefined
+          : yield* captureIndexes.inodePaths(prepared.indexLockPath.slice(0, -".lock".length));
+      // A checkpoint copied from an unchanged one has that commit's time, not the copy's.
+      const since =
+        prepared === undefined
+          ? 0
+          : Math.max(
+              Option.getOrElse(Exit.getSuccess(prepared.capturedAt), () => 0),
+              captureLocation === undefined
+                ? 0
+                : yield* captureIndexes.unchangedAt(captureLocation, prepared.targetTreeOid),
+            );
+      const checkpointBlobs = yield* Effect.cached(
+        Effect.gen(function* () {
+          const blobs = new Set<string>();
+          yield* streamLines(operation, input.cwd, ["ls-tree", "-r", commitOid], (line) => {
+            const [, type, oid] = line.slice(0, line.indexOf("\t")).split(" ");
+            if (type === "blob" && oid !== undefined) blobs.add(oid);
+          });
+          return blobs;
+        }),
+      );
+      interface OlderFile {
+        readonly entry: string;
+        readonly file: string;
+        readonly inode: number;
+        readonly madeAt: number;
+        readonly hashable: boolean;
+      }
+      const olderFile = (entry: string, file: string) =>
+        Effect.promise(() =>
+          NodeFSP.lstat(path.join(prepared?.topLevel ?? input.cwd, file), { bigint: true }).then(
+            (info): ReadonlyArray<OlderFile> =>
+              !info.isDirectory() &&
+              info.nlink === 1n &&
+              info.birthtimeMs > 0n &&
+              info.birthtimeMs < since
+                ? [
+                    {
+                      entry,
+                      file,
+                      inode: Number(info.ino & 0xffff_ffffn),
+                      madeAt: Number(info.birthtimeMs),
+                      hashable: info.isFile() && info.size <= MOVED_FILE_HASH_MAX_BYTES,
+                    },
+                  ]
+                : [],
+            () => [],
+          ),
+        );
+      // Without the capture's own index, a file the checkpoint recorded is known by the user's
+      // index, which held it at a path the checkpoint has, or by content the checkpoint has.
+      const recordedElsewhere = Effect.fnUntraced(function* (files: ReadonlyArray<OlderFile>) {
+        const recorded = new Set<OlderFile>();
+        const indexed = files.flatMap((file) => {
+          const entry = userIndex?.get(file.inode);
+          // An entry last modified before the file was made held another file with that inode.
+          return entry === undefined ||
+            entry.path === file.file ||
+            entry.modifiedAt < file.madeAt ||
+            /[\r\n]/.test(entry.path)
+            ? []
+            : [{ file, indexedAt: entry.path }];
+        });
+        if (indexed.length > 0) {
+          const inCheckpoint = (yield* execute({
+            operation,
+            cwd: input.cwd,
+            args: ["cat-file", "--batch-check=%(objecttype)"],
+            stdin: indexed.map(({ indexedAt }) => `${commitOid}:${indexedAt}\n`).join(""),
+            maxOutputBytes: indexed.length * 64,
+            outputMode: "error",
+          })).stdout.split("\n");
+          indexed.forEach(({ file }, index) => {
+            if (inCheckpoint[index] === "blob") recorded.add(file);
+          });
+        }
+        const hashable = files.filter(
+          (file) => !recorded.has(file) && file.hashable && !/[\r\n]/.test(file.file),
+        );
+        if (hashable.length > 0) {
+          const blobs = yield* checkpointBlobs;
+          const hashes = (yield* execute({
+            operation,
+            cwd: prepared?.topLevel ?? input.cwd,
+            args: [...longPaths, "hash-object", "--stdin-paths"],
+            stdin: hashable.map(({ file }) => `${file}\n`).join(""),
+            maxOutputBytes: hashable.length * 128,
+            outputMode: "error",
+          })).stdout.split("\n");
+          hashable.forEach((file, index) => {
+            if (blobs.has(hashes[index] ?? "")) recorded.add(file);
+          });
+        }
+        return recorded;
+      });
+      // A file older than the checkpoint that it did not record is in no checkpoint: the turn moved
+      // it out from under an ignore rule. Another link keeps a linked file. Entries are given from
+      // the repository root.
       const movedFromIgnored = Effect.fnUntraced(function* (
         entries: ReadonlyArray<string>,
         toFile: (entry: string) => string = (entry) => entry,
       ) {
-        if (!tellsMoved || prepared === undefined || Option.isNone(since)) return [];
-        const older = (yield* Effect.forEach(
-          entries,
-          (entry) =>
-            Effect.promise(() =>
-              NodeFSP.lstat(path.join(prepared.topLevel, toFile(entry)), { bigint: true }).then(
-                (info) =>
-                  !info.isDirectory() &&
-                  info.nlink === 1n &&
-                  info.birthtimeMs > 0n &&
-                  info.birthtimeMs < since.value
-                    ? [
-                        {
-                          entry,
-                          inode: Number(info.ino & 0xffff_ffffn),
-                          madeAt: Number(info.birthtimeMs),
-                        },
-                      ]
-                    : [],
-                () => [],
-              ),
-            ),
-          { concurrency: 32 },
-        )).flat();
+        if (since <= 0) return [];
+        const older = (yield* Effect.forEach(entries, (entry) => olderFile(entry, toFile(entry)), {
+          concurrency: 32,
+        })).flat();
         if (older.length === 0) return [];
-        const recorded = yield* recordedAtCheckpoint;
-        if (recorded === undefined) return [];
-        const moved = new Set(
-          older
-            .filter(
-              ({ inode, madeAt }) => madeAt < recorded.writtenAt && !recorded.inodes.has(inode),
-            )
-            .map(({ entry }) => entry),
-        );
+        const captured = yield* recordedAtCheckpoint;
+        const moved = new Set<string>();
+        const undecided: OlderFile[] = [];
+        for (const file of older) {
+          if (captured === undefined || file.madeAt >= captured.verifiedAt) undecided.push(file);
+          else if (!captured.inodes.has(file.inode)) moved.add(file.entry);
+        }
+        if (undecided.length > 0) {
+          // Failing to tell keeps the file: a stray copy can be deleted again, local data cannot.
+          const recorded = yield* recordedElsewhere(undecided).pipe(
+            Effect.orElseSucceed((): ReadonlySet<OlderFile> => new Set()),
+          );
+          for (const file of undecided) if (!recorded.has(file)) moved.add(file.entry);
+        }
         // SQLite keeps rows of a database in these until it next folds them in.
         for (const entry of moved.size === 0 ? [] : entries) {
           const companion = /^(.+)-(?:wal|shm|journal)("?)$/.exec(entry);
@@ -4510,7 +4614,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         yield* streamLines(operation, input.cwd, addedArgs, (line) => {
           if (/(?:^"?|\/)\.git[^/]*$/i.test(line)) return;
           if (ignored.has(line) || ignoredAtCheckpoint?.paths.has(line)) stagedIgnored.add(line);
-          else if (tellsMoved) others.push(line);
+          else others.push(line);
         });
         for (const entry of yield* movedFromIgnored(others, unquoteGitPatchPath)) {
           stagedIgnored.add(entry);
@@ -4736,7 +4840,6 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       }
       // Listed before each pass: a rule the last one removed can expose more of them.
       const keepMoved = Effect.gen(function* () {
-        if (!tellsMoved || (yield* recordedAtCheckpoint) === undefined) return;
         const moved = yield* movedFromIgnored(
           [...(yield* listUntrackedPaths(operation, input.cwd, scope))],
           unquoteGitPatchPath,

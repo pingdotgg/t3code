@@ -2057,23 +2057,19 @@ it.effect.each(["ignored", "ordinary", "ignored beside a large import"])(
     }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 
-// A restore compares file times with the checkpoint's, so the checkpoint needs the file system's
-// own time: later than every file written so far and earlier than every file written after it.
-const passFileTime = Effect.fn("test.passFileTime")(function* (after?: number) {
+// A restore compares file times with the checkpoint's. The time of a file written now is later
+// than every file so far, and a capture takes longer than the millisecond added to it.
+const setClockAfterFiles = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const probe = path.join(yield* fs.makeTempDirectoryScoped(), "probe");
-  const writeTime = fs.writeFileString(probe, "").pipe(
-    Effect.andThen(fs.stat(probe)),
-    Effect.map((info) => Option.getOrThrow(info.mtime).getTime()),
-  );
-  const start = after ?? (yield* writeTime);
-  while ((yield* writeTime) <= start + 3) {
-    // Spin: a sleep would hand control to the test clock.
-  }
-  return start + 2;
+  yield* fs.writeFileString(probe, "");
+  const capturedAt = Option.getOrThrow((yield* fs.stat(probe)).mtime).getTime() + 1;
+  yield* TestClock.setTime(capturedAt);
+  return capturedAt;
 });
-const setClockAfterFiles = passFileTime().pipe(Effect.tap(TestClock.setTime));
+// Git for Windows records no inode, so there a recorded file moved and edited stays as a copy.
+const gitRecordsInodes = HostProcess.Platform.defaultValue() !== "win32";
 
 it.effect.each(["full", "targeted"] as const)(
   "a %s restore keeps an ignored file the turn staged",
@@ -2222,8 +2218,6 @@ it.effect.each(["full", "targeted", "staged"] as const)(
   "a %s restore keeps ignored files the turn renamed and removes moved files it recorded",
   (restore) =>
     Effect.gen(function* () {
-      // Only Linux has a creation time nothing can set afterwards.
-      if (HostProcess.Platform.defaultValue() !== "linux") return;
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const cwd = yield* fs.makeTempDirectoryScoped();
@@ -2283,14 +2277,16 @@ it.effect.each(["full", "targeted", "staged"] as const)(
       assert.equal(yield* fs.readFileString(file("file.txt")), "unstaged\n");
       assert.equal(yield* fs.readFileString(file("notes.txt")), "notes\n");
       assert.equal(yield* fs.readFileString(file(".gitignore")), "data/\n");
-      assert.deepStrictEqual((yield* fs.readDirectory(cwd)).toSorted(), [
-        ".git",
-        ".gitignore",
-        "clean.txt",
-        "data-v2",
-        "file.txt",
-        "notes.txt",
-      ]);
+      if (gitRecordsInodes) {
+        assert.deepStrictEqual((yield* fs.readDirectory(cwd)).toSorted(), [
+          ".git",
+          ".gitignore",
+          "clean.txt",
+          "data-v2",
+          "file.txt",
+          "notes.txt",
+        ]);
+      }
     }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 
@@ -2298,7 +2294,6 @@ it.effect.each(["reverted", "checked out"] as const)(
   "a restore removes the moved copy of a recorded file that was %s since its capture",
   (rewrite) =>
     Effect.gen(function* () {
-      if (HostProcess.Platform.defaultValue() !== "linux") return;
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const cwd = yield* fs.makeTempDirectoryScoped();
@@ -2331,12 +2326,73 @@ it.effect.each(["reverted", "checked out"] as const)(
           head,
           seenAt: Math.floor(seenAt / 1000) + 1,
         });
-        yield* passFileTime((Math.floor(seenAt / 1000) + 1) * 1000);
       }
       yield* moveAndEdit;
       assert.isTrue(yield* driver.checkpoints.restoreCheckpoint({ cwd, checkpointRef: restoreTo }));
       assert.equal(yield* fs.readFileString(file("file.txt")), "staged\n");
-      assert.deepStrictEqual((yield* fs.readDirectory(cwd)).toSorted(), [".git", "file.txt"]);
+      if (gitRecordsInodes) {
+        assert.deepStrictEqual((yield* fs.readDirectory(cwd)).toSorted(), [".git", "file.txt"]);
+      }
+    }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
+);
+
+it.effect.each(["staged nothing", "was copied unchanged", "is a clean folder's HEAD"] as const)(
+  "a restore keeps a renamed ignored folder when its checkpoint %s",
+  (checkpoint) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const cwd = yield* fs.makeTempDirectoryScoped();
+      const driver = yield* GitVcsDriver.makeVcsDriverShape();
+      const { git, checkpointRef } = yield* makeCheckpointFixture(driver, cwd);
+      const file = (name: string) => path.join(cwd, name);
+      yield* fs.writeFileString(file(".gitignore"), "data/\n");
+      yield* git(["add", "-A"]);
+      yield* git(["commit", "-qm", "clean"]);
+      const earlierRef = CheckpointRef.make(`${checkpointRef}-earlier`);
+      if (checkpoint !== "is a clean folder's HEAD") {
+        yield* setClockAfterFiles;
+        yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef: earlierRef });
+      }
+      // Made after the last capture that staged anything, and before the checkpoint.
+      yield* fs.makeDirectory(file("data"));
+      yield* fs.writeFileString(file("data/app.db"), "row 1\n");
+      if (checkpoint === "staged nothing") {
+        yield* setClockAfterFiles;
+        yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef });
+      } else if (checkpoint === "was copied unchanged") {
+        yield* setClockAfterFiles;
+        assert.isTrue(
+          yield* driver.checkpoints.copyCheckpointRefIfUnchanged({
+            cwd,
+            fromCheckpointRef: earlierRef,
+            toCheckpointRef: checkpointRef,
+          }),
+        );
+      } else {
+        yield* driver.checkpoints.captureHeadCheckpoint({
+          cwd,
+          checkpointRef,
+          head: (yield* git(["rev-parse", "HEAD"])).stdout.trim(),
+          seenAt: Math.floor((yield* setClockAfterFiles) / 1000) + 1,
+        });
+      }
+
+      yield* fs.rename(file("data"), file("data-v2"));
+      yield* fs.rename(file("file.txt"), file("moved.txt"));
+      yield* fs.writeFileString(file("moved.txt"), "moved and edited\n");
+      assert.isTrue(yield* driver.checkpoints.restoreCheckpoint({ cwd, checkpointRef }));
+
+      assert.equal(yield* fs.readFileString(file("data-v2/app.db")), "row 1\n");
+      assert.equal(yield* fs.readFileString(file("file.txt")), "unstaged\n");
+      if (gitRecordsInodes) {
+        assert.deepStrictEqual((yield* fs.readDirectory(cwd)).toSorted(), [
+          ".git",
+          ".gitignore",
+          "data-v2",
+          "file.txt",
+        ]);
+      }
     }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 
