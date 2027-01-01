@@ -233,14 +233,7 @@ function AudioChip(props: AudioPreviewProps) {
                 : gt`Play recording`
           }
         >
-          <Control
-            className={cn(
-              "size-4",
-              !props.failed && "fill-current",
-              !playing && !props.failed && "ml-0.5",
-            )}
-            aria-hidden
-          />
+          <Control className={cn("size-4", !props.failed && "fill-current")} aria-hidden />
         </button>
         <span className="relative flex h-8 min-w-0 flex-1 items-center justify-between rounded-sm has-focus-visible:outline-2">
           {waveformBars.map((id, i) => (
