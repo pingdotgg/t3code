@@ -14,8 +14,7 @@ import { voiceInputAtom } from "../voice-input/VoiceInputProvider";
 import { createVoiceInputTarget } from "../voice-input/voiceInputSession";
 
 const voice = vi.hoisted(() => ({
-  finish: undefined as ((transcript: string) => void) | undefined,
-  fail: undefined as ((error: Error) => void) | undefined,
+  attempt: Promise.withResolvers<PromiseWithResolvers<string>>(),
 }));
 
 vi.mock("../../native/voiceTranscription", () => ({ getLocalVoiceTranscriber: vi.fn() }));
@@ -39,11 +38,11 @@ vi.mock("../voice-input/voiceDestination", async () => {
       transcriber: {
         prepare: async () => ({
           locale: "en-US",
-          transcribe: () =>
-            new Promise<string>((resolve, reject) => {
-              voice.finish = resolve;
-              voice.fail = reject;
-            }),
+          transcribe: () => {
+            const transcription = Promise.withResolvers<string>();
+            voice.attempt.resolve(transcription);
+            return transcription.promise;
+          },
         }),
       },
     }),
@@ -204,9 +203,11 @@ describe("runAppUpdateCheck", () => {
 
   it("holds a rollback until dictation is saved", async () => {
     const rollback = { isAvailable: false, isNew: false, isRollBackToEmbedded: true };
+    const reloaded = Promise.withResolvers<void>();
     const client = makeUpdateClient({
       checkForUpdateAsync: vi.fn(async () => rollback),
       fetchUpdateAsync: vi.fn(async () => rollback),
+      reloadAsync: vi.fn(async () => reloaded.resolve()),
     });
     const { backgroundCallbacks, environment } = makeUpdateEnvironment({
       hasUnsavedDictation: vi.fn(async () => false).mockResolvedValueOnce(true),
@@ -216,7 +217,8 @@ describe("runAppUpdateCheck", () => {
     expect(client.reloadAsync).not.toHaveBeenCalled();
 
     backgroundCallbacks[0]!();
-    await vi.waitFor(() => expect(client.reloadAsync).toHaveBeenCalledOnce());
+    await reloaded.promise;
+    expect(client.reloadAsync).toHaveBeenCalledOnce();
   });
 
   it("coalesces overlapping launch and manual checks", async () => {
@@ -276,22 +278,25 @@ describe("a downloaded update and dictation", () => {
     { name: "while transcribing", failFirst: false },
     { name: "with a failed recording kept for Retry", failFirst: true },
   ])("keeps the transcript when the app is left $name", async ({ failFirst }) => {
-    voice.finish = undefined;
+    voice.attempt = Promise.withResolvers();
+    const reloaded = Promise.withResolvers<void>();
+    let listenerAdded = Promise.withResolvers<void>();
     const listeners = new Set<(state: AppStateStatus) => void>();
     vi.mocked(AppState.addEventListener).mockImplementation((_type, listener) => {
       listeners.add(listener as (state: AppStateStatus) => void);
+      listenerAdded.resolve();
       return { remove: () => listeners.delete(listener as (state: AppStateStatus) => void) };
     });
-    const moveTo = async (state: AppStateStatus) => {
+    const moveTo = (state: AppStateStatus) => {
       AppState.currentState = state;
       for (const listener of Array.from(listeners)) listener(state);
-      await vi.dynamicImportSettled();
     };
     let draft = "Check";
     const draftsAtReload: string[] = [];
     const client = makeAvailableUpdateClient({
       reloadAsync: vi.fn(async () => {
         draftsAtReload.push(draft);
+        reloaded.resolve();
       }),
     });
     await runAppUpdateCheck({ client, deferral: createAppUpdateDeferral() });
@@ -306,25 +311,28 @@ describe("a downloaded update and dictation", () => {
       ),
     );
     let stopped = session.controller.stop();
-    await vi.waitFor(() => expect(voice.finish).toBeDefined());
+    let transcription = await voice.attempt.promise;
     if (failFirst) {
-      voice.fail!(new Error("offline"));
+      transcription.reject(new Error("offline"));
       await stopped;
     }
 
-    await moveTo("background");
+    listenerAdded = Promise.withResolvers();
+    moveTo("background");
+    // A postponed update listens for the next background.
+    await Promise.race([listenerAdded.promise, reloaded.promise]);
     if (failFirst) {
-      await moveTo("active");
-      voice.finish = undefined;
+      moveTo("active");
+      voice.attempt = Promise.withResolvers();
       stopped = session.retry();
-      await vi.waitFor(() => expect(voice.finish).toBeDefined());
+      transcription = await voice.attempt.promise;
     }
-    voice.finish!("the schedule");
+    transcription.resolve("the schedule");
     await stopped;
-    await moveTo("active");
-    await moveTo("background");
+    moveTo("active");
+    moveTo("background");
 
-    await vi.waitFor(() => expect(client.reloadAsync).toHaveBeenCalled());
+    await reloaded.promise;
     expect(draftsAtReload).toEqual(["Check the schedule"]);
   });
 });
