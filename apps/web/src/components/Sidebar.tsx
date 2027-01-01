@@ -282,6 +282,7 @@ import { isSidebarUtilityPage } from "./sidebar/mainAppLocation";
 import { onNavigationBlocked } from "../lib/navigationBlockers";
 import { restoreFocusOnThreadReenter } from "../lib/terminalFocus";
 import { SidebarThreadHeader } from "./sidebar/SidebarThreadHeader";
+import { SidebarMachineActivity } from "./sidebar/SidebarMachineActivity";
 import { SidebarProjectScopeMenu } from "./sidebar/SidebarProjectScopeMenu";
 import {
   composerDraftHasUserContent,
@@ -3933,6 +3934,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               searchHighlight={searchHighlight}
               onClearSearch={clearThreadSearch}
             />
+            {showThreadList ? (
+              <SidebarMachineActivity
+                threads={allThreads}
+                excludedEnvironmentIds={excludedEnvironmentIds}
+                primaryEnvironmentId={primaryEnvironmentId}
+                machineByEnvironmentId={environmentMachineById}
+                onChangeEnvironmentFilter={changeEnvironmentFilter}
+              />
+            ) : null}
             {scopedProjectGroups.length > 0 && !showEmptyState ? (
               <div className="mt-1 flex px-2">
                 <SharedTooltipTrigger
