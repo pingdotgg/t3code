@@ -1,4 +1,5 @@
 import { useMessages, useLocale } from "gt-react-native";
+import { withDrawnEmptyListItems } from "@t3tools/client-runtime/user-message";
 import { memo, useMemo, useState } from "react";
 import { getFiletypeFromFileName } from "@pierre/diffs/utils/getFiletypeFromFileName";
 import { ScrollView, StyleSheet, Text as NativeText, View, type ColorValue } from "react-native";
@@ -185,7 +186,7 @@ export const ReviewCommentCard = memo(function ReviewCommentCard(props: {
       {props.comment.text.length > 0 ? (
         <View className="px-3 py-3">
           <SelectableMarkdownText
-            markdown={props.comment.text}
+            markdown={withDrawnEmptyListItems(props.comment.text)}
             userMessage={isUserAuthoredReviewComment(props.comment)}
             textStyle={markdownStyles.nativeTextStyle}
           />
