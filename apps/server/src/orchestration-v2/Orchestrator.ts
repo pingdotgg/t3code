@@ -19092,8 +19092,42 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     return nodes.some((node) => node.runId === resultRun.id);
   });
 
+  const childOwesBackgroundWake = Effect.fn("Orchestrator.childOwesBackgroundWake")(function* (
+    child: Pick<DelegatedChildControls, "thread"> & {
+      readonly providerThreads?: ReadonlyArray<OrchestrationV2ProviderThread>;
+    },
+    resultRun: OrchestrationV2Run,
+    taskCancelled: boolean,
+  ) {
+    if (
+      taskCancelled ||
+      runOutcome(resultRun) !== "completed" ||
+      resultRun.providerThreadId === null
+    ) {
+      return false;
+    }
+    const owner =
+      child.providerThreads?.find((thread) => thread.id === resultRun.providerThreadId) ??
+      (yield* projectionStore
+        .getThreadRecords(child.thread.id, ["providerThreads"], {
+          providerThreadIds: [resultRun.providerThreadId],
+        })
+        .pipe(
+          Effect.map(({ providerThreads }) => providerThreads[0]),
+          Effect.orElseSucceed(() => undefined),
+        ));
+    if (owner?.providerSessionId == null) return false;
+    const live = Option.getOrUndefined(
+      yield* providerSessions
+        .get(owner.providerSessionId, { touchActivity: false })
+        .pipe(Effect.orElseSucceed(() => Option.none())),
+    );
+    return live?.owesBackgroundWake === undefined ? false : yield* live.owesBackgroundWake(owner);
+  });
+
   const childAwaitsFollowUp = (
     child: Pick<DelegatedChildControls, "thread" | "runs" | "turnItems"> & {
+      readonly providerThreads?: ReadonlyArray<OrchestrationV2ProviderThread>;
       readonly runtimeRequests?: ReadonlyArray<OrchestrationV2RuntimeRequest>;
     },
     runs: ReadonlyArray<OrchestrationV2Run>,
@@ -19117,21 +19151,27 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       Effect.flatMap((waiting) =>
         waiting
           ? Effect.succeed(true)
-          : Effect.findFirst(
-              child.runs.filter(
-                (run) =>
-                  run.id !== settledContinuationOf &&
-                  (runIds.has(run.id)
-                    ? run.id === resultRun.id || runRanAfter(run, resultRun)
-                    : carriesAwaitedWorkOf(run, (runId) => runIds.has(runId))),
+          : childOwesBackgroundWake(child, resultRun, taskCancelled).pipe(
+              Effect.flatMap((owesWake) =>
+                owesWake
+                  ? Effect.succeed(true)
+                  : Effect.findFirst(
+                      child.runs.filter(
+                        (run) =>
+                          run.id !== settledContinuationOf &&
+                          (runIds.has(run.id)
+                            ? run.id === resultRun.id || runRanAfter(run, resultRun)
+                            : carriesAwaitedWorkOf(run, (runId) => runIds.has(runId))),
+                      ),
+                      awaitsRestartContinuation,
+                    ).pipe(
+                      Effect.map((pending) => {
+                        if (Option.isNone(pending)) return false;
+                        onPendingContinuation?.(pending.value);
+                        return true;
+                      }),
+                    ),
               ),
-              awaitsRestartContinuation,
-            ).pipe(
-              Effect.map((pending) => {
-                if (Option.isNone(pending)) return false;
-                onPendingContinuation?.(pending.value);
-                return true;
-              }),
             ),
       ),
     );
