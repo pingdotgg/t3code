@@ -151,10 +151,11 @@ export function ComposerInlineControl(props: {
             className={cn(
               "min-w-0 shrink",
               // Its gap goes with it, or an empty suffix would still take room from the label.
-              props.keepsLabelWhole && "-ml-2 shrink-[1000] overflow-hidden pl-2",
+              props.keepsLabelWhole && "-ml-2 shrink-[1000] overflow-hidden",
             )}
           >
-            {props.suffix}
+            {/* Padding never shrinks, so it sits inside the part that clips. */}
+            <View className={props.keepsLabelWhole ? "pl-2" : undefined}>{props.suffix}</View>
           </View>
         ) : null}
         {props.iconOnly ? null : props.trailing}
