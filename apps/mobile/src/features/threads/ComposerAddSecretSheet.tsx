@@ -156,7 +156,7 @@ export function ComposerAddSecretSheet(props: {
                 selected={source === null}
                 disabled={saving}
                 onPress={() => {
-                  if (source === null) return;
+                  if (sourceId === null) return;
                   setSourceId(null);
                   setReference("");
                   setError(null);

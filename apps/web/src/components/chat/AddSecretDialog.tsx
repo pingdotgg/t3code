@@ -131,7 +131,7 @@ export function AddSecretDialog(props: {
                     sources={sources}
                     label={valueLabel}
                     onValueChange={(next) => {
-                      if (next === (source?.id ?? null)) return;
+                      if (next === sourceId) return;
                       setSourceId(next);
                       setRevealed(false);
                       setReference("");

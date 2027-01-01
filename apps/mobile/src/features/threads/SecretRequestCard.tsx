@@ -244,7 +244,7 @@ function PendingSecretRequestForm(props: {
             selected={source === null}
             disabled={submitting}
             onPress={() => {
-              if (source === null) return;
+              if (sourceId === null) return;
               setSourceId(null);
               setReference("");
               setError(null);
