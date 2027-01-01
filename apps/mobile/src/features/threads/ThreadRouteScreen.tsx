@@ -125,6 +125,7 @@ import type {
   ThreadStructure,
   ThreadStructureVisibleTurnItem,
 } from "@t3tools/client-runtime/state/models";
+import { runEndedOnBlockedGoal } from "@t3tools/client-runtime/state/thread-settled";
 import { resolveMergeBackTargetThreadId } from "@t3tools/client-runtime/state/thread-relationships";
 import { resolveProjectDisplayTitle } from "@t3tools/client-runtime/state/project-grouping";
 import { scratchProjectDefaultLabel } from "@t3tools/client-runtime/state/scratch-project-title";
@@ -799,6 +800,7 @@ function ThreadRouteContent(
     shellPendingUserInput: selectedThread?.hasPendingUserInput === true,
     working: composer.activeWorkStartedAt !== null || composer.isCompacting,
     run: composer.selectedThreadAnnouncedRun,
+    blockedGoal: selectedThread !== null && runEndedOnBlockedGoal(selectedThread),
     detailBehind: composer.selectedThreadDetailBehindShell,
   });
   const interruptThreadTurn = useAtomCommand(threadEnvironment.interruptTurn, "thread interrupt");

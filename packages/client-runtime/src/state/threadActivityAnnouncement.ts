@@ -25,6 +25,8 @@ export interface ThreadActivitySnapshot {
   readonly requestId: string | null;
   readonly runId: RunId | null;
   readonly runStatus: OrchestrationV2RunStatus | null;
+  /** See runEndedOnBlockedGoal. */
+  readonly blockedGoal?: boolean;
 }
 
 export interface ThreadAnnouncementMemory {
@@ -56,10 +58,11 @@ const STARTING_RUN_STATUSES: ReadonlySet<OrchestrationV2RunStatus | null> = new 
 export function runOutcomeText(
   status: OrchestrationV2RunStatus | null,
   resolve: M = mSource,
+  blockedGoal = false,
 ): string | null {
   switch (status) {
     case "completed":
-      return resolve(THREAD_STATUS_TEXT.done);
+      return resolve(blockedGoal ? THREAD_STATUS_TEXT.input : THREAD_STATUS_TEXT.done);
     case "failed":
       return resolve(THREAD_STATUS_TEXT.failed);
     case "interrupted":
@@ -161,7 +164,7 @@ export function nextThreadAnnouncement(
   }
 
   // Work can stop a moment before the run settles; the ending waits for the run.
-  const outcome = runOutcomeText(next.runStatus, resolve);
+  const outcome = runOutcomeText(next.runStatus, resolve, next.blockedGoal);
   if (turnRunId === null) {
     // A run that settled unseen is history too, or the next failed send would claim it.
     const settledRunId = outcome === null ? previous.settledRunId : next.runId;

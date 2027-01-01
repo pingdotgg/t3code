@@ -310,6 +310,8 @@ export const layer: Layer.Layer<
     const usageLimitResets = yield* UsageLimitResetFallback;
     const scope = yield* Effect.scope;
     const completedTurnAnalytics = new Set<string>();
+    // Goals known to be stored as blocked, so further updates of one block read nothing.
+    const blockedGoals = new Set<ProviderThreadId>();
     // Events built here pass the domain schema; events assembled elsewhere (rewind retirements) do not.
     const decodedEvents = new WeakSet<OrchestrationV2DomainEvent>();
     // When each open provider turn first produced reasoning, a plan or text, for `ttftMs`.
@@ -1294,12 +1296,13 @@ export const layer: Layer.Layer<
               ),
               (effect) => {
                 const { event } = input;
-                if (
-                  event.type !== "provider_thread.updated" ||
-                  event.providerThread.goal?.status !== "blocked"
-                )
+                if (event.type !== "provider_thread.updated") return effect;
+                const { id, appThreadId, goal } = event.providerThread;
+                if (goal?.status !== "blocked") {
+                  blockedGoals.delete(id);
                   return effect;
-                const { id, appThreadId } = event.providerThread;
+                }
+                if (blockedGoals.has(id)) return effect;
                 const threadId = appThreadId ?? input.threadId;
                 // Only the change to blocked wakes: later updates of the same block must not end
                 // a snooze the user chose since.
@@ -1319,11 +1322,9 @@ export const layer: Layer.Layer<
                       Effect.mapError(publishError),
                     );
                   const storedEvents = yield* effect;
-                  if (
-                    storedEvents.length === 0 ||
-                    stored?.providerThreads[0]?.goal?.status === "blocked"
-                  )
-                    return storedEvents;
+                  if (storedEvents.length === 0) return storedEvents;
+                  blockedGoals.add(id);
+                  if (stored?.providerThreads[0]?.goal?.status === "blocked") return storedEvents;
                   const woken = yield* wakeOnBlockedGoal(input, threadId).pipe(
                     Effect.mapError(publishError),
                   );

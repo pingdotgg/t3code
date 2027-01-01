@@ -1,5 +1,8 @@
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
-import { effectiveSnoozed } from "@t3tools/client-runtime/state/thread-settled";
+import {
+  effectiveSnoozed,
+  runEndedOnBlockedGoal,
+} from "@t3tools/client-runtime/state/thread-settled";
 import { isListedThreadLineage } from "@t3tools/contracts/orchestrationV2";
 import type { AnyRouter } from "@tanstack/react-router";
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
@@ -55,6 +58,7 @@ export function startBackgroundThreadAnnouncements(
         ...resolveBackgroundThreadRequest(thread),
         runId: thread.latestRun?.runId ?? null,
         runStatus: resolveBackgroundThreadRunStatus(thread),
+        blockedGoal: runEndedOnBlockedGoal(thread),
         activeRunId: thread.runtime?.activeRunId ?? null,
         snoozed: effectiveSnoozed(thread, { now }),
       });

@@ -23,6 +23,7 @@ import {
   announcedRun,
   isDetailBehindShell,
 } from "@t3tools/client-runtime/state/thread-activity-announcement";
+import { runEndedOnBlockedGoal } from "@t3tools/client-runtime/state/thread-settled";
 import {
   deriveAvailableRevertTurnCounts,
   presentThreadShellFromProjection,
@@ -4413,6 +4414,9 @@ export default function ChatView(props: ChatViewProps) {
                   runs={serverProjection?.runs ?? []}
                   latestRun={activeActivityRun}
                   announcedRun={announcedRun(activeActivityRun, serverProjection?.runs ?? [])}
+                  blockedGoal={
+                    activeThreadShell !== null && runEndedOnBlockedGoal(activeThreadShell)
+                  }
                   detailBehindShell={isDetailBehindShell(
                     activeLatestRun,
                     activeThreadShell?.latestRun ?? null,

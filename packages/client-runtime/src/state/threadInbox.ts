@@ -20,7 +20,7 @@ type WorkingThreadInput = Pick<
   | "runtime"
   | "remoteWorking"
 > &
-  Partial<Pick<EnvironmentThreadShell, "goal">>;
+  Partial<Pick<EnvironmentThreadShell, "goal" | "settledOverride">>;
 
 export function isThreadWorking(thread: WorkingThreadInput): boolean {
   if ((thread.pendingGuestMessageCount ?? 0) > 0) return false;

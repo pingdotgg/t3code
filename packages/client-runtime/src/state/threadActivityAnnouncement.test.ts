@@ -59,6 +59,12 @@ describe("nextThreadAnnouncement", () => {
       ]),
     ).toEqual(["Needs approval", "Needs your input", "Done"]);
   });
+
+  it("asks for the user instead of saying done when a run ends on a blocked goal", () => {
+    expect(speak([busy(), { ...idle(secondRun, "completed"), blockedGoal: true }])).toEqual([
+      "Needs your input",
+    ]);
+  });
 });
 
 describe("offeredPromptSuggestion", () => {

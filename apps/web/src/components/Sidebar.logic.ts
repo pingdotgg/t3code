@@ -897,6 +897,7 @@ type ThreadStatusInput = Pick<
   | "remoteWorking"
 > & {
   goal?: SidebarThreadSummary["goal"];
+  settledOverride?: SidebarThreadSummary["settledOverride"];
   lastVisitedAt?: string | null | undefined;
   pendingBackgroundTasks?: SidebarThreadSummary["pendingBackgroundTasks"] | undefined;
   source?:

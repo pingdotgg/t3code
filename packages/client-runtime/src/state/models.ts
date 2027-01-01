@@ -322,7 +322,9 @@ export function shellRuntime(thread: OrchestrationV2ThreadShell): ThreadRuntimeS
     // These need the user now, whatever still runs.
     thread.status !== "failed" &&
     // Keep the live run visible when the provider still reports its previous blocked goal.
-    (thread.goal?.status !== "blocked" || blockedGoalNeedsAttention(thread)) &&
+    (thread.goal?.status !== "blocked" ||
+      thread.settledOverride === "settled" ||
+      blockedGoalNeedsAttention(thread)) &&
     !hasUnseenPermissionDenial({
       source: thread,
       latestRun: { completedAt: nullableIso(thread.latestRunCompletedAt ?? null) },

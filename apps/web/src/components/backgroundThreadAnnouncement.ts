@@ -5,6 +5,7 @@ import {
   monitorHoldsWakeCompletion,
 } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 
+import { runEndedOnBlockedGoal } from "@t3tools/client-runtime/state/thread-settled";
 import { mSource, msg } from "gt-react";
 
 import type { MessageResolver } from "../i18n/messages";
@@ -22,6 +23,8 @@ export interface BackgroundThreadSnapshot {
   readonly requestId: string | null;
   readonly runId: RunId | null;
   readonly runStatus: OrchestrationV2RunStatus | null;
+  /** See runEndedOnBlockedGoal. */
+  readonly blockedGoal: boolean;
   /** The run doing work now, which can be older than a queued run cancelled while it ran. */
   readonly activeRunId: RunId | null;
   /** A snoozed thread stays hidden until its timer, so it stays quiet too. */
@@ -48,6 +51,9 @@ export function resolveBackgroundThreadRequest(
 /** Suppresses Done announcements for stopped or quiet runs, awaited background work, and monitor wakes. */
 export function resolveBackgroundThreadRunStatus(thread: {
   readonly latestRun: { readonly status: OrchestrationV2RunStatus } | null;
+  readonly goal?: SidebarThreadSummary["goal"];
+  readonly runtime?: SidebarThreadSummary["runtime"];
+  readonly settledOverride?: SidebarThreadSummary["settledOverride"];
   readonly pendingBackgroundTasks: SidebarThreadSummary["pendingBackgroundTasks"];
   readonly source: Pick<
     SidebarThreadSummary["source"],
@@ -58,6 +64,8 @@ export function resolveBackgroundThreadRunStatus(thread: {
   >;
 }): OrchestrationV2RunStatus | null {
   const status = thread.latestRun?.status ?? null;
+  // A blocked goal needs the user now, whatever still runs.
+  if (runEndedOnBlockedGoal(thread)) return status;
   if (
     status === "completed" &&
     (thread.source.latestRunStopRequested === true ||
@@ -93,7 +101,7 @@ export function nextBackgroundThreadAnnouncement(
   const announcements: string[] = [];
   for (const thread of threads) {
     const before = previous.get(thread.key);
-    const outcome = runOutcomeText(thread.runStatus, resolve);
+    const outcome = runOutcomeText(thread.runStatus, resolve, thread.blockedGoal);
     const settled = outcome !== null || thread.runStatus === "rolled_back";
     memory.set(thread.key, {
       request: thread.request,

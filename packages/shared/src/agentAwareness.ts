@@ -233,7 +233,6 @@ function resolveThreadAwarenessPhaseV2(
   }
   if (
     thread.lineage.sideChat !== true &&
-    thread.settledOverride !== "settled" &&
     thread.status !== "failed" &&
     // A run the user stopped, or a scheduled check that said nothing, asks for nothing new.
     thread.latestRunStopRequested !== true &&

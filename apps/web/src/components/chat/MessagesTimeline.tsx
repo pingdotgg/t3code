@@ -323,6 +323,8 @@ interface MessagesTimelineProps {
   announcedRun?: { readonly runId: RunId; readonly status: TimelineLatestRun["status"] } | null;
   /** See isDetailBehindShell. */
   detailBehindShell?: boolean;
+  /** See runEndedOnBlockedGoal. */
+  blockedGoal?: boolean;
   runningRunId?: RunId | null;
   turnDiffSummaries: ReadonlyArray<TurnDiffSummary>;
   routeThreadKey: string;
@@ -468,6 +470,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   latestRun,
   announcedRun = null,
   detailBehindShell = false,
+  blockedGoal = false,
   runningRunId = null,
   turnDiffSummaries,
   routeThreadKey,
@@ -1637,6 +1640,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
       runId={announcedRun?.runId ?? null}
       runStatus={announcedRun?.status ?? null}
       detailBehind={detailBehindShell}
+      blockedGoal={blockedGoal}
       level={screenReaderAnnouncements}
       entries={screenReaderAnnouncements === "status" ? EMPTY_TIMELINE_ENTRIES : timelineEntries}
       workspaceRoot={workspaceRoot}

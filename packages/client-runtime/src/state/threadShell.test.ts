@@ -652,6 +652,13 @@ describe("v2 thread shell lists", () => {
     });
     expect(effectiveSnoozed(snoozed, { now: "2026-12-07T12:00:00.000Z" })).toBe(true);
     expect(resolveThreadListRowStatus(presentThreadShell(environmentId, thread))).toBe("action");
+    const dismissed = presentThreadShell(environmentId, {
+      ...thread,
+      pendingBackgroundTasks: [],
+      settledOverride: "settled",
+      settledAt: DateTime.makeUnsafe("2026-12-07T11:30:00.000Z"),
+    });
+    expect(resolveThreadListRowStatus(dismissed)).toBe("ready");
     const followUp = presentThreadShell(environmentId, {
       ...thread,
       activeRunId: RunId.make("follow-up"),

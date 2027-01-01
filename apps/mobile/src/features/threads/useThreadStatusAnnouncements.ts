@@ -26,7 +26,10 @@ export function useThreadStatusAnnouncements({
   shellPendingUserInput,
   working,
   run,
+  blockedGoal,
 }: ThreadActivityInput & {
+  /** See runEndedOnBlockedGoal. */
+  readonly blockedGoal: boolean;
   /** Null when nothing should be announced, such as a provider subagent's thread. */
   readonly threadKey: string | null;
   /** The thread's title, said after each status when another thread is on screen beside it. */
@@ -64,7 +67,11 @@ export function useThreadStatusAnnouncements({
       working,
       run: runId === null || runStatus === null ? null : { runId, status: runStatus },
     });
-    const next = nextThreadAnnouncement(previous?.announcement ?? null, activity.snapshot, m);
+    const next = nextThreadAnnouncement(
+      previous?.announcement ?? null,
+      { ...activity.snapshot, blockedGoal },
+      m,
+    );
     memoryRef.current = { threadKey: activeKey, activity, announcement: next.memory };
     // Queued, like the web's polite region, so VoiceOver doesn't cut off what it is reading.
     if (next.announcement !== null) {
@@ -85,5 +92,6 @@ export function useThreadStatusAnnouncements({
     working,
     runId,
     runStatus,
+    blockedGoal,
   ]);
 }

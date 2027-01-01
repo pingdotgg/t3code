@@ -15,12 +15,33 @@ import type { M } from "gt-i18n";
 export function threadHasBlockedGoal(thread: {
   readonly goal?: EnvironmentThreadShell["goal"];
   readonly runtime?: { readonly status: string; readonly activeRunId?: RunId | null } | null;
+  readonly settledOverride?: EnvironmentThreadShell["settledOverride"];
 }): boolean {
   return (
     thread.goal?.status === "blocked" &&
     // A failed run already needs the user, and its row says why.
     thread.runtime?.status !== "failed" &&
-    blockedGoalNeedsAttention({ goal: thread.goal, ...thread.runtime })
+    blockedGoalNeedsAttention({
+      goal: thread.goal,
+      settledOverride: thread.settledOverride ?? null,
+      ...thread.runtime,
+    })
+  );
+}
+
+/** The latest run ended on a blocked goal, so its ending asks for the user instead of being done. */
+export function runEndedOnBlockedGoal(
+  thread: Parameters<typeof threadHasBlockedGoal>[0] & {
+    readonly source: Pick<
+      EnvironmentThreadShell["source"],
+      "latestRunQuiet" | "latestRunStopRequested"
+    >;
+  },
+): boolean {
+  return (
+    threadHasBlockedGoal(thread) &&
+    thread.source.latestRunStopRequested !== true &&
+    thread.source.latestRunQuiet !== true
   );
 }
 
