@@ -1143,15 +1143,15 @@ describe("PullRequestSyncReactor", () => {
       linked: [124],
     },
     {
-      name: "nothing when a quoted variable reads an existing one before falling back to a create",
+      name: "nothing when a quoted variable reads the branch's pull request before falling back to a create",
       input:
-        'PR_URL="$(gh pr view \'124\' --json url -q .url || gh pr create --fill)" && echo "$PR_URL"',
+        'PR_URL="$(gh pr view --json url -q .url 2>/dev/null || gh pr create --fill)" && echo "$PR_URL"',
       output: "https://github.com/owner/repository/pull/124",
       linked: [],
     },
     {
       name: "nothing when a hidden create runs beside a quoted read of an existing one",
-      input: 'echo "$(gh pr create --fill >/dev/null)" "$(gh pr view 124 --json url -q .url)"',
+      input: 'echo "$(gh pr create --fill >/dev/null)" "$(gh pr view other --json url -q .url)"',
       output: "https://github.com/owner/repository/pull/124",
       linked: [],
     },
