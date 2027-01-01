@@ -204,6 +204,49 @@ it.effect("dispatches exactly the rendered prompt and logs the delivery", () =>
   ),
 );
 
+it.effect("marks only truncated webhook history and sends the full prompt", () => {
+  const workers = new Map<string, Effect.Effect<void>>();
+  return withService(
+    ({ service, launches }) =>
+      Effect.gen(function* () {
+        const marker = "\n\n[truncated]";
+        const exact = "a".repeat(65_536);
+        const prefix = exact.slice(0, -marker.length);
+        const beforeEmoji = prefix.slice(0, -1);
+        for (const { prompt, expected, coalesce } of [
+          { prompt: exact, expected: exact, coalesce: false },
+          { prompt: exact + "!", expected: prefix + marker, coalesce: false },
+          {
+            prompt: beforeEmoji + "😀 END-OF-PROMPT",
+            expected: beforeEmoji + marker,
+            coalesce: true,
+          },
+        ]) {
+          const dedupe = coalesce
+            ? { coalesceKey: "{{headers.content-type}}", coalesceWindowSeconds: 10 }
+            : undefined;
+          const { task } = yield* service.upsert(
+            yield* webhookTaskInput({ prompt, schedule: { type: "webhook", dedupe } }),
+          );
+          const result = yield* service.triggerWebhook(requestFor(task));
+          if (result._tag !== "accepted") return assert.fail(result._tag);
+          if (coalesce) {
+            yield* TestClock.adjust("10 seconds");
+            yield* workers.get("webhook-coalescing")!;
+          }
+          assert.equal((yield* Queue.take(launches)).initialMessage!.text, prompt);
+          const { delivery } = yield* service.getWebhookDelivery({
+            id: task.id,
+            deliveryId: result.deliveryId,
+          });
+          assert.equal(delivery.renderedPrompt, expected);
+          assert.isFalse(delivery.bodyTruncated);
+        }
+      }),
+    { workers },
+  );
+});
+
 it("builds the relay hook URL from the managed tunnel's key, never the environment id", () => {
   const relayUrl = "https://relay.example.com/";
   assert.equal(
