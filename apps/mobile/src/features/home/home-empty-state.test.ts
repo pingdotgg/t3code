@@ -55,6 +55,19 @@ describe("home empty state", () => {
       { title: "Loading threads", loading: true, showsAddEnvironment: false },
     ],
     [
+      "names the host it cannot reach once an attempt failed",
+      workspaceState({
+        hasLoadedShellSnapshot: false,
+        hasReadyEnvironment: false,
+        hasConnectingEnvironment: true,
+        connectingEnvironments: [reconnecting],
+        connectionState: "reconnecting",
+        connectionError: RETAINED_FAILURE,
+      }),
+      0,
+      { title: "Can't connect to corex", loading: true, showsAddEnvironment: false },
+    ],
+    [
       "does not wait on retries while the device is offline",
       workspaceState({
         hasPendingShellSnapshot: true,
