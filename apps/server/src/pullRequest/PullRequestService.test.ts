@@ -1195,14 +1195,14 @@ it.effect.each([
             // The other read of the head dies as unused.
             ...(withPermissions
               ? {
-                  getViewerPermissions: () =>
+                  getViewerPermissions: ({ includeHead }) =>
                     Effect.succeed({
                       actions: ["merge"],
                       comment: true,
                       resolve: true,
                       verdicts: ["approve"],
                       requestReviewers: true,
-                      headSha: head,
+                      ...(includeHead === true ? { headSha: head } : {}),
                     }),
                 }
               : {
@@ -1452,6 +1452,7 @@ it.effect("stops new reads only for shared rate limits and leaves manual actions
   Effect.gen(function* () {
     let listCalls = 0;
     let actionCalls = 0;
+    let headReads = 0;
     const headSha = "0a1b2c3d4e5f60718293a4b5c6d7e8f901234567";
     const service = yield* makeService({
       projects: [
@@ -1459,14 +1460,17 @@ it.effect("stops new reads only for shared rate limits and leaves manual actions
       ],
       providers: [
         fakePullRequestProvider(SourceControlProviderKind.make("github"), {
-          getViewerPermissions: () =>
-            Effect.succeed({
-              actions: ["close", "merge"],
-              comment: true,
-              resolve: true,
-              verdicts: [],
-              requestReviewers: true,
-              headSha,
+          getViewerPermissions: ({ includeHead }) =>
+            Effect.sync(() => {
+              if (includeHead === true) headReads += 1;
+              return {
+                actions: ["close", "merge"],
+                comment: true,
+                resolve: true,
+                verdicts: [],
+                requestReviewers: true,
+                headSha,
+              };
             }),
           listChangeRequests: () =>
             Effect.sync(() => {
@@ -1505,6 +1509,7 @@ it.effect("stops new reads only for shared rate limits and leaves manual actions
     assert.lengthOf(scoped.errors, 1);
     assert.strictEqual(listCalls, 2);
     assert.strictEqual(actionCalls, 1);
+    assert.strictEqual(headReads, 0);
     assert.lengthOf(first.errors, 1);
     assert.deepStrictEqual(
       paused.errors.map((error) => error.message),

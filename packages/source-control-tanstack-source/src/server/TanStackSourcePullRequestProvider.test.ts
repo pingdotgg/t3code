@@ -86,11 +86,28 @@ const RESPONSES: Record<string, unknown> = {
   "/user": { username: "alice" },
 };
 
+const MERGE_REFUSED = new TanStackSourceApi.TanStackSourceApiError({
+  operation: "merge",
+  host: HOST,
+  reason: "failed",
+  status: 409,
+  detail: "Not mergeable.",
+});
+
+const writes: Array<unknown> = [];
 const api = TanStackSourceApi.TanStackSourceApi.of({
-  request: (input) =>
-    input.path in RESPONSES
+  request: (input) => {
+    if (input.method !== undefined) {
+      writes.push([input.method, input.path, input.body]);
+      return input.path === "/repos/acme/web/pulls/43/merge" ||
+        input.path === "/repos/acme/web/pulls/44/merge"
+        ? Effect.fail(MERGE_REFUSED)
+        : Effect.succeed("{}");
+    }
+    return input.path in RESPONSES
       ? Effect.succeed(JSON.stringify(RESPONSES[input.path]))
-      : Effect.die(`unexpected ${input.path}`),
+      : Effect.die(`unexpected ${input.path}`);
+  },
   response: () => Effect.die("unexpected response read"),
 });
 
@@ -173,3 +190,37 @@ describe("TanStackSourcePullRequestProvider.getChangeRequestActivity", () => {
     }),
   );
 });
+
+it.effect("merges and approves the head already checked without reading it again", () =>
+  Effect.gen(function* () {
+    const input = { host: HOST, repository: "acme/web", number: 99, cwd: "/repo" };
+    const { runAction, submitReview } = yield* provider;
+    const expectedHeadSha = "e".repeat(40);
+    yield* runAction({ ...input, action: "merge", expectedHeadSha });
+    yield* submitReview({ ...input, verdict: "approve", body: "", comments: [], expectedHeadSha });
+    assert.deepStrictEqual(writes.splice(0), [
+      ["PUT", "/repos/acme/web/pulls/99/merge", { merge_method: "merge", sha: expectedHeadSha }],
+      ["POST", "/repos/acme/web/pulls/99/reviews", { verdict: "approved" }],
+    ]);
+  }),
+);
+
+it.effect("fails a refused merge only when nobody else merged it", () =>
+  Effect.gen(function* () {
+    const { runAction } = yield* provider;
+    const merge = (number: number, expectedHeadSha = MERGED_PULL.headSha) =>
+      runAction({
+        host: HOST,
+        repository: "acme/web",
+        number,
+        cwd: "/repo",
+        action: "merge",
+        expectedHeadSha,
+      });
+    yield* merge(MERGED_PULL.number);
+    // Somebody merged another head: the one asked for never landed.
+    const other = yield* Effect.flip(merge(MERGED_PULL.number, "e".repeat(40)));
+    assert.strictEqual(other.detail, MERGE_REFUSED.detail);
+    assert.strictEqual((yield* Effect.flip(merge(CLOSED_PULL.number))).operation, "merge");
+  }).pipe(Effect.ensuring(Effect.sync(() => writes.splice(0)))),
+);

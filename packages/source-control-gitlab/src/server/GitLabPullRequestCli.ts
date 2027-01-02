@@ -3074,12 +3074,9 @@ export const make = Effect.gen(function* () {
             // A rebase changes the source SHA, so wait for it before reading the merge guard.
             yield* executeMr("rebase");
           }
-          const refs = yield* getDiffRefs(input);
           // After a rebase, the head checked above is replaced by its rebased commits.
-          flags.push(
-            "--sha",
-            input.mergeMethod === "rebase" ? refs.headSha : (input.expectedHeadSha ?? refs.headSha),
-          );
+          const pinned = input.mergeMethod === "rebase" ? undefined : input.expectedHeadSha;
+          flags.push("--sha", pinned ?? (yield* getDiffRefs(input)).headSha);
           if (input.removeAgentCreditsOnMerge === true) {
             // Read after the SHA guard, so a push since then fails the merge instead of
             // merging commits whose credits these messages don't cover.

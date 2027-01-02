@@ -367,20 +367,37 @@ export const make = Effect.gen(function* () {
   const merge = Effect.fn("TanStackSourcePullRequestProvider.merge")(function* (
     input: Parameters<PullRequestProviderApi["runAction"]>[0],
   ) {
-    const pull = yield* readPull("merge", input);
-    if (pull.state === "merged") return;
-    const sha = input.expectedHeadSha ?? pull.headSha;
-    if (sha === null)
-      return yield* failure(
-        "merge",
-        "TanStack Source has not reported the pull request's head yet.",
-      );
+    let sha = input.expectedHeadSha;
+    if (sha === undefined) {
+      const pull = yield* readPull("merge", input);
+      if (pull.state === "merged") return;
+      if (pull.headSha === null)
+        return yield* failure(
+          "merge",
+          "TanStack Source has not reported the pull request's head yet.",
+        );
+      sha = pull.headSha;
+    }
     const path = yield* pullPath("merge", input);
     yield* send("merge", input, {
       method: "PUT",
       path: `${path}/merge`,
       body: { merge_method: input.mergeMethod === "squash" ? "squash" : "merge", sha },
-    });
+    }).pipe(
+      // Somebody else may have merged this head since it was checked, which is no failure.
+      Effect.catchTags({
+        PullRequestProviderError: (error) =>
+          error.reason === "rate-limited"
+            ? Effect.fail(error)
+            : readPull("merge", input).pipe(
+                Effect.mapError(() => error),
+                Effect.filterOrFail(
+                  (pull) => pull.state === "merged" && pull.headSha === sha,
+                  () => error,
+                ),
+              ),
+      }),
+    );
   });
 
   const provider: PullRequestProviderApi = {
@@ -899,8 +916,10 @@ export const make = Effect.gen(function* () {
     }),
 
     submitReview: Effect.fn("TanStackSourcePullRequestProvider.submitReview")(function* (input) {
-      const pull = yield* readPull("submitReview", input);
-      if (input.comments.length > 0 && pull.headSha === null)
+      const headSha =
+        input.expectedHeadSha ??
+        (input.comments.length === 0 ? null : (yield* readPull("submitReview", input)).headSha);
+      if (input.comments.length > 0 && headSha === null)
         return yield* failure(
           "submitReview",
           "TanStack Source has not reported the pull request's head, which line comments pin to.",
@@ -920,9 +939,7 @@ export const make = Effect.gen(function* () {
           ...(input.comments.length === 0
             ? {}
             : {
-                comments: input.comments.map((comment) =>
-                  Json.toReviewComment(comment, pull.headSha!),
-                ),
+                comments: input.comments.map((comment) => Json.toReviewComment(comment, headSha!)),
               }),
         },
       });

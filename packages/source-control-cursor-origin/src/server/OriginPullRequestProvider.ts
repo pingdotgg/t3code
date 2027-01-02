@@ -882,7 +882,17 @@ export const make = Effect.gen(function* () {
       );
     },
 
-    getViewerPermissions: () => Effect.succeed(VIEWER_PERMISSIONS),
+    getViewerPermissions: (input) =>
+      input.includeHead === true
+        ? Cache.invalidate(pulls, pullKey(input)).pipe(
+            Effect.andThen(getPull(input)),
+            Effect.mapError(fail("getViewerPermissions")),
+            Effect.map((pullRequest) => ({
+              ...VIEWER_PERMISSIONS,
+              headSha: pullRequest.head.sha,
+            })),
+          )
+        : Effect.succeed(VIEWER_PERMISSIONS),
 
     // A version's patch never changes, and the files read counts five times against the rate limit, so
     // a patch is kept by the commits it compares; the pull request read that names them is the

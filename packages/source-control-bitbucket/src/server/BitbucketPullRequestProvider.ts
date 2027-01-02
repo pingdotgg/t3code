@@ -255,6 +255,7 @@ export const make = Effect.gen(function* () {
     servesHost,
     unavailableRequirement: UNAVAILABLE_REQUIREMENT,
     readsPublicHostWithoutCheckout: true,
+    readersMayComment: true,
 
     getViewer: () => api.getViewer().pipe(Effect.mapError(fail("getViewer"))),
 
@@ -390,9 +391,16 @@ export const make = Effect.gen(function* () {
     },
 
     getViewerPermissions: (input) =>
-      api.getRepositoryPermission({ repository: input.repository }).pipe(
+      // The head comes last: approve and merge name no commit, so a push must not slip in between.
+      Effect.all([
+        api.getRepositoryPermission({ repository: input.repository }),
+        input.includeHead === true ? api.getPullRequest(input) : Effect.succeed(null),
+      ]).pipe(
         Effect.mapError(fail("getViewerPermissions")),
-        Effect.map((canWrite) => bitbucketViewerPermissions({ canWrite })),
+        Effect.map(([canWrite, pullRequest]) => ({
+          ...bitbucketViewerPermissions({ canWrite }),
+          headSha: pullRequest?.headSha,
+        })),
       ),
 
     // `/diff` returns the whole patch without pagination.

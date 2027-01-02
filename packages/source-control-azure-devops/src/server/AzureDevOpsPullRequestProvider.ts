@@ -547,7 +547,16 @@ export const make = Effect.gen(function* () {
         ),
       ),
 
-    getViewerPermissions: () => Effect.succeed(AZURE_DEVOPS_VIEWER_PERMISSIONS),
+    getViewerPermissions: (input) =>
+      input.includeHead === true
+        ? diffScope({ cwd: input.cwd, number: input.number }).pipe(
+            Effect.orElseSucceed(() => null),
+            Effect.map((scope) => ({
+              ...AZURE_DEVOPS_VIEWER_PERMISSIONS,
+              headSha: scope?.iterations.at(-1)?.headCommit,
+            })),
+          )
+        : Effect.succeed(AZURE_DEVOPS_VIEWER_PERMISSIONS),
 
     // `input.commit` is deliberately dropped: Azure states no commit list on a pull request, so
     // the Code tab has nothing to scope itself to and always asks for the whole change.
@@ -744,6 +753,12 @@ export const make = Effect.gen(function* () {
         })
         .pipe(
           Effect.mapError(fail("runAction")),
+          // Azure answers before the merge is done. Confirming it here takes one read; the caller
+          // would read the policies too. Without them, clients keep the checks they show.
+          Effect.filterOrElse(
+            (pullRequest) => input.action !== "merge" || pullRequest?.state === "merged",
+            (pullRequest) => readPullRequest(input).pipe(Effect.orElseSucceed(() => pullRequest)),
+          ),
           Effect.map(
             (pullRequest) =>
               pullRequest && {

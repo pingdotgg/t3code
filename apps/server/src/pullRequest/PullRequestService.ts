@@ -1600,22 +1600,34 @@ const make = Effect.gen(function* () {
     );
 
   // Access can change after page load; recheck every write.
-  const viewerPermissionsOf = (
+  const viewerPermissionsOf = Effect.fnUntraced(function* (
     project: SupportedProject,
-    ref: PullRequestRef & { readonly threadId?: string },
+    ref: PullRequestRef & {
+      readonly threadId?: string;
+      readonly expectedHeadSha?: string | undefined;
+    },
     operation: string,
     includeUpdateBranch = false,
-  ) =>
-    project.api
+  ) {
+    const target = {
+      cwd: project.project.workspaceRoot,
+      repository: project.repository,
+      host: project.host,
+    };
+    const includeHead =
+      ref.expectedHeadSha !== undefined &&
+      project.api.admitsRead !== undefined &&
+      (yield* project.api.admitsRead(target));
+    return yield* project.api
       .getViewerPermissions({
-        cwd: project.project.workspaceRoot,
-        repository: project.repository,
-        host: project.host,
+        ...target,
         number: ref.number,
         includeUpdateBranch,
+        ...(includeHead ? { includeHead } : {}),
         ...(ref.threadId === undefined ? {} : { threadId: ref.threadId }),
       })
       .pipe(Effect.mapError(toPullRequestError(operation)));
+  });
 
   const decodeCursors = (
     cursors: PullRequestListInput["cursors"],

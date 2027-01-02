@@ -767,6 +767,7 @@ export const make = Effect.gen(function* () {
     kind: definition.kind,
     capabilities: CAPABILITIES,
     unavailableRequirement: { missing: BitbucketDataCenterApi.NOT_CONFIGURED },
+    readersMayComment: true,
 
     getViewer: ({ host }) =>
       requireHost(host).pipe(Effect.andThen(api.viewer), mapError("getViewer")),

@@ -167,6 +167,22 @@ it.effect("lists teams asked to review alongside people", () =>
   }),
 );
 
+it.effect("reviews the head already checked without reading it again", () =>
+  Effect.gen(function* () {
+    const writes: Array<{ path: string; body: unknown }> = [];
+    const provider = yield* fastForwardOnlyProvider(writes);
+    yield* provider.submitReview({
+      ...fastForwardOnly,
+      number: 404,
+      verdict: "approve",
+      body: "",
+      comments: [],
+      expectedHeadSha: "reviewed-head",
+    });
+    assert.include(writes[0]?.body, { event: "APPROVED", commit_id: "reviewed-head" });
+  }),
+);
+
 it.effect("schedules a squash merge for when checks succeed", () =>
   Effect.gen(function* () {
     const writes: Array<{ path: string; body: unknown }> = [];

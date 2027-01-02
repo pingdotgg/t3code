@@ -806,7 +806,7 @@ export const make = Effect.gen(function* () {
         body: { body: input.body },
       }),
     submitReview: Effect.fn("ForgejoPullRequestProvider.submitReview")(function* (input) {
-      const pr = yield* getPull(input);
+      const headSha = input.expectedHeadSha ?? (yield* getPull(input)).head.sha;
       yield* write({
         ...input,
         path: `${pullPath(input)}/reviews`,
@@ -819,7 +819,7 @@ export const make = Effect.gen(function* () {
                 ? "REQUEST_CHANGES"
                 : "COMMENT",
           body: input.body,
-          commit_id: input.expectedHeadSha ?? pr.head.sha,
+          commit_id: headSha,
           comments: input.comments.map((comment) => {
             const position = comment.position;
             const old =
