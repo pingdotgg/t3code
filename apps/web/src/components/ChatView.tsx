@@ -3205,6 +3205,7 @@ export default function ChatView(props: ChatViewProps) {
     hasPendingMergeBack(serverProjection?.thread.id, serverProjection?.contextTransfers);
   const compactThreadUnavailable =
     !canOperateThread ||
+    isProviderSubagent ||
     !activeThread ||
     !activeThreadHasCompactableConversation ||
     !activeProject ||
