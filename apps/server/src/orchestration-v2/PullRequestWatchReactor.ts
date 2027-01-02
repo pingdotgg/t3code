@@ -244,6 +244,7 @@ function planRead(
 
 // A push can supersede a read even when the previous push already cleared the checks.
 const checksBeforeOf = ({ watch }: WatchTarget) => ({
+  owedChecksBefore: Boolean(watch.owedChecks?.length),
   ...(watch.checksPending !== undefined && { checksPendingBefore: watch.checksPending }),
   ...(watch.pushedAt !== undefined && { pushedAtBefore: watch.pushedAt }),
 });
@@ -255,6 +256,7 @@ function watchesEqual(left: ThreadPullRequestWatch, right: ThreadPullRequestWatc
     left.failedChecks.join("\n") === right.failedChecks.join("\n") &&
     (left.failedAttemptIds ?? []).join("\n") === (right.failedAttemptIds ?? []).join("\n") &&
     left.passed === right.passed &&
+    left.checkCompletions === right.checkCompletions &&
     left.passedChecks.join("\n") === right.passedChecks.join("\n") &&
     (left.owedChecks ?? []).join("\n") === (right.owedChecks ?? []).join("\n") &&
     (left.awaitingApproval ?? []).join("\n") === (right.awaitingApproval ?? []).join("\n") &&

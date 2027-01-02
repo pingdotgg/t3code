@@ -101,6 +101,7 @@ export const ThreadPullRequestWatch = Schema.Struct({
    * ones passed early, or the failed ones while a failure keeps the required ones from passing.
    */
   owedChecks: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
+  checkCompletions: Schema.optional(NonNegativeInt),
   /** Reported approval holds keyed by workflow run URL, or check name when no run URL is known. */
   awaitingApproval: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
   remarksThrough: IsoDateTime,

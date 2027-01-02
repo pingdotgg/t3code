@@ -262,6 +262,7 @@ export function evaluatePullRequestWatch(
   let passedChecks = headMoved ? [] : watch.passedChecks;
   let owedChecks = headMoved ? [] : (watch.owedChecks ?? []);
   const owedBefore = owedChecks;
+  let checkCompletions = watch.checkCompletions;
   let awaitingApproval = headMoved ? [] : (watch.awaitingApproval ?? []);
   // A watch with no answer (saved before the field, or since a push) waits only while the clock
   // below runs.
@@ -359,13 +360,15 @@ export function evaluatePullRequestWatch(
     // Checks can start and finish between sweeps; a new name in the gate is news.
     const gateGrew = gateNames.some((name) => !told.includes(name));
     // Other checks still pending when required ones passed are owed one wake when all settle.
-    // Only those are owed, so later advisory churn never wakes. One turned required is gate news.
+    // A merge agent can also have seen a required check rerun on an already green head.
     const owed =
-      !gateFailed && told.length > 0
-        ? checks
-            .filter((check) => check.required !== true && owedChecks.includes(check.name))
-            .map((check) => check.name)
-        : [];
+      gateFailed || told.length === 0
+        ? []
+        : watch.until === "merged"
+          ? owedChecks
+          : checks
+              .filter((check) => check.required !== true && owedChecks.includes(check.name))
+              .map((check) => check.name);
     const settled =
       failed.length === 0 &&
       awaitingApproval.length === 0 &&
@@ -409,6 +412,9 @@ export function evaluatePullRequestWatch(
           failing: failed,
         });
       }
+    }
+    if (watch.until === "merged" && owedBefore.length > 0 && owedChecks.length === 0) {
+      checkCompletions = (checkCompletions ?? 0) + 1;
     }
     passed = passedNow;
     // Without required checks, told names add up, so a varying check list cannot wake twice.
@@ -532,6 +538,7 @@ export function evaluatePullRequestWatch(
       passed,
       passedChecks,
       owedChecks,
+      ...(checkCompletions !== undefined && { checkCompletions }),
       awaitingApproval,
       remarksThrough,
       remarkIds,

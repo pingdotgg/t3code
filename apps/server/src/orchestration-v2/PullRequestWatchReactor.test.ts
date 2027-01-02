@@ -997,6 +997,7 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
         yield* orchestrator.dispatch({
           type: "thread.pull-request.watch",
           commandId: CommandId.make("pr-watch-host-event-start"),
+          until: "merged",
           threadId,
           ...key,
           watching: true,
@@ -1012,6 +1013,7 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
         const events = yield* Queue.unbounded<void>();
         const following = yield* Deferred.make<void>();
         const detailReads = yield* Queue.unbounded<void>();
+        let holdRead: Effect.Effect<void> = Effect.void;
         let sharingReads = false;
         let feedSharedReads = false;
         let feedLanes: readonly [boolean, boolean] = [false, false];
@@ -1022,6 +1024,7 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
           layerWatchSource({
             detail: () =>
               Queue.offer(detailReads, undefined).pipe(
+                Effect.andThen(holdRead),
                 Effect.as({
                   ...watchedPullRequestDetail({
                     projectId,
@@ -1156,10 +1159,97 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
         yield* push("pr-watch-other-branch");
         checks = [
           { name: "lint", status: "success", description: null, url: null, required: true },
+          { name: "description", status: "success", description: null, url: null },
         ];
         yield* TestClock.adjust("2 minutes");
         yield* reactor.sweep;
         assert.isFalse((yield* watch)?.checksPending);
+
+        // A sweep that saw a pending job will sync without waking the agent.
+        yield* worker.drain();
+        const before = (yield* wakes).length;
+        const green = checks;
+        const release = yield* Deferred.make<void>();
+        holdRead = Deferred.await(release);
+        checks = [...green, { name: "bot", status: "pending", description: null, url: null }];
+        yield* Queue.clear(detailReads);
+        yield* orchestrator.dispatch({
+          type: "thread.pull-request-watch.checks-reopen",
+          commandId: CommandId.make("pr-watch-ci-rerun"),
+          threadId,
+        });
+        yield* Queue.take(detailReads);
+        // Only the agent sees the short description rerun while that sweep is in flight.
+        const active = yield* watch;
+        assert.isDefined(active);
+        const observed = {
+          ...key,
+          headSha,
+          startedAt: active.startedAt,
+          completions: active.checkCompletions ?? 0,
+          pending: ["description"],
+        };
+        checks = green;
+        yield* orchestrator.dispatch({
+          type: "thread.pull-request-watch.checks-reopen",
+          commandId: CommandId.make("pr-watch-observed-rerun"),
+          threadId,
+          observed,
+        });
+        yield* Deferred.succeed(release, undefined);
+        yield* reactor.sweep;
+        yield* reactor.sweep;
+        yield* worker.drain();
+        assert.lengthOf(yield* wakes, before + 1);
+        yield* orchestrator.dispatch({
+          type: "thread.pull-request-watch.checks-reopen",
+          commandId: CommandId.make("pr-watch-late-observation"),
+          threadId,
+          observed,
+        });
+        assert.deepEqual((yield* watch)?.owedChecks, []);
+        checks = [...green, { name: "job", status: "pending", description: null, url: null }];
+        yield* orchestrator.dispatch({
+          type: "thread.pull-request-watch.checks-reopen",
+          commandId: CommandId.make("pr-watch-next-workflow"),
+          threadId,
+          observed: { ...observed, completions: observed.completions + 1, pending: ["CI"] },
+        });
+        yield* reactor.sweep;
+        checks = [...green, { name: "job", status: "success", description: null, url: null }];
+        yield* reactor.sweep;
+        yield* worker.drain();
+        assert.lengthOf(yield* wakes, before + 2);
+
+        const lintRerun = { ...observed, completions: observed.completions + 2, pending: ["lint"] };
+        const observeLint = (id: string) =>
+          orchestrator.dispatch({
+            type: "thread.pull-request-watch.checks-reopen",
+            commandId: CommandId.make(id),
+            threadId,
+            observed: lintRerun,
+          });
+        checks = [
+          { name: "lint", status: "failure", description: null, url: null, required: true },
+          { name: "description", status: "pending", description: null, url: null },
+        ];
+        yield* observeLint("pr-watch-observed-lint");
+        yield* reactor.sweep;
+        assert.deepEqual((yield* watch)?.owedChecks, ["lint"]);
+        assert.equal((yield* watch)?.checkCompletions, lintRerun.completions);
+        checks = checks.map((check) =>
+          check.status === "pending" ? { ...check, status: "success" } : check,
+        );
+        yield* reactor.sweep;
+        assert.equal((yield* watch)?.checkCompletions, lintRerun.completions + 1);
+        checks = green;
+        yield* reactor.sweep;
+        yield* worker.drain();
+        const afterRecovery = (yield* wakes).length;
+        yield* observeLint("pr-watch-delayed-lint");
+        yield* reactor.sweep;
+        yield* worker.drain();
+        assert.lengthOf(yield* wakes, afterRecovery);
 
         yield* orchestrator.dispatch({
           type: "thread.pull-request.watch",

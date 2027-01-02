@@ -1316,7 +1316,7 @@ function syncedPullRequestWatch(
       : { ...command.watch, requestedAt: existing.requestedAt },
     existing?.until ?? "checks",
   );
-  // A push cleared the answer while this read was in flight, so its answer is the old head's.
+  // A push or rerun cleared the answer while this read was in flight.
   if (command.checksPendingBefore === undefined || existing?.checksPending !== undefined) {
     return watch;
   }
@@ -6026,7 +6026,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         entries.some(
           ({ entry, link }) =>
             link?.watch?.startedAt !== entry.startedAt ||
-            (entry.watch !== null && entry.pushedAtBefore !== link.watch.pushedAt),
+            (entry.watch !== null && entry.pushedAtBefore !== link.watch.pushedAt) ||
+            // A rerun may have already cleared checksPending before the agent saw a job start.
+            (entry.watch !== null &&
+              entry.owedChecksBefore === false &&
+              link.watch.checksPending === undefined &&
+              link.watch.owedChecks?.length),
         ) ||
         (wake && (inactive || raced)) ||
         // One wake cannot drop the news of just some of its pull requests; the sender splits it.
@@ -7606,11 +7611,30 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           const pushedAt = command.afterPush ? DateTime.formatIso(now) : undefined;
           let changed = false;
           const pullRequests = linked.map((link) => {
-            if (!link.watch || (!command.afterPush && link.watch.checksPending === undefined)) {
+            if (
+              !link.watch ||
+              (!command.afterPush && !command.observed && link.watch.checksPending === undefined)
+            ) {
               return link;
             }
+            const { observed } = command;
+            if (
+              observed &&
+              (link.watch.until !== "merged" ||
+                link.watch.startedAt !== observed.startedAt ||
+                (link.watch.checkCompletions ?? 0) !== observed.completions ||
+                link.watch.headSha !== observed.headSha ||
+                link.watch.passedChecks.length === 0 ||
+                link.watch.owedChecks?.length ||
+                !threadPullRequestKeysEqual(link, observed))
+            )
+              return link;
             changed = true;
-            return { ...link, watch: withoutChecksAnswer(link.watch, pushedAt) };
+            const watch = withoutChecksAnswer(link.watch, pushedAt);
+            return {
+              ...link,
+              watch: observed ? { ...watch, owedChecks: observed.pending } : watch,
+            };
           });
           return changed ? { ...thread, pullRequests } : thread;
         }
