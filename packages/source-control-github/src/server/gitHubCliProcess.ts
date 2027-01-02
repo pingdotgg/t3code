@@ -8,6 +8,15 @@ import * as SourceControlHost from "@t3tools/source-control-core/server/SourceCo
 
 const SESSION_ADDRESS_PREFIX = "DBUS_SESSION_BUS_ADDRESS=";
 
+/** A server launcher can pin its gh wrapper independently of login-shell PATH ordering. */
+export const ghExecutable = Effect.gen(function* () {
+  const environment = yield* HostProcess.Environment;
+  const platform = yield* HostProcess.Platform;
+  const path = platform === "win32" ? NodePath.win32 : NodePath.posix;
+  const override = environment.T3CODE_GH_PATH?.trim();
+  return override && path.isAbsolute(override) ? override : "gh";
+});
+
 /**
  * gh reads its keyring through godbus, which autolaunches a `dbus-launch` daemon that outlives gh
  * when no session bus is configured or discoverable. On WSL and headless hosts each lookup leaks one
@@ -19,10 +28,7 @@ export const makeGhProcess = Effect.gen(function* () {
   const environment = yield* HostProcess.Environment;
   const platform = yield* HostProcess.Platform;
   const userId = yield* HostProcess.UserId;
-  // A server launcher can pin its gh wrapper independently of login-shell PATH ordering.
-  const path = platform === "win32" ? NodePath.win32 : NodePath.posix;
-  const override = environment.T3CODE_GH_PATH?.trim();
-  const ghCommand = override && path.isAbsolute(override) ? override : undefined;
+  const executable = yield* ghExecutable;
 
   const noBusToDiscover = Effect.gen(function* () {
     if (platform === "darwin" || userId === undefined) return false;
@@ -48,11 +54,10 @@ export const makeGhProcess = Effect.gen(function* () {
   });
 
   return {
+    executable,
     run: (input) => {
       const resolved =
-        ghCommand === undefined || input.command !== "gh"
-          ? input
-          : { ...input, command: ghCommand };
+        executable === "gh" || input.command !== "gh" ? input : { ...input, command: executable };
       // The spawn's own env extends the host's, so its address is the one gh will see.
       const address =
         input.env !== undefined && "DBUS_SESSION_BUS_ADDRESS" in input.env
@@ -69,5 +74,7 @@ export const makeGhProcess = Effect.gen(function* () {
         ),
       );
     },
-  } satisfies SourceControlHost.SourceControlHost["Service"]["process"];
+  } satisfies SourceControlHost.SourceControlHost["Service"]["process"] & {
+    readonly executable: string;
+  };
 });

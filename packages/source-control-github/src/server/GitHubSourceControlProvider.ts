@@ -244,7 +244,11 @@ export const makeDiscovery = Effect.gen(function* () {
           run: (input) =>
             process.run({ ...input, concurrency: GitHubCredentials.GH_PROCESS_CONCURRENCY }),
         },
-        spec: { ...discovery, parseAuth: (input) => parseGitHubAuth(input, settings) },
+        spec: {
+          ...discovery,
+          executable: process.executable,
+          parseAuth: (input) => parseGitHubAuth(input, settings),
+        },
       });
       const saved = yield* Effect.result(
         requireSettingsSecretLiteral(settings.tokens["github.com"], current?.secretProviders ?? {}),

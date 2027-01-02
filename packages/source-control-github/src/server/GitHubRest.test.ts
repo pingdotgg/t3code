@@ -201,7 +201,7 @@ describe("GitHubRest", () => {
     },
   );
 
-  it.live("routes REST and GraphQL through gh's plain HTTP Unix socket", () =>
+  it.live("routes REST and GraphQL through the configured gh's plain HTTP Unix socket", () =>
     Effect.gen(function* () {
       const directory = yield* Effect.acquireRelease(
         Effect.promise(() => NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "gh-"))),
@@ -209,6 +209,7 @@ describe("GitHubRest", () => {
           Effect.promise(() => NodeFSP.rm(directory, { recursive: true, force: true })),
       );
       const socketPath = NodePath.join(directory, "api.sock");
+      const gh = NodePath.join(directory, "gh");
       const requests: Array<{
         method: string | undefined;
         path: string | undefined;
@@ -311,7 +312,7 @@ describe("GitHubRest", () => {
       const host = TestSourceControlHost.layer({
         process: {
           run: (input) => {
-            expect(input.command).toBe("gh");
+            expect(input.command).toBe(gh);
             if (input.args[0] === "config" && input.args[2] === "user") {
               return Effect.succeed(TestSourceControlHost.processOutput("bilal\n"));
             }
@@ -453,7 +454,7 @@ describe("GitHubRest", () => {
         expect(directRequests).toEqual([mediaUrl]);
       }).pipe(
         Effect.provide(layer.pipe(Layer.provideMerge(FeatureFlags.layerTest()))),
-        Effect.provideService(HostProcess.Environment, {}),
+        Effect.provideService(HostProcess.Environment, { T3CODE_GH_PATH: gh }),
       );
     }),
   );

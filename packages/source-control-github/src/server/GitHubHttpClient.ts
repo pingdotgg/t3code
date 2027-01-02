@@ -10,6 +10,7 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 
 import { GH_PROCESS_CONCURRENCY } from "./GitHubCredentials.ts";
+import { ghExecutable } from "./gitHubCliProcess.ts";
 
 export const layer = Layer.effect(
   HttpClient.HttpClient,
@@ -20,7 +21,7 @@ export const layer = Layer.effect(
     const socketPath = yield* host.process
       .run({
         operation: "GitHubHttpClient.config",
-        command: "gh",
+        command: yield* ghExecutable,
         args: ["config", "get", "http_unix_socket"],
         cwd,
         env: { GH_DEBUG: "", GH_PROMPT_DISABLED: "1" },

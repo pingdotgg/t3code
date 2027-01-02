@@ -1,6 +1,7 @@
 import { ServerSettings } from "@t3tools/contracts/settings";
 import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { SpawnExecutableResolution } from "@t3tools/shared/shell";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -36,6 +37,63 @@ const makeDiscovery = (credential: GitHubRest.GitHubRest["Service"]["credential"
     ),
     Effect.provideService(HostProcess.Environment, {}),
   );
+
+it.effect("discovers the configured gh even when PATH has no gh", () => {
+  const wrapper = "/opt/managed/gh-bin/gh";
+  return Effect.gen(function* () {
+    const commands: string[] = [];
+    const discovery = yield* GitHubSourceControlProvider.makeDiscovery.pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          Layer.mock(GitHubRest.GitHubRest)({}),
+          Layer.mock(GitHubAppSignIn.GitHubAppSignIn)({ enabled: false }),
+          FileSystem.layerNoop({}),
+          TestSourceControlHost.layer({
+            process: {
+              run: (input) =>
+                Effect.sync(() => {
+                  commands.push(input.command);
+                  return TestSourceControlHost.processOutput(
+                    input.args[0] === "--version"
+                      ? "gh version 2.90.0"
+                      : JSON.stringify({
+                          hosts: {
+                            "github.com": [
+                              {
+                                host: "github.com",
+                                login: "octocat",
+                                state: "success",
+                                active: true,
+                                tokenSource: "fixture",
+                              },
+                            ],
+                          },
+                        }),
+                  );
+                }),
+            },
+          }),
+        ),
+      ),
+    );
+    const item = yield* discovery
+      .probe("/repo")
+      .pipe(
+        Effect.provideService(SpawnExecutableResolution, (command) =>
+          command === wrapper ? wrapper : undefined,
+        ),
+      );
+    assert.strictEqual(item.status, "available");
+    assert.strictEqual(item.auth.status, "authenticated");
+    assert.deepStrictEqual(commands, [wrapper, wrapper]);
+  }).pipe(
+    Effect.provideService(HostProcess.Platform, "linux"),
+    Effect.provideService(HostProcess.Environment, {
+      PATH: "/usr/bin",
+      T3CODE_GH_PATH: wrapper,
+    }),
+  );
+});
 
 it.effect.each([
   { name: "a credential", credential: "found", claimed: true },
