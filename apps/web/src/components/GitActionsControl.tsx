@@ -1120,7 +1120,7 @@ function CheckoutGitActionsControl({
       activeEnvironmentId !== null &&
       gitCwd !== null
       ? revisionedQuery(
-          reviewEnvironment.diffPreview({
+          reviewEnvironment.diffSummary({
             environmentId: activeEnvironmentId,
             input: {
               cwd: gitCwd,

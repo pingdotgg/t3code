@@ -278,7 +278,11 @@ export function createReviewEnvironmentAtoms<R, E>(
   const previewKey = (target: { readonly environmentId: string; readonly input: unknown }) =>
     JSON.stringify([target.environmentId, target.input]);
   const diffFileScheduler = createAtomCommandScheduler();
-  const diffPreview = createEnvironmentRpcQueryAtomFamily(runtime, {
+  // The Changes row and Diff share a query. Once Diff has used it, even a refresh with
+  // only the row visible needs fingerprints to check cached patches on reopen.
+  const patchPreviews = new WeakSet<Atom.Atom<unknown>>();
+  let summaryRevision = 0;
+  const diffSummary = createEnvironmentRpcQueryAtomFamily(runtime, {
     label: "environment-data:review:diff-preview",
     tag: WS_METHODS.reviewGetDiffPreview,
     staleTimeMs: 5_000,
@@ -293,9 +297,10 @@ export function createReviewEnvironmentAtoms<R, E>(
     ) {
       const requestInput =
         input.file === undefined ? { ...input, includeFileFingerprints: true } : input;
-      const hasCompletePreview = Option.exists(previous, (preview) => !preview.incomplete);
+      const prior = Option.getOrUndefined(previous);
+      // Diff can open between the tracked read and its completion, so both need fingerprints.
       if (
-        !hasCompletePreview &&
+        (!prior || prior.incomplete) &&
         input.sourceKind &&
         !input.file &&
         !input.commitSha &&
@@ -316,11 +321,35 @@ export function createReviewEnvironmentAtoms<R, E>(
           });
           return mergeReviewDiffPreviewCompletion(tracked, completion);
         }
+      } else if (input.metadataOnly && input.sourceKind === "branch-range" && prior) {
+        const { environmentId } = (yield* EnvironmentSupervisor.EnvironmentSupervisor).target;
+        // Annotated because inferring the query here would make its own type circular.
+        const usedByDiff = (): boolean => patchPreviews.has(diffSummary({ environmentId, input }));
+        const summary = usedByDiff()
+          ? undefined
+          : yield* request(WS_METHODS.reviewGetDiffPreview, input);
+        // If Diff opened during the read, its patches need fingerprints to be checked against.
+        if (summary && !usedByDiff()) {
+          // Without fingerprints equal stats can hide changed contents. Keep expanded file
+          // contents on first open separate from those of any earlier preview.
+          return {
+            ...summary,
+            sources: summary.sources.map((source) => ({
+              ...source,
+              diffHash: `summary:${++summaryRevision}:${source.diffHash}`,
+            })),
+          };
+        }
       }
       return yield* request(WS_METHODS.reviewGetDiffPreview, requestInput);
     }),
     ...(options.onDiffPreviewAnswer === undefined ? {} : { onAnswer: options.onDiffPreviewAnswer }),
   });
+  const diffPreview = (target: Parameters<typeof diffSummary>[0]) => {
+    const query = diffSummary(target);
+    patchPreviews.add(query);
+    return query;
+  };
   const requestPatch = Effect.fnUntraced(function* (
     { file, ...comparison }: ReviewDiffPreviewInput & { file: ReviewFile },
     preview: ReviewDiffPreviewInput | undefined,
@@ -409,6 +438,7 @@ export function createReviewEnvironmentAtoms<R, E>(
       tag: WS_METHODS.reviewGetBranchCommits,
       staleTimeMs: 5_000,
     }),
+    diffSummary,
     diffPreview,
     /**
      * Call before refreshing a preview for a user Refresh: once it settles, its loaded patches

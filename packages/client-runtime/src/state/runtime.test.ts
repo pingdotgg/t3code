@@ -1480,6 +1480,94 @@ it.effect("re-reads a patch read at B once its preview returns to A, and on Refr
   }),
 );
 
+it.effect("fingerprints a Changes summary refresh only once Diff uses it", () =>
+  Effect.gen(function* () {
+    let now = 0;
+    using _now = vi.spyOn(Date, "now").mockImplementation(() => now);
+    const summaryStarted = yield* Deferred.make<void>();
+    const releaseSummary = yield* Deferred.make<void>();
+    const previewFingerprints: boolean[] = [];
+    let patchReads = 0;
+    const rpcSession = {
+      client: {
+        [WS_METHODS.reviewGetDiffPreview]: (input: ReviewDiffPreviewInput) =>
+          Effect.gen(function* () {
+            const fingerprinted = input.includeFileFingerprints === true;
+            if (input.file) patchReads += 1;
+            else if (previewFingerprints.push(fingerprinted) === 3) {
+              yield* Deferred.succeed(summaryStarted, undefined);
+              yield* Deferred.await(releaseSummary);
+            }
+            return {
+              cwd: input.cwd,
+              generatedAt: DateTime.makeUnsafe(now),
+              sources: [
+                {
+                  id: "branch-range",
+                  kind: "branch-range" as const,
+                  title: "Changes",
+                  baseRef: "main",
+                  headRef: "feature",
+                  diff: input.file ? "diff-A" : "",
+                  diffHash: fingerprinted ? "fingerprinted" : "stats",
+                  truncated: false,
+                  patchesDeferred: input.file === undefined,
+                  files: [
+                    {
+                      path: "a.ts",
+                      previousPath: null,
+                      additions: 1,
+                      deletions: 0,
+                      ...(fingerprinted ? { fingerprint: "A" } : {}),
+                    },
+                  ],
+                },
+              ],
+            };
+          }),
+      },
+    } as unknown as RpcSession.RpcSession;
+    const harness = yield* makeEnvironmentQueryHarness(Effect.void, { rpcSession });
+    const review = createReviewEnvironmentAtoms(harness.runtime);
+    const target = {
+      environmentId: QUERY_ENVIRONMENT.environmentId,
+      input: { cwd: "/project", sourceKind: "branch-range", metadataOnly: true },
+    } as const;
+    const summary = review.diffSummary(target);
+    const registry = yield* mountEnvironmentQuery(summary);
+    yield* readEnvironmentQuery(registry, summary);
+
+    now = 1;
+    registry.refresh(summary);
+    yield* readEnvironmentQuery(registry, summary);
+    expect(previewFingerprints).toEqual([true, false]);
+
+    // Diff opens during a summary refresh: its patch does not wait, and is read once.
+    now = 2;
+    registry.refresh(summary);
+    yield* Deferred.await(summaryStarted);
+    const patch = review.diffFilePatch({
+      environmentId: target.environmentId,
+      input: {
+        request: {
+          cwd: "/project",
+          sourceKind: "branch-range",
+          file: { sourceKind: "branch-range", path: "a.ts", previousPath: null },
+        },
+        cacheKey: "a.ts",
+        preview: target.input,
+      },
+    });
+    registry.mount(patch);
+    expect((yield* readEnvironmentQuery(registry, patch)).diff).toBe("diff-A");
+    yield* Deferred.succeed(releaseSummary, undefined);
+    yield* readEnvironmentQuery(registry, summary);
+    yield* readEnvironmentQuery(registry, patch);
+    expect(previewFingerprints).toEqual([true, false, false, true]);
+    expect(patchReads).toBe(1);
+  }),
+);
+
 it.effect("re-reads a patch read during a pending preview once the user Refreshes", () =>
   Effect.gen(function* () {
     let now = 0;
