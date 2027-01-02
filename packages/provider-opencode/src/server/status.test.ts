@@ -62,8 +62,19 @@ it.effect("reads Go limits with the instance's XDG credentials and preserves res
       Effect.provideService(
         HttpClient.HttpClient,
         HttpClient.make((request) => {
-          NodeAssert.equal(request.url, "https://opencode.ai/zen/go/v1/usage");
           NodeAssert.equal(request.headers.authorization, "Bearer instance-key");
+          if (request.url === "https://opencode.ai/console/api/v2/me") {
+            return Effect.succeed(
+              HttpClientResponse.fromWeb(
+                request,
+                Response.json({
+                  workspace: { id: "wrk_one" },
+                  credential: { kind: "personal_key", user: { id: "user_one" } },
+                }),
+              ),
+            );
+          }
+          NodeAssert.equal(request.url, "https://opencode.ai/zen/go/v1/usage");
           return Effect.succeed(
             HttpClientResponse.fromWeb(
               request,
@@ -84,6 +95,11 @@ it.effect("reads Go limits with the instance's XDG credentials and preserves res
     NodeAssert.equal(
       limits.credentialFingerprint,
       "aba48e85c981a8edc1c9fb4575121accc7235fa55d0f8689f66f153de5566a37",
+    );
+    NodeAssert.equal(limits.openCodeGo?.workspaceId, "wrk_one");
+    NodeAssert.equal(
+      limits.openCodeGo?.memberFingerprint,
+      "08093a4d67dbe9ff6492e4c2973b99fde37c82b07a6e5f8b75db49456a839284",
     );
     NodeAssert.deepEqual(
       limits.windows.map(({ kind, usedPercent, resetsAt: reset }) => ({
@@ -131,6 +147,7 @@ it.effect(
         consoleRow = consoleKey,
         active = 1,
         consoleStatus = 200,
+        serviceKey = false,
         inline = false,
         environmentKey,
         databaseFile,
@@ -140,7 +157,7 @@ it.effect(
           consoleRow: { ...consoleKey, metadata: { server: "https://opencode.ai/console" } },
           requested: ["console-key"],
         },
-        { consoleStatus: 401, requested: ["console-key", "go-key"] },
+        { consoleStatus: 401, serviceKey: true, requested: ["console-key", "go-key"] },
         { consoleStatus: 403, requested: ["console-key", "go-key"] },
         { consoleStatus: 500, requested: ["console-key"] },
         { active: 0, requested: ["go-key"] },
@@ -209,6 +226,20 @@ it.effect(
           Effect.provideService(
             HttpClient.HttpClient,
             HttpClient.make((request) => {
+              if (request.url === "https://opencode.ai/console/api/v2/me") {
+                NodeAssert.equal(request.headers.authorization, `Bearer ${requested.at(-1)}`);
+                return Effect.succeed(
+                  HttpClientResponse.fromWeb(
+                    request,
+                    serviceKey
+                      ? Response.json({
+                          workspace: { id: "wrk_one" },
+                          credential: { kind: "service_key", service_account: { id: "svc_one" } },
+                        })
+                      : new Response(null, { status: 403 }),
+                  ),
+                );
+              }
               NodeAssert.equal(request.url, "https://opencode.ai/zen/go/v1/usage");
               const key = (request.headers.authorization ?? "").replace("Bearer ", "");
               authorizations.push(key);
@@ -228,6 +259,10 @@ it.effect(
           ),
         );
         NodeAssert.deepEqual(authorizations, requested);
+        NodeAssert.deepEqual(
+          limits.openCodeGo,
+          serviceKey ? { workspaceId: "wrk_one" } : undefined,
+        );
         NodeAssert.deepEqual(yield* fs.readFile(`${dataHome}/opencode/opencode.db`), before);
         NodeAssert.deepEqual(
           limits.unavailable,

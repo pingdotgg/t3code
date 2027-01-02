@@ -42,6 +42,15 @@ const UsageResponse = Schema.Struct({
   usage: Schema.Struct({ rolling: UsageWindow, weekly: UsageWindow, monthly: UsageWindow }),
 });
 
+const ConsoleId = Schema.NonEmptyString.check(Schema.isTrimmed());
+const ConsoleIdentity = Schema.Struct({
+  workspace: Schema.Struct({ id: ConsoleId }),
+  credential: Schema.Union([
+    Schema.Struct({ kind: Schema.Literal("service_key") }),
+    Schema.Struct({ kind: Schema.Literal("personal_key"), user: Schema.Struct({ id: ConsoleId }) }),
+  ]),
+});
+
 // Select before decoding so an OAuth or self-hosted connection cannot fall
 // through to another stored account. NULL-active rows predate the selection flag.
 class OpenCodeCredentialReadError extends Schema.TaggedError<OpenCodeCredentialReadError>()(
@@ -92,7 +101,8 @@ export const readOpenCodeGoUsageLimits = Effect.fn("readOpenCodeGoUsageLimits")(
   readonly serverUrl: string;
   readonly environment: NodeJS.ProcessEnv;
 }) {
-  const checkedAt = DateTime.formatIso(yield* DateTime.now);
+  const started = yield* DateTime.now;
+  const checkedAt = DateTime.formatIso(started);
   const unsupported = makeUnavailableUsageLimits({ checkedAt, reason: "unsupported" });
   const failed = (message: string) =>
     makeUnavailableUsageLimits({ checkedAt, reason: "probeFailed", message });
@@ -193,13 +203,38 @@ export const readOpenCodeGoUsageLimits = Effect.fn("readOpenCodeGoUsageLimits")(
       },
     ];
     const digest = yield* Digest.Digest;
-    // Unkeyed hashes match across environments; random Go keys resist offline guessing.
-    const credentialFingerprint = yield* digest
-      .digest(Digest.sha256, new TextEncoder().encode(`opencode-go\0${apiKey}`))
-      .pipe(Effect.map(Hex.encode), Effect.orDie);
+    const fingerprint = (value: string) =>
+      digest
+        .digest(Digest.sha256, new TextEncoder().encode(`opencode-go\0${value}`))
+        .pipe(Effect.map(Hex.encode), Effect.orDie);
+    // An optional identity lookup must not consume the rest of the usage probe's deadline.
+    const elapsed = DateTime.toEpochMillis(yield* DateTime.now) - DateTime.toEpochMillis(started);
+    const identity =
+      elapsed >= 4800
+        ? undefined
+        : yield* client
+            .execute(
+              HttpClientRequest.get("https://opencode.ai/console/api/v2/me").pipe(
+                HttpClientRequest.bearerToken(apiKey),
+              ),
+            )
+            .pipe(
+              Effect.flatMap(HttpClientResponse.filterStatusOk),
+              Effect.flatMap(HttpClientResponse.schemaBodyJson(ConsoleIdentity)),
+              Effect.timeout(Math.min(1500, 4800 - elapsed)),
+              Effect.orElseSucceed(() => undefined),
+            );
     return {
       ...makeUsageLimits({ checkedAt, windows }),
-      credentialFingerprint,
+      credentialFingerprint: yield* fingerprint(apiKey),
+      ...(identity && {
+        openCodeGo: {
+          workspaceId: identity.workspace.id,
+          ...(identity.credential.kind === "personal_key" && {
+            memberFingerprint: yield* fingerprint(identity.credential.user.id),
+          }),
+        },
+      }),
     };
   }).pipe(
     Effect.timeout("5 seconds"),
