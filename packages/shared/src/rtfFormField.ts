@@ -7,7 +7,7 @@ const RTF_UNSET_CHOICE = 25;
 // Both readers print a starred character style's run, {\*\cs7 text}, a shape's text box under
 // {\*\shpinst or {\*\do, and these named characters.
 const RTF_KEPT_STARRED = /[\r\n]*\\(?:cs-?\d|(?:shpinst|do)(?![a-z]))/iy;
-const RTF_SKIPPED_DESTINATION = /^(?:pict|object|shprslt|comment)$/;
+const RTF_SKIPPED_DESTINATION = /^(?:pict|object|sp|shprslt|comment|bkmkstart|bkmkend)$/;
 const RTF_NAMED_CHARACTER = /^(?:e[mn]dash|bullet|[lr](?:dbl)?quote|e[mn]space|qmspace)$/;
 
 // A drop-down form field keeps its choice in the instruction: \ffres indexes the {\*\ffl entry}
