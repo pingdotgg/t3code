@@ -289,7 +289,7 @@ it.effect("renews a missing peer session once and reuses its replacement", () =>
   }),
 );
 
-it.effect("bounds the session handshake, not a tool call that waits longer", () =>
+it.effect("allows slow peer calls but bounds both the handshake and the complete reply", () =>
   Effect.gen(function* () {
     const arrived = yield* Queue.unbounded<number>();
     const answer = yield* Deferred.make<void>();
@@ -299,9 +299,16 @@ it.effect("bounds the session handshake, not a tool call that waits longer", () 
         const index = requests++;
         yield* Queue.offer(arrived, index);
         // The first initialize, then the next initialized notification, never answer;
-        // the third session's tool call answers late.
-        if (index === 0 || index === 2) return yield* Effect.never;
+        // then a slow success, missing headers, and a stalled response body.
+        if (index === 0 || index === 2 || index === 6) return yield* Effect.never;
         if (index === 5) yield* Deferred.await(answer);
+        if (index === 7) {
+          yield* Effect.sleep(Duration.minutes(1));
+          return HttpClientResponse.fromWeb(
+            request,
+            new Response(new ReadableStream<Uint8Array>()),
+          );
+        }
         return HttpClientResponse.fromWeb(
           request,
           new Response(index === 5 ? probeResult : "", {
@@ -328,6 +335,18 @@ it.effect("bounds the session handshake, not a tool call that waits longer", () 
     yield* TestClock.adjust(Duration.minutes(1));
     yield* Deferred.succeed(answer, undefined);
     expect(yield* Fiber.join(waiting)).toEqual({ modes: "approval-required/plan" });
+
+    for (const index of [6, 7]) {
+      const silent = yield* probe.pipe(Effect.flip, Effect.forkScoped);
+      expect(yield* Queue.take(arrived)).toBe(index);
+      yield* TestClock.adjust(Duration.minutes(2));
+      expect(silent.pollUnsafe()).toBeDefined();
+      expect(yield* Fiber.join(silent)).toMatchObject({
+        code: "orchestration_error",
+        message: expect.stringMatching(/may still have run.*Do not repeat a send or launch/),
+      });
+      expect(requests).toBe(index + 1);
+    }
   }),
 );
 
