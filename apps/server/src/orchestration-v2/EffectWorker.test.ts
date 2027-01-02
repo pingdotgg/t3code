@@ -1,4 +1,5 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 import { assert, it } from "@effect/vitest";
 import {
   CheckpointId,
@@ -130,6 +131,111 @@ function makeExecutorLayer(input: {
     Layer.provide(Layer.merge(baseRuntime, overrides)),
   );
 }
+
+it.effect.each([true, false])("Go delegate resets with weekly overage %s", (overageAllowed) => {
+  const instanceId = ProviderInstanceId.make("opencode");
+  const instance = { instanceId, driverKind: "opencode" } as ProviderInstance;
+  const paid = "opencode-go/deepseek-v4.1-flash";
+  const free = "opencode-go/beam-contributor";
+  const iso = (ms: number) => DateTime.formatIso(DateTime.makeUnsafe(ms));
+  const checkedAt = iso(1);
+  const spent = { kind: "monthly", label: "Monthly", usedPercent: 100 } as const;
+  const layer = DelegateLaunches.layer.pipe(
+    Layer.updateService(ProviderRegistry.ProviderRegistry, (registry) => ({
+      ...registry,
+      getProviders: Effect.succeed([
+        {
+          instanceId,
+          driver: instance.driverKind,
+          enabled: true,
+          installed: true,
+          version: null,
+          status: "ready",
+          auth: { status: "authenticated" },
+          checkedAt,
+          models: [],
+          slashCommands: [],
+          skills: [],
+          usageLimits: {
+            checkedAt,
+            windows: [
+              { ...spent, id: "go_monthly", resetsAt: iso(20_000) },
+              {
+                ...spent,
+                id: "go_weekly",
+                kind: "weekly",
+                resetsAt: iso(30_000),
+                overageAllowed,
+              },
+              {
+                ...spent,
+                id: "budget_model",
+                modelIds: [free],
+                resetsAt: iso(10_000),
+              },
+            ],
+          },
+        },
+      ] as const),
+    })),
+    Layer.updateService(ProviderInstanceRegistry.ProviderInstanceRegistry, (registry) => ({
+      ...registry,
+      getInstance: () => Effect.succeed(instance),
+    })),
+    Layer.provide([ProviderRegistry.layerEmpty, ProviderInstanceRegistry.layerEmpty]),
+  );
+  return Effect.gen(function* () {
+    const launches = yield* DelegateLaunches.DelegateLaunches;
+    const updatedAt = yield* DateTime.now;
+    yield* TestClock.adjust(1);
+    yield* launches.observe(
+      instanceId,
+      {
+        id: TurnItemId.make("quota"),
+        providerThreadId,
+        startedAt: updatedAt,
+        updatedAt,
+        status: "failed",
+        failure: {
+          class: "usage_limit",
+          code: "provider.quota",
+          message: "Subscription quota exceeded.",
+          retryable: false,
+        },
+      },
+      { model: paid, timedRetries: new Map() },
+    );
+    const started: string[] = [];
+    const batch = yield* Effect.forEach(
+      [paid, free],
+      (model) =>
+        Effect.gen(function* () {
+          const attempt = RunAttemptId.make(model);
+          const grant = yield* launches.acquire(
+            instanceId,
+            threadId,
+            attempt,
+            { capacity: 1, release: Effect.void },
+            model,
+          );
+          assert.isTrue(yield* grant.valid);
+          started.push(model);
+          yield* launches.finish(attempt, true);
+        }).pipe(Effect.scoped),
+      { concurrency: "unbounded" },
+    ).pipe(Effect.forkScoped);
+    yield* TestClock.setTime(9_999);
+    assert.deepEqual(started, []);
+    yield* TestClock.setTime(10_000);
+    assert.deepEqual(started, [free]);
+    const paidReset = overageAllowed ? 20_000 : 30_000;
+    yield* TestClock.setTime(paidReset - 1);
+    assert.deepEqual(started, [free]);
+    yield* TestClock.setTime(paidReset);
+    assert.deepEqual(started, [free, paid]);
+    yield* Fiber.join(batch);
+  }).pipe(Effect.provide(layer));
+});
 
 it.effect(
   "a weekly Codex limit ends queued and retried starts until a newer matching turn succeeds",
