@@ -251,7 +251,8 @@ function load() {
           drafts[threadKey] = { ...drafts[threadKey], ...draft, text };
         }
       }
-      appAtomRegistry.set(state, { drafts, ready: true });
+      // In a batch, so what waits for `ready` does not read the drafts from before.
+      Atom.batch(() => appAtomRegistry.set(state, { drafts, ready: true }));
       // Earlier builds left these files in the cache.
       keepDraftFiles(Object.values(drafts));
       void keepAttachmentFiles(unreadableDrafts.flatMap(({ draft }) => unreadableFiles(draft)));

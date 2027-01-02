@@ -37,7 +37,7 @@ import {
   type DraftAttachment,
   draftAttachmentsAtom,
   moveDraftAttachments,
-  restoreDraftAttachments,
+  restoreSavedDraftAttachments,
 } from "./composerAttachments.ts";
 import {
   clearComposerDraft,
@@ -201,7 +201,8 @@ let draftsReadFailed = false;
 appAtomRegistry.subscribe(composerDraftsReadyAtom, (ready) => {
   if (!ready) return;
   for (const [key, { files, newChat }] of Object.entries(appAtomRegistry.get(composerDraftsAtom))) {
-    if (files && !newChat) restoreDraftAttachments(key, files.environmentId, files.attachments);
+    if (files && !newChat)
+      restoreSavedDraftAttachments(key, files.environmentId, files.attachments);
   }
   if (draftsReadFailed) void restoreUnsentNewChats();
 });
@@ -236,7 +237,7 @@ export async function restoreUnsentNewChats(): Promise<void> {
     if (Object.keys(appAtomRegistry.get(settings)).length === 0) {
       appAtomRegistry.set(settings, picks);
     }
-    restoreDraftAttachments(key, newChat.environmentId, attachments);
+    restoreSavedDraftAttachments(key, newChat.environmentId, attachments);
   }
   appAtomRegistry.set(unsentNewChatsReadyAtom, true);
 }

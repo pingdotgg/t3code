@@ -25,6 +25,9 @@ const storage = vi.hoisted(() => {
       pendingRead = gate;
       writeWaiters.length = 0;
     },
+    readable: () => {
+      pendingRead = undefined;
+    },
     nextWrite: () => {
       const waiter = Promise.withResolvers<string>();
       writeWaiters.push(waiter);
@@ -226,7 +229,8 @@ it.each(["a failed read", "a record this build cannot read"])(
     if (gate) {
       expect(second.addReviewComment(savedRef, target, "Typed while unreadable")).toBe(true);
       await expect(second.waitForReviewCommentsLoaded()).rejects.toThrow("EPERM");
-      storage.reset(raw);
+      // Only the read recovers: had the failed one been saved over, "Saved yesterday" is gone.
+      storage.readable();
     }
     write = storage.nextWrite();
     const ref = { ...savedRef, threadId: ThreadId.make("new") };

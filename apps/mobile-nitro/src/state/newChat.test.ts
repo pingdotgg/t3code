@@ -68,7 +68,7 @@ vi.mock("./composerAttachments.ts", () => ({
   draftAttachmentsAtom: () => Atom.make([]),
   moveDraftAttachments,
   readDraftAttachments: () => [],
-  restoreDraftAttachments,
+  restoreSavedDraftAttachments: restoreDraftAttachments,
 }));
 vi.mock("../features/notifications/pushRegistration.ts", () => ({
   armLiveActivityForLocalWork: () => {},
@@ -363,6 +363,8 @@ it("restores saved files and chats when a later read works, without the review c
   const launched = await import("./newChat.ts");
   const launchedDrafts = await import("./composerDrafts.ts");
   const { appAtomRegistry: registry } = await import("./registry.ts");
+  // The thread list reads the drafts before the file does.
+  registry.mount(launched.pendingTasksAtom(undefined));
   await launched.restoreUnsentNewChats();
   expect(restoreDraftAttachments).not.toHaveBeenCalled();
 

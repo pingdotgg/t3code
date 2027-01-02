@@ -35,6 +35,7 @@ import {
   pickDraftAttachments,
   readDraftAttachments,
   restoreDraftAttachments,
+  restoreSavedDraftAttachments,
   takeDraftAttachments,
   uploadAttachmentsForSend,
 } from "./composerAttachments.ts";
@@ -471,6 +472,27 @@ const threadShellAtom = Atom.family((_key: string) =>
     Atom.keepAlive,
   ),
 );
+
+it("does not put a file being sent back when the saved drafts are read", () => {
+  const { environmentId } = environment("sending", "connected", null);
+  const file = (id: string) => ({
+    id,
+    path: `composer-attachments/${id}`,
+    name: id,
+    mimeType: "image/png",
+    sizeBytes: 1,
+    kind: "image" as const,
+    width: 1,
+    height: 1,
+    thumbnailPath: "",
+  });
+  restoreDraftAttachments("sending:thread", environmentId, [file("sent")]);
+  const release = takeDraftAttachments("sending:thread", environmentId, [file("sent")]);
+  restoreSavedDraftAttachments("sending:thread", environmentId, [file("sent"), file("saved")]);
+  expect(readDraftAttachments("sending:thread")).toEqual([file("saved")]);
+  release();
+  expect(readComposerDraft("sending:thread").files?.attachments).toEqual([file("saved")]);
+});
 
 it("holds files to the limits of the server their thread moved to while they were copied", async () => {
   const { installMovedThreadDrafts } = await import("./threadRun.ts");

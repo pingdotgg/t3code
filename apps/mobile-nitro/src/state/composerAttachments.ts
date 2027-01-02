@@ -531,6 +531,17 @@ export function restoreDraftAttachments(
   ]);
 }
 
+/** Shows a saved draft's files once the file is read, except those a send has taken already. */
+export function restoreSavedDraftAttachments(
+  key: string,
+  environmentId: EnvironmentId,
+  attachments: ReadonlyArray<DraftAttachment>,
+): void {
+  const sending = new Set(sendingFiles.get(key)?.map((attachment) => attachment.id));
+  const unsent = attachments.filter((attachment) => !sending.has(attachment.id));
+  if (unsent.length > 0) restoreDraftAttachments(key, environmentId, unsent);
+}
+
 /**
  * Takes `attachments` out of the draft for a send, keeping their uploads until `release`, so a
  * failed send puts them back ({@linkcode restoreDraftAttachments}) without uploading again.
