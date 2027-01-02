@@ -28,6 +28,8 @@ const ERROR_STEP_TYPE = 17;
 const PLANNER_RESPONSE_STEP_TYPE = 15;
 // CORTEX_STEP_TYPE_CHECKPOINT: a compaction's summary.
 const CHECKPOINT_STEP_TYPE = 23;
+// Asynchronous task/system notice delivered into the trajectory.
+const TASK_NOTICE_STEP_TYPE = 101;
 // CORTEX_STEP_STATUS_DONE.
 const DONE_STEP_STATUS = 3;
 // The harness error text leads the payload; a Go stack trace follows it.
@@ -282,17 +284,31 @@ const lastStepAfter =
            ${hasStatus ? `AND status = ${DONE_STEP_STATUS}` : ""} LIMIT 1`,
         )
         .get(turnStartIndex, PLANNER_RESPONSE_STEP_TYPE) !== undefined;
-    const payload = row.payload instanceof Uint8Array ? row.payload : null;
+    // A trailing task notice delivered after an error step does not clear that failure.
+    const priorNonNotice =
+      row.type === TASK_NOTICE_STEP_TYPE
+        ? database
+            .prepare(
+              `SELECT idx, step_type AS type, ${hasStatus ? "status" : "NULL"} AS status,
+                 substr(step_payload, 1, ?) AS payload
+               FROM steps WHERE idx > ? AND step_type != ? ORDER BY idx DESC LIMIT 1`,
+            )
+            .get(MAX_ERROR_PAYLOAD_BYTES, index, TASK_NOTICE_STEP_TYPE)
+        : undefined;
+    const outcomeRow = priorNonNotice?.type === ERROR_STEP_TYPE ? priorNonNotice : row;
+    const outcomeType = typeof outcomeRow.type === "number" ? outcomeRow.type : row.type;
+    const outcomeStatus = typeof outcomeRow.status === "number" ? outcomeRow.status : null;
+    const payload = outcomeRow.payload instanceof Uint8Array ? outcomeRow.payload : null;
     const lostStreamAt =
       hasStatus &&
       !reachedModel &&
-      typeof row.idx === "number" &&
-      isStreamEofStep(row.type, payload)
-        ? row.idx
+      typeof outcomeRow.idx === "number" &&
+      isStreamEofStep(outcomeType, payload)
+        ? outcomeRow.idx
         : undefined;
     return {
-      type: row.type,
-      status,
+      type: outcomeType,
+      status: outcomeStatus,
       payload,
       reachedModel,
       lostStreamAt,
@@ -551,6 +567,7 @@ type PromptOutcomeCheck = (
   options?: {
     readonly retired?: boolean;
     readonly hasBackgroundWork?: Effect.Effect<boolean>;
+    readonly observedAt?: DateTime.Utc;
   },
 ) => Effect.Effect<ReturnType<typeof turnFailure> | typeof BLANK_REPLY | "completed">;
 
@@ -792,7 +809,7 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
         : undefined;
     // A retired prompt's check runs long after the error, so a relative delay has no anchor.
     const retired = options?.retired === true;
-    const now = retired ? undefined : yield* DateTime.now;
+    const now = retired ? undefined : (options?.observedAt ?? (yield* DateTime.now));
     if (step?.lostStreamAt !== undefined) {
       const oldest = lostStreams.keys().next().value;
       if (oldest !== undefined && lostStreams.size >= MAX_LOST_STREAMS) lostStreams.delete(oldest);
