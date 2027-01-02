@@ -7,6 +7,7 @@ import { EnvironmentId, EventId, ProjectId, ThreadId } from "@t3tools/contracts/
 import { DeviceId } from "@t3tools/contracts/device";
 import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import { PreviewTabId } from "@t3tools/contracts/preview";
+import type { PreviewAutomationRequest } from "@t3tools/contracts/previewAutomation";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { ProviderInteractionMode, RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
@@ -232,11 +233,11 @@ const serveSnapshots = (clientId: string, result: unknown) =>
   Effect.gen(function* () {
     const broker = yield* PreviewAutomationBroker.PreviewAutomationBroker;
     const connected = yield* Deferred.make<void>();
-    const inputs: Array<unknown> = [];
+    const requests: PreviewAutomationRequest[] = [];
     const events = yield* broker.connect({ clientId, environmentId });
     yield* Stream.runForEach(events, (event) => {
       if (event.type === "connected") return Deferred.succeed(connected, undefined);
-      inputs.push(event.request.input);
+      requests.push(event.request);
       return broker.respond({
         clientId,
         connectionId: event.connectionId,
@@ -246,7 +247,7 @@ const serveSnapshots = (clientId: string, result: unknown) =>
       });
     }).pipe(Effect.forkScoped);
     yield* Deferred.await(connected);
-    return inputs;
+    return requests;
   });
 
 /** Records every span and the order spans start and end in, by span ID. */
@@ -577,11 +578,11 @@ it.effect("advertises the compact input schema for every registered tool", () =>
 it.effect("checks each preview_act action against that action's own input", () =>
   Effect.scoped(
     Effect.gen(function* () {
-      const inputs = yield* serveSnapshots("mcp-act-client", {});
+      const requests = yield* serveSnapshots("mcp-act-client", {});
 
       const missingKey = yield* callTool("preview_act", { action: "press" });
       expect(missingKey.isError).toBe(true);
-      expect(inputs).toEqual([]);
+      expect(requests).toEqual([]);
 
       const click = yield* callTool("preview_act", {
         action: "click",
@@ -589,10 +590,16 @@ it.effect("checks each preview_act action against that action's own input", () =
         key: "Enter",
       });
       expect(click.isError).toBe(false);
-      expect(inputs[0]).toEqual({ locator: "text=Send" });
+      expect(requests[0]?.input).toEqual({ locator: "text=Send" });
 
       yield* callTool("preview_act", { action: "type", selector: "#name", text: "Ada" });
-      expect(inputs.at(-2)).toEqual({ selector: "#name", text: "Ada" });
+      expect(requests.at(-2)?.input).toEqual({ selector: "#name", text: "Ada" });
+
+      yield* callTool("preview_act", { action: "press", key: "Enter", timeoutMs: 2_000 });
+      expect(requests.at(-2)).toMatchObject({ operation: "press", timeoutMs: 2_000 });
+
+      yield* callTool("preview_act", { action: "scroll", deltaY: 200, timeoutMs: 30_000 });
+      expect(requests.at(-2)).toMatchObject({ operation: "scroll", timeoutMs: 30_000 });
     }),
   ).pipe(Effect.provide(layerTest)),
 );
