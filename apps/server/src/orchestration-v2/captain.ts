@@ -179,9 +179,19 @@ export const readUntoldMoves = Effect.fn("Captain.readUntoldMoves")(function* (
     for (const item of cancelled) if (item.type === "user_message") unread.add(item.messageId);
   }
   if (sendingAgain !== undefined) unread.add(sendingAgain);
-  return moves.filter(
-    ({ captainThread: { told, toldBy } }) => !told || (toldBy !== undefined && unread.has(toldBy)),
+  const knows = ({ captainThread: { told, toldBy } }: (typeof moves)[number]) =>
+    told && (toldBy === undefined || !unread.has(toldBy));
+  // The agent may have given a thread back since. Where a thread is now is all that counts.
+  const latest = new Map(
+    moves
+      .filter(({ captainThread }) => captainThread.said === undefined)
+      .map((move) => [move.captainThread.threadId, move]),
   );
+  return moves.filter((move) => {
+    if (knows(move)) return false;
+    const last = latest.get(move.captainThread.threadId);
+    return move.captainThread.said !== undefined || last === undefined || !knows(last);
+  });
 });
 
 /** When this conversation was last compacted. */
