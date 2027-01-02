@@ -63,7 +63,9 @@ export const fetchEnvironmentShellSnapshot = Effect.fn(
   const endpoint = {
     query: {
       ...(input.omitIdleSubagents === true ? { omitIdleSubagents: "1" } : {}),
-      ...(input.omitOlderSettled === true ? { omitOlderSettled: "1" } : {}),
+      ...(input.omitOlderSettled === true
+        ? { omitOlderSettled: "1", omitOlderDelegatedTasks: "1" }
+        : {}),
       ...(input.resumeFrom === undefined ? {} : { resumeFrom: String(input.resumeFrom) }),
       ...(input.eventLogId === undefined ? {} : { eventLogId: input.eventLogId }),
       ...(input.compactShell === false ? {} : { compactShell: "1" }),

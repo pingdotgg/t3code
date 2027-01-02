@@ -36,6 +36,10 @@ const BACKOFF_MS = 2_000;
 // A short reset can wait with the other retries. Longer waits belong to the
 // usage-limit recovery worker, where the user can see and cancel the resume.
 const MAX_QUOTA_WAIT_MS = 5 * 60_000;
+// Quota can return early, and idle accounts report no usage. Each read can start a CLI.
+const RECHECK_AFTER_MS = 5 * 60_000;
+const CONTRADICTED_RECHECK_AFTER_MS = 60_000;
+const RECHECK_WAIT_MS = 10_000;
 
 class DelegateQuotaExceeded extends Schema.TaggedError<DelegateQuotaExceeded>()(
   "DelegateQuotaExceeded",
@@ -333,17 +337,22 @@ function limit(account: Account, now: number, until = now) {
   });
 }
 
-function modelReset({ modelResets }: Account, model: string | undefined) {
-  if (!model || !modelResets.size) return 0;
-  let reset = modelResets.get(model)?.reset ?? 0;
-  for (const { model: window, reset: end } of modelResets.values()) {
-    if (
-      typeof window === "object" &&
-      (window.modelIds?.includes(model) ?? windowLimitsModel(window, model))
+function modelHolds({ modelResets }: Account, model: string | undefined) {
+  if (!model || !modelResets.size) return [];
+  return modelResets
+    .entries()
+    .filter(
+      ([id, { model: window }]) =>
+        id === model ||
+        (typeof window === "object" &&
+          (window.modelIds?.includes(model) ?? windowLimitsModel(window, model))),
     )
-      reset = Math.max(reset, end);
-  }
-  return reset;
+    .map(([, hold]) => hold)
+    .toArray();
+}
+
+function modelReset(account: Account, model: string | undefined) {
+  return Math.max(0, ...modelHolds(account, model).map((hold) => hold.reset));
 }
 
 function nextJob(account: Account, waiting: ReadonlySet<string>) {
@@ -696,36 +705,100 @@ const make = Effect.gen(function* () {
 
   // A credit redemption or new sign-in can release a quota hold early. The
   // provider's retry delay remains independent of its quota window.
+  const reconcile = Effect.fnUntraced(function* (snapshots: readonly ServerProvider[]) {
+    if (!accounts.size) return;
+    const now = yield* Clock.currentTimeMillis;
+    const { sources, latest } = yield* accountSnapshots(snapshots);
+    yield* movePending((id) => sources.get(id)?.key);
+    for (const [key, reports] of latest) {
+      const account = accounts.get(key);
+      if (!account) continue;
+      for (const report of reports) updateLogin(account, report);
+      const hold = account.quota;
+      reconcileModels(account, reports, now, hold?.at ?? Infinity);
+      if (!hold) continue;
+      const quota = reconcileQuota(hold, reports, now);
+      if (quota === hold) continue;
+      if (quota) {
+        account.quota = quota;
+        if (quota.reset && account.pressure.phase !== "recovering") limit(account, now);
+      } else {
+        delete account.quota;
+        account.pressure = transition(account.pressure, now, { type: "quota-opened" });
+      }
+    }
+    yield* signal;
+  });
   if (providers)
-    yield* providers.streamChanges.pipe(
-      Stream.runForEach((snapshots) =>
-        Effect.gen(function* () {
-          if (!accounts.size) return;
-          const now = yield* Clock.currentTimeMillis;
-          const { sources, latest } = yield* accountSnapshots(snapshots);
-          yield* movePending((id) => sources.get(id)?.key);
-          for (const [key, reports] of latest) {
-            const account = accounts.get(key);
-            if (!account) continue;
-            for (const report of reports) updateLogin(account, report);
-            const hold = account.quota;
-            reconcileModels(account, reports, now, hold?.at ?? Infinity);
-            if (!hold) continue;
-            const quota = reconcileQuota(hold, reports, now);
-            if (quota === hold) continue;
-            if (quota) {
-              account.quota = quota;
-              if (quota.reset && account.pressure.phase !== "recovering") limit(account, now);
-            } else {
-              delete account.quota;
-              account.pressure = transition(account.pressure, now, { type: "quota-opened" });
-            }
-          }
-          yield* signal;
-        }),
-      ),
-      Effect.forkScoped,
+    yield* providers.streamChanges.pipe(Stream.runForEach(reconcile), Effect.forkScoped);
+
+  const scope = yield* Effect.scope;
+  const rechecks = new Map<string, { at: number; done: Deferred.Deferred<void> }>();
+  // Before refusing a start on an old hold, read the account's usage once for every start
+  // that arrives meanwhile. True when a read may have lifted the hold.
+  const recheck = Effect.fn("DelegateLaunches.recheck")(function* (job: Job) {
+    if (!providers) return false;
+    const { key } = yield* accountKey(job.instanceId, undefined, job.slot.cwd);
+    const pool = launchKey(key, job.model);
+    const { sources, latest } = yield* accountSnapshots(yield* providers.getProviders);
+    const now = yield* Clock.currentTimeMillis;
+    const account = accounts.get(pool);
+    if (!account) return true;
+    const last = rechecks.get(pool);
+    if (last && !Deferred.isDoneUnsafe(last.done)) {
+      yield* Deferred.await(last.done).pipe(Effect.timeoutOption(RECHECK_WAIT_MS));
+      return true;
+    }
+    const holds = [account.quota, ...modelHolds(account, job.model)].filter(
+      (hold): hold is QuotaHold => hold !== undefined && hold.reset > now,
     );
+    if (!holds.length) return true;
+    const reports = latest.get(pool) ?? [];
+    const readable = reports.find(
+      ({ usageLimits }) =>
+        usageLimits &&
+        (usageLimits.windows.length > 0 || usageLimits.unavailable?.reason === "probeFailed"),
+    );
+    if (!readable) return false;
+    const readAt = Math.max(
+      last?.at ?? -Infinity,
+      ...holds.map((hold) => hold.at),
+      ...reports.map((report) =>
+        report.partial ? -Infinity : Date.parse(report.usageLimits?.checkedAt ?? "") || -Infinity,
+      ),
+    );
+    // A streamed refill cannot lift a hold by itself, so confirm it sooner.
+    const shown = sources.get(readable.instanceId)?.provider;
+    const contradicted =
+      shown !== undefined &&
+      reports.some((report) => report.partial) &&
+      holds.some(
+        (hold) =>
+          hold.confirmed === true &&
+          reconcileQuota({ ...hold, at: -Infinity }, [shown], now) === undefined,
+      );
+    if (now - readAt < (contradicted ? CONTRADICTED_RECHECK_AFTER_MS : RECHECK_AFTER_MS))
+      return false;
+    const done = Deferred.makeUnsafe<void>();
+    // A slow read outlives this start's wait, so the next start still gets its answer.
+    yield* Effect.uninterruptible(
+      Effect.suspend(() => {
+        for (const [id, { at }] of rechecks) if (now - at > RECHECK_AFTER_MS) rechecks.delete(id);
+        rechecks.set(pool, { at: now, done });
+        return providers
+          .refreshUsageLimits(readable.instanceId)
+          .pipe(
+            Effect.andThen(Effect.flatMap(providers.getProviders, reconcile)),
+            Effect.ignoreCause({ log: true }),
+            Effect.interruptible,
+            Effect.ensuring(Deferred.succeed(done, undefined)),
+            Effect.forkIn(scope),
+          );
+      }),
+    );
+    yield* Deferred.await(done).pipe(Effect.timeoutOption(RECHECK_WAIT_MS));
+    return true;
+  });
 
   // A hub can serve the same model from a different account before the reported reset.
   if (hubs)
@@ -936,7 +1009,15 @@ const make = Effect.gen(function* () {
           if (slot.setResendWaiting) yield* slot.setResendWaiting(true);
           yield* slot.release;
           yield* signal;
-          const reset = yield* Deferred.await(job.ready);
+          let reset = yield* Deferred.await(job.ready);
+          if (reset !== undefined && (yield* recheck(job))) {
+            const { key } = yield* lookup;
+            job.account = accountFor(launchKey(key, model));
+            job.ready = Deferred.makeUnsafe<number | undefined>();
+            job.account.pending.add(job);
+            yield* signal;
+            reset = yield* Deferred.await(job.ready);
+          }
           if (slot.setResendWaiting) yield* slot.setResendWaiting(false);
           if (reset !== undefined)
             return yield* new DelegateQuotaExceeded({
