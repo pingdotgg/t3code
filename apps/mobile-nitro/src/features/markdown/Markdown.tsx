@@ -10,17 +10,19 @@ import { appAtomRegistry } from "../../state/registry.ts";
 import { appearanceTypographyAtom, useAppearanceTypography } from "../../ui/fonts.ts";
 import { type Theme, useTheme } from "../../ui/theme.ts";
 import {
+  agentMarkdownParts,
   androidMathJson,
   joinLinksJson,
   type MarkdownImage,
+  type MarkdownPart,
   markdownLinksJson,
   markdownCitationRange,
   markdownParts,
-  markdownPartsWithTemplates,
   markdownWithoutFileLinks,
   markdownWithWholeMath,
   preparedMarkdown,
 } from "./markdownDocument.ts";
+import { MarkdownFold } from "./MarkdownFold.tsx";
 import { fileLinkColor, markdownStyleJson, type MarkdownStyleVariant } from "./markdownStyle.ts";
 
 interface NativeMarkdownProps extends SharedViewProps {
@@ -131,7 +133,7 @@ export function prewarmMarkdown(
     host.prewarm(preparedText, styleJson, fileLinks, width, mathJson);
   };
   if (splitImages) {
-    for (const part of markdownPartsWithTemplates(text)) {
+    for (const part of agentMarkdownParts(text)) {
       if (part.kind !== "markdown" || part.text.trim().length === 0) continue;
       prewarm(part.text);
     }
@@ -145,6 +147,8 @@ export type { MarkdownImage };
 export interface MarkdownProps {
   readonly text: string;
   readonly mathScrollKey?: string | undefined;
+  /** Names the message, so a fold the user toggled stays so when its row is recycled. */
+  readonly foldKey?: string | undefined;
   readonly streaming?: boolean;
   /** A link tapped, or opened from the default menu; without it, web links open in Safari. */
   readonly onLinkPress?: (url: string) => void;
@@ -171,7 +175,10 @@ export interface MarkdownProps {
   readonly onBlockSlotsLayout?: (layoutJson: string) => void;
   /** Draws images alone on a line, as apps/mobile's image renderer does; else the renderer does. */
   readonly renderImage?: (image: MarkdownImage, index: number) => ReactNode;
-  /** Draws the templates Codex saved, with `renderImage`; without it a directive shows as written. */
+  /**
+   * Draws the templates Codex saved, with `renderImage`; without it a directive shows as written.
+   * It marks an agent's text, whose `<details>` blocks render as folds.
+   */
   readonly renderTemplate?: ((template: CodexArtifactTemplate) => ReactNode) | undefined;
 }
 
@@ -192,12 +199,23 @@ interface CitationGroup {
   cite: MarkdownProps["onCite"];
 }
 
+function citePart(group: CitationGroup, index: number, text: string, start: number, end: number) {
+  const range = markdownCitationRange(
+    group.parts,
+    index,
+    (i) => (i === index ? text : (group.views.get(i)?.citationText() ?? "")),
+    start,
+    end,
+  );
+  group.cite?.(range.text, range.start, range.end);
+}
+
 export const Markdown = memo(function Markdown(props: MarkdownProps) {
   const [group] = useState<CitationGroup>(() => ({ views: new Map(), parts: [], cite: undefined }));
   const parts = !props.renderImage
     ? null
     : props.renderTemplate
-      ? markdownPartsWithTemplates(props.text)
+      ? agentMarkdownParts(props.text)
       : markdownParts(props.text);
   const cite = props.onCite;
   // A render that never commits must not change what the committed text views cite.
@@ -207,8 +225,8 @@ export const Markdown = memo(function Markdown(props: MarkdownProps) {
     group.cite = cite;
   }, [group, parts, cite]);
   /* oxlint-enable react/immutability */
-  if (parts === null || (parts.length === 1 && parts[0]!.kind !== "template")) {
-    const only = parts?.[0];
+  const only = parts?.length === 1 ? parts[0] : undefined;
+  if (parts === null || only?.kind === "markdown" || only?.kind === "image") {
     return only?.kind === "image" ? (
       props.renderImage!(only.image, 0)
     ) : (
@@ -250,6 +268,15 @@ export const Markdown = memo(function Markdown(props: MarkdownProps) {
           >
             {props.renderTemplate!(part.template)}
           </View>
+        ) : part.kind === "details" ? (
+          <FoldedMarkdown
+            key={`details:${props.foldKey ?? part.summary}:${part.line}`}
+            part={part}
+            markdown={props}
+            streaming={props.streaming === true && index === parts.length - 1}
+            group={group}
+            index={index}
+          />
         ) : (
           <MarkdownText
             key={`md:${part.line}`}
@@ -274,6 +301,33 @@ export const Markdown = memo(function Markdown(props: MarkdownProps) {
     </View>
   );
 });
+
+function FoldedMarkdown(props: {
+  readonly part: Extract<MarkdownPart, { kind: "details" }>;
+  readonly markdown: MarkdownProps;
+  readonly streaming: boolean;
+  readonly group: CitationGroup;
+  readonly index: number;
+}) {
+  const { part, markdown, group, index } = props;
+  const onCite = useCallback(
+    (text: string, start: number, end: number) => citePart(group, index, text, start, end),
+    [group, index],
+  );
+  const foldKey = markdown.foldKey && `${markdown.foldKey}:${part.line}`;
+  return (
+    <MarkdownFold stateKey={foldKey} summary={part.summary} initiallyOpen={part.open}>
+      <Markdown
+        {...markdown}
+        text={part.text}
+        streaming={props.streaming}
+        foldKey={foldKey}
+        mathScrollKey={markdown.mathScrollKey && `${markdown.mathScrollKey}:${part.line}`}
+        onCite={markdown.onCite && onCite}
+      />
+    </MarkdownFold>
+  );
+}
 
 const MarkdownText = memo(function MarkdownText(props: {
   readonly text: string;
@@ -323,16 +377,8 @@ const MarkdownText = memo(function MarkdownText(props: {
       if (view === null) return;
       citationGroup?.views.set(partIndex, view);
       const cite = citationGroup
-        ? (text: string, start: number, end: number) => {
-            const range = markdownCitationRange(
-              citationGroup.parts,
-              partIndex,
-              (i) => (i === partIndex ? text : (citationGroup.views.get(i)?.citationText() ?? "")),
-              start,
-              end,
-            );
-            citationGroup.cite?.(range.text, range.start, range.end);
-          }
+        ? (text: string, start: number, end: number) =>
+            citePart(citationGroup, partIndex, text, start, end)
         : onCite;
       if (cite) view.setOnCite(m(msg({ context: "verb, quote selected text" })`Cite`), cite);
       if (onLinkPress !== undefined) {

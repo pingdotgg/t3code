@@ -15,7 +15,7 @@ import {
   markdownLinksJson,
   markdownLinkUrls,
   markdownParts,
-  markdownPartsWithTemplates,
+  agentMarkdownParts,
   markdownCitationRange,
   markdownWithMultilineFileLinks,
   markdownWithNativeAutolinks,
@@ -37,7 +37,7 @@ it("splits a reply around a saved template, keeping its links, images and quotes
   const directive =
     '::artifact-template{skill_name="artifact-template-memo" skill_directory="/skills/memo" display_name="Memo" artifact_kind="document"}';
   const fenced = `~~~\n${directive}\n~~~`;
-  const parts = markdownPartsWithTemplates(
+  const parts = agentMarkdownParts(
     `See [docs][d].\n\n${fenced}\n\n${directive}\n\n![](https://example.com/a.png)\n\n${directive}\nDone.\n\n[d]: https://example.com`,
   );
   expect(
@@ -51,6 +51,32 @@ it("splits a reply around a saved template, keeping its links, images and quotes
   ]);
   expect(markdownCitationRange(parts, 4, () => "same", 0, 4)).toEqual({
     text: "same\nsame",
+    start: 5,
+    end: 9,
+  });
+});
+
+it("splits a reply around its folds, keeping their links and quotes", () => {
+  const parts = agentMarkdownParts(
+    "Total: 5k\n\n<details>\n<summary>MCP Tools (2)</summary>\n\n| [Tool][d] |\n\n</details>\n\nDone.\n\n[d]: https://example.com",
+  );
+  expect(parts).toEqual([
+    { kind: "markdown", line: 0, text: "Total: 5k\n\n" },
+    {
+      kind: "details",
+      line: 2,
+      summary: "MCP Tools (2)",
+      text: "[d]: https://example.com\n\n\n\n| [Tool][d] |\n\n",
+      open: false,
+    },
+    {
+      kind: "markdown",
+      line: 7,
+      text: "[d]: https://example.com\n\n\n\nDone.\n\n[d]: https://example.com",
+    },
+  ]);
+  expect(markdownCitationRange(parts, 1, () => "same", 0, 4)).toEqual({
+    text: "same\nsame\nsame",
     start: 5,
     end: 9,
   });

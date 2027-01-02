@@ -176,6 +176,7 @@
     "./codexMarkdownDirectives": "./src/codexMarkdownDirectives.ts",
     "./codexQuestionBlocks": "./src/codexQuestionBlocks.ts",
     "./markdownGithubAlerts": "./src/markdownGithubAlerts.ts",
+    "./markdownDetails": "./src/markdownDetails.ts",
     "./markdownChunks": "./src/markdownChunks.ts",
     "./markdownStreamBlocks": "./src/markdownStreamBlocks.ts",
     "./markdownHast": "./src/markdownHast.ts",

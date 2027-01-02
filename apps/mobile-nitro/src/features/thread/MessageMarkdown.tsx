@@ -1121,17 +1121,19 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
 
   const sourceItemId = props.reply?.sourceItemId;
   const sourceThreadId = props.reply?.sourceThreadId;
-  const mathScrollKey = useMemo(
+  const messageKey = useMemo(
     () =>
-      Platform.OS === "android" && sourceItemId
+      sourceItemId
         ? JSON.stringify([threadRef.environmentId, sourceThreadId, sourceItemId])
         : undefined,
     [threadRef.environmentId, sourceThreadId, sourceItemId],
   );
+  const mathScrollKey = Platform.OS === "android" ? messageKey : undefined;
   if (inlineAssets.length > 0) {
     return (
       <InlineResolvedMarkdown
         mathScrollKey={mathScrollKey}
+        foldKey={messageKey}
         text={videoLinks?.text ?? text}
         streaming={props.streaming}
         environmentId={threadRef.environmentId}
@@ -1153,6 +1155,7 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
   return (
     <Markdown
       mathScrollKey={mathScrollKey}
+      foldKey={messageKey}
       text={videoLinks?.text ?? text}
       streaming={props.streaming}
       onLinkPress={openInlineLink}
