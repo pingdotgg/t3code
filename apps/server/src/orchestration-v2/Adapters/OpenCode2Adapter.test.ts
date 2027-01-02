@@ -8914,6 +8914,8 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         "provider_thread.updated",
         (e) => e.providerThread.nativeMetadata?.modelSelection?.model === "opencode/after",
       );
+      // Lets a forked retry reach the replay, which expects no further request.
+      yield* TestClock.adjust("2 seconds");
     }),
   );
 
