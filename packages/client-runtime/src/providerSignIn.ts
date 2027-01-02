@@ -104,6 +104,9 @@ export function providerAccountStatus(
   }
   if (!provider.installed) return resolve(msg`Install ${{ provider: program }} to sign in.`);
   if (provider.auth.status === "unknown") {
+    if (provider.driver === "codex" && provider.status === "ready" && provider.auth.endpoint) {
+      return resolve(msg("Custom API endpoint"));
+    }
     return resolve(msg("T3 Code can't tell whether you're signed in."));
   }
   if (providerUsesCredentials(provider)) return resolve(msg("Not connected."));

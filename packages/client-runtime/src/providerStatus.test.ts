@@ -2,6 +2,7 @@ import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/provi
 import type { ServerProvider } from "@t3tools/contracts/server";
 import { describe, expect, it } from "vite-plus/test";
 
+import { providerAccountStatus } from "./providerSignIn.ts";
 import { getProviderSummary } from "./providerStatus.ts";
 
 const provider: ServerProvider = {
@@ -44,5 +45,22 @@ describe("getProviderSummary", () => {
       headline: "Not signed in",
       detail: "Run codex login.",
     });
+  });
+});
+
+describe("providerAccountStatus", () => {
+  it("distinguishes a ready custom Codex endpoint from an unknown sign-in", () => {
+    const options = { discovering: false };
+    const auth = { status: "unknown" } as const;
+    expect(
+      providerAccountStatus(
+        { ...provider, auth: { ...auth, endpoint: "https://proxy.example" } },
+        null,
+        options,
+      ),
+    ).toBe("Custom API endpoint");
+    expect(providerAccountStatus({ ...provider, auth }, null, options)).toBe(
+      "T3 Code can't tell whether you're signed in.",
+    );
   });
 });
