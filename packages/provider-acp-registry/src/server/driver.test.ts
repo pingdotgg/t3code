@@ -138,6 +138,49 @@ describe("acpRegistrySnapshotReadiness", () => {
     ).toBe("unknown");
   });
 
+  // regression: #71137 a value one thread chose became the catalog default of every thread
+  it("keeps the known value of an option whose live value a thread chose", () => {
+    const option = (id: string, currentValue?: string) => ({
+      id,
+      label: id,
+      type: "select" as const,
+      options: ["low", "high"].map((value) => ({ id: value, label: value })),
+      ...(currentValue === undefined ? {} : { currentValue }),
+    });
+    const models = [
+      { id: "a", name: "A", description: null },
+      { id: "b", name: "B", description: null },
+    ];
+    const probed = applyAcpRegistryLiveConfiguration(
+      buildCheckedAcpRegistrySnapshot({
+        ...identity,
+        settings: decodeSettings({ agentId: "test-agent" }),
+        checkedAt: "2026-08-13T10:00:00.000Z",
+        inspection: {
+          status: "ready",
+          agentId: "test-agent",
+          version: "1.0.0",
+          distribution: "npx",
+        },
+      }),
+      { models, currentModelId: "a", configOptions: [option("autonomy", "high")] },
+      [],
+    );
+    const values = (configOptions: ReadonlyArray<ReturnType<typeof option>>) =>
+      applyAcpRegistryLiveConfiguration(
+        probed,
+        { models, currentModelId: "a", configOptions },
+        [],
+      ).models.map(
+        (model) =>
+          model.capabilities?.optionDescriptors?.find(({ id }) => id === "autonomy")?.currentValue,
+      );
+
+    expect(values([option("autonomy")])).toEqual(["high", "high"]);
+    // A session that did not choose the value still reports the agent's own.
+    expect(values([option("autonomy", "low")])).toEqual(["low", "low"]);
+  });
+
   it("overlays live configuration without dropping probe-owned session capabilities", () => {
     const provider = buildCheckedAcpRegistrySnapshot({
       ...identity,

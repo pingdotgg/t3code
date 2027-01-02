@@ -47,6 +47,7 @@ import {
   normalizeAcpRegistryCommands,
   normalizeAcpRegistryLiveConfiguration,
   normalizeAcpRegistryWebUrl,
+  withoutAcpRegistryThreadOptionValues,
 } from "./probe.ts";
 import * as AcpRegistrySupport from "./AcpRegistrySupport.ts";
 import * as AcpRegistryRuntimeCoordinator from "./AcpRegistryRuntimeCoordinator.ts";
@@ -408,10 +409,9 @@ export const makeAcpRegistryAdapter = Effect.fn("makeAcpRegistryAdapter")(functi
               }
             : {}),
           onSessionConfigurationUpdate: (configOptions, modeState, modelState, updateOptions) => {
-            const normalized = normalizeAcpRegistryLiveConfiguration(
-              configOptions,
-              modeState,
-              modelState,
+            const normalized = withoutAcpRegistryThreadOptionValues(
+              normalizeAcpRegistryLiveConfiguration(configOptions, modeState, modelState),
+              updateOptions?.threadOptionIds,
             );
             const catalogKey = acpRegistryLiveCatalogKey(normalized);
             const includeCatalog =

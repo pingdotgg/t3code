@@ -1,6 +1,8 @@
 import {
   getPromptControlledTraits,
   getTraitSelectChange,
+  withoutReportedOptions,
+  withReportedToggles,
 } from "@t3tools/client-runtime/model-traits";
 import { Menu } from "../../components/ui/Menu";
 import { T, msg, useGT, useLocale, useMessages, plural, part } from "gt-react-native";
@@ -503,10 +505,14 @@ function ThreadSettingsSessionProvider(
   );
   const appliedModel =
     providerGroups.flatMap((group) => group.models).find((option) => isApplied(option)) ?? null;
-  const displayedDescriptors = resolveProviderOptionDescriptors({
-    capabilities: appliedModel?.capabilities,
-    selections: props.selectedModel?.options,
-  });
+  const displayedDescriptors = withReportedToggles(
+    resolveProviderOptionDescriptors({
+      capabilities: appliedModel?.capabilities,
+      selections: props.selectedModel?.options,
+    }),
+    props.selectedModel,
+    props.reportedModelSelection,
+  );
   const promptTraits = getPromptControlledTraits(displayedDescriptors, props.prompt);
   // The sheet mounts when it opens, which asks again once the last answer is a few seconds old.
   const runtimeModeLimitsFor = (model: ModelOption | null) =>
@@ -548,7 +554,13 @@ function ThreadSettingsSessionProvider(
     const next = change
       ? (change.modelOptions ?? [])
       : applyProviderOptionSelection(displayedDescriptors, { id, value });
-    if (next) props.onUpdateOptionSelections(next);
+    const saved = withoutReportedOptions(next ?? undefined, {
+      pickedId: id,
+      descriptors: displayedDescriptors,
+      selection: props.selectedModel,
+      reportedSelection: props.reportedModelSelection,
+    });
+    if (saved) props.onUpdateOptionSelections(saved);
   };
 
   const toggleProvider = (providerKey: string) => {

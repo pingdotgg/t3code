@@ -166,6 +166,7 @@ import {
   ACP_LITERAL_EMPTY_OPTION_VALUE,
   acpChoiceId,
   ACP_SESSION_MODE_OPTION_ID,
+  acpProviderOptionDescriptors,
   flattenSelectChoices,
 } from "./sessionConfig.ts";
 import * as AcpSessionRuntime from "./AcpSessionRuntime.ts";
@@ -584,7 +585,12 @@ export interface AcpAdapterFlavor {
     configOptions: ReadonlyArray<EffectAcpSchema.SessionConfigOption>,
     modeState: AcpSessionModeState | undefined,
     modelState: EffectAcpSchema.SessionModelState | null | undefined,
-    options?: { readonly lastCatalogKey?: string | null; readonly supportsAudioInput?: boolean },
+    options?: {
+      readonly lastCatalogKey?: string | null;
+      readonly supportsAudioInput?: boolean;
+      /** Options whose value the thread chose, so it is not the agent's default for other threads. */
+      readonly threadOptionIds?: ReadonlyArray<string>;
+    },
   ) => Effect.Effect<string | null | void>;
   readonly onUrlElicitation?: (input: {
     readonly elicitationId: string;
@@ -3322,6 +3328,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           readonly key: string | null;
         }>({ epoch: 0, key: null });
         const sessionConfigurationPublishPermit = yield* Semaphore.make(1);
+        const threadOptionIds = yield* Ref.make<ReadonlySet<string>>(new Set());
         const resetPublishedCatalogKey = Ref.update(lastPublishedCatalogKey, (current) => ({
           epoch: current.epoch + 1,
           key: null,
@@ -3347,6 +3354,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   lastCatalogKey: key,
                   supportsAudioInput:
                     setup.initializeResult.agentCapabilities?.promptCapabilities?.audio === true,
+                  threadOptionIds: [...(yield* Ref.get(threadOptionIds))],
                 },
               );
               if (nextKey === null || typeof nextKey === "string") {
@@ -10848,6 +10856,11 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           unsetOptionDefaults: NonNullable<ModelSelection["options"]> = [],
         ) {
           yield* Ref.set(activeSelection, null);
+          yield* Ref.update(
+            threadOptionIds,
+            (current) =>
+              new Set([...current, ...(modelSelection.options ?? []).map(({ id }) => id)]),
+          );
           const requestedModel = modelSelection.model;
           // Invalid params is the agent refusing the value, and the runtime
           // raises the same code when the session's model option does not offer
@@ -11475,6 +11488,33 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           });
         });
 
+        // The catalog is shared by every thread of the instance, so the values this session runs
+        // with go on its own provider thread. Read when the turn's own updates are built, so the
+        // report always names the model the thread has just adopted.
+        const recordSessionSelection = Effect.fnUntraced(function* (context: ActiveAcpTurn) {
+          const selection = yield* Ref.get(activeSelection);
+          if (flavor.onSessionConfigurationUpdate === undefined || selection === null) return;
+          const options = acpProviderOptionDescriptors({
+            configOptions: yield* runtime.getConfigOptions,
+            modeState: yield* runtime.getModeState,
+          }).flatMap(({ id, currentValue }) =>
+            currentValue === undefined ? [] : [{ id, value: currentValue }],
+          );
+          const modelSelection = {
+            instanceId: selection.instanceId,
+            model: selection.model,
+            options,
+          };
+          context.nativeMetadata = yield* Ref.modify(nativeMetadataBySessionId, (current) => {
+            const merged = {
+              ...context.nativeMetadata,
+              ...current.get(context.nativeThreadId),
+              modelSelection,
+            };
+            return [merged, new Map(current).set(context.nativeThreadId, merged)] as const;
+          });
+        });
+
         /** Runs after the turn has ended and released the thread, so the turn does not wait for it. */
         const markContinuationUsageStart = Effect.fnUntraced(function* (
           context: ActiveAcpTurn,
@@ -11754,6 +11794,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           const hadPendingBackgroundTasks =
             (context.input.providerThread.pendingBackgroundTasks?.length ?? 0) > 0 ||
             (previousProviderThread?.pendingBackgroundTasks?.length ?? 0) > 0;
+          yield* recordSessionSelection(context);
           const updatedProviderThread: OrchestrationV2ProviderThread = {
             ...context.input.providerThread,
             providerSessionId: input.providerSessionId,
@@ -13512,6 +13553,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   : isContinuationTurn || turnInput.restartContinuationOfRunId !== undefined
                     ? turnInput.providerThread.goal
                     : null;
+            yield* recordSessionSelection(context);
             const activeProviderThread: OrchestrationV2ProviderThread = {
               ...resolvedProviderThread,
               providerSessionId: input.providerSessionId,

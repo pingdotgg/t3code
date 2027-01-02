@@ -855,6 +855,83 @@ describe("AcpRegistryAdapter", () => {
         }).pipe(Effect.provide(layerTest)),
     );
 
+    // regression: #71137 one thread's option values showed on every thread of the instance
+    it.effect("reports a session's option values on its thread, not in the shared catalog", () =>
+      Effect.gen(function* () {
+        const select = (
+          id: string,
+          currentValue: string,
+          category?: "thought_level",
+        ): EffectAcpSchema.SessionConfigOption => ({
+          id,
+          name: id,
+          type: "select",
+          currentValue,
+          ...(category === undefined ? {} : { category }),
+          options: ["low", "medium", "high"].map((value) => ({ value, name: value })),
+        });
+        const reg = yield* openRegistryHarness({
+          settings: { agentId: "fixture-agent", authMethodId: "test" },
+          storedModel: "a",
+          storedOptions: [{ id: "effort", value: "low" }],
+          runtime: {
+            sessionId: "agent-session",
+            initializeResult: defaultAcpInitializeResult({
+              protocolVersion: 1,
+              agentCapabilities: { loadSession: false },
+              authMethods: [{ id: "test", name: "Test" }],
+            }),
+            configOptions: [
+              modelOpt("model", "a", false, ["a", "b"]),
+              select("autonomy", "high"),
+              select("effort", "medium", "thought_level"),
+            ],
+            // The agent moves to another model and lowers autonomy while the prompt runs.
+            onPrompt: (_p, _o, ctrl) =>
+              ctrl
+                .emitSessionUpdate({
+                  sessionUpdate: "config_option_update",
+                  configOptions: [
+                    modelOpt("model", "b", false, ["a", "b"]),
+                    select("autonomy", "low"),
+                    select("effort", "low", "thought_level"),
+                  ],
+                })
+                .pipe(Effect.as(END_TURN)),
+          },
+        });
+        const { terminal } = yield* reg.thread.turn("test prompt");
+        assert.equal(terminal.status, "completed", terminal.failure?.message);
+
+        const catalogValue = (id: string) =>
+          reg.latestPublished()?.configOptions.find((option) => option.id === id)?.currentValue;
+        assert.equal(catalogValue("autonomy"), "low");
+        // The thread chose its effort, so other threads do not start with it.
+        assert.isUndefined(catalogValue("effort"));
+
+        const reports = reg.harness
+          .eventsOf("provider_thread.updated")
+          .flatMap((event) => event.providerThread.nativeMetadata?.modelSelection ?? []);
+        assert.deepEqual(reports[0], {
+          instanceId: reg.instanceId,
+          model: "a",
+          options: [
+            { id: "autonomy", value: "high" },
+            { id: "effort", value: "low" },
+          ],
+        });
+        // The closing report names the model the thread adopted, with that session's values.
+        assert.deepEqual(reports.at(-1), {
+          instanceId: reg.instanceId,
+          model: "b",
+          options: [
+            { id: "autonomy", value: "low" },
+            { id: "effort", value: "low" },
+          ],
+        });
+      }).pipe(Effect.provide(layerTest), Effect.scoped),
+    );
+
     it.effect.each(["initial", "changed"] as const)(
       "checks %s against the last picker model after the agent withdraws the picker",
       (next) =>

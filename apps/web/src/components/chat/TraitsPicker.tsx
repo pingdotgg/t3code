@@ -5,6 +5,8 @@ import {
   replaceDescriptorCurrentValue,
   selectableProviderOptionChoices,
   isReasoningSelect,
+  withoutReportedOptions,
+  withReportedToggles,
 } from "@t3tools/client-runtime/model-traits";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ProviderOptionDescriptor, ProviderOptionSelection } from "@t3tools/contracts/model";
@@ -121,6 +123,10 @@ function getSelectedTraits(
   allowPromptInjectedEffort: boolean,
   includePlanAgent: boolean | undefined,
   resolve: MessageResolver = mSource,
+  reported?: {
+    instanceId: ProviderInstanceId | undefined;
+    reportedModelSelection: ModelSelection | null | undefined;
+  },
 ) {
   const caps = getProviderModelCapabilities(models, model, provider, includePlanAgent);
   const modelIsUnavailable =
@@ -133,10 +139,16 @@ function getSelectedTraits(
           : modelOptions?.filter((option) => option.id !== "agent" || option.value !== "plan"),
         resolve,
       )
-    : getProviderOptionDescriptors({
-        caps,
-        selections: modelOptions,
-      });
+    : withReportedToggles(
+        getProviderOptionDescriptors({
+          caps,
+          selections: modelOptions,
+        }),
+        reported?.instanceId && model
+          ? { instanceId: reported.instanceId, model, options: modelOptions ?? [] }
+          : null,
+        reported?.reportedModelSelection,
+      );
   const selectDescriptors = descriptors.filter(
     (descriptor): descriptor is Extract<ProviderOptionDescriptor, { type: "select" }> =>
       descriptor.type === "select",
@@ -198,6 +210,8 @@ export function getTraitsSectionVisibility(input: {
   model: string | null | undefined;
   promptUltrathink?: PromptUltrathink | undefined;
   modelOptions?: ProviderOptions | null | undefined;
+  instanceId?: ProviderInstanceId | undefined;
+  reportedModelSelection?: ModelSelection | null | undefined;
   allowPromptInjectedEffort?: boolean;
   includePlanAgent?: boolean | undefined;
   resolve?: MessageResolver;
@@ -211,6 +225,7 @@ export function getTraitsSectionVisibility(input: {
     input.allowPromptInjectedEffort ?? true,
     input.includePlanAgent,
     input.resolve,
+    { instanceId: input.instanceId, reportedModelSelection: input.reportedModelSelection },
   );
 
   const showEffort = selected.primarySelectDescriptor !== null;
@@ -264,20 +279,22 @@ export function getReasoningTraitStep(
     true,
     input.includePlanAgent,
     m,
+    input,
   );
   if (selected.modelIsUnavailable || selected.ultrathinkInBodyText) return null;
   const descriptor = selected.selectDescriptors.find(isReasoningSelect);
   const choices = descriptor ? selectableProviderOptionChoices(descriptor) : [];
   if (!descriptor || choices.length < 2) return null;
   const isPrimary = descriptor.id === selected.primarySelectDescriptor?.id;
+  const modelSelection = {
+    instanceId: input.instanceId,
+    model: input.model,
+    options: input.modelOptions ?? [],
+  };
   const current =
     isPrimary && selected.ultrathinkPromptControlled
       ? "ultrathink"
-      : getDescriptorStringValue(
-          descriptor,
-          { instanceId: input.instanceId, model: input.model, options: input.modelOptions ?? [] },
-          input.reportedModelSelection,
-        );
+      : getDescriptorStringValue(descriptor, modelSelection, input.reportedModelSelection);
   // Walk the full catalog order so a typed Ultrathink keeps its place, then land on a pickable level.
   const ordered = input.direction > 0 ? descriptor.options : descriptor.options.toReversed();
   const position =
@@ -288,7 +305,13 @@ export function getReasoningTraitStep(
     (option) => choices.includes(option),
   );
   const change = next && getTraitSelectChange(selected, descriptor, input.prompt, next.id);
-  return change?.modelOptions ? { prompt: change.prompt, modelOptions: change.modelOptions } : null;
+  const modelOptions = withoutReportedOptions(change?.modelOptions, {
+    pickedId: descriptor.id,
+    descriptors: selected.descriptors,
+    selection: modelSelection,
+    reportedSelection: input.reportedModelSelection,
+  });
+  return change && modelOptions ? { prompt: change.prompt, modelOptions } : null;
 }
 
 export interface TraitsMenuContentProps {
@@ -349,10 +372,19 @@ export function useTraitsSelection({
     model,
     promptUltrathink,
     modelOptions,
+    instanceId,
+    reportedModelSelection,
     allowPromptInjectedEffort,
     includePlanAgent,
     resolve,
   });
+  const saved = (pickedId: string, options: ReadonlyArray<ProviderOptionSelection> | undefined) =>
+    withoutReportedOptions(options, {
+      pickedId,
+      descriptors: selected.descriptors,
+      selection: modelSelection,
+      reportedSelection: reportedModelSelection,
+    });
   return {
     ...selected,
     /** The option a select shows, where an Ultrathink prompt owns the primary select. */
@@ -372,12 +404,15 @@ export function useTraitsSelection({
       onPromptEdit?.(
         (prompt) => getTraitSelectChange(selected, descriptor, prompt, value)?.prompt ?? prompt,
       );
-      updateModelOptions(change.modelOptions);
+      updateModelOptions(saved(descriptor.id, change.modelOptions));
     },
     changeBoolean: (descriptorId: string, value: boolean) => {
       updateModelOptions(
-        buildProviderOptionSelectionsFromDescriptors(
-          replaceDescriptorCurrentValue(selected.descriptors, descriptorId, value),
+        saved(
+          descriptorId,
+          buildProviderOptionSelectionsFromDescriptors(
+            replaceDescriptorCurrentValue(selected.descriptors, descriptorId, value),
+          ),
         ),
       );
     },

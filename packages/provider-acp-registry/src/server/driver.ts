@@ -66,6 +66,7 @@ import {
   acpRegistryModelsToDiscover,
   makeAcpRegistryLearnedModelOptionsStore,
   withAcpRegistryLearnedModelOptions,
+  withKnownOptionValues,
 } from "./learnedModelOptions.ts";
 
 const DRIVER_KIND = ProviderDriverKind.make("acpRegistry");
@@ -190,10 +191,17 @@ function modelsFromDiscovery(
   previousModels: ReadonlyArray<ServerProviderModel> = [],
 ): ReadonlyArray<ServerProviderModel> {
   const discovered = discovery?.models ?? [];
+  const previousOptions = (slug: string) =>
+    previousModels.find((model) => model.slug === slug)?.capabilities?.optionDescriptors ?? [];
   const capabilities =
     discovery === undefined || discovery.configOptions.length === 0
       ? EMPTY_CAPABILITIES
-      : createModelCapabilities({ optionDescriptors: discovery.configOptions });
+      : createModelCapabilities({
+          optionDescriptors: withKnownOptionValues(
+            discovery.configOptions,
+            previousOptions(discovery.currentModelId ?? "default"),
+          ),
+        });
   // Model-specific options describe only the session's current model; other
   // models keep the shared ones plus what an earlier session reported for them.
   const modelOptionIds = new Set(discovery?.modelOptionIds ?? []);
@@ -204,16 +212,19 @@ function modelsFromDiscovery(
   const capabilitiesFor = ({ id: slug, reasoningEffort }: AcpRegistryProbeModel) => {
     if (slug === discovery?.currentModelId) return capabilities;
     // The levels a model advertises replace the ones an earlier session reported.
-    const own = (
-      previousModels.find((model) => model.slug === slug)?.capabilities?.optionDescriptors ?? []
-    ).filter(
+    const previous = previousOptions(slug);
+    const own = previous.filter(
       (descriptor) =>
         !sharedIds.has(descriptor.id) &&
         (reasoningEffort === undefined ||
           descriptor.type !== "select" ||
           descriptor.role !== "reasoning"),
     );
-    const optionDescriptors = [...shared, ...own, ...(reasoningEffort ? [reasoningEffort] : [])];
+    const optionDescriptors = [
+      ...withKnownOptionValues(shared, previous),
+      ...own,
+      ...(reasoningEffort ? [reasoningEffort] : []),
+    ];
     return optionDescriptors.length === 0
       ? EMPTY_CAPABILITIES
       : createModelCapabilities({ optionDescriptors });

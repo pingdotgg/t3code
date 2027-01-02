@@ -42,6 +42,29 @@ const hash = Effect.fn("AcpRegistryLearnedModelOptions.hash")(function* (value: 
   return Hex.encode(digest);
 });
 
+/**
+ * A live report leaves out the values its own thread chose. Those options keep the value
+ * already known for the model, when the option still offers it.
+ */
+export function withKnownOptionValues(
+  options: ReadonlyArray<ProviderOptionDescriptor>,
+  known: ReadonlyArray<ProviderOptionDescriptor>,
+): ReadonlyArray<ProviderOptionDescriptor> {
+  return options.map((option): ProviderOptionDescriptor => {
+    if (option.currentValue !== undefined) return option;
+    const previous = known.find((candidate) => candidate.id === option.id);
+    if (option.type === "boolean") {
+      return previous?.type === "boolean" && previous.currentValue !== undefined
+        ? { ...option, currentValue: previous.currentValue }
+        : option;
+    }
+    const value = previous?.type === "select" ? previous.currentValue : undefined;
+    return value !== undefined && option.options.some((choice) => choice.id === value)
+      ? { ...option, currentValue: value }
+      : option;
+  });
+}
+
 interface LearnedState {
   readonly version: string | null;
   readonly models: AcpRegistryLearnedModelOptions;
@@ -129,13 +152,13 @@ export const makeAcpRegistryLearnedModelOptionsStore = Effect.fn(
     ) =>
       update((current) => {
         const existing = current.models.get(modelId);
-        if (
-          existing !== undefined &&
-          (source === "discovered" || Equal.equals(existing, options))
-        ) {
-          return current;
+        if (existing === undefined) {
+          return { ...current, models: new Map(current.models).set(modelId, options) };
         }
-        return { ...current, models: new Map(current.models).set(modelId, options) };
+        if (source === "discovered") return current;
+        const learned = withKnownOptionValues(options, existing);
+        if (Equal.equals(existing, learned)) return current;
+        return { ...current, models: new Map(current.models).set(modelId, learned) };
       }),
     clear: update((current) => ({ ...current, models: new Map(), saved: undefined })),
   };

@@ -1,9 +1,10 @@
-import type { ProviderOptionDescriptor } from "@t3tools/contracts/model";
+import type { ProviderOptionDescriptor, ProviderOptionSelection } from "@t3tools/contracts/model";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
   buildProviderOptionSelectionsFromDescriptors,
   getProviderOptionCurrentLabel,
   getProviderOptionCurrentValue,
+  getProviderOptionStatedValue,
   isClaudeUltrathinkPrompt,
   serviceTierSpeed,
   settleProviderOptionConflicts,
@@ -49,6 +50,48 @@ export function replaceDescriptorCurrentValue(
     ),
     [{ id: descriptorId }],
   );
+}
+
+/** Toggles the thread never set show what its session reports, not the catalog's value. */
+export function withReportedToggles(
+  descriptors: ReadonlyArray<ProviderOptionDescriptor>,
+  selection: ModelSelection | null | undefined,
+  reportedSelection: ModelSelection | null | undefined,
+): ReadonlyArray<ProviderOptionDescriptor> {
+  if (!reportedSelection) return descriptors;
+  return descriptors.map((descriptor) => {
+    if (descriptor.type !== "boolean") return descriptor;
+    const value = getProviderOptionCurrentValue(descriptor, selection, reportedSelection);
+    return typeof value !== "boolean" || value === descriptor.currentValue
+      ? descriptor
+      : { ...descriptor, currentValue: value };
+  });
+}
+
+/**
+ * The options a pick saves. Writing out every shown value would make the values a session only
+ * reports the thread's own choice, so those stay unset unless the pick moved them.
+ */
+export function withoutReportedOptions(
+  options: ReadonlyArray<ProviderOptionSelection> | undefined,
+  input: {
+    readonly pickedId: string;
+    readonly descriptors: ReadonlyArray<ProviderOptionDescriptor>;
+    readonly selection: ModelSelection | null | undefined;
+    readonly reportedSelection: ModelSelection | null | undefined;
+  },
+): ReadonlyArray<ProviderOptionSelection> | undefined {
+  const { selection, reportedSelection } = input;
+  if (!options || !selection || !reportedSelection) return options;
+  return options.filter((option) => {
+    if (option.id === input.pickedId) return true;
+    if (selection.options?.some((explicit) => explicit.id === option.id)) return true;
+    if (getProviderOptionStatedValue(option.id, selection, reportedSelection) === undefined) {
+      return true;
+    }
+    const shown = input.descriptors.find((descriptor) => descriptor.id === option.id);
+    return getProviderOptionCurrentValue(shown) !== option.value;
+  });
 }
 
 export function getDescriptorStringValue(

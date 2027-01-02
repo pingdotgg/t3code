@@ -275,6 +275,25 @@ export function normalizeAcpRegistryLiveConfiguration(
   };
 }
 
+/**
+ * The catalog is shared by every thread of the instance, and a value one thread chose is not
+ * what another thread starts with. Those options keep their choices and lose the value.
+ */
+export function withoutAcpRegistryThreadOptionValues(
+  configuration: AcpRegistryLiveConfiguration,
+  threadOptionIds: ReadonlyArray<string> = [],
+): AcpRegistryLiveConfiguration {
+  if (threadOptionIds.length === 0) return configuration;
+  return {
+    ...configuration,
+    configOptions: configuration.configOptions.map((descriptor) => {
+      if (!threadOptionIds.includes(descriptor.id)) return descriptor;
+      const { currentValue: _threadValue, ...shape } = descriptor;
+      return shape;
+    }),
+  };
+}
+
 const emptyAcpRegistryAvailableCommands = (): AcpRegistryAvailableCommands => ({
   slashCommands: [],
   skills: [],
