@@ -54,6 +54,17 @@ export function readEnvironmentScope(
   );
 }
 
+/** Whether the host has answered without granting this session `scope`. */
+export function readEnvironmentScopeDenied(
+  environmentId: EnvironmentId,
+  scope: AuthEnvironmentScope,
+): boolean {
+  return sessionDeniesScope(
+    appAtomRegistry.get(environmentSession.sessionStateAtom(environmentId)),
+    scope,
+  );
+}
+
 const NO_SESSION_STATE_ATOM = Atom.make(AsyncResult.initial<AuthSessionState>()).pipe(
   Atom.withLabel("nitro:session-state:none"),
 );

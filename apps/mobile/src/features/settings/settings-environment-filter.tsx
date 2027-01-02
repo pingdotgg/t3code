@@ -1,5 +1,6 @@
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { buildProjectGroups } from "@t3tools/client-runtime/state/project-grouping";
+import { toggleSettingsEnvironment } from "@t3tools/client-runtime/state/scoped-server-settings";
 import { isSettingsScopeConfigPending } from "@t3tools/client-runtime/state/shared-settings";
 import { useLocale, useMessages } from "gt-react-native";
 import {
@@ -17,7 +18,7 @@ import type { MessageResolver } from "../../i18n/messages";
 import { useEnvironments, type EnvironmentPresentation } from "../../state/environments";
 import { useProjects } from "../../state/entities";
 import { useMobileProjectGroupingSettings } from "../../state/project-grouping";
-import { toggleSettingsEnvironment } from "./settings-environment-filter.logic";
+import { useWithPendingSettings } from "./useSettingsWriter";
 
 export type SettingsTarget = EnvironmentPresentation & {
   readonly serverConfig: NonNullable<EnvironmentPresentation["serverConfig"]>;
@@ -124,25 +125,31 @@ export function SettingsEnvironmentFilterProvider(props: {
   );
 }
 
-export function useSettingsEnvironmentFilter() {
+const NO_PROJECTS: ReturnType<typeof useProjects> = [];
+
+/** Has no project groups without `withProjects`. */
+export function useSettingsEnvironmentFilter(withProjects = true) {
   const selection = useContext(SettingsEnvironmentSelectionContext);
   if (selection === null) throw new Error("Settings environment filter provider is missing.");
   const { selectedIds, selectedProjectKey, setSelectedIds, selectProject, getSelectedProjectKey } =
     selection;
   const { environments } = useEnvironments();
-  const projects = useProjects();
+  const allProjects = useProjects();
+  const projects = withProjects ? allProjects : NO_PROJECTS;
   const groupingSettings = useMobileProjectGroupingSettings();
   const groupingMode = groupingSettings.sidebarProjectGroupingMode;
   const messages = useMessages();
   const locale = useLocale();
   const projectGroups = settingsProjectGroups(projects, groupingMode, messages, locale);
   const availableTargets = connectedSettingsTargets(environments);
-  const selectedTargets = useMemo(
-    () =>
-      availableTargets.filter(
-        (entry) => selectedIds === null || selectedIds.has(entry.environmentId),
-      ),
-    [availableTargets, selectedIds],
+  const selectedTargets = useWithPendingSettings(
+    useMemo(
+      () =>
+        availableTargets.filter(
+          (entry) => selectedIds === null || selectedIds.has(entry.environmentId),
+        ),
+      [availableTargets, selectedIds],
+    ),
   );
   const environmentEntries = environments.map(
     (environment) => [environment.environmentId, environment] as const,

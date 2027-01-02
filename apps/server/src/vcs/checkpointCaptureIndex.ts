@@ -48,10 +48,11 @@ export class StaleCaptureIndex extends Schema.TaggedError<StaleCaptureIndex>()(
 ) {}
 
 /** Refs of one scope differ only in their last segment; pre-rewind shares the scope's ordinal index. */
-const scopeOf = (checkpointRef: string) =>
-  checkpointRef.endsWith("/pre-rewind")
-    ? `${checkpointRef.slice(0, -"/pre-rewind".length)}/ordinal/`
-    : checkpointRef.slice(0, checkpointRef.lastIndexOf("/") + 1);
+const scopeOf = (checkpointRef: string) => {
+  const nameStart = checkpointRef.lastIndexOf("/") + 1;
+  const scope = checkpointRef.slice(0, nameStart);
+  return checkpointRef.startsWith("pre-rewind", nameStart) ? `${scope}ordinal/` : scope;
+};
 
 const hex = (value: string) => (Hash.string(value) >>> 0).toString(16).padStart(8, "0");
 
@@ -201,6 +202,7 @@ export const make = (
           ...parents.map((parent) => path.join(input.topLevel, parent, ".gitattributes")),
         ],
         (file) => (file === "" ? Effect.succeed("-") : statSignature(fileSystem, file)),
+        { concurrency: 16 },
       );
       return `${input.config}\0${signatures.join("\0")}`;
     },
@@ -232,16 +234,20 @@ export const make = (
     paths: ReadonlyArray<string>,
   ) {
     // ./ avoids leading : pathspec magic; check-ignore rejects --literal-pathspecs.
-    const stdin = paths.map((entryPath) => `./${entryPath}\0`).join("");
-    const ignored = yield* execute({
-      operation,
-      cwd: topLevel,
-      args: ["check-ignore", "-z", "--stdin"],
-      stdin,
-      allowNonZeroExit: true,
-      maxOutputBytes: Buffer.byteLength(stdin),
-      outputMode: "error",
-    });
+    const candidates = paths.map((entryPath) => `./${entryPath}\0`).join("");
+    const checkIgnore = (stdin: string, options: ReadonlyArray<string>) =>
+      execute({
+        operation,
+        cwd: topLevel,
+        args: ["check-ignore", ...options, "-z", "--stdin"],
+        stdin,
+        allowNonZeroExit: true,
+        maxOutputBytes: Buffer.byteLength(candidates),
+        outputMode: "error",
+      });
+    // Git scans the whole index for each path without --no-index, so only matches are asked again.
+    let ignored = yield* checkIgnore(candidates, ["--no-index"]);
+    if (ignored.exitCode === 0) ignored = yield* checkIgnore(ignored.stdout, []);
     if (ignored.exitCode > 1) return undefined;
     const ignoredPaths = new Set(
       ignored.stdout.split("\0").map((entryPath) => entryPath.replace(/^\.\//, "")),
@@ -483,27 +489,32 @@ export const make = (
           }
         }
 
-        if (candidates.length > 0) {
-          const candidatePaths = candidates.map((entry) => entry.path);
-          const dropped = yield* noLongerStaged(input.topLevel, candidatePaths);
-          if (dropped === undefined) return undefined;
-          const renamed = yield* respelled(
-            input.topLevel,
-            candidatePaths,
-            input.fingerprint,
-            input.head,
-          );
-          for (const entry of candidates) {
-            if (dropped.has(entry.path) || renamed.has(entry.path)) {
-              updates.push(`0 ${entry.oid}\t${entry.path}`);
-            } else {
-              kept.add(entry.oid);
-            }
+        const candidatePaths = candidates.map((entry) => entry.path);
+        const none: ReadonlySet<string> = new Set();
+        const { dropped, renamed } = yield* Effect.all(
+          {
+            dropped:
+              candidates.length === 0
+                ? Effect.succeed(none)
+                : noLongerStaged(input.topLevel, candidatePaths),
+            renamed:
+              candidates.length === 0
+                ? Effect.succeed(none)
+                : respelled(input.topLevel, candidatePaths, input.fingerprint, input.head),
+          },
+          { concurrency: "unbounded" },
+        );
+        if (dropped === undefined) return undefined;
+        for (const entry of candidates) {
+          if (dropped.has(entry.path) || renamed.has(entry.path)) {
+            updates.push(`0 ${entry.oid}\t${entry.path}`);
+          } else {
+            kept.add(entry.oid);
           }
         }
-
         if (kept.size > 0) {
-          // Only refs keep objects from gc; a blob whose checkpoint was deleted may be gone.
+          // Only refs keep objects from gc; a blob whose checkpoint was deleted may be gone. Checked
+          // last, so a prune during the reads above cannot leave a checkpoint without it.
           const objects = yield* execute({
             operation,
             cwd: input.topLevel,
@@ -781,9 +792,15 @@ export const make = (
     }) {
       const { directory } = input.location;
       const root = path.dirname(directory);
-      yield* fileSystem.makeDirectory(directory, { recursive: true });
-      const indexChecksum = yield* checksum(input.indexFile);
       const metaFile = path.join(directory, "meta.json");
+      yield* fileSystem.makeDirectory(directory, { recursive: true });
+      const readPreviousMeta = fileSystem
+        .readFileString(metaFile)
+        .pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed("")));
+      const [indexChecksum, previousMeta] = yield* Effect.all(
+        [checksum(input.indexFile), readPreviousMeta],
+        { concurrency: "unbounded" },
+      );
       yield* fileSystem.writeFileString(
         `${metaFile}.tmp`,
         yield* encodeMeta({
@@ -796,9 +813,6 @@ export const make = (
       );
       // The same tree reuses the index's name. Its old meta must not vouch for entries hashed
       // under other conversion rules if the server stops between the two renames.
-      const previousMeta = yield* fileSystem
-        .readFileString(metaFile)
-        .pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed("")));
       const rulesChanged = yield* decodeMeta(previousMeta).pipe(
         Effect.map((meta) => meta.fingerprint !== input.fingerprint),
         Effect.orElseSucceed(() => false),
@@ -834,6 +848,7 @@ export const make = (
             })),
             Effect.orElseSucceed(() => ({ entry, at: 0 })),
           ),
+        { concurrency: 16 },
       );
       const stale = others
         .toSorted((left, right) => right.at - left.at)

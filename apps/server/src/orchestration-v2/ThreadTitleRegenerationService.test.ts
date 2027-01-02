@@ -2,6 +2,7 @@ import { assert, describe, it, vi } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   CommandId,
+  EnvironmentId,
   EventId,
   MessageId,
   ProjectId,
@@ -10,8 +11,14 @@ import {
   ThreadId,
 } from "@t3tools/contracts/baseSchemas";
 import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
+import type { OrchestrationMessageContext } from "@t3tools/contracts/composerContext";
 import { TextGenerationError } from "@t3tools/contracts/git";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import {
+  formatComposerContextHref,
+  threadContextRecord,
+} from "@t3tools/shared/composerContextReferences";
+import { hostedThreadLink } from "@t3tools/shared/threadLinks";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -140,6 +147,7 @@ function dispatchUserMessage(input: {
   readonly threadId: ThreadId;
   readonly text: string;
   readonly attachments?: ReadonlyArray<ChatAttachment>;
+  readonly context?: OrchestrationMessageContext;
 }) {
   return Effect.gen(function* () {
     const threads = yield* ThreadManagement.ThreadManagementService;
@@ -150,6 +158,7 @@ function dispatchUserMessage(input: {
       messageId: MessageId.make(`${input.command}:message`),
       text: input.text,
       attachments: input.attachments ?? [],
+      ...(input.context === undefined ? {} : { context: input.context }),
       modelSelection,
       dispatchMode: { type: "defer_start" },
       createdBy: "user",
@@ -494,6 +503,92 @@ describe("ThreadTitleRegenerationService", () => {
       }),
   );
 
+  it.effect("gives the title model the title of a thread the first message names by id", () =>
+    Effect.gen(function* () {
+      const harness = makeHarness();
+      yield* Effect.gen(function* () {
+        const threads = yield* ThreadManagement.ThreadManagementService;
+        const titleRegeneration = yield* ThreadTitleRegeneration.ThreadTitleRegenerationService;
+        const sourceThreadId = yield* createThread({
+          command: "command:title:reference:source",
+          thread: "02882a58-6774-4857-afe8-f16a56d6bfbe",
+        });
+        yield* threads.dispatch({
+          type: "thread.metadata.update",
+          commandId: CommandId.make("command:title:reference:rename"),
+          threadId: sourceThreadId,
+          title: "Fix checkout timeouts",
+        });
+        const threadId = yield* createThread({
+          command: "command:title:reference:create",
+          thread: "thread:title:reference",
+        });
+        yield* dispatchUserMessage({
+          command: "command:title:reference:message",
+          threadId,
+          text: `${sourceThreadId} Continue this thread`,
+        });
+        const requestId = yield* armRegeneration({ command: "command:title:reference", threadId });
+        const messageId = MessageId.make("command:title:reference:message:message");
+
+        yield* titleRegeneration.execute({
+          threadId,
+          requestId,
+          kind: { type: "initial", messageId },
+        });
+
+        const call = harness.generateThreadTitle.mock.calls[0]?.[0];
+        assert.include(JSON.stringify(call), "Fix checkout timeouts");
+      }).pipe(Effect.provide(harness.layer));
+    }),
+  );
+
+  it.effect("resolves the threads a hosted link or a chip names", () =>
+    Effect.gen(function* () {
+      const harness = makeHarness();
+      yield* Effect.gen(function* () {
+        const titleRegeneration = yield* ThreadTitleRegeneration.ThreadTitleRegenerationService;
+        const sourceThreadId = yield* createThread({
+          command: "command:title:link:source",
+          thread: "mcp:02882a58-6774-4857-afe8-f16a56d6bfbe",
+        });
+        const link = hostedThreadLink({
+          environmentId: EnvironmentId.make("environment-1"),
+          threadId: sourceThreadId,
+        });
+        const chip = threadContextRecord(
+          { environmentId: EnvironmentId.make("environment-1"), threadId: sourceThreadId },
+          "Old title",
+        );
+        const cases: ReadonlyArray<{
+          readonly name: string;
+          readonly text: string;
+          readonly context?: OrchestrationMessageContext;
+        }> = [
+          { name: "link", text: `Continue ${link}` },
+          {
+            name: "chip",
+            text: `Continue [Old title](${formatComposerContextHref("thread", chip.contextId)})`,
+            context: { version: 1, records: [chip] },
+          },
+        ];
+        for (const { name, ...message } of cases) {
+          const command = `command:title:link:${name}`;
+          const threadId = yield* createThread({ command, thread: `thread:title:link:${name}` });
+          yield* dispatchUserMessage({ command: `${command}:message`, threadId, ...message });
+          const requestId = yield* armRegeneration({ command: `${command}:arm`, threadId });
+          yield* titleRegeneration.execute({
+            threadId,
+            requestId,
+            kind: { type: "initial", messageId: MessageId.make(`${command}:message:message`) },
+          });
+          const call = harness.generateThreadTitle.mock.lastCall?.[0];
+          assert.deepEqual(call?.referencedThreadTitles, ["Seed title"], name);
+        }
+      }).pipe(Effect.provide(harness.layer));
+    }),
+  );
+
   it.effect("keeps the name an agent gave its fork, and replaces a fork's stand-in title", () =>
     Effect.gen(function* () {
       const harness = makeHarness();
@@ -650,6 +745,45 @@ describe("ThreadTitleRegenerationService", () => {
 
         assert.equal(harness.generateThreadTitle.mock.calls.length, 3);
       }).pipe(Effect.provide(harness.layer));
+    }),
+  );
+
+  it.effect("does not retry an initial title after a billing or sign-in refusal", () =>
+    Effect.gen(function* () {
+      for (const [key, detail] of [
+        ["billing", "Payment required. Check the balance or billing of the ACP agent's account."],
+        ["auth", "The ACP agent requires authentication."],
+      ] as const) {
+        const harness = makeHarness({
+          generateTitle: () =>
+            Effect.fail(new TextGenerationError({ operation: "generateThreadTitle", detail })),
+        });
+        yield* Effect.gen(function* () {
+          const service = yield* ThreadTitleRegeneration.ThreadTitleRegenerationService;
+          const threadId = yield* createThread({
+            command: `command:title:refusal:${key}:create`,
+            thread: `thread:title:refusal:${key}`,
+          });
+          yield* dispatchUserMessage({
+            command: `command:title:refusal:${key}:message`,
+            threadId,
+            text: "Fix the flaky login test",
+          });
+          const requestId = yield* armRegeneration({
+            command: `command:title:refusal:${key}`,
+            threadId,
+          });
+          const messageId = MessageId.make(`command:title:refusal:${key}:message:message`);
+
+          const fiber = yield* Effect.forkChild(
+            service.execute({ threadId, requestId, kind: { type: "initial", messageId } }),
+          );
+          yield* TestClock.adjust("1 minute");
+          yield* Fiber.join(fiber);
+
+          assert.equal(harness.generateThreadTitle.mock.calls.length, 1, key);
+        }).pipe(Effect.provide(harness.layer));
+      }
     }),
   );
 

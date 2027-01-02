@@ -34,6 +34,7 @@ import { useThreadSearch } from "../state/queries";
 import { primaryServerProvidersAtom } from "../state/server";
 import { threadEnvironment } from "../state/threads";
 import { useStableCallback } from "../hooks/useStableCallback";
+import { closeMobileSidebar } from "../mobileSidebar";
 import { useAtomCommand } from "../state/use-atom-command";
 import { buildThreadRouteParams } from "../threadRoutes";
 import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
@@ -262,6 +263,8 @@ export function useCommandPaletteThreadItems(input: {
         },
       });
     }
+    // Picking the thread that is already open does not navigate.
+    closeMobileSidebar();
     await navigate({
       to: "/$environmentId/$threadId",
       params: buildThreadRouteParams(scopeThreadRef(thread.environmentId, thread.id)),
@@ -332,6 +335,7 @@ export function useCommandPaletteThreadItems(input: {
     threadMessageItems,
     leadingMessageValue: leadFor(order, threadSearchQuery),
     now,
+    holdSearchOrder: messageSearch.holdOrder,
     isSearchPending: messageSearch.isPending,
     isSearchFailed: messageSearch.failed,
   };

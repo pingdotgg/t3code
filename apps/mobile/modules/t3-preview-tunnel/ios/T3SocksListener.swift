@@ -10,6 +10,7 @@ final class T3SocksListener {
   private let queue = DispatchQueue(label: "com.t3tools.preview-tunnel")
   private let requestAccess: AccessRequest
   private var listener: NWListener?
+  private var afterCancellation: (() -> Void)?
   private var connections: [ObjectIdentifier: T3SocksConnection] = [:]
   private var failure: T3TunnelFailure?
 
@@ -29,6 +30,17 @@ final class T3SocksListener {
     onReady: @escaping (UInt16) -> Void,
     onFailed: @escaping () -> Void = {}
   ) {
+    // Rebind only the listening socket. Existing previews keep their accepted connections.
+    // The old listener owns its port until cancellation completes.
+    if let listener, listener.state == .ready {
+      afterCancellation = { [weak self] in
+        self?.start(port: port, onReady: onReady, onFailed: onFailed)
+      }
+      listener.cancel()
+      return
+    }
+    listener?.cancel()
+    listener = nil
     let parameters = NWParameters.tcp
     parameters.allowLocalEndpointReuse = true
     parameters.requiredLocalEndpoint = .hostPort(
@@ -36,11 +48,20 @@ final class T3SocksListener {
     )
     guard let listener = try? NWListener(using: parameters) else { return onFailed() }
     self.listener = listener
-    listener.stateUpdateHandler = { [weak listener] state in
-      switch state {
-      case .ready: if let port = listener?.port?.rawValue { onReady(port) }
-      case .failed: onFailed()
-      default: break
+    listener.stateUpdateHandler = { [weak self, weak listener] state in
+      DispatchQueue.main.async {
+        guard let self, let listener, self.listener === listener else { return }
+        if let restart = self.afterCancellation {
+          guard case .cancelled = state else { return }
+          self.afterCancellation = nil
+          self.listener = nil
+          return restart()
+        }
+        switch state {
+        case .ready: if let port = listener.port?.rawValue { onReady(port) }
+        case .failed: onFailed()
+        default: break
+        }
       }
     }
     listener.newConnectionHandler = { [weak self] connection in
@@ -59,14 +80,6 @@ final class T3SocksListener {
       socks.start()
     }
     listener.start(queue: queue)
-  }
-
-  func stop() {
-    queue.async { [self] in
-      listener?.cancel()
-      for socks in connections.values { socks.close() }
-      connections.removeAll()
-    }
   }
 }
 

@@ -1,7 +1,9 @@
 import { assert, describe, it } from "@effect/vitest";
 import { ScheduledTaskId } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import * as Effect from "effect/Effect";
 
+import { ClaudeBackgroundWorkBlocksQueryReplacementError } from "../src/orchestration-v2/Adapters/ClaudeAdapter.ts";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
 
 const codexModel = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" };
@@ -547,6 +549,109 @@ describe("Spec: Queue and Holds", () => {
       Story.turnStarts(t1, "follow-up"),
       Story.emit(Provider.turnCompleted(t1)),
       Story.runs(t1, ["failed", "queued:held", "completed", "completed"]),
+    );
+  });
+
+  it.effect.each(["misses the turn", "is declined", "waits on an ended turn"] as const)(
+    "Send now still runs a held message next when its steer %s",
+    (outcome) => {
+      const story = Story.make({ name: "send-now-held-steer" });
+      const t1 = Thread.ref("held-steer");
+      return story(
+        Story.runningTurn(t1, "active"),
+        Story.when(Thread.queue(t1, "follow-up"), Thread.queue(t1, "still held")),
+        Story.emit(Provider.turnFailed(t1, { message: "HTTP 502" })),
+        Story.runs(t1, ["failed", "queued:held", "queued:held"]),
+        Story.when(Thread.send(t1, "agent work", { createdBy: "agent", creationSource: "mcp" })),
+        Story.turnStarts(t1, /agent work/),
+        ...(outcome === "waits on an ended turn"
+          ? [
+              Story.emit(Provider.turnCompletedSnapshot(t1)),
+              Story.when(Thread.promoteQueued(t1, 0)),
+              Story.emit(Provider.turnCompleted(t1)),
+            ]
+          : [
+              Story.when(Thread.promoteQueued(t1, 0)),
+              Story.call(Provider.steerTurn, { threadId: t1, text: /follow-up/ }),
+              ...(outcome === "is declined"
+                ? [
+                    Story.fail(Provider.steerTurn, Provider.steerDeclined()),
+                    Story.emit(Provider.turnCompleted(t1)),
+                  ]
+                : [
+                    Story.emit(Provider.turnCompleted(t1)),
+                    Story.fail(Provider.steerTurn, Provider.steerError("turn already completed")),
+                  ]),
+            ]),
+        Story.turnStarts(t1, /follow-up/),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.projection(t1, (p) =>
+          assert.deepEqual(
+            p.runs.flatMap((run) => (run.status === "queued" ? [run.queueHeld] : [])),
+            [true],
+          ),
+        ),
+      );
+    },
+  );
+
+  it.effect("[#70392] an agent's message refused for background work is not lost silently", () => {
+    const target = Thread.ref("refused-send-target");
+    const sender = Thread.ref("refused-send-sender");
+    let held = false;
+    return Story.make({
+      name: "agent-send-background-refusal",
+      providers: { codex: { hasPendingBackgroundWork: Effect.succeed(true) } },
+    })(
+      Story.runningTurn(sender, "Tell the other thread"),
+      Story.runningTurn(target, "Start the build"),
+      Story.emit(Provider.backgroundTasks(target, [{ taskId: "build", kind: "command" }])),
+      Story.emit(Provider.turnCompleted(target)),
+      Story.when(
+        Thread.send(target, "PINEAPPLE-42", {
+          createdBy: "agent",
+          creationSource: "mcp",
+          senderThreadId: sender,
+          deliveryIntent: "auto",
+        }),
+      ),
+      Story.call(Provider.startTurn, { threadId: target, text: /PINEAPPLE-42/ }),
+      Story.fail(
+        Provider.startTurn,
+        Provider.startError(new ClaudeBackgroundWorkBlocksQueryReplacementError()),
+      ),
+      // Either outcome is fine: the message waits for the work, or its sender hears of the refusal.
+      Story.projection(target, (p) => {
+        held = p.runs.at(-1)?.status !== "failed";
+      }),
+      Story.projection(sender, (p) => {
+        assert.isTrue(
+          held || p.messages.length > 1,
+          "the message failed and its sender was never told",
+        );
+      }),
+    );
+  });
+
+  it.effect("[#26987] queued messages run before queued pull request updates", () => {
+    const story = Story.make({ name: "queue-before-pr-updates" });
+    const t1 = Thread.ref("queue-before-pr-updates");
+    const news = (text: string) =>
+      Thread.prNews(t1, 7, text, { outcome: "updated", checksPending: false });
+    return story(
+      Story.runningTurn(t1, "work"),
+      Story.when(Thread.watchPr(t1, 7)),
+      Story.when(news("First update")),
+      Story.advance("1 second"),
+      Story.when(news("Second update")),
+      Story.advance("1 second"),
+      Story.when(Thread.queue(t1, "First message")),
+      Story.advance("1 second"),
+      Story.when(Thread.queue(t1, "Second message")),
+      ...["First message", "Second message", "First update", "Second update"].flatMap((text) => [
+        Story.emit(Provider.turnCompleted(t1)),
+        ...Story.turnStarts(t1, text),
+      ]),
     );
   });
 });

@@ -51,6 +51,7 @@ import { issueTrackerEnvironment, sourceControlEnvironment } from "../../state/s
 import { environmentProjects } from "../../state/threads.ts";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { Icon } from "../../ui/Icon.tsx";
+import { DisabledButtonOverlay } from "../../ui/MenuButton.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { chooseOption, confirmAlert, promptSecret, showAlert } from "../../ui/uikit.ts";
 import { FieldRow, Note, SETTINGS_SECTION_GAP, SettingsPage } from "./controls.tsx";
@@ -65,6 +66,7 @@ import { SourceControlHostSections } from "./SourceControlProviderList.tsx";
 import { SourceControlCredentialsSection } from "./SourceControlCredentials.tsx";
 import { SourceControlAccountSections } from "./SourceControlAccounts.tsx";
 import { sourceControlMarks } from "./sourceControlIcons/index.ts";
+import { saveEnvironmentSettings } from "./settingsWrites.ts";
 
 function useQuery<A, E>(atom: Atom.Atom<AsyncResult.AsyncResult<A, E>>) {
   const result = useAtomValue(atom);
@@ -366,20 +368,14 @@ function AppSignInRow(props: {
   };
 
   const signOut = () =>
-    void runAtomCommand(
-      appAtomRegistry,
-      serverEnvironment.updateSettings,
-      {
-        environmentId,
-        // Send the whole map; other hosts' redaction markers preserve their sessions.
-        input: {
-          patch: {
-            sourceControlHosts: { [definition.kind]: { signIns: { ...signIns, [host]: "" } } },
-          },
+    void saveEnvironmentSettings(environmentId, (latest) => ({
+      // Send the whole map; other hosts' redaction markers preserve their sessions.
+      sourceControlHosts: {
+        [definition.kind]: {
+          signIns: { ...readHostCredentialSettings(latest, definition.kind).signIns, [host]: "" },
         },
       },
-      { label: `sign out of ${appSignIn.appName}` },
-    );
+    }));
 
   const onPress = () => {
     if (signedIn) {
@@ -720,19 +716,26 @@ function IssueTrackerProjectsSection(props: {
               : [...value, key],
         );
       });
+    const detail =
+      value.length === 0
+        ? m(msg("Not bound"))
+        : value
+            .map((key) => tracker.scopes.find((scope) => scope.key === key)?.name ?? key)
+            .join(", ");
     return (
       <GroupedRow
         key={project.id}
         icon="folder"
         title={project.title}
-        detail={
-          value.length === 0
-            ? m(msg("Not bound"))
-            : value
-                .map((key) => tracker.scopes.find((scope) => scope.key === key)?.name ?? key)
-                .join(", ")
-        }
-        {...(locked ? { tint: theme.tertiary } : { onPress: pick, chevron: true })}
+        detail={detail}
+        {...(locked
+          ? {
+              tint: theme.tertiary,
+              accessory: (
+                <DisabledButtonOverlay accessibilityTitle={`${project.title}, ${detail}`} />
+              ),
+            }
+          : { onPress: pick, chevron: true })}
       />
     );
   });

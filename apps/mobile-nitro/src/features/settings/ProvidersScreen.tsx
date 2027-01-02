@@ -30,6 +30,7 @@ import {
   providerRowVersion,
   providersReadOnlyNote,
 } from "@t3tools/client-runtime/providers-matrix";
+import { refreshProvidersOn } from "@t3tools/client-runtime/refresh-providers";
 import {
   isAtomCommandInterrupted,
   runAtomCommand,
@@ -51,12 +52,12 @@ import type { ServerProvider } from "@t3tools/contracts/server";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useRef, useState } from "react";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 
 import { useFormattingLocale, useMessages } from "../../i18n/messages.ts";
-import { openUrl, t3Platform } from "../../platform/native.ts";
+import { copyText, openUrl, t3Platform } from "../../platform/native.ts";
 
 import type { SettingsRoutes } from "../../routes.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
@@ -74,7 +75,7 @@ import { ActionRow, FieldRow, Note, SettingsPage, TextBlock } from "./controls.t
 import { EllipsisMenu, type EllipsisMenuItem } from "./EllipsisMenu.tsx";
 import { EnvironmentMatrix, MatrixListRow } from "./EnvironmentMatrix.tsx";
 import { SettingsFilterBar, useSettingsScopeFilter } from "./EnvironmentPicker.tsx";
-import { ProblemRow } from "./ProblemRow.tsx";
+import { ProblemRow, showReason } from "./ProblemRow.tsx";
 import type { ProviderSignInKeyRow } from "./ProviderFields.tsx";
 import { ProvidersAdvancedSection } from "./ProvidersAdvancedSection.tsx";
 import { useProviderAccounts } from "./providers.ts";
@@ -92,6 +93,24 @@ export function ProvidersScreen() {
     newProviderEnvironments(online, projectSelected),
   );
   const readOnly = providersReadOnlyNote(online);
+  const [refreshing, setRefreshing] = useState(false);
+  const refreshPending = useRef(false);
+  const refresh = async () => {
+    if (refreshPending.current) return;
+    refreshPending.current = true;
+    setRefreshing(true);
+    const problem = await refreshProvidersOn(
+      online,
+      (target) =>
+        runAtomCommand(appAtomRegistry, serverEnvironment.refreshProviders, target, {
+          reportFailure: false,
+        }),
+      m,
+    );
+    refreshPending.current = false;
+    setRefreshing(false);
+    if (problem !== null) void showReason(m(msg("Could not refresh providers")), problem);
+  };
   const open = (row: ProviderAccountRow) => {
     const [cell, ...others] = row.cells;
     if (cell !== undefined && others.length === 0) {
@@ -117,7 +136,12 @@ export function ProvidersScreen() {
   return (
     <>
       <SettingsFilterBar title={m(msg("Providers"))} />
-      <SettingsPage lazy>
+      <SettingsPage
+        lazy
+        {...(online.length === 0
+          ? {}
+          : { refreshControl: { refreshing, onRefresh: () => void refresh() } })}
+      >
         {online.length === 0 || projectSelected ? null : (
           <UpdateAllProviders
             // A failure belongs to the environments it ran on.
@@ -250,6 +274,7 @@ export function ProviderAccount(props: {
   );
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [copiedLink, setCopiedLink] = useState<string | null>(null);
   // The environment can't tell whether such an agent is signed in, so only this says it worked.
   const [signedOutOfAgent, setSignedOutOfAgent] = useState(false);
   const [values, setValues] = useState<{
@@ -293,6 +318,8 @@ export function ProviderAccount(props: {
     (interaction?.type === "browser" || interaction?.type === "deviceCode"
       ? interaction.url
       : state?.authorizationUrl) ?? null;
+  const linkId = `${state?.flowId ?? ""}:${url ?? ""}`;
+  const copied = copiedLink === linkId;
   const showCallback =
     url !== null &&
     (interaction?.type === "browser" ? interaction.acceptsCallback === true : !interaction);
@@ -340,10 +367,10 @@ export function ProviderAccount(props: {
       setError(m(msg("Could not open the sign-in page.")));
     }
   };
-  const openSignInPage = async (page: string) => {
+  const withSignInConsent = async (use: () => void | Promise<void>) => {
     const needsConsent = interaction?.type === "browser" && interaction.requiresConsent;
     if (needsConsent && !(await send({ type: "browser", action: "accept" }))) return;
-    await openPage(page);
+    await use();
   };
   const start = (methodId?: string) => {
     setRequestedMethod(methodId ?? null);
@@ -662,7 +689,21 @@ export function ProviderAccount(props: {
           icon="globe"
           title={m(msg("Open sign-in page"))}
           disabled={disabled}
-          onPress={() => void openSignInPage(url)}
+          onPress={() => void withSignInConsent(() => openPage(url))}
+        />
+      )}
+      {url === null ? null : (
+        <ActionRow
+          key="copy"
+          icon={copied ? "checkmark" : "doc.on.doc"}
+          title={copied ? m(msg("Copied")) : m(msg("Copy link"))}
+          disabled={disabled}
+          onPress={() =>
+            void withSignInConsent(() => {
+              copyText(url);
+              setCopiedLink(linkId);
+            })
+          }
         />
       )}
       {interaction?.type === "deviceCode" ? (

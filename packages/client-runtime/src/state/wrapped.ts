@@ -228,7 +228,15 @@ export function createWrappedViewAtom(options: WrappedAtomOptions) {
             usage: null,
             hasUnreadAgents: false,
           });
-          return "ready";
+          // The story keeps the report it starts with, so an outdated year waits for the
+          // read that replaces it.
+          const isReplacing =
+            session !== null &&
+            session._tag !== "Failure" &&
+            result.waiting &&
+            (history.marksServerReplies !== 1 ||
+              (history.spend !== undefined && history.spend.byQuarterHour === undefined));
+          return isReplacing ? "loading" : "ready";
         }
         if (session === null) {
           // A manual retry starts at "connecting". Background backoff can last indefinitely.

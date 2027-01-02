@@ -1,117 +1,50 @@
 # Connection runtime
 
-Web, desktop, and mobile share one connection owner per environment in `packages/client-runtime`.
-Platform code supplies storage, credentials, network signals, and lifecycle events; React views
-consume the runtime. Keeping retry and session ownership here prevents competing reconnect loops.
+- Only the [supervisor](../../packages/client-runtime/src/connection/supervisor.ts) retries transport.
+  Within an attempt, the [driver](../../packages/client-runtime/src/connection/driver.ts) tries a
+  failed route once more, but only while silent routes are still being checked.
+- Connect a better route before replacing a live one. On a network change, probe the live session
+  and dial a replacement beside it at once. After suspension a socket can die silently, so a slow
+  probe races a replacement too. A better route that connects beats one that is still dialing.
+- Phone timers can stop at backgrounding. Send urgent updates on AppState changes.
+  Suspend retries unless [background work](../../packages/client-runtime/src/connection/backgroundUse.ts)
+  still needs the host.
+- Keep connection health separate from subscription freshness. HTTP renewal failures and
+  in-flight uploads are independent of sockets. Restore subscriptions on reconnect.
+  Never replay mutations automatically.
+- Disconnect preserves drafts, credentials and caches. Explicit removal clears them.
+  Account changes must spare independent pairings. Only a listing authenticated as the
+  current account may drop absent Connect routes. Preserve explicit removals across refresh.
+- Exclude connecting or retrying `alwaysOn: false` machines from fleet waits when another host
+  can connect. Keep explicit opens and blocked connections visible.
+  Missing means always on for waits. Automatic downloads require explicit true.
 
-## One transport retry owner
+## Replay and retention
 
-- The [supervisor](../../packages/client-runtime/src/connection/supervisor.ts) is the sole owner of
-  transport retries. Endpoint resolution and opening an RPC session are single attempts. Transient
-  failures use jittered, capped exponential backoff that a short-lived connection does not reset;
-  offline and auth failures wait for an explicit wakeup.
-- A better route connects beside the live session, which ends only once the new one is ready. That
-  is what makes it safe to reconnect over the last working route first, whatever the saved order:
-  otherwise a LAN address the device has left delays every reconnect.
-- Foregrounding, network changes, explicit retries, offline reports, and a request the socket
-  leaves unanswered probe the established session rather than blindly reconnecting (OS offline
-  reports are often wrong, especially for loopback). Only a failed probe replaces the socket, with
-  one exception: a socket that died during suspension can give no close event. On mobile resume
-  or desktop system wake, a slow probe races a replacement connection. A successful probe keeps
-  the existing subscriptions because the socket has delivered all earlier updates. Desktop uses
-  Electron's resume event because the window can stay visible across sleep. Ordinary visibility
-  changes still give a busy host time to answer.
-- On phones, reconnects stop soon after the app goes to the background and resume when it is
-  opened. The system can cut a closed app's sockets whenever it suspends it, and reconnecting then
-  only costs battery and data. A move to a better route still goes through. Work that goes on in
-  the background and needs an environment, such as an unsent message or reading aloud, names it
-  with [`setBackgroundUse`](../../packages/client-runtime/src/connection/backgroundUse.ts).
-- React Native stops JS timers on Android while the app is in the background, and iOS runs them
-  only until it suspends the app, which without background audio is after a short grace. Pings,
-  debounces, and periodic checks go quiet there, so anything that must reach a host as the app
-  backgrounds is sent from the AppState event, not behind a timer. The Nitro app's timers keep
-  running on Android.
-- The [registry](../../packages/client-runtime/src/connection/registry.ts) scopes connections by
-  environment. An involuntary disconnect keeps the registration and cached projections; explicit
-  removal closes the scope and clears credentials, caches, and drafts. Cloud-account changes apply
-  only to relay registrations and must never discard directly paired environments.
-- The [connection layer](../../packages/client-runtime/src/connection/layer.ts) saves every
-  compatible environment the T3 Connect account lists, so clients connect to all of them without
-  a manual step. It never adds a T3 Connect route to an environment saved over another route. The
-  catalog records each removal so a removed environment is not saved again; registering it by hand
-  or the sign-out cleanup forgets the record.
-- The same listing drops the T3 Connect route of every saved environment missing from it, and what
-  was learned through that route. Only a list that loaded with the signed-in account's own token
-  counts. This is not an explicit removal: other routes, caches and drafts stay, and a machine
-  linked again is saved again. The catalog remembers a dropped environment only so that sign-out
-  clears its data like that of the listed ones.
+Shell snapshots omit threads. Archive also emits `thread.removed`. Verify deletion before
+destroying data or worktrees. Send ancestors before children or replace the chain with a snapshot.
 
-## HTTP authorization vs. socket lifetime
+Commit applied state, sequence and `eventLogId` together. Restores reuse sequence numbers.
+Prevent cancelled or older scopes from overwriting newer data.
 
-RPC sockets authenticate at upgrade, while HTTP requests pull current credentials from the
-[authorization service](../../packages/client-runtime/src/authorization/service.ts). Never tear down
-a healthy socket because an HTTP refresh failed—renewal failure belongs to the HTTP operation. Live
-sockets whose access token nears expiry renew in place on the same session so open conversations are
-not interrupted. Session listings retain unrevoked connected sessions after credential expiry so
-active connections stay manageable without extending the credential's lifetime.
+A subscription keeps a provider alive. [Background reads](../../packages/client-runtime/src/state/environmentThreads.ts)
+use bounded HTTP. Skip active readers, wait for pending saves and check freshness at write time.
+Preserve loaded history when refreshing the latest page.
 
-## Transport health and data freshness are separate
+## Compressed socket frames
 
-- An open socket does not mean the environment is usable. The RPC session waits for initial server
-  configuration, and shell and thread subscriptions maintain their own sync state. Never label a
-  failed subscription "reconnecting" when the transport is healthy.
-- Cached projections stay readable offline, but must never imply a live connection or overwrite
-  newer live data on reconnect.
-- **Shell snapshots are intentionally partial.** Servers omit idle subagent children and older
-  settled threads on demand; left-out rows load via thread-family, shelf, and search queries. A
-  missing shell row therefore never proves a thread is deleted—code that deletes data or worktrees
-  on absence must verify with the family or server first. A `thread.removed` item proves it only
-  when marked `deleted`: archiving a thread sends one too. Clients commit a cursor after each
-  delta, so the shell stream sends a live child row only after every row its walk to a listed
-  ancestor meets. Each row keeps its own event's sequence. When the stream cannot show that the
-  client holds a chain (a dormant chain wakes, or a resumed stream has not sent it), it sends an
-  authoritative snapshot in place of the child. A resumed stream trusts only the root.
+A client with a zstd decoder offers it on the socket URL. The server then sends every RPC frame as
+binary zstd ([`socketFrameCodec.ts`](../../packages/shared/src/socketFrameCodec.ts)). Any other
+pairing of old and new peers keeps text frames and permessage-deflate.
 
-## Machines that are often offline
-
-- A server measures its own uptime and sets
-  [`alwaysOn`](../../packages/contracts/src/environment.ts) on its descriptor. `false` marks a
-  machine that is often offline, such as a laptop. Clients read it from the cached server
-  configuration, because the answer matters most while the machine does not answer.
-- Code that waits for every environment, or reports one that fails to connect, must skip an
-  `alwaysOn: false` machine that is connecting or retrying, as long as another machine is
-  connected or can connect. Treat an absent value as always on. Blocked connections (sign-in,
-  version), a device that is offline itself, and environments the user opened stay as they are.
-- Automatic update downloads do the opposite with an absent value: they run only on `true`,
-  because a wrong guess spends a traveler's data.
-
-## Subscriptions, caching, and mutations
-
-- [Thread detail](../../packages/client-runtime/src/state/threads.ts) separates subscription
-  lifetime from cache lifetime: mounted consumers share one live stream (stopping when the last
-  unmounts), while a short-lived cache retains state and its replay cursor for fast back navigation.
-- Commit cached state and replay cursor together only after an update completes. Cancellation must
-  not advance the cursor past applied data, and an old scope must not overwrite a newer scope's
-  cache.
-- A replay cursor is a sequence number plus the `eventLogId` it came with. A database restored from
-  a backup hands out the same numbers again, so a number alone can name a history the server no
-  longer has. Keep, save and send the two together; the server answers a pair it does not hold
-  with a snapshot.
-- Loading a thread nobody is reading must not subscribe to it. The server counts each thread
-  subscriber as a viewer and keeps that thread's provider session loaded for it, so a background
-  load fetches the bounded snapshot over HTTP
-  ([`saveLatestPage`](../../packages/client-runtime/src/state/environmentThreads.ts)).
-- A background load skips a thread that has a reader: the reader saves its own state without a
-  sequence check when it leaves, so the page could be written over a newer copy or be overwritten.
-  Leaving a thread is not enough reason to skip it. A turn often finishes just after the user
-  leaves, even while that last save is still running, and nothing fetches that page later, so the
-  load waits for the save instead. The page also replaces an older resume snapshot, which otherwise
-  seeds the next open with the unfinished turn, but not when the user loaded earlier turns that the
-  page would drop. The store replaces only an absent or older copy, or one with another
-  `eventLogId`, checked at the write, because another tab can save in between. The resume
-  snapshot then moves up to that tab's copy, never to the refused page, which the store may lack.
-- Attachment bytes travel on their own HTTP request, so a running upload must outlive a lost socket:
-  on a link that drops often, an upload that starts over each time never finishes. Only its start
-  needs the connection.
-- Durable subscriptions follow replacement sessions automatically. Reconnection never auto-replays
-  mutations—retry and idempotency belong to each operation.
+- Keep the offer a URL parameter. Browsers cannot set upgrade headers, a tunnel can strip
+  `Sec-WebSocket-Extensions`, and released servers echo the first `Sec-WebSocket-Protocol` offered,
+  so an old server would seem to accept.
+- Compress only RPC frames, never the connection below them. HTTP headers carry tokens, and sharing
+  a window with content an attacker can influence would leak them through message sizes.
+  RPC frames do share one window per socket, as permessage-deflate's context takeover does.
+- Split into parts first, then compress each part, so one message still costs a slow link at most
+  a part.
+- A stream cannot skip a frame. One that fails to decode ends the socket, and zstd is not offered
+  again until the app restarts.
+- Desktop's own backend is on the same machine, so it ignores the offer.

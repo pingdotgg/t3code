@@ -111,18 +111,28 @@ describe("t3 CLI", () => {
   });
 
   it("reports an unexpected failure on stderr, so --json stdout stays empty", () => {
-    const dir = makeTempDir();
-    const baseDir = NodePath.join(dir, "not-a-directory");
-    NodeFS.writeFileSync(baseDir, "");
-
     const result = NodeChildProcess.spawnSync(
       process.execPath,
-      [binPath, "thread", "list", "--json", "--base-dir", baseDir],
-      { encoding: "utf8" },
+      [binPath, "thread", "list", "--json", "--base-dir", makeTempDir()],
+      { encoding: "utf8", env: { ...process.env, T3CODE_PORT: "not-a-port" } },
     );
 
     expect(result.status, `${result.stdout}\n${result.stderr}`).toBe(1);
     expect(result.stdout).toBe("");
-    expect(result.stderr).toContain("ERROR");
+    expect(result.stderr).toContain("ConfigError");
+  });
+
+  // regression: #70680
+  it("brackets an IPv6 address it cannot listen on", () => {
+    // TCP cannot listen on a multicast address, even where the kernel allows binding foreign ones.
+    const result = NodeChildProcess.spawnSync(
+      process.execPath,
+      [binPath, "serve", "--host", "ff0e::1", "--port", "47811", "--base-dir", makeTempDir()],
+      // A server that does start would otherwise block this call for good.
+      { encoding: "utf8", timeout: 60_000 },
+    );
+
+    expect(result.status, `${result.stdout}\n${result.stderr}`).toBe(1);
+    expect(result.stderr).toContain("Could not start the server on [ff0e::1]:47811: ");
   });
 });
