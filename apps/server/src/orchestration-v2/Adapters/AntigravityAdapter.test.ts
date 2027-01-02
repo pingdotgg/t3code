@@ -5281,6 +5281,54 @@ describe("AntigravityAdapter captain tool limits", () => {
           }),
         );
         assert.isTrue(Exit.isFailure(demoteResumeExit));
+
+        // 4. Unreadable metadata (e.g. an exhausted SQLite lock or corrupt DB) fails closed on normal
+        //    demotion instead of resuming a potentially restricted captain session.
+        const unreadableSessionId = "44444444-4444-4444-8444-444444444444";
+        const path = yield* Path.Path;
+        const unreadableDbPath = path.join(
+          profile.dir,
+          "antigravity-acp",
+          "conversations",
+          `${unreadableSessionId}.db`,
+        );
+        const unreadableDb = new NodeSqlite.DatabaseSync(unreadableDbPath);
+        try {
+          unreadableDb.exec(
+            "CREATE TABLE trajectory_metadata_blob (id TEXT PRIMARY KEY, data BLOB)",
+          );
+          unreadableDb
+            .prepare("INSERT INTO trajectory_metadata_blob (id, data) VALUES (?, ?)")
+            .run("main", Uint8Array.from([0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff]));
+        } finally {
+          unreadableDb.close();
+        }
+        const unreadableInputs: Array<AntigravityAdapterRuntimeInput> = [];
+        let unreadableNativeResumeCalled = false;
+        const freshAfterUnreadableId = "55555555-5555-4555-8555-555555555555";
+        yield* openAgyHarness({
+          threadId,
+          cwd,
+          profileDirectory: profile.dir,
+          initialNativeThreadId: unreadableSessionId,
+          ensureThread: false,
+          runtime: (_index, runtimeInput) => {
+            unreadableInputs.push(runtimeInput);
+            return {
+              sessionId: freshAfterUnreadableId,
+              onStart: () => {
+                if (runtimeInput.resumeSessionId !== undefined) {
+                  unreadableNativeResumeCalled = true;
+                }
+                return Effect.succeed(agyStartResult(freshAfterUnreadableId, { version: "1.6.7" }));
+              },
+            };
+          },
+        });
+        assert.isFalse(unreadableNativeResumeCalled);
+        assert.equal(unreadableInputs.length, 2);
+        assert.equal(unreadableInputs[0]?.resumeSessionId, unreadableSessionId);
+        assert.isUndefined(unreadableInputs[1]?.resumeSessionId);
       }).pipe(Effect.provide(layerSession)),
   );
 });

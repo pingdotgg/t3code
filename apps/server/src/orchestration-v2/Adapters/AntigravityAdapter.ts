@@ -261,7 +261,7 @@ export function makeAntigravityAcpAdapterFlavor(
                     ? "match"
                     : "fork";
                 }
-                return recorded.status === "found" &&
+                return recorded.status === "unreadable" ||
                   recorded.agentName === ANTIGRAVITY_CAPTAIN_AGENT_NAME
                   ? "reject"
                   : "match";
@@ -448,7 +448,7 @@ export function makeAntigravityAcpAdapterFlavor(
               code: -32602,
               method: "session/resume",
               errorMessage:
-                "The Antigravity session uses the captain agent and cannot resume as a normal thread.",
+                "The Antigravity session cannot be confirmed as a normal thread and cannot resume without captain restrictions.",
             });
           }
           if (role === "fork") {
@@ -506,7 +506,7 @@ export function makeAntigravityAcpAdapterFlavor(
                 code: -32602,
                 method: "session/resume",
                 errorMessage:
-                  "The Antigravity session uses the captain agent and cannot resume as a normal thread.",
+                  "The Antigravity session cannot be confirmed as a normal thread and cannot resume without captain restrictions.",
               });
             }
             return yield* runtime.start();

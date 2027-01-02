@@ -4,8 +4,10 @@ import * as NodeURL from "node:url";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import * as TestClock from "effect/testing/TestClock";
 
 import {
   antigravitySessionBelongsToOtherWorkspace,
@@ -254,6 +256,96 @@ it.layer(NodeServices.layer)("readAntigravitySessionAgent", (it) => {
           sessionId: legacyId,
         }),
       ).toEqual({ status: "found", agentName: null });
+    }),
+  );
+
+  it.effect("retries transient SQLite locks and returns unreadable when a lock persists", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-agent-lock-" });
+      const profileDirectory = yield* fs.makeTempDirectoryScoped({
+        prefix: "t3-agy-agent-lock-profile-",
+      });
+      const conversations = path.join(profileDirectory, "antigravity-acp", "conversations");
+      yield* fs.makeDirectory(conversations, { recursive: true });
+      const dbPath = path.join(conversations, `${SESSION_ID}.db`);
+      writeNativeSessionDb(
+        dbPath,
+        encodeTrajectoryMetadata({
+          sessionId: SESSION_ID,
+          workspaceUris: [NodeURL.pathToFileURL(cwd).href],
+          agentName: "t3-code-captain",
+        }),
+      );
+
+      const acquireExclusiveLock = (pathToDb: string) =>
+        Effect.acquireRelease(
+          Effect.sync(() => {
+            const writer = new NodeSqlite.DatabaseSync(pathToDb);
+            writer.exec("BEGIN EXCLUSIVE");
+            let released = false;
+            return {
+              release: () => {
+                if (released) return;
+                released = true;
+                writer.exec("COMMIT");
+                writer.close();
+              },
+              rollback: () => {
+                if (released) return;
+                released = true;
+                writer.exec("ROLLBACK");
+                writer.close();
+              },
+            };
+          }),
+          (lock) => Effect.sync(lock.rollback),
+        );
+
+      const awaitPendingRetrySleep = TestClock.testClockWith((clock) =>
+        Effect.promise(() =>
+          expect.poll(() => clock.stateUnsafe().sleeps.length).toBeGreaterThan(0),
+        ),
+      );
+
+      // Transient lock: first attempt hits SQLITE_BUSY and schedules a retry sleep; releasing
+      // the lock before advancing TestClock confirms the retry recovers the recorded agent.
+      const transientResult = yield* Effect.scoped(
+        Effect.gen(function* () {
+          const lock = yield* acquireExclusiveLock(dbPath);
+          const fiber = yield* Effect.forkChild(
+            readAntigravitySessionAgent({
+              profileDirectory,
+              sessionId: SESSION_ID,
+            }),
+          );
+          yield* awaitPendingRetrySleep;
+          lock.release();
+          yield* TestClock.adjust("50 millis");
+          return yield* Fiber.join(fiber);
+        }),
+      );
+      expect(transientResult).toEqual({ status: "found", agentName: "t3-code-captain" });
+
+      // Persistent lock: bounded retries exhaust and return unreadable rather than hanging.
+      const persistentResult = yield* Effect.scoped(
+        Effect.gen(function* () {
+          yield* acquireExclusiveLock(dbPath);
+          const fiber = yield* Effect.forkChild(
+            readAntigravitySessionAgent({
+              profileDirectory,
+              sessionId: SESSION_ID,
+            }),
+          );
+          for (let retry = 0; retry < 4; retry += 1) {
+            yield* awaitPendingRetrySleep;
+            yield* TestClock.adjust("50 millis");
+          }
+          return yield* Fiber.join(fiber);
+        }),
+      );
+      expect(persistentResult).toEqual({ status: "unreadable" });
     }),
   );
 });

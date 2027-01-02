@@ -22,8 +22,25 @@ const AGENT_NAME = 1;
 const TRAJECTORY_SESSION_ID = 6;
 const TRAJECTORY_WORKSPACE_URIS = 7;
 const MAX_METADATA_BLOB_BYTES = 1024 * 1024;
+const SQLITE_BUSY = 5;
+const SQLITE_LOCKED = 6;
+const SESSION_AGENT_LOCK_RETRY_ATTEMPTS = 4;
+const SESSION_AGENT_LOCK_RETRY_DELAY_MS = 50;
 
 const utf8Decoder = new TextDecoder("utf-8", { fatal: true });
+
+function isSqliteBusyError(error: unknown): boolean {
+  if (typeof error !== "object" || error === null) return false;
+  if ("errcode" in error && typeof error.errcode === "number") {
+    const primary = error.errcode & 0xff;
+    if (primary === SQLITE_BUSY || primary === SQLITE_LOCKED) return true;
+  }
+  const detail =
+    ("errstr" in error && typeof error.errstr === "string" ? error.errstr : "") +
+    " " +
+    ("message" in error && typeof error.message === "string" ? error.message : "");
+  return /database (?:table )?is (?:locked|busy)/i.test(detail);
+}
 
 interface DecodedTrajectoryMetadata {
   readonly sessionId: string | undefined;
@@ -68,6 +85,7 @@ function decodeTrajectoryMetadata(blob: Uint8Array): DecodedTrajectoryMetadata |
 
 type ReadDatabaseMetadataResult =
   | { readonly status: "missing" }
+  | { readonly status: "locked" }
   | { readonly status: "unreadable" }
   | { readonly status: "found"; readonly metadata: DecodedTrajectoryMetadata };
 
@@ -111,8 +129,8 @@ async function readDatabaseMetadata(
       return { status: "unreadable" };
     }
     return { status: "found", metadata };
-  } catch {
-    return { status: "unreadable" };
+  } catch (error) {
+    return isSqliteBusyError(error) ? { status: "locked" } : { status: "unreadable" };
   } finally {
     database?.close();
   }
@@ -146,13 +164,25 @@ export const readAntigravitySessionAgent = Effect.fn("readAntigravitySessionAgen
     readonly sessionId: string;
   }): Effect.fn.Return<AntigravitySessionAgentRecord, never, FileSystem.FileSystem | Path.Path> {
     if (!isNativeSessionId(input.sessionId)) return { status: "missing" };
-    const result = yield* Effect.promise(() =>
+    let result = yield* Effect.promise(() =>
       readDatabaseMetadata(input.profileDirectory, input.sessionId),
     );
+    for (
+      let attempt = 0;
+      attempt < SESSION_AGENT_LOCK_RETRY_ATTEMPTS && result.status === "locked";
+      attempt += 1
+    ) {
+      yield* Effect.sleep(`${SESSION_AGENT_LOCK_RETRY_DELAY_MS} millis`);
+      result = yield* Effect.promise(() =>
+        readDatabaseMetadata(input.profileDirectory, input.sessionId),
+      );
+    }
     if (result.status === "found") {
       return { status: "found", agentName: result.metadata.agentName };
     }
-    if (result.status === "unreadable") return { status: "unreadable" };
+    if (result.status === "unreadable" || result.status === "locked") {
+      return { status: "unreadable" };
+    }
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const legacyMeta = path.join(
