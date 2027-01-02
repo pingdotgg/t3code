@@ -15,30 +15,17 @@ export function nextPendingReviewCommentId(): string {
   return `pending-review-comment-${randomUUID()}`;
 }
 
-function legacyPullRequestReviewKey(reference: PullRequestRef): string {
+export function pullRequestReviewKey(
+  environmentId: EnvironmentId,
+  reference: PullRequestRef,
+): string {
   return JSON.stringify([
+    environmentId,
     reference.projectId,
     reference.host?.toLowerCase() ?? null,
     reference.repository.toLowerCase(),
     reference.number,
   ]);
-}
-
-function isLegacyReviewKey(key: string): boolean {
-  if (!key.startsWith("[")) return false;
-  try {
-    const parsed: unknown = JSON.parse(key);
-    return (
-      Array.isArray(parsed) &&
-      parsed.length === 4 &&
-      typeof parsed[0] === "string" &&
-      (typeof parsed[1] === "string" || parsed[1] === null) &&
-      typeof parsed[2] === "string" &&
-      typeof parsed[3] === "number"
-    );
-  } catch {
-    return false;
-  }
 }
 
 interface PullRequestReviewStoreState {
@@ -130,42 +117,9 @@ const storage = resolveStorage(browserStorage());
 // it, an edit at the same key cannot replace it, and no second storage key is needed.
 const NOTHING_CARRIED: Record<string, unknown> = { version: 0 };
 let carried = NOTHING_CARRIED;
-const legacyKeys = new Set<string>();
-const pendingLegacyAdoptions = new Map<string, string>();
-let legacyAdoptionScheduled = false;
-
-function hasAnyEntry(state: PersistedReviewDrafts, key: string): boolean {
-  return (
-    Object.hasOwn(state.drafts, key) ||
-    Object.hasOwn(state.summaries, key) ||
-    Object.hasOwn(state.commentBodies, key)
-  );
-}
-
-function moveEntry<T>(
-  record: Readonly<Record<string, T>>,
-  fromKey: string,
-  toKey: string,
-): Readonly<Record<string, T>> {
-  const value = Object.hasOwn(record, fromKey) ? record[fromKey] : undefined;
-  if (value === undefined) return record;
-  const { [fromKey]: _removed, ...rest } = record;
-  return { ...rest, [toKey]: value };
-}
-
-function collectLegacyKeys(restored: PersistedReviewDrafts): void {
-  legacyKeys.clear();
-  for (const field of FIELDS) {
-    for (const key of Object.keys(restored[field])) {
-      if (isLegacyReviewKey(key)) legacyKeys.add(key);
-    }
-  }
-}
 
 function readReviewDrafts(raw: string | null) {
   carried = NOTHING_CARRIED;
-  legacyKeys.clear();
-  pendingLegacyAdoptions.clear();
   if (raw === null) return null;
   let value: unknown;
   try {
@@ -179,7 +133,6 @@ function readReviewDrafts(raw: string | null) {
     return null;
   }
   const { restored, unrestored } = restoreReviewDrafts(state);
-  collectLegacyKeys(restored);
   const earlier =
     state.unrestored === undefined
       ? []
@@ -210,8 +163,6 @@ const reviewDraftStorage: PersistStorage<PersistedReviewDrafts> = {
   setItem: (name, value) => storage.setItem(name, writeReviewDrafts(value.state)),
   removeItem: (name) => {
     carried = NOTHING_CARRIED;
-    legacyKeys.clear();
-    pendingLegacyAdoptions.clear();
     return storage.removeItem(name);
   },
 };
@@ -285,57 +236,6 @@ if (typeof window !== "undefined" && storageKey) {
     void usePullRequestReviewStore.persist?.rehydrate();
   });
   import.meta.hot?.dispose(unsubscribe);
-}
-
-function flushLegacyAdoptions(): void {
-  legacyAdoptionScheduled = false;
-  if (pendingLegacyAdoptions.size === 0) return;
-  const batch = [...pendingLegacyAdoptions];
-  pendingLegacyAdoptions.clear();
-  const state = usePullRequestReviewStore.getState();
-  let drafts = state.drafts;
-  let summaries = state.summaries;
-  let commentBodies = state.commentBodies;
-  let changed = false;
-  for (const [legacyKey, targetKey] of batch) {
-    const current = { drafts, summaries, commentBodies };
-    if (!hasAnyEntry(current, legacyKey) || hasAnyEntry(current, targetKey)) continue;
-    drafts = moveEntry(drafts, legacyKey, targetKey);
-    summaries = moveEntry(summaries, legacyKey, targetKey);
-    commentBodies = moveEntry(commentBodies, legacyKey, targetKey);
-    legacyKeys.delete(legacyKey);
-    changed = true;
-  }
-  if (changed) usePullRequestReviewStore.setState({ drafts, summaries, commentBodies });
-}
-
-function scheduleLegacyAdoption(legacyKey: string, targetKey: string): void {
-  if (pendingLegacyAdoptions.has(legacyKey)) return;
-  const state = usePullRequestReviewStore.getState();
-  if (!hasAnyEntry(state, legacyKey) || hasAnyEntry(state, targetKey)) return;
-  pendingLegacyAdoptions.set(legacyKey, targetKey);
-  if (legacyAdoptionScheduled) return;
-  legacyAdoptionScheduled = true;
-  // Defer past the caller's render pass so opening a PR never updates subscribers during render.
-  queueMicrotask(flushLegacyAdoptions);
-}
-
-export function pullRequestReviewKey(
-  environmentId: EnvironmentId,
-  reference: PullRequestRef,
-): string {
-  const key = JSON.stringify([
-    environmentId,
-    reference.projectId,
-    reference.host?.toLowerCase() ?? null,
-    reference.repository.toLowerCase(),
-    reference.number,
-  ]);
-  if (legacyKeys.size > 0) {
-    const legacyKey = legacyPullRequestReviewKey(reference);
-    if (legacyKeys.has(legacyKey)) scheduleLegacyAdoption(legacyKey, key);
-  }
-  return key;
 }
 
 export function usePendingReviewComments(
