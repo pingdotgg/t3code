@@ -110,7 +110,7 @@ export interface PairingOffer {
  */
 export const AsksConsent = Context.Reference<boolean>(
   "@t3tools/browser-extension/background/WorkerState/AsksConsent",
-  { defaultValue: () => __T3_STORE_BUILD__ },
+  { defaultValue: () => typeof __T3_STORE_BUILD__ === "boolean" && __T3_STORE_BUILD__ },
 );
 
 export interface State extends Agents {

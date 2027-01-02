@@ -642,7 +642,7 @@ const layerPageEngine: Layer.Layer<PageEngine.PageEngine, never, WebExtension.We
   Layer.unwrap(
     Effect.map(Effect.service(WebExtension.WebExtension), (api) =>
       api.debugger === undefined
-        ? __T3_STORE_BUILD__
+        ? typeof __T3_STORE_BUILD__ === "boolean" && __T3_STORE_BUILD__
           ? Layer.effect(
               PageEngine.PageEngine,
               Effect.die("This build needs Chromium's debugger API."),
