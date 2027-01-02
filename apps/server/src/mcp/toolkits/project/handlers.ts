@@ -4,7 +4,6 @@ import {
   MessageId,
   ThreadId,
   ProjectId,
-  trimAsciiWhitespace,
 } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
@@ -38,6 +37,7 @@ import { mutateProjectWithClone } from "../../../project/ProjectMutation.ts";
 import * as ManagedProjectFolders from "../../../project/ManagedProjectFolders.ts";
 import * as Repositories from "../../../sourceControl/SourceControlRepositoryService.ts";
 import * as GitVcsDriver from "../../../vcs/GitVcsDriver.ts";
+import { branchNameFromHeadRef } from "../../../vcs/gitRefs.ts";
 import * as WorkspacePaths from "../../../workspace/WorkspacePaths.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
 import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
@@ -198,14 +198,14 @@ const defaultWorktreeStrategy = Effect.fn("mcp.defaultWorktreeStrategy")(functio
     .execute({
       operation: "mcp.defaultWorktreeStrategy",
       cwd: workspaceRoot,
-      args: ["symbolic-ref", "--quiet", "--short", "HEAD"],
+      args: ["symbolic-ref", "--quiet", "HEAD"],
       allowNonZeroExit: true,
       timeoutMs: 5_000,
     })
     .pipe(Effect.orElseSucceed(() => null));
   if (head?.exitCode === 1) return undefined;
-  const branch = head?.exitCode === 0 ? trimAsciiWhitespace(head.stdout) : "";
-  if (branch.length === 0) return yield* unreadable;
+  const branch = head?.exitCode === 0 ? branchNameFromHeadRef(head.stdout) : null;
+  if (branch === null) return yield* unreadable;
   return { type: "worktree" as const, baseRef: branch };
 });
 
