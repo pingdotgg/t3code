@@ -1076,6 +1076,7 @@ export function workflowOneLine(text: string): string {
   let fence: string | null = null;
   let fenceQuoteDepth = 0;
   let underline = -1;
+  let heading: string | undefined;
   let tableQuoteDepth: number | null = null;
   let indented: string | undefined;
   const line =
@@ -1129,6 +1130,7 @@ export function workflowOneLine(text: string): string {
             !/^ {0,3}(?:[-*+]|\d{1,9}[.)])(?:[ \t]|$)/.test(content)
           ) {
             underline = index + 1;
+            heading ??= candidate;
             return false;
           }
           const opensAlert =
@@ -1143,6 +1145,8 @@ export function workflowOneLine(text: string): string {
       })
       ?.trim() ??
     indented?.trim() ??
+    // A failure reason above a divider reads as a heading, and may be all there is.
+    heading?.trim() ??
     "";
   const code: string[] = [];
   const stripped = line
