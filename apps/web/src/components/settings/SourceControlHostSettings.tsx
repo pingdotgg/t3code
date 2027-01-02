@@ -29,17 +29,21 @@ export function SourceControlHostSettings({
     label: `save ${definition.label} settings`,
   });
   const [saving, setSaving] = useState(false);
+  const [removeFailed, setRemoveFailed] = useState(false);
   const formDefinition = { settingsSchema: definition.settings };
   const hasSaved = Object.values(saved ?? {}).some((value) => value !== "");
 
   const save = async (fields: Record<string, unknown>) => {
     setSaving(true);
+    setRemoveFailed(false);
     const result = await updateSettings({
       environmentId,
       input: { patch: { sourceControlHosts: { [definition.kind]: fields } } },
     });
     setSaving(false);
-    if (result._tag === "Success") onSaved();
+    const succeeded = result._tag === "Success";
+    if (succeeded) onSaved();
+    return succeeded;
   };
 
   return (
@@ -56,17 +60,24 @@ export function SourceControlHostSettings({
             Object.entries(fields).filter(([key, value]) => !Equal.equals(saved?.[key], value)),
           );
           const cleared = Object.keys(saved ?? {}).filter((key) => !(key in fields));
-          void save({ ...changed, ...Object.fromEntries(cleared.map((key) => [key, ""])) });
+          const patch = { ...changed, ...Object.fromEntries(cleared.map((key) => [key, ""])) };
+          if (Object.keys(patch).length > 0) return save(patch);
         }}
       />
       {hasSaved ? (
-        <div className="flex justify-end pt-2">
+        <div className="flex items-center justify-end gap-2 pt-2">
+          {removeFailed ? (
+            <p role="alert" className="text-xs text-destructive">
+              <T>Not saved</T>
+            </p>
+          ) : null}
           <Button
             size="xs"
             variant="outline"
-            onClick={() =>
-              void save(Object.fromEntries(Object.keys(saved ?? {}).map((key) => [key, ""])))
-            }
+            onClick={async () => {
+              const cleared = Object.keys(saved ?? {}).map((key) => [key, ""]);
+              setRemoveFailed(!(await save(Object.fromEntries(cleared))));
+            }}
           >
             <T>Remove</T>
           </Button>
