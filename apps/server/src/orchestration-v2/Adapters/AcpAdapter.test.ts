@@ -4928,6 +4928,43 @@ describe("AcpAdapter", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("does not answer an open approval when closing the session retires the runtime", () =>
+    Effect.gen(function* () {
+      const sessionScope = yield* Scope.make();
+      const acp = yield* openAcpHarness({
+        runtimeMode: "approval-required",
+        runtime: {
+          // A runtime that waits for its prompt retires itself when the prompt is interrupted,
+          // and ending its process gives the released handler time to answer.
+          onPrompt: (_p, _o, ctrl) =>
+            Effect.never.pipe(
+              Effect.onInterrupt(() =>
+                ctrl
+                  .terminate(acpTransportError("prompt stopped"))
+                  .pipe(Effect.andThen(Effect.yieldNow.pipe(Effect.repeat({ times: 50 })))),
+              ),
+            ),
+        },
+      }).pipe(Effect.provideService(Scope.Scope, sessionScope));
+      const turn = yield* acp.thread.startTurn("run a command");
+      const answers: Array<unknown> = [];
+      yield* acp
+        .controller()
+        .requestPermission({
+          sessionId: SESSION_ID,
+          toolCall: { toolCallId: "tool-call-1", title: "Run cmd", kind: "execute" },
+          options: [{ optionId: "allow-once", name: "Allow", kind: "allow_once" }],
+        })
+        .pipe(
+          Effect.tap((answer) => Effect.sync(() => answers.push(answer))),
+          Effect.forkScoped,
+        );
+      yield* turn.awaitRequest();
+      yield* Scope.close(sessionScope, Exit.void);
+      assert.deepEqual(answers, []);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("drains native ACP cancellation before admitting the next prompt", () =>
     Effect.gen(function* () {
       const cancelRequested = yield* Deferred.make<void>();

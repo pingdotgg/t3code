@@ -3602,6 +3602,13 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               return Option.some(yield* effect);
             }),
           );
+        // A runtime that is gone gets no answer to its open requests: nobody gave one, and it
+        // may still be reading while its process ends. Later runtimes have later generations.
+        let terminatedRuntimeGeneration: number | undefined;
+        const admitRequestAnswer = <A>(generation: number, answer: A) =>
+          runRuntimeCallbackAtGeneration(generation, Effect.succeed(answer)).pipe(
+            Effect.map(Option.filter(() => terminatedRuntimeGeneration !== generation)),
+          );
         const registerNativeResponseAcknowledgement =
           /* Provider events include streaming deltas; avoid a span for each update. */
           Effect.fnUntraced(function* (
@@ -4317,6 +4324,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           runRuntimeCallbackAtGeneration(
             runtimeGeneration,
             Effect.gen(function* () {
+              terminatedRuntimeGeneration = runtimeGeneration;
               yield* requireRuntimeRestart;
               if (!followsAgentWorkState) {
                 // An open prompt fails with its transport. A turn held open after the prompt
@@ -9240,7 +9248,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 const { answers, requestId } = pending.value;
                 return Deferred.await(answers).pipe(
                   Effect.flatMap((result) =>
-                    runRuntimeCallbackAtGeneration(generation, Effect.succeed(result)).pipe(
+                    admitRequestAnswer(generation, result).pipe(
                       Effect.flatMap((checked) =>
                         Option.isSome(checked)
                           ? Effect.succeed({
@@ -10128,10 +10136,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   ? undefined
                   : selectPermissionOptionId(answerableParams, decision),
               );
-              const checked = yield* runRuntimeCallbackAtGeneration(
-                handlerGeneration,
-                Effect.succeed(response),
-              );
+              const checked = yield* admitRequestAnswer(handlerGeneration, response);
               if (Option.isNone(checked)) return yield* Effect.never;
               yield* acknowledgeNativeResponse(handlerGeneration);
               return checked.value;
