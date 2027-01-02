@@ -66,6 +66,8 @@ internal class LiveVoiceRecorder(
       capture = LivePcmCapture(
         object : PcmCaptureSource {
           override val capacityBytes = capacity
+          override val isActive: Boolean
+            get() = recorder.recordingState == AudioRecord.RECORDSTATE_RECORDING
 
           override fun start() {
             recorder.startRecording()

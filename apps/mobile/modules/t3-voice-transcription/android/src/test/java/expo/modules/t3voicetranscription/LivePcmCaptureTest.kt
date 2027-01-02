@@ -13,6 +13,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
@@ -25,6 +26,7 @@ import org.junit.Test
 class LivePcmCaptureTest {
   private class Source : PcmCaptureSource {
     override val capacityBytes = 32000
+    override var isActive = true
     val chunks = Channel<ByteArray>(Channel.UNLIMITED)
     val reading = Channel<Unit>(Channel.UNLIMITED)
     var released = false
@@ -179,6 +181,97 @@ class LivePcmCaptureTest {
     } finally {
       capture.cancel()
       file.delete()
+    }
+  }
+
+  @Test fun toleratesTransientZeroReadsAndFailsOnSustainedOrInactiveStall() = runTest {
+    val source = Source()
+    val output = Output()
+    val file = File.createTempFile("live-capture-zero-", ".pcm")
+    val first = ByteArray(3200) { (it % 251).toByte() }
+    val capture = LivePcmCapture(source, file, testScheduler.timeSource)
+    try {
+      source.chunks.send(ByteArray(0))
+      source.chunks.send(ByteArray(0))
+      source.chunks.send(first)
+      capture.start(this, 300.0) {}
+      val transcript = async {
+        collectGoogleVoiceTranscript(
+          livePcmResponses(capture, output, testScheduler.timeSource) {
+            flow {
+              output.ended.await()
+              emit(SpeechRecognizerResponse.FinalTextResponse("Recovered.", emptyList()))
+              emit(SpeechRecognizerResponse.CompletedResponse)
+            }
+          }
+        )
+      }
+      output.first.await()
+      assertTrue(capture.isRecording)
+      assertArrayEquals(first, output.bytes.toByteArray())
+      // Wait for capture to enter the next read, advance virtual time past the 2.5s stall window,
+      // then verify a later zero-byte read does not inherit the earlier stall start time.
+      repeat(4) { source.reading.receive() }
+      delay(2600)
+      val second = ByteArray(1600) { (it % 199).toByte() }
+      source.chunks.send(ByteArray(0))
+      source.chunks.send(second)
+      repeat(2) { source.reading.receive() }
+      assertTrue(capture.isRecording)
+      val tail = byteArrayOf(1, 2, 3, 4)
+      val stopped = async(start = CoroutineStart.UNDISPATCHED) { capture.stop() }
+      source.chunks.send(tail)
+      stopped.await()
+      capture.awaitFinished()
+      assertEquals("Recovered.", transcript.await())
+      assertArrayEquals(first + second + tail, output.bytes.toByteArray())
+      assertArrayEquals(first + second + tail, file.readBytes())
+    } finally {
+      capture.cancel()
+      file.delete()
+    }
+
+    val stalledSource = object : PcmCaptureSource {
+      override val capacityBytes = 32000
+      override fun start() = Unit
+      override suspend fun read(buffer: ByteArray, blocking: Boolean) = 0
+      override fun stop() = Unit
+      override fun release() = Unit
+    }
+    val stalledFile = File.createTempFile("live-capture-stall-", ".pcm")
+    val stalledCapture = LivePcmCapture(stalledSource, stalledFile, testScheduler.timeSource)
+    try {
+      val stallStart = testScheduler.timeSource.markNow()
+      stalledCapture.start(this, 300.0) {}
+      val failure = runCatching { stalledCapture.awaitFinished() }.exceptionOrNull()
+      assertEquals("incomplete-audio", (failure as VoiceTranscriptionException).code)
+      assertEquals("The microphone stopped supplying audio.", failure.message)
+      assertEquals(2500L, stallStart.elapsedNow().inWholeMilliseconds)
+    } finally {
+      stalledCapture.cancel()
+      stalledFile.delete()
+    }
+
+    val inactiveSource = object : PcmCaptureSource {
+      override val capacityBytes = 32000
+      override val isActive = false
+      override fun start() = Unit
+      override suspend fun read(buffer: ByteArray, blocking: Boolean) = 0
+      override fun stop() = Unit
+      override fun release() = Unit
+    }
+    val inactiveFile = File.createTempFile("live-capture-inactive-", ".pcm")
+    val inactiveCapture = LivePcmCapture(inactiveSource, inactiveFile, testScheduler.timeSource)
+    try {
+      val inactiveStart = testScheduler.timeSource.markNow()
+      inactiveCapture.start(this, 300.0) {}
+      val failure = runCatching { inactiveCapture.awaitFinished() }.exceptionOrNull()
+      assertEquals("incomplete-audio", (failure as VoiceTranscriptionException).code)
+      assertEquals("The microphone stopped supplying audio.", failure.message)
+      assertEquals(0L, inactiveStart.elapsedNow().inWholeMilliseconds)
+    } finally {
+      inactiveCapture.cancel()
+      inactiveFile.delete()
     }
   }
 
