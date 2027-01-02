@@ -10633,14 +10633,15 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
 
         // The project folder each session writes in, by session and cwd, once a lookup has seen it.
         const sessionProjectDirs = new Map<string, string>();
-        // Checking every project folder is slow when there are thousands, so a subagent does it once.
-        const searchedSubagentTranscripts = new Set<string>();
+        // Checking every project folder is slow when there are thousands, so a subagent's polls do it
+        // once, and never after it settled.
+        const pollsSearched = new Set<string>();
         // Subagents launched together wait for the first one's search and use what it found.
         const sessionProjectDirSearch = yield* Semaphore.make(1);
 
         /** Claude Code records the effort a subagent ran at only in its transcript.
          * `poll` leaves the first try to the expected folder, as Claude may not have written yet.
-         * `settle` is the last look, so it searches even when the session's folder is known. */
+         * `settle` is the last look, so it searches whenever the file is not in the known folder. */
         const findSubagentTranscriptDir = Effect.fnUntraced(function* (
           context: ActiveClaudeTurnContext,
           taskId: string,
@@ -10672,9 +10673,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           if (found !== undefined && found !== expected && (yield* holdsTranscript(found))) {
             return use(found);
           }
-          if (attempt === "first" || searchedSubagentTranscripts.has(taskId)) return undefined;
+          if (attempt === "first") return undefined;
           if (attempt === "poll") {
-            if (known !== undefined) return undefined;
+            if (known !== undefined || pollsSearched.has(taskId)) return undefined;
             if (yield* exists(path.join(expected, `${nativeThreadId}.jsonl`))) {
               sessionProjectDirs.set(key, expected);
               return undefined;
@@ -10683,11 +10684,11 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               Effect.gen(function* () {
                 const foundMeanwhile = sessionProjectDirs.get(key);
                 if (foundMeanwhile !== undefined) return foundMeanwhile;
+                if (pollsSearched.has(taskId)) return undefined;
+                pollsSearched.add(taskId);
                 const transcript = yield* locateClaudeTranscriptFor(cwd, nativeThreadId).pipe(
                   Effect.orElseSucceed(() => undefined),
                 );
-                // Marked once done, so a subagent that settles meanwhile still searches for itself.
-                searchedSubagentTranscripts.add(taskId);
                 if (transcript === undefined) return undefined;
                 sessionProjectDirs.set(key, path.dirname(transcript));
                 return path.dirname(transcript);
@@ -10697,7 +10698,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               ? use(projectDir)
               : undefined;
           }
-          searchedSubagentTranscripts.add(taskId);
+          pollsSearched.add(taskId);
           const projects = yield* fileSystem.readDirectoryEntries(projectsDir).pipe(
             Effect.map(directoryCandidateNames),
             Effect.orElseSucceed((): ReadonlyArray<string> => []),

@@ -14258,26 +14258,35 @@ describe("ClaudeAdapter subagents, workflows & native goals", () => {
   );
 
   it.effect.each([
-    { from: "the thread's own folder", project: "-workspace", polled: true, searches: 0 },
-    { from: "another folder", project: "-hashed-1a2b", polled: true, searches: 1 },
-    { from: "another folder at once", project: "-hashed-1a2b", polled: false, searches: 1 },
-  ])(
+    { from: "the thread's own folder", project: "-workspace", when: "polled", searches: 0 },
+    { from: "another folder", project: "-hashed-1a2b", when: "polled", searches: 1 },
+    { from: "another folder at once", project: "-hashed-1a2b", when: "at once", searches: 1 },
+    // Claude writes the session there only after the running subagent's search.
+    { from: "a folder that came late", project: "-hashed-1a2b", when: "late", searches: 2 },
+  ] as const)(
     "reads a subagent's effort from $from with $searches searches of every project",
-    ({ project, polled, searches }) =>
+    ({ project, when, searches }) =>
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
         const configDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-claude-sub-" });
         const projectsDir = NodePath.join(configDir, "projects");
         const projectDir = NodePath.join(projectsDir, project);
         const transcriptDir = NodePath.join(projectDir, NATIVE_SESSION, "subagents");
-        yield* fileSystem.makeDirectory(transcriptDir, { recursive: true });
-        yield* fileSystem.makeDirectory(NodePath.join(projectsDir, "-workspace"), {
-          recursive: true,
-        });
-        yield* fileSystem.writeFileString(
-          NodePath.join(projectDir, `${NATIVE_SESSION}.jsonl`),
-          "{}\n",
-        );
+        const expectedDir = NodePath.join(projectsDir, "-workspace");
+        yield* fileSystem.makeDirectory(expectedDir, { recursive: true });
+        const writeSession = fileSystem
+          .makeDirectory(transcriptDir, { recursive: true })
+          .pipe(
+            Effect.andThen(
+              fileSystem.writeFileString(
+                NodePath.join(projectDir, `${NATIVE_SESSION}.jsonl`),
+                "{}\n",
+              ),
+            ),
+          );
+        if (when !== "late") yield* writeSession;
+        const polledDir = when === "late" ? expectedDir : projectDir;
+        const polledFile = NodePath.join(polledDir, NATIVE_SESSION, "subagents", "agent-sub.jsonl");
         let searched = 0;
         let counting = false;
         let looks = 0;
@@ -14286,7 +14295,7 @@ describe("ClaudeAdapter subagents, workflows & native goals", () => {
           fileSystem: {
             ...fileSystem,
             exists: (file) => {
-              if (file === NodePath.join(transcriptDir, "agent-sub.jsonl")) looks += 1;
+              if (file === polledFile) looks += 1;
               return fileSystem.exists(file);
             },
             readDirectoryEntries: (directory) => {
@@ -14307,7 +14316,8 @@ describe("ClaudeAdapter subagents, workflows & native goals", () => {
           subagentStarted({ ...sub, isBackgrounded: false }),
         ]);
         // Claude has not written the transcript yet, so the running subagent is looked for again.
-        while (polled && looks < 3) yield* TestClock.adjust("1 second");
+        while (when !== "at once" && looks < 3) yield* TestClock.adjust("1 second");
+        if (when === "late") yield* writeSession;
         yield* fileSystem.writeFileString(
           NodePath.join(transcriptDir, "agent-sub.jsonl"),
           '{"type":"assistant","effort":"xhigh","uuid":"reply-1","message":{"role":"assistant","stop_reason":"end_turn","id":"msg-1","content":[{"type":"text","text":"Done"}]}}\n',
