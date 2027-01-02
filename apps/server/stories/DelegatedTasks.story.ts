@@ -1764,6 +1764,51 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
     },
   );
 
+  it.effect(
+    "[#71848] a parent hears once that its follow-up was refused for background work",
+    () => {
+      const parent = Thread.ref("refused-followup-parent");
+      const child = Thread.ref("refused-followup-child");
+      return Story.make({
+        name: "delegated-followup-background-refusal",
+        providers: { codex: { hasPendingBackgroundWork: Effect.succeed(true) } },
+      })(
+        Story.runningTurn(parent, "delegate a build"),
+        Story.when(Thread.delegate(parent, "build it", { as: child, completionWake: "always" })),
+        Story.turnStarts(child, /build it/),
+        Story.emit(Provider.turnCompleted(parent)),
+        Story.emit(Provider.assistantMessage(child, "BUILT")),
+        Story.emit(Provider.turnCompleted(child)),
+        Story.turnStarts(parent, /BUILT/),
+        Story.emit(Provider.turnCompleted(parent)),
+        Story.when(
+          Thread.send(child, "add a login page", {
+            createdBy: "agent",
+            creationSource: "mcp",
+            senderThreadId: parent,
+            deliveryIntent: "auto",
+          }),
+        ),
+        Story.call(Provider.startTurn, { threadId: child, text: /add a login page/ }),
+        Story.fail(
+          Provider.startTurn,
+          Provider.startError(new ClaudeBackgroundWorkBlocksQueryReplacementError()),
+        ),
+        Story.projection(parent, (p) => {
+          assert.equal(p.subagents[1]?.status, "failed");
+          assert.deepEqual(
+            p.messages.filter((m) => m.text.includes("was not delivered")).map((m) => m.text),
+            [],
+            "the failed task result already tells the parent",
+          );
+        }),
+        Story.turnStarts(parent, /\[failed\]/),
+        Story.emit(Provider.turnCompleted(parent)),
+        Story.runs(parent, ["completed", "completed", "completed"]),
+      );
+    },
+  );
+
   it.effect("[#65934] the parent's steer into a peer's follow-up wakes the parent", () => {
     const parent = Thread.ref("followup-steered-parent");
     const child = Thread.ref("followup-steered-child");

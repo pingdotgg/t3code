@@ -3528,6 +3528,14 @@ describe("PiAdapter", () => {
     Effect.gen(function* () {
       const { fake, harness, thread } = yield* openPi();
       const turn = yield* beginTurn(thread, fake);
+      fake.queueStats({ contextUsage: { tokens: null, contextWindow: 240_000 } });
+      yield* fake.emit({
+        type: "message_end",
+        message: {
+          role: "assistant",
+          usage: { input: 199_000, output: 1_000, totalTokens: 200_000 },
+        },
+      });
       yield* fake.emit(pi.compactStart("threshold"));
       const { node: runningNode } = yield* harness.awaitEventOf(
         "node.updated",
@@ -3561,7 +3569,12 @@ describe("PiAdapter", () => {
       });
 
       yield* fake.emit(pi.settled());
-      assert.equal((yield* turn.awaitTerminal()).status, "completed");
+      const terminal = yield* turn.awaitTerminal();
+      assert.equal(terminal.status, "completed");
+      const completed = harness.eventsOf("provider_turn.updated").at(-1)?.providerTurn;
+      assert.equal(completed?.tokenUsage?.usedTokens, 3_400);
+      assert.isUndefined(completed?.tokenUsage?.inputTokens);
+      assert.equal(completed?.turnTokenUsage?.inputTokens, 199_000);
     }),
   );
 

@@ -56,3 +56,20 @@ it("reuses a query across rows and recompiles when it changes", () => {
   expect(findThreadSearchOccurrences("use client", "client")).toEqual([4]);
   expect(findThreadSearchOccurrences("use server", "use client")).toEqual([]);
 });
+
+it("finds both spellings of Hindi nukta letters", () => {
+  const text = "\u095e\u093e\u0907\u0932 \u092b\u093c\u093e\u0907\u0932";
+  for (const query of text.split(" ")) {
+    const lengths: number[] = [];
+    expect(findThreadSearchOccurrences(text, query, lengths)).toEqual([0, 5]);
+    expect(lengths).toEqual([4, 5]);
+  }
+  // The letter alone still matches before a vowel sign, and its plain consonant matches neither spelling.
+  for (const query of ["\u095e", "\u092b\u093c"]) {
+    expect(findThreadSearchOccurrences(text, query)).toEqual([0, 5]);
+  }
+  expect(findThreadSearchOccurrences(`${text} \u092b\u093e`, "\u092b")).toEqual([11]);
+  // A long near miss must not backtrack through every combination of spellings.
+  const words = `${text} `.repeat(30);
+  expect(findThreadSearchOccurrences(`${words}11`, `${words}10`)).toEqual([]);
+});

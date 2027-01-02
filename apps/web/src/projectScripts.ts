@@ -55,6 +55,21 @@ export function releaseClaimedRoles(
   };
 }
 
+/**
+ * `scripts` with `saved` in its place, or at the end when it is new or was deleted while the edit
+ * waited for its turn, which must not drop the edit.
+ */
+export function withSavedScript(
+  scripts: readonly ProjectScript[],
+  saved: ProjectScript,
+  input: ProjectScriptInput,
+): ProjectScript[] {
+  const next = scripts.map((script) =>
+    script.id === saved.id ? saved : releaseClaimedRoles(script, input),
+  );
+  return scripts.some((script) => script.id === saved.id) ? next : [...next, saved];
+}
+
 function normalizeScriptId(value: string): string {
   const cleaned = value
     .trim()

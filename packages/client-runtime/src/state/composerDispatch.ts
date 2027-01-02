@@ -17,6 +17,17 @@ export type ForkLatest = (consumeCommand: () => boolean) => Promise<void>;
 export type ComposerDispatchMode = "auto" | "queue" | "steer" | "restart";
 export type ActiveTurnComposerAction = Exclude<ComposerDispatchMode, "auto">;
 
+const BUSY_RUN_STATUSES = new Set(["preparing", "queued", "starting", "running", "waiting"]);
+
+/** Whether a message sent now joins a run. A thread that is not loaded goes by its list entry. */
+export function composerThreadRunning(
+  runs: ReadonlyArray<{ readonly status: string }> | undefined,
+  shell: { readonly latestRun: { readonly status: string } | null } | null,
+): boolean {
+  if (runs !== undefined) return runs.some((run) => BUSY_RUN_STATUSES.has(run.status));
+  return shell?.latestRun != null && BUSY_RUN_STATUSES.has(shell.latestRun.status);
+}
+
 export function resolveComposerDispatchMode(input: {
   readonly running: boolean;
   readonly alternateModifier: boolean;

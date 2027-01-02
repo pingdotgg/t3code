@@ -12,11 +12,7 @@ import {
   tunnelProblems,
 } from "@t3tools/client-runtime/access-settings";
 import type { AccessEnvironment } from "@t3tools/client-runtime/access-matrix";
-import {
-  createCloudLinkCommands,
-  createCloudLinkStateAtom,
-  requireRelayClient,
-} from "@t3tools/client-runtime/cloud-link";
+import { createCloudLinkCommands, requireRelayClient } from "@t3tools/client-runtime/cloud-link";
 import { environmentWriteFailure } from "@t3tools/client-runtime/environment-matrix";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { managedRelaySessionAtom } from "@t3tools/client-runtime/relay";
@@ -31,9 +27,10 @@ import { connectionAtomRuntime } from "../../connection/runtime.ts";
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { openUrl } from "../../platform/native.ts";
 import { managedRelayQueries, relayEnvironmentDiscovery } from "../../state/cloud.ts";
+import { cloudLinkStateAtom } from "../../state/cloudLink.ts";
 import { environmentPresentations } from "../../state/environments.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { environmentSession, serverEnvironment } from "../../state/server.ts";
+import { environmentSession } from "../../state/server.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { confirmAlert, showAlert } from "../../ui/uikit.ts";
@@ -43,14 +40,13 @@ import { GroupedSection } from "../../ui/Grouped.tsx";
 import { ScopedToggleRow } from "./controls.tsx";
 import { MatrixListRow } from "./EnvironmentMatrix.tsx";
 import { openAccount } from "./T3ConnectProfilePage.tsx";
-
-const linkStateAtom = createCloudLinkStateAtom(connectionAtomRuntime);
+import { saveEnvironmentSettings } from "./settingsWrites.ts";
 
 const settingsAtom = createAccessSettingsAtom({
   accessEnvironmentsAtom,
   presentationsAtom: environmentPresentations.presentationsAtom,
   preparedConnectionValueAtom: environmentSession.preparedConnectionValueAtom,
-  linkStateAtom,
+  linkStateAtom: cloudLinkStateAtom,
   relayDiscoveryAtom: relayEnvironmentDiscovery.stateValueAtom,
   cloudConfigured: () => true,
 });
@@ -62,13 +58,13 @@ const {
 } = createAccessSettingWriter({
   registry: appAtomRegistry,
   settingsAtom,
-  linkStateAtom,
+  linkStateAtom: cloudLinkStateAtom,
   commands: createCloudLinkCommands(
     connectionAtomRuntime,
     "nitro",
     Effect.sync(() => ({ relayUrl: RELAY_URL, m: mNow, prepareTunnel: requireRelayClient(mNow) })),
   ),
-  updateSettings: serverEnvironment.updateSettings,
+  saveSettings: saveEnvironmentSettings,
   refreshRelayEnvironments: relayEnvironmentDiscovery.refresh,
   onTunnelsChanged: () => {
     const session = appAtomRegistry.get(managedRelaySessionAtom);

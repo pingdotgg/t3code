@@ -394,7 +394,7 @@ export const ForgeMarkdown = memo(function ForgeMarkdown(props: {
       if (segment.kind === "attachment") {
         return (
           <ForgeMediaAttachment
-            key={segment.id}
+            key={`${segment.id}:${segment.url}`}
             url={segment.url}
             kind={segment.media}
             {...(segment.label === undefined ? {} : { caption: segment.label })}

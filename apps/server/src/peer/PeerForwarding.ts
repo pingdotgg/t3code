@@ -305,7 +305,10 @@ const make = Effect.gen(function* () {
               });
             if (scope.thread === undefined) return wait(timeoutMs);
             // The peer cannot see a steer sent here, so end its wait by asking where things stand.
-            const steered = threads.awaitUserSteer(scope.thread.threadId);
+            const steered = threads.awaitUserSteer(
+              scope.thread.threadId,
+              `${environmentId}:${(params as OrchestratorMcpThreadWaitInput).threadId}`,
+            );
             return wait(timeoutMs).pipe(
               Effect.asSome,
               Effect.raceFirst(Effect.as(steered, Option.none<OrchestratorMcpThreadWaitResult>())),

@@ -12,6 +12,7 @@ import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { XIcon } from "lucide-react";
+import { insertLocalizedDigits } from "~/lib/localizedDigits";
 import { type M, T, useGT, useMessages } from "gt-react";
 
 import { deviceSimlockIdentityCheck } from "../../state/device";
@@ -120,6 +121,7 @@ export function SimlockDeviceHostEditor(props: {
         max={max}
         value={Number.isNaN(draft[field]) ? "" : draft[field]}
         disabled={props.busy}
+        onBeforeInput={insertLocalizedDigits}
         onChange={(event) => {
           const value = event.target.valueAsNumber;
           setDraft((current) => ({ ...current, [field]: value }));
