@@ -21,6 +21,7 @@ import { useState } from "react";
 
 import { connectionAtomRuntime } from "../connection/runtime.ts";
 import { environmentCatalog, environmentPresentations } from "./environments.ts";
+import { projectCloneListAtom } from "./projectClones.ts";
 import { appAtomRegistry } from "./registry.ts";
 import { environmentSession } from "./server.ts";
 
@@ -36,6 +37,7 @@ export const assetEnvironment = createAssetEnvironmentAtoms(connectionAtomRuntim
 /** A project's favicon URL, shared by every row that shows the project. */
 export const projectFaviconUrlAtom = createProjectFaviconUrlAtomFamily({
   runtime: connectionAtomRuntime,
+  projectClones: projectCloneListAtom,
 });
 
 function useAssetUrlQuery(environmentId: EnvironmentId | null, resource: AssetResource | null) {

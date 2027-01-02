@@ -1,9 +1,11 @@
 import { parseScopedProjectKey, scopedProjectKey } from "@t3tools/client-runtime/environment";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { ProjectCloneSnapshot } from "@t3tools/contracts/projectClone";
+import * as Effect from "effect/Effect";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 
+import { whenLaunchSettled } from "../platform/startupTrace.ts";
 import { appAtomRegistry } from "./registry.ts";
 import { serverEnvironment } from "./server.ts";
 import { sourceControlEnvironment } from "./sourceControl.ts";
@@ -41,6 +43,21 @@ export function projectCloneAtom(
     ? NO_CLONE
     : projectCloneFamily(scopedProjectKey({ environmentId, projectId }));
 }
+
+const NO_CLONES: ReadonlyArray<ProjectCloneSnapshot> = [];
+const launchSettledAtom = Atom.make(Effect.promise(whenLaunchSettled)).pipe(Atom.keepAlive);
+
+/** For project icons, which Home shows. A launch does not ask every machine for its clones first. */
+export const projectCloneListAtom = Atom.family((environmentId: EnvironmentId) =>
+  Atom.make((get): ReadonlyArray<ProjectCloneSnapshot> => {
+    if (!AsyncResult.isSuccess(get(launchSettledAtom))) return NO_CLONES;
+    if (get(serverEnvironment.configValueAtom(environmentId)) === null) return NO_CLONES;
+    return AsyncResult.getOrElse(
+      get(sourceControlEnvironment.projectClones({ environmentId, input: {} })),
+      () => NO_CLONES,
+    );
+  }).pipe(Atom.withLabel(`nitro:project-clone-list:${environmentId}`)),
+);
 
 /** Start times of the clones the environment lists now, so a reused project's earlier attempt is not taken for a new one. */
 export function listedCloneStarts(environmentId: EnvironmentId): ReadonlySet<string> {
