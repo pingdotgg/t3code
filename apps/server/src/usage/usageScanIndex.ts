@@ -14,11 +14,13 @@ import {
   type SavedRollup,
 } from "./usageScanCache.ts";
 
-// Bump when changing the scan decoder or how records are priced and aggregated.
-export const SCAN_INDEX_FILE_NAME = "usage-scan-index-v1";
+// Bump when changing the summary, the scan decoder or how records are priced and aggregated.
+export const SCAN_INDEX_FILE_NAME = "usage-scan-index-v2";
+export const LEGACY_SCAN_INDEX_FILE_NAME = "usage-scan-index-v1";
 
 type Formats = ReadonlyMap<UsageProviderKind, TranscriptUsageFormat<unknown>>;
 type Summary = Pick<CachedFile, "provider" | "size" | "mtimeMs" | "malformedRecords"> & {
+  readonly fileId: string | undefined;
   readonly saved: SavedRollup | undefined;
   readonly recordCount: number;
   readonly minTimestampMs: number;
@@ -280,6 +282,7 @@ export async function openIndex(
     let shared: CachedFile | undefined;
     const entry = new IndexedFile(summary, {
       count: summary.recordCount,
+      fileId: summary.fileId,
       read: () => shared ?? readFile(path),
       retain: () => {
         shared ??= readFile(path);

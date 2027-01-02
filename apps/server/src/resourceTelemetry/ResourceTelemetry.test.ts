@@ -4,14 +4,18 @@ import type {
   ResourceMonitorSnapshotEvent,
 } from "@t3tools/contracts/resourceTelemetry";
 import { describe, expect, it } from "@effect/vitest";
+import * as NodePath from "@effect/platform-node/NodePath";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as Sink from "effect/Sink";
@@ -413,5 +417,49 @@ describe("ResourceTelemetry", () => {
         expect(requestedWindows).toEqual([60 * 60_000]);
       }).pipe(Effect.scoped, Effect.provide(layerClient));
     }),
+  );
+});
+
+describe("ResourceMonitorBinary", () => {
+  it.effect.each([
+    {
+      archive: "app.asar",
+      pathLayer: NodePath.layerPosix,
+      platform: "linux" as const,
+      moduleDir: "/opt/T3 Code/resources/app.asar/apps/server/dist",
+      expected: "/opt/T3 Code/resources/resource-monitor/t3-resource-monitor",
+    },
+    {
+      archive: "server.asar",
+      pathLayer: NodePath.layerWin32,
+      platform: "win32" as const,
+      moduleDir: "C:\\Program Files\\T3 Code\\resources\\server.asar\\apps\\server\\dist",
+      expected: "C:\\Program Files\\T3 Code\\resources\\resource-monitor\\t3-resource-monitor.exe",
+    },
+  ])("resolves the desktop binary beside $archive without a configured path", (row) =>
+    Effect.gen(function* () {
+      const path = yield* Path.Path.pipe(Effect.provide(row.pathLayer));
+      const binaryLayer = ResourceMonitorBinary.layer.pipe(
+        Layer.provide([
+          // Runs the service as if its module were loaded from inside the archive.
+          Layer.succeed(Path.Path, {
+            ...path,
+            resolve: (first = "", ...rest) =>
+              path.resolve(first === import.meta.dirname ? row.moduleDir : first, ...rest),
+          }),
+          FileSystem.layerNoop({ exists: (file) => Effect.succeed(file === row.expected) }),
+          Layer.succeed(HostProcess.Platform, row.platform),
+          Layer.succeed(HostProcess.Architecture, "x64"),
+          Layer.succeed(HostProcess.LinuxLibc, "gnu"),
+          Layer.succeed(HostProcess.Environment, {}),
+        ]),
+        Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-resource-monitor-" })),
+      );
+      const resolved = yield* ResourceMonitorBinary.ResourceMonitorBinary.pipe(
+        Effect.flatMap((binary) => binary.resolve),
+        Effect.provide(binaryLayer),
+      );
+      expect(resolved).toBe(row.expected);
+    }).pipe(Effect.provide(NodeServices.layer)),
   );
 });

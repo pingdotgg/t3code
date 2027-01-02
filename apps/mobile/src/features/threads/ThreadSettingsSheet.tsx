@@ -1069,7 +1069,8 @@ function ModelRail() {
               onPress={() => session.selectRail(key)}
             >
               {model ? (
-                <View style={{ opacity: selected ? 1 : 0.72 }}>
+                // Fading an account's tag would make its letters too faint to read.
+                <View style={{ opacity: selected || model.providerBadge?.showBadge ? 1 : 0.72 }}>
                   {model.providerBadge?.showBadge ? (
                     <ProviderInstanceIcon
                       provider={model.providerDriver}
