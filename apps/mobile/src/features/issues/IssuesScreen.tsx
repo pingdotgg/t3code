@@ -1,4 +1,5 @@
 import { useAtom, useAtomValue } from "@effect/atom-react";
+import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { LegendList, type LegendListRef } from "@legendapp/list/react-native";
 import {
   applyIssueContinuations,
@@ -204,7 +205,10 @@ export function IssuesScreen(
     if (!AsyncResult.isFailure(result)) return result.value;
     const failure = squashAtomCommandFailure(result);
     return {
-      failure: failure instanceof Error ? failure.message : messages(msg("The next page failed.")),
+      failure:
+        failure instanceof Error
+          ? (errorDisplayMessage(failure, messages) ?? failure.message)
+          : messages(msg("The next page failed.")),
     };
   };
   const [rereadPages] = useState(createIssuePageRereader);

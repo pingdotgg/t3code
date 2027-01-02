@@ -10,6 +10,7 @@ import type { Nodes } from "hast";
 import { GITHUB_ALERT_MARKER } from "@t3tools/shared/markdownGithubAlerts";
 import { scriptNumber } from "@t3tools/shared/scriptNumber";
 import { graphemeCutIndex, trimCutPrefix } from "@t3tools/shared/String";
+import { withoutForgeOperation } from "@t3tools/client-runtime/errors";
 import { expandGithubEmojiAliases } from "@t3tools/client-runtime/pull-request-markdown";
 import { pullRequestReviewerEntries } from "@t3tools/client-runtime/pull-request-reviewers";
 import { matchesPullRequestCommentFilter } from "@t3tools/client-runtime/pull-request-activity-filter";
@@ -1624,8 +1625,6 @@ export function isPullRequestNotFound(failure: unknown): boolean {
   return isPullRequestOperationError(failure) && failure.reason === "not-found";
 }
 
-const OPERATION_PREFIX = /^(?:Pull request|Issue) operation \w+ failed:\s*/iu;
-
 const HOST_LABELS = sourceControlClients.definitions
   .map((definition) => definition.label.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&"))
   .join("|");
@@ -1662,7 +1661,7 @@ export function mergeHeadPin(action: PullRequestAction, headSha: string | undefi
 export function readableFailure(failure: unknown, hint: string): string {
   const raw =
     failure instanceof Error ? failure.message : typeof failure === "string" ? failure : "";
-  const detail = raw.replace(OPERATION_PREFIX, "").trim();
+  const detail = withoutForgeOperation(raw).trim();
   if (detail.length === 0 || TOOL_NOISE.some((pattern) => pattern.test(detail))) return hint;
   if (detail.length <= FAILURE_DETAIL_MAX_LENGTH) return detail;
   let end = FAILURE_DETAIL_MAX_LENGTH - 1;

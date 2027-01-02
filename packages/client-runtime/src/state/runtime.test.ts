@@ -1,8 +1,10 @@
 import { describe, expect, it } from "@effect/vitest";
 import { vi } from "vite-plus/test";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { IssueOperationError } from "@t3tools/contracts/issue";
 import type { PreviewEvent } from "@t3tools/contracts/preview";
 import type { ReviewDiffPreviewInput, ReviewDiffPreviewResult } from "@t3tools/contracts/review";
+import { PullRequestOperationError } from "@t3tools/contracts/pullRequest";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 import type { ServerConfig } from "@t3tools/contracts/server";
 import {
@@ -2676,6 +2678,17 @@ describe("atomCommandFailureMessage", () => {
 
     expect(String(squashAtomCommandFailure({ cause }))).toBe("RefusedError: The peer refused.");
     expect(atomCommandFailureMessage({ cause })).toBe("The peer refused.");
+  });
+
+  it("shows a pull request or issue failure's reason without the internal operation", () => {
+    const refused = { operation: "runAction", detail: "Merge blocked by branch protection." };
+    for (const error of [
+      new PullRequestOperationError(refused),
+      new IssueOperationError(refused),
+    ]) {
+      expect(error.message).toContain("operation runAction failed:");
+      expect(atomCommandFailureMessage({ cause: Cause.fail(error) })).toBe(refused.detail);
+    }
   });
 
   it("falls back to the error's text when it has no message", () => {

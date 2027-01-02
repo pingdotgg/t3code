@@ -44,6 +44,13 @@ export function errorI18nMessage(error: unknown): MarkedText | undefined {
   return isMarkedText(text) ? text : undefined;
 }
 
+const FORGE_OPERATION_PREFIX = /^(?:Pull request|Issue) operation \w+ failed:\s*/iu;
+
+/** A pull request or issue error's reason, without the internal operation its `message` leads with. */
+export function withoutForgeOperation(message: string): string {
+  return message.replace(FORGE_OPERATION_PREFIX, "");
+}
+
 /**
  * What to show for an error: its marked text in the active language when it has one,
  * otherwise its non-empty `message`, otherwise null.
@@ -53,7 +60,7 @@ export function errorDisplayMessage(error: unknown, resolve: M = mSource): strin
   if (text !== undefined) return resolveMarkedText(text, resolve);
   if (typeof error !== "object" || error === null || !("message" in error)) return null;
   return typeof error.message === "string" && error.message.trim().length > 0
-    ? error.message
+    ? withoutForgeOperation(error.message)
     : null;
 }
 
