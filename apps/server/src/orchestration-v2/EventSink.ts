@@ -140,6 +140,11 @@ export interface EventSinkV2Shape {
 
   readonly write: (input: {
     readonly skipUnchangedNode?: boolean;
+    /**
+     * Each provider-thread.updated changes only the stored row's background tasks, and its status
+     * once the latest run has ended.
+     */
+    readonly backgroundTasksOnly?: boolean;
     /** Every event was just decoded with the domain schema, so the store may skip encoding it again. */
     readonly decoded?: boolean;
     /** Return no events if another thread owns this native session at commit time. */
@@ -805,6 +810,39 @@ const layerBase: Layer.Layer<
         : yield* ProjectionStore.decodeProviderThreadPayload(rows[0].payload_json);
     });
 
+    const withBackgroundTasksOf = (
+      stored: OrchestrationV2ProviderThread,
+      update: OrchestrationV2ProviderThread,
+    ): OrchestrationV2ProviderThread => ({
+      ...stored,
+      pendingBackgroundTasks: update.pendingBackgroundTasks,
+      updatedAt: update.updatedAt,
+    });
+
+    // The enclosing write span already traces this read.
+    const updateBackgroundTasksOnly = Effect.fnUntraced(function* (
+      event: OrchestrationV2DomainEvent,
+    ): Effect.fn.Return<OrchestrationV2DomainEvent, unknown> {
+      if (event.type !== "provider-thread.updated") return event;
+      const stored = yield* readStoredProviderThread(event.payload.id);
+      if (stored === undefined) return event;
+      const unfinished = yield* sql`
+        SELECT 1
+        FROM orchestration_v2_projection_runs
+        WHERE thread_id = ${stored.appThreadId}
+          AND ordinal = ${stored.lastRunOrdinal}
+          AND status IN ('preparing', 'queued', 'starting', 'running', 'waiting')
+        LIMIT 1
+      `;
+      return {
+        ...event,
+        payload: {
+          ...withBackgroundTasksOf(stored, event.payload),
+          status: unfinished.length > 0 ? stored.status : event.payload.status,
+        },
+      };
+    });
+
     const decodeStoredGoal = Schema.decodeUnknownEffect(
       Schema.fromJsonString(OrchestrationV2ProviderGoal),
     );
@@ -1126,7 +1164,11 @@ const layerBase: Layer.Layer<
       input: Parameters<EventSinkV2Shape["writeWithEffects"]>[0] &
         Pick<
           Parameters<EventSinkV2Shape["write"]>[0],
-          "moveTurnItemToEnd" | "skipUnchangedNode" | "decoded" | "replaceProviderSessionSequences"
+          | "moveTurnItemToEnd"
+          | "skipUnchangedNode"
+          | "backgroundTasksOnly"
+          | "decoded"
+          | "replaceProviderSessionSequences"
         >,
     ) {
       yield* Effect.annotateCurrentSpan({
@@ -1202,6 +1244,7 @@ const layerBase: Layer.Layer<
         input.updateDelegatedCompletionOnly !== true &&
         input.guardPendingRequestCancellations !== true &&
         input.skipUnchangedNode !== true &&
+        input.backgroundTasksOnly !== true &&
         Option.isNone(yield* Effect.serviceOption(sql.transactionService))
       ) {
         const outcomes = yield* prepareKnownOutcomes(input.events);
@@ -1251,7 +1294,9 @@ const layerBase: Layer.Layer<
           // Merge in this transaction so the event log and projection keep that completion.
           const events = input.updateDelegatedCompletionOnly
             ? yield* updateRunFieldOnly(input.events, () => "delegatedCompletion")
-            : input.events;
+            : input.backgroundTasksOnly
+              ? yield* Effect.forEach(input.events, updateBackgroundTasksOnly)
+              : input.events;
           const guardedEvents =
             input.guardPendingRequestCancellations === true
               ? yield* guardRequestCancellations(events)
@@ -1502,11 +1547,7 @@ const layerBase: Layer.Layer<
           ? [
               {
                 ...event,
-                payload: {
-                  ...stored,
-                  pendingBackgroundTasks: event.payload.pendingBackgroundTasks,
-                  updatedAt: event.payload.updatedAt,
-                },
+                payload: withBackgroundTasksOf(stored, event.payload),
               },
             ]
           : [],

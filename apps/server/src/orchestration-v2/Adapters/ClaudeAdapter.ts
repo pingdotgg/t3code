@@ -9384,6 +9384,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           readonly nativeThreadId: string;
           readonly providerThread: OrchestrationV2ProviderThread;
           readonly status?: OrchestrationV2ProviderThread["status"];
+          readonly sessionScoped?: boolean;
         }) {
           const roster = rosterForNativeThread(
             yield* Ref.get(pendingBackgroundTasksByNativeThread),
@@ -9423,6 +9424,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             driver: CLAUDE_PROVIDER,
             providerThread,
             pendingBackgroundWork: owedWakeTasks.length > 0,
+            ...(input.sessionScoped === true
+              ? { sessionScoped: true, backgroundTasksOnly: true }
+              : {}),
           });
         });
 
@@ -13754,7 +13758,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           yield* offerWakeContinuation(wakeInput.nativeThreadId);
           // Before the subagent's outcome, so a delegated task waits for the continuation's run.
           if (isPendingSubagentNotification && (yield* Ref.get(activeTurn)) === null) {
-            yield* emitRosterUpdate(wakeInput.nativeThreadId, null);
+            // The run that launched it may no longer be the latest, and then cannot store the roster.
+            yield* emitRosterUpdate(wakeInput.nativeThreadId, null, { sessionScoped: true });
           }
         });
 
@@ -13871,7 +13876,11 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             nativeThreadId,
           );
           if (providerThread !== undefined)
-            yield* emitProviderThreadRoster({ nativeThreadId, providerThread });
+            yield* emitProviderThreadRoster({
+              nativeThreadId,
+              providerThread,
+              sessionScoped: (yield* Ref.get(activeTurn)) === null,
+            });
           if (latch.end === undefined) {
             // A lifecycle result closes the root frames before it without opening the wake's turn.
             const sinceLifecycleResult = retired.slice(
@@ -13987,6 +13996,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         const emitRosterUpdate = Effect.fnUntraced(function* (
           nativeThreadId: string,
           activeContext: ActiveClaudeTurnContext | null,
+          options?: { readonly sessionScoped: true },
         ) {
           const baseThread =
             activeContext?.input.providerThread ??
@@ -14004,6 +14014,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             nativeThreadId,
             providerThread: baseThread,
             status,
+            ...options,
           });
         });
 
