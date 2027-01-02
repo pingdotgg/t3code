@@ -164,7 +164,7 @@ export const parseGitmodulesPaths = (text: string): ReadonlyArray<string> => {
 };
 
 // Only a regular file is read: a FIFO with no writer would block the read forever.
-const readRegularFile = Effect.fnUntraced(function* (filePath: string) {
+export const readRegularFile = Effect.fnUntraced(function* (filePath: string) {
   const fileSystem = yield* FileSystem.FileSystem;
   return yield* probe(
     fileSystem.stat(filePath).pipe(

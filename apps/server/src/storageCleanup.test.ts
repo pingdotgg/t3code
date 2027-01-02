@@ -1265,6 +1265,216 @@ it.live(
     ),
 );
 
+it.live("removes a subfolder project's worktree once its ignored repositories hold no work", () =>
+  runCleanupTest(
+    Effect.gen(function* () {
+      const fixture = yield* cleanupFixture();
+      const { service, fs, repo, worktree, command, setProjectRoots } = fixture;
+      const { setOnLiveCheck, setOpenSessionCwd, setSessionLive } = fixture;
+      yield* fs.makeDirectory(`${repo}/app`);
+      yield* fs.writeFileString(`${repo}/.gitignore`, "dist/\ndeps/\n");
+      yield* fs.writeFileString(`${repo}/app/mix.exs`, "defmodule App.MixProject do\nend\n");
+      yield* fs.writeFileString(
+        `${repo}/app/t3.json`,
+        JSON.stringify({ ignoreRepositories: ["dist"] }),
+      );
+      yield* command(repo, ["add", "."]);
+      yield* command(repo, ["commit", "-m", "add app"]);
+      yield* command(worktree, ["merge", "--ff-only", "main"]);
+      setProjectRoots([`${repo}/app`]);
+      const expectKept = Effect.fnUntraced(function* () {
+        const report = yield* service.runNow;
+        expect(report.entries.find((entry) => entry.path === worktree)).toMatchObject({
+          outcome: "kept",
+          reason: "Contains a nested Git repository",
+        });
+      });
+
+      // Fetched like Mix does for a locked `tag`: only FETCH_HEAD ties the commit to the remote.
+      const dependency = `${worktree}/app/deps/heroicons`;
+      const fetchDependency = Effect.gen(function* () {
+        const { stdout } = yield* command(repo, ["rev-parse", "main"]);
+        yield* fs.makeDirectory(dependency, { recursive: true });
+        yield* command(dependency, ["init"]);
+        yield* command(dependency, ["remote", "add", "origin", `file://${repo}/.git`]);
+        yield* command(dependency, ["fetch", "--tags", "origin", stdout.trim()]);
+        yield* command(dependency, ["checkout", "--force", stdout.trim()]);
+        yield* fs.writeFileString(`${dependency}/.fetch`, "");
+      });
+      yield* fetchDependency;
+      const vendored = `${worktree}/app/dist/vendored`;
+      yield* command(repo, ["clone", "--no-hardlinks", repo, vendored]);
+
+      // The same folder names outside the project are not ignored.
+      const outside = `${worktree}/deps/heroicons`;
+      yield* command(repo, ["clone", "--no-hardlinks", repo, outside]);
+      yield* expectKept();
+      yield* fs.remove(outside, { recursive: true });
+
+      yield* fs.writeFileString(`${vendored}/.fetch`, "irreplaceable work\n");
+      yield* expectKept();
+      yield* fs.remove(`${vendored}/.fetch`);
+
+      yield* command(vendored, ["update-index", "--assume-unchanged", "tracked.txt"]);
+      yield* fs.writeFileString(`${vendored}/tracked.txt`, "hidden edit\n");
+      yield* expectKept();
+      yield* command(vendored, ["update-index", "--no-assume-unchanged", "tracked.txt"]);
+
+      // Work that only the stopped merge's autostash holds.
+      yield* command(vendored, ["config", "user.name", "Cleanup test"]);
+      yield* command(vendored, ["config", "user.email", "cleanup@example.test"]);
+      yield* fs.writeFileString(`${vendored}/.git/MERGE_AUTOSTASH`, "0".repeat(40) + "\n");
+      yield* command(vendored, ["checkout", "--", "tracked.txt"]);
+      yield* expectKept();
+      yield* fs.remove(`${vendored}/.git/MERGE_AUTOSTASH`);
+
+      // Reset away, the commit is left only in the reflog, then only under a local tag.
+      yield* command(vendored, ["commit", "--allow-empty", "-m", "unpushed"]);
+      yield* command(vendored, ["reset", "--hard", "origin/main"]);
+      yield* expectKept();
+      yield* command(vendored, ["tag", "local", "HEAD@{1}"]);
+      yield* command(vendored, ["reflog", "expire", "--expire=now", "--all"]);
+      yield* expectKept();
+      yield* command(vendored, ["tag", "-d", "local"]);
+
+      // A deinitialized submodule keeps its commits in the store.
+      const store = `${vendored}/.git/modules/library`;
+      yield* command(repo, ["clone", "--bare", "--no-hardlinks", repo, store]);
+      yield* expectKept();
+      yield* fs.remove(`${vendored}/.git/modules`, { recursive: true });
+
+      // A pull from the clone itself records a local commit in FETCH_HEAD too.
+      yield* command(vendored, ["checkout", "-b", "patch"]);
+      yield* command(vendored, ["commit", "--allow-empty", "-m", "unpushed"]);
+      yield* command(vendored, ["checkout", "main"]);
+      yield* command(vendored, ["pull", "--ff-only", ".", "patch"]);
+      yield* expectKept();
+      yield* command(vendored, ["reset", "--hard", "origin/main"]);
+      yield* command(vendored, ["branch", "-D", "patch"]);
+      yield* command(vendored, ["reflog", "expire", "--expire=now", "--all"]);
+
+      // Git answers a fetch by commit id from the clone itself, and still names the remote.
+      yield* command(dependency, ["config", "user.name", "Cleanup test"]);
+      yield* command(dependency, ["config", "user.email", "cleanup@example.test"]);
+      yield* command(dependency, ["commit", "--allow-empty", "-m", "unpushed"]);
+      const local = (yield* command(dependency, ["rev-parse", "HEAD"])).stdout.trim();
+      yield* command(dependency, ["fetch", "origin", local]);
+      yield* expectKept();
+      yield* fs.remove(dependency, { recursive: true });
+      yield* fetchDependency;
+
+      // Another checkout keeps its index and Git directory inside the clone.
+      const linked = `${yield* fs.makeTempDirectoryScoped({ prefix: "cleanup-linked-" })}/other`;
+      yield* command(vendored, ["worktree", "add", "--detach", linked, "origin/main"]);
+      yield* expectKept();
+      yield* command(vendored, ["worktree", "remove", linked]);
+
+      // The session is looked up before the measurement and again after it.
+      setOpenSessionCwd(worktree);
+      setSessionLive(false);
+      let lookups = 0;
+      setOnLiveCheck(
+        Effect.suspend(() =>
+          ++lookups === 2
+            ? fs.writeFileString(`${vendored}/late.txt`, "irreplaceable work\n")
+            : Effect.void,
+        ).pipe(Effect.orDie),
+      );
+      yield* expectKept();
+      yield* fs.remove(`${vendored}/late.txt`);
+
+      const report = yield* service.runNow;
+      expect(report.entries.find((entry) => entry.path === worktree)).toMatchObject({
+        outcome: "removed",
+      });
+      expect(yield* fs.exists(worktree)).toBe(false);
+    }),
+  ),
+);
+
+it.live("keeps nested repositories only the worktree or an escaping entry ignores", () =>
+  runCleanupTest(
+    Effect.gen(function* () {
+      const { service, fs, repo, worktree, command, setPolicy } = yield* cleanupFixture();
+      setPolicy("tracked-changes");
+      yield* command(repo, ["clone", "--no-hardlinks", repo, `${worktree}/deps/heroicons`]);
+      yield* fs.writeFileString(`${worktree}/mix.exs`, "defmodule Rogue.MixProject do\nend\n");
+      yield* fs.writeFileString(
+        `${worktree}/t3.json`,
+        JSON.stringify({ ignoreRepositories: ["deps"] }),
+      );
+      yield* fs.writeFileString(
+        `${repo}/t3.json`,
+        JSON.stringify({ ignoreRepositories: ["", ".", "..", "../deps"] }),
+      );
+
+      const report = yield* service.runNow;
+
+      expect(report.entries.find((entry) => entry.path === worktree)).toMatchObject({
+        outcome: "kept",
+        reason: "Contains a nested Git repository",
+      });
+    }),
+  ),
+);
+
+it.live("removes a task folder checkout holding ignored nested repositories", () =>
+  runCleanupTest(
+    Effect.gen(function* () {
+      const { service, fs, repo, command, setTaskFolders, setThreads } = yield* cleanupFixture();
+      const api = `${repo}/dist/api`;
+      yield* fs.makeDirectory(api, { recursive: true });
+      yield* command(api, ["init", "-b", "main"]);
+      yield* command(api, ["config", "user.email", "cleanup@example.test"]);
+      yield* command(api, ["config", "user.name", "Cleanup test"]);
+      yield* fs.writeFileString(`${api}/tracked.txt`, "original\n");
+      yield* fs.writeFileString(`${api}/.gitignore`, "/deps/\n/vendor/\n");
+      yield* fs.writeFileString(`${api}/mix.exs`, "defmodule Api.MixProject do\nend\n");
+      yield* command(api, ["add", "."]);
+      yield* command(api, ["commit", "-m", "initial"]);
+      yield* fs.writeFileString(
+        `${repo}/t3.json`,
+        JSON.stringify({ ignoreRepositories: ["dist/api/vendor/big"] }),
+      );
+      const context = yield* Layer.build(
+        layerTaskFoldersWithGit({
+          refreshIndexBeforeReturning: true,
+          workspaceRoot: repo,
+          trackedFolders: [{ name: "api", path: api }],
+          thread: null,
+        }).pipe(Layer.provide(NodeCrypto.layer)),
+      );
+      const taskFolders = Context.get(context, TaskFolders.TaskFolders);
+      const plan = yield* taskFolders.plan({ projectId: ProjectId.make("project-1") });
+      const { taskFolder } = yield* taskFolders.create({
+        plan: plan!,
+        branch: "task",
+        projectStart: { refName: "main", baseRefName: "main" },
+        startFromOrigin: false,
+        projectCommands: "permitted",
+      });
+      const root = taskFolder.root;
+      yield* command(api, ["clone", "--no-hardlinks", api, `${root}/dist/api/deps/heroicons`]);
+      yield* command(api, ["clone", "--no-hardlinks", api, `${root}/dist/api/vendor/big`]);
+      setTaskFolders(taskFolders);
+      setThreads([shell({ branch: "task", worktreePath: root })]);
+
+      const report = yield* service.runNow;
+
+      expect(
+        report.entries
+          .filter((entry) => entry.path?.startsWith(root))
+          .map(({ path, outcome }) => ({ path, outcome }))
+          .toSorted((left, right) => left.path!.localeCompare(right.path!)),
+      ).toEqual([
+        { path: root, outcome: "removed" },
+        { path: `${root}/dist/api`, outcome: "removed" },
+      ]);
+      expect(yield* fs.exists(root)).toBe(false);
+    }),
+  ),
+);
+
 const submoduleCleanupFixture = () =>
   Effect.gen(function* () {
     const fixture = yield* cleanupFixture();
