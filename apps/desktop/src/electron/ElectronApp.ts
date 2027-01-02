@@ -7,6 +7,8 @@ import * as Scope from "effect/Scope";
 
 import * as Electron from "electron";
 
+import { relaunchOnLinux } from "./linuxRelaunch.ts";
+
 export interface ElectronAppMetadata {
   readonly appVersion: string;
   readonly appPath: string;
@@ -171,8 +173,12 @@ export const make = ElectronApp.of({
       Electron.app.exit(code);
     });
   }),
-  relaunch: Effect.fn("ElectronApp.relaunch")(function (options) {
-    return Effect.sync(() => {
+  relaunch: Effect.fn("ElectronApp.relaunch")(function* (options) {
+    const platform = yield* HostProcess.Platform;
+    const execPath = options.execPath ?? (yield* HostProcess.ExecutablePath);
+    const args = options.args ?? (yield* HostProcess.Arguments).slice(1);
+    yield* Effect.sync(() => {
+      if (platform === "linux" && relaunchOnLinux(execPath, args)) return;
       Electron.app.relaunch(options);
     });
   }),

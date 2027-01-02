@@ -30,7 +30,7 @@ const electronApp = await vi.hoisted(async () => {
     NodeHoistedFS.writeFileSync(NodePath.join(resourcesPath, "package-type"), "deb");
     Object.assign(process, { resourcesPath });
   }
-  const state = { isLinux, resourcesPath, relaunches: 0, onQuit: (): void => undefined };
+  const state = { isLinux, resourcesPath, onQuit: (): void => undefined };
   const electronModule = new NodeModule.Module(electronPath);
   electronModule.filename = electronPath;
   electronModule.loaded = true;
@@ -39,9 +39,6 @@ const electronApp = await vi.hoisted(async () => {
       getVersion: () => "1.0.0",
       getName: () => "T3 Code",
       isPackaged: true,
-      relaunch: () => {
-        state.relaunches += 1;
-      },
       quit: () => state.onQuit(),
       once: () => undefined,
     },
@@ -61,48 +58,75 @@ afterAll(() => {
 
 const inheritedPath = process.env.PATH ?? "";
 
+const prepareDeb = Effect.fnUntraced(function* (dir: string, tools: Record<string, string>) {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const bin = path.join(dir, "bin");
+  yield* fileSystem.makeDirectory(bin);
+  for (const [name, script] of Object.entries(tools)) {
+    yield* fileSystem.writeFileString(path.join(bin, name), `#!/bin/bash\n${script}\n`);
+    yield* fileSystem.chmod(path.join(bin, name), 0o755);
+  }
+  yield* Effect.acquireRelease(
+    Effect.sync(() => vi.stubEnv("PATH", `${bin}:${inheritedPath}`)),
+    () => Effect.sync(() => vi.unstubAllEnvs()),
+  );
+  assert.instanceOf(autoUpdater, DebUpdater);
+  autoUpdater.logger = null;
+  Object.assign(autoUpdater, {
+    downloadedUpdateHelper: {
+      file: path.join(dir, "t3-code_1.0.1_amd64.deb"),
+      downloadedFileInfo: { isAdminRightsRequired: false },
+    },
+  });
+});
+
 describe.skipIf(!electronApp.isLinux)("ElectronUpdater .deb install", () => {
-  it.live("keeps the main process responsive while dpkg installs, then quits", () =>
+  it.live("does not try apt-get when the pkexec prompt is dismissed", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const dir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-deb-dismissed-" });
+      const promptsPath = path.join(dir, "prompts");
+      yield* prepareDeb(dir, {
+        pkexec: `echo prompt >> '${promptsPath}'\nexit 126`,
+        dpkg: "exit 1",
+      });
+
+      const electronUpdater = yield* ElectronUpdater.ElectronUpdater;
+      yield* Effect.flip(electronUpdater.quitAndInstall({ isSilent: true, isForceRunAfter: true }));
+
+      assert.strictEqual(yield* fileSystem.readFileString(promptsPath), "prompt\n");
+    }).pipe(Effect.provide([ElectronUpdater.layer, NodeServices.layer])),
+  );
+
+  it.live("keeps the main process responsive while dpkg installs, then relaunches and quits", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const dir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-deb-install-" });
-      const bin = path.join(dir, "bin");
       const startedPath = path.join(dir, "started");
       const releasedPath = path.join(dir, "released");
       const installedPath = path.join(dir, "installed");
-      yield* fileSystem.makeDirectory(bin);
-      const tools = {
+      const relaunchedPath = path.join(dir, "relaunched");
+      yield* prepareDeb(dir, {
         pkexec: '[ "$1" = --disable-internal-agent ] && shift\nexec "$@"',
         // Blocks on one read of a FIFO that only the main event loop's watcher writes to. The
         // read's bound only lets a blocked main thread (the bug) fail instead of hanging forever.
         dpkg: `mkfifo '${releasedPath}'\nexec 3<>'${releasedPath}'\ntouch '${startedPath}'\nread -t 10 _ <&3 || exit 1\necho "$@" > '${installedPath}'`,
         "apt-get": "exit 1",
-      };
-      for (const [name, script] of Object.entries(tools)) {
-        yield* fileSystem.writeFileString(path.join(bin, name), `#!/bin/bash\n${script}\n`);
-        yield* fileSystem.chmod(path.join(bin, name), 0o755);
-      }
-      yield* Effect.acquireRelease(
-        Effect.sync(() => vi.stubEnv("PATH", `${bin}:${inheritedPath}`)),
-        () => Effect.sync(() => vi.unstubAllEnvs()),
-      );
-
-      assert.instanceOf(autoUpdater, DebUpdater);
-      autoUpdater.logger = null;
-      Object.assign(autoUpdater, {
-        downloadedUpdateHelper: {
-          file: path.join(dir, "t3-code_1.0.1_amd64.deb"),
-          downloadedFileInfo: { isAdminRightsRequired: false },
-        },
+        // Stands in for the relaunch helper, which would wait for this test process to exit.
+        bash: `printf '%s\\n' "$@" > '${relaunchedPath}.tmp'\nmv '${relaunchedPath}.tmp' '${relaunchedPath}'`,
       });
       const quit = yield* Deferred.make<void>();
+      const relaunched = yield* Deferred.make<void>();
       electronApp.onQuit = () => Deferred.doneUnsafe(quit, Effect.void);
 
       // The watcher fires only if the main thread is free while dpkg runs.
       yield* Effect.acquireRelease(
         Effect.sync(() =>
           NodeFS.watch(dir, (_event, name) => {
+            if (name === "relaunched") Deferred.doneUnsafe(relaunched, Effect.void);
             if (name !== "started") return;
             // Non-blocking: once dpkg has given up there is no reader, and the open fails instead
             // of wedging the main thread.
@@ -122,12 +146,16 @@ describe.skipIf(!electronApp.isLinux)("ElectronUpdater .deb install", () => {
       const electronUpdater = yield* ElectronUpdater.ElectronUpdater;
       yield* electronUpdater.quitAndInstall({ isSilent: true, isForceRunAfter: true });
       yield* Deferred.await(quit);
+      yield* Deferred.await(relaunched);
 
       assert.strictEqual(
         (yield* fileSystem.readFileString(installedPath)).trim(),
         `-i ${path.join(dir, "t3-code_1.0.1_amd64.deb")}`,
       );
-      assert.strictEqual(electronApp.relaunches, 1);
+      assert.include(
+        (yield* fileSystem.readFileString(relaunchedPath)).split("\n"),
+        process.execPath,
+      );
     }).pipe(Effect.provide([ElectronUpdater.layer, NodeServices.layer])),
   );
 });

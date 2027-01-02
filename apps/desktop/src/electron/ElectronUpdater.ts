@@ -18,6 +18,7 @@ import {
 } from "electron-updater";
 
 import { CLOSE_INHERITED_FDS_THEN_EXEC } from "./appImageRelaunch.ts";
+import { relaunchOnLinux } from "./linuxRelaunch.ts";
 
 type AutoUpdater = typeof autoUpdater;
 type SpawnLog = (cmd: string, args?: Array<string>, ...rest: Array<unknown>) => Promise<boolean>;
@@ -38,7 +39,6 @@ interface DebUpdaterInternals {
   readonly installerPath: string | null;
   readonly downloadedUpdateHelper: { readonly downloadedFileInfo: unknown } | null;
   quitAndInstallCalled: boolean;
-  readonly app: { relaunch: () => void };
   readonly _logger: {
     info: (message: string) => void;
     warn: (message: string) => void;
@@ -69,7 +69,7 @@ const runWithSudoInBackground = (updater: DebUpdaterInternals, commandWithArgs: 
   }
   const { cmd, args } = resolved!;
   updater._logger.info(`Executing: ${cmd} with args: ${args}`);
-  return new Promise<void>((resolve, reject) => {
+  return new Promise<{ cmd: string; status: number | null }>((resolve, reject) => {
     const child = NodeChildProcess.spawn(cmd, args, {
       env: { ...process.env, PATH: updater.sanitizeEnvPath(process.env.PATH ?? "") },
       shell: true,
@@ -81,9 +81,8 @@ const runWithSudoInBackground = (updater: DebUpdaterInternals, commandWithArgs: 
     });
     child.once("error", reject);
     child.once("close", (status) => {
-      if (status === 0) return resolve();
-      updater._logger.error(stderr);
-      reject(new Error(`Command ${cmd} exited with code ${status}`));
+      if (status !== 0) updater._logger.error(stderr);
+      resolve({ cmd, status });
     });
   });
 };
@@ -113,20 +112,27 @@ const installDebInBackground = async (
   );
   updater.quitAndInstallCalled = true;
   try {
-    await runWithSudoInBackground(updater, install!).catch((error) => {
-      if (install![0] !== "dpkg") throw error;
-      updater._logger.warn(String(error instanceof Error ? error.message : error));
+    let result = await runWithSudoInBackground(updater, install!);
+    // pkexec exits 126 or 127 when the prompt is dismissed or it cannot elevate. dpkg never ran, and
+    // apt-get would prompt again, succeed with nothing to fix, and restart into the old version.
+    const notElevated =
+      /pkexec/i.test(result.cmd) && (result.status === 126 || result.status === 127);
+    if (result.status !== 0 && install![0] === "dpkg" && !notElevated) {
+      updater._logger.warn(`Command ${result.cmd} exited with code ${result.status}`);
       updater._logger.warn(
         "dpkg installation failed, trying to fix broken dependencies with apt-get",
       );
-      return runWithSudoInBackground(updater, ["apt-get", "install", "-f", "-y"]);
-    });
+      result = await runWithSudoInBackground(updater, ["apt-get", "install", "-f", "-y"]);
+    }
+    if (result.status !== 0) {
+      throw new Error(`Command ${result.cmd} exited with code ${result.status}`);
+    }
   } finally {
     updater.quitAndInstallCalled = false;
   }
-  // The package is installed; let electron-updater's own quitAndInstall relaunch and quit.
+  // The package is installed; let electron-updater's own quitAndInstall quit.
   updater.doInstall = function ({ isForceRunAfter }) {
-    if (isForceRunAfter) this.app.relaunch();
+    if (isForceRunAfter) relaunchOnLinux(process.execPath, process.argv.slice(1));
     return true;
   };
   try {
