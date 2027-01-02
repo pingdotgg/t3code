@@ -165,6 +165,7 @@ const make = Effect.gen(function* () {
   const profileDirectory = (instanceId: ProviderInstanceId) =>
     resolveAntigravityInstanceDirectories(host.paths.stateDir, instanceId).pipe(
       Effect.map((directories) => directories.profile),
+      Effect.provideService(FileSystem.FileSystem, fileSystem),
       Effect.provideService(Digest.Digest, digest),
       Effect.provideService(Path.Path, path),
       Effect.mapError(

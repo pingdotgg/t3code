@@ -207,12 +207,45 @@ export interface AntigravityInstanceDirectories {
 /** Hashes the instance ID so case-only differences stay separate on case-insensitive filesystems. */
 export const resolveAntigravityInstanceDirectories = Effect.fn(
   "resolveAntigravityInstanceDirectories",
-)(function* (stateDir: string, instanceId: ProviderInstanceId) {
+)(function* (
+  stateDir: string,
+  instanceId: ProviderInstanceId,
+  options?: { readonly migrateLegacyProfile: boolean },
+) {
   const digest = yield* Digest.Digest;
   const path = yield* Path.Path;
   const key = Hex.encode(yield* digest.digest(Digest.sha256, new TextEncoder().encode(instanceId)));
+  const legacy = path.join(stateDir, "providers", "antigravity", key);
+  let profile = legacy;
+  if ((yield* HostProcess.Platform) === "win32") {
+    // Git for Windows resolves junctions during worktree removal, so the actual profile
+    // path needs room for agy's conversation ID and subagent branch name.
+    const fs = yield* FileSystem.FileSystem;
+    const short = path.join(path.dirname(legacy), key.slice(0, 24));
+    if (!(yield* fs.exists(legacy))) {
+      profile = short;
+    } else if (options?.migrateLegacyProfile && !(yield* fs.exists(short))) {
+      profile = yield* Effect.gen(function* () {
+        // Git records absolute worktree paths. Failed launches can leave empty conversation folders.
+        const root = path.join(legacy, "antigravity-acp", "worktrees");
+        const conversations = yield* fs
+          .readDirectory(root)
+          .pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed([])));
+        for (const id of conversations) {
+          if ((yield* fs.readDirectory(path.join(root, id))).length > 0) return legacy;
+        }
+        yield* fs.rename(legacy, short);
+        return short;
+      }).pipe(
+        // Windows may hold the directory open, or another driver may have moved it.
+        Effect.catch(() =>
+          fs.exists(legacy).pipe(Effect.map((exists) => (exists ? legacy : short))),
+        ),
+      );
+    }
+  }
   return {
-    profile: path.join(stateDir, "providers", "antigravity", key),
+    profile,
     runtimeTemp: path.join(stateDir, "antigravity-tmp", key.slice(0, 12)),
     shells: path.join(stateDir, "antigravity-shells"),
   } satisfies AntigravityInstanceDirectories;
