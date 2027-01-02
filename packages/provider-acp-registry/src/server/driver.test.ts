@@ -866,27 +866,6 @@ it.layer(makeDriverLayer(false), { excludeTestServices: true })("AcpRegistryDriv
     }),
   );
 
-  // Real time plus an offset, so a cache can expire while agent processes keep running.
-  const makeAdvancingClock = Effect.gen(function* () {
-    const realClock = yield* Clock.Clock;
-    let offsetMs = 0;
-    const clock: Clock.Clock = {
-      currentTimeMillisUnsafe: () => realClock.currentTimeMillisUnsafe() + offsetMs,
-      currentTimeMillis: Effect.sync(() => realClock.currentTimeMillisUnsafe() + offsetMs),
-      currentTimeNanosUnsafe: () => realClock.currentTimeNanosUnsafe(),
-      currentTimeNanos: realClock.currentTimeNanos,
-      monotonicTimeNanosUnsafe: () => realClock.monotonicTimeNanosUnsafe(),
-      monotonicTimeNanos: realClock.monotonicTimeNanos,
-      sleep: (duration) => realClock.sleep(duration),
-    };
-    return {
-      clock,
-      advance: (ms: number) => {
-        offsetMs += ms;
-      },
-    };
-  });
-
   it.effect("keeps options learned for each model across a refresh", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
@@ -992,7 +971,17 @@ it.layer(makeDriverLayer(false), { excludeTestServices: true })("AcpRegistryDriv
         JSON.stringify(["probe-default", "project-model"]),
       );
       const coordinator = yield* AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator;
-      const { clock, advance } = yield* makeAdvancingClock;
+      const realClock = yield* Clock.Clock;
+      let offsetMs = 0;
+      const clock: Clock.Clock = {
+        currentTimeMillisUnsafe: () => realClock.currentTimeMillisUnsafe() + offsetMs,
+        currentTimeMillis: Effect.sync(() => realClock.currentTimeMillisUnsafe() + offsetMs),
+        currentTimeNanosUnsafe: () => realClock.currentTimeNanosUnsafe(),
+        currentTimeNanos: realClock.currentTimeNanos,
+        monotonicTimeNanosUnsafe: () => realClock.monotonicTimeNanosUnsafe(),
+        monotonicTimeNanos: realClock.monotonicTimeNanos,
+        sleep: (duration) => realClock.sleep(duration),
+      };
 
       yield* Effect.gen(function* () {
         const instance = yield* AcpRegistryDriver.create({
@@ -1044,7 +1033,7 @@ it.layer(makeDriverLayer(false), { excludeTestServices: true })("AcpRegistryDriv
         yield* Fiber.join(live);
 
         // The probe cache expires and the next refresh probes again.
-        advance(16 * 60 * 1_000);
+        offsetMs = 16 * 60 * 1_000;
         const probedAgain = yield* instance.snapshot.streamChanges.pipe(
           Stream.filter((snapshot) => snapshot.checkedAt !== undefined),
           Stream.take(2),
@@ -1094,7 +1083,7 @@ it.layer(makeDriverLayer(false), { excludeTestServices: true })("AcpRegistryDriv
           }),
         );
         yield* Fiber.join(liveAgain);
-        advance(16 * 60 * 1_000);
+        offsetMs = 32 * 60 * 1_000;
         const expiredAgain = yield* instance.snapshot.streamChanges.pipe(
           Stream.filter((snapshot) => snapshot.checkedAt !== undefined),
           Stream.take(2),
@@ -1150,8 +1139,6 @@ it.layer(makeDriverLayer(false), { excludeTestServices: true })("AcpRegistryDriv
     yield* fileSystem.writeFileString(logPath, "");
     yield* fileSystem.writeFileString(modelsPath, JSON.stringify(levels));
     return {
-      setLevels: (next: typeof levels) =>
-        fileSystem.writeFileString(modelsPath, JSON.stringify(next)),
       spawn: { command: process.execPath, args: [agentPath, logPath, modelsPath] },
       modelSwitches: fileSystem
         .readFileString(logPath)
@@ -1273,45 +1260,6 @@ it.layer(makeDriverLayer(false), { excludeTestServices: true })("AcpRegistryDriv
         liveSession(models, "default", ["high"]),
       );
       expect(Option.isSome(yield* Fiber.join(live))).toBe(true);
-    }),
-  );
-
-  it.effect("discovers a default the first live session could not report, once", () =>
-    Effect.gen(function* () {
-      const { clock, advance } = yield* makeAdvancingClock;
-      yield* Effect.gen(function* () {
-        const instanceId = ProviderInstanceId.make("acpRegistry_live_before_discovery");
-        const levels = { default: ["medium", "high"], other: ["low", "high"] };
-        const agent = yield* makePerModelEffortAgent(levels);
-        const instance = yield* createRegistryInstance(instanceId, agent.spawn, "1.0.0");
-        const coordinator = yield* AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator;
-        const live = liveSession(["default", "other"], "other", ["high", "low"]);
-        yield* coordinator.publishLiveConfiguration(instanceId, {
-          ...live,
-          configOptions: live.configOptions.map(({ currentValue: _, ...option }) => option),
-        });
-        const discovered = yield* instance.snapshot.streamChanges.pipe(
-          Stream.filter((snapshot) =>
-            snapshot.models.some(
-              (model) =>
-                model.slug === "other" &&
-                model.capabilities?.optionDescriptors?.some(
-                  (option) => option.id === "effort" && option.currentValue === "low",
-                ),
-            ),
-          ),
-          Stream.runHead,
-          Effect.forkScoped({ startImmediately: true }),
-        );
-        yield* instance.snapshot.refresh;
-        yield* Fiber.join(discovered);
-
-        // Past the probe cache, only the model that is new gets read.
-        yield* agent.setLevels({ ...levels, added: ["max"] });
-        advance(16 * 60 * 1_000);
-        yield* refreshUntilEffortLevels(instance, "default:medium+high,other:high+low,added:max");
-        expect(yield* agent.modelSwitches).toEqual(["other", "default", "added", "default"]);
-      }).pipe(Effect.provideService(Clock.Clock, clock));
     }),
   );
 

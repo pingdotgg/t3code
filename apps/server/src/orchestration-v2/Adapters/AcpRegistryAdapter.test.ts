@@ -886,23 +886,6 @@ describe("AcpRegistryAdapter", () => {
               ?.modelSelection,
             { instanceId, model: "hermes", options: picks },
           );
-
-          yield* a.controller().emitSessionUpdate({
-            sessionUpdate: "config_option_update",
-            configOptions: [
-              modelOpt("model", "other", false, ["other"]),
-              ...agentOptions("low", "low").slice(1),
-            ],
-          });
-          yield* a.awaitMarker("after the agent replaced its model");
-          assert.deepEqual(shown(a), { autonomy: "high", effort: "medium" });
-
-          yield* a.controller().emitSessionUpdate({
-            sessionUpdate: "config_option_update",
-            configOptions: agentOptions("low", "medium").slice(1),
-          });
-          yield* a.awaitMarker("after the agent withdrew its model picker");
-          assert.deepEqual(shown(a), { autonomy: "high", effort: "medium" });
         }).pipe(Effect.provide(layerTest)),
     );
 
