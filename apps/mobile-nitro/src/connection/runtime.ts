@@ -19,6 +19,7 @@ import { platformFetch } from "../platform/globals.ts";
 import { t3Platform } from "../platform/native.ts";
 import { markStartupPhase, startupTraceIsActive } from "../platform/startupTrace.ts";
 import * as NitroWebSocket from "../platform/webSocket.ts";
+import * as ZstdDecoder from "../platform/zstdDecoder.ts";
 import * as BackgroundActivity from "./backgroundActivity.ts";
 import * as ConnectionPlatform from "./platform.ts";
 import * as Relay from "./relay.ts";
@@ -142,6 +143,7 @@ const traceStartupFetch: typeof platformFetch = (input, init) => {
 
 const layerHost = Layer.mergeAll(
   NitroWebSocket.layer,
+  ZstdDecoder.layer,
   layerRemoteHttpClient(traceStartupFetch),
   Crypto.layer,
   ConnectionStorage.layer,
@@ -177,7 +179,8 @@ const layerConnection = layerClientState.pipe(
   ),
   Layer.provideMerge(
     Connection.layerWithOptions({
-      routeOrder: Platform.OS === "android" ? "saved" : "responsive",
+      // Android stops the timers that a route race needs while the app is closed.
+      routeOrder: Platform.OS === "android" ? "responsive-in-foreground" : "responsive",
       ...serverConfigOptions,
       directWebSocketHeaders: true,
       pingInterval: "10 seconds",
