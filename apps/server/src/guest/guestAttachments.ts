@@ -36,10 +36,10 @@ export interface GuestAttachmentDraft {
 /** Bytes of the file the signature check reads. */
 export const GUEST_UPLOAD_HEADER_BYTES = 12;
 
-/** Image-bearing replies kept per guest share (LRU) while its stream is open. */
+/** Replies with images kept per guest share. Past it, the least recently used go first. */
 export const SHARED_THREAD_REPLIES_PER_SHARE_LIMIT = 256;
 
-/** Total unparsed reply characters retained per guest share before older unparsed replies evict. */
+/** Reply text kept per guest share until a media request parses it. Past it, the oldest go first. */
 export const SHARED_THREAD_REPLY_TEXT_CHARS_LIMIT = 4 * 1024 * 1024;
 
 const startsWith = (header: Uint8Array, bytes: ReadonlyArray<number>, offset = 0) =>
@@ -75,27 +75,16 @@ export function guestHostImageType(path: string): string | null {
   return IMAGE_TYPE_BY_EXTENSION.get(path.split(".").at(-1)!.toLowerCase()) ?? null;
 }
 
-/**
- * Whether an agent reply shows the image at `path`, so the guest already sees it. `imageSources`
- * lets the caller reuse a reply's parse across requests.
- */
-export function repliesShowImage<
-  Reply extends {
-    readonly text?: string | undefined;
-    readonly sources?: ReadonlyArray<string> | undefined;
-  },
->(
-  path: string,
-  replies: ReadonlyArray<Reply>,
-  imageSources: (reply: Reply) => ReadonlyArray<string>,
-) {
-  // Parsing is the slow part; a reply with no image syntax shows no image.
-  return replies.some(
-    (reply) =>
-      (reply.sources !== undefined ||
-        (reply.text !== undefined && (reply.text.includes("![") || /<img/i.test(reply.text)))) &&
-      imageSources(reply).some((source) => markdownDestinationHostPath(source) === path),
-  );
+/** The images on the host that a reply's image sources name, out of those a guest may ask for. */
+export function guestHostImagePaths(sources: ReadonlyArray<string>): ReadonlyArray<string> {
+  const paths = new Set<string>();
+  for (const source of sources) {
+    const path = markdownDestinationHostPath(source);
+    if (path === null || guestHostImageType(path) === null) continue;
+    // V8 keeps a whole string alive for a slice of it, so a copy lets the reply's text go.
+    paths.add(Buffer.from(path, "utf16le").toString("utf16le"));
+  }
+  return [...paths];
 }
 
 /**

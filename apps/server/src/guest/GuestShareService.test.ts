@@ -1409,96 +1409,56 @@ it.effect("serves an image on the host only when an agent reply the guest sees s
     yield* sentItem("item:later-image");
     assert.equal((yield* Effect.flip(guestShares.media(session, later))).reason, "unavailable");
 
-    // Per-share image-reply tracking stays bounded (LRU by count and unparsed text size) while
-    // the stream stays open, while actively loaded replies stay hot after dropping their text.
-    const evictFirst = `${directory}/evict-first.png`;
-    const keepHot = `${directory}/keep-hot.png`;
-    const newestShot = `${directory}/newest.png`;
-    const hugeOld = `${directory}/huge-old.png`;
-    const hugeNew = `${directory}/huge-new.png`;
-    for (const path of [evictFirst, keepHot, newestShot, hugeOld, hugeNew]) {
-      yield* fileSystem.writeFile(path, PNG);
+    // While the stream stays open, the share forgets its oldest replies past each limit, but not
+    // one the page keeps loading.
+    const image = (name: string) => `${directory}/${name}.png`;
+    for (const name of ["oldest", "used", "long-old", "long-new"]) {
+      yield* fileSystem.writeFile(image(name), PNG);
     }
-    yield* eventSink.write({
-      events: [
-        item(
-          "item:evict-first",
-          602,
-          { type: "assistant_message", text: `![Evict](${evictFirst})` },
-          inFork,
-        ),
-        item(
-          "item:keep-hot",
-          603,
-          { type: "assistant_message", text: `![Hot](${keepHot})` },
-          inFork,
-        ),
-      ],
-    });
-    yield* sentItem("item:keep-hot");
-    assert.deepStrictEqual(yield* guestShares.media(session, keepHot), {
-      path: keepHot,
-      mimeType: "image/png",
-    });
+    const sendReplies = (ordinal: number, replies: ReadonlyArray<readonly [string, string]>) =>
+      eventSink
+        .write({
+          events: replies.map(([name, text], index) =>
+            item(
+              `item:${name}`,
+              ordinal + index,
+              { type: "assistant_message", text: `${text}![Shot](${image(name)})` },
+              inFork,
+            ),
+          ),
+        })
+        .pipe(Effect.andThen(sentItem(`item:${replies.at(-1)![0]}`)));
+    const loads = (name: string) =>
+      guestShares
+        .media(session, image(name))
+        .pipe(
+          Effect.as(true),
+          Effect.catchTags({ GuestShareAccessError: () => Effect.succeed(false) }),
+        );
 
-    const overflowCount = SHARED_THREAD_REPLIES_PER_SHARE_LIMIT - 1;
-    yield* eventSink.write({
-      events: Array.from({ length: overflowCount }, (_, index) =>
-        item(
-          `item:overflow-${index}`,
-          604 + index,
-          {
-            type: "assistant_message",
-            text:
-              index === overflowCount - 1
-                ? `![Newest](${newestShot})`
-                : `![Fill ${index}](${directory}/fill-${index}.png)`,
-          },
-          inFork,
-        ),
+    yield* sendReplies(1_000, [
+      ["oldest", ""],
+      ["used", ""],
+    ]);
+    assert.isTrue(yield* loads("used"));
+    yield* sendReplies(
+      2_000,
+      Array.from(
+        { length: SHARED_THREAD_REPLIES_PER_SHARE_LIMIT - 1 },
+        (_, index) => [`fill-${index}`, ""] as const,
       ),
-    });
-    yield* sentItem(`item:overflow-${overflowCount - 1}`);
-    assert.equal(
-      (yield* Effect.flip(guestShares.media(session, evictFirst))).reason,
-      "unavailable",
     );
-    assert.deepStrictEqual(yield* guestShares.media(session, keepHot), {
-      path: keepHot,
-      mimeType: "image/png",
-    });
-    assert.deepStrictEqual(yield* guestShares.media(session, newestShot), {
-      path: newestShot,
-      mimeType: "image/png",
-    });
+    assert.isFalse(yield* loads("oldest"));
+    assert.isTrue(yield* loads("used"));
 
-    const padding = "x".repeat(Math.floor(SHARED_THREAD_REPLY_TEXT_CHARS_LIMIT * 0.6));
-    yield* eventSink.write({
-      events: [
-        item(
-          "item:huge-old",
-          604 + overflowCount,
-          { type: "assistant_message", text: `${padding}\n![HugeOld](${hugeOld})` },
-          inFork,
-        ),
-        item(
-          "item:huge-new",
-          605 + overflowCount,
-          { type: "assistant_message", text: `${padding}\n![HugeNew](${hugeNew})` },
-          inFork,
-        ),
-      ],
-    });
-    yield* sentItem("item:huge-new");
-    assert.equal((yield* Effect.flip(guestShares.media(session, hugeOld))).reason, "unavailable");
-    assert.deepStrictEqual(yield* guestShares.media(session, hugeNew), {
-      path: hugeNew,
-      mimeType: "image/png",
-    });
-    assert.deepStrictEqual(yield* guestShares.media(session, keepHot), {
-      path: keepHot,
-      mimeType: "image/png",
-    });
+    const long = `${"x".repeat(SHARED_THREAD_REPLY_TEXT_CHARS_LIMIT * 0.6)}\n`;
+    yield* sendReplies(3_000, [
+      ["long-old", long],
+      ["long-new", long],
+    ]);
+    assert.isFalse(yield* loads("long-old"));
+    assert.isTrue(yield* loads("long-new"));
+    assert.isTrue(yield* loads("used"));
   }).pipe(Effect.scoped, Effect.provide(layerTest)),
 );
 
