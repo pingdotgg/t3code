@@ -988,6 +988,7 @@ export const ThreadListGroupHeader = memo(function ThreadListGroupHeader(props: 
         actions={menuActions}
         style={{ minWidth: 0, flex: 1 }}
         onPressAction={onMenuAction}
+        resetKey={heading.key}
         shouldOpenOnLongPress
       >
         <Pressable
@@ -1059,6 +1060,7 @@ export const ThreadListGroupHeader = memo(function ThreadListGroupHeader(props: 
         accessibilityRole="button"
         actions={menuActions}
         onPressAction={onMenuAction}
+        resetKey={heading.key}
       >
         <View
           accessibilityElementsHidden
@@ -1452,6 +1454,7 @@ export const ThreadListPendingRow = memo(function ThreadListPendingRow(props: {
                 }),
               )}
               onPressAction={handleMenuAction}
+              resetKey={pendingTask.key}
               shouldOpenOnLongPress
             >
               <RowPressable
@@ -2988,6 +2991,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
             : menuActions
         }
         onPressAction={handleMenuAction}
+        resetKey={rowIdentity}
         shouldOpenOnLongPress
       >
         {rowContent(close, accessibility)}
