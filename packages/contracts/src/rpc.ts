@@ -1077,7 +1077,7 @@ const ThreadHandoffProjectChoice = Schema.Struct({
 });
 export type ThreadHandoffProjectChoice = typeof ThreadHandoffProjectChoice.Type;
 
-/** The `reason` of a machine whose probe got no answer; clients ask again while they see it. */
+/** The `reason` of a machine whose probe got no answer; the move card lets the user ask again. */
 export const THREAD_HANDOFF_NOT_ANSWERING = "Not answering right now.";
 
 const ThreadHandoffOption = Schema.Struct({
