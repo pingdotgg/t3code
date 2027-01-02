@@ -1002,10 +1002,10 @@ export function useThreadComposerState(input: {
         ? queuedFollowUpModelSelection({
             pick: modelSelection,
             threadSelection: thread.modelSelection,
-            waitingAhead: [...(queueWorkflow?.queuedRuns ?? []), ...selectedThreadQueuedMessages],
-            modelOf: (waiting) =>
-              "run" in waiting ? queuedRunModel(waiting) : waiting.modelSelection,
-            followsThread: (waiting) => "run" in waiting && queuedRunFollowsThread(waiting),
+            waitingAhead: queueWorkflow?.queuedRuns ?? [],
+            modelOf: queuedRunModel,
+            followsThread: queuedRunFollowsThread,
+            unsentAhead: selectedThreadQueuedMessages,
           })
         : modelSelection;
     const messageId = MessageId.make(metadata.messageId);

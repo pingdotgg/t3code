@@ -421,6 +421,8 @@ interface ThreadSend extends ThreadRef {
   readonly canSteer?: boolean;
   /** The model the composer shows; without it, the composer's pick. */
   readonly modelSelection?: ModelSelection | null;
+  /** This thread's messages the server has not listed yet, which start before this one. */
+  readonly unsentAhead?: ReadonlyArray<{ readonly modelSelection?: ModelSelection | undefined }>;
 }
 
 /**
@@ -444,20 +446,25 @@ export function resolveThreadSend(input: ThreadSend) {
           activeTurnDefault: readPreferences().followUpBehavior,
           ...(input.canSteer === undefined ? {} : { canSteer: input.canSteer }),
         });
-  // Only a queued message waits behind the queue; any other runs on the thread as it is now.
+  const queued = dispatchMode === "queue";
+  const unsentAhead = input.unsentAhead ?? [];
+  // Only a queued message waits behind the queue. Any other runs on the thread as it is now, which
+  // a message the thread does not show yet can change, so behind one it names its own model.
   const modelSelection =
-    pick &&
-    queuedFollowUpModelSelection({
-      pick,
-      threadSelection: thread.modelSelection,
-      waitingAhead:
-        dispatchMode === "queue"
-          ? (appAtomRegistry.get(environmentThreadDetails.queueWorkflowAtom(input))?.queuedRuns ??
-            [])
-          : [],
-      modelOf: queuedRunModel,
-      followsThread: queuedRunFollowsThread,
-    });
+    pick && !queued && unsentAhead.length > 0
+      ? pick
+      : pick &&
+        queuedFollowUpModelSelection({
+          pick,
+          threadSelection: thread.modelSelection,
+          waitingAhead: queued
+            ? (appAtomRegistry.get(environmentThreadDetails.queueWorkflowAtom(input))?.queuedRuns ??
+              [])
+            : [],
+          modelOf: queuedRunModel,
+          followsThread: queuedRunFollowsThread,
+          unsentAhead,
+        });
   return {
     pick,
     ...(modelSelection ? { modelSelection } : {}),

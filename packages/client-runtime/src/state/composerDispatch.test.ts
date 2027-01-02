@@ -116,6 +116,23 @@ it("names a queued follow-up's model only when the thread would not be on it at 
   // A follower shows the model it was queued behind, which the thread may have left since.
   expect(named([follower])).toBeUndefined();
   expect(named([follower, pinned])).toEqual(codex);
+  // Web's pick carries Fast mode off where the thread has no Fast choice stored.
+  const fastOff = { ...codex, options: [{ id: "fastMode", value: false }] };
+  expect(named([], fastOff)).toBeUndefined();
+  expect(named([{ run: { modelSelection: fastOff } }])).toBeUndefined();
+  // A message still on this device moves the thread only when it names another model.
+  const unsent = (modelSelection?: typeof codex) =>
+    queuedFollowUpModelSelection({
+      pick: codex,
+      threadSelection: codex,
+      waitingAhead: [follower],
+      modelOf: queuedRunModel,
+      followsThread: queuedRunFollowsThread,
+      unsentAhead: [modelSelection === undefined ? {} : { modelSelection }],
+    });
+  expect(unsent()).toBeUndefined();
+  expect(unsent(codex)).toBeUndefined();
+  expect(unsent(claude)).toEqual(codex);
   // A message the client has not attributed yet counts as naming its model.
   expect(named([{ run: { modelSelection: claude } }])).toEqual(codex);
 });

@@ -1613,20 +1613,19 @@ export const Composer = memo(function Composer(props: {
       ...(approvals.length > 0 ? { followUp: "steer" as const } : followUp ? { followUp } : {}),
       ...(controls ? { canSteer: controls.canSteer } : {}),
       modelSelection: picks.selection,
+      unsentAhead: appAtomRegistry
+        .get(threadPendingRepliesAtom(scopedThreadKey(props.threadRef)))
+        .map(({ reply }) => reply),
     });
     if (resolved === null) {
       settle(m(msg("This thread is still loading.")), reviewComments.restore);
       return;
     }
-    const { pick, dispatchMode, ...settings } = resolved;
-    // A message the thread does not show yet can switch its model, so this one names its own.
-    const followsPending =
-      appAtomRegistry.get(threadPendingRepliesAtom(scopedThreadKey(props.threadRef))).length > 0;
+    const { pick: _pick, dispatchMode, ...settings } = resolved;
     setSentOverSuggestion(composerKey, props.run?.promptSuggestion?.runId ?? null);
     const saved = await enqueueReply({
       ...props.threadRef,
       ...settings,
-      ...(followsPending && pick ? { modelSelection: pick } : {}),
       messageId: MessageId.make(randomUUID()),
       commandId: CommandId.make(randomUUID()),
       text: reviewComments.text,

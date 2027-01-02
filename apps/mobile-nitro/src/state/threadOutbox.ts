@@ -735,14 +735,16 @@ function drain(sending: ReadonlyArray<QueuedNewChat>) {
 }
 
 /** Messages the server took but whose thread, as this device knows it, does not show them yet. */
-type DeliveredReply = DeliveredChat & { readonly sequence: number | undefined };
+type DeliveredReply = DeliveredChat &
+  Pick<QueuedReply, "modelSelection"> & { readonly sequence: number | undefined };
 const deliveredRepliesAtom = Atom.make<ReadonlyArray<DeliveredReply>>([]).pipe(
   Atom.keepAlive,
   Atom.withLabel("nitro:thread-outbox:delivered-replies"),
 );
 
 export interface PendingReply {
-  readonly reply: PendingThreadMessage;
+  /** `modelSelection` is the model the reply named, for deciding what a later one names. */
+  readonly reply: PendingThreadMessage & Pick<QueuedReply, "modelSelection">;
   /** Waits for its environment or the message ahead of it. */
   readonly waiting: boolean;
   /** Certainly not sent yet, so the user can take it back. */
@@ -1032,6 +1034,7 @@ async function deliverReply(reply: QueuedReply) {
         messageId,
         text: reply.text,
         ...(reply.context ? { context: reply.context } : {}),
+        ...(reply.modelSelection ? { modelSelection: reply.modelSelection } : {}),
         createdAt: reply.createdAt,
         attachments: uploaded.references,
         sequence: result.value.sequence,
