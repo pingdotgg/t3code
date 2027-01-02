@@ -2173,7 +2173,6 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           for (const stat of stats) if (stat.type === "File") bytes += Number(stat.size);
           if (bytes > checkpointNewObjectsMaxBytes) return bytes;
         }
-        if (input.newLfsObjects.length === 0) return bytes;
         const lfsStats = yield* Effect.forEach(
           input.newLfsObjects,
           ({ from }) => fileSystem.lstat(from),
