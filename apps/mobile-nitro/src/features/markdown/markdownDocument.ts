@@ -571,33 +571,42 @@ function refLinkTitleEnd(text: string, start: number): number | null {
   return eol === null ? null : start + title[0].length + eol[0].length;
 }
 
+interface RefLinkDefinition {
+  readonly label: string;
+  /** As written, with any angle brackets. */
+  readonly destination: string;
+  readonly end: number;
+}
+
 function refLinkDefinitionAt(
   text: string,
   lineStart: number,
   line: string,
-): { readonly label: string; readonly end: number } | null {
+): RefLinkDefinition | null {
   const open = lineStart + CONTAINER_PREFIX.exec(line)![0].length;
   if (text[open] !== "[" || text[open + 1] === "^") return null;
   const label = refLinkLabelAt(text, open);
   if (label === null || text[label.end] !== ":") return null;
   const pos = label.end + 1 + matchSticky(REF_GAP, text, label.end + 1)![0].length;
   const angle = text[pos] === "<" ? matchSticky(ANGLE_DEST, text, pos) : null;
+  if (text[pos] === "<" && angle === null) return null;
   const destEnd =
     angle !== null ? pos + angle[0].length : bareMarkdownLinkDestinationEnd(text, pos);
   if (destEnd === null || destEnd === pos) return null;
+  const found = { label: label.label, destination: text.slice(pos, destEnd) };
   const eol = matchSticky(HORIZ_EOL, text, destEnd);
   if (eol === null) {
     const space = matchSticky(HORIZ_SPACE_ONE, text, destEnd);
     const titleEnd = space === null ? null : refLinkTitleEnd(text, destEnd + space[0].length);
-    return titleEnd === null ? null : { label: label.label, end: titleEnd };
+    return titleEnd === null ? null : { ...found, end: titleEnd };
   }
   const next = matchSticky(REF_NEXT_LINE, text, destEnd);
   const titleEnd = next === null ? null : refLinkTitleEnd(text, destEnd + next[0].length);
-  return { label: label.label, end: titleEnd ?? destEnd + eol[0].length };
+  return { ...found, end: titleEnd ?? destEnd + eol[0].length };
 }
 
-function collectDefinedRefLabels(scan: string): ReadonlySet<string> {
-  const labels = new Set<string>();
+function refLinkDefinitions(scan: string): ReadonlyArray<RefLinkDefinition> {
+  const definitions: RefLinkDefinition[] = [];
   let skipUntil = 0;
   let afterRefDef = false;
   const visit = (line: string, start: number, code: boolean, boundary?: "start" | "around") => {
@@ -609,7 +618,7 @@ function collectDefinedRefLabels(scan: string): ReadonlySet<string> {
     if (skipUntil <= start && (boundary === "start" || afterRefDef)) {
       const def = refLinkDefinitionAt(scan, start, line);
       if (def !== null) {
-        labels.add(normalizeRefLabel(def.label));
+        definitions.push(def);
         skipUntil = def.end;
         afterRefDef = true;
         return;
@@ -618,8 +627,11 @@ function collectDefinedRefLabels(scan: string): ReadonlySet<string> {
     afterRefDef = false;
   };
   visitMarkdownLines(scan, visit, true);
-  return labels;
+  return definitions;
 }
+
+const collectDefinedRefLabels = (scan: string): ReadonlySet<string> =>
+  new Set(refLinkDefinitions(scan).map((definition) => normalizeRefLabel(definition.label)));
 
 function htmlImgTagAt(text: string, start: number): string | null {
   return htmlTagAt(text, start, HTML_IMG_OPEN);
@@ -1050,36 +1062,15 @@ export const markdownParts = cached((markdown: string) =>
   withDefinitions(imageParts(markdown), markdown),
 );
 
-// Only what a renderer hides: a footnote or prose after `]:` would show again in every part.
-const LINK_DEFINITION_LINE =
-  /^[ \t]{0,3}\[(?!\^)[^\]]+\]:[ \t]*(?:<[^>]*>|\S+)(?:[ \t]+(?:"[^"]*"|'[^']*'|\([^)]*\)))?[ \t]*$/u;
-
-/** Collects Markdown link reference definitions outside fenced code blocks without pulling remark into Nitro. */
+/**
+ * The link reference definitions, one line each, without pulling remark into Nitro. Titles are left
+ * out: no renderer here shows them, and Android reads only some of the ways to write one.
+ */
 export function markdownReferenceDefinitions(markdown: string): string[] {
   if (!markdown.includes("]:")) return [];
-  const definitions: string[] = [];
-  let fence: string | null = null;
-  for (const line of markdown.split(/\r?\n/u)) {
-    const fenceMatch = /^[ \t]{0,3}(`{3,}|~{3,})/u.exec(line);
-    if (fenceMatch !== null) {
-      const marker = fenceMatch[1]!;
-      if (fence === null) fence = marker;
-      else if (
-        marker[0] === fence[0] &&
-        marker.length >= fence.length &&
-        line.slice(fenceMatch[0].length).trim() === ""
-      ) {
-        fence = null;
-      }
-      continue;
-    }
-    if (fence !== null) continue;
-    const stripped = line.replace(/^(?:[ \t]*>)+/u, "");
-    if (LINK_DEFINITION_LINE.test(stripped)) {
-      definitions.push(stripped.trim());
-    }
-  }
-  return definitions;
+  return refLinkDefinitions(maskMultilineCodeSpans(markdown, true)).map(
+    ({ label, destination }) => `[${label.replace(/\s+/g, " ")}]: ${destination}`,
+  );
 }
 
 const TEMPLATE_DIRECTIVE = "::artifact-template{";

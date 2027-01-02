@@ -16,6 +16,7 @@ import {
   markdownLinkUrls,
   markdownParts,
   markdownPartsWithTemplates,
+  markdownReferenceDefinitions,
   markdownCitationRange,
   markdownWithMultilineFileLinks,
   markdownWithNativeAutolinks,
@@ -335,6 +336,33 @@ describe("markdownParts", () => {
       "[g]: https://example.com/guide\n\nSee [guide][g].\n",
       "image",
       "[g]: https://example.com/guide\n\n\nDone[^1].\n\n[g]: https://example.com/guide\n[^1]: A footnote\n[Note]: this is prose",
+    ]);
+  });
+
+  it("copies definitions as Markdown reads them, not samples in code or comments", () => {
+    const markdown = [
+      "See [g], [a] and [b].",
+      "",
+      "![](/tmp/a.png)",
+      "",
+      "<!--",
+      "[g]: https://example.com/comment",
+      "-->",
+      "",
+      "- ```md",
+      "  [g]: https://example.com/sample",
+      "  ```",
+      "",
+      "[g]: https://example.com/real",
+      "[a]:",
+      "  https://example.com/a",
+      String.raw`[b]: https://example.com/b "Read \"this\""`,
+      "[c]: <https://example.com/unclosed",
+    ].join("\n");
+    expect(markdownReferenceDefinitions(markdown)).toEqual([
+      "[g]: https://example.com/real",
+      "[a]: https://example.com/a",
+      "[b]: https://example.com/b",
     ]);
   });
 
