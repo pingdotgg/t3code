@@ -32,6 +32,11 @@ export interface AttachmentPickerOptions {
    * `sizeBytes` above it means the file is too large and its copy is cut short.
    */
   readonly maxVideoBytes: number;
+  /**
+   * The document picker keeps pictures and videos plain files too, and iOS opens picks in place: one
+   * over `maxVideoBytes` comes back with its `sizeBytes` and no file at its `path`.
+   */
+  readonly plainDocuments: boolean;
   readonly shutterLabel: string;
   readonly recordingLabel: string;
   readonly startVideoLabel: string;

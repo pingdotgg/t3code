@@ -676,7 +676,10 @@ export async function pickTextFile(
   tooLarge: string,
 ): Promise<{ readonly name: string; readonly text: string } | null> {
   picker ??= new T3UIKit();
-  const { attachments, failedNames } = await picker.pickDocuments(pickerOptions(1, maxBytes));
+  const { attachments, failedNames } = await picker.pickDocuments({
+    ...pickerOptions(1, maxBytes),
+    plainDocuments: true,
+  });
   try {
     const [file] = attachments;
     if (file === undefined) {
@@ -703,6 +706,7 @@ function pickerOptions(selectionLimit: number, maxVideoBytes = 0) {
       : UNBOUNDED_IMAGE_ATTACHMENT_MAX_EDGE,
     imageMimeTypes: [...PROVIDER_SEND_TURN_SUPPORTED_IMAGE_MIME_TYPES],
     maxVideoBytes,
+    plainDocuments: false,
     shutterLabel: includeVideos
       ? mNow(msg("Tap for a photo or hold to record video with sound"))
       : mNow(msg("Take Photo")),

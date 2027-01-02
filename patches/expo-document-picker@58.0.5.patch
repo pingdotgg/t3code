@@ -21,3 +21,143 @@ index 6ee5e2ddbbb46e501f90b8f376e464b5d74b705c..d66b6c7c6907c078b2c8f6a4a6f73b8c
  
      OnActivityResult { _, (requestCode, resultCode, intent) ->
        if (requestCode != OPEN_DOCUMENT_CODE || pendingPromise == null) {
+diff --git a/build/index.js b/build/index.js
+index ab5c5435d9cafee80731d464182d2dc1c3860bc4..b11a4626bb2f43ec1d14b7fe72c888899cab5460 100644
+--- a/build/index.js
++++ b/build/index.js
+@@ -10,7 +10,7 @@ import ExpoDocumentPicker from './ExpoDocumentPicker';
+  * @return On success returns a promise that fulfils with [`DocumentPickerResult`](#documentpickerresult) object.
+  *
+  * If the user cancelled the document picking, the promise resolves to `{ type: 'cancel' }`.
+- */ export async function getDocumentAsync({ type = '*/*', copyToCacheDirectory = true, multiple = false, base64 = true } = {}) {
++ */ export async function getDocumentAsync({ type = '*/*', copyToCacheDirectory = true, multiple = false, base64 = true, maxCopyBytes } = {}) {
+     if (typeof type === 'string') {
+         type = [
+             type
+@@ -20,7 +20,8 @@ import ExpoDocumentPicker from './ExpoDocumentPicker';
+         type,
+         copyToCacheDirectory,
+         multiple,
+-        base64
++        base64,
++        maxCopyBytes
+     });
+ }
+ export * from './types';
+diff --git a/build/types.d.ts b/build/types.d.ts
+index 8c38530045cfe0c853979bfddb43330c51245df1..daafd49c1d75965e9b117d61fb653bf1cadf05aa 100644
+--- a/build/types.d.ts
++++ b/build/types.d.ts
+@@ -16,6 +16,12 @@ export type DocumentPickerOptions = {
+      * @default true
+      */
+     copyToCacheDirectory?: boolean;
++    /**
++     * Opens documents in place and caches only those of at most this many bytes. A larger one is
++     * returned with its `size` over the limit and a `uri` the app cannot read.
++     * @platform ios
++     */
++    maxCopyBytes?: number;
+     /**
+      * Allows multiple files to be selected from the system UI.
+      * @default false
+diff --git a/ios/DocumentPickerModule.swift b/ios/DocumentPickerModule.swift
+index cdca147be7cb2d2a416b0e3adb2229c94527b2e1..9d2cd774264638579eec8a99c0768eb3f63bad55 100644
+--- a/ios/DocumentPickerModule.swift
++++ b/ios/DocumentPickerModule.swift
+@@ -47,6 +47,19 @@ public class DocumentPickerModule: Module, PickingResultHandler {
+     }
+     pickingContext = nil
+ 
++    if let maxCopyBytes = options.maxCopyBytes {
++      // Reading in place can wait for a download, so it stays off the main thread.
++      DispatchQueue.global(qos: .userInitiated).async {
++        do {
++          let assets = try urls.map { try self.readInPlace(documentUrl: $0, maxBytes: maxCopyBytes) }
++          promise.resolve(DocumentPickerResponse(assets: assets))
++        } catch {
++          promise.reject(error)
++        }
++      }
++      return
++    }
++
+     do {
+       if options.multiple {
+         let assets = try urls.map {
+@@ -139,6 +152,54 @@ public class DocumentPickerModule: Module, PickingResultHandler {
+     )
+   }
+ 
++  /// Caches a document of at most `maxBytes`. A larger one keeps its own URL and is never staged.
++  private func readInPlace(documentUrl: URL, maxBytes: Int) throws -> DocumentInfo {
++    let accessing = documentUrl.startAccessingSecurityScopedResource()
++    defer {
++      if accessing {
++        documentUrl.stopAccessingSecurityScopedResource()
++      }
++    }
++    // Checked before the coordinated read, which downloads a cloud file.
++    let original = try readDocumentDetails(documentUrl: documentUrl, copy: false)
++    if original.size > maxBytes {
++      return original
++    }
++
++    var coordinationError: NSError?
++    var contents: Result<Data, Error>?
++    NSFileCoordinator().coordinate(readingItemAt: documentUrl, options: .withoutChanges, error: &coordinationError) { url in
++      contents = Result {
++        let handle = try FileHandle(forReadingFrom: url)
++        defer { try? handle.close() }
++        return try handle.read(upToCount: maxBytes + 1) ?? Data()
++      }
++    }
++    if let coordinationError {
++      throw coordinationError
++    }
++    guard let data = try contents?.get(), let fileSystem = appContext?.fileSystem else {
++      throw InvalidFileException()
++    }
++
++    var uri = original.uri
++    if data.count <= maxBytes {
++      let directory = URL(fileURLWithPath: fileSystem.cachesDirectory)
++        .appendingPathComponent("DocumentPicker", isDirectory: true).path
++      let path = fileSystem.generatePath(inDirectory: directory, withExtension: "." + documentUrl.pathExtension)
++      let copy = URL(fileURLWithPath: path)
++      try data.write(to: copy)
++      uri = copy.absoluteString
++    }
++    return DocumentInfo(
++      uri: uri,
++      name: original.name,
++      size: data.count,
++      mimeType: original.mimeType,
++      lastModified: original.lastModified
++    )
++  }
++
+   private func getMimeType(from pathExtension: String) -> String? {
+     if #available(iOS 14, *) {
+       return UTType(filenameExtension: pathExtension)?.preferredMIMEType
+@@ -207,7 +268,7 @@ public class DocumentPickerModule: Module, PickingResultHandler {
+       let utTypes = options.type.compactMap { toUTType(mimeType: $0) }
+       return UIDocumentPickerViewController(
+         forOpeningContentTypes: utTypes,
+-        asCopy: true
++        asCopy: options.maxCopyBytes == nil
+       )
+     } else {
+       let utiTypes = options.type.map { toUTI(mimeType: $0) }
+diff --git a/ios/DocumentPickerOptions.swift b/ios/DocumentPickerOptions.swift
+index 54c71af487b295c5d6d9391a62ddc43327a12f7f..e1e3df22b129dd3a61ec6b995d8a89de82b876f6 100644
+--- a/ios/DocumentPickerOptions.swift
++++ b/ios/DocumentPickerOptions.swift
+@@ -10,4 +10,7 @@ struct DocumentPickerOptions: Record {
+ 
+   @Field
+   var multiple: Bool
++
++  @Field
++  var maxCopyBytes: Int?
+ }

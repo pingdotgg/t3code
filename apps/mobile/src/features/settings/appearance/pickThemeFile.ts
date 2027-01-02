@@ -20,8 +20,12 @@ export async function pickThemeFile(): Promise<{
   const endHandoff = beginForegroundHandoff();
   let result: Awaited<ReturnType<typeof getDocumentAsync>>;
   try {
-    // Android would copy a file of any size here, before the theme limit applies.
-    result = await getDocumentAsync({ multiple: false, copyToCacheDirectory: !onAndroid });
+    // Both platforms would copy a file of any size here, before the theme limit applies.
+    result = await getDocumentAsync({
+      multiple: false,
+      copyToCacheDirectory: !onAndroid,
+      maxCopyBytes: MAX_THEME_FILE_BYTES,
+    });
   } finally {
     endHandoff();
   }
@@ -33,10 +37,9 @@ export async function pickThemeFile(): Promise<{
     ? new File(Paths.cache, `t3-theme-import-${uuidv4()}`)
     : new File(file.uri);
   try {
-    const fits = onAndroid
-      ? (file.size ?? 0) <= MAX_THEME_FILE_BYTES &&
-        (await copyContentWithinLimit(file.uri, copy.uri, MAX_THEME_FILE_BYTES))
-      : copy.size <= MAX_THEME_FILE_BYTES;
+    const fits =
+      (file.size ?? 0) <= MAX_THEME_FILE_BYTES &&
+      (!onAndroid || (await copyContentWithinLimit(file.uri, copy.uri, MAX_THEME_FILE_BYTES)));
     if (!fits) throw new Error(m(msg("This file is too large to be a theme.")));
     return { name: file.name, text: await copy.text() };
   } finally {
