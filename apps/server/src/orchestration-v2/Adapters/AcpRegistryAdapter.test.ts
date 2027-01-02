@@ -283,6 +283,7 @@ interface OpenRegistryHarnessOptions {
   readonly threadId?: ThreadId;
   readonly cwd?: string;
   readonly ensureThread?: boolean;
+  readonly initialNativeThreadId?: string;
 }
 
 const openRegistryHarness = Effect.fn("openRegistryHarness")(function* (
@@ -379,6 +380,9 @@ const openRegistryHarness = Effect.fn("openRegistryHarness")(function* (
     modelSelection,
     runtimeMode: options.runtimeMode ?? "approval-required",
     cwd,
+    ...(options.initialNativeThreadId === undefined
+      ? {}
+      : { initialNativeThreadId: options.initialNativeThreadId }),
   });
   const thread = options.ensureThread === false ? undefined : yield* harness.ensureThread();
 
@@ -3155,5 +3159,41 @@ describe("AcpRegistryAdapter", () => {
           outputTokens: 30,
         });
       }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect.each([
+    { arrives: "during the load" },
+    { arrives: "before resumeThread" },
+    { arrives: "after resumeThread" },
+  ])("continues ACP v2 output of a reopened session that arrives $arrives", ({ arrives }) =>
+    Effect.gen(function* () {
+      const wake = [u.state("running"), u.chunk("Background work finished."), u.idle()];
+      const reg = yield* openRegistryHarness({
+        settings: { source: "local", commandPath: "custom-acp-v2-agent" },
+        initialNativeThreadId: ROOT,
+        runtime: {
+          onStart: (ctrl) =>
+            emit(
+              ctrl,
+              u.user("old-prompt", "Old prompt"),
+              u.chunk("Old reply", "old-reply"),
+              u.idle(),
+              ...(arrives === "during the load" ? wake : []),
+            ).pipe(Effect.as(startResult(ROOT))),
+        },
+      });
+      if (arrives === "before resumeThread") yield* emit(reg.controller(), ...wake);
+      const providerThread = yield* reg.thread.resume();
+      if (arrives === "after resumeThread") yield* emit(reg.controller(), ...wake);
+      yield* reg.awaitMarker("wake handled");
+
+      assert.lengthOf(reg.offers, 1);
+      assert.equal(reg.offers[0]!.threadId, reg.threadId);
+      assert.equal(reg.offers[0]!.providerThreadId, providerThread.id);
+      yield* reg.offers[0]!.dispatchIfCurrent!(Effect.void);
+      const { turn, terminal } = yield* reg.thread.turn("wake", reg.continuation);
+      assert.equal(terminal.status, "completed");
+      assert.equal(reg.harness.assistantText(turn), "Background work finished.");
+    }).pipe(Effect.provide(layerTest)),
   );
 });
