@@ -178,6 +178,32 @@ describe("Spec: what a working captain hears of moved threads", () => {
       ),
   );
 
+  it.effect(
+    "a captain stopped before it read a thread's result still hears it has the thread",
+    () =>
+      story(
+        ...Story.runningTurn(login, "fix the login"),
+        ...busyCaptain,
+        Story.when(Thread.moveToCaptain(login, captain)),
+        // The result arrives first, and takes the move along.
+        Story.emit(Provider.turnCompleted(login)),
+        Story.call(Provider.steerTurn, {
+          threadId: captain,
+          text: /assigned these threads[\s\S]*login/,
+        }),
+        Story.succeed(Provider.steerTurn),
+        Story.emit(Provider.steerUpdated(captain, { status: "pending" })),
+        Story.when(Thread.stop(captain)),
+        Story.call(Provider.interruptTurn, { threadId: captain }),
+        Story.succeed(Provider.interruptTurn),
+        Story.emit(Provider.turnInterrupted(captain)),
+        Story.advance("10 seconds"),
+        ...reactorRuns,
+        Story.when(Thread.send(captain, "are you there?")),
+        Story.turnStarts(captain, /are you there[\s\S]*assigned these threads[\s\S]*login/),
+      ),
+  );
+
   it.effect("a captain made one again hears nothing of threads that left with the role", () =>
     story(
       ...idleThread(login),

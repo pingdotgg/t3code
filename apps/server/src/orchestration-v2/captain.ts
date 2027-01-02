@@ -22,6 +22,7 @@ import {
   sentMessageFromToolItem,
   USER_STATUS_UPDATE_TOOL_NAME,
 } from "@t3tools/shared/toolOutput";
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -160,27 +161,34 @@ export const readUntoldMoves = Effect.fn("Captain.readUntoldMoves")(function* (
   captainThreadId: ThreadId,
   sendingAgain?: MessageId,
 ) {
-  const { turnItems } = yield* projections.getThreadRecords(captainThreadId, ["turnItems"], {
-    turnItemTypes: ["system_notice"],
-    turnItemStatuses: ["completed"],
-  });
-  const moves = turnItems.flatMap((item) =>
+  const { turnItems: notices } = yield* projections.getThreadRecords(
+    captainThreadId,
+    ["turnItems"],
+    {
+      turnItemTypes: ["system_notice"],
+      turnItemStatuses: ["completed"],
+    },
+  );
+  const moves = notices.flatMap((item) =>
     item.type === "system_notice" && item.captainThread !== undefined
       ? [{ ...item, captainThread: item.captainThread }]
       : [],
   );
-  const unread = new Set<MessageId>();
+  const unread = new Set<TurnItemId>();
   if (moves.some(({ captainThread }) => captainThread.told && captainThread.toldBy !== undefined)) {
-    const { turnItems: cancelled } = yield* projections.getThreadRecords(
-      captainThreadId,
-      ["turnItems"],
-      { turnItemTypes: ["user_message"], turnItemStatuses: ["cancelled"] },
-    );
-    for (const item of cancelled) if (item.type === "user_message") unread.add(item.messageId);
+    const { turnItems } = yield* projections.getThreadRecords(captainThreadId, ["turnItems"], {
+      turnItemTypes: ["user_message", "notification"],
+      turnItemStatuses: ["cancelled", "interrupted"],
+    });
+    // The result of a thread is a notification, interrupted when a new message takes its place.
+    for (const item of turnItems) {
+      if (item.type === "notification" || item.status === "cancelled") unread.add(item.id);
+    }
   }
-  if (sendingAgain !== undefined) unread.add(sendingAgain);
+  const messageItem = (messageId: MessageId) => IdAllocator.derive.userTurnItem({ messageId });
+  if (sendingAgain !== undefined) unread.add(messageItem(sendingAgain));
   const knows = ({ captainThread: { told, toldBy } }: (typeof moves)[number]) =>
-    told && (toldBy === undefined || !unread.has(toldBy));
+    told && (toldBy === undefined || !unread.has(messageItem(toldBy)));
   // The agent may have given a thread back since. Where a thread is now is all that counts.
   const latest = new Map(
     moves
