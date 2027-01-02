@@ -67,6 +67,12 @@ describe("query persistence", () => {
 
       expect(yield* persistence.load(env, loadKey)).toEqual(Option.some({ stats: [stat] }));
       expect(yield* persistence.load(env, hostlessLoadKey)).toEqual(Option.none());
+
+      const refreshedStat = { ...stat, repository: "org/repo", additions: 20 };
+      yield* persistence.save(env, saveKey, { stats: [refreshedStat] });
+      expect(yield* persistence.load(env, loadKey)).toEqual(
+        Option.some({ stats: [refreshedStat] }),
+      );
     }).pipe(Effect.provideService(EnvironmentQueryStore, store())),
   );
 });

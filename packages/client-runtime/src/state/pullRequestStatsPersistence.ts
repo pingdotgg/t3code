@@ -45,7 +45,7 @@ export function persistPullRequestStats(): QueryPersistence<PullRequestListStats
               (stat.host === undefined ||
                 ref.host === undefined ||
                 ref.host.toLowerCase() === stat.host) &&
-              ref.repository === stat.repository &&
+              ref.repository.toLowerCase() === stat.repository.toLowerCase() &&
               ref.number === stat.number,
           );
           return ref ? row.save(environmentId, statKey(ref), stat) : Effect.void;
