@@ -2857,6 +2857,7 @@ export const SidebarNoDeps = SidebarDef.make({
                       ? m(msg("Thread search results"))
                       : undefined,
                 )
+                .attr(Tooltip.scrollDismissArea, "")
                 // overflow-x-hidden: touch hit areas (Button's 44px ::after) at the right edge
                 // must not give the list a sideways scroll, as apps/web.
                 .class(
