@@ -727,7 +727,7 @@ function IssueDetailsInspectorPane(props: {
         <ScrollPage gap={16} paddingTop={12} paddingBottom={24} paddingHorizontal={16}>
           <Identity issue={detail} access={props.access} busy={props.busy} />
           {detail.linkedPullRequests.length > 0 ? <LinkedPullRequests detail={detail} /> : null}
-          <LinkedThreads detail={detail} />
+          <LinkedThreadsRow detail={detail} />
         </ScrollPage>
       </View>
     </IssueContext.Provider>

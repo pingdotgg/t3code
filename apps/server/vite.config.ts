@@ -235,7 +235,6 @@ export default mergeConfig(
       setupFiles: [
         "./src/testUtils/gitConfig.setup.ts",
         "./src/testUtils/managedServiceEnv.setup.ts",
-        "./src/testUtils/providerCommits.setup.ts",
       ],
       hookTimeout: 120_000,
       testTimeout: 120_000,

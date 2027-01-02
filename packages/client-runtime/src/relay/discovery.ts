@@ -302,16 +302,18 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* (
         if (isConnected === undefined || !(yield* isConnected(environmentId))) {
           return yield* refreshStatus(generation, clerkToken, environment);
         }
-        yield* updateEnvironment(generation, environmentId, (current) => ({
-          ...current,
-          environment: withSignedLabel(environment, Option.getOrUndefined(current.status)),
+        yield* updateEnvironment(generation, environmentId, (current) => {
           // An answer about the old address says nothing about a new one.
-          status: sameEndpoint(current.environment.endpoint, environment.endpoint)
+          const status = sameEndpoint(current.environment.endpoint, environment.endpoint)
             ? current.status
-            : Option.none(),
-          availability: "online",
-          error: Option.none(),
-        }));
+            : Option.none();
+          return {
+            environment: withSignedLabel(environment, Option.getOrUndefined(status)),
+            status,
+            availability: "online",
+            error: Option.none(),
+          };
+        });
       }),
       { concurrency: "unbounded", discard: true },
     );
