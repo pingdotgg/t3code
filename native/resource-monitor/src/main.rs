@@ -20,6 +20,8 @@ const MAX_HISTORY_RETAINED_BYTES: usize = 64 * 1024 * 1024;
 const MAX_PROCESS_NAME_BYTES: usize = 1_024;
 const MAX_PROCESS_STATUS_BYTES: usize = 256;
 const HISTORY_CHUNK_SNAPSHOTS: usize = 32;
+#[cfg(target_os = "windows")]
+const THROTTLING_POLL_INTERVAL: Duration = Duration::from_secs(1);
 const TWO_STAGE_PROCESS_REFRESH: bool = cfg!(any(
     target_os = "linux",
     target_os = "macos",
@@ -851,8 +853,14 @@ mod windows_processes {
         CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
         TH32CS_SNAPPROCESS,
     };
+    use windows::Win32::System::SystemInformation::{
+        GetSystemCpuSetInformation, SYSTEM_CPU_SET_INFORMATION,
+    };
     use windows::Win32::System::Threading::{
-        GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+        GetProcessTimes, OpenProcess, PROCESS_POWER_THROTTLING_CURRENT_VERSION,
+        PROCESS_POWER_THROTTLING_EXECUTION_SPEED, PROCESS_POWER_THROTTLING_STATE,
+        PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SET_INFORMATION, ProcessPowerThrottling,
+        SetProcessInformation,
     };
 
     pub struct ListedProcess {
@@ -902,6 +910,85 @@ mod windows_processes {
         let ticks = (u64::from(creation.dwHighDateTime) << 32) | u64::from(creation.dwLowDateTime);
         (ticks / 10_000_000).checked_sub(11_644_473_600)
     }
+
+    /// Whether some processors are efficiency cores and others are not.
+    pub fn has_efficiency_cores() -> bool {
+        let mut bytes = 0;
+        let _ = unsafe { GetSystemCpuSetInformation(None, 0, &mut bytes, None, None) };
+        let entry_size = size_of::<SYSTEM_CPU_SET_INFORMATION>();
+        let mut cpus =
+            vec![SYSTEM_CPU_SET_INFORMATION::default(); (bytes as usize).div_ceil(entry_size)];
+        let read = unsafe {
+            GetSystemCpuSetInformation(Some(cpus.as_mut_ptr()), bytes, &mut bytes, None, None)
+        };
+        let class =
+            |cpu: &SYSTEM_CPU_SET_INFORMATION| unsafe { cpu.Anonymous.CpuSet.EfficiencyClass };
+        read.as_bool() && cpus.iter().any(|cpu| class(cpu) != class(&cpus[0]))
+    }
+
+    pub fn disable_throttling(pid: u32) {
+        let Ok(handle) = (unsafe { OpenProcess(PROCESS_SET_INFORMATION, false, pid) }) else {
+            return;
+        };
+        let state = PROCESS_POWER_THROTTLING_STATE {
+            Version: PROCESS_POWER_THROTTLING_CURRENT_VERSION,
+            ControlMask: PROCESS_POWER_THROTTLING_EXECUTION_SPEED,
+            StateMask: 0,
+        };
+        let _ = unsafe {
+            SetProcessInformation(
+                handle,
+                ProcessPowerThrottling,
+                (&raw const state).cast(),
+                size_of_val(&state) as u32,
+            )
+        };
+        let _ = unsafe { CloseHandle(handle) };
+    }
+}
+
+// Windows runs background processes on efficiency cores, and children do not inherit the
+// opt-out, so PCs with such cores poll for new ones. A job object could report them, but it
+// nests with libuv's kill-on-close job, so detached processes would die with the server.
+#[cfg(target_os = "windows")]
+fn spawn_throttling_opt_out(root_pid: u32) {
+    if !windows_processes::has_efficiency_cores() {
+        return;
+    }
+    thread::spawn(move || {
+        let mut config = CollectorConfig {
+            root_pid,
+            sample_interval: None,
+            external_processes: HashMap::new(),
+        };
+        let mut collector = Collector::new();
+        loop {
+            thread::sleep(THROTTLING_POLL_INTERVAL);
+            let (rows, _) = collector.discovery_rows(&config);
+            // Listing failed. Keep the known processes for the next poll.
+            if rows.is_empty() {
+                continue;
+            }
+            // Known processes stay roots, so their children are found after a launcher exits.
+            let is_known = |pid: u32, start_time_ms: u64| {
+                config.external_processes.get(&pid) == Some(&Some(start_time_ms))
+            };
+            let roots = rows
+                .iter()
+                .filter(|(pid, _, start)| *pid == root_pid || is_known(*pid, *start))
+                .map(|(pid, _, _)| *pid)
+                .collect();
+            let tracked = select_tracked_pids(&rows, &roots);
+            let mut known = HashMap::new();
+            for (pid, _, start) in rows.iter().filter(|(pid, _, _)| tracked.contains(pid)) {
+                if !is_known(*pid, *start) {
+                    windows_processes::disable_throttling(*pid);
+                }
+                known.insert(*pid, Some(*start));
+            }
+            config.external_processes = known;
+        }
+    });
 }
 
 // Keep CPU baselines separate. Even a metadata refresh resets Linux process times.
@@ -1300,6 +1387,10 @@ fn main() -> io::Result<()> {
                         external_processes,
                         ..
                     } => {
+                        #[cfg(target_os = "windows")]
+                        if config.is_none() {
+                            spawn_throttling_opt_out(root_pid);
+                        }
                         let sample_interval = clamp_sample_interval(sample_interval_ms);
                         config = Some(CollectorConfig {
                             root_pid,
