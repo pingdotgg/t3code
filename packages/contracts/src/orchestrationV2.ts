@@ -1008,6 +1008,8 @@ export const OrchestrationV2RestartCancelledBackgroundWork = Schema.Struct({
   id: Schema.optional(TrimmedNonEmptyString),
   /** The agent was waiting on this work, so its restart note wakes the agent even for a shell. */
   awaited: Schema.optional(Schema.Literal(true)),
+  /** T3 cannot tell whether this work stopped, so its note asks the agent to check before redoing it. */
+  mayStillRun: Schema.optional(Schema.Literal(true)),
   /** The run that started this work, which can be earlier than the run this note is recorded on. */
   runId: Schema.optional(RunId),
 });
@@ -1588,6 +1590,8 @@ export const OrchestrationV2ProviderThread = Schema.Struct({
       checkpointId: Schema.optional(CheckpointId),
     }),
   ),
+  /** The provider can keep subagents running without T3, so losing the session does not prove they stopped. */
+  providerSubagentsMaySurviveRestart: Schema.optionalKey(Schema.Literal(true)),
   pendingBackgroundTasks: Schema.optional(Schema.Array(OrchestrationV2PendingBackgroundTask)).pipe(
     Schema.withDecodingDefault(Effect.succeed([])),
   ),

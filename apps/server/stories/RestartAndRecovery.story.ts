@@ -30,6 +30,34 @@ describe("Spec: Server Restart Continuation & Recovery", () => {
   );
 
   it.effect.each([true, false])(
+    "[#71139] a lost subagent wakes the agent, told it may still run only when it can (mayRun=%s)",
+    (mayRun) => {
+      const thread = Thread.ref(`external-work-${mayRun}`);
+      return Story.make({
+        name: `external-work-${mayRun}`,
+        continueThreadsAfterServerUpdate: true,
+        providers: { codex: mayRun ? { providerSubagentsMaySurviveRestart: true } : {} },
+      })(
+        Story.runningTurn(thread, "audit"),
+        Story.emit(
+          Provider.backgroundTasks(thread, [
+            { taskId: "external-review", kind: "subagent", awaited: true },
+          ]),
+        ),
+        Story.emit(Provider.turnCompleted(thread)),
+        Story.reconcile("startup"),
+        Story.turnStarts(
+          thread,
+          mayRun
+            ? /^Note: the T3 server restarted while this background work was running\.[^]*Check its status before you start any of it again[^]*- subagent: external-review/
+            : /^Note: the T3 server restarted, and this background work was cancelled before it finished\.[^]*- subagent: external-review/,
+        ),
+        Story.emit(Provider.turnCompleted(thread)),
+      );
+    },
+  );
+
+  it.effect.each([true, false])(
     "retains restart reminders when the interrupted request was kept=%s",
     (kept) => {
       const thread = Thread.ref(`restart-note-native-history-${kept}`);

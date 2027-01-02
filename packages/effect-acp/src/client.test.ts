@@ -57,6 +57,7 @@ const DieResponse = Schema.Struct({
     message: Schema.Literal("Internal error"),
   }),
 });
+const decodeErrorBatch = Schema.decodeEffect(Schema.fromJsonString(Schema.Array(ErrorResponse)));
 const decodePromptRequestLine = Schema.decodeEffect(Schema.fromJsonString(PromptRequest));
 const XAiPromptCompleteNotification = jsonRpcNotification(
   "_x.ai/session/prompt_complete",
@@ -1026,6 +1027,59 @@ it.layer(NodeServices.layer)("effect-acp client", (it) => {
       );
       yield* Scope.close(scope, Exit.void);
     }),
+  );
+
+  it.effect.each([false, true])(
+    "[#71139] closing leaves a withheld request unanswered (batch=%s)",
+    (batch) =>
+      Effect.gen(function* () {
+        const { stdio, input, output } = yield* makeInMemoryStdio();
+        const scope = yield* Scope.make();
+        const acp = yield* AcpClient.make(stdio, {
+          withholdInterruptedReply: (id) => id === "pending",
+        }).pipe(Effect.provideService(Scope.Scope, scope));
+        const asked = yield* Queue.unbounded<string>();
+        yield* acp.handleRequestPermission((_, context) =>
+          Queue.offer(asked, context.requestId).pipe(Effect.andThen(Effect.never)),
+        );
+        const request = (id: string) => ({
+          jsonrpc: "2.0" as const,
+          id,
+          method: "session/request_permission" as const,
+          params: {
+            sessionId: "session-1",
+            title: "Tool",
+            subject: {
+              type: "tool_call" as const,
+              toolCall: { toolCallId: id, title: "Tool" },
+            },
+            options: [{ optionId: "allow", name: "Allow", kind: "allow_once" as const }],
+          },
+          headers: [],
+        });
+        yield* Queue.offer(
+          input,
+          batch
+            ? yield* encodeJsonl(Schema.Array(PermissionRequest), [
+                request("pending"),
+                request("other"),
+              ])
+            : yield* encodeJsonl(PermissionRequest, request("pending")),
+        );
+        yield* Queue.take(asked);
+        if (batch) yield* Queue.take(asked);
+        yield* Scope.close(scope, Exit.void);
+
+        const frames = yield* Queue.clear(output);
+        assert.equal(frames.length, batch ? 1 : 0);
+        if (batch) {
+          const replies = yield* decodeErrorBatch(frames[0]!);
+          assert.deepEqual(
+            replies.map((reply) => reply.id),
+            ["other"],
+          );
+        }
+      }),
   );
 
   it.effect("answers each request whose handler dies, and keeps reading", () =>

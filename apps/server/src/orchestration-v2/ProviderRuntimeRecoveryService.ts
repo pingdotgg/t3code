@@ -60,6 +60,7 @@ import {
   neverStarted,
   rosterTaskOfItem,
   withRosterTask,
+  withSurvival,
 } from "./RestartBackgroundNote.ts";
 
 export class ProviderRuntimeRecoveryError extends Schema.TaggedError<ProviderRuntimeRecoveryError>()(
@@ -1385,7 +1386,10 @@ export const make = Effect.gen(function* () {
             runId: noteRun.id,
             restartCancelledBackgroundWork: mergeRestartCancelledBackgroundWork(
               noteRun.restartCancelledBackgroundWork ?? [],
-              work,
+              withSurvival(
+                work,
+                projection.providerThreads?.find((candidate) => candidate.id === providerThreadId),
+              ),
             ),
           },
         });

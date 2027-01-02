@@ -29,6 +29,7 @@ import {
   pendingStoppedPullRequestWatches,
   previousTurnInterruptedOnFailure,
   restartContinuationNote,
+  runOutcome,
   stoppedDelegatedTasksNote,
   stoppedPullRequestWatchesNote,
 } from "./RestartBackgroundNote.ts";
@@ -527,5 +528,13 @@ it("computes per-task bounded backoff for delegated completion wakes that fail b
       turnItems: [errorItem(mixedAttempt2.id, "provider_error")],
     }),
     { retryTaskIds: new Set([taskB, taskC]), delayMs: 30_000 },
+  );
+});
+
+it("[#71139] a subagent that may still run still leaves its run unfinished", () => {
+  const work = [{ ...lost[0]!, mayStillRun: true as const }];
+  assert.equal(
+    runOutcome({ status: "completed", restartCancelledBackgroundWork: work }),
+    "interrupted",
   );
 });

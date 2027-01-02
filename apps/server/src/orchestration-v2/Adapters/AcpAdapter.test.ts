@@ -3774,6 +3774,75 @@ describe("AcpAdapter", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect.each([
+    { label: "stays unanswered when T3 quits", quit: true, flavor: {}, answered: false },
+    {
+      label: "is cancelled when the quit ends the agent's work",
+      quit: true,
+      flavor: { backgroundTasksEndWithProcess: true as const },
+      answered: true,
+    },
+    {
+      label: "is cancelled when T3 closes only the session",
+      quit: false,
+      flavor: {},
+      answered: true,
+    },
+  ])("[#71139] an open approval or question $label", ({ quit, flavor, answered }) =>
+    Effect.gen(function* () {
+      const scope = yield* Scope.make();
+      const acp = yield* openAcpHarness({
+        runtimeMode: "approval-required",
+        flavor,
+        runtime: { onPrompt: () => Effect.never },
+      }).pipe(Effect.provideService(Scope.Scope, scope));
+      const turn = yield* acp.thread.startTurn("go");
+      yield* turn.awaitStarted();
+      const replies: Array<string> = [];
+      const agent = acp.controller();
+      yield* agent
+        .requestPermission({
+          sessionId: SESSION_ID,
+          toolCall: { toolCallId: "open-approval", title: "touch x", kind: "execute" },
+          options: [{ optionId: "allow-once", name: "Allow once", kind: "allow_once" }],
+        })
+        .pipe(
+          Effect.tap(({ outcome }) => Effect.sync(() => void replies.push(outcome.outcome))),
+          Effect.forkScoped,
+        );
+      yield* agent
+        .requestElicitation({
+          sessionId: SESSION_ID,
+          message: "Which branch?",
+          mode: "form",
+          requestedSchema: {
+            type: "object",
+            properties: { branch: { type: "string", title: "Branch" } },
+            required: ["branch"],
+          },
+        })
+        .pipe(
+          Effect.tap(({ action }) => Effect.sync(() => void replies.push(action))),
+          Effect.forkScoped,
+        );
+      const pending = new Set<string>();
+      yield* turn.awaitRequest((request) => {
+        if (request.status === "pending") pending.add(request.kind);
+        return pending.size === 2;
+      });
+
+      if (quit) yield* acp.harness.session.leaveRequestsOpen ?? Effect.void;
+      yield* Scope.close(scope, Exit.void);
+
+      assert.deepEqual(replies.toSorted(), answered ? ["cancel", "cancelled"] : []);
+      // The transport answers an interrupted handler with an error unless told to stay silent.
+      const withheld = ["fake-req-1", "fake-req-2"].map(
+        (id) => agent.attachedInput().withholdInterruptedReply?.(id) === true,
+      );
+      assert.deepEqual(withheld, [!answered, !answered]);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("creates a fresh ACP identity when recovering an exhausted target", () =>
     Effect.gen(function* () {
       let newCalls = 0;

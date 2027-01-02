@@ -330,6 +330,7 @@ export interface AcpAdapterRuntimeInput {
   readonly onOutgoingResponse?: AcpSessionRuntime.AcpSessionRuntimeOptions["onOutgoingResponse"];
   readonly onIncomingRequest?: AcpSessionRuntime.AcpSessionRuntimeOptions["onIncomingRequest"];
   readonly onUndecodableNotification?: AcpSessionRuntime.AcpSessionRuntimeOptions["onUndecodableNotification"];
+  readonly withholdInterruptedReply?: AcpSessionRuntime.AcpSessionRuntimeOptions["withholdInterruptedReply"];
 }
 
 export type AcpAdapterNativeLogging = Pick<
@@ -1459,9 +1460,13 @@ function makeProviderThread(input: {
   readonly ownerNodeId?: OrchestrationV2ProviderThread["ownerNodeId"];
   readonly forkedFrom?: OrchestrationV2ProviderThread["forkedFrom"];
   readonly itemIdentityVersion?: 2;
+  readonly providerSubagentsMaySurviveRestart?: boolean;
   readonly now: DateTime.Utc;
 }): OrchestrationV2ProviderThread {
   return {
+    ...(input.providerSubagentsMaySurviveRestart === true
+      ? { providerSubagentsMaySurviveRestart: true as const }
+      : {}),
     id: input.idAllocator.derive.providerThread({
       driver: input.driver,
       providerInstanceId: input.providerInstanceId,
@@ -3589,6 +3594,12 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           >(),
         );
         const pendingRuntimeRequests = yield* Ref.make(new Map<string, PendingRuntimeRequest>());
+        // Only a flavor that says its work ends with the process rules survival out.
+        const providerSubagentsMaySurviveRestart = flavor.backgroundTasksEndWithProcess !== true;
+        // A server quit is not the user's answer. For an agent whose work can outlive T3, the
+        // approvals and questions open at quit get no reply at all, by transport request id.
+        let serverShuttingDown = false;
+        const unansweredAtQuit = new Set<string>();
         const nextElicitationOrdinal = yield* Ref.make(0);
         const snapshot = yield* Ref.make(emptySnapshotState());
 
@@ -4446,6 +4457,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     }),
                 }),
             onUndecodableNotification: noteUndecodableNotification,
+            withholdInterruptedReply: (requestId) => unansweredAtQuit.has(requestId),
             onOutgoingResponseFailure: (requestId, error) =>
               Ref.modify(nativeResponseAcknowledgements, (current) => {
                 const entry = current.get(requestId);
@@ -14053,14 +14065,18 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               yield* finalizeTurn(openTurn, "interrupted");
             }
             const requests = [...(yield* Ref.get(pendingRuntimeRequests)).values()];
-            yield* Effect.forEach(
-              requests,
-              (request) =>
-                request.type === "approval"
-                  ? Deferred.succeed(request.decision, "cancel").pipe(Effect.ignore)
-                  : Deferred.succeed(request.answers, null).pipe(Effect.ignore),
-              { discard: true },
-            );
+            if (serverShuttingDown) {
+              for (const request of requests) unansweredAtQuit.add(request.transportRequestId);
+            } else {
+              yield* Effect.forEach(
+                requests,
+                (request) =>
+                  request.type === "approval"
+                    ? Deferred.succeed(request.decision, "cancel").pipe(Effect.ignore)
+                    : Deferred.succeed(request.answers, null).pipe(Effect.ignore),
+                { discard: true },
+              );
+            }
             const closingError = new EffectAcpErrors.AcpTransportError({
               detail: "The ACP session closed before its admitted response reached the transport",
               cause: "ACP session transport closed",
@@ -14182,7 +14198,12 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           // A process-bound flavor's release settles its work, and its process can be shared.
           ...(flavor.backgroundTasksEndWithProcess === true
             ? { backgroundTasksEndWithProcess: true as const }
-            : { processExit: Deferred.await(runtimeClosed) }),
+            : {
+                processExit: Deferred.await(runtimeClosed),
+                leaveRequestsOpen: Effect.sync(() => {
+                  serverShuttingDown = true;
+                }),
+              }),
           // Root-subscription probe: only T3's own trailing transcript reads. Replacement checks
           // (includeSubagents) keep the session-wide answer they used before this probe existed.
           hasPendingBackgroundWorkForThread: (providerThread, options) =>
@@ -14233,6 +14254,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     });
                   }
                   const created = makeProviderThread({
+                    providerSubagentsMaySurviveRestart,
                     driver,
                     providerInstanceId: options.instanceId,
                     idAllocator,
@@ -14318,6 +14340,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   // The load itself can report a compaction, so the record may already be lost.
                   resumedProviderThread = withDeliveredInstructions({
                     ...threadInput.providerThread,
+                    ...(providerSubagentsMaySurviveRestart
+                      ? { providerSubagentsMaySurviveRestart: true as const }
+                      : {}),
                     ...(pendingBackgroundTasks === undefined ? {} : { pendingBackgroundTasks }),
                     providerSessionId: input.providerSessionId,
                     status: "idle" as const,
@@ -15154,6 +15179,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   itemIdentityVersion = 2;
                   const now = yield* DateTime.now;
                   const providerThread = makeProviderThread({
+                    providerSubagentsMaySurviveRestart,
                     driver,
                     providerInstanceId: options.instanceId,
                     idAllocator,

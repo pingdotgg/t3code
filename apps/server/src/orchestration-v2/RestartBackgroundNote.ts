@@ -171,6 +171,20 @@ export function withRosterTask(
   };
 }
 
+/** A subagent of a provider that can keep it running without T3 may have outlived the restart. */
+export function withSurvival(
+  work: ReadonlyArray<Work>,
+  providerThread:
+    | Pick<OrchestrationV2ProviderThread, "providerSubagentsMaySurviveRestart">
+    | undefined,
+): ReadonlyArray<Work> {
+  return providerThread?.providerSubagentsMaySurviveRestart === true
+    ? work.map((entry) =>
+        entry.kind === "subagent" ? { ...entry, mayStillRun: true as const } : entry,
+      )
+    : work;
+}
+
 const MAX_NOTE_ENTRIES = 10;
 
 /** Why background work stopped: a T3 server restart, or the provider process exiting under a live server. */
@@ -181,12 +195,25 @@ export function restartCancelledBackgroundWorkNote(
   work: ReadonlyArray<Work>,
   cause: BackgroundWorkLossCause = "server_restart",
 ): string {
-  const omitted = work.length - MAX_NOTE_ENTRIES;
-  return [
-    `Note: ${cause === "provider_exit" ? "the agent runtime process exited" : "the T3 server restarted"}, and this background work was cancelled before it finished. It will not report back on its own, so resume or restart what you still need and wait for its result:`,
-    ...work.slice(0, MAX_NOTE_ENTRIES).map((entry) => `- ${entry.kind}: ${entry.label}`),
-    ...(omitted > 0 ? [`- and ${omitted} more`] : []),
-  ].join("\n");
+  const event =
+    cause === "provider_exit" ? "the agent runtime process exited" : "the T3 server restarted";
+  const section = (intro: string, entries: ReadonlyArray<Work>) =>
+    entries.length === 0
+      ? []
+      : [[intro, ...entries.map((entry) => `- ${entry.kind}: ${entry.label}`)].join("\n")];
+  const listed = work.slice(0, MAX_NOTE_ENTRIES);
+  const note = [
+    ...section(
+      `Note: ${event}, and this background work was cancelled before it finished. It will not report back on its own, so resume or restart what you still need and wait for its result:`,
+      listed.filter((entry) => entry.mayStillRun !== true),
+    ),
+    ...section(
+      `Note: ${event} while this background work was running. T3 Code cannot tell whether it stopped. Check its status before you start any of it again: if it is still running, wait for its result, and if it stopped, resume or restart what you still need:`,
+      listed.filter((entry) => entry.mayStillRun === true),
+    ),
+  ].join("\n\n");
+  const omitted = work.length - listed.length;
+  return omitted > 0 ? `${note}\n- and ${omitted} more` : note;
 }
 
 /** The run's delegated tasks may include ones a Stop interrupted. */
