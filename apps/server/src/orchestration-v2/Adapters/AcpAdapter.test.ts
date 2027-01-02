@@ -2245,14 +2245,14 @@ describe("AcpAdapter", () => {
       });
       yield* acp.thread.turn("check");
       const child = acp.eventsOf("subagent.updated").at(-1)?.subagent.childThreadId;
-      const rows = new Map<number, string>();
+      // The server positions child rows by first arrival, not by the adapter's ordinal.
+      const rows = new Map<string, string>();
       for (const item of acp.items()) {
         if (item.threadId !== child) continue;
-        if (item.type === "assistant_message") rows.set(item.ordinal, item.text);
-        if (item.type === "dynamic_tool") rows.set(item.ordinal, item.type);
+        if (item.type === "assistant_message") rows.set(item.id, item.text);
+        if (item.type === "dynamic_tool") rows.set(item.id, item.type);
       }
-      const ordered = [...rows].sort(([a], [b]) => a - b).map(([, row]) => row);
-      assert.deepEqual(ordered, expected);
+      assert.deepEqual([...rows.values()], expected);
     }).pipe(Effect.provide(layerTest)),
   );
 

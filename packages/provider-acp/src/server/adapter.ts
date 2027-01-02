@@ -5137,16 +5137,12 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           const taskId = subagent.task.nativeTaskRef?.nativeId ?? subagent.task.id;
           const unnamed = subagent.unnamedReply;
           const toolCount = subagent.toolState.tools.size;
-          let followsReply = false;
           // Without a message ID, a new tool separates replies unless it would split code.
           if (!messageId && unnamed.lastTool !== toolCount) {
             const current = subagent.assistantMessages.get(
               `${taskId}:text:${unnamed.startedAtTool}`,
             );
-            if (current === undefined || !acpUnnamedTextEndsInsideCode(current)) {
-              unnamed.startedAtTool = toolCount;
-              followsReply = current !== undefined;
-            }
+            if (!acpUnnamedTextEndsInsideCode(current ?? "")) unnamed.startedAtTool = toolCount;
             unnamed.lastTool = toolCount;
           }
           const nativeItemId = messageId
@@ -5156,9 +5152,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           const messageText = mode === "replace" ? text : `${previous ?? ""}${text}`;
           subagent.assistantMessages.set(nativeItemId, messageText);
           subagent.assistantText = messageText;
-          if (mode === "append" && (previous !== undefined || followsReply)) {
-            // The write is delayed, so take the row's place before a later tool does.
-            resolveSubagentChildOrdinal(subagent, nativeItemId);
+          // The server orders rows by first arrival, so only later chunks may wait for a flush.
+          if (mode === "append" && previous !== undefined) {
             if (subagent.pendingAssistantMessages.has(nativeItemId)) return;
             subagent.pendingAssistantMessages.add(nativeItemId);
             yield* writeSubagentAssistant(subagent, nativeItemId, true).pipe(
