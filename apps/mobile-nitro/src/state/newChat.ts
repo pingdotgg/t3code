@@ -71,6 +71,7 @@ import {
   environmentProjects,
   environmentThreadShells,
   projectHasThreadsAtom,
+  setComposerModelSelection,
 } from "./threads.ts";
 
 /**
@@ -365,6 +366,20 @@ export function beginNewChatInGroup(projectRef: ScopedProjectRef, group: ThreadG
   });
 }
 
+/** Composer picks are kept by environment, so a model the destination offers is copied there. */
+function carryModelPick(from: NewChatDraft, to: NewChatDraft): void {
+  if (from.environmentId === null || to.environmentId === null) return;
+  if (from.environmentId === to.environmentId) return;
+  const { threadId } = from;
+  const pick = appAtomRegistry.get(
+    composerSettingsAtom({ environmentId: from.environmentId, threadId }),
+  ).modelSelection;
+  if (pick === undefined) return;
+  const config = appAtomRegistry.get(serverEnvironment.configValueAtom(to.environmentId));
+  if (findModelOption(config, buildModelOptions(config, null, to.projectId), pick) === null) return;
+  setComposerModelSelection({ environmentId: to.environmentId, threadId }, pick);
+}
+
 export function updateNewChat(patch: Partial<Omit<NewChatDraft, "threadId">>): void {
   const current = appAtomRegistry.get(newChatDraftAtom);
   if (current === null) return;
@@ -377,6 +392,7 @@ export function updateNewChat(patch: Partial<Omit<NewChatDraft, "threadId">>): v
     ...(sameProject ? {} : { pullRequestReference: undefined }),
     ...patch,
   };
+  carryModelPick(current, next);
   // The saved draft's schema takes a missing key, not an undefined one.
   appAtomRegistry.set(newChatDraftAtom, {
     ...next,

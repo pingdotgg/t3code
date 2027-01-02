@@ -1,5 +1,8 @@
 import { pullRequestComposerContext } from "@t3tools/client-runtime/pull-request-agent-tasks";
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import * as Atom from "effect/reactivity/Atom";
 import { beforeEach, expect, it, vi } from "vite-plus/test";
@@ -91,14 +94,18 @@ vi.mock("./threads.ts", () => ({
     threadShellAtom: ({ threadId }: { threadId: string }) =>
       Atom.make(threadId === "sent" ? {} : null),
   },
-  composerSettingsAtom: ({ threadId }: { readonly threadId: string }) =>
-    threadId === "unsent"
-      ? unsentSettings
-      : threadId === "unpicked"
-        ? Atom.make({})
-        : threadId === "picked"
-          ? Atom.make({ modelSelection: lastUsed })
-          : Atom.make({ modelSelection: { instanceId: "codex", model: "gpt-5" } }),
+  setComposerModelSelection: (ref: ScopedThreadRef, modelSelection: ModelSelection) =>
+    appAtomRegistry.set(switchedSettings(ref.environmentId), { modelSelection }),
+  composerSettingsAtom: ({ environmentId, threadId }: ScopedThreadRef) =>
+    threadId === "switched"
+      ? switchedSettings(environmentId)
+      : threadId === "unsent"
+        ? unsentSettings
+        : threadId === "unpicked"
+          ? Atom.make({})
+          : threadId === "picked"
+            ? Atom.make({ modelSelection: lastUsed })
+            : Atom.make({ modelSelection: { instanceId: "codex", model: "gpt-5" } }),
   environmentProjects: {
     projectAtom: () =>
       Atom.make({ id: "project", title: "Project", workspaceRoot: "/projects/repo", scripts: [] }),
@@ -128,6 +135,9 @@ const lastUsed = {
   options: [{ id: "effort", value: "max" }],
 };
 const unsentSettings = Atom.make<object>({}).pipe(Atom.keepAlive);
+const switchedSettings = Atom.family((_environmentId: string) =>
+  Atom.make<{ modelSelection?: ModelSelection }>({}).pipe(Atom.keepAlive),
+);
 const queued = Atom.make<object | null>({}).pipe(Atom.keepAlive);
 const projectHasThreads = Atom.make(false).pipe(Atom.keepAlive);
 const outboxReady = Promise.withResolvers<boolean>();
@@ -327,15 +337,16 @@ it("holds an incoming share until the sent draft is reset, and releases it when 
   await expect(failing).rejects.toThrow("disk full");
 });
 
+const provider = (instanceId: string, model: string) => ({
+  instanceId,
+  driver: instanceId,
+  enabled: true,
+  installed: true,
+  auth: { status: "authenticated" },
+  models: [{ slug: model, name: model, isCustom: false, isDefault: true, capabilities: null }],
+});
+
 it("starts a new chat on the model and options the last one was sent with", async () => {
-  const provider = (instanceId: string, model: string) => ({
-    instanceId,
-    driver: instanceId,
-    enabled: true,
-    installed: true,
-    auth: { status: "authenticated" },
-    models: [{ slug: model, name: model, isCustom: false, isDefault: true, capabilities: null }],
-  });
   saved.config = {
     settings: DEFAULT_SERVER_SETTINGS,
     providers: [provider("codex", "gpt-5"), provider("claudeAgent", "fable")],
@@ -344,4 +355,31 @@ it("starts a new chat on the model and options the last one was sent with", asyn
   await send({ threadId: "unpicked" });
   expect(enqueueNewChat.mock.calls[0]?.[0].modelSelection).toEqual(lastUsed);
   expect(enqueueNewChat.mock.calls[1]?.[0].modelSelection).toEqual(lastUsed);
+});
+
+it("keeps the picked model when the project is on another environment that offers it", async () => {
+  saved.config = {
+    settings: DEFAULT_SERVER_SETTINGS,
+    providers: [provider("codex", "gpt-5"), provider("claudeAgent", "fable")],
+  };
+  const pick = { instanceId: ProviderInstanceId.make("claudeAgent"), model: "fable" };
+  const threadId = ThreadId.make("switched");
+  saved.preferences = { useLastProjectForNewThreads: false, lastThreadProject: null };
+  appAtomRegistry.set(newChatDraftAtom, { ...appAtomRegistry.get(newChatDraftAtom)!, threadId });
+  appAtomRegistry.set(switchedSettings("env"), { modelSelection: pick });
+
+  selectNewChatProject(EnvironmentId.make("other"), ProjectId.make("project"));
+  await send({ threadId });
+  expect(enqueueNewChat.mock.calls[0]?.[0]).toMatchObject({
+    environmentId: "other",
+    modelSelection: pick,
+  });
+
+  saved.config = { settings: DEFAULT_SERVER_SETTINGS, providers: [provider("codex", "gpt-5")] };
+  selectNewChatProject(EnvironmentId.make("without-it"), ProjectId.make("project"));
+  await send({ threadId });
+  expect(enqueueNewChat.mock.calls[1]?.[0].modelSelection).toEqual({
+    instanceId: "codex",
+    model: "gpt-5",
+  });
 });

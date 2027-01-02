@@ -139,6 +139,8 @@ export function createNewThreadHandler(router: AnyRouter) {
       captain?: boolean;
       /** A model the user picked for this thread, which outranks the project's default. */
       modelSelection?: ModelSelection;
+      /** Seeds state kept by thread before the draft shows, so it does not render twice. */
+      beforeOpen?: (threadId: ThreadId) => void;
     },
   ): Promise<{ draftId: DraftId; threadId: ThreadId } | null> => {
     const projects = readProjects();
@@ -404,6 +406,7 @@ export function createNewThreadHandler(router: AnyRouter) {
         seedPrompt(emptyStoredDraftThread.draftId);
         seedCaptain(emptyStoredDraftThread.draftId, isDraftAlreadyOpen);
         applyProjectFile?.(emptyStoredDraftThread.draftId);
+        options?.beforeOpen?.(emptyStoredDraftThread.threadId);
         const routeTargetAfterWrites = getCurrentRouteTarget();
         if (
           routeTargetAfterWrites?.kind === "draft" &&
@@ -447,6 +450,7 @@ export function createNewThreadHandler(router: AnyRouter) {
       });
       seedPrompt(currentRouteTarget.draftId);
       seedCaptain(currentRouteTarget.draftId, true);
+      options?.beforeOpen?.(latestActiveDraftThread.threadId);
       return Promise.resolve({
         draftId: currentRouteTarget.draftId,
         threadId: latestActiveDraftThread.threadId,
@@ -485,6 +489,7 @@ export function createNewThreadHandler(router: AnyRouter) {
       seedPrompt(draftId);
       seedCaptain(draftId, false);
       defaultEnvMode?.applyProjectFile(draftId);
+      options?.beforeOpen?.(threadId);
       await router.navigate({
         to: "/draft/$draftId",
         params: { draftId },

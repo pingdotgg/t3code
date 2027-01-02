@@ -70,7 +70,7 @@ export function moveDraftToProject(draftId: DraftId, project: EnvironmentProject
 }
 
 /** Opens the project's own draft in place of `draftId`, with that draft's group and picked models. */
-export async function openProjectDraftFrom(
+export function openProjectDraftFrom(
   draftId: DraftId,
   projectRef: ScopedProjectRef,
   openDraft: NewThreadHandler,
@@ -86,12 +86,14 @@ export async function openProjectDraftFrom(
     draftFanoutSelectionsAtom(scopedThreadKey(scopeThreadRef(environmentId, threadId)));
   const several =
     session && appAtomRegistry.get(selectionsOn(session.environmentId, session.threadId));
-  const opened = await openDraft(projectRef, {
+  return openDraft(projectRef, {
     ...(session?.group ? { group: session.group } : {}),
     ...(picked ? { modelSelection: picked } : {}),
+    ...(picked || several
+      ? {
+          beforeOpen: (threadId) =>
+            appAtomRegistry.set(selectionsOn(projectRef.environmentId, threadId), several),
+        }
+      : {}),
   });
-  if (opened && (picked || several)) {
-    appAtomRegistry.set(selectionsOn(projectRef.environmentId, opened.threadId), several);
-  }
-  return opened;
 }
