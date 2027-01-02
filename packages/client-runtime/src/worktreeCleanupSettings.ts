@@ -12,6 +12,8 @@ import {
 } from "@t3tools/shared/projectSettings";
 import { msg, type Msg, part, plural } from "gt-i18n";
 
+import { toAsciiDigits } from "./asciiDigits.ts";
+
 /** What cleanup leaves alone. */
 export const WORKTREE_KEEP_WHEN: Readonly<
   Record<
@@ -65,8 +67,9 @@ export function worktreeCleanupAgeLabel(days: number | null): string | Msg {
 
 /** The age someone typed, or null when it is not a number of days. */
 export function parseWorktreeCleanupAge(rule: WorktreeCleanupAgeRule, text: string): number | null {
-  if (!/^\d+$/.test(text.trim())) return null;
-  return Math.min(MAXIMUM_AGE_DAYS, Math.max(AGE_RULES[rule].minimum, Number(text.trim())));
+  const days = toAsciiDigits(text.trim());
+  if (!/^\d+$/.test(days)) return null;
+  return Math.min(MAXIMUM_AGE_DAYS, Math.max(AGE_RULES[rule].minimum, Number(days)));
 }
 
 /**
@@ -124,8 +127,6 @@ export function describeWorktreeCleanup(
       : "inherit";
   const every = (capability: keyof ExecutionEnvironmentCapabilities) =>
     targets.every(({ capabilities }) => capabilities[capability] === true);
-  const rules = resolveWorktreeCleanup(first.settings, null);
-  const others = targets.slice(1).map(({ settings }) => resolveWorktreeCleanup(settings, null));
   const mode = modeOf(first);
   return {
     supported: every(first.projectId === null ? "storageCleanup" : "projectWorktreeCleanup"),
@@ -133,8 +134,16 @@ export function describeWorktreeCleanup(
     offersKeepWhen: every("storageCleanupRun"),
     /** Whether the selected project has rules of its own; null when its checkouts differ. */
     projectMode: targets.every((target) => modeOf(target) === mode) ? mode : null,
-    rules,
-    isMixed: (rule: keyof WorktreeCleanupRules) =>
-      others.some((other) => other[rule] !== rules[rule]),
   };
+}
+
+/** One rule on the targets a change to it goes to, or undefined when they differ. */
+export function sharedWorktreeCleanupRule<Rule extends keyof WorktreeCleanupRules>(
+  targets: ReadonlyArray<{ readonly settings: ServerSettings }>,
+  rule: Rule,
+): WorktreeCleanupRules[Rule] | undefined {
+  const [first, ...others] = targets.map(
+    ({ settings }) => resolveWorktreeCleanup(settings, null)[rule],
+  );
+  return others.every((other) => other === first) ? first : undefined;
 }

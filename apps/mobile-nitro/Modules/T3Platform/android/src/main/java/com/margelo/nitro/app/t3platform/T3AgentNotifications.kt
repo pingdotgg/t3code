@@ -161,7 +161,8 @@ object T3AgentNotifications {
         ProcessLifecycleOwner.get().lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
       }.getOrDefault(false)
       val visibleThread = threadOnScreen
-      val onScreen = resumed && visibleThread != null && data["alert_path"] == visibleThread
+      val onScreen = resumed && visibleThread != null &&
+        (visibleThread == "*" || data["alert_path"] == visibleThread)
       val current = advanceThreadAlert(prefs, data)
       if (!onScreen && current) {
         postAlert(context, scheme, data, alertId)

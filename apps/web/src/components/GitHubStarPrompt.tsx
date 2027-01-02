@@ -18,7 +18,7 @@ import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import * as Schema from "effect/Schema";
-import { type M, getMessages, msg } from "gt-react";
+import { type M, getMessages, mSource, msg } from "gt-react";
 import { StarIcon } from "lucide-react";
 
 import { environmentCatalog } from "../connection/catalog";
@@ -41,6 +41,7 @@ import { serverEnvironment } from "../state/server";
 import { environmentSession, sessionHasScope } from "../state/session";
 import { sourceControlEnvironment } from "../state/sourceControl";
 import { toastManager } from "./ui/toast";
+import { saveEnvironmentSettings } from "../state/settingsWriter";
 
 const SENT_KEY = GITHUB_STAR_PROMPT_SENT_KEY;
 const DISMISSED_KEY = GITHUB_STAR_PROMPT_DISMISSED_KEY;
@@ -116,12 +117,7 @@ function syncDismissal(): void {
     stampedGenerations,
   )) {
     stampedGenerations.set(environmentId, generation);
-    void runAtomCommand(
-      appAtomRegistry,
-      serverEnvironment.updateSettings,
-      { environmentId, input: { patch: { githubStarPromptDismissed: true } } },
-      { label: "dismiss GitHub star prompt", reportFailure: false, reportDefect: false },
-    );
+    void saveEnvironmentSettings(environmentId, { githubStarPromptDismissed: true }, mSource);
   }
   if (activeToastId !== null) {
     const id = activeToastId;

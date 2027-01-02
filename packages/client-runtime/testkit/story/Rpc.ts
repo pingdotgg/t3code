@@ -9,6 +9,12 @@ import {
   type ServerConfigStreamEvent as ServerConfigStreamEventType,
 } from "@t3tools/contracts/server";
 import { DEFAULT_SERVER_SETTINGS, encodeSparseServerSettings } from "@t3tools/contracts/settings";
+import {
+  offersSocketZstd,
+  type OpenSocketFrameDecoder,
+  SOCKET_FRAME_CODECS_QUERY_PARAM,
+  SOCKET_ZSTD_ACCEPTED,
+} from "@t3tools/shared/socketFrameCodec";
 import { splitSocketFrame } from "@t3tools/shared/socketFrameParts";
 import { expect } from "@effect/vitest";
 import * as Clock from "effect/Clock";
@@ -40,6 +46,7 @@ import * as EnvironmentRegistry from "../../src/connection/registry.ts";
 import * as EnvironmentSupervisor from "../../src/connection/supervisor.ts";
 import { makeBackgroundActivity } from "../../src/rpc/backgroundActivity.ts";
 import * as RpcSession from "../../src/rpc/session.ts";
+import { SocketZstdDecoder } from "../../src/rpc/socketZstdDecoder.ts";
 import { makeEnvironmentServerConfigState } from "../../src/state/environmentServers.ts";
 import {
   FakeWebSocket,
@@ -183,6 +190,7 @@ interface RpcBoxContext {
   splitPartCount: number;
   extraSleepDelayMs: number;
   directScope?: Scope.Closeable | undefined;
+  directFactory?: RpcSession.RpcSessionFactory["Service"] | undefined;
   directSession?: RpcSession.RpcSession | undefined;
   directSocket?: FakeWebSocket | undefined;
   directClosedFiber?: Fiber.Fiber<ConnectionAttemptError, never> | undefined;
@@ -403,6 +411,9 @@ export const Rpc = {
       readonly target?: "bearer" | "primary";
       readonly throttledClock?: boolean;
       readonly awaitReady?: boolean;
+      readonly zstdDecoder?: OpenSocketFrameDecoder;
+      /** Connects with the factory of the last direct session, as an app's reconnect does. */
+      readonly reuseFactory?: boolean;
     } = {},
   ): StoryStep {
     return doStep(`open direct RPC session to ${box.environmentId}`, (state) =>
@@ -417,13 +428,20 @@ export const Rpc = {
           Effect.suspend(() => (ctx.directScope === scope ? closeDirectSession(ctx) : Effect.void)),
         );
 
-        const wsLayer = Layer.succeed(Socket.WebSocketConstructor, state.webSocketConstructor);
-        const factory = yield* RpcSession.RpcSessionFactory.pipe(
-          Effect.provide(
-            RpcSession.layer(options.sessionOptions ?? {}).pipe(Layer.provide(wsLayer)),
-          ),
-          Scope.provide(scope),
+        const wsLayer = Layer.merge(
+          Layer.succeed(Socket.WebSocketConstructor, state.webSocketConstructor),
+          Layer.succeed(SocketZstdDecoder, options.zstdDecoder),
         );
+        const reused = options.reuseFactory === true ? ctx.directFactory : undefined;
+        const factory =
+          reused ??
+          (yield* RpcSession.RpcSessionFactory.pipe(
+            Effect.provide(
+              RpcSession.layer(options.sessionOptions ?? {}).pipe(Layer.provide(wsLayer)),
+            ),
+            Scope.provide(scope),
+          ));
+        ctx.directFactory = factory;
 
         const prepared: PreparedConnection = {
           environmentId: host.environmentId,
@@ -753,6 +771,8 @@ export const Rpc = {
       readonly cwd: string;
       readonly partBytes: number;
       readonly interval: Duration.Input;
+      /** Makes a part's binary frame for a socket that offered zstd. */
+      readonly zstdFrame?: (part: string) => Uint8Array;
     },
   ): StoryStep {
     return doStep(`serve split-frame initial config on ${box.environmentId}`, (state) => {
@@ -769,13 +789,28 @@ export const Rpc = {
           });
           const parts = splitSocketFrame(payload, options.partBytes);
           ctx.splitPartCount = parts.length;
+          const zstdFrame = offersSocketZstd(
+            new URL(socket.url).searchParams.get(SOCKET_FRAME_CODECS_QUERY_PARAM),
+          )
+            ? options.zstdFrame
+            : undefined;
+          if (zstdFrame !== undefined) socket.serverMessage(SOCKET_ZSTD_ACCEPTED);
           for (const part of parts) {
             yield* Effect.sleep(options.interval);
-            socket.serverMessage(part);
+            socket.serverMessage(zstdFrame?.(part) ?? part);
           }
         }),
       );
     });
+  },
+
+  sendFrame(box: HostRef, frame: string | Uint8Array): StoryStep {
+    return doStep(`send a raw frame on ${box.environmentId}`, (state) =>
+      Effect.gen(function* () {
+        resolveSocket(state, box).serverMessage(frame);
+        yield* TestClock.adjust(0);
+      }),
+    );
   },
 
   advanceUntilConnected(box: HostRef, options: { readonly maxSeconds: number }): StoryStep {
