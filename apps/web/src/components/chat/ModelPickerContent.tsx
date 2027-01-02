@@ -671,10 +671,9 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     if (!props.docked || props.selectedModels !== undefined) return;
     const model = soleSelectableModel(flatModels.filter((item) => item.instanceId === instanceId));
     if (!model || modelPickerModelKey(model.instanceId, model.slug) === activeModelKey) return;
-    const replaced = replacedByTabRef.current ?? props.modelSelection ?? null;
     const selectedSlug = handleModelSelect(model.slug, model.instanceId);
     if (selectedSlug === null) return;
-    replacedByTabRef.current = replaced;
+    replacedByTabRef.current = props.modelSelection ?? null;
     announceModel(selectedSlug, model.instanceId);
   };
 

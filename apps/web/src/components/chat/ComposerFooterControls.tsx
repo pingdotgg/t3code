@@ -318,7 +318,7 @@ export function ComposerModelPicker({
       });
       return (resolvedModel?.slug ?? selection.model) === model;
     };
-    if (replaced && !matchesModel(replaced)) {
+    if (replaced) {
       onMultipleModelSelectionsChange([replaced, ...current]);
       return;
     }

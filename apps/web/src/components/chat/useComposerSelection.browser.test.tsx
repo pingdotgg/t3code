@@ -36,7 +36,7 @@ vi.mock(import("../../state/threads"), async (original) => {
 import { render } from "../../../test/render";
 import { queuedRunEditDraftId, useComposerDraftStore } from "../../composerDraftStore";
 import { AppAtomRegistryProvider, appAtomRegistry } from "../../rpc/atomRegistry";
-import { useComposerSelection } from "./useComposerSelection";
+import { rememberedModelOptions, useComposerSelection } from "./useComposerSelection";
 
 // Kept alive so a shell set before the hook mounts is still there when it saves a pick.
 const shellAtom = Atom.family((_threadId: string) => Atom.make<unknown>(null).pipe(Atom.keepAlive));
@@ -173,7 +173,13 @@ it("keeps a passed selection's effort over the one remembered for its model", as
     optionDescriptors: [{ id: "effort", label: "Effort", type: "select" as const, options }],
   };
   const store = useComposerDraftStore.getState();
-  store.setStickyModelSelection(effort("low"));
+  store.setProviderModelOptions(
+    scopeThreadRef(environmentId, ThreadId.make("thread-remembers-low")),
+    ProviderDriverKind.make("cursor"),
+    effort("low").options,
+    { instanceId: cursor, model: "auto-smart", persistSticky: true },
+  );
+  expect(rememberedModelOptions(cursor, "auto-smart")).toEqual(effort("low").options);
   await using _screen = await render(
     <Picker
       thread={thread}
