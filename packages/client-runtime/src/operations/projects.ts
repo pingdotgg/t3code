@@ -161,6 +161,7 @@ export function parseAddProjectRemoteSource(
   return (value ? sourceControlClients.find(value)?.kind : undefined) ?? "url";
 }
 
+const DOTTED_HOSTNAME = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/i;
 // A GitHub Enterprise managed user's login holds an underscore (octocat_acme).
 const REPOSITORY_SHORTHAND =
   /^[A-Za-z0-9](?:[A-Za-z0-9_-]{0,37}[A-Za-z0-9-])?\/[A-Za-z0-9._-]+(?:\.git)?$/;
@@ -238,11 +239,21 @@ export function normalizePastedCloneUrl(input: string, known?: KnownSourceContro
       : typed;
   const shorthand = /^gh\s+repo\s+clone\s+(["']?)(\S+)\1$/.exec(trimmed)?.[2] ?? trimmed;
   if (REPOSITORY_SHORTHAND.test(shorthand)) return defaultHostCloneUrl(shorthand) ?? trimmed;
+  const [host, owner, repo] = trimmed.split(/[?#]/, 1)[0]!.split("/", 3);
+  const candidate =
+    host &&
+    host.length <= 253 &&
+    DOTTED_HOSTNAME.test(host) &&
+    owner &&
+    repo &&
+    !/[\s:\\]/.test(trimmed)
+      ? "https://" + trimmed
+      : trimmed;
   return (
     sourceControlClients.repositoryUrlFromPage(
-      trimmed,
-      known && knownProviderKind(trimmed, known),
-    ) ?? trimmed
+      candidate,
+      known && knownProviderKind(candidate, known),
+    ) ?? candidate
   );
 }
 
