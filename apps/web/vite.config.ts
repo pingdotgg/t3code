@@ -405,6 +405,39 @@ function bootstrapTitlePlugin(): Plugin {
   };
 }
 
+// Fetch the hosted connection graph before the rest of the UI competes for bandwidth.
+// One missing static import stalls the whole graph until the second round of requests.
+function hostedConnectionPlugin(): Plugin {
+  return {
+    name: "t3code:hosted-connection",
+    apply: "build",
+    transformIndexHtml(_, { bundle, chunk }) {
+      if (!bundle || !chunk) return;
+      const entry = chunk.dynamicImports.find((file) => {
+        const dep = bundle[file];
+        return (
+          dep?.type === "chunk" &&
+          dep.facadeModuleId?.endsWith("/src/connection/startHostedConnection.ts")
+        );
+      });
+      if (!entry) return;
+      const files = new Set([entry]);
+      for (const file of files) {
+        const dep = bundle[file];
+        if (dep?.type !== "chunk") continue;
+        for (const child of dep.imports) {
+          if (!chunk.imports.includes(child)) files.add(child);
+        }
+      }
+      return Array.from(files, (file) => ({
+        tag: "link",
+        injectTo: "head" as const,
+        attrs: { rel: "modulepreload", crossorigin: true, href: `/${file}` },
+      }));
+    },
+  };
+}
+
 // Allow Tailnet hosts for sharing; Tailscale-controlled DNS prevents attacker rebinding.
 const configuredAllowedHosts = (process.env.T3CODE_DEV_ALLOWED_HOSTS ?? "")
   .split(",")
@@ -441,6 +474,7 @@ export default defineConfig(({ command, mode }) => {
     assetsInclude: ["**/*.wasm"],
     plugins: [
       bootstrapTitlePlugin(),
+      configuredHostedAppChannel ? hostedConnectionPlugin() : undefined,
       devCompressionPlugin(),
       desktopFrontendPlugin(),
       chunkCycleGuardPlugin(),

@@ -98,6 +98,7 @@ export const layer = HttpApiBuilder.group(
       function* (options: {
         readonly omitIdleSubagents: boolean;
         readonly omitOlderSettled: boolean;
+        readonly omitOlderDelegatedTasks: boolean;
         readonly compactShell: boolean;
         readonly compactIds: boolean;
       }) {
@@ -129,6 +130,7 @@ export const layer = HttpApiBuilder.group(
     const answerShellSnapshot = Effect.fn("http.orchestration.answerShellSnapshot")((query: {
       readonly omitIdleSubagents?: string;
       readonly omitOlderSettled?: string;
+      readonly omitOlderDelegatedTasks?: string;
       readonly resumeFrom?: string;
       readonly eventLogId?: string;
       readonly compactShell?: string;
@@ -143,6 +145,7 @@ export const layer = HttpApiBuilder.group(
         loadSnapshot: loadShellSnapshot({
           omitIdleSubagents: query.omitIdleSubagents === "1",
           omitOlderSettled: query.omitOlderSettled === "1",
+          omitOlderDelegatedTasks: query.omitOlderDelegatedTasks === "1",
           compactShell: query.compactShell === "1",
           compactIds: query.compactIds === "1",
         }),
