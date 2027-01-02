@@ -18,6 +18,7 @@ import {
   type ThreadFeedEntry,
 } from "@t3tools/client-runtime/work-log/thread-feed";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { shouldPreserveAssistantLineBreaks } from "@t3tools/shared/assistantInsights";
 import { markdownWithCodexArtifactTemplateNames } from "@t3tools/shared/codexArtifactTemplatesMarkdown";
 import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -192,7 +193,12 @@ function LinkedThreadEntry(props: {
     );
   }
   if (entry.type === "sent-message") {
-    return <Markdown text={markdownWithCodexArtifactTemplateNames(entry.text, m)} />;
+    return (
+      <Markdown
+        text={markdownWithCodexArtifactTemplateNames(entry.text, m)}
+        preserveSoftBreaks={shouldPreserveAssistantLineBreaks(entry.text)}
+      />
+    );
   }
   if (entry.type !== "message" || entry.message.text.trim() === "") return null;
   return entry.message.role === "user" ? (
@@ -212,7 +218,10 @@ function LinkedThreadEntry(props: {
       </Text>
     </View>
   ) : (
-    <Markdown text={markdownWithCodexArtifactTemplateNames(entry.message.text, m)} />
+    <Markdown
+      text={markdownWithCodexArtifactTemplateNames(entry.message.text, m)}
+      preserveSoftBreaks={shouldPreserveAssistantLineBreaks(entry.message.text)}
+    />
   );
 }
 

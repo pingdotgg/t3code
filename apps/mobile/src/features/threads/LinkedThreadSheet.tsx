@@ -21,6 +21,7 @@ import {
   type ThreadHistoryAutoLoadState,
 } from "@t3tools/client-runtime/state/threads";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { shouldPreserveAssistantLineBreaks } from "@t3tools/shared/assistantInsights";
 import { markdownWithCodexArtifactTemplateNames } from "@t3tools/shared/codexArtifactTemplatesMarkdown";
 import { T, useGT, useLocale, useMessages } from "gt-react-native";
 import { useEffect, useEffectEvent, useRef, useState, useSyncExternalStore } from "react";
@@ -180,6 +181,7 @@ function LinkedThreadEntry(props: {
     return (
       <SelectableMarkdownText
         markdown={markdownWithCodexArtifactTemplateNames(entry.text, m)}
+        preserveSoftBreaks={shouldPreserveAssistantLineBreaks(entry.text)}
         textStyle={styles.nativeTextStyle}
       />
     );
@@ -194,6 +196,7 @@ function LinkedThreadEntry(props: {
   ) : (
     <SelectableMarkdownText
       markdown={markdownWithCodexArtifactTemplateNames(entry.message.text, m)}
+      preserveSoftBreaks={shouldPreserveAssistantLineBreaks(entry.message.text)}
       textStyle={styles.nativeTextStyle}
     />
   );

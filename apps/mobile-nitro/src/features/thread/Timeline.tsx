@@ -8,6 +8,7 @@ import {
   runAtomCommand,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import { shouldPreserveAssistantLineBreaks } from "@t3tools/shared/assistantInsights";
 import type { CodexArtifactTemplate } from "@t3tools/shared/codexArtifactTemplates";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { formatMessageTimestamp } from "@t3tools/shared/messageTimestamp";
@@ -1067,6 +1068,7 @@ const AssistantMessage = memo(function AssistantMessage(props: {
           threadRef={threadRef}
           workspaceRoot={workspaceRoot}
           text={shownText}
+          preserveSoftBreaks={shouldPreserveAssistantLineBreaks(shownText)}
           streaming={message.streaming}
           mediaSizes={message.mediaSizes}
           onCite={onCite}
@@ -1510,6 +1512,7 @@ function WorkRowDetail(props: {
             threadRef={threadRef}
             workspaceRoot={workspaceRoot}
             text={text}
+            preserveSoftBreaks={shouldPreserveAssistantLineBreaks(text)}
             streaming={reasoning.streaming}
             renderTemplate={renderArtifactTemplate}
           />
@@ -2356,6 +2359,7 @@ function SentMessageEntry(props: { readonly itemId: string; readonly text: strin
         workspaceRoot={workspaceRoot}
         onCite={onCite}
         text={props.text}
+        preserveSoftBreaks={shouldPreserveAssistantLineBreaks(props.text)}
         renderTemplate={renderTemplate}
       />
       {hasText ? (
