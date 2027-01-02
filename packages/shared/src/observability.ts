@@ -625,6 +625,72 @@ export function isDroppableRoutineOtlpRecord(record: OtlpTraceRecord): boolean {
   );
 }
 
+/**
+ * Stall diagnostics: recent span activity, written by the local file tracer and read by the
+ * event-loop monitor when a stall is detected, because the trace file rotates out before anyone
+ * can look at it. Bounded ring; entries are marked ended through the in-flight index.
+ */
+export interface RecentSpanActivity {
+  readonly name: string;
+  readonly startedAtMs: number;
+  readonly endedAtMs: number | undefined;
+}
+
+const RECENT_SPAN_RING_CAPACITY = 256;
+const recentSpanRing: RecentSpanActivity[] = [];
+const recentSpanInFlight = new Map<string, RecentSpanActivity>();
+let recentSpanCursor = 0;
+
+export const noteSpanStart = (name: string, spanId: string, startedAtMs?: number): void => {
+  const entry: RecentSpanActivity = {
+    name,
+    startedAtMs: startedAtMs ?? Date.now(),
+    endedAtMs: undefined,
+  };
+  if (recentSpanRing.length < RECENT_SPAN_RING_CAPACITY) {
+    recentSpanRing.push(entry);
+  } else {
+    const replaced = recentSpanRing[recentSpanCursor];
+    // Its ring record is gone; an in-flight span it tracked becomes invisible to the snapshot.
+    if (recentSpanInFlight.get(replaced.spanId) === replaced) {
+      recentSpanInFlight.delete(replaced.spanId);
+    }
+    recentSpanRing[recentSpanCursor] = entry;
+  }
+  recentSpanCursor = (recentSpanCursor + 1) % RECENT_SPAN_RING_CAPACITY;
+  recentSpanInFlight.set(spanId, entry);
+};
+
+export const noteSpanEnd = (spanId: string, endedAtMs?: number): void => {
+  const entry = recentSpanInFlight.get(spanId);
+  if (entry !== undefined) {
+    entry.endedAtMs = endedAtMs ?? Date.now();
+    recentSpanInFlight.delete(spanId);
+  }
+};
+
+/**
+ * Spans for a stall record: every span still in flight (the blocked ones), plus spans that
+ * started within `windowMs` of `nowMs`, most recent first, capped at `limit`.
+ */
+export const recentSpanActivity = (
+  nowMs: number,
+  windowMs: number,
+  limit: number,
+): Array<RecentSpanActivity> => {
+  const floor = nowMs - windowMs;
+  const matched = recentSpanRing.filter(
+    (entry) => entry.endedAtMs === undefined || entry.startedAtMs >= floor,
+  );
+  matched.sort((a, b) => {
+    if ((a.endedAtMs === undefined) !== (b.endedAtMs === undefined)) {
+      return a.endedAtMs === undefined ? -1 : 1;
+    }
+    return b.startedAtMs - a.startedAtMs;
+  });
+  return matched.slice(0, limit);
+};
+
 class LocalFileSpan implements Tracer.Span {
   readonly _tag = "Span";
   readonly name: string;
@@ -654,6 +720,7 @@ class LocalFileSpan implements Tracer.Span {
     this.push = push;
     this.name = delegate.name;
     this.spanId = delegate.spanId;
+    noteSpanStart(this.name, this.spanId);
     this.traceId = delegate.traceId;
     this.parent = options.parent;
     this.annotations = options.annotations;
@@ -677,6 +744,7 @@ class LocalFileSpan implements Tracer.Span {
       endTime,
       exit: traceExit,
     };
+    noteSpanEnd(this.spanId);
     this.delegate.end(endTime, redactExitCredentials(traceExit));
 
     if (this.sampled && !this.isDroppable(endTime, traceExit)) {

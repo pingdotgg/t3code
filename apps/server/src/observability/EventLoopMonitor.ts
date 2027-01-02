@@ -3,6 +3,7 @@ import * as NodePerfHooks from "node:perf_hooks";
 
 import type { ServerEventLoopStall } from "@t3tools/contracts/server";
 import { makeAsyncRotatingFileSink } from "@t3tools/shared/logging";
+import { recentSpanActivity } from "@t3tools/shared/observability";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -209,6 +210,17 @@ const layerWith = (
           involuntaryContextSwitches: usage.involuntaryContextSwitches,
           rssMb: Math.round(rssBytes / 1024 / 1024),
         };
+        // The trace file rotates out within hours, so the stall record carries the spans the
+        // tracer saw around the stall: everything still in flight, plus what ran during it.
+        const activeSpans = recentSpanActivity(
+          DateTime.toEpochMillis(now),
+          delayMaxMs + LAG_TIMER_MS,
+          20,
+        ).map(({ name, startedAtMs, endedAtMs }) => ({
+          name,
+          startedAtMs,
+          ...(endedAtMs === undefined ? {} : { endedAtMs }),
+        }));
         yield* Effect.logWarning(`event loop stalled for ${delayMaxMs} ms`).pipe(
           Effect.withSpan("server.eventLoop.stall", { root: true, level: "Warn", attributes }),
         );
@@ -222,7 +234,7 @@ const layerWith = (
           });
         }
         if (stallSink !== undefined) {
-          yield* encodeStallLine({ time: detectedAt, ...attributes }).pipe(
+          yield* encodeStallLine({ time: detectedAt, ...attributes, activeSpans }).pipe(
             Effect.flatMap((line) => stallSink.write(`${line}\n`)),
             Effect.catch(() =>
               Effect.logWarning("event loop stall log write failed", {
