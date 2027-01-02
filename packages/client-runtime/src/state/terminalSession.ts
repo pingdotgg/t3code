@@ -194,7 +194,7 @@ export function combineTerminalSessionState(
 
 export function applyTerminalAttachStreamEvent(
   current: TerminalBufferState,
-  event: TerminalAttachStreamEvent,
+  event: Exclude<TerminalAttachStreamEvent, { readonly type: "snapshotPart" }>,
   maxBufferBytes = DEFAULT_MAX_TERMINAL_BUFFER_BYTES,
 ): TerminalBufferState {
   switch (event.type) {

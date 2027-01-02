@@ -123,10 +123,20 @@ export function useThreadActionMenu(input: {
   readonly canShareWithGuest: boolean;
   /** Only where the menu belongs to the open thread, which is what the shortcuts act on. */
   readonly shortcutLabel?: ThreadActionMenuState["shortcutLabel"];
+  /** Runs just before an action leaves the current page, for a caller whose surface covers it. */
+  readonly onOpenDestination?: (() => void) | undefined;
 }) {
   const m = useMessages();
-  const { threadRef, projectCwd, onStartRename, onFind, canShareWithGuest, shortcutLabel } = input;
-  const { newThreadInProject } = input;
+  const {
+    threadRef,
+    projectCwd,
+    onStartRename,
+    onFind,
+    newThreadInProject,
+    canShareWithGuest,
+    shortcutLabel,
+    onOpenDestination,
+  } = input;
   const router = useRouter();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const projectGroupingSettings = useClientSettings(selectProjectGroupingSettings);
@@ -267,7 +277,9 @@ export function useThreadActionMenu(input: {
                 threadRef.environmentId,
                 m,
               );
-        if (!preset || snoozeAndAdvance(threadRef, preset)) return;
+        if (!preset || snoozeAndAdvance(threadRef, preset, { onAdvance: onOpenDestination })) {
+          return;
+        }
         const result = await snoozeThread(threadRef, preset.snoozedUntil);
         if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
           failureToast(m(msg("Failed to snooze thread")), squashAtomCommandFailure(result), m);
@@ -317,6 +329,7 @@ export function useThreadActionMenu(input: {
             return;
           }
           closeThreadPopout(threadRef);
+          onOpenDestination?.();
           // The thread comes into view in the main window. Chosen in the pop-out, its router
           // also brings that window to the front.
           void router.navigate({
@@ -339,6 +352,7 @@ export function useThreadActionMenu(input: {
           const projectKey =
             logicalProjectKeyByPhysicalKey.get(derivePhysicalProjectKey(project)) ??
             deriveLogicalProjectKeyFromSettings(project, projectGroupingSettings);
+          onOpenDestination?.();
           void router.navigate({
             to: "/projects/$projectKey",
             params: { projectKey },
@@ -349,9 +363,17 @@ export function useThreadActionMenu(input: {
           newThreadInProject?.open();
           return;
         case "new-thread-on-branch":
-          return newThreadOnBranch(thread, handleNewThread, m);
+          return newThreadOnBranch(
+            thread,
+            async (...args) => {
+              const opened = await handleNewThread(...args);
+              if (opened) onOpenDestination?.();
+              return opened;
+            },
+            m,
+          );
         case "settle":
-          if (settleAndAdvance(threadRef)) return;
+          if (settleAndAdvance(threadRef, { onAdvance: onOpenDestination })) return;
           await reportFailure(m(msg("Failed to settle thread")), () => settleThread(threadRef));
           return;
         case "unsettle":
@@ -470,6 +492,7 @@ export function useThreadActionMenu(input: {
             onArchived: () => {
               didArchive = true;
             },
+            beforeNavigate: onOpenDestination,
           });
           if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
             failureToast(
@@ -495,7 +518,7 @@ export function useThreadActionMenu(input: {
             );
             if (confirmed._tag === "Failure" || !confirmed.value) return;
           }
-          const deleted = await deleteThread(threadRef);
+          const deleted = await deleteThread(threadRef, { beforeNavigate: onOpenDestination });
           if (
             deleted._tag === "Failure" &&
             !isAtomCommandInterrupted(deleted) &&

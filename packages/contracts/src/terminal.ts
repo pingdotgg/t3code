@@ -274,6 +274,8 @@ export const TerminalObserveInput = Schema.Struct({
   ...TerminalSessionInput.fields,
   // The viewer can skip a discarded prefix using the snapshot's parser state.
   supportsSnapshotSequenceState: Schema.optional(Schema.Boolean),
+  // The viewer joins `snapshotPart` events; without it a snapshot is always one message.
+  supportsSnapshotParts: Schema.optional(Schema.Boolean),
   // Snapshots carry only the history a client this bounded keeps; older servers ignore it.
   maxHistoryBytes: Schema.optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
   // Incremental attach cursor; older servers ignore these and return a full snapshot.
@@ -506,8 +508,16 @@ const TerminalAttachSnapshotEvent = Schema.Struct({
   snapshot: TerminalSessionSnapshot,
 });
 
+// The start of the next snapshot's history, sent ahead of it so that one large message does not
+// hold up the connection.
+const TerminalAttachSnapshotPartEvent = Schema.Struct({
+  type: Schema.Literal("snapshotPart"),
+  history: Schema.String,
+});
+
 export const TerminalAttachStreamEvent = Schema.Union([
   TerminalAttachSnapshotEvent,
+  TerminalAttachSnapshotPartEvent,
   TerminalOutputEvent,
   TerminalExitedEvent,
   TerminalClosedEvent,
