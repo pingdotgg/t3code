@@ -1,4 +1,5 @@
 import type { AgentMessage, RunResult, SteerAckOutcome } from "@cursor/sdk";
+import { signalProcessGroup } from "@t3tools/provider-core/server/processGroup";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import { trackAgentProcess, AgentScope } from "@t3tools/shared/AgentScope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -99,6 +100,15 @@ function workerExitError(method: string, exitCode: number | undefined, stderr: s
   });
 }
 
+// The SDK starts each shell in its own process group, which outlives a crashed worker where no
+// agent scope holds it. The recovery note says this work was cancelled, so end it first.
+function killOrphanedShell(pid: number | undefined) {
+  if (pid === undefined) return;
+  try {
+    signalProcessGroup(pid, "SIGKILL");
+  } catch {}
+}
+
 interface SpawnedCursorWorker {
   readonly scope: Scope.Scope;
   /** Routes worker-side protocol logs to the session that produced them. */
@@ -131,6 +141,7 @@ interface SpawnedCursorWorker {
   ) => Effect.Effect<void>;
   readonly drainBackgroundShellStops: (sessionId: number) => Effect.Effect<void>;
   readonly closeBackgroundShellSession: (sessionId: number) => void;
+  readonly retireBackgroundShellSession: (sessionId: number) => void;
   readonly isAlive: () => boolean;
   readonly ended: Effect.Effect<void>;
   readonly close: (graceful: boolean) => Effect.Effect<void>;
@@ -270,6 +281,8 @@ export const makeCursorAgentSdkProcessRunner = Effect.fn("makeCursorAgentSdkProc
             listener: (event: CursorAgentSdk.CursorBackgroundShellEvent) => Effect.Effect<void>;
             readonly queue: Queue.Queue<CursorAgentSdk.CursorBackgroundShellEvent | null>;
             closed: boolean;
+            /** T3 is closing this session, so its shells end on purpose. */
+            retired: boolean;
           }
         >();
         const activeBackgroundShells = new Map<
@@ -319,11 +332,18 @@ export const makeCursorAgentSdkProcessRunner = Effect.fn("makeCursorAgentSdkProc
               yield* Deferred.fail(run.waitDeferred, error);
             }
           }
-          // Background shells live in the worker's process tree, so a dead worker ends them too.
+          // Background shells belong to the worker, so a dead worker ends them too.
+          const lostShells = new Map<number, Array<string>>();
           for (const [key, shell] of activeBackgroundShells) {
             activeBackgroundShells.delete(key);
             const sessionState = backgroundShellSessions.get(shell.sessionId);
-            if (sessionState !== undefined && !sessionState.closed) {
+            if (sessionState === undefined || sessionState.closed) continue;
+            if (!closing && !sessionState.retired) {
+              if (platform !== "win32") killOrphanedShell(shell.pid);
+              const ids = lostShells.get(shell.sessionId) ?? [];
+              ids.push(shell.id);
+              lostShells.set(shell.sessionId, ids);
+            } else {
               Queue.offerUnsafe(sessionState.queue, {
                 type: "ended",
                 id: shell.id,
@@ -335,8 +355,10 @@ export const makeCursorAgentSdkProcessRunner = Effect.fn("makeCursorAgentSdkProc
               });
             }
           }
-          for (const sessionState of backgroundShellSessions.values()) {
+          for (const [sessionId, sessionState] of backgroundShellSessions) {
             if (!sessionState.closed) {
+              const ids = lostShells.get(sessionId);
+              if (ids !== undefined) Queue.offerUnsafe(sessionState.queue, { type: "lost", ids });
               sessionState.closed = true;
               Queue.offerUnsafe(sessionState.queue, null);
             }
@@ -725,7 +747,7 @@ export const makeCursorAgentSdkProcessRunner = Effect.fn("makeCursorAgentSdkProc
             }
             const queue =
               yield* Queue.unbounded<CursorAgentSdk.CursorBackgroundShellEvent | null>();
-            const state = { listener, queue, closed: false };
+            const state = { listener, queue, closed: false, retired: false };
             backgroundShellSessions.set(sessionId, state);
             // Detached from workerScope so synthesized ended events finish draining on worker crash.
             yield* Effect.forkDetach(
@@ -751,6 +773,10 @@ export const makeCursorAgentSdkProcessRunner = Effect.fn("makeCursorAgentSdkProc
                 discard: true,
               }).pipe(Effect.timeoutOption(WORKER_CLOSE_TIMEOUT), Effect.asVoid);
             }),
+          retireBackgroundShellSession: (sessionId) => {
+            const state = backgroundShellSessions.get(sessionId);
+            if (state !== undefined) state.retired = true;
+          },
           closeBackgroundShellSession: (sessionId) => {
             const prefix = `${sessionId}:`;
             for (const key of activeBackgroundShells.keys()) {
@@ -858,6 +884,7 @@ export const makeCursorAgentSdkProcessRunner = Effect.fn("makeCursorAgentSdkProc
         const sessionClosedDone = yield* Deferred.make<void>();
         const closeWorkerSession = Effect.suspend(() => {
           sessionClosed = true;
+          worker.retireBackgroundShellSession(sessionId);
           // A fork nobody took leaves no copy behind.
           const discard = input.forkFrom !== undefined && !handedOff;
           return worker

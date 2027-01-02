@@ -86,7 +86,7 @@ function foldLine(raw: string, linePen: Pen) {
       pen = applySgr(pen, token);
       style = penSgr(pen);
     } else if (final === "K") {
-      if (param === "1") {
+      if (Number(param) === 1) {
         characters.fill(" ", 0, column + 1);
         styles.fill(PLAIN_SGR, 0, column + 1);
       } else {
