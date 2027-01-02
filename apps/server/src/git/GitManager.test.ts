@@ -5070,6 +5070,42 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
     }),
   );
 
+  it.effect("creates a same-repository PR when the branch remote is a shorthand for origin", () =>
+    Effect.gen(function* () {
+      const repoDir = yield* makeTempDir("t3code-git-manager-");
+      yield* initRepo(repoDir);
+      const originDir = yield* createBareRemote();
+      yield* runGit(repoDir, ["remote", "add", "origin", originDir]);
+      yield* runGit(repoDir, ["push", "-u", "origin", "main"]);
+      yield* configureVisibleRemoteUrlWithLocalRewrite(
+        repoDir,
+        "origin",
+        "https://github.com/pingdotgg/codething-mvp.git",
+        originDir,
+      );
+      const shorthand = "gh:codething-mvp.git";
+      yield* runGit(repoDir, ["config", "--add", `url.${originDir}.insteadOf`, shorthand]);
+      yield* runGit(repoDir, ["checkout", "-b", "topic"]);
+      yield* runGit(repoDir, ["commit", "--allow-empty", "-m", "Topic"]);
+      yield* runGit(repoDir, ["push", shorthand, "topic"]);
+      yield* runGit(repoDir, ["config", "branch.topic.remote", shorthand]);
+      yield* runGit(repoDir, ["config", "branch.topic.pushRemote", shorthand]);
+      yield* runGit(repoDir, ["config", "branch.topic.merge", "refs/heads/topic"]);
+
+      const { manager, providerCalls } = yield* makeManager();
+      const result = yield* manager.createPullRequest({
+        cwd: repoDir,
+        projectId: ProjectId.make("project-1"),
+        title: "Topic",
+        body: "Body",
+        baseBranch: "main",
+      });
+
+      expect(result.status).toBe("created");
+      expect(created(providerCalls)).toEqual([{ baseRefName: "main", headSelector: "topic" }]);
+    }),
+  );
+
   it.effect("asks for a named remote when the branch remote URL has no readable owner", () =>
     Effect.gen(function* () {
       const repoDir = yield* makeTempDir("t3code-git-manager-");
@@ -5105,8 +5141,8 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         .pipe(Effect.flip);
 
       expect(error).toMatchObject({
-        _tag: "GitPullRequestNotOpenedError",
-        cause: { detail: expect.stringContaining("git remote add fork <url>") },
+        _tag: "GitManagerError",
+        detail: expect.stringContaining("git remote add fork <url>"),
       });
       expect(created(providerCalls)).toEqual([]);
     }),

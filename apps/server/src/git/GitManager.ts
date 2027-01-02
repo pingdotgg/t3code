@@ -952,13 +952,8 @@ export const make = Effect.gen(function* () {
   let emptyRemoteUrlResets: boolean | undefined;
   const fetchUrlFrom = Effect.fn("GitManager.fetchUrlFrom")(function* (
     cwd: string,
-    remoteName: string,
     urls: readonly string[],
   ) {
-    // Git accepts a URL wherever it takes a remote's name, as in `branch.<name>.remote`.
-    if (urls.length === 0) {
-      return parseRepositoryNameWithOwnerFromRemoteUrl(remoteName) === null ? null : remoteName;
-    }
     if (!urls.includes("")) return configuredFetchUrl(urls, false);
     if (emptyRemoteUrlResets === undefined) {
       const version = yield* gitCore
@@ -981,7 +976,7 @@ export const make = Effect.gen(function* () {
         Effect.flatMap((result) =>
           result.stdoutTruncated
             ? Effect.succeed(null)
-            : fetchUrlFrom(cwd, remoteName, result.stdout.split("\0").slice(0, -1)),
+            : fetchUrlFrom(cwd, result.stdout.split("\0").slice(0, -1)),
         ),
       );
   const changeRequestTermsFor = Effect.fn("GitManager.changeRequestTermsFor")(function* (
@@ -2218,7 +2213,7 @@ export const make = Effect.gen(function* () {
         for (const name of new Set([remote || "origin", "origin"])) {
           const urlKey = `remote.${name}.url`;
           const urls = entries.filter(([key]) => key === urlKey).map(([, value]) => value ?? "");
-          reads.remoteUrls.set(name, { readAtMs, value: yield* fetchUrlFrom(cwd, name, urls) });
+          reads.remoteUrls.set(name, { readAtMs, value: yield* fetchUrlFrom(cwd, urls) });
         }
         const remotes = new Set<string>();
         for (const [key] of entries) {
@@ -2253,6 +2248,7 @@ export const make = Effect.gen(function* () {
   const resolveRemoteRepositoryContext = Effect.fn("resolveRemoteRepositoryContext")(function* (
     cwd: string,
     remoteName: string | null,
+    address?: string,
   ) {
     if (!remoteName) {
       return {
@@ -2263,7 +2259,7 @@ export const make = Effect.gen(function* () {
       };
     }
 
-    const remoteUrl = yield* readRemoteUrlNullable(cwd, remoteName);
+    const remoteUrl = address ?? (yield* readRemoteUrlNullable(cwd, remoteName));
     let repositoryNameWithOwner = parseRepositoryNameWithOwnerFromRemoteUrl(remoteUrl);
     const knownKind =
       remoteUrl === null ? undefined : sourceControlDefinitions.recognizeRemote(remoteUrl)?.kind;
@@ -2354,18 +2350,9 @@ export const make = Effect.gen(function* () {
       remoteName !== "origin" &&
       originRepository.remoteUrlKey === null &&
       (yield* readLookupRemotes(cwd, "GitManager.resolveBranchHeadContext.remotes").pipe(
-        Effect.flatMap(([only, ...others]) =>
-          only === undefined || others.length > 0
-            ? Effect.succeed(false)
-            : only === remoteName
-              ? Effect.succeed(true)
-              : // The branch's remote is a URL, which may be a fork of the only named remote.
-                resolveRemoteRepositoryContext(cwd, only).pipe(
-                  Effect.map(({ remoteUrlKey }) => remoteUrlKey === remoteRepository.remoteUrlKey),
-                ),
-        ),
-        Effect.orElseSucceed(() => false),
-      )) &&
+        Effect.map((remotes) => remotes.length),
+        Effect.orElseSucceed(() => 0),
+      )) === 1 &&
       (yield* targetsRemote(cwd, remoteName, remoteRepository));
     const isForeignRemote = remoteName !== null && remoteName !== "origin" && !isOnlyRemote;
 
@@ -3180,6 +3167,82 @@ export const make = Effect.gen(function* () {
     };
   });
 
+  const expandRemoteAddress = (cwd: string, remote: string) =>
+    gitCore
+      .execute({
+        operation: "GitManager.expandRemoteAddress",
+        cwd,
+        args: ["ls-remote", "--get-url", "--", remote],
+      })
+      .pipe(
+        Effect.map((result) => result.stdout.trim() || remote),
+        Effect.orElseSucceed(() => remote),
+      );
+
+  // Git accepts a URL as a branch's remote. Only creating a pull request needs to know whose
+  // repository that is, so branch status does not pay for these reads.
+  const resolveNewPrHeadContext = Effect.fn("GitManager.resolveNewPrHeadContext")(function* (
+    cwd: string,
+    details: Parameters<typeof resolveBranchHeadContext>[1],
+  ) {
+    const headContext = yield* resolveBranchHeadContext(cwd, details);
+    const { headBranch, headRemoteUrlKey, remoteName: address } = headContext;
+    if (address === null || headRemoteUrlKey !== null || !isRemoteAddress(address)) {
+      return headContext;
+    }
+
+    const primaryRemoteName = yield* gitCore
+      .resolvePrimaryRemoteName(cwd)
+      .pipe(Effect.orElseSucceed(() => null));
+    const [expanded, expandedPrimary, literalHead, primary] = yield* Effect.all(
+      [
+        expandRemoteAddress(cwd, address),
+        primaryRemoteName === null
+          ? Effect.succeed(null)
+          : expandRemoteAddress(cwd, primaryRemoteName),
+        resolveRemoteRepositoryContext(cwd, address, address),
+        resolveRemoteRepositoryContext(cwd, primaryRemoteName),
+      ],
+      { concurrency: "unbounded" },
+    );
+    // A `url.<base>.insteadOf` shorthand can leave the owner to the base.
+    const head =
+      literalHead.ownerLogin === null
+        ? yield* resolveRemoteRepositoryContext(cwd, address, expanded)
+        : literalHead;
+    const isPrimaryRepository =
+      (expandedPrimary !== null &&
+        sourceControlDefinitions.repositoryKeyFromRemote(expanded) ===
+          sourceControlDefinitions.repositoryKeyFromRemote(expandedPrimary)) ||
+      (head.repositoryNameWithOwner !== null &&
+        head.repositoryNameWithOwner.toLowerCase() ===
+          primary.repositoryNameWithOwner?.toLowerCase());
+    if (primaryRemoteName !== null && isPrimaryRepository) {
+      return yield* resolveBranchHeadContext(cwd, {
+        branch: details.branch,
+        upstreamRef: `${primaryRemoteName}/${headBranch}`,
+        remoteName: primaryRemoteName,
+      });
+    }
+    if (head.ownerLogin === null) {
+      return yield* new GitManagerError({
+        operation: "runPrStep",
+        cwd,
+        detail: `Could not tell who owns the repository ${details.branch} publishes to, because its remote is a URL without a readable owner. Add the repository as a named remote with "git remote add fork <url>", using a URL that includes the owner, then set branch.<name>.remote and branch.<name>.pushRemote to "fork" in the Git config and try again.`,
+      });
+    }
+    const ownerHeadSelector = `${head.ownerLogin}:${headBranch}`;
+    return {
+      ...headContext,
+      headSelectors: [ownerHeadSelector, ...headContext.headSelectors],
+      preferredHeadSelector: ownerHeadSelector,
+      headRemoteUrlKey: head.remoteUrlKey,
+      headRepositoryNameWithOwner: head.repositoryNameWithOwner,
+      headRepositoryOwnerLogin: head.ownerLogin,
+      isCrossRepository: true,
+    } satisfies BranchHeadContext;
+  });
+
   const ensurePrHeadIsNotBase = Effect.fn("ensurePrHeadIsNotBase")(function* (
     cwd: string,
     status: { branch: string; upstreamRef: string | null; hasUpstream: boolean },
@@ -3187,7 +3250,7 @@ export const make = Effect.gen(function* () {
   ) {
     const target = yield* gitCore.resolvePushTarget(cwd, status);
     if (!target) return;
-    const headContext = yield* resolveBranchHeadContext(cwd, {
+    const headContext = yield* resolveNewPrHeadContext(cwd, {
       branch: status.branch,
       upstreamRef: `${target.remoteName}/${target.branchName}`,
       remoteName: target.remoteName,
@@ -3311,7 +3374,7 @@ export const make = Effect.gen(function* () {
         );
 
     // A separate push remote receives the commits while the branch keeps tracking its upstream.
-    const headContext = yield* resolveBranchHeadContext(
+    const headContext = yield* resolveNewPrHeadContext(
       cwd,
       headRef ? { branch, ...headRef } : { branch, upstreamRef: details.upstreamRef },
     );
@@ -3357,19 +3420,6 @@ export const make = Effect.gen(function* () {
         cwd,
         reason: "unpushed-commits",
         detail: `The branch has ${details.aheadCount} unpushed commit${details.aheadCount === 1 ? "" : "s"}. Push before opening the PR.`,
-      });
-    }
-    if (
-      headContext.remoteName !== null &&
-      headContext.headRepositoryOwnerLogin === null &&
-      isRemoteAddress(headContext.remoteName) &&
-      sourceControlDefinitions.repositoryKeyFromRemote(headContext.remoteName) !==
-        headContext.targetRemoteUrlKey
-    ) {
-      return yield* new GitManagerError({
-        operation: "runPrStep",
-        cwd,
-        detail: `Could not tell who owns the repository ${branch} is published to, because its remote is a URL without a readable owner. Add the repository as a named remote with "git remote add fork <url>", using a URL that includes the owner, then set branch.<name>.remote and branch.<name>.pushRemote to "fork" in the Git config and try again.`,
       });
     }
     const { baseBranch, baseRef } = yield* resolveBase;
