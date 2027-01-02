@@ -56,6 +56,7 @@ import {
   SLASH_COMMAND_PATTERN,
   trimMessageText,
 } from "@t3tools/shared/model";
+import { urlBeforeParenSuffix } from "@t3tools/shared/markdownScriptPunctuationAutolinks";
 import { looksLikeInterimNarration } from "@t3tools/shared/orchestrationV2Timeline";
 import { isSubstantiveReply } from "@t3tools/shared/turnFoldReplies";
 import { type SelfInvocation, selfInvocationArgs } from "@t3tools/shared/nodeRuntime";
@@ -1909,7 +1910,7 @@ function acpBackendWebSearch(
 
 // Prose citations end in punctuation or a closing bracket that is not part of the URL.
 function trimCitationUrl(raw: string): string {
-  let url = raw;
+  let url = urlBeforeParenSuffix(raw);
   for (;;) {
     const trimmed = url.replace(/[.,;:]+$/u, "");
     const close = trimmed.at(-1);

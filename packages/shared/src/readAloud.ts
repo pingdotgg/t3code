@@ -16,7 +16,10 @@ import {
   safeDecodeURIComponent,
 } from "./markdownLinks.ts";
 import { scanRawHtmlAnchors } from "./markdownRawHtmlAnchors.ts";
-import { remarkEndAutolinksAtScriptPunctuation } from "./markdownScriptPunctuationAutolinks.ts";
+import {
+  remarkEndAutolinksAtScriptPunctuation,
+  remarkEndAutolinksAtUnmatchedParen,
+} from "./markdownScriptPunctuationAutolinks.ts";
 import { remarkKeepWindowsPaths } from "./markdownWindowsPaths.ts";
 import { fileBasename } from "./path.ts";
 import { parseThreadLinkHref } from "./threadLinks.ts";
@@ -27,6 +30,7 @@ const parser = unified()
   .use(remarkParse)
   .use(remarkGfm)
   .use(remarkEndAutolinksAtScriptPunctuation)
+  .use(remarkEndAutolinksAtUnmatchedParen)
   .use(remarkKeepWindowsPaths)
   .use(remarkCodexDirectives)
   .freeze();

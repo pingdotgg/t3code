@@ -14,6 +14,7 @@ import type { ReferenceAutolink } from "@t3tools/client-runtime/source-control-c
 import { expandGithubEmojiAliases } from "@t3tools/client-runtime/pull-request-markdown";
 import { resolveChangeRequestMediaUrl } from "@t3tools/client-runtime/pull-request-references";
 import { markdownWithWholeDisplayMath, mayContainMath } from "@t3tools/shared/markdownDisplayMath";
+import { urlBeforeParenSuffix } from "@t3tools/shared/markdownScriptPunctuationAutolinks";
 import { expandIndentedCodeTabs } from "@t3tools/shared/markdownListIndentation";
 import { ascendingRangeLookup, type MarkdownRange } from "@t3tools/shared/markdownRanges";
 import { taskListMarkerOffset } from "@t3tools/shared/markdownTaskEdits";
@@ -1144,6 +1145,26 @@ function transform(node: Root | Element, walk: Walk, inLink: boolean, inCode: bo
         children: [{ type: "text", value: "Footnotes" }],
       });
     } else if (tagName === "a" && typeof props.href === "string") {
+      // Words runs a bare URL past a `)` that closes nothing in it, into `(http://a.dev)를`. A
+      // written link keeps its destination: only a bare URL's source is its own label.
+      const label = child.children.length === 1 ? child.children[0] : undefined;
+      if (
+        label?.type === "text" &&
+        child.position &&
+        /^(?:https?:\/\/|www\.)/i.test(label.value) &&
+        walk.source.slice(child.position.start.offset, child.position.end.offset) === label.value
+      ) {
+        const url = urlBeforeParenSuffix(label.value);
+        if (url !== label.value) {
+          const tail = label.value.slice(url.length);
+          props.href = /^www\./i.test(url) ? `http://${url}` : url;
+          label.value = url;
+          (expanded ??= expandChildren(children)).replace(index, [
+            child,
+            { type: "text", value: tail },
+          ]);
+        }
+      }
       // remarkNormalizeLinksAndTagInlineCode: a Windows drive path links as a file URL.
       const path = windowsPath(props.href);
       const page = walk.options.extensions.changeRequest ?? walk.options.extensions.mediaPage;

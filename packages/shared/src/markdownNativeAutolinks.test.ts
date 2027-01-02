@@ -34,6 +34,7 @@ it("streams to the same output as rewriting each snapshot whole", () => {
     "```sh\ncurl https://fenced.dev\n\nhttps://still.fenced\n```\n\n",
     "- item https://list.dev\n\n  more https://list2.dev\n\n",
     "| a |\n|---|\n| https://t.dev |\n\nMath $x https://m.dev$ end\n\n",
+    "Korean (https://p.dev/)을 **(https://q.dev)**에서\n\n",
     "[late] https://r.dev\n\n[late]: https://def.dev\n\nCJK https://c.dev，后\n\n",
     "CRLF https://cr.dev\r\n\r\nend https://e.dev\n\n",
   ].join("");
@@ -48,4 +49,13 @@ it("streams to the same output as rewriting each snapshot whole", () => {
       expect(streamed(input), input).toBe(createNativeAutolinker()(input));
     }
   }
+});
+
+it.each([
+  ["(http://127.0.0.1:8789/)을 열어", "(<http://127.0.0.1:8789/>)을 열어"],
+  ["**(http://a.dev)**에서", "**(<http://a.dev>)**에서"],
+  ["(http://a.dev/x_(y))를", "(<http://a.dev/x_(y)>)를"],
+  ["http://a.dev/wiki/A_(b)의", "<http://a.dev/wiki/A_(b)의>"],
+])("ends a bare URL at an unmatched paren before non-ASCII text: %s", (markdown, expected) => {
+  expect(markdownWithNativeAutolinks(markdown)).toBe(expected);
 });

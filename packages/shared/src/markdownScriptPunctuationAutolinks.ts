@@ -2,16 +2,67 @@ import type { Heading, Link, Paragraph, Root, RootContent, TableCell, Text } fro
 import type { Processor, Transformer } from "unified";
 import { SCRIPT_PUNCTUATION, scriptPunctuationAfterAscii } from "./markdownLinks.ts";
 
+/** Where the run of these characters that ends the text starts. Scans back, so long runs stay linear. */
+function trailingRunStart(text: string, characters: string): number {
+  let start = text.length;
+  while (start > 0 && characters.includes(text[start - 1]!)) start--;
+  return start;
+}
+
+/** How many `(` are still open at the end. Parens pair in order, so in `a)b(c` one is. */
+function openParens(text: string): number {
+  let open = 0;
+  for (const character of text) {
+    if (character === "(") open++;
+    else if (character === ")" && open > 0) open--;
+  }
+  return open;
+}
+
+/** Where a `)` that closes nothing in an ASCII URL runs into Unicode text, or -1. */
+function textAfterUnmatchedParen(url: string): number {
+  const index = url.search(/[^!-~]/u);
+  if (index < 1) return -1;
+  const head = url.slice(0, trailingRunStart(url.slice(0, index), "*_~"));
+  return head.endsWith(")") && openParens(head.slice(0, -1)) === 0 ? index : -1;
+}
+
+// GFM drops trailing punctuation from a URL except `)`s that open the run and close an earlier
+// `(`, so `a(b_)` ends at `b` as in GFM; remarkKeepAutolinkSuffixes restores `_` and `~`.
+function urlLengthBefore(label: string, at: number): number {
+  const text = label.slice(0, at);
+  let length = trailingRunStart(text, "!\"'),*.:;?_~");
+  for (let open = openParens(text.slice(0, length)); open > 0 && text[length] === ")"; open--) {
+    length++;
+  }
+  return length;
+}
+
+/**
+ * Cuts a bare URL before an unmatched `)` that runs into Unicode text. For code that finds or ends
+ * URLs without the remark plugin below.
+ */
+export function urlBeforeParenSuffix(url: string): string {
+  const at = textAfterUnmatchedParen(url);
+  if (at < 0) return url;
+  const length = urlLengthBefore(url, at);
+  // Keep `_` and `~`, which remarkKeepAutolinkSuffixes restores for the remark pipeline.
+  return url.slice(0, length) + /^[_~]*/.exec(url.slice(length))![0];
+}
+
 /**
  * GFM runs a bare URL on until whitespace, so Chinese, Japanese, and Arabic punctuation joins it,
  * along with the rest of the sentence and any `**` that should have closed around it. A URL that is
  * ASCII up to such a mark ends there. Unicode earlier in the URL means the mark may belong to it, so it stays.
  */
-function scriptPunctuationIndex(link: Link): number {
+const scriptPunctuationIndex = (link: Link) => bareUrlIndex(link, scriptPunctuationAfterAscii);
+const unmatchedParenIndex = (link: Link) => bareUrlIndex(link, textAfterUnmatchedParen);
+
+function bareUrlIndex(link: Link, find: (url: string) => number): number {
   const label = link.children.length === 1 ? link.children[0] : undefined;
   if (label?.type !== "text" || !/^https?:\/\//i.test(link.url)) return -1;
   if (link.url !== label.value && link.url !== `http://${label.value}`) return -1;
-  return scriptPunctuationAfterAscii(label.value);
+  return find(label.value);
 }
 
 /** GFM's text pass links bare URLs without positions; its tokenizer's links span their URL. */
@@ -140,28 +191,19 @@ function reparseAtScriptPunctuation(
 }
 
 /** Ends the bare URLs a reparse could not, and those GFM's text pass linked after emphasis. */
-function splitAtScriptPunctuation(node: RootContent, source: string) {
+function splitBareUrls(node: RootContent, source: string, indexIn = scriptPunctuationIndex) {
   if (!("children" in node) || node.type === "link" || node.type === "linkReference") return;
   const children = node.children as RootContent[];
   for (let index = 0; index < children.length; index++) {
     const child = children[index]!;
     if (child.type !== "link") {
-      splitAtScriptPunctuation(child, source);
+      splitBareUrls(child, source, indexIn);
       continue;
     }
-    const at = isBareLink(child, source) ? scriptPunctuationIndex(child) : -1;
+    const at = isBareLink(child, source) ? indexIn(child) : -1;
     const label = child.children[0];
     if (at < 0 || label?.type !== "text") continue;
-    // GFM drops trailing punctuation from a URL except `)`s that open the run and close an earlier
-    // `(`, so `a(b_)` ends at `b` as in GFM; remarkKeepAutolinkSuffixes restores `_` and `~`.
-    const text = label.value.slice(0, at);
-    let length = text.search(/[!"'),*.:;?_~]*$/);
-    const opens = text.split("(").length - 1;
-    let closes = text.slice(0, length).split(")").length - 1;
-    while (text[length] === ")" && closes < opens) {
-      length++;
-      closes++;
-    }
+    const length = urlLengthBefore(label.value, at);
     const tail: Text = { type: "text", value: label.value.slice(length) };
     const start = child.position?.start;
     if (child.position && start?.offset !== undefined) {
@@ -190,11 +232,19 @@ export function remarkEndAutolinksAtScriptPunctuation(this: Processor): Transfor
       if (node.type === "paragraph" || node.type === "heading" || node.type === "tableCell") {
         const offsets = scriptPunctuationOffsets(node, source);
         if (offsets.length > 0) reparseAtScriptPunctuation(this, node, source, offsets);
-        splitAtScriptPunctuation(node, source);
+        splitBareUrls(node, source);
       } else if ("children" in node) {
         (node.children as RootContent[]).forEach(visit);
       }
     };
     tree.children.forEach(visit);
+  };
+}
+
+/** Ends bare URLs where `urlBeforeParenSuffix` does. It walks every node, so it is for on-demand parses. */
+export function remarkEndAutolinksAtUnmatchedParen(): Transformer<Root> {
+  return (tree, file) => {
+    const source = String(file).replace(/^\uFEFF/, "");
+    for (const node of tree.children) splitBareUrls(node, source, unmatchedParenIndex);
   };
 }

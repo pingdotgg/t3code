@@ -770,4 +770,11 @@ describe("wordsHast", () => {
     const copied = `${markdown}\n\n<p data-sourcepos="0-5">x</p>`;
     expect(blocksHtml(copied)).toEqual([toHtml(wordsHast(copied, options)).trim()]);
   });
+
+  it.each([
+    ["(http://a.dev/x_(y))를", '<a href="http://a.dev/x_(y)">http://a.dev/x_(y)</a>)'],
+    ["<http://a.dev/)을>", ">http://a.dev/)을</a>"],
+  ])("ends only a bare URL before an unmatched paren and Korean text: %s", (markdown, html) => {
+    expect(wordsHtml(markdown)).toContain(html);
+  });
 });
