@@ -13,9 +13,9 @@ import type * as RpcServer from "effect/rpc/RpcServer";
 
 const MAX_PENDING_CHUNKS = 8;
 const MAX_PENDING_BYTES = 64 * 1024;
-// Nothing overtakes a message on its way, so terminal text travels in pieces of this size. Two fit
-// the smallest window, which keeps a slow link busy while the first one's Ack returns.
-const OUTPUT_PIECE_BYTES = 32 * 1024;
+// Nothing overtakes a message on its way, so a large snapshot travels in parts of this size. Two
+// fit the smallest window, which keeps a slow link busy while the first one's Ack returns.
+const SNAPSHOT_PART_BYTES = 32 * 1024;
 // A terminal window starts at MAX_PENDING_BYTES and grows with the link, up to these.
 const MAX_WINDOW_CHUNKS = 64;
 const MAX_WINDOW_BYTES = 1024 * 1024;
@@ -55,7 +55,9 @@ const queuedSize = (event: TerminalEvent | TerminalAttachStreamEvent) =>
               byteLengthOf(event.snapshot.worktreePath) +
               byteLengthOf(event.snapshot.label) +
               byteLengthOf(event.snapshot.sessionGeneration)
-            : 0);
+            : "history" in event
+              ? byteLengthOf(event.history)
+              : 0);
 
 // Byte-windowed streams carry TerminalAttachStreamEvent, whose encoded form is the
 // event itself, so charge it like the output queue does instead of serializing twice.
@@ -272,57 +274,27 @@ function coalesceBatch<A extends TerminalEvent | TerminalAttachStreamEvent>(
   return coalesced as [A, ...A[]];
 }
 
-// History keeps the colour queries it cannot cut out cleanly. A client replays a snapshot without
-// answering them, but would type its answer into the shell if they came as output.
-const KEPT_COLOR_QUERY =
-  /\x1b\][\0-\x1a\x1c-\x1f]*(?:4|1[\0-\x1a\x1c-\x1f]*[0-2]|2[\0-\x1a\x1c-\x1f]*1)[\0-\x1a\x1c-\x1f]*;[^\x07\x18\x1a\x1b]*\?/;
 const textEncoder = new TextEncoder();
 
-/**
- * Output faster than the link overflows the queue again and again, and each resync sends the whole
- * history. This turns it into a short snapshot and the output that completes it, which the window
- * can pace. Only the last piece has the sequence, so a client that loses the connection before it
- * has no cursor to resume from and attaches from the start.
- */
-function splitResyncSnapshot<A extends TerminalEvent | TerminalAttachStreamEvent>(
-  event: A,
-): [A, ...A[]] {
-  if (event.type !== "snapshot" || byteLengthOf(event.snapshot.history) <= OUTPUT_PIECE_BYTES) {
-    return [event];
-  }
-  const { history, sequence, ...snapshot } = event.snapshot;
-  if (
-    snapshot.status !== "running" ||
-    snapshot.incremental === true ||
-    snapshot.error !== undefined ||
-    snapshot.historySequenceState !== undefined ||
-    sequence === undefined ||
-    KEPT_COLOR_QUERY.test(history)
-  ) {
-    return [event];
-  }
-  const pieces: Array<string> = [];
-  const piece = new Uint8Array(OUTPUT_PIECE_BYTES);
-  for (let start = 0; start < history.length;) {
+function splitSnapshot<A extends TerminalEvent | TerminalAttachStreamEvent>(event: A): [A, ...A[]] {
+  if (event.type !== "snapshot") return [event];
+  const { history } = event.snapshot;
+  let bytes = byteLengthOf(history);
+  if (bytes <= SNAPSHOT_PART_BYTES) return [event];
+  const events: TerminalAttachStreamEvent[] = [];
+  const part = new Uint8Array(SNAPSHOT_PART_BYTES);
+  let start = 0;
+  while (bytes > SNAPSHOT_PART_BYTES) {
     // Stops before a character that does not fit; the extra code unit keeps a pair in view.
-    const { read } = textEncoder.encodeInto(
-      history.slice(start, start + OUTPUT_PIECE_BYTES + 1),
-      piece,
+    const { read, written } = textEncoder.encodeInto(
+      history.slice(start, start + SNAPSHOT_PART_BYTES + 1),
+      part,
     );
-    pieces.push(history.slice(start, start + read));
+    events.push({ type: "snapshotPart", history: history.slice(start, start + read) });
     start += read;
+    bytes -= written;
   }
-  const { threadId, terminalId } = snapshot;
-  const events: [TerminalAttachStreamEvent, ...TerminalAttachStreamEvent[]] = [
-    { type: "snapshot", snapshot: { ...snapshot, history: pieces[0]! } },
-    ...pieces.slice(1).map((data, index) => ({
-      type: "output" as const,
-      threadId,
-      terminalId,
-      data,
-      ...(index === pieces.length - 2 ? { sequence } : {}),
-    })),
-  ];
+  events.push({ ...event, snapshot: { ...event.snapshot, history: history.slice(start) } });
   return events as [A, ...A[]];
 }
 
@@ -336,20 +308,19 @@ type Subscribe<A, E> = (
 export function terminalOutputStream<A extends TerminalEvent | TerminalAttachStreamEvent, E>(
   subscribe: Subscribe<A, E>,
   resync?: Subscribe<A, E>,
-  options?: {
-    readonly maxQueued?: number;
-    /** Runs as an event leaves the queue, before it can be coalesced or split. */
-    readonly onTake?: (event: A) => void;
-  },
+  {
+    maxQueued = MAX_QUEUED_OUTPUT,
+    snapshotParts = false,
+  }: {
+    readonly maxQueued?: number | undefined;
+    /** Whether the viewer joins a snapshot sent in parts. */
+    readonly snapshotParts?: boolean | undefined;
+  } = {},
 ): Stream.Stream<A, E> {
   return Stream.unwrap(
     Effect.gen(function* () {
       const clock = yield* Clock.Clock;
       const ready = yield* Latch.make();
-      const maxQueued = options?.maxQueued ?? MAX_QUEUED_OUTPUT;
-      let resynced = false;
-      // The rest of a split snapshot, which goes out before anything queued.
-      let pieces: A[] = [];
       let pending: Array<A | undefined> = [];
       let sizes: number[] = [];
       let head = 0;
@@ -358,6 +329,10 @@ export function terminalOutputStream<A extends TerminalEvent | TerminalAttachStr
       let lifecycle = 0;
       let deadline = 0n;
       let overflowed = false;
+      // Output faster than the link overflows again and again, and each time the whole history is
+      // resent. Opening a terminal sends it once, and whole is quicker on a distant link.
+      let split = false;
+      let parts: A[] = [];
       let subscription = 0;
       let unsubscribe: (() => void) | null = null;
       const release = () => {
@@ -370,9 +345,7 @@ export function terminalOutputStream<A extends TerminalEvent | TerminalAttachStr
         queued = 0;
         lifecycle = 0;
       };
-      // Only a link that fell behind needs small batches; each one costs a message and an Ack.
-      const batchBytes = () => (resynced ? OUTPUT_PIECE_BYTES : MAX_PENDING_BYTES);
-      const urgent = () => lifecycle > 0 || queued >= batchBytes();
+      const urgent = () => lifecycle > 0 || queued >= MAX_PENDING_BYTES;
       yield* Effect.addFinalizer(() => Effect.sync(release));
 
       const listen = (from: Subscribe<A, E>) =>
@@ -412,13 +385,12 @@ export function terminalOutputStream<A extends TerminalEvent | TerminalAttachStr
         pending[head] = undefined;
         head += 1;
         if (event.type !== "output") lifecycle -= 1;
-        options?.onTake?.(event);
         return event;
       };
       const takeBatch = (): Arr.NonEmptyReadonlyArray<A> => {
         let bytes = sizes[head]!;
         const batch: [A, ...A[]] = [take()];
-        while (head < pending.length && bytes + sizes[head]! <= batchBytes()) {
+        while (head < pending.length && bytes + sizes[head]! <= MAX_PENDING_BYTES) {
           bytes += sizes[head]!;
           batch.push(take());
         }
@@ -428,19 +400,19 @@ export function terminalOutputStream<A extends TerminalEvent | TerminalAttachStr
           sizes = sizes.slice(head);
           head = 0;
         }
-        if (!resynced || batch.length > 1) return coalesceBatch(batch);
-        const [first, ...rest] = splitResyncSnapshot(batch[0]);
-        pieces = rest;
+        if (!split || batch.length > 1) return coalesceBatch(batch);
+        const [first, ...rest] = splitSnapshot(batch[0]);
+        parts = rest;
         return [first];
       };
 
       const pull: Effect.Effect<Arr.NonEmptyReadonlyArray<A>, E | Cause.Done> = Effect.suspend(
         () => {
-          const piece = pieces.shift();
-          if (piece !== undefined) return Effect.succeed([piece]);
+          const part = parts.shift();
+          if (part !== undefined) return Effect.succeed([part]);
           if (overflowed) {
             overflowed = false;
-            resynced = true;
+            split = snapshotParts;
             return resync ? listen(resync).pipe(Effect.andThen(pull)) : Cause.done();
           }
           ready.closeUnsafe();

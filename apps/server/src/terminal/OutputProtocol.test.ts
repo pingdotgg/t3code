@@ -610,60 +610,48 @@ describe("terminal output stream", () => {
     }),
   );
 
-  const resyncAfterOverflow = (history: string) =>
-    Effect.gen(function* () {
-      const publisher = makePublisher();
-      const full = snapshot(history);
-      assert(full.type === "snapshot");
-      const resync = { ...full, snapshot: { ...full.snapshot, sequence: 7 } };
-      const pull = yield* Stream.toPull(
-        terminalOutputStream(
-          attach(publisher, history),
-          (listener, registerCleanup) =>
-            publisher.subscribe(listener, registerCleanup).pipe(Effect.tap(() => listener(resync))),
-          { maxQueued: 1024 },
-        ),
-      );
-      // Opening a terminal still sends its history whole.
-      assert.deepEqual(yield* pull, [full]);
-      for (let index = 0; index < 2; index++) yield* publisher.publish(output("x".repeat(1024)));
-      return { publisher, pull, resync };
-    });
-
-  it.effect("sends the history after an overflow in pieces, with the cursor on the last", () =>
-    Effect.gen(function* () {
-      const history = "a".repeat(32 * 1024 - 1) + "😀" + "界".repeat(12 * 1024);
-      const { publisher, pull } = yield* resyncAfterOverflow(history);
-      const [first] = yield* pull;
-      assert(first.type === "snapshot");
-      yield* publisher.publish(output("live", 8));
-      const rest = [...(yield* pull), ...(yield* pull)];
-      assert.deepEqual(
-        rest.map((event) => event.type === "output" && event.sequence),
-        [undefined, 7],
-      );
-      assert.isUndefined(first.snapshot.sequence);
-      const text = [
-        first.snapshot.history,
-        ...rest.map((e) => (e.type === "output" ? e.data : "")),
-      ];
-      assert.equal(text.join(""), history);
-      for (const piece of text) {
-        assert.equal(Buffer.from(piece).toString(), piece);
-        assert.isAtMost(Buffer.byteLength(piece), 32 * 1024);
-      }
-      yield* TestClock.adjust("10 millis");
-      assert.deepEqual(yield* pull, [output("live", 8)]);
-    }),
-  );
-
-  it.effect.each(["4;1;red;2;?", "21;foreground=?"])(
-    "keeps a history whole when clients would answer the query %s in it",
-    (query) =>
+  it.effect.each([true, false])(
+    "sends the history after an overflow in parts only to a viewer that joins them (%s)",
+    (snapshotParts) =>
       Effect.gen(function* () {
-        const history = "a".repeat(40 * 1024) + `\u001b]${query}\u0007`;
-        const { pull, resync } = yield* resyncAfterOverflow(history);
-        assert.deepEqual(yield* pull, [resync]);
+        const publisher = makePublisher();
+        const history = "a".repeat(32 * 1024 - 1) + "😀" + "界".repeat(12 * 1024);
+        const full = snapshot(history);
+        const pull = yield* Stream.toPull(
+          terminalOutputStream(attach(publisher, history), attach(publisher, history), {
+            maxQueued: 1024,
+            snapshotParts,
+          }),
+        );
+        // Opening a terminal sends its history whole.
+        assert.deepEqual(yield* pull, [full]);
+        for (let index = 0; index < 2; index++) yield* publisher.publish(output("x".repeat(1024)));
+
+        const resync = [...(yield* pull)];
+        yield* publisher.publish(output("live", 8));
+        if (!snapshotParts) {
+          assert.deepEqual(resync, [full]);
+          return;
+        }
+        resync.push(...(yield* pull), ...(yield* pull));
+        assert.deepEqual(
+          resync.map((event) => event.type),
+          ["snapshotPart", "snapshotPart", "snapshot"],
+        );
+        const text = resync.map((event) =>
+          event.type === "snapshotPart"
+            ? event.history
+            : event.type === "snapshot"
+              ? event.snapshot.history
+              : "",
+        );
+        assert.equal(text.join(""), history);
+        for (const part of text) {
+          assert.equal(Buffer.from(part).toString(), part);
+          assert.isAtMost(Buffer.byteLength(part), 32 * 1024);
+        }
+        yield* TestClock.adjust("10 millis");
+        assert.deepEqual(yield* pull, [output("live", 8)]);
       }),
   );
 
