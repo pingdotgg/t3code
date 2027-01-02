@@ -135,6 +135,7 @@ import { composerPromptLink, copyPromptLink } from "./promptLinks/copyPromptLink
 import { updateClientSettings, useClientSettings } from "../hooks/useSettings";
 import { useStableCallback } from "../hooks/useStableCallback";
 import { readLocalApi } from "../localApi";
+import { closeMobileSidebar, closeMobileSidebarOnNavigation } from "../mobileSidebar";
 import { desktopLocalBackendId } from "../connection/desktopLocal";
 import { filesystemEnvironment, useFilesystemReadAccess } from "../state/filesystem";
 import { projectEnvironment } from "../state/projects";
@@ -689,16 +690,20 @@ function OpenCommandPaletteDialog(props: {
       return false;
     }
     if (router.latestLocation.pathname === pathnameAtSubmit) {
+      closeMobileSidebar();
       await navigate({ to: "/draft/$draftId", params: { draftId: addProjectDraftId } });
     }
     return true;
   };
-  const openProjectNewThread = (projectRef: ScopedProjectRef) => {
+  const openProjectNewThread = async (projectRef: ScopedProjectRef) => {
     const group =
       addProjectDraftId === null
         ? undefined
         : useComposerDraftStore.getState().getDraftSession(addProjectDraftId)?.group;
-    return group ? handleNewThread(projectRef, { group }) : handleNewThread(projectRef);
+    const opened = await (group
+      ? handleNewThread(projectRef, { group })
+      : handleNewThread(projectRef));
+    if (opened) closeMobileSidebar();
   };
   const openSyncedProject = async (
     projectRef: ScopedProjectRef,
@@ -1283,6 +1288,7 @@ function OpenCommandPaletteDialog(props: {
 
   const openSourceControlSettings = () => {
     setOpen(false);
+    closeMobileSidebar();
     void navigate({ to: "/settings/source-control" });
   };
 
@@ -1473,6 +1479,7 @@ function OpenCommandPaletteDialog(props: {
 
   const openConnectionSettings = () => {
     setOpen(false);
+    closeMobileSidebar();
     void navigate({ to: "/settings/connections" });
   };
   const addProjectEntry = resolveAddProjectEntry(
@@ -1687,6 +1694,7 @@ function OpenCommandPaletteDialog(props: {
       icon: <TextSearchIcon className={ITEM_ICON_CLASS} />,
       shortcutCommand: "chat.find",
       run: async () => {
+        closeMobileSidebar();
         openThreadFind(activeThreadKey);
       },
     });
@@ -1702,6 +1710,7 @@ function OpenCommandPaletteDialog(props: {
       shortcutCommand: "preview.find",
       shortcutContext: { previewFocus: true },
       run: async () => {
+        closeMobileSidebar();
         dispatchPreviewAction("find");
       },
     });
@@ -1817,6 +1826,7 @@ function OpenCommandPaletteDialog(props: {
         !activeThread.issues?.length,
       icon: <PullRequestGlyph.link className={ITEM_ICON_CLASS} />,
       run: async () => {
+        closeMobileSidebar();
         useRightPanelStore.getState().open(threadRef, "pull-requests");
       },
     });
@@ -1836,6 +1846,7 @@ function OpenCommandPaletteDialog(props: {
       disabled: !hasSubagents,
       icon: <BotIcon className={ITEM_ICON_CLASS} />,
       run: async () => {
+        closeMobileSidebar();
         useRightPanelStore.getState().open(threadRef, "subagents");
       },
     });
@@ -2452,6 +2463,7 @@ function OpenCommandPaletteDialog(props: {
         clientSettings.sidebarThreadSortOrder,
       );
       if (latestThread && latestThread.settledOverride !== "settled") {
+        closeMobileSidebar();
         await navigate({
           to: "/$environmentId/$threadId",
           params: buildThreadRouteParams(
@@ -3329,8 +3341,10 @@ function OpenCommandPaletteDialog(props: {
       event.preventDefault();
       event.stopPropagation();
       setOpen(false);
-      if (supportsThreadFind) openThreadFind(activeThreadKey);
-      else
+      if (supportsThreadFind) {
+        closeMobileSidebar();
+        openThreadFind(activeThreadKey);
+      } else
         toastManager.add({
           id: "thread-find-unavailable",
           title: gt`Thread search is unavailable on this server.`,
@@ -3448,6 +3462,8 @@ function OpenCommandPaletteDialog(props: {
       setOpen(false);
     }
 
+    // Not closed right away: a command like Unpin stays on the page and shows Undo in the sidebar.
+    closeMobileSidebarOnNavigation(router);
     void item.run().catch((error: unknown) => {
       toastManager.add(
         stackedThreadToast({
