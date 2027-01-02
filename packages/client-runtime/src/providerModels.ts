@@ -16,13 +16,9 @@ import {
   resolveModelPreferences,
 } from "@t3tools/shared/serverSettings";
 import * as Cause from "effect/Cause";
-import * as Option from "effect/Option";
 import type * as Atom from "effect/reactivity/Atom";
-import * as AsyncResult from "effect/reactivity/AsyncResult";
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { type M, type Msg, msg, part, plural } from "gt-i18n";
-
-import type { SupervisorConnectionState } from "./connection/model.ts";
 
 import { readInstanceCustomModels, supportsCustomModels } from "./customModelEditor.ts";
 import { sortModelsForProviderInstance } from "./modelOrdering.ts";
@@ -287,7 +283,7 @@ const wasNeverSent = (result: AtomCommandResult<unknown, unknown>) => {
 /**
  * An app's star changes from its model pickers. Each shows at once and until the environment's
  * settings report it, and one that fails is taken back. A star made with no connection was never
- * sent, so it waits and is sent when the environment connects. One lost on its way is not sent
+ * sent, so it waits and is sent on the environment's next session. One lost on its way is not sent
  * again: its outcome is unknown, and the settings that arrive after the reconnect show it.
  */
 export function createModelFavoriteWrites() {
@@ -309,7 +305,8 @@ export function createModelFavoriteWrites() {
       readonly patch: ServerSettingsPatch;
       readonly registry: AtomRegistry.AtomRegistry;
       readonly settings: Atom.Atom<SavedModelLists | null>;
-      readonly connection: Atom.Atom<AsyncResult.AsyncResult<SupervisorConnectionState, unknown>>;
+      /** The count of sessions the environment has had, as `sessionGenerationAtom` gives it. */
+      readonly sessions: Atom.Atom<number>;
       readonly send: (patch: ServerSettingsPatch) => Promise<Result>;
     }) => {
       const { environmentId, patch, registry } = input;
@@ -327,26 +324,29 @@ export function createModelFavoriteWrites() {
             other !== write ? [other] : saved === null ? [] : [{ ...write, saved }],
           ),
         );
-      const connected = () =>
-        Option.exists(
-          AsyncResult.value(registry.get(input.connection)),
-          ({ phase }) => phase === "connected",
-        );
+      // The send waits for a session only once it has failed for want of one.
+      let waiting = false;
+      const stop = registry.subscribe(input.sessions, () => {
+        if (!waiting) return;
+        waiting = false;
+        void attempt();
+      });
       const attempt = async (): Promise<Extract<Result, { readonly _tag: "Failure" }> | null> => {
+        const session = registry.get(input.sessions);
         const failed = await input.send(patch);
         if (failed._tag === "Success") {
+          stop();
           settle(registry.get(input.settings));
           return null;
         }
-        if (!wasNeverSent(failed) || connected()) {
+        if (!wasNeverSent(failed)) {
+          stop();
           settle(null);
           return failed as Extract<Result, { readonly _tag: "Failure" }>;
         }
-        const stop = registry.subscribe(input.connection, () => {
-          if (!connected()) return;
-          stop();
-          void attempt();
-        });
+        // A session that came up while this one failed is there to send on now.
+        if (registry.get(input.sessions) !== session) return attempt();
+        waiting = true;
         return null;
       };
       return attempt();

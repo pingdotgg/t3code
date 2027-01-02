@@ -9,7 +9,6 @@ import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { describe, expect, it, onTestFinished } from "vite-plus/test";
 
-import { AVAILABLE_CONNECTION_STATE, type SupervisorConnectionState } from "./connection/model.ts";
 import { EnvironmentRpcUnavailableError } from "./rpc/client.ts";
 import type { AtomCommandResult } from "./state/runtime.ts";
 
@@ -118,25 +117,15 @@ describe("provider models", () => {
       const registry = AtomRegistry.make();
       onTestFinished(() => registry.dispose());
       const settings = Atom.make<ServerSettings>({ ...DEFAULT_SERVER_SETTINGS, favorites: [] });
-      const connection = Atom.make(
-        AsyncResult.success<SupervisorConnectionState>(AVAILABLE_CONNECTION_STATE),
-      );
-      const connect = (connected: boolean) =>
-        registry.set(
-          connection,
-          AsyncResult.success<SupervisorConnectionState>({
-            ...AVAILABLE_CONNECTION_STATE,
-            phase: connected ? "connected" : "backoff",
-          }),
-        );
-      connect(true);
+      const sessions = Atom.make(1);
+      const newSession = () => registry.update(sessions, (count) => count + 1);
       const writes = createModelFavoriteWrites();
       // The environment: it keeps what it is sent and reports it only when told to.
       let server = registry.get(settings);
       const sent: boolean[] = [];
       let reply: AtomCommandResult<ServerSettings, unknown> | null = null;
       return {
-        connect,
+        newSession,
         sent,
         fail: (result: typeof reply) => (reply = result),
         report: () => registry.set(settings, server),
@@ -147,7 +136,7 @@ describe("provider models", () => {
             environmentId,
             registry,
             settings,
-            connection,
+            sessions,
             patch: { setModelFavorites: [{ provider, model: "a", favorite }] },
             send: async (patch) => {
               if (reply !== null) return reply;
@@ -177,12 +166,11 @@ describe("provider models", () => {
       expect(sent).toEqual([true]);
     });
 
-    it("sends a star removed with no connection once the environment connects", async () => {
-      const { star, shown, fail, report, connect, sent } = setup();
+    it("sends a star removed with no session on the environment's next one", async () => {
+      const { star, shown, fail, report, newSession, sent } = setup();
       await star(true);
       report();
 
-      connect(false);
       fail(notConnected);
       expect(await star(false)).toBeNull();
       expect(shown()).toEqual([]);
@@ -190,7 +178,22 @@ describe("provider models", () => {
 
       // The environment still has the star, and no other client touches it.
       fail(null);
-      connect(true);
+      newSession();
+      expect(sent).toEqual([true, false]);
+      report();
+      expect(shown()).toEqual([]);
+    });
+
+    it("sends it at once when the next session is up before the failure returns", async () => {
+      const { star, shown, fail, report, newSession, sent } = setup();
+      await star(true);
+      report();
+
+      fail(notConnected);
+      const unstarred = star(false);
+      fail(null);
+      newSession();
+      expect(await unstarred).toBeNull();
       expect(sent).toEqual([true, false]);
       report();
       expect(shown()).toEqual([]);

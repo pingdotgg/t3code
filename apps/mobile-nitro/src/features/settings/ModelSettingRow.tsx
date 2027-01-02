@@ -24,7 +24,7 @@ import { ValueRow } from "./controls.tsx";
 import type { ScopedMobileSettingsTarget } from "./scopedServerSettings.ts";
 
 /** Picks out the targets that a save leaves as they are. */
-export type KeepsSetting = (target: ScopedMobileSettingsTarget) => boolean;
+type KeepsSetting = (target: ScopedMobileSettingsTarget) => boolean;
 
 // An alert opened over the model sheet would leave with it.
 const SHEET_CLOSE_MS = 600;

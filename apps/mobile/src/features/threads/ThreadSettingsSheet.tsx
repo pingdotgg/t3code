@@ -500,7 +500,7 @@ function ThreadSettingsSessionProvider(
       registry,
       patch,
       settings: serverEnvironment.settingsValueAtom(environmentId),
-      connection: environmentCatalog.stateAtom(environmentId),
+      sessions: environmentCatalog.sessionGenerationAtom(environmentId),
       send: (patch) => saveSettings({ environmentId, input: { patch } }),
     });
   };

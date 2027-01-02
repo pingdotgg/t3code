@@ -549,7 +549,7 @@ export function useEnvironmentModelFavorites(
       environmentId,
       registry,
       settings: settingsAtom,
-      connection: environmentCatalog.stateAtom(environmentId),
+      sessions: environmentCatalog.sessionGenerationAtom(environmentId),
       patch: {
         // Shown too: the first write claims the list with the favorites this client kept.
         ...modelPreferencesMigrationPatch(currentSettings, getClientSettings()),

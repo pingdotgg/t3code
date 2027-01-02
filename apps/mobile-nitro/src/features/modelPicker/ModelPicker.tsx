@@ -958,7 +958,7 @@ function ModelPickerContent() {
           registry: appAtomRegistry,
           patch,
           settings: serverEnvironment.settingsValueAtom(environmentId),
-          connection: environmentCatalog.stateAtom(environmentId),
+          sessions: environmentCatalog.sessionGenerationAtom(environmentId),
           send: (patch) =>
             runAtomCommand(appAtomRegistry, serverEnvironment.updateSettings, {
               environmentId,
